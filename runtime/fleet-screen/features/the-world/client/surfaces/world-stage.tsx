@@ -114,7 +114,9 @@ import {
   openQuestBoard,
   openRoundtable,
   openRoundtableMeeting,
+  openRoundtableMeetingFromAdmiral,
   openSkyQuickMenu,
+  type WorldDrawerReturnOrigin,
   openStandup,
   openTrophyHall,
   openWarRoom,
@@ -1330,6 +1332,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       readonly closeModals?: boolean | undefined;
       readonly closeDrawerOnDive?: boolean | undefined;
       readonly syncConsoleCommodore?: boolean | undefined;
+      readonly returnStack?: readonly WorldDrawerReturnOrigin[] | undefined;
     },
   ): boolean => {
     preferredInteractRef.current = null;
@@ -1403,7 +1406,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         openActorRadialMenu(resolvedId);
         return;
       }
-      openActorPanel(resolvedId, openMode, options?.objectiveId ?? null);
+      openActorPanel(
+        resolvedId,
+        openMode,
+        options?.objectiveId ?? null,
+        options?.returnStack ? { returnStack: options.returnStack } : undefined,
+      );
     };
 
     const rt = runtimeRef.current;
@@ -1449,11 +1457,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       (actor) => actor.role === "commodore" && actor.commodoreId === commodoreId,
     );
     if (!targetActor) return;
+    const snap = getWorldStoreSnapshot();
+    const taskforceId = snap.activeRoundtableTaskforceId;
+    const nextReturnStack: readonly WorldDrawerReturnOrigin[] = taskforceId
+      ? [...snap.drawerReturnStack, { kind: "roundtable", taskforceId }]
+      : snap.drawerReturnStack;
     closeRoundtableMeeting();
     approachActorAndArrive(targetActor.id, {
       openMode: "chat",
       greet: "emote",
       impactSound: "select",
+      returnStack: nextReturnStack,
     });
   }, [approachActorAndArrive]);
 
@@ -1466,12 +1480,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       suspendTheWorld();
       return;
     }
+    const snap = getWorldStoreSnapshot();
+    const taskforceId = snap.activeRoundtableTaskforceId;
+    const nextReturnStack: readonly WorldDrawerReturnOrigin[] = taskforceId
+      ? [...snap.drawerReturnStack, { kind: "roundtable", taskforceId }]
+      : snap.drawerReturnStack;
     closeRoundtableMeeting();
     approachActorAndArrive(targetActor.id, {
       openMode: "goals",
       objectiveId,
       greet: "emote",
       impactSound: "select",
+      returnStack: nextReturnStack,
     });
   }, [approachActorAndArrive, deps]);
 
@@ -1684,7 +1704,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     selectDistrict(district.id);
   }, [clearPendingDiveArrival, deps, dismissFishCatch, showLandedFlightNav, showTravelingFlightNav]);
 
-  const handleWarpAndChat = useCallback((village: WorldVillageSpec, district?: WorldDistrictSpec) => {
+  const handleWarpAndChat = useCallback((
+    village: WorldVillageSpec,
+    district?: WorldDistrictSpec,
+    options?: { readonly returnStack?: readonly WorldDrawerReturnOrigin[] | undefined },
+  ) => {
     preferredInteractRef.current = null;
     clearPendingDiveArrival();
     dismissFishCatch();
@@ -1737,11 +1761,21 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           }
         },
         onOpenDrawer: () => {
-          openActorPanel(actorId, "chat", null);
+          openActorPanel(
+            actorId,
+            "chat",
+            null,
+            options?.returnStack ? { returnStack: options.returnStack } : undefined,
+          );
         },
       };
     } else {
-      openActorPanel(actorId, "chat", null);
+      openActorPanel(
+        actorId,
+        "chat",
+        null,
+        options?.returnStack ? { returnStack: options.returnStack } : undefined,
+      );
     }
   }, [clearPendingDiveArrival, deps, dismissFishCatch]);
 
@@ -2751,7 +2785,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, [store.lifecycle]);
 
-  const handleOpenUrgentActor = useCallback((actorId: string) => {
+  const handleOpenUrgentActor = useCallback((
+    actorId: string,
+    options?: { readonly returnStack?: readonly WorldDrawerReturnOrigin[] | undefined },
+  ) => {
     clearPendingDiveArrival();
     const snap = getWorldStoreSnapshot();
     if (snap.cinemaMode) setCinemaMode(false);
@@ -2799,9 +2836,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           ? (liveActor.rootObjectiveId ?? liveActor.objectiveId ?? null)
           : null;
       if (targetObjectiveId) {
-        openActorPanel(liveActor?.id ?? actorId, "goals", targetObjectiveId);
+        openActorPanel(
+          liveActor?.id ?? actorId,
+          "goals",
+          targetObjectiveId,
+          options?.returnStack ? { returnStack: options.returnStack } : undefined,
+        );
       } else {
-        openActorDialogue(liveActor?.id ?? actorId);
+        openActorPanel(
+          liveActor?.id ?? actorId,
+          "chat",
+          null,
+          options?.returnStack ? { returnStack: options.returnStack } : undefined,
+        );
       }
     };
 
@@ -3626,7 +3673,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [deps, handleDrilldownFromAdmiral]);
 
   const handleOpenTaskforceFromAdmiral = useCallback((taskforceId: string) => {
-    openRoundtableMeeting(taskforceId);
+    openRoundtableMeetingFromAdmiral(taskforceId);
   }, []);
 
   // 전역 키보드 단축키 (`use-world-shortcuts.ts`)
@@ -4342,7 +4389,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleTalkFromMailbox = useCallback((actorId: string) => {
     closeMailbox();
-    handleOpenUrgentActor(actorId);
+    handleOpenUrgentActor(actorId, { returnStack: [{ kind: "mailbox" }] });
   }, [handleOpenUrgentActor]);
 
   const handleDeployOperationFlag = useCallback((input: WorldOperationFlagDeployInput) => {
@@ -4508,13 +4555,45 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     });
   }, [approachActorAndArrive, deps]);
 
+  const captureDetailReturnScroll = useCallback((openerKey?: string | null): {
+    readonly scrollTop?: number | undefined;
+    readonly scrollContainerSelector?: string | undefined;
+  } => {
+    const root = rootRef.current;
+    if (!root || !openerKey) return {};
+    const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(openerKey)
+      : openerKey.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+    const openerEl = root.querySelector<HTMLElement>(`[data-world-detail-opener="${escaped}"]`);
+    let cursor: HTMLElement | null = openerEl?.parentElement ?? null;
+    while (cursor && cursor !== root) {
+      if (cursor.scrollHeight > cursor.clientHeight + 1) {
+        const scrollContainerSelector = cursor.classList.contains("the-world-qb-body")
+          ? ".the-world-qb-body"
+          : cursor.classList.contains("the-world-mailbox-body")
+            ? ".the-world-mailbox-body"
+            : cursor.classList.contains("the-world-panel-body")
+              ? ".the-world-panel-body"
+              : undefined;
+        return {
+          scrollTop: cursor.scrollTop,
+          ...(scrollContainerSelector ? { scrollContainerSelector } : {}),
+        };
+      }
+      cursor = cursor.parentElement;
+    }
+    return {};
+  }, []);
+
   const handleOpenDistrictOwnerInbox = useCallback<WorldSurfaceCommodoreInboxHandler>((request) => {
     playDistrictSelect();
+    const capturedScroll = captureDetailReturnScroll(request.openerKey);
     const onReturn = () => {
       if (request.openerKey || request.fallbackSelector) {
         setPendingDetailReturnFocus({
           openerKey: request.openerKey ?? "",
           fallbackSelector: request.fallbackSelector,
+          ...capturedScroll,
         });
       }
       enterTheWorld({ reducedMotion: deps.isReducedMotion() });
@@ -4529,7 +4608,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     deps.openCommodoreInConsole(request.commodoreId, request.pageId === "settings" ? { tab: "settings" } : undefined);
     suspendTheWorld();
-  }, [deps]);
+  }, [captureDetailReturnScroll, deps]);
 
   const handleFocusDistrictCommodore = useCallback((actorId: string) => {
     approachActorAndArrive(actorId, {
@@ -4553,6 +4632,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleOpenConsoleObjectiveDetail = useCallback<WorldSurfaceObjectiveDetailHandler>((request) => {
     playDistrictSelect();
     const shouldReturn = request.returnToWorld !== false;
+    const capturedScroll = shouldReturn ? captureDetailReturnScroll(request.openerKey) : {};
     if (shouldReturn && request.questBoardContext) {
       preserveQuestBoardReturnContext(request.questBoardContext);
     }
@@ -4562,6 +4642,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           setPendingDetailReturnFocus({
             openerKey: request.openerKey ?? "",
             fallbackSelector: request.fallbackSelector,
+            ...capturedScroll,
           });
         }
         enterTheWorld({ reducedMotion: deps.isReducedMotion() });
@@ -4581,7 +4662,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       deps.openObjectiveInConsole(request.commodoreId, request.objectiveId);
       suspendTheWorld();
     }
-  }, [deps]);
+  }, [captureDetailReturnScroll, deps]);
 
   const detailReturnFocusRafRef = useRef<number | null>(null);
   useEffect(() => {
@@ -4599,6 +4680,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     consumePendingDetailReturnFocus();
     if (detailReturnFocusRafRef.current !== null) {
       window.cancelAnimationFrame(detailReturnFocusRafRef.current);
+      detailReturnFocusRafRef.current = null;
     }
     const applyReturnFocus = (remainingRetries: number) => {
       detailReturnFocusRafRef.current = window.requestAnimationFrame(() => {
@@ -4615,20 +4697,50 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         if (!focusEl && target.fallbackSelector) {
           focusEl = root.querySelector<HTMLElement>(target.fallbackSelector);
         }
-        focusEl?.focus({ preventScroll: false });
-        if (remainingRetries > 0 && (!focusEl || document.activeElement !== focusEl)) {
+        let scroller: HTMLElement | null = null;
+        if (target.scrollContainerSelector) {
+          scroller = root.querySelector<HTMLElement>(target.scrollContainerSelector);
+        }
+        if (!scroller && focusEl) {
+          let cursor: HTMLElement | null = focusEl.parentElement;
+          while (cursor && cursor !== root) {
+            if (cursor.scrollHeight > cursor.clientHeight + 1) {
+              scroller = cursor;
+              break;
+            }
+            cursor = cursor.parentElement;
+          }
+        }
+        let scrollRestored = true;
+        if (scroller && typeof target.scrollTop === "number" && target.scrollTop > 0) {
+          const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          const desired = Math.min(target.scrollTop, maxScrollTop);
+          scroller.scrollTop = desired;
+          scrollRestored = maxScrollTop > 0 || remainingRetries === 0;
+        }
+        if (focusEl) {
+          let inView = false;
+          if (scroller && typeof target.scrollTop === "number" && target.scrollTop > 0) {
+            const sr = scroller.getBoundingClientRect();
+            const er = focusEl.getBoundingClientRect();
+            inView = er.top >= sr.top && er.bottom <= sr.bottom;
+          }
+          focusEl.focus({ preventScroll: inView });
+        }
+        if (remainingRetries > 0 && (!focusEl || document.activeElement !== focusEl || !scrollRestored)) {
           applyReturnFocus(remainingRetries - 1);
         }
       });
     };
-    applyReturnFocus(1);
-    return () => {
-      if (detailReturnFocusRafRef.current !== null) {
-        window.cancelAnimationFrame(detailReturnFocusRafRef.current);
-        detailReturnFocusRafRef.current = null;
-      }
-    };
+    applyReturnFocus(3);
   }, [deps, store.lifecycle, store.pendingDetailReturnFocus]);
+
+  useEffect(() => () => {
+    if (detailReturnFocusRafRef.current !== null) {
+      window.cancelAnimationFrame(detailReturnFocusRafRef.current);
+      detailReturnFocusRafRef.current = null;
+    }
+  }, []);
 
   const previousInteractionModeRef = useRef(store.interactionMode);
   useEffect(() => {
@@ -5261,7 +5373,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleChatVillageFromWarRoom = useCallback((village: WorldVillageSpec) => {
     closeWarRoom();
-    handleWarpAndChat(village);
+    handleWarpAndChat(village, undefined, { returnStack: [{ kind: "warRoom" }] });
   }, [handleWarpAndChat]);
 
   const handleOpenAdmiralCustomizer = useCallback(() => {

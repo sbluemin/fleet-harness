@@ -35,17 +35,23 @@ import {
   exitTheWorld,
   getWorldStoreSnapshot,
   openActorPanel,
+  openActorPanelFromAdmiral,
   openActorRadialMenu,
+  openAdmiralCommandRoom,
   openRoundtableMeeting,
+  openRoundtableMeetingFromAdmiral,
   openStandup,
   openWarRoom,
   closeWarRoom,
+  returnFromDrawerOrigin,
   selectDistrict,
+  setAdmiralActivityOpen,
   setFocusTimerOpen,
   setInspectedObjectiveId,
   setOverviewMode,
   setToolsMenuOpen,
   suspendTheWorld,
+  unloadTheWorld,
   useWorldStore,
 } from "../world-store.js";
 import { createTheWorldClient } from "../index.js";
@@ -2959,9 +2965,22 @@ describe("World drawer composer auto-focus contract", () => {
         .toEqual(["cmd-2"]);
       expect(mount.querySelector<HTMLDivElement>(".the-world-wr-ranking.is-ranking-mode")!.scrollTop).toBe(0);
 
-      // 3. Leaving The World (suspendTheWorld) resets War Room view state back to "all".
-      renderWarRoom(false, buildSnapshot(new Set(["cmd-1", "cmd-3"])));
+      // 3. Suspending The World (Console round-trip) preserves War Room open state & filter like Quest Board / Standup.
+      act(() => { openWarRoom(); });
       act(() => { suspendTheWorld(); });
+      expect(getWorldStoreSnapshot().warRoomOpen).toBe(true);
+      act(() => {
+        enterTheWorld({ reducedMotion: true });
+        vi.advanceTimersByTime(250);
+      });
+      renderWarRoom(true, buildSnapshot(new Set(["cmd-1", "cmd-3"])));
+      expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-war-room-commodore-filter-attention"]')!.getAttribute("aria-pressed")).toBe("true");
+      expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
+        .toEqual(["cmd-2"]);
+
+      // 4. Fully unloading The World (exit/sleep) resets War Room view state back to "all".
+      renderWarRoom(false, buildSnapshot(new Set(["cmd-1", "cmd-3"])));
+      act(() => { unloadTheWorld(); });
       act(() => {
         enterTheWorld({ reducedMotion: true });
         vi.advanceTimersByTime(250);
@@ -2971,6 +2990,38 @@ describe("World drawer composer auto-focus contract", () => {
       expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
         .toEqual(["cmd-1", "cmd-2", "cmd-3", "cmd-4"]);
       expect(mount.querySelector<HTMLDivElement>(".the-world-wr-ranking.is-ranking-mode")!.scrollTop).toBe(0);
+
+      // 5. Multi-step drawer return stack: Admiral(activity open) -> Roundtable -> Objective pops back step-by-step and restores activity panel.
+      act(() => {
+        openAdmiralCommandRoom({ openActivity: true });
+        openRoundtableMeetingFromAdmiral("tf-1");
+      });
+      expect(getWorldStoreSnapshot().drawerReturnStack).toEqual([{ kind: "admiral", activityOpen: true }]);
+      act(() => {
+        const prev = getWorldStoreSnapshot().drawerReturnStack;
+        openActorPanel("commodore:cmd-1", "goals", "obj-1", {
+          returnStack: [...prev, { kind: "roundtable", taskforceId: "tf-1" }],
+        });
+      });
+      expect(getWorldStoreSnapshot().drawerReturnStack.at(-1)).toEqual({ kind: "roundtable", taskforceId: "tf-1" });
+      expect(getWorldStoreSnapshot().admiralReturnAvailable).toBe(false);
+      act(() => { returnFromDrawerOrigin(); });
+      expect(getWorldStoreSnapshot().activeRoundtableTaskforceId).toBe("tf-1");
+      expect(getWorldStoreSnapshot().drawerReturnStack).toEqual([{ kind: "admiral", activityOpen: true }]);
+      act(() => { returnFromDrawerOrigin(); });
+      expect(getWorldStoreSnapshot().selectedActorId).toBe("admiral:player");
+      expect(getWorldStoreSnapshot().admiralActivityOpen).toBe(true);
+      expect(getWorldStoreSnapshot().drawerReturnStack).toEqual([]);
+
+      // Direct Admiral(activity open) -> Commodore -> return restores activity open state.
+      act(() => {
+        setAdmiralActivityOpen(true);
+        openActorPanelFromAdmiral("commodore:cmd-1", "chat", null);
+      });
+      expect(getWorldStoreSnapshot().admiralActivityOpen).toBe(false);
+      act(() => { returnFromDrawerOrigin(); });
+      expect(getWorldStoreSnapshot().selectedActorId).toBe("admiral:player");
+      expect(getWorldStoreSnapshot().admiralActivityOpen).toBe(true);
     } finally {
       vi.useRealTimers();
     }

@@ -854,9 +854,17 @@ export interface WorldCinemaStopItem {
   readonly status: WorldCinemaStopStatus;
 }
 
+export type WorldDrawerReturnOrigin =
+  | { readonly kind: "admiral"; readonly activityOpen: boolean }
+  | { readonly kind: "roundtable"; readonly taskforceId: string }
+  | { readonly kind: "warRoom" }
+  | { readonly kind: "mailbox" };
+
 export interface WorldDetailReturnFocus {
   readonly openerKey: string;
   readonly fallbackSelector?: string | undefined;
+  readonly scrollTop?: number | undefined;
+  readonly scrollContainerSelector?: string | undefined;
 }
 
 export interface WorldStoreSnapshot {
@@ -877,6 +885,8 @@ export interface WorldStoreSnapshot {
   readonly admiralActivityOpen: boolean;
   /** 제독 지휘실에서 위임 사령관·목표로 드릴다운했을 때 `← 제독 지휘실로 돌아가기` 서브바 표시 여부. */
   readonly admiralReturnAvailable: boolean;
+  /** 좌측 서랍(사령관·목표·원탁)에서 직전 출발지(지휘실·원탁·상황실·우체통)로 돌아가는 스택. */
+  readonly drawerReturnStack: readonly WorldDrawerReturnOrigin[];
   /** 내 캐릭터(`playerRig`)에서 대상 사령관 마을로 발사할 위임 빛줄기 신호. */
   readonly admiralDelegationBeam: WorldAdmiralDelegationBeamSignal | null;
   /** 대화 서랍(사령관·지휘관·단체방) 열림/전환/재선택마다 증가하는 입력 포커스 시퀀스. */
@@ -1010,6 +1020,13 @@ const STANDUP_RESET = {
   standupFocusedCommodoreId: null,
 } as const;
 
+const EMPTY_DRAWER_RETURN_STACK: readonly WorldDrawerReturnOrigin[] = Object.freeze([]);
+
+const DRAWER_RETURN_RESET = {
+  admiralReturnAvailable: false,
+  drawerReturnStack: EMPTY_DRAWER_RETURN_STACK,
+} as const;
+
 const ROUNDTABLE_MEETING_RESET = {
   activeRoundtableTaskforceId: null,
 } as const;
@@ -1054,7 +1071,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     interactionMode: "closed",
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    ...DRAWER_RETURN_RESET,
     admiralDelegationBeam: null,
     drawerFocusSeq: 0,
     sidebarFocusRequest: null,
@@ -2751,7 +2768,7 @@ export function closeAllWorldModals(): void {
     interactionMode: "closed",
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -3178,7 +3195,6 @@ export function cancelWorldEntryVeil(): void {
 export function suspendTheWorld(): void {
   const { bucket, server } = resolveBucket();
   if (bucket.disposed) return;
-  bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
   if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "suspended") return;
   clearBucketTransitionTimer(bucket);
   bucket.state = {
@@ -3187,7 +3203,6 @@ export function suspendTheWorld(): void {
     ...ENTRY_RESET,
     lifecycle: "suspended",
     resumeDive: false,
-    warRoomOpen: false,
     emoteWheelOpen: false,
     skyQuickMenu: null,
     districtContextMenu: null,
@@ -3218,6 +3233,7 @@ function closeWorldBucketImmediate(
     nearActorId: null,
     selectedActorId: null,
     interactionMode: "closed",
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     hoveredDistrictId: null,
     sharedTheaterArcId: null,
@@ -3294,6 +3310,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     resumeDive: false,
     interactionMode: "closed",
     selectedActorId: null,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     hoveredDistrictId: null,
     sharedTheaterArcId: null,
@@ -3416,8 +3433,10 @@ export function isAdmiralActorId(actorId: string | null | undefined): boolean {
 export function openAdmiralCommandRoom(options?: {
   readonly openActivity?: boolean | undefined;
   readonly preserveStandup?: boolean | undefined;
+  readonly returnStack?: readonly WorldDrawerReturnOrigin[] | undefined;
 }): void {
   const preserveStandup = options?.preserveStandup === true && storeRef.state.standupOpen;
+  const nextReturnStack = options?.returnStack ?? EMPTY_DRAWER_RETURN_STACK;
   storeRef.state = {
     ...storeRef.state,
     ...CLOSED_HUD_POPOVERS,
@@ -3426,6 +3445,7 @@ export function openAdmiralCommandRoom(options?: {
     inspectedObjectiveId: null,
     admiralActivityOpen: options?.openActivity ?? false,
     admiralReturnAvailable: false,
+    drawerReturnStack: nextReturnStack,
     drawerFocusSeq: storeRef.state.drawerFocusSeq + 1,
     selectedDistrictId: null,
     districtContextMenu: null,
@@ -3464,10 +3484,46 @@ export function openActorPanelFromAdmiral(
   mode: WorldActorPanelMode,
   objectiveId?: string | null,
 ): void {
-  openActorPanel(actorId, mode, objectiveId, { returnToAdmiral: true });
+  const activityOpen = storeRef.state.admiralActivityOpen;
+  openActorPanel(actorId, mode, objectiveId, {
+    returnStack: [{ kind: "admiral", activityOpen }],
+  });
+}
+
+export function openRoundtableMeetingFromAdmiral(taskforceId: string): void {
+  const activityOpen = storeRef.state.admiralActivityOpen;
+  openRoundtableMeeting(taskforceId, {
+    returnStack: [{ kind: "admiral", activityOpen }],
+  });
+}
+
+export function returnFromDrawerOrigin(): WorldDrawerReturnOrigin | null {
+  const stack = storeRef.state.drawerReturnStack;
+  const origin = stack.at(-1);
+  if (!origin) return null;
+  const remaining = stack.slice(0, -1);
+  switch (origin.kind) {
+    case "admiral":
+      openAdmiralCommandRoom({ openActivity: origin.activityOpen, returnStack: remaining });
+      return origin;
+    case "roundtable":
+      openRoundtableMeeting(origin.taskforceId, { returnStack: remaining });
+      return origin;
+    case "warRoom":
+      openWarRoom();
+      return origin;
+    case "mailbox":
+      openMailbox();
+      return origin;
+  }
 }
 
 export function returnToAdmiralCommandRoom(): void {
+  const top = storeRef.state.drawerReturnStack.at(-1);
+  if (top?.kind === "admiral") {
+    returnFromDrawerOrigin();
+    return;
+  }
   openAdmiralCommandRoom({ openActivity: false });
 }
 
@@ -3498,10 +3554,18 @@ export function openActorPanel(
   options?: {
     readonly preserveStandup?: boolean | undefined;
     readonly returnToAdmiral?: boolean | undefined;
+    readonly returnStack?: readonly WorldDrawerReturnOrigin[] | undefined;
   },
 ): void {
   const preserveStandup = options?.preserveStandup === true && storeRef.state.standupOpen;
   const isAdmiral = actorId === WORLD_ADMIRAL_ACTOR_ID;
+  const nextReturnStack: readonly WorldDrawerReturnOrigin[] = isAdmiral
+    ? EMPTY_DRAWER_RETURN_STACK
+    : options?.returnStack !== undefined
+      ? options.returnStack
+      : options?.returnToAdmiral === true
+        ? [{ kind: "admiral", activityOpen: storeRef.state.admiralActivityOpen }]
+        : EMPTY_DRAWER_RETURN_STACK;
   storeRef.state = {
     ...storeRef.state,
     ...CLOSED_HUD_POPOVERS,
@@ -3509,7 +3573,8 @@ export function openActorPanel(
     interactionMode: mode,
     inspectedObjectiveId: isAdmiral ? null : (objectiveId ?? null),
     admiralActivityOpen: isAdmiral ? storeRef.state.admiralActivityOpen : false,
-    admiralReturnAvailable: !isAdmiral && options?.returnToAdmiral === true,
+    admiralReturnAvailable: !isAdmiral && nextReturnStack.at(-1)?.kind === "admiral",
+    drawerReturnStack: nextReturnStack,
     drawerFocusSeq: storeRef.state.drawerFocusSeq + 1,
     selectedDistrictId: null,
     districtContextMenu: null,
@@ -3765,7 +3830,7 @@ export function openWarRoom(): void {
     interactionMode: "closed",
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -3859,7 +3924,7 @@ export function openGazette(): void {
     interactionMode: "closed",
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -3945,7 +4010,7 @@ export function setStampBookOpen(open: boolean): void {
     interactionMode: "closed",
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -4169,7 +4234,7 @@ export function openAdmiralCustomizer(options?: {
     interactionMode: "closed",
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -4261,6 +4326,7 @@ export function openStandup(focusedCommodoreId?: string | null): void {
     standupFocusedCommodoreId: focusedCommodoreId ?? storeRef.state.standupFocusedCommodoreId,
     interactionMode: "closed",
     selectedActorId: null,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -4442,7 +4508,7 @@ export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
     interactionMode: "closed",
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -4739,7 +4805,7 @@ export function closeActorInteraction(): void {
     selectedActorId: null,
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -5138,7 +5204,7 @@ export function setMailboxOpen(open: boolean): void {
     interactionMode: "closed",
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -5201,7 +5267,7 @@ export function setRoundtableOpen(open: boolean): void {
     interactionMode: "closed",
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    ...DRAWER_RETURN_RESET,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -5229,8 +5295,14 @@ export function closeRoundtable(): void {
   setRoundtableOpen(false);
 }
 
-export function openRoundtableMeeting(taskforceId: string): void {
+export function openRoundtableMeeting(
+  taskforceId: string,
+  options?: {
+    readonly returnStack?: readonly WorldDrawerReturnOrigin[] | undefined;
+  },
+): void {
   if (!taskforceId) return;
+  const nextReturnStack = options?.returnStack ?? EMPTY_DRAWER_RETURN_STACK;
   storeRef.state = {
     ...storeRef.state,
     ...CLOSED_HUD_POPOVERS,
@@ -5242,7 +5314,8 @@ export function openRoundtableMeeting(taskforceId: string): void {
     interactionMode: "closed",
     inspectedObjectiveId: null,
     admiralActivityOpen: false,
-    admiralReturnAvailable: false,
+    admiralReturnAvailable: nextReturnStack.at(-1)?.kind === "admiral",
+    drawerReturnStack: nextReturnStack,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -5267,6 +5340,7 @@ export function closeRoundtableMeeting(): void {
   storeRef.state = {
     ...storeRef.state,
     ...ROUNDTABLE_MEETING_RESET,
+    ...DRAWER_RETURN_RESET,
   };
   emit();
 }

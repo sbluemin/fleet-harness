@@ -1284,14 +1284,19 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                       type="button"
                       className="admiral-task-commodore-link"
                       onClick={() => {
-                        if (isEmbedded) onEmbeddedClose?.();
-                        else if (isDrawerViewport) closeAdmiralRailDrawer();
                         if (branch.targetKind === "taskforce" && branch.taskforceId) {
-                          if (nav?.openTaskforce) nav.openTaskforce(branch.taskforceId);
-                          else openTaskforce(branch.taskforceId);
+                          if (nav?.openTaskforce) {
+                            nav.openTaskforce(branch.taskforceId);
+                            return;
+                          }
+                          if (isEmbedded) onEmbeddedClose?.();
+                          else if (isDrawerViewport) closeAdmiralRailDrawer();
+                          openTaskforce(branch.taskforceId);
                         } else if (nav?.openCommodore) {
                           nav.openCommodore(branch.commodoreId);
                         } else {
+                          if (isEmbedded) onEmbeddedClose?.();
+                          else if (isDrawerViewport) closeAdmiralRailDrawer();
                           openCommodoreConversation(branch.commodoreId);
                         }
                       }}
