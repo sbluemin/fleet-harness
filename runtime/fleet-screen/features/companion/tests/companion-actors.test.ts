@@ -301,6 +301,61 @@ describe("desktop companion Admiral", () => {
     source.dispose();
   });
 
+  it("gathers everything waiting for the person from every server, once each and most urgent first", async () => {
+    const ask = (id: string) => ({ id, at: 5, reason: "", objectiveId: null, questions: [{ id: "q", text: `Question ${id}`, multiSelect: false, options: [] }] });
+    const held = (id: string) => ({
+      id, commodoreId: "c1", title: `Goal ${id}`, awaitingReview: true, personHolds: [{ target: "review", reason: "", at: 1 }],
+    });
+    const sockets = new Map<string, ReturnType<typeof createFakeCompanionEventsSocket>>();
+    const transport: CompanionHostTransport = {
+      async request(connectionId, path) {
+        if (path === "/api/v1/settings/global") return Response.json({ experiments: { admiral: connectionId !== "off-1" } });
+        if (path === "/api/v1/admiral/state") {
+          return Response.json({ star: { state: "idle" }, delegations: connectionId === "home-1"
+            ? [{ id: "d1", commodoreId: "c1", commodoreAlias: "Bori", status: "waiting_input", updatedAt: 1, openAsks: [ask("shared")] }]
+            : [{ id: "d2", commodoreId: "r1", commodoreAlias: "Lab", status: "waiting_input", updatedAt: 9, openAsks: [ask("far")] }] });
+        }
+        if (connectionId === "remote-1") return Response.json({ commodores: [] });
+        if (path === "/api/v1/commodore/list") return Response.json({ commodores: [{ commodoreId: "c1", alias: "Bori", label: "Bori" }] });
+        // The same question is on both the delegation and its Commodore.
+        if (path === "/api/v1/commodore/state") return Response.json({ state: { asks: [ask("shared"), ask("direct"), { ...ask("done"), settled: { at: 1 } }] } });
+        if (path === "/api/v1/objectives/state") return Response.json({ objectives: [held("g1")] });
+        return new Response("not found", { status: 404 });
+      },
+      async openEventsSocket(connectionId) {
+        const fake = createFakeCompanionEventsSocket();
+        sockets.set(connectionId, fake);
+        return fake.socket;
+      },
+    };
+    const source = createCompanionAdmiralSource({
+      homeConnectionId: "home-1",
+      connections: [
+        { id: "home-1", kind: "home", label: "Home" }, { id: "remote-1", kind: "remote", label: "Lab PC" }, { id: "off-1", kind: "remote", label: "Off" },
+      ],
+      transport,
+    });
+    const list = () => source.getNotices().map(({ connectionId, kind, id }) => `${connectionId} ${kind} ${id}`);
+    await vi.waitFor(() => expect(list()).toEqual([
+      "home-1 ask d1:shared", "home-1 ask c1:direct", "remote-1 ask d2:far", "home-1 review g1",
+    ]));
+    expect(source.getNotices().map(({ server }) => server)).toEqual([null, null, "Lab PC", null]);
+
+    const push = (event: string, data: unknown): void => sockets.get("home-1")!.push(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    push("approval:state", { requests: [
+      { id: "desc", type: "commodore.description", status: "pending", createdAt: 1, payload: { targetId: "c1" } },
+      { id: "use", type: "computer.use", status: "pending", createdAt: 9, expiresAt: Date.now() + 60_000, payload: { objectiveId: "g1" } },
+    ] });
+    expect(list().slice(0, 2)).toEqual(["home-1 approval use", "home-1 approval desc"]);
+    expect(source.getNotices()[0]!.title).toContain("Goal g1");
+    // Answered anywhere else, each one leaves on its own.
+    push("commodore", { op: "state", change: "asks", commodoreId: "c1", theaterIds: [], state: { alias: "Bori", asks: [ask("shared")] } });
+    push("objectives:objective", { op: "remove", commodoreId: "c1", objectiveId: "g1" });
+    push("approval:state", { requests: [] });
+    expect(list()).toEqual(["home-1 ask d1:shared", "remote-1 ask d2:far"]);
+    source.dispose();
+  });
+
   it("walks inside the safe area on its own only while idle, and keeps its place when the display shrinks", () => {
     const sim = createCompanionRoamSimulation(
       { x: 0, y: 0, width: 1920, height: 1080, scaleFactor: 1 },

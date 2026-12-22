@@ -14,7 +14,7 @@ import {
 import { createHarnessBridge, type HarnessBridgeController, type HarnessBridgeSnapshot } from "./bridge";
 import "./companion-harness.css";
 import { replayExternalPointerExit, replayPointerExit, type ReplayEventStep } from "./replay";
-import { createHarnessTransport, HARNESS_HOME_CONNECTION_ID, type HarnessTransportController } from "./transport";
+import { createHarnessTransport, HARNESS_HOME_CONNECTION_ID, type HarnessNotices, type HarnessTransportController } from "./transport";
 
 type BackgroundPreset = "dark-desktop" | "light-desktop" | "wallpaper-grid" | "high-contrast";
 
@@ -594,7 +594,7 @@ export function HarnessApp() {
           <ul className="companion-harness-log" data-testid="harness-selection-log">
             {bridgeSnapshot?.chatRequests.map((request, index) => (
               <li key={index}>
-                #{index + 1} {request.openMode ?? (isKo ? "몸" : "body")} · ask={String(request.openAsk)} @ {request.anchor.x},{request.anchor.y}
+                #{index + 1} {request.openMode ?? (isKo ? "몸" : "body")} · ask={String(request.openAsk)}{request.notice ? ` · ${request.connectionId}/${request.notice.kind}/${request.notice.id}` : ""} @ {request.anchor.x},{request.anchor.y}
               </li>
             ))}
           </ul>
@@ -665,6 +665,16 @@ export function HarnessApp() {
             >
               {isKo ? "채팅 닫기" : "Close Chat"}
             </button>
+            <select
+              data-testid="harness-notices"
+              aria-label={isKo ? "소식" : "Notices"}
+              defaultValue="none"
+              onChange={(event) => transportRef.current?.setNotices(event.target.value as HarnessNotices)}
+            >
+              <option value="none">{isKo ? "소식 없음" : "No notices"}</option>
+              <option value="direct">{isKo ? "직접 시킨 일만" : "Direct work only"}</option>
+              <option value="many">{isKo ? "소식 12건" : "12 notices"}</option>
+            </select>
             <button
               type="button"
               className="companion-harness-btn"

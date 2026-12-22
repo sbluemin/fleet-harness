@@ -18,6 +18,7 @@ import {
   type CompanionHostTransport,
   type CompanionMotionMode,
   type CompanionOverlayHostCallbacks,
+  type CompanionNotice,
   type CompanionOverlayMarker,
   type CompanionRenderPerfStats,
   type CompanionSavedPosition,
@@ -32,7 +33,8 @@ import {
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 import { formatCompanionShortcutLabel } from "../shared/shortcut-label.js";
-import { getCompanionT } from "./i18n.js";
+import { CompanionNoticeBadges, CompanionNoticeList } from "./companion-notice-view.js";
+import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
 
 const OVERLAY_MARKER_EDGE_MARGIN_PX = 8;
 const OVERLAY_MARKER_EDGE_ALIGN_ZONE_PX = 76;
@@ -40,10 +42,9 @@ const OVERLAY_MARKER_EDGE_RATIO_ZONE = 0.08;
 const OVERLAY_MARKER_HEAD_ANCHOR_OFFSET_PX = 14;
 const OVERLAY_MARKER_TOP_FLIP_ZONE_PX = 54;
 const OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE = 0.07;
-/** 이름표를 아래로 뒤집을 때 머리에서 발밑까지의 거리(제독 키 대비). */
-const OVERLAY_MARKER_BELOW_ACTOR_RATIO = 1.07;
 const OVERLAY_MARKER_ABOVE_MIN_TOP_PX = 26;
 const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
+const NOTICE_LIST_CLOSE_DELAY_MS = 180;
 const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 248;
 const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 280;
 const SUBMENU_ESTIMATED_WIDTH_PX = 248;
@@ -138,7 +139,7 @@ export interface CompanionOverlayMarkerLayout {
  * 정렬 축과 안전 여백을 계산한다.
  */
 export function computeOverlayMarkerLayout(
-  marker: Pick<CompanionOverlayMarker, "xRatio" | "yRatio" | "actorSizePx">,
+  marker: Pick<CompanionOverlayMarker, "xRatio" | "yRatio" | "footYRatio">,
   workArea: Pick<CompanionWorkArea, "width" | "height">,
 ): CompanionOverlayMarkerLayout {
   const width = Math.max(1, workArea.width);
@@ -167,7 +168,7 @@ export function computeOverlayMarkerLayout(
 
   const verticalStyle: CSSProperties = edgeY === "below"
     ? {
-        top: `clamp(${OVERLAY_MARKER_EDGE_MARGIN_PX}px, calc(${clampedYRatio * 100}% + ${Math.round(marker.actorSizePx * OVERLAY_MARKER_BELOW_ACTOR_RATIO)}px), calc(100% - ${OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX}px))`,
+        top: `clamp(${OVERLAY_MARKER_EDGE_MARGIN_PX}px, ${marker.footYRatio * 100}%, calc(100% - ${OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX}px))`,
       }
     : {
         top: `clamp(${OVERLAY_MARKER_ABOVE_MIN_TOP_PX}px, ${clampedYRatio * 100}%, calc(100% - ${OVERLAY_MARKER_EDGE_MARGIN_PX}px))`,
@@ -273,6 +274,18 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const [isHoveringActor, setIsHoveringActor] = useState(false);
   const [isDraggingActor, setIsDraggingActor] = useState(false);
   const [marker, setMarker] = useState<CompanionOverlayMarker | null>(null);
+  const [notices, setNotices] = useState<readonly CompanionNotice[]>([]);
+  /** 몸과 목록 사이의 빈틈을 지나는 동안 닫히지 않게 조금 늦게 닫는다. */
+  const [listOpen, setListOpen] = useState(false);
+  const markerHovered = marker?.isHovered === true;
+  useEffect(() => {
+    if (markerHovered) {
+      setListOpen(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setListOpen(false), NOTICE_LIST_CLOSE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [markerHovered]);
   const [contextMenu, setContextMenu] = useState<OverlayContextMenuState | null>(null);
   const [displaysOpen, setDisplaysOpen] = useState(false);
   const [submenuPos, setSubmenuPos] = useState<{ readonly leftPx: number; readonly topPx: number } | null>(null);
@@ -448,6 +461,10 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       locale: initial.locale,
       visible: initial.visible,
       onAdmiralChanged: runtime.syncAdmiral,
+      onNoticesChanged: (next) => {
+        runtime.setNotices(next);
+        setNotices(next);
+      },
       onAvatarFuzzChanged: runtime.setFuzz,
     });
     sourceRef.current = source;
@@ -666,7 +683,16 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     </button>
   );
   const markerLayout = marker ? computeOverlayMarkerLayout(marker, workArea) : null;
-  const askLabel = marker ? t("companion.questions", { count: marker.askCount }) : "";
+  const openNotice = (notice: CompanionNotice): void => {
+    closeContextMenu();
+    setListOpen(false);
+    runtimeRef.current?.setBadgeHovering(false);
+    runtimeRef.current?.openChat(notice);
+  };
+  const noticeHover = {
+    onPointerEnter: () => runtimeRef.current?.setBadgeHovering(true),
+    onPointerLeave: () => runtimeRef.current?.setBadgeHovering(false),
+  };
 
   return (
     <div
@@ -690,36 +716,32 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             data-companion-hovered={marker.isHovered ? "true" : "false"}
             data-edge-x={markerLayout.edgeX}
             data-edge-y={markerLayout.edgeY}
-            data-has-hat={marker.hasHat ? "true" : "false"}
             style={markerLayout.style}
           >
-            {marker.isHovered && (
+            {marker.isHovered && notices.length === 0 && (
               <span className="companion-overlay-nametag" data-companion-nametag="" aria-hidden="true">
                 <span className="companion-overlay-nametag-text">{marker.name}</span>
-                {marker.askCount > 0 && <span>{askLabel}</span>}
               </span>
             )}
-            {marker.askCount > 0 && (
-              <button
-                type="button"
-                className="companion-overlay-ask-badge"
-                data-companion-badge-button="ask"
-                aria-label={t("companion.openQuestions", { name: marker.name, questions: askLabel })}
-                onPointerEnter={() => runtimeRef.current?.setBadgeHovering(true)}
-                onPointerLeave={() => runtimeRef.current?.setBadgeHovering(false)}
-                onPointerDown={(event) => {
-                  if (event.button === 0) event.stopPropagation();
-                }}
-                onClick={() => {
-                  closeContextMenu();
-                  runtimeRef.current?.setBadgeHovering(false);
-                  runtimeRef.current?.openChat("ask");
-                }}
-              >
-                ?
-              </button>
+            {notices.length > 0 && (
+              <div {...noticeHover}>
+                <CompanionNoticeBadges notices={notices} actorSizePx={marker.actorSizePx} t={t} onOpen={openNotice} />
+              </div>
             )}
           </div>
+          {listOpen && notices.length > 0 && (
+            <div {...noticeHover}>
+              <CompanionNoticeList
+                notices={notices}
+                marker={marker}
+                workArea={workArea}
+                badgesBelow={markerLayout.edgeY === "below"}
+                locale={resolveCompanionLocale(locale)}
+                t={t}
+                onOpen={openNotice}
+              />
+            </div>
+          )}
         </div>
       )}
       {visible && contextMenu !== null && (
@@ -914,7 +936,7 @@ export function mountCompanionOverlay(
     if (pointer === null || !surface?.width || !surface.height) return false;
     const x = surface.left + (pointer.x * surface.width) / state.workArea.width;
     const y = surface.top + (pointer.y * surface.height) / state.workArea.height;
-    return [...container.querySelectorAll("[data-companion-badge-button]")].some((badge) => {
+    return [...container.querySelectorAll("[data-companion-hit]")].some((badge) => {
       const r = badge.getBoundingClientRect();
       return x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3;
     });

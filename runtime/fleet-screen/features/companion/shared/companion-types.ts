@@ -67,6 +67,26 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
 /** `plan`은 작전 입안을 고른 채 연다. */
 export type CompanionChatOpenMode = "chat" | "ask" | "plan";
 
+export type CompanionNoticeKind = "approval" | "ask" | "review";
+
+/** 채팅에서 바로 보여 줄 소식 하나. */
+export interface CompanionNoticeTarget {
+  readonly kind: CompanionNoticeKind;
+  readonly id: string;
+}
+
+/** 사람을 기다리는 일 하나. */
+export interface CompanionNotice extends CompanionNoticeTarget {
+  readonly connectionId: string;
+  /** 홈이 아닌 서버의 이름. */
+  readonly server: string | null;
+  readonly title: string;
+  readonly at: number;
+  readonly expiresAt?: number;
+  /** 실패나 오류. 기다리는 일과 색으로 구분한다. */
+  readonly tone?: "error";
+}
+
 /** 제독을 눌러 그 서버의 제독 채팅을 여는 요청. */
 export interface CompanionChatRequest {
   readonly connectionId: string;
@@ -75,6 +95,7 @@ export interface CompanionChatRequest {
   readonly openAsk: boolean;
   /** 배지나 메뉴로 무엇을 열지 골랐을 때만 있다. 몸을 누르면 비운다. */
   readonly openMode?: CompanionChatOpenMode | undefined;
+  readonly notice?: CompanionNoticeTarget | undefined;
 }
 
 export type CompanionAdmiralSpec = ReturnType<typeof projectWorldAdmiralActor> & {
@@ -99,9 +120,9 @@ export interface CompanionSavedPosition {
 export interface CompanionOverlayMarker {
   readonly name: string;
   readonly xRatio: number;
+  /** 모자와 구슬까지 포함한 머리 위. */
   readonly yRatio: number;
-  readonly askCount: number;
-  readonly hasHat: boolean;
+  readonly footYRatio: number;
   readonly actorSizePx: number;
   readonly isHovered: boolean;
 }

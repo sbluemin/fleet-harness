@@ -11,6 +11,9 @@ import {
   sanitizeAvatarFuzz,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { COMMODORE_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/types";
+import { APPROVAL_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
 import { parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 
 import type { SocketLike } from "../../../slots/index.js";
@@ -22,12 +25,14 @@ import {
   type WorldAdmiralChanges,
   type WorldAdmiralSnapshot,
 } from "../../the-world/shared/world-admiral-actor.js";
+import { compareCompanionNotices, createCompanionNoticeCollector, type CompanionNoticeCollector } from "./companion-notices.js";
 import { getCompanionT } from "./i18n.js";
 import {
   type CompanionAdmiralSpec,
   type CompanionConnectionDescriptor,
   type CompanionConnectionKind,
   type CompanionHostTransport,
+  type CompanionNotice,
 } from "../shared/companion-types.js";
 
 /**
@@ -42,6 +47,10 @@ const GLOBAL_SETTINGS_API_PATH = "/api/v1/settings/global";
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
 const RELAY_ERROR_HEADER = "x-fleet-relay-error";
+const NOTICE_EVENTS: ReadonlySet<string> = new Set([
+  ADMIRAL_CHANNEL, APPROVAL_CHANNEL, COMMODORE_CHANNEL, OBJECTIVE_CHANNEL,
+  "objective:archived", "objective:purged", "objective:restored",
+]);
 
 export interface CompanionAdmiralSourceOptions {
   readonly homeConnectionId: string | null;
@@ -52,6 +61,8 @@ export interface CompanionAdmiralSourceOptions {
   readonly setTimeoutImpl?: typeof globalThis.setTimeout | undefined;
   readonly clearTimeoutImpl?: typeof globalThis.clearTimeout | undefined;
   readonly onAdmiralChanged?: ((admiral: CompanionAdmiralSpec | null) => void) | undefined;
+  /** 제독이 켜진 모든 서버의 소식. 급한 순서다. */
+  readonly onNoticesChanged?: ((notices: readonly CompanionNotice[]) => void) | undefined;
   readonly onAvatarFuzzChanged?: ((fuzz: number) => void) | undefined;
 }
 
@@ -60,6 +71,7 @@ export interface CompanionAdmiralSource {
   getAdmiral(): CompanionAdmiralSpec | null;
   /** 홈의 설정과 첫 질문 스냅숏을 모두 받아 제독이 있는지, 질문이 있는지 확정됐는가. */
   isSettled(): boolean;
+  getNotices(): readonly CompanionNotice[];
   getAvatarFuzz(): number;
   setHomeConnectionId(connectionId: string | null): void;
   setConnections(connections: readonly CompanionConnectionDescriptor[] | undefined): void;
@@ -75,6 +87,7 @@ interface ConnectionBucket {
   descriptor: CompanionConnectionDescriptor;
   admiral: WorldAdmiralSnapshot | null | undefined;
   admiralChanges: WorldAdmiralChanges | undefined;
+  readonly notices: CompanionNoticeCollector;
   settingsFetchSeq: number;
   eventsSocket: SocketLike | null;
   eventsOpenSeq: number;
@@ -126,6 +139,8 @@ export function createCompanionAdmiralSource(
   const buckets = new Map<string, ConnectionBucket>();
   let connectionOrder: string[] = [];
   let currentAdmiral: CompanionAdmiralSpec | null = null;
+  let currentNotices: readonly CompanionNotice[] = [];
+  let noticesKey = "[]";
 
   const isBucketActive = (bucket: ConnectionBucket): boolean =>
     !disposed && buckets.get(bucket.descriptor.id) === bucket;
@@ -149,6 +164,7 @@ export function createCompanionAdmiralSource(
     if (!bucket.eventsSocket) return;
     const active = bucket.eventsSocket;
     bucket.eventsSocket = null;
+    bucket.notices.invalidate();
     active.onmessage = null;
     active.onclose = null;
     active.onerror = null;
@@ -170,6 +186,35 @@ export function createCompanionAdmiralSource(
         }
       : null;
     options.onAdmiralChanged?.(currentAdmiral);
+    emitNotices();
+  };
+
+  const emitNotices = (): void => {
+    const t = getCompanionT(locale);
+    const next: CompanionNotice[] = [];
+    for (const id of connectionOrder) {
+      const bucket = buckets.get(id);
+      if (!bucket?.admiral) continue;
+      const own = {
+        connectionId: id,
+        server: bucket === homeBucket() ? null : bucket.descriptor.label || id,
+      };
+      const items = bucket.notices.read();
+      for (const { subject, detail, ...item } of items) {
+        const label = subject === "ask" || subject === "review" ? "" : t(`companion.notice.${subject}`);
+        next.push({ ...item, ...own, title: [label, detail].filter(Boolean).join(" · ") || t(`companion.notice.kind.${item.kind}`) });
+      }
+      // 제독 자신의 오류처럼 목록에 없는 이유로 주의를 끌 때도 눌러서 볼 것이 있어야 한다.
+      if (items.length === 0 && bucket.admiral.star === "attention" && bucket.notices.isHydrated()) {
+        next.push({ ...own, kind: "review", tone: "error", id: "admiral", at: 0, title: t("companion.notice.admiral") });
+      }
+    }
+    next.sort(compareCompanionNotices);
+    const key = JSON.stringify(next);
+    if (key === noticesKey) return;
+    noticesKey = key;
+    currentNotices = next;
+    options.onNoticesChanged?.(next);
   };
 
   const emitAvatarFuzz = (nextFuzz: number): void => {
@@ -192,6 +237,8 @@ export function createCompanionAdmiralSource(
     }
     const changes: WorldAdmiralChanges = { questions: new Map(), fullState: false };
     bucket.admiralChanges = changes;
+    const applyNotices = bucket.notices.beginAdmiralState();
+    void bucket.notices.hydrate().then(() => { if (isBucketActive(bucket)) emitNotices(); });
     const isCurrent = (): boolean =>
       isBucketActive(bucket) && changes === bucket.admiralChanges && !changes.fullState;
     try {
@@ -223,6 +270,7 @@ export function createCompanionAdmiralSource(
       if (!isCurrent()) return;
       const mergedPayload = styleFromEndpoint !== undefined ? { ...payload, style: styleFromEndpoint } : payload;
       bucket.admiral = readWorldAdmiralSnapshot(mergedPayload, changes);
+      applyNotices(payload);
       emitAdmiral();
     } catch {
       // 상태 조회에 실패해도 활성 제독은 마지막 모습으로 유지한다.
@@ -285,9 +333,16 @@ export function createCompanionAdmiralSource(
       void fetchGlobalSettings(bucket);
       return;
     }
+    if (!NOTICE_EVENTS.has(name)) return;
+    let event: unknown;
+    try { event = JSON.parse(data); } catch { return; }
+    if (name === "objective:restored") {
+      bucket.notices.invalidate();
+      if (bucket.admiral) void bucket.notices.hydrate().then(() => { if (isBucketActive(bucket)) emitNotices(); });
+      return;
+    }
+    if (bucket.notices.handleEvent(name, event)) emitNotices();
     if (name === ADMIRAL_CHANNEL && bucket.admiral) {
-      let event: unknown;
-      try { event = JSON.parse(data); } catch { return; }
       const next = applyWorldAdmiralEvent(bucket.admiral, event, bucket.admiralChanges);
       if (next !== bucket.admiral) {
         bucket.admiral = next;
@@ -321,6 +376,7 @@ export function createCompanionAdmiralSource(
         const handleClose = (): void => {
           if (bucket.eventsSocket !== socket) return;
           bucket.eventsSocket = null;
+          bucket.notices.invalidate();
           socket.onmessage = null;
           socket.onclose = null;
           socket.onerror = null;
@@ -338,6 +394,19 @@ export function createCompanionAdmiralSource(
         scheduleReconnect(bucket);
       },
     );
+  };
+
+  const requestJson = async (connectionId: string, path: string, body: unknown): Promise<unknown> => {
+    try {
+      const response = await transport.request(connectionId, path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+      });
+      return response.ok && !response.headers.get(RELAY_ERROR_HEADER) ? await response.json() : null;
+    } catch {
+      return null;
+    }
   };
 
   const reconcileConnections = (): void => {
@@ -368,6 +437,7 @@ export function createCompanionAdmiralSource(
         descriptor,
         admiral: undefined,
         admiralChanges: undefined,
+        notices: createCompanionNoticeCollector((path, body) => requestJson(descriptor.id, path, body)),
         settingsFetchSeq: 0,
         eventsSocket: null,
         eventsOpenSeq: 0,
@@ -407,6 +477,10 @@ export function createCompanionAdmiralSource(
       return home === undefined || (home.admiral !== undefined && home.admiralChanges?.fullState !== false);
     },
 
+    getNotices() {
+      return currentNotices;
+    },
+
     getAvatarFuzz() {
       return avatarFuzz;
     },
@@ -426,7 +500,7 @@ export function createCompanionAdmiralSource(
     setLocale(nextLocale) {
       if (!nextLocale || nextLocale === locale) return;
       locale = nextLocale;
-      if (currentAdmiral) emitAdmiral();
+      emitAdmiral();
     },
 
     setVisible(nextVisible) {

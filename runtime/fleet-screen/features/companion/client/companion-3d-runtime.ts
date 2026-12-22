@@ -33,6 +33,7 @@ import type {
   CompanionBehaviorPreferences,
   CompanionChatOpenMode,
   CompanionChatRequest,
+  CompanionNotice,
   CompanionOverlayHostCallbacks,
   CompanionOverlayMarker,
   CompanionRendererInfoSnapshot,
@@ -157,7 +158,10 @@ export interface Companion3dRuntimeHandle {
   /** 채팅이 열려 있는지 알린다. */
   setSelected(selected: boolean): void;
   /** 제독의 자리를 기준으로 채팅을 연다. */
-  openChat(openMode: CompanionChatOpenMode): CompanionChatRequest | null;
+  /** 메뉴는 여는 방식을, 배지와 목록은 소식을 고른다. */
+  openChat(open: CompanionChatOpenMode | CompanionNotice): CompanionChatRequest | null;
+  /** 소식이 있으면 호버하지 않아도 머리 위 자리를 알린다. */
+  setNotices(notices: readonly CompanionNotice[]): void;
   handlePointerDown(clientX: number, clientY: number, pointerId?: number): boolean;
   handlePointerMove(clientX: number, clientY: number, pointerId?: number): boolean;
   handlePointerUp(clientX: number, clientY: number, pointerId?: number): CompanionChatRequest | null;
@@ -473,7 +477,8 @@ function createThreeCompanionRendererAdapter(
         });
         hasActiveTransition = rig.isHoverTransitioning();
 
-        const topHeightFactor = pose.spec.hat === "none" ? 1.28 : 1.44;
+        // 주의를 끄는 동안에는 머리 위에 빛나는 구슬이 뜬다. 배지가 구슬을 가리지 않는 높이다.
+        const topHeightFactor = pose.spec.admiralStarState === "attention" ? 1.94 : pose.spec.hat === "none" ? 1.38 : 1.62;
         centerScratch.set(worldPos.wx, worldPos.wy + scaledLiftY + 0.62 * actorScale, worldPos.wz).project(camera);
         topScratch.set(worldPos.wx, worldPos.wy + scaledLiftY + topHeightFactor * actorScale, worldPos.wz).project(camera);
         const hitY = (-centerScratch.y * 0.5 + 0.5) * height;
@@ -603,6 +608,7 @@ export function createCompanion3dRuntime(
   };
   let projectedHit: CompanionActorProjection | null = null;
   let lastMarkerKey = "";
+  let notices: readonly CompanionNotice[] = [];
 
   let pointerPassthrough = true;
   let lastPointerPos: { readonly x: number; readonly y: number } | null = null;
@@ -698,7 +704,7 @@ export function createCompanion3dRuntime(
     const pose = isEffectivelyVisible() ? simulation.getPose() : null;
     // 채팅이 열려 있으면 창이 이름을 보여 주므로 바탕화면 이름표는 띄우지 않는다.
     const isHovered = pose !== null && pose.isHovered && !pose.dragging && !pose.isSelected && !interactionLocked;
-    if (!pose || (!isHovered && pose.spec.askCount === 0)) {
+    if (!pose || (!isHovered && notices.length === 0)) {
       if (lastMarkerKey === "") return;
       lastMarkerKey = "";
       options.onOverlayMarkerChange(null);
@@ -712,8 +718,7 @@ export function createCompanion3dRuntime(
       name: pose.spec.name,
       xRatio: x / width,
       yRatio: y / height,
-      askCount: pose.spec.askCount,
-      hasHat: pose.spec.hat !== "none",
+      footYRatio: Math.round(Math.min(height, pose.y + pose.actorSizePx * 0.12)) / height,
       actorSizePx: pose.actorSizePx,
       isHovered,
     };
@@ -731,8 +736,8 @@ export function createCompanion3dRuntime(
   };
 
   const setHovered = (hovered: boolean): boolean => {
-    // 메뉴가 열려 있으면 커서가 메뉴로 옮겨 가도 제독은 그 자리에 선다.
-    if (!simulation.setHovered(hovered || interactionLocked)) return false;
+    // 메뉴나 배지·목록으로 커서가 옮겨 가도 제독은 그 자리에 선다.
+    if (!simulation.setHovered(hovered || interactionLocked || badgeHovering)) return false;
     dirty = true;
     emitOverlayMarker();
     return true;
@@ -745,7 +750,7 @@ export function createCompanion3dRuntime(
     return hit;
   };
 
-  const requestChat = (openMode?: CompanionChatOpenMode): CompanionChatRequest | null => {
+  const requestChat = (open?: CompanionChatOpenMode | CompanionNotice): CompanionChatRequest | null => {
     const pose = simulation.getPose();
     if (!pose) return null;
     if (simulation.setSelected(true)) {
@@ -753,15 +758,19 @@ export function createCompanion3dRuntime(
       ensureFrameScheduled();
     }
     const hit = resolveHit(pose);
+    const notice = typeof open === "object" ? open : undefined;
+    const openMode = notice ? notice.kind === "ask" ? "ask" : "chat" : open as CompanionChatOpenMode | undefined;
     const request: CompanionChatRequest = {
-      connectionId: pose.spec.connectionId,
+      connectionId: notice?.connectionId ?? pose.spec.connectionId,
       anchor: {
         x: Math.max(0, Math.min(simulation.workArea.width, Math.round(hit.hitX))),
         y: Math.max(0, Math.min(simulation.workArea.height, Math.round(hit.hitY))),
         actorSize: pose.actorSizePx,
       },
-      openAsk: openMode === "ask" || (openMode === undefined && pose.spec.askCount > 0),
+      openAsk: openMode === "ask" || (openMode === undefined
+        && notices.some((item) => item.kind === "ask" && item.connectionId === pose.spec.connectionId)),
       ...(openMode !== undefined ? { openMode } : {}),
+      ...(notice ? { notice: { kind: notice.kind, id: notice.id } } : {}),
     };
     options.callbacks?.onOpenChat?.(request);
     return request;
@@ -1278,8 +1287,14 @@ export function createCompanion3dRuntime(
       ensureFrameScheduled();
     },
 
-    openChat(openMode) {
-      return disposed ? null : requestChat(openMode);
+    openChat(open) {
+      return disposed ? null : requestChat(open);
+    },
+
+    setNotices(next) {
+      if (disposed) return;
+      notices = next;
+      emitOverlayMarker();
     },
 
     handlePointerDown(clientX, clientY, pointerId) {
@@ -1458,11 +1473,13 @@ export function createCompanion3dRuntime(
       if (disposed || badgeHovering === hovering) return;
       badgeHovering = hovering;
       if (hovering) {
+        if (setHovered(true)) ensureFrameScheduled();
         setPassthrough(false);
       } else if (!activeGesture && !interactionLocked) {
         if (lastPointerPos !== null && isEffectivelyVisible()) {
           updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
         } else {
+          setHovered(false);
           setPassthrough(true);
         }
       }
