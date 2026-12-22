@@ -164,6 +164,8 @@ interface CompanionUiSnapshot {
   readonly connectionId: string | null;
   readonly openAsk: boolean;
   readonly openPlan: boolean;
+  /** 제독이나 단축키로 열어 바로 말을 걸 때다. 소식이나 메뉴로 고른 것이 있으면 거짓이다. */
+  readonly openComposer: boolean;
   /** 아직 보여 주지 않은 소식. */
   readonly notice: CompanionChatNotice | null;
   readonly selectionNonce: number;
@@ -197,6 +199,7 @@ function createCompanionUiStore(theme: CompanionChatTheme, locale: CompanionChat
     connectionId: null,
     openAsk: false,
     openPlan: false,
+    openComposer: false,
     notice: null,
     selectionNonce: 0,
     leaveStageNonce: 0,
@@ -233,6 +236,7 @@ function createCompanionUiStore(theme: CompanionChatTheme, locale: CompanionChat
         openAsk: next.open && !notice && next.openAsk === true,
         notice: repeated ? snapshot.notice : notice ? { kind: notice.kind, id: notice.id } : null,
         openPlan: next.open && next.openMode === "plan",
+        openComposer: next.open && !next.openMode && !notice,
         // 같은 대상을 다시 눌러도 질문으로 다시 옮겨 가도록 여는 횟수를 센다.
         selectionNonce: snapshot.selectionNonce + (next.open ? 1 : 0),
         leaveStageNonce: snapshot.leaveStageNonce + (planning && leavesStage(next) ? 1 : 0),
@@ -617,6 +621,7 @@ function CompanionChatApp({
                 locale={locale}
                 askNonce={ui.openAsk ? ui.selectionNonce : 0}
                 planNonce={ui.openPlan ? ui.selectionNonce : 0}
+                composerNonce={ui.openComposer ? ui.selectionNonce : 0}
                 leaveStageNonce={ui.leaveStageNonce}
                 notice={ui.notice}
                 onNoticeShown={forgetNotice}
@@ -646,6 +651,7 @@ function CompanionServerBody({
   locale,
   askNonce,
   planNonce,
+  composerNonce,
   leaveStageNonce,
   notice,
   onNoticeShown,
@@ -657,6 +663,7 @@ function CompanionServerBody({
   readonly locale: CompanionChatLocale;
   readonly askNonce: number;
   readonly planNonce: number;
+  readonly composerNonce: number;
   readonly leaveStageNonce: number;
   readonly notice: CompanionChatNotice | null;
   readonly onNoticeShown: () => void;
@@ -714,7 +721,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} leaveStageNonce={leaveStageNonce} notice={notice} onNoticeShown={onNoticeShown} server={store} events={events} navigation={navigation} />;
+  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} composerNonce={composerNonce} leaveStageNonce={leaveStageNonce} notice={notice} onNoticeShown={onNoticeShown} server={store} events={events} navigation={navigation} />;
 }
 
 /**

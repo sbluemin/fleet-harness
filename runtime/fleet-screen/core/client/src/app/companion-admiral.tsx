@@ -13,6 +13,7 @@ import {
   closeAdmiralRailDrawer,
   enterAdmiralPlanning,
   focusAdmiralAsk,
+  focusAdmiralComposer,
   loadAdmiralState,
   openAdmiralConversation,
   openAdmiralDelegationInRail,
@@ -57,6 +58,8 @@ export interface CompanionAdmiralChatProps {
   readonly navigation: AdmiralNavigationOverrides;
   readonly askNonce: number;
   readonly planNonce: number;
+  /** 바로 말을 걸려고 열 때마다 바뀐다. 0이면 소식이나 메뉴로 열었다. */
+  readonly composerNonce: number;
   /** 알림이나 배지로 대화를 열 때마다 바뀐다. 입안 무대가 떠 있으면 대화로 돌아온다. */
   readonly leaveStageNonce: number;
   /** 아직 보여 주지 않은 소식. 보여 주면 `onNoticeShown`으로 비운다. */
@@ -72,6 +75,7 @@ function CompanionAdmiralStageContent({
   navigation,
   askNonce,
   planNonce,
+  composerNonce,
   leaveStageNonce,
   notice,
   onNoticeShown,
@@ -180,6 +184,31 @@ function CompanionAdmiralStageContent({
     // 닫혀 있던 동안 입안이 생겼거나 끝났을 수 있어 새로 읽은 뒤에 고른다.
     void loadAdmiralState(language).then(() => enterAdmiralPlanning());
   }, [language, planNonce, ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (composerNonce) focusAdmiralComposer();
+    // 입력창은 전에 초점을 받은 적이 있으면 뜨면서 다시 초점을 갖는다. 소식으로 고른 카드에서 빼앗지 않게 한다.
+    else if (!planNonce && document.activeElement?.matches('[data-testid="admiral-composer-input"]')) {
+      (document.activeElement as HTMLElement).blur();
+    }
+  }, [askNonce, composerNonce, leaveStageNonce, planNonce, ready]);
+
+  useEffect(() => {
+    if (!ready || !composerNonce || !askNonce) return undefined;
+    // 말을 걸려고 열어도 기다리던 질문은 펼쳐지며 초점을 갖는다. 그때 한 번만 입력창으로 돌려준다.
+    const done = new AbortController();
+    const listen = { capture: true, signal: done.signal };
+    document.addEventListener("focusin", (event) => {
+      if (!(event.target instanceof Element) || !event.target.matches('[data-testid="admiral-decision-card"]')) return;
+      done.abort();
+      focusAdmiralComposer();
+    }, listen);
+    // 사람이 직접 옮긴 초점은 되돌리지 않는다.
+    document.addEventListener("pointerdown", () => done.abort(), listen);
+    document.addEventListener("keydown", (event) => { if (event.key === "Tab") done.abort(); }, listen);
+    return () => done.abort();
+  }, [askNonce, composerNonce, ready]);
 
   useEffect(() => {
     if (enabled && snap.state?.star.state === "complete") void acknowledgeAdmiral();

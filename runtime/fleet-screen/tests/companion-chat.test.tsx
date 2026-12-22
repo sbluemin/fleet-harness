@@ -17,6 +17,7 @@ import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome
 import {
   mountCompanionChat,
   type CompanionChatHandle,
+  type CompanionChatTarget,
 } from "../core/client/src/app/companion-chat.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
@@ -274,6 +275,61 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await flushUi();
     expect(root.textContent).not.toContain("Remote report");
     expect(home.requestedPaths.some(({ path }) => path.startsWith("/api/v1/admiral/"))).toBe(false);
+  });
+
+  it("is ready to type in when a person opens it, and leaves the focus alone when a notice does", async () => {
+    const asks = [{ id: "ask", reason: "Review", questions: [{ id: "choice", text: "Proceed?", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] }] }];
+    let openAsks: typeof asks = [];
+    const home = createFakeServerConnection({
+      id: "home", kind: "home", label: "Home", status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
+            tasks: [], routines: [], activity: [], commodores: [],
+            delegations: [{
+              id: "branch", taskId: "task", commodoreId: COMMODORE_B, commodoreAlias: "Beta", request: "Report",
+              status: "working", objectives: [], openAsks,
+            }],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+    const target = { open: true, connectionId: "home" };
+    act(() => {
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onClose: vi.fn(), onOpenMainWindow: vi.fn() });
+    });
+    const focused = () => document.activeElement?.getAttribute("data-testid");
+    const reopen = async (next: Partial<CompanionChatTarget>) => {
+      act(() => handle!.setTarget({ ...target, open: false }));
+      await flushUi();
+      act(() => handle!.setTarget({ ...target, ...next }));
+      if (openAsks.length > 0) {
+        await vi.waitFor(async () => {
+          await flushUi(20);
+          expect(root.querySelector('[data-testid="admiral-decision-toggle"]')?.getAttribute("aria-expanded")).toBe("true");
+        });
+      }
+      await flushUi(120);
+    };
+    await vi.waitFor(async () => { await flushUi(20); expect(focused()).toBe("admiral-composer-input"); });
+
+    // A waiting question opens too, but the person came to talk.
+    openAsks = asks;
+    await reopen({ openAsk: true });
+    expect(focused()).toBe("admiral-composer-input");
+
+    await reopen({ openMode: "ask", notice: { kind: "ask", id: "branch:ask", seq: 1 } });
+    expect(focused()).toBe("admiral-decision-card");
+    // A notice that has already ended has no card to show. The message box still does not take the focus.
+    openAsks = [];
+    await reopen({ openMode: "chat", notice: { kind: "review", id: "gone", seq: 2 } });
+    expect(focused()).not.toBe("admiral-composer-input");
   });
 
   it("keeps a plan open against Escape and returns to the chat when a notice is opened", async () => {
