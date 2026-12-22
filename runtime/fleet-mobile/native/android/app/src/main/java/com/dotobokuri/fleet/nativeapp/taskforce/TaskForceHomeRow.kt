@@ -62,7 +62,7 @@ internal fun TaskForceHomeRow(
       memberIds = summary.members,
       avatarLooks = avatarLooks,
       memberName = memberName,
-      judgingIds = summary.judging.toSet(),
+      judgingIds = if (summary.chainPaused) emptySet() else summary.judging.toSet(),
       size = 40.dp,
       ringColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background,
     )
@@ -80,6 +80,17 @@ internal fun TaskForceHomeRow(
         if (showSelectedDot && selected) {
           Spacer(Modifier.width(6.dp))
           Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+        }
+        if (summary.unread > 0) {
+          Spacer(Modifier.width(6.dp))
+          Text(
+            text = summary.unread.toString(),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+              .padding(horizontal = 7.dp, vertical = 2.dp)
+              .semantics { contentDescription = strings.unread(summary.unread) },
+          )
         }
         if (timeLabel.isNotBlank()) {
           Spacer(Modifier.width(8.dp))

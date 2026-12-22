@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -80,8 +79,13 @@ struct TaskForceRoomView: View {
 
   @State private var leaving = false
   @State private var detailsSheetTab: DetailsTab?
-  @State private var showMentionPicker = false
+  @StateObject private var editor = ReferenceEditorState()
+  @State private var jump: TaskForceJump?
   @State private var isNearBottom = true
+  @State private var expanded = Set<Int>()
+  @State private var highlight: Int?
+  @State private var positions = TaskForcePositions.Value()
+  @State private var positioned = false
   @State private var scrollAnchorSeq: Int?
   @State private var scrollToBottomToken: UInt64 = 0
   @Environment(\.chatFiles) private var chatFiles
@@ -117,7 +121,7 @@ struct TaskForceRoomView: View {
     .onChange(of: viewModel.isVisible) { _, visible in
       if !visible {
         detailsSheetTab = nil
-        showMentionPicker = false
+        editor.dismiss()
         previewImage = nil
         chatFile = nil
       }
@@ -166,7 +170,7 @@ struct TaskForceRoomView: View {
   }
 
   func handleBackAction() {
-    if showMentionPicker { showMentionPicker = false; return }
+    if editor.token != nil { editor.dismiss(); return }
     if detailsSheetTab != nil { detailsSheetTab = nil; return }
     guard useOwnTransition && !isSplit else { onClose(); return }
     guard !leaving else { return }
@@ -191,23 +195,26 @@ struct TaskForceRoomView: View {
   }
 
   // Full bleed (6272638ac taskforce.css): the ledger runs behind the floating header
-  // up through the status bar, and fades cleanly above the recipient-chip & composer dock
-  // so scrolled text never bleeds behind the chip row.
+  // up through the status bar and fades above the composer.
   private var roomContent: some View {
     ledgerArea
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .mobileHomeFloatingHeader(veil: ConversationCanvas.color) { headerBar }
+      .mobileHomeFloatingHeader(veil: ConversationCanvas.color) {
+        headerBar.taskForcePosition { .init(header: $0.maxY) }
+      }
       .safeAreaInset(edge: .bottom, spacing: 0) {
         TaskForceComposerView(
           viewModel: viewModel,
           memberNames: memberNames,
           avatarBook: avatarBook,
           strings: strings,
-          showMentionPicker: $showMentionPicker,
+          editor: editor,
+          jumpToUnread: { jump = TaskForceJump(seq: nil) },
           onDidSend: { scrollToBottomToken &+= 1 }
         )
         .frame(maxWidth: columnMaxWidth)
         .frame(maxWidth: .infinity)
+        .taskForcePosition { .init(dock: $0.minY) }
         .background(
           ConversationCanvas.color
             .ignoresSafeArea(.container, edges: .bottom)
@@ -229,6 +236,26 @@ struct TaskForceRoomView: View {
             }
         )
       }
+      .onPreferenceChange(TaskForcePositions.self) { next in
+        positions = next
+        observeViewport(next)
+      }
+      .onChange(of: scenePhase) { _, _ in observeViewport(positions) }
+      .onChange(of: detailsSheetTab) { _, _ in observeViewport(positions) }
+      .onChange(of: positioned) { _, _ in observeViewport(positions) }
+  }
+
+  private func observeViewport(_ frames: TaskForcePositions.Value) {
+    guard positioned, scenePhase == .active, detailsSheetTab == nil, previewImage == nil, !leaving,
+          let top = frames.header, let bottom = frames.dock, bottom > top else { return }
+    let near = frames.bottom.map { $0 <= bottom + 40 } ?? false
+    if near != isNearBottom { isNearBottom = near }
+    viewModel.followingLatest = near
+    if let last = frames.replies.compactMap({ seq, frame in
+      frame.maxY > top && frame.minY < bottom ? seq : nil
+    }).max() {
+      viewModel.markVisible(through: last)
+    }
   }
 
   private var headerBar: some View {
@@ -320,21 +347,16 @@ struct TaskForceRoomView: View {
               Text(strings.emptyRoom).fleetFont(.subheadline).foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity).padding(.vertical, 36)
             } else {
-              ForEach(viewModel.entries, id: \.seq) { entry in
-                entryRow(entry).id(entry.seq)
+              ForEach(TaskForceTimelineRow.rows(entries: viewModel.entries, folds: viewModel.folds,
+                                                expanded: expanded, boundary: viewModel.boundarySeq)) { row in
+                timelineRow(row).id(row.id)
               }
             }
-
             if let pending = viewModel.pendingSend {
-              pendingBubble(pending).id("pending-\(pending.clientSendId.uuidString)")
+              pendingBubble(pending).id("pending-\(pending.id)")
             }
-            if !viewModel.judging.isEmpty {
-              judgingCapsule.id("judging-capsule")
-            }
-
             Color.clear.frame(height: 1).id("bottom-anchor")
-              .onAppear { isNearBottom = true }
-              .onDisappear { isNearBottom = false }
+              .taskForcePosition { .init(bottom: $0.maxY) }
           }
           .frame(maxWidth: columnMaxWidth)
           .frame(maxWidth: .infinity)
@@ -344,12 +366,43 @@ struct TaskForceRoomView: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .accessibilityLabel(strings.logAccessibilityLabel)
-        .onChange(of: viewModel.entries.count) { oldCount, newCount in
-          if let anchor = scrollAnchorSeq {
+        .task(id: viewModel.isLoaded) {
+          guard viewModel.isLoaded else { return }
+          if viewModel.unreadCount > 0, await viewModel.loadFirstUnread() != nil {
+            await Task.yield()
+            proxy.scrollTo("unread", anchor: .top)
+          } else {
+            scrollToBottom(proxy: proxy, animated: false)
+          }
+          try? await Task.sleep(for: .milliseconds(100))
+          guard !Task.isCancelled else { return }
+          positioned = true
+        }
+        .task(id: jump) {
+          guard let request = jump else { return }
+          let target: Int?
+          if let seq = request.seq {
+            await viewModel.loadThrough(seq)
+            target = seq
+          } else {
+            target = await viewModel.loadFirstUnread()
+          }
+          guard let seq = target, viewModel.bySeq[seq] != nil, !Task.isCancelled else { return }
+          if let group = viewModel.folds.foldedEntryToTarget[seq] { expanded.insert(group) }
+          try? await Task.sleep(for: .milliseconds(40))
+          guard !Task.isCancelled else { return }
+          proxy.scrollTo("entry-\(seq)", anchor: .center)
+          highlight = seq
+          try? await Task.sleep(for: .milliseconds(1100))
+          if !Task.isCancelled { highlight = nil }
+        }
+        .onChange(of: viewModel.entries.last?.seq) { _, _ in
+          if positioned && isNearBottom { scrollToBottom(proxy: proxy, animated: true) }
+        }
+        .onChange(of: viewModel.isLoadingOlder) { _, loading in
+          if !loading, let anchor = scrollAnchorSeq {
             scrollAnchorSeq = nil
-            proxy.scrollTo(anchor, anchor: .top)
-          } else if newCount > oldCount && (oldCount == 0 || isNearBottom) {
-            scrollToBottom(proxy: proxy, animated: oldCount > 0)
+            proxy.scrollTo("entry-\(anchor)", anchor: .top)
           }
         }
         .onChange(of: scrollToBottomToken) { _, _ in
@@ -406,8 +459,76 @@ struct TaskForceRoomView: View {
   }
 
   @ViewBuilder
+  private func timelineRow(_ row: TaskForceTimelineRow) -> some View {
+    switch row {
+    case .entry(let entry):
+      entryRow(entry)
+        .background(Color.accentColor.opacity(highlight == entry.seq ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 18))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: highlight)
+        .taskForcePosition { frame in
+          isCountableTaskforceReply(entry) ? .init(replies: [entry.seq: frame]) : .init()
+        }
+    case .fold(let target):
+      let replies = viewModel.folds.groupsByTargetSeq[target] ?? []
+      let authors = replies.compactMap(\.commodoreId).reduce(into: [String]()) {
+        if !$0.contains($1) { $0.append($1) }
+      }
+      let open = expanded.contains(target)
+      Button {
+        if open { expanded.remove(target) } else { expanded.insert(target) }
+      } label: {
+        HStack(spacing: 6) {
+          Text(strings.fold(count: replies.count, expanded: open, authors: authors.map(disambiguatedName).joined(separator: ", ")))
+            .fleetFont(.caption1, weight: .medium).lineLimit(2)
+          Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2)
+        }
+        .foregroundStyle(FleetPalette.secondary)
+        .frame(maxWidth: .infinity, minHeight: 40)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("taskforceFold:\(target)")
+    case .boundary:
+      HStack(spacing: 10) {
+        Rectangle().frame(height: 0.5)
+        Text(strings.boundary).fleetFont(.caption1, weight: .semibold).fixedSize()
+        Rectangle().frame(height: 0.5)
+      }
+      .foregroundStyle(Color.accentColor)
+    }
+  }
+
+  private func referenceButton(_ seq: Int, replaces: Bool) -> some View {
+    Button { jump = TaskForceJump(seq: seq) } label: {
+      Text(strings.reference(seq, text: viewModel.bySeq[seq]?.text, replaces: replaces))
+        .fleetFont(.caption1, weight: .medium)
+        .foregroundStyle(replaces ? accent.ink.opacity(0.8) : FleetPalette.secondary)
+        .lineLimit(1).padding(.vertical, 4).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("taskforceSource:\(seq)")
+  }
+
+  @ViewBuilder
+  private func personBody(_ text: String, mentions: [String]) -> some View {
+    let references = mentions.map { id in
+      ComposerCandidate(id: id, name: resolveName(id), label: disambiguatedName(id))
+    }
+    let document = ComposerDocument.message(text, references: references)
+    if document.chips.isEmpty {
+      Text(verbatim: text).font(.system(size: scaledMessageSize))
+        .lineSpacing(scaledMessageSize * 0.25).foregroundStyle(accent.ink).textSelection(.enabled)
+    } else {
+      ReferenceTextView(document: .constant(document), candidates: references,
+                        avatar: { id in AnyView(TaskForceMemberAvatar(commodoreId: id, avatarBook: avatarBook, size: 16)) },
+                        fontSize: scaledMessageSize, foreground: UIColor(accent.ink))
+    }
+  }
+
+  @ViewBuilder
   private func entryRow(_ entry: TaskForceEntry) -> some View {
     switch entry.kind {
+    case "system" where entry.code == "topic-changed": TaskForceTopicChange(entry: entry, strings: strings)
     case "system": systemEntryRow(entry)
     case "person": personEntryRow(entry)
     default: commodoreEntryRow(entry)
@@ -431,27 +552,8 @@ struct TaskForceRoomView: View {
       Spacer(minLength: 48)
       VStack(alignment: .trailing, spacing: 4) {
         VStack(alignment: .leading, spacing: 6) {
-          if !entry.mentions.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-              HStack(spacing: 6) {
-                ForEach(entry.mentions, id: \.self) { targetId in
-                  Text("@\(disambiguatedName(targetId))")
-                    .fleetFont(.caption2, weight: .medium)
-                    .foregroundStyle(accent.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(accent.ink.opacity(0.14), in: Capsule())
-                }
-              }
-            }
-          }
-          if !entry.text.isEmpty {
-            Text(verbatim: entry.text)
-              .font(.system(size: scaledMessageSize))
-              .lineSpacing(scaledMessageSize * 0.25)
-              .foregroundStyle(accent.ink)
-              .textSelection(.enabled)
-          }
+          if let target = entry.supersedes { referenceButton(target, replaces: true) }
+          if !entry.text.isEmpty { personBody(entry.text, mentions: entry.mentions) }
           if !entry.images.isEmpty {
             taskForceEntryImages(entry, foreground: accent.ink)
           }
@@ -483,72 +585,88 @@ struct TaskForceRoomView: View {
 
   private func commodoreEntryRow(_ entry: TaskForceEntry) -> some View {
     let speakerId = entry.commodoreId ?? ""
-    let speakerName = speakerId.isEmpty ? strings.commodoreFallback : disambiguatedName(speakerId)
+    let admiral = entry.kind == "admiral"
+    let speakerName = admiral ? strings.admiral : disambiguatedName(speakerId)
     return HStack(alignment: .top, spacing: 10) {
-      if !speakerId.isEmpty {
+      if admiral {
+        Image(systemName: "star.fill").font(.system(size: 18, weight: .bold))
+          .foregroundStyle(.orange).frame(width: 30, height: 30)
+          .background(Color.orange.opacity(0.12), in: Circle())
+      } else if !speakerId.isEmpty {
         TaskForceMemberAvatar(commodoreId: speakerId, avatarBook: avatarBook, size: 30)
       }
       VStack(alignment: .leading, spacing: 5) {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Text(speakerName).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.text)
+          Text(speakerName).fleetFont(.caption1, weight: .semibold).foregroundStyle(admiral ? FleetPalette.warn : FleetPalette.text)
           let clock = strings.clockTime(ms: entry.at)
           if !clock.isEmpty {
             Text(clock).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary).monospacedDigit()
           }
         }
-        if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          // 사령관 대화와 같은 공통 마크다운 렌더러(제목·목록·표·코드·OpenUI·이미지·링크 포트)를 쓴다.
-          let entryPorts = OpenUIPorts(
-            canOpen: { raw in
-              guard !speakerId.isEmpty, onOpenObjective != nil,
-                    case .objective(let objectiveId) = ConversationOpenUITarget.parse(raw) else { return false }
-              return ownsObjective?(speakerId, objectiveId)
-                ?? entry.actions.contains(where: { $0.objectiveId == objectiveId })
-            },
-            open: { raw in
-              guard !speakerId.isEmpty,
-                    case .objective(let objectiveId) = ConversationOpenUITarget.parse(raw) else { return }
-              let allowed = ownsObjective?(speakerId, objectiveId)
-                ?? entry.actions.contains(where: { $0.objectiveId == objectiveId })
-              guard allowed else { return }
-              onOpenObjective?(speakerId, objectiveId)
-            },
-            resolveObjective: { objectiveId in
-              if let resolved = resolveObjective?(speakerId, objectiveId) {
-                return resolved
+        VStack(alignment: .leading, spacing: 6) {
+          if let source = replySourceSeq(entry) { referenceButton(source, replaces: false) }
+          if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // 사령관 대화와 같은 공통 마크다운 렌더러(제목·목록·표·코드·OpenUI·이미지·링크 포트)를 쓴다.
+            let entryPorts = OpenUIPorts(
+              canOpen: { raw in
+                guard !speakerId.isEmpty, onOpenObjective != nil,
+                      case .objective(let objectiveId) = ConversationOpenUITarget.parse(raw) else { return false }
+                return ownsObjective?(speakerId, objectiveId)
+                  ?? entry.actions.contains(where: { $0.objectiveId == objectiveId })
+              },
+              open: { raw in
+                guard !speakerId.isEmpty,
+                      case .objective(let objectiveId) = ConversationOpenUITarget.parse(raw) else { return }
+                let allowed = ownsObjective?(speakerId, objectiveId)
+                  ?? entry.actions.contains(where: { $0.objectiveId == objectiveId })
+                guard allowed else { return }
+                onOpenObjective?(speakerId, objectiveId)
+              },
+              resolveObjective: { objectiveId in
+                if let resolved = resolveObjective?(speakerId, objectiveId) {
+                  return resolved
+                }
+                guard let action = entry.actions.first(where: { $0.objectiveId == objectiveId }),
+                      !action.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                return ObjectiveLinkPreview(title: action.title)
+              },
+              imageLoader: viewModel.markdownImageLoader,
+              openFile: entry.kind == "commodore" ? chatFiles?.opener(
+                for: speakerId, members: { viewModel.currentMemberIds }, selection: $chatFile
+              ) : nil
+            )
+            FleetMessageBodyView(
+              raw: entry.text, isStreaming: false, openui: true, isKorean: strings.isKorean,
+              fontSize: scaledMessageSize, foreground: agentInk, ports: entryPorts
+            )
+          }
+          if !entry.images.isEmpty { taskForceEntryImages(entry, foreground: .secondary) }
+          if shouldShowTaskforceRecipients(entry, members: members) {
+            Divider()
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 12) {
+                ForEach(entry.mentions, id: \.self) { id in
+                  HStack(spacing: 4) {
+                    TaskForceMemberAvatar(commodoreId: id, avatarBook: avatarBook, size: 16)
+                    Text(disambiguatedName(id)).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary)
+                  }
+                }
               }
-              guard let action = entry.actions.first(where: { $0.objectiveId == objectiveId }),
-                    !action.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-              return ObjectiveLinkPreview(title: action.title)
-            },
-            imageLoader: viewModel.markdownImageLoader,
-            openFile: entry.kind == "commodore" ? chatFiles?.opener(
-              for: speakerId, members: { viewModel.currentMemberIds }, selection: $chatFile
-            ) : nil
-          )
-          FleetMessageBodyView(
-            raw: entry.text, isStreaming: false, openui: true, isKorean: strings.isKorean,
-            fontSize: scaledMessageSize, foreground: agentInk, ports: entryPorts
-          )
-          .padding(.horizontal, 16)
-          .padding(.vertical, 13)
-          .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
-          .contextMenu {
-            Button {
-              UIPasteboard.general.string = entry.text
-            } label: {
+            }
+            .scrollBounceBehavior(.basedOnSize)
+          }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+        .contextMenu {
+          if !entry.text.isEmpty {
+            Button { UIPasteboard.general.string = entry.text } label: {
               Label(strings.copyAction, systemImage: "doc.on.doc")
             }
           }
-          .frame(maxWidth: 680, alignment: .leading)
         }
-        if !entry.images.isEmpty {
-          taskForceEntryImages(entry, foreground: .secondary)
-        }
-        let others = Set(members).subtracting([speakerId])
-        if !entry.mentions.isEmpty && Set(entry.mentions) != others {
-          recipientTag(entry.mentions, trailing: false)
-        }
+        .frame(maxWidth: 680, alignment: .leading)
         ForEach(Array(entry.actions.enumerated()), id: \.offset) { _, action in
           Button {
             if !speakerId.isEmpty { onOpenObjective?(speakerId, action.objectiveId) }
@@ -575,25 +693,12 @@ struct TaskForceRoomView: View {
     }
   }
 
-  private func recipientTag(_ ids: [String], trailing: Bool) -> some View {
-    let names = ids.map { "@\(disambiguatedName($0))" }.joined(separator: ", ")
-    return HStack(spacing: 4) {
-      if trailing { Spacer(minLength: 0) }
-      Text("→ \(names)").fleetFont(.caption2, weight: .medium).foregroundStyle(FleetPalette.secondary).lineLimit(2)
-      if !trailing { Spacer(minLength: 0) }
-    }
-  }
-
   private func pendingBubble(_ pending: TaskForceRoomViewModel.PendingSend) -> some View {
     HStack(spacing: 0) {
       Spacer(minLength: 48)
       VStack(alignment: .trailing, spacing: 4) {
-        if !pending.mentions.isEmpty { recipientTag(pending.mentions, trailing: true) }
         HStack(spacing: 8) {
-          Text(verbatim: pending.text)
-            .font(.system(size: scaledMessageSize))
-            .lineSpacing(scaledMessageSize * 0.25)
-            .foregroundStyle(accent.ink)
+          personBody(pending.text, mentions: pending.mentions)
           ProgressView().controlSize(.mini).tint(accent.ink)
         }
         .padding(.horizontal, 16)
@@ -602,24 +707,6 @@ struct TaskForceRoomView: View {
       }
       .frame(maxWidth: 680, alignment: .trailing)
     }
-  }
-
-  private var judgingCapsule: some View {
-    HStack(spacing: 8) {
-      if reduceMotion {
-        Image(systemName: "ellipsis.circle").font(.footnote).foregroundStyle(FleetPalette.secondary)
-      } else {
-        ProgressView().controlSize(.small)
-      }
-      Text(strings.judgingLabel(names: viewModel.judging.map(disambiguatedName)))
-        .fleetFont(.caption1, weight: .medium)
-        .foregroundStyle(FleetPalette.secondary)
-        .lineLimit(2)
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 6)
-    .background(.ultraThinMaterial, in: Capsule())
-    .accessibilityIdentifier("taskforceJudgingCapsule")
   }
 
   private func taskForceEntryImages(_ entry: TaskForceEntry, foreground: Color) -> some View {
@@ -654,370 +741,6 @@ struct TaskForceRoomView: View {
 private struct SheetTabItem: Identifiable {
   let tab: TaskForceRoomView.DetailsTab
   var id: String { tab.rawValue }
-}
-
-struct TaskForceComposerView: View {
-  @ObservedObject var viewModel: TaskForceRoomViewModel
-  let memberNames: [String: String]
-  let avatarBook: [String: MongleLook]
-  let strings: TaskForceStrings
-  @Binding var showMentionPicker: Bool
-  let onDidSend: () -> Void
-
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  @State private var expandFailedOriginal = false
-  @State private var pickedPhotoItems: [PhotosPickerItem] = []
-  @State private var commitToken: UInt64 = 0
-
-  private var members: [String] { viewModel.currentMemberIds }
-  private var accent: ConversationAccent { ConversationAccent(tone: nil, dark: colorScheme == .dark) }
-  private var capsuleBackground: Color {
-    FleetPalette.capsule
-      .opacity(colorScheme == .dark ? 0.92 : 0.94)
-  }
-  private var capsuleBorder: Color {
-    FleetPalette.capsuleRim
-  }
-
-  private func disambiguatedName(_ id: String) -> String {
-    TaskForceStrings.disambiguatedLabel(
-      for: id, memberIds: members, directory: memberNames, fallback: strings.commodoreFallback
-    )
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      if let failed = viewModel.failedSend {
-        failedBanner(failed)
-      } else if let errorText = currentErrorText {
-        HStack(alignment: .top, spacing: 6) {
-          Image(systemName: "exclamationmark.circle.fill").font(.footnote).foregroundStyle(FleetPalette.coral)
-          Text(errorText).fleetFont(.footnote).foregroundStyle(FleetPalette.coral).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 4)
-        .accessibilityIdentifier("taskforceSendError")
-      }
-
-      if !viewModel.canSendPermission {
-        Text(strings.readOnlyHint)
-          .fleetFont(.footnote)
-          .foregroundStyle(FleetPalette.secondary)
-          .frame(maxWidth: .infinity, alignment: .center)
-          .padding(.vertical, 10)
-          .padding(.horizontal, 14)
-          .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
-      } else {
-        if showMentionPicker { mentionPickerList }
-        recipientChipBar
-        inputRow
-      }
-    }
-    .padding(.horizontal, 16)
-    .padding(.top, 6)
-    .padding(.bottom, 6)
-  }
-
-  private var currentErrorText: String? {
-    guard let error = viewModel.sendError else { return nil }
-    switch error {
-    case .staleRecipients(let ids): return strings.staleRecipientBlocked(names: ids.map(disambiguatedName))
-    case .uncertain: return strings.unconfirmedSend
-    case .failed, .invalid: return strings.sendFailedPreserved
-    case .readOnly: return strings.readOnlyHint
-    case .unavailable: return strings.unavailableRoom
-    }
-  }
-
-  private func failedBanner(_ failed: TaskForceRoomViewModel.FailedSend) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack {
-        Text(failed.uncertain ? strings.unconfirmedSend : strings.sendFailedPreserved)
-          .fleetFont(.footnote).foregroundStyle(FleetPalette.coral)
-        Spacer(minLength: 8)
-        Button(expandFailedOriginal ? strings.close : strings.viewOriginal) {
-          expandFailedOriginal.toggle()
-        }
-        .fleetFont(.footnote, weight: .medium)
-      }
-      if expandFailedOriginal {
-        Text(verbatim: failed.text)
-          .fleetFont(.footnote).textSelection(.enabled).padding(8)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(MobileHomePalette.hairline, lineWidth: 1))
-        HStack(spacing: 12) {
-          Button(strings.sendAgain) {
-            expandFailedOriginal = false
-            Task { await viewModel.retryFailedSend(); onDidSend() }
-          }
-          .fleetFont(.footnote, weight: .semibold)
-          .disabled(viewModel.pendingSend != nil)
-          Button(strings.discardOriginal, role: .destructive) {
-            expandFailedOriginal = false
-            viewModel.discardFailedSend()
-          }
-          .fleetFont(.footnote)
-        }
-      }
-    }
-    .padding(.horizontal, 4)
-  }
-
-  private var recipientChipBar: some View {
-    let staleSet = Set(viewModel.staleMentionIds)
-    return ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 6) {
-        Button { showMentionPicker.toggle() } label: {
-          HStack(spacing: 4) {
-            Text("@").fleetFont(.caption1, weight: .semibold)
-            Text(strings.recipients).fleetFont(.caption1, weight: .medium)
-          }
-          .foregroundStyle(FleetPalette.text)
-          .padding(.horizontal, 10)
-          .padding(.vertical, 5)
-          .background(
-            showMentionPicker ? MobileHomePalette.selectedRowFill : MobileHomePalette.elevatedSurface,
-            in: Capsule()
-          )
-          .overlay(
-            Capsule()
-              .strokeBorder(showMentionPicker ? MobileHomePalette.strongHairline : MobileHomePalette.hairline, lineWidth: 1)
-          )
-        }
-        .buttonStyle(.plain)
-        .disabled(members.isEmpty || viewModel.pendingSend != nil)
-        .accessibilityLabel(strings.mentionPickerTitle)
-        .accessibilityIdentifier("taskforceMentionButton")
-
-        if viewModel.selectedMentionIds.isEmpty {
-          Text(strings.allRecipients)
-            .fleetFont(.caption1)
-            .foregroundStyle(FleetPalette.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(MobileHomePalette.elevatedSurface, in: Capsule())
-            .overlay(Capsule().strokeBorder(MobileHomePalette.hairline, lineWidth: 1))
-        } else {
-          ForEach(viewModel.selectedMentionIds, id: \.self) { id in
-            let isStale = staleSet.contains(id)
-            Button { viewModel.removeMention(id: id) } label: {
-              HStack(spacing: 4) {
-                Text("@\(disambiguatedName(id))").fleetFont(.caption1, weight: .medium)
-                if isStale { Text("(\(strings.departedBadge))").fleetFont(.caption2, weight: .semibold) }
-                Image(systemName: "xmark").font(.caption2)
-              }
-              .foregroundStyle(isStale ? FleetPalette.coral : Color.primary)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 5)
-              .background(
-                isStale ? FleetPalette.coral.opacity(0.14) : MobileHomePalette.elevatedSurface,
-                in: Capsule()
-              )
-              .overlay(
-                Capsule()
-                  .strokeBorder(isStale ? FleetPalette.coral.opacity(0.35) : MobileHomePalette.strongHairline, lineWidth: 1)
-              )
-            }
-            .buttonStyle(.plain)
-          }
-          Button(strings.clearRecipients) { viewModel.clearMentions() }
-            .fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
-        }
-      }
-      .padding(.horizontal, 2)
-    }
-  }
-
-  private var mentionPickerList: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack {
-        Text(strings.mentionPickerTitle).fleetFont(.caption1, weight: .semibold)
-        Spacer()
-        Button(strings.close) { showMentionPicker = false }.fleetFont(.caption1)
-      }
-      Text(strings.mentionPickerHint).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary)
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
-          ForEach(members, id: \.self) { id in
-            let selected = viewModel.selectedMentionIds.contains(id)
-            Button { viewModel.toggleMention(id: id) } label: {
-              HStack(spacing: 6) {
-                TaskForceMemberAvatar(commodoreId: id, avatarBook: avatarBook, size: 22)
-                Text(disambiguatedName(id))
-                  .fleetFont(.footnote, weight: selected ? .semibold : .regular).foregroundStyle(FleetPalette.text)
-                if selected {
-                  Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(FleetPalette.text)
-                }
-              }
-              .padding(.horizontal, 10).padding(.vertical, 6)
-              .background(
-                selected ? MobileHomePalette.selectedRowFill : MobileHomePalette.subtleFill,
-                in: Capsule()
-              )
-              .overlay(
-                Capsule()
-                  .strokeBorder(selected ? MobileHomePalette.strongHairline : MobileHomePalette.hairline, lineWidth: 1)
-              )
-            }
-            .buttonStyle(.plain)
-          }
-        }
-      }
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 10)
-    .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 16, style: .continuous)
-        .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-    )
-  }
-
-  private var inputRow: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      if let imgErr = viewModel.imageError, !imgErr.isEmpty {
-        Text(imgErr)
-          .fleetFont(.caption1)
-          .foregroundStyle(FleetPalette.coral)
-          .padding(.horizontal, 4)
-          .accessibilityIdentifier("taskforceImageError")
-      }
-      if !viewModel.draftImages.isEmpty {
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 8) {
-            ForEach(viewModel.draftImages) { item in
-              ZStack(alignment: .topTrailing) {
-                if let uiImage = UIImage(data: item.data) {
-                  Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 56, height: 56)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                } else {
-                  RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(FleetPalette.panel)
-                    .frame(width: 56, height: 56)
-                    .overlay(Image(systemName: "photo").foregroundStyle(FleetPalette.secondary))
-                }
-                Button {
-                  viewModel.removeDraftImage(id: item.id)
-                } label: {
-                  Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.white, Color.black.opacity(0.65))
-                }
-                .offset(x: 4, y: -4)
-                .accessibilityLabel(FleetAppLanguage.isKorean ? "이미지 제거" : "Remove image")
-              }
-            }
-          }
-          .padding(.horizontal, 2)
-          .padding(.top, 4)
-        }
-        .accessibilityIdentifier("taskforceDraftImagesStrip")
-      }
-
-      let remaining = max(0, AttachmentLimits.default.maxCount - viewModel.draftImages.count)
-      let canAttach = viewModel.canSendPermission && remaining > 0 && viewModel.pendingSend == nil
-      let isArmed = viewModel.canSubmitDraft
-
-      HStack(alignment: .bottom, spacing: 6) {
-        if viewModel.canSendPermission {
-          PhotosPicker(
-            selection: $pickedPhotoItems,
-            maxSelectionCount: max(1, remaining),
-            matching: .images
-          ) {
-            Image(systemName: "photo.badge.plus")
-              .font(.system(size: 18, weight: .medium))
-              .foregroundStyle(canAttach ? Color.primary : Color.secondary.opacity(0.5))
-              .frame(minWidth: 44, minHeight: 44)
-              .contentShape(Rectangle())
-          }
-          .disabled(!canAttach)
-          .accessibilityLabel(AttachmentStrings(isKorean: FleetAppLanguage.isKorean).addImageLabel)
-          .accessibilityIdentifier("taskforceAttachButton")
-        }
-
-        ConversationComposerInput(
-          text: $viewModel.draftText,
-          placeholder: strings.composerPlaceholder(memberNames: members.map(disambiguatedName)),
-          commitToken: commitToken,
-          isEditable: viewModel.canSendPermission,
-          accessibilityLabel: strings.composerAccessibilityLabel,
-          inputAccessibilityIdentifier: "taskforceComposerField",
-          dismissAccessibilityIdentifier: "taskforceDismissKeyboard",
-          placeholderLineLimit: 1,
-          onSend: { finalized in
-            viewModel.draftText = finalized
-            guard viewModel.canSubmitDraft else { return }
-            showMentionPicker = false
-            Task { await viewModel.send(); onDidSend() }
-          }
-        )
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
-
-        Button {
-          commitToken &+= 1
-        } label: {
-          ZStack {
-            Circle()
-              .fill(accent.button)
-              .frame(width: 34, height: 34)
-            if viewModel.pendingSend != nil {
-              ProgressView()
-                .controlSize(.small)
-                .tint(accent.icon)
-            } else {
-              Image(systemName: "arrow.up")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(accent.icon)
-            }
-          }
-          .opacity(isArmed || viewModel.pendingSend != nil ? 1 : 0.5)
-          .animation(reduceMotion ? .easeOut(duration: 0.06) : .spring(duration: 0.22, bounce: 0.0), value: isArmed)
-          .frame(minWidth: 44, minHeight: 44)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isArmed)
-        .accessibilityLabel(strings.send)
-        .accessibilityIdentifier("taskforceSendButton")
-      }
-      .padding(.leading, viewModel.canSendPermission ? 4 : 14)
-      .padding(.trailing, 2)
-      .padding(.vertical, 2)
-      .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
-    }
-    .onChange(of: pickedPhotoItems) { _, newItems in
-      guard !newItems.isEmpty else { return }
-      let itemsToLoad = newItems
-      let expectedRoomId = viewModel.roomId
-      pickedPhotoItems = []
-      Task {
-        var loaded: [(data: Data, fileName: String?)] = []
-        for item in itemsToLoad {
-          if let data = try? await item.loadTransferable(type: Data.self) {
-            loaded.append((data: data, fileName: nil))
-          }
-        }
-        await MainActor.run {
-          guard viewModel.roomId == expectedRoomId,
-                viewModel.isVisible,
-                !viewModel.isUnavailable else { return }
-          viewModel.addDraftImages(loaded)
-        }
-      }
-    }
-    .onChange(of: viewModel.roomId) { _, _ in
-      pickedPhotoItems = []
-    }
-  }
 }
 
 struct TaskForceDetailsSheet: View {

@@ -1,6 +1,8 @@
 package com.dotobokuri.fleet.nativeapp.ui
 
 import android.app.Application
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceCursors
+import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceMemory
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -92,6 +94,23 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   )
 
   val uiState: StateFlow<FleetUiState> = coordinator.uiState
+  private var taskForceLogin: Pair<ConsoleSessionHandle, TaskForceMemory>? = null
+
+  internal fun taskForceMemory(session: ConsoleSessionHandle): TaskForceMemory {
+    taskForceLogin?.takeIf { it.first === session }?.let { return it.second }
+    taskForceLogin?.second?.clearDrafts()
+    val prefs = TaskForceCursors.preferences(getApplication(), session.activeConsoleId)
+    val memory = TaskForceMemory(TaskForceCursors(prefs), viewModelScope)
+    taskForceLogin = session to memory
+    session.onInvalidate {
+      viewModelScope.launch {
+        memory.clearDrafts()
+        if (taskForceLogin?.first === session) taskForceLogin = null
+      }
+    }
+    return memory
+  }
+
   // Keep the draft and any in-flight send through Activity recreation, scoped to this exact login.
   private var admiral: AdmiralStore? = null
   internal fun bindAdmiral(session: ConsoleSessionHandle, strings: AttachmentStrings): AdmiralStore {
@@ -266,7 +285,11 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
 
   fun renameConsole(id: String, newLabel: String): Boolean = coordinator.renameConsole(id, newLabel)
 
-  fun forgetConsole(id: String): Boolean = coordinator.forgetConsole(id)
+  fun forgetConsole(id: String): Boolean {
+    if (!coordinator.forgetConsole(id)) return false
+    TaskForceCursors.preferences(getApplication(), id).edit().clear().apply()
+    return true
+  }
 
   fun startRepair(id: String) = coordinator.startRepair(id)
 

@@ -1,8 +1,66 @@
 import Foundation
 
+struct TaskForceSpeaker: Equatable, Sendable, Decodable {
+  let kind: String
+  let commodoreId: String?
+  let code: String?
+}
+
+struct TaskForceCounts: Equatable, Sendable, Decodable {
+  var person: Int = 0
+  var commodore: Int = 0
+}
+
+struct TaskForceChain: Equatable, Sendable, Decodable {
+  struct Pause: Equatable, Sendable, Decodable {
+    let seq: Int
+    let targets: [String]
+  }
+  let count: Int
+  let limit: Int?
+  let paused: Bool
+  let pause: Pause?
+}
+
+struct TaskForceOutcome: Equatable, Sendable, Decodable {
+  enum Kind: String, Sendable, Decodable { case spoke, silent, failed }
+  let outcome: Kind
+  let at: Int
+}
+
+struct TaskForceJudging: Equatable, Sendable, Decodable {
+  let taskforceId: String?
+  let judging: [String]
+  let reviewing: [String]
+  let outcomes: [String: TaskForceOutcome]
+  let at: Int
+
+  init(taskforceId: String? = nil, judging: [String], reviewing: [String]? = nil,
+       outcomes: [String: TaskForceOutcome] = [:], at: Int) {
+    self.taskforceId = taskforceId
+    self.judging = judging
+    self.reviewing = reviewing?.filter(Set(judging).contains) ?? judging
+    self.outcomes = outcomes
+    self.at = at
+  }
+
+  private enum Key: CodingKey { case taskforceId, judging, reviewing, outcomes, at }
+  init(from decoder: Decoder) throws {
+    let row = try decoder.container(keyedBy: Key.self)
+    try self.init(taskforceId: row.decodeIfPresent(String.self, forKey: .taskforceId),
+                  judging: row.decode([String].self, forKey: .judging),
+                  reviewing: row.decodeIfPresent([String].self, forKey: .reviewing),
+                  outcomes: row.decodeIfPresent([String: TaskForceOutcome].self, forKey: .outcomes) ?? [:],
+                  at: row.decode(Int.self, forKey: .at))
+    guard validIDs(judging), at >= 0 else { throw TaskForceFailure.invalid }
+  }
+}
+
 struct TaskForcePreview: Equatable, Sendable, Decodable {
   let at: Int
   let text: String
+  var seq: Int?
+  var speaker: TaskForceSpeaker?
 }
 
 struct TaskForceSummary: Identifiable, Equatable, Sendable {
@@ -14,6 +72,30 @@ struct TaskForceSummary: Identifiable, Equatable, Sendable {
   var lastSeq: Int
   var judging: [String]
   var preview: TaskForcePreview?
+  var counts = TaskForceCounts()
+  var chainPaused = false
+  var chain: TaskForceChain?
+  var status: TaskForceJudging?
+  var unreadCount = 0
+
+  mutating func applyStatus(_ update: TaskForceJudging) {
+    guard update.at >= (status?.at ?? -1) else { return }
+    status = update
+    judging = chainPaused ? [] : update.judging
+  }
+
+  mutating func append(_ entry: TaskForceEntry) {
+    guard entry.seq >= lastSeq else { return }
+    if entry.seq > lastSeq {
+      if isCountableTaskforceReply(entry) { counts.commodore += 1 }
+      if entry.kind == "person" { counts.person += 1 }
+    }
+    lastSeq = entry.seq
+    guard (entry.kind != "system" && !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      || (entry.code == "created" && preview == nil) else { return }
+    preview = TaskForcePreview(at: entry.at, text: entry.text, seq: entry.seq,
+      speaker: TaskForceSpeaker(kind: entry.kind, commodoreId: entry.commodoreId, code: entry.code))
+  }
 }
 
 struct TaskForceAction: Equatable, Sendable, Decodable {
@@ -61,6 +143,12 @@ struct TaskForceEntry: Identifiable, Equatable, Sendable {
   let mentions: [String]
   let actions: [TaskForceAction]
   let images: [TaskForceLedgerImage]
+  let replyTo: Int?
+  let respondingTo: Int?
+  let supersedes: Int?
+  let previousTopic: String?
+  let deferred: Bool?
+  let admiralDelegationId: String?
   var imageNames: [String] { images.map(\.name) }
   var id: Int { seq }
 
@@ -74,7 +162,13 @@ struct TaskForceEntry: Identifiable, Equatable, Sendable {
     mentions: [String],
     actions: [TaskForceAction],
     imageNames: [String] = [],
-    images: [TaskForceLedgerImage]? = nil
+    images: [TaskForceLedgerImage]? = nil,
+    replyTo: Int? = nil,
+    respondingTo: Int? = nil,
+    supersedes: Int? = nil,
+    previousTopic: String? = nil,
+    deferred: Bool? = nil,
+    admiralDelegationId: String? = nil
   ) {
     self.seq = seq
     self.at = at
@@ -84,6 +178,12 @@ struct TaskForceEntry: Identifiable, Equatable, Sendable {
     self.text = text
     self.mentions = mentions
     self.actions = actions
+    self.replyTo = replyTo
+    self.respondingTo = respondingTo
+    self.supersedes = supersedes
+    self.previousTopic = previousTopic
+    self.deferred = deferred
+    self.admiralDelegationId = admiralDelegationId
     if let images {
       self.images = images
     } else {
@@ -109,7 +209,7 @@ struct TaskForceReceipt: Equatable, Sendable {
 enum TaskForceEvent: Equatable, Sendable {
   case state(TaskForceSummary)
   case ledger(id: String, entry: TaskForceEntry, clientSendId: UUID?)
-  case judging(id: String, members: [String], at: Int)
+  case judging(id: String, status: TaskForceJudging)
   case removed(id: String)
 }
 
@@ -118,28 +218,18 @@ enum TaskForceFailure: Error { case unavailable, invalid, failed }
 protocol TaskForceAPI: Sendable {
   func list() async throws -> [TaskForceSummary]
   func read(id: String, before: Int?) async throws -> TaskForcePage
-  func post(id: String, text: String, mentions: [String], clientSendId: UUID) async throws -> TaskForceReceipt
   func post(
     id: String,
     text: String,
     mentions: [String],
     images: [TaskForcePostImage],
+    supersedes: Int?,
     clientSendId: UUID
   ) async throws -> TaskForceReceipt
   func loadImage(taskforceId: String, seq: Int, imageId: String) async throws -> Data
 }
 
 extension TaskForceAPI {
-  func post(
-    id: String,
-    text: String,
-    mentions: [String],
-    images: [TaskForcePostImage],
-    clientSendId: UUID
-  ) async throws -> TaskForceReceipt {
-    try await post(id: id, text: text, mentions: mentions, clientSendId: clientSendId)
-  }
-
   func loadImage(taskforceId: String, seq: Int, imageId: String) async throws -> Data {
     throw TaskForceFailure.unavailable
   }
@@ -154,14 +244,8 @@ private func validIDs(_ ids: [String]) -> Bool {
 }
 
 // List rows carry a judging array; state frames and receipts carry a snapshot instead.
-private struct Judging: Decodable {
-  let taskforceId: String?
-  let judging: [String]
-  let at: Int
-}
-
 extension TaskForceSummary: Decodable {
-  private enum Key: CodingKey { case id, name, topic, members, createdAt, lastSeq, judging, preview }
+  private enum Key: CodingKey { case id, name, topic, members, createdAt, lastSeq, judging, preview, counts, chain, chainPaused }
 
   init(from decoder: Decoder) throws {
     let row = try decoder.container(keyedBy: Key.self)
@@ -172,10 +256,14 @@ extension TaskForceSummary: Decodable {
     createdAt = try row.decode(Int.self, forKey: .createdAt)
     lastSeq = try row.decode(Int.self, forKey: .lastSeq)
     preview = try row.decodeIfPresent(TaskForcePreview.self, forKey: .preview)
+    counts = try row.decodeIfPresent(TaskForceCounts.self, forKey: .counts) ?? TaskForceCounts()
+    chain = try row.decodeIfPresent(TaskForceChain.self, forKey: .chain)
+    chainPaused = try row.decodeIfPresent(Bool.self, forKey: .chainPaused) ?? chain?.paused ?? false
     if let ids = try? row.decode([String].self, forKey: .judging) {
       judging = ids
     } else {
-      judging = try row.decodeIfPresent(Judging.self, forKey: .judging)?.judging ?? []
+      status = try row.decodeIfPresent(TaskForceJudging.self, forKey: .judging)
+      judging = status?.judging ?? []
     }
     guard validID(id), validIDs(members), validIDs(judging), !name.isEmpty,
           createdAt >= 0, lastSeq >= 0 else { throw TaskForceFailure.invalid }
@@ -183,23 +271,32 @@ extension TaskForceSummary: Decodable {
 }
 
 extension TaskForceEntry: Decodable {
-  private struct Speaker: Decodable { let kind: String; let commodoreId: String?; let code: String? }
-  private enum Key: CodingKey { case seq, at, speaker, text, mentions, actions, images }
+  private enum Key: CodingKey {
+    case seq, at, speaker, text, mentions, actions, images
+    case replyTo, respondingTo, supersedes, previousTopic, deferred, admiralDelegationId
+  }
 
   init(from decoder: Decoder) throws {
     let row = try decoder.container(keyedBy: Key.self)
-    let speaker = try row.decode(Speaker.self, forKey: .speaker)
+    let speaker = try row.decode(TaskForceSpeaker.self, forKey: .speaker)
     seq = try row.decode(Int.self, forKey: .seq)
     at = try row.decode(Int.self, forKey: .at)
     text = try row.decode(String.self, forKey: .text)
     mentions = try row.decodeIfPresent([String].self, forKey: .mentions) ?? []
     actions = try row.decodeIfPresent([TaskForceAction].self, forKey: .actions) ?? []
     images = try row.decodeIfPresent([TaskForceLedgerImage].self, forKey: .images) ?? []
+    replyTo = try row.decodeIfPresent(Int.self, forKey: .replyTo)
+    respondingTo = try row.decodeIfPresent(Int.self, forKey: .respondingTo)
+    supersedes = try row.decodeIfPresent(Int.self, forKey: .supersedes)
+    previousTopic = try row.decodeIfPresent(String.self, forKey: .previousTopic)
+    deferred = try row.decodeIfPresent(Bool.self, forKey: .deferred)
+    admiralDelegationId = try row.decodeIfPresent(String.self, forKey: .admiralDelegationId)
     kind = speaker.kind
     commodoreId = speaker.commodoreId
     code = speaker.code
     guard seq >= 0, at >= 0, validIDs(mentions) else { throw TaskForceFailure.invalid }
     switch kind {
+    case "admiral" where commodoreId == nil && code == nil: break
     case "person" where commodoreId == nil && code == nil: break
     case "commodore" where validID(commodoreId ?? "") && code == nil: break
     case "system" where code != nil && commodoreId == nil: break
@@ -210,7 +307,7 @@ extension TaskForceEntry: Decodable {
 
 // Decode only a taskforce payload routed here by the shared commodore event hub.
 extension TaskForceEvent: Decodable {
-  private enum Key: CodingKey { case op, taskforceId, state, entry, clientSendId, judging, at }
+  private enum Key: CodingKey { case op, taskforceId, state, entry, clientSendId }
 
   init(from decoder: Decoder) throws {
     let row = try decoder.container(keyedBy: Key.self)
@@ -225,10 +322,7 @@ extension TaskForceEvent: Decodable {
       self = .ledger(id: id, entry: try row.decode(TaskForceEntry.self, forKey: .entry),
                      clientSendId: try row.decodeIfPresent(UUID.self, forKey: .clientSendId))
     case "taskforce-judging":
-      let members = try row.decode([String].self, forKey: .judging)
-      let at = try row.decode(Int.self, forKey: .at)
-      guard validIDs(members), at >= 0 else { throw TaskForceFailure.invalid }
-      self = .judging(id: id, members: members, at: at)
+      self = .judging(id: id, status: try TaskForceJudging(from: decoder))
     case "taskforce-removed": self = .removed(id: id)
     default: throw TaskForceFailure.invalid
     }
@@ -274,7 +368,7 @@ struct TaskForceWire: TaskForceAPI {
     struct Query: Encodable { let taskforceId: String; let before: Int? }
     struct Page: Decodable {
       var taskforce: TaskForceSummary
-      let judging: Judging
+      let judging: TaskForceJudging
       let entries: [TaskForceEntry]
       let hasMore: Bool
     }
@@ -288,12 +382,8 @@ struct TaskForceWire: TaskForceAPI {
       else { throw TaskForceFailure.invalid }
       previous = entry.seq
     }
-    page.taskforce.judging = page.judging.judging
+    page.taskforce.applyStatus(page.judging)
     return TaskForcePage(room: page.taskforce, entries: page.entries, hasMore: page.hasMore, judgingAt: page.judging.at)
-  }
-
-  func post(id: String, text: String, mentions: [String], clientSendId: UUID) async throws -> TaskForceReceipt {
-    try await post(id: id, text: text, mentions: mentions, images: [], clientSendId: clientSendId)
   }
 
   func post(
@@ -301,6 +391,7 @@ struct TaskForceWire: TaskForceAPI {
     text: String,
     mentions: [String],
     images: [TaskForcePostImage],
+    supersedes: Int?,
     clientSendId: UUID
   ) async throws -> TaskForceReceipt {
     struct Message: Encodable {
@@ -308,6 +399,7 @@ struct TaskForceWire: TaskForceAPI {
       let text: String
       let mentions: [String]?
       let images: [TaskForcePostImage]?
+      let supersedes: Int?
     }
     struct Reply: Decodable { let taskforce: TaskForceSummary; let entry: TaskForceEntry }
     let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -317,11 +409,13 @@ struct TaskForceWire: TaskForceAPI {
       taskforceId: id,
       text: body,
       mentions: mentions.isEmpty ? nil : mentions,
-      images: images.isEmpty ? nil : images
+      images: images.isEmpty ? nil : images,
+      supersedes: supersedes
     )
     let reply: Reply = try await fetch(.post, message, send: clientSendId)
     guard reply.taskforce.id == id, reply.entry.kind == "person", reply.entry.text == body,
           reply.entry.seq == reply.taskforce.lastSeq, reply.entry.mentions == mentions,
+          reply.entry.supersedes == supersedes,
           Set(mentions).isSubset(of: reply.taskforce.members) else { throw TaskForceFailure.invalid }
     return TaskForceReceipt(room: reply.taskforce, entry: reply.entry)
   }

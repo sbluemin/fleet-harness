@@ -27,19 +27,23 @@ struct TaskForceDirectoryState: Equatable, Sendable {
       if let index = rows.firstIndex(where: { $0.id == room.id }) {
         let old = rows[index]
         guard old.lastSeq <= room.lastSeq else { return }
-        room.preview = old.preview
-        room.judging = old.judging.filter(room.members.contains)
+        room.preview = room.preview ?? old.preview
+        if let previous = old.status, previous.at >= (room.status?.at ?? -1) {
+          room.applyStatus(previous)
+        } else if room.status == nil {
+          room.judging = old.judging.filter(room.members.contains)
+        }
+        if room.chainPaused { room.judging = [] }
         rows[index] = room
       } else {
         rows.append(room)
       }
     case .ledger(let id, let entry, _):
       guard let index = rows.firstIndex(where: { $0.id == id }), entry.seq >= rows[index].lastSeq else { return }
-      rows[index].lastSeq = entry.seq
-      rows[index].preview = TaskForcePreview(at: entry.at, text: entry.text)
-    case .judging(let id, let members, _):
+      rows[index].append(entry)
+    case .judging(let id, let status):
       guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
-      rows[index].judging = members.filter(rows[index].members.contains)
+      rows[index].applyStatus(status)
     }
   }
 }

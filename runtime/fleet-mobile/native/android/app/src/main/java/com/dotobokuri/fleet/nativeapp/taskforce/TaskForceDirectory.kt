@@ -33,16 +33,16 @@ internal data class TaskForceDirectoryState(
       else if (rows.none { it.id == room.id }) copy(rows = rows + room)
       else update(room.id) { old ->
         if (old.lastSeq > room.lastSeq) old
-        else room.copy(preview = old.preview, judging = old.judging.filter { it in room.members })
+        else {
+          val status = if (room.status.at > old.status.at) room.status else old.status
+          room.copy(preview = room.preview ?: old.preview, judging = status.judging.filter { it in room.members }, status = status)
+        }
       }
     }
-    is TaskForceEvent.Ledger -> update(event.id) { old ->
-      val entry = event.entry
-      if (entry.seq < old.lastSeq) old
-      else old.copy(lastSeq = entry.seq, preview = TaskForcePreview(entry.at, entry.text))
-    }
+    is TaskForceEvent.Ledger -> update(event.id) { it.withEntry(event.entry) }
     is TaskForceEvent.Judging -> update(event.id) { old ->
-      old.copy(judging = event.members.filter { it in old.members })
+      if (event.at < old.status.at) old
+      else old.copy(judging = event.members.filter { it in old.members }, status = event.status)
     }
   }
 
@@ -51,11 +51,33 @@ internal data class TaskForceDirectoryState(
 }
 
 // Main-thread owner, one per verified login. Roster and search observe the same snapshot.
-internal class TaskForceDirectory(private val api: TaskForceAPI, private val isAuthorized: () -> Boolean) {
+internal class TaskForceDirectory(
+  private val api: TaskForceAPI,
+  private val memory: TaskForceMemory = TaskForceMemory(),
+  private val isAuthorized: () -> Boolean,
+) {
   private val mutable = MutableStateFlow(TaskForceDirectoryState())
   val snapshot = mutable.asStateFlow()
   private var resumeId: String? = null
   private val pending = mutableListOf<TaskForceEvent>()
+
+  private fun withUnread(row: TaskForceSummary): TaskForceSummary =
+    row.copy(unread = computeTaskforceUnreadCount(row, memory.cursors.seedReadCursorIfAbsent(row)))
+
+  fun refreshUnread() {
+    val state = mutable.value
+    if (state.phase == TaskForceDirectoryState.Phase.READY && isAuthorized()) {
+      mutable.value = state.copy(rows = state.rows.map(::withUnread))
+    }
+  }
+
+  fun acceptPage(room: TaskForceSummary) {
+    val state = mutable.value
+    if (state.visit?.id != room.id || !isAuthorized()) return
+    mutable.value = state.copy(rows = state.rows.map {
+      if (it.id == room.id && it.lastSeq <= room.lastSeq) withUnread(room) else it
+    })
+  }
 
   fun hide(reconnecting: Boolean = false) {
     resumeId = if (reconnecting) mutable.value.visit?.id ?: resumeId else null
@@ -82,7 +104,7 @@ internal class TaskForceDirectory(private val api: TaskForceAPI, private val isA
     }
     if (loading != mutable.value) return
     if (!isAuthorized()) return hide()
-    var next = TaskForceDirectoryState(phase = TaskForceDirectoryState.Phase.READY, rows = rows)
+    var next = TaskForceDirectoryState(phase = TaskForceDirectoryState.Phase.READY, rows = rows.map(::withUnread))
     for (event in pending) next = next.applying(event)
     pending.clear()
     resumeId?.let { id ->
@@ -90,7 +112,8 @@ internal class TaskForceDirectory(private val api: TaskForceAPI, private val isA
       else next.copy(unavailable = true)
     }
     resumeId = null
-    mutable.value = next
+    memory.reconcile(next.rows.map { it.id }.toSet())
+    mutable.value = next.copy(rows = next.rows.map(::withUnread))
   }
 
   // Bind generation when building the source (including search), never at tap time.
@@ -130,7 +153,11 @@ internal class TaskForceDirectory(private val api: TaskForceAPI, private val isA
           mutable.value = TaskForceDirectoryState(phase = TaskForceDirectoryState.Phase.FAILED)
         }
       }
-      TaskForceDirectoryState.Phase.READY -> mutable.value = mutable.value.applying(event)
+      TaskForceDirectoryState.Phase.READY -> {
+        if (event is TaskForceEvent.Removed) memory.remove(event.id)
+        val next = mutable.value.applying(event)
+        mutable.value = next.copy(rows = next.rows.map(::withUnread))
+      }
       else -> Unit
     }
   }

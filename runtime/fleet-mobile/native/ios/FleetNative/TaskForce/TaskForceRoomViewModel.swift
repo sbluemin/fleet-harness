@@ -69,20 +69,8 @@ enum TaskForceHomeOrdering {
 
 @MainActor
 final class TaskForceRoomViewModel: ObservableObject {
-  struct PendingSend: Equatable, Sendable {
-    let clientSendId: UUID
-    let text: String
-    let mentions: [String]
-    let images: [AttachmentDraftItem]
-  }
-
-  struct FailedSend: Equatable, Sendable, Identifiable {
-    let id: UUID
-    let text: String
-    let mentions: [String]
-    let images: [AttachmentDraftItem]
-    let uncertain: Bool
-  }
+  typealias PendingSend = TaskForceDraft.Submission
+  typealias FailedSend = TaskForceDraft.Submission
 
   enum SendError: Equatable, Sendable {
     case failed, uncertain, invalid, readOnly, unavailable
@@ -96,7 +84,25 @@ final class TaskForceRoomViewModel: ObservableObject {
   @Published private(set) var room: TaskForceSummary?
   @Published private(set) var entries: [TaskForceEntry] = []
   @Published private(set) var hasMore = false
-  @Published private(set) var judging: [String] = []
+  @Published private(set) var status = TaskForceJudging(judging: [], at: -1)
+  var judging: [String] { room?.chainPaused == true ? [] : status.judging }
+  var memberStatuses: [TaskForceMemberStatus: [String]] {
+    computeTaskforceMemberStatuses(members: currentMemberIds, entries: entries, status: status,
+                                   chainPaused: room?.chainPaused == true)
+  }
+  @Published private(set) var readCursor: TaskforceReadCursor?
+  @Published private(set) var boundarySeq: Int?
+  var unreadCount: Int { room.map { computeTaskforceUnreadCount($0, cursor: readCursor) } ?? 0 }
+  var firstUnread: Int? {
+    guard let readCursor else { return nil }
+    return entries.first { $0.seq > readCursor.seq && isCountableTaskforceReply($0) }?.seq
+  }
+  private(set) var folds = TaskForceSupersedes()
+  private(set) var bySeq: [Int: TaskForceEntry] = [:]
+  var latestPerson: TaskForceEntry? { entries.last { $0.kind == "person" } }
+  var followingLatest = true
+  private let store: TaskForceRoomStore
+  private let onRead: () -> Void
   @Published private(set) var isLoaded = false
   @Published private(set) var isLoading = false
   @Published private(set) var isLoadingOlder = false
@@ -104,13 +110,29 @@ final class TaskForceRoomViewModel: ObservableObject {
   @Published private(set) var isUnavailable = false
   @Published private(set) var isHidden = false
 
-  @Published var draftText = ""
-  @Published private(set) var selectedMentionIds: [String] = []
-  @Published private(set) var draftImages: [AttachmentDraftItem] = []
-  @Published var imageError: String? = nil
-  @Published private(set) var pendingSend: PendingSend?
-  @Published private(set) var failedSend: FailedSend?
-  @Published private(set) var sendError: SendError?
+  private let draft: TaskForceDraft
+  private var draftChanges: AnyCancellable?
+  var document: ComposerDocument {
+    get { isVisible ? draft.content.document : ComposerDocument() }
+    set {
+      guard isVisible, isCurrent() else { return }
+      draft.content.document = newValue
+    }
+  }
+  var supersedesSeq: Int? {
+    get { isVisible ? draft.content.supersedes : nil }
+    set { if isVisible && isCurrent() { draft.content.supersedes = newValue } }
+  }
+  var draftImages: [AttachmentDraftItem] { isVisible ? draft.content.images : [] }
+  @Published var imageError: String?
+  var pendingSend: PendingSend? { isVisible ? draft.pending : nil }
+  var failedSend: FailedSend? { isVisible ? draft.failed : nil }
+  var sendError: SendError? {
+    if isUnavailable { return .unavailable }
+    if !canSendPermission { return .readOnly }
+    if hasStaleMentions { return .staleRecipients(staleMentionIds) }
+    return isVisible ? draft.error : nil
+  }
 
   private var imageCache: [String: Data] = [:]
   private var imageCacheOrder: [String] = []
@@ -121,13 +143,7 @@ final class TaskForceRoomViewModel: ObservableObject {
   private let api: any TaskForceAPI
   private let isCurrent: @MainActor () -> Bool
 
-  private var judgingAt = -1
   private var stateRevision: UInt64 = 0
-  private var judgingRevision: UInt64 = 0
-  private var settledOrder: [UUID] = []
-  private var settledSet: Set<UUID> = []
-  private static let maxSettledIds = 64
-  private var restoredDraftSource: PendingSend?
   private var activeLoadTask: Task<Void, Never>?
   private var activeOlderTask: Task<Void, Never>?
 
@@ -137,8 +153,14 @@ final class TaskForceRoomViewModel: ObservableObject {
     api: any TaskForceAPI,
     canSend: Bool = true,
     markdownImageLoader: MarkdownImageLoader? = nil,
+    store: TaskForceRoomStore? = nil,
+    onRead: @escaping () -> Void = {},
     isCurrent: @escaping @MainActor () -> Bool
   ) {
+    let store = store ?? TaskForceRoomStore()
+    self.store = store
+    self.onRead = onRead
+    self.draft = store.draft(for: roomId)
     self.roomId = roomId
     self.api = api
     self.canSendPermission = canSend
@@ -146,17 +168,19 @@ final class TaskForceRoomViewModel: ObservableObject {
     self.isCurrent = isCurrent
     if let initialSummary, initialSummary.id == roomId {
       self.room = initialSummary
-      self.judging = initialSummary.judging
+      status = initialSummary.status ?? TaskForceJudging(judging: initialSummary.judging, at: -1)
+      store.seedReadCursorIfAbsent(initialSummary)
+      readCursor = store.cursors[roomId]
     }
+    draftChanges = draft.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     if !isCurrent() { hideAsNonCurrent() }
   }
 
   var currentMemberIds: [String] { room?.members ?? [] }
 
   var staleMentionIds: [String] {
-    guard !selectedMentionIds.isEmpty else { return [] }
     let active = Set(currentMemberIds)
-    return selectedMentionIds.filter { !active.contains($0) }
+    return document.ids.filter { !active.contains($0) }
   }
 
   var hasStaleMentions: Bool { !staleMentionIds.isEmpty }
@@ -165,7 +189,7 @@ final class TaskForceRoomViewModel: ObservableObject {
   var canSubmitDraft: Bool {
     canSendPermission && isLoaded && isVisible && isCurrent() && room != nil
       && pendingSend == nil && !hasStaleMentions
-      && !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   func refreshVisibility() {
@@ -176,18 +200,15 @@ final class TaskForceRoomViewModel: ObservableObject {
     isLoading = false
     isLoadingOlder = false
     entries = []
-    judging = []
+    bySeq = [:]
+    folds = TaskForceSupersedes()
+    status = TaskForceJudging(judging: [], at: -1)
     hasMore = false
-    draftText = ""
-    selectedMentionIds = []
-    draftImages = []
+    draftChanges = nil
     imageError = nil
     imageCache.removeAll()
     imageCacheOrder.removeAll()
     imageCacheBytes = 0
-    pendingSend = nil
-    failedSend = nil
-    restoredDraftSource = nil
     activeLoadTask?.cancel(); activeLoadTask = nil
     activeOlderTask?.cancel(); activeOlderTask = nil
   }
@@ -216,7 +237,7 @@ final class TaskForceRoomViewModel: ObservableObject {
           .errorMessage(for: .byteBudgetExceeded(maxBytes: limits.maxTotalBytes))
         continue
       }
-      draftImages.append(AttachmentDraftItem(
+      draft.content.images.append(AttachmentDraftItem(
         data: normalized.data,
         format: normalized.format,
         fileName: entry.fileName,
@@ -227,7 +248,8 @@ final class TaskForceRoomViewModel: ObservableObject {
   }
 
   func removeDraftImage(id: UUID) {
-    draftImages.removeAll { $0.id == id }
+    guard isCurrent(), isVisible else { return }
+    draft.content.images.removeAll { $0.id == id }
     if draftImages.isEmpty { imageError = nil }
   }
 
@@ -265,7 +287,6 @@ final class TaskForceRoomViewModel: ObservableObject {
     room = nil
     isLoaded = false
     loadError = false
-    sendError = nil
     clearTransientAndBodyState()
   }
 
@@ -276,7 +297,7 @@ final class TaskForceRoomViewModel: ObservableObject {
     isLoaded = false
     loadError = false
     clearTransientAndBodyState()
-    sendError = .unavailable
+    store.remove(roomId)
   }
 
   func load() async {
@@ -310,7 +331,6 @@ final class TaskForceRoomViewModel: ObservableObject {
     let isOlder = before != nil
     if isOlder { isLoadingOlder = true } else { isLoading = true; loadError = false }
     let startStateRev = stateRevision
-    let startJudgingRev = judgingRevision
     defer { if isOlder { isLoadingOlder = false } else { isLoading = false } }
 
     do {
@@ -320,11 +340,16 @@ final class TaskForceRoomViewModel: ObservableObject {
       guard page.room.id == roomId else { loadError = true; return }
 
       adoptRoomIfNotSuperseded(page.room, startStateRev: startStateRev)
-      mergeEntries(page.entries)
-      if judgingRevision == startJudgingRev || page.judgingAt > judgingAt {
-        judging = page.room.judging
-        judgingAt = max(judgingAt, page.judgingAt)
+      if let room, readCursor == nil {
+        store.seedReadCursorIfAbsent(room)
+        readCursor = store.cursors[roomId]
       }
+      mergeEntries(page.entries)
+      if !isLoaded {
+        boundarySeq = firstUnread
+      }
+      let update = page.room.status ?? TaskForceJudging(judging: page.room.judging, at: page.judgingAt)
+      if update.at > status.at { status = update }
       if isOlder || !isLoaded { hasMore = page.hasMore }
       isLoaded = true
       loadError = false
@@ -339,95 +364,50 @@ final class TaskForceRoomViewModel: ObservableObject {
     }
   }
 
-  func handleReconnect() async {
-    guard isCurrent() else { hideAsNonCurrent(); return }
-    guard !isUnavailable else { return }
-    judging = []
-    judgingAt = -1
-    await load()
+  func markVisible(through seq: Int) {
+    guard isLoaded, isCurrent(), isVisible, let room, let entry = bySeq[seq], isCountableTaskforceReply(entry),
+          seq > (readCursor?.seq ?? -1) else { return }
+    let count = computeReadCommodoreCountAtSeq(entries, total: room.counts.commodore, seq: seq)
+    readCursor = store.markTaskforceRead(roomId, seq: seq, count: count)
+    onRead()
   }
 
-  func toggleMention(id: String) {
-    if let idx = selectedMentionIds.firstIndex(of: id) {
-      selectedMentionIds.remove(at: idx)
-    } else if currentMemberIds.contains(id) {
-      selectedMentionIds.append(id)
+  func loadThrough(_ seq: Int) async {
+    while isCurrent(), hasMore, let oldest = entries.first?.seq, seq < oldest, !Task.isCancelled {
+      await loadOlder()
+      if entries.first?.seq == oldest { break }
     }
-    clearStaleErrorIfResolved()
   }
 
-  func removeMention(id: String) {
-    selectedMentionIds.removeAll { $0 == id }
-    clearStaleErrorIfResolved()
+  func loadFirstUnread() async -> Int? {
+    while isCurrent(), hasMore, let oldest = entries.first?.seq,
+          oldest > (readCursor?.seq ?? 0) + 1, !Task.isCancelled {
+      await loadOlder()
+      if entries.first?.seq == oldest { break }
+    }
+    boundarySeq = firstUnread
+    return boundarySeq
   }
 
-  func clearMentions() {
-    selectedMentionIds = []
-    clearStaleErrorIfResolved()
-  }
-
-  private func clearStaleErrorIfResolved() {
-    if case .staleRecipients = sendError, !hasStaleMentions { sendError = nil }
-  }
-
-  func send() async {
+  func send(names: [String: String] = [:]) async {
     guard isCurrent() else { hideAsNonCurrent(); return }
-    guard !isUnavailable else { sendError = .unavailable; return }
-    guard canSendPermission else { sendError = .readOnly; return }
-    guard isLoaded, isVisible, room != nil, pendingSend == nil else { return }
-
-    let stale = staleMentionIds
-    if !stale.isEmpty { sendError = .staleRecipients(stale); return }
-
-    let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
-
-    let submission = PendingSend(
-      clientSendId: UUID(),
-      text: trimmed,
-      mentions: selectedMentionIds,
-      images: draftImages
-    )
-    pendingSend = submission
-    sendError = nil
+    guard canSubmitDraft else { return }
     imageError = nil
-    failedSend = nil
-    restoredDraftSource = nil
-    draftText = ""
-    selectedMentionIds = []
-    draftImages = []
+    let submission = draft.begin(content: draft.content, names: names, revision: draft.revision)
     await dispatchSend(submission)
   }
 
-  func retryFailedSend() async {
-    guard isCurrent() else { hideAsNonCurrent(); return }
-    guard !isUnavailable else { sendError = .unavailable; return }
-    guard canSendPermission else { sendError = .readOnly; return }
-    guard isLoaded, isVisible, pendingSend == nil, let failed = failedSend else { return }
-
-    let active = Set(currentMemberIds)
-    let stale = failed.mentions.filter { !active.contains($0) }
-    if !stale.isEmpty { sendError = .staleRecipients(stale); return }
-
-    let submission = PendingSend(
-      clientSendId: UUID(),
-      text: failed.text,
-      mentions: failed.mentions,
-      images: failed.images
-    )
-    failedSend = nil
-    sendError = nil
-    restoredDraftSource = nil
-    pendingSend = submission
-    await dispatchSend(submission)
+  func retryFailedSend(names: [String: String] = [:]) async {
+    guard isCurrent(), canSendPermission, isLoaded, isVisible, pendingSend == nil, let failed = failedSend,
+          Set(failed.mentions).isSubset(of: currentMemberIds) else { return }
+    let retry = draft.begin(content: failed.content, names: names, revision: failed.revision)
+    await dispatchSend(retry)
   }
 
   func discardFailedSend() {
-    failedSend = nil
-    restoredDraftSource = nil
-    if case .failed = sendError { sendError = nil }
-    if case .uncertain = sendError { sendError = nil }
-    if case .invalid = sendError { sendError = nil }
+    guard isCurrent(), isVisible else { return }
+    draft.failed = nil
+    draft.error = nil
   }
 
   private func dispatchSend(_ submission: PendingSend) async {
@@ -447,66 +427,22 @@ final class TaskForceRoomViewModel: ObservableObject {
         text: submission.text,
         mentions: submission.mentions,
         images: wireImages,
-        clientSendId: submission.clientSendId
+        supersedes: submission.content.supersedes,
+        clientSendId: submission.id
       )
-      guard isCurrent() else { hideAsNonCurrent(); return }
-      guard !isUnavailable else { return }
-      let alreadySettled = settledSet.contains(submission.clientSendId)
-      guard receipt.room.id == roomId else {
-        if !alreadySettled {
-          handleSendFailure(submission: submission, reason: .invalid, uncertain: true)
-        }
-        return
-      }
-      recordSettled(submission.clientSendId)
+      guard receipt.room.id == roomId else { throw TaskForceFailure.invalid }
+      draft.settle(submission.id)
+      guard isCurrent(), isVisible else { return }
       adoptRoomIfNotSuperseded(receipt.room, startStateRev: startStateRev)
       mergeEntries([receipt.entry])
-      if pendingSend?.clientSendId == submission.clientSendId {
-        pendingSend = nil
-        sendError = nil
-      }
-    } catch let failure as TaskForceFailure {
-      guard isCurrent() else { hideAsNonCurrent(); return }
-      if settledSet.contains(submission.clientSendId) {
-        if pendingSend?.clientSendId == submission.clientSendId { pendingSend = nil }
-        return
-      }
-      switch failure {
-      case .unavailable: markUnavailable()
-      case .invalid: handleSendFailure(submission: submission, reason: .invalid, uncertain: false)
-      case .failed: handleSendFailure(submission: submission, reason: .uncertain, uncertain: true)
-      }
+    } catch TaskForceFailure.unavailable {
+      // POST refusal alone is not proof of room deletion. The directory or a
+      // confirmed removal owns disposal of the session's draft.
+      draft.fail(submission.id, reason: .failed)
+    } catch TaskForceFailure.invalid {
+      draft.fail(submission.id, reason: .invalid)
     } catch {
-      guard isCurrent() else { hideAsNonCurrent(); return }
-      if settledSet.contains(submission.clientSendId) {
-        if pendingSend?.clientSendId == submission.clientSendId { pendingSend = nil }
-        return
-      }
-      handleSendFailure(submission: submission, reason: .uncertain, uncertain: true)
-    }
-  }
-
-  private func handleSendFailure(submission: PendingSend, reason: SendError, uncertain: Bool) {
-    if pendingSend?.clientSendId == submission.clientSendId { pendingSend = nil }
-    sendError = reason
-    let userEditedDraft = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || !selectedMentionIds.isEmpty
-      || !draftImages.isEmpty
-    if !userEditedDraft {
-      draftText = submission.text
-      selectedMentionIds = submission.mentions
-      draftImages = submission.images
-      restoredDraftSource = submission
-      failedSend = nil
-    } else {
-      restoredDraftSource = nil
-      failedSend = FailedSend(
-        id: submission.clientSendId,
-        text: submission.text,
-        mentions: submission.mentions,
-        images: submission.images,
-        uncertain: uncertain
-      )
+      draft.fail(submission.id, reason: .uncertain)
     }
   }
 
@@ -519,40 +455,21 @@ final class TaskForceRoomViewModel: ObservableObject {
       guard summary.id == roomId else { return }
       if room == nil || summary.lastSeq >= (room?.lastSeq ?? -1) {
         stateRevision &+= 1
-        room = mergedRoomSummary(existing: room, incoming: summary)
-        if hasStaleMentions { sendError = .staleRecipients(staleMentionIds) }
+        adopt(summary)
       }
 
     case .ledger(let id, let entry, let clientSendId):
       guard id == roomId else { return }
+      room?.append(entry)
       mergeEntries([entry])
-      if entry.kind == "person", let clientSendId {
-        recordSettled(clientSendId)
-        if pendingSend?.clientSendId == clientSendId {
-          pendingSend = nil
-          sendError = nil
-        }
-        if failedSend?.id == clientSendId {
-          failedSend = nil
-          if case .uncertain = sendError { sendError = nil }
-          if case .failed = sendError { sendError = nil }
-        }
-        if let restored = restoredDraftSource, restored.clientSendId == clientSendId {
-          restoredDraftSource = nil
-          if draftText == restored.text && selectedMentionIds == restored.mentions {
-            draftText = ""
-            selectedMentionIds = []
-            if case .uncertain = sendError { sendError = nil }
-            if case .failed = sendError { sendError = nil }
-          }
-        }
+      if !followingLatest, isCountableTaskforceReply(entry), (boundarySeq ?? -1) <= (readCursor?.seq ?? -1) {
+        boundarySeq = firstUnread
       }
+      if entry.kind == "person", let clientSendId { draft.settle(clientSendId) }
 
-    case .judging(let id, let members, let at):
-      guard id == roomId, at >= judgingAt else { return }
-      judgingRevision &+= 1
-      judgingAt = at
-      judging = members
+    case .judging(let id, let update):
+      guard id == roomId, update.at >= status.at else { return }
+      status = update
 
     case .removed(let id):
       guard id == roomId else { return }
@@ -565,37 +482,21 @@ final class TaskForceRoomViewModel: ObservableObject {
     if room == nil || incoming.lastSeq > existingLastSeq
       || (stateRevision == startStateRev && incoming.lastSeq >= existingLastSeq)
     {
-      room = mergedRoomSummary(existing: room, incoming: incoming)
-      if hasStaleMentions { sendError = .staleRecipients(staleMentionIds) }
+      adopt(incoming)
     }
   }
 
-  private func recordSettled(_ id: UUID) {
-    guard settledSet.insert(id).inserted else { return }
-    settledOrder.append(id)
-    if settledOrder.count > Self.maxSettledIds {
-      let evicted = settledOrder.removeFirst()
-      settledSet.remove(evicted)
-    }
+  private func adopt(_ incoming: TaskForceSummary) {
+    var next = incoming
+    next.preview = next.preview ?? room?.preview
+    room = next
+    if let update = incoming.status, update.at > status.at { status = update }
   }
 
   private func mergeEntries(_ incoming: [TaskForceEntry]) {
     guard !incoming.isEmpty else { return }
-    var bySeq = Dictionary(uniqueKeysWithValues: entries.map { ($0.seq, $0) })
     for entry in incoming { bySeq[entry.seq] = entry }
     entries = bySeq.values.sorted { $0.seq < $1.seq }
-  }
-
-  private func mergedRoomSummary(existing: TaskForceSummary?, incoming: TaskForceSummary) -> TaskForceSummary {
-    TaskForceSummary(
-      id: incoming.id,
-      name: incoming.name,
-      topic: incoming.topic,
-      members: incoming.members,
-      createdAt: incoming.createdAt,
-      lastSeq: max(incoming.lastSeq, existing?.lastSeq ?? incoming.lastSeq),
-      judging: incoming.judging.isEmpty && existing != nil ? (existing?.judging ?? []) : incoming.judging,
-      preview: incoming.preview ?? existing?.preview
-    )
+    folds = analyzeTaskforceSupersedes(entries)
   }
 }

@@ -323,6 +323,7 @@ private fun ConnectedHome(
   val taskForceConnection = remember(session) {
     TaskForceConnection(
       session = session,
+      memory = vm.taskForceMemory(session),
       scope = coroutineScope,
       isAuthorized = { verified(null) },
     )
@@ -932,7 +933,7 @@ private fun ConnectedHome(
         taskForceState = if (taskForceActive) taskForceState else null,
         taskForceRoom = if (taskForceActive) taskForceRoom else null,
         taskForcePickCoordinator = tfPickCoordinator,
-        onLaunchTaskForcePicker = if (state.isReadOnly) null else launchPicker@{ roomId, remainingSlots, draftText, draftImages, recipientIds ->
+        onLaunchTaskForcePicker = if (state.isReadOnly) null else launchPicker@{ roomId, remainingSlots ->
           if (!(taskForceActive && session.isValid && !state.isReadOnly && !state.managerVisible &&
             taskForceState.visit?.id == roomId && remainingSlots > 0 && !tfPickCoordinator.isLaunchInFlight)
           ) {
@@ -943,9 +944,6 @@ private fun ConnectedHome(
             consoleId = session.activeConsoleId,
             accountKey = session.accountKey,
             roomId = roomId,
-            draftText = draftText,
-            draftImages = draftImages,
-            recipientIds = recipientIds,
           ) ?: return@launchPicker true
           val request = androidx.activity.result.PickVisualMediaRequest(
             androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,

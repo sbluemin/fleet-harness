@@ -12,9 +12,6 @@ internal data class TaskForcePickSnapshot(
   val consoleId: String,
   val accountKey: String,
   val roomId: String,
-  val savedDraftText: String,
-  val savedDraftImages: List<Pair<ByteArray, String?>>,
-  val savedRecipientIds: List<String>,
   val returnedUris: List<Uri>? = null,
   val completed: Boolean = false,
 )
@@ -22,7 +19,7 @@ internal data class TaskForcePickSnapshot(
 /**
  * Holds one-shot TaskForce photo-picker request/result state in a stable parent scope
  * (`CommodoresScreen`) while `TaskForceRoomScreen` is concealed during transient
- * system PhotoPicker focus loss. Never relaxes conceal/permission/focus gates.
+ * system PhotoPicker focus loss. Drafts live in the login-scoped store. Never relaxes conceal/permission/focus gates.
  *
  * Launcher binding invariant:
  * - At most one OS picker launch may be in flight at a time (`inFlightLaunch`).
@@ -53,9 +50,6 @@ internal class TaskForceAttachmentPickCoordinator {
     consoleId: String,
     accountKey: String,
     roomId: String,
-    draftText: String,
-    draftImages: List<Pair<ByteArray, String?>>,
-    recipientIds: List<String>,
   ): UUID? {
     if (inFlightLaunch != null) return null
     val requestId = UUID.randomUUID()
@@ -66,9 +60,6 @@ internal class TaskForceAttachmentPickCoordinator {
       consoleId = consoleId,
       accountKey = accountKey,
       roomId = roomId,
-      savedDraftText = draftText,
-      savedDraftImages = draftImages.toList(),
-      savedRecipientIds = recipientIds.toList(),
       returnedUris = null,
       completed = false,
     )
@@ -98,10 +89,6 @@ internal class TaskForceAttachmentPickCoordinator {
     if (active.abandoned) return
     val current = _pending.value ?: return
     if (current.requestId != active.requestId) return
-    if (uris.isEmpty() && current.savedDraftText.isEmpty() && current.savedDraftImages.isEmpty() && current.savedRecipientIds.isEmpty()) {
-      _pending.value = null
-      return
-    }
     _pending.value = current.copy(
       returnedUris = uris.toList(),
       completed = true,

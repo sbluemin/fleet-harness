@@ -1,5 +1,10 @@
 package com.dotobokuri.fleet.nativeapp.taskforce
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
+import com.dotobokuri.fleet.nativeapp.conversation.ReferenceDocument
+import kotlinx.coroutines.CoroutineScope
 import java.util.TreeMap
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -35,15 +40,18 @@ internal data class TaskForceRoomUiState(
   val loadError: TaskForceFailure?,
   val hidden: Boolean,
   val unavailable: Boolean,
-  val draftText: String,
+  val document: ReferenceDocument,
+  val supersedesSeq: Long?,
+  val draftRevision: Long,
+  val cursor: TaskforceReadCursor?,
   val draftImages: List<TaskForcePostImage> = emptyList(),
-  val selectedRecipientIds: List<String>,
-  val staleRecipientIds: Set<String>,
   val sendStatus: TaskForceSendStatus,
   val activeSheetTab: TaskForceSheetTab?,
-  val confirmedSendNonce: Long = 0L,
-  val confirmedSentImageIds: List<String> = emptyList(),
 ) {
+  val draftText get() = document.value.text
+  val selectedRecipientIds get() = document.ids
+  val staleRecipientIds get() = computeStaleRecipients(selectedRecipientIds, members)
+  val unread get() = room?.let { computeTaskforceUnreadCount(it, cursor) } ?: 0L
   val members: List<String> get() = room?.members.orEmpty()
   val isSending: Boolean get() = sendStatus is TaskForceSendStatus.Sending
   val isBlockedByStaleRecipients: Boolean get() = staleRecipientIds.isNotEmpty()
@@ -58,18 +66,18 @@ internal class TaskForceRoomStore(
   private val api: TaskForceAPI,
   private val isCurrent: () -> Boolean,
   initialSummary: TaskForceSummary? = null,
+  private val draft: TaskForceDraft = TaskForceDraft(),
+  private val cursors: TaskForceCursors = TaskForceCursors(),
+  private val onRead: () -> Unit = {},
+  private val onPage: (TaskForceSummary) -> Unit = {},
   private val idGenerator: () -> UUID = { UUID.randomUUID() },
 ) {
   private val entriesBySeq = TreeMap<Long, TaskForceEntry>()
-  private var lastJudgingAt: Long = 0L
+  private var status = initialSummary?.status ?: TaskForceJudging(emptyList())
   private var readVersion: Long = 0L
   private var stateEventVersion: Long = 0L
   private var earliestLoadedSeq: Long? = null
   private var inFlightSendId: UUID? = null
-  private var inFlightImageLocalIds: List<String> = emptyList()
-  private var uncertainSendId: UUID? = null
-  private var draftEditedSinceSubmit: Boolean = false
-  private val confirmedSendSeqs = LinkedHashMap<UUID, Long>()
 
   private val _state = MutableStateFlow(
     initialState(roomId, initialSummary?.takeIf { it.id == roomId }, isCurrent()),
@@ -77,7 +85,51 @@ internal class TaskForceRoomStore(
   val state: StateFlow<TaskForceRoomUiState> = _state.asStateFlow()
 
   init {
-    if (!isCurrent()) hideAsNonCurrent()
+    if (isCurrent()) {
+      val state = _state.value
+      _state.value = state.copy(
+        document = draft.document, supersedesSeq = draft.supersedes, draftImages = draft.images,
+        draftRevision = draft.revision, sendStatus = draft.notice, cursor = state.room?.let(cursors::seedReadCursorIfAbsent),
+      )
+    } else hideAsNonCurrent()
+  }
+
+  fun attachments(scope: CoroutineScope, strings: AttachmentStrings) = draft.attachments(scope, strings)
+
+  fun markVisible(seq: Long) {
+    if (!enforceCurrent()) return
+    val state = _state.value
+    val room = state.room ?: return
+    if (!state.loaded || seq <= (state.cursor?.seq ?: 0L) || entriesBySeq[seq]?.let(::isCountableTaskforceReply) != true) return
+    val count = computeReadCommodoreCountAtSeq(state.entries, room.counts.commodore, seq)
+    _state.value = state.copy(cursor = cursors.markTaskforceRead(roomId, seq, count))
+    onRead()
+  }
+
+  // A busy room may have more unread replies than fit on the latest page.
+  suspend fun loadFirstUnread(): Long? {
+    while (enforceCurrent()) {
+      val state = _state.value
+      val cursor = state.cursor ?: return null
+      val replies = state.entries.filter { it.seq > cursor.seq && isCountableTaskforceReply(it) }
+      val first = entriesBySeq.firstKeyOrNull() ?: return null
+      if (!state.hasMore || state.isLoadingEarlier || first <= cursor.seq + 1 || replies.size >= state.unread) {
+        return replies.firstOrNull()?.seq
+      }
+      loadEarlier()
+      if (_state.value.loadError != null || entriesBySeq.firstKeyOrNull() == first) return null
+    }
+    return null
+  }
+
+  suspend fun loadThrough(seq: Long): Boolean {
+    while (enforceCurrent() && !entriesBySeq.containsKey(seq)) {
+      val first = entriesBySeq.firstKeyOrNull() ?: return false
+      if (seq >= first || !_state.value.hasMore || _state.value.isLoadingEarlier) return false
+      loadEarlier()
+      if (_state.value.loadError != null || entriesBySeq.firstKeyOrNull() == first) return false
+    }
+    return entriesBySeq.containsKey(seq)
   }
 
   fun enforceCurrent(): Boolean {
@@ -171,23 +223,27 @@ internal class TaskForceRoomStore(
     if (!enforceCurrent()) return
     val current = _state.value
     when (event) {
-      is TaskForceEvent.Removed -> if (event.id == roomId) markUnavailable()
+      is TaskForceEvent.Removed -> if (event.id == roomId) {
+        draft.clear()
+        cursors.remove(roomId)
+        markUnavailable()
+      }
       is TaskForceEvent.State -> {
         if (event.room.id != roomId) return
         stateEventVersion += 1
         val mergedRoom = mergeRoomSummary(current.room, event.room, preserveExistingMembers = false)
-        val judging = if (lastJudgingAt == 0L) mergedRoom.judging else current.judging
+        if (mergedRoom.status.at > status.at) status = mergedRoom.status
         _state.value = current.copy(
-          room = mergedRoom,
-          judging = judging,
-          staleRecipientIds = computeStaleRecipients(current.selectedRecipientIds, mergedRoom.members),
+          room = mergedRoom.copy(judging = status.judging, status = status),
+          judging = status.judging,
+          cursor = current.cursor ?: cursors.seedReadCursorIfAbsent(mergedRoom),
         )
       }
       is TaskForceEvent.Judging -> {
-        if (event.id != roomId || event.at < lastJudgingAt) return
-        lastJudgingAt = event.at
+        if (event.id != roomId || event.at < status.at) return
+        status = event.status
         _state.value = current.copy(
-          room = current.room?.copy(judging = event.members),
+          room = current.room?.copy(judging = event.members, status = status),
           judging = event.members,
         )
       }
@@ -195,93 +251,43 @@ internal class TaskForceRoomStore(
         if (event.id != roomId) return
         entriesBySeq[event.entry.seq] = event.entry
         earliestLoadedSeq = entriesBySeq.firstKeyOrNull()
-        val updatedRoom = current.room?.let { room ->
-          val nextPreview = if (event.entry.kind != "system" && event.entry.seq >= room.lastSeq) {
-            TaskForcePreview(event.entry.at, event.entry.text)
-          } else {
-            room.preview
-          }
-          room.copy(lastSeq = maxOf(room.lastSeq, event.entry.seq), preview = nextPreview)
-        }
-        var next = current.copy(room = updatedRoom, entries = entriesBySeq.values.toList())
-        val echoId = event.clientSendId
-        if (echoId != null && event.entry.kind == "person") {
-          recordConfirmedSend(echoId, event.entry.seq)
-          if (inFlightSendId == echoId || uncertainSendId == echoId) {
-            inFlightSendId = null
-            uncertainSendId = null
-            next = applySendConfirmed(next)
-          }
+        var next = current.copy(room = current.room?.withEntry(event.entry), entries = entriesBySeq.values.toList())
+        if (event.clientSendId != null && event.entry.kind == "person") {
+          next = applySendConfirmed(next, event.clientSendId)
         }
         _state.value = next
       }
     }
   }
 
-  fun updateDraft(text: String) {
-    if (!enforceCurrent()) return
-    if (inFlightSendId != null || uncertainSendId != null) draftEditedSinceSubmit = true
-    _state.value = _state.value.copy(draftText = text)
+  private fun saveDraft(next: TaskForceRoomUiState): TaskForceRoomUiState {
+    if (draft.document.value.text != next.draftText || draft.document.chips != next.document.chips ||
+      draft.supersedes != next.supersedesSeq || draft.images != next.draftImages) draft.revision++
+    // A new editor owns its own IME composition. Preserve selection and identities across visits.
+    draft.document = next.document.copy(value = next.document.value.copy(composition = null))
+    draft.supersedes = next.supersedesSeq
+    draft.images = next.draftImages
+    return next.copy(draftRevision = draft.revision)
   }
 
-  fun toggleRecipient(commodoreId: String) {
+  fun updateDraft(text: String) = edit(ReferenceDocument(TextFieldValue(text, TextRange(text.length))))
+
+  fun edit(document: ReferenceDocument) {
     if (!enforceCurrent()) return
-    val current = _state.value
-    val next = if (commodoreId in current.selectedRecipientIds) {
-      current.selectedRecipientIds.filterNot { it == commodoreId }
-    } else {
-      if (commodoreId !in current.members) return
-      current.selectedRecipientIds + commodoreId
-    }
-    if (inFlightSendId != null || uncertainSendId != null) draftEditedSinceSubmit = true
-    _state.value = current.copy(
-      selectedRecipientIds = next,
-      staleRecipientIds = computeStaleRecipients(next, current.members),
-    )
+    _state.value = saveDraft(_state.value.copy(document = document))
   }
 
-  fun removeRecipient(commodoreId: String) {
+  fun toggleSupersedes() {
     if (!enforceCurrent()) return
     val current = _state.value
-    if (commodoreId !in current.selectedRecipientIds) return
-    val next = current.selectedRecipientIds.filterNot { it == commodoreId }
-    if (inFlightSendId != null || uncertainSendId != null) draftEditedSinceSubmit = true
-    _state.value = current.copy(
-      selectedRecipientIds = next,
-      staleRecipientIds = computeStaleRecipients(next, current.members),
-    )
-  }
-
-  fun clearRecipients() {
-    if (!enforceCurrent()) return
-    val current = _state.value
-    if (current.selectedRecipientIds.isEmpty()) return
-    if (inFlightSendId != null || uncertainSendId != null) draftEditedSinceSubmit = true
-    _state.value = current.copy(selectedRecipientIds = emptyList(), staleRecipientIds = emptySet())
-  }
-
-  /**
-   * Atomically restores a previously selected recipient set (e.g. after returning from a
-   * transient system photo picker). Any member who departed in the meantime is retained in
-   * `selectedRecipientIds` and flagged in `staleRecipientIds` so sending stays blocked until
-   * the user explicitly updates recipients — never silently widening to "All".
-   */
-  fun restoreDraftRecipients(recipientIds: List<String>) {
-    if (!enforceCurrent()) return
-    val distinct = recipientIds.distinct()
-    if (distinct.isEmpty()) return
-    val current = _state.value
-    if (inFlightSendId != null || uncertainSendId != null) draftEditedSinceSubmit = true
-    _state.value = current.copy(
-      selectedRecipientIds = distinct,
-      staleRecipientIds = computeStaleRecipients(distinct, current.members),
-    )
+    val target = if (current.supersedesSeq != null) null else current.entries.lastOrNull { it.kind == "person" }?.seq
+    _state.value = saveDraft(current.copy(supersedesSeq = target))
   }
 
   fun dismissSendNotice() {
     val s = _state.value.sendStatus
     if (s is TaskForceSendStatus.Failed || s is TaskForceSendStatus.Uncertain) {
-      uncertainSendId = null
+      draft.dismiss()
       _state.value = _state.value.copy(sendStatus = TaskForceSendStatus.Idle)
     }
   }
@@ -307,40 +313,32 @@ internal class TaskForceRoomStore(
     if (!enforceCurrent()) return
     val current = _state.value
     if (current.draftImages == images) return
-    if (inFlightSendId != null || uncertainSendId != null) draftEditedSinceSubmit = true
-    _state.value = current.copy(draftImages = images)
+    _state.value = saveDraft(current.copy(draftImages = images))
   }
 
-  suspend fun send() {
+  suspend fun send(memberNames: Map<String, String> = emptyMap()) {
     if (!enforceCurrent() || inFlightSendId != null) return
     val current = _state.value
     if (!current.loaded) return
-    val room = current.room ?: return
-    val trimmed = current.draftText.trim()
+    if (current.room == null) return
+    val trimmed = current.document.serialize { memberNames[it.id] ?: it.name }
     val imagesToSend = current.draftImages.toList()
     if (trimmed.isEmpty()) return
 
-    val stale = computeStaleRecipients(current.selectedRecipientIds, room.members)
-    if (stale.isNotEmpty()) {
-      _state.value = current.copy(staleRecipientIds = stale)
-      return
-    }
+    if (current.isBlockedByStaleRecipients) return
 
     val mentionsToSend = current.selectedRecipientIds.toList()
     val clientSendId = idGenerator()
     val stateVerAtStart = stateEventVersion
     inFlightSendId = clientSendId
-    inFlightImageLocalIds = imagesToSend.mapNotNull { it.localId.takeIf(String::isNotEmpty) }
-    uncertainSendId = null
-    draftEditedSinceSubmit = false
+    draft.beginSend(clientSendId)
     _state.value = current.copy(sendStatus = TaskForceSendStatus.Sending(clientSendId))
 
     val receipt = try {
-      api.post(roomId, trimmed, mentionsToSend, clientSendId, imagesToSend)
+      api.post(roomId, trimmed, mentionsToSend, clientSendId, imagesToSend, current.supersedesSeq)
     } catch (e: CancellationException) {
       if (inFlightSendId == clientSendId) {
         inFlightSendId = null
-        inFlightImageLocalIds = emptyList()
         _state.value = _state.value.copy(sendStatus = TaskForceSendStatus.Idle)
       }
       throw e
@@ -354,101 +352,45 @@ internal class TaskForceRoomStore(
 
     if (!enforceCurrent()) return
     if (receipt.room.id != roomId || receipt.entry.seq <= 0L) {
-      if (confirmedSendSeqs.containsKey(clientSendId)) {
-        if (inFlightSendId == clientSendId) {
-          inFlightSendId = null
-          _state.value = _state.value.copy(sendStatus = TaskForceSendStatus.Idle)
-        }
-        return
-      }
-      if (inFlightSendId == clientSendId) {
-        inFlightSendId = null
-        _state.value = _state.value.copy(sendStatus = TaskForceSendStatus.Failed(TaskForceFailure.INVALID))
-      }
+      handlePostFailure(clientSendId, TaskForceFailure.INVALID)
       return
     }
 
     entriesBySeq[receipt.entry.seq] = receipt.entry
     earliestLoadedSeq = entriesBySeq.firstKeyOrNull()
-    val alreadyConfirmed = confirmedSendSeqs.containsKey(clientSendId)
-    recordConfirmedSend(clientSendId, receipt.entry.seq)
-
     val latest = _state.value
     val preserveMembers = stateEventVersion != stateVerAtStart &&
       latest.room != null && receipt.room.lastSeq <= latest.room.lastSeq
     val mergedRoom = mergeRoomSummary(latest.room, receipt.room, preserveExistingMembers = preserveMembers)
+    if (mergedRoom.status.at > status.at) status = mergedRoom.status
     var next = latest.copy(
-      room = mergedRoom,
+      room = mergedRoom.copy(judging = status.judging, status = status), judging = status.judging,
       entries = entriesBySeq.values.toList(),
-      staleRecipientIds = computeStaleRecipients(latest.selectedRecipientIds, mergedRoom.members),
     )
-    if (inFlightSendId == clientSendId || (!alreadyConfirmed && uncertainSendId == clientSendId)) {
-      inFlightSendId = null
-      uncertainSendId = null
-      next = applySendConfirmed(next)
-    }
+    next = applySendConfirmed(next, clientSendId)
     _state.value = next
+    next.room?.let(onPage)
   }
 
   private fun handlePostFailure(clientSendId: UUID, reason: TaskForceFailure) {
     if (!isCurrent()) return hideAsNonCurrent()
-    if (reason == TaskForceFailure.UNAVAILABLE) return markUnavailable()
-    if (confirmedSendSeqs.containsKey(clientSendId)) {
-      if (inFlightSendId == clientSendId) {
-        inFlightSendId = null
-        _state.value = _state.value.copy(sendStatus = TaskForceSendStatus.Idle)
-      }
-      return
-    }
+    // A matching echo may already have confirmed this request, or the user started another one.
     if (inFlightSendId != clientSendId) return
     inFlightSendId = null
-    val status = if (reason == TaskForceFailure.INVALID) {
-      uncertainSendId = null
-      inFlightImageLocalIds = emptyList()
-      TaskForceSendStatus.Failed(TaskForceFailure.INVALID)
-    } else {
-      uncertainSendId = clientSendId
-      TaskForceSendStatus.Uncertain(clientSendId)
-    }
-    _state.value = _state.value.copy(sendStatus = status)
+    if (reason == TaskForceFailure.UNAVAILABLE) return markUnavailable()
+    if (reason == TaskForceFailure.INVALID) draft.dismiss(reason)
+    _state.value = _state.value.copy(sendStatus = draft.notice)
   }
 
-  private fun recordConfirmedSend(clientSendId: UUID, seq: Long) {
-    confirmedSendSeqs[clientSendId] = seq
-    while (confirmedSendSeqs.size > MAX_CONFIRMED_SENDS) {
-      val oldest = confirmedSendSeqs.keys.iterator().next()
-      confirmedSendSeqs.remove(oldest)
-    }
-  }
-
-  private fun applySendConfirmed(current: TaskForceRoomUiState): TaskForceRoomUiState {
-    val sentIds = inFlightImageLocalIds
-    inFlightImageLocalIds = emptyList()
-    val sentSet = sentIds.toSet()
-    val remainingImages = if (sentSet.isEmpty()) {
-      if (draftEditedSinceSubmit) current.draftImages else emptyList()
-    } else {
-      current.draftImages.filterNot { it.localId.isNotEmpty() && it.localId in sentSet }
-    }
-    val nextNonce = current.confirmedSendNonce + 1L
-    return if (draftEditedSinceSubmit) {
-      current.copy(
-        draftImages = remainingImages,
-        sendStatus = TaskForceSendStatus.Idle,
-        confirmedSendNonce = nextNonce,
-        confirmedSentImageIds = sentIds,
-      )
-    } else {
-      current.copy(
-        draftText = "",
-        draftImages = remainingImages,
-        selectedRecipientIds = emptyList(),
-        staleRecipientIds = emptySet(),
-        sendStatus = TaskForceSendStatus.Idle,
-        confirmedSendNonce = nextNonce,
-        confirmedSentImageIds = sentIds,
-      )
-    }
+  private fun applySendConfirmed(current: TaskForceRoomUiState, id: UUID): TaskForceRoomUiState {
+    if (!draft.confirm(id)) return current
+    inFlightSendId = null
+    return current.copy(
+      // Keep the active composition if the user continued writing after submission.
+      document = if (draft.document.value.text == current.draftText) current.document else draft.document,
+      supersedesSeq = draft.supersedes, draftImages = draft.images, draftRevision = draft.revision,
+      sendStatus = TaskForceSendStatus.Idle,
+    )
   }
 
   private fun applyPage(
@@ -465,12 +407,7 @@ internal class TaskForceRoomStore(
     val preserveMembers = stateEventVersion != stateVerAtStart &&
       current.room != null && page.room.lastSeq <= current.room.lastSeq
     val mergedRoom = mergeRoomSummary(current.room, page.room, preserveExistingMembers = preserveMembers)
-    val judging = if (page.judgingAt >= lastJudgingAt) {
-      lastJudgingAt = page.judgingAt
-      page.room.judging
-    } else {
-      current.judging
-    }
+    if (page.judgingAt >= status.at) status = page.room.status.copy(at = page.judgingAt)
     val pageMinSeq = page.entries.minOfOrNull { it.seq }
     val nextHasMore = when {
       isEarlierPage -> page.hasMore
@@ -480,16 +417,17 @@ internal class TaskForceRoomStore(
     }
 
     _state.value = current.copy(
-      room = mergedRoom.copy(judging = judging),
+      room = mergedRoom.copy(judging = status.judging, status = status),
       entries = entriesBySeq.values.toList(),
-      judging = judging,
+      judging = status.judging,
       hasMore = nextHasMore,
       loaded = true,
       isLoadingInitial = false,
       isLoadingEarlier = if (isEarlierPage) false else current.isLoadingEarlier,
       loadError = null,
-      staleRecipientIds = computeStaleRecipients(current.selectedRecipientIds, mergedRoom.members),
+      cursor = current.cursor ?: cursors.seedReadCursorIfAbsent(mergedRoom),
     )
+    _state.value.room?.let(onPage)
   }
 
   private fun mergeRoomSummary(
@@ -507,9 +445,6 @@ internal class TaskForceRoomStore(
 
   private fun clearRoom(unavailable: Boolean) {
     inFlightSendId = null
-    inFlightImageLocalIds = emptyList()
-    uncertainSendId = null
-    confirmedSendSeqs.clear()
     entriesBySeq.clear()
     earliestLoadedSeq = null
     _state.value = initialState(roomId, null, currentlyValid = false).copy(
@@ -521,8 +456,6 @@ internal class TaskForceRoomStore(
   private fun TreeMap<Long, TaskForceEntry>.firstKeyOrNull(): Long? = if (isEmpty()) null else firstKey()
 
   companion object {
-    private const val MAX_CONFIRMED_SENDS = 64
-
     private fun initialState(
       roomId: String,
       initialSummary: TaskForceSummary?,
@@ -533,8 +466,8 @@ internal class TaskForceRoomStore(
       entries = emptyList(),
       judging = if (currentlyValid) initialSummary?.judging.orEmpty() else emptyList(),
       hasMore = false, loaded = false, isLoadingInitial = false, isLoadingEarlier = false,
-      loadError = null, hidden = !currentlyValid, unavailable = false, draftText = "",
-      selectedRecipientIds = emptyList(), staleRecipientIds = emptySet(),
+      loadError = null, hidden = !currentlyValid, unavailable = false,
+      document = ReferenceDocument(), supersedesSeq = null, draftRevision = 0, cursor = null,
       sendStatus = TaskForceSendStatus.Idle, activeSheetTab = null,
     )
   }
