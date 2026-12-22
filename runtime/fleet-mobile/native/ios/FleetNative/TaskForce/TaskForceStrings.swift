@@ -74,11 +74,14 @@ struct TaskForceStrings: Sendable {
   func unread(_ count: Int) -> String { isKorean ? "새 답변 \(count)" : "\(count) new" }
   func replacing(_ text: String) -> String { isKorean ? "대체 중 · \(text)" : "Replacing · \(text)" }
 
-  func reference(_ seq: Int, text: String?, replaces: Bool) -> String {
-    let excerpt = text.map { extractTaskforceExcerpt($0, maxChars: 34) } ?? ""
+  func reference(_ seq: Int, text: String?, replaces: Bool) -> (label: String, suffix: String?) {
+    let excerpt = text.map { extractTaskforceExcerpt($0, maxChars: .max) } ?? ""
     let value = excerpt.isEmpty ? "#\(seq)" : excerpt
-    if isKorean { return replaces ? "앞선 요청 대체 · \(value)" : "\(value)에 답함" }
-    return (replaces ? "Replaces" : "Replying to") + (excerpt.isEmpty ? " " : " · ") + value
+    if isKorean {
+      return replaces ? ("앞선 요청 대체 · \(value)", nil) : (value, "에 답함")
+    }
+    let prefix = replaces ? "Replaces" : "Replying to"
+    return (prefix + (excerpt.isEmpty ? " " : " · ") + value, nil)
   }
 
   func fold(count: Int, expanded: Bool, authors: String) -> String {

@@ -2,6 +2,10 @@ package com.dotobokuri.fleet.nativeapp.conversation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,7 +25,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import com.dotobokuri.fleet.nativeapp.ui.fleetTokens
+
+private const val CHIP_TAG = "inline-reference"
 
 // Project a one-character object into a styled label. A tap inside snaps to the nearer edge.
 internal class ReferenceTransformation(
@@ -52,8 +64,11 @@ internal class ReferenceTransformation(
       else {
         val current = candidates[chip.id]
         val ink = if (current == null) error else tint
-        output.pushStyle(SpanStyle(color = ink, background = ink.copy(alpha = 0.16f), fontWeight = FontWeight.SemiBold))
-        output.append("\u00a0@${current?.label ?: chip.label}\u00a0")
+        // Keep one em free for the avatar without inserting anything in the IME buffer.
+        output.pushStringAnnotation(CHIP_TAG, chip.id)
+        output.pushStyle(SpanStyle(color = ink, fontWeight = FontWeight.SemiBold))
+        output.append("\u00a0\u2003\u00a0${current?.label ?: chip.label}\u00a0")
+        output.pop()
         output.pop()
       }
       offsets[index + 1] = output.length
@@ -67,6 +82,47 @@ internal class ReferenceTransformation(
         return if (offset - offsets[end - 1] < offsets[end] - offset) end - 1 else end
       }
     })
+  }
+}
+
+// BasicTextField has no inline content slots. Lay out the decoration behind the transformed
+// text and scroll both layers together. Only BasicTextField handles taps, selection and deletion.
+@Composable
+private fun ReferenceDecorations(
+  layout: TextLayoutResult,
+  members: Map<String, ReferenceCandidate>,
+  chips: Map<Int, ReferenceCandidate>,
+  tint: Color,
+  error: Color,
+  avatar: @Composable (ReferenceCandidate, Dp) -> Unit,
+) {
+  val text = layout.layoutInput.text
+  val density = LocalDensity.current
+  for (range in text.getStringAnnotations(CHIP_TAG, 0, text.length)) {
+    val member = members[range.item]
+    val candidate = member ?: chips.values.firstOrNull { it.id == range.item } ?: continue
+    val color = if (member == null) error else tint
+    val startLine = layout.getLineForOffset(range.start)
+    val endLine = layout.getLineForOffset(range.end - 1)
+    for (line in startLine..endLine) {
+      val start = maxOf(range.start, layout.getLineStart(line))
+      val end = minOf(range.end, layout.getLineEnd(line))
+      if (end <= start) continue
+      val bounds = layout.getPathForRange(start, end).getBounds()
+      val width = with(density) { bounds.width.toDp() }
+      val height = with(density) { bounds.height.toDp() }
+      Box(Modifier.absoluteOffset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
+        .size(width, height).background(color.copy(alpha = 0.16f), CircleShape))
+    }
+    val icon = layout.getBoundingBox(range.start + 1)
+    val size = minOf(icon.width, icon.height)
+    key(range.item) {
+      Box(Modifier.absoluteOffset {
+        IntOffset((icon.center.x - size / 2).roundToInt(), (icon.center.y - size / 2).roundToInt())
+      }.clearAndSetSemantics { }) {
+        avatar(candidate, with(density) { size.toDp() })
+      }
+    }
   }
 }
 
@@ -109,7 +165,8 @@ internal fun ReferenceComposer(
   pickLabel: String,
   canSend: Boolean,
   onSend: () -> Unit,
-  avatar: @Composable (ReferenceCandidate) -> Unit,
+  onPickerVisibility: (Boolean) -> Unit,
+  avatar: @Composable (ReferenceCandidate, Dp) -> Unit,
   tray: @Composable () -> Unit,
   leading: @Composable () -> Unit,
   trailing: @Composable () -> Unit,
@@ -122,9 +179,14 @@ internal fun ReferenceComposer(
   val suggestions = if (focused && !dismissed) document.suggestions(candidates) else emptyList()
   val tint = MaterialTheme.colorScheme.primary
   val error = MaterialTheme.colorScheme.error
-  val transformation = remember(document.chips, candidates, tint, error) {
-    ReferenceTransformation(document.chips, candidates.associateBy { it.id }, tint, error)
+  val members = remember(candidates) { candidates.associateBy { it.id } }
+  val transformation = remember(document.chips, members, tint, error) {
+    ReferenceTransformation(document.chips, members, tint, error)
   }
+  var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+  val scroll = rememberScrollState()
+  val maxHeight = with(LocalDensity.current) { 132.sp.toDp() }
+  SideEffect { onPickerVisibility(suggestions.isNotEmpty()) }
   fun apply(next: ReferenceDocument) {
     onEdit(next)
     dismissed = false
@@ -133,7 +195,7 @@ internal fun ReferenceComposer(
   }
 
   BackHandler(enabled = suggestions.isNotEmpty()) { dismissed = true }
-  ReferencePicker(suggestions, avatar) { apply(document.select(it)) }
+  ReferencePicker(suggestions, { avatar(it, 26.dp) }) { apply(document.select(it)) }
   Surface(
     modifier = Modifier.fillMaxWidth(), color = tokens.surfaceCapsule, shape = RoundedCornerShape(25.dp),
     border = BorderStroke(1.dp, if (focused) accent.bubble else tokens.surfaceCapsuleRim),
@@ -151,23 +213,28 @@ internal fun ReferenceComposer(
             Text(placeholder, style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
-          BasicTextField(
-            value = document.value,
-            onValueChange = { onEdit(document.edit(it)) },
-            visualTransformation = transformation,
-            maxLines = 6,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, lineHeight = 22.sp),
-            cursorBrush = SolidColor(tint),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
-              .onPreviewKeyEvent {
-                if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter) &&
-                  !it.isShiftPressed && document.value.composition == null && canSend) {
-                  onSend()
-                  true
-                } else false
-              }.semantics { contentDescription = composerLabel },
-          )
+          Box(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(scroll)) {
+            if (document.chips.isNotEmpty()) layout?.let { result ->
+              ReferenceDecorations(result, members, document.chips, tint, error, avatar)
+            }
+            BasicTextField(
+              value = document.value,
+              onValueChange = { onEdit(document.edit(it)) },
+              visualTransformation = transformation,
+              onTextLayout = { layout = it },
+              textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, lineHeight = 22.sp),
+              cursorBrush = SolidColor(tint),
+              keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+              modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                .onPreviewKeyEvent {
+                  if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter) &&
+                    !it.isShiftPressed && document.value.composition == null && canSend) {
+                    onSend()
+                    true
+                  } else false
+                }.semantics { contentDescription = composerLabel },
+            )
+          }
         }
         trailing()
       }

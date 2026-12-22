@@ -107,6 +107,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
+import com.dotobokuri.fleet.nativeapp.admiral.AdmiralAvatarView
+import com.dotobokuri.fleet.nativeapp.admiral.AdmiralState
+import com.dotobokuri.fleet.nativeapp.admiral.AdmiralStyle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.conversation.CHAT_MAX_BUBBLE_DP
@@ -160,6 +163,7 @@ private val DefaultTimeFormatter: (Long) -> String = { epochMs ->
 @Composable
 internal fun TaskForceRoomScreen(
   store: TaskForceRoomStore,
+  admiralState: AdmiralState?,
   membersById: Map<String, TaskForceMemberInfo>,
   avatarLooks: Map<String, AvatarLook>,
   isSplitLayout: Boolean,
@@ -334,6 +338,7 @@ internal fun TaskForceRoomScreen(
     val firstUnread = remember(state.cursor, state.entries) {
       state.cursor?.let { cursor -> state.entries.firstOrNull { it.seq > cursor.seq && isCountableTaskforceReply(it) } }
     }
+    var pickerVisible by remember(store) { mutableStateOf(false) }
     var isNearBottom by remember(store.roomId) { mutableStateOf(true) }
 
     val bottomThresholdPx = with(density) { 32.dp.toPx() }
@@ -544,6 +549,7 @@ internal fun TaskForceRoomScreen(
                     Box(Modifier.fillMaxWidth().background(tint, RoundedCornerShape(16.dp))) {
                       TaskForceLedgerItem(
                         entry = entry,
+                        admiralState = admiralState, reducedMotion = reducedMotion,
                         bySeq = bySeq, onReveal = ::reveal,
                         memberName = { id -> membersById[id]?.name ?: memberLabel(id) },
                         roomId = state.roomId,
@@ -576,7 +582,7 @@ internal fun TaskForceRoomScreen(
       }
 
       AnimatedVisibility(
-        visible = !isNearBottom && state.entries.isNotEmpty(),
+        visible = !pickerVisible && !isNearBottom && state.entries.isNotEmpty(),
         enter = fadeIn(tween(if (reducedMotion) TaskForceMotionSpecs.REDUCED_FADE_MS else 160)),
         exit = fadeOut(tween(if (reducedMotion) TaskForceMotionSpecs.REDUCED_FADE_MS else 140)),
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomChrome + 10.dp),
@@ -638,6 +644,7 @@ internal fun TaskForceRoomScreen(
         }
         TaskForceComposer(
           state = state, store = store, accent = accent, avatarLooks = avatarLooks,
+          onPickerVisibility = { pickerVisible = it },
           candidates = candidates, memberLabel = memberLabel, strings = strings,
           onJumpUnread = { scope.launch { store.loadFirstUnread()?.let { target = it } } },
           onRetryLoad = { scope.launch { store.loadInitial() } },
@@ -843,6 +850,8 @@ private fun TaskForceTopBar(
 @Composable
 private fun TaskForceLedgerItem(
   entry: TaskForceEntry,
+  admiralState: AdmiralState?,
+  reducedMotion: Boolean,
   bySeq: Map<Long, TaskForceEntry>,
   onReveal: (Long) -> Unit,
   memberName: (String) -> String,
@@ -956,9 +965,13 @@ private fun TaskForceLedgerItem(
 
       Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
         if (admiral) {
-          Box(Modifier.size(28.dp).background(amber.copy(alpha = 0.15f), CircleShape), contentAlignment = Alignment.Center) {
-            Text("★", color = amber, fontSize = 18.sp)
-          }
+          AdmiralAvatarView(
+            style = admiralState?.style ?: AdmiralStyle.DEFAULT,
+            state = admiralState?.status ?: "idle",
+            activity = admiralState?.activityStep,
+            attentionTone = admiralState?.attentionTone ?: "warn",
+            sizeDp = 28.dp, reducedMotion = reducedMotion,
+          )
           Spacer(Modifier.width(8.dp))
         } else if (speakerId != null) {
           MongleAvatarView(speakerId, avatarLooks, null, null, initial, size = 28.dp)

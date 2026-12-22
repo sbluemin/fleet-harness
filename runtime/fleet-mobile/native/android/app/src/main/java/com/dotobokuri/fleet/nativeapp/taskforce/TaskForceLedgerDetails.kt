@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.taskforce
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -15,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
@@ -67,11 +70,31 @@ internal fun LedgerReference(
   seq: Long, bySeq: Map<Long, TaskForceEntry>, replaces: Boolean,
   strings: TaskForceStrings, ink: Color, onReveal: (Long) -> Unit,
 ) {
-  val excerpt = bySeq[seq]?.let { extractTaskforceExcerpt(it.text, 34) }
-  Text(strings.reference(seq, excerpt, replaces),
-    modifier = Modifier.clickable(role = Role.Button) { onReveal(seq) }.padding(vertical = 5.dp),
-    style = MaterialTheme.typography.labelMedium, color = ink.copy(alpha = 0.78f),
-    maxLines = 1, overflow = TextOverflow.Ellipsis)
+  val source = bySeq[seq]?.let { extractTaskforceExcerpt(it.text, Int.MAX_VALUE) }.orEmpty()
+  val style = MaterialTheme.typography.labelMedium.copy(color = ink.copy(alpha = 0.78f))
+  val measurer = rememberTextMeasurer()
+  BoxWithConstraints(Modifier.clickable(role = Role.Button) { onReveal(seq) }.padding(vertical = 5.dp)) {
+    val width = constraints.maxWidth
+    val label = remember(source, seq, replaces, strings.isKorean, width, measurer, style) {
+      fun fits(text: String) = measurer.measure(text, style, softWrap = false).size.width <= width
+      val full = strings.reference(seq, source, replaces)
+      if (fits(full)) full else {
+        // Measure the entire label, including the suffix, so there is a single ellipsis and no gap.
+        var low = 0
+        var high = source.codePointCount(0, source.length)
+        fun shortened(count: Int): String {
+          val prefix = source.take(source.offsetByCodePoints(0, count)).trimEnd().trimEnd('…')
+          return strings.reference(seq, "$prefix…", replaces)
+        }
+        while (low < high) {
+          val mid = (low + high + 1) / 2
+          if (fits(shortened(mid))) low = mid else high = mid - 1
+        }
+        shortened(low)
+      }
+    }
+    Text(label, style = style, maxLines = 1, softWrap = false)
+  }
 }
 
 @Composable
@@ -85,9 +108,18 @@ internal fun PersonMessage(
     Text(entry.text, style = style, color = ink)
     return
   }
-  val avatars = names.associate { (id, name) ->
-    id to InlineTextContent(Placeholder(18.sp, 18.sp, PlaceholderVerticalAlign.TextCenter)) {
-      MongleAvatarView(id, avatarLooks, null, null, name.take(1), size = 16.dp)
+  val measurer = rememberTextMeasurer()
+  val density = LocalDensity.current
+  val chipStyle = style.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp)
+  val chips = names.associate { (id, name) ->
+    val width = with(density) { (measurer.measure(name, chipStyle, softWrap = false).size.width.toDp()
+      .coerceAtMost(112.dp) + 36.dp).toSp() }
+    id to InlineTextContent(Placeholder(width, 22.sp, PlaceholderVerticalAlign.TextCenter)) {
+      Row(Modifier.fillMaxSize().background(ink.copy(alpha = 0.12f), CircleShape).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        MongleAvatarView(id, avatarLooks, null, null, name.take(1), size = 16.dp)
+        Text(name, style = chipStyle, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      }
     }
   }
   val body = buildAnnotatedString {
@@ -104,15 +136,12 @@ internal fun PersonMessage(
       if (match == null) append('@')
       else {
         val (id, name) = match
-        withStyle(SpanStyle(background = ink.copy(alpha = 0.14f), fontWeight = FontWeight.SemiBold)) {
-          appendInlineContent(id, "@")
-          append("\u00a0$name\u00a0")
-        }
+        appendInlineContent(id, "@$name")
         start += name.length
       }
     }
   }
-  Text(body, inlineContent = avatars, style = style, color = ink)
+  Text(body, inlineContent = chips, style = style, color = ink)
 }
 
 @Composable

@@ -34,6 +34,7 @@ internal fun TaskForceComposer(
   avatarLooks: Map<String, AvatarLook>,
   memberLabel: (String) -> String,
   strings: TaskForceStrings,
+  onPickerVisibility: (Boolean) -> Unit,
   onJumpUnread: () -> Unit,
   onRetryLoad: () -> Unit,
   onSend: () -> Unit,
@@ -63,8 +64,9 @@ internal fun TaskForceComposer(
       placeholder = taskForceComposerPlaceholder(state.members, memberLabel),
       composerLabel = strings.composerAria, pickLabel = strings.pickRecipientAria, canSend = state.canSend,
       onSend = onSend,
-      avatar = { member ->
-        MongleAvatarView(member.id, avatarLooks, null, null, member.label.take(1), size = 26.dp)
+      onPickerVisibility = onPickerVisibility,
+      avatar = { member, size ->
+        MongleAvatarView(member.id, avatarLooks, null, null, member.label.take(1), size = size)
       },
       tray = { TaskforceComposerTray(state, strings, memberLabel, store::toggleSupersedes, onJumpUnread) },
       leading = {

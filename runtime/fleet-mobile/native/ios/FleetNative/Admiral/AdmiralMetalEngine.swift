@@ -1159,7 +1159,9 @@ struct Admiral3DAvatarCanvasView: UIViewRepresentable {
         CATransaction.commit()
         if !self.reportedFirstFrame {
           self.reportedFirstFrame = true
-          self.onFirstFrame()
+          // A warm renderer can draw synchronously during updateUIView.
+          // Notify SwiftUI after that update so the fallback is removed on reentry.
+          Task { @MainActor [weak self] in self?.onFirstFrame() }
         }
       }
     }

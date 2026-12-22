@@ -801,6 +801,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       viewModel: roomVM,
       memberNames: memberNamesById,
       avatarBook: avatarBook,
+      admiralStyle: admiralStore?.style ?? .default,
       isSplit: isSplit,
       useOwnTransition: true,
       strings: TaskForceStrings(),

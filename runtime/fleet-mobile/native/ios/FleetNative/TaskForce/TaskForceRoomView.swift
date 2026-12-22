@@ -50,6 +50,7 @@ struct TaskForceRoomView: View {
   @ObservedObject var viewModel: TaskForceRoomViewModel
   let memberNames: [String: String]
   let avatarBook: [String: MongleLook]
+  let admiralStyle: AdmiralStyle
   var isSplit = false
   var useOwnTransition = true
   var strings = TaskForceStrings()
@@ -215,27 +216,14 @@ struct TaskForceRoomView: View {
         .frame(maxWidth: columnMaxWidth)
         .frame(maxWidth: .infinity)
         .taskForcePosition { .init(dock: $0.minY) }
-        .background(
-          ConversationCanvas.color
-            .ignoresSafeArea(.container, edges: .bottom)
-            .overlay(alignment: .top) {
-              LinearGradient(
-                stops: [
-                  .init(color: ConversationCanvas.color.opacity(0), location: 0),
-                  .init(color: ConversationCanvas.color.opacity(0.24), location: 0.38),
-                  .init(color: ConversationCanvas.color.opacity(0.72), location: 0.76),
-                  .init(color: ConversationCanvas.color, location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-              )
-              .frame(height: MobileHomeBottomVeil.fadeHeight)
-              .offset(y: -MobileHomeBottomVeil.fadeHeight)
-              .allowsHitTesting(false)
-              .accessibilityHidden(true)
-            }
-        )
+        .background {
+          // Finish the fade above the translucent composer and its replacement tray.
+          MobileHomeBottomVeil(color: ConversationCanvas.color)
+            .padding(.top, -MobileHomeBottomVeil.fadeHeight)
+        }
       }
+      // Keep full bleed at the top, but clip the ledger above the keyboard and its accessory.
+      .mask { Rectangle().ignoresSafeArea(.container, edges: .top) }
       .onPreferenceChange(TaskForcePositions.self) { next in
         positions = next
         observeViewport(next)
@@ -500,12 +488,19 @@ struct TaskForceRoomView: View {
 
   private func referenceButton(_ seq: Int, replaces: Bool) -> some View {
     Button { jump = TaskForceJump(seq: seq) } label: {
-      Text(strings.reference(seq, text: viewModel.bySeq[seq]?.text, replaces: replaces))
-        .fleetFont(.caption1, weight: .medium)
-        .foregroundStyle(replaces ? accent.ink.opacity(0.8) : FleetPalette.secondary)
-        .lineLimit(1)
-        .truncationMode(!replaces && strings.isKorean ? .middle : .tail)
-        .padding(.vertical, 4).contentShape(Rectangle())
+      let reference = strings.reference(seq, text: viewModel.bySeq[seq]?.text, replaces: replaces)
+      HStack(spacing: 0) {
+        Text(reference.label).truncationMode(.tail)
+        if let suffix = reference.suffix {
+          Text(suffix).fixedSize()
+        }
+      }
+      .fleetFont(.caption1, weight: .medium)
+      .foregroundStyle(replaces ? accent.ink.opacity(0.8) : FleetPalette.secondary)
+      .lineLimit(1)
+      .accessibilityElement(children: .combine)
+      .accessibilityLabel(reference.label + (reference.suffix ?? ""))
+      .padding(.vertical, 4).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("taskforceSource:\(seq)")
@@ -591,9 +586,7 @@ struct TaskForceRoomView: View {
     let speakerName = admiral ? strings.admiral : disambiguatedName(speakerId)
     return HStack(alignment: .top, spacing: 10) {
       if admiral {
-        Image(systemName: "star.fill").font(.system(size: 18, weight: .bold))
-          .foregroundStyle(.orange).frame(width: 30, height: 30)
-          .background(Color.orange.opacity(0.12), in: Circle())
+        AdmiralStarAvatarView(style: admiralStyle, starState: .idle, size: 30)
       } else if !speakerId.isEmpty {
         TaskForceMemberAvatar(commodoreId: speakerId, avatarBook: avatarBook, size: 30)
       }

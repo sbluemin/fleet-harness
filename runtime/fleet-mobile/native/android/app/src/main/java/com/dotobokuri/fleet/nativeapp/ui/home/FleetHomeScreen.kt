@@ -1020,6 +1020,7 @@ internal fun FleetHomeScreen(
               key(activeTaskForceVisit.token) {
                 TaskForceRoomScreen(
                   store = taskForceRoom,
+                  admiralState = admiralNav?.store?.state,
                   membersById = tfMembersById,
                   avatarLooks = avatarLooks,
                   isSplitLayout = false,
@@ -1865,6 +1866,7 @@ private fun SplitHomeLayout(
             key(activeTaskForceVisit.token) {
               TaskForceRoomScreen(
                 store = taskForceRoom,
+                admiralState = admiralNav?.store?.state,
                 membersById = tfMembersById,
                 avatarLooks = avatarLooks,
                 isSplitLayout = true,
