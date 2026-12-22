@@ -95,18 +95,21 @@ function CompanionAdmiralStageContent({
     return closeAdmiralRailDrawer;
   }, [enabled]);
 
-  useEffect(() => {
-    if (!enabled || !askNonce || askNonce === focused.current || !branches) return;
-    const first = collectAdmiralAskItems(branches)[0];
-    if (!first) return;
-    focused.current = askNonce;
-    closeAdmiralRailDrawer();
-    focusAdmiralAsk(first.delegation.id, first.ask.id);
-  }, [askNonce, branches, enabled]);
-
   const { answered, ...approvals } = useCompanionApprovals(server, events);
   const directAsks = useCompanionDirectAsks();
   const reviews = useCompanionReviews();
+
+  useEffect(() => {
+    if (!enabled || !askNonce || askNonce === focused.current || !branches) return;
+    const delegated = collectAdmiralAskItems(branches)[0];
+    const direct = directAsks.items[0];
+    if (!delegated && !direct) return;
+    focused.current = askNonce;
+    closeAdmiralRailDrawer();
+    if (delegated) focusAdmiralAsk(delegated.delegation.id, delegated.ask.id);
+    else if (direct) focusAdmiralAsk(directAskDelegationId(direct.commodoreId), direct.ask.id);
+  }, [askNonce, branches, directAsks, enabled]);
+
   const launches = snap.state?.approvals ?? [];
   const [noticeFocus, setNoticeFocus] = useState<CompanionNoticeFocus | null>(null);
   const unfold = useCallback((section: CompanionNoticeFocus["section"], id: string) => {
