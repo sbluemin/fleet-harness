@@ -18,6 +18,9 @@ branch: feat/companion-admiral-only
   ko: 바탕화면 제독의 크기를 우클릭 메뉴나 트레이에서 고를 수 있습니다. 기본은 그대로 자동입니다.
 - Admiral walks around the middle of the screen instead of across it. For new Companion users, Admiral also stays out of full-screen apps by default.
   ko: 제독이 화면 가운데를 가로지르지 않고 돌아서 걷습니다. 컴패니언을 새로 쓰는 사람은 전체 화면 앱에서 제독이 보이지 않는 것이 기본입니다.
+#### Fixed
+- On macOS, the Dock icon no longer disappears after you open the Companion chat.
+  ko: macOS에서 컴패니언 채팅을 연 뒤 Dock 아이콘이 사라지지 않습니다.
 
 ### fleet-console
 #### Fixed

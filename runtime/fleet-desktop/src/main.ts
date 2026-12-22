@@ -1921,7 +1921,7 @@ async function boot(): Promise<void> {
       pendingCompanionFocusTarget = null;
       screenBridge?.emit("companion.focusCommodore", target);
     };
-    // P1: 호버 진입 시 메인 스레드를 멈추지 않으면서 클릭 시 app.focus({ steal: true }) 전에
+    // P1: 호버 진입 시 메인 스레드를 멈추지 않으면서 클릭 시 채팅이 포커스를 받기 전에
     // 직전 전면 외부 앱 PID·번들 정보를 확정한다. 캐시가 신선하면 동기 반환하고,
     // 만료/미스 시에만 짧은 타임아웃 가드된 비동기 조회를 완료한다.
     let cachedDarwinFrontmostPid: number | null = null;
@@ -2103,11 +2103,14 @@ async function boot(): Promise<void> {
       initialConnections: toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       initialMainWindowVisible: true,
       displays: createElectronCompanionDisplaySource(screen),
-      activateApp: () => {
-        if (process.platform === "darwin") {
-          app.focus({ steal: true });
-        }
-      },
+      ...(process.platform === "darwin"
+        ? {
+            subscribeActiveSpace: (listener: () => void) => {
+              const id = systemPreferences.subscribeWorkspaceNotification("NSWorkspaceActiveSpaceDidChangeNotification", () => listener());
+              return () => systemPreferences.unsubscribeWorkspaceNotification(id);
+            },
+          }
+        : {}),
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
       detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),

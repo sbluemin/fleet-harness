@@ -731,8 +731,15 @@ describe("companion controller: default off, overlay visibility, click-through, 
     const restoreFrontmostApp = vi.fn();
     let saved: CompanionPrefs = { enabled: true };
     const targets: unknown[] = [];
+    const spaceListeners = new Set<() => void>();
+    let clock = 10_000;
     const controller = createCompanionController({
       platform: "darwin",
+      now: () => clock,
+      subscribeActiveSpace: (listener) => {
+        spaceListeners.add(listener);
+        return () => { spaceListeners.delete(listener); };
+      },
       store: { load: () => saved, save: (next) => { saved = next; } },
       initialLocale: "ko",
       initialTheme: "dark",
@@ -775,6 +782,10 @@ describe("companion controller: default off, overlay visibility, click-through, 
     controller.openChat({ connectionId: "home", anchor: near });
     const chat = chats[0]!;
     const original = chat.getBounds();
+    // Without this, macOS turns Fleet into an app with no Dock icon and the way back to the Console is gone.
+    const keepsDock = () => vi.mocked(chat.win.setVisibleOnAllWorkspaces!).mock.calls.every(([, options]) => options?.skipTransformProcessType === true);
+    expect(chat.win.setVisibleOnAllWorkspaces).toHaveBeenCalled();
+    expect(keepsDock()).toBe(true);
     const plan = () => {
       controller.setChatPlanning(true);
       expect(state()).toEqual(PLANNING);
@@ -813,6 +824,26 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(state()).toEqual(PLANNING);
     expect(onTop()).toBe(false);
 
+    // Moving to another Space hides a plan left behind, whichever macOS reports first. It is not closed.
+    const switchSpace = () => { for (const listener of [...spaceListeners]) listener(); };
+    switchSpace();
+    expect(state()).toEqual(PLANNING);
+    expect(chat.win.isVisible()).toBe(true);
+    clock += 5_000;
+    const blur = () => { chat.emit("blur"); };
+    for (const leave of [[blur, switchSpace], [switchSpace, blur]]) {
+      for (const back of [() => controller.openChat({ connectionId: "home", anchor: { x: 10, y: 10 } }), () => controller.summonChat()]) {
+        for (const step of leave) step();
+        expect(state()).toEqual(BEHIND);
+        expect(chat.win.isVisible()).toBe(false);
+        back();
+        expect(state()).toEqual(PLANNING);
+        expect(chat.win.isVisible()).toBe(true);
+        expect(chat.getBounds()).toEqual(inPlace);
+        clock += 5_000;
+      }
+    }
+
     // A badge, or another server, returns to the chat it names.
     for (const input of [{ connectionId: "home", openMode: "ask" }, { connectionId: "lab" }] as const) {
       controller.openChat({ ...input, anchor: near });
@@ -833,6 +864,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     // A plan that ends behind another app does not come up over it or take its focus.
     plan();
     chat.emit("blur");
+    switchSpace();
     restoreFrontmostApp.mockClear();
     controller.setChatPlanning(false);
     expect(state()).toEqual(CLOSED);
@@ -848,6 +880,8 @@ describe("companion controller: default off, overlay visibility, click-through, 
     controller.setChatPlanning(false);
     expect(chat.getBounds().x + chat.getBounds().width).toBeLessThanOrEqual(1280 - 12);
 
+    expect(keepsDock()).toBe(true);
+
     // A crash while planning leaves nothing behind.
     controller.setChatPlanning(true);
     chat.webContents.emit("render-process-gone");
@@ -858,6 +892,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(onTop()).toBe(true);
     expect(chats[1]!.getBounds()).toMatchObject({ width: original.width, height: original.height });
     controller.dispose();
+    expect(spaceListeners.size).toBe(0);
   });
 
   it("unlocks clicks only over the Admiral on inactive macOS overlays without OS pointermove events, restores click-through elsewhere, and stops polling on close", async () => {
@@ -1549,7 +1584,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     // D3 macOS focus + F1 globalShortcut + P2 hover cleanup + P3 ko menu localization.
     const registered = new Map<string, () => void>();
-    const activateApp = vi.fn();
     const showMain = vi.fn();
     const emitted: Array<{ topic: string; payload: unknown }> = [];
     const fakeBridge = {
@@ -1568,7 +1602,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialTheme: "dark",
       initialHomeConnectionId: "home-1",
       displays: { getPrimaryWorkArea: () => desktop, subscribe: () => () => undefined },
-      activateApp,
       globalShortcut: {
         register: (accel, cb) => {
           if (accel === "CommandOrControl+Shift+Space") return false;
@@ -1602,7 +1635,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     // Opening the chat activates macOS app focus and clears hover nameplate.
     controller.openChat({ anchor: { x: 60, y: 540 }, });
-    expect(activateApp).toHaveBeenCalled();
     expect(emitted.some((e) => e.topic === "companion.pointerChanged" && (e.payload as { inside: boolean }).inside === false)).toBe(true);
 
     // Pressing global shortcut again toggles chat closed while keeping overlay visible (no macOS app.hide()).
@@ -1713,7 +1745,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       } as unknown as ScreenBridge;
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
       const chats: ReturnType<typeof createFakeChatWindow>[] = [];
-      const activateApp = vi.fn();
       const captureFrontmostApp = vi.fn<() => number | null>(() => 777);
       const restoreFrontmostApp = vi.fn();
       const showMain = vi.fn();
@@ -1730,7 +1761,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
           { id: "wsl-ubuntu", kind: "wsl", label: "Ubuntu WSL" },
         ],
         displays: { getPrimaryWorkArea: () => desktop, subscribe: () => () => undefined },
-        activateApp,
         captureFrontmostApp,
         restoreFrontmostApp,
         createOverlayWindow: (wa) => {
@@ -1964,7 +1994,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         skipTransformProcessType: true,
       });
       // The setting is about the Admiral. The chat a person opened still shows over a full-screen app.
-      expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: true });
+      expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 
       // P1: setPowerPaused stops macOS pointer polling & emits companion.powerPaused; resume restarts polling.
       overlays[0]!.webContents.emit("did-finish-load");
@@ -2191,8 +2221,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.dispose();
   });
 
-  it("Phase 6 P1/P2/D1/D2/V1: captures macOS frontmost PID before activateApp, monitors Win11 full-screen hide/restore, and handles batteryStillActive override", async () => {
-    // 1. P1: macOS async captureFrontmostApp completes before activateApp and restores on closeChat
+  it("Phase 6 P1/P2/D1/D2/V1: captures macOS frontmost PID before focusing the chat, monitors Win11 full-screen hide/restore, and handles batteryStillActive override", async () => {
+    // 1. P1: macOS async captureFrontmostApp completes before the chat takes focus and restores on closeChat
     const order: string[] = [];
     let resolveCapture: ((pid: number | null) => void) | null = null;
     const restoredPids: number[] = [];
@@ -2218,10 +2248,13 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialHomeConnectionId: "home",
       displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+      createChatWindow: (bounds) => {
+        const fake = createFakeChatWindow(bounds);
+        fake.focusCalls.mockImplementation(() => { order.push("focus"); });
+        return fake.win;
+      },
       hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
-      activateApp: () => { order.push("activateApp"); },
       captureFrontmostApp: () => new Promise<number | null>((resolve) => {
         order.push("captureStart");
         resolveCapture = resolve;
@@ -2238,7 +2271,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(order).toEqual(["captureStart"]);
     resolveCapture!(4242);
     await new Promise((r) => setTimeout(r, 15));
-    expect(order).toEqual(["captureStart", "activateApp"]);
+    expect(order).toEqual(["captureStart", "focus"]);
 
     macController.closeChat();
     expect(restoredPids).toEqual([4242]);

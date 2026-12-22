@@ -53,6 +53,8 @@ export const COMPANION_CHAT_ANCHOR_CLEARANCE_X = 76;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_TOP = 88;
 export const COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM = 44;
 const COMPANION_CHAT_EDGE_MARGIN = 12;
+/** Space를 옮기면 알림과 포커스 잃음의 순서가 정해져 있지 않다. 이 안에 이어지면 한 번의 이동으로 본다. */
+const SPACE_SWITCH_BLUR_MS = 500;
 /** 입안 무대의 창 크기. 넓은 크기가 다 들어가지 않는 화면에서는 작은 크기를 쓰고, 그마저 모자라는 쪽만 줄인다. */
 const COMPANION_PLANNING_SIZE = { width: 960, height: 720 };
 const COMPANION_PLANNING_COMPACT_SIZE = { width: 880, height: 660 };
@@ -165,7 +167,8 @@ export interface CompanionControllerDeps {
     askId?: string,
   ) => void | Promise<unknown>;
   readonly getMainWindowBounds?: () => CompanionBounds | null;
-  readonly activateApp?: () => void;
+  /** macOS: 보이는 Space가 바뀔 때마다 알린다. 전체 화면 앱으로 옮긴 것도 포함한다. */
+  readonly subscribeActiveSpace?: (listener: () => void) => () => void;
   /** macOS: 채팅 창을 열기 직전의 전면 외부 앱 PID를 기록한다(`app.hide()` 회귀 없이 포커스 복원). 비동기 반환도 허용한다. */
   readonly captureFrontmostApp?: () => number | null | Promise<number | null>;
   /** macOS: 채팅 창을 닫은 뒤 기록해 둔 직전 전면 외부 앱으로 OS 포커스를 복원한다. */
@@ -566,6 +569,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let summonFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   let unsubscribeDisplays: (() => void) | null = null;
+  let unsubscribeActiveSpace: (() => void) | null = null;
+  let spaceChangedAt = Number.NEGATIVE_INFINITY;
   let quitting = false;
   let disposed = false;
 
@@ -757,7 +762,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   /**
    * 대화 창은 전체 화면 앱을 포함해 어디서나 맨 앞에 뜬다. 입안 창은 보통 창처럼 연 Space에 남는다.
-   * 이미 뜬 창에서 프로세스 종류를 바꾸면 창이 깜빡이므로 그대로 둔다.
+   * 프로세스 종류를 바꾸면 Dock 아이콘이 사라져 콘솔로 돌아갈 길이 끊기므로 그대로 둔다.
    */
   const applyChatLayer = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
@@ -1029,14 +1034,29 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
+  /**
+   * macOS 패널은 모든 Space를 따라다녀, 뒤로 보낸 입안 창이 옮겨 간 Space의 앱을 가린다. 그때만 감춘다.
+   * 닫은 것이 아니므로 상태와 크기, 자리는 그대로 두고 제독이나 단축키가 지금 Space에 다시 띄운다.
+   */
+  const tuckPlanningAway = (): void => {
+    if (chatPlanning && chatWindow && !chatWindow.isDestroyed()) chatWindow.hide();
+  };
+
   const ensureDisplaySubscription = (): void => {
     if (unsubscribeDisplays) return;
     unsubscribeDisplays = deps.displays.subscribe(handleDisplayMetricsChanged);
+    unsubscribeActiveSpace = deps.subscribeActiveSpace?.(() => {
+      spaceChangedAt = now();
+      if (chatBehind) tuckPlanningAway();
+    }) ?? null;
   };
 
   const stopDisplaySubscription = (): void => {
     unsubscribeDisplays?.();
     unsubscribeDisplays = null;
+    unsubscribeActiveSpace?.();
+    unsubscribeActiveSpace = null;
+    spaceChangedAt = Number.NEGATIVE_INFINITY;
   };
 
   const destroyChatWindow = (): void => {
@@ -1291,10 +1311,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ) {
         return;
       }
+      // macOS에서는 패널이라 앱을 활성화하지 않고 키보드만 받는다. 쓰던 앱은 활성인 채로 남는다.
       chatWindow.show();
-      if (platform === "darwin") {
-        deps.activateApp?.();
-      }
       chatWindow.focus();
     };
     if (waitForFrontmostCapture !== null) void waitForFrontmostCapture.finally(present);
@@ -1324,10 +1342,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         ? bridge.attach(created.webContents, { role: "companion-chat", windowId: "companion-chat" })
         : null;
 
-      if (nativeDialogGuardDepth === 0) {
-        created.setAlwaysOnTop(true, "floating");
-      }
-      if (platform === "darwin") created.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+      applyChatLayer();
       created.setBounds(bounds);
       // macOS/Windows의 resized는 사용자 크기 조절 종료 이벤트다. 디스플레이 보정값을 선호로 덮어쓰지 않는다.
       let userResizing = false;
@@ -1353,6 +1368,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (chatPlanning) {
           if (chatBehind) return;
           chatBehind = true;
+          if (now() - spaceChangedAt < SPACE_SWITCH_BLUR_MS) tuckPlanningAway();
           previousFrontAppPid = null;
           emitStateChanged();
           return;
@@ -1382,9 +1398,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         emitStateChanged();
         emitChatTargetChanged();
         if (chatOpen && !quitting && !disposed && created.isVisible()) {
-          if (platform === "darwin") {
-            deps.activateApp?.();
-          }
           created.focus();
         }
       });
@@ -1478,7 +1491,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
-  // P1: app.focus({ steal: true }) 호출 전에 직전 전면 외부 앱 PID를 확정한다.
+  // P1: 채팅이 포커스를 받기 전에 직전 전면 외부 앱 PID를 확정한다.
   // 캐시가 신선하거나 이미 호버 중 캡처된 경우 동기(null)로 통과하고, 미스 시에만
   // 짧은 타임아웃 가드된 조회가 끝난 뒤 채팅창을 활성화한다.
   const captureFrontmostBeforeActivate = (): Promise<void> | null => {
@@ -1541,7 +1554,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const summonChatInternal = (openMode?: "plan"): { readonly ok: true } => {
     if (!enabled || quitting || disposed) return { ok: true };
-    if (openMode === undefined && chatOpen && chatWindow && !chatWindow.isDestroyed() && chatWindow.isVisible()) {
+    if (openMode === undefined && chatOpen && chatWindow && !chatWindow.isDestroyed() && (chatPlanning || chatWindow.isVisible())) {
       if (chatBehind) bringPlanningToFront();
       else closeChatInternal(true);
       return { ok: true };
@@ -1906,7 +1919,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { ok: true };
       }
       clearPendingSelection();
-      const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
+      const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && (chatPlanning || chatWindow.isVisible());
       if (chatPlanning && hadOpenChat && (input.openMode === undefined || input.openMode === "plan") && targetConnectionId === chatConnectionId) {
         bringPlanningToFront();
         return { ok: true };

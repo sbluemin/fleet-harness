@@ -257,6 +257,8 @@ export function createSecureCompanionChatWindow(
     alwaysOnTop: true,
     acceptFirstMouse: true,
     icon: options.iconPath,
+    // Dock 아이콘을 둔 채 전체 화면 앱 위에 뜨려면 패널이어야 한다.
+    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
     webPreferences: {
       ...SECURE_RENDERER_PREFERENCES,
       // 숨긴 상태에서는 Chromium 백그라운드 스로틀을 켜서 유휴 CPU·메모리 낭비를 막는다.
