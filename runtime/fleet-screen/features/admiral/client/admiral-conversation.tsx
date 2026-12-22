@@ -42,6 +42,8 @@ import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-ob
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
+import { openCommandBoard, setCommandBoardSelectedCardId } from "../../workspace/client/command-board/command-board-store.js";
+import { findAnyObjective } from "../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
@@ -68,7 +70,7 @@ import {
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { formatAdmiralAttentionReason, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
-import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
+import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort, type NormalizedDelegationObjective } from "./openui-ports.js";
 
 export interface AdmiralConversationBodyProps {
   readonly quickAnswersWhenExpanded?: boolean;
@@ -184,7 +186,7 @@ function AdmiralDelegationEntry({
   const taskforceId = liveDelegation?.taskforceId ?? entry.taskforceId;
   const isTaskforce = liveDelegation?.targetKind === "taskforce" || Boolean(taskforceId);
   const targetTone = resolveDelegationTone(toneOf, entry.commodoreId, taskforceId, taskforces);
-  const objectives = liveDelegation
+  const objectives: readonly NormalizedDelegationObjective[] = liveDelegation
     ? delegationObjectives(liveDelegation)
     : (entry.objectiveId ? [{ objectiveId: entry.objectiveId, title: null, commodoreId: undefined }] : []);
   const rawSummary = excluded
@@ -201,14 +203,15 @@ function AdmiralDelegationEntry({
     if (objectives.length > 1) {
       openAdmiralDelegationInRail(entry.delegationId);
     } else if (objectives.length === 1) {
-      const targetCommodoreId = objectives[0]!.commodoreId ?? (!isTaskforce ? entry.commodoreId : undefined);
+      const { objectiveId, commodoreId, archived, status } = objectives[0]!;
+      const owner = commodoreId ?? (!isTaskforce ? entry.commodoreId : undefined);
       if (nav?.openObjective) {
-        nav.openObjective(objectives[0]!.objectiveId, targetCommodoreId ?? null);
+        nav.openObjective(objectiveId, owner ?? null);
+      } else if (archived || status === "archived" || findAnyObjective(objectiveId)?.archived) {
+        openObjectiveDetail({ objectiveId, ...(owner ? { commodoreId: owner } : {}) });
       } else {
-        openObjectiveDetail({
-          objectiveId: objectives[0]!.objectiveId,
-          ...(targetCommodoreId ? { commodoreId: targetCommodoreId } : {}),
-        });
+        openCommandBoard();
+        setCommandBoardSelectedCardId(objectiveId);
       }
     } else if (isTaskforce && taskforceId) {
       if (nav?.openTaskforce) nav.openTaskforce(taskforceId);
