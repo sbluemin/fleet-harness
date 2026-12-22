@@ -312,7 +312,6 @@ export function AdmiralStage({
   const tideCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const composerBoxRef = useRef<HTMLDivElement | null>(null);
-  const dockBoxRef = useRef<HTMLDivElement | null>(null);
   const shipCardRef = useRef<HTMLElement | null>(null);
   const ringRef = useRef<AdmiralComposerRingHandle | null>(null);
   const sailBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -329,7 +328,6 @@ export function AdmiralStage({
   const [closePlanArmed, setClosePlanArmed] = useState(false);
   const [launchRejectedTick, setLaunchRejectedTick] = useState(0);
   const [narrowSpeakerKey, setNarrowSpeakerKey] = useState<string | null>(null);
-  const [dockHeight, setDockHeight] = useState(140);
   const [lampsLit, setLampsLit] = useState(skipEntry ? 5 : 0);
   const [headline, setHeadline] = useState<{ big: string; sub: string; hits?: boolean } | null>(null);
   const [cutIns, setCutIns] = useState<readonly CutInStrip[]>([]);
@@ -451,21 +449,6 @@ export function AdmiralStage({
       shipCardRef.current?.focus({ preventScroll: true });
     }
   }, [selectedShipId]);
-
-  // 하단 독 높이(답 단추·첨부 포함)를 측정해 좁은 폭 말풍선이 독에 가리지 않게 띄운다.
-  useEffect(() => {
-    const el = dockBoxRef.current;
-    if (!el) return;
-    const sync = () => {
-      const h = el.offsetHeight;
-      if (h > 0) setDockHeight(h);
-    };
-    sync();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(sync);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [phase, plan.proposal?.id, plan.ships.length]);
 
   useEffect(() => {
     if (!journalOpen) setClosePlanArmed(false);
@@ -940,7 +923,7 @@ export function AdmiralStage({
       sim.light.dawnTo = 1;
       sim.light.blazeTo = 1;
       setHeadline({ big: "", sub: stageText(language, "headlineAllOut") });
-      await beat(2700);
+      await beat(2700, true);
       setHeadline(null);
 
       // 2. 사령관 응답 컷인 (최대 6명)
@@ -1004,16 +987,16 @@ export function AdmiralStage({
       await beat(200);
 
       setHeadline({ big: stageText(language, "headlineLaunch"), sub: `〈${plan.name}〉`, hits: true });
-      await beat(330);
+      await beat(330, true);
       fireSalvo(1);
       triggerShake(9, 900);
-      await beat(760);
+      await beat(760, true);
       fireSalvo(1);
       triggerShake(9, 900);
-      await beat(820);
+      await beat(820, true);
       fireSalvo(1.25);
       triggerShake(12, 1200);
-      await beat(2800);
+      await beat(2800, true);
 
       // 4. 수평선 너머로 출항 → 밝은 밀물로 대화 복귀
       setHeadline(null);
@@ -1565,15 +1548,15 @@ export function AdmiralStage({
   const maxWave = Math.max(1, ...plan.ships.map((s) => s.wave));
   const waveCount = layout.berths.size;
 
-  const bubbleBaseBottom = Math.max(14, geom.height - geom.feet + 14);
+  // 배치에 쓴 가장 높은 명판을 기준으로, 마지막 줄 바로 아래부터 대화에 쓴다.
+  const talkTop = Math.max(56, ...Array.from(layout.spots.values(), (spot) =>
+    spot.y + PLATE_DROP + (plateText.height ?? 0) + 6,
+  ));
   const twoMates = resolvedMateBubbles.length > 1;
-  const maxMateStackHeight = Math.max(92, Math.round(geom.feet - geom.qy - 26));
-  const starBubbleLeft = geom.narrow ? 98 : Math.round(geom.homeX + 90 * geom.starK);
-  const mateBubbleRight = geom.narrow ? 82 : twoMates ? 270 : 168;
+  const starBubbleLeft = Math.round(geom.homeX + 90 * geom.starK);
+  const mateBubbleRight = twoMates ? 270 : 168;
   const bubbleCenterGap = twoMates ? 36 : 56;
-  const bubbleWidth = geom.narrow
-    ? Math.max(200, geom.width - 24)
-    : Math.min(372, Math.max(200, Math.floor((geom.width - starBubbleLeft - mateBubbleRight - bubbleCenterGap) / 2)));
+  const bubbleWidth = Math.min(372, Math.floor((geom.width - starBubbleLeft - mateBubbleRight - bubbleCenterGap) / 2));
 
   const ringProgress = phase === "entering" ? 0 : computeStageMomentum(plan, talkCount);
   const ringWorking = Boolean(waiting || admiralSpeech?.streaming);
@@ -1623,6 +1606,44 @@ export function AdmiralStage({
     return narrowSpeakers[0]?.key ?? null;
   }, [narrowSpeakerKey, narrowSpeakers, resolvedMateBubbles.length]);
 
+  // 진 표지가 말풍선 사이로 일부만 보이지 않도록, 겹친 표지만 통째로 숨긴다.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || phase !== "talk") return;
+    const talk = root.querySelector(".admiral-stage-talk");
+    const berths = [...root.querySelectorAll<HTMLElement>(".admiral-stage-berth")];
+    const bubbles = [...root.querySelectorAll(".admiral-stage-say, .admiral-stage-narrow-tab")];
+    if (!talk || !berths.length || !bubbles.length) return;
+
+    const sync = () => {
+      const boxes = bubbles.map((el) => el.getBoundingClientRect());
+      const covered = berths.map((el) => {
+        const r = el.getBoundingClientRect();
+        return boxes.some((b) => r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom);
+      });
+      berths.forEach((el, i) => { el.style.opacity = covered[i] ? "0" : ""; });
+    };
+
+    sync();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
+    for (const el of [talk, ...berths, ...bubbles]) observer?.observe(el);
+    // 크기는 그대로인 채 위치만 바뀌는 진 표지 이동과 말풍선 등장도 반영한다.
+    const onMove = (event: TransitionEvent) => {
+      if (event.propertyName === "left" || event.target === worldRef.current) sync();
+    };
+    const tabs = talk.querySelector(".admiral-stage-narrow-tabs");
+    tabs?.addEventListener("scroll", sync);
+    talk.addEventListener("animationend", sync);
+    root.addEventListener("transitionend", onMove);
+    return () => {
+      observer?.disconnect();
+      tabs?.removeEventListener("scroll", sync);
+      talk.removeEventListener("animationend", sync);
+      root.removeEventListener("transitionend", onMove);
+      berths.forEach((el) => { el.style.opacity = ""; });
+    };
+  }, [activeNarrowKey, hasStarCard, layout.berths, phase, resolvedMateBubbles]);
+
   const isLongHeadline = Boolean(headline && (headline.big.length > 8 || headline.sub.length > 14));
 
   return (
@@ -1630,6 +1651,7 @@ export function AdmiralStage({
       ref={rootRef}
       className={`admiral-stage-root${noGl ? " is-no-gl" : ""}${layout.compact ? " is-compact-fleet" : ""}${worldRevealed ? " is-revealed" : ""}`}
       data-phase={phase}
+      style={{ "--admiral-stage-talk-top": `${talkTop}px` } as CSSProperties}
       data-testid="admiral-stage"
       aria-label={stageText(language, "stageAria")}
     >
@@ -1847,19 +1869,13 @@ export function AdmiralStage({
 
       {/* 말풍선 (제독·기다림·사령관 의견) — 제독이 입장 행진을 마치고 자리에 선 뒤(talk)에만 띄운다 */}
       {phase === "talk" ? (
-      <div className={`admiral-stage-talk${geom.narrow ? " is-narrow" : ""}`} aria-live="polite">
+      <div
+        className={`admiral-stage-talk${geom.narrow ? " is-narrow" : ""}`}
+        aria-live="polite"
+      >
         {geom.narrow ? (
-          narrowSpeakers.length > 0 ? (() => {
-            const narrowTrayBottom = Math.max(dockHeight + 8, 80);
-            const narrowTrayMaxHeight = Math.max(116, Math.round(geom.height - narrowTrayBottom - (geom.feet + 6)));
-            return (
-            <div
-              className="admiral-stage-narrow-tray"
-              style={{
-                bottom: `${narrowTrayBottom}px`,
-                "--admiral-stage-narrow-max-h": `${narrowTrayMaxHeight}px`,
-              } as CSSProperties}
-            >
+          narrowSpeakers.length > 0 ? (
+            <div className="admiral-stage-narrow-tray">
               {narrowSpeakers.length > 1 ? (
                 <div className="admiral-stage-narrow-tabs" role="tablist" aria-label={stageText(language, "stageAria")}>
                   {narrowSpeakers.map((sp) => (
@@ -1877,8 +1893,9 @@ export function AdmiralStage({
                   ))}
                 </div>
               ) : null}
+              {/* 화자를 바꾸면 앞 화자의 스크롤 위치를 이어받지 않고 처음부터 보인다. */}
               {activeNarrowKey === "star" ? (
-                <article className="admiral-stage-say admiral-stage-say--narrow">
+                <article key={activeNarrowKey} className="admiral-stage-say admiral-stage-say--narrow">
                   <h2>{stageText(language, "admiralName")}</h2>
                   <div className="admiral-stage-say-body">
                     {errorMessage ? (
@@ -1923,6 +1940,7 @@ export function AdmiralStage({
                 if (!b || !crew) return null;
                 return (
                   <article
+                    key={activeNarrowKey}
                     className="admiral-stage-say admiral-stage-say--narrow"
                     style={{ "--admiral-stage-who": toneToCssVar(crew.tone) } as CSSProperties}
                   >
@@ -1945,8 +1963,7 @@ export function AdmiralStage({
                 );
               })()}
             </div>
-            );
-          })() : null
+          ) : null
         ) : (
         <>
         {hasStarCard ? (
@@ -1955,7 +1972,6 @@ export function AdmiralStage({
             style={{
               "--admiral-stage-bw": `${bubbleWidth}px`,
               left: `${starBubbleLeft}px`,
-              bottom: `${bubbleBaseBottom}px`,
             } as CSSProperties}
           >
             <h2>{stageText(language, "admiralName")}</h2>
@@ -2002,9 +2018,7 @@ export function AdmiralStage({
             className={`admiral-stage-mate-stack${twoMates ? " is-two" : ""}`}
             style={{
               "--admiral-stage-bw": `${bubbleWidth}px`,
-              "--admiral-stage-mate-max-h": `${maxMateStackHeight}px`,
               right: `${mateBubbleRight}px`,
-              bottom: `${bubbleBaseBottom}px`,
             } as CSSProperties}
           >
             {resolvedMateBubbles.map((b, idx) => {
@@ -2050,8 +2064,6 @@ export function AdmiralStage({
           aria-label={selectedShip.goal}
           style={{
             left: `${clamp((layout.spots.get(selectedShip.id)?.x ?? geom.width / 2) + ((layout.spots.get(selectedShip.id)?.x ?? 0) > geom.width / 2 ? -466 : 130), 12, Math.max(12, geom.width - 348))}px`,
-            top: `${clamp((layout.spots.get(selectedShip.id)?.y ?? 260) - 180, 64, Math.max(64, geom.floor - 340))}px`,
-            maxHeight: `${Math.max(240, geom.height - 96)}px`,
           }}
         >
           <div className="admiral-stage-card-head">
@@ -2391,7 +2403,7 @@ export function AdmiralStage({
       <canvas ref={fxCanvasRef} className="admiral-stage-fx" aria-hidden="true" />
 
       {/* 하단 독: 방금 한 말 + 빠른 답 + 입력창 슬롯 + 개시 단추 */}
-      <div ref={dockBoxRef} className="admiral-stage-dock">
+      <div className="admiral-stage-dock">
         {lastUserText ? (
           <p className={`admiral-stage-mine${resolvedMateBubbles.length > 0 ? " is-centered" : ""}`}><span>{lastUserText}</span></p>
         ) : null}
