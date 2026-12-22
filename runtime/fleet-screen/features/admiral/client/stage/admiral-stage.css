@@ -201,21 +201,24 @@
   pointer-events: none;
 }
 
-/* 배가 많을 때(9척+) 명판을 콤팩트하게 */
+/* 배가 많을 때(9척+) 명판을 콤팩트하게 — 1줄 말줄임으로 행 간 겹침을 막는다 */
 .admiral-stage-root.is-compact-fleet .admiral-stage-ship-plate {
-  min-height: 40px;
-  padding: 3px 8px 3px 46px;
+  min-height: 36px;
+  padding: 3px 8px 3px 44px;
 }
 
 .admiral-stage-root.is-compact-fleet .admiral-stage-ship-port {
-  width: 34px;
-  height: 34px;
-  margin-top: -17px;
+  width: 32px;
+  height: 32px;
+  margin-top: -16px;
   left: 5px;
 }
 
 .admiral-stage-root.is-compact-fleet .admiral-stage-ship-words strong {
   font-size: var(--t-md);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 바뀔 자리 고스트 라벨 */
@@ -767,6 +770,33 @@
   background: var(--admiral-stage-key-hover);
 }
 
+.admiral-stage-journal-foot {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--admiral-stage-hair);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.admiral-stage-journal-close-plan {
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 5px;
+  background: var(--admiral-stage-hair-soft);
+  color: var(--admiral-stage-mid);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+}
+
+.admiral-stage-journal-close-plan:hover {
+  background: var(--admiral-stage-hair);
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-stage-journal-close-plan:focus-visible {
+  box-shadow: var(--admiral-stage-focus);
+}
+
 /* ── 표제 · 컷인 · 밀물 · 불꽃 · 건너뛰기 ─────────────── */
 
 .admiral-stage-skip {
@@ -1182,9 +1212,46 @@
 .admiral-stage-line {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   min-height: 48px;
   padding: 7px 10px;
+}
+
+.admiral-stage-line .fc-attachment-tray {
+  flex-basis: 100%;
+}
+
+.admiral-stage-line .fc-composer-input {
+  flex: 1;
+  min-width: 120px;
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-stage-line .fc-composer-input:empty::before {
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-stage-line .fc-composer-circle {
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-stage-line .fc-composer-circle:hover {
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-stage-line .fc-composer-send:not(.is-idle):not(.is-stop) {
+  background: var(--admiral-stage-send-gold);
+  color: var(--admiral-stage-gold-ink);
+}
+
+.admiral-stage-composer-slot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
 }
 
 .admiral-stage-input {

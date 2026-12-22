@@ -14,10 +14,13 @@ import {
   sanitizeAdmiralStyle,
   type AdmiralActivityItem,
   type AdmiralAskAnswer,
+  type AdmiralCommandMode,
   type AdmiralCoordinates,
   type AdmiralDelegation,
   type AdmiralEvent,
   type AdmiralLiveEvent,
+  type AdmiralPlanEdit,
+  type AdmiralRecallResult,
   type AdmiralReportLevel,
   type AdmiralStateView,
   type AdmiralStyle,
@@ -76,7 +79,14 @@ export interface AdmiralLiveStream {
   readonly text: string;
   readonly thinking: string;
   readonly turnId?: string;
+  readonly planId?: string;
   readonly reportDelegationIds?: readonly string[];
+}
+
+export interface AdmiralRecallNotice {
+  readonly taskId: string;
+  readonly at: number;
+  readonly result: AdmiralRecallResult;
 }
 
 export interface AdmiralAskFocusRequest {
@@ -132,6 +142,16 @@ export interface AdmiralClientSnapshot {
   readonly focusComposerNonce: number;
   /** 입력창이 쓰는 자리. `plan`이면 작전 입안을 여는 첫 말이거나 입안 무대의 말이다. */
   readonly composing: "chat" | "plan";
+  /** 입안 중 무대를 잠시 접고 대화로 나갔을 때 그 입안 ID. 서버 입안은 유지된다. */
+  readonly planStageDismissedId: string | null;
+  /** 무대 입장 연출 방식 — 첫 입안은 밀물·등장 연출(`fresh`), 복귀·새로 고침은 즉시(`resume`). */
+  readonly planEntryMode: "fresh" | "resume";
+  /** 입안 무대에서 응답을 기다리기 시작한 시각(ms). 1분 초과 시 지연 안내로 전환한다. */
+  readonly planWaitingSince: number | null;
+  /** 입안 무대 전용 오류·경고 코드(`plan_changed`, `proposal_expired` 등). */
+  readonly planStageError: string | null;
+  /** 최근 거둬들이기 결과(이미 만들어진 목표·되물리지 못한 태스크포스 말 안내용). */
+  readonly lastRecall: AdmiralRecallNotice | null;
   readonly pendingDraft: { readonly text: string; readonly nonce: number } | null;
 }
 
@@ -166,6 +186,11 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   requestedAsk: null,
   focusComposerNonce: 0,
   composing: "chat",
+  planStageDismissedId: null,
+  planEntryMode: "resume",
+  planWaitingSince: null,
+  planStageError: null,
+  lastRecall: null,
   pendingDraft: null,
 });
 
@@ -414,7 +439,7 @@ export function readAdmiralSnapshot(): AdmiralClientSnapshot {
  * 본문의 빈 상태 판정과 같은 기준이어야 아바타가 첫 화면에서 머리로 올라가는 순간이 한 번에 맞는다.
  */
 export function hasVisibleAdmiralTranscript(snap: AdmiralClientSnapshot): boolean {
-  if (snap.live.text && !snap.live.reportDelegationIds?.length) return true;
+  if (snap.live.text && !snap.live.reportDelegationIds?.length && !snap.live.planId) return true;
   return snap.transcript.some((entry) => {
     if (entry.kind === "message" || entry.kind === "delegation") return true;
     if (entry.kind === "text") return !entry.reportDelegationIds?.length && entry.text.trim().length > 0;
@@ -618,10 +643,12 @@ function applyLiveEvent(live: AdmiralLiveStream, event: AdmiralLiveEvent): Admir
         ? [...new Set([...(baseReportIds ?? []), ...event.reportDelegationIds])]
         : baseReportIds;
       const turnId = event.turnId ?? (sameTurn ? live.turnId : undefined);
+      const planId = event.planId ?? (sameTurn ? live.planId : undefined);
       return {
         text: baseText + event.text,
         thinking: baseThinking,
         ...(turnId ? { turnId } : {}),
+        ...(planId ? { planId } : {}),
         ...(nextIds && nextIds.length > 0 ? { reportDelegationIds: nextIds } : {}),
       };
     }
@@ -632,6 +659,7 @@ function applyLiveEvent(live: AdmiralLiveStream, event: AdmiralLiveEvent): Admir
         text: sameTurn ? live.text : "",
         thinking: (sameTurn ? live.thinking : "") + event.text,
         ...(turnId ? { turnId } : {}),
+        ...(sameTurn && live.planId ? { planId: live.planId } : {}),
         ...(sameTurn && live.reportDelegationIds?.length ? { reportDelegationIds: live.reportDelegationIds } : {}),
       };
     }
@@ -667,11 +695,17 @@ function handleAdmiralEvent(raw: unknown): void {
           clearLegacyAdmiralStyle();
         }
       }
+      const nextPlanId = event.state.planning?.id ?? null;
       update({
         state: event.state,
         loaded: true,
         error: null,
         taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, event.state.tasks),
+        ...(nextPlanId === null
+          ? { planStageDismissedId: null, planStageError: null, planWaitingSince: null }
+          : snapshot.planStageDismissedId && snapshot.planStageDismissedId !== nextPlanId
+            ? { planStageDismissedId: null, planStageError: null }
+            : {}),
         ...(shouldAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
       });
       scheduleAutoSettleIfComplete(event.state);
@@ -775,7 +809,7 @@ function handleAdmiralEvent(raw: unknown): void {
       }
       update({
         state: nextState,
-        ...(event.run.phase !== "turn" ? { live: EMPTY_LIVE } : {}),
+        ...(event.run.phase !== "turn" ? { live: EMPTY_LIVE, planWaitingSince: null } : {}),
       });
       scheduleAutoSettleIfComplete(nextState);
       break;
@@ -826,6 +860,42 @@ function handleAdmiralEvent(raw: unknown): void {
       const nextState: AdmiralStateView = {
         ...snapshot.state,
         activity: prependActivity(snapshot.state.activity, event.item),
+        star: event.star,
+        updatedAt: Date.now(),
+      };
+      update({ state: nextState });
+      scheduleAutoSettleIfComplete(nextState);
+      break;
+    }
+    case "plan": {
+      if (!snapshot.state) break;
+      const prevPlanId = snapshot.state.planning?.id ?? null;
+      const nextPlan = event.plan;
+      const { planning: _prevPlanning, ...restState } = snapshot.state;
+      const nextState: AdmiralStateView = {
+        ...restState,
+        ...(nextPlan ? { planning: nextPlan } : {}),
+        updatedAt: Date.now(),
+      };
+      const samePlan = nextPlan !== null && nextPlan.id === prevPlanId;
+      update({
+        state: nextState,
+        ...(nextPlan
+          ? (samePlan ? {} : { planStageDismissedId: null, planStageError: null })
+          : {
+              planStageDismissedId: null,
+              planStageError: null,
+              planWaitingSince: null,
+              ...(snapshot.composing === "plan" ? { composing: "chat" } : {}),
+            }),
+      });
+      break;
+    }
+    case "approvals": {
+      if (!snapshot.state) break;
+      const nextState: AdmiralStateView = {
+        ...snapshot.state,
+        approvals: event.approvals,
         star: event.star,
         updatedAt: Date.now(),
       };
@@ -916,12 +986,18 @@ export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralS
     const canAdoptStyle = seqBefore === styleMutationSeq && state.style !== undefined && (state.stylePersisted === true || !snapshot.styleLoaded);
     const nextStyle = canAdoptStyle ? sanitizeAdmiralStyle(state.style) : snapshot.style;
     const nextStylePersisted = canAdoptStyle ? (state.stylePersisted ?? snapshot.stylePersisted) : snapshot.stylePersisted;
+    const nextPlanId = state.planning?.id ?? null;
     update({
       state,
       loaded: true,
       loading: false,
       error: null,
       taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, state.tasks),
+      ...(nextPlanId === null
+        ? { planStageDismissedId: null, planStageError: null, planWaitingSince: null }
+        : snapshot.planStageDismissedId && snapshot.planStageDismissedId !== nextPlanId
+          ? { planStageDismissedId: null, planStageError: null }
+          : {}),
       ...(canAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
     });
     scheduleAutoSettleIfComplete(state);
@@ -1125,6 +1201,7 @@ export async function sendAdmiralMessage(
   options?: {
     readonly attachmentIds?: readonly string[];
     readonly references?: readonly CommodoreOutgoingReference[];
+    readonly plan?: boolean;
   },
 ): Promise<boolean> {
   const trimmed = rawText.trim();
@@ -1133,13 +1210,27 @@ export async function sendAdmiralMessage(
   const wireReferences = toWireCommodoreReferences(options?.references)
     ?.filter((item): item is Exclude<CommodoreMessageReferenceInput, string> => typeof item !== "string");
   clearAutoSettle();
-  update({ sending: true, error: null });
+  const isPlanMessage = options?.plan === true;
+  const startingFreshPlan = isPlanMessage && !snapshot.state?.planning;
+  update({
+    sending: true,
+    error: null,
+    ...(isPlanMessage
+      ? {
+          planStageDismissedId: null,
+          planStageError: null,
+          planWaitingSince: Date.now(),
+          ...(startingFreshPlan ? { planEntryMode: "fresh" } : {}),
+        }
+      : {}),
+  });
   try {
     await postAdmiralJson(ADMIRAL_API_PATHS.message, {
       text: trimmed,
       ...(options?.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
       ...(language ? { language } : {}),
       ...(wireReferences && wireReferences.length > 0 ? { references: wireReferences } : {}),
+      ...(isPlanMessage ? { plan: true } : {}),
     });
     if (epoch !== snapshot.connectionEpoch) return false;
     update({ sending: false });
@@ -1147,13 +1238,213 @@ export async function sendAdmiralMessage(
   } catch (err) {
     if (epoch !== snapshot.connectionEpoch) return false;
     if (options?.attachmentIds?.length && draft.attachments.noteSendFailure(err, options.attachmentIds) === "expired") {
-      update({ sending: false });
+      update({ sending: false, ...(isPlanMessage ? { planWaitingSince: null } : {}) });
       return false;
     }
     const message = err instanceof Error ? err.message : String(err);
-    update({ sending: false, error: message });
+    update({
+      sending: false,
+      ...(isPlanMessage ? { planWaitingSince: null, planStageError: message } : { error: message }),
+    });
     return false;
   }
+}
+
+export async function setAdmiralCommandMode(mode: AdmiralCommandMode): Promise<boolean> {
+  if (!deps || !isAdmiralExperimentEnabled()) return false;
+  try {
+    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.command, { mode });
+    update({ state, error: null });
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    update({ error: message });
+    return false;
+  }
+}
+
+export async function decideAdmiralApproval(
+  id: string,
+  approve: boolean,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+  clearAutoSettle();
+  try {
+    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.approval, { id, approve });
+    update({ state, error: null });
+    scheduleAutoSettleIfComplete(state);
+    return { ok: true };
+  } catch (err) {
+    const code = err instanceof Error ? err.message : String(err);
+    if (code === "unknown_approval") void loadAdmiralState();
+    return { ok: false, error: code };
+  }
+}
+
+export async function editAdmiralPlan(
+  planId: string,
+  rev: number,
+  edit: AdmiralPlanEdit,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+  const isOption = edit.op === "option";
+  update({
+    planStageError: null,
+    ...(isOption ? { planWaitingSince: Date.now() } : {}),
+  });
+  try {
+    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.planEdit, { planId, rev, edit });
+    update({ state, error: null, planStageError: null });
+    return { ok: true };
+  } catch (err) {
+    const code = err instanceof Error ? err.message : String(err);
+    if (code === "proposal_expired" || code === "plan_changed" || code === "unknown_plan") {
+      void loadAdmiralState();
+    }
+    update({ planStageError: code, ...(isOption ? { planWaitingSince: null } : {}) });
+    return { ok: false, error: code };
+  }
+}
+
+export async function undoAdmiralPlan(
+  planId: string,
+  moveId?: string,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+  update({ planStageError: null });
+  try {
+    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.planUndo, {
+      planId,
+      ...(moveId ? { moveId } : {}),
+    });
+    update({ state, error: null, planStageError: null });
+    return { ok: true };
+  } catch (err) {
+    const code = err instanceof Error ? err.message : String(err);
+    update({ planStageError: code });
+    return { ok: false, error: code };
+  }
+}
+
+export async function launchAdmiralPlan(
+  planId: string,
+  rev: number,
+): Promise<{ readonly ok: true; readonly taskId: string } | { readonly ok: false; readonly error: string }> {
+  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+  update({ planStageError: null });
+  try {
+    const res = await postAdmiralJson<{ readonly taskId: string; readonly state?: AdmiralStateView }>(
+      ADMIRAL_API_PATHS.planLaunch,
+      { planId, rev },
+    );
+    update({
+      ...(res.state ? { state: res.state } : {}),
+      error: null,
+      planStageError: null,
+      planWaitingSince: null,
+      planStageDismissedId: null,
+      composing: "chat",
+    });
+    if (res.state) scheduleAutoSettleIfComplete(res.state);
+    return { ok: true, taskId: res.taskId };
+  } catch (err) {
+    const code = err instanceof Error ? err.message : String(err);
+    if (code === "plan_changed" || code === "plan_empty" || code === "unknown_plan") {
+      void loadAdmiralState();
+    }
+    update({ planStageError: code });
+    return { ok: false, error: code };
+  }
+}
+
+export async function closeAdmiralPlan(planId: string): Promise<boolean> {
+  if (!deps || !isAdmiralExperimentEnabled()) return false;
+  try {
+    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.planClose, { planId });
+    update({
+      state,
+      error: null,
+      planStageError: null,
+      planWaitingSince: null,
+      planStageDismissedId: null,
+      composing: "chat",
+    });
+    return true;
+  } catch (err) {
+    const code = err instanceof Error ? err.message : String(err);
+    if (code === "unknown_plan") {
+      void loadAdmiralState();
+      return true;
+    }
+    update({ planStageError: code });
+    return false;
+  }
+}
+
+export async function advanceAdmiralOperation(
+  taskId: string,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+  try {
+    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.advance, { taskId });
+    update({ state, error: null });
+    scheduleAutoSettleIfComplete(state);
+    return { ok: true };
+  } catch (err) {
+    const code = err instanceof Error ? err.message : String(err);
+    if (code === "operation_not_held" || code === "unknown_task") void loadAdmiralState();
+    return { ok: false, error: code };
+  }
+}
+
+export async function recallAdmiralOperation(
+  taskId: string,
+): Promise<{ readonly ok: true; readonly result: AdmiralRecallResult } | { readonly ok: false; readonly error: string }> {
+  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+  try {
+    const result = await postAdmiralJson<AdmiralRecallResult>(ADMIRAL_API_PATHS.recall, { taskId });
+    update({
+      lastRecall: { taskId, at: Date.now(), result },
+      error: null,
+    });
+    void loadAdmiralState();
+    return { ok: true, result };
+  } catch (err) {
+    const code = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: code };
+  }
+}
+
+export function clearAdmiralLastRecall(): void {
+  if (snapshot.lastRecall !== null) update({ lastRecall: null });
+}
+
+export function setAdmiralComposing(composing: "chat" | "plan"): void {
+  if (snapshot.composing === composing) return;
+  update({ composing });
+}
+
+/** 입안 무대를 잠시 접고 대화 화면으로 돌아간다. 서버의 입안은 닫지 않는다. */
+export function dismissAdmiralPlanStage(): void {
+  const planId = snapshot.state?.planning?.id ?? null;
+  update({
+    planStageDismissedId: planId,
+    composing: "chat",
+  });
+}
+
+/** 대화 화면에서 입안 중인 무대를 다시 연다. */
+export function reopenAdmiralPlanStage(): void {
+  update({
+    planStageDismissedId: null,
+    planEntryMode: "resume",
+    composing: "plan",
+    focusComposerNonce: snapshot.focusComposerNonce + 1,
+  });
+}
+
+export function clearAdmiralPlanStageError(): void {
+  if (snapshot.planStageError !== null) update({ planStageError: null });
 }
 
 const STALE_ASK_ERRORS: ReadonlySet<string> = new Set([
@@ -1384,7 +1675,11 @@ export function openAdmiralConversation(options?: { readonly focusComposer?: boo
 
 /** 콘솔 본 창에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드와 컴패니언도 이 길로 온다. */
 export function openAdmiralPlanning(): boolean {
-  update({ composing: "plan" });
+  update({
+    composing: "plan",
+    planStageDismissedId: null,
+    planEntryMode: "resume",
+  });
   return openAdmiralConversation({ focusComposer: true });
 }
 

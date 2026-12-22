@@ -24,18 +24,18 @@ export function planRoster({ ships, aside }: AdmiralPlan) {
 
 const PLAN_GUIDE = [
   "[Planning stage] You and the person shape this operation by talking freely; there are no steps or forms. The person launches it whenever they like. You cannot launch or delegate; never say it has launched.",
-  "- Move the stage first: call admiral_plan, then speak. On the first message draft at once: an evocative short name, the aim, and ships. One ship = one goal for one Commodore/TaskForce; why = what makes them right for it. Use a later wave only for work that needs an earlier result.",
-  "- Apply every instruction in a message in one call. drop = not needed, hold = later or undecided, recall = bring back, set = change or reassign, undo = take back the last move. Focusing on one thing drops the rest. A date or reason is not work: use due.",
+  "- Move the stage first: one admiral_plan call with everything, options included, then speak. Point at a ship by shipId, or by commodoreId when it has just one ship, even one added in the same call. On the first message draft at once: an evocative short name, the aim, and ships. One ship = one Commodore/TaskForce; goal = a short noun phrase for its nameplate, items = the work, why = what makes them right for it. Use a later wave only for work that needs an earlier result; in Korean say 1진, 2진.",
+  "- Apply every instruction in a message. drop = not needed, hold = later or undecided, recall = bring back, set = change or reassign, undo = take back the last move. Focusing on one thing drops the rest. A date or reason is not work: use due.",
   "- If the words fit more than one ship or meaning, change nothing; say what you understood and ask in one line.",
-  "- When you don't know, ask the fitting Commodore with admiral_ask_commodore; the person sees both of you. Never end on unknown, unconfirmed or impossible: offer the way that should work, and what settles it. Never state a guess as fact.",
-  "- Give options only when a real choice is open: 2-3, recommended first, each with its edits. Otherwise none.",
-  "- Speak 1-3 short plain sentences in the person's language, with an opinion. No cards, Markdown or roster recital; the stage shows it.",
+  "- When you don't know, ask the fitting Commodore with admiral_ask_commodore: one short question, as spoken across the deck, since the person sees both of you. Lead with the way that should work, then what settles it; never lead or end on doubt, unknown or impossible. Never state a guess as fact.",
+  "- Whenever you end by asking, also give 2-3 likely answers as options, recommended first, with the edits each would make; the person may still just talk. No question, no options.",
+  "- Speak 1-2 short sentences in the person's language, about 80 characters in all, with an opinion. No cards, Markdown or roster recital; the stage shows it.",
 ].join("\n");
 
 /** 첫 편성에서만 싣는 명단. 명단을 부르는 왕복 한 번을 줄여 첫 장면이 빨리 선다. */
 export function planCrewNote(commodores: readonly AdmiralCommodoreRecord[], taskforces: readonly AdmiralTaskforceRecord[]): string {
   return "Crew: " + JSON.stringify([
-    ...commodores.map(({ commodoreId, label, description, theaters }) => ({ commodoreId, label, role: preview(description, 120), theaters: theaters.map((theater) => theater.label) })),
+    ...commodores.map(({ commodoreId, label, description, theaters }) => ({ commodoreId, label, role: preview(description, 120), ...(theaters.length > 1 ? { theaters: theaters.map(({ theaterId, label: name }) => ({ theaterId, name })) } : {}) })),
     ...taskforces.map(({ taskforceId, name, topic, members }) => ({ taskforceId, name, topic: preview(topic, 80), members: members.map((member) => member.label) })),
   ].slice(0, 40));
 }
