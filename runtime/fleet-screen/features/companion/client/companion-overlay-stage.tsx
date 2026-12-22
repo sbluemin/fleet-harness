@@ -184,6 +184,22 @@ export function computeOverlayMarkerLayout(
   };
 }
 
+/** 작업 영역 좌표의 커서가 배지나 목록 위에 있는가. */
+function isOverHitTarget(
+  surface: Element | null,
+  pointer: { readonly x: number; readonly y: number } | null,
+  workArea: Pick<CompanionWorkArea, "width" | "height">,
+): boolean {
+  const area = surface?.getBoundingClientRect();
+  if (!surface?.parentElement || pointer === null || !area?.width || !area.height) return false;
+  const x = area.left + (pointer.x * area.width) / workArea.width;
+  const y = area.top + (pointer.y * area.height) / workArea.height;
+  return [...surface.parentElement.querySelectorAll("[data-companion-hit]")].some((target) => {
+    const r = target.getBoundingClientRect();
+    return x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3;
+  });
+}
+
 interface OverlayContextMenuState {
   readonly clickX: number;
   readonly clickY: number;
@@ -286,6 +302,14 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     const timer = window.setTimeout(() => setListOpen(false), NOTICE_LIST_CLOSE_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [markerHovered]);
+  const hasMarker = marker !== null;
+  // 커서 밑에서 사라진 배지나 목록은 떠났다고 알리지 않는다. 그대로 두면 커서가 움직이지 않는 동안에도 뒤 창의 클릭을 막는다.
+  useLayoutEffect(() => {
+    const runtime = runtimeRef.current;
+    if (runtime && !isOverHitTarget(surfaceRef.current, runtime.getPointer(), latestPropsRef.current.workArea)) {
+      runtime.setBadgeHovering(false);
+    }
+  }, [hasMarker, listOpen, notices]);
   const [contextMenu, setContextMenu] = useState<OverlayContextMenuState | null>(null);
   const [displaysOpen, setDisplaysOpen] = useState(false);
   const [submenuPos, setSubmenuPos] = useState<{ readonly leftPx: number; readonly topPx: number } | null>(null);
@@ -931,16 +955,8 @@ export function mountCompanionOverlay(
   };
 
   /** macOS 외부 포인터 폴링에서도 배지 위에서는 클릭 통과를 푼다. */
-  const isOverBadge = (pointer: { readonly x: number; readonly y: number } | null): boolean => {
-    const surface = container.querySelector(".companion-overlay-surface")?.getBoundingClientRect();
-    if (pointer === null || !surface?.width || !surface.height) return false;
-    const x = surface.left + (pointer.x * surface.width) / state.workArea.width;
-    const y = surface.top + (pointer.y * surface.height) / state.workArea.height;
-    return [...container.querySelectorAll("[data-companion-hit]")].some((badge) => {
-      const r = badge.getBoundingClientRect();
-      return x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3;
-    });
-  };
+  const isOverBadge = (pointer: { readonly x: number; readonly y: number } | null): boolean =>
+    isOverHitTarget(container.querySelector(".companion-overlay-surface"), pointer, state.workArea);
 
   const render = (): void => {
     root.render(

@@ -764,6 +764,55 @@ describe("desktop companion Admiral", () => {
     runtime.dispose();
   });
 
+  it.each(["mouse events", "external cursor"])("lets clicks through again when a badge disappears under a resting cursor (%s)", async (path) => {
+    const container = document.body.appendChild(document.createElement("div"));
+    const socket = createFakeCompanionEventsSocket();
+    const approvals = (requests: unknown[]): Promise<void> => act(async () => {
+      socket.push(`event: approval:state\ndata: ${JSON.stringify({ requests })}\n\n`);
+    });
+    const at = { x: 700, y: 100 };
+    const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.matches(".companion-overlay-surface")) return new DOMRect(0, 0, 1440, 900);
+      return this.matches(".companion-notice-badge") ? new DOMRect(690, 90, 20, 20) : new DOMRect(0, 0, 0, 0);
+    });
+    let passthrough = true;
+    let mounted!: ReturnType<typeof mountCompanionOverlay>;
+    try {
+      await act(async () => {
+        mounted = mountCompanionOverlay(container, {
+          homeConnectionId: "home-1", workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 },
+          visible: true, theme: "dark", locale: "en", chatOpen: false,
+        }, {
+          transport: {
+            async request(_connectionId, route) {
+              if (route === "/api/v1/settings/global") return Response.json({ experiments: { admiral: true } });
+              return Response.json(route === "/api/v1/admiral/state" ? { star: { state: "idle" }, delegations: [] } : { commodores: [] });
+            },
+            async openEventsSocket() { return socket.socket; },
+          },
+          initialRoamDelayMs: 60_000,
+          callbacks: { onPointerPassthroughChange: (next) => { passthrough = next; } },
+        });
+      });
+      await approvals([{ id: "a", type: "commodore.description", status: "pending", createdAt: 1, payload: {} }]);
+      const badge = container.querySelector(".companion-notice-badge")!;
+      act(() => {
+        if (path === "external cursor") mounted.syncExternalPointer(at);
+        else for (const type of ["pointerover", "pointermove"]) badge.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: at.x, clientY: at.y }));
+      });
+      expect(passthrough).toBe(false);
+
+      // Handled somewhere else; the cursor never moves.
+      await approvals([]);
+      expect(container.querySelector(".companion-notice-badge")).toBeNull();
+      expect(passthrough).toBe(true);
+    } finally {
+      await act(async () => { mounted.unmount(); });
+      rects.mockRestore();
+      container.remove();
+    }
+  });
+
   it("keeps hover, click, chat anchor, drag, menu, and resize in OS DIP across non-default overlay zoom levels (120% and 83.3%)", async () => {
     const workArea: CompanionWorkArea = { x: 0, y: 30, width: 2560, height: 1284, scaleFactor: 2 };
     const passthroughLog: boolean[] = [];

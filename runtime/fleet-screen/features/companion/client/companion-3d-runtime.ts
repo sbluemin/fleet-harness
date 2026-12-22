@@ -155,6 +155,8 @@ export interface Companion3dRuntimeHandle {
   setBehaviorPreferences(prefs: CompanionBehaviorPreferences): void;
   setBatteryStillActive(active: boolean): void;
   setBadgeHovering(hovering: boolean): void;
+  /** 마지막으로 안 커서 자리. 오버레이 밖이면 null이다. */
+  getPointer(): { readonly x: number; readonly y: number } | null;
   /** 채팅이 열려 있는지 알린다. */
   setSelected(selected: boolean): void;
   /** 제독의 자리를 기준으로 채팅을 연다. */
@@ -1484,6 +1486,8 @@ export function createCompanion3dRuntime(
         }
       }
     },
+
+    getPointer: () => lastPointerPos,
 
     stopRoamNow() {
       if (disposed) return;
