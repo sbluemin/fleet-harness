@@ -685,14 +685,40 @@ struct AttentionQueuedQuestionView: View {
   let onOpenObjective: (() -> Void)?
 
   var body: some View {
-    VStack(spacing: 8) {
-      HStack {
-        Button(action: onBack) { Label(AttentionStrings.current.returnToList, systemImage: "chevron.left") }
-          .frame(minHeight: 44)
-        Spacer()
-        Text(cardState.targetName ?? "").font(.headline).lineLimit(1)
+    VStack(spacing: 0) {
+      HStack(spacing: 10) {
+        Button(action: onBack) {
+          Image(systemName: "chevron.left")
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(FleetPalette.text)
+            .frame(width: 44, height: 44)
+            .background(AttentionPalette.elevatedSurface, in: Circle())
+            .overlay(Circle().strokeBorder(AttentionPalette.hairline, lineWidth: 1))
+            .shadow(color: AttentionPalette.floatingShadow, radius: 6, x: 0, y: 2)
+        }
+        .buttonStyle(AttentionPressScaleStyle())
+        .accessibilityLabel(AttentionStrings.current.returnToList)
+        .accessibilityIdentifier("attentionQuestionBackButton")
+
+        Spacer(minLength: 4)
+
+        Text(cardState.targetName ?? "")
+          .font(.headline)
+          .foregroundStyle(FleetPalette.text)
+          .lineLimit(2)
+          .multilineTextAlignment(.center)
+          .accessibilityAddTraits(.isHeader)
+
+        Spacer(minLength: 4)
+
+        Color.clear
+          .frame(width: 44, height: 44)
+          .accessibilityHidden(true)
       }
-      .padding(.horizontal)
+      .padding(.horizontal, 16)
+      .padding(.top, 8)
+      .padding(.bottom, 8)
+
       ScrollView {
         AttentionQuestionCardView(selection: selection, cardState: cardState,
           onDecision: onDecision, onOpenObjective: onOpenObjective)
