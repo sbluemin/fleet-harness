@@ -76,6 +76,117 @@ struct ObjectiveStrings: Sendable {
     isKorean ? "마감 \(shortDate)" : "Due \(shortDate)"
   }
 
+  // MARK: - Board Review Queue & Decision Packet (B-13)
+
+  var boardModeBoard: String { isKorean ? "보드" : "Board" }
+  var boardModeTriage: String { isKorean ? "검토 대기함" : "Review queue" }
+  var triageStartContinuousAction: String { isKorean ? "연속 처리 시작" : "Start review queue" }
+  var triageYourTurnSection: String { isKorean ? "내 차례" : "Your turn" }
+  var triageNeedsAttentionSection: String { isKorean ? "확인 필요" : "Needs attention" }
+  var triageEmptyTitle: String { isKorean ? "검토할 항목이 없습니다" : "Nothing awaiting review" }
+  var triageEmptyDescription: String {
+    isKorean
+      ? "열린 사령관 질문이나 검토·기한 초과 목표가 생기면 여기에 모입니다."
+      : "Open commodore questions, review handoffs, and overdue objectives appear here."
+  }
+  var triageBackToList: String { isKorean ? "목록으로" : "Back to queue" }
+  var triageBackToBoard: String { isKorean ? "보드로 돌아가기" : "Back to board" }
+  var triageOpenDetail: String { isKorean ? "상세 열기" : "Open detail" }
+  var triagePrevStep: String { isKorean ? "이전" : "Prev" }
+  var triageNextStep: String { isKorean ? "다음" : "Next" }
+  var triageSkipNext: String { isKorean ? "다음으로 건너뛰기" : "Skip to next" }
+  var triageAdvancedNotice: String { isKorean ? "처리 완료 · 다음 항목으로 이동했습니다." : "Resolved · moved to next item." }
+  var triageAllDoneTitle: String { isKorean ? "모든 대기 항목을 처리했습니다" : "All caught up" }
+  var triageAllDoneDescription: String {
+    isKorean
+      ? "현재 필터 범위의 검토 대기 항목이 모두 정리되었습니다."
+      : "There are no more items waiting in this review queue."
+  }
+  var triageAskBadge: String { isKorean ? "사령관 질문" : "Commodore question" }
+  var triageAskHeading: String { isKorean ? "사령관이 답변을 기다리고 있습니다" : "Waiting for your reply" }
+  var triageAskReplyAction: String { isKorean ? "사령관 대화에서 답하기" : "Reply in Commodore chat" }
+  var triageAskLinkedBadge: String { isKorean ? "연결된 질문" : "Linked question" }
+  var triageAskUnavailableHint: String {
+    isKorean
+      ? "사령관 대화 화면에서 이 질문에 답변할 수 있습니다."
+      : "Open the Commodore conversation to answer this question."
+  }
+  var triageReasonSection: String { isKorean ? "대기 사유" : "Why it's waiting" }
+  var triageContextSection: String { isKorean ? "임무 · 기준 · 결과물" : "Missions · Criteria · Results" }
+  var triageRetroSection: String { isKorean ? "회고 · 결정 기록" : "Retrospective · Decisions" }
+  var triageActionSection: String { isKorean ? "바로 결정" : "Decision" }
+  var triageOverdueKind: String { isKorean ? "기한 지남" : "Overdue" }
+  var triageAttentionKind: String { isKorean ? "확인 필요" : "Needs attention" }
+  var triageDirectReviewHint: String {
+    isKorean
+      ? "결과와 후속 후보를 확인한 뒤 완료할 수 있습니다."
+      : "Review the results and optional follow-ups before completing."
+  }
+  var triageNonHoldHint: String {
+    isKorean
+      ? "상세 화면에서 진행 상황이나 일정을 조정할 수 있습니다."
+      : "Open details to adjust progress or schedule."
+  }
+  var triageAdoptSelectedAction: String { isKorean ? "선택한 후속 채택" : "Adopt selected" }
+  var triageDiscardFollowupAction: String { isKorean ? "폐기" : "Discard" }
+  var triageNoMissions: String { isKorean ? "등록된 임무가 없습니다." : "No missions yet." }
+  var triageNoCriteria: String { isKorean ? "등록된 달성 기준이 없습니다." : "No criteria yet." }
+  var triageNoResults: String { isKorean ? "봉인된 결과물이 없습니다." : "No sealed results yet." }
+  var triageGuardHint: String { isKorean ? "항목 전환 확인 중…" : "Confirming item…" }
+
+  var approveProposalConfirmTitle: String { isKorean ? "달성 기준 제안을 승인할까요?" : "Approve this criterion proposal?" }
+  var approveProposalConfirmMessage: String {
+    isKorean ? "제안된 변경을 목표의 달성 기준에 반영합니다." : "Applies this proposed change to the objective's criteria."
+  }
+  var approveAllProposalsConfirmTitle: String { isKorean ? "대기 중인 기준 제안을 모두 승인할까요?" : "Approve all pending proposals?" }
+  var discardFollowupConfirmTitle: String { isKorean ? "후속 목표 후보를 폐기할까요?" : "Discard this follow-up candidate?" }
+  var discardFollowupConfirmMessage: String {
+    isKorean ? "폐기한 후속 후보는 채택 목록에서 제외됩니다." : "Discarded candidates are removed from adoption."
+  }
+
+  func triageProgressLabel(current: Int, total: Int) -> String {
+    "\(current) / \(total)"
+  }
+
+  func triageQueueSummary(asks: Int, objectives: Int) -> String {
+    if isKorean {
+      return "질문 \(asks) · 목표 \(objectives)"
+    }
+    return "\(asks) \(asks == 1 ? "question" : "questions") · \(objectives) \(objectives == 1 ? "objective" : "objectives")"
+  }
+
+  func triageAskQuestionCount(_ count: Int) -> String {
+    isKorean ? "문항 \(count)개" : "\(count) questions"
+  }
+
+  func triageResolvedCountLabel(_ count: Int) -> String {
+    isKorean ? "이번 흐름에서 \(count)건 처리했습니다." : "Resolved \(count) \(count == 1 ? "item" : "items") in this session."
+  }
+
+  func triageCompleteWithFollowupsAction(_ count: Int) -> String {
+    isKorean ? "완료 · 후속 \(count)건 채택" : "Complete · adopt \(count)"
+  }
+
+  func triageCompleteWithFollowupsMessage(_ count: Int) -> String {
+    isKorean
+      ? "목표를 완료하고 선택한 후속 목표 \(count)건을 함께 생성합니다."
+      : "Completes this objective and creates \(count) selected follow-up \(count == 1 ? "objective" : "objectives")."
+  }
+
+  func approveAllProposalsConfirmMessage(_ count: Int) -> String {
+    isKorean
+      ? "대기 중인 기준 제안 \(count)건을 한 번에 승인합니다."
+      : "Approves all \(count) pending criteria proposals at once."
+  }
+
+  func triageShowAllMissions(_ total: Int) -> String {
+    isKorean ? "임무 \(total)개 모두 보기" : "Show all \(total) missions"
+  }
+
+  func triageShowAllDecisions(_ total: Int) -> String {
+    isKorean ? "결정 \(total)건 모두 보기" : "Show all \(total) decisions"
+  }
+
   var readOnlyBadge: String { isKorean ? "읽기 전용" : "Read-only" }
   var refresh: String { isKorean ? "새로고침" : "Refresh" }
   var retry: String { isKorean ? "다시 시도" : "Retry" }

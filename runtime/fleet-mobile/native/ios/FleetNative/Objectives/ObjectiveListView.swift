@@ -97,11 +97,23 @@ final class ObjectiveOverlayRouter: ObservableObject {
 
 // MARK: - Per-Screen Browser Navigation & Filter State
 
+enum ObjectiveBoardMode: String, Hashable, Sendable {
+  case board
+  case triage
+}
+
+enum ObjectiveTriagePresentation: String, Hashable, Sendable {
+  case list
+  case packet
+}
+
 /// Holds UI navigation, filter, scroll anchor, and focus-return state per screen instance
 /// so multiple surfaces (Flow browser, Search/Archive) can share one session-owned
 /// `ObjectiveBrowserStore` without clobbering each other's UI state or tearing down the board.
 @MainActor
 final class ObjectiveBrowserScreenState: ObservableObject {
+  @Published var boardMode: ObjectiveBoardMode = .board
+  @Published var triagePresentation: ObjectiveTriagePresentation = .list
   @Published var activeTab: ObjectiveFlowColumn
   @Published var filter: ObjectiveBoardFilter
   @Published private(set) var hasUserPickedTab: Bool = false
@@ -257,7 +269,16 @@ final class ObjectiveBrowserScreenState: ObservableObject {
     return key
   }
 
+  func selectBoardMode(_ mode: ObjectiveBoardMode) {
+    boardMode = mode
+    if mode == .board {
+      triagePresentation = .list
+    }
+  }
+
   func resetOnSessionChange() {
+    boardMode = .board
+    triagePresentation = .list
     activeTab = .fresh
     hasUserPickedTab = false
     hasResolvedInitialTab = false
@@ -285,6 +306,7 @@ struct ObjectiveBrowserView: View {
   let onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)?
   let onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)?
   let archivedFinishedSection: ((_ commodoreId: String) -> AnyView)?
+  let onOpenCommodoreChat: ((_ commodoreId: String, _ askId: String?) -> Void)?
   let onReturnToOrigin: (() -> Void)?
 
   @StateObject private var screenState: ObjectiveBrowserScreenState
@@ -298,6 +320,7 @@ struct ObjectiveBrowserView: View {
     onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)? = nil,
     onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)? = nil,
     archivedFinishedSection: ((_ commodoreId: String) -> AnyView)? = nil,
+    onOpenCommodoreChat: ((_ commodoreId: String, _ askId: String?) -> Void)? = nil,
     onReturnToOrigin: (() -> Void)? = nil
   ) {
     self.store = store
@@ -322,6 +345,7 @@ struct ObjectiveBrowserView: View {
     self.onArchiveStandalone = onArchiveStandalone
     self.onArchiveRootRecord = onArchiveRootRecord
     self.archivedFinishedSection = archivedFinishedSection
+    self.onOpenCommodoreChat = onOpenCommodoreChat
     self.onReturnToOrigin = onReturnToOrigin
   }
 
@@ -348,6 +372,7 @@ struct ObjectiveBrowserView: View {
           onArchiveStandalone: onArchiveStandalone,
           onArchiveRootRecord: onArchiveRootRecord,
           archivedFinishedSection: archivedFinishedSection,
+          onOpenCommodoreChat: onOpenCommodoreChat,
           onReturnToOrigin: onReturnToOrigin
         )
       }
@@ -566,6 +591,7 @@ private struct ObjectiveListDetailStack: View {
   let onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)?
   let onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)?
   let archivedFinishedSection: ((_ commodoreId: String) -> AnyView)?
+  let onOpenCommodoreChat: ((_ commodoreId: String, _ askId: String?) -> Void)?
   let onReturnToOrigin: (() -> Void)?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -609,6 +635,7 @@ private struct ObjectiveListDetailStack: View {
         },
         onArchiveRootRecord: onArchiveRootRecord,
         archivedFinishedSection: archivedFinishedSection,
+        onOpenCommodoreChat: onOpenCommodoreChat,
         onReturnToOrigin: onReturnToOrigin
       )
       .navigationDestination(item: pushedTarget) { target in
@@ -661,6 +688,7 @@ struct ObjectiveListView: View {
   let onSelectObjective: (ObjectiveItem) -> Void
   var onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)? = nil
   var archivedFinishedSection: ((_ commodoreId: String) -> AnyView)? = nil
+  var onOpenCommodoreChat: ((_ commodoreId: String, _ askId: String?) -> Void)? = nil
   let onReturnToOrigin: (() -> Void)?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -669,6 +697,7 @@ struct ObjectiveListView: View {
   @Namespace private var tabUnderlineNamespace
   @State private var showingCreateSheet = false
   @State private var showingFilterSheet = false
+  @StateObject private var packetState = ObjectiveDecisionPacketState()
 
   private var creatableCommodores: [CommodoreSummary] {
     store.rosterCommodores.filter { !$0.theaters.isEmpty }
@@ -677,25 +706,34 @@ struct ObjectiveListView: View {
   var body: some View {
     let today = ObjectiveDueDate.localTodayIso()
     let filteredAll = store.filteredObjectives(filter: screenState.filter, today: today)
-    let commodoreCounts = store.commodoreObjectiveCounts(filter: screenState.filter, today: today)
+    let triageSnapshot = store.triageSnapshot(filter: screenState.filter, today: today)
+    let inTriage = screenState.boardMode == .triage
+    let inTriagePacket = inTriage && screenState.triagePresentation == .packet
+    let commodoreCounts = inTriage
+      ? triageSnapshot.countsByCommodore
+      : store.commodoreObjectiveCounts(filter: screenState.filter, today: today)
     let allScopeCount = commodoreCounts.values.reduce(0, +)
 
     VStack(spacing: 0) {
       flowHeaderBar
 
       if !store.isContentHidden {
-        boardSearchBar
+        boardModeBar(triageSnapshot: triageSnapshot)
 
-        if !store.rosterCommodores.isEmpty {
-          commodoreFilterBar(totalCount: allScopeCount, countsByCommodore: commodoreCounts)
+        if !inTriagePacket {
+          boardSearchBar
+
+          if !store.rosterCommodores.isEmpty {
+            commodoreFilterBar(totalCount: allScopeCount, countsByCommodore: commodoreCounts)
+          }
         }
 
         if screenState.filter.isActive {
           ObjectiveActiveFiltersBar(
             filter: screenState.filter,
             commodores: store.rosterCommodores,
-            shownCount: filteredAll.count,
-            totalCount: store.allObjectives.count,
+            shownCount: inTriage ? triageSnapshot.filteredTotal : filteredAll.count,
+            totalCount: inTriage ? triageSnapshot.unfilteredTotal : store.allObjectives.count,
             strings: strings,
             onRemoveCommodore: { cid in
               screenState.toggleCommodoreFilter(cid, roster: store.rosterCommodores)
@@ -708,7 +746,9 @@ struct ObjectiveListView: View {
           )
         }
 
-        flowTabBar(filteredAll: filteredAll)
+        if !inTriage {
+          flowTabBar(filteredAll: filteredAll)
+        }
         Rectangle()
           .fill(MobileHomePalette.hairline)
           .frame(height: 1)
@@ -724,7 +764,7 @@ struct ObjectiveListView: View {
                 .padding(.bottom, 4)
             }
 
-            contentBody(filteredAll: filteredAll, today: today)
+            contentBody(filteredAll: filteredAll, triageSnapshot: triageSnapshot, today: today)
           }
           .padding(.bottom, 24)
         }
@@ -750,6 +790,11 @@ struct ObjectiveListView: View {
     .background(MobileHomePalette.canvas)
     .navigationTitle(strings.flowTitle)
     .toolbar(.hidden, for: .navigationBar)
+    .onChange(of: store.scope?.sessionKey) { oldKey, newKey in
+      if oldKey != newKey {
+        packetState.reset()
+      }
+    }
     .sheet(isPresented: $showingCreateSheet) {
       CreateObjectiveSheet(
         store: store,
@@ -757,21 +802,99 @@ struct ObjectiveListView: View {
         initialCommodoreId: screenState.selectedCommodoreFilterId,
         strings: strings
       ) { _ in
+        screenState.selectBoardMode(.board)
         screenState.selectTab(.fresh)
       }
     }
     .sheet(isPresented: $showingFilterSheet) {
       let currentToday = ObjectiveDueDate.localTodayIso()
+      let sheetCounts = screenState.boardMode == .triage
+        ? store.triageSnapshot(filter: screenState.filter, today: currentToday).countsByCommodore
+        : store.commodoreObjectiveCounts(filter: screenState.filter, today: currentToday)
       ObjectiveFilterSheet(
         filter: $screenState.filter,
         commodores: store.rosterCommodores,
-        commodoreCounts: store.commodoreObjectiveCounts(filter: screenState.filter, today: currentToday),
+        commodoreCounts: sheetCounts,
         quickCounts: store.quickConditionCounts(filter: screenState.filter, today: currentToday),
         avatarBook: avatarBook,
         strings: strings,
         onClearAll: { screenState.clearAllFilters() }
       )
     }
+  }
+
+  // MARK: - Board Mode Switcher (Board / Review Queue)
+
+  private func boardModeBar(triageSnapshot: ObjectiveTriageSnapshot) -> some View {
+    let showFilteredRatio = screenState.filter.isActive
+      && triageSnapshot.filteredTotal != triageSnapshot.unfilteredTotal
+    let badgeText: String? = showFilteredRatio
+      ? "\(triageSnapshot.filteredTotal)/\(triageSnapshot.unfilteredTotal)"
+      : (triageSnapshot.filteredTotal > 0 ? "\(triageSnapshot.filteredTotal)" : nil)
+
+    return HStack(spacing: 6) {
+      boardModeSegment(
+        mode: .board,
+        title: strings.boardModeBoard,
+        badge: nil,
+        badgeTint: FleetPalette.secondary,
+        id: "objectiveBoardMode_board"
+      )
+      boardModeSegment(
+        mode: .triage,
+        title: strings.boardModeTriage,
+        badge: badgeText,
+        badgeTint: FleetPalette.apex,
+        id: "objectiveBoardMode_triage"
+      )
+    }
+    .padding(3)
+    .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    .padding(.horizontal, 16)
+    .padding(.top, 4)
+    .padding(.bottom, 6)
+  }
+
+  private func boardModeSegment(
+    mode: ObjectiveBoardMode,
+    title: String,
+    badge: String?,
+    badgeTint: Color,
+    id: String
+  ) -> some View {
+    let isSelected = screenState.boardMode == mode
+    return Button {
+      screenState.selectBoardMode(mode)
+    } label: {
+      HStack(spacing: 6) {
+        Text(title)
+          .fleetFont(.subheadline, weight: isSelected ? .semibold : .medium)
+          .foregroundStyle(isSelected ? FleetPalette.text : FleetPalette.secondary)
+        if let badge {
+          Text(badge)
+            .fleetFont(.caption2, weight: .semibold)
+            .monospacedDigit()
+            .foregroundStyle(isSelected ? FleetPalette.canvas : badgeTint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+              isSelected ? badgeTint : badgeTint.opacity(0.14),
+              in: Capsule()
+            )
+            .accessibilityIdentifier("\(id)_badge")
+        }
+      }
+      .frame(maxWidth: .infinity)
+      .padding(.vertical, 7)
+      .background(
+        isSelected ? MobileHomePalette.elevatedSurface : Color.clear,
+        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .accessibilityIdentifier(id)
   }
 
   // MARK: - Top Header Bar (mirrors 6272638ac MobileCommandBoard)
@@ -1113,7 +1236,11 @@ struct ObjectiveListView: View {
   }
 
   @ViewBuilder
-  private func contentBody(filteredAll: [ObjectiveItem], today: String) -> some View {
+  private func contentBody(
+    filteredAll: [ObjectiveItem],
+    triageSnapshot: ObjectiveTriageSnapshot,
+    today: String
+  ) -> some View {
     switch store.phase {
     case .idle, .loading:
       VStack(spacing: 12) {
@@ -1164,94 +1291,149 @@ struct ObjectiveListView: View {
       .accessibilityIdentifier("objectiveListError")
 
     case .loaded:
-      let rows = filteredAll
-        .filter { $0.flowColumn == screenState.activeTab }
-        .sorted(by: ObjectiveItem.flowSortOrder)
-      let hasNoMatchesWithActiveFilter = !store.allObjectives.isEmpty && screenState.filter.isActive && filteredAll.isEmpty
-      let searchQuery = screenState.filter.trimmedSearchQuery
-
-      if hasNoMatchesWithActiveFilter {
-        ContentUnavailableView {
-          Label(
-            searchQuery.isEmpty ? strings.filterNoMatchesTitle : strings.filterNoMatchesQueryTitle(searchQuery),
-            systemImage: "line.3.horizontal.decrease.circle"
-          )
-            .fleetFont(.title2, weight: .semibold)
-        } description: {
-          Text(strings.filterNoMatchesDescription(total: store.allObjectives.count))
-            .fleetFont(.body)
-        } actions: {
-          Button(strings.filterResetAction) {
-            screenState.clearAllFilters()
-          }
-          .fleetFont(.body)
-          .buttonStyle(.bordered)
-        }
-        .padding(.vertical, 28)
-        .accessibilityIdentifier("objectiveListNoMatches")
-      } else if rows.isEmpty {
-        ContentUnavailableView {
-          Label(
-            filteredAll.isEmpty ? strings.emptyTitle : strings.flowColumnLabel(screenState.activeTab),
-            systemImage: "target"
-          )
-            .fleetFont(.title2, weight: .semibold)
-        } description: {
-          Text(
-            filteredAll.isEmpty
-              ? strings.emptyDescription
-              : strings.emptyColumnDescription(screenState.activeTab)
-          )
-            .fleetFont(.body)
-        } actions: {
-          Button(strings.refresh) {
-            store.refresh(reason: .manual)
-          }
-          .fleetFont(.body)
-          .buttonStyle(.bordered)
-        }
-        .padding(.vertical, 28)
-        .accessibilityIdentifier("objectiveListEmpty")
-      } else {
-        ForEach(Array(rows.enumerated()), id: \.element.targetKey) { index, item in
-          let key = item.targetKey
-          let owner = store.scope?.commodore(for: item.commodoreId)
-          ObjectiveRowView(
-            objective: item,
-            commodore: owner,
-            commodoreName: store.scope?.commodoreName(for: item.commodoreId) ?? item.commodoreId,
-            searchQuery: searchQuery,
+      if screenState.boardMode == .triage {
+        if screenState.triagePresentation == .packet {
+          ObjectiveDecisionPacketView(
+            store: store,
+            packetState: packetState,
+            snapshot: triageSnapshot,
+            filterSignature: screenState.filter.filterSignature,
             today: today,
             avatarBook: avatarBook,
             strings: strings,
-            reduceMotion: reduceMotion
-          ) {
-            onSelectObjective(item)
-          }
-          .id(key)
-          .accessibilityFocused($focusedRowKey, equals: key)
-          .contextMenu {
-            if item.hasSession == true, !item.isArchived, let onArchiveRootRecord {
-              Button {
-                Task { _ = await onArchiveRootRecord(item.commodoreId, item.id, item.title) }
-              } label: {
-                Label(strings.isKorean ? "보관" : "Archive", systemImage: "archivebox")
-              }
+            onOpenObjectiveDetail: { item in
+              onSelectObjective(item)
+            },
+            onOpenCommodoreChat: onOpenCommodoreChat,
+            onBackToList: {
+              screenState.triagePresentation = .list
+            },
+            onBackToBoard: {
+              screenState.selectBoardMode(.board)
+            }
+          )
+        } else {
+          ObjectiveTriageListView(
+            snapshot: triageSnapshot,
+            store: store,
+            searchQuery: screenState.filter.trimmedSearchQuery,
+            today: today,
+            avatarBook: avatarBook,
+            strings: strings,
+            reduceMotion: reduceMotion,
+            hasActiveFilter: screenState.filter.isActive,
+            onStartPacket: { focusKey in
+              packetState.start(
+                steps: triageSnapshot.steps,
+                focusStepKey: focusKey,
+                filterSignature: screenState.filter.filterSignature
+              )
+              screenState.triagePresentation = .packet
+            },
+            onSelectObjectiveDetail: { item in
+              onSelectObjective(item)
+            },
+            onOpenCommodoreChat: onOpenCommodoreChat,
+            onResetFilters: {
+              screenState.clearAllFilters()
+            }
+          )
+        }
+      } else {
+        boardContent(filteredAll: filteredAll, today: today)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func boardContent(filteredAll: [ObjectiveItem], today: String) -> some View {
+    let rows = filteredAll
+      .filter { $0.flowColumn == screenState.activeTab }
+      .sorted(by: ObjectiveItem.flowSortOrder)
+    let hasNoMatchesWithActiveFilter = !store.allObjectives.isEmpty && screenState.filter.isActive && filteredAll.isEmpty
+    let searchQuery = screenState.filter.trimmedSearchQuery
+
+    if hasNoMatchesWithActiveFilter {
+      ContentUnavailableView {
+        Label(
+          searchQuery.isEmpty ? strings.filterNoMatchesTitle : strings.filterNoMatchesQueryTitle(searchQuery),
+          systemImage: "line.3.horizontal.decrease.circle"
+        )
+          .fleetFont(.title2, weight: .semibold)
+      } description: {
+        Text(strings.filterNoMatchesDescription(total: store.allObjectives.count))
+          .fleetFont(.body)
+      } actions: {
+        Button(strings.filterResetAction) {
+          screenState.clearAllFilters()
+        }
+        .fleetFont(.body)
+        .buttonStyle(.bordered)
+      }
+      .padding(.vertical, 28)
+      .accessibilityIdentifier("objectiveListNoMatches")
+    } else if rows.isEmpty {
+      ContentUnavailableView {
+        Label(
+          filteredAll.isEmpty ? strings.emptyTitle : strings.flowColumnLabel(screenState.activeTab),
+          systemImage: "target"
+        )
+          .fleetFont(.title2, weight: .semibold)
+      } description: {
+        Text(
+          filteredAll.isEmpty
+            ? strings.emptyDescription
+            : strings.emptyColumnDescription(screenState.activeTab)
+        )
+          .fleetFont(.body)
+      } actions: {
+        Button(strings.refresh) {
+          store.refresh(reason: .manual)
+        }
+        .fleetFont(.body)
+        .buttonStyle(.bordered)
+      }
+      .padding(.vertical, 28)
+      .accessibilityIdentifier("objectiveListEmpty")
+    } else {
+      ForEach(Array(rows.enumerated()), id: \.element.targetKey) { index, item in
+        let key = item.targetKey
+        let owner = store.scope?.commodore(for: item.commodoreId)
+        ObjectiveRowView(
+          objective: item,
+          commodore: owner,
+          commodoreName: store.scope?.commodoreName(for: item.commodoreId) ?? item.commodoreId,
+          searchQuery: searchQuery,
+          today: today,
+          avatarBook: avatarBook,
+          strings: strings,
+          reduceMotion: reduceMotion
+        ) {
+          onSelectObjective(item)
+        }
+        .id(key)
+        .accessibilityFocused($focusedRowKey, equals: key)
+        .contextMenu {
+          if item.hasSession == true, !item.isArchived, let onArchiveRootRecord {
+            Button {
+              Task { _ = await onArchiveRootRecord(item.commodoreId, item.id, item.title) }
+            } label: {
+              Label(strings.isKorean ? "보관" : "Archive", systemImage: "archivebox")
             }
           }
+        }
 
-          if index < rows.count - 1 {
-            Rectangle()
-              .fill(MobileHomePalette.hairline)
-              .frame(height: 1)
-              .padding(.horizontal, 18)
-          }
+        if index < rows.count - 1 {
+          Rectangle()
+            .fill(MobileHomePalette.hairline)
+            .frame(height: 1)
+            .padding(.horizontal, 18)
         }
       }
-      if let selectedOwner = screenState.selectedCommodoreFilterId, let archivedFinishedSection {
-        archivedFinishedSection(selectedOwner)
-          .padding(.top, 10)
-      }
+    }
+    if let selectedOwner = screenState.selectedCommodoreFilterId, let archivedFinishedSection {
+      archivedFinishedSection(selectedOwner)
+        .padding(.top, 10)
     }
   }
 }

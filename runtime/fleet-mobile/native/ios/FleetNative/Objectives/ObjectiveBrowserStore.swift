@@ -242,6 +242,7 @@ final class ObjectiveBrowserStore: ObservableObject {
 
   @Published private(set) var phase: Phase = .idle
   @Published private(set) var objectivesByCommodore: [String: [ObjectiveItem]] = [:]
+  @Published private(set) var openAsksByCommodore: [String: [ObjectiveOpenAsk]] = [:]
   @Published private(set) var launchAvailableByCommodore: [String: Bool] = [:]
   @Published private(set) var failedCommodoreIds: Set<String> = []
   @Published private(set) var partialError: String?
@@ -261,6 +262,7 @@ final class ObjectiveBrowserStore: ObservableObject {
 
   @Published private(set) var scope: ObjectiveSessionScope?
   private var fetcher: ObjectiveStateFetcher?
+  private var asksFetcher: ObjectiveAsksFetcher?
   private var eventFeed: ObjectiveEventFeed?
   private var boundSession: ConsoleSessionHandle?
   private var feedSubscriptions: [String: () -> Void] = [:]
@@ -273,7 +275,9 @@ final class ObjectiveBrowserStore: ObservableObject {
   private var isFeedConnected = false
   private var isDisplaySuppressed = false
   private var boardFetchTask: Task<Void, Never>?
+  private var asksFetchTask: Task<Void, Never>?
   private var ownerFetchTasks: [String: Task<Void, Never>] = [:]
+  private var ownerAsksFetchTasks: [String: Task<Void, Never>] = [:]
   private var ownerCoalesceTasks: [String: Task<Void, Never>] = [:]
   private let maxConcurrency: Int
   private let coalesceDelayNanoseconds: UInt64
@@ -298,7 +302,9 @@ final class ObjectiveBrowserStore: ObservableObject {
 
   deinit {
     boardFetchTask?.cancel()
+    asksFetchTask?.cancel()
     ownerFetchTasks.values.forEach { $0.cancel() }
+    ownerAsksFetchTasks.values.forEach { $0.cancel() }
     ownerCoalesceTasks.values.forEach { $0.cancel() }
     unsubscribeInvalidation?()
   }
@@ -332,6 +338,35 @@ final class ObjectiveBrowserStore: ObservableObject {
       }
     }
     return combined
+  }
+
+  /// All unsettled commodore asks across the current roster, hidden when content is suppressed/blocked.
+  var allOpenAsks: [ObjectiveOpenAsk] {
+    guard !isContentHidden, let scope else { return [] }
+    let allowedIds = Set(targetCommodoreIds(for: scope))
+    var combined: [ObjectiveOpenAsk] = []
+    for cid in targetCommodoreIds(for: scope) where allowedIds.contains(cid) {
+      if let rows = openAsksByCommodore[cid] {
+        combined.append(contentsOf: rows)
+      }
+    }
+    return combined
+  }
+
+  /// Single-pass triage snapshot (asks + triage objectives + counts + per-commodore counts).
+  func triageSnapshot(
+    filter: ObjectiveBoardFilter,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> ObjectiveTriageSnapshot {
+    ObjectiveTriageQueue.buildSnapshot(
+      allObjectives: allObjectives,
+      allAsks: allOpenAsks,
+      filter: filter,
+      commodoreName: { [weak self] cid in
+        self?.scope?.commodoreName(for: cid) ?? cid
+      },
+      today: today
+    )
   }
 
   /// Objectives after applying an explicit per-screen commodore filter (`nil` = all commodores).
@@ -497,6 +532,7 @@ final class ObjectiveBrowserStore: ObservableObject {
       scope: nextScope,
       fetcher: ObjectiveStateTransport.makeFetcher(session: session),
       eventFeed: .live(session: session),
+      asksFetcher: ObjectiveAsksTransport.makeFetcher(session: session),
       registerInvalidation: { handler in
         session.onInvalidate(handler)
       }
@@ -508,11 +544,13 @@ final class ObjectiveBrowserStore: ObservableObject {
     scope nextScope: ObjectiveSessionScope?,
     fetcher nextFetcher: ObjectiveStateFetcher?,
     eventFeed nextFeed: ObjectiveEventFeed? = nil,
+    asksFetcher nextAsksFetcher: ObjectiveAsksFetcher? = nil,
     registerInvalidation: ((@escaping @Sendable () -> Void) -> @Sendable () -> Void)? = nil
   ) {
     let hadPrevious = (scope != nil)
     if let current = scope, let nextScope, current.isSameSessionBoundary(as: nextScope) {
       if let nextFetcher { fetcher = nextFetcher }
+      if let nextAsksFetcher { asksFetcher = nextAsksFetcher }
       updateRosterWithinSameSession(nextScope)
       return
     }
@@ -526,6 +564,7 @@ final class ObjectiveBrowserStore: ObservableObject {
     isFeedConnected = false
     isDisplaySuppressed = false
     objectivesByCommodore = [:]
+    openAsksByCommodore = [:]
     launchAvailableByCommodore = [:]
     failedCommodoreIds = []
     partialError = nil
@@ -548,6 +587,7 @@ final class ObjectiveBrowserStore: ObservableObject {
     guard let nextScope, let nextFetcher else {
       scope = nil
       fetcher = nil
+      asksFetcher = nil
       eventFeed = nil
       boundSession = nil
       phase = hadPrevious ? .blocked(.sessionReplaced) : .idle
@@ -556,6 +596,7 @@ final class ObjectiveBrowserStore: ObservableObject {
 
     scope = nextScope
     fetcher = nextFetcher
+    asksFetcher = nextAsksFetcher
     eventFeed = nextFeed
 
     guard nextScope.accessGrade == .full else {
@@ -725,7 +766,18 @@ final class ObjectiveBrowserStore: ObservableObject {
       guard wire.op == "removed" || wire.op == "removing" else { return }
       handleCommodoreRemoved(wire.commodoreId)
 
-    case .agentChanged, .attention, .taskForce: break
+    case .agentChanged, .taskForce: break
+    case .attention(let attentionEvent):
+      guard !isDisplaySuppressed else { return }
+      if case .commodoreState(let commodoreId, let change, let data) = attentionEvent {
+        let allowed = Set(targetCommodoreIds(for: scope))
+        guard allowed.contains(commodoreId),
+              change == "asks" || ObjectiveAsksTransport.hasAsksField(in: data),
+              let decoded = ObjectiveAsksTransport.decodeOpenAsks(from: data, expectedCommodoreId: commodoreId) else {
+          return
+        }
+        openAsksByCommodore[commodoreId] = decoded
+      }
     case .objective(let commodoreId, let objectiveId, let hidden):
       let allowed = Set(targetCommodoreIds(for: scope))
       guard allowed.contains(commodoreId) else { return }
@@ -817,9 +869,11 @@ final class ObjectiveBrowserStore: ObservableObject {
 
   private func removeCommodoreState(_ commodoreId: String) {
     cancelInFlight(for: commodoreId)
+    ownerAsksFetchTasks.removeValue(forKey: commodoreId)?.cancel()
     ownerCoalesceTasks.removeValue(forKey: commodoreId)?.cancel()
     feedSubscriptions.removeValue(forKey: commodoreId)?()
     objectivesByCommodore.removeValue(forKey: commodoreId)
+    openAsksByCommodore.removeValue(forKey: commodoreId)
     launchAvailableByCommodore.removeValue(forKey: commodoreId)
     failedCommodoreIds.remove(commodoreId)
     updatePartialErrorBanner()
@@ -836,14 +890,19 @@ final class ObjectiveBrowserStore: ObservableObject {
   private func enterGapState() {
     boardFetchTask?.cancel()
     boardFetchTask = nil
+    asksFetchTask?.cancel()
+    asksFetchTask = nil
     ownerFetchTasks.values.forEach { $0.cancel() }
     ownerFetchTasks.removeAll()
+    ownerAsksFetchTasks.values.forEach { $0.cancel() }
+    ownerAsksFetchTasks.removeAll()
     ownerCoalesceTasks.values.forEach { $0.cancel() }
     ownerCoalesceTasks.removeAll()
     boardFetchGeneration = UUID()
     ownerFetchGenerations.removeAll()
     // Clear cached board data so a partial failure after reconnect can never expose stale pre-gap items.
     objectivesByCommodore = [:]
+    openAsksByCommodore = [:]
     launchAvailableByCommodore = [:]
     failedCommodoreIds = []
     partialError = nil
@@ -887,8 +946,12 @@ final class ObjectiveBrowserStore: ObservableObject {
 
     let ownerIds = targetCommodoreIds(for: currentScope)
     boardFetchTask?.cancel()
+    asksFetchTask?.cancel()
+    asksFetchTask = nil
     ownerFetchTasks.values.forEach { $0.cancel() }
     ownerFetchTasks.removeAll()
+    ownerAsksFetchTasks.values.forEach { $0.cancel() }
+    ownerAsksFetchTasks.removeAll()
     ownerCoalesceTasks.values.forEach { $0.cancel() }
     ownerCoalesceTasks.removeAll()
 
@@ -906,12 +969,22 @@ final class ObjectiveBrowserStore: ObservableObject {
 
     if ownerIds.isEmpty {
       objectivesByCommodore = [:]
+      openAsksByCommodore = [:]
       failedCommodoreIds = []
       isRefreshing = false
       lastUpdatedAt = Date()
       phase = .loaded
       refreshDetailAvailability()
       return
+    }
+
+    if let currentAsksFetcher = asksFetcher {
+      startFullAsksFetch(
+        ownerIds: ownerIds,
+        expectedSession: expectedSession,
+        attempt: attempt,
+        fetcher: currentAsksFetcher
+      )
     }
 
     if objectivesByCommodore.isEmpty || phase == .reconnecting || phase == .idle {
@@ -1062,6 +1135,14 @@ final class ObjectiveBrowserStore: ObservableObject {
     ownerFetchGenerations[commodoreId] = attempt
     isRefreshing = true
 
+    if let currentAsksFetcher = asksFetcher {
+      startOwnerAsksFetch(
+        commodoreId: commodoreId,
+        expectedSession: expectedSession,
+        fetcher: currentAsksFetcher
+      )
+    }
+
     let language = strings.languageCode
 
     ownerFetchTasks[commodoreId] = Task { [weak self] in
@@ -1162,12 +1243,89 @@ final class ObjectiveBrowserStore: ObservableObject {
     detailUnavailableReason = objective(for: selectedTarget) == nil ? .objectiveRemoved : nil
   }
 
+  private func startFullAsksFetch(
+    ownerIds: [String],
+    expectedSession: UUID,
+    attempt: UUID,
+    fetcher: @escaping ObjectiveAsksFetcher
+  ) {
+    let concurrency = maxConcurrency
+    asksFetchTask = Task { [weak self] in
+      var iterator = ownerIds.makeIterator()
+      var results: [String: [ObjectiveOpenAsk]] = [:]
+
+      await withTaskGroup(of: (String, [ObjectiveOpenAsk]?).self) { group in
+        for _ in 0..<min(concurrency, ownerIds.count) {
+          guard let cid = iterator.next() else { break }
+          group.addTask {
+            let asks = try? await fetcher(cid)
+            return (cid, asks)
+          }
+        }
+
+        for await (cid, asks) in group {
+          guard !Task.isCancelled else {
+            group.cancelAll()
+            return
+          }
+          if let asks {
+            results[cid] = asks.filter { $0.commodoreId == cid }
+          }
+          if let nextCid = iterator.next() {
+            group.addTask {
+              let nextAsks = try? await fetcher(nextCid)
+              return (nextCid, nextAsks)
+            }
+          }
+        }
+      }
+
+      guard !Task.isCancelled,
+            let self,
+            !self.isDisplaySuppressed,
+            self.sessionGeneration == expectedSession,
+            self.boardFetchGeneration == attempt else {
+        return
+      }
+      self.asksFetchTask = nil
+      let allowed = Set(ownerIds).subtracting(self.removedCommodoreIds)
+      var merged = self.openAsksByCommodore.filter { allowed.contains($0.key) }
+      for (cid, asks) in results where allowed.contains(cid) {
+        merged[cid] = asks
+      }
+      self.openAsksByCommodore = merged
+    }
+  }
+
+  private func startOwnerAsksFetch(
+    commodoreId: String,
+    expectedSession: UUID,
+    fetcher: @escaping ObjectiveAsksFetcher
+  ) {
+    ownerAsksFetchTasks[commodoreId]?.cancel()
+    ownerAsksFetchTasks[commodoreId] = Task { [weak self] in
+      let asks = try? await fetcher(commodoreId)
+      guard !Task.isCancelled,
+            let self,
+            !self.isDisplaySuppressed,
+            self.sessionGeneration == expectedSession,
+            !self.removedCommodoreIds.contains(commodoreId) else {
+        return
+      }
+      self.ownerAsksFetchTasks.removeValue(forKey: commodoreId)
+      if let asks {
+        self.openAsksByCommodore[commodoreId] = asks.filter { $0.commodoreId == commodoreId }
+      }
+    }
+  }
+
   private func blockImmediately(_ reason: ObjectiveBlockReason) {
     tearDownSubscriptionsAndTasks()
     sessionGeneration = UUID()
     boardFetchGeneration = UUID()
     ownerFetchGenerations.removeAll()
     objectivesByCommodore = [:]
+    openAsksByCommodore = [:]
     launchAvailableByCommodore = [:]
     failedCommodoreIds = []
     partialError = nil
@@ -1189,8 +1347,12 @@ final class ObjectiveBrowserStore: ObservableObject {
   private func tearDownSubscriptionsAndTasks() {
     boardFetchTask?.cancel()
     boardFetchTask = nil
+    asksFetchTask?.cancel()
+    asksFetchTask = nil
     ownerFetchTasks.values.forEach { $0.cancel() }
     ownerFetchTasks.removeAll()
+    ownerAsksFetchTasks.values.forEach { $0.cancel() }
+    ownerAsksFetchTasks.removeAll()
     ownerCoalesceTasks.values.forEach { $0.cancel() }
     ownerCoalesceTasks.removeAll()
     let subscriptions = feedSubscriptions

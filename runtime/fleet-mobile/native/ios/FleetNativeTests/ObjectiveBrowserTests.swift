@@ -1131,6 +1131,226 @@ final class ObjectiveBrowserTests: XCTestCase {
 
     store.teardown()
   }
+
+  // MARK: - 14. Board Review Queue Ordering, Filter Parity & Decision Packet State (B-13)
+
+  func testTriageQueueOrderingFilterParityAndLiveAskFeedIsolation() async throws {
+    let today = "2026-12-22"
+
+    // Open asks: sorted by `at` ascending, tie-broken by `id` ascending.
+    let askLater = ObjectiveOpenAsk(
+      id: "ask-b", commodoreId: "c1", at: 200, reason: "Scope check", objectiveId: "o-review",
+      questions: [ObjectiveOpenAskQuestion(id: "q1", text: "Include iOS parity?")]
+    )
+    let askTieB = ObjectiveOpenAsk(
+      id: "ask-2", commodoreId: "c2", at: 100, reason: "Confirm rollout", objectiveId: nil,
+      questions: [ObjectiveOpenAskQuestion(id: "q1", text: "Roll out today?")]
+    )
+    let askTieA = ObjectiveOpenAsk(
+      id: "ask-1", commodoreId: "c1", at: 100, reason: "Release window", objectiveId: nil,
+      questions: [ObjectiveOpenAskQuestion(id: "q1", text: "Pick window")]
+    )
+
+    // Triage objectives: personHolds first -> overdue first -> dueDate asc -> no dueDate -> updatedAt desc.
+    let objHoldOverdue = ObjectiveItem(
+      id: "o-hold-overdue", commodoreId: "c1", title: "Hold overdue",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true, dueDate: "2026-12-19", boardUpdatedAt: 10,
+      personHolds: [ObjectivePersonHold(target: "review", requestId: nil, reason: "Decide now", at: 10, settled: nil)]
+    )
+    let objHoldNoDue = ObjectiveItem(
+      id: "o-hold-nodue", commodoreId: "c2", title: "Hold no due",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      boardUpdatedAt: 500,
+      criteriaProposals: [ObjectiveCriterionProposal(id: "p1", kind: "add", target: nil, text: "New criterion", reason: nil)],
+      personHolds: [ObjectivePersonHold(target: "criteria", requestId: nil, reason: "Approve criteria", at: 500, settled: nil)]
+    )
+    let objOverdueEarly = ObjectiveItem(
+      id: "o-overdue-early", commodoreId: "c1", title: "Overdue 12/18",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      dueDate: "2026-12-18", boardUpdatedAt: 20
+    )
+    let objOverdueLate = ObjectiveItem(
+      id: "o-overdue-late", commodoreId: "c2", title: "Overdue 12/20",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      dueDate: "2026-12-20", boardUpdatedAt: 999
+    )
+    let objReviewDue = ObjectiveItem(
+      id: "o-review-due", commodoreId: "c1", title: "Review future due",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true, dueDate: "2026-12-28", boardUpdatedAt: 30
+    )
+    let objReviewNoDueNew = ObjectiveItem(
+      id: "o-review-new", commodoreId: "c1", title: "Review no due new",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true, boardUpdatedAt: 400
+    )
+    let objReviewNoDueOld = ObjectiveItem(
+      id: "o-review-old", commodoreId: "c2", title: "Review no due old",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true, boardUpdatedAt: 100
+    )
+    let objDoneNotTriage = ObjectiveItem(
+      id: "o-done", commodoreId: "c1", title: "Finished",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      done: ObjectiveCompletion(at: 500), dueDate: "2026-12-01"
+    )
+
+    let c1 = Self.makeCommodore(id: "c1", label: "Alpha")
+    let c2 = Self.makeCommodore(id: "c2", label: "Beta")
+    let scope = Self.makeScope(sessionKey: "s-triage", commodores: [c1, c2])
+    let fixture = ObjectiveFetchFixture()
+    fixture.setBoard("c1", [objReviewNoDueNew, objOverdueEarly, objReviewDue, objHoldOverdue, objDoneNotTriage])
+    fixture.setBoard("c2", [objReviewNoDueOld, objOverdueLate, objHoldNoDue])
+
+    let feed = FakeObjectiveFeed(isReady: true)
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), coalesceDelayNanoseconds: 0)
+    store.rebind(
+      scope: scope,
+      fetcher: fixture.makeFetcher(),
+      eventFeed: feed.asEventFeed(),
+      asksFetcher: { cid in
+        cid == "c1" ? [askLater, askTieA] : [askTieB]
+      }
+    )
+    await Self.waitUntil { store.phase == .loaded && store.allOpenAsks.count == 3 }
+
+    // 1) Exact ordering: asks (at asc, id asc) -> personHolds -> overdue -> dueDate asc -> updatedAt desc.
+    let unfiltered = store.triageSnapshot(filter: ObjectiveBoardFilter(), today: today)
+    XCTAssertEqual(unfiltered.unfilteredTotal, 10)
+    XCTAssertEqual(unfiltered.filteredTotal, 10)
+    XCTAssertEqual(unfiltered.steps.map(\.key), [
+      "ask:c1:ask-1",
+      "ask:c2:ask-2",
+      "ask:c1:ask-b",
+      "objective:c1:o-hold-overdue",
+      "objective:c2:o-hold-nodue",
+      "objective:c1:o-overdue-early",
+      "objective:c2:o-overdue-late",
+      "objective:c1:o-review-due",
+      "objective:c1:o-review-new",
+      "objective:c2:o-review-old",
+    ])
+
+    // 2) `onlyDue` / `onlyOverdue` MUST exclude open asks so badge & list totals match.
+    var dueFilter = ObjectiveBoardFilter()
+    dueFilter.onlyDue = true
+    let dueSnap = store.triageSnapshot(filter: dueFilter, today: today)
+    XCTAssertTrue(dueSnap.asks.isEmpty)
+    XCTAssertEqual(dueSnap.filteredTotal, 4)
+    XCTAssertEqual(dueSnap.unfilteredTotal, 10)
+
+    var overdueFilter = ObjectiveBoardFilter()
+    overdueFilter.onlyOverdue = true
+    let overdueSnap = store.triageSnapshot(filter: overdueFilter, today: today)
+    XCTAssertTrue(overdueSnap.asks.isEmpty)
+    XCTAssertEqual(overdueSnap.objectives.map(\.id), ["o-hold-overdue", "o-overdue-early", "o-overdue-late"])
+
+    // 3) Commodore + search filter applies consistently to asks & objectives, and countsByCommodore ignores commodore filter.
+    var searchFilter = ObjectiveBoardFilter()
+    searchFilter.selectedCommodoreIds = ["c2"]
+    searchFilter.searchQuery = "rollout"
+    let searchSnap = store.triageSnapshot(filter: searchFilter, today: today)
+    XCTAssertEqual(searchSnap.asks.map(\.ask.id), ["ask-2"])
+    XCTAssertTrue(searchSnap.objectives.isEmpty)
+    XCTAssertEqual(searchSnap.countsByCommodore, ["c2": 1])
+
+    // 4) Live `.attention(.commodoreState)` feed updates asks and rejects mismatched commodoreId.
+    let updatedAskJSON = """
+    {"commodoreId":"c1","state":{"asks":[{"id":"ask-live","at":300,"reason":"Live check","objectiveId":null,"questions":[{"id":"q1","text":"Approve?"}]}]}}
+    """
+    feed.emit(.attention(.commodoreState(commodoreId: "c1", change: "asks", data: Data(updatedAskJSON.utf8))), to: "c1")
+    XCTAssertEqual(store.openAsksByCommodore["c1"]?.map(\.id), ["ask-live"])
+
+    let spoofedJSON = """
+    {"commodoreId":"c2","state":{"asks":[{"id":"spoof","at":1,"reason":"Bad","questions":[{"id":"q1","text":"X"}]}]}}
+    """
+    feed.emit(.attention(.commodoreState(commodoreId: "c1", change: "asks", data: Data(spoofedJSON.utf8))), to: "c1")
+    XCTAssertEqual(store.openAsksByCommodore["c1"]?.map(\.id), ["ask-live"])
+
+    store.teardown()
+  }
+
+  func testDecisionPacketAutoAdvanceResumeWrapGuardAndSubmittingLock() async throws {
+    let stepA = ObjectiveTriageStep.objective(ObjectiveItem(
+      id: "o-a", commodoreId: "c1", title: "First",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true, dueDate: "2026-12-18",
+      personHolds: [ObjectivePersonHold(target: "review", requestId: nil, reason: "Review A", at: 1, settled: nil)]
+    ))
+    let stepB = ObjectiveTriageStep.objective(ObjectiveItem(
+      id: "o-b", commodoreId: "c1", title: "Second",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true
+    ))
+    let stepC = ObjectiveTriageStep.objective(ObjectiveItem(
+      id: "o-c", commodoreId: "c1", title: "Third",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true
+    ))
+
+    // Verify default transition guard is at least 500ms.
+    XCTAssertGreaterThanOrEqual(ObjectiveDecisionPacketState.defaultTransitionGuardNanoseconds, 500_000_000)
+
+    // Use a fast guard (40ms) to deterministically assert lock-on-transition and automatic release.
+    let packet = ObjectiveDecisionPacketState(
+      transitionGuardNanoseconds: 40_000_000,
+      advancedNoticeNanoseconds: 500_000_000
+    )
+
+    packet.start(steps: [stepA, stepB, stepC], focusStepKey: stepB.key, filterSignature: "f1")
+    XCTAssertEqual(packet.activeStepKey, stepB.key)
+    XCTAssertTrue(packet.isTransitionGuardActive)
+    await Self.waitUntil { !packet.isTransitionGuardActive }
+
+    // While submitting, sync MUST NOT auto-advance even if the snapshot drops the current item.
+    packet.isSubmitting = true
+    packet.sync(steps: [stepA, stepC], filterSignature: "f1")
+    XCTAssertEqual(packet.activeStepKey, stepB.key)
+    XCTAssertEqual(packet.resolvedCount, 0)
+
+    // Once submission finishes, sync advances to the surviving item at the same index (`stepC`) and re-arms guard.
+    packet.isSubmitting = false
+    packet.sync(steps: [stepA, stepC], filterSignature: "f1")
+    XCTAssertEqual(packet.activeStepKey, stepC.key)
+    XCTAssertEqual(packet.resolvedCount, 1)
+    XCTAssertTrue(packet.advancedNotice)
+    XCTAssertTrue(packet.isTransitionGuardActive)
+    await Self.waitUntil { !packet.isTransitionGuardActive }
+
+    // When the last item (`stepC`) is resolved/disappears remotely, wrap around to index 0 (`stepA`).
+    packet.sync(steps: [stepA], filterSignature: "f1")
+    XCTAssertEqual(packet.activeStepKey, stepA.key)
+    XCTAssertEqual(packet.resolvedCount, 2)
+    XCTAssertTrue(packet.isTransitionGuardActive)
+    await Self.waitUntil { !packet.isTransitionGuardActive }
+
+    // Filter switch removing the active item reconciles WITHOUT incrementing resolvedCount or showing advancedNotice.
+    packet.sync(steps: [stepB], filterSignature: "f2")
+    XCTAssertEqual(packet.activeStepKey, stepB.key)
+    XCTAssertEqual(packet.resolvedCount, 2)
+    XCTAssertFalse(packet.advancedNotice)
+
+    // Already-resolved error classification distinguishes 404/unknown_* from objective_busy/transient failures.
+    XCTAssertTrue(ObjectiveTriageQueue.isAlreadyResolvedError(.serverCode("unknown_proposal")))
+    XCTAssertTrue(ObjectiveTriageQueue.isAlreadyResolvedError(.serverCode("objective_done")))
+    XCTAssertTrue(ObjectiveTriageQueue.isAlreadyResolvedError(.load(.httpStatus(404))))
+    XCTAssertFalse(ObjectiveTriageQueue.isAlreadyResolvedError(.serverCode("objective_busy")))
+    XCTAssertFalse(ObjectiveTriageQueue.isAlreadyResolvedError(.serverCode("followup_changed")))
+    XCTAssertFalse(ObjectiveTriageQueue.isAlreadyResolvedError(.load(.client(.unreachable))))
+
+    // Stale skip advances quietly to nil when the final item is skipped.
+    packet.skipStaleStep(in: [stepB], filterSignature: "f2")
+    XCTAssertNil(packet.activeStepKey)
+    XCTAssertEqual(packet.resolvedCount, 3)
+
+    // Direct resumeReviewKey wrap-around verification.
+    XCTAssertEqual(
+      ObjectiveTriageQueue.resumeReviewKey(keys: ["k0", "k1", "k2"], index: 2, available: ["k0", "k1"]),
+      "k0"
+    )
+    XCTAssertNil(ObjectiveTriageQueue.resumeReviewKey(keys: ["k0", "k1"], index: 0, available: []))
+  }
 }
 
 // MARK: - Concurrency-Safe Test Doubles
