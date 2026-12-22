@@ -1078,6 +1078,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     if (!activePlan) {
       return {
         lastUserText: null as string | null,
+        talkCount: 0,
         admiralSpeech: null as StageSpeechBubble | null,
         errorMessage: null as string | null,
         waiting: null as StageWaitingStatus | null,
@@ -1086,9 +1087,11 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     let lastMsg: Extract<AdmiralTranscriptEntry, { readonly kind: "message" }> | null = null;
     let lastText: Extract<AdmiralTranscriptEntry, { readonly kind: "text" }> | null = null;
     let lastErr: Extract<AdmiralTranscriptEntry, { readonly kind: "result" }> | null = null;
+    let planMsgCount = 0;
     for (const entry of snap.transcript) {
       if (entry.kind === "message" && entry.planId === activePlan.id) {
         lastMsg = entry;
+        planMsgCount += 1;
       } else if (entry.kind === "text" && entry.planId === activePlan.id && !entry.reportDelegationIds?.length && entry.text.trim()) {
         lastText = entry;
       } else if (entry.kind === "result" && entry.outcome === "error") {
@@ -1149,6 +1152,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     return {
       // 시안처럼 제독·사령관 응답이 나오면 방금 한 말 칩은 내려 사령관 말풍선을 가리지 않는다.
       lastUserText: waiting ? (lastMsg?.text ?? null) : null,
+      talkCount: Math.max(0, planMsgCount - 1),
       admiralSpeech,
       errorMessage,
       waiting,
@@ -1454,6 +1458,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
         admiralSpeech={stageDialog.admiralSpeech}
         waiting={stageDialog.waiting}
         lastUserText={stageDialog.lastUserText}
+        talkCount={stageDialog.talkCount}
         errorMessage={stageDialog.errorMessage}
         previewShips={previewShips}
         typing={draftValue.text.trim().length > 0}
