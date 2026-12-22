@@ -31,14 +31,15 @@ import {
   openActorPanel,
   openActorPanelFromAdmiral,
   openAdmiralCommandRoom,
-  openRoundtableMeeting,
+  openRoundtableMeetingFromAdmiral,
   removeCompanionActorId,
-  returnToAdmiralCommandRoom,
+  returnFromDrawerOrigin,
   setAdmiralActivityOpen,
   setInspectedObjectiveId,
   suspendTheWorld,
   toggleAdmiralActivityOpen,
   useWorldStore,
+  type WorldDrawerReturnOrigin,
 } from "../world-store.js";
 import {
   formatCommodoreStatusLabel,
@@ -654,15 +655,19 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       onOpenTaskforceFromAdmiral(taskforceId);
       return;
     }
-    openRoundtableMeeting(taskforceId);
+    openRoundtableMeetingFromAdmiral(taskforceId);
   }, [onOpenTaskforceFromAdmiral]);
 
-  const handleReturnToAdmiralCommandRoom = useCallback(() => {
+  const drawerReturnOrigin: WorldDrawerReturnOrigin | null = !isAdmiralMode
+    ? (store.drawerReturnStack.at(-1) ?? (store.admiralReturnAvailable ? { kind: "admiral", activityOpen: false } : null))
+    : null;
+
+  const handleReturnFromOrigin = useCallback(() => {
     if (!guardDrawerDraft(drawerRef.current, onStatusBanner, t)) {
       return;
     }
     playDistrictHover();
-    returnToAdmiralCommandRoom();
+    returnFromDrawerOrigin();
   }, [onStatusBanner, t]);
 
   const canOpenInConsole = isAdmiralMode
@@ -1223,18 +1228,34 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         </nav>
       ) : null}
 
-      {/* 제독 지휘실 드릴다운 복귀 바 또는 사령관 목표 복귀 바 */}
-      {(!isAdmiralMode && store.admiralReturnAvailable) || (isCommodore && inspectedObjectiveId) || (activeObjectiveId && activeObjectiveTitle) ? (
+      {/* 출발지(지휘실·원탁·상황실·우체통) 복귀 바 또는 사령관 목표 복귀 바 */}
+      {drawerReturnOrigin || (isCommodore && inspectedObjectiveId) || (activeObjectiveId && activeObjectiveTitle) ? (
         <div className="the-world-drawer-subbar" data-testid="world-drawer-objective-subbar">
-          {!isAdmiralMode && store.admiralReturnAvailable ? (
+          {drawerReturnOrigin ? (
             <button
               type="button"
-              className="the-world-drawer-back-btn is-admiral-return"
-              data-testid="world-drawer-back-to-admiral"
-              onClick={handleReturnToAdmiralCommandRoom}
+              className={`the-world-drawer-back-btn${drawerReturnOrigin.kind === "admiral" ? " is-admiral-return" : ""}`}
+              data-testid={
+                drawerReturnOrigin.kind === "admiral"
+                  ? "world-drawer-back-to-admiral"
+                  : drawerReturnOrigin.kind === "roundtable"
+                    ? "world-drawer-back-to-roundtable"
+                    : drawerReturnOrigin.kind === "warRoom"
+                      ? "world-drawer-back-to-war-room"
+                      : "world-drawer-back-to-mailbox"
+              }
+              onClick={handleReturnFromOrigin}
             >
               <WorldIcon name="wheelBack" size={12} />
-              <span>{t("theWorld.admiral.backToCommandRoom")}</span>
+              <span>
+                {drawerReturnOrigin.kind === "admiral"
+                  ? t("theWorld.admiral.backToCommandRoom")
+                  : drawerReturnOrigin.kind === "roundtable"
+                    ? t("theWorld.drawer.backToRoundtable")
+                    : drawerReturnOrigin.kind === "warRoom"
+                      ? t("theWorld.drawer.backToWarRoom")
+                      : t("theWorld.drawer.backToMailbox")}
+              </span>
             </button>
           ) : null}
           {isCommodore && inspectedObjectiveId ? (

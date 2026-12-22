@@ -3,9 +3,9 @@ import { memo, useEffect, useRef, useState } from "react";
 
 import type { WorldTaskforceLiveSnapshot } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
-import { playDistrictSelect } from "../engine/world-audio.js";
+import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
-import { useWorldStore } from "../world-store.js";
+import { returnFromDrawerOrigin, useWorldStore } from "../world-store.js";
 import { useWorldDrawerComposerFocus } from "./world-drawer-composer-focus.js";
 import { useWorldDrawerResize } from "./world-drawer-resize.js";
 import { WorldIcon } from "./world-icons.js";
@@ -291,6 +291,44 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
           </button>
         </div>
       </header>
+
+      {/* 출발지(제독 지휘실 등) 복귀 바 — 사령관·목표 서랍과 동일한 막대·자리·문구 규칙 */}
+      {(() => {
+        const returnOrigin = store.drawerReturnStack.at(-1) ?? null;
+        if (!returnOrigin) return null;
+        return (
+          <div className="the-world-drawer-subbar" data-testid="world-roundtable-return-subbar">
+            <button
+              type="button"
+              className={`the-world-drawer-back-btn${returnOrigin.kind === "admiral" ? " is-admiral-return" : ""}`}
+              data-testid={
+                returnOrigin.kind === "admiral"
+                  ? "world-drawer-back-to-admiral"
+                  : returnOrigin.kind === "warRoom"
+                    ? "world-drawer-back-to-war-room"
+                    : returnOrigin.kind === "mailbox"
+                      ? "world-drawer-back-to-mailbox"
+                      : "world-drawer-back-to-roundtable"
+              }
+              onClick={() => {
+                playDistrictHover();
+                returnFromDrawerOrigin();
+              }}
+            >
+              <WorldIcon name="wheelBack" size={12} />
+              <span>
+                {returnOrigin.kind === "admiral"
+                  ? t("theWorld.admiral.backToCommandRoom")
+                  : returnOrigin.kind === "warRoom"
+                    ? t("theWorld.drawer.backToWarRoom")
+                    : returnOrigin.kind === "mailbox"
+                      ? t("theWorld.drawer.backToMailbox")
+                      : t("theWorld.drawer.backToRoundtable")}
+              </span>
+            </button>
+          </div>
+        );
+      })()}
 
       {/* 본문: 콘솔 단체방 화면(대화 + 우측 카드 레일) · 오류/삭제 상태 */}
       <div className={`the-world-drawer-body${!isUnavailable ? " is-chat" : ""}`}>
