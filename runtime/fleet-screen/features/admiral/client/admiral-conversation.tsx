@@ -61,7 +61,7 @@ import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { useAdmiralDraft } from "./admiral-draft.js";
-import { useAdmiralDecisionDock } from "./admiral-decision-dock.js";
+import { useAdmiralDecisionDock, type AdmiralDirectAsks } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
 import { LazyAdmiralComposerRing, LazyAdmiralStage } from "./admiral-stage-lazy.js";
 import type { AdmiralComposerRingHandle, StageCrewInfo, StageSpeechBubble, StageWaitingStatus } from "./stage/index.js";
@@ -102,6 +102,8 @@ import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEnti
 
 export interface AdmiralConversationBodyProps {
   readonly quickAnswersWhenExpanded?: boolean;
+  /** 사람이 직접 시킨 일의 질문도 같은 자리에서 답하게 할 때만 넘긴다. */
+  readonly directAsks?: AdmiralDirectAsks | undefined;
   readonly language: AdmiralLanguage;
 }
 
@@ -633,7 +635,7 @@ function PlanStage({ fresh, ...stage }: Omit<ComponentProps<typeof LazyAdmiralSt
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
  * 공용 슬래시 덱 입력(`CommodoreReferenceInput`)·컴포저 프리미티브(`ComposerSendButton`, `useConversationDockHeight`)를 공유한다.
  */
-export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: AdmiralConversationBodyProps) {
+export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, directAsks }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const compT = composerT(language);
@@ -751,6 +753,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const decisionDock = useAdmiralDecisionDock({
     delegations,
     loaded: snap.loaded,
+    directAsks,
     language,
     requestedAsk: snap.requestedAsk,
     quickAnswersWhenExpanded,
