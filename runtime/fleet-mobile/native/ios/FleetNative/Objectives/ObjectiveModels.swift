@@ -27,24 +27,148 @@ struct ObjectiveBoardResponse: Decodable, Equatable, Sendable {
 
 // MARK: - Objective Domain Models
 
+struct ObjectiveCoordinatesFailureCause: Decodable, Equatable, Sendable {
+  let message: String
+  let name: String?
+  let code: String?
+  let errorClass: String?
+  let exitCode: Int?
+  let signal: String?
+
+  var metadataSummary: String? {
+    var parts: [String] = []
+    if let errorClass, !errorClass.isEmpty { parts.append(errorClass) }
+    if let code, !code.isEmpty { parts.append(code) }
+    if let exitCode { parts.append("exit \(exitCode)") }
+    if let signal, !signal.isEmpty { parts.append(signal) }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+}
+
+struct ObjectiveLaunchNext: Decodable, Equatable, Sendable {
+  let model: String
+  let effort: String?
+  let failed: String?
+  let cause: ObjectiveCoordinatesFailureCause?
+
+  private enum CodingKeys: String, CodingKey {
+    case model, effort, failed, cause
+  }
+
+  init(
+    model: String,
+    effort: String? = nil,
+    failed: String? = nil,
+    cause: ObjectiveCoordinatesFailureCause? = nil
+  ) {
+    self.model = model
+    self.effort = effort
+    self.failed = failed
+    self.cause = cause
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    model = try container.decode(String.self, forKey: .model)
+    effort = try container.decodeIfPresent(String.self, forKey: .effort)
+    failed = try container.decodeIfPresent(String.self, forKey: .failed)
+    cause = try container.decodeIfPresent(ObjectiveCoordinatesFailureCause.self, forKey: .cause)
+  }
+
+  var isReserved: Bool { failed == nil || failed?.isEmpty == true }
+  var isFailed: Bool { !(failed?.isEmpty ?? true) }
+}
+
+struct ObjectiveMemberFailure: Decodable, Equatable, Sendable {
+  let error: String
+  let errorDetails: String?
+  let lastAssistantMessage: String?
+  let apiError: String?
+  let consecutiveFailures: Int
+
+  private enum CodingKeys: String, CodingKey {
+    case error
+    case errorDetails = "error_details"
+    case lastAssistantMessage = "last_assistant_message"
+    case apiError = "api_error"
+    case consecutiveFailures
+  }
+
+  init(
+    error: String,
+    errorDetails: String? = nil,
+    lastAssistantMessage: String? = nil,
+    apiError: String? = nil,
+    consecutiveFailures: Int = 1
+  ) {
+    self.error = error
+    self.errorDetails = errorDetails
+    self.lastAssistantMessage = lastAssistantMessage
+    self.apiError = apiError
+    self.consecutiveFailures = consecutiveFailures
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    error = try container.decodeIfPresent(String.self, forKey: .error) ?? ""
+    errorDetails = try container.decodeIfPresent(String.self, forKey: .errorDetails)
+    lastAssistantMessage = try container.decodeIfPresent(String.self, forKey: .lastAssistantMessage)
+    apiError = try container.decodeIfPresent(String.self, forKey: .apiError)
+    consecutiveFailures = try container.decodeIfPresent(Int.self, forKey: .consecutiveFailures) ?? 1
+  }
+
+  var rawDiagnosticText: String {
+    [error, errorDetails, lastAssistantMessage]
+      .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+      .joined(separator: "\n")
+  }
+}
+
+struct ObjectiveMemberLaunch: Codable, Equatable, Sendable {
+  let mode: String
+  let model: String
+  let effort: String?
+
+  init(model: String, effort: String? = nil) {
+    self.mode = "model"
+    self.model = model
+    let trimmedEffort = effort?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.effort = (trimmedEffort?.isEmpty == false) ? trimmedEffort : nil
+  }
+}
+
+struct ObjectiveCommanderLaunch: Encodable, Equatable, Sendable {
+  let model: String?
+  let effort: String?
+
+  init(model: String? = nil, effort: String? = nil) {
+    let trimmedModel = model?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.model = (trimmedModel?.isEmpty == false) ? trimmedModel : nil
+    self.effort = effort
+  }
+}
+
 struct ObjectiveCommanderInfo: Decodable, Equatable, Sendable {
   let sessionName: String?
   let model: String?
   let effort: String?
   let started: Bool
   let outcome: String?
+  let next: ObjectiveLaunchNext?
 
   private enum CodingKeys: String, CodingKey {
-    case sessionName, model, effort, started, outcome
+    case sessionName, model, effort, started, outcome, next
   }
 
   init(sessionName: String? = nil, model: String? = nil, effort: String? = nil,
-       started: Bool = false, outcome: String? = nil) {
+       started: Bool = false, outcome: String? = nil, next: ObjectiveLaunchNext? = nil) {
     self.sessionName = sessionName
     self.model = model
     self.effort = effort
     self.started = started
     self.outcome = outcome
+    self.next = next
   }
 
   init(from decoder: Decoder) throws {
@@ -54,6 +178,7 @@ struct ObjectiveCommanderInfo: Decodable, Equatable, Sendable {
     effort = try container.decodeIfPresent(String.self, forKey: .effort)
     started = try container.decodeIfPresent(Bool.self, forKey: .started) ?? false
     outcome = try container.decodeIfPresent(String.self, forKey: .outcome)
+    next = try container.decodeIfPresent(ObjectiveLaunchNext.self, forKey: .next)
   }
 }
 
@@ -288,6 +413,63 @@ struct ObjectiveMember: Decodable, Equatable, Sendable, Identifiable {
   let model: String?
   let effort: String?
   let outcome: String?
+  let launch: ObjectiveMemberLaunch?
+  let next: ObjectiveLaunchNext?
+  let failure: ObjectiveMemberFailure?
+  let noReportTool: Bool?
+  let by: ObjectiveActor?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, role, brief, sessionName, model, effort, outcome, launch, next, failure, noReportTool, by
+  }
+
+  init(
+    id: String,
+    role: String,
+    brief: String? = nil,
+    sessionName: String? = nil,
+    model: String? = nil,
+    effort: String? = nil,
+    outcome: String? = nil,
+    launch: ObjectiveMemberLaunch? = nil,
+    next: ObjectiveLaunchNext? = nil,
+    failure: ObjectiveMemberFailure? = nil,
+    noReportTool: Bool? = nil,
+    by: ObjectiveActor? = nil
+  ) {
+    self.id = id
+    self.role = role
+    self.brief = brief
+    self.sessionName = sessionName
+    self.model = model
+    self.effort = effort
+    self.outcome = outcome
+    self.launch = launch
+    self.next = next
+    self.failure = failure
+    self.noReportTool = noReportTool
+    self.by = by
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    role = try container.decode(String.self, forKey: .role)
+    brief = try container.decodeIfPresent(String.self, forKey: .brief)
+    sessionName = try container.decodeIfPresent(String.self, forKey: .sessionName)
+    model = try container.decodeIfPresent(String.self, forKey: .model)
+    effort = try container.decodeIfPresent(String.self, forKey: .effort)
+    outcome = try container.decodeIfPresent(String.self, forKey: .outcome)
+    launch = try container.decodeIfPresent(ObjectiveMemberLaunch.self, forKey: .launch)
+    next = try container.decodeIfPresent(ObjectiveLaunchNext.self, forKey: .next)
+    failure = try container.decodeIfPresent(ObjectiveMemberFailure.self, forKey: .failure)
+    noReportTool = try container.decodeIfPresent(Bool.self, forKey: .noReportTool)
+    by = try container.decodeIfPresent(ObjectiveActor.self, forKey: .by)
+  }
+
+  var hasDiagnosticWarning: Bool {
+    outcome == "failed" || failure != nil || next?.isFailed == true || noReportTool == true
+  }
 }
 
 struct ObjectiveMissionRecord: Decodable, Equatable, Sendable, Identifiable {
@@ -1379,11 +1561,107 @@ struct ObjectivePatchPayload: Encodable, Sendable {
   let title: String?
   let note: String?
   let today: Bool?
+  let launch: ObjectiveCommanderLaunch?
 
-  init(title: String? = nil, note: String? = nil, today: Bool? = nil) {
+  init(
+    title: String? = nil,
+    note: String? = nil,
+    today: Bool? = nil,
+    launch: ObjectiveCommanderLaunch? = nil
+  ) {
     self.title = title
     self.note = note
     self.today = today
+    self.launch = launch
+  }
+}
+
+enum ObjectiveNullablePatch<Value: Encodable & Sendable>: Sendable {
+  case omit
+  case clear
+  case set(Value)
+}
+
+struct ObjectiveMemberAddPayload: Encodable, Sendable {
+  let role: String
+  let brief: String?
+  let launch: ObjectiveMemberLaunch?
+}
+
+struct ObjectiveMemberAddRequest: Encodable, Sendable {
+  let objectiveId: String
+  let member: ObjectiveMemberAddPayload
+  let language: String
+
+  init(objectiveId: String, role: String, brief: String?, launch: ObjectiveMemberLaunch?, language: String) {
+    self.objectiveId = objectiveId
+    let cleanBrief = brief?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.member = ObjectiveMemberAddPayload(
+      role: role.trimmingCharacters(in: .whitespacesAndNewlines),
+      brief: (cleanBrief?.isEmpty == false) ? cleanBrief : nil,
+      launch: launch
+    )
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveMemberPatchPayload: Encodable, Sendable {
+  let role: String?
+  let brief: ObjectiveNullablePatch<String>
+  let launch: ObjectiveNullablePatch<ObjectiveMemberLaunch>
+
+  private enum CodingKeys: String, CodingKey {
+    case role, brief, launch
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    if let role {
+      try container.encode(role, forKey: .role)
+    }
+    switch brief {
+    case .omit: break
+    case .clear: try container.encodeNil(forKey: .brief)
+    case .set(let value): try container.encode(value, forKey: .brief)
+    }
+    switch launch {
+    case .omit: break
+    case .clear: try container.encodeNil(forKey: .launch)
+    case .set(let value): try container.encode(value, forKey: .launch)
+    }
+  }
+}
+
+struct ObjectiveMemberPatchRequest: Encodable, Sendable {
+  let objectiveId: String
+  let memberId: String
+  let patch: ObjectiveMemberPatchPayload
+  let language: String
+
+  init(
+    objectiveId: String,
+    memberId: String,
+    role: String? = nil,
+    brief: ObjectiveNullablePatch<String> = .omit,
+    launch: ObjectiveNullablePatch<ObjectiveMemberLaunch> = .omit,
+    language: String
+  ) {
+    self.objectiveId = objectiveId
+    self.memberId = memberId
+    self.patch = ObjectiveMemberPatchPayload(role: role, brief: brief, launch: launch)
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
+struct ObjectiveMemberRefRequest: Encodable, Sendable {
+  let objectiveId: String
+  let memberId: String
+  let language: String
+
+  init(objectiveId: String, memberId: String, language: String) {
+    self.objectiveId = objectiveId
+    self.memberId = memberId
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
   }
 }
 
@@ -1822,6 +2100,11 @@ struct ObjectiveDetailFoldState: Equatable, Sendable {
     case .retroRefs:
       return column == .fresh
     case .members:
+      if objective.commander.outcome == "failed"
+          || objective.commander.next?.isFailed == true
+          || objective.members.contains(where: \.hasDiagnosticWarning) {
+        return true
+      }
       return true
     case .criteria:
       if !objective.criteriaProposals.isEmpty || objective.livePersonHoldTargets.contains("criteria") {
@@ -1860,5 +2143,231 @@ struct ObjectiveDetailFoldState: Equatable, Sendable {
   mutating func toggle(_ section: ObjectiveDetailFoldSection, for objective: ObjectiveItem) {
     let current = isOpen(section, for: objective)
     setOpen(!current, section: section, for: objective)
+  }
+}
+
+// MARK: - Mission States Engine (mirrors mission-states.ts & types.ts)
+
+enum ObjectiveMissionState: String, Equatable, Sendable {
+  case done
+  case unplaced
+  case ready
+  case blocked
+  case running
+  case awaiting
+  case error
+}
+
+enum ObjectiveMissionStates {
+  /// Mirrors `isLoose` in `runtime/fleet-protocol/features/objectives/shared/types.ts`.
+  static func isLoose(_ mission: ObjectiveMission) -> Bool {
+    mission.unplaced == true && !mission.done
+  }
+
+  /// Mirrors `missionReady` in `runtime/fleet-protocol/features/objectives/shared/types.ts`.
+  static func isReady(_ mission: ObjectiveMission, in missions: [ObjectiveMission]) -> Bool {
+    guard mission.unplaced != true else { return false }
+    let byId = Dictionary(uniqueKeysWithValues: missions.map { ($0.id, $0) })
+    return mission.prerequisites.allSatisfy { prereqId in
+      byId[prereqId]?.done ?? true
+    }
+  }
+
+  static func shownActivity(_ activity: String) -> String {
+    activity == "background" ? "running" : activity
+  }
+
+  /// Mirrors `graphMissionStates` in `mission-states.ts`: only the first ready mission per owner
+  /// receives the owner's active `running` / `awaiting` state.
+  static func graphStates(
+    for objective: ObjectiveItem,
+    activityOf: (String) -> String
+  ) -> [String: ObjectiveMissionState] {
+    var states: [String: ObjectiveMissionState] = [:]
+    var activeOwners = Set<String>()
+    for mission in objective.missions {
+      let owner = mission.member ?? objective.id
+      let activity = shownActivity(activityOf(owner))
+      var state: ObjectiveMissionState
+      if mission.done {
+        state = .done
+      } else if isLoose(mission) {
+        state = .unplaced
+      } else if isReady(mission, in: objective.missions) {
+        state = .ready
+      } else {
+        state = .blocked
+      }
+      if state == .ready && !activeOwners.contains(owner) && (activity == "running" || activity == "awaiting") {
+        state = (activity == "awaiting") ? .awaiting : .running
+        activeOwners.insert(owner)
+      }
+      states[mission.id] = state
+    }
+    return states
+  }
+
+  /// Mirrors `resolveMissionDockStates` in `mission-states.ts`: promotes a `ready` mission to `.error`
+  /// when its assigned owner has `outcome == "failed"`.
+  static func resolveDockStates(
+    for objective: ObjectiveItem,
+    activityOf: (String) -> String
+  ) -> [String: ObjectiveMissionState] {
+    let base = graphStates(for: objective, activityOf: activityOf)
+    let membersById = Dictionary(uniqueKeysWithValues: objective.members.map { ($0.id, $0) })
+    var states: [String: ObjectiveMissionState] = [:]
+    for mission in objective.missions {
+      let state = base[mission.id] ?? .blocked
+      if state == .ready {
+        let ownerFailed: Bool
+        if let memberId = mission.member {
+          ownerFailed = membersById[memberId]?.outcome == "failed"
+        } else {
+          ownerFailed = objective.commander.outcome == "failed"
+        }
+        if ownerFailed {
+          states[mission.id] = .error
+          continue
+        }
+      }
+      states[mission.id] = state
+    }
+    return states
+  }
+}
+
+// MARK: - Launch Model Roster (GET /api/v1/models/roster?target=launch, B-18)
+
+struct ObjectiveLaunchModelChip: Equatable, Identifiable, Sendable {
+  let id: String
+  let label: String
+  let effort: String
+}
+
+struct ObjectiveLaunchModelRow: Equatable, Identifiable, Sendable {
+  let id: String
+  let label: String
+  let modelId: String
+  let defaultEffort: String?
+  let chips: [ObjectiveLaunchModelChip]
+}
+
+struct ObjectiveLaunchModelGroup: Equatable, Identifiable, Sendable {
+  let id: String
+  let label: String
+  let rows: [ObjectiveLaunchModelRow]
+}
+
+enum ObjectiveLaunchRosterParser {
+  static func parse(from data: Data) throws -> [ObjectiveLaunchModelGroup] {
+    guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let rawGroups = root["roster"] as? [[String: Any]] else {
+      throw ObjectiveLoadError.invalidResponse
+    }
+    return rawGroups.compactMap { groupObj in
+      guard let groupId = nonEmpty(groupObj["id"]) else { return nil }
+      let groupLabel = nonEmpty(groupObj["label"]) ?? groupId
+      let rawRows = (groupObj["rows"] as? [[String: Any]]) ?? []
+      let rows: [ObjectiveLaunchModelRow] = rawRows.compactMap { rowObj in
+        guard let rowId = nonEmpty(rowObj["id"]) else { return nil }
+        let rowLabel = nonEmpty(rowObj["label"]) ?? rowId
+        let launch = rowObj["launch"] as? [String: Any]
+        let modelId = nonEmpty(launch?["model"]) ?? rowId
+        let defaultEffort = nonEmpty(launch?["effort"])
+        let rawChips = (rowObj["chips"] as? [[String: Any]]) ?? []
+        let chips: [ObjectiveLaunchModelChip] = rawChips.compactMap { chipObj in
+          guard let chipId = nonEmpty(chipObj["id"]) else { return nil }
+          let chipLabel = nonEmpty(chipObj["label"]) ?? chipId
+          let chipLaunch = chipObj["launch"] as? [String: Any]
+          let effort = nonEmpty(chipLaunch?["effort"]) ?? chipId
+          return ObjectiveLaunchModelChip(id: chipId, label: chipLabel, effort: effort)
+        }
+        return ObjectiveLaunchModelRow(
+          id: rowId,
+          label: rowLabel,
+          modelId: modelId,
+          defaultEffort: defaultEffort,
+          chips: chips
+        )
+      }
+      guard !rows.isEmpty else { return nil }
+      return ObjectiveLaunchModelGroup(id: groupId, label: groupLabel, rows: rows)
+    }
+  }
+
+  static func displayLabel(
+    model: String?,
+    effort: String?,
+    roster: [ObjectiveLaunchModelGroup],
+    defaultModelLabel: String,
+    autoEffortLabel: String
+  ) -> String {
+    let rows = roster.flatMap(\.rows)
+    let cleanModel = model?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let knownModel = (cleanModel?.isEmpty == false && cleanModel != "default") ? cleanModel : nil
+    let matchedRow = knownModel.flatMap { id in
+      rows.first { canonicalModelId($0.modelId) == canonicalModelId(id) || canonicalModelId($0.id) == canonicalModelId(id) }
+    }
+    let modelName: String
+    if let matchedRow {
+      modelName = matchedRow.label
+    } else if let knownModel {
+      modelName = prettyModelId(knownModel)
+    } else {
+      modelName = defaultModelLabel
+    }
+    let cleanEffort = effort?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let effortName: String
+    if let cleanEffort, !cleanEffort.isEmpty, cleanEffort.lowercased() != "auto" {
+      if let chip = matchedRow?.chips.first(where: { $0.effort.lowercased() == cleanEffort.lowercased() }) {
+        effortName = chip.label
+      } else {
+        effortName = cleanEffort.uppercased()
+      }
+    } else {
+      effortName = autoEffortLabel
+    }
+    return "\(modelName) · \(effortName)"
+  }
+
+  static func canonicalModelId(_ raw: String) -> String {
+    var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.hasPrefix("claude-gateway--") {
+      value = String(value.dropFirst("claude-gateway--".count))
+    }
+    if !value.contains("--"), value.contains("/") {
+      value = value.replacingOccurrences(of: "/", with: "--")
+    }
+    return value.lowercased()
+  }
+
+  private static func prettyModelId(_ raw: String) -> String {
+    var value = raw
+    if value.hasPrefix("claude-gateway--") {
+      value = String(value.dropFirst("claude-gateway--".count))
+    }
+    if let idx = value.range(of: "--", options: .backwards) {
+      value = String(value[idx.upperBound...])
+    } else if let idx = value.lastIndex(of: "/") {
+      value = String(value[value.index(after: idx)...])
+    }
+    value = value.replacingOccurrences(of: "[1m]", with: "", options: .caseInsensitive)
+    return value
+      .split(whereSeparator: { $0 == "-" || $0 == "_" })
+      .map { token -> String in
+        let s = String(token)
+        let upper = s.uppercased()
+        if upper.hasPrefix("GPT") || upper.hasPrefix("GLM") || upper.hasPrefix("QWEN") || (upper.hasPrefix("O") && upper.count == 2 && upper.last?.isNumber == true) {
+          return upper
+        }
+        return s.prefix(1).uppercased() + s.dropFirst()
+      }
+      .joined(separator: " ")
+  }
+
+  private static func nonEmpty(_ value: Any?) -> String? {
+    guard let raw = value as? String else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
   }
 }

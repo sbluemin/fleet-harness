@@ -1625,6 +1625,114 @@ final class ObjectiveBrowserStore: ObservableObject {
     }
   }
 
+  // MARK: - Member Roster & Model Launch Actions (B-18)
+
+  func fetchLaunchModelRoster() async throws -> [ObjectiveLaunchModelGroup] {
+    guard let session = detailSession else {
+      throw ObjectiveActionError.load(.unauthorized)
+    }
+    let response: ConsoleJSONResponse
+    do {
+      response = try await session.readModelRoster(target: "launch")
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch let clientError as ConsoleClientError {
+      throw ObjectiveActionError.load(ObjectiveStateTransport.mapClientError(clientError))
+    } catch {
+      throw ObjectiveActionError.load(.client(.unreachable))
+    }
+    guard (200...299).contains(response.status) else {
+      if response.status == 401 { throw ObjectiveActionError.load(.unauthorized) }
+      if response.status == 403 { throw ObjectiveActionError.load(.forbidden) }
+      throw ObjectiveActionError.load(.httpStatus(response.status))
+    }
+    do {
+      return try ObjectiveLaunchRosterParser.parse(from: response.body)
+    } catch let loadError as ObjectiveLoadError {
+      throw ObjectiveActionError.load(loadError)
+    } catch {
+      throw ObjectiveActionError.load(.invalidResponse)
+    }
+  }
+
+  func patchCommanderLaunch(
+    target: ObjectiveTargetKey,
+    model: String?,
+    effort: String?
+  ) async throws {
+    let payload = ObjectivePatchRequest(
+      objectiveId: target.objectiveId,
+      patch: ObjectivePatchPayload(launch: ObjectiveCommanderLaunch(model: model, effort: effort)),
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .objectivePatch, body: payload, commodoreId: target.commodoreId)
+  }
+
+  func cancelCommanderNext(target: ObjectiveTargetKey) async throws {
+    let payload = ObjectiveRefRequest(objectiveId: target.objectiveId, language: strings.languageCode)
+    _ = try await performWrite(route: .commanderNextCancel, body: payload, commodoreId: target.commodoreId)
+  }
+
+  func addMember(
+    target: ObjectiveTargetKey,
+    role: String,
+    brief: String?,
+    launch: ObjectiveMemberLaunch? = nil
+  ) async throws {
+    let cleanRole = role.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanRole.isEmpty else {
+      throw ObjectiveActionError.invalidInput(strings.describeServerErrorCode("invalid_request"))
+    }
+    let payload = ObjectiveMemberAddRequest(
+      objectiveId: target.objectiveId,
+      role: cleanRole,
+      brief: brief,
+      launch: launch,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .memberAdd, body: payload, commodoreId: target.commodoreId)
+  }
+
+  func patchMember(
+    target: ObjectiveTargetKey,
+    memberId: String,
+    role: String? = nil,
+    brief: ObjectiveNullablePatch<String> = .omit,
+    launch: ObjectiveNullablePatch<ObjectiveMemberLaunch> = .omit
+  ) async throws {
+    let cleanRole = role?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let cleanRole, cleanRole.isEmpty {
+      throw ObjectiveActionError.invalidInput(strings.describeServerErrorCode("invalid_request"))
+    }
+    let payload = ObjectiveMemberPatchRequest(
+      objectiveId: target.objectiveId,
+      memberId: memberId,
+      role: cleanRole,
+      brief: brief,
+      launch: launch,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .memberPatch, body: payload, commodoreId: target.commodoreId)
+  }
+
+  func cancelMemberNext(target: ObjectiveTargetKey, memberId: String) async throws {
+    let payload = ObjectiveMemberRefRequest(
+      objectiveId: target.objectiveId,
+      memberId: memberId,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .memberNextCancel, body: payload, commodoreId: target.commodoreId)
+  }
+
+  func removeMember(target: ObjectiveTargetKey, memberId: String) async throws {
+    let payload = ObjectiveMemberRefRequest(
+      objectiveId: target.objectiveId,
+      memberId: memberId,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .memberRemove, body: payload, commodoreId: target.commodoreId)
+  }
+
   private func performWrite<Body: Encodable>(
     route: ConsoleRoute,
     body: Body,

@@ -276,6 +276,91 @@ struct ObjectiveStrings: Sendable {
   var wentWellTitle: String { isKorean ? "잘한 점" : "Went well" }
   var fellShortTitle: String { isKorean ? "아쉬운 점" : "Fell short" }
   var commanderRole: String { isKorean ? "지휘관" : "Commander" }
+  var commanderBrief: String {
+    isKorean ? "임무를 조율하고 결과를 종합합니다." : "Coordinates missions and synthesizes results."
+  }
+  var membersSectionTitle: String { isKorean ? "구성원" : "Members" }
+  var addMemberAction: String { isKorean ? "구성원 추가" : "Add member" }
+  var editMemberTitle: String { isKorean ? "구성원 편집" : "Edit member" }
+  var memberRoleLabel: String { isKorean ? "역할" : "Role" }
+  var memberRolePlaceholder: String { isKorean ? "예: 구현 담당, 검증 담당" : "e.g. Implementer, Verifier" }
+  var memberBriefLabel: String { isKorean ? "설명 (선택)" : "Brief (optional)" }
+  var memberBriefPlaceholder: String { isKorean ? "맡을 역할과 주의 사항 (최대 300자)" : "Responsibilities and context (max 300 chars)" }
+  var memberRemoveAction: String { isKorean ? "삭제" : "Remove" }
+  var memberRemoveConfirmTitle: String { isKorean ? "구성원을 삭제할까요?" : "Remove this member?" }
+  var memberProposedByCommander: String { isKorean ? "지휘관 제안" : "Proposed" }
+  var memberNoBrief: String { isKorean ? "설명 없음" : "No brief" }
+  var memberStatusWorking: String { isKorean ? "작업 중" : "Working" }
+  var memberStatusAwaiting: String { isKorean ? "입력 대기" : "Awaiting" }
+  var memberStatusIdle: String { isKorean ? "쉬는 중" : "Idle" }
+  var memberStatusDormant: String { isKorean ? "휴면" : "Dormant" }
+  var memberStatusArchived: String { isKorean ? "보관됨" : "Archived" }
+  var memberStatusFailed: String { isKorean ? "실패" : "Failed" }
+  var memberNoReportToolNotice: String {
+    isKorean
+      ? "이 세션은 보고 도구(message)를 제공하지 않아 직접 보고가 누락될 수 있습니다."
+      : "This session has no report tool; direct reports may not arrive."
+  }
+  var memberFailureDetailsTitle: String { isKorean ? "실패 진단 원문" : "Failure diagnostics" }
+  var memberNextCauseTitle: String { isKorean ? "모델 전환 실패 원문" : "Model switch failure details" }
+  var modelSheetTitle: String { isKorean ? "모델 · 강도 설정" : "Model & effort" }
+  var modelRoutingLabel: String { isKorean ? "라우팅" : "Routing" }
+  var modelRoutingHint: String { isKorean ? "기동 시 상황에 맞는 모델을 자동으로 고릅니다." : "Automatically picks a model at launch." }
+  var modelDefaultLabel: String { isKorean ? "기본" : "Default" }
+  var modelEffortAutoLabel: String { isKorean ? "자동" : "Auto" }
+  var modelEffortSectionTitle: String { isKorean ? "추론 강도" : "Effort" }
+  var modelRosterLoading: String { isKorean ? "모델 목록을 불러오는 중..." : "Loading model roster..." }
+  var modelRosterEmpty: String { isKorean ? "선택 가능한 모델이 없습니다." : "No models available." }
+  var modelApplyAction: String { isKorean ? "적용" : "Apply" }
+  var modelNextTurnBadge: String { isKorean ? "턴 뒤 변경" : "Next turn" }
+  var modelNextFailedBadge: String { isKorean ? "변경 실패" : "Switch failed" }
+  var modelCancelReservationAction: String { isKorean ? "예약 취소" : "Cancel" }
+  var modelDismissFailureAction: String { isKorean ? "닫기" : "Dismiss" }
+  var modelSwitchImmediateHint: String {
+    isKorean ? "지금 유휴/휴면 상태여서 선택 즉시 적용됩니다." : "Idle or dormant — applies immediately."
+  }
+  var modelSwitchNextTurnHint: String {
+    isKorean ? "작업 중이어서 이번 턴이 끝난 뒤 적용됩니다." : "Currently working — applies after this turn."
+  }
+  var unplacedMissionHint: String {
+    isKorean ? "미배치 · 선행 관계를 정하면 시작할 수 있습니다." : "Unplaced · assign prerequisites before starting."
+  }
+  var missionRecordsEmpty: String { isKorean ? "기록이 없습니다." : "No records yet." }
+
+  func memberRemoveConfirmMessage(_ role: String) -> String {
+    isKorean
+      ? "\"\(role)\" 구성원을 명단에서 삭제합니다. 맡고 있던 임무는 지휘관 직접 담당으로 돌아갑니다."
+      : "Removes \"\(role)\" from the roster. Assigned missions return to the Commander."
+  }
+
+  func memberAssignedMissionsCount(_ count: Int) -> String {
+    isKorean ? "임무 \(count)개" : "\(count) \(count == 1 ? "mission" : "missions")"
+  }
+
+  func memberFailureSummary(count: Int) -> String {
+    isKorean ? "최근 턴 실패 (\(count)회 연속)" : "Recent turn failed (\(count)x)"
+  }
+
+  func missionStateLabel(_ state: ObjectiveMissionState) -> String {
+    switch state {
+    case .done: return isKorean ? "완료" : "Done"
+    case .running: return isKorean ? "진행 중" : "Running"
+    case .awaiting: return isKorean ? "입력 대기" : "Awaiting"
+    case .ready: return isKorean ? "준비됨" : "Ready"
+    case .blocked: return isKorean ? "막힘" : "Blocked"
+    case .unplaced: return isKorean ? "미배치" : "Unplaced"
+    case .error: return isKorean ? "담당 오류" : "Owner failed"
+    }
+  }
+
+  func missionRecordsCountLabel(_ count: Int) -> String {
+    isKorean ? "기록 \(count)건" : "\(count) \(count == 1 ? "record" : "records")"
+  }
+
+  func missionPrerequisiteChip(_ number: Int) -> String {
+    isKorean ? "선행 #\(number)" : "After #\(number)"
+  }
+
   var todayBadge: String { isKorean ? "오늘" : "Today" }
   var unplacedMission: String { isKorean ? "미분류" : "Unplaced" }
   var declinedAnswer: String { isKorean ? "결정 안 함" : "Declined" }

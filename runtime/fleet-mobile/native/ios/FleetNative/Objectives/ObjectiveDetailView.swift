@@ -40,6 +40,9 @@ struct ObjectiveDetailView: View {
   @State private var sharedFolderState: SharedFolderLoadState = .loading
   @State private var sharedFolderReloadTick = 0
   @State private var foldState = ObjectiveDetailFoldState()
+  @State private var participantActivities: [String: String] = [:]
+  @State private var launchModelRoster: [ObjectiveLaunchModelGroup] = []
+  @State private var expandedRecordMissionIds: Set<String> = []
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.objectiveOwnerPort) private var ownerPort
@@ -56,6 +59,7 @@ struct ObjectiveDetailView: View {
     case discardFollowup(candidateId: String, title: String)
     case approveProposal(proposalId: String)
     case approveAllProposals(count: Int)
+    case removeMember(memberId: String, role: String)
 
     var id: String {
       switch self {
@@ -68,6 +72,7 @@ struct ObjectiveDetailView: View {
       case .discardFollowup(let candidateId, _): return "discardFollowup-\(candidateId)"
       case .approveProposal(let proposalId): return "approveProposal-\(proposalId)"
       case .approveAllProposals(let count): return "approveAllProposals-\(count)"
+      case .removeMember(let memberId, _): return "removeMember-\(memberId)"
       }
     }
   }
@@ -78,6 +83,8 @@ struct ObjectiveDetailView: View {
     case steer(ObjectiveItem)
     case extend(ObjectiveItem)
     case complete(ObjectiveItem)
+    case modelLaunch(ObjectiveItem, ObjectiveModelSheetTarget)
+    case memberEditor(ObjectiveMemberEditorMode)
 
     var id: String {
       switch self {
@@ -86,6 +93,8 @@ struct ObjectiveDetailView: View {
       case .steer(let item): return "steer-\(item.id)"
       case .extend(let item): return "extend-\(item.id)"
       case .complete(let item): return "complete-\(item.id)"
+      case .modelLaunch(let item, let target): return "model-\(item.id)-\(target.id)"
+      case .memberEditor(let mode): return "member-\(mode.id)"
       }
     }
   }
@@ -330,6 +339,8 @@ struct ObjectiveDetailView: View {
       sharedFolderState = .loading
       sharedFolderReloadTick = 0
       foldState = ObjectiveDetailFoldState()
+      participantActivities = [:]
+      expandedRecordMissionIds = []
     }
     .onDisappear {
       archiveInstanceToken = UUID()
@@ -421,25 +432,29 @@ struct ObjectiveDetailView: View {
               collapsibleBriefSection(objective)
             }
 
-            // 3. Criteria (proposals/hold box always shown even when collapsed)
+            // 3. Members Roster (after Brief, before Criteria — console order)
+            sectionDivider
+            collapsibleMembersSection(objective)
+
+            // 4. Criteria (proposals/hold box always shown even when collapsed)
             if !objective.criteria.isEmpty || !objective.criteriaProposals.isEmpty {
               sectionDivider
               collapsibleCriteriaSection(objective)
             }
 
-            // 4. Missions
+            // 5. Missions
             if !objective.missions.isEmpty {
               sectionDivider
               collapsibleMissionsSection(objective)
             }
 
-            // 5. Evidence, Shared Folder & Decisions
+            // 6. Evidence, Shared Folder & Decisions
             if !objective.results.isEmpty || store.detailSession != nil || !objective.decisions.isEmpty {
               sectionDivider
               collapsibleEvidenceSection(objective)
             }
 
-            // 6. Retrospective & Follow-up Candidates
+            // 7. Retrospective & Follow-up Candidates
             let hasRetro = !(objective.handoff?.retrospective?.isEmpty ?? true)
             let hasFollowupContent = (objective.pendingReview?.kind != .followup)
               && (!objective.followups.isEmpty || !objective.followupBatches.isEmpty)
@@ -480,6 +495,15 @@ struct ObjectiveDetailView: View {
         }
         .task(id: "\(objective.id)#\(objective.boardUpdatedAt ?? 0)#\(store.detailSession?.sessionKey ?? "")#\(sharedFolderReloadTick)") {
           await loadSharedFolder(objectiveId: objective.id)
+        }
+        .task(id: "\(objective.id)#\(objective.members.map(\.id).sorted().joined(separator: ","))#\(store.detailSession?.sessionKey ?? "")#\(sharedFolderReloadTick)") {
+          await watchParticipantActivities(for: objective)
+        }
+        .task(id: store.detailSession?.sessionKey ?? "") {
+          guard store.detailSession != nil, launchModelRoster.isEmpty else { return }
+          if let loaded = try? await store.fetchLaunchModelRoster() {
+            launchModelRoster = loaded
+          }
         }
         .accessibilityIdentifier("objectiveDetailScroll")
         .onAppear {
@@ -565,6 +589,61 @@ struct ObjectiveDetailView: View {
 
       if isOpen {
         briefSection(objective)
+      }
+    }
+  }
+
+  private func collapsibleMembersSection(_ objective: ObjectiveItem) -> some View {
+    let isOpen = foldState.isOpen(.members, for: objective)
+    let touchable = canMutateObjective && !objective.isDone && !objective.isArchived
+    let totalCount = objective.members.count + 1
+    let warningCount = (objective.commander.outcome == "failed" || objective.commander.next?.isFailed == true ? 1 : 0)
+      + objective.members.filter(\.hasDiagnosticWarning).count
+    let countText = warningCount > 0
+      ? (strings.isKorean ? "\(totalCount)명 · 경고 \(warningCount)" : "\(totalCount) · \(warningCount) warning")
+      : "\(totalCount)"
+
+    return VStack(alignment: .leading, spacing: 0) {
+      foldSectionHeader(
+        section: .members,
+        title: strings.membersSectionTitle,
+        countText: countText,
+        objective: objective
+      )
+
+      if isOpen {
+        ObjectiveMembersSectionView(
+          objective: objective,
+          participantActivities: participantActivities,
+          roster: launchModelRoster,
+          touchable: touchable,
+          isMutating: store.isMutating,
+          pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+          avatarBook: avatarBook,
+          strings: strings,
+          onOpenModelSheet: { sheetTarget in
+            activeSheet = .modelLaunch(objective, sheetTarget)
+          },
+          onAddMember: {
+            activeSheet = .memberEditor(.add)
+          },
+          onEditMember: { member in
+            activeSheet = .memberEditor(.edit(member))
+          },
+          onRemoveMember: { member in
+            pendingConfirmation = .removeMember(memberId: member.id, role: member.role)
+          },
+          onCancelCommanderNext: {
+            runMutation {
+              try await store.cancelCommanderNext(target: target)
+            }
+          },
+          onCancelMemberNext: { member in
+            runMutation {
+              try await store.cancelMemberNext(target: target, memberId: member.id)
+            }
+          }
+        )
       }
     }
   }
@@ -968,97 +1047,59 @@ struct ObjectiveDetailView: View {
     .padding(.bottom, 4)
   }
 
-  // MARK: - Missions Section
+  // MARK: - Missions Section (B-19)
 
   private func missionsListContent(_ objective: ObjectiveItem) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
+    ObjectiveMissionsListView(
+      objective: objective,
+      participantActivities: participantActivities,
+      pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+      avatarBook: avatarBook,
+      strings: strings,
+      expandedRecordMissionIds: $expandedRecordMissionIds
+    )
+  }
 
-      ForEach(Array(objective.missions.enumerated()), id: \.element.id) { index, mission in
-        let assignedMember = objective.member(for: mission.member)
-        let roleName = assignedMember?.role ?? strings.commanderRole
-
-        HStack(alignment: .top, spacing: 10) {
-          if let assignedMember {
-            MongleAvatarView(
-              input: ObjectiveAvatarResolver.memberInput(
-                for: assignedMember,
-                objectiveDone: objective.isDone,
-                book: avatarBook,
-                size: 28
-              )
-            )
-          } else {
-            MongleAvatarView(
-              input: ObjectiveAvatarResolver.commanderInput(
-                for: objective,
-                book: avatarBook,
-                size: 28
-              )
-            )
-          }
-
-          VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-              Text("\(index + 1)")
-                .fleetFont(.caption2, weight: .semibold)
-                .monospacedDigit()
-                .foregroundStyle(FleetPalette.secondary)
-
-              Text(mission.displayTitle)
-                .fleetFont(.subheadline, weight: .medium)
-                .foregroundStyle(mission.done ? .secondary : .primary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Text(roleName)
-              .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.secondary)
-
-            if mission.hasSeparateBody {
-              Text(mission.text)
-                .fleetFont(.caption1)
-                .foregroundStyle(FleetPalette.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let latestLine = mission.latestRecordLine {
-              Text(latestLine)
-                .fleetFont(.caption1)
-                .foregroundStyle(Color.primary.opacity(0.82))
-                .padding(.top, 2)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if mission.unplaced == true && !mission.done {
-              Text(strings.unplacedMission)
-                .fleetFont(.caption2, weight: .medium)
-                .foregroundStyle(FleetPalette.secondary)
-            }
-          }
-
-          Spacer(minLength: 4)
-
-          if mission.done {
-            Image(systemName: "checkmark.circle.fill")
-              .font(.body)
-              .foregroundStyle(FleetPalette.positive)
-              .accessibilityLabel(strings.missionStateAccessibility(done: true))
-          }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .id(mission.id)
-        .background(focusMissionId == mission.id ? FleetPalette.aurora.opacity(0.08) : Color.clear)
-        .accessibilityElement(children: .combine)
-
-        if index < objective.missions.count - 1 {
-          rowDivider(leading: 54)
-        }
-      }
+  @MainActor
+  private func watchParticipantActivities(for objective: ObjectiveItem) async {
+    guard !isReadOnlyArchivedMode,
+          !objective.isArchived,
+          let session = store.detailSession else {
+      participantActivities = [:]
+      return
     }
-    .padding(.top, 12)
-    .padding(.bottom, 4)
+    let participantIds = Set([objective.id] + objective.members.map(\.id))
+    let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let stop = session.conversationEvents.isReady
+      ? session.conversationEvents.watchAgents(participantIds) { continuation.yield() }
+      : {}
+    defer {
+      stop()
+      continuation.finish()
+    }
+    await refreshParticipantActivities(session: session, participantIds: participantIds)
+    for await _ in changes {
+      try? await Task.sleep(nanoseconds: 180_000_000)
+      guard !Task.isCancelled else { break }
+      await refreshParticipantActivities(session: session, participantIds: participantIds)
+    }
+  }
+
+  @MainActor
+  private func refreshParticipantActivities(
+    session: ConsoleSessionHandle,
+    participantIds: Set<String>
+  ) async {
+    guard session.isValid, session.accessGrade == .full else { return }
+    guard let sessions = try? await session.getSessions() else { return }
+    guard !Task.isCancelled, session.isValid else { return }
+    var next: [String: String] = [:]
+    for entry in sessions where participantIds.contains(entry.sessionId) {
+      next[entry.sessionId] = entry.resolvedActivity
+    }
+    if next != participantActivities {
+      participantActivities = next
+    }
   }
 
   // MARK: - Decisions Section
@@ -1964,6 +2005,15 @@ struct ObjectiveDetailView: View {
         },
         secondaryButton: .cancel(Text(strings.cancelButton))
       )
+    case .removeMember(let memberId, let role):
+      return Alert(
+        title: Text(strings.memberRemoveConfirmTitle),
+        message: Text(strings.memberRemoveConfirmMessage(role)),
+        primaryButton: .destructive(Text(strings.memberRemoveAction)) {
+          runMutation { try await store.removeMember(target: target, memberId: memberId) }
+        },
+        secondaryButton: .cancel(Text(strings.cancelButton))
+      )
     }
   }
 
@@ -2028,6 +2078,35 @@ struct ObjectiveDetailView: View {
         target: target,
         selectedFollowups: $selectedFollowups,
         adoptBatchKeys: $adoptBatchKeys,
+        strings: strings
+      ) {
+        actionError = nil
+        actionNotice = strings.actionCompletedNotice
+      }
+    case .modelLaunch(let item, let sheetTarget):
+      let activity: String = {
+        switch sheetTarget {
+        case .commander: return participantActivities[item.id] ?? "closed"
+        case .member(let member): return member.sessionName != nil ? (participantActivities[member.id] ?? "closed") : "closed"
+        }
+      }()
+      ObjectiveModelLaunchSheet(
+        store: store,
+        objectiveTarget: target,
+        objective: item,
+        target: sheetTarget,
+        liveActivity: activity,
+        initialRoster: launchModelRoster,
+        strings: strings
+      ) {
+        actionError = nil
+        actionNotice = strings.actionCompletedNotice
+      }
+    case .memberEditor(let mode):
+      ObjectiveMemberEditorSheet(
+        store: store,
+        objectiveTarget: target,
+        mode: mode,
         strings: strings
       ) {
         actionError = nil

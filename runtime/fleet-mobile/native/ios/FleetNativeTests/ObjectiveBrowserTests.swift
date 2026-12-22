@@ -1571,6 +1571,184 @@ final class ObjectiveBrowserTests: XCTestCase {
     fold.toggle(.brief, for: activeObj)
     XCTAssertNil(fold.overrides[.brief])
   }
+
+  // MARK: - 16. B-19 Mission States & B-18 Member Roster / Launch Wire Contracts
+
+  func testMissionStatesParityAndMemberRosterLaunchContracts() throws {
+    let m1Done = ObjectiveMission(id: "ms1", title: "Setup", text: "Done", done: true)
+    let m2ReadyFirst = ObjectiveMission(id: "ms2", title: "Implement", text: "First ready for worker", done: false, prerequisites: ["ms1"], member: "mem-1")
+    let m3ReadySecond = ObjectiveMission(id: "ms3", title: "Polish", text: "Second ready for same worker", done: false, prerequisites: ["ms1"], member: "mem-1")
+    let m4Blocked = ObjectiveMission(id: "ms4", title: "Ship", text: "Waiting on ms2", done: false, prerequisites: ["ms2"], member: "mem-1")
+    let m5Unplaced = ObjectiveMission(id: "ms5", title: "Unplaced", text: "No prereqs yet", done: false, member: "mem-1", unplaced: true)
+    let m6FailedOwner = ObjectiveMission(id: "ms6", title: "Audit", text: "Ready but owner failed", done: false, prerequisites: ["ms1"], member: "mem-fail")
+
+    let worker = ObjectiveMember(id: "mem-1", role: "Worker", sessionName: "s-1", model: "opus", effort: "high")
+    let failedWorker = ObjectiveMember(
+      id: "mem-fail",
+      role: "Auditor",
+      sessionName: "s-2",
+      outcome: "failed",
+      failure: ObjectiveMemberFailure(error: "turn_error", errorDetails: "OOM", consecutiveFailures: 2),
+      noReportTool: true
+    )
+
+    let obj = ObjectiveItem(
+      id: "obj-1",
+      commodoreId: "c1",
+      title: "Parity test",
+      commenced: true,
+      commander: ObjectiveCommanderInfo(sessionName: "cmd", model: "opus", effort: "high", started: true),
+      members: [worker, failedWorker],
+      missions: [m1Done, m2ReadyFirst, m3ReadySecond, m4Blocked, m5Unplaced, m6FailedOwner]
+    )
+
+    // 1) `resolveDockStates`: only the FIRST ready mission for a running/background owner gets `.running`,
+    //    second ready mission stays `.ready`, blocked stays `.blocked`, unplaced stays `.unplaced`,
+    //    and a ready mission whose owner has `outcome == "failed"` promotes to `.error`.
+    let states = ObjectiveMissionStates.resolveDockStates(for: obj) { ownerId in
+      if ownerId == "mem-1" { return "background" }
+      return "idle"
+    }
+    XCTAssertEqual(states["ms1"], .done)
+    XCTAssertEqual(states["ms2"], .running)
+    XCTAssertEqual(states["ms3"], .ready)
+    XCTAssertEqual(states["ms4"], .blocked)
+    XCTAssertEqual(states["ms5"], .unplaced)
+    XCTAssertEqual(states["ms6"], .error)
+
+    // Awaiting activity maps to `.awaiting` on the first ready mission only.
+    let awaitingStates = ObjectiveMissionStates.resolveDockStates(for: obj) { ownerId in
+      ownerId == "mem-1" ? "awaiting" : "idle"
+    }
+    XCTAssertEqual(awaitingStates["ms2"], .awaiting)
+    XCTAssertEqual(awaitingStates["ms3"], .ready)
+
+    // 2) `ObjectiveMemberPatchRequest` encodes explicit JSON `null` for `.clear` (routing / clear brief) and omits `.omit`.
+    let clearLaunchData = try JSONEncoder().encode(
+      ObjectiveMemberPatchRequest(objectiveId: "obj-1", memberId: "mem-1", launch: .clear, language: "ko")
+    )
+    let clearLaunchObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: clearLaunchData) as? [String: Any])
+    let clearPatch = try XCTUnwrap(clearLaunchObj["patch"] as? [String: Any])
+    XCTAssertTrue(clearPatch["launch"] is NSNull)
+    XCTAssertNil(clearPatch["role"])
+    XCTAssertNil(clearPatch["brief"])
+
+    let setLaunchData = try JSONEncoder().encode(
+      ObjectiveMemberPatchRequest(
+        objectiveId: "obj-1",
+        memberId: "mem-1",
+        brief: .clear,
+        launch: .set(ObjectiveMemberLaunch(model: "sonnet", effort: "medium")),
+        language: "en"
+      )
+    )
+    let setLaunchObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: setLaunchData) as? [String: Any])
+    let setPatch = try XCTUnwrap(setLaunchObj["patch"] as? [String: Any])
+    XCTAssertTrue(setPatch["brief"] is NSNull)
+    let launchDict = try XCTUnwrap(setPatch["launch"] as? [String: Any])
+    XCTAssertEqual(launchDict["mode"] as? String, "model")
+    XCTAssertEqual(launchDict["model"] as? String, "sonnet")
+    XCTAssertEqual(launchDict["effort"] as? String, "medium")
+
+    // 3) Launch model roster parsing & display label formatting.
+    let rosterJSON = """
+    {
+      "roster": [
+        {
+          "id": "anthropic",
+          "label": "Claude",
+          "rows": [
+            {
+              "id": "claude-opus",
+              "label": "Opus",
+              "launch": { "model": "opus", "effort": "high" },
+              "chips": [
+                { "id": "low", "label": "LOW", "launch": { "effort": "low" } },
+                { "id": "high", "label": "HIGH", "launch": { "effort": "high" } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+    """
+    let roster = try ObjectiveLaunchRosterParser.parse(from: Data(rosterJSON.utf8))
+    XCTAssertEqual(roster.count, 1)
+    XCTAssertEqual(
+      ObjectiveLaunchRosterParser.displayLabel(
+        model: "claude-gateway--opus",
+        effort: "high",
+        roster: roster,
+        defaultModelLabel: "기본",
+        autoEffortLabel: "자동"
+      ),
+      "Opus · HIGH"
+    )
+    XCTAssertEqual(
+      ObjectiveLaunchRosterParser.displayLabel(
+        model: nil,
+        effort: nil,
+        roster: roster,
+        defaultModelLabel: "기본",
+        autoEffortLabel: "자동"
+      ),
+      "기본 · 자동"
+    )
+
+    // 4) Member diagnostics & next switch failure cause decoding.
+    let memberJSON = """
+    {
+      "objectives": [
+        {
+          "id": "obj-diag",
+          "commodoreId": "c1",
+          "title": "Diag",
+          "commander": {
+            "sessionName": "cmd",
+            "model": "opus",
+            "effort": "high",
+            "started": true,
+            "next": {
+              "model": "sonnet",
+              "effort": "medium",
+              "failed": "coordinates_apply_failed",
+              "cause": { "message": "context window exceeded", "errorClass": "control_request_failed", "exitCode": 1 }
+            }
+          },
+          "members": [
+            {
+              "id": "m-err",
+              "role": "Verifier",
+              "brief": "Check edge cases",
+              "sessionName": "s-err",
+              "model": "opus",
+              "effort": "high",
+              "outcome": "failed",
+              "launch": { "mode": "model", "model": "opus", "effort": "high" },
+              "failure": {
+                "error": "rate_limit",
+                "error_details": "429 too many requests",
+                "last_assistant_message": "Retrying...",
+                "consecutiveFailures": 3
+              },
+              "noReportTool": true
+            }
+          ]
+        }
+      ]
+    }
+    """
+    let diagDecoded = try ObjectiveStateTransport.decode(ConsoleJSONResponse(status: 200, body: Data(memberJSON.utf8)))
+    let diagObj = try XCTUnwrap(diagDecoded.objectives.first)
+    XCTAssertEqual(diagObj.commander.next?.isFailed, true)
+    XCTAssertEqual(diagObj.commander.next?.cause?.message, "context window exceeded")
+    XCTAssertEqual(diagObj.commander.next?.cause?.metadataSummary, "control_request_failed · exit 1")
+    let diagMember = try XCTUnwrap(diagObj.members.first)
+    XCTAssertTrue(diagMember.hasDiagnosticWarning)
+    XCTAssertEqual(diagMember.failure?.consecutiveFailures, 3)
+    XCTAssertTrue(diagMember.failure?.rawDiagnosticText.contains("429 too many requests") == true)
+    XCTAssertEqual(diagMember.noReportTool, true)
+  }
 }
 
 // MARK: - Concurrency-Safe Test Doubles

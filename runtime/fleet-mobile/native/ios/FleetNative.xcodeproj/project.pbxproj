@@ -87,6 +87,8 @@
 		A7000000000000000000000B /* ObjectiveTriageModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000000B /* ObjectiveTriageModels.swift */; };
 		A7000000000000000000000C /* ObjectiveTriageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000000C /* ObjectiveTriageViews.swift */; };
 		A7000000000000000000000D /* ObjectiveFollowupsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000000D /* ObjectiveFollowupsView.swift */; };
+		A7000000000000000000000E /* ObjectiveMissionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000000E /* ObjectiveMissionsView.swift */; };
+		A7000000000000000000000F /* ObjectiveMembersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000000F /* ObjectiveMembersView.swift */; };
 		A70000000000000000000009 /* ObjectiveFilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000009 /* ObjectiveFilesTests.swift */; };
 		4F309BBE8DA325F7A1329E8B /* AttentionBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3822465C706F17B6A0273FEC /* AttentionBannerView.swift */; };
 		271606822B945D22289C4D74 /* AttentionFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */; };
@@ -277,6 +279,8 @@
 		B7000000000000000000000B /* ObjectiveTriageModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveTriageModels.swift; sourceTree = "<group>"; };
 		B7000000000000000000000C /* ObjectiveTriageViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveTriageViews.swift; sourceTree = "<group>"; };
 		B7000000000000000000000D /* ObjectiveFollowupsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFollowupsView.swift; sourceTree = "<group>"; };
+		B7000000000000000000000E /* ObjectiveMissionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveMissionsView.swift; sourceTree = "<group>"; };
+		B7000000000000000000000F /* ObjectiveMembersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveMembersView.swift; sourceTree = "<group>"; };
 		B70000000000000000000009 /* ObjectiveFilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFilesTests.swift; sourceTree = "<group>"; };
 		3822465C706F17B6A0273FEC /* AttentionBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionBannerView.swift; sourceTree = "<group>"; };
 		89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionFeed.swift; sourceTree = "<group>"; };
@@ -507,6 +511,8 @@
 				B7000000000000000000000B /* ObjectiveTriageModels.swift */,
 				B7000000000000000000000C /* ObjectiveTriageViews.swift */,
 				B7000000000000000000000D /* ObjectiveFollowupsView.swift */,
+				B7000000000000000000000E /* ObjectiveMissionsView.swift */,
+				B7000000000000000000000F /* ObjectiveMembersView.swift */,
 			);
 			path = Objectives;
 			sourceTree = "<group>";
@@ -990,6 +996,8 @@
 				A7000000000000000000000B /* ObjectiveTriageModels.swift in Sources */,
 				A7000000000000000000000C /* ObjectiveTriageViews.swift in Sources */,
 				A7000000000000000000000D /* ObjectiveFollowupsView.swift in Sources */,
+				A7000000000000000000000E /* ObjectiveMissionsView.swift in Sources */,
+				A7000000000000000000000F /* ObjectiveMembersView.swift in Sources */,
 				AD0000000000000000000001 /* AdmiralModels.swift in Sources */,
 				AD0000000000000000000002 /* AdmiralStrings.swift in Sources */,
 				AD0000000000000000000003 /* AdmiralStore.swift in Sources */,
