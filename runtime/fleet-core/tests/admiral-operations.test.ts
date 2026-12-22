@@ -265,7 +265,8 @@ describe("Admiral operation planning", () => {
       return isError ? structuredContent.error : structuredContent;
     };
     await bay.say("Make sign-in better", async () => {
-      expect(await revise({ name: "Clear Harbor", edits: [ship("gull", "Login"), ship("tern", "Event prep")] })).toMatchObject({ ships: [{ shipId: "s1" }, { shipId: "s2" }] });
+      expect(await revise({ name: "Clear Harbor", edits: [ship("gull", "Login"), ship("tern", "Event prep")], options: [{ label: "Later", edits: [{ op: "hold", commodoreId: "tern" }] }] }))
+        .toMatchObject({ ships: [{ shipId: "s1" }, { shipId: "s2" }] });
       expect(code(() => bay.delegate({ task, delegations: [{ commodoreId: "gull", request: "Now" }] }))).toBe("plan_turn");
       expect(await revise({ edits: [ship("heron", "Docs"), { ...ship("heron", "Copy"), why: " " }] })).toBe("why_required");
       expect(await revise({ edits: [{ op: "add", commodoreId: "ghost", goal: "x", why: "y" }] })).toBe("unknown_commodore");

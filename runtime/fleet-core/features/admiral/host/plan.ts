@@ -32,8 +32,8 @@ interface PlanShipText {
 
 export type AdmiralPlanChange =
   | { readonly op: "add"; readonly goal: string; readonly why: string } & PlanTarget & PlanShipText
-  | { readonly op: "set"; readonly shipId: string; readonly goal?: string | undefined; readonly why?: string | undefined } & PlanTarget & PlanShipText
-  | { readonly op: "drop" | "hold" | "recall"; readonly shipId: string }
+  | { readonly op: "set"; readonly shipId?: string | undefined; readonly goal?: string | undefined; readonly why?: string | undefined } & PlanTarget & PlanShipText
+  | { readonly op: "drop" | "hold" | "recall"; readonly shipId?: string | undefined } & PlanTarget
   | { readonly op: "undo" };
 
 export interface AdmiralPlanRevision {
@@ -170,6 +170,11 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
       if (theaterId && !allowed.includes(theaterId)) throw new AdmiralRefusal("unknown_theater", { theaterId });
       return theaterId ? { theaterId } : {};
     };
+    /** 같은 묶음에서 방금 부른 배에는 아직 번호를 댈 수 없다. 그 사령관의 배가 한 척이면 그 배로 본다. */
+    const onlyShipOf = ({ commodoreId, taskforceId }: PlanTarget): string | undefined => {
+      const rows = [...ships, ...aside].filter((ship) => taskforceId ? ship.taskforceId === taskforceId : !!commodoreId && ship.commodoreId === commodoreId);
+      return rows.length === 1 ? rows[0]!.id : undefined;
+    };
     const step = (change: AdmiralPlanChange) => {
       if (change.op === "undo") throw new AdmiralRefusal("undo_must_be_alone");
       if (change.op === "add") {
@@ -186,10 +191,11 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
         words.push(() => ({ kind: "called", name: nameOf(ship) }));
         return;
       }
-      const sailing = ships.find((ship) => ship.id === change.shipId);
-      const waiting = aside.find((ship) => ship.id === change.shipId);
+      const shipId = change.shipId ?? onlyShipOf(change);
+      const sailing = ships.find((ship) => ship.id === shipId);
+      const waiting = aside.find((ship) => ship.id === shipId);
       const ship = sailing ?? waiting;
-      if (!ship) throw new AdmiralRefusal("unknown_ship", { shipId: change.shipId });
+      if (!ship) throw new AdmiralRefusal("unknown_ship", { shipId });
       if (change.op !== "set") {
         if (change.op === "recall") {
           if (!waiting) return;
@@ -205,7 +211,7 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
         words.push(() => ({ kind, name: nameOf(ship) }));
         return;
       }
-      if (!sailing) throw new AdmiralRefusal("ship_set_aside", { shipId: change.shipId });
+      if (!sailing) throw new AdmiralRefusal("ship_set_aside", { shipId });
       const moved = (change.commodoreId ?? change.taskforceId) !== undefined
         && (change.commodoreId !== sailing.commodoreId || change.taskforceId !== sailing.taskforceId);
       const { target, theaterIds } = resolveTarget(moved ? change : sailing);
