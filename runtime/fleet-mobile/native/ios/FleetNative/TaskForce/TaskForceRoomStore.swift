@@ -7,6 +7,7 @@ final class TaskForceDraft: ObservableObject {
   struct Content: Equatable, Sendable {
     var document = ComposerDocument()
     var images: [AttachmentDraftItem] = []
+    var quotes: [ConversationQuote] = []
     var supersedes: Int?
   }
 

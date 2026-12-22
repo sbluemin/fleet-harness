@@ -94,6 +94,30 @@ struct AttachmentDraftItem: Identifiable, Equatable, Sendable {
   let format: AttachmentImageFormat
   let fileName: String?
   var state: AttachmentUploadState
+  private(set) var original: Original?
+
+  struct Original: Equatable, Sendable {
+    let data: Data
+    let format: AttachmentImageFormat
+    let fileName: String?
+  }
+
+  /// A new ID isolates replacement uploads and send receipts from the old bytes.
+  func replacing(with edit: Data?, available: Int) throws -> Self {
+    let source = original ?? Original(data: data, format: format, fileName: fileName)
+    guard let edit else {
+      guard source.data.count <= available else {
+        throw AttachmentValidationError.byteBudgetExceeded(maxBytes: available)
+      }
+      return Self(data: source.data, format: source.format, fileName: source.fileName)
+    }
+    guard let normalized = AttachmentWire.normalizePickerImageData(edit, maxBytes: available) else {
+      throw AttachmentValidationError.byteBudgetExceeded(maxBytes: available)
+    }
+    var next = Self(data: normalized.data, format: normalized.format)
+    next.original = source
+    return next
+  }
 
   var byteCount: Int { data.count }
   var uploadedId: String? { state.uploadedId }

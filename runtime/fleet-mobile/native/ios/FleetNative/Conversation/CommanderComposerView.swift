@@ -32,7 +32,7 @@ struct CommanderComposerView: View {
   private func submit() {
     if let final = editor.finalizeForSend() { store.document = final }
     // Typed out and sent, the command would otherwise skip its confirmation.
-    if store.draft.text.lowercased() == "/compact", store.draft.recipient != .commodore {
+    if store.quotes.isEmpty, store.draft.text.lowercased() == "/compact", store.draft.recipient != .commodore {
       if store.compactableCount > 0 { store.document = ComposerDocument() }
       requestCompaction()
       return
@@ -42,6 +42,9 @@ struct CommanderComposerView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
+      ConversationQuoteTray(quotes: store.quotes, strings: shared, save: {
+        store.quotes.editQuote(id: $0, kind: $1, note: $2)
+      }, remove: { id in store.quotes.removeAll { $0.id == id } })
       AttachmentDraftStripView(store: attachments, strings: AttachmentStrings(isKorean: strings.isKorean))
       capsule
     }
@@ -49,7 +52,7 @@ struct CommanderComposerView: View {
     .padding(.horizontal, 16)
     .padding(.top, 2)
     .padding(.bottom, 6)
-    .modifier(AttachmentPhotoPicker(isPresented: $pickingImage, store: attachments))
+    .modifier(AttachmentPhotoPicker(isPresented: $pickingImage, store: attachments, strings: AttachmentStrings(isKorean: strings.isKorean)))
     .alert(strings.stopAllQuestion(store.working.count), isPresented: $confirmsStopAll) {
       Button(strings.cancel, role: .cancel) {}
       Button(strings.stopAll, role: .destructive) { store.stopEveryone() }
@@ -88,6 +91,13 @@ struct CommanderComposerView: View {
     Menu {
       Button { pickingImage = true } label: { Label(shared.attachImage, systemImage: "photo") }
         .disabled(!attachments.canAddMore || store.isSending)
+      Button {
+        if let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          store.quotes.attach(ConversationQuote(excerpt: text, sourceLabel: shared.clipboardLabel))
+        } else {
+          store.notice = .init(text: shared.nothingCopied, isError: true)
+        }
+      } label: { Label(shared.attachQuote, systemImage: "text.quote") }
       Button { editor.startReference() } label: { Label(strings.pickRecipient, systemImage: "at") }
       Divider()
       Button(action: requestCompaction) {

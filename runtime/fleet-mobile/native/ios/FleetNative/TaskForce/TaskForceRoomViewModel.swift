@@ -123,6 +123,13 @@ final class TaskForceRoomViewModel: ObservableObject {
     get { isVisible ? draft.content.supersedes : nil }
     set { if isVisible && isCurrent() { draft.content.supersedes = newValue } }
   }
+  var quotes: [ConversationQuote] {
+    get { isVisible ? draft.content.quotes : [] }
+    set {
+      guard canSendPermission, isCurrent(), isVisible else { return }
+      draft.content.quotes = newValue
+    }
+  }
   var draftImages: [AttachmentDraftItem] { isVisible ? draft.content.images : [] }
   @Published var imageError: String?
   var pendingSend: PendingSend? { isVisible ? draft.pending : nil }
@@ -189,7 +196,7 @@ final class TaskForceRoomViewModel: ObservableObject {
   var canSubmitDraft: Bool {
     canSendPermission && isLoaded && isVisible && isCurrent() && room != nil
       && pendingSend == nil && !hasStaleMentions
-      && !document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && (!document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !quotes.isEmpty)
   }
 
   func refreshVisibility() {
@@ -245,6 +252,15 @@ final class TaskForceRoomViewModel: ObservableObject {
       ))
       runningBytes += normalized.data.count
     }
+  }
+
+  func replaceDraftImage(id: UUID, edit: Data?) throws {
+    guard canSendPermission, isVisible, isCurrent(),
+          let index = draftImages.firstIndex(where: { $0.id == id }) else { throw CancellationError() }
+    let otherBytes = draftImages.filter { $0.id != id }.reduce(0) { $0 + $1.byteCount }
+    draft.content.images[index] = try draftImages[index].replacing(
+      with: edit, available: AttachmentLimits.default.maxTotalBytes - otherBytes)
+    imageError = nil
   }
 
   func removeDraftImage(id: UUID) {
@@ -424,7 +440,7 @@ final class TaskForceRoomViewModel: ObservableObject {
     do {
       let receipt = try await api.post(
         id: roomId,
-        text: submission.text,
+        text: ConversationQuoteCodec.compose(text: submission.text, quotes: submission.content.quotes),
         mentions: submission.mentions,
         images: wireImages,
         supersedes: submission.content.supersedes,

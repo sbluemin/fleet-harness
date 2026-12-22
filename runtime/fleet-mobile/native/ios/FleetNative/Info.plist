@@ -27,7 +27,7 @@
   <key>NSPhotoLibraryAddUsageDescription</key>
   <string>선택한 이미지를 사진 앱에 저장할 때만 사용합니다. Fleet saves only the images you choose to Photos.</string>
   <key>NSCameraUsageDescription</key>
-  <string>Fleet 콘솔의 연결 QR 코드를 읽을 때만 카메라를 사용합니다.</string>
+  <string>Fleet 콘솔 연결 QR 코드를 스캔하거나 메시지에 첨부할 사진을 촬영할 때 카메라를 사용합니다. Fleet uses the camera to scan Console QR codes and take photos to attach to messages.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>로컬 네트워크의 Fleet 콘솔에 안전하게 연결하기 위해 필요합니다.</string>
   <key>UIApplicationSceneManifest</key>

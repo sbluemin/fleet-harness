@@ -61,7 +61,7 @@ final class CommanderChatTests: XCTestCase {
 
   func testStreamedTextSettlesOnceAndTheOriginalWinsOverTheCommandersCopy() throws {
     func dispatch(_ target: String, copy: Bool) -> String {
-      #"{"kind":"dispatch","text":"확인해 줘","by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"h1","targetObjectiveId":"\#(target)"\#(copy ? #","copy":true"# : "")}}}"#
+      #"{"kind":"dispatch","text":"확인해 줘","attachments":[{"quote":{"kind":"question","source":{"label":"A"},"excerpt":"본문","note":"언제?"}}],"by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"h1","targetObjectiveId":"\#(target)"\#(copy ? #","copy":true"# : "")}}}"#
     }
     let copied = try journal(commander, [dispatch(member, copy: true)])
     let original = try journal(member, [
@@ -73,6 +73,8 @@ final class CommanderChatTests: XCTestCase {
     let messages = merged.compactMap { entry -> CommanderMessage? in if case .message(let message) = entry.body { return message } else { return nil } }
     XCTAssertEqual(messages.map(\.text), ["확인해 줘", "보는 중이에요"])
     XCTAssertEqual(messages.map(\.isCopy), [false, false])
+    XCTAssertEqual(messages[0].quotes.first?.kind, "question")
+    XCTAssertEqual(messages[0].quotes.first?.note, "언제?")
     XCTAssertFalse(messages[1].isStreaming)
     XCTAssertEqual(try journal(commander, [dispatch(member, copy: true), #"{"kind":"cleared"}"#]).lines, [])
   }

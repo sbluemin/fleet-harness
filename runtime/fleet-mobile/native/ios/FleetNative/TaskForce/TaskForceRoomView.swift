@@ -548,13 +548,26 @@ struct TaskForceRoomView: View {
       .frame(maxWidth: .infinity, alignment: .center)
   }
 
+  private var shared: ConversationStrings { ConversationStrings(language: strings.isKorean ? .ko : .en) }
+
+  @ViewBuilder
+  private func quoteAction(_ text: String, source: String) -> some View {
+    if viewModel.canSendPermission {
+      Button { viewModel.quotes.attach(ConversationQuote(excerpt: text, sourceLabel: source)) } label: {
+        Label(shared.quoteActionLabel, systemImage: "quote.bubble")
+      }
+    }
+  }
+
   private func personEntryRow(_ entry: TaskForceEntry) -> some View {
-    HStack(spacing: 0) {
+    let split = ConversationQuoteCodec.split(entry.text)
+    return HStack(spacing: 0) {
       Spacer(minLength: 48)
       VStack(alignment: .trailing, spacing: 4) {
         VStack(alignment: .leading, spacing: 6) {
           if let target = entry.supersedes { referenceButton(target, replaces: true) }
-          if !entry.text.isEmpty { personBody(entry.text, mentions: entry.mentions) }
+          ConversationQuoteList(quotes: split.quotes, strings: shared, ink: accent.ink)
+          if !split.text.isEmpty { personBody(split.text, mentions: entry.mentions) }
           if !entry.images.isEmpty {
             taskForceEntryImages(entry, foreground: accent.ink)
           }
@@ -563,9 +576,10 @@ struct TaskForceRoomView: View {
         .padding(.vertical, 12)
         .background(accent.bubble, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
         .contextMenu {
-          if !entry.text.isEmpty {
+          if !split.text.isEmpty {
+            quoteAction(split.text, source: shared.youName)
             Button {
-              UIPasteboard.general.string = entry.text
+              UIPasteboard.general.string = split.text
             } label: {
               Label(strings.copyAction, systemImage: "doc.on.doc")
             }
@@ -660,6 +674,7 @@ struct TaskForceRoomView: View {
         .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
         .contextMenu {
           if !entry.text.isEmpty {
+            quoteAction(entry.text, source: speakerName)
             Button { UIPasteboard.general.string = entry.text } label: {
               Label(strings.copyAction, systemImage: "doc.on.doc")
             }
@@ -697,7 +712,10 @@ struct TaskForceRoomView: View {
       Spacer(minLength: 48)
       VStack(alignment: .trailing, spacing: 4) {
         HStack(spacing: 8) {
-          personBody(pending.text, mentions: pending.mentions)
+          VStack(alignment: .leading, spacing: 4) {
+            ConversationQuoteList(quotes: pending.content.quotes, strings: shared, ink: accent.ink)
+            if !pending.text.isEmpty { personBody(pending.text, mentions: pending.mentions) }
+          }
           ProgressView().controlSize(.mini).tint(accent.ink)
         }
         .padding(.horizontal, 16)

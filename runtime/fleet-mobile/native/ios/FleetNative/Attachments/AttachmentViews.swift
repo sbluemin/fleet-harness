@@ -1,10 +1,9 @@
 import Photos
-import PhotosUI
 import UniformTypeIdentifiers
 import SwiftUI
 import UIKit
 
-/// Multi-select photo picker button wired to `AttachmentComposerStore`.
+/// Image input button wired to `AttachmentComposerStore`.
 struct AttachmentPickerButton: View {
   @ObservedObject var store: AttachmentComposerStore
   var isEnabled: Bool = true
@@ -24,7 +23,7 @@ struct AttachmentPickerButton: View {
     .disabled(!active)
     .accessibilityLabel(strings.addImageLabel)
     .accessibilityIdentifier("conversationAttachmentPickerButton")
-    .modifier(AttachmentPhotoPicker(isPresented: $isPresented, store: store))
+    .modifier(AttachmentPhotoPicker(isPresented: $isPresented, store: store, strings: strings))
   }
 }
 
@@ -33,31 +32,12 @@ struct AttachmentPhotoPicker: ViewModifier {
   @Binding var isPresented: Bool
   @ObservedObject var store: AttachmentComposerStore
 
-  @State private var selectedItems: [PhotosPickerItem] = []
+  var strings = AttachmentStrings()
 
   func body(content: Content) -> some View {
-    content
-      .photosPicker(isPresented: $isPresented, selection: $selectedItems,
-                    maxSelectionCount: max(1, store.remainingSlots), matching: .images, photoLibrary: .shared())
-      .onChange(of: selectedItems) { _, newSelection in
-        guard !newSelection.isEmpty else { return }
-        let remaining = store.remainingSlots
-        let picked = Array(newSelection.prefix(max(0, remaining)))
-        selectedItems = []
-        guard !picked.isEmpty else { return }
-        Task {
-          var loaded: [(data: Data, fileName: String?)] = []
-          loaded.reserveCapacity(picked.count)
-          for item in picked {
-            if let data = try? await item.loadTransferable(type: Data.self) {
-              loaded.append((data: data, fileName: item.itemIdentifier))
-            }
-          }
-          if !loaded.isEmpty {
-            store.addRawImages(loaded)
-          }
-        }
-      }
+    content.modifier(AttachmentInput(isPresented: $isPresented, slots: store.remainingSlots, strings: strings) {
+      store.addRawImages($0)
+    })
   }
 }
 
@@ -137,13 +117,7 @@ struct AttachmentDraftStripView: View {
         }
       }
       .fullScreenCover(item: $lightboxItem) { item in
-        AttachmentLightboxView(
-          pages: store.items.map { AttachmentGalleryPage(title: $0.fileName ?? strings.imagePreviewTitle, data: $0.data) },
-          start: store.items.firstIndex { $0.id == item.id } ?? 0,
-          strings: strings
-        ) {
-          lightboxItem = nil
-        }
+        AttachmentDraftGallery(items: store.items, selected: item, strings: strings, replace: store.replace)
       }
     }
   }
@@ -407,10 +381,12 @@ struct AttachmentLightboxView: View {
   let pages: [AttachmentGalleryPage]
   let strings: AttachmentStrings
   let onDismiss: () -> Void
+  var edit: ((Int) -> Void)?
   @State private var index: Int
 
-  init(pages: [AttachmentGalleryPage], start: Int, strings: AttachmentStrings, onDismiss: @escaping () -> Void) {
+  init(pages: [AttachmentGalleryPage], start: Int, strings: AttachmentStrings, edit: ((Int) -> Void)? = nil, onDismiss: @escaping () -> Void) {
     self.pages = pages
+    self.edit = edit
     self.strings = strings
     self.onDismiss = onDismiss
     _index = State(initialValue: start)
@@ -425,6 +401,12 @@ struct AttachmentLightboxView: View {
         if pages.count > 1 {
           Text("\(index + 1)/\(pages.count)").monospacedDigit()
             .accessibilityIdentifier("attachmentGalleryCount")
+        }
+        if let edit, pages.indices.contains(index) {
+          Button { edit(index) } label: {
+            Label(strings.isKorean ? "주석 편집" : "Annotate", systemImage: "pencil.tip.crop.circle")
+              .labelStyle(.iconOnly).font(.title2).frame(width: 44, height: 44)
+          }
         }
         Button(action: onDismiss) {
           Image(systemName: "xmark.circle.fill")

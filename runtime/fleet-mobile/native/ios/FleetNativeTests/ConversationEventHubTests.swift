@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import UIKit
 import XCTest
 @testable import FleetNative
 
@@ -135,6 +136,31 @@ final class ConversationEventHubTests: XCTestCase {
     func fetchAttachmentPreview(_ target: AttachmentPreviewTarget) async throws -> AttachmentPreviewData { throw URLError(.badURL) }
   }
 
+  func testFlattenedCoverReplacesUploadedImageAndCanRestoreOriginal() async throws {
+    let store = AttachmentComposerStore(transport: StubTransport())
+    let image = AttachmentMark.renderer(CGSize(width: 64, height: 64)).image { _ in }
+    let original = try XCTUnwrap(image.pngData())
+    let item = try XCTUnwrap(store.addRawImages([(original, "original.png")]).first)
+    _ = try await store.prepareAttachmentIdsForSend()
+    let cover = AttachmentMark(tool: .solid, color: .black, width: 4,
+                               points: [.zero, CGPoint(x: 64, y: 64)])
+    let edit = try XCTUnwrap(AttachmentMark.flattened(image, marks: [cover]).pngData())
+    try store.replace(id: item.id, edit: edit)
+    let edited = try XCTUnwrap(store.items.first)
+    let ids = try await store.prepareAttachmentIdsForSend()
+    XCTAssertEqual(ids, ["image-\(edit.count)"])
+    let pixels = try XCTUnwrap(UIImage(data: edited.data)?.cgImage)
+    let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.draw(pixels, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    XCTAssertEqual(context.data?.load(fromByteOffset: 3, as: UInt8.self), 255)
+    try store.replace(id: edited.id, edit: nil)
+    XCTAssertEqual(store.items.first?.data, original)
+    XCTAssertEqual(store.items.first?.fileName, "original.png")
+    XCTAssertNil(store.items.first?.original)
+  }
+
   func testWholeDraftSurvivesLeavingAndReceiptSettlesOnlyWhatItCarried() async throws {
     let d = Driver(), box = Outbox(), store = ConversationMemoryStore()
     let release = d.hub.acquireForeground(); defer { release() }
@@ -167,6 +193,8 @@ final class ConversationEventHubTests: XCTestCase {
                      replacing: .init(range: NSRange(location: 0, length: 1), query: ""))
     first.document = draft
     first.addQuote(ConversationQuote(excerpt: "인용", sourceLabel: "a"))
+    let note = String(repeating: "🙂", count: 150)
+    first.editQuote(id: try XCTUnwrap(first.quotes.first?.id), kind: "question", note: note + "overflow")
     store.setSelection(NSRange(location: 3, length: 2), for: scope)
     attachments.addRawImages([(png, nil)])
     try await waitFor { !attachments.uploadedIds.isEmpty }
@@ -175,6 +203,8 @@ final class ConversationEventHubTests: XCTestCase {
     let second = try await open()
     XCTAssertEqual(second.document, draft)
     XCTAssertEqual(second.quotes.map(\.excerpt), ["인용"])
+    XCTAssertEqual(second.quotes.first?.kind, "question")
+    XCTAssertEqual(second.quotes.first?.note, note)
     XCTAssertEqual(store.selection(for: scope), NSRange(location: 3, length: 2))
     XCTAssertTrue(store.attachments(for: scope, sessionKey: "login", transport: StubTransport()) === attachments)
     XCTAssertEqual(attachments.count, 1)
@@ -182,6 +212,9 @@ final class ConversationEventHubTests: XCTestCase {
     second.sendCurrentDraft()
     try await waitFor { box.pending != nil }
     XCTAssertEqual(sent?.text.filter { $0 == "\u{fffc}" }.count, 1)
+    let quote = try XCTUnwrap(ConversationQuoteCodec.split(try XCTUnwrap(sent?.text)).quotes.first)
+    XCTAssertEqual(quote.kind, "question")
+    XCTAssertEqual(quote.note, note)
     XCTAssertEqual(sent?.references, [peer])
     XCTAssertEqual(sent?.attachments, ["image-\(png.count)"])
     second.addQuote(ConversationQuote(excerpt: "나중 인용", sourceLabel: "a"))

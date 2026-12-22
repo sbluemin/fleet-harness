@@ -1003,35 +1003,7 @@ private struct ConversationRowView: View {
                   .fleetFont(.caption1, weight: .medium)
                   .foregroundStyle(accent.ink)
               }
-              if !quotes.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                  ForEach(quotes) { quote in
-                    HStack(alignment: .top, spacing: 6) {
-                      RoundedRectangle(cornerRadius: 1.5)
-                        .fill(accent.ink.opacity(0.45))
-                        .frame(width: 2.5)
-                      VStack(alignment: .leading, spacing: 2) {
-                        Text(quote.sourceLabel)
-                          .fleetFont(.caption2, weight: .semibold)
-                          .foregroundStyle(accent.ink.opacity(0.75))
-                          .lineLimit(1)
-                        Text(quote.excerpt)
-                          .fleetFont(.caption1)
-                          .foregroundStyle(accent.ink.opacity(0.9))
-                          .lineLimit(3)
-                        if let note = quote.note, !note.isEmpty {
-                          Text(note)
-                            .fleetFont(.caption2)
-                            .foregroundStyle(accent.ink.opacity(0.75))
-                        }
-                      }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(accent.ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                  }
-                }
-              }
+              ConversationQuoteList(quotes: quotes, strings: strings, ink: accent.ink)
               if !leadTitle.isEmpty {
                 if let open = onOpenObjective, let objId = lead?.openableObjectiveId {
                   Button { open(objId) } label: {

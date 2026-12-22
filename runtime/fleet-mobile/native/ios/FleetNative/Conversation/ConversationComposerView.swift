@@ -147,7 +147,7 @@ struct ConversationComposerView: View {
     .padding(.top, 2)
     .padding(.bottom, 6)
     .animation(reduceMotion ? .easeOut(duration: 0.06) : .easeInOut(duration: 0.18), value: viewModel.sendError)
-    .modifier(AttachmentPhotoPicker(isPresented: $pickingImage, store: attachments))
+    .modifier(AttachmentPhotoPicker(isPresented: $pickingImage, store: attachments, strings: attachmentStrings))
   }
 
   private var deck: some View {
@@ -216,45 +216,7 @@ struct ConversationComposerView: View {
   }
 
   private var quoteTray: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        ForEach(quotes) { quote in
-          HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 1.5)
-              .fill(accent.button)
-              .frame(width: 3, height: 26)
-            VStack(alignment: .leading, spacing: 1) {
-              Text(quote.sourceLabel)
-                .fleetFont(.caption2, weight: .semibold)
-                .foregroundStyle(FleetPalette.secondary)
-                .lineLimit(1)
-              Text(quote.excerpt)
-                .fleetFont(.caption1)
-                .foregroundStyle(FleetPalette.text)
-                .lineLimit(1)
-            }
-            .frame(maxWidth: 200, alignment: .leading)
-            Button {
-              viewModel.removeQuote(id: quote.id)
-            } label: {
-              Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 15))
-                .foregroundStyle(FleetPalette.secondary)
-                .frame(minWidth: 28, minHeight: 28)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(strings.removeQuoteLabel)
-          }
-          .padding(.leading, 8)
-          .padding(.trailing, 4)
-          .padding(.vertical, 5)
-          .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
-        }
-      }
-      .padding(.horizontal, 2)
-    }
-    .accessibilityIdentifier("conversationQuoteTray")
+    ConversationQuoteTray(quotes: quotes, strings: strings, save: viewModel.editQuote, remove: viewModel.removeQuote)
   }
 
   private var addMenu: some View {

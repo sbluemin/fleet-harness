@@ -507,14 +507,7 @@ private struct CommanderTimelineRowView: View, Equatable {
             AttachmentMessageStripView(targets: message.attachmentIds.map { .agent(attachmentId: $0) }, transport: store.session,
                                        strings: attachmentStrings)
           }
-          ForEach(Array(message.quotes.enumerated()), id: \.offset) { _, quote in
-            VStack(alignment: .leading, spacing: 2) {
-              Text(verbatim: quote.sourceLabel).fleetFont(.caption2, weight: .semibold).opacity(0.75).lineLimit(1)
-              Text(verbatim: quote.excerpt).fleetFont(.caption1).lineLimit(3)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(accent.ink.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-          }
+          ConversationQuoteList(quotes: message.quotes, strings: shared, ink: accent.ink)
           if !message.text.isEmpty {
             Text(verbatim: message.text).font(.system(size: fontSize)).lineSpacing(fontSize * 0.2).textSelection(.enabled)
           }
@@ -529,13 +522,18 @@ private struct CommanderTimelineRowView: View, Equatable {
       }
     }
     .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(strings.you), \(time), \(message.text)")
+    .accessibilityHint("\(strings.you), \(time)")
     .accessibilityIdentifier("commanderHumanMessage")
   }
 
   @ViewBuilder
   private func copy(_ text: String) -> some View {
     if !text.isEmpty {
+      if store.canWrite {
+        Button { store.quotes.attach(ConversationQuote(excerpt: text, sourceLabel: speaker)) } label: {
+          Label(shared.quoteActionLabel, systemImage: "quote.bubble")
+        }
+      }
       Button { UIPasteboard.general.string = text } label: { Label(shared.copyActionLabel, systemImage: "doc.on.doc") }
     }
   }

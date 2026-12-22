@@ -213,9 +213,13 @@ final class CommodoreConversationViewModel: ObservableObject {
   }
 
   func addQuote(_ quote: ConversationQuote) {
-    guard canSend, !revoked, quotes.count < ConversationQuoteCodec.maxQuotes else { return }
-    guard !quotes.contains(where: { $0.excerpt == quote.excerpt && $0.sourceLabel == quote.sourceLabel }) else { return }
-    quotes.append(quote)
+    guard canSend, !revoked else { return }
+    quotes.attach(quote)
+  }
+
+  func editQuote(id: UUID, kind: String, note: String) {
+    guard canSend, !revoked else { return }
+    quotes.editQuote(id: id, kind: kind, note: note)
   }
 
   func removeQuote(id: UUID) {

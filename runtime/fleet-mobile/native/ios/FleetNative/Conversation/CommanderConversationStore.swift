@@ -50,6 +50,10 @@ final class CommanderConversationStore: ObservableObject {
 
   struct Notice: Equatable { let text: String; let isError: Bool }
 
+  @Published var quotes: [ConversationQuote] {
+    didSet { drafts.setQuotes(quotes, for: scope) }
+  }
+
   @Published var document: ComposerDocument {
     didSet {
       let single = document.keepingOneRecipient(after: oldValue)
@@ -92,6 +96,7 @@ final class CommanderConversationStore: ObservableObject {
     scope = Self.scope(session: session, objective: objective)
     attachments = drafts.attachments(for: scope, sessionKey: session.sessionKey, transport: session)
     document = drafts.document(for: scope)
+    quotes = drafts.quotes(for: scope)
     participants = roster()
     invalidation = session.onInvalidate { [weak self] in
       Task { @MainActor in self?.revoke() }
@@ -115,9 +120,9 @@ final class CommanderConversationStore: ObservableObject {
   var canWrite: Bool { session.isValid && session.accessGrade == .full }
   /// A completed objective still talks with its commander; its members have closed their missions.
   var commanderOnly: Bool { objective.isDone }
-  var draft: CommanderDraft { CommanderDraft(document) }
+  var draft: CommanderDraft { CommanderDraft(document, quotes: quotes) }
   var working: [CommanderParticipant] { participants.filter(\.isWorking) }
-  var hasContent: Bool { !draft.text.isEmpty || !attachments.isEmpty }
+  var hasContent: Bool { !draft.text.isEmpty || !quotes.isEmpty || !attachments.isEmpty }
   var canSend: Bool { canWrite && !isSending && hasContent && !attachments.hasFailedUploads }
   /// The chat of this objective is resting: its record is readable and the next message opens it.
   var isResting: Bool { !isLoading && sessions[objective.id]?.isChatActive != true }
@@ -372,9 +377,9 @@ final class CommanderConversationStore: ObservableObject {
     }
     if draft.recipient == .everyone, !attachments.isEmpty { return strings.imagesNeedOneRecipient(strings.everyone) }
     // The board and Commodore routes refuse a message made of images alone or beyond their limit.
-    if draft.text.isEmpty, draft.recipient == .commodore { return strings.sendFailed }
+    if draft.wireText.isEmpty, draft.recipient == .commodore { return strings.sendFailed }
     let limit = draft.recipient == .commodore ? Self.commodoreMessageLimit : Self.messageLimit
-    return draft.text.utf16.count > limit ? strings.tooLong(limit: limit) : nil
+    return draft.wireText.utf16.count > limit ? strings.tooLong(limit: limit) : nil
   }
 
   private func dispatch(_ draft: CommanderDraft, from source: ComposerDocument?, withAttachments: Bool) {
@@ -394,14 +399,14 @@ final class CommanderConversationStore: ObservableObject {
           var memberId: String?
           if case .member(let id) = draft.recipient { memberId = id }
           result = try await session.sendToCommander(
-            objectiveId: objectiveId, memberId: memberId, text: draft.text, attachmentIds: images,
+            objectiveId: objectiveId, memberId: memberId, text: draft.wireText, attachmentIds: images,
             plugins: draft.plugins, language: language, clientSendId: sendId)
         case .everyone:
           result = try await session.broadcastToObjective(
-            objectiveId: objectiveId, text: draft.text, plugins: draft.plugins, language: language, clientSendId: sendId)
+            objectiveId: objectiveId, text: draft.wireText, plugins: draft.plugins, language: language, clientSendId: sendId)
         case .commodore:
           try await session.sendToCommodore(
-            owner, about: objectiveId, text: draft.text, references: draft.references, attachmentIds: images,
+            owner, about: objectiveId, text: draft.wireText, references: draft.references, attachmentIds: images,
             language: language, clientSendId: sendId)
         }
         accept(draft, result: result, images: images, source: source)
@@ -421,13 +426,17 @@ final class CommanderConversationStore: ObservableObject {
     }
     // Words typed while it was on its way belong to the next message.
     if let source, document.isIdentical(to: source) { document = ComposerDocument() }
+    if !draft.quotes.isEmpty {
+      let sentIds = Set(draft.quotes.map(\.id))
+      quotes.removeAll { sentIds.contains($0.id) }
+    }
     attachments.releaseSent(images)
     if let humanId = result.humanId {
       var recipient: String?
       if case .member(let id) = draft.recipient { recipient = id }
       sent.append(CommanderEntry(
         id: "human:" + humanId, at: Date().timeIntervalSince1970 * 1000, owner: recipient ?? objective.id, speaker: .human,
-        body: .message(CommanderMessage(text: draft.text, isPending: true, recipient: recipient, attachmentIds: images))))
+        body: .message(CommanderMessage(text: draft.text, isPending: true, recipient: recipient, quotes: draft.quotes, attachmentIds: images))))
       rebuild()
     }
     if draft.recipient == .commodore { notice = Notice(text: strings.sentToCommodore, isError: false) }

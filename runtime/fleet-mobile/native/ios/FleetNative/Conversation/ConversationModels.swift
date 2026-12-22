@@ -214,6 +214,29 @@ struct ConversationQuote: Equatable, Sendable, Identifiable {
   }
 }
 
+extension Array where Element == ConversationQuote {
+  mutating func attach(_ quote: ConversationQuote) {
+    guard count < ConversationQuoteCodec.maxQuotes,
+          let excerpt = ConversationQuoteCodec.clean(quote.excerpt, maxLength: ConversationQuoteCodec.maxExcerpt),
+          let label = ConversationQuoteCodec.clean(quote.sourceLabel, maxLength: ConversationQuoteCodec.maxLabel),
+          !contains(where: { $0.excerpt == excerpt && $0.sourceLabel == label && $0.sourceRef == quote.sourceRef })
+    else { return }
+    append(ConversationQuote(id: quote.id, kind: quote.kind, excerpt: excerpt, sourceLabel: label,
+                             sourceRef: quote.sourceRef, note: quote.note))
+  }
+
+  mutating func editQuote(id: UUID, kind: String, note: String) {
+    guard let index = firstIndex(where: { $0.id == id }) else { return }
+    let old = self[index]
+    let limit = ConversationQuoteCodec.maxNote
+    let cleaned = ConversationQuoteCodec.clean(ConversationQuoteCodec.prefix(note, limit: limit), maxLength: limit)
+    guard old.kind != kind || old.note != cleaned else { return }
+    // A late receipt for the previous version must leave this edit intact.
+    self[index] = ConversationQuote(kind: kind, excerpt: old.excerpt, sourceLabel: old.sourceLabel,
+                                    sourceRef: old.sourceRef, note: cleaned)
+  }
+}
+
 enum ConversationQuoteCodec {
   static let linePrefix = "[Fleet quote] "
   static let maxQuotes = 8
@@ -241,10 +264,19 @@ enum ConversationQuoteCodec {
     }.joined()
     let collapsed = stripped.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     guard !collapsed.isEmpty else { return nil }
-    if collapsed.count > maxLength {
-      return String(collapsed.prefix(maxLength - 1)) + "…"
+    if collapsed.utf16.count > maxLength {
+      return prefix(collapsed, limit: maxLength - 1) + "…"
     }
     return collapsed
+  }
+
+  /// Console limits are UTF-16 code units. Keep composed characters intact at the cut.
+  static func prefix(_ value: String, limit: Int) -> String {
+    var length = 0
+    return String(value.prefix { character in
+      length += character.utf16.count
+      return length <= limit
+    })
   }
 
   static func compose(text: String, quotes: [ConversationQuote]) -> String {
@@ -267,6 +299,11 @@ enum ConversationQuoteCodec {
     guard !lines.isEmpty else { return text }
     let joined = lines.joined(separator: "\n")
     return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? joined : "\(text)\n\n\(joined)"
+  }
+
+  static func preview(_ text: String) -> String {
+    let parts = split(text)
+    return parts.text.isEmpty ? parts.quotes.first?.excerpt ?? "" : parts.text
   }
 
   static func split(_ text: String) -> (text: String, quotes: [ConversationQuote]) {
