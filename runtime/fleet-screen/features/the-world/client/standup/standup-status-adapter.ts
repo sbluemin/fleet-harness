@@ -323,7 +323,7 @@ function indexMissionsByCommodore(
 
 export function buildStandupEntries(params: {
   readonly snapshot: WorldSnapshot;
-  readonly deps: Pick<TheWorldClientDeps, "commodore">;
+  readonly deps: Pick<TheWorldClientDeps, "commodore" | "formatErrorReason">;
   readonly questBoardData: WorldQuestBoardData;
   readonly locale: ConsoleLocale | undefined;
 }): readonly StandupCommodoreEntry[] {

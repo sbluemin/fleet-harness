@@ -21,11 +21,13 @@ import {
 } from "react";
 
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
+import { AdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { resolveCommodoreStatusFromActor } from "../../shared/commodore-status-projection.js";
 import {
   WORLD_ADMIRAL_ACTOR_ID,
   type WorldActorSpec,
+  type WorldAdmiralStyle,
   type WorldChatChannel,
   type WorldChatFeedEntry,
 } from "../../shared/world-types.js";
@@ -499,6 +501,7 @@ function isGroupedWithPrev(
 const ChatLogLine = memo(function ChatLogLine({
   entry,
   actor,
+  admiralStyle,
   showTime,
   locale,
   t,
@@ -513,6 +516,7 @@ const ChatLogLine = memo(function ChatLogLine({
 }: {
   readonly entry: WorldChatFeedEntry;
   readonly actor?: WorldActorSpec | undefined;
+  readonly admiralStyle: WorldAdmiralStyle;
   readonly showTime: boolean;
   readonly locale: ConsoleLocale;
   readonly t: Translate<TheWorldMessageKey>;
@@ -632,6 +636,7 @@ const ChatLogLine = memo(function ChatLogLine({
   // 사령관·지휘관·구성원 메시지: 좌측 정렬 아바타 + 이름 + 말풍선
   const isAsk = entry.kind === "ask";
   const isPeer = entry.kind === "peer";
+  const isAdmiralEntry = entry.actorId === WORLD_ADMIRAL_ACTOR_ID;
   const avatarSize = ambient ? 20 : 26;
   const isGenericCommanderLabel = entry.actorName === "지휘관" || entry.actorName === "Commander";
   const displayActorName =
@@ -662,7 +667,17 @@ const ChatLogLine = memo(function ChatLogLine({
             aria-label={t("theWorld.chat.openActorAria", { name: displayActorName })}
             onClick={() => onFocusActor(entry.actorId)}
           >
-            {actor ? (
+            {isAdmiralEntry ? (
+              <AdmiralAvatar
+                state={entry.streaming ? "working" : "idle"}
+                hat={admiralStyle.hat}
+                tone={admiralStyle.tone}
+                cape={admiralStyle.cape}
+                size={avatarSize}
+                decorative
+                testId={ambient ? "world-chat-ambient-admiral-avatar" : "world-chat-admiral-avatar"}
+              />
+            ) : actor ? (
               <MongleAvatar
                 base={actor.baseId}
                 tone={actor.tone}
@@ -727,7 +742,7 @@ const ChatLogLine = memo(function ChatLogLine({
             >
               {ambient && !grouped ? (
                 <span className="the-world-chat-ambient-head">
-                  {!actor ? <span className="the-world-tone-dot" data-tone={entry.actorTone} /> : null}
+                  {!actor && !isAdmiralEntry ? <span className="the-world-tone-dot" data-tone={entry.actorTone} /> : null}
                   <span className="the-world-chat-ambient-name">{displayActorName}</span>
                   {senderContextLabel ? (
                     <span className="the-world-chat-sender-context" title={senderContextLabel}>
@@ -752,7 +767,7 @@ const ChatLogLine = memo(function ChatLogLine({
             >
               {ambient && !grouped ? (
                 <div className="the-world-chat-ambient-head">
-                  {!actor ? <span className="the-world-tone-dot" data-tone={entry.actorTone} /> : null}
+                  {!actor && !isAdmiralEntry ? <span className="the-world-tone-dot" data-tone={entry.actorTone} /> : null}
                   <button
                     type="button"
                     className="the-world-chat-ambient-name"
@@ -1730,7 +1745,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
             actorName: admiralLabel,
             actorRole: "commodore",
             actorTone: "amber",
-            badge: locale === "en" ? "Send Failed" : "전송 실패",
+            badge: deps.commodore.language() === "en" ? "Send Failed" : "전송 실패",
             text: errorText,
             failed: true,
             at: Date.now(),
@@ -3167,6 +3182,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                 key={entry.id}
                 entry={entry}
                 actor={actorsById.get(entry.actorId)}
+                admiralStyle={store.admiralStyle}
                 showTime={false}
                 locale={locale}
                 t={t}
@@ -3475,6 +3491,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                           key={entry.id}
                           entry={entry}
                           actor={actorsById.get(entry.actorId)}
+                          admiralStyle={store.admiralStyle}
                           showTime={prefs.showTime}
                           locale={locale}
                           t={t}
