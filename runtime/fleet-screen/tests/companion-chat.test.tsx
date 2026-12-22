@@ -459,6 +459,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     act(() => {
       handle = mountCompanionChat(root, bundle.slots, {
         initialTarget: { open: true, connectionId: "lab" }, onClose: vi.fn(), onOpenMainWindow: vi.fn(),
+        onSelectServer: (connectionId) => handle!.setTarget({ open: true, connectionId }),
       });
     });
     const go = async (connectionId: string) => {

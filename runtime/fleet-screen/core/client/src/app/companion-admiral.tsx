@@ -68,7 +68,7 @@ export interface CompanionAdmiralChatProps {
   readonly onNoticeShown: () => void;
   readonly server: ServerStore;
   readonly events: CompanionChatEvents;
-  readonly onSelectServer: (connectionId: string) => void;
+  readonly onSelectServer: ((connectionId: string) => void) | undefined;
 }
 
 /** 빠른 답이 하나라도 글이 잘리면 줄에 표시한다. 폭이나 질문이 바뀔 때만 다시 잰다. */
@@ -276,7 +276,7 @@ function CompanionAdmiralStageContent({
             />
           ) : null}
           {/* 제독을 쓸 수 없는 서버에서도 다른 서버로 돌아갈 수 있어야 한다. */}
-          <CompanionServerSwitch active={server} language={language} onSelect={onSelectServer} onShown={setHasServers} />
+          {onSelectServer ? <CompanionServerSwitch active={server} language={language} onSelect={onSelectServer} onShown={setHasServers} /> : null}
         </div>
         <ContextRailHost
           scope={ADMIRAL_RAIL_SCOPE}

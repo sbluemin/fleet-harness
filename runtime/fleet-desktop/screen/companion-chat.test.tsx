@@ -12,6 +12,7 @@ import {
   resolveCompanionChatBridge,
   type CompanionChatBootstrapData,
 } from "./companion-chat-entry.js";
+import { createScreenPreloadApi } from "../preload/api.js";
 import themeBootSource from "./public/theme-boot.js?raw";
 
 const COMMODORE_B = "22222222-2222-4222-8222-222222222222";
@@ -287,5 +288,41 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     options.onOpenMainWindow({ connectionId: "remote-lab", screen: { surface: "models", section: "pool" } });
     expect(fake.openMainWindowCalls).toEqual([{ connectionId: "remote-lab", surface: "models", section: "pool" }]);
     handle.unmount();
+  });
+
+  it("switches servers from the chip through the surface the real preload exposes, and shows no chips without it", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    Element.prototype.scrollIntoView ??= () => undefined;
+    const invoke = vi.fn(async (..._args: [string, string, unknown]) => ({ ok: true }));
+    const preload = createScreenPreloadApi({
+      sendSync: () => ({
+        schemaVersion: 1, document: "companion-chat", platform: "darwin", locale: "en", theme: "dark", enabled: true,
+        mainWindowVisible: false, homeConnectionId: "home", open: true, connectionId: "home",
+        connections: [{ id: "home", kind: "home", label: "Home" }, { id: "lab", kind: "remote", label: "Lab" }],
+      }),
+      invoke,
+      on: vi.fn(),
+    }) as unknown as { readonly companion: Record<string, unknown> };
+    const fetch = vi.fn(async (input: RequestInfo | URL) => String(input).endsWith("/api/v1/contract")
+      ? new Response(JSON.stringify({ api: { major: 1, minor: 999 } }), { status: 200, headers: { "Content-Type": "application/json" } })
+      : new Response("{}", { status: 404 })) as unknown as typeof globalThis.fetch;
+    const mount = (fleetDesktop: unknown) => {
+      const root = document.body.appendChild(document.createElement("div"));
+      const handle = mountDesktopCompanionChat(root, resolveCompanionChatBridge({ fleetDesktop }).bridge, { fetch, targetWindow: null });
+      return { handle, chip: () => root.querySelector<HTMLElement>('[data-companion-server="lab"]') };
+    };
+
+    const real = mount(preload);
+    await vi.waitFor(() => expect(real.chip()).toBeTruthy());
+    real.chip()!.click();
+    expect(invoke.mock.calls.filter(([, action]) => action === "companion.openChat").map(([, , args]) => args)).toEqual([{ connectionId: "lab" }]);
+    real.handle.unmount();
+
+    const { openChat: _removed, ...companion } = preload.companion;
+    const without = mount({ ...preload, companion });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(without.chip()).toBeNull();
+    without.handle.unmount();
+    vi.unstubAllGlobals();
   });
 });

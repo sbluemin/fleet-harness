@@ -411,6 +411,10 @@ export function resolveCompanionChatBridge(
     ? rawCompanion.openMainWindow as CompanionChatBridgeClient["companion"]["openMainWindow"]
     : undefined;
 
+  const openChatFn = typeof rawCompanion.openChat === "function"
+    ? rawCompanion.openChat as CompanionChatBridgeClient["companion"]["openChat"]
+    : undefined;
+
   const setChatPlanningFn = typeof rawCompanion.setChatPlanning === "function"
     ? rawCompanion.setChatPlanning as CompanionChatBridgeClient["companion"]["setChatPlanning"]
     : undefined;
@@ -467,6 +471,7 @@ export function resolveCompanionChatBridge(
       closeChat: closeChatFn
         ? () => closeChatFn()
         : () => Promise.reject(bridgeRejectionError("unknown_action")),
+      ...(openChatFn ? { openChat: (args) => openChatFn(args) } : {}),
       ...(setChatPlanningFn ? { setChatPlanning: (args) => setChatPlanningFn(args) } : {}),
       ...(openMainWindowFn ? { openMainWindow: (args) => openMainWindowFn(args) } : {}),
       ...(openExternalFn ? { openExternal: (args) => openExternalFn(args) } : {}),
@@ -943,6 +948,8 @@ export function mountDesktopCompanionChat(
     },
   });
   const mountFn = options.mountCompanionChat ?? defaultMountCompanionChat;
+  // 바꿔 달라고 할 길이 없으면 넘기지 않는다. 그러면 화면이 서버 줄을 세우지 않는다.
+  const { openChat } = bridge.companion;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
   const toTarget = ({ open, connectionId, openAsk, openMode, notice }: CompanionChatTargetChangedEvent) => ({
@@ -963,9 +970,11 @@ export function mountDesktopCompanionChat(
     onPlanning: (planning) => {
       void bridge.companion.setChatPlanning?.({ planning }).catch(() => undefined);
     },
-    onSelectServer: (connectionId) => {
-      if (slotsHandle.isAllowedConnectionId(connectionId)) void bridge.companion.openChat?.({ connectionId }).catch(() => undefined);
-    },
+    ...(openChat ? {
+      onSelectServer: (connectionId: string) => {
+        if (slotsHandle.isAllowedConnectionId(connectionId)) void openChat({ connectionId }).catch(() => undefined);
+      },
+    } : {}),
     onOpenMainWindow: ({ screen, ...target }) => {
       if (!slotsHandle.isAllowedConnectionId(target.connectionId)) return;
       void bridge.companion.openMainWindow?.({ ...target, ...screen }).catch(() => undefined);

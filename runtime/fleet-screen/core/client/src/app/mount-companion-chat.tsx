@@ -151,7 +151,7 @@ export interface CompanionChatOptions {
   /** 입안 무대가 떴거나 걷혔다. 창을 넓히고 되돌릴 때다. */
   readonly onPlanning?: (planning: boolean) => void;
   readonly onOpenMainWindow: OpenMainWindow;
-  /** 다른 서버의 제독으로 옮겨 달라고 했다. 받은 쪽이 `setTarget`으로 바꾼다. 없으면 이 창이 바로 바꾼다. */
+  /** 다른 서버의 제독으로 옮겨 달라고 했다. 받은 쪽이 `setTarget`으로 바꾼다. 없으면 바꿀 길이 없으므로 서버 줄을 세우지 않는다. */
   readonly onSelectServer?: (connectionId: string) => void;
 }
 
@@ -501,7 +501,7 @@ function CompanionChatApp({
   readonly onClose: () => void;
   readonly onPlanning: (planning: boolean) => void;
   readonly onOpenMainWindow: OpenMainWindow;
-  readonly onSelectServer: (connectionId: string) => void;
+  readonly onSelectServer: ((connectionId: string) => void) | undefined;
 }) {
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
   const displaySettings = useDeviceDisplaySettingsStore();
@@ -676,7 +676,7 @@ function CompanionServerBody({
   readonly events: CompanionChatEvents;
   readonly onPlanning: (planning: boolean) => void;
   readonly onOpenMainWindow: OpenMainWindow;
-  readonly onSelectServer: (connectionId: string) => void;
+  readonly onSelectServer: ((connectionId: string) => void) | undefined;
 }) {
   const status = useSlotValue(store.connection.status);
   const strings = companionStrings(locale);
@@ -1131,7 +1131,7 @@ export function mountCompanionChat(
               onClose={options.onClose}
               onPlanning={onPlanning}
               onOpenMainWindow={options.onOpenMainWindow}
-              onSelectServer={options.onSelectServer ?? ((connectionId) => setTarget({ open: true, connectionId }))}
+              onSelectServer={options.onSelectServer}
             />
           </ScreenPopupLayerProvider>
         </GroupClusterProvider>
