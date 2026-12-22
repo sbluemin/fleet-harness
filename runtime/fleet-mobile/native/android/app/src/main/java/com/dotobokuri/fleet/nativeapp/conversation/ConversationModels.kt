@@ -101,7 +101,7 @@ internal object ConversationQuoteCodec {
   private const val MAX_EXCERPT = 600
   private const val MAX_LABEL = 120
   private const val MAX_REF = 200
-  private const val MAX_NOTE = 300
+  const val MAX_NOTE = 300
   private val CONTROL_REGEX = Regex("[\\u0000-\\u001f\\u007f\\u2028\\u2029]+")
   private val WHITESPACE_REGEX = Regex("\\s+")
 
@@ -114,6 +114,22 @@ internal object ConversationQuoteCodec {
     if (folded.isEmpty()) return null
     return if (folded.length > maxLength) folded.take(maxLength - 1) + "…" else folded
   }
+
+  fun add(items: List<ConversationQuote>, quote: ConversationQuote): List<ConversationQuote> {
+    if (items.size >= MAX_QUOTES) return items
+    val normalized = quote.copy(
+      excerpt = clean(quote.excerpt, MAX_EXCERPT) ?: return items,
+      sourceLabel = clean(quote.sourceLabel, MAX_LABEL) ?: return items,
+      sourceRef = clean(quote.sourceRef, MAX_REF),
+      note = clean(quote.note, MAX_NOTE),
+    )
+    if (items.any { it.excerpt == normalized.excerpt && it.sourceLabel == normalized.sourceLabel &&
+        it.sourceRef == normalized.sourceRef }) return items
+    return items + normalized
+  }
+
+  fun edit(items: List<ConversationQuote>, id: String, kind: String, note: String) =
+    items.map { if (it.id == id) it.copy(kind = kind, note = clean(note, MAX_NOTE)) else it }
 
   fun compose(text: String, quotes: List<ConversationQuote>): String {
     if (quotes.isEmpty()) return text

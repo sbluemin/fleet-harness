@@ -1,8 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.attachments
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -65,7 +64,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -102,7 +100,7 @@ class SystemPickerTripRelay : SystemPickerTrip {
 }
 
 /**
- * Multi-select photo picker button wired to [AttachmentComposerState].
+ * Image sources for standalone composers, retaining the optional host picker override.
  */
 @Composable
 fun AttachmentPickerButton(
@@ -112,62 +110,22 @@ fun AttachmentPickerButton(
   modifier: Modifier = Modifier,
   onLaunchPicker: ((remainingSlots: Int) -> Unit)? = null,
 ) {
-  val context = LocalContext.current
-  val trip = LocalSystemPickerTrip.current
   val items by state.items.collectAsState()
-  val remainingSlots = maxOf(0, state.limits.maxCount - items.size)
-  val totalBytes = items.sumOf { it.byteCount }
-  val active = enabled && remainingSlots > 0 && totalBytes < state.limits.maxTotalBytes
-
-  val multiPicker = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxOf(2, state.limits.maxCount)),
-  ) { uris ->
-    trip?.end()
-    if (uris.isNotEmpty()) {
-      state.addContentUris(context, uris)
+  val remainingSlots = state.limits.maxCount - items.size
+  val active = enabled && remainingSlots > 0 && state.remainingBytes > 0
+  var expanded by remember { mutableStateOf(false) }
+  val launch = rememberComposerPicker(state, strings)
+  Box {
+    IconButton(
+      onClick = { if (onLaunchPicker != null) onLaunchPicker(remainingSlots) else expanded = true },
+      enabled = active,
+      modifier = modifier.size(44.dp),
+    ) {
+      Icon(Icons.Rounded.AddPhotoAlternate, strings.addImageLabel)
     }
-  }
-
-  val singlePicker = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri ->
-    trip?.end()
-    if (uri != null) {
-      state.addContentUris(context, listOf(uri))
+    DropdownMenu(expanded, { expanded = false }, properties = PopupProperties(focusable = false)) {
+      ImageMenuItems(state, strings, launch) { expanded = false }
     }
-  }
-
-  IconButton(
-    onClick = {
-      if (onLaunchPicker != null) {
-        onLaunchPicker(remainingSlots)
-      } else {
-        val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        trip?.begin()
-        try {
-          if (remainingSlots == 1) {
-            singlePicker.launch(request)
-          } else {
-            multiPicker.launch(request)
-          }
-        } catch (e: RuntimeException) {
-          trip?.end()
-          throw e
-        }
-      }
-    },
-    enabled = active,
-    modifier = modifier.size(44.dp),
-  ) {
-    Icon(
-      imageVector = Icons.Rounded.AddPhotoAlternate,
-      contentDescription = strings.addImageLabel,
-      tint = if (active) {
-        MaterialTheme.colorScheme.onSurface
-      } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-      },
-    )
   }
 }
 
@@ -180,6 +138,8 @@ fun AttachmentDraftStrip(
   state: AttachmentComposerState,
   strings: AttachmentStrings = AttachmentStrings(),
   modifier: Modifier = Modifier,
+  onEdit: ((String) -> Unit)? = null,
+  enabled: Boolean = true,
 ) {
   val items by state.items.collectAsState()
   val errorMessage by state.errorMessage.collectAsState()
@@ -233,9 +193,12 @@ fun AttachmentDraftStrip(
           AttachmentDraftThumbnailCard(
             item = item,
             strings = strings,
-            onTap = { lightboxItem = item },
-            onRetry = { state.retryUpload(item.id) },
-            onRemove = { state.remove(item.id) },
+            onTap = {
+              if (enabled && onEdit != null) onEdit(item.id)
+              else if (enabled) lightboxItem = item
+            },
+            onRetry = { if (enabled) state.retryUpload(item.id) },
+            onRemove = { if (enabled) state.remove(item.id) },
           )
         }
       }

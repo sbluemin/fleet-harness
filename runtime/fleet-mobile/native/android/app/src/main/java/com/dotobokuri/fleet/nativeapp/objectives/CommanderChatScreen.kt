@@ -3,9 +3,9 @@ package com.dotobokuri.fleet.nativeapp.objectives
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import com.dotobokuri.fleet.nativeapp.attachments.ImageSource
+import com.dotobokuri.fleet.nativeapp.attachments.ImageMenuItems
+import com.dotobokuri.fleet.nativeapp.attachments.rememberComposerPicker
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -83,7 +83,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.combinedClickable
+import com.dotobokuri.fleet.nativeapp.conversation.ComposerEditors
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuote
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuoteCodec
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuoteTray
+import com.dotobokuri.fleet.nativeapp.conversation.PasteQuoteItem
+import com.dotobokuri.fleet.nativeapp.conversation.SentQuotes
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
@@ -101,7 +107,6 @@ import com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentDraftStrip
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentLimits
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
-import com.dotobokuri.fleet.nativeapp.attachments.LocalSystemPickerTrip
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.CHAT_MAX_BUBBLE_DP
@@ -170,7 +175,6 @@ internal fun CommanderChatScreen(
   val pageColor = chatPageColor(isDark)
   val accent = remember(isDark) { conversationAccent(null, isDark) }
   val scope = rememberCoroutineScope()
-  val context = LocalContext.current
   val locale = remember(korean) { if (korean) Locale.KOREAN else Locale.ENGLISH }
   val attachmentStrings = remember(locale) { AttachmentStrings(locale) }
   val readOnly = session.accessGrade != ConsoleEntry.ACCESS_FULL || objective.archived
@@ -202,6 +206,14 @@ internal fun CommanderChatScreen(
 
   val uiState by controller.state.collectAsState()
   var document by remember(session.sessionKey, objective.id) { mutableStateOf(ReferenceDocument()) }
+  var quotes by remember(session, objective.id) { mutableStateOf(session.commanderQuotes[objective.id].orEmpty()) }
+  fun setDraftQuotes(next: List<ConversationQuote>) {
+    if (!session.isValid) return
+    quotes = next
+    if (next.isEmpty()) session.commanderQuotes.remove(objective.id) else session.commanderQuotes[objective.id] = next
+  }
+  fun addQuote(quote: ConversationQuote) = setDraftQuotes(ConversationQuoteCodec.add(quotes, quote))
+  var preparing by remember(session, objective.id) { mutableStateOf(false) }
   var selectedPluginIds by remember(session.sessionKey, objective.id) { mutableStateOf<List<String>>(emptyList()) }
   var installedPlugins by remember(session.sessionKey) { mutableStateOf<List<String>>(emptyList()) }
   var pluginsLoaded by remember(session.sessionKey) { mutableStateOf(false) }
@@ -215,38 +227,15 @@ internal fun CommanderChatScreen(
     AttachmentComposerState(
       scope = scope,
       transport = session,
+      uploadOnAdd = false,
       limits = AttachmentLimits(maxCount = AttachmentLimits.MAX_COMMODORE_IMAGES),
       strings = attachmentStrings,
     )
   }
   val attachmentItems by attachmentState.items.collectAsState()
   val hasFailedAttachments = attachmentItems.any { it.state.failure != null }
-  val pickerTrip = LocalSystemPickerTrip.current
-  val multiImagePicker = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxOf(2, attachmentState.limits.maxCount)),
-  ) { uris ->
-    pickerTrip?.end()
-    if (uris.isNotEmpty()) attachmentState.addContentUris(context, uris)
-  }
-  val singleImagePicker = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri ->
-    pickerTrip?.end()
-    if (uri != null) attachmentState.addContentUris(context, listOf(uri))
-  }
-  val launchImagePicker: () -> Unit = {
-    val slots = attachmentState.remainingSlots
-    if (slots > 0 && attachmentState.remainingBytes > 0) {
-      val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-      pickerTrip?.begin()
-      try {
-        if (slots == 1) singleImagePicker.launch(req) else multiImagePicker.launch(req)
-      } catch (_: RuntimeException) {
-        pickerTrip?.end()
-        attachmentState.reportError(attachmentStrings.pickerUnavailableMessage)
-      }
-    }
-  }
+  val editors = remember(attachmentState) { ComposerEditors() }
+  val launchImagePicker = rememberComposerPicker(attachmentState, attachmentStrings)
 
   LaunchedEffect(deckMode, session.sessionKey) {
     if (deckMode == "at" && !pluginsLoaded && !readOnly && session.isValid) {
@@ -328,20 +317,30 @@ internal fun CommanderChatScreen(
   }
 
   val canAttachToTarget = !readOnly && uiState.target !is CommanderChatTarget.Everyone
-  val hasSendable = document.value.text.trim().isNotEmpty() || (canAttachToTarget && attachmentItems.isNotEmpty())
-  val canSend = !readOnly && !uiState.isSending && hasSendable && !hasFailedAttachments
+  val hasSendable = quotes.isNotEmpty() || document.value.text.trim().isNotEmpty() || (canAttachToTarget && attachmentItems.isNotEmpty())
+  val canSend = !preparing && !readOnly && !uiState.isSending && hasSendable && !hasFailedAttachments
 
   val doSend: () -> Unit = {
     if (canSend) {
+      val submittedTarget = uiState.target
       val submittedDocument = document
-      val draftText = submittedDocument.value.text
+      val submittedQuotes = quotes
+      val draftText = ConversationQuoteCodec.compose(submittedDocument.value.text, submittedQuotes)
       val plugins = selectedPluginIds
       scope.launch {
-        val attachmentIds = if (canAttachToTarget && attachmentItems.isNotEmpty()) {
-          runCatching { attachmentState.prepareAttachmentIdsForSend() }.getOrElse { return@launch }
-        } else emptyList()
+        if (preparing) return@launch
+        preparing = true
+        val attachmentIds = try {
+          if (canAttachToTarget && attachmentItems.isNotEmpty()) {
+            runCatching { attachmentState.prepareAttachmentIdsForSend() }.getOrElse { return@launch }
+          } else emptyList()
+        } finally {
+          preparing = false
+        }
+        if (controller.state.value.target != submittedTarget) return@launch
         val ok = controller.sendMessage(draftText, attachmentIds, plugins)
         if (ok) {
+          setDraftQuotes(quotes - submittedQuotes.toSet())
           if (document.value.text == submittedDocument.value.text && document.chips == submittedDocument.chips) {
             document = ReferenceDocument()
           }
@@ -370,7 +369,8 @@ internal fun CommanderChatScreen(
     }
   }
 
-  Column(
+  CommanderChatLayout(
+    overlay = { if (!readOnly) editors.Overlay(attachmentState, attachmentStrings, quotes, ::setDraftQuotes) },
     modifier = modifier
       .fillMaxSize()
       .background(pageColor)
@@ -489,6 +489,7 @@ internal fun CommanderChatScreen(
             items(uiState.timeline, key = { it.id }) { item ->
               CommanderChatTimelineRow(
                 item = item,
+                onQuote = if (readOnly) null else ::addQuote,
                 avatarLooks = avatarLooks,
                 accentBubble = accent.bubble,
                 accentInk = accent.ink,
@@ -597,8 +598,10 @@ internal fun CommanderChatScreen(
         }
       }
 
-      if (canAttachToTarget && attachmentItems.isNotEmpty()) {
-        AttachmentDraftStrip(state = attachmentState, strings = attachmentStrings)
+      if (!readOnly) ConversationQuoteTray(quotes, korean, editors, ::setDraftQuotes)
+      if (canAttachToTarget) {
+        AttachmentDraftStrip(state = attachmentState, strings = attachmentStrings,
+          enabled = !preparing && !uiState.isSending, onEdit = { editors.imageId = it })
       }
 
       val placeholder = when (val t = uiState.target) {
@@ -610,6 +613,7 @@ internal fun CommanderChatScreen(
 
       // Reuse #3736 ReferenceComposer with Mongle avatars in every `@` candidate row!
       ReferenceComposer(
+        imageInput = attachmentState.takeIf { canAttachToTarget && !preparing && !uiState.isSending },
         document = document,
         candidates = emptyList(),
         onEdit = { document = it },
@@ -636,7 +640,7 @@ internal fun CommanderChatScreen(
             currentTarget = uiState.target,
             installedPlugins = installedPlugins,
             selectedPluginIds = selectedPluginIds,
-            canAttachImage = canAttachToTarget && attachmentState.canAddMore,
+            canAttachImage = canAttachToTarget && !preparing && !uiState.isSending && attachmentState.canAddMore,
             korean = korean,
             onSelectTarget = { next ->
               document = document.clearToken()
@@ -644,7 +648,7 @@ internal fun CommanderChatScreen(
             },
             onAttachImage = {
               document = document.clearToken()
-              launchImagePicker()
+              launchImagePicker(ImageSource.Photos)
             },
             onTogglePlugin = { pluginId ->
               document = document.clearToken()
@@ -685,7 +689,7 @@ internal fun CommanderChatScreen(
             Box {
               IconButton(
                 onClick = { moreMenuOpen = true },
-                enabled = !uiState.isSending,
+                enabled = !uiState.isSending && !preparing,
                 modifier = Modifier.size(40.dp),
               ) {
                 Icon(Icons.Outlined.Add, if (korean) "더보기" else "More", Modifier.size(22.dp))
@@ -704,16 +708,9 @@ internal fun CommanderChatScreen(
                   },
                 )
                 if (canAttachToTarget) {
-                  DropdownMenuItem(
-                    text = { Text(if (korean) "이미지 첨부" else "Attach image") },
-                    leadingIcon = { Icon(Icons.Outlined.Image, null, Modifier.size(18.dp)) },
-                    enabled = attachmentState.canAddMore,
-                    onClick = {
-                      moreMenuOpen = false
-                      launchImagePicker()
-                    },
-                  )
+                  ImageMenuItems(attachmentState, attachmentStrings, launchImagePicker) { moreMenuOpen = false }
                 }
+                PasteQuoteItem(korean, ::addQuote) { moreMenuOpen = false }
                 DropdownMenuItem(
                   text = {
                     Column {
@@ -754,7 +751,7 @@ internal fun CommanderChatScreen(
                 .background(accent.button.copy(alpha = if (canSend || uiState.isSending) 1f else 0.5f)),
               contentAlignment = Alignment.Center,
             ) {
-              if (uiState.isSending) {
+              if (uiState.isSending || preparing) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.icon)
               } else {
                 Icon(
@@ -769,6 +766,18 @@ internal fun CommanderChatScreen(
         },
       )
     }
+  }
+}
+
+@Composable
+private fun CommanderChatLayout(
+  modifier: Modifier,
+  overlay: @Composable () -> Unit,
+  content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+  Box(modifier) {
+    Column(Modifier.fillMaxSize(), content = content)
+    overlay()
   }
 }
 
@@ -1060,6 +1069,7 @@ private fun CommanderWorkingRow(
 
 @Composable
 private fun CommanderChatTimelineRow(
+  onQuote: ((ConversationQuote) -> Unit)?,
   item: CommanderChatTimelineItem,
   avatarLooks: Map<String, AvatarLook>,
   accentBubble: Color,
@@ -1074,6 +1084,7 @@ private fun CommanderChatTimelineRow(
 
   when (item) {
     is CommanderChatTimelineItem.HumanBubble -> {
+      val (body, quotes) = remember(item.text) { ConversationQuoteCodec.split(item.text) }
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Column(
           horizontalAlignment = Alignment.End,
@@ -1091,11 +1102,11 @@ private fun CommanderChatTimelineRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-          Surface(color = accentBubble, shape = shape) {
+          Surface(color = accentBubble, shape = shape, modifier = Modifier.quoteOnHold(
+            body, item.byLabel ?: if (korean) "나" else "You", onQuote)) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              if (item.text.isNotBlank()) {
-                Text(item.text, style = MaterialTheme.typography.bodyMedium, color = accentInk)
-              }
+              if (body.isNotBlank()) Text(body, style = MaterialTheme.typography.bodyMedium, color = accentInk)
+              SentQuotes(quotes, korean)
               if (item.attachmentCount > 0) {
                 Text(
                   text = if (korean) "이미지 ${item.attachmentCount}장 첨부" else "${item.attachmentCount} image(s) attached",
@@ -1135,7 +1146,8 @@ private fun CommanderChatTimelineRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-          Surface(color = agentBg, shape = shape) {
+          Surface(color = agentBg, shape = shape, modifier = Modifier.quoteOnHold(
+            item.text, item.speakerName, onQuote.takeUnless { item.isStreaming })) {
             Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
               MarkdownBody(
                 text = item.text,
@@ -1235,3 +1247,10 @@ private fun CommanderChatTimelineRow(
     }
   }
 }
+
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun Modifier.quoteOnHold(text: String, source: String, onQuote: ((ConversationQuote) -> Unit)?): Modifier =
+  if (onQuote == null || text.isBlank()) this else combinedClickable(
+    onClick = {}, onLongClick = { onQuote(ConversationQuote(excerpt = text, sourceLabel = source)) },
+  )

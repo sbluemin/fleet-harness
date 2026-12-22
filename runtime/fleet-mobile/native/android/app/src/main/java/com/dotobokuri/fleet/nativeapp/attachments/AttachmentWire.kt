@@ -2,6 +2,9 @@ package com.dotobokuri.fleet.nativeapp.attachments
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -146,7 +149,7 @@ object AttachmentWire {
     }
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
     val maxSide = maxOf(decoded.width, decoded.height)
-    if (maxSide <= maxPixelSize) return decoded
+    if (maxSide <= maxPixelSize) return orientPhoto(decoded, bytes)
 
     val scale = maxPixelSize.toFloat() / maxSide.toFloat()
     val targetWidth = maxOf(1, (decoded.width * scale).toInt())
@@ -155,7 +158,30 @@ object AttachmentWire {
     if (scaled !== decoded) {
       decoded.recycle()
     }
-    return scaled
+    return orientPhoto(scaled, bytes)
+  }
+
+  // Camera JPEGs often store portrait rotation only in EXIF. Flatten in the same orientation
+  // as the thumbnail, before compression removes the metadata.
+  private fun orientPhoto(bitmap: Bitmap, bytes: ByteArray): Bitmap {
+    if (sniffImageFormat(bytes) != AttachmentImageFormat.JPEG) return bitmap
+    val orientation = runCatching {
+      ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)
+    }.getOrNull()
+    val transform = Matrix()
+    when (orientation) {
+      ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> transform.setScale(-1f, 1f)
+      ExifInterface.ORIENTATION_ROTATE_180 -> transform.setRotate(180f)
+      ExifInterface.ORIENTATION_FLIP_VERTICAL -> transform.setScale(1f, -1f)
+      ExifInterface.ORIENTATION_TRANSPOSE -> transform.setValues(floatArrayOf(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f))
+      ExifInterface.ORIENTATION_ROTATE_90 -> transform.setRotate(90f)
+      ExifInterface.ORIENTATION_TRANSVERSE -> transform.setValues(floatArrayOf(0f, -1f, 0f, -1f, 0f, 0f, 0f, 0f, 1f))
+      ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(270f)
+      else -> return bitmap
+    }
+    val oriented = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
+    if (oriented !== bitmap) bitmap.recycle()
+    return oriented
   }
 
   /**

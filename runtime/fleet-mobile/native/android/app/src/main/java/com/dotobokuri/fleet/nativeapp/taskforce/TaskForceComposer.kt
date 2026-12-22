@@ -8,6 +8,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.ui.window.PopupProperties
+import com.dotobokuri.fleet.nativeapp.conversation.ComposerEditors
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuoteTray
+import com.dotobokuri.fleet.nativeapp.conversation.PasteQuoteItem
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.*
@@ -40,7 +45,8 @@ internal fun TaskForceComposer(
   onSend: () -> Unit,
   attachmentComposer: AttachmentComposerState,
   attachmentStrings: AttachmentStrings,
-  onLaunchPicker: ((Int) -> Unit)?,
+  editors: ComposerEditors,
+  onLaunchPicker: ((ImageSource) -> Unit)?,
 ) {
   Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 6.dp)) {
     if (state.loadError != null && state.entries.isNotEmpty()) {
@@ -57,9 +63,12 @@ internal fun TaskForceComposer(
         store.edit(state.document.remove(id))
       }
     }
-    AttachmentDraftStrip(state = attachmentComposer, strings = attachmentStrings)
+    ConversationQuoteTray(state.quotes, strings.isKorean, editors, store::setQuotes)
+    AttachmentDraftStrip(state = attachmentComposer, strings = attachmentStrings, onEdit = { editors.imageId = it })
+    val launch = onLaunchPicker ?: rememberComposerPicker(attachmentComposer, attachmentStrings)
     val replacing = state.supersedesSeq != null
     ReferenceComposer(
+      imageInput = attachmentComposer,
       document = state.document, candidates = candidates, onEdit = store::edit, accent = accent,
       placeholder = taskForceComposerPlaceholder(state.members, memberLabel),
       composerLabel = strings.composerAria, pickLabel = strings.pickRecipientAria, canSend = state.canSend,
@@ -70,7 +79,16 @@ internal fun TaskForceComposer(
       },
       tray = { TaskforceComposerTray(state, strings, memberLabel, store::toggleSupersedes, onJumpUnread) },
       leading = {
-        AttachmentPickerButton(state = attachmentComposer, strings = attachmentStrings, onLaunchPicker = onLaunchPicker)
+        var expanded by remember { mutableStateOf(false) }
+        Box {
+          IconButton(onClick = { expanded = true }, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Outlined.Add, attachmentStrings.addImageLabel)
+          }
+          DropdownMenu(expanded, { expanded = false }, properties = PopupProperties(focusable = false)) {
+            ImageMenuItems(attachmentComposer, attachmentStrings, launch) { expanded = false }
+            PasteQuoteItem(strings.isKorean, store::addQuote) { expanded = false }
+          }
+        }
       },
       trailing = {
         if (replacing || state.entries.any { it.kind == "person" }) {

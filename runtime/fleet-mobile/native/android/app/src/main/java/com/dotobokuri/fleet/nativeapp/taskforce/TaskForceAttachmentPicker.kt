@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.taskforce
 
 import android.net.Uri
+import com.dotobokuri.fleet.nativeapp.attachments.ImagePickResult
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,14 +13,13 @@ internal data class TaskForcePickSnapshot(
   val consoleId: String,
   val accountKey: String,
   val roomId: String,
-  val returnedUris: List<Uri>? = null,
-  val completed: Boolean = false,
+  val result: ImagePickResult? = null,
 )
 
 /**
- * Holds one-shot TaskForce photo-picker request/result state in a stable parent scope
+ * Holds one-shot TaskForce image picker request/result state in a stable parent scope
  * (`CommodoresScreen`) while `TaskForceRoomScreen` is concealed during transient
- * system PhotoPicker focus loss. Drafts live in the login-scoped store. Never relaxes conceal/permission/focus gates.
+ * system picker and camera focus loss. Drafts live in the login-scoped store. Never relaxes conceal/permission/focus gates.
  *
  * Launcher binding invariant:
  * - At most one OS picker launch may be in flight at a time (`inFlightLaunch`).
@@ -60,22 +60,9 @@ internal class TaskForceAttachmentPickCoordinator {
       consoleId = consoleId,
       accountKey = accountKey,
       roomId = roomId,
-      returnedUris = null,
-      completed = false,
+      result = null,
     )
     return requestId
-  }
-
-  /**
-   * Called if `ActivityResultLauncher.launch(...)` throws synchronously before handing off to OS.
-   */
-  fun onLaunchFailed(requestId: UUID) {
-    if (inFlightLaunch?.requestId == requestId) {
-      inFlightLaunch = null
-    }
-    if (_pending.value?.requestId == requestId) {
-      _pending.value = null
-    }
   }
 
   /**
@@ -83,16 +70,17 @@ internal class TaskForceAttachmentPickCoordinator {
    * If that launch was abandoned by [clear] (room exit, session/console/account change,
    * read-only, manager sheet), the returned URIs are discarded completely.
    */
-  fun onLauncherCallback(uris: List<Uri>) {
-    val active = inFlightLaunch ?: return
+  fun onLauncherCallback(uris: List<Uri>) = onLauncherCallback(ImagePickResult(uris))
+
+  fun onLauncherCallback(result: ImagePickResult) {
+    val active = inFlightLaunch
     inFlightLaunch = null
-    if (active.abandoned) return
-    val current = _pending.value ?: return
-    if (current.requestId != active.requestId) return
-    _pending.value = current.copy(
-      returnedUris = uris.toList(),
-      completed = true,
-    )
+    val current = _pending.value
+    if (active == null || active.abandoned || current == null || current.requestId != active.requestId) {
+      result.capture?.delete()
+      return
+    }
+    _pending.value = current.copy(result = result)
   }
 
   fun consumeIfMatching(
@@ -102,14 +90,14 @@ internal class TaskForceAttachmentPickCoordinator {
     roomId: String,
   ): TaskForcePickSnapshot? {
     val current = _pending.value ?: return null
-    if (!current.completed) return null
+    if (current.result == null) return null
     if (
       current.sessionKey != sessionKey ||
       current.consoleId != consoleId ||
       current.accountKey != accountKey ||
       current.roomId != roomId
     ) {
-      _pending.value = null
+      clear()
       return null
     }
     _pending.value = null
@@ -117,6 +105,7 @@ internal class TaskForceAttachmentPickCoordinator {
   }
 
   fun clear() {
+    _pending.value?.result?.capture?.delete()
     inFlightLaunch?.abandoned = true
     _pending.value = null
   }

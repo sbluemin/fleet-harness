@@ -124,7 +124,8 @@ internal class ConversationController(
   private val richMessageSender: ConversationRichMessageSender? = null,
   private val referencedMessageSender: ConversationReferencedMessageSender? = null,
   private val prepareAttachments: (suspend () -> List<String>)? = null,
-  private val onAttachmentsSent: (() -> Unit)? = null,
+  private val currentImageIds: () -> List<String> = { emptyList() },
+  private val onAttachmentsSent: ((List<String>) -> Unit)? = null,
   private val onAttachmentsDiscarded: (() -> Unit)? = null,
   private val stopTurnAction: ConversationTurnAction? = null,
   private val retryTurnAction: ConversationTurnAction? = null,
@@ -171,7 +172,8 @@ internal class ConversationController(
 
   private fun ConversationUiState.withSendBoundary(): ConversationUiState {
     val item = pendingSend
-    val separated = item != null && item.draftRevision !== draftRevision
+    val separated = item != null && (item.draftRevision !== draftRevision ||
+      (!item.detached && item.localImageIds != currentImageIds()))
     val visible = isActive && historyVerified && canCompose && access?.valid() != false
     val failed = item?.takeIf { visible && separated && it.sendError != null }
     return copy(
@@ -308,7 +310,7 @@ internal class ConversationController(
     if (pending.clientSendId == expectedId) {
       clearPendingSend()
       // An OpenUI answer never carried the composer's attachments.
-      if (!pending.detached) onAttachmentsDiscarded?.invoke()
+      if (!pending.detached && pending.localImageIds == currentImageIds()) onAttachmentsDiscarded?.invoke()
     }
   }
 
@@ -321,36 +323,18 @@ internal class ConversationController(
     submit(null)
   }
 
-  fun addQuote(quote: ConversationQuote) {
-    if (disposed || !_uiState.value.canCompose) return
-    var updatedQuotes: List<ConversationQuote>? = null
-    _uiState.update { current ->
-      if (current.quotes.size >= ConversationQuoteCodec.MAX_QUOTES) return@update current
-      if (current.quotes.any { it.excerpt == quote.excerpt && it.sourceLabel == quote.sourceLabel }) return@update current
-      val nextQuotes = current.quotes + quote
-      updatedQuotes = nextQuotes
-      current.copy(quotes = nextQuotes)
-    }
-    updatedQuotes?.let { nextQuotes ->
-      memoryStore.saveDraftState(scope, ConversationDraftState(_uiState.value.draftDocument, nextQuotes))
-      draftRevision = memoryStore.draftRevision(scope)
-      _uiState.update { it.withSendBoundary() }
-    }
+  fun onImagesChanged() {
+    if (!disposed) _uiState.update { it.withSendBoundary() }
   }
 
-  fun removeQuote(id: String) {
-    var updatedQuotes: List<ConversationQuote>? = null
-    _uiState.update { current ->
-      val nextQuotes = current.quotes.filterNot { it.id == id }
-      if (nextQuotes.size == current.quotes.size) return@update current
-      updatedQuotes = nextQuotes
-      current.copy(quotes = nextQuotes)
-    }
-    updatedQuotes?.let { nextQuotes ->
-      memoryStore.saveDraftState(scope, ConversationDraftState(_uiState.value.draftDocument, nextQuotes))
-      draftRevision = memoryStore.draftRevision(scope)
-      _uiState.update { it.withSendBoundary() }
-    }
+  fun addQuote(quote: ConversationQuote) = setQuotes(ConversationQuoteCodec.add(_uiState.value.quotes, quote))
+
+  fun setQuotes(quotes: List<ConversationQuote>) {
+    val current = _uiState.value
+    if (disposed || !current.canCompose || current.quotes == quotes) return
+    memoryStore.saveDraftState(scope, ConversationDraftState(current.draftDocument, quotes))
+    draftRevision = memoryStore.draftRevision(scope)
+    _uiState.update { it.copy(quotes = quotes).withSendBoundary() }
   }
 
   fun dismissTurnActionError() {
@@ -580,7 +564,9 @@ internal class ConversationController(
     val revision = draftRevision ?: return
     if (memoryStore.draftRevision(scope) !== revision) return
     val previous = pendingSend
-    if (previous != null && (previous.sendError == null || previous.draftRevision !== revision)) return
+    val imageIds = currentImageIds()
+    if (previous != null && (previous.sendError == null || previous.draftRevision !== revision ||
+        previous.localImageIds != imageIds)) return
     if (confirmation != null) {
       if (!state.historyVerified || state.historyEpoch != confirmation.epoch || previous?.unconfirmed != true ||
         previous.clientSendId != confirmation.sendId) return
@@ -597,6 +583,7 @@ internal class ConversationController(
       draftRevision = revision,
       composedText = previous?.composedText ?: composed,
       attachmentIds = previous?.attachmentIds.orEmpty(),
+      localImageIds = imageIds,
       references = previous?.references?.takeIf { it.isNotEmpty() } ?: outgoingReferences,
       unconfirmed = previous?.unconfirmed == true,
     )
@@ -688,7 +675,7 @@ internal class ConversationController(
     if (!memoryStore.confirmSend(scope, sessionKey, send.clientSendId)) return
     eventHub?.forgetSend(scope.commodoreId)
     sending = null
-    if (!send.detached) onAttachmentsSent?.invoke()
+    if (!send.detached) onAttachmentsSent?.invoke(send.attachmentIds)
     val shouldClearDraft = !send.detached && draftRevision === send.draftRevision && memoryStore.draftRevision(scope) == null
     if (shouldClearDraft) draftRevision = null
     var gapDetected = false

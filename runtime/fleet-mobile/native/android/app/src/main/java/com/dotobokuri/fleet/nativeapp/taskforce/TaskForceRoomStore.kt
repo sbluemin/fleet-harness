@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.taskforce
 
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuote
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuoteCodec
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
@@ -44,6 +46,7 @@ internal data class TaskForceRoomUiState(
   val supersedesSeq: Long?,
   val draftRevision: Long,
   val cursor: TaskforceReadCursor?,
+  val quotes: List<ConversationQuote> = emptyList(),
   val draftImages: List<TaskForcePostImage> = emptyList(),
   val sendStatus: TaskForceSendStatus,
   val activeSheetTab: TaskForceSheetTab?,
@@ -57,7 +60,7 @@ internal data class TaskForceRoomUiState(
   val isBlockedByStaleRecipients: Boolean get() = staleRecipientIds.isNotEmpty()
   val canSend: Boolean
     get() = !hidden && !unavailable && loaded && room != null && !isSending &&
-      staleRecipientIds.isEmpty() && draftText.trim().isNotEmpty()
+      staleRecipientIds.isEmpty() && (draftText.isNotBlank() || quotes.isNotEmpty())
 }
 
 // One instance per (loginGeneration, roomId) visit; never reuse across rooms.
@@ -88,7 +91,7 @@ internal class TaskForceRoomStore(
     if (isCurrent()) {
       val state = _state.value
       _state.value = state.copy(
-        document = draft.document, supersedesSeq = draft.supersedes, draftImages = draft.images,
+        document = draft.document, quotes = draft.quotes, supersedesSeq = draft.supersedes, draftImages = draft.images,
         draftRevision = draft.revision, sendStatus = draft.notice, cursor = state.room?.let(cursors::seedReadCursorIfAbsent),
       )
     } else hideAsNonCurrent()
@@ -262,10 +265,11 @@ internal class TaskForceRoomStore(
 
   private fun saveDraft(next: TaskForceRoomUiState): TaskForceRoomUiState {
     if (draft.document.value.text != next.draftText || draft.document.chips != next.document.chips ||
-      draft.supersedes != next.supersedesSeq || draft.images != next.draftImages) draft.revision++
+      draft.supersedes != next.supersedesSeq || draft.quotes != next.quotes || draft.images != next.draftImages) draft.revision++
     // A new editor owns its own IME composition. Preserve selection and identities across visits.
     draft.document = next.document.copy(value = next.document.value.copy(composition = null))
     draft.supersedes = next.supersedesSeq
+    draft.quotes = next.quotes
     draft.images = next.draftImages
     return next.copy(draftRevision = draft.revision)
   }
@@ -275,6 +279,13 @@ internal class TaskForceRoomStore(
   fun edit(document: ReferenceDocument) {
     if (!enforceCurrent()) return
     _state.value = saveDraft(_state.value.copy(document = document))
+  }
+
+  fun addQuote(quote: ConversationQuote) = setQuotes(ConversationQuoteCodec.add(_state.value.quotes, quote))
+
+  fun setQuotes(quotes: List<ConversationQuote>) {
+    if (!enforceCurrent()) return
+    _state.value = saveDraft(_state.value.copy(quotes = quotes))
   }
 
   fun toggleSupersedes() {
@@ -319,9 +330,10 @@ internal class TaskForceRoomStore(
   suspend fun send(memberNames: Map<String, String> = emptyMap()) {
     if (!enforceCurrent() || inFlightSendId != null) return
     val current = _state.value
-    if (!current.loaded) return
+    if (!current.loaded || !draft.imagesReady()) return
     if (current.room == null) return
-    val trimmed = current.document.serialize { memberNames[it.id] ?: it.name }
+    val body = current.document.serialize { memberNames[it.id] ?: it.name }
+    val trimmed = ConversationQuoteCodec.compose(body, current.quotes)
     val imagesToSend = current.draftImages.toList()
     if (trimmed.isEmpty()) return
 
@@ -388,7 +400,7 @@ internal class TaskForceRoomStore(
     return current.copy(
       // Keep the active composition if the user continued writing after submission.
       document = if (draft.document.value.text == current.draftText) current.document else draft.document,
-      supersedesSeq = draft.supersedes, draftImages = draft.images, draftRevision = draft.revision,
+      quotes = draft.quotes, supersedesSeq = draft.supersedes, draftImages = draft.images, draftRevision = draft.revision,
       sendStatus = TaskForceSendStatus.Idle,
     )
   }
@@ -495,7 +507,8 @@ internal fun taskForceRowTimestamp(summary: TaskForceSummary): Long =
   summary.preview?.at ?: summary.createdAt
 
 internal fun taskForceRowPreview(summary: TaskForceSummary, emptyLabel: String): String {
-  val plain = stripPreviewMarkdown(summary.preview?.text.orEmpty())
+  val (body, quotes) = ConversationQuoteCodec.split(summary.preview?.text.orEmpty())
+  val plain = stripPreviewMarkdown(body.ifBlank { quotes.firstOrNull()?.excerpt.orEmpty() })
   if (plain.isNotEmpty()) return plain
   return summary.topic.trim().ifEmpty { emptyLabel }
 }

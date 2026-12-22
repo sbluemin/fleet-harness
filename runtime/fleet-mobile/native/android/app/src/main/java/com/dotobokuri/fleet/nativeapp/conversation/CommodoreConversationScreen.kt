@@ -2,9 +2,9 @@ package com.dotobokuri.fleet.nativeapp.conversation
 
 import android.content.Context
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import com.dotobokuri.fleet.nativeapp.attachments.ImageSource
+import com.dotobokuri.fleet.nativeapp.attachments.ImageMenuItems
+import com.dotobokuri.fleet.nativeapp.attachments.rememberComposerPicker
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.RepeatMode
@@ -151,7 +151,6 @@ import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPickerButton
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewTarget
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport
-import com.dotobokuri.fleet.nativeapp.attachments.LocalSystemPickerTrip
 import com.dotobokuri.fleet.nativeapp.attention.AttentionQuestionCard
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.chatfile.LocalChatFileLinks
@@ -379,32 +378,8 @@ private fun CommodoreConversationBody(
   val attachmentItems by attachmentState.items.collectAsState()
   val hasFailedAttachments = attachmentItems.any { it.state.failure != null }
   val clipboard = LocalClipboardManager.current
-  val pickerTrip = LocalSystemPickerTrip.current
-  val multiImagePicker = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxOf(2, attachmentState.limits.maxCount)),
-  ) { uris ->
-    pickerTrip?.end()
-    if (uris.isNotEmpty()) attachmentState.addContentUris(context, uris)
-  }
-  val singleImagePicker = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri ->
-    pickerTrip?.end()
-    if (uri != null) attachmentState.addContentUris(context, listOf(uri))
-  }
-  val launchImagePicker: () -> Unit = {
-    val slots = attachmentState.remainingSlots
-    if (slots > 0 && attachmentState.remainingBytes > 0) {
-      val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-      pickerTrip?.begin()
-      try {
-        if (slots == 1) singleImagePicker.launch(request) else multiImagePicker.launch(request)
-      } catch (e: RuntimeException) {
-        pickerTrip?.end()
-        attachmentState.reportError(attachmentStrings.pickerUnavailableMessage)
-      }
-    }
-  }
+  val editors = remember(attachmentState) { ComposerEditors() }
+  val launchImagePicker = rememberComposerPicker(attachmentState, attachmentStrings)
 
   val attention = LocalAttentionUiBridge.current
   val hasOwnerDecisions = remember(attention?.rows, scopeKey.commodoreId) {
@@ -434,7 +409,8 @@ private fun CommodoreConversationBody(
         session.sendMessage(scopeKey.commodoreId, text, id, attachmentIds, references)
       },
       prepareAttachments = { attachmentState.prepareAttachmentIdsForSend() },
-      onAttachmentsSent = { attachmentState.clearAfterSend() },
+      currentImageIds = { attachmentState.items.value.map { it.id } },
+      onAttachmentsSent = attachmentState::clearSentAttachments,
       onAttachmentsDiscarded = { attachmentState.discardAll() },
       stopTurnAction = { session.stopCommodoreTurn(scopeKey.commodoreId) },
       retryTurnAction = { session.retryCommodore(scopeKey.commodoreId) },
@@ -468,6 +444,7 @@ private fun CommodoreConversationBody(
 
   // Do not replay the lifecycle collector's last frame when resuming.
   val uiState by controller.uiState.collectAsState()
+  LaunchedEffect(controller, attachmentItems.map { it.id }) { controller.onImagesChanged() }
   val showHistory = isActive && resumed && session.isValid && uiState.historyVerified &&
     uiState.historyEpoch == controller.uiState.value.historyEpoch
   val baseTimeline = remember(showHistory, uiState.entries, strings, locale, consultations, uiState.hasMore) {
@@ -1198,18 +1175,15 @@ private fun CommodoreConversationBody(
       }
 
       if (showHistory && uiState.canCompose && uiState.quotes.isNotEmpty()) {
-        ConversationQuoteTray(
-          quotes = uiState.quotes,
-          accent = accent,
-          strings = strings,
-          onRemove = controller::removeQuote,
-        )
+        ConversationQuoteTray(uiState.quotes, strings.isKo, editors, controller::setQuotes)
       }
 
       if (uiState.canCompose) {
         AttachmentDraftStrip(
           state = attachmentState,
           strings = attachmentStrings,
+          enabled = !uiState.isSending,
+          onEdit = { editors.imageId = it },
         )
       }
 
@@ -1229,6 +1203,7 @@ private fun CommodoreConversationBody(
       val atTotalFull = uiState.draftDocument.chips.size >= MAX_COMMODORE_REFERENCES ||
         uiState.draftDocument.entityCount >= MAX_COMMODORE_ENTITY_REFERENCES
       ReferenceComposer(
+        imageInput = attachmentState.takeUnless { uiState.isSending },
         document = uiState.draftDocument,
         candidates = referenceCandidates,
         onEdit = controller::onDraftDocumentChanged,
@@ -1253,7 +1228,6 @@ private fun CommodoreConversationBody(
           strings.referenceLimitNote(MAX_COMMODORE_REFERENCES, MAX_COMMODORE_ENTITY_REFERENCES)
         } else null,
         atSectionsProvider = { query ->
-          val hasClip = clipboard.getText()?.text?.isNotBlank() == true
           buildCommodoreAtDeckSections(
             query = query,
             document = uiState.draftDocument,
@@ -1267,9 +1241,9 @@ private fun CommodoreConversationBody(
             canAttachImage = canAttachMore,
             onAttachImage = {
               controller.onDraftDocumentChanged(uiState.draftDocument.clearToken())
-              launchImagePicker()
+              launchImagePicker(ImageSource.Photos)
             },
-            canPasteQuote = hasClip,
+            canPasteQuote = true,
             onPasteQuote = {
               controller.onDraftDocumentChanged(uiState.draftDocument.clearToken())
               pasteClipboardQuote()
@@ -1358,15 +1332,7 @@ private fun CommodoreConversationBody(
                 onDismissRequest = { moreMenuOpen = false },
                 properties = PopupProperties(focusable = false),
               ) {
-                DropdownMenuItem(
-                  text = { Text(strings.menuAttachImage) },
-                  leadingIcon = { Icon(Icons.Outlined.Image, null, Modifier.size(18.dp)) },
-                  enabled = canAttachMore,
-                  onClick = {
-                    moreMenuOpen = false
-                    launchImagePicker()
-                  },
-                )
+                ImageMenuItems(attachmentState, attachmentStrings, launchImagePicker) { moreMenuOpen = false }
                 DropdownMenuItem(
                   text = { Text(strings.menuInsertMention) },
                   leadingIcon = { Icon(Icons.Outlined.AlternateEmail, null, Modifier.size(18.dp)) },
@@ -1375,16 +1341,7 @@ private fun CommodoreConversationBody(
                     triggerAtNonce += 1L
                   },
                 )
-                if (clipboard.getText()?.text?.isNotBlank() == true) {
-                  DropdownMenuItem(
-                    text = { Text(strings.menuPasteQuote) },
-                    leadingIcon = { Icon(Icons.Outlined.FormatQuote, null, Modifier.size(18.dp)) },
-                    onClick = {
-                      moreMenuOpen = false
-                      pasteClipboardQuote()
-                    },
-                  )
-                }
+                PasteQuoteItem(strings.isKo, controller::addQuote) { moreMenuOpen = false }
                 DropdownMenuItem(
                   text = { Text(strings.menuClearHistory, color = MaterialTheme.colorScheme.error) },
                   leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error) },
@@ -1462,6 +1419,8 @@ private fun CommodoreConversationBody(
         },
       )
     }
+
+    if (uiState.canCompose) editors.Overlay(attachmentState, attachmentStrings, uiState.quotes, controller::setQuotes)
 
     if (uiState.isConfirmingClearHistory) {
       AlertDialog(
@@ -1637,52 +1596,7 @@ internal fun MessageBubbleRow(
             )
           }
 
-          if (item.isHuman && item.quotes.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              for (quote in item.quotes) {
-                Surface(
-                  color = inkColor.copy(alpha = 0.08f),
-                  shape = RoundedCornerShape(10.dp),
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  ) {
-                    Box(
-                      Modifier
-                        .width(2.5.dp)
-                        .height(30.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(inkColor.copy(alpha = 0.45f)),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                      Text(
-                        text = quote.sourceLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = inkColor.copy(alpha = 0.75f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                      Text(
-                        text = quote.excerpt,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = inkColor.copy(alpha = 0.9f),
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                      if (!quote.note.isNullOrBlank()) {
-                        Text(
-                          text = quote.note,
-                          style = MaterialTheme.typography.labelSmall,
-                          color = inkColor.copy(alpha = 0.75f),
-                        )
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
+          if (item.isHuman) SentQuotes(item.quotes, strings.isKo)
         if (!item.isHuman && item.reportObjectives.isNotEmpty()) {
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2373,70 +2287,6 @@ private fun ConversationRetryBand(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
           ) {
             Text(strings.skipFailed, style = MaterialTheme.typography.labelMedium)
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun ConversationQuoteTray(
-  quotes: List<ConversationQuote>,
-  accent: ConversationAccent,
-  strings: ConversationStrings,
-  onRemove: (String) -> Unit,
-) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .horizontalScroll(rememberScrollState()),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    for (quote in quotes) {
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-      ) {
-        Row(
-          modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Box(
-            Modifier
-              .width(3.dp)
-              .height(26.dp)
-              .clip(RoundedCornerShape(2.dp))
-              .background(accent.button),
-          )
-          Column(modifier = Modifier.widthIn(max = 200.dp)) {
-            Text(
-              text = quote.sourceLabel,
-              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = quote.excerpt,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-          IconButton(
-            onClick = { onRemove(quote.id) },
-            modifier = Modifier.size(28.dp),
-          ) {
-            Icon(
-              Icons.Outlined.Close,
-              contentDescription = strings.removeQuote,
-              modifier = Modifier.size(16.dp),
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
           }
         }
       }

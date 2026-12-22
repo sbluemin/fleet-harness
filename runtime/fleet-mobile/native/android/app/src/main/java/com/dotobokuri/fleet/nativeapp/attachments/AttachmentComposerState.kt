@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -14,7 +15,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Owns composer draft attachments on Android: validation, 15-image / 8 MiB budget enforcement,
@@ -25,6 +25,8 @@ class AttachmentComposerState(
   val limits: AttachmentLimits = AttachmentLimits.Default,
   transport: AttachmentTransport? = null,
   private val strings: AttachmentStrings = AttachmentStrings(),
+  // Editable composers keep originals local until the user chooses to send.
+  private val uploadOnAdd: Boolean = true,
 ) {
   private data class ActiveUpload(
     val attemptId: Long,
@@ -88,10 +90,16 @@ class AttachmentComposerState(
    * Reads picked Android content URIs off the main thread with a bounded stream cap to avoid OOM,
    * then validates and appends them.
    */
-  fun addContentUris(context: Context, uris: List<Uri>) {
-    if (uris.isEmpty()) return
+  fun addContentUris(context: Context, uris: List<Uri>) = addContentUris(context, uris, null)
+
+  internal fun addContentUris(context: Context, uris: List<Uri>, capture: File?) {
+    if (uris.isEmpty()) {
+      capture?.delete()
+      return
+    }
     val slots = remainingSlots
     if (slots <= 0) {
+      capture?.delete()
       _errorMessage.value = strings.errorMessage(
         AttachmentValidationError.CountLimitExceeded(limits.maxCount),
       )
@@ -102,34 +110,35 @@ class AttachmentComposerState(
     val appContext = context.applicationContext
     val maxReadBytes = AttachmentLimits.MAX_PICKER_INPUT_BYTES
     val expectedGen = pickerGeneration.get()
-    scope.launch {
-      val loaded = withContext(Dispatchers.IO) {
-        boundedUris.mapNotNull { uri ->
-          val bytes = readBoundedBytes(appContext, uri, maxReadBytes)
-          if (bytes == null) null else bytes to queryDisplayName(appContext, uri)
+    scope.launch(Dispatchers.IO) {
+      // Keep at most one raw picker stream in memory alongside the accepted draft.
+      var failure: String? = null
+      for (uri in boundedUris) {
+        if (pickerGeneration.get() != expectedGen) return@launch
+        val bytes = readBoundedBytes(appContext, uri, maxReadBytes)
+        if (bytes == null) {
+          failure = if (strings.isKo) "이미지를 읽을 수 없거나 파일이 너무 커요."
+            else "The image is unreadable or too large."
+          continue
+        }
+        addRawImagesInternal(listOf(bytes to queryDisplayName(appContext, uri)), expectedGen)
+        _errorMessage.value?.let { failure = it }
+      }
+      synchronized(stateLock) {
+        if (pickerGeneration.get() == expectedGen) {
+          if (exceededCount) failure = strings.errorMessage(AttachmentValidationError.CountLimitExceeded(limits.maxCount))
+          if (failure != null) _errorMessage.value = failure
         }
       }
-      if (loaded.isEmpty()) {
-        synchronized(stateLock) {
-          if (pickerGeneration.get() == expectedGen) {
-            _errorMessage.value = strings.errorMessage(
-              AttachmentValidationError.ByteBudgetExceeded(limits.maxTotalBytes),
-            )
-          }
-        }
-      } else {
-        addRawImagesInternal(loaded, expectedPickerGeneration = expectedGen, exceededCount = exceededCount)
-      }
-    }
+    }.invokeOnCompletion { capture?.delete() }
   }
 
   fun addRawImages(images: List<Pair<ByteArray, String?>>): List<AttachmentDraftItem> =
-    addRawImagesInternal(images, expectedPickerGeneration = null, exceededCount = false)
+    addRawImagesInternal(images, expectedPickerGeneration = null)
 
   private fun addRawImagesInternal(
     images: List<Pair<ByteArray, String?>>,
     expectedPickerGeneration: Long?,
-    exceededCount: Boolean,
   ): List<AttachmentDraftItem> {
     if (images.isEmpty()) return emptyList()
 
@@ -160,7 +169,7 @@ class AttachmentComposerState(
       }
       _errorMessage.value = null
       val current = _items.value.toMutableList()
-      val activeTransport = transport
+      val activeTransport = transport.takeIf { uploadOnAdd }
       var firstError: AttachmentValidationError? = null
       var runningCount = current.size
       var runningBytes = current.sumOf { it.byteCount }
@@ -201,18 +210,51 @@ class AttachmentComposerState(
           }
         }
       }
-      val effectiveError = firstError ?: if (exceededCount) {
-        AttachmentValidationError.CountLimitExceeded(limits.maxCount)
-      } else {
-        null
-      }
-      if (effectiveError != null) {
-        _errorMessage.value = strings.errorMessage(effectiveError)
-      }
+      firstError?.let { _errorMessage.value = strings.errorMessage(it) }
     }
 
     toStart.forEach { it.start() }
     return added
+  }
+
+  /** Replace in place with a fresh local identity so late receipts cannot clear an edited image. */
+  internal fun replaceImage(id: String, flattened: ByteArray?): Boolean {
+    val old: AttachmentDraftItem
+    val previous: Deferred<String>?
+    val active: AttachmentTransport?
+    val next: Deferred<String>?
+    synchronized(stateLock) {
+      val current = _items.value.toMutableList()
+      val index = current.indexOfFirst { it.id == id }
+      if (index < 0) return false
+      old = current[index]
+      val source = old.original ?: old.copy(state = AttachmentUploadState.Ready)
+      val bytes = flattened ?: source.bytes
+      val format = AttachmentWire.sniffImageFormat(bytes)
+      if (format == null || bytes.size > limits.maxSingleImageBytes ||
+        totalBytes - old.byteCount + bytes.size > limits.maxTotalBytes) {
+        reportError(strings.errorMessage(if (format == null) AttachmentValidationError.UnsupportedFormat
+          else AttachmentValidationError.ByteBudgetExceeded(limits.maxTotalBytes)))
+        return false
+      }
+      active = transport
+      val upload = active.takeIf { uploadOnAdd }
+      val item = AttachmentDraftItem(
+        bytes = bytes, format = format,
+        fileName = if (flattened == null) source.fileName else "edited.${format.extension}",
+        state = if (upload == null) AttachmentUploadState.Ready else AttachmentUploadState.Uploading,
+        original = if (flattened == null) null else source,
+      )
+      previous = uploadJobs.remove(old.id)?.deferred
+      current[index] = item
+      _items.value = current
+      _errorMessage.value = null
+      next = upload?.let { registerUploadLocked(item, it).deferred }
+    }
+    previous?.cancel()
+    old.uploadedId?.let { stale -> scope.launch(Dispatchers.IO) { runCatching { active?.discardAttachment(stale) } } }
+    next?.start()
+    return true
   }
 
   fun remove(id: String) {

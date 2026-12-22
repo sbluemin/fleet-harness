@@ -3,7 +3,7 @@ package com.dotobokuri.fleet.nativeapp.attachments
 import java.util.Locale
 
 class AttachmentStrings(locale: Locale? = null) {
-  private val isKo: Boolean = (locale ?: Locale.getDefault()).language.lowercase(Locale.ROOT) == "ko"
+  internal val isKo: Boolean = (locale ?: Locale.getDefault()).language.lowercase(Locale.ROOT) == "ko"
 
   val addImageLabel: String get() = if (isKo) "이미지 첨부" else "Attach images"
   val removeImageLabel: String get() = if (isKo) "첨부 제거" else "Remove attachment"

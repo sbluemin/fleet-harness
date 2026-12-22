@@ -350,21 +350,10 @@ private fun ConnectedHome(
   val tfPickCoordinator = remember {
     com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator()
   }
-  // The room's photo picker is a trip, not leaving: the roster keeps its live socket (RosterWindow).
-  val tfPickerTrip = com.dotobokuri.fleet.nativeapp.attachments.LocalSystemPickerTrip.current
-  val tfMultiPicker = androidx.activity.compose.rememberLauncherForActivityResult(
-    contract = androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(
-      maxItems = com.dotobokuri.fleet.nativeapp.attachments.AttachmentLimits.MAX_COMMODORE_IMAGES,
-    ),
-  ) { uris ->
-    tfPickerTrip?.end()
-    tfPickCoordinator.onLauncherCallback(uris)
-  }
-  val tfSinglePicker = androidx.activity.compose.rememberLauncherForActivityResult(
-    contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
-  ) { uri ->
-    tfPickerTrip?.end()
-    tfPickCoordinator.onLauncherCallback(listOfNotNull(uri))
+  val pickerStrings = com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings(
+    com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale())
+  val launchRoomPicker = com.dotobokuri.fleet.nativeapp.attachments.rememberImageLauncher(pickerStrings) {
+    tfPickCoordinator.onLauncherCallback(it)
   }
   val taskForceState by key(taskForceConnection) { taskForceConnection.snapshot.collectAsState() }
   val taskForceRoom by key(taskForceConnection) { taskForceConnection.room.collectAsState() }
@@ -1027,46 +1016,20 @@ private fun ConnectedHome(
         taskForceState = if (taskForceActive) taskForceState else null,
         taskForceRoom = if (taskForceActive) taskForceRoom else null,
         taskForcePickCoordinator = tfPickCoordinator,
-        onLaunchTaskForcePicker = if (state.isReadOnly) null else launchPicker@{ roomId, remainingSlots ->
+        onLaunchTaskForcePicker = if (state.isReadOnly) null else launchPicker@{ roomId, remainingSlots, source ->
           if (!(taskForceActive && session.isValid && !state.isReadOnly && !state.managerVisible &&
             taskForceState.visit?.id == roomId && remainingSlots > 0 && !tfPickCoordinator.isLaunchInFlight)
           ) {
             return@launchPicker true
           }
-          val reqId = tfPickCoordinator.beginPick(
+          tfPickCoordinator.beginPick(
             sessionKey = session.sessionKey,
             consoleId = session.activeConsoleId,
             accountKey = session.accountKey,
             roomId = roomId,
           ) ?: return@launchPicker true
-          val request = androidx.activity.result.PickVisualMediaRequest(
-            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
-          )
-          tfPickerTrip?.begin()
-          try {
-            if (remainingSlots == 1) {
-              tfSinglePicker.launch(request)
-            } else {
-              tfMultiPicker.launch(request)
-            }
-            true
-          } catch (e: kotlinx.coroutines.CancellationException) {
-            tfPickerTrip?.end()
-            tfPickCoordinator.onLaunchFailed(reqId)
-            throw e
-          } catch (_: android.content.ActivityNotFoundException) {
-            tfPickerTrip?.end()
-            tfPickCoordinator.onLaunchFailed(reqId)
-            false
-          } catch (_: SecurityException) {
-            tfPickerTrip?.end()
-            tfPickCoordinator.onLaunchFailed(reqId)
-            false
-          } catch (_: IllegalStateException) {
-            tfPickerTrip?.end()
-            tfPickCoordinator.onLaunchFailed(reqId)
-            false
-          }
+          launchRoomPicker(source, remainingSlots)
+          true
         },
         onOpenTaskForceById = if (state.isReadOnly) null else ::openTaskForceById,
         onCloseTaskForce = { visit ->

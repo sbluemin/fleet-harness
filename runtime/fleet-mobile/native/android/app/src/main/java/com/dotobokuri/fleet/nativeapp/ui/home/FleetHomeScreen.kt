@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import com.dotobokuri.fleet.nativeapp.attachments.ImageSource
 import androidx.activity.compose.PredictiveBackHandler
 import com.dotobokuri.fleet.nativeapp.admiral.*
 import androidx.compose.animation.AnimatedContent
@@ -258,7 +259,7 @@ internal fun FleetHomeScreen(
   taskForceState: TaskForceDirectoryState? = null,
   taskForceRoom: TaskForceRoomStore? = null,
   taskForcePickCoordinator: com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator? = null,
-  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int) -> Boolean)? = null,
+  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int, source: ImageSource) -> Boolean)? = null,
   onOpenTaskForceById: ((taskForceId: String, generation: UUID) -> Boolean)? = null,
   onCloseTaskForce: ((TaskForceVisit) -> Boolean)? = null,
   onRetryTaskForce: (() -> Unit)? = null,
@@ -1872,7 +1873,7 @@ private fun SplitHomeLayout(
   activeTaskForceVisit: TaskForceVisit?,
   taskForceRoom: TaskForceRoomStore?,
   taskForcePickCoordinator: com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator? = null,
-  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int) -> Boolean)? = null,
+  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int, source: ImageSource) -> Boolean)? = null,
   taskForceUnavailable: Boolean,
   taskForceFailed: Boolean,
   avatarLooks: Map<String, AvatarLook>,
