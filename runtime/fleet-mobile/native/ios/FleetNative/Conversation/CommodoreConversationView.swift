@@ -248,8 +248,8 @@ struct CommodoreConversationView: View {
   var ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil
   /// Optional metadata resolver for `objective:<id>` link destination previews.
   var resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)? = nil
-  /// Every owner's board, read when `@` lists objectives.
-  var objectivesByOwner: (@MainActor () -> [String: [ObjectiveItem]])? = nil
+  /// Every owner's board: the objectives behind `@` and the reviews this Commodore handed over.
+  var objectiveStore: ObjectiveBrowserStore? = nil
 
   var body: some View {
     if session.isValid && session.activeConsoleId == consoleId {
@@ -266,7 +266,7 @@ struct CommodoreConversationView: View {
         ownerRequest: ownerRequest,
         ownerObjectiveIds: ownerObjectiveIds,
         resolveObjective: resolveObjective,
-        objectivesByOwner: objectivesByOwner
+        objectiveStore: objectiveStore
       )
       .id([consoleId, session.accountKey, commodoreId, session.sessionKey])
     }
@@ -286,7 +286,7 @@ private struct ConversationBody: View {
   let ownerRequest: Binding<OwnerConversationRequest?>
   let ownerObjectiveIds: (@MainActor () -> Set<String>)?
   let resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)?
-  let objectivesByOwner: (@MainActor () -> [String: [ObjectiveItem]])?
+  let objectiveStore: ObjectiveBrowserStore?
   @Environment(\.commodoreDetailAvatarBook) private var loadedAvatarBook
   @Environment(\.locale) private var locale
   @State private var chatFile: ChatFileSelection?
@@ -309,9 +309,6 @@ private struct ConversationBody: View {
   @State private var isVisible: Bool = false
   @State private var viewportHeight: CGFloat = 0
   @State private var restoringRow: (id: String, offset: CGFloat)?
-  @State private var lastFocusedAsk: String?
-  @State private var attentionItems: [AttentionItemState] = []
-  @State private var attentionAccess: AttentionAccess? = nil
 
   private static let bottomAnchorId = "__conversation_bottom_anchor__"
   private static let bottomThreshold: CGFloat = 32.0
@@ -330,7 +327,7 @@ private struct ConversationBody: View {
     ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil),
     ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil,
     resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)? = nil,
-    objectivesByOwner: (@MainActor () -> [String: [ObjectiveItem]])? = nil
+    objectiveStore: ObjectiveBrowserStore? = nil
   ) {
     self.session = session
     self.consoleId = consoleId
@@ -344,9 +341,7 @@ private struct ConversationBody: View {
     self.ownerRequest = ownerRequest
     self.ownerObjectiveIds = ownerObjectiveIds
     self.resolveObjective = resolveObjective
-    self.objectivesByOwner = objectivesByOwner
-    _attentionItems = State(initialValue: attentionStore?.items ?? [])
-    _attentionAccess = State(initialValue: attentionStore?.access)
+    self.objectiveStore = objectiveStore
     let scope = ConversationScopeKey(consoleKey: session.activeConsoleId, accountKey: session.accountKey,
                                     commodoreId: commodoreId)
     let drafts = ConversationMemoryStore.shared
@@ -440,7 +435,7 @@ private struct ConversationBody: View {
   private var roster: [CommodoreSummary] { chatFiles?.session === session ? chatFiles?.roster ?? [] : [] }
   private var referenceCatalog: ConversationReferenceCatalog {
     ConversationReferenceCatalog(ownerId: viewModel.scopeKey.commodoreId, roster: roster,
-                                 objectives: objectivesByOwner?() ?? [:])
+                                 objectives: objectiveStore?.objectivesByCommodore ?? [:])
   }
 
   private var openObjectiveAction: (@MainActor (String) -> Void)? {
@@ -464,58 +459,6 @@ private struct ConversationBody: View {
   }
   private var effectiveFocusedAskId: String? {
     explicitFocusedAskId ?? envFocusedAskId
-  }
-
-  private var ownerQuestionItems: [AttentionItemState] {
-    let ownerId = viewModel.scopeKey.commodoreId
-    guard let attentionStore, attentionStore.isSessionValid, session.isValid,
-          attentionStore.scope?.sessionKey == session.sessionKey, session.conversationEvents.isReady else { return [] }
-    let matching = attentionItems.filter { item in
-      item.selection.request.kind == .ask
-        && item.selection.request.ownerId == ownerId
-        && item.selection.scope.consoleId == session.activeConsoleId
-        && item.selection.scope.accountKey == session.accountKey
-        && item.selection.scope.sessionKey == session.sessionKey
-    }
-    guard let focused = effectiveFocusedAskId else { return matching }
-    return matching.sorted { lhs, rhs in
-      let lFocus = lhs.selection.request.id == focused
-      let rFocus = rhs.selection.request.id == focused
-      if lFocus != rFocus { return lFocus }
-      return false
-    }
-  }
-
-  private func questionCardState(for item: AttentionItemState) -> AttentionCardState {
-    let isBusy = item.phase == .submitting || item.phase == .reconciling || item.phase == .conflicted
-    let readOnly = !canSend || session.accessGrade != .full || attentionAccess != .full
-    let status: String?
-    switch item.phase {
-    case .reconciling:
-      status = resolvedLanguage == .ko ? "상태 대조 중..." : "Reconciling..."
-    case .conflicted:
-      status = resolvedLanguage == .ko ? "상태 확인 중..." : "Checking latest state..."
-    case .expired:
-      status = resolvedLanguage == .ko ? "만료된 요청" : "Expired"
-    case .resolved:
-      status = resolvedLanguage == .ko ? "이미 종료된 질문" : "Already closed"
-    case .ready, .submitting:
-      status = nil
-    }
-    return AttentionCardState(
-      isSubmitting: isBusy,
-      isReadOnly: readOnly,
-      statusMessage: status,
-      objectiveTitle: attentionProjection?.titleFor(item.selection.request)
-    )
-  }
-
-  private var attentionItemsPublisher: AnyPublisher<[AttentionItemState], Never> {
-    attentionStore?.$items.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
-  }
-
-  private var attentionAccessPublisher: AnyPublisher<AttentionAccess?, Never> {
-    attentionStore?.$access.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
   }
 
   private var resolvedLanguage: ConversationLanguage { .resolved(from: locale) }
@@ -581,27 +524,6 @@ private struct ConversationBody: View {
                 }
               }
 
-              if showHistory && !ownerQuestionItems.isEmpty {
-                let askStrings = AttentionStrings(isKorean: resolvedLanguage == .ko)
-                ForEach(ownerQuestionItems, id: \.selection) { item in
-                  AttentionQuestionCardView(
-                    selection: item.selection,
-                    cardState: questionCardState(for: item),
-                    strings: askStrings,
-                    onDecision: { selection, decision in
-                      guard let attentionStore, showHistory, session.isValid, session.accessGrade == .full,
-                            attentionStore.scope == selection.scope, attentionStore.access == .full,
-                            selection.request.ownerId == viewModel.scopeKey.commodoreId else { return }
-                      Task { @MainActor in
-                        guard showHistory, session.isValid, session.conversationEvents.isReady else { return }
-                        _ = await attentionStore.submit(selection, decision: decision)
-                      }
-                    }
-                  )
-                  .id(item.selection)
-                }
-              }
-
               // Scrolling to the end includes this gap, so the last row rests above the fade.
               Color.clear
                 .frame(height: 18)
@@ -621,15 +543,6 @@ private struct ConversationBody: View {
             }
           })
           .onAppear { viewportHeight = viewportGeo.size.height }
-          .task(id: showHistory ? ownerQuestionItems.first(where: { $0.selection.request.id == effectiveFocusedAskId })?.selection : nil) {
-            guard showHistory, let requested = effectiveFocusedAskId, requested != lastFocusedAsk,
-                  let target = ownerQuestionItems.first(where: { $0.selection.request.id == requested }) else { return }
-            await Task.yield()
-            guard !Task.isCancelled, showHistory, session.isValid else { return }
-            lastFocusedAsk = requested
-            viewModel.interruptInitialBottom()
-            proxy.scrollTo(target.selection, anchor: .top)
-          }
           .onChange(of: viewportGeo.size.height) { _, h in
             viewportHeight = h
             if viewModel.isFollowingBottom && !viewModel.rows.isEmpty {
@@ -727,6 +640,16 @@ private struct ConversationBody: View {
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
           }
 
+          if showHistory, canSend, let attentionProjection, let attentionStore, attentionStore.isSessionValid,
+             attentionStore.scope?.sessionKey == session.sessionKey {
+            ConversationDecisionBar(
+              ownerId: viewModel.scopeKey.commodoreId, projection: attentionProjection, attentionStore: attentionStore,
+              objectiveStore: objectiveStore, requestedAskId: effectiveFocusedAskId, cardSpace: viewportHeight,
+              avatarBook: avatarBook, strings: viewModel.strings, onOpenObjective: openObjectiveAction
+            )
+            .frame(maxWidth: columnMaxWidth)
+          }
+
           ConversationComposerView(
             viewModel: viewModel, host: host, attachments: attachmentStore, editor: editor,
             accent: accent, showHistory: showHistory, catalog: referenceCatalog, avatarBook: avatarBook,
@@ -785,17 +708,7 @@ private struct ConversationBody: View {
     .onChange(of: viewModel.composerFocus) { _, _ in editor.focusAtEnd() }
     .onAppear {
       isVisible = true
-      if let attentionStore {
-        attentionItems = attentionStore.items
-        attentionAccess = attentionStore.access
-      }
       syncHostState()
-    }
-    .onReceive(attentionItemsPublisher) { items in
-      attentionItems = items
-    }
-    .onReceive(attentionAccessPublisher) { access in
-      attentionAccess = access
     }
     .onDisappear {
       isVisible = false

@@ -321,7 +321,7 @@ private struct CommodoreConversationLinkHost: View {
             archiveData: nil
           )
         },
-        objectivesByOwner: { objectiveStore?.objectivesByCommodore ?? [:] }
+        objectiveStore: objectiveStore
       )
     }
   }
@@ -365,7 +365,7 @@ private struct ObservedArchiveConversationLinkHost: View {
           archiveData: archiveData
         )
       },
-      objectivesByOwner: { objectiveStore?.objectivesByCommodore ?? [:] }
+      objectiveStore: objectiveStore
     )
   }
 }

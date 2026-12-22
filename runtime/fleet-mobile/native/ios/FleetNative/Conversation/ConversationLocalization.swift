@@ -130,6 +130,13 @@ struct ConversationStrings: Sendable {
     ].compactMap { $0 }.joined(separator: " · ")
     return ko ? "읽은 미디어 · \(parts)" : "Media read · \(parts)"
   }
+  var openObjective: String { ko ? "목표 열기" : "Open objective" }
+  var decisionKind: String { ko ? "승인" : "Approval" }
+  var previousDecision: String { ko ? "이전 결정" : "Previous decision" }
+  var nextDecision: String { ko ? "다음 결정" : "Next decision" }
+  var collapseDecision: String { ko ? "접기" : "Collapse" }
+  var decisionExpanded: String { ko ? "펼쳐짐" : "Expanded" }
+  var decisionCollapsed: String { ko ? "접힘" : "Collapsed" }
   var openLabel: String { ko ? "열기" : "Open" }
   var questionTitle: String { ko ? "사람에게 물음" : "Asked you" }
   var answerTitle: String { ko ? "사람이 답함" : "You answered" }
