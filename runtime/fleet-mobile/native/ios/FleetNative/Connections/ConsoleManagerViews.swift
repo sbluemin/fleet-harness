@@ -280,7 +280,7 @@ struct ConsoleActionsSheet: View {
           onDismiss()
         }
       } message: {
-        Text(strings.forgetConfirmBody(name: console.label))
+        Text(strings.forgetConfirmBody(name: console.label, isActive: isActive))
       }
     }
   }

@@ -306,12 +306,25 @@ struct CommodoreLookHero: View {
           activity: nil, size: size
         ))
         .id("\(base)-\(tone ?? "")")
-        Picker(strings.preview, selection: $preview) {
-          ForEach(CommodoreLookStrings.previewStates, id: \.self) { state in
-            Text(strings.state(state)).tag(state)
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 6) {
+            ForEach(CommodoreLookStrings.previewStates, id: \.self) { state in
+              Button { preview = state } label: {
+                Text(strings.state(state))
+                  .fleetFont(.subheadline, weight: .medium)
+                  .fixedSize()
+                  .padding(.horizontal, 12)
+                  .padding(.vertical, 8)
+                  .background(preview == state ? Color.accentColor.opacity(0.16) : FleetPalette.capsule, in: Capsule())
+                  .frame(minHeight: 44)
+              }
+              .buttonStyle(.plain)
+              .accessibilityAddTraits(preview == state ? .isSelected : [])
+            }
           }
         }
-        .pickerStyle(.segmented)
+        .scrollBounceBehavior(.basedOnSize)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(strings.preview)
         .accessibilityIdentifier("commodoreLookPreview")
         Text(strings.baseName(base, spec: spec))

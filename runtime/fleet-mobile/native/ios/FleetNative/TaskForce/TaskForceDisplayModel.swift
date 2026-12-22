@@ -12,7 +12,7 @@ func isCountableTaskforceReply(_ entry: TaskForceEntry) -> Bool {
 func replySourceSeq(_ entry: TaskForceEntry) -> Int? { entry.replyTo ?? entry.respondingTo }
 
 func extractTaskforceExcerpt(_ text: String, maxChars: Int = 42) -> String {
-  for line in text.split(whereSeparator: \.isNewline) {
+  for line in ConversationQuoteCodec.preview(text).split(whereSeparator: \.isNewline) {
     let clean = String(line)
       .replacingOccurrences(of: #"^\s*(?:>\s?|#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)"#, with: "", options: .regularExpression)
       .replacingOccurrences(of: #"[*`~_]"#, with: "", options: .regularExpression)

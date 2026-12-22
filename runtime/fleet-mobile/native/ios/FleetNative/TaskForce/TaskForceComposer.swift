@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 
 struct TaskForceComposerView: View {
@@ -14,7 +13,12 @@ struct TaskForceComposerView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @State private var expandFailedOriginal = false
-  @State private var pickedPhotoItems: [PhotosPickerItem] = []
+  private var shared: ConversationStrings { ConversationStrings(language: strings.isKorean ? .ko : .en) }
+  private var slots: Int { max(0, AttachmentLimits.default.maxCount - viewModel.draftImages.count) }
+  @State private var noText = false
+  @State private var pickingImage = false
+  @State private var preview: AttachmentDraftItem?
+  private var attachmentStrings: AttachmentStrings { AttachmentStrings(isKorean: strings.isKorean) }
   @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 16
   @Environment(\.fleetFontScale) private var fleetFontScale
 
@@ -108,6 +112,7 @@ struct TaskForceComposerView: View {
         .fleetFont(.footnote, weight: .medium)
       }
       if expandFailedOriginal {
+        ConversationQuoteList(quotes: failed.content.quotes, strings: shared, ink: FleetPalette.text)
         Text(verbatim: failed.text)
           .fleetFont(.footnote).textSelection(.enabled).padding(8)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -133,6 +138,9 @@ struct TaskForceComposerView: View {
 
   private var inputRow: some View {
     VStack(alignment: .leading, spacing: 6) {
+      ConversationQuoteTray(quotes: viewModel.quotes, strings: shared, save: {
+        viewModel.quotes.editQuote(id: $0, kind: $1, note: $2)
+      }, remove: { id in viewModel.quotes.removeAll { $0.id == id } })
       if let imgErr = viewModel.imageError, !imgErr.isEmpty {
         Text(imgErr)
           .fleetFont(.caption1)
@@ -145,12 +153,15 @@ struct TaskForceComposerView: View {
           HStack(spacing: 8) {
             ForEach(viewModel.draftImages) { item in
               ZStack(alignment: .topTrailing) {
-                if let uiImage = UIImage(data: item.data) {
+                if let uiImage = AttachmentWire.decodeDownsampledImage(from: item.data, maxPixelSize: 240) {
                   Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()
                     .frame(width: 56, height: 56)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .onTapGesture { preview = item }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(attachmentStrings.imagePreviewTitle)
                 } else {
                   RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(FleetPalette.panel)
@@ -175,27 +186,28 @@ struct TaskForceComposerView: View {
         .accessibilityIdentifier("taskforceDraftImagesStrip")
       }
 
-      let remaining = max(0, AttachmentLimits.default.maxCount - viewModel.draftImages.count)
-      let canAttach = viewModel.canSendPermission && remaining > 0
       let isArmed = viewModel.canSubmitDraft
 
       VStack(spacing: 0) {
         TaskforceComposerTray(viewModel: viewModel, strings: strings, name: disambiguatedName, jump: jumpToUnread)
         HStack(alignment: .bottom, spacing: 0) {
           if viewModel.canSendPermission {
-            PhotosPicker(
-              selection: $pickedPhotoItems,
-              maxSelectionCount: max(1, remaining),
-              matching: .images
-            ) {
-              Image(systemName: "photo.badge.plus")
+            Menu {
+              Button { pickingImage = true } label: { Label(shared.attachImage, systemImage: "photo") }
+                .disabled(slots == 0)
+              Button {
+                if let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                  viewModel.quotes.attach(ConversationQuote(excerpt: text, sourceLabel: shared.clipboardLabel))
+                } else { noText = true }
+              } label: { Label(shared.attachQuote, systemImage: "text.quote") }
+            } label: {
+              Image(systemName: "plus")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(canAttach ? Color.primary : Color.secondary.opacity(0.5))
+                .foregroundStyle(Color.primary)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .disabled(!canAttach)
-            .accessibilityLabel(AttachmentStrings(isKorean: FleetAppLanguage.isKorean).addImageLabel)
+            .accessibilityLabel(shared.composerMenuLabel)
             .accessibilityIdentifier("taskforceAttachButton")
           }
 
@@ -272,28 +284,12 @@ struct TaskForceComposerView: View {
       .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
       .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
     }
-    .onChange(of: pickedPhotoItems) { _, newItems in
-      guard !newItems.isEmpty else { return }
-      let itemsToLoad = newItems
-      let expectedRoomId = viewModel.roomId
-      pickedPhotoItems = []
-      Task {
-        var loaded: [(data: Data, fileName: String?)] = []
-        for item in itemsToLoad {
-          if let data = try? await item.loadTransferable(type: Data.self) {
-            loaded.append((data: data, fileName: nil))
-          }
-        }
-        await MainActor.run {
-          guard viewModel.roomId == expectedRoomId,
-                viewModel.isVisible,
-                !viewModel.isUnavailable else { return }
-          viewModel.addDraftImages(loaded)
-        }
-      }
-    }
-    .onChange(of: viewModel.roomId) { _, _ in
-      pickedPhotoItems = []
+    .alert(shared.nothingCopied, isPresented: $noText) { Button(strings.close) {} }
+    .modifier(AttachmentInput(isPresented: $pickingImage, slots: slots,
+                              strings: attachmentStrings, add: viewModel.addDraftImages))
+    .fullScreenCover(item: $preview) { item in
+      AttachmentDraftGallery(items: viewModel.draftImages, selected: item,
+                             strings: attachmentStrings, replace: viewModel.replaceDraftImage)
     }
   }
 }

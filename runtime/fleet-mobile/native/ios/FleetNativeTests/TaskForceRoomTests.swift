@@ -293,6 +293,7 @@ final class TaskForceRoomTests: XCTestCase {
 
     vm.supersedesSeq = 1
     vm.document = .message("@A check image", references: [.init(id: Self.cmA, name: "A", label: "A")])
+    vm.quotes.attach(ConversationQuote(kind: "question", excerpt: "진행", sourceLabel: "A", note: "일정은?"))
     let original = vm.document
     // First send fails: the complete draft remains available to retry.
     await vm.send()
@@ -301,6 +302,7 @@ final class TaskForceRoomTests: XCTestCase {
     XCTAssertEqual(vm.supersedesSeq, 1)
     XCTAssertEqual(vm.failedSend?.content.document, original)
     XCTAssertEqual(vm.failedSend?.content.images, vm.draftImages)
+    XCTAssertEqual(ConversationQuoteCodec.split(api.posts.last?.text ?? "").quotes.first?.note, "일정은?")
 
     // A stale visit cannot access the retained draft.
     current = false
@@ -313,6 +315,8 @@ final class TaskForceRoomTests: XCTestCase {
                                           store: store, isCurrent: { true })
     await reopened.load()
     XCTAssertEqual(reopened.draftImages.count, 1)
+    XCTAssertEqual(reopened.quotes.first?.kind, "question")
+    XCTAssertEqual(reopened.quotes.first?.note, "일정은?")
     XCTAssertEqual(reopened.document, original)
     XCTAssertEqual(reopened.supersedesSeq, 1)
     XCTAssertNotNil(reopened.failedSend)

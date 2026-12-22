@@ -56,7 +56,7 @@ struct ConnectionStrings: Sendable {
   }
 
   var currentBadge: String { isKorean ? "현재" : "Current" }
-  var readOnlyBadge: String { isKorean ? "모니터링" : "Monitoring" }
+  var readOnlyBadge: String { isKorean ? "읽기 전용" : "Read-only" }
   var fullAccessBadge: String { isKorean ? "전체 제어" : "Full control" }
 
   func accessGradeLabel(_ grade: ConsoleAccessGrade) -> String {
@@ -71,7 +71,7 @@ struct ConnectionStrings: Sendable {
   var manageConsole: String { isKorean ? "콘솔 관리" : "Manage console" }
   var switchHere: String { isKorean ? "이 콘솔로 전환" : "Switch to this console" }
   var closeConnection: String { isKorean ? "연결 닫기" : "Close connection" }
-  var reconnect: String { isKorean ? "다시 열기" : "Reopen" }
+  var reconnect: String { isKorean ? "다시 연결" : "Reconnect" }
   var repair: String { isKorean ? "다시 페어링" : "Re-pair" }
   var rename: String { isKorean ? "이름 바꾸기" : "Rename" }
   var renameLabel: String { isKorean ? "콘솔 이름" : "Console name" }
@@ -82,16 +82,21 @@ struct ConnectionStrings: Sendable {
     isKorean ? "\"\(name)\" 콘솔을 잊을까요?" : "Forget \"\(name)\"?"
   }
 
-  func forgetConfirmBody(name: String) -> String {
-    isKorean
+  func forgetConfirmBody(name: String, isActive: Bool) -> String {
+    if isActive {
+      return isKorean
+        ? "이 기기에서 \(name)을 잊으면 현재 연결이 즉시 끊겨요. Console은 계속 실행되고 서버의 기기 등록은 유지돼요."
+        : "Forgetting \(name) immediately disconnects this device. The Console keeps running and this device stays registered on the server."
+    }
+    return isKorean
       ? "이 기기에서 \(name) 연결을 지울까요? Console을 중지하거나 서버에서 페어링을 해제하지 않아요."
       : "Forget \(name) on this device? This does not stop the Console or revoke pairing on the server."
   }
 
   var closedHint: String {
     isKorean
-      ? "이 콘솔의 연결이 닫혀 있습니다. 다시 열기를 눌러 수동으로 연결하세요."
-      : "This console is closed. Tap Reopen to connect manually."
+      ? "이 콘솔의 연결이 닫혀 있습니다. ‘다시 연결’을 눌러 수동으로 연결하세요."
+      : "This console is closed. Tap Reconnect to connect manually."
   }
 
   var unpairedHint: String {
@@ -144,8 +149,8 @@ struct ConnectionStrings: Sendable {
 
   var sessionEndedMessage: String {
     isKorean
-      ? "콘솔 세션이 종료되어 연결을 닫았습니다. 다시 열기로 수동 연결할 수 있습니다."
-      : "The console session ended and was closed locally. Use Reopen to connect manually."
+      ? "콘솔 세션이 종료되어 연결을 닫았습니다. ‘다시 연결’을 눌러 연결하세요."
+      : "The console session ended and was closed locally. Use Reconnect to connect manually."
   }
 
   var unpairedErrorMessage: String {

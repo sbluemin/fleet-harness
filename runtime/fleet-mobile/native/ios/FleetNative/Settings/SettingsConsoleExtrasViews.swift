@@ -1851,81 +1851,201 @@ struct SettingsWhatsNewDetailView: View {
     SettingsStrings(language: resolvedLanguage)
   }
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      if let error = extrasStore.releaseNotesError {
-        HStack(spacing: 12) {
-          Text(error)
-            .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.coral)
-          Spacer(minLength: 0)
-          Button(strings.retry) {
-            Task { await extrasStore.loadReleaseNotes(locale: resolvedLanguage, force: true) }
-          }
-          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-        }
-        .padding(12)
-        .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-      }
+  @State private var language: ResolvedSettingsLanguage?
+  @State private var selection: String?
+  @State private var tab: ReleaseTab = .overview
 
-      if extrasStore.releaseNotesLoading && extrasStore.releaseNotes.isEmpty {
-        ExtrasCardGroup {
-          Text(strings.whatsNewLoading)
-            .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
+  private var locale: ResolvedSettingsLanguage { language ?? resolvedLanguage }
+  private var notes: [SettingsReleaseNote] { extrasStore.releaseNotes }
+  private var index: Int { notes.firstIndex { $0.id == selection } ?? 0 }
+  private var page: Int { index / 10 }
+  private var pages: Int { (notes.count + 9) / 10 }
+  private var ko: Bool { strings.isKorean }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack(spacing: 10) {
+        ForEach([ResolvedSettingsLanguage.en, .ko], id: \.self) { choice in
+          chip(choice == .en ? "EN" : "한국어", selected: locale == choice) {
+            if choice == locale { refresh() } else { language = choice }
+          }
         }
-      } else if extrasStore.releaseNotes.isEmpty {
-        ExtrasCardGroup {
-          Text(strings.whatsNewEmpty)
-            .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+        Spacer()
+        if extrasStore.releaseNotesLoading { ProgressView().controlSize(.small) }
+        Button(action: refresh) {
+          Label(ko ? "새로고침" : "Refresh", systemImage: "arrow.clockwise")
+            .labelStyle(.iconOnly).frame(width: 44, height: 44)
+        }
+        .disabled(extrasStore.releaseNotesLoading)
+      }
+      if extrasStore.releaseNotesError != nil {
+        banner(strings.whatsNewLoadFailed, color: FleetPalette.coral)
+      }
+      if notes.isEmpty {
+        if extrasStore.releaseNotesError == nil {
+          Text(extrasStore.releaseNotesLoading ? strings.whatsNewLoading : strings.whatsNewEmpty)
             .foregroundStyle(FleetPalette.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
         }
       } else {
-        ForEach(extrasStore.releaseNotes.prefix(10)) { note in
-          ExtrasCardGroup {
-            VStack(alignment: .leading, spacing: 10) {
-              HStack {
-                Text("v\(note.version)")
-                  .extrasFont(16, weight: .semibold, scale: appearanceStore.fontScale)
-                  .foregroundStyle(FleetPalette.text)
-                Spacer(minLength: 0)
-                if let date = note.date, !date.isEmpty {
-                  Text(date)
-                    .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
-                    .foregroundStyle(FleetPalette.secondary)
-                }
-              }
-              ForEach(note.sections) { section in
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(strings.releaseNoteHeading(section.heading))
-                    .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-                    .foregroundStyle(FleetPalette.secondary)
-                  ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .top, spacing: 6) {
-                      Text("•")
-                        .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
-                        .foregroundStyle(FleetPalette.secondary)
-                      Text(item)
-                        .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
-                        .foregroundStyle(FleetPalette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                  }
-                }
-              }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-          }
+        let note = notes[index]
+        versionControls(note)
+        productTabs(note)
+        if extrasStore.releaseNotesStale {
+          banner(ko ? "최신 소식이 아닐 수 있습니다." : "These release notes may be out of date.")
+        }
+        if extrasStore.releaseNotesLocale == "ko" && note.localizationFallback {
+          banner(ko ? "영어로 표시하고 있습니다. 한국어를 선택하면 번역을 다시 시도합니다."
+                    : "Showing English notes. Select 한국어 to retry the translation.")
+        }
+        if tab == .overview {
+          overview(note)
+        } else {
+          sections(note)
         }
       }
     }
-    .task(id: "\(extrasStore.sessionEpoch)-\(resolvedLanguage.rawValue)") {
-      await extrasStore.loadReleaseNotes(locale: resolvedLanguage, force: false)
+    .onChange(of: extrasStore.sessionEpoch) { _, _ in
+      language = nil
+      selection = nil
+      tab = .overview
+    }
+    .task(id: "\(extrasStore.sessionEpoch)-\(locale.rawValue)") {
+      guard !Task.isCancelled else { return }
+      await extrasStore.loadReleaseNotes(locale: locale)
+    }
+    .onChange(of: extrasStore.releaseNotes) { _, notes in
+      if let current = notes.first(where: { $0.id == selection }) ?? notes.first {
+        if current.id != selection || !current.tabs.contains(tab) { tab = .overview }
+        selection = current.id
+      }
+    }
+  }
+
+  private func refresh() {
+    Task { await extrasStore.loadReleaseNotes(locale: locale, force: true) }
+  }
+
+  private func select(_ id: String) {
+    selection = id
+    tab = .overview
+  }
+
+  private func versionLabel(_ note: SettingsReleaseNote) -> String {
+    note.version == "Unreleased" ? (ko ? "미출시" : "Unreleased") : "v\(note.version)"
+  }
+
+  private func versionControls(_ note: SettingsReleaseNote) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Menu {
+        Picker(strings.versionTitle, selection: Binding(get: { note.id }, set: select)) {
+          ForEach(notes.dropFirst(page * 10).prefix(10)) { option in
+            Text(versionLabel(option) + (option.date.map { " · \($0)" } ?? "")).tag(option.id)
+          }
+        }
+      } label: {
+        HStack {
+          Text(versionLabel(note)).fontWeight(.semibold)
+          Image(systemName: "chevron.down").font(.caption)
+          Spacer()
+          if let date = note.date { Text(date).font(.footnote).foregroundStyle(.secondary) }
+        }
+        .frame(minHeight: 44)
+      }
+      if pages > 1 {
+        HStack(spacing: 12) {
+          Button { select(notes[(page - 1) * 10].id) } label: {
+            Image(systemName: "chevron.left").frame(width: 44, height: 44)
+          }
+          .disabled(page == 0).accessibilityLabel(ko ? "더 새 버전" : "Newer versions")
+          Text("\(page + 1) / \(pages)").monospacedDigit()
+          Button { select(notes[(page + 1) * 10].id) } label: {
+            Image(systemName: "chevron.right").frame(width: 44, height: 44)
+          }
+          .disabled(page + 1 >= pages).accessibilityLabel(ko ? "더 옛 버전" : "Older versions")
+        }
+        .frame(maxWidth: .infinity)
+      }
+    }
+    .padding(.horizontal, 14)
+    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14))
+  }
+
+  private func productTabs(_ note: SettingsReleaseNote) -> some View {
+    ScrollViewReader { proxy in
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 6) {
+          ForEach(note.tabs, id: \.self) { choice in
+            chip(strings.releaseTab(choice), selected: choice == tab) { tab = choice }.id(choice)
+          }
+        }
+      }
+      .onChange(of: tab) { _, id in proxy.scrollTo(id, anchor: .center) }
+    }
+  }
+
+  private func chip(_ text: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(text).extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
+        .fixedSize().padding(.horizontal, 12).padding(.vertical, 8)
+        .foregroundStyle(selected ? FleetPalette.settingsAccent : FleetPalette.secondary)
+        .background(selected ? FleetPalette.settingsAccent.opacity(0.14) : FleetPalette.panel, in: Capsule())
+        .frame(minHeight: 44)
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func banner(_ text: String, color: Color = FleetPalette.warn) -> some View {
+    Text(text).extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+      .foregroundStyle(color).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+      .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+  }
+
+  private func overview(_ note: SettingsReleaseNote) -> some View {
+    ForEach(note.tabs.dropFirst(), id: \.self) { product in
+      let items = note.filteredSections(product).flatMap(\.items)
+      if let first = items.first {
+        Button { tab = product } label: {
+          ExtrasCardGroup {
+            VStack(alignment: .leading, spacing: 8) {
+              HStack {
+                Text(strings.releaseTab(product, summary: true))
+                  .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+                Spacer()
+                Text(ko ? "\(items.count)건" : "\(items.count) \(items.count == 1 ? "update" : "updates")")
+                  .font(.caption).foregroundStyle(FleetPalette.secondary)
+                Image(systemName: "chevron.right").font(.caption)
+              }
+              Text(verbatim: first.text)
+                .extrasFont(14, scale: appearanceStore.fontScale)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+          }
+        }
+        .buttonStyle(.plain)
+      }
+    }
+  }
+
+  private func sections(_ note: SettingsReleaseNote) -> some View {
+    let content = SettingsStrings(language: extrasStore.releaseNotesLocale == "ko" && !note.localizationFallback ? .ko : .en)
+    return ForEach(note.filteredSections(tab)) { section in
+      ExtrasCardGroup {
+        VStack(alignment: .leading, spacing: 10) {
+          Text(content.releaseNoteHeading(section.heading))
+            .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+          ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
+            HStack(alignment: .top, spacing: 6) {
+              Text("•").foregroundStyle(FleetPalette.secondary)
+              Text(verbatim: item.text).fixedSize(horizontal: false, vertical: true)
+            }
+            .extrasFont(14, scale: appearanceStore.fontScale)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+      }
     }
   }
 }
@@ -1962,10 +2082,26 @@ struct SettingsHelpDetailView: View {
           .padding(.vertical, 13)
         }
       }
+      ExtrasCardGroup {
+        helpLink(strings.isKorean ? "GitHub 저장소" : "GitHub repository", path: "")
+        extrasDivider
+        helpLink(strings.isKorean ? "최신 릴리스" : "Latest release", path: "/releases/latest")
+      }
       Text(strings.helpNote)
         .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
         .foregroundStyle(FleetPalette.secondary)
         .padding(.horizontal, 6)
+    }
+  }
+
+  private func helpLink(_ title: String, path: String) -> some View {
+    Link(destination: URL(string: "https://github.com/sbluemin/fleet-harness" + path)!) {
+      HStack {
+        Text(title).extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
+        Spacer()
+        Image(systemName: "arrow.up.right.square")
+      }
+      .padding(16)
     }
   }
 }
@@ -1982,47 +2118,81 @@ struct SettingsVersionDetailView: View {
     SettingsStrings(language: displayStore.resolvedLanguage(deviceLocaleIdentifier: deviceLocaleIdentifier))
   }
 
+  @State private var confirmation: ConsoleUpdateOffer?
+
+  @ViewBuilder
+  private var updateDetail: some View {
+    switch extrasStore.updateState {
+    case .running(let step):
+      Label(strings.updateDetail(step), systemImage: "arrow.triangle.2.circlepath")
+    case .waiting:
+      Label(strings.updateDetail("waiting"), systemImage: "wifi")
+    case .completed(let version):
+      Label(strings.isKorean ? "업데이트 완료 · v\(version)" : "Update verified · v\(version)", systemImage: "checkmark.circle")
+        .foregroundStyle(FleetPalette.positive)
+    case .failed(let reason):
+      Text(strings.updateDetail(reason)).foregroundStyle(FleetPalette.coral)
+    case .unconfirmed(let reason):
+      Text(strings.updateDetail(reason)).foregroundStyle(FleetPalette.warn)
+    case .idle:
+      if let error = extrasStore.updateCheckError {
+        Text(strings.updateDetail(error)).foregroundStyle(FleetPalette.coral)
+      } else if extrasStore.statusError != nil {
+        Text(strings.updateCheckFailed).foregroundStyle(FleetPalette.coral)
+      } else if let block = extrasStore.updateBlock {
+        Text(strings.updateDetail(block))
+      } else if extrasStore.effectiveUpdateAvailable, let latest = extrasStore.effectiveLatestVersion {
+        Text(strings.updateAvailableLabel(latest)).foregroundStyle(FleetPalette.settingsAccent)
+      } else if extrasStore.consoleStatus != nil {
+        Text(strings.upToDate)
+      }
+    }
+  }
+
+  private var buttonLabel: String {
+    if extrasStore.updateChecking { return strings.checkingUpdate }
+    if extrasStore.updateInFlight { return strings.isKorean ? "업데이트 중…" : "Updating…" }
+    if extrasStore.updateOffer != nil { return strings.isKorean ? "업데이트" : "Update" }
+    return strings.checkNow
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       ExtrasCardGroup {
-        versionRow(
-          label: strings.consoleVersionLabel,
-          value: extrasStore.consoleStatus.map { "v\($0.version)" } ?? "–"
-        )
+        if !extrasStore.isReadOnlySession {
+          versionRow(
+            label: strings.consoleVersionLabel,
+            value: extrasStore.consoleStatus.map { "v\($0.version)" } ?? "–"
+          )
+        }
         if let channel = extrasStore.consoleStatus?.channel {
           extrasDivider
           versionRow(label: strings.consoleChannelLabel, value: channel)
         }
         if let appVersion = extrasStore.mobileAppVersion {
-          extrasDivider
+          if !extrasStore.isReadOnlySession { extrasDivider }
           versionRow(label: strings.mobileAppVersionLabel, value: "v\(appVersion)")
         }
       }
 
       ExtrasCardGroup {
         VStack(alignment: .leading, spacing: 12) {
-          if let error = extrasStore.updateCheckError {
-            Text(error)
-              .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.coral)
-          } else if extrasStore.effectiveUpdateAvailable, let latest = extrasStore.effectiveLatestVersion {
-            Text(strings.updateAvailableLabel(latest))
-              .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.settingsAccent)
-          } else if extrasStore.updateCheckResult != nil || extrasStore.consoleStatus != nil {
-            Text(strings.upToDate)
-              .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.secondary)
-          }
+          updateDetail
+            .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
+            .fixedSize(horizontal: false, vertical: true)
 
           Button {
-            Task { await extrasStore.checkForUpdates() }
+            if let offer = extrasStore.updateOffer {
+              confirmation = offer
+            } else {
+              Task { await extrasStore.checkForUpdates() }
+            }
           } label: {
             HStack(spacing: 8) {
-              if extrasStore.updateChecking {
+              if extrasStore.updateChecking || extrasStore.updateInFlight {
                 ProgressView().controlSize(.small)
               }
-              Text(extrasStore.updateChecking ? strings.checkingUpdate : strings.checkNow)
+              Text(buttonLabel)
                 .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
             }
             .frame(maxWidth: .infinity)
@@ -2031,10 +2201,22 @@ struct SettingsVersionDetailView: View {
             .foregroundStyle(.white)
           }
           .buttonStyle(.plain)
-          .disabled(extrasStore.updateChecking)
+          .disabled(extrasStore.updateChecking || extrasStore.statusLoading || extrasStore.updateInFlight
+                    || extrasStore.updateBlock == "local_channel" || !extrasStore.canWrite)
         }
         .padding(16)
       }
+    }
+    .onChange(of: extrasStore.updateOffer) { _, next in
+      if confirmation != next { confirmation = nil }
+    }
+    .alert(item: $confirmation) { offer in
+      Alert(
+        title: Text(strings.updateConfirmation(wsl: offer.policy.installation == "desktop-wsl")),
+        message: Text("v\(offer.from) → v\(offer.target)"),
+        primaryButton: .destructive(Text(strings.updateApply)) { extrasStore.applyUpdate(offer) },
+        secondaryButton: .cancel(Text(strings.isKorean ? "취소" : "Cancel"))
+      )
     }
     .task(id: extrasStore.sessionEpoch) {
       await extrasStore.loadConsoleStatus(force: false)

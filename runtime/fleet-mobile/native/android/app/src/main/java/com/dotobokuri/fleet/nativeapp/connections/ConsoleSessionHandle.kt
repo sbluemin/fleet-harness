@@ -11,6 +11,7 @@ import com.dotobokuri.fleet.nativeapp.objectives.AgentWriteRoute
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFileRoute
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFileTransport
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuote
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
@@ -161,6 +162,7 @@ class ConsoleSessionHandle internal constructor(
   private val onUnauthorized: (Boolean) -> Unit,
   private val onAvatarBook: (Map<String, AvatarLook>) -> Unit = { },
 ) : AttachmentTransport, MarkdownImageLoader, ObjectiveFileTransport {
+  internal val commanderQuotes = java.util.concurrent.ConcurrentHashMap<String, List<ConversationQuote>>()
   private val lifetime = RequestLifetime()
   @Volatile private var credentials = cookies.toMap()
   override val isValid: Boolean get() = lifetime.isValid
@@ -179,6 +181,7 @@ class ConsoleSessionHandle internal constructor(
 
   internal fun invalidate() {
     lifetime.cancel()
+    commanderQuotes.clear()
     credentials = emptyMap()
   }
 

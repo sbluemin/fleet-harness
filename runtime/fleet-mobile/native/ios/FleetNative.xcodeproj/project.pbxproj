@@ -61,6 +61,7 @@
 		A60000000000000000000001 /* CommodoreConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000001 /* CommodoreConversationView.swift */; };
 		A60000000000000000000002 /* CommodoreConversationViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000002 /* CommodoreConversationViewModel.swift */; };
 		A60000000000000000000003 /* ConversationComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000003 /* ConversationComposerView.swift */; };
+		A72100000000000000000002 /* ConversationQuoteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B72100000000000000000002 /* ConversationQuoteViews.swift */; };
 		A5FB00000000000000000000 /* ConversationComposerDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FB00000000000000000000 /* ConversationComposerDeck.swift */; };
 		A5FB00000000000000000001 /* ConversationHostContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FB00000000000000000001 /* ConversationHostContext.swift */; };
 		A5FB00000000000000000002 /* ConversationHistoryCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FB00000000000000000002 /* ConversationHistoryCards.swift */; };
@@ -166,6 +167,8 @@
 		94380C47EAC80560A197E7F8 /* AttachmentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AB04EA285E881AA595A4BDB /* AttachmentModels.swift */; };
 		5E458F064CFEEA24D966DA0A /* AttachmentStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D68FE6E0A2F6B6D96A46FBF /* AttachmentStrings.swift */; };
 		F40344FA20F41C2CF3E163D3 /* AttachmentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BFA687037C7862C959F8B3E /* AttachmentViews.swift */; };
+		A72100000000000000000001 /* AttachmentInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = B72100000000000000000001 /* AttachmentInput.swift */; };
+		A72100000000000000000000 /* AttachmentEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B72100000000000000000000 /* AttachmentEditor.swift */; };
 		CA343A459BE22347B63583F2 /* AttachmentWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A202854EA5379F4BDFD5AFB /* AttachmentWire.swift */; };
 		B922D73871104FA43F801452 /* CommodoreMemoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D392D856FCBBE01D69787DC /* CommodoreMemoryStore.swift */; };
 		E08B9DBEDB0B705AB710AD39 /* CommodoreMemoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 545E589626338212A804BDF3 /* CommodoreMemoryView.swift */; };
@@ -181,6 +184,7 @@
 		1DC252B6F453B8B2B0D8D7AE /* RoutinesModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAF87A6FBC74BE67908E9012 /* RoutinesModels.swift */; };
 		23B982773ACC9B55E4365985 /* RoutinesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9382237A17C3ACBE54D180B /* RoutinesStore.swift */; };
 		4501CEF96F7DE58E3C3E1629 /* SettingsConsoleExtrasStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91A197ACC57E4CF3E64E8B62 /* SettingsConsoleExtrasStore.swift */; };
+		632BA850E219440CBDB2931B /* ConsoleUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 750A9ACA95B144CFB030FADD /* ConsoleUpdate.swift */; };
 		6771BCF27797E72AE547B3E5 /* SettingsConsoleExtrasViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB56C4ACA445D471C90CDF41 /* SettingsConsoleExtrasViews.swift */; };
 		7882CDE38808F83BF658C4F6 /* SettingsModelsSubViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC67D5BDB556E582DA1DEF52 /* SettingsModelsSubViews.swift */; };
 		4CA3A17E6CE1E0A3342914FF /* CommodoreToolsMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D79B3FF300C746323404D6C /* CommodoreToolsMenu.swift */; };
@@ -274,6 +278,7 @@
 		B60000000000000000000001 /* CommodoreConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreConversationView.swift; sourceTree = "<group>"; };
 		B60000000000000000000002 /* CommodoreConversationViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreConversationViewModel.swift; sourceTree = "<group>"; };
 		B60000000000000000000003 /* ConversationComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationComposerView.swift; sourceTree = "<group>"; };
+		B72100000000000000000002 /* ConversationQuoteViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationQuoteViews.swift; sourceTree = "<group>"; };
 		B5FB00000000000000000000 /* ConversationComposerDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationComposerDeck.swift; sourceTree = "<group>"; };
 		B5FB00000000000000000001 /* ConversationHostContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationHostContext.swift; sourceTree = "<group>"; };
 		B5FB00000000000000000002 /* ConversationHistoryCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationHistoryCards.swift; sourceTree = "<group>"; };
@@ -379,6 +384,8 @@
 		8AB04EA285E881AA595A4BDB /* AttachmentModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentModels.swift"; sourceTree = "<group>"; };
 		3D68FE6E0A2F6B6D96A46FBF /* AttachmentStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentStrings.swift"; sourceTree = "<group>"; };
 		3BFA687037C7862C959F8B3E /* AttachmentViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentViews.swift"; sourceTree = "<group>"; };
+		B72100000000000000000001 /* AttachmentInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentInput.swift"; sourceTree = "<group>"; };
+		B72100000000000000000000 /* AttachmentEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentEditor.swift"; sourceTree = "<group>"; };
 		0A202854EA5379F4BDFD5AFB /* AttachmentWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Attachments/AttachmentWire.swift"; sourceTree = "<group>"; };
 		0D392D856FCBBE01D69787DC /* CommodoreMemoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Memory/CommodoreMemoryStore.swift"; sourceTree = "<group>"; };
 		545E589626338212A804BDF3 /* CommodoreMemoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Memory/CommodoreMemoryView.swift"; sourceTree = "<group>"; };
@@ -394,6 +401,7 @@
 		FAF87A6FBC74BE67908E9012 /* RoutinesModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Routines/RoutinesModels.swift"; sourceTree = "<group>"; };
 		F9382237A17C3ACBE54D180B /* RoutinesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Routines/RoutinesStore.swift"; sourceTree = "<group>"; };
 		91A197ACC57E4CF3E64E8B62 /* SettingsConsoleExtrasStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Settings/SettingsConsoleExtrasStore.swift"; sourceTree = "<group>"; };
+		750A9ACA95B144CFB030FADD /* ConsoleUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Settings/ConsoleUpdate.swift"; sourceTree = "<group>"; };
 		AB56C4ACA445D471C90CDF41 /* SettingsConsoleExtrasViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Settings/SettingsConsoleExtrasViews.swift"; sourceTree = "<group>"; };
 		BC67D5BDB556E582DA1DEF52 /* SettingsModelsSubViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Settings/SettingsModelsSubViews.swift"; sourceTree = "<group>"; };
 		9D79B3FF300C746323404D6C /* CommodoreToolsMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreToolsMenu.swift"; sourceTree = "<group>"; };
@@ -462,6 +470,8 @@
 				8AB04EA285E881AA595A4BDB /* AttachmentModels.swift */,
 				3D68FE6E0A2F6B6D96A46FBF /* AttachmentStrings.swift */,
 				3BFA687037C7862C959F8B3E /* AttachmentViews.swift */,
+				B72100000000000000000001 /* AttachmentInput.swift */,
+				B72100000000000000000000 /* AttachmentEditor.swift */,
 				0A202854EA5379F4BDFD5AFB /* AttachmentWire.swift */,
 				0D392D856FCBBE01D69787DC /* CommodoreMemoryStore.swift */,
 				545E589626338212A804BDF3 /* CommodoreMemoryView.swift */,
@@ -477,6 +487,7 @@
 				FAF87A6FBC74BE67908E9012 /* RoutinesModels.swift */,
 				F9382237A17C3ACBE54D180B /* RoutinesStore.swift */,
 				91A197ACC57E4CF3E64E8B62 /* SettingsConsoleExtrasStore.swift */,
+				750A9ACA95B144CFB030FADD /* ConsoleUpdate.swift */,
 				AB56C4ACA445D471C90CDF41 /* SettingsConsoleExtrasViews.swift */,
 				BC67D5BDB556E582DA1DEF52 /* SettingsModelsSubViews.swift */,
 				9D79B3FF300C746323404D6C /* CommodoreToolsMenu.swift */,
@@ -715,6 +726,7 @@
 				B60000000000000000000001 /* CommodoreConversationView.swift */,
 				B60000000000000000000002 /* CommodoreConversationViewModel.swift */,
 				B60000000000000000000003 /* ConversationComposerView.swift */,
+				B72100000000000000000002 /* ConversationQuoteViews.swift */,
 				B5FB00000000000000000000 /* ConversationComposerDeck.swift */,
 				B5FB00000000000000000001 /* ConversationHostContext.swift */,
 				B5FB00000000000000000002 /* ConversationHistoryCards.swift */,
@@ -938,6 +950,8 @@
 				94380C47EAC80560A197E7F8 /* AttachmentModels.swift in Sources */,
 				5E458F064CFEEA24D966DA0A /* AttachmentStrings.swift in Sources */,
 				F40344FA20F41C2CF3E163D3 /* AttachmentViews.swift in Sources */,
+				A72100000000000000000001 /* AttachmentInput.swift in Sources */,
+				A72100000000000000000000 /* AttachmentEditor.swift in Sources */,
 				CA343A459BE22347B63583F2 /* AttachmentWire.swift in Sources */,
 				B922D73871104FA43F801452 /* CommodoreMemoryStore.swift in Sources */,
 				E08B9DBEDB0B705AB710AD39 /* CommodoreMemoryView.swift in Sources */,
@@ -953,6 +967,7 @@
 				1DC252B6F453B8B2B0D8D7AE /* RoutinesModels.swift in Sources */,
 				23B982773ACC9B55E4365985 /* RoutinesStore.swift in Sources */,
 				4501CEF96F7DE58E3C3E1629 /* SettingsConsoleExtrasStore.swift in Sources */,
+				632BA850E219440CBDB2931B /* ConsoleUpdate.swift in Sources */,
 				6771BCF27797E72AE547B3E5 /* SettingsConsoleExtrasViews.swift in Sources */,
 				7882CDE38808F83BF658C4F6 /* SettingsModelsSubViews.swift in Sources */,
 				4CA3A17E6CE1E0A3342914FF /* CommodoreToolsMenu.swift in Sources */,
@@ -983,6 +998,7 @@
 				A60000000000000000000001 /* CommodoreConversationView.swift in Sources */,
 				A60000000000000000000002 /* CommodoreConversationViewModel.swift in Sources */,
 				A60000000000000000000003 /* ConversationComposerView.swift in Sources */,
+				A72100000000000000000002 /* ConversationQuoteViews.swift in Sources */,
 				A5FB00000000000000000000 /* ConversationComposerDeck.swift in Sources */,
 				A5FB00000000000000000001 /* ConversationHostContext.swift in Sources */,
 				A5FB00000000000000000002 /* ConversationHistoryCards.swift in Sources */,

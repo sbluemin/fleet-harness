@@ -225,7 +225,8 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
   private func preview(_ line: ObjectiveConversation.Line) -> String {
     let text: String
     switch line.body {
-    case .text(_, let body, _): text = body
+    case .text(_, let body, _):
+      text = body.isEmpty ? (line.quotes.first?.excerpt ?? "") : body
     case .decision(let decision): text = "\(strings.decision) · \(headline(decision))"
     }
     return text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
@@ -374,9 +375,16 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
       if line.speaker == .human {
         VStack(alignment: .trailing, spacing: 3) {
           Text([label, time].compactMap { $0 }.joined(separator: " · ")).fleetFont(.caption2).foregroundStyle(FleetPalette.secondary)
-          Text(verbatim: text).font(.system(size: fontSize)).foregroundStyle(FleetPalette.inverse).textSelection(.enabled)
-            .padding(.horizontal, 13).padding(.vertical, 9)
-            .background(FleetPalette.text, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+          VStack(alignment: .leading, spacing: 6) {
+            if !line.quotes.isEmpty {
+              ConversationQuoteList(quotes: line.quotes, strings: viewModel.strings, ink: FleetPalette.inverse)
+            }
+            if !text.isEmpty {
+              Text(verbatim: text).font(.system(size: fontSize)).foregroundStyle(FleetPalette.inverse).textSelection(.enabled)
+            }
+          }
+          .padding(.horizontal, 13).padding(.vertical, 9)
+          .background(FleetPalette.text, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 48)

@@ -61,7 +61,12 @@ struct AgentChatEvent: Decodable, Sendable {
   }
   struct Attachment: Decodable, Sendable {
     struct Quote: Decodable, Sendable {
-      struct Source: Decodable, Sendable { let label: String }
+      struct Source: Decodable, Sendable {
+        let label: String
+        let ref: String?
+      }
+      let kind: String?
+      let note: String?
       let excerpt: String
       let source: Source?
     }
@@ -242,13 +247,17 @@ struct CommanderJournal: Equatable, Sendable {
       if origin?.kind == "objectiveRecord", origin?.roster == true, origin?.objectiveId != owner { break }
       let speaker: CommanderSpeaker = human?.author == "commodore" ? .commodore
         : origin?.kind == "objectiveRecord" ? .named(origin?.title ?? "") : .human
+      let split = ConversationQuoteCodec.split(human?.act == nil ? raw : Self.unquoted(raw))
       append(CommanderEntry(
         id: human.map { "human:\($0.id)" } ?? id, at: at, owner: owner, speaker: speaker,
         body: .message(CommanderMessage(
-          text: human?.act == nil ? raw : Self.unquoted(raw),
+          text: split.text,
           isCopy: human?.copy == true, recipient: human?.targetObjectiveId,
-          quotes: (event.attachments ?? []).compactMap { item in
-            item.quote.map { ConversationQuote(id: Self.quoteId, excerpt: $0.excerpt, sourceLabel: $0.source?.label ?? "") }
+          quotes: split.quotes + (event.attachments ?? []).compactMap { item in
+            item.quote.map {
+              ConversationQuote(id: Self.quoteId, kind: $0.kind ?? "comment", excerpt: $0.excerpt,
+                                sourceLabel: $0.source?.label ?? "", sourceRef: $0.source?.ref, note: $0.note)
+            }
           },
           attachmentIds: (event.attachments ?? []).compactMap(\.id)
         ))
@@ -372,10 +381,11 @@ struct CommanderJournal: Equatable, Sendable {
               !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let first = queueSeen[item.id] ?? at.map { $0 + Double(index) }
         if let first { seen[item.id] = first }
+        let split = ConversationQuoteCodec.split(human?.act == nil ? item.text : Self.unquoted(item.text))
         return CommanderEntry(
           id: human.map { "human:\($0.id)" } ?? "pending:\(owner):\(item.id)", at: first, owner: owner, speaker: .human,
-          body: .message(CommanderMessage(text: human?.act == nil ? item.text : Self.unquoted(item.text), isPending: true,
-                                          isCopy: human?.copy == true, recipient: human?.targetObjectiveId))
+          body: .message(CommanderMessage(text: split.text, isPending: true,
+                                          isCopy: human?.copy == true, recipient: human?.targetObjectiveId, quotes: split.quotes))
         )
       }
       queueSeen = seen
@@ -524,6 +534,8 @@ enum CommanderRecipient: Hashable, Sendable {
 
 /// A composer document read as one send: a single recipient, the words without its chip, and the plugins.
 struct CommanderDraft: Equatable {
+  let quotes: [ConversationQuote]
+  var wireText: String { ConversationQuoteCodec.compose(text: text, quotes: quotes) }
   let recipient: CommanderRecipient
   let text: String
   let references: [ComposerReference]
@@ -531,11 +543,12 @@ struct CommanderDraft: Equatable {
   let plugins: [(id: String, label: String)]
 
   static func == (a: Self, b: Self) -> Bool {
-    a.recipient == b.recipient && a.text == b.text && a.references == b.references
+    a.recipient == b.recipient && a.quotes == b.quotes && a.text == b.text && a.references == b.references
       && a.plugins.map(\.id) == b.plugins.map(\.id)
   }
 
-  init(_ document: ComposerDocument) {
+  init(_ document: ComposerDocument, quotes: [ConversationQuote] = []) {
+    self.quotes = quotes
     recipient = document.recipientChips.first?.recipient ?? .commander
     var stripped = document
     for (offset, _) in document.recipientChips.reversed() {

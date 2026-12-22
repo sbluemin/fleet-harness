@@ -49,7 +49,7 @@ enum ChatFileIssue: String, Sendable {
 
 enum ChatFilePreview: Sendable {
   case text(String, lines: [Substring])
-  case image(UIImage)
+  case image(UIImage, data: Data)
   case issue(ChatFileIssue)
 
   private struct Payload: Decodable {
@@ -88,7 +88,7 @@ enum ChatFilePreview: Sendable {
       guard matchesImage(data, mime: mime) else { return .issue(.unsupported) }
       guard let image = AttachmentWire.decodeDownsampledImage(from: data, maxPixelSize: AttachmentWire.lightboxMaxPixelSize)
       else { return .issue(.failed) }
-      return .image(image)
+      return .image(image, data: data)
     default:
       return .issue(.failed)
     }

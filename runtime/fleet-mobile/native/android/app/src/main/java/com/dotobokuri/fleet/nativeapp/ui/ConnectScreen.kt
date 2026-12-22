@@ -40,7 +40,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
@@ -54,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -118,7 +119,7 @@ fun ConsoleManagerSheet(state: FleetUiState.Connected, vm: FleetViewModel) {
         securePolicy = SecureFlagPolicy.SecureOn,
       ),
     ) {
-      QrScannerOverlay(strings = strings, onAccessLinkScanned = vm::connectWithLink,
+      QrScannerOverlay(strings = strings, onAccessLinkScanned = { scanning = false; vm.connectWithLink(it) },
         onCancel = { scanning = false })
     }
     adding -> AddConsoleSheet(
@@ -128,7 +129,7 @@ fun ConsoleManagerSheet(state: FleetUiState.Connected, vm: FleetViewModel) {
       onDismiss = { adding = false; link = ""; selected = null },
     )
     entry != null -> ConsoleActionsSheet(
-      entry = entry, strings = strings, onDismiss = { selected = null },
+      entry = entry, strings = strings, active = state.activeConsoleId == entry.id, onDismiss = { selected = null },
       onSwitch = { vm.selectConsole(entry.id) }, onReopen = { vm.reopenConsole(entry.id) },
       onCloseLocally = { selected = null; vm.closeConsole(entry.id) }, onRepair = { adding = true },
       onRename = { vm.renameConsole(entry.id, it).also { ok -> if (ok) selected = null } },
@@ -157,6 +158,7 @@ fun ConsoleManagerSheet(state: FleetUiState.Connected, vm: FleetViewModel) {
         }
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
         SheetActionRow(Icons.Outlined.Add, strings.addConsole) { adding = true }
+        SheetActionRow(Icons.Outlined.QrCodeScanner, strings.scanAction) { scanning = true }
         Spacer(Modifier.navigationBarsPadding().height(16.dp))
       }
     }
@@ -347,7 +349,7 @@ private fun EmptyConnectCardView(
             onValueChange = onLinkChange,
             enabled = !state.isConnecting,
             placeholder = strings.addPlaceholder,
-            clearLabel = strings.clearInput,
+            strings = strings,
             onSubmit = { keyboardController?.hide(); onConnect() },
           )
 
@@ -531,10 +533,7 @@ private fun ConsoleRowCard(
         }
         Text(entry.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
         Text(if (isConnecting) strings.connecting else statusText, style = MaterialTheme.typography.bodyMedium)
-        if (entry.state == ConsoleState.READY && entry.accessGrade != null) {
-          Text(if (entry.isReadOnly) strings.readOnly else if (strings.isKorean) "전체 제어" else "Full control",
-            style = MaterialTheme.typography.bodyMedium)
-        }
+        AccessBadge(entry, strings)
       }
       return@Surface
     }
@@ -547,25 +546,13 @@ private fun ConsoleRowCard(
       }
       Spacer(modifier = Modifier.width(12.dp))
       Column(modifier = Modifier.weight(1f)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text(
-            text = entry.label,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-          )
-          if (entry.isReadOnly) {
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(999.dp)) {
-              Text(
-                text = strings.readOnly,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-              )
-            }
-          }
-        }
+        Text(
+          text = entry.label,
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        AccessBadge(entry, strings)
         Spacer(modifier = Modifier.height(3.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
           Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
@@ -595,6 +582,19 @@ private fun ConsoleRowCard(
   }
 }
 
+@Composable
+private fun AccessBadge(entry: ConsoleEntry, strings: ConnectionsStrings) {
+  if (entry.state != ConsoleState.READY || entry.accessGrade == null) return
+  Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(999.dp)) {
+    Text(
+      text = if (entry.isReadOnly) strings.readOnly else strings.fullControl,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSecondaryContainer,
+      modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+    )
+  }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddConsoleSheet(
@@ -610,6 +610,7 @@ private fun AddConsoleSheet(
 
   ModalBottomSheet(
     onDismissRequest = { if (!state.isConnecting) onDismiss() },
+    properties = ModalBottomSheetProperties(securePolicy = SecureFlagPolicy.SecureOn),
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
   ) {
     Column(
@@ -627,7 +628,7 @@ private fun AddConsoleSheet(
         onValueChange = onLinkChange,
         enabled = !state.isConnecting,
         placeholder = if (isRepair) strings.repairPlaceholder else strings.addPlaceholder,
-        clearLabel = strings.clearInput,
+        strings = strings,
         onSubmit = { keyboardController?.hide(); onSubmit() },
       )
       if (state.errorMessage != null) {
@@ -667,6 +668,7 @@ private enum class ActionMode { MENU, RENAME, CONFIRM_FORGET }
 private fun ConsoleActionsSheet(
   entry: ConsoleEntry,
   strings: ConnectionsStrings,
+  active: Boolean = false,
   onSwitch: () -> Unit,
   onReopen: () -> Unit,
   onCloseLocally: () -> Unit,
@@ -701,7 +703,6 @@ private fun ConsoleActionsSheet(
             ConsoleState.UNPAIRED -> SheetActionRow(Icons.Outlined.Key, strings.repair, onClick = onRepair)
           }
           SheetActionRow(Icons.Outlined.Edit, strings.rename) { renameValue = entry.label; mode = ActionMode.RENAME }
-          if (entry.state != ConsoleState.UNPAIRED) SheetActionRow(Icons.Outlined.Link, strings.repair, onClick = onRepair)
           HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
           SheetActionRow(Icons.Outlined.DeleteOutline, strings.forget, danger = true) { mode = ActionMode.CONFIRM_FORGET }
         }
@@ -728,7 +729,7 @@ private fun ConsoleActionsSheet(
         ActionMode.CONFIRM_FORGET -> {
           Text(strings.forgetConfirmTitle(entry.label), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
           Spacer(modifier = Modifier.height(8.dp))
-          Text(strings.forgetConfirmBody(entry.label), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(if (active) strings.forgetActiveBody else strings.forgetConfirmBody(entry.label), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
           Spacer(modifier = Modifier.height(16.dp))
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { mode = ActionMode.MENU }) { Text(strings.cancel) }
@@ -765,7 +766,7 @@ private fun SecureLinkField(
   onValueChange: (String) -> Unit,
   enabled: Boolean,
   placeholder: String,
-  clearLabel: String,
+  strings: ConnectionsStrings,
   onSubmit: () -> Unit,
 ) {
   OutlinedTextField(
@@ -775,9 +776,17 @@ private fun SecureLinkField(
     enabled = enabled,
     singleLine = true,
     placeholder = { Text(placeholder) },
-    trailingIcon = if (value.isEmpty()) null else {
-      { IconButton(onClick = { onValueChange("") }, enabled = enabled) {
-          Icon(Icons.Outlined.Close, contentDescription = clearLabel)
+    trailingIcon = {
+      if (value.isEmpty()) {
+        val context = LocalContext.current
+        TextButton(enabled = enabled, onClick = {
+          val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+          clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+            ?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(onValueChange)
+        }) { Text(strings.paste) }
+      } else {
+        IconButton(onClick = { onValueChange("") }, enabled = enabled) {
+          Icon(Icons.Outlined.Close, contentDescription = strings.clearInput)
         }
       }
     },

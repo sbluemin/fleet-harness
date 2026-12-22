@@ -183,8 +183,14 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
   var recordedAnthropicPutCalls: Int { lock.withLock { anthropicPutCalls } }
   var recordedAnthropicDeleteCalls: Int { lock.withLock { anthropicDeleteCalls } }
 
+  private let statusBody: Data
+
+  init(statusBody: Data = Data("{}".utf8)) {
+    self.statusBody = statusBody
+  }
+
   func fetchConsoleStatus(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
-    SettingsHTTPResponse(status: 200, body: Data("{}".utf8))
+    SettingsHTTPResponse(status: 200, body: statusBody)
   }
 
   func checkConsoleUpdates(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
@@ -1095,6 +1101,147 @@ final class SettingsTests: XCTestCase {
     XCTAssertEqual(pool.providerPriority, ["codex"])
     pool = SettingsRoutingPoolRules.toggleProviderPriority(pool, providerId: "codex")
     XCTAssertEqual(pool.providerPriority, [])
+  }
+
+  func testConsoleUpdateRequiresCurrentConsentAndVerifiesTheRestartAfterJoining() async throws {
+    let server = UUID(), offer = UUID(), operation = UUID(), generation = UUID(), restarted = UUID()
+    let policy = """
+      {"installation":"desktop-wsl","manager":"ready","requiresHostRestartAck":true,
+       "offerId":"\(offer)","operationId":null,"block":null}
+      """
+    let before = """
+      {"name":"PC","version":"1.0.0","channel":"stable","updateAvailable":true,
+       "latestVersion":"1.1.0","updatePolicy":\(policy)}
+      """
+    let identity = """
+      "operationId":"\(operation)","generation":"\(generation)","serverId":"\(server)",
+      "executor":"manager","fromVersion":"1.0.0","targetVersion":"1.1.0"
+      """
+    var posts = 0
+    var polls = 0
+    let send: ConsoleUpdateTransport = { call in
+      switch call {
+      case .contract:
+        let version = polls == 0 ? "1.0.0" : "1.1.0"
+        return SettingsHTTPResponse(status: 200, body: Data("""
+          {"contract":{"major":2,"minor":2},"capabilities":["console-update-v1"],
+           "server":{"id":"\(server)","version":"\(version)"}}
+          """.utf8))
+      case .apply:
+        posts += 1
+        let body = try XCTUnwrap(call.body())
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(fields["offerId"] as? String, offer.uuidString.lowercased())
+        XCTAssertNotNil(UUID(uuidString: fields["requestId"] as? String ?? ""))
+        XCTAssertEqual(fields["acknowledgeHostRestart"] as? Bool, true)
+        return SettingsHTTPResponse(status: 409, body: Data("""
+          {"error":"update_already_in_progress","operation":{\(identity),"step":"stopping","revision":2,"stop":"requested"}}
+          """.utf8))
+      case .progress(let id):
+        XCTAssertEqual(id, operation)
+        polls += 1
+        if polls == 1 { throw ConsoleClientError.unreachable }
+        return SettingsHTTPResponse(status: 200, body: Data("""
+          {"state":"completed","operation":{\(identity),"step":"completed","revision":3,"stop":"confirmed",
+           "observedVersion":"1.1.0","observedGeneration":"\(restarted)"}}
+          """.utf8))
+      case .status:
+        return SettingsHTTPResponse(status: 200, body: Data("""
+          {"name":"PC","version":"1.1.0","channel":"stable","updateAvailable":false,"updatePolicy":\(policy)}
+          """.utf8))
+      default: throw ConsoleClientError.invalidRequest
+      }
+    }
+    let store = ConsoleExtrasStore(transport: StubExtrasTransport(statusBody: Data(before.utf8)))
+    store.syncSession(makeSession(consoleId: "pc"), updates: send)
+    await store.loadConsoleStatus()
+    let expired = try XCTUnwrap(store.updateOffer)
+    store.syncSession(makeSession(consoleId: "pc", session: "new", generation: 2), updates: send)
+    await store.loadConsoleStatus()
+    store.applyUpdate(expired)
+    XCTAssertEqual(store.updateState, .idle)
+    let confirmed = try XCTUnwrap(store.updateOffer)
+    store.applyUpdate(confirmed)
+    store.applyUpdate(confirmed)
+    guard await waitUntil({ store.updateState == .waiting }) else { return XCTFail("Expected reconnect wait") }
+    XCTAssertNil(store.updateCheckError)
+    for _ in 0..<60 where store.updateInFlight { try await Task.sleep(for: .milliseconds(50)) }
+    XCTAssertEqual(posts, 1)
+    XCTAssertEqual(store.updateState, .completed("1.1.0"))
+    XCTAssertEqual(store.consoleStatus?.version, "1.1.0")
+    XCTAssertFalse(store.effectiveUpdateAvailable)
+  }
+
+  func testUpdateCheckRevokesAnOfferBeforeRestartAndMonitoringCannotIssueRequests() async throws {
+    let offer = UUID()
+    let initial = """
+      {"name":"PC","version":"1.0.0","channel":"stable","updateAvailable":true,"latestVersion":"1.1.0",
+       "updatePolicy":{"installation":"desktop-home","manager":"ready","requiresHostRestartAck":true,
+       "offerId":"\(offer)","operationId":null,"block":null}}
+      """
+    let store = ConsoleExtrasStore(transport: StubExtrasTransport(statusBody: Data(initial.utf8)))
+    let send: ConsoleUpdateTransport = { call in
+      guard case .check = call else {
+        XCTFail("A blocked update must never start")
+        throw ConsoleClientError.invalidRequest
+      }
+      return SettingsHTTPResponse(status: 200, body: Data("""
+        {"updateAvailable":true,"latestVersion":"1.1.0","updatePolicy":{"installation":"desktop-home",
+         "manager":"unavailable","requiresHostRestartAck":true,"offerId":"\(offer)",
+         "operationId":null,"block":"manager_unavailable"}}
+        """.utf8))
+    }
+    store.syncSession(makeSession(consoleId: "pc"), updates: send)
+    await store.loadConsoleStatus()
+    let expired = try XCTUnwrap(store.updateOffer)
+    await store.checkForUpdates()
+    XCTAssertEqual(store.updateBlock, "manager_unavailable")
+    XCTAssertNil(store.updateOffer)
+    store.applyUpdate(expired)
+    XCTAssertEqual(store.updateState, .idle)
+    store.syncSession(makeSession(consoleId: "pc", access: .monitoring)) { _ in
+      XCTFail("Monitoring must not issue an update request")
+      throw ConsoleClientError.monitoringAccessDenied
+    }
+    await store.checkForUpdates()
+    store.applyUpdate(expired)
+    XCTAssertNil(store.consoleStatus)
+    XCTAssertEqual(store.updateBlock, "monitoring_read_only")
+    XCTAssertEqual(store.updateState, .idle)
+  }
+
+  func testLostApplyResponseRecoversByRequestWithoutTrustingAnUnverifiedCompletion() async throws {
+    let server = UUID(), offer = UUID(), generation = UUID()
+    let policy = ConsoleUpdatePolicy(offerId: offer, requiresHostRestartAck: true, block: nil,
+                                     operationId: nil, installation: "standalone", manager: "not-required")
+    let confirmed = ConsoleUpdateOffer(id: offer, epoch: 1, from: "1.0.0", target: "1.1.0", policy: policy)
+    var pending: UUID?
+    let watch = ConsoleUpdateWatch(send: { call in
+      switch call {
+      case .contract:
+        return SettingsHTTPResponse(status: 200, body: Data("""
+          {"contract":{"major":2,"minor":2},"capabilities":["console-update-v1"],
+           "server":{"id":"\(server)","version":"1.0.0"}}
+          """.utf8))
+      case .apply(_, let request):
+        XCTAssertNil(pending)
+        pending = request
+        throw ConsoleClientError.unreachable
+      case .recover(let request):
+        XCTAssertEqual(request, pending)
+        return SettingsHTTPResponse(status: 200, body: Data("""
+          {"state":"completed","operation":{"operationId":"\(UUID())","serverId":"\(server)","generation":"\(generation)",
+           "executor":"worker","fromVersion":"1.0.0","targetVersion":"1.1.0","step":"completed","revision":4,
+           "stop":"confirmed","observedVersion":"1.1.0","observedGeneration":"\(UUID())"}}
+          """.utf8))
+      case .status: return SettingsHTTPResponse(status: 200, body: Data(#"{"name":"PC","version":"1.0.0"}"#.utf8))
+      default: throw ConsoleClientError.invalidRequest
+      }
+    }, offer: confirmed)
+    let state = try await watch.start()
+    XCTAssertEqual(state, .waiting)
+    let (outcome, _) = try await watch.poll()
+    XCTAssertEqual(outcome, .unconfirmed("version_mismatch"))
   }
 
   func testConsoleExtrasStoreLoadsSavesAndPreservesStateOnModelPoolError() async throws {

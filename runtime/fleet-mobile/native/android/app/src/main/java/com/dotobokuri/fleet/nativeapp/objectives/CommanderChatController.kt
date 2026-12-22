@@ -212,37 +212,41 @@ internal object CommanderChatProjector {
           is AgentChatEvent.Dispatch -> {
             flushDelta(streaming = false)
             if (ev.text.isNotBlank() || ev.attachmentCount > 0) {
-              items.add(
-                CommanderChatTimelineItem.HumanBubble(
-                  id = "dispatch:$sessionId:${entry.seq}:$idx",
-                  at = ev.at ?: entry.at,
-                  sessionId = sessionId,
-                  speakerName = speakerName,
-                  isCommander = isCommander,
-                  text = ev.text,
-                  targetLabel = speakerName,
-                  byLabel = ev.byLabel,
-                  attachmentCount = ev.attachmentCount,
-                ),
-              )
+              buildDispatchBubble(
+                id = "dispatch:$sessionId:${entry.seq}:$idx",
+                at = ev.at ?: entry.at,
+                sessionId = sessionId,
+                speakerName = speakerName,
+                isCommander = isCommander,
+                text = ev.text,
+                origin = ev.origin,
+                attachmentCount = ev.attachmentCount,
+                objective = objective,
+                commanderLabel = commanderLabel,
+                memberRoles = memberRoles,
+                journalsBySession = journalsBySession,
+                korean = korean,
+              )?.let(items::add)
             }
           }
           is AgentChatEvent.TurnInject -> {
             flushDelta(streaming = false)
             if (ev.text.isNotBlank() || ev.attachmentCount > 0) {
-              items.add(
-                CommanderChatTimelineItem.HumanBubble(
-                  id = "inject:$sessionId:${entry.seq}:$idx",
-                  at = ev.at ?: entry.at,
-                  sessionId = sessionId,
-                  speakerName = speakerName,
-                  isCommander = isCommander,
-                  text = ev.text,
-                  targetLabel = speakerName,
-                  byLabel = ev.byLabel,
-                  attachmentCount = ev.attachmentCount,
-                ),
-              )
+              buildDispatchBubble(
+                id = "inject:$sessionId:${entry.seq}:$idx",
+                at = ev.at ?: entry.at,
+                sessionId = sessionId,
+                speakerName = speakerName,
+                isCommander = isCommander,
+                text = ev.text,
+                origin = ev.origin,
+                attachmentCount = ev.attachmentCount,
+                objective = objective,
+                commanderLabel = commanderLabel,
+                memberRoles = memberRoles,
+                journalsBySession = journalsBySession,
+                korean = korean,
+              )?.let(items::add)
             }
           }
           is AgentChatEvent.Tool -> {
@@ -451,6 +455,67 @@ internal object CommanderChatProjector {
       timeline = items,
       openAsks = openAsks,
       liveWorkingSessionIds = liveWorking,
+    )
+  }
+
+  private fun buildDispatchBubble(
+    id: String,
+    at: Long,
+    sessionId: String,
+    speakerName: String,
+    isCommander: Boolean,
+    text: String,
+    origin: AgentChatOrigin,
+    attachmentCount: Int,
+    objective: ObjectiveItem,
+    commanderLabel: String,
+    memberRoles: Map<String, String>,
+    journalsBySession: Map<String, List<AgentChatJournalEntry>>,
+    korean: Boolean,
+  ): CommanderChatTimelineItem.HumanBubble? {
+    when (origin) {
+      is AgentChatOrigin.ObjectiveRecord -> {
+        if (origin.roster && origin.objectiveId != sessionId) return null
+      }
+      is AgentChatOrigin.Human -> {
+        val targetId = origin.targetObjectiveId
+        if (origin.isCopy && targetId != null && targetId != sessionId && journalsBySession[targetId]?.isNotEmpty() == true) {
+          return null
+        }
+      }
+      else -> Unit
+    }
+    val explicitTargetId = when (origin) {
+      is AgentChatOrigin.Human -> origin.targetObjectiveId
+      is AgentChatOrigin.Commodore -> origin.targetObjectiveId
+      else -> null
+    }
+    val resolvedIsCommander = if (explicitTargetId != null) explicitTargetId == objective.id else isCommander
+    val resolvedTargetLabel = when {
+      explicitTargetId == null -> speakerName
+      explicitTargetId == objective.id -> commanderLabel
+      else -> memberRoles[explicitTargetId] ?: speakerName
+    }
+    val byLabel = when (origin) {
+      is AgentChatOrigin.Human -> null
+      is AgentChatOrigin.Commodore -> if (korean) "사령관" else "Commodore"
+      is AgentChatOrigin.ObjectiveRecord -> origin.title ?: if (korean) "목표" else "Objective"
+      is AgentChatOrigin.Plugin -> when {
+        !origin.label.isNullOrBlank() -> origin.label
+        origin.pluginId == "objectives" -> if (korean) "목표" else "Objectives"
+        else -> if (korean) "플러그인" else "Plugin"
+      }
+    }
+    return CommanderChatTimelineItem.HumanBubble(
+      id = id,
+      at = at,
+      sessionId = sessionId,
+      speakerName = speakerName,
+      isCommander = resolvedIsCommander,
+      text = text,
+      targetLabel = resolvedTargetLabel,
+      byLabel = byLabel,
+      attachmentCount = attachmentCount,
     )
   }
 }

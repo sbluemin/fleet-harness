@@ -22,6 +22,7 @@ struct ObjectiveConversation: Equatable {
     let at: Double
     let speaker: Speaker
     let body: Body
+    var quotes: [ConversationQuote] = []
     var isStreaming = false
 
     var decision: ObjectiveDecision? { if case .decision(let decision) = body { return decision } else { return nil } }
@@ -49,12 +50,12 @@ struct ObjectiveConversation: Equatable {
     var targets = context.askObjectives
 
     for entry in entries {
-      func add(_ speaker: Speaker, _ kind: Kind, _ text: String) {
-        lines.append(Line(id: "c\(entry.seq)", at: entry.at, speaker: speaker, body: .text(kind, text, missionId: nil)))
+      func add(_ speaker: Speaker, _ kind: Kind, _ text: String, quotes: [ConversationQuote] = []) {
+        lines.append(Line(id: "c\(entry.seq)", at: entry.at, speaker: speaker, body: .text(kind, text, missionId: nil), quotes: quotes))
       }
       switch entry.kind {
       case "message":
-        if let text = Self.message(entry, about: id) { add(.human, .message, text) }
+        if let parsed = Self.message(entry, about: id) { add(.human, .message, parsed.text, quotes: parsed.quotes) }
       case "text":
         guard addressed(entry.threadObjectiveId, entry.report) else { continue }
         let text = ConversationProjector.stripReportMarkers(entry.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -98,7 +99,7 @@ struct ObjectiveConversation: Equatable {
   }
 
   /// Only the token this app or the Console added for the objective itself is dropped; other references keep their names.
-  private static func message(_ entry: ConversationTranscriptEntry, about id: String) -> String? {
+  private static func message(_ entry: ConversationTranscriptEntry, about id: String) -> (text: String, quotes: [ConversationQuote])? {
     let references = entry.references ?? []
     guard entry.threadObjectiveId == id || entry.objective?.id == id
       || references.contains(where: { $0.kind == nil && $0.id == id }) else { return nil }
@@ -114,9 +115,8 @@ struct ObjectiveConversation: Equatable {
       if offset == 0, reference.kind == nil, reference.id == id, stands { continue }
       output += "@" + reference.title
     }
-    let quotes = raw.quotes.map { "“\($0.excerpt)”" }
-    let text = ([output.trimmingCharacters(in: .whitespacesAndNewlines)] + quotes).filter { !$0.isEmpty }.joined(separator: "\n")
-    return text.isEmpty ? nil : text
+    let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+    return text.isEmpty && raw.quotes.isEmpty ? nil : (text, raw.quotes)
   }
 
   private static func question(_ entry: ConversationTranscriptEntry) -> String {

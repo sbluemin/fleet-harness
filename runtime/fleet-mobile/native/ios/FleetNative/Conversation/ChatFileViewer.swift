@@ -63,6 +63,7 @@ private struct ChatFileViewer: View {
   @State private var retry = 0
   @State private var copied: String?
   private var korean: Bool { FleetAppLanguage.isKorean }
+  private var fileName: String { String(item.file.path.split(separator: "/").last ?? "") }
 
   var body: some View {
     NavigationStack {
@@ -84,7 +85,7 @@ private struct ChatFileViewer: View {
         Group {
           switch preview {
           case nil: ProgressView()
-          case .image(let image):
+          case .image(let image, _):
             ZoomableFileImage(image: image)
               .clipped().background(.black)
           case .text(_, let lines):
@@ -103,9 +104,23 @@ private struct ChatFileViewer: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
-      .navigationTitle(Text(verbatim: String(item.file.path.split(separator: "/").last ?? "")))
+      .navigationTitle(Text(verbatim: fileName))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
+        ToolbarItem(placement: .primaryAction) {
+          if item.session.isValid {
+            let label = korean ? "공유" : "Share"
+            switch preview {
+            case .text(let text, _):
+              ShareLink(item: text) { Label(label, systemImage: "square.and.arrow.up") }
+            case .image(let image, let data):
+              ShareLink(item: SharedImage(data: data), preview: SharePreview(fileName, image: Image(uiImage: image))) {
+                Label(label, systemImage: "square.and.arrow.up")
+              }
+            case .issue, nil: EmptyView()
+            }
+          }
+        }
         ToolbarItem(placement: .cancellationAction) {
           Button { dismiss() } label: { Label(korean ? "닫기" : "Close", systemImage: "xmark") }
             .accessibilityIdentifier("chatFileClose")

@@ -93,6 +93,9 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
     store = EncryptedFileConsoleStore(application),
     transport = FleetRemoteClient(),
     deviceNameProvider = ::buildDeviceName,
+    updating = { session ->
+      session === observedSettingsSession && settingsCoordinator.extrasController?.state?.value?.updateProgress?.busy == true
+    },
     stringsProvider = { ConnectionsStrings.forLocale(settingsCoordinator.state.value.resolvedLanguage.toLocale()) },
   )
 

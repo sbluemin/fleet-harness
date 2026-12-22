@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentWire
+import com.dotobokuri.fleet.nativeapp.attachments.ViewerExportActions
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
@@ -215,8 +216,8 @@ fun ChatFileLinkHost(
 
 private sealed interface ViewerState {
   data object Loading : ViewerState
-  data class Text(val lines: List<String>) : ViewerState
-  class Image(val bitmap: ImageBitmap) : ViewerState
+  class Text(val lines: List<String>, val bytes: ByteArray) : ViewerState
+  class Image(val bitmap: ImageBitmap, val source: ChatFileOutcome.Image) : ViewerState
   data class Failed(val reason: ChatFileFailure, val retryable: Boolean) : ViewerState
 }
 
@@ -240,12 +241,14 @@ private fun ChatFileViewerDialog(
     state = try {
       val response = fetch(body)
       when (val outcome = withContext(Dispatchers.Default) { ChatFileContract.decode(response.status, response.body) }) {
-        is ChatFileOutcome.Text -> ViewerState.Text(withContext(Dispatchers.Default) { splitLines(outcome.text) })
+        is ChatFileOutcome.Text -> withContext(Dispatchers.Default) {
+          ViewerState.Text(splitLines(outcome.text), outcome.text.encodeToByteArray())
+        }
         is ChatFileOutcome.Image -> {
           val bitmap = withContext(Dispatchers.Default) {
             AttachmentWire.decodeDownsampledBitmap(outcome.bytes, AttachmentWire.LIGHTBOX_MAX_PIXEL_SIZE)?.asImageBitmap()
           }
-          bitmap?.let { ViewerState.Image(it) } ?: ViewerState.Failed(ChatFileFailure.UNSUPPORTED, retryable = false)
+          bitmap?.let { ViewerState.Image(it, outcome) } ?: ViewerState.Failed(ChatFileFailure.UNSUPPORTED, retryable = false)
         }
         is ChatFileOutcome.Failure -> ViewerState.Failed(outcome.reason, retryable = outcome.reason == ChatFileFailure.FAILED)
       }
@@ -318,19 +321,28 @@ private fun ViewerHeader(request: ChatFileOpen, state: ViewerState, strings: Cha
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
       )
     }
-    if (request.line != null && state is ViewerState.Text) {
-      Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.padding(horizontal = 4.dp),
-      ) {
-        Text(
-          strings.coordinateBadge(request.line, request.column),
-          style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.onPrimaryContainer,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        )
+  }
+  Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.weight(1f)) {
+      if (request.line != null && state is ViewerState.Text) {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer,
+          shape = RoundedCornerShape(8.dp),
+          modifier = Modifier.padding(horizontal = 4.dp),
+        ) {
+          Text(
+            strings.coordinateBadge(request.line, request.column),
+            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
+        }
       }
+    }
+    when (state) {
+      is ViewerState.Image -> ViewerExportActions(state.source.bytes, request.fileName, state.source.mime)
+      is ViewerState.Text -> ViewerExportActions(state.bytes, request.fileName, "text/plain")
+      else -> Unit
     }
     IconButton(onClick = {
       clipboard.setText(AnnotatedString(request.location))

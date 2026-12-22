@@ -80,7 +80,9 @@ class CommanderChatContractTest {
         "entries": [
           {"seq":1,"at":100,"event":{"kind":"dispatch","text":"old message"}},
           {"seq":2,"at":200,"event":{"kind":"cleared"}},
-          {"seq":3,"at":300,"event":{"kind":"dispatch","text":"Implement plan"}},
+          {"seq":3,"at":300,"event":{"kind":"dispatch","text":"Implement plan","by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"22222222-2222-4222-8222-222222222222"}}}},
+          {"seq":31,"at":310,"event":{"kind":"dispatch","text":"System update","by":{"kind":"plugin","pluginId":"objectives"}}},
+          {"seq":32,"at":320,"event":{"kind":"dispatch","text":"Commodore steer","by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"33333333-3333-4333-8333-333333333333","author":"commodore"}}}},
           {"seq":4,"at":350,"event":{"kind":"tool","id":"t1","name":"read_file","detail":"App.kt"}},
           {"seq":5,"at":360,"event":{"kind":"tool-result","id":"t1","ok":true,"summary":"ok"}},
           {"seq":6,"at":400,"event":{"kind":"text-delta","text":"Working "}},
@@ -95,7 +97,12 @@ class CommanderChatContractTest {
 
     // Pre-cleared entry must be dropped.
     assertTrue(projection.timeline.none { it is CommanderChatTimelineItem.HumanBubble && it.text == "old message" })
-    assertTrue(projection.timeline.any { it is CommanderChatTimelineItem.HumanBubble && it.text == "Implement plan" })
+    val humanMsg = projection.timeline.filterIsInstance<CommanderChatTimelineItem.HumanBubble>().first { it.text == "Implement plan" }
+    assertNull(humanMsg.byLabel)
+    val pluginMsg = projection.timeline.filterIsInstance<CommanderChatTimelineItem.HumanBubble>().first { it.text == "System update" }
+    assertEquals("목표", pluginMsg.byLabel)
+    val commodoreMsg = projection.timeline.filterIsInstance<CommanderChatTimelineItem.HumanBubble>().first { it.text == "Commodore steer" }
+    assertEquals("사령관", commodoreMsg.byLabel)
     assertTrue(projection.timeline.any { it is CommanderChatTimelineItem.ToolActivity && it.name == "read_file" && it.ok == true })
     assertTrue(projection.timeline.any { it is CommanderChatTimelineItem.AgentBubble && it.text == "Working on it" })
 

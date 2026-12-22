@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import com.dotobokuri.fleet.nativeapp.attachments.ImageSource
 import androidx.activity.compose.PredictiveBackHandler
 import com.dotobokuri.fleet.nativeapp.admiral.*
 import androidx.compose.animation.AnimatedContent
@@ -102,6 +103,7 @@ import com.dotobokuri.fleet.nativeapp.objectives.ConsoleAgentSessions
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
+import com.dotobokuri.fleet.nativeapp.conversation.LocalComposerOverlaySlot
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleVisibilityGroup
@@ -258,7 +260,7 @@ internal fun FleetHomeScreen(
   taskForceState: TaskForceDirectoryState? = null,
   taskForceRoom: TaskForceRoomStore? = null,
   taskForcePickCoordinator: com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator? = null,
-  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int) -> Boolean)? = null,
+  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int, source: ImageSource) -> Boolean)? = null,
   onOpenTaskForceById: ((taskForceId: String, generation: UUID) -> Boolean)? = null,
   onCloseTaskForce: ((TaskForceVisit) -> Boolean)? = null,
   onRetryTaskForce: (() -> Unit)? = null,
@@ -883,14 +885,16 @@ internal fun FleetHomeScreen(
         }
       }
 
-      val baseHiddenFromA11y = isSearchVisible || drawerController.isVisible
+      val composerOverlaySlot = remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
+      val baseHiddenFromA11y = isSearchVisible || drawerController.isVisible || composerOverlaySlot.value != null
       // Common ancestor owns drawer swipe gesture so both interior open and
       // dragging/catching/closing directly on top of the open drawer panel work seamlessly.
+      CompositionLocalProvider(LocalComposerOverlaySlot provides composerOverlaySlot) {
       Box(
         modifier = Modifier
           .fillMaxSize()
           .homeDrawerSwipeGesture(
-            enabled = !isSearchVisible && !isCoveredByOverlay,
+            enabled = !isSearchVisible && !isCoveredByOverlay && composerOverlaySlot.value == null,
             allowInteriorOpen = !isSplit && activeTaskForceVisit == null,
             controller = drawerController,
             drawerWidthPx = drawerWidthPx,
@@ -1342,7 +1346,8 @@ internal fun FleetHomeScreen(
         )
       }
 
-
+      composerOverlaySlot.value?.invoke()
+      }
       }
     }
   }
@@ -1872,7 +1877,7 @@ private fun SplitHomeLayout(
   activeTaskForceVisit: TaskForceVisit?,
   taskForceRoom: TaskForceRoomStore?,
   taskForcePickCoordinator: com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator? = null,
-  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int) -> Boolean)? = null,
+  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int, source: ImageSource) -> Boolean)? = null,
   taskForceUnavailable: Boolean,
   taskForceFailed: Boolean,
   avatarLooks: Map<String, AvatarLook>,

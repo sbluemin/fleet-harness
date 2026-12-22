@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +42,7 @@ internal class ConsoleSessionCoordinator(
   private val stringsProvider: () -> ConnectionsStrings = { ConnectionsStrings.forLocale() },
   private val idGenerator: () -> String = { UUID.randomUUID().toString() },
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val updating: (ConsoleSessionHandle) -> Boolean = { false },
 ) {
   private val stateLock = Any()
   private val avatarBookSync = AvatarBookSync(scope, ioDispatcher, transport::fetchAvatars)
@@ -650,6 +652,19 @@ internal class ConsoleSessionCoordinator(
           }
         }
         else -> {
+          // Restarting Console drops roster reads as well as the update poll. Keep the privacy
+          // cover and session intact. Retry only for this roster epoch and login.
+          if ((error.code == FleetErrorCode.UNREACHABLE || error.code == FleetErrorCode.SERVER_BUSY) &&
+            updating(latest.session)) {
+            scope.launch {
+              delay(1_500)
+              val retry = synchronized(stateLock) {
+                if (currentRosterLocked(snap) == null) null else requestRosterLocked()
+              }
+              if (retry != null) loadRoster(retry)
+            }
+            return
+          }
           // A failed full read needs a retry. A background update of one
           // redacted row must not hide the rest of an already verified list.
           val validation = latest.rosterValidation

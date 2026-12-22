@@ -73,6 +73,7 @@ data class AttachmentDraftItem(
   val format: AttachmentImageFormat,
   val fileName: String? = null,
   val state: AttachmentUploadState = AttachmentUploadState.Ready,
+  val original: AttachmentDraftItem? = null,
 ) {
   val byteCount: Int get() = bytes.size
   val uploadedId: String? get() = state.uploadedId
@@ -84,7 +85,7 @@ data class AttachmentDraftItem(
       bytes.contentEquals(other.bytes) &&
       format == other.format &&
       fileName == other.fileName &&
-      state == other.state
+      original == other.original && state == other.state
   }
 
   override fun hashCode(): Int {
@@ -93,7 +94,7 @@ data class AttachmentDraftItem(
     result = 31 * result + format.hashCode()
     result = 31 * result + (fileName?.hashCode() ?: 0)
     result = 31 * result + state.hashCode()
-    return result
+    return 31 * result + (original?.hashCode() ?: 0)
   }
 }
 

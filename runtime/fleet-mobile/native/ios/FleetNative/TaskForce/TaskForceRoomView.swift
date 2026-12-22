@@ -95,8 +95,9 @@ struct TaskForceRoomView: View {
 
   private struct TaskForceImagePreviewRequest: Identifiable, Equatable {
     let seq: Int
-    let image: TaskForceLedgerImage
-    var id: String { "\(seq):\(image.id)" }
+    let images: [TaskForceLedgerImage]
+    let start: Int
+    var id: String { "\(seq):\(images[start].id)" }
   }
 
   private var roomName: String { viewModel.room?.name ?? strings.title }
@@ -132,12 +133,15 @@ struct TaskForceRoomView: View {
       chatFile = nil
     }
     .modifier(ChatFilePresentation(selection: $chatFile, members: viewModel.isVisible ? members : []))
-    .sheet(item: $previewImage) { req in
-      TaskForceImagePreviewSheet(
-        title: req.image.name,
-        loadData: { await viewModel.loadImage(seq: req.seq, imageId: req.image.id) },
-        onClose: { previewImage = nil }
-      )
+    .fullScreenCover(item: $previewImage) { req in
+      AttachmentLightboxView(
+        pages: req.images.map { image in
+          AttachmentGalleryPage(title: image.name, data: nil) { [viewModel] in
+            await viewModel.loadImage(seq: req.seq, imageId: image.id)
+          }
+        },
+        start: req.start, strings: AttachmentStrings(isKorean: strings.isKorean)
+      ) { previewImage = nil }
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { viewModel.refreshVisibility() }
@@ -544,13 +548,26 @@ struct TaskForceRoomView: View {
       .frame(maxWidth: .infinity, alignment: .center)
   }
 
+  private var shared: ConversationStrings { ConversationStrings(language: strings.isKorean ? .ko : .en) }
+
+  @ViewBuilder
+  private func quoteAction(_ text: String, source: String) -> some View {
+    if viewModel.canSendPermission {
+      Button { viewModel.quotes.attach(ConversationQuote(excerpt: text, sourceLabel: source)) } label: {
+        Label(shared.quoteActionLabel, systemImage: "quote.bubble")
+      }
+    }
+  }
+
   private func personEntryRow(_ entry: TaskForceEntry) -> some View {
-    HStack(spacing: 0) {
+    let split = ConversationQuoteCodec.split(entry.text)
+    return HStack(spacing: 0) {
       Spacer(minLength: 48)
       VStack(alignment: .trailing, spacing: 4) {
         VStack(alignment: .leading, spacing: 6) {
           if let target = entry.supersedes { referenceButton(target, replaces: true) }
-          if !entry.text.isEmpty { personBody(entry.text, mentions: entry.mentions) }
+          ConversationQuoteList(quotes: split.quotes, strings: shared, ink: accent.ink)
+          if !split.text.isEmpty { personBody(split.text, mentions: entry.mentions) }
           if !entry.images.isEmpty {
             taskForceEntryImages(entry, foreground: accent.ink)
           }
@@ -559,9 +576,10 @@ struct TaskForceRoomView: View {
         .padding(.vertical, 12)
         .background(accent.bubble, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
         .contextMenu {
-          if !entry.text.isEmpty {
+          if !split.text.isEmpty {
+            quoteAction(split.text, source: shared.youName)
             Button {
-              UIPasteboard.general.string = entry.text
+              UIPasteboard.general.string = split.text
             } label: {
               Label(strings.copyAction, systemImage: "doc.on.doc")
             }
@@ -656,6 +674,7 @@ struct TaskForceRoomView: View {
         .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
         .contextMenu {
           if !entry.text.isEmpty {
+            quoteAction(entry.text, source: speakerName)
             Button { UIPasteboard.general.string = entry.text } label: {
               Label(strings.copyAction, systemImage: "doc.on.doc")
             }
@@ -693,7 +712,10 @@ struct TaskForceRoomView: View {
       Spacer(minLength: 48)
       VStack(alignment: .trailing, spacing: 4) {
         HStack(spacing: 8) {
-          personBody(pending.text, mentions: pending.mentions)
+          VStack(alignment: .leading, spacing: 4) {
+            ConversationQuoteList(quotes: pending.content.quotes, strings: shared, ink: accent.ink)
+            if !pending.text.isEmpty { personBody(pending.text, mentions: pending.mentions) }
+          }
           ProgressView().controlSize(.mini).tint(accent.ink)
         }
         .padding(.horizontal, 16)
@@ -709,8 +731,9 @@ struct TaskForceRoomView: View {
       HStack(spacing: 6) {
         ForEach(entry.images) { img in
           Button {
-            if !img.id.isEmpty, !img.id.hasPrefix("legacy-") {
-              previewImage = TaskForceImagePreviewRequest(seq: entry.seq, image: img)
+            let images = entry.images.filter { !$0.id.isEmpty && !$0.id.hasPrefix("legacy-") }
+            if let start = images.firstIndex(where: { $0.id == img.id }) {
+              previewImage = TaskForceImagePreviewRequest(seq: entry.seq, images: images, start: start)
             }
           } label: {
             HStack(spacing: 4) {
@@ -817,70 +840,6 @@ struct TaskForceDetailsSheet: View {
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button(strings.close, action: onClose)
-        }
-      }
-    }
-  }
-}
-
-private struct TaskForceImagePreviewSheet: View {
-  let title: String
-  let loadData: @MainActor () async -> Data?
-  let onClose: () -> Void
-
-  @State private var decodedImage: UIImage?
-  @State private var failed = false
-  @Environment(\.locale) private var locale
-
-  private var isKorean: Bool { locale.identifier.lowercased().hasPrefix("ko") }
-
-  var body: some View {
-    NavigationStack {
-      ZStack {
-        FleetPalette.canvas.ignoresSafeArea()
-        if let uiImage = decodedImage {
-          Image(uiImage: uiImage)
-            .resizable()
-            .scaledToFit()
-            .padding()
-        } else if failed {
-          VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-              .font(.largeTitle)
-              .foregroundStyle(FleetPalette.secondary)
-            Text(isKorean ? "이미지를 불러오지 못했어요." : "Couldn't load image.")
-              .fleetFont(.subheadline)
-              .foregroundStyle(FleetPalette.text)
-          }
-        } else {
-          ProgressView()
-        }
-      }
-      .navigationTitle(title)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button(isKorean ? "닫기" : "Close", action: onClose)
-        }
-      }
-      .task {
-        let loaded = await loadData()
-        guard !Task.isCancelled else { return }
-        guard let loaded, !loaded.isEmpty else {
-          failed = true
-          return
-        }
-        let decoded = await Task.detached(priority: .userInitiated) {
-          AttachmentWire.decodeDownsampledImage(
-            from: loaded,
-            maxPixelSize: AttachmentWire.lightboxMaxPixelSize
-          )
-        }.value
-        guard !Task.isCancelled else { return }
-        if let decoded {
-          decodedImage = decoded
-        } else {
-          failed = true
         }
       }
     }

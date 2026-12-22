@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.taskforce
 
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuote
 import android.content.Context
 import android.content.SharedPreferences
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState
@@ -38,6 +39,7 @@ internal class TaskForceMemory(
 }
 
 internal class TaskForceDraft(private val scope: CoroutineScope? = null) {
+  var quotes = emptyList<ConversationQuote>()
   var document = ReferenceDocument()
   var images = emptyList<TaskForcePostImage>()
   var supersedes: Long? = null
@@ -45,21 +47,31 @@ internal class TaskForceDraft(private val scope: CoroutineScope? = null) {
   var notice: TaskForceSendStatus = TaskForceSendStatus.Idle
     private set
   private var submittedRevision = -1L
+  private var submittedQuotes = emptySet<ConversationQuote>()
   private var submittedImages = emptyList<String>()
   private var composer: AttachmentComposerState? = null
 
   fun attachments(fallback: CoroutineScope, strings: AttachmentStrings) =
     composer ?: AttachmentComposerState(scope = scope ?: fallback, strings = strings).also { composer = it }
 
+  // The UI encodes inline bytes after the composer emits a new list. Never send the previous
+  // version (which could still contain an unmasked image) during that handoff.
+  fun imagesReady(): Boolean {
+    val live = composer?.items?.value ?: return true
+    return live.map { it.id } == images.map { it.localId }
+  }
+
   // A visit can end before the server confirms. A later visit must not assume delivery failed.
   fun beginSend(id: UUID) {
     notice = TaskForceSendStatus.Uncertain(id)
     submittedRevision = revision
+    submittedQuotes = quotes.toSet()
     submittedImages = images.mapNotNull { it.localId.takeIf(String::isNotEmpty) }
   }
 
   fun dismiss(failure: TaskForceFailure? = null) {
     notice = if (failure == null) TaskForceSendStatus.Idle else TaskForceSendStatus.Failed(failure)
+    submittedQuotes = emptySet()
     submittedImages = emptyList()
   }
 
@@ -67,10 +79,12 @@ internal class TaskForceDraft(private val scope: CoroutineScope? = null) {
     if ((notice as? TaskForceSendStatus.Uncertain)?.clientSendId != id) return false
     composer?.clearSentLocalItems(submittedImages)
     if (revision == submittedRevision) {
+      quotes = emptyList()
       document = ReferenceDocument()
       supersedes = null
       images = emptyList()
     } else {
+      quotes = quotes - submittedQuotes
       images = images.filterNot { it.localId in submittedImages }
     }
     dismiss()
@@ -81,6 +95,7 @@ internal class TaskForceDraft(private val scope: CoroutineScope? = null) {
   fun clear() {
     dismiss()
     composer?.discardAll()
+    quotes = emptyList()
     document = ReferenceDocument()
     images = emptyList()
     supersedes = null

@@ -531,7 +531,7 @@ private fun PlanReviewAskCard(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(max = maxBodyHeight.coerceAtLeast(180.dp))
+          .heightIn(min = 72.dp, max = maxBodyHeight.coerceAtLeast(72.dp))
           .verticalScroll(rememberScrollState())
           .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -567,6 +567,17 @@ private fun PlanReviewAskCard(
             }
           }
         }
+      }
+
+      HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
+
+      // Fixed bottom action bar: revision field pinned above buttons so plan body stays visible above keyboard (matches iOS)
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
         OutlinedTextField(
           value = revisionText,
           onValueChange = {
@@ -581,7 +592,7 @@ private fun PlanReviewAskCard(
             )
           },
           minLines = 1,
-          maxLines = 4,
+          maxLines = 3,
           modifier = Modifier.fillMaxWidth(),
         )
         if (!submitError.isNullOrBlank()) {
@@ -591,17 +602,6 @@ private fun PlanReviewAskCard(
             color = MaterialTheme.colorScheme.error,
           )
         }
-      }
-
-      HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
-
-      // Fixed bottom action bar (always visible above keyboard)
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -630,7 +630,7 @@ private fun PlanReviewAskCard(
                 submitError = onAnswer(null, true, null)
               }
             },
-            enabled = !isBusy && !ask.truncated,
+            enabled = !isBusy && !ask.truncated && !ask.plan.isNullOrBlank(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
           ) {
             if (isBusy) {

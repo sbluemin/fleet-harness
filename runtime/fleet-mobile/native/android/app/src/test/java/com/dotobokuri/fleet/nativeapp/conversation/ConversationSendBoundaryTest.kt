@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import com.dotobokuri.fleet.nativeapp.attachments.*
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFollowupCandidate
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
@@ -46,6 +47,37 @@ class ConversationSendBoundaryTest {
 
   private fun receiptJson(cid: String, seq: Long, text: String, at: Long = seq * 1000L): String =
     """{"commodoreId":"$cid","entry":{"seq":$seq,"at":$at,"kind":"message","text":${JSONObject.quote(text)}}}"""
+
+  @Test
+  fun editedImageOnlyUploadsOnSendAndRevertRestoresOriginalAfterRepeatedEdits() = runBlocking {
+    val uploaded = mutableListOf<ByteArray>()
+    val transport = object : AttachmentTransport {
+      override suspend fun uploadAttachment(bytes: ByteArray, mimeType: String): String {
+        uploaded.add(bytes)
+        return "upload-${uploaded.size}"
+      }
+      override suspend fun discardAttachment(id: String) {}
+      override suspend fun fetchAttachmentPreview(target: AttachmentPreviewTarget): AttachmentPreviewData =
+        error("unexpected preview")
+    }
+    val state = AttachmentComposerState(this, AttachmentLimits(1, 16, 16), transport, uploadOnAdd = false)
+    val original = byteArrayOf(-1, -40, -1, 1)
+    val first = state.addRawImages(listOf(original to "photo.jpg")).single()
+    val edited = byteArrayOf(-1, -40, -1, 2)
+    assertTrue(state.replaceImage(first.id, edited))
+    assertTrue(uploaded.isEmpty())
+    assertEquals(listOf("upload-1"), state.prepareAttachmentIdsForSend())
+    assertTrue(edited.contentEquals(uploaded.single()))
+    val saved = state.items.value.single()
+    assertFalse(state.replaceImage(saved.id, edited + ByteArray(16)))
+    assertEquals(saved, state.items.value.single())
+    assertTrue(state.replaceImage(saved.id, edited + 3.toByte()))
+    state.clearSentAttachments(listOf("upload-1"))
+    assertTrue(state.replaceImage(state.items.value.single().id, null))
+    assertEquals("photo.jpg", state.items.value.single().fileName)
+    assertEquals(listOf("upload-2"), state.prepareAttachmentIdsForSend())
+    assertTrue(original.contentEquals(uploaded.last()))
+  }
 
   @Test
   fun consecutiveUneditedFailures_reuseSameUuid_noDuplicateUi_andSucceedsOnRetry() = runBlocking {
@@ -1125,6 +1157,7 @@ class ConversationSendBoundaryTest {
     waitUntil { hub.isReady }
 
     val scope = ConversationScopeKey("c1", "acc1", "a")
+    val submitted = CompletableDeferred<String>()
     val ctrl = ConversationController(
       coroutineScope = cs,
       memoryStore = store,
@@ -1134,7 +1167,10 @@ class ConversationSendBoundaryTest {
       initialReadOnly = false,
       strings = ConversationStrings(Locale.KOREAN),
       transcriptFetcher = { _, _ -> emptyTranscript("a") },
-      messageSender = { text, _ -> receiptJson("a", seq = 1L, text = text) },
+      messageSender = { text, _ ->
+        submitted.complete(text)
+        receiptJson("a", seq = 1L, text = text)
+      },
       eventHub = hub,
       ioDispatcher = dispatcher,
     )
@@ -1145,13 +1181,16 @@ class ConversationSendBoundaryTest {
     val peer = ReferenceCandidate("peer-1", "서윤", kind = ReferenceCandidateKind.COMMODORE)
     val doc = ReferenceDocument.fromPlainText("체크 ").startReference().select(peer, COMMODORE_REFERENCE_LIMITS)
     ctrl.onDraftDocumentChanged(doc)
-    ctrl.addQuote(ConversationQuote(excerpt = "인용 문구", sourceLabel = "Helium"))
+    val quote = ConversationQuote(excerpt = "인용 문구", sourceLabel = "Helium")
+    ctrl.addQuote(quote)
+    ctrl.setQuotes(ConversationQuoteCodec.edit(ctrl.uiState.value.quotes, quote.id, "question", "가".repeat(301)))
     ctrl.setActive(false)
     ctrl.setActive(true)
     waitUntil { ctrl.uiState.value.historyVerified }
     assertEquals(doc, ctrl.uiState.value.draftDocument)
     assertEquals(1, ctrl.uiState.value.quotes.size)
-    assertEquals("인용 문구", ctrl.uiState.value.quotes.single().excerpt)
+    val edited = quote.copy(kind = "question", note = "가".repeat(299) + "…")
+    assertEquals(edited, ctrl.uiState.value.quotes.single())
 
     // B15: fillDraftFromOpenUi preserves existing when requested and bumps focus nonce
     val focusBefore = ctrl.uiState.value.composerFocusNonce
@@ -1173,6 +1212,12 @@ class ConversationSendBoundaryTest {
     ctrl.sendDraft()
     waitUntil { ctrl.uiState.value.midTurnFollowup != null }
     assertEquals("후속 지시", ctrl.uiState.value.midTurnFollowup?.preview)
+    val wire = JSONObject(submitted.await().substringAfter("[Fleet quote] "))
+    assertEquals("question", wire.getString("kind"))
+    assertEquals(edited.note, wire.getString("note"))
+    val sent = ctrl.uiState.value.entries.filterIsInstance<TranscriptEntry.HumanMessage>().single()
+    assertEquals("후속 지시", sent.text)
+    assertEquals(edited, sent.quotes.single().copy(id = quote.id))
     assertFalse(ctrl.uiState.value.midTurnFollowup?.steered == true)
 
     lease()

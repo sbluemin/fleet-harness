@@ -1,8 +1,9 @@
-import PhotosUI
+import Photos
+import UniformTypeIdentifiers
 import SwiftUI
 import UIKit
 
-/// Multi-select photo picker button wired to `AttachmentComposerStore`.
+/// Image input button wired to `AttachmentComposerStore`.
 struct AttachmentPickerButton: View {
   @ObservedObject var store: AttachmentComposerStore
   var isEnabled: Bool = true
@@ -22,7 +23,7 @@ struct AttachmentPickerButton: View {
     .disabled(!active)
     .accessibilityLabel(strings.addImageLabel)
     .accessibilityIdentifier("conversationAttachmentPickerButton")
-    .modifier(AttachmentPhotoPicker(isPresented: $isPresented, store: store))
+    .modifier(AttachmentPhotoPicker(isPresented: $isPresented, store: store, strings: strings))
   }
 }
 
@@ -31,31 +32,12 @@ struct AttachmentPhotoPicker: ViewModifier {
   @Binding var isPresented: Bool
   @ObservedObject var store: AttachmentComposerStore
 
-  @State private var selectedItems: [PhotosPickerItem] = []
+  var strings = AttachmentStrings()
 
   func body(content: Content) -> some View {
-    content
-      .photosPicker(isPresented: $isPresented, selection: $selectedItems,
-                    maxSelectionCount: max(1, store.remainingSlots), matching: .images, photoLibrary: .shared())
-      .onChange(of: selectedItems) { _, newSelection in
-        guard !newSelection.isEmpty else { return }
-        let remaining = store.remainingSlots
-        let picked = Array(newSelection.prefix(max(0, remaining)))
-        selectedItems = []
-        guard !picked.isEmpty else { return }
-        Task {
-          var loaded: [(data: Data, fileName: String?)] = []
-          loaded.reserveCapacity(picked.count)
-          for item in picked {
-            if let data = try? await item.loadTransferable(type: Data.self) {
-              loaded.append((data: data, fileName: item.itemIdentifier))
-            }
-          }
-          if !loaded.isEmpty {
-            store.addRawImages(loaded)
-          }
-        }
-      }
+    content.modifier(AttachmentInput(isPresented: $isPresented, slots: store.remainingSlots, strings: strings) {
+      store.addRawImages($0)
+    })
   }
 }
 
@@ -135,13 +117,7 @@ struct AttachmentDraftStripView: View {
         }
       }
       .fullScreenCover(item: $lightboxItem) { item in
-        AttachmentLightboxView(
-          data: item.data,
-          title: item.fileName ?? strings.imagePreviewTitle,
-          strings: strings
-        ) {
-          lightboxItem = nil
-        }
+        AttachmentDraftGallery(items: store.items, selected: item, strings: strings, replace: store.replace)
       }
     }
   }
@@ -229,7 +205,8 @@ private struct AttachmentDraftThumbnailCard: View {
 
 private struct AttachmentLightboxPayload: Identifiable {
   let id: String
-  let data: Data
+  let pages: [AttachmentGalleryPage]
+  let start: Int
 }
 
 /// Thumbnail strip rendered inside sent messages, with view-scoped preview state (no global cache)
@@ -240,6 +217,7 @@ struct AttachmentMessageStripView: View {
   var strings: AttachmentStrings = AttachmentStrings()
 
   @State private var selectedPreview: AttachmentLightboxPayload?
+  @State private var previews: [AttachmentPreviewTarget: Data] = [:]
 
   var body: some View {
     let boundedTargets = Array(targets.prefix(AttachmentLimits.maxCommodoreImages))
@@ -250,9 +228,17 @@ struct AttachmentMessageStripView: View {
             AttachmentRemoteThumbnailView(
               target: target,
               transport: transport,
-              strings: strings
-            ) { data in
-              selectedPreview = AttachmentLightboxPayload(id: target.cacheKey, data: data)
+              strings: strings,
+              loadedData: Binding(get: { previews[target] }, set: { previews[target] = $0 })
+            ) {
+              let pages = boundedTargets.map { entry in
+                AttachmentGalleryPage(title: strings.imagePreviewTitle, data: previews[entry]) { [transport] in
+                  try await transport?.fetchAttachmentPreview(entry).data
+                }
+              }
+              selectedPreview = AttachmentLightboxPayload(
+                id: target.cacheKey, pages: pages, start: boundedTargets.firstIndex(of: target) ?? 0
+              )
             }
           }
         }
@@ -260,8 +246,7 @@ struct AttachmentMessageStripView: View {
       }
       .fullScreenCover(item: $selectedPreview) { payload in
         AttachmentLightboxView(
-          data: payload.data,
-          title: strings.imagePreviewTitle,
+          pages: payload.pages, start: payload.start,
           strings: strings
         ) {
           selectedPreview = nil
@@ -275,9 +260,9 @@ private struct AttachmentRemoteThumbnailView: View {
   let target: AttachmentPreviewTarget
   let transport: (any AttachmentTransport)?
   let strings: AttachmentStrings
-  let onOpen: (Data) -> Void
+  @Binding var loadedData: Data?
+  let onOpen: () -> Void
 
-  @State private var loadedData: Data?
   @State private var thumbnail: UIImage?
   @State private var isLoading = false
   @State private var failed = false
@@ -292,9 +277,9 @@ private struct AttachmentRemoteThumbnailView: View {
 
   var body: some View {
     Group {
-      if let loadedData, let image = thumbnail {
+      if loadedData != nil, let image = thumbnail {
         Button {
-          onOpen(loadedData)
+          onOpen()
         } label: {
           Image(uiImage: image)
             .resizable()
@@ -377,98 +362,52 @@ private struct AttachmentRemoteThumbnailView: View {
   }
 }
 
-/// Full-screen pinch/double-tap zoomable image viewer with bounded-resolution decoding.
-struct AttachmentLightboxView: View {
+/// Export the validated image bytes, preserving their original resolution and format.
+struct SharedImage: Transferable {
   let data: Data
-  let title: String
-  var strings: AttachmentStrings = AttachmentStrings()
-  let onDismiss: () -> Void
 
-  @State private var decodedImage: UIImage?
-  @State private var decodeFailed = false
-  @State private var scale: CGFloat = 1
-  @State private var steadyScale: CGFloat = 1
-  @State private var offset: CGSize = .zero
-  @State private var steadyOffset: CGSize = .zero
+  static var transferRepresentation: some TransferRepresentation {
+    DataRepresentation(exportedContentType: .image) { $0.data }
+  }
+}
+
+struct AttachmentGalleryPage {
+  let title: String
+  let data: Data?
+  var load: (() async throws -> Data?)? = nil
+}
+
+struct AttachmentLightboxView: View {
+  let pages: [AttachmentGalleryPage]
+  let strings: AttachmentStrings
+  let onDismiss: () -> Void
+  var edit: ((Int) -> Void)?
+  @State private var index: Int
+
+  init(pages: [AttachmentGalleryPage], start: Int, strings: AttachmentStrings, edit: ((Int) -> Void)? = nil, onDismiss: @escaping () -> Void) {
+    self.pages = pages
+    self.edit = edit
+    self.strings = strings
+    self.onDismiss = onDismiss
+    _index = State(initialValue: start)
+  }
 
   var body: some View {
-    ZStack(alignment: .top) {
-      Color.black.ignoresSafeArea()
-
-      if let image = decodedImage {
-        GeometryReader { proxy in
-          Image(uiImage: image)
-            .resizable()
-            .scaledToFit()
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .scaleEffect(scale)
-            .offset(offset)
-            .gesture(
-              MagnificationGesture()
-                .onChanged { value in
-                  scale = max(1, min(4, steadyScale * value))
-                }
-                .onEnded { _ in
-                  steadyScale = scale
-                  if scale <= 1.01 {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                      scale = 1
-                      steadyScale = 1
-                      offset = .zero
-                      steadyOffset = .zero
-                    }
-                  }
-                }
-            )
-            .simultaneousGesture(
-              DragGesture()
-                .onChanged { value in
-                  guard scale > 1 else { return }
-                  offset = CGSize(
-                    width: steadyOffset.width + value.translation.width,
-                    height: steadyOffset.height + value.translation.height
-                  )
-                }
-                .onEnded { _ in
-                  steadyOffset = offset
-                }
-            )
-            .onTapGesture(count: 2) {
-              withAnimation(.easeInOut(duration: 0.2)) {
-                if scale > 1.1 {
-                  scale = 1
-                  steadyScale = 1
-                  offset = .zero
-                  steadyOffset = .zero
-                } else {
-                  scale = 2.5
-                  steadyScale = 2.5
-                }
-              }
-            }
-        }
-      } else if decodeFailed {
-        VStack(spacing: 8) {
-          Image(systemName: "photo.badge.exclamationmark")
-            .font(.system(size: 32))
-            .foregroundStyle(.white.opacity(0.75))
-          Text(strings.previewUnavailableLabel)
-            .fleetFont(.body)
-            .foregroundStyle(.white.opacity(0.85))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else {
-        ProgressView()
-          .tint(.white)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
-
+    VStack(spacing: 0) {
       HStack {
-        Text(title)
-          .fleetFont(.subheadline, weight: .medium)
-          .foregroundStyle(.white)
-          .lineLimit(1)
+        Text(verbatim: pages.indices.contains(index) ? pages[index].title : strings.imagePreviewTitle)
+          .fleetFont(.subheadline, weight: .medium).lineLimit(1)
         Spacer()
+        if pages.count > 1 {
+          Text("\(index + 1)/\(pages.count)").monospacedDigit()
+            .accessibilityIdentifier("attachmentGalleryCount")
+        }
+        if let edit, pages.indices.contains(index) {
+          Button { edit(index) } label: {
+            Label(strings.isKorean ? "주석 편집" : "Annotate", systemImage: "pencil.tip.crop.circle")
+              .labelStyle(.iconOnly).font(.title2).frame(width: 44, height: 44)
+          }
+        }
         Button(action: onDismiss) {
           Image(systemName: "xmark.circle.fill")
             .font(.system(size: 28))
@@ -481,26 +420,154 @@ struct AttachmentLightboxView: View {
         .accessibilityIdentifier("attachmentLightboxClose")
       }
       .padding(.horizontal, 16)
-      .padding(.top, 12)
-      .background(
-        LinearGradient(
-          colors: [Color.black.opacity(0.65), Color.clear],
-          startPoint: .top,
-          endPoint: .bottom
-        )
-        .ignoresSafeArea(edges: .top)
-      )
+      TabView(selection: $index) {
+        ForEach(pages.indices, id: \.self) { position in
+          AttachmentGalleryImage(page: pages[position], strings: strings, active: index == position)
+            .tag(position)
+        }
+      }
+      .tabViewStyle(.page(indexDisplayMode: .never))
     }
-    .task(id: data.count) {
-      let bytes = data
-      let decoded = await Task.detached(priority: .userInitiated) {
-        AttachmentWire.decodeDownsampledImage(
-          from: bytes,
-          maxPixelSize: AttachmentWire.lightboxMaxPixelSize
-        )
+    .foregroundStyle(.white)
+    .background(Color.black.ignoresSafeArea())
+  }
+}
+
+private struct AttachmentGalleryImage: View {
+  let page: AttachmentGalleryPage
+  let strings: AttachmentStrings
+  let active: Bool
+
+  @State private var decoded: UIImage?
+  @State private var bytes: Data?
+  @State private var failed = false
+  @State private var scale: CGFloat = 1
+  @GestureState private var magnification: CGFloat = 1
+  @State private var offset: CGSize = .zero
+  @State private var saving = false
+  @State private var notice: String?
+  private var ko: Bool { strings.isKorean }
+
+  var body: some View {
+    VStack(spacing: 8) {
+      if let decoded, let bytes {
+        GeometryReader { proxy in
+          Image(uiImage: decoded)
+            .resizable().scaledToFit()
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .scaleEffect(max(1, min(4, scale * magnification)))
+            .offset(offset)
+            .contentShape(Rectangle())
+            .gesture(MagnificationGesture()
+              .updating($magnification) { value, state, _ in state = value }
+              .onEnded { value in
+                scale = min(4, max(1, scale * value))
+                offset = bounded(offset, in: proxy.size, image: decoded.size)
+              })
+            .gesture(scale > 1 ? pan(in: proxy.size, image: decoded.size) : nil)
+            .onTapGesture(count: 2, perform: toggleZoom)
+        }
+        .clipped()
+        if let notice {
+          Text(notice).font(.footnote).multilineTextAlignment(.center).padding(.horizontal)
+        }
+        HStack(spacing: 28) {
+          Button(action: toggleZoom) {
+            Label(scale > 1 ? (ko ? "화면에 맞춤" : "Fit to screen") : (ko ? "확대" : "Zoom in"),
+                  systemImage: scale > 1 ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass")
+              .frame(width: 44, height: 44)
+          }
+          Button {
+            Task { await save(bytes) }
+          } label: {
+            Label(ko ? "사진에 저장" : "Save to Photos", systemImage: "square.and.arrow.down")
+              .frame(width: 44, height: 44)
+          }
+          .disabled(saving)
+          ShareLink(item: SharedImage(data: bytes), preview: SharePreview(page.title, image: Image(uiImage: decoded))) {
+            Label(ko ? "공유" : "Share", systemImage: "square.and.arrow.up").frame(width: 44, height: 44)
+          }
+        }
+        .font(.title3)
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+      } else if failed {
+        Text(strings.previewUnavailableLabel)
+      } else {
+        ProgressView().tint(.white)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .task(id: active) {
+      guard active else {
+        decoded = nil
+        bytes = nil
+        scale = 1
+        panStart = nil
+        offset = .zero
+        notice = nil
+        return
+      }
+      failed = false
+      let data: Data?
+      if let local = page.data { data = local } else { data = try? await page.load?() }
+      guard !Task.isCancelled else { return }
+      guard let data, !data.isEmpty, data.count <= AttachmentLimits.maxPreviewBytes else {
+        failed = true
+        return
+      }
+      let image = await Task.detached(priority: .userInitiated) {
+        AttachmentWire.decodeDownsampledImage(from: data, maxPixelSize: AttachmentWire.lightboxMaxPixelSize)
       }.value
-      decodedImage = decoded
-      decodeFailed = (decoded == nil)
+      guard !Task.isCancelled else { return }
+      bytes = data
+      decoded = image
+      failed = image == nil
+    }
+  }
+
+  private func toggleZoom() {
+    withAnimation(.easeInOut(duration: 0.2)) {
+      scale = scale > 1 ? 1 : 2.5
+      offset = .zero
+    }
+  }
+
+  @State private var panStart: CGSize?
+
+  private func pan(in size: CGSize, image: CGSize) -> some Gesture {
+    DragGesture().onChanged { value in
+      let start = panStart ?? offset
+      panStart = start
+      offset = bounded(CGSize(width: start.width + value.translation.width,
+                              height: start.height + value.translation.height), in: size, image: image)
+    }.onEnded { _ in panStart = nil }
+  }
+
+  private func bounded(_ point: CGSize, in size: CGSize, image: CGSize) -> CGSize {
+    let fit = min(size.width / image.width, size.height / image.height)
+    let dx = max(0, (image.width * fit * scale - size.width) / 2)
+    let dy = max(0, (image.height * fit * scale - size.height) / 2)
+    return CGSize(width: max(-dx, min(dx, point.width)), height: max(-dy, min(dy, point.height)))
+  }
+
+  private func save(_ data: Data) async {
+    guard !saving else { return }
+    saving = true
+    defer { saving = false }
+    let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+    guard access == .authorized || access == .limited else {
+      notice = ko ? "사진 추가 권한이 필요해요. 공유는 계속 사용할 수 있어요."
+                  : "Allow adding photos to save. You can still share this image."
+      return
+    }
+    do {
+      try await PHPhotoLibrary.shared().performChanges {
+        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+      }
+      notice = ko ? "사진에 저장했어요." : "Saved to Photos."
+    } catch {
+      notice = ko ? "이미지를 저장하지 못했어요." : "Couldn’t save this image."
     }
   }
 }

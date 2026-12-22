@@ -1,6 +1,8 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
 import androidx.activity.compose.BackHandler
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState
+import com.dotobokuri.fleet.nativeapp.attachments.imagePaste
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -340,6 +342,7 @@ internal fun ReferenceComposer(
   atDeckNote: String? = null,
   slashSectionsProvider: ((query: String) -> List<ComposerDeckSection>)? = null,
   onDeckModeChanged: ((mode: String?) -> Unit)? = null,
+  imageInput: AttachmentComposerState? = null,
 ) {
   val tokens = fleetTokens(LocalFleetDarkTheme.current)
   val focus = remember { FocusRequester() }
@@ -504,7 +507,7 @@ internal fun ReferenceComposer(
               ),
               cursorBrush = SolidColor(tint),
               keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-              modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+              modifier = Modifier.fillMaxWidth().imagePaste(imageInput.takeIf { enabled }).focusRequester(focus).onFocusChanged { focused = it.isFocused }
                 .onPreviewKeyEvent {
                   if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter) &&
                     !it.isShiftPressed && document.value.composition == null && !deckVisible && canSend) {

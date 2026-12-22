@@ -41,6 +41,7 @@ internal class UnsettledSendRecord(
   val draftRevision: DraftRevision,
   val composedText: String = rawDraft,
   var attachmentIds: List<String> = emptyList(),
+  val localImageIds: List<String> = emptyList(),
   val references: List<CommodoreOutgoingReference> = emptyList(),
   var sendError: String? = null,
   // A refusal of a later attempt cannot resolve a previous ambiguous send.
@@ -108,6 +109,7 @@ internal class ConversationMemoryStore {
       AttachmentComposerState(
         scope = attachmentScope,
         limits = AttachmentLimits.Default,
+        uploadOnAdd = false,
         transport = transport,
         strings = strings,
       )

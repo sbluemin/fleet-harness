@@ -150,6 +150,20 @@ final class AttachmentComposerStore: ObservableObject {
     return added
   }
 
+  func replace(id: UUID, edit: Data?) throws {
+    guard let index = items.firstIndex(where: { $0.id == id }) else { throw CancellationError() }
+    let previous = items[index]
+    let available = min(limits.maxSingleImageBytes, remainingBytes + previous.byteCount)
+    let next = try previous.replacing(with: edit, available: available)
+    items[index] = next
+    errorMessage = nil
+    uploadTasks.removeValue(forKey: id)?.cancel()
+    if let uploadedId = previous.uploadedId, let transport {
+      Task { try? await transport.discardAttachment(id: uploadedId) }
+    }
+    if transport != nil { startUpload(for: next.id) }
+  }
+
   func remove(id: UUID) {
     uploadTasks[id]?.cancel()
     uploadTasks.removeValue(forKey: id)
@@ -274,6 +288,7 @@ final class AttachmentComposerStore: ObservableObject {
       } catch is CancellationError {
         throw CancellationError()
       } catch {
+        guard !Task.isCancelled else { throw CancellationError() }
         self?.finishUpload(itemId: itemId, result: .failure(error))
         throw error
       }

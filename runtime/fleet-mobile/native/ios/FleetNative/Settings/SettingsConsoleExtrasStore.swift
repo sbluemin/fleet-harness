@@ -11,6 +11,7 @@ struct SettingsConsoleStatusInfo: Equatable, Sendable {
   let updateAvailable: Bool
   let latestVersion: String?
   let shellUpdateRequired: Bool
+  let updatePolicy: ConsoleUpdatePolicy?
   let port: Int
   let portMode: String
   let requestedPort: Int?
@@ -22,6 +23,7 @@ struct SettingsUpdateCheckResult: Equatable, Sendable {
   let updateAvailable: Bool
   let latestVersion: String?
   let shellUpdateRequired: Bool
+  let updatePolicy: ConsoleUpdatePolicy?
 }
 
 struct SettingsQuotaWindowRisk: Equatable, Sendable {
@@ -953,17 +955,46 @@ enum SettingsRoutingPoolRules {
   }
 }
 
+struct SettingsReleaseNoteItem: Equatable, Sendable {
+  let text: String
+  let product: String?
+}
+
 struct SettingsReleaseNoteSection: Identifiable, Equatable, Sendable {
   let id: String
   let heading: String
-  let items: [String]
+  let items: [SettingsReleaseNoteItem]
+}
+
+enum ReleaseTab: String, Sendable {
+  case overview, cli = "fleet-cli", console = "fleet-console", desktop = "fleet-desktop"
+  case mobile = "fleet-mobile", all, other
+
+  var product: String? { self == .all || self == .other ? nil : rawValue }
 }
 
 struct SettingsReleaseNote: Identifiable, Equatable, Sendable {
   let id: String
   let version: String
   let date: String?
+  let localizationFallback: Bool
   let sections: [SettingsReleaseNoteSection]
+
+  var tabs: [ReleaseTab] {
+    let products = Set(sections.flatMap(\.items).map(\.product))
+    let matches = [ReleaseTab.cli, .console, .desktop, .mobile].filter { products.contains($0.rawValue) }
+    if matches.isEmpty { return [.overview, .all] }
+    return [.overview] + matches + (products.contains(nil) ? [.other] : [])
+  }
+
+  func filteredSections(_ tab: ReleaseTab) -> [SettingsReleaseNoteSection] {
+    guard tab != .overview else { return [] }
+    return sections.compactMap { section in
+      let items = section.items.filter { $0.product == tab.product }
+      guard !items.isEmpty else { return nil }
+      return SettingsReleaseNoteSection(id: section.id, heading: section.heading, items: items)
+    }
+  }
 }
 
 // MARK: - Strict JSON Codecs
@@ -994,6 +1025,7 @@ enum SettingsConsoleExtrasCodec {
       updateAvailable: (obj["updateAvailable"] as? Bool) ?? false,
       latestVersion: obj["latestVersion"] as? String,
       shellUpdateRequired: (obj["shellUpdateRequired"] as? Bool) ?? false,
+      updatePolicy: ConsoleUpdatePolicy.parse(obj["updatePolicy"]),
       port: (obj["port"] as? NSNumber)?.intValue ?? 0,
       portMode: (obj["portMode"] as? String) ?? "dynamic",
       requestedPort: (obj["requestedPort"] as? NSNumber)?.intValue,
@@ -1012,7 +1044,8 @@ enum SettingsConsoleExtrasCodec {
     return SettingsUpdateCheckResult(
       updateAvailable: updateAvailable,
       latestVersion: obj["latestVersion"] as? String,
-      shellUpdateRequired: (obj["shellUpdateRequired"] as? Bool) ?? false
+      shellUpdateRequired: (obj["shellUpdateRequired"] as? Bool) ?? false,
+      updatePolicy: ConsoleUpdatePolicy.parse(obj["updatePolicy"])
     )
   }
 
@@ -1453,7 +1486,7 @@ enum SettingsConsoleExtrasCodec {
     return try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
   }
 
-  static func decodeReleaseNotes(status: Int, body: Data) throws -> [SettingsReleaseNote] {
+  static func decodeReleaseNotes(status: Int, body: Data) throws -> (notes: [SettingsReleaseNote], stale: Bool) {
     try assertSuccess(status: status, body: body)
     guard let obj = try parseObject(body),
           let notesArray = obj["notes"] as? [[String: Any]] else {
@@ -1468,10 +1501,10 @@ enum SettingsConsoleExtrasCodec {
         for (sIdx, secObj) in rawSections.enumerated() {
           guard let heading = secObj["heading"] as? String else { continue }
           let rawItems = secObj["items"] as? [Any] ?? []
-          let items: [String] = rawItems.compactMap { item in
-            if let text = item as? String { return text }
-            if let dict = item as? [String: Any], let text = dict["text"] as? String { return text }
-            return nil
+          let items: [SettingsReleaseNoteItem] = rawItems.compactMap { item in
+            if let text = item as? String { return SettingsReleaseNoteItem(text: text, product: nil) }
+            guard let dict = item as? [String: Any], let text = dict["text"] as? String else { return nil }
+            return SettingsReleaseNoteItem(text: text, product: dict["product"] as? String)
           }
           if !items.isEmpty {
             sections.append(
@@ -1489,11 +1522,12 @@ enum SettingsConsoleExtrasCodec {
           id: "\(version)-\(idx)",
           version: version,
           date: date,
+          localizationFallback: noteObj["localizationFallback"] as? Bool ?? false,
           sections: sections
         )
       )
     }
-    return notes
+    return (notes, obj["stale"] as? Bool ?? false)
   }
 
   private static func decodeProvider(id: String, object: [String: Any]) -> SettingsQuotaProvider {
@@ -1873,6 +1907,11 @@ final class ConsoleExtrasStore: ObservableObject {
   @Published private(set) var statusLoading: Bool = false
   @Published private(set) var statusError: String?
 
+  @Published private(set) var updateState: ConsoleUpdateState = .idle
+  private var updates: ConsoleUpdateTransport?
+  private var watch: ConsoleUpdateWatch?
+  var updateInFlight: Bool { updateState.busy }
+
   @Published private(set) var updateChecking: Bool = false
   @Published private(set) var updateCheckResult: SettingsUpdateCheckResult?
   @Published private(set) var updateCheckError: String?
@@ -1918,6 +1957,7 @@ final class ConsoleExtrasStore: ObservableObject {
   @Published private(set) var cliRuntimesError: String?
 
   @Published private(set) var releaseNotes: [SettingsReleaseNote] = []
+  @Published private(set) var releaseNotesStale = false
   @Published private(set) var releaseNotesLocale: String?
   @Published private(set) var releaseNotesLoading: Bool = false
   @Published private(set) var releaseNotesError: String?
@@ -1966,7 +2006,37 @@ final class ConsoleExtrasStore: ObservableObject {
   }
 
   var effectiveLatestVersion: String? {
-    updateCheckResult?.latestVersion ?? consoleStatus?.latestVersion
+    if let updateCheckResult { return updateCheckResult.latestVersion }
+    return consoleStatus?.latestVersion
+  }
+
+  private var policy: ConsoleUpdatePolicy? {
+    if let updateCheckResult { return updateCheckResult.updatePolicy }
+    return consoleStatus?.updatePolicy
+  }
+
+  var updateBlock: String? {
+    if observedSessionAccessGrade == .monitoring { return "monitoring_read_only" }
+    if consoleStatus?.channel == "local" { return "local_channel" }
+    if updateCheckResult?.shellUpdateRequired ?? consoleStatus?.shellUpdateRequired ?? false {
+      return "shell_update_required"
+    }
+    if let block = policy?.block { return block }
+    if policy?.manager == "unavailable" { return "manager_unavailable" }
+    if policy?.manager == "unsupported" { return "shell_update_required" }
+    if effectiveUpdateAvailable && (policy?.offerId == nil || effectiveLatestVersion == nil) {
+      return "invalid_update_response"
+    }
+    return nil
+  }
+
+  var updateOffer: ConsoleUpdateOffer? {
+    guard updateState == .idle, canWrite, updates != nil, !updateChecking, !statusLoading,
+          updateCheckError == nil, statusError == nil, effectiveUpdateAvailable,
+          updateBlock == nil, let policy, policy.operationId == nil, let id = policy.offerId,
+          let version = consoleStatus?.version, let target = effectiveLatestVersion,
+          !target.isEmpty, target != version else { return nil }
+    return ConsoleUpdateOffer(id: id, epoch: sessionEpoch, from: version, target: target, policy: policy)
   }
 
   var mobileAppVersion: String? {
@@ -1991,6 +2061,10 @@ final class ConsoleExtrasStore: ObservableObject {
       antigravityLatest = nil
       awaitingAccountBaseline = ["claude", "codex"]
       guard canWrite else { return }
+      if case .unconfirmed = updateState, let watch {
+        // The Console may return after the silence budget. Resume reads without sending another apply.
+        follow(watch, resume: true)
+      }
       if usageScreenActiveCount > 0 {
         Task { [weak self] in await self?.loadQuotaSummary(force: false, background: true) }
       }
@@ -2027,7 +2101,7 @@ final class ConsoleExtrasStore: ObservableObject {
     }
   }
 
-  func syncSession(_ session: SettingsBoundSession?) {
+  func syncSession(_ session: SettingsBoundSession?, updates: ConsoleUpdateTransport? = nil) {
     if session?.identity == boundSession?.identity,
        (session?.canAccessDisplaySettings ?? false) == (boundSession?.canAccessDisplaySettings ?? false),
        session?.identity.accessGrade == observedSessionAccessGrade {
@@ -2038,6 +2112,9 @@ final class ConsoleExtrasStore: ObservableObject {
     sessionEpoch &+= 1
     observedSessionAccessGrade = session?.identity.accessGrade
     boundSession = (session?.canAccessDisplaySettings == true) ? session : nil
+    self.updates = boundSession == nil ? nil : updates
+    watch = nil
+    updateState = .idle
     consoleStatus = nil
     statusLoading = false
     statusError = nil
@@ -2082,6 +2159,7 @@ final class ConsoleExtrasStore: ObservableObject {
     cliRuntimesLoading = false
     cliRuntimesError = nil
     releaseNotes = []
+    releaseNotesStale = false
     releaseNotesLocale = nil
     releaseNotesLoading = false
     releaseNotesError = nil
@@ -2115,6 +2193,7 @@ final class ConsoleExtrasStore: ObservableObject {
   }
 
   func loadConsoleStatus(force: Bool = false) async {
+    guard !updateInFlight, !updateChecking else { return }
     if !force && (consoleStatus != nil || statusLoading) { return }
     guard let session = boundSession, session.canAccessDisplaySettings else { return }
     let epoch = sessionEpoch
@@ -2131,6 +2210,8 @@ final class ConsoleExtrasStore: ObservableObject {
         self.consoleStatus = decoded
         self.statusError = nil
         self.statusLoading = false
+        self.updateCheckResult = nil
+        self.joinUpdateIfNeeded()
       } catch is CancellationError {
         return
       } catch {
@@ -2144,7 +2225,18 @@ final class ConsoleExtrasStore: ObservableObject {
   }
 
   func checkForUpdates() async {
-    guard !updateChecking, let session = boundSession, session.canAccessDisplaySettings else { return }
+    guard !updateChecking, !updateInFlight, !statusLoading,
+          let session = boundSession, session.canAccessDisplaySettings else { return }
+    if case .unconfirmed = updateState, let watch {
+      follow(watch, resume: true)
+      return
+    }
+    if consoleStatus == nil || statusError != nil {
+      await loadConsoleStatus(force: true)
+      guard boundSession?.identity == session.identity, statusError == nil, !updateInFlight else { return }
+    }
+    guard updateBlock != "local_channel" else { return }
+    updateState = .idle
     let epoch = sessionEpoch
     let identity = session.identity
     tasks["updateCheck"]?.cancel()
@@ -2153,22 +2245,83 @@ final class ConsoleExtrasStore: ObservableObject {
     let task = Task<Void, Never> { [weak self] in
       guard let self else { return }
       do {
-        let response = try await self.transport.checkConsoleUpdates(session: session)
+        let response: SettingsHTTPResponse
+        if let updates = self.updates {
+          response = try await updates(.check)
+        } else {
+          response = try await self.transport.checkConsoleUpdates(session: session)
+        }
         let decoded = try SettingsConsoleExtrasCodec.decodeUpdateCheck(status: response.status, body: response.body)
         guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
         self.updateCheckResult = decoded
         self.updateCheckError = nil
         self.updateChecking = false
+        self.joinUpdateIfNeeded()
       } catch is CancellationError {
         return
       } catch {
         guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
-        self.updateCheckError = Self.formatError(error)
+        self.updateCheckError = ConsoleUpdateProblem.code(for: error)
         self.updateChecking = false
       }
     }
     tasks["updateCheck"] = task
     await task.value
+  }
+
+  func applyUpdate(_ confirmed: ConsoleUpdateOffer) {
+    guard confirmed == updateOffer, let updates else { return }
+    follow(ConsoleUpdateWatch(send: updates, offer: confirmed))
+  }
+
+  private func joinUpdateIfNeeded() {
+    guard let id = policy?.operationId, let updates, !updateInFlight, canWrite else { return }
+    follow(ConsoleUpdateWatch(send: updates, operationId: id))
+  }
+
+  private func follow(_ next: ConsoleUpdateWatch, resume: Bool = false) {
+    guard let session = boundSession, session.canAccessDisplaySettings else { return }
+    let epoch = sessionEpoch
+    tasks["updateProgress"]?.cancel()
+    watch = next
+    statusError = nil
+    updateCheckError = nil
+    updateState = .running(resume ? "verifying" : "preparing")
+    tasks["updateProgress"] = Task { [weak self] in
+      do {
+        if !resume {
+          let state = try await next.start()
+          guard !Task.isCancelled, self?.isCurrent(session.identity, epoch: epoch) == true else { return }
+          self?.updateState = state
+        }
+        var recheck = resume
+        while !Task.isCancelled, self?.isCurrent(session.identity, epoch: epoch) == true {
+          let (state, status) = try await next.poll(recheck: recheck)
+          recheck = false
+          guard !Task.isCancelled, self?.isCurrent(session.identity, epoch: epoch) == true else { return }
+          if let status {
+            self?.consoleStatus = status
+            self?.updateCheckResult = nil
+          }
+          self?.updateState = state
+          if !state.busy {
+            if case .unconfirmed = state { return }
+            self?.watch = nil
+            return
+          }
+          try await Task.sleep(for: .milliseconds(1500))
+        }
+      } catch {
+        guard !Task.isCancelled, self?.isCurrent(session.identity, epoch: epoch) == true else { return }
+        let reason = ConsoleUpdateProblem.code(for: error)
+        if resume {
+          self?.updateState = .unconfirmed(reason)
+        } else {
+          self?.watch = nil
+          self?.updateState = .failed(reason)
+        }
+      }
+    }
   }
 
   func loadQuotaSummary(force: Bool = false, background: Bool = false) async {
@@ -3290,7 +3443,7 @@ final class ConsoleExtrasStore: ObservableObject {
 
   func loadReleaseNotes(locale: ResolvedSettingsLanguage, force: Bool = false) async {
     let targetLocale = (locale == .ko) ? "ko" : "en"
-    if !force && releaseNotesLocale == targetLocale && (!releaseNotes.isEmpty || releaseNotesLoading) { return }
+    if !force && releaseNotesLocale == targetLocale && !releaseNotes.isEmpty && !releaseNotesLoading { return }
     guard let session = boundSession, session.canAccessDisplaySettings else { return }
     let epoch = sessionEpoch
     let identity = session.identity
@@ -3300,10 +3453,16 @@ final class ConsoleExtrasStore: ObservableObject {
     let task = Task<Void, Never> { [weak self] in
       guard let self else { return }
       do {
-        let response = try await self.transport.fetchReleaseNotes(session: session, locale: targetLocale)
+        let response: SettingsHTTPResponse
+        if force, let updates = self.updates {
+          response = try await updates(.refreshNotes(locale))
+        } else {
+          response = try await self.transport.fetchReleaseNotes(session: session, locale: targetLocale)
+        }
         let decoded = try SettingsConsoleExtrasCodec.decodeReleaseNotes(status: response.status, body: response.body)
         guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
-        self.releaseNotes = decoded
+        self.releaseNotes = decoded.notes
+        self.releaseNotesStale = decoded.stale
         self.releaseNotesLocale = targetLocale
         self.releaseNotesError = nil
         self.releaseNotesLoading = false

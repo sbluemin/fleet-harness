@@ -348,7 +348,10 @@ final class ConsoleSessionViewModel: ObservableObject {
       )
       attentionStore = attentionBridge.store
       syncObjectiveStoreGate()
-      settingsEnvironment.syncSession(activeHandle: handle, homeRegistration: .unregistered)
+      settingsEnvironment.syncSession(
+        activeHandle: handle, homeRegistration: .unregistered,
+        updates: (client as? PinnedHTTPClient)?.updateTransport(endpoint: current.endpoint, session: handle)
+      )
       isConsoleManagerPresented = false
       loadAvatars(client, current.endpoint)
     } catch {
@@ -528,7 +531,7 @@ final class ConsoleSessionViewModel: ObservableObject {
           if current.validation.phase == .verifying {
             current.validation = RosterValidation(epoch: current.validation.epoch, phase: .failed)
           }
-          current.error = strings.describe(failure)
+          current.error = settingsEnvironment.extrasStore.updateInFlight ? nil : strings.describe(failure)
           live = current
           syncObjectiveStoreGate()
         }

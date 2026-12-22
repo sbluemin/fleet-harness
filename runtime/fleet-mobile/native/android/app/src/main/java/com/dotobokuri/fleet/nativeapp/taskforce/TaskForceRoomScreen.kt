@@ -1,5 +1,10 @@
 package com.dotobokuri.fleet.nativeapp.taskforce
 
+import com.dotobokuri.fleet.nativeapp.conversation.ComposerEditors
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuote
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuoteCodec
+import com.dotobokuri.fleet.nativeapp.conversation.SentQuotes
+import com.dotobokuri.fleet.nativeapp.attachments.ImageSource
 import android.content.Context
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -182,7 +187,7 @@ internal fun TaskForceRoomScreen(
   sessionConsoleId: String = "",
   sessionAccountKey: String = "",
   pickCoordinator: TaskForceAttachmentPickCoordinator? = null,
-  onLaunchHoistedPicker: ((roomId: String, remainingSlots: Int) -> Boolean)? = null,
+  onLaunchHoistedPicker: ((roomId: String, remainingSlots: Int, source: ImageSource) -> Boolean)? = null,
 ) {
   val state by store.state.collectAsState()
   val scope = rememberCoroutineScope()
@@ -213,11 +218,9 @@ internal fun TaskForceRoomScreen(
       accountKey = sessionAccountKey,
       roomId = state.roomId,
     ) ?: return@LaunchedEffect
-    val uris = matched.returnedUris.orEmpty()
-    if (uris.isNotEmpty()) {
-      attachmentComposer.addContentUris(context, uris)
-    }
+    matched.result?.deliver(context, attachmentComposer)
   }
+  val editors = remember(store) { ComposerEditors() }
   val density = LocalDensity.current
   val reducedMotion = reducedMotionOverride ?: remember(context) { isSystemReducedMotion(context) }
 
@@ -568,6 +571,7 @@ internal fun TaskForceRoomScreen(
                         agentMaxWidth = agentWidth,
                         bubbleBodyStyle = bubbleBodyStyle,
                         menuExpanded = activeCopyMenuSeq == entry.seq,
+                        onQuote = store::addQuote,
                         onOpenMenu = { activeCopyMenuSeq = entry.seq },
                         onDismissMenu = { if (activeCopyMenuSeq == entry.seq) activeCopyMenuSeq = null },
                         onOpenObjectiveDetail = onOpenObjectiveDetail,
@@ -649,11 +653,12 @@ internal fun TaskForceRoomScreen(
           onJumpUnread = { scope.launch { store.loadFirstUnread()?.let { target = it } } },
           onRetryLoad = { scope.launch { store.loadInitial() } },
           onSend = { scope.launch { store.send(candidates.associate { it.id to it.name }) } },
+          editors = editors,
           attachmentComposer = attachmentComposer,
           attachmentStrings = attachmentStrings,
           onLaunchPicker = onLaunchHoistedPicker?.let { launcher ->
-            { remainingSlots ->
-              val launched = launcher(state.roomId, remainingSlots)
+            { source ->
+              val launched = launcher(state.roomId, attachmentComposer.remainingSlots, source)
               if (!launched) {
                 attachmentComposer.reportError(attachmentStrings.pickerUnavailableMessage)
               }
@@ -710,6 +715,7 @@ internal fun TaskForceRoomScreen(
         }
       }
     }
+    editors.Overlay(attachmentComposer, attachmentStrings, state.quotes, store::setQuotes)
   }
 }
 
@@ -872,6 +878,7 @@ private fun TaskForceLedgerItem(
   bubbleBodyStyle: TextStyle,
   menuExpanded: Boolean,
   onOpenMenu: () -> Unit,
+  onQuote: (ConversationQuote) -> Unit,
   onDismissMenu: () -> Unit,
   onOpenObjectiveDetail: (String, String) -> Unit,
 ) {
@@ -904,7 +911,8 @@ private fun TaskForceLedgerItem(
       }
     }
     "person" -> {
-      val hasCopy = entry.text.isNotBlank()
+      val (body, quotes) = remember(entry.text) { ConversationQuoteCodec.split(entry.text) }
+      val hasCopy = body.isNotBlank()
       Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.End) {
         Box {
           Surface(
@@ -918,7 +926,8 @@ private fun TaskForceLedgerItem(
           ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
               entry.supersedes?.let { LedgerReference(it, bySeq, true, strings, accent.ink, onReveal) }
-              if (entry.text.isNotBlank()) PersonMessage(entry, memberName, avatarLooks, bubbleBodyStyle, accent.ink)
+              if (body.isNotBlank()) PersonMessage(entry.copy(text = body), memberName, avatarLooks, bubbleBodyStyle, accent.ink)
+              SentQuotes(quotes, strings.isKorean)
               if (previewTargets.isNotEmpty()) {
                 com.dotobokuri.fleet.nativeapp.attachments.AttachmentMessageStrip(
                   targets = previewTargets,
@@ -936,11 +945,18 @@ private fun TaskForceLedgerItem(
               properties = PopupProperties(focusable = false),
             ) {
               DropdownMenuItem(
+                text = { Text(if (strings.isKorean) "인용하기" else "Quote") },
+                onClick = {
+                  onDismissMenu()
+                  onQuote(ConversationQuote(excerpt = body, sourceLabel = if (strings.isKorean) "나" else "You"))
+                },
+              )
+              DropdownMenuItem(
                 text = { Text(strings.copyAction) },
                 leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)) },
                 onClick = {
                   onDismissMenu()
-                  clipboard.setText(AnnotatedString(entry.text))
+                  clipboard.setText(AnnotatedString(body))
                 },
               )
             }
@@ -1056,6 +1072,13 @@ private fun TaskForceLedgerItem(
                 onDismissRequest = onDismissMenu,
                 properties = PopupProperties(focusable = false),
               ) {
+                if (entry.text.isNotBlank()) DropdownMenuItem(
+                  text = { Text(if (strings.isKorean) "인용하기" else "Quote") },
+                  onClick = {
+                    onDismissMenu()
+                    onQuote(ConversationQuote(excerpt = entry.text, sourceLabel = speakerName))
+                  },
+                )
                 DropdownMenuItem(
                   text = { Text(strings.copyAction) },
                   leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)) },
