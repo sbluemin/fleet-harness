@@ -1902,7 +1902,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const objectiveRecordView = typeof viewId === "string" && Boolean(desktopEngine.viewOwner(viewId));
       const client = objectiveRecordView ? "objective-browser" : clientKindOf(req);
       const remoteDesktop = remoteSession?.access === "full" && client === "desktop" && (isExactConsoleOrigin(req) || isSameOriginConsoleRead(req));
-      const remoteMobile = remoteSession?.access === "full" && client !== "desktop" && isMobilePresenceRequest(req);
+      const remoteMobile = remoteSession?.access === "full" && client !== "desktop" && isExactConsoleOrigin(req) && isMobilePresenceRequest(req);
       const subscriber: ConsoleEventSseSubscriber = { transport: "sse", res, audience, sessionHandle, access: remoteSession?.access ?? null, client, remoteDesktop, remoteMobile };
       res.writeHead(200, withSecurityHeaders({
         "Content-Type": "text/event-stream",
@@ -2258,7 +2258,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     const audience: ObjectiveUseAudience = isLoopbackListener(req)
       ? (surfaceModeOfRequest(req) === "native" ? "native" : "local")
-      : (isFullRemoteMobileRequest(req) && isSameOriginConsoleRead(req) ? "remote-mobile" : "remote");
+      : (isFullRemoteMobileRequest(req) && isExactConsoleOrigin(req) ? "remote-mobile" : "remote");
     writeJson(res, 200, objectiveUseSnapshotForAudience(audience));
     return true;
   });

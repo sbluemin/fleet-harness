@@ -718,7 +718,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
         expect("browserPreviews" in webEvent!.data).toBe(false);
         expect("computerOperators" in webEvent!.data).toBe(false);
       });
-      // Monitoring mobile, full web, and full mobile without exact Origin omit browserPreviews.
+      // Monitoring mobile, full web, and full mobile without exact Origin (HTTP and legacy SSE) omit browserPreviews.
       for (const [cookie, headers] of [
         [monMobileCookie, iosHeaders],
         [fullWebCookie, webHeaders],
@@ -727,6 +727,14 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
         const res = await remoteRequest(fixture, "GET", "/api/v1/objective-use", undefined, cookie, headers);
         expect(res.status).toBe(200);
         expect("browserPreviews" in (JSON.parse(res.body) as Record<string, unknown>)).toBe(false);
+      }
+      const noOriginSse = await openRemoteEvents(fixture, fullMobileCookie, "/api/v1/objectives/events", false, { origin: "https://evil.example", "x-fleet-presence": "1/ios" });
+      try {
+        const snap = await noOriginSse.waitFor("objective-use:state", () => true);
+        expect("browserPreviews" in snap).toBe(false);
+        expect("computerOperators" in snap).toBe(false);
+      } finally {
+        noOriginSse.close();
       }
 
       // Contract 2: preview-frame
