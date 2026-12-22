@@ -146,7 +146,7 @@ function DesktopCompanionRow({
               disabled={saving}
               onClick={onEnableWithTheWorld}
             >
-              {locale === "ko" ? "더 월드와 함께 켜기" : "Turn on with The World"}
+              {locale === "ko" ? "더 월드·제독과 함께 켜기" : "Turn on with The World and Admiral"}
             </button>
           ) : null}
           <SettingsToggle
