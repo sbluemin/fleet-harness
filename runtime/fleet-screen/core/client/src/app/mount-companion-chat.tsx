@@ -136,8 +136,8 @@ export interface CompanionChatTarget {
   readonly connectionId: string | null;
   /** 답을 기다리는 첫 질문으로 바로 간다. */
   readonly openAsk?: boolean;
-  /** 알림이나 배지가 고른 대화. 입안 무대가 떠 있으면 대화로 돌아온다. */
-  readonly openMode?: "chat" | "ask";
+  /** `chat`·`ask`는 알림이나 배지가 골라, 입안 무대가 떠 있으면 대화로 돌아온다. `plan`은 작전 입안을 고른 채 연다. */
+  readonly openMode?: "chat" | "ask" | "plan";
 }
 
 export interface CompanionChatOptions {
@@ -160,6 +160,7 @@ interface CompanionUiSnapshot {
   readonly open: boolean;
   readonly connectionId: string | null;
   readonly openAsk: boolean;
+  readonly openPlan: boolean;
   readonly selectionNonce: number;
   readonly leaveStageNonce: number;
   readonly theme: CompanionChatTheme;
@@ -177,6 +178,10 @@ interface CompanionUiStore {
   setPlanning(planning: boolean): void;
 }
 
+function leavesStage(target: CompanionChatTarget): boolean {
+  return target.open && (target.openMode === "chat" || target.openMode === "ask");
+}
+
 function normalizeLocale(raw: string | undefined): CompanionChatLocale {
   return typeof raw === "string" && raw.toLowerCase().startsWith("ko") ? "ko" : "en";
 }
@@ -186,6 +191,7 @@ function createCompanionUiStore(theme: CompanionChatTheme, locale: CompanionChat
     open: false,
     connectionId: null,
     openAsk: false,
+    openPlan: false,
     selectionNonce: 0,
     leaveStageNonce: 0,
     theme,
@@ -214,9 +220,10 @@ function createCompanionUiStore(theme: CompanionChatTheme, locale: CompanionChat
         open: next.open,
         connectionId: next.connectionId,
         openAsk: next.open && next.openAsk === true,
+        openPlan: next.open && next.openMode === "plan",
         // 같은 대상을 다시 눌러도 질문으로 다시 옮겨 가도록 여는 횟수를 센다.
         selectionNonce: snapshot.selectionNonce + (next.open ? 1 : 0),
-        leaveStageNonce: snapshot.leaveStageNonce + (planning && next.open && next.openMode ? 1 : 0),
+        leaveStageNonce: snapshot.leaveStageNonce + (planning && leavesStage(next) ? 1 : 0),
       });
     },
   };
@@ -598,6 +605,7 @@ function CompanionChatApp({
                 store={activeServer}
                 locale={locale}
                 askNonce={ui.openAsk ? ui.selectionNonce : 0}
+                planNonce={ui.openPlan ? ui.selectionNonce : 0}
                 leaveStageNonce={ui.leaveStageNonce}
                 onPlanning={onPlanning}
                 onOpenMainWindow={onOpenMainWindow}
@@ -623,6 +631,7 @@ function CompanionServerBody({
   store,
   locale,
   askNonce,
+  planNonce,
   leaveStageNonce,
   onPlanning,
   onOpenMainWindow,
@@ -630,6 +639,7 @@ function CompanionServerBody({
   readonly store: ServerStore;
   readonly locale: CompanionChatLocale;
   readonly askNonce: number;
+  readonly planNonce: number;
   readonly leaveStageNonce: number;
   readonly onPlanning: (planning: boolean) => void;
   readonly onOpenMainWindow: OpenMainWindow;
@@ -684,7 +694,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} leaveStageNonce={leaveStageNonce} navigation={navigation} />;
+  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} leaveStageNonce={leaveStageNonce} navigation={navigation} />;
 }
 
 /**
@@ -1084,7 +1094,7 @@ export function mountCompanionChat(
       if (unmounted) return;
       if (next.open) syncActiveServerForConnection(next.connectionId);
       // 새로 그린 화면이 무대를 한 번 더 띄우지 않도록 먼저 나온다.
-      if (next.open && next.openMode && uiStore.planning()) leaveAdmiralPlanStage();
+      if (leavesStage(next) && uiStore.planning()) leaveAdmiralPlanStage();
       uiStore.setTarget(next);
     },
     setTheme(theme: CompanionChatTheme): void {

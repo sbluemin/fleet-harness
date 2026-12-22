@@ -11,7 +11,9 @@ import {
   ADMIRAL_SURFACE_ID,
   acknowledgeAdmiral,
   closeAdmiralRailDrawer,
+  enterAdmiralPlanning,
   focusAdmiralAsk,
+  loadAdmiralState,
   openAdmiralConversation,
   useAdmiralSnapshot,
 } from "../../../../features/admiral/client/admiral-state.js";
@@ -35,6 +37,7 @@ export interface CompanionAdmiralChatProps {
   /** 사령관·목표·태스크포스를 콘솔 본 창에서 연다. 빠뜨리면 콘솔용 기본 이동으로 떨어진다. */
   readonly navigation: AdmiralNavigationOverrides;
   readonly askNonce: number;
+  readonly planNonce: number;
   /** 알림이나 배지로 대화를 열 때마다 바뀐다. 입안 무대가 떠 있으면 대화로 돌아온다. */
   readonly leaveStageNonce: number;
 }
@@ -44,6 +47,7 @@ function CompanionAdmiralStageContent({
   enabled,
   navigation,
   askNonce,
+  planNonce,
   leaveStageNonce,
 }: CompanionAdmiralChatProps & { readonly enabled: boolean }) {
   const snap = useAdmiralSnapshot();
@@ -67,6 +71,15 @@ function CompanionAdmiralStageContent({
     closeAdmiralRailDrawer();
     focusAdmiralAsk(first.delegation.id, first.ask.id);
   }, [askNonce, branches, enabled]);
+
+  const planned = useRef(0);
+  const ready = enabled && snap.installed;
+  useEffect(() => {
+    if (!ready || !planNonce || planNonce === planned.current) return;
+    planned.current = planNonce;
+    // 닫혀 있던 동안 입안이 생겼거나 끝났을 수 있어 새로 읽은 뒤에 고른다.
+    void loadAdmiralState(language).then(() => enterAdmiralPlanning());
+  }, [language, planNonce, ready]);
 
   useEffect(() => {
     if (enabled && snap.state?.star.state === "complete") void acknowledgeAdmiral();

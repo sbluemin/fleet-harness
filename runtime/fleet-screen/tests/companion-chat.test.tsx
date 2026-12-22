@@ -270,7 +270,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
   });
 
   it("keeps a plan open against Escape and returns to the chat when a notice is opened", async () => {
-    const planning = {
+    let planning: object | null = {
       id: "plan-1", rev: 1, name: "항로 정비", aim: "", aside: [], moves: [], consults: [], createdAt: 1, updatedAt: 1,
       ships: [{ id: "s1", commodoreId: COMMODORE_B, goal: "정비", items: [], why: "", wave: 1 }],
     };
@@ -333,6 +333,20 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await flushUi();
     expect(shown()).toBe(false);
     expect(root.querySelector('[data-testid="admiral-plan-resume-btn"]')).toBeTruthy();
+
+    // The menu's planning entry resumes the plan, or chooses planning when there is none.
+    act(() => handle!.setTarget({ ...target, openMode: "plan" }));
+    await vi.waitFor(async () => { await flushUi(20); expect(shown()).toBe(true); });
+    act(() => handle!.setTarget({ ...target, open: false }));
+    await flushUi();
+    planning = null;
+    act(() => handle!.setTarget({ ...target, openMode: "plan" }));
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-testid="admiral-mode-plan"]')?.getAttribute("aria-checked")).toBe("true");
+    });
+    expect(shown()).toBe(false);
+    expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
   });
 
   it("neither loses nor repeats what was typed when the server changes, even while it is being sent", async () => {

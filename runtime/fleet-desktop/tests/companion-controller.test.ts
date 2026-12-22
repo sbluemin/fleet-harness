@@ -778,6 +778,8 @@ describe("companion controller: default off, overlay visibility, click-through, 
       controller.setChatPlanning(true);
       expect(state()).toEqual(PLANNING);
       expect(onTop()).toBe(false);
+      // It stays on its own Space and never covers a full-screen app. The chat does.
+      expect(vi.mocked(chat.win.setVisibleOnAllWorkspaces!).mock.lastCall).toMatchObject([false, { visibleOnFullScreen: false }]);
       expect(chat.getBounds()).toMatchObject({ width: 960, height: 720 });
     };
 
@@ -791,11 +793,12 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(saved.chatSize ?? original).toMatchObject({ width: original.width, height: original.height });
     expect(state()).toEqual(TALKING);
     expect(onTop()).toBe(true);
+    expect(vi.mocked(chat.win.setVisibleOnAllWorkspaces!).mock.lastCall).toMatchObject([true, { visibleOnFullScreen: true }]);
 
     // Another app sends it behind. The Admiral's body and the shortcut bring it back in place.
     plan();
     const inPlace = chat.getBounds();
-    for (const back of [() => controller.openChat({ connectionId: "home", anchor: { x: 10, y: 10 }, openAsk: true }), () => controller.summonChat()]) {
+    for (const back of [() => controller.openChat({ connectionId: "home", anchor: { x: 10, y: 10 }, openAsk: true }), () => controller.openChat({ connectionId: "home", openMode: "plan" }), () => controller.summonChat()]) {
       chat.emit("blur");
       expect(state()).toEqual(BEHIND);
       expect(chat.win.isVisible()).toBe(true);
@@ -1942,13 +1945,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       });
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 
-      // P1: hideOnFullScreen dynamically updates setVisibleOnAllWorkspaces on open windows.
+      // P1: hideOnFullScreen dynamically updates setVisibleOnAllWorkspaces on the open overlay.
       controller.setPreferences({ hideOnFullScreen: true });
       expect(overlays[0]!.workspacesCalls.at(-1)?.options).toEqual({
         visibleOnFullScreen: false,
         skipTransformProcessType: true,
       });
-      expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: false });
+      // The setting is about the Admiral. The chat a person opened still shows over a full-screen app.
+      expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: true });
 
       // P1: setPowerPaused stops macOS pointer polling & emits companion.powerPaused; resume restarts polling.
       overlays[0]!.webContents.emit("did-finish-load");

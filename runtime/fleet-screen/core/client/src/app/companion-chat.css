@@ -212,7 +212,7 @@
   display: block;
 }
 
-.companion-admiral-stage > .admiral-stage {
+.companion-admiral-stage > .admiral-stage-root {
   -webkit-app-region: no-drag;
 }
 
@@ -220,10 +220,6 @@
 .companion-admiral-stage .admiral-stage-helm {
   -webkit-app-region: drag;
   user-select: none;
-}
-
-.companion-admiral-stage .admiral-stage-helm button {
-  -webkit-app-region: no-drag;
 }
 
 .companion-admiral-stage {

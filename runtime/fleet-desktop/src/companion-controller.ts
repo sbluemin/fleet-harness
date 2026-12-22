@@ -745,21 +745,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         skipTransformProcessType: true,
       });
     }
-    if (chatWindow && !chatWindow.isDestroyed()) {
-      // 입안 창은 보통 창처럼 연 Space에 남는다.
-      if (chatPlanning) chatWindow.setVisibleOnAllWorkspaces?.(false, { skipTransformProcessType: true });
-      else chatWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen });
-    }
   };
 
-  /** 입안 창과 대화 창의 층과 Space를 맞춘다. 프로세스 종류를 바꾸면 창이 깜빡이므로 그대로 둔다. */
+  /**
+   * 대화 창은 전체 화면 앱을 포함해 어디서나 맨 앞에 뜬다. 입안 창은 보통 창처럼 연 Space에 남는다.
+   * 이미 뜬 창에서 프로세스 종류를 바꾸면 창이 깜빡이므로 그대로 둔다.
+   */
   const applyChatLayer = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
     if (chatPlanning || nativeDialogGuardDepth > 0) chatWindow.setAlwaysOnTop(false);
     else chatWindow.setAlwaysOnTop(true, "floating");
     if (platform !== "darwin") return;
     chatWindow.setVisibleOnAllWorkspaces?.(!chatPlanning, {
-      ...(chatPlanning ? {} : { visibleOnFullScreen: !behaviorPreferences.hideOnFullScreen }),
+      visibleOnFullScreen: !chatPlanning,
       skipTransformProcessType: true,
     });
   };
@@ -1320,7 +1318,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (nativeDialogGuardDepth === 0) {
         created.setAlwaysOnTop(true, "floating");
       }
-      applyWindowFullScreenVisibility();
+      if (platform === "darwin") created.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
       created.setBounds(bounds);
       // macOS/Windows의 resized는 사용자 크기 조절 종료 이벤트다. 디스플레이 보정값을 선호로 덮어쓰지 않는다.
       let userResizing = false;
@@ -1888,7 +1886,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       clearPendingSelection();
       const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
-      if (chatPlanning && hadOpenChat && input.openMode === undefined && targetConnectionId === chatConnectionId) {
+      if (chatPlanning && hadOpenChat && (input.openMode === undefined || input.openMode === "plan") && targetConnectionId === chatConnectionId) {
         bringPlanningToFront();
         return { ok: true };
       }

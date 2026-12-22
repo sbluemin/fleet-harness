@@ -42,7 +42,7 @@ import {
   type BridgeSocketMessageEvent,
   type BridgeSocketOpenResult,
 } from "../bridge/connections.js";
-import type { CompanionConnectionDescriptor, CompanionConnectionKind } from "../bridge/companion.js";
+import type { CompanionChatOpenMode, CompanionConnectionDescriptor, CompanionConnectionKind } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
   createBridgeSocketByteTransport,
@@ -67,14 +67,14 @@ export interface CompanionChatBootstrapData {
   readonly open: boolean;
   readonly connectionId: string | null;
   readonly openAsk?: boolean;
-  readonly openMode?: "chat" | "ask";
+  readonly openMode?: CompanionChatOpenMode;
 }
 
 export interface CompanionChatTargetChangedEvent {
   readonly open: boolean;
   readonly connectionId: string | null;
   readonly openAsk?: boolean;
-  readonly openMode?: "chat" | "ask";
+  readonly openMode?: CompanionChatOpenMode;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -243,7 +243,7 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     open: rec.open === true,
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
     ...(rec.openAsk === true ? { openAsk: true } : {}),
-    ...(rec.openMode === "chat" || rec.openMode === "ask" ? { openMode: rec.openMode } : {}),
+    ...(rec.openMode === "chat" || rec.openMode === "ask" || rec.openMode === "plan" ? { openMode: rec.openMode } : {}),
   };
 }
 

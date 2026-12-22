@@ -43,7 +43,8 @@ export interface CompanionAnchor {
 
 export type CompanionMotionMode = "calm" | "lively" | "still";
 
-export type CompanionChatOpenMode = "chat" | "ask";
+/** `plan`은 작전 입안을 고른 채 연다. */
+export type CompanionChatOpenMode = "chat" | "ask" | "plan";
 
 export interface CompanionDisplayDescriptor {
   readonly id: number;
@@ -327,7 +328,7 @@ function validateOpenChatArgs(raw: unknown): CompanionOpenChatInput | null {
   const { connectionId, openAsk, openMode } = raw;
   if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
   if (openAsk !== undefined && typeof openAsk !== "boolean") return null;
-  if (openMode !== undefined && openMode !== "chat" && openMode !== "ask") return null;
+  if (openMode !== undefined && openMode !== "chat" && openMode !== "ask" && openMode !== "plan") return null;
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
   if (anchor === null) return null;
   return {
