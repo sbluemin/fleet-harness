@@ -672,6 +672,7 @@
   }
 
   .admiral-stage-mate-stack.is-two .admiral-stage-say-body {
+    flex: 1;
     min-width: 0;
   }
 
