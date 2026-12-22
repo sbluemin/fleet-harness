@@ -950,7 +950,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     const text = draftValue.text.trim();
     const sent = draft.attachments.read();
     if (!text || sending || sent.uploading) return;
-    const sendAsPlan = uiMode === "plan";
+    // 화면 표시(uiMode)로 정하지 않는다. 전권 위임을 끄는 요청이 도는 동안에는 입안을 골랐어도 전권 위임으로 보이고, 그때 보통 말로 나가면 승인 없이 일이 시작된다.
+    const sendAsPlan = canOpenInlineStage && (activePlan !== null || snap.composing === "plan");
     if (sendAsPlan) {
       setRingPulseSend((n) => n + 1);
       setPreviewShips(null);
@@ -968,7 +969,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       if (rest.text === draftValue.text && rest.references === draftValue.references) draft.set(EMPTY_REFERENCE_VALUE);
     }
     inputRef.current?.focus({ preventScroll: true });
-  }, [draft, draftValue, language, sending, uiMode]);
+  }, [activePlan, canOpenInlineStage, draft, draftValue, language, sending, snap.composing]);
 
   const referenceHost = useMemo<AgentChatReferenceHost>(() => ({
     open: (id: string) => {

@@ -43,6 +43,7 @@ import { AdmiralActivityPanel, buildTaskCommodoreBranches } from "../client/admi
 import { AdmiralConversationBody } from "../client/admiral-conversation.js";
 import { formatAdmiralAttentionReason, formatAdmiralTurnFailure } from "../client/i18n.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
+import { readAdmiralDraft } from "../client/admiral-draft.js";
 import { AdmiralNavigationContext } from "../client/admiral-nav-context.js";
 import { applyObjectiveResponse } from "../../objectives/client/objectives-state.js";
 import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
@@ -1462,5 +1463,31 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     }
     expect(paths.some((path) => path.endsWith("/command"))).toBe(false);
     expect(openPlanningSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends as a plan while full command is still being turned off, never as work that needs no approval", async () => {
+    const messages: unknown[] = [];
+    const { emit } = setupHarness(async (path, init) => {
+      if (path === "/admiral/transcript") return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      if (path === "/admiral/command") return new Promise<Response>(() => {});
+      if (path === "/admiral/message") {
+        messages.push(JSON.parse(String(init!.body)));
+        return Response.json({ ok: true });
+      }
+      return Response.json(makeState({ command: "full" }));
+    });
+    emit({ op: "state", state: makeState({ command: "full" }) });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+    await act(async () => { root.render(createElement(AdmiralConversationBody, { language: "ko" })); });
+    act(() => { host.querySelector<HTMLButtonElement>('[data-testid="admiral-mode-plan"]')!.click(); });
+    act(() => { readAdmiralDraft().set({ text: "결제 열어 줘", references: [] }); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="admiral-send-button"]')!.click(); });
+    expect(messages).toEqual([expect.objectContaining({ text: "결제 열어 줘", plan: true })]);
   });
 });
