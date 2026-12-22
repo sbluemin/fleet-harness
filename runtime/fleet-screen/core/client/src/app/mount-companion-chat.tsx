@@ -115,7 +115,7 @@ import { ConversationPresenceSurface, ScreenRuntimeProvider, useActiveServerStor
 import { bindScreenRuntimeHost } from "../runtime/screen-runtime.js";
 import { createScreenStorage } from "../runtime/screen-storage.js";
 import { bindActiveServerController, createActiveServerController } from "../runtime/server-bucket.js";
-import { createServerStoreRegistry, type ServerStore } from "../runtime/server-store.js";
+import { ConnectionSwitchedError, createServerStoreRegistry, type ServerStore } from "../runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../runtime/store-classification.js";
 
 export type CompanionChatTheme = "dark" | "light";
@@ -1077,7 +1077,17 @@ export function mountCompanionChat(
   };
 
   const objectivesDeps: ObjectivesClientDeps = {
-    api: baseCaps.api,
+    api: {
+      ...baseCaps.api,
+      // 답의 결과로 온 목표는 그때 보고 있는 서버의 목록에 들어간다. 서버를 바꾼 뒤 온 것은 버리고, 돌아오면 새로 읽는다.
+      async fetch(path, init) {
+        const server = activeServerController.active();
+        const response = await baseCaps.api.fetch(path, init);
+        const body = response.body && await response.arrayBuffer();
+        if (activeServerController.active() !== server) throw new ConnectionSwitchedError(server?.id ?? "");
+        return new Response(body, response);
+      },
+    },
     consoleEvents: retainedEvents,
     consoleState: commodoreDeps.consoleState,
     objectiveRecords: baseCaps.objectiveRecords,

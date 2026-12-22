@@ -465,6 +465,62 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(commands).toEqual([]);
   });
 
+  it("keeps a late review answer on its own server, and drops the finished card when the person returns", async () => {
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    let held = ["review", "criteria"];
+    const objective = () => reviewObjective(held);
+    const server = (id: "home" | "lab") => createFakeServerConnection({
+      id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true, commodore: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
+            tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/approvals/list") return jsonResponse({ requests: [] });
+        if (id === "lab" && path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] }] });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B));
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [objective()], launch: { available: true } });
+        if (path === "/api/v1/objectives/person-hold/return") {
+          held = ["criteria"];
+          const answer = objective();
+          held = [];
+          await slow;
+          return jsonResponse({ objective: answer });
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const home = server("home");
+    const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
+    act(() => {
+      handle = mountCompanionChat(root, slots, { initialTarget: { open: true, connectionId: "lab" }, onClose: vi.fn(), onOpenMainWindow: vi.fn() });
+    });
+    const card = () => root.querySelector("[data-notice-id]");
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(card()).toBeTruthy();
+    });
+    act(() => { [...root.querySelectorAll<HTMLElement>("[data-notice-id] button")].find((button) => button.textContent === "Return to the Commodore")!.click(); });
+    await flushUi();
+    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    await flushUi();
+    release();
+    await flushUi();
+    expect(card()).toBeNull();
+    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-testid="admiral-mode-plan"]')).toBeTruthy();
+      expect(card()).toBeNull();
+    });
+  });
+
   it("shows what arrived on a server while the person was looking at another one, reading each thing once", async () => {
     const requested: string[] = [];
     let arrived = false;
