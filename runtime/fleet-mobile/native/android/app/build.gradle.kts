@@ -83,8 +83,8 @@ androidComponents {
   onVariants(selector().withBuildType("release")) { variant ->
     variant.applicationId.set("com.dotobokuri.fleet.mobile")
     variant.outputs.forEach {
-      it.versionCode.set(58)
-      it.versionName.set("0.44.0")
+      it.versionCode.set(59)
+      it.versionName.set("0.45.0")
     }
   }
 }
