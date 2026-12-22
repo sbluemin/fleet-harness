@@ -195,6 +195,43 @@ describe("Admiral approval gate", () => {
     expect(last(bay.sent).text).toBe("C");
   });
 
+  it("lets the person refuse or approve in words through the tool, only after the request was made", async () => {
+    const bay = harbor();
+    await bay.settle();
+    const call = (input: unknown) => bay.tool("admiral_delegate", input);
+    const request = { task, delegations: [{ commodoreId: "gull", request: "Fix the login bug" }] };
+    let approvalId = "";
+    await bay.say("Fix login", async () => {
+      approvalId = (await call(request)).structuredContent.approvalId as string;
+      expect(await call({ approvalId, drop: true })).toMatchObject({ isError: true, structuredContent: { error: "person_reply_required" } });
+    });
+    // 거절이 아닌 말이 왔다는 것만으로는 치워지지 않는다.
+    await bay.say("Hold on a second");
+    expect(bay.state()).toMatchObject({ star: { state: "attention", attentionCount: 1 }, approvals: [{ id: approvalId }] });
+
+    const before = bay.published.length;
+    await bay.say("No, don't do that", async () => {
+      for (const mixed of [{ approvalId, drop: true, ...request }, { ...request, drop: true }, { drop: true }]) {
+        expect(await call(mixed)).toMatchObject({ isError: true, structuredContent: { error: "invalid_arguments" } });
+      }
+      expect(await call({ approvalId, drop: true })).toMatchObject({ isError: false, structuredContent: { approvalId, status: "dropped" } });
+      expect((await call({ approvalId })).structuredContent.error).toBe("unknown_approval");
+    });
+    // 카드의 거절과 같다: 아무것도 나가지 않고, 별이 풀리고, 두 사건이 모두 나가고, 재시작해도 돌아오지 않는다.
+    const after = bay.published.slice(before);
+    for (const op of ["approvals", "tasks"] as const) expect(after.some((event) => event.op === op && event.star.attentionCount === 0)).toBe(true);
+    expect((await bay.post("approval", { id: approvalId, approve: true })).status).toBe(404);
+    await bay.restart();
+    expect(bay.state()).toMatchObject({ delegations: [], approvals: [], star: { attentionCount: 0 } });
+    expect(bay.sent).toEqual([]);
+
+    await bay.say("Fix login after all", async () => { approvalId = (await call(request)).structuredContent.approvalId as string; });
+    await bay.say("Yes, go", async () => {
+      expect(await call({ approvalId })).toMatchObject({ isError: false, structuredContent: { delegations: [{ commodoreId: "gull", status: "queued" }] } });
+    });
+    expect(bay.sent).toEqual([expect.objectContaining({ to: "gull", text: "Fix the login bug" })]);
+  });
+
   it("re-sends a failed delegation verbatim only when the person spoke after it failed", async () => {
     const bay = harbor();
     await bay.settle();
@@ -208,9 +245,11 @@ describe("Admiral approval gate", () => {
       expect(bay.delegate({ delegations: [{ retryOf: id }] })).toMatchObject({ status: "awaiting_approval" });
     });
     expect(bay.sent).toHaveLength(1);
-    await bay.say("Try it again", () => {
+    await bay.say("Try it again", async () => {
+      expect(await bay.tool("admiral_delegate", { delegations: [{ commodoreId: "gull", request: "No task" }] })).toMatchObject({ isError: true, structuredContent: { error: "invalid_task" } });
+      expect(await bay.tool("admiral_delegate", { delegations: [{ retryOf: id, commodoreId: "gull" }] })).toMatchObject({ isError: true, structuredContent: { error: "invalid_retry" } });
       expect(bay.delegate({ task: { id: bay.host.store.getDelegation(id)!.taskId }, delegations: [{ retryOf: id, commodoreId: "gull", request: "Something else" }] })).toMatchObject({ status: "awaiting_approval" });
-      expect(bay.delegate({ delegations: [{ retryOf: id }] })).toMatchObject({ delegations: [{ status: "queued" }] });
+      expect(await bay.tool("admiral_delegate", { delegations: [{ retryOf: id }] })).toMatchObject({ isError: false, structuredContent: { delegations: [{ status: "queued" }] } });
     });
     expect(bay.sent.map((row) => row.text)).toEqual([request, request]);
   });

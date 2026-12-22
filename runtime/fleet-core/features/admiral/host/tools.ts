@@ -348,7 +348,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     taskforceId: idSchema.optional(),
     mentions: z.array(idSchema).max(32).optional(),
     retryOf: idSchema.optional(),
-    request: z.string().trim().min(1).max(4000),
+    /** 없으면 `retryOf`의 저장된 대상과 원문을 그대로 다시 맡긴다. */
+    request: z.string().trim().min(1).max(4000).optional(),
     theaterId: idSchema.optional(),
     objectiveIds: z.array(idSchema).max(20).optional(),
     attachmentIds: z.array(idSchema).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(),
@@ -356,17 +357,25 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Send a request's items in delegations[] under one task ({title,description,emoji} or {id} + revisions) to Commodores/TaskForces. Forward images via attachmentIds, not descriptions.",
+    "Send a request's items in delegations[] under one task ({title,description,emoji} or {id} + revisions) to Commodores/TaskForces. Forward images via attachmentIds, not descriptions. Awaiting approval: only {approvalId} on clear consent, plus drop:true on refusal (not \"wait\").",
     z.object({
-      task: taskInputSchema,
+      task: taskInputSchema.optional(),
       excludeIds,
-      delegations: z.array(delegationItemSchema).min(1).max(20),
+      delegations: z.array(delegationItemSchema).min(1).max(20).optional(),
+      approvalId: idSchema.optional(),
+      drop: z.literal(true).optional(),
     }).strict(),
-    ({ task, excludeIds, delegations }) => okResult(deps.operations.delegate({
-      task: task.id ? { ...task, id: task.id } : taskMetadataSchema.parse(task),
-      excludeIds,
-      delegations,
-    })),
+    ({ task, excludeIds, delegations, approvalId, drop }) => {
+      // 저장한 내용 그대로 보내거나 버리므로, 승인 번호에 새 내용을 섞을 수 없다.
+      if (approvalId) return task || excludeIds || delegations ? errorResult("invalid_arguments") : okResult(deps.operations.delegate({ approvalId, drop }));
+      if (!delegations || drop) return errorResult("invalid_arguments");
+      return okResult(deps.operations.delegate({
+        // 모두 그대로 다시 맡기는 건이면 원래 태스크를 잇는다. 아니면 `invalid_task`로 거절된다.
+        task: task && (task.id ? { ...task, id: task.id } : taskMetadataSchema.parse(task)),
+        excludeIds,
+        delegations,
+      }));
+    },
   );
 
   const taskPendingToken = (delegationIds: readonly string[]) =>

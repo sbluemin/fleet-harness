@@ -372,6 +372,9 @@ export function createOperations(deps: OperationsDeps) {
     return { taskId: rows[0]!.taskId, delegations };
   };
 
+  /** 거절한 요청을 치운다. 카드와 말이 같은 길을 지난다. */
+  const decline = (approvalId: string): void => approvals.remove(approvals.get(approvalId).id);
+
   const shipDraft = (ship: AdmiralPlanShip, request: string): DelegationDraft & { readonly request: string } =>
     ({ commodoreId: ship.commodoreId, taskforceId: ship.taskforceId, theaterId: ship.theaterId, request });
 
@@ -425,14 +428,11 @@ export function createOperations(deps: OperationsDeps) {
       if (turn.planId) throw new AdmiralRefusal("plan_turn");
       if ("approvalId" in input) {
         const held = approvals.get(input.approvalId);
-        if (turn.kind !== "person") throw new AdmiralRefusal("person_reply_required");
-        if (input.drop) {
-          approvals.remove(held.id);
-          return { approvalId: held.id, status: "dropped" };
-        }
-        // 뜻은 제독이 판단하고, 서버는 승인 요청보다 뒤에 온 사람 말인지만 확인한다.
-        if (!turn.messageSeq || turn.messageSeq <= held.afterSeq) throw new AdmiralRefusal("person_reply_required");
-        return approve(held.id, turn.turnId);
+        // 승인이든 거절이든 뜻은 제독이 판단하고, 서버는 승인 요청보다 뒤에 온 사람 말인지만 확인한다.
+        if (turn.kind !== "person" || !turn.messageSeq || turn.messageSeq <= held.afterSeq) throw new AdmiralRefusal("person_reply_required");
+        if (!input.drop) return approve(held.id, turn.turnId);
+        decline(held.id);
+        return { approvalId: held.id, status: "dropped" };
       }
       const delegations = input.delegations.map(verbatim);
       const task = input.task ?? (() => {
@@ -447,7 +447,7 @@ export function createOperations(deps: OperationsDeps) {
     },
     settleApproval(approvalId: string, approved: boolean): void {
       if (approved) approve(approvalId);
-      else approvals.remove(approvals.get(approvalId).id);
+      else decline(approvalId);
     },
     /** 사람의 개시. 그 순간의 편성으로 1진을 보내고, 두 번 눌러도 한 번만 떠난다. */
     launch({ planId, rev }: { readonly planId: string; readonly rev: number }): { readonly taskId: string } {
