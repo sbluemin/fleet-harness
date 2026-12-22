@@ -5,6 +5,74 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.365.0] - 2026-12-22
+
+### fleet-console
+
+#### Added
+- Plan an operation with Admiral (experimental) on a harbor stage: talk freely, see which Commodores are called and why, and hold to launch whenever you are ready. Later waves leave once the earlier ones finish.
+- Give Admiral full command to delegate without asking, and recall an operation in one step.
+
+#### Changed
+- Admiral now asks for your approval before delegating new work in ordinary chat, and calls its tasks operations.
+
+#### Fixed
+- Work that Admiral hands over again after a Commodore crash no longer runs twice.
+- A request to Admiral is no longer reported as failed when a Commodore finished it after you asked to drop its objective.
+- Admiral's delegation summaries no longer show internal IDs or error names.
+- A request to Admiral now finishes when its Commodore had to ask another Commodore before completing it.
+- Admiral questions can wait up to 40 minutes for a busy Commodore, who still gets 10 minutes to answer once processing starts.
+- Browser automation tools now validate batched step arguments, report rejected form values and navigation or HTTP errors as failures, and reliably click wrapped links and label-wrapped checkboxes.
+- Page reading, waiting, element search, tab comparison, and cross-origin iframe inspection now preserve full article and table content, detect post-action requests and SSE idle states, bound large console and batch outputs, and report cross-origin iframe origins and positions.
+- Browser screenshots and annotations can now be attached directly to Commodore conversations even when no Theater is linked, while archived read-only conversations remain blocked with a clear notice.
+- Fleet Chrome distinguishes a closed tab from a lost connection and explains what to do when another Chrome profile tries to connect.
+- Allow changing the Commander model and effort while an objective created from mobile or Companion is running, and restore Commodore transcript access for those objectives.
+
+### fleet-desktop
+
+#### Fixed
+- Annotation comment pins now start at 1 independently of drawn strokes, wrap long text without clipping in attached images, and save in-progress annotations when switching tabs so you can resume on the original tab.
+- Entering a new URL or opening a new tab while a slow page is loading now takes effect immediately, connection errors show a plain-language reason instead of a blank page, and overflowing vertical tab lists scroll automatically to the active tab.
+- Update Fleet Chrome to 0.1.5 so agents can submit forms with Enter, edit text with Backspace and the arrow keys, and read visible text past embedded scripts and styles.
+- The macOS main window no longer comes back blank after Console reloads while the window is hidden or minimized.
+- Browser pages on Windows no longer stay dark after you return to a tab or restore a minimized window.
+
+### fleet-mobile
+
+#### Added
+- Add native Admiral operation planning screens on iOS and Android: start and resume planning, talk-to-edit with wave-grouped fleet formations and Mongle avatars, ship editing (wave, reassign, hold, drop, recall), proposal diff previews, Commodore consult replies, planning log with undo, and rev-checked irreversible launch and close confirmations with keyboard and compact-landscape safeguards.
+- Open unified search directly from the Home top bar on iOS and Android, search Admiral, Settings sections, available mobile commands, and server objective history while showing local results immediately, and match multi-word queries with highlighted text.
+- Group archived items by Commodore with total counts, owner and expiry filters, two-line archive timestamps, read-only auto-cleanup notice, open-after-restore, and batch restore, while blocking archive mutations on read-only connections.
+- Add Commander and member session conversation screens on iOS and Android with live streaming replies, `@` recipient selection, inline question and plan approval responses, and session context compaction.
+- Add an Objective detail conversation composer and drawer so users can continue objective-scoped threads and view decisions without auto-opening sheets on entry.
+- Add camera capture, file image picking, clipboard image paste, and an in-app image annotation editor before sending attachments on iOS and Android, along with multi-image swipe viewing, save/share actions, and file viewer sharing.
+- Allow tapping attached quote chips in the mobile composer to edit the quote kind (comment or question) and note before sending.
+- Add full What's New version browsing, product filtering, language switching, and manual refresh, plus Console update confirmation, progress tracking, and help links on iOS and Android.
+- Search and filter objectives, process pending reviews in sequence, and create objectives ready to plan or start on iOS and Android.
+- Manage schedules, team models, mission history, criterion notes, follow-ups, brief attachments, and shared files directly from Objective detail on iOS and Android.
+
+#### Changed
+- Align iOS and Android one-to-one Commodore conversations with Console so drafting, live turn follow-ups, conversation history, and pending decisions work in one continuous flow without leaving the chat.
+- Align iOS and Android Admiral screens with Console: support delegation approvals and rejections, confirmed full-command mode and operation recall, queued next waves and hold resumption, `@` references and `/` commands, operation detail drilldown with auto-reports, and live Mongle avatars.
+- Keep More hub Usage summaries live on both platforms, reset iOS search query and filter on reopen, show archived-tab loading and error states on iOS, and guard More navigation returns against background or unfocused taps.
+- Normalize Commander model labels in the sessions list on iOS and Android, show Mongle avatars in the Android Objective member roster, and show compact session context usage in the 1:1 conversation header.
+- Align iOS and Android commodore management with Console, including avatar selection during creation, custom sidebar sections and reordering, long-press row actions, guided Theater and model setup, and live-updating Routines.
+- Open the two-pane split layout on unfolded foldables on Android and prioritize commodores needing attention on split overviews across iOS and Android.
+- Align iOS and Android Console connection flows with one-tap QR scanning, paste-link actions, consistent reconnect wording, active-console forget warnings, and full-control/read-only access badges.
+- Align iOS and Android decision responses with Console so pending items show consistent counts everywhere, surface waiting work first, and move through decisions one after another while keeping your place when you return.
+- Align Commander sessions on iOS and Android with Console: add one-line search and filtering, deduplicated needs-you and collapsible section ordering, per-connection unread indicators, and in-stack back navigation to the same session list.
+- Align Commodore Memory Network and Info on iOS and Android with Console: keep the 2D orbit map with touch guidance, add inline description editing with draft preservation and conflict handling, add iOS VoiceOver zoom/fit actions, keep the Android map stage pinned above the scrollable panel, and unify two-step source objective navigation.
+- Open device appearance settings and Help even during a read-only connection, with a concise reason shown next to locked server settings.
+- Align Experiments, language preferences, and Android's Version row across Console, iOS, and Android, and keep your chosen language cached across Android restarts.
+- Align Usage with Console on iOS and Android with automatic refresh, one combined refresh action, Claude multi-account and usage-lookup controls, exhaustion forecasts, Anthropic spend budgets, and matching warning thresholds and hidden-window filters.
+- Align Models with Console across iOS and Android by leading with the routing pool (single-row effort selection, provider usage badges, and 5-second undo on removal) and opening model catalog search, provider connections, read-only CLI runtime status, and compact timing in focused views.
+
+#### Fixed
+- Display the selected commodore avatar accurately on the Android settings header instead of a placeholder look.
+- Fix Android Commander chat human bubble origin labels, message timestamps, and pinned plan-revision input above the action bar, along with narrow-width label wrapping and picker back-navigation issues on iOS and Android.
+- Show each computer-use approval request once on iOS and Android and open the approval panel directly instead of routing through objective details.
+- Find settings reliably on Android with multi-word queries without showing the empty-results message alongside matching items.
+
 ## [1.364.1] - 2026-12-21
 
 Release v1.364.1
