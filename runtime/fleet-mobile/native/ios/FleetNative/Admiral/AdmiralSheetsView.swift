@@ -43,7 +43,9 @@ struct AdmiralActivitySheetView: View {
 
   private var visibleTasks: [AdmiralTask] {
     let all = store.state?.tasks ?? []
+    // Creation order, so a new report never moves a row; the id settles ties.
     return all.filter { $0.isVisibleByDefault(nowMs: nowMs) }
+      .sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt > $1.createdAt }
   }
 
   private func matchesQuery(_ task: AdmiralTask) -> Bool {
@@ -416,7 +418,7 @@ struct AdmiralActivitySheetView: View {
     }
   }
 
-  /// Compact operation row — tapping drills into Operation Detail (`< 전체 활동`).
+  /// Compact operation row — tapping drills into Operation Detail (`< 전체 작전`).
   private func operationSummaryRow(task: AdmiralTask, isArchivedOrHistory: Bool, accent: Color) -> some View {
     let byId = store.delegationsById
     let isAttention = AdmiralProjections.isTaskAttention(task, delegationsById: byId)
@@ -536,7 +538,7 @@ struct AdmiralActivitySheetView: View {
   }
 }
 
-// MARK: - C-A03 / #3737 Operation Detail Drilldown (`< 전체 활동`)
+// MARK: - C-A03 / #3737 Operation Detail Drilldown (`< 전체 작전`)
 
 private struct AdmiralOperationDetailView: View {
   let task: AdmiralTask

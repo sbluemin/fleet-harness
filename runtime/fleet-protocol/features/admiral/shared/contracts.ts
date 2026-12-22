@@ -384,6 +384,14 @@ export function isTaskVisibleByDefault(task: AdmiralTask, now: number): boolean 
   return task.completedAt === undefined || now < task.completedAt + ADMIRAL_TASK_RECENT_MS;
 }
 
+/** 새 보고가 와도 자리가 바뀌지 않게 만든 시각 내림차순으로 세우고, 같으면 id로 고정한다. */
+export function compareTasksNewestFirst(
+  a: Pick<AdmiralTask, "createdAt" | "id">,
+  b: Pick<AdmiralTask, "createdAt" | "id">,
+): number {
+  return b.createdAt - a.createdAt || a.id.localeCompare(b.id);
+}
+
 export interface AdmiralDelegation {
   readonly taskId: string;
   /** 명시적으로 다시 맡긴 건만 연결한다. 성공한 재시도는 원래 실패 이력을 바꾸지 않는다. */

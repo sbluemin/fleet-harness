@@ -156,7 +156,9 @@ internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (As
   }
   var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
   val all = remember(state.tasks, state.delegations) {
-    operations(state.tasks, state.delegations).sortedByDescending { it.task.optLong("updatedAt") }
+    // Creation order, so a new report never moves a row; the id settles ties.
+    operations(state.tasks, state.delegations)
+      .sortedWith(compareByDescending<Operation> { it.task.optLong("createdAt") }.thenBy { it.id })
   }
   val rows = remember(all, now) {
     all.filter { row ->
@@ -270,14 +272,14 @@ internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (As
       Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).ignoreTouches(id != page.targetState),
         verticalAlignment = Alignment.CenterVertically) {
         if (id == null) {
-          SheetTitle(ko.word("제독 활동", "Activity"), Modifier.weight(1f))
+          SheetTitle(ko.word("제독 작전", "Operations"), Modifier.weight(1f))
           TextButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) }, enabled = store.pending == null && state.unread) {
             Text(ko.word("모두 확인", "Mark all read"), maxLines = 1)
           }
         } else Row(Modifier.weight(1f).clickable(role = Role.Button, onClick = back).heightIn(min = 48.dp),
           verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(20.dp))
-          Text(ko.word("전체 활동", "All activity"), style = MaterialTheme.typography.titleMedium,
+          Text(ko.word("전체 작전", "All operations"), style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
       }
@@ -336,7 +338,7 @@ private fun OperationRow(row: Operation, nav: AdmiralNavigation, now: Long, open
   }
 }
 
-/** The page behind `< All activity`: one operation with its crew, next waves and reports. */
+/** The page behind `< All operations`: one operation with its crew, next waves and reports. */
 @Composable
 private fun operationDetail(row: Operation, nav: AdmiralNavigation, decide: (AskKey) -> Unit): LazyListScope.() -> Unit {
   val store = nav.store

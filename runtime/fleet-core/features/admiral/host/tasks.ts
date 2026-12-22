@@ -1,8 +1,9 @@
-import type {
-  AdmiralDelegation,
-  AdmiralPlanShip,
-  AdmiralTask,
-  AdmiralTaskMetadata,
+import {
+  compareTasksNewestFirst,
+  type AdmiralDelegation,
+  type AdmiralPlanShip,
+  type AdmiralTask,
+  type AdmiralTaskMetadata,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 
 export const MAX_ADMIRAL_TASK_TITLE = 80;
@@ -324,5 +325,5 @@ export function searchAdmiralTasks(
         || (item.objectives?.some((obj) => obj.title.toLowerCase().includes(needle)) ?? false),
       );
     })
-    .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+    .sort(compareTasksNewestFirst);
 }

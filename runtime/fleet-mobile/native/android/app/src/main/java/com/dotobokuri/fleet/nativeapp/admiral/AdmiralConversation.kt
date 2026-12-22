@@ -150,7 +150,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
         }
         IconButton(onClick = { focus.clearFocus(); panel = Panel.ACTIVITY }) {
           BadgedBox(badge = { if (state.status != "idle") StatusDot(state) }) {
-            Icon(Icons.Rounded.Timeline, ko.word("활동", "Activity"), tint = foreground)
+            Icon(Icons.Rounded.Timeline, ko.word("작전", "Operations"), tint = foreground)
           }
         }
         IconButton(onClick = { focus.clearFocus(); panel = Panel.TOOLS }) {

@@ -9,6 +9,7 @@ import {
   traceAdmiralDelegation,
 } from "./memory-search.js";
 import {
+  compareTasksNewestFirst,
   isTaskVisibleByDefault,
   type AdmiralDelegation,
   type AdmiralPlan,
@@ -515,7 +516,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             ? visibleTasks
             : visibleTasks.filter((task) => isTaskVisibleByDefault(task, now()));
         // Page in stable creation order so updatedAt shifts never skip or duplicate rows.
-        const list = [...matched].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+        const list = [...matched].sort(compareTasksNewestFirst);
         return okResult(listPage("operations", list, input.offset ?? 0, (task) => taskListRow(task, visibleDelegationsById)));
       }
 

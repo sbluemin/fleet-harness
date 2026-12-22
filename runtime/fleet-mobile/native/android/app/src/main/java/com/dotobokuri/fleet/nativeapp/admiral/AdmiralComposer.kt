@@ -303,7 +303,7 @@ private fun admiralCommands(
           ComposerDeckAction("cmd:clear", "/clear", ko.word("제독 대화 기록 지우기", "Clear Admiral conversation"), searchText = "clear 지우기 비우기",
             disabled = store.feed.entries.isEmpty(), icon = { DeckIconBadge(Icons.Outlined.DeleteOutline, 24.dp, MaterialTheme.colorScheme.error) },
             onSelect = clear),
-          ComposerDeckAction("cmd:panel", "/panel", ko.word("활동 열기", "Open activity"), searchText = "activity panel 활동 작전",
+          ComposerDeckAction("cmd:panel", "/panel", ko.word("작전 패널 열기", "Open operations panel"), searchText = "activity operations panel 활동 작전",
             icon = { DeckIconBadge(Icons.Rounded.Timeline, 24.dp, MaterialTheme.colorScheme.primary) }, onSelect = openActivity),
         )),
       )
