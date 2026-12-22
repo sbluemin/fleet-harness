@@ -18,6 +18,10 @@ branch: feat/companion-admiral-only
   ko: 바탕화면 제독의 크기를 우클릭 메뉴나 트레이에서 고를 수 있습니다. 기본은 그대로 자동입니다.
 - Admiral walks around the middle of the screen instead of across it. For new Companion users, Admiral also stays out of full-screen apps by default.
   ko: 제독이 화면 가운데를 가로지르지 않고 돌아서 걷습니다. 컴패니언을 새로 쓰는 사람은 전체 화면 앱에서 제독이 보이지 않는 것이 기본입니다.
+- Badges above Admiral now show approvals, questions, and reviews waiting for you, including work you gave Commodores directly and work on other connected servers. Hover to see the two most urgent items.
+  ko: 제독 위의 배지가 승인·질문·검토를 종류별로 알려 줍니다. 사령관에게 직접 시킨 일과 연결된 다른 서버의 일도 함께 셉니다. 마우스를 올리면 가장 급한 두 건이 보입니다.
+- Select a badge or an item to open it in the Companion chat and approve, answer, or finish the review there.
+  ko: 배지나 항목을 누르면 컴패니언 채팅에서 바로 열립니다. 그 자리에서 승인하고, 답하고, 검토를 마칠 수 있습니다.
 #### Fixed
 - On macOS, the Dock icon no longer disappears after you open the Companion chat.
   ko: macOS에서 컴패니언 채팅을 연 뒤 Dock 아이콘이 사라지지 않습니다.

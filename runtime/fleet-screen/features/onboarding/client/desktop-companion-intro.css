@@ -99,11 +99,18 @@
   pointer-events: none;
 }
 
-/* 답을 기다리는 질문(?) 배지 */
-.dci-attention-badge {
+/* 기다리는 일의 종류별 배지 — 바탕화면의 실제 배지와 같은 색과 모양이다. */
+.dci-badges {
   position: absolute;
-  top: -8px;
-  right: -7px;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  display: inline-flex;
+  gap: 3px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.dci-attention-badge {
   display: inline-grid;
   place-items: center;
   min-width: 18px;
@@ -115,10 +122,15 @@
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   line-height: 1;
-  color: oklch(98% 0.004 90);
+  color: #111113;
   background: var(--aurora);
   animation: dci-badge-pulse 2.2s ease-in-out infinite;
   pointer-events: none;
+}
+
+.dci-attention-badge.is-approval {
+  border-radius: 5px;
+  background: var(--admiral-stage-gold-top);
 }
 
 /* 상단 경량 HUD 컨트롤 */
@@ -227,6 +239,11 @@
 .dci-preview-kind.is-question {
   background: color-mix(in oklch, var(--aurora) 16%, transparent);
   color: var(--aurora);
+}
+
+.dci-preview-kind.is-approval {
+  background: color-mix(in srgb, var(--admiral-stage-gold-top) 24%, transparent);
+  color: color-mix(in srgb, var(--admiral-stage-gold-top) 60%, var(--text-primary));
 }
 
 .dci-preview-kind.is-chat {

@@ -79,7 +79,7 @@ Turn on The World in Settings → Experiments.
 
 ### Desktop Companion
 
-Answer Admiral, hand off work, and plan an operation from your desktop without opening the main window. Commodores and Objectives open in Fleet Console.
+See what needs your approval, answer or review, hand off work, and plan an operation from your desktop without opening the main window. Commodores and Objectives open in Fleet Console.
 
 In Fleet Desktop, turn on Desktop Companion in Settings → Experiments. The World and Admiral turn on with it. The default chat shortcut is `Alt+Shift+M`.
 

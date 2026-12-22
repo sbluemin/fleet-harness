@@ -33,8 +33,15 @@ interface DesktopCompanionIntroCopy {
   readonly toDarkDesk: string;
   readonly closePreview: string;
   readonly admiral: string;
+  readonly kindApproval: string;
   readonly kindQuestion: string;
   readonly kindChat: string;
+  readonly waitingLabel: string;
+  readonly approvalBody: string;
+  readonly approve: string;
+  readonly reject: string;
+  readonly approvalDone: string;
+  readonly approvalRejected: string;
   readonly questionBody: string;
   readonly questionOptionA: string;
   readonly questionOptionB: string;
@@ -50,9 +57,9 @@ const copyKo: DesktopCompanionIntroCopy = {
   badge: "실험 기능",
   title: "데스크톱 컴패니언: 바탕화면에서 함께 일하는 제독",
   bodyPre: "제독이 바탕화면에 머물며 ",
-  bodyEm1: "답을 기다리는 질문을 ? 배지로 알려 줘요",
+  bodyEm1: "승인·질문·검토할 일을 배지로 알려 줘요",
   bodyMid: ". 제독을 누르면 ",
-  bodyEm2: "작은 채팅 창에서 바로 답하고 일을 맡길 수 있어요",
+  bodyEm2: "작은 채팅 창에서 바로 처리하고 새 일을 맡길 수 있어요",
   bodyPost: ". Fleet Desktop 전용 실험 기능이라 기본으로 꺼져 있으며, 켜면 더 월드와 제독도 함께 켜져요.",
   link: "설정에서 켜기",
   enableWithTheWorld: "더 월드·제독과 함께 켜기",
@@ -64,8 +71,15 @@ const copyKo: DesktopCompanionIntroCopy = {
   toDarkDesk: "☾ 다크 바탕",
   closePreview: "미리보기 닫기",
   admiral: "제독",
-  kindQuestion: "질문 ?",
+  kindApproval: "승인",
+  kindQuestion: "질문",
   kindChat: "채팅",
+  waitingLabel: "승인 1, 질문 1",
+  approvalBody: "검색 화면 개선을 보리에게 맡길까요?",
+  approve: "승인",
+  reject: "거절",
+  approvalDone: "보리에게 일을 전했어요. 기다리는 질문이 하나 더 있어요.",
+  approvalRejected: "맡기지 않을게요. 기다리는 질문이 하나 더 있어요.",
   questionBody: "배포 전에 테스트 묶음을 한 번 더 돌려볼까요?",
   questionOptionA: "네, 실행해요",
   questionOptionB: "바로 진행",
@@ -73,7 +87,7 @@ const copyKo: DesktopCompanionIntroCopy = {
   questionAnsweredB: "바로 다음 단계로 진행하라고 전할게요!",
   chatBody: "필요할 때 저를 눌러 주세요. 맡길 일을 알맞은 사령관에게 전할게요.",
   chatReplyPrompt: "진행 상황 알려줘",
-  chatReplyDone: "사령관 두 명이 일하고 있고, 답을 기다리는 질문은 없어요.",
+  chatReplyDone: "사령관 두 명이 일하고 있고, 기다리는 일은 없어요.",
 };
 
 const copyEn: DesktopCompanionIntroCopy = {
@@ -81,9 +95,9 @@ const copyEn: DesktopCompanionIntroCopy = {
   badge: "Experimental",
   title: "Desktop Companion: Admiral, right on your desktop",
   bodyPre: "Admiral stays on your desktop and ",
-  bodyEm1: "shows a ? badge when a question is waiting",
+  bodyEm1: "shows a badge when an approval, question or review is waiting",
   bodyMid: ". Click Admiral to ",
-  bodyEm2: "answer or hand off work in a small chat window",
+  bodyEm2: "handle it or hand off new work in a small chat window",
   bodyPost: ". It is a Fleet Desktop experimental feature, off by default. Turning it on also turns on The World and Admiral.",
   link: "Turn on in Settings",
   enableWithTheWorld: "Turn on with The World and Admiral",
@@ -95,8 +109,15 @@ const copyEn: DesktopCompanionIntroCopy = {
   toDarkDesk: "☾ Dark desk",
   closePreview: "Close preview",
   admiral: "Admiral",
-  kindQuestion: "Question ?",
+  kindApproval: "Approval",
+  kindQuestion: "Question",
   kindChat: "Chat",
+  waitingLabel: "1 approval, 1 question",
+  approvalBody: "Hand the search screen work to Bori?",
+  approve: "Approve",
+  reject: "Reject",
+  approvalDone: "Bori has the work. One question is still waiting.",
+  approvalRejected: "I won’t hand it off. One question is still waiting.",
   questionBody: "Should I have the test suite run once more before shipping?",
   questionOptionA: "Yes, run it",
   questionOptionB: "Proceed now",
@@ -104,7 +125,7 @@ const copyEn: DesktopCompanionIntroCopy = {
   questionAnsweredB: "I’ll tell them to move straight to the next step!",
   chatBody: "Click me whenever you need something. I’ll route it to the right Commodore.",
   chatReplyPrompt: "Share a quick update",
-  chatReplyDone: "Two Commodores are working, and no questions are waiting.",
+  chatReplyDone: "Two Commodores are working, and nothing is waiting for you.",
 };
 
 function companionIntroCopy(locale: ConsoleLocale): DesktopCompanionIntroCopy {
@@ -246,9 +267,9 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
   const [lightDesk, setLightDesk] = useState(false);
   const [position, setPosition] = useState<AdmiralPosition>(RESTING_POSITION);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [questionChoice, setQuestionChoice] = useState<"a" | "b" | null>(null);
-  /** 답을 본 뒤 다시 누르면 질문 대신 채팅이 열린다. */
-  const [questionSettled, setQuestionSettled] = useState(false);
+  /** 급한 승인부터 처리하고, 답을 본 뒤 다시 누르면 다음 것이 열린다. */
+  const [step, setStep] = useState<"approval" | "question" | "chat">("approval");
+  const [choice, setChoice] = useState<"a" | "b" | null>(null);
   const [chatReplied, setChatReplied] = useState(false);
 
   const effectiveStill = reduced || stillMode;
@@ -286,9 +307,18 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
   const closePreview = (): void => {
     setPreviewOpen(false);
     setChatReplied(false);
-    if (questionChoice !== null) setQuestionSettled(true);
+    if (choice === null) return;
+    setStep(step === "approval" ? "question" : "chat");
+    setChoice(null);
   };
-  const waiting = questionChoice === null;
+  const badges = step === "chat" ? [] : [
+    ...(step === "approval" && choice === null ? ["approval" as const] : []),
+    ...(step === "approval" || choice === null ? ["question" as const] : []),
+  ];
+  const waiting = badges.length > 0;
+  const prompt = step === "approval"
+    ? { kind: copy.kindApproval, body: copy.approvalBody, a: copy.approve, b: copy.reject, doneA: copy.approvalDone, doneB: copy.approvalRejected }
+    : { kind: copy.kindQuestion, body: copy.questionBody, a: copy.questionOptionA, b: copy.questionOptionB, doneA: copy.questionAnsweredA, doneB: copy.questionAnsweredB };
 
   return (
     <>
@@ -304,13 +334,26 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
           type="button"
           className={`dci-actor${effectiveStill ? " is-still" : ""}${previewOpen ? " is-selected" : ""}`}
           style={{ left: `${(position.x / STAGE_W) * 100}%`, top: `${(position.y / STAGE_H) * 100}%` }}
-          aria-label={waiting ? `${copy.admiral} (?)` : copy.admiral}
+          aria-label={badges.length === 2 ? `${copy.admiral} (${copy.waitingLabel})` : waiting ? `${copy.admiral} (${copy.kindQuestion})` : copy.admiral}
           onClick={() => { if (previewOpen) closePreview(); else setPreviewOpen(true); }}
         >
           <span className="dci-actor-shadow" aria-hidden="true" />
           <span className="dci-actor-ring" aria-hidden="true" />
           <AdmiralAvatar state={waiting ? "attention" : "idle"} size={ADMIRAL_SIZE} decorative />
-          {waiting ? <span className="dci-attention-badge" aria-hidden="true">?</span> : null}
+          {waiting ? (
+            <span className="dci-badges" aria-hidden="true">
+              {badges.map((badge) => (
+                <span key={badge} className={`dci-attention-badge is-${badge}`}>
+                  {badge === "question" ? "?" : (
+                    <svg viewBox="0 0 12 12" width="10" height="10" fill="none">
+                      <path d="M6 1.2L2.1 2.8v3.1c0 2.3 1.6 4.2 3.9 4.9 2.3-.7 3.9-2.6 3.9-4.9V2.8L6 1.2Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+                      <path d="M4.3 6.1l1.2 1.2 2.3-2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  )}
+                </span>
+              ))}
+            </span>
+          ) : null}
           <span className="dci-nametag">{copy.admiral}</span>
         </button>
 
@@ -344,15 +387,15 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
             <div className="dci-preview-head">
               <AdmiralAvatar state="idle" size={20} decorative />
               <span className="dci-preview-title">{copy.admiral}</span>
-              <span className={`dci-preview-kind ${questionSettled ? "is-chat" : "is-question"}`}>
-                {questionSettled ? copy.kindChat : copy.kindQuestion}
+              <span className={`dci-preview-kind is-${step}`}>
+                {step === "chat" ? copy.kindChat : prompt.kind}
               </span>
               <button type="button" className="dci-preview-close" aria-label={copy.closePreview} onClick={closePreview}>
                 ×
               </button>
             </div>
-            <p className="dci-preview-body">{questionSettled ? copy.chatBody : copy.questionBody}</p>
-            {questionSettled ? (
+            <p className="dci-preview-body">{step === "chat" ? copy.chatBody : prompt.body}</p>
+            {step === "chat" ? (
               chatReplied ? (
                 <p className="dci-preview-reply">{copy.chatReplyDone}</p>
               ) : (
@@ -362,15 +405,15 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
                   </button>
                 </div>
               )
-            ) : questionChoice ? (
-              <p className="dci-preview-reply">{questionChoice === "a" ? copy.questionAnsweredA : copy.questionAnsweredB}</p>
+            ) : choice ? (
+              <p className="dci-preview-reply">{choice === "a" ? prompt.doneA : prompt.doneB}</p>
             ) : (
               <div className="dci-preview-actions">
-                <button type="button" className="dci-preview-btn is-primary" onClick={() => setQuestionChoice("a")}>
-                  {copy.questionOptionA}
+                <button type="button" className="dci-preview-btn is-primary" onClick={() => setChoice("a")}>
+                  {prompt.a}
                 </button>
-                <button type="button" className="dci-preview-btn" onClick={() => setQuestionChoice("b")}>
-                  {copy.questionOptionB}
+                <button type="button" className="dci-preview-btn" onClick={() => setChoice("b")}>
+                  {prompt.b}
                 </button>
               </div>
             )}
