@@ -60,7 +60,7 @@ import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { useAdmiralDecisionDock } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
-import { LazyAdmiralComposerRing, LazyAdmiralSeaBackdrop, LazyAdmiralStage } from "./admiral-stage-lazy.js";
+import { LazyAdmiralComposerRing, LazyAdmiralStage } from "./admiral-stage-lazy.js";
 import type { AdmiralComposerRingHandle, StageCrewInfo, StageSpeechBubble, StageWaitingStatus } from "./stage/index.js";
 import {
   ADMIRAL_CONNECTION_CHANGED,
@@ -84,7 +84,6 @@ import {
   loadAdmiralTranscript,
   loadOlderAdmiralTranscript,
   openAdmiralDelegationInRail,
-  recallAdmiralOperation,
   sendAdmiralMessage,
   setAdmiralCommandMode,
   setAdmiralComposing,
@@ -509,18 +508,6 @@ function AdmiralApprovalDeck({
   );
 }
 
-function AdmiralFullCommandSeal({ language }: { readonly language: AdmiralLanguage }) {
-  const t = getAdmiralT(language);
-  return (
-    <svg className="admiral-full-command-seal" viewBox="0 0 40 40" role="img" aria-label={t("admiral.fullCommand.sealAria")}>
-      <rect className="admiral-full-command-seal-bg" x="2" y="2" width="36" height="36" rx="2.5" />
-      <rect className="admiral-full-command-seal-in" x="5" y="5" width="30" height="30" rx="1" />
-      <text x="20" y="18.5">{t("admiral.fullCommand.sealTop")}</text>
-      <text x="20" y="32.5">{t("admiral.fullCommand.sealBottom")}</text>
-    </svg>
-  );
-}
-
 function AdmiralRecallResultBanner({
   notice,
   language,
@@ -662,8 +649,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const [ringPulseKey, setRingPulseKey] = useState(0);
   const [ringPulseSend, setRingPulseSend] = useState(0);
   const [waitingClock, setWaitingClock] = useState(0);
-  const [recallingTaskId, setRecallingTaskId] = useState<string | null>(null);
-  const [recallError, setRecallError] = useState<string | null>(null);
   const [closePlanConfirmId, setClosePlanConfirmId] = useState<string | null>(null);
   const prevDelegationCountRef = useRef(0);
   useConversationDockHeight(dockRef);
@@ -897,7 +882,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const isStageDismissed = serverPlan !== null && snap.planStageDismissedId === serverPlan.id;
   const activePlan = canOpenInlineStage ? (launchingPlan ?? (!isStageDismissed ? serverPlan : null)) : null;
 
-  // 입력창과 상단, 배경이 모두 이 값을 본다. 전권 위임이 켜져 있는 동안에는 입안을 골랐어도 전권 위임으로 보인다.
+  // 전권 위임이 켜져 있는 동안에는 입안을 골랐어도 전권 위임으로 보인다.
   const uiMode: "ask" | "full" | "plan" = useMemo(() => {
     if (activePlan !== null) return "plan";
     if (state?.command === "full") return "full";
@@ -1335,27 +1320,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     }
   }, [delegations.length, state?.command]);
 
-  const recallableTasks = useMemo<readonly AdmiralTask[]>(
-    () => (state?.tasks ?? []).filter(
-      (task) => task.archivedAt === undefined && (task.status === "active" || task.status === "attention" || Boolean(task.upcoming?.length)),
-    ),
-    [state?.tasks],
-  );
-
-  const handleRecallOperation = useCallback(async (taskId: string) => {
-    if (recallingTaskId) return;
-    setRecallingTaskId(taskId);
-    setRecallError(null);
-    try {
-      const res = await recallAdmiralOperation(taskId);
-      if (!res.ok && res.error !== ADMIRAL_CONNECTION_CHANGED) {
-        setRecallError(t("admiral.recall.failed"));
-      }
-    } finally {
-      setRecallingTaskId(null);
-    }
-  }, [recallingTaskId, t]);
-
   const handleOpenRecallObjective = useCallback((objectiveId: string, commodoreId?: string) => {
     if (nav?.openObjective) {
       nav.openObjective(objectiveId, commodoreId ?? null);
@@ -1376,9 +1340,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
               ? t("admiral.approval.error.approval_limit")
               : `${t("admiral.conversation.errorPrefix")} ${snap.error}`}
         </p>
-      ) : null}
-      {recallError ? (
-        <p className="objectives-commodore-failure" role="alert">{recallError}</p>
       ) : null}
       {notice ? <ComposerNotice tone="warn" text={notice} dismissLabel={compT("composer.notice.dismiss")} onDismiss={() => draft.attachments.clearNotice()} /> : null}
       {snap.lastRecall ? (
@@ -1463,7 +1424,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     </footer>
   );
 
-  const fullCommandBackdrop = canOpenInlineStage && uiMode === "full";
   const stageOverlayNode = activePlan ? (
     <Suspense fallback={null}>
       <LazyAdmiralStage
@@ -1564,58 +1524,19 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     </div>
   ) : null;
 
-  const fullCommandBanner = uiMode === "full" ? (
-    <div className="admiral-full-command-bar" data-testid="admiral-full-command-bar">
-      <div className="admiral-full-command-lead">
-        <AdmiralFullCommandSeal language={language} />
-        <span className="admiral-full-command-copy">{t("admiral.fullCommand.banner")}</span>
-      </div>
-      <div className="admiral-full-command-actions">
-        {recallableTasks.map((task) => (
-          <button
-            key={task.id}
-            type="button"
-            className="admiral-full-command-recall-btn"
-            data-testid={`admiral-recall-btn-${task.id}`}
-            disabled={recallingTaskId !== null}
-            aria-busy={recallingTaskId === task.id || undefined}
-            onClick={() => void handleRecallOperation(task.id)}
-          >
-            {recallableTasks.length > 1
-              ? t("admiral.recall.actionWithTitle", { title: task.title })
-              : t("admiral.recall.action")}
-          </button>
-        ))}
-        <button
-          type="button"
-          className="admiral-full-command-exit-btn"
-          onClick={() => handleSelectMode("ask")}
-        >
-          {t("admiral.fullCommand.switchToAsk")}
-        </button>
-      </div>
-    </div>
-  ) : null;
-
-  const topBanners = (planningResumeBanner || fullCommandBanner) ? (
+  const topBanners = planningResumeBanner ? (
     <div className={`admiral-chat-top-banners${nav?.openPlanning ? " is-hosted" : ""}`}>
       {planningResumeBanner}
-      {fullCommandBanner}
     </div>
   ) : null;
 
   return (
     <div
-      className={`objectives-commodore-conversation admiral-conversation-shell${fullCommandBackdrop ? " is-admiral-at-sea" : ""}`}
+      className="objectives-commodore-conversation admiral-conversation-shell"
       style={admiralAccent}
       data-chat-width={chatWidth}
       data-testid="admiral-shell"
     >
-      {fullCommandBackdrop ? (
-        <Suspense fallback={null}>
-          <LazyAdmiralSeaBackdrop active />
-        </Suspense>
-      ) : null}
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
           {topBanners}

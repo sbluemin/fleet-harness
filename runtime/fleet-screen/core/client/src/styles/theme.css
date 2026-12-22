@@ -748,7 +748,6 @@
   --admiral-stage-deck-auto-rim: rgb(44 36 23);
   --admiral-stage-deck-shadow: 0 18px 50px rgb(0 0 0 / 55%), inset 0 1px 0 rgb(220 235 245 / 7%);
   --admiral-stage-deck-wash: rgb(214 230 240 / 7%);
-  --admiral-stage-deck-wash-hover: rgb(214 230 240 / 14%);
   --admiral-stage-rung: rgb(20 29 38);
   --admiral-stage-rung-hover: rgb(32 48 61);
   --admiral-stage-berth-bg: rgb(16 22 27);
@@ -789,9 +788,6 @@
   --admiral-stage-sail-glow: rgb(226 84 58 / 42%);
   --admiral-stage-sail-call-ring: rgb(255 207 138);
   --admiral-stage-sail-call-glow: rgb(255 140 70 / 60%);
-  --admiral-stage-seal-bg: rgb(152 35 31);
-  --admiral-stage-seal-rim: rgb(240 207 198);
-  --admiral-stage-seal-ink: rgb(251 233 227);
   --admiral-stage-buoy-ring: rgb(233 228 216);
   --admiral-stage-buoy-mark: rgb(184 52 47);
   --admiral-stage-halo: 0 2px 16px rgb(0 0 0 / 85%), 0 0 3px rgb(0 0 0 / 70%);
@@ -814,14 +810,7 @@
   --admiral-stage-strip-hull-opacity: 0.6;
   --admiral-stage-nogl-bg: linear-gradient(rgb(4 7 11), rgb(21 33 43) 32%, rgb(10 17 23) 33%, rgb(4 7 10));
   --admiral-stage-tide-fallback: rgb(7 19 25);
-  --admiral-stage-back-scrim: linear-gradient(rgb(4 7 10 / 44%), rgb(4 7 10 / 24%) 30%, rgb(4 7 10 / 36%) 58%, rgb(4 7 10 / 80%));
   --admiral-stage-side-seam: linear-gradient(90deg, rgb(14 14 14 / 36%), transparent 100%);
-  --admiral-stage-sea-panel: rgb(7 11 15 / 80%);
-  --admiral-stage-sea-deed: rgb(7 11 15 / 62%);
-  --admiral-stage-sea-ink: rgb(241 245 248);
-  --admiral-stage-sea-ink-secondary: rgb(195 206 214);
-  --admiral-stage-sea-ink-tertiary: rgb(159 173 183);
-  --admiral-stage-sea-shadow: 0 0 3px rgb(0 0 0 / 90%), 0 1px 10px rgb(0 0 0 / 90%);
   --admiral-stage-focus: inset 0 0 0 2px rgb(246 249 251 / 72%);
 }
 
@@ -1135,7 +1124,6 @@
   --admiral-stage-deck-auto-rim: rgb(232 220 194);
   --admiral-stage-deck-shadow: 0 16px 38px rgb(20 44 60 / 26%), 0 2px 5px rgb(20 44 60 / 12%), inset 0 1px 0 oklch(100% 0 0);
   --admiral-stage-deck-wash: rgb(18 42 58 / 7%);
-  --admiral-stage-deck-wash-hover: rgb(18 42 58 / 13%);
   --admiral-stage-rung: rgb(237 242 245);
   --admiral-stage-rung-hover: rgb(223 232 237);
   --admiral-stage-berth-bg: rgb(59 74 84);
@@ -1168,14 +1156,7 @@
   --admiral-stage-strip-hull-opacity: 0.26;
   --admiral-stage-nogl-bg: linear-gradient(rgb(180 196 206), rgb(230 227 216) 32%, rgb(111 140 153) 33%, rgb(196 206 210) 74%);
   --admiral-stage-tide-fallback: rgb(95 140 152);
-  --admiral-stage-back-scrim: linear-gradient(rgb(246 249 250 / 62%), rgb(246 249 250 / 34%) 30%, rgb(246 249 250 / 46%) 58%, rgb(246 249 250 / 88%));
   --admiral-stage-side-seam: linear-gradient(90deg, rgb(245 245 245 / 42%), transparent 100%);
-  --admiral-stage-sea-panel: rgb(253 254 254 / 90%);
-  --admiral-stage-sea-deed: rgb(253 254 254 / 84%);
-  --admiral-stage-sea-ink: rgb(11 24 34);
-  --admiral-stage-sea-ink-secondary: rgb(47 64 75);
-  --admiral-stage-sea-ink-tertiary: rgb(65 82 93);
-  --admiral-stage-sea-shadow: var(--admiral-stage-halo);
   --admiral-stage-focus: inset 0 0 0 2px rgb(11 24 34 / 58%);
 }
 

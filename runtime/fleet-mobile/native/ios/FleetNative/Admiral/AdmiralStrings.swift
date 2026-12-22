@@ -279,9 +279,6 @@ struct AdmiralStrings: Equatable, Sendable {
       : "Admiral will create operations and delegate to Commodores without asking first. You will still answer Commodore questions."
   }
   var fullCommandConfirmAction: String { isKorean ? "전권 켜기" : "Turn on" }
-  var fullCommandBanner: String {
-    isKorean ? "전권 위임 켜짐 · 묻지 않고 바로 맡겨요" : "Full command active · delegating without asking first"
-  }
   var fullCommandSwitchToAsk: String { isKorean ? "대화 모드로" : "Back to chat" }
 
   var recallButton: String { isKorean ? "거둬들이기" : "Recall" }

@@ -117,7 +117,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
       !showHeader -> 64.dp
       compact -> 116.dp
       else -> 200.dp
-    } + (if (state.fullCommand) (if (compact) 60.dp else 92.dp) else 0.dp) + (if (state.plan != null) 48.dp else 0.dp)
+    } + (if (state.plan != null) 48.dp else 0.dp)
     val extrasHeight = (maxHeight - reservedHeight).coerceIn(0.dp, maxHeight * .6f)
     Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 12.dp)) {
       if (showHeader) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -158,7 +158,6 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
         }
       }
       state.plan?.let { PlanningResumeBanner(nav, it, accent) }
-      if (state.fullCommand) FullCommandBar(store, accent, compact)
 
       val content = Modifier.weight(1f).fillMaxWidth()
       when {

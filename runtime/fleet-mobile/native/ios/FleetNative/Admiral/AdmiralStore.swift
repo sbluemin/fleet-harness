@@ -112,10 +112,6 @@ final class AdmiralStore: ObservableObject {
     guard let state else { return false }
     return AdmiralProjections.hasUnacknowledgedTasks(state)
   }
-  var recallableTasks: [AdmiralTask] {
-    (state?.tasks ?? []).filter(\.isRecallable)
-  }
-
   /// True if the live text stream belongs to main chat (not planning stage and not an auto-report).
   var hasVisibleLiveText: Bool {
     !liveText.isEmpty && (livePlanId?.isEmpty ?? true) && liveReportDelegationIds.isEmpty
