@@ -173,7 +173,7 @@
 .is-approval.companion-notice-badge,
 .is-review.companion-notice-badge,
 .companion-notice-badge-kind {
-  background: var(--warn);
+  background: var(--admiral-stage-gold-top);
 }
 
 .is-ask.companion-notice-badge,
@@ -226,12 +226,6 @@
   color: #ffffff;
 }
 
-.companion-overlay-stage[data-companion-theme="light"] .is-approval:is(.companion-notice-badge, .companion-notice-badge-kind),
-.companion-overlay-stage[data-companion-theme="light"] .is-review:is(.companion-notice-badge, .companion-notice-badge-kind) {
-  background: var(--warn);
-  color: #ffffff;
-}
-
 /* 올렸을 때 펴지는 소식 목록. */
 .companion-notice-list {
   position: absolute;
@@ -260,8 +254,9 @@
 
 .companion-notice-list-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 0 8px;
   padding: 0 4px 1px;
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
@@ -311,14 +306,15 @@
 }
 
 .companion-notice-tag {
-  --notice-tone: var(--warn);
+  --notice-tone: var(--admiral-stage-gold-top);
   flex-shrink: 0;
   max-width: 76px;
   padding: 1px 5px;
   overflow: hidden;
   border-radius: 4px;
-  background: color-mix(in oklch, var(--notice-tone) 22%, transparent);
-  color: color-mix(in oklch, var(--notice-tone) 78%, #ffffff);
+  /* oklch로 흰색과 섞으면 색조가 돌아 배지보다 노래진다. */
+  background: color-mix(in srgb, var(--notice-tone) 22%, transparent);
+  color: color-mix(in srgb, var(--notice-tone) 78%, #ffffff);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   text-overflow: ellipsis;
@@ -329,8 +325,8 @@
 .companion-notice-tag.is-error { --notice-tone: var(--coral); }
 
 .companion-overlay-stage[data-companion-theme="light"] .companion-notice-tag {
-  background: color-mix(in oklch, var(--notice-tone) 16%, transparent);
-  color: color-mix(in oklch, var(--notice-tone) 78%, #000000);
+  background: color-mix(in srgb, var(--notice-tone) 24%, transparent);
+  color: color-mix(in srgb, var(--notice-tone) 46%, #000000);
 }
 
 .companion-notice-tag.is-server,
@@ -349,7 +345,7 @@
 
 .companion-notice-time {
   flex-shrink: 0;
-  color: var(--warn);
+  color: var(--admiral-stage-gold-top);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   font-variant-numeric: tabular-nums;

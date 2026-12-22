@@ -156,7 +156,7 @@ export function CompanionNoticeList({ notices, marker, workArea, badgesBelow, lo
           type="button"
           className="companion-notice-row"
           data-companion-notice={notice.id}
-          title={notice.title}
+          title={notice.server ? `${notice.server} · ${notice.title}` : notice.title}
           onClick={() => onOpen(notice)}
         >
           {notice.server && <span className="companion-notice-tag is-server">{notice.server}</span>}

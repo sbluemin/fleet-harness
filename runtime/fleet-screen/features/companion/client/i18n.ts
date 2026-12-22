@@ -33,7 +33,7 @@ export const companionEn = {
   "companion.notice.admiral": "Admiral needs your attention",
   "companion.notice.count": "{count}",
   "companion.notice.kindCount": "{kind} {count}",
-  "companion.notice.heading": "Admiral · {count} waiting",
+  "companion.notice.heading": "{count} waiting",
   "companion.notice.more": "See {count} more →",
   "companion.notice.kindAria": "{kind}: {count} waiting. Open in chat",
   "companion.notice.splitAria": "{count} waiting, starting with {kind}. Open in chat",
