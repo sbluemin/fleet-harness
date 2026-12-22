@@ -858,6 +858,9 @@ export function AdmiralStage({
           sim.formationPhase = null;
           sim.formationShips = null;
           setPose("stand", "front");
+          // 떠나지 않았으므로 차오른 색과 "닻을 올립니다"를 거둔다.
+          sailBtnRef.current?.style.setProperty("--admiral-stage-hold", "0");
+          setSailLabel(null);
           setLaunchRejectedTick((n) => n + 1);
           return;
         }
