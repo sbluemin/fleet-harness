@@ -10,6 +10,8 @@ Use `W`, `S`, `R` from [setup](../setup.md#isolate-the-console), **without start
 node "$S/prepare-owned-desktop.mjs" "$W" --run-dir "$R" --cdp-port "$CDP_PORT" --inspector-port "$INSPECTOR" --agent-cli fake
 ```
 
+In `runtime/fleet-desktop`, plain `pnpm exec tsup` cleans `dist`, including the screen and preload files. After a full build, use `pnpm exec tsup --no-clean` for main-only edits when those files are still current.
+
 For sign-in or message delivery use `--agent-cli fake-auth` from the first launch. The helper builds an `env -i` command, so exporting `FAKE_CLAUDE_AUTH_MODE` in the parent shell has no effect. This choice adds `FAKE_CLAUDE_AUTH_MODE=success` to the fake environment. Complete the [fake login](../setup.md#fake-account-for-live-turns) on Desktop’s managed Console. For the [manual inspector launch](native-and-package.md#main-inspector-observation-lane), put the assignment alongside `FAKE_CLAUDE_DIR` inside `env -i`.
 
 Choose `absent` to test missing CLIs. `--dry-run --json` runs [desktop-preflight](../../scripts/desktop-preflight.mjs) without launching. Exit 0 supports trying a window capture. Exit 10 means use CDP or the [main inspector](native-and-package.md#main-inspector-observation-lane) for composition, e.g. when Screen Recording is unavailable. `launch: refused (preflight exit 20); Electron was not started` is about the environment: read `blockers`, choose free ports or a fresh checkout/slot. `launch: refused (<reason>); Electron was not started` also covers malformed arguments like a launch command after `--dry-run`. When `ps` is blocked the launcher can still check the slot PID and ports directly. A locked display can hide renderers. Accessibility and Screen Recording are different capabilities.
