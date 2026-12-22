@@ -763,8 +763,10 @@ if (!sdk) {
   }, 200);
 
   let buffer = "";
+  // Pipe chunks can split a multi-byte character; let the stream decoder carry the partial bytes over.
+  process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => {
-    buffer += chunk.toString("utf8");
+    buffer += chunk;
     let nl;
     while ((nl = buffer.indexOf("\n")) >= 0) {
       const line = buffer.slice(0, nl).trim();
