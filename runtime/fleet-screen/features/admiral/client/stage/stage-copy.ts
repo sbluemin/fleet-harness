@@ -59,7 +59,13 @@ const KO = {
   openCommodoreCreate: "사령관 만들기",
   waitingThinking: "제독이 요청을 읽고 편성을 정리하고 있어요",
   waitingConsulting: "사령관 의견을 듣고 있어요",
+  waitingConsultingDetail: "{names} 사령관에게 방법과 확인 시점을 묻고 있어요",
   waitingSlow: "모델 응답이 평소보다 길어지고 있어요. 항구에서 그대로 기다리고 있어요",
+  closePlan: "입안 접기",
+  planChangedNotice: "방금 편성이 바뀌었어요. 바뀐 함대를 확인한 뒤 다시 개시해 주세요.",
+  proposalExpiredNotice: "지난 제안이에요. 최신 제안을 확인하거나 직접 말씀해 주세요.",
+  planEmptyNotice: "떠날 배가 한 척도 없어요. 먼저 사령관을 편성해 주세요.",
+  nothingToUndoNotice: "되돌릴 수 있는 변경이 없어요.",
 } as const;
 
 const EN: Record<keyof typeof KO, string> = {
@@ -117,7 +123,13 @@ const EN: Record<keyof typeof KO, string> = {
   openCommodoreCreate: "Create Commodore",
   waitingThinking: "Admiral is reviewing your request and drafting the fleet",
   waitingConsulting: "Waiting on Commodore input",
+  waitingConsultingDetail: "Checking approach and milestones with {names}",
   waitingSlow: "The model is taking longer than usual. Holding steady in harbor",
+  closePlan: "Close plan",
+  planChangedNotice: "The fleet just changed. Review the updated ships, then launch again.",
+  proposalExpiredNotice: "That proposal is no longer active. Check the latest options or type a reply.",
+  planEmptyNotice: "There are no ships assigned yet. Add at least one Commodore before launching.",
+  nothingToUndoNotice: "There are no changes to undo.",
 };
 
 export type StageCopyKey = keyof typeof KO;

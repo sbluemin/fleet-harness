@@ -45,9 +45,10 @@ export function computeStageGeometry(width: number, height: number, backdropOnly
   const hz = backdropOnly ? Math.round(height * 0.33) : Math.round(floor * (narrow ? 0.29 : 0.325));
   const y1 = hz + (qy - hz) * (narrow ? 0.24 : 0.19);
   const y2 = qy - (narrow ? 68 : 69);
-  const feet = floor + (narrow ? 6 : 8);
-  const starK = narrow ? 0.62 : clamp((floor - qy) / 158, 0.72, 1);
-  const homeX = narrow ? 52 : 122;
+  const feet = floor + (narrow ? 8 : 14);
+  // 제독 모자 상단이 부두의 "1진" 표지(qy ~ qy + 22)를 가리지 않도록 부두 앞치마 높이에 맞춰 축척을 제한한다.
+  const starK = narrow ? 0.6 : clamp((feet - (qy + 22)) / 162, 0.66, 0.94);
+  const homeX = narrow ? 48 : 104;
   return { width, height, narrow, floor, qy, hz, y1, y2, feet, starK, homeX };
 }
 
@@ -72,11 +73,12 @@ export function computeFleetLayout(
     }
   }
 
-  const pad = g.narrow ? 4 : g.width * 0.03;
+  const pad = g.narrow ? 4 : Math.min(28, g.width * 0.024);
   const step = (g.width - pad * 2) / Math.max(1, cols.length);
   const densityScale = perCol > 2 ? (perCol === 4 ? 0.72 : 0.84) : 1;
   const nearWidth = Math.min(g.narrow ? step * 1.6 : step * 1.22, 560) * densityScale;
-  const plateWidth = clamp(step - (g.narrow ? 6 : 18), g.narrow ? 88 : 132, 236);
+  const minPlateGap = g.narrow ? 6 : 14;
+  const plateWidth = clamp(Math.floor(step - minPlateGap), g.narrow ? 88 : 112, 236);
   const compact = ships.length > 8 || plateWidth < 168;
 
   // 행별 수면 y·크기 배율·원근 계수(far)
@@ -88,14 +90,19 @@ export function computeFleetLayout(
         : { y: g.y2, scale: 1, far: 0 };
     }
     const t = idx / (rowCount - 1); // 0=가장 먼 줄, 1=부두 앞 가장 가까운 줄
-    const yMin = g.hz + (g.qy - g.hz) * 0.14;
-    const yMax = g.qy - (g.narrow ? 60 : 62);
+    const yMin = g.hz + (g.qy - g.hz) * (rowCount >= 4 ? 0.05 : 0.11);
+    const yMax = g.qy - (compact ? (g.narrow ? 48 : 50) : (g.narrow ? 60 : 62));
     return {
       y: yMin + (yMax - yMin) * t,
       scale: 0.52 + 0.48 * t,
       far: (1 - t) * 0.62,
     };
   };
+
+  // 인접 열 명판이 겹치지 않도록, 3행 이상 밀집 함대는 수평 어긋남을 없애고 2행 함대도 남은 여유 폭 안에서만 어긋나게 둔다.
+  const maxSafeStagger = g.narrow || perCol >= 3
+    ? 0
+    : Math.max(0, Math.min((step - plateWidth - minPlateGap) / 2, step * 0.13, 58));
 
   cols.forEach((col, i) => {
     const cx = pad + step * (i + 0.5);
@@ -110,9 +117,7 @@ export function computeFleetLayout(
     } else {
       col.list.forEach((ship, k) => {
         const m = rowMetrics(n, k);
-        const stagger = n === 2
-          ? (k ? 1 : -1) * Math.min(step * (g.narrow ? 0 : 0.13), 58)
-          : ((k % 2 === 0 ? -1 : 1) * Math.min(step * (g.narrow ? 0 : 0.1), 42));
+        const stagger = n === 2 ? (k ? 1 : -1) * maxSafeStagger : 0;
         spots.set(ship.id, {
           x: cx + stagger,
           y: m.y,

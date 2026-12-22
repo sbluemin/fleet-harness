@@ -3,8 +3,13 @@ import { createPortal } from "react-dom";
 import {
   ADMIRAL_API_PATHS,
   ADMIRAL_DEFAULT_COORDINATES,
+  type AdmiralCommandMode,
   type AdmiralDelegation,
   type AdmiralDelegationStatus,
+  type AdmiralPlan,
+  type AdmiralPlanEdit,
+  type AdmiralPlanOption,
+  type AdmiralPlanShip,
   type AdmiralTaskforceSummary,
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -43,6 +48,7 @@ import { commodoreConversationRenderer } from "../../commodore/client/commodore-
 import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
+import { requestCommodoreCreate } from "../../commodore/client/commodore-create-modal.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openCommandBoard, setCommandBoardSelectedCardId } from "../../workspace/client/command-board/command-board-store.js";
 import { findAnyObjective } from "../../objectives/client/objectives-state.js";
@@ -52,25 +58,34 @@ import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { useAdmiralDecisionDock } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
-import { LazyAdmiralSeaBackdrop, LazyAdmiralStage } from "./admiral-stage-lazy.js";
-import type { StageCrewInfo } from "./stage/index.js";
+import { LazyAdmiralComposerRing, LazyAdmiralSeaBackdrop, LazyAdmiralStage } from "./admiral-stage-lazy.js";
+import type { AdmiralComposerRingHandle, StageCrewInfo, StageSpeechBubble, StageWaitingStatus } from "./stage/index.js";
 import {
   useAdmiralDraft,
   clearAdmiralPendingDraft,
+  clearAdmiralPlanStageError,
   clearAdmiralTranscript,
+  closeAdmiralPlan,
+  dismissAdmiralPlanStage,
+  editAdmiralPlan,
   fillAdmiralComposerDraft,
   focusAdmiralAsk,
   getAdmiralEntryReceivedAt,
   isAdmiralRailVisible,
+  launchAdmiralPlan,
   loadAdmiralState,
   loadAdmiralTranscript,
   loadOlderAdmiralTranscript,
   openAdmiralDelegationInRail,
+  reopenAdmiralPlanStage,
   sendAdmiralMessage,
+  setAdmiralCommandMode,
+  setAdmiralComposing,
   setAdmiralCoordinates,
   setAdmiralError,
   setAdmiralRailOpen,
   stopAdmiralTurn,
+  undoAdmiralPlan,
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { formatAdmiralAttentionReason, formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
@@ -453,6 +468,14 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
   const composingRef = useRef(false);
   const dockRef = useRef<HTMLElement | null>(null);
+  const chatCapsuleRef = useRef<HTMLDivElement | null>(null);
+  const chatRingRef = useRef<AdmiralComposerRingHandle | null>(null);
+  const modeBarRef = useRef<HTMLDivElement | null>(null);
+  const [launchingPlan, setLaunchingPlan] = useState<AdmiralPlan | null>(null);
+  const [previewShips, setPreviewShips] = useState<readonly AdmiralPlanShip[] | null>(null);
+  const [ringPulseKey, setRingPulseKey] = useState(0);
+  const [ringPulseSend, setRingPulseSend] = useState(0);
+  const [waitingClock, setWaitingClock] = useState(0);
   useConversationDockHeight(dockRef);
 
   useEffect(() => {
@@ -662,7 +685,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       }
     }
 
-    if (snap.live.text && !snap.live.reportDelegationIds?.length) {
+    if (snap.live.text && !snap.live.reportDelegationIds?.length && !snap.live.planId) {
       const liveId = "admiral:live:text";
       out.push({
         kind: "message",
@@ -677,22 +700,75 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     }
 
     return out;
-  }, [snap.transcript, snap.live.text, snap.live.reportDelegationIds, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
+  }, [snap.transcript, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
+
+  const canOpenInlineStage = !nav?.openPlanning;
+  const serverPlan = state?.planning ?? null;
+  const isStageDismissed = serverPlan !== null && snap.planStageDismissedId === serverPlan.id;
+  const activePlan = canOpenInlineStage ? (launchingPlan ?? (!isStageDismissed ? serverPlan : null)) : null;
+
+  const uiMode: "ask" | "full" | "plan" = useMemo(() => {
+    if (canOpenInlineStage && (activePlan !== null || snap.composing === "plan")) return "plan";
+    if (state?.command === "full") return "full";
+    return "ask";
+  }, [activePlan, canOpenInlineStage, snap.composing, state?.command]);
+
+  const handleSelectMode = useCallback((nextMode: "ask" | "full" | "plan") => {
+    if (nextMode === "plan") {
+      if (nav?.openPlanning) {
+        nav.openPlanning();
+        return;
+      }
+      if (serverPlan) {
+        reopenAdmiralPlanStage();
+      } else {
+        setAdmiralComposing("plan");
+        inputRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    setAdmiralComposing("chat");
+    const targetCommand: AdmiralCommandMode = nextMode;
+    if ((state?.command ?? "ask") !== targetCommand) {
+      void setAdmiralCommandMode(targetCommand);
+    }
+    inputRef.current?.focus({ preventScroll: true });
+  }, [nav, serverPlan, state?.command]);
+
+  const handleModeKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (!delta) return;
+    event.preventDefault();
+    const modes: readonly ("ask" | "full" | "plan")[] = ["ask", "full", "plan"];
+    const idx = modes.indexOf(uiMode);
+    const next = modes[(idx + delta + modes.length) % modes.length]!;
+    handleSelectMode(next);
+    const buttons = modeBarRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    buttons?.[(idx + delta + modes.length) % modes.length]?.focus();
+  }, [handleSelectMode, uiMode]);
 
   const handleSend = useCallback(async () => {
     const text = draftValue.text.trim();
     const sent = draft.attachments.read();
     if (!text || snap.sending || sent.uploading) return;
+    const sendAsPlan = canOpenInlineStage && (activePlan !== null || snap.composing === "plan");
+    if (sendAsPlan) {
+      setRingPulseSend((n) => n + 1);
+      setPreviewShips(null);
+    } else {
+      chatRingRef.current?.pulseSend();
+    }
     const ok = await sendAdmiralMessage(text, language, {
       references: draftValue.references.map(outgoingReference),
       attachmentIds: draft.attachments.ids(),
+      ...(sendAsPlan ? { plan: true } : {}),
     });
     if (ok) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
       if (draft.read() === draftValue) draft.set(EMPTY_REFERENCE_VALUE);
     }
     inputRef.current?.focus({ preventScroll: true });
-  }, [draft, draftValue, language, snap.sending]);
+  }, [activePlan, canOpenInlineStage, draft, draftValue, language, snap.composing, snap.sending]);
 
   const referenceHost = useMemo<AgentChatReferenceHost>(() => ({
     open: (id: string) => {
@@ -782,7 +858,263 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const armed = draftValue.text.trim().length > 0 && !snap.sending && !attachments.uploading;
   const stopMode = isTurning && !draftValue.text.trim() && !attachments.items.length && !snap.sending;
 
-  const composerNode = (
+  // 입안 무대의 응답 대기 경과 시간(1분 넘게 늦어지면 안내 문구를 바꾼다).
+  const activePlanId = activePlan?.id ?? null;
+  const pendingConsults = useMemo(
+    () => (activePlan ? activePlan.consults.filter((c) => c.status === "pending") : []),
+    [activePlan],
+  );
+  const stageNeedsWaitClock = Boolean(
+    activePlan
+    && !launchingPlan
+    && (snap.planWaitingSince !== null || isTurning || pendingConsults.length > 0),
+  );
+  const stageWaitStartRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!stageNeedsWaitClock) {
+      stageWaitStartRef.current = null;
+      return;
+    }
+    if (snap.planWaitingSince !== null) {
+      stageWaitStartRef.current = snap.planWaitingSince;
+    } else if (stageWaitStartRef.current === null) {
+      stageWaitStartRef.current = Date.now();
+    }
+    setWaitingClock(Date.now());
+    const id = window.setInterval(() => setWaitingClock(Date.now()), 5000);
+    return () => window.clearInterval(id);
+  }, [snap.planWaitingSince, stageNeedsWaitClock]);
+
+  // 입안 무대의 대화·실시간 말·오류·기다림 상태 계산
+  const stageDialog = useMemo(() => {
+    if (!activePlan) {
+      return {
+        lastUserText: null as string | null,
+        admiralSpeech: null as StageSpeechBubble | null,
+        errorMessage: null as string | null,
+        waiting: null as StageWaitingStatus | null,
+      };
+    }
+    let lastMsg: Extract<AdmiralTranscriptEntry, { readonly kind: "message" }> | null = null;
+    let lastText: Extract<AdmiralTranscriptEntry, { readonly kind: "text" }> | null = null;
+    let lastErr: Extract<AdmiralTranscriptEntry, { readonly kind: "result" }> | null = null;
+    for (const entry of snap.transcript) {
+      if (entry.kind === "message" && entry.planId === activePlan.id) {
+        lastMsg = entry;
+      } else if (entry.kind === "text" && entry.planId === activePlan.id && !entry.reportDelegationIds?.length && entry.text.trim()) {
+        lastText = entry;
+      } else if (entry.kind === "result" && entry.outcome === "error") {
+        lastErr = entry;
+      }
+    }
+
+    const liveForPlan = snap.live.text && snap.live.planId === activePlan.id && !snap.live.reportDelegationIds?.length;
+    let admiralSpeech: StageSpeechBubble | null = null;
+    if (liveForPlan) {
+      admiralSpeech = { text: snap.live.text, streaming: true };
+    } else if (lastText && (!lastMsg || lastText.seq > lastMsg.seq || (!isTurning && !snap.sending && snap.planWaitingSince === null))) {
+      admiralSpeech = { text: lastText.text, streaming: false };
+    }
+
+    let errorMessage: string | null = null;
+    if (snap.planStageError) {
+      if (snap.planStageError === "plan_changed") errorMessage = t("admiral.plan.error.plan_changed");
+      else if (snap.planStageError === "proposal_expired") errorMessage = t("admiral.plan.error.proposal_expired");
+      else if (snap.planStageError === "plan_empty") errorMessage = t("admiral.plan.error.plan_empty");
+      else if (snap.planStageError === "nothing_to_undo") errorMessage = t("admiral.plan.error.nothing_to_undo");
+      else errorMessage = formatAdmiralTurnFailure(snap.planStageError, undefined, language);
+    } else if (
+      !liveForPlan
+      && !isTurning
+      && lastErr
+      && lastMsg
+      && lastErr.seq > lastMsg.seq
+      && (!lastText || lastErr.seq > lastText.seq)
+    ) {
+      errorMessage = formatAdmiralTurnFailure(lastErr.error, lastErr.detail, language);
+    }
+
+    let waiting: StageWaitingStatus | null = null;
+    if (!launchingPlan && !errorMessage) {
+      const waitSince = snap.planWaitingSince ?? stageWaitStartRef.current ?? waitingClock;
+      const slow = waitSince > 0 && waitingClock - waitSince >= 60_000;
+      if (pendingConsults.length > 0) {
+        const consultingIds = pendingConsults.map((c) => c.commodoreId);
+        const names = consultingIds
+          .map((id) => stageCrew.byId.get(id)?.name ?? id)
+          .join(", ");
+        waiting = {
+          kind: slow ? "slow" : "consulting",
+          detail: language === "ko"
+            ? `${names} 사령관에게 방법과 확인 시점을 묻고 있어요`
+            : `Checking approach and milestones with ${names}`,
+          consultingIds,
+        };
+      } else if (
+        !liveForPlan
+        && (isTurning || snap.sending || snap.planWaitingSince !== null || (activePlan.ships.length === 0 && !admiralSpeech && stageCrew.list.length > 0))
+      ) {
+        waiting = { kind: slow ? "slow" : "thinking" };
+      }
+    }
+
+    return {
+      lastUserText: lastMsg?.text ?? null,
+      admiralSpeech,
+      errorMessage,
+      waiting,
+    };
+  }, [
+    activePlan,
+    isTurning,
+    language,
+    launchingPlan,
+    pendingConsults,
+    snap.live.planId,
+    snap.live.reportDelegationIds,
+    snap.live.text,
+    snap.planStageError,
+    snap.planWaitingSince,
+    snap.sending,
+    snap.transcript,
+    stageCrew.byId,
+    stageCrew.list.length,
+    t,
+    waitingClock,
+  ]);
+
+  // 입안이 바뀌면 고스트 미리보기 초기화
+  useEffect(() => {
+    setPreviewShips(null);
+  }, [activePlanId, activePlan?.rev]);
+
+  const handleStageSelectOption = useCallback((proposalId: string, option: AdmiralPlanOption) => {
+    if (!activePlan) return;
+    setPreviewShips(null);
+    setRingPulseSend((n) => n + 1);
+    void editAdmiralPlan(activePlan.id, activePlan.rev, {
+      op: "option",
+      proposalId,
+      optionId: option.id,
+    });
+  }, [activePlan]);
+
+  const handleStageEdit = useCallback((edit: AdmiralPlanEdit) => {
+    if (!activePlan) return;
+    setPreviewShips(null);
+    void editAdmiralPlan(activePlan.id, activePlan.rev, edit);
+  }, [activePlan]);
+
+  const handleStageUndo = useCallback((moveId?: string) => {
+    if (!activePlan) return;
+    setPreviewShips(null);
+    void undoAdmiralPlan(activePlan.id, moveId);
+  }, [activePlan]);
+
+  const handleStageLaunch = useCallback(async (): Promise<boolean> => {
+    if (!activePlan || activePlan.ships.length === 0) return false;
+    const planSnapshot = activePlan;
+    const res = await launchAdmiralPlan(planSnapshot.id, planSnapshot.rev);
+    if (!res.ok) return false;
+    setLaunchingPlan(planSnapshot);
+    return true;
+  }, [activePlan]);
+
+  const handleStageLaunchComplete = useCallback(() => {
+    setLaunchingPlan(null);
+    setPreviewShips(null);
+  }, []);
+
+  const handleStageClosePlan = useCallback(() => {
+    if (!activePlan) return;
+    setPreviewShips(null);
+    void closeAdmiralPlan(activePlan.id);
+  }, [activePlan]);
+
+  const handleDraftChange = useCallback((next: typeof draftValue) => {
+    draft.set(next);
+    if (attachments.notice) draft.attachments.clearNotice();
+    if (snap.planStageError) clearAdmiralPlanStageError();
+    if (activePlan) setRingPulseKey((n) => n + 1);
+    else chatRingRef.current?.pulseKey();
+  }, [activePlan, attachments.notice, draft, snap.planStageError]);
+
+  const sharedInputPlaceholder = activePlan
+    ? t("admiral.composer.placeholderStage")
+    : uiMode === "full"
+      ? t("admiral.composer.placeholderFull")
+      : uiMode === "plan"
+        ? t("admiral.composer.placeholderPlan")
+        : t("admiral.composer.placeholder");
+
+  const modeNoteText = uiMode === "full"
+    ? t("admiral.composer.modeNoteFull")
+    : uiMode === "plan"
+      ? t("admiral.composer.modeNotePlan")
+      : t("admiral.composer.modeNoteAsk");
+
+  const composerCoreControls = (inStage: boolean) => (
+    <>
+      <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={snap.sending} />
+      <ComposerAttachmentMenu t={ct} ct={compT} disabled={snap.sending} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
+      <CommodoreReferenceInput
+        ref={inputRef}
+        selectionMemory={draft.selectionMemory}
+        onFiles={addFiles}
+        isFile={isComposerAttachmentCandidate}
+        onAttachImage={() => fileRef.current?.click()}
+        t={ct}
+        theaterId="admiral"
+        surface="admiral"
+        slashOverrides={slashOverrides}
+        className="fc-composer-input objectives-commodore-composer-input"
+        value={draftValue}
+        disabled={snap.sending}
+        placeholder={sharedInputPlaceholder}
+        ariaLabel={t("admiral.composer.aria")}
+        testId="admiral-composer-input"
+        onChange={handleDraftChange}
+        onCompositionStart={() => { composingRef.current = true; }}
+        onCompositionEnd={() => { composingRef.current = false; }}
+        onKeyDown={handleKeyDown}
+      />
+      {!inStage ? (
+        <div className="objectives-commodore-composer-actions">
+          <AdmiralClearButton
+            language={language}
+            disabled={snap.transcript.length === 0 || snap.sending}
+            onClear={clearAdmiralTranscript}
+          />
+          <CommodoreChatWidthButton t={ct} variant="composer" />
+        </div>
+      ) : null}
+      {stopMode ? (
+        <ComposerSendButton
+          className="is-stop"
+          aria-label={t("admiral.composer.stop")}
+          title={t("admiral.composer.stop")}
+          data-testid="admiral-stop-button"
+          onClick={() => void stopAdmiralTurn()}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
+        </ComposerSendButton>
+      ) : (
+        <ComposerSendButton
+          className={armed ? undefined : "is-idle"}
+          aria-busy={snap.sending || undefined}
+          aria-label={t("admiral.composer.send")}
+          title={t("admiral.composer.send")}
+          disabled={!armed}
+          data-testid="admiral-send-button"
+          onClick={() => void handleSend()}
+        />
+      )}
+    </>
+  );
+
+  const showChatRing = canOpenInlineStage && activePlan === null && (uiMode === "full" || uiMode === "plan");
+
+  const composerNode = activePlan !== null ? null : (
     <footer ref={dockRef} className="objectives-commodore-foot">
       {snap.error ? (
         <p className="objectives-commodore-failure" role="alert">
@@ -802,84 +1134,134 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
         </div>
       ) : null}
       <div
-        className={`fc-composer-capsule objectives-commodore-composer${attachments.items.length ? " has-attachments" : ""}`}
+        ref={chatCapsuleRef}
+        className={`fc-composer-capsule objectives-commodore-composer admiral-composer-with-modes${attachments.items.length ? " has-attachments" : ""}${uiMode === "full" ? " is-admiral-mode-full" : uiMode === "plan" ? " is-admiral-mode-plan" : ""}`}
+        data-admiral-mode={uiMode}
         onClick={(event) => {
           if (event.target === event.currentTarget) inputRef.current?.focus();
         }}
       >
-        <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={snap.sending} />
-        <ComposerAttachmentMenu t={ct} ct={compT} disabled={snap.sending} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
-        <CommodoreReferenceInput
-          ref={inputRef}
-          selectionMemory={draft.selectionMemory}
-          onFiles={addFiles}
-          isFile={isComposerAttachmentCandidate}
-          onAttachImage={() => fileRef.current?.click()}
-          t={ct}
-          theaterId="admiral"
-          surface="admiral"
-          slashOverrides={slashOverrides}
-          className="fc-composer-input objectives-commodore-composer-input"
-          value={draftValue}
-          disabled={snap.sending}
-          placeholder={t("admiral.composer.placeholder")}
-          ariaLabel={t("admiral.composer.aria")}
-          testId="admiral-composer-input"
-          onChange={(next) => { draft.set(next); if (attachments.notice) draft.attachments.clearNotice(); }}
-          onCompositionStart={() => { composingRef.current = true; }}
-          onCompositionEnd={() => { composingRef.current = false; }}
-          onKeyDown={handleKeyDown}
-        />
-        <div className="objectives-commodore-composer-actions">
-          <AdmiralClearButton
-            language={language}
-            disabled={snap.transcript.length === 0 || snap.sending}
-            onClear={clearAdmiralTranscript}
-          />
-          <CommodoreChatWidthButton t={ct} variant="composer" />
-        </div>
-        {stopMode ? (
-          <ComposerSendButton
-            className="is-stop"
-            aria-label={t("admiral.composer.stop")}
-            title={t("admiral.composer.stop")}
-            data-testid="admiral-stop-button"
-            onClick={() => void stopAdmiralTurn()}
+        {showChatRing ? (
+          <Suspense fallback={null}>
+            <LazyAdmiralComposerRing
+              hostRef={chatCapsuleRef}
+              mode={uiMode === "full" ? "auto" : "plan"}
+              working={isTurning || snap.sending}
+              ringRef={chatRingRef}
+            />
+          </Suspense>
+        ) : null}
+        <div className="admiral-composer-modebar">
+          <div
+            ref={modeBarRef}
+            className="admiral-composer-modes"
+            role="radiogroup"
+            aria-label={t("admiral.composer.modesAria")}
+            onKeyDown={handleModeKeyDown}
           >
-            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
-          </ComposerSendButton>
-        ) : (
-          <ComposerSendButton
-            className={armed ? undefined : "is-idle"}
-            aria-busy={snap.sending || undefined}
-            aria-label={t("admiral.composer.send")}
-            title={t("admiral.composer.send")}
-            disabled={!armed}
-            data-testid="admiral-send-button"
-            onClick={() => void handleSend()}
-          />
-        )}
+            {(["ask", "full", "plan"] as const).map((modeKey) => {
+              const checked = uiMode === modeKey;
+              const label = modeKey === "ask"
+                ? t("admiral.composer.modeAsk")
+                : modeKey === "full"
+                  ? t("admiral.composer.modeFull")
+                  : t("admiral.composer.modePlan");
+              return (
+                <button
+                  key={modeKey}
+                  type="button"
+                  role="radio"
+                  aria-checked={checked}
+                  tabIndex={checked ? 0 : -1}
+                  className="admiral-composer-mode-btn"
+                  data-mode={modeKey}
+                  data-testid={`admiral-mode-${modeKey}`}
+                  onClick={() => handleSelectMode(modeKey)}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <span className="admiral-composer-mode-note">{modeNoteText}</span>
+        </div>
+        <div className="admiral-composer-input-row">
+          {composerCoreControls(false)}
+        </div>
       </div>
     </footer>
   );
 
-  const stagePlan = nav === null ? (state?.planning ?? null) : null;
-  const fullCommandBackdrop = nav === null && state?.command === "full" && !stagePlan;
-  const stageOverlayNode = stagePlan ? (
+  const fullCommandBackdrop = canOpenInlineStage && state?.command === "full" && !activePlan;
+  const stageOverlayNode = activePlan ? (
     <Suspense fallback={null}>
       <LazyAdmiralStage
-        plan={stagePlan}
+        plan={activePlan}
         language={language}
         crewById={stageCrew.byId}
         crewList={stageCrew.list}
-        skipEntry
+        admiralSpeech={stageDialog.admiralSpeech}
+        waiting={stageDialog.waiting}
+        lastUserText={stageDialog.lastUserText}
+        errorMessage={stageDialog.errorMessage}
+        previewShips={previewShips}
+        typing={draftValue.text.trim().length > 0}
+        ringPulseKey={ringPulseKey}
+        ringPulseSend={ringPulseSend}
+        composerSlot={composerCoreControls(true)}
+        onHoverOption={(opt) => setPreviewShips(opt?.ships ?? null)}
+        onSelectOption={handleStageSelectOption}
+        onEdit={handleStageEdit}
+        onUndo={handleStageUndo}
+        onLaunch={handleStageLaunch}
+        onLeave={dismissAdmiralPlanStage}
+        onClosePlan={handleStageClosePlan}
+        onLaunchComplete={handleStageLaunchComplete}
+        onCreateCommodore={requestCommodoreCreate}
+        skipEntry={snap.planEntryMode !== "fresh"}
       />
     </Suspense>
   ) : null;
 
+  const planningResumeBanner = serverPlan !== null && activePlan === null ? (
+    <div className="admiral-plan-resume-bar" data-testid="admiral-plan-resume-bar">
+      {nav?.openPlanning ? (
+        <button
+          type="button"
+          className="admiral-plan-resume-link"
+          data-testid="admiral-plan-resume-world-btn"
+          onClick={() => nav.openPlanning?.()}
+        >
+          <span>{t("admiral.plan.resumeBannerWorld")}</span>
+          {serverPlan.name ? <strong className="admiral-plan-resume-name">〈{serverPlan.name}〉</strong> : null}
+        </button>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="admiral-plan-resume-link"
+            data-testid="admiral-plan-resume-btn"
+            onClick={() => reopenAdmiralPlanStage()}
+          >
+            <span>{t("admiral.plan.resumeBanner")}</span>
+            {serverPlan.name ? <strong className="admiral-plan-resume-name">〈{serverPlan.name}〉</strong> : null}
+          </button>
+          <button
+            type="button"
+            className="admiral-plan-resume-close"
+            data-testid="admiral-plan-close-btn"
+            onClick={() => void closeAdmiralPlan(serverPlan.id)}
+          >
+            {t("admiral.plan.closeAction")}
+          </button>
+        </>
+      )}
+    </div>
+  ) : null;
+
   return (
     <div
-      className="objectives-commodore-conversation admiral-conversation-shell"
+      className={`objectives-commodore-conversation admiral-conversation-shell${fullCommandBackdrop ? " is-admiral-at-sea" : ""}`}
       style={admiralAccent}
       data-chat-width={chatWidth}
       data-testid="admiral-shell"
@@ -891,6 +1273,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       ) : null}
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
+          {planningResumeBanner}
           <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
             <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>
             {Conversation ? (
