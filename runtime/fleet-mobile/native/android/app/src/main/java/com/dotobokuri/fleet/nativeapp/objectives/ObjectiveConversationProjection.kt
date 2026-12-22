@@ -75,7 +75,7 @@ internal object ObjectiveConversationProjector {
     )
     val human = ObjectiveChatSpeaker(
       kind = ObjectiveChatSpeakerKind.HUMAN,
-      name = if (korean) "나" else "You",
+      name = if (korean) "사람" else "You",
     )
     val commander = ObjectiveChatSpeaker(
       kind = ObjectiveChatSpeakerKind.COMMANDER,

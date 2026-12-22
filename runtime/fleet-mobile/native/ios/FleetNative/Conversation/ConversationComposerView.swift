@@ -99,7 +99,8 @@ struct ConversationComposerView: View {
 
   private var placeholder: String {
     if host.cliProblem != nil { return strings.cliPlaceholder }
-    return quotes.isEmpty ? strings.composerPlaceholder : strings.quotePlaceholder
+    if !quotes.isEmpty { return strings.quotePlaceholder }
+    return isThread ? (strings.language == .ko ? "이 목표로 대화하기…" : "Message about this goal…") : strings.composerPlaceholder
   }
 
   private var chips: [ComposerCandidate] { Array(viewModel.document.chips.values) }

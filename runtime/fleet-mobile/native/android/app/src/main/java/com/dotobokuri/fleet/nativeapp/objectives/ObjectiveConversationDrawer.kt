@@ -1,5 +1,8 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -27,12 +30,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,8 +51,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +71,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupProperties
+import com.dotobokuri.fleet.nativeapp.attachments.LocalSystemPickerTrip
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentDraftStrip
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentLimits
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.COMMODORE_REFERENCE_LIMITS
@@ -86,6 +103,8 @@ import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
 import com.dotobokuri.fleet.nativeapp.ui.home.rememberHomePalette
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -119,8 +138,10 @@ internal fun ObjectiveDetailBottomConversationDock(
   val isDark = LocalFleetDarkTheme.current
   val accent = remember(isDark) { conversationAccent(null, isDark) }
   val scope = rememberCoroutineScope()
+  val context = LocalContext.current
   val locale = remember(korean) { if (korean) Locale.KOREAN else Locale.ENGLISH }
   val convStrings = remember(locale) { ConversationStrings(locale) }
+  val attachmentStrings = remember(locale) { AttachmentStrings(locale) }
   val readOnly = !session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL || objective.archived
 
   // Strictly NEVER auto-open on entry.
@@ -132,6 +153,45 @@ internal fun ObjectiveDetailBottomConversationDock(
   var isSending by remember(session.sessionKey, objective.id) { mutableStateOf(false) }
   var sendError by remember(session.sessionKey, objective.id) { mutableStateOf<String?>(null) }
   var reloadTick by remember(session.sessionKey, objective.id) { mutableIntStateOf(0) }
+  var triggerAtNonce by remember { mutableLongStateOf(0L) }
+  var moreMenuOpen by remember { mutableStateOf(false) }
+
+  val attachmentState = remember(session.sessionKey, objective.id, attachmentStrings) {
+    AttachmentComposerState(
+      scope = scope,
+      transport = session,
+      limits = AttachmentLimits(maxCount = AttachmentLimits.MAX_COMMODORE_IMAGES),
+      strings = attachmentStrings,
+    )
+  }
+  val attachmentItems by attachmentState.items.collectAsState()
+  val hasFailedAttachments = attachmentItems.any { it.state.failure != null }
+  val pickerTrip = LocalSystemPickerTrip.current
+  val multiImagePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxOf(2, attachmentState.limits.maxCount)),
+  ) { uris ->
+    pickerTrip?.end()
+    if (uris.isNotEmpty()) attachmentState.addContentUris(context, uris)
+  }
+  val singleImagePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    pickerTrip?.end()
+    if (uri != null) attachmentState.addContentUris(context, listOf(uri))
+  }
+  val launchImagePicker: () -> Unit = {
+    val slots = attachmentState.remainingSlots
+    if (slots > 0 && attachmentState.remainingBytes > 0) {
+      val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+      pickerTrip?.begin()
+      try {
+        if (slots == 1) singleImagePicker.launch(req) else multiImagePicker.launch(req)
+      } catch (_: RuntimeException) {
+        pickerTrip?.end()
+        attachmentState.reportError(attachmentStrings.pickerUnavailableMessage)
+      }
+    }
+  }
 
   // Refresh owning commodore transcript when drawer opens or new events arrive.
   DisposableEffect(session.sessionKey, objective.commodoreId, drawerOpen) {
@@ -195,28 +255,36 @@ internal fun ObjectiveDetailBottomConversationDock(
     )
   }
 
-  val canSend = !readOnly && !isSending && (document.value.text.trim().isNotEmpty() || document.chips.isNotEmpty())
+  val hasSendable = document.value.text.trim().isNotEmpty() || document.chips.isNotEmpty() || attachmentItems.isNotEmpty()
+  val canSend = !readOnly && !isSending && hasSendable && !hasFailedAttachments
 
   val doSend: () -> Unit = {
     if (canSend) {
       val submittedDocument = document
       val (text, refs) = submittedDocument.serializeCommodoreMessage()
-      if (text.isNotEmpty() || refs.isNotEmpty()) {
+      val hasImages = attachmentItems.isNotEmpty()
+      if (text.isNotEmpty() || refs.isNotEmpty() || hasImages) {
         isSending = true
         sendError = null
         scope.launch {
           try {
+            val attachmentIds = if (hasImages) {
+              attachmentState.prepareAttachmentIdsForSend()
+            } else emptyList()
             session.sendMessage(
               commodoreId = objective.commodoreId,
               text = text,
               clientSendId = UUID.randomUUID().toString(),
-              attachmentIds = emptyList(),
+              attachmentIds = attachmentIds,
               references = refs,
               threadObjectiveId = objective.id,
               language = if (korean) "ko" else "en",
             )
             if (document.value.text == submittedDocument.value.text && document.chips == submittedDocument.chips) {
               document = ReferenceDocument()
+            }
+            if (attachmentIds.isNotEmpty()) {
+              attachmentState.clearSentAttachments(attachmentIds)
             }
             drawerOpen = true
             reloadTick += 1
@@ -255,7 +323,7 @@ internal fun ObjectiveDetailBottomConversationDock(
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .background(palette.subtleSurface),
+            .background(palette.canvas),
         ) {
           // Drawer Header: `목표 대화`, participant names, `결정만` switch, collapse button
           Row(
@@ -439,7 +507,10 @@ internal fun ObjectiveDetailBottomConversationDock(
       }
 
       // Bottom-anchored 1:1 shared `@` composer (sends with `threadObjectiveId = objective.id`)
-      Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+      Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        if (!readOnly && attachmentItems.isNotEmpty()) {
+          AttachmentDraftStrip(state = attachmentState, strings = attachmentStrings)
+        }
         ReferenceComposer(
           document = document,
           candidates = referenceCandidates,
@@ -448,7 +519,7 @@ internal fun ObjectiveDetailBottomConversationDock(
           placeholder = if (readOnly) {
             if (korean) "보기 전용 연결에서는 보낼 수 없어요." else "Read-only connections cannot send messages."
           } else {
-            if (korean) "${commodoreName}에게 이어 말하기…" else "Continue with $commodoreName…"
+            if (korean) "이 목표로 대화하기…" else "Message about this goal…"
           },
           composerLabel = if (korean) "목표 이어 말하기 입력창" else "Goal follow-up composer",
           pickLabel = if (korean) "참조 추가" else "Add reference",
@@ -456,7 +527,8 @@ internal fun ObjectiveDetailBottomConversationDock(
           onSend = doSend,
           onPickerVisibility = {},
           enabled = !readOnly,
-          showAtButton = !readOnly,
+          showAtButton = false,
+          triggerAtNonce = triggerAtNonce,
           referenceLimits = COMMODORE_REFERENCE_LIMITS,
           atSectionsProvider = { query ->
             buildCommodoreAtDeckSections(
@@ -469,8 +541,8 @@ internal fun ObjectiveDetailBottomConversationDock(
               installedPlugins = emptyList(),
               avatarLooks = avatarLooks,
               strings = convStrings,
-              canAttachImage = false,
-              onAttachImage = {},
+              canAttachImage = !readOnly && attachmentState.canAddMore && !isSending,
+              onAttachImage = launchImagePicker,
               canPasteQuote = false,
               onPasteQuote = {},
               onPickCandidate = { candidate ->
@@ -482,7 +554,46 @@ internal fun ObjectiveDetailBottomConversationDock(
             ReferenceCandidateAvatar(candidate, avatarLooks, commodoresById, size)
           },
           tray = {},
-          leading = {},
+          leading = {
+            if (!readOnly) {
+              Box {
+                IconButton(
+                  onClick = { moreMenuOpen = true },
+                  enabled = !isSending,
+                  modifier = Modifier.size(40.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = convStrings.composerMoreAria,
+                    modifier = Modifier.size(22.dp),
+                  )
+                }
+                DropdownMenu(
+                  expanded = moreMenuOpen,
+                  onDismissRequest = { moreMenuOpen = false },
+                  properties = PopupProperties(focusable = false),
+                ) {
+                  DropdownMenuItem(
+                    text = { Text(convStrings.menuAttachImage) },
+                    leadingIcon = { Icon(Icons.Outlined.Image, null, Modifier.size(18.dp)) },
+                    enabled = attachmentState.canAddMore && !isSending,
+                    onClick = {
+                      moreMenuOpen = false
+                      launchImagePicker()
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text(convStrings.menuInsertMention) },
+                    leadingIcon = { Icon(Icons.Outlined.AlternateEmail, null, Modifier.size(18.dp)) },
+                    onClick = {
+                      moreMenuOpen = false
+                      triggerAtNonce += 1L
+                    },
+                  )
+                }
+              }
+            }
+          },
           trailing = {
             Spacer(Modifier.width(4.dp))
             IconButton(
@@ -552,7 +663,11 @@ private fun ObjectiveChatRow(
         ) {
           ObjectiveSpeakerAvatar(item.speaker, commodoresById, avatarLooks)
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
               Surface(shape = RoundedCornerShape(999.dp), color = palette.statusPositiveBg) {
                 Text(
                   text = if (korean) "결정" else "Decision",
@@ -568,7 +683,16 @@ private fun ObjectiveChatRow(
                 color = palette.primaryText,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
               )
+              if (item.at > 0L) {
+                Text(
+                  text = formatDrawerClockTime(item.at, korean),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = palette.mutedText,
+                  maxLines = 1,
+                )
+              }
             }
             if (item.answer.isNotBlank()) {
               Text(
@@ -583,8 +707,21 @@ private fun ObjectiveChatRow(
     }
     is ObjectiveChatItem.Line -> {
       val isHuman = item.speaker.kind == ObjectiveChatSpeakerKind.HUMAN
+      val clockText = remember(item.at, korean) { if (item.at > 0L) formatDrawerClockTime(item.at, korean) else "" }
       if (isHuman) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+          horizontalAlignment = Alignment.End,
+          verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+          if (clockText.isNotEmpty()) {
+            Text(
+              text = clockText,
+              style = MaterialTheme.typography.labelSmall,
+              color = palette.mutedText,
+              maxLines = 1,
+            )
+          }
           Surface(color = accentBubble, shape = shape) {
             Text(
               text = item.text,
@@ -596,27 +733,40 @@ private fun ObjectiveChatRow(
         }
       } else {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.Top,
         ) {
           ObjectiveSpeakerAvatar(item.speaker, commodoresById, avatarLooks)
-          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val tag = when (item.kind) {
-              "consult" -> if (korean) "${item.speaker.name} · 자문 요청" else "${item.speaker.name} · Consultation"
-              "reply" -> if (korean) "${item.speaker.name} · 자문 응답" else "${item.speaker.name} · Advice"
+              "consult" -> if (korean) "${item.speaker.name} · 자문" else "${item.speaker.name} · Consultation"
+              "reply" -> if (korean) "${item.speaker.name} · 답변" else "${item.speaker.name} · Reply"
               "ask" -> if (korean) "${item.speaker.name} · 질문" else "${item.speaker.name} · Question"
               else -> item.speaker.name
             }
-            Text(
-              text = tag,
-              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-              color = palette.secondaryText,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = tag,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.primaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (clockText.isNotEmpty()) {
+                Text(
+                  text = clockText,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = palette.mutedText,
+                  maxLines = 1,
+                )
+              }
+            }
             Surface(color = agentBg, shape = shape) {
-              Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+              Box(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                 MarkdownBody(
                   text = item.text,
                   style = MaterialTheme.typography.bodySmall,
@@ -662,4 +812,9 @@ private fun ObjectiveSpeakerAvatar(
     }
     ObjectiveChatSpeakerKind.HUMAN -> Unit
   }
+}
+
+private fun formatDrawerClockTime(atMs: Long, korean: Boolean): String {
+  val locale = if (korean) Locale.KOREAN else Locale.ENGLISH
+  return DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(Date(atMs))
 }
