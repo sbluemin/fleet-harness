@@ -26,7 +26,7 @@ export function useObjectiveTheater(commodoreId: string | null) {
 export function useArchivedObjectiveTitles(): (commodoreId: string) => ReadonlyMap<string, string> | null {
   const { snapshot, revision, error } = useObjectiveArchive();
   return useMemo(() => {
-    if (!snapshot || snapshot.revision !== revision || error) return () => null;
+    if (!snapshot || !Array.isArray(snapshot.entries) || snapshot.revision !== revision || error) return () => null;
     const owners = new Map<string, Map<string, string>>();
     for (const { objectiveRecord: record, location } of snapshot.entries) {
       if (location !== "archived" || record.parentObjectiveId) continue;
