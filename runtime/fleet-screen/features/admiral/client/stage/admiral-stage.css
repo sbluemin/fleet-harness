@@ -1,0 +1,1318 @@
+@import "./fonts/display-font.css";
+
+/* 제독 작전 입안 무대 · 전권 위임 바다 배경 · 입력창 계기 눈금/금줄.
+   유채색은 모두 theme.css 의 --admiral-stage-* 토큰만 소비하며, 모든 선택자는 .admiral-stage* 또는 .admiral-sea* 로 스코핑한다. */
+
+.admiral-stage-root {
+  --admiral-stage-disp: "Admiral Display", "Nanum Myeongjo", "AppleMyungjo", serif;
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--admiral-stage-void);
+  color: var(--admiral-stage-frost);
+  font-family: var(--font-ui);
+  word-break: keep-all;
+}
+
+/* 좌측 사이드바와 맞닿는 경계가 뚝 끊겨 보이지 않도록 10px 폭의 은은한 이음새를 둔다. */
+.admiral-stage-root::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 65;
+  width: 12px;
+  pointer-events: none;
+  background: var(--admiral-stage-side-seam);
+}
+
+.admiral-stage-root.is-no-gl .admiral-stage-world {
+  background: var(--admiral-stage-nogl-bg);
+}
+
+.admiral-stage-world {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 46%;
+  transition: transform 3.4s cubic-bezier(0.25, 0, 0.1, 1);
+}
+
+.admiral-stage-world.is-zoomed {
+  transform: scale(1.24);
+}
+
+.admiral-stage-scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ── 배 명판 ───────────────────────────────────────── */
+
+.admiral-stage-ship {
+  position: absolute;
+  width: var(--admiral-stage-pw, 220px);
+  height: 0;
+  text-align: left;
+  color: var(--admiral-stage-frost);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.admiral-stage-ship-hit {
+  position: absolute;
+  z-index: 10;
+  left: 50%;
+  bottom: 0;
+  width: var(--admiral-stage-sw, 260px);
+  height: var(--admiral-stage-sh, 54px);
+  transform: translateX(-50%);
+}
+
+.admiral-stage-ship-plate {
+  position: absolute;
+  z-index: 30;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 52px;
+  padding: 4px 10px 4px 62px;
+  border: 1px solid var(--admiral-stage-edge);
+  border-radius: 4px;
+  background: var(--admiral-stage-plate);
+  box-shadow: var(--admiral-stage-plate-shadow);
+  transition: border-color 0.3s, background-color 0.3s, opacity 0.3s;
+}
+
+.admiral-stage-ship-plate::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 1px;
+  height: 9px;
+  background: var(--admiral-stage-mid);
+  opacity: 0.5;
+}
+
+.admiral-stage-ship-port {
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  margin-top: -23px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 38%, var(--admiral-stage-port-a), var(--admiral-stage-port-b) 72%);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--admiral-stage-hue, var(--id-amber)) 55%, var(--admiral-stage-port-rim-base)),
+    0 0 0 3px var(--admiral-stage-port-edge);
+}
+
+.admiral-stage-ship-port-avatar {
+  display: block;
+  width: 44px;
+  height: 44px;
+  transform: translateY(-2px);
+}
+
+.admiral-stage-root.is-compact-fleet .admiral-stage-ship-port-avatar {
+  width: 32px;
+  height: 32px;
+}
+
+.admiral-stage-ship-words {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.28;
+}
+
+.admiral-stage-ship-words strong {
+  display: block;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--admiral-stage-strong);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.admiral-stage-ship-words span {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  color: color-mix(in oklab, var(--admiral-stage-hue, var(--id-amber)) var(--admiral-stage-hue-mix), var(--admiral-stage-tint));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admiral-stage-ship:not(.is-awake) .admiral-stage-ship-words span {
+  opacity: 0.8;
+}
+
+.admiral-stage-ship-buoy {
+  flex: none;
+  width: 19px;
+  height: 19px;
+}
+
+.admiral-stage-ship-buoy-ring {
+  fill: none;
+  stroke: var(--admiral-stage-buoy-ring);
+  stroke-width: 5;
+}
+
+.admiral-stage-ship-buoy-mark {
+  fill: none;
+  stroke: var(--admiral-stage-buoy-mark);
+  stroke-width: 5;
+  stroke-dasharray: 5.89 5.89;
+}
+
+.admiral-stage-ship:is(:hover, .is-focus, .is-heard) .admiral-stage-ship-plate {
+  border-color: var(--admiral-stage-lit);
+  background: var(--admiral-stage-plate-hover);
+}
+
+.admiral-stage-ship:focus-visible {
+  box-shadow: none;
+}
+
+.admiral-stage-ship:focus-visible .admiral-stage-ship-plate {
+  box-shadow: var(--admiral-stage-focus);
+}
+
+.admiral-stage-ship.is-dim .admiral-stage-ship-plate {
+  opacity: 0.42;
+}
+
+.admiral-stage-ship.is-gone {
+  pointer-events: none;
+}
+
+/* 배가 많을 때(9척+) 명판을 콤팩트하게 */
+.admiral-stage-root.is-compact-fleet .admiral-stage-ship-plate {
+  min-height: 40px;
+  padding: 3px 8px 3px 46px;
+}
+
+.admiral-stage-root.is-compact-fleet .admiral-stage-ship-port {
+  width: 34px;
+  height: 34px;
+  margin-top: -17px;
+  left: 5px;
+}
+
+.admiral-stage-root.is-compact-fleet .admiral-stage-ship-words strong {
+  font-size: var(--t-md);
+}
+
+/* 바뀔 자리 고스트 라벨 */
+.admiral-stage-ghosts {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.admiral-stage-ghost-tag {
+  position: absolute;
+  z-index: 34;
+  margin: 0;
+  transform: translate(-50%, -52px);
+  padding: 6px 14px;
+  border-radius: 4px;
+  background: var(--admiral-stage-ghost-bg);
+  color: var(--admiral-stage-ghost-ink);
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: var(--admiral-stage-ghost-shadow);
+  animation: admiral-stage-arrive 0.3s var(--ease-spring);
+}
+
+/* ── 부두 · 진 표지 · 조명등 · 제독/사령관 몸 ─────────── */
+
+.admiral-stage-quay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--admiral-stage-qy, 520px);
+  height: 22px;
+  z-index: 40;
+  pointer-events: none;
+  transition: opacity 0.5s;
+}
+
+.admiral-stage-berth {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  margin: 0;
+  transform: translateX(-50%);
+  padding: 0 12px;
+  background: var(--admiral-stage-berth-bg);
+  white-space: nowrap;
+  font-size: var(--t-md);
+  line-height: 21px;
+  color: var(--admiral-stage-berth-ink);
+  transition: left 1.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.admiral-stage-berth strong {
+  margin-right: 8px;
+  color: var(--admiral-stage-berth-num);
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+}
+
+.admiral-stage-post {
+  position: absolute;
+  top: -9px;
+  width: 30px;
+  height: 13px;
+  margin-left: -15px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(var(--admiral-stage-post-top), var(--admiral-stage-post-bottom));
+}
+
+.admiral-stage-post-bulb {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 3px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--admiral-stage-post-off);
+  transition: background-color 0.12s;
+}
+
+.admiral-stage-post::after {
+  content: "";
+  position: absolute;
+  left: -65px;
+  top: -75px;
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--admiral-stage-post-halo), transparent);
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+
+.admiral-stage-post.is-on .admiral-stage-post-bulb {
+  background: var(--admiral-stage-post-on);
+  box-shadow: 0 0 12px 2px var(--admiral-stage-post-glow);
+}
+
+.admiral-stage-post.is-on::after {
+  opacity: 1;
+}
+
+.admiral-stage-star {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 50;
+  width: 220px;
+  height: 220px;
+  transform-origin: 50% 89%;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.admiral-stage-mate {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 52;
+  width: 96px;
+  height: 96px;
+  transform-origin: 50% 92%;
+  pointer-events: none;
+  transition: opacity 0.45s var(--ease-spring), transform 0.65s var(--ease-spring);
+}
+
+.admiral-stage-mate canvas {
+  width: 96px;
+  height: 96px;
+  display: block;
+}
+
+.admiral-stage-card-head canvas {
+  width: 74px;
+  height: 74px;
+  display: block;
+}
+
+.admiral-stage-swap-btn canvas {
+  width: 40px;
+  height: 40px;
+  display: block;
+}
+
+.admiral-stage-strip-avatar canvas {
+  width: var(--admiral-stage-cutin-size, 220px);
+  height: var(--admiral-stage-cutin-size, 220px);
+  display: block;
+}
+
+/* ── 상단 조타 줄(헤더) ────────────────────────────── */
+
+.admiral-stage-helm {
+  position: absolute;
+  z-index: 60;
+  inset: 0 0 auto;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  gap: 12px;
+  padding: 14px 18px;
+  pointer-events: none;
+  transition: opacity 0.9s;
+}
+
+.admiral-stage-helm > * {
+  pointer-events: auto;
+}
+
+.admiral-stage-helm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 13px;
+  border: 1px solid var(--admiral-stage-edge);
+  border-radius: 5px;
+  background: var(--admiral-stage-glass);
+  color: var(--admiral-stage-frost);
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+}
+
+.admiral-stage-helm-btn:hover {
+  background: var(--admiral-stage-glass-hover);
+}
+
+.admiral-stage-helm-btn:focus-visible {
+  box-shadow: var(--admiral-stage-focus);
+}
+
+.admiral-stage-helm-btn b {
+  font-weight: var(--weight-bold);
+  color: var(--admiral-stage-lamp);
+}
+
+.admiral-stage-helm-btn[aria-pressed="true"] {
+  color: var(--admiral-stage-lamp);
+}
+
+.admiral-stage-leave {
+  justify-self: start;
+  grid-column: 1;
+}
+
+.admiral-stage-title {
+  grid-column: 2;
+  max-width: 48vw;
+  text-align: center;
+  text-shadow: var(--admiral-stage-halo);
+}
+
+.admiral-stage-title h1 {
+  margin: 0;
+  font-family: var(--admiral-stage-disp);
+  font-weight: var(--weight-bold);
+  font-size: clamp(24px, 2.7vw, 36px);
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  color: var(--admiral-stage-strong);
+  font-feature-settings: "palt", "halt";
+  text-wrap: balance;
+}
+
+.admiral-stage-title p {
+  margin: 2px 0 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  color: var(--admiral-stage-aim);
+}
+
+.admiral-stage-helm-tools {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  gap: 8px;
+}
+
+.admiral-stage-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.admiral-stage-icon svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ── 말풍선 및 기다림 안내 ─────────────────────────── */
+
+.admiral-stage-talk {
+  position: absolute;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+  transition: opacity 0.4s;
+}
+
+.admiral-stage-say {
+  position: absolute;
+  width: var(--admiral-stage-bw, 360px);
+  padding: 11px 18px 13px;
+  border: 1px solid var(--admiral-stage-edge);
+  border-radius: 5px;
+  background: var(--admiral-stage-bubble);
+  color: var(--admiral-stage-strong);
+  box-shadow: var(--admiral-stage-bubble-shadow);
+  pointer-events: auto;
+  animation: admiral-stage-speak 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.admiral-stage-say h2 {
+  margin: 0 0 2px;
+  font-size: var(--t-md);
+  line-height: 1.5;
+  font-weight: var(--weight-bold);
+  color: color-mix(in oklab, var(--admiral-stage-who, var(--admiral-stage-who-default)) var(--admiral-stage-who-mix), var(--admiral-stage-tint));
+}
+
+.admiral-stage-say p {
+  margin: 0;
+  font-size: var(--t-base);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.admiral-stage-say small {
+  display: block;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--admiral-stage-hair);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  color: var(--admiral-stage-accent);
+}
+
+.admiral-stage-say::after {
+  content: "";
+  position: absolute;
+  bottom: 24px;
+  width: 11px;
+  height: 11px;
+  background: var(--admiral-stage-bubble-tail);
+  border: solid var(--admiral-stage-edge);
+  border-width: 0 0 1px 1px;
+  transform: rotate(45deg);
+}
+
+.admiral-stage-say--star::after {
+  left: -6.5px;
+}
+
+.admiral-stage-say--mate::after,
+.admiral-stage-say--rival::after {
+  right: -6.5px;
+  transform: rotate(-135deg);
+}
+
+.admiral-stage-waiting-beacon {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--admiral-stage-lamp);
+  vertical-align: middle;
+  animation: admiral-stage-pulse 1.8s ease-in-out infinite;
+}
+
+/* ── 배 카드 및 입안 일지 시트 ─────────────────────── */
+
+.admiral-stage-sheet {
+  position: absolute;
+  z-index: 70;
+  padding: 18px;
+  border: 1px solid var(--admiral-stage-edge);
+  border-radius: 6px;
+  background: var(--admiral-stage-sheet);
+  color: var(--admiral-stage-soft);
+  box-shadow: 0 30px 80px var(--admiral-stage-shade);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  animation: admiral-stage-speak 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.admiral-stage-card {
+  width: 336px;
+  max-width: calc(100% - 24px);
+}
+
+.admiral-stage-card-head {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  margin: -6px 0 6px;
+}
+
+.admiral-stage-card h3 {
+  margin: 0;
+  font-family: var(--admiral-stage-disp);
+  font-size: var(--t-xl);
+  font-weight: var(--weight-bold);
+  line-height: 1.3;
+  color: var(--admiral-stage-strong);
+  font-feature-settings: "palt", "halt";
+}
+
+.admiral-stage-card-head p {
+  margin: 2px 0 0;
+  font-size: var(--t-md);
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-stage-card h4,
+.admiral-stage-journal h3 {
+  margin: 12px 0 4px;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--admiral-stage-accent);
+}
+
+.admiral-stage-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admiral-stage-card li {
+  position: relative;
+  padding-left: 14px;
+  font-size: var(--t-base);
+  line-height: 1.5;
+}
+
+.admiral-stage-card li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.66em;
+  width: 5px;
+  height: 5px;
+  background: var(--admiral-stage-mid);
+}
+
+.admiral-stage-close {
+  align-self: start;
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  background: var(--admiral-stage-hair-soft);
+  color: var(--admiral-stage-soft);
+}
+
+.admiral-stage-close:hover {
+  background: var(--admiral-stage-hair);
+}
+
+.admiral-stage-close:focus-visible {
+  box-shadow: var(--admiral-stage-focus);
+}
+
+.admiral-stage-swap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.admiral-stage-swap-btn {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: 56px;
+  padding: 4px 2px 5px;
+  border-radius: 5px;
+  font-size: var(--t-md);
+  line-height: 1.2;
+  color: var(--admiral-stage-soft);
+}
+
+.admiral-stage-swap-btn:hover {
+  background: var(--admiral-stage-hair);
+}
+
+.admiral-stage-swap-btn:focus-visible {
+  box-shadow: var(--admiral-stage-focus);
+}
+
+.admiral-stage-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.admiral-stage-act-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 5px;
+  background: var(--admiral-stage-key);
+  color: var(--admiral-stage-strong);
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+}
+
+.admiral-stage-act-btn:hover:not(:disabled) {
+  background: var(--admiral-stage-key-hover);
+}
+
+.admiral-stage-act-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.admiral-stage-journal {
+  top: 64px;
+  right: 18px;
+  width: 360px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 280px);
+}
+
+.admiral-stage-journal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.admiral-stage-journal h2 {
+  margin: 0;
+  font-family: var(--admiral-stage-disp);
+  font-size: var(--t-xl);
+  font-weight: var(--weight-bold);
+  color: var(--admiral-stage-strong);
+  font-feature-settings: "palt", "halt";
+}
+
+.admiral-stage-journal ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admiral-stage-journal li {
+  padding: 11px 0;
+  border-top: 1px solid var(--admiral-stage-hair);
+}
+
+.admiral-stage-journal li strong {
+  display: block;
+  font-weight: var(--weight-medium);
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-stage-journal li p {
+  margin: 2px 0 0;
+  font-size: var(--t-md);
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-stage-journal-undo {
+  min-height: 32px;
+  margin-top: 6px;
+  padding: 3px 11px;
+  border-radius: 5px;
+  background: var(--admiral-stage-key);
+  color: var(--admiral-stage-strong);
+  font-weight: var(--weight-medium);
+  font-size: var(--t-md);
+}
+
+.admiral-stage-journal-undo:hover {
+  background: var(--admiral-stage-key-hover);
+}
+
+/* ── 표제 · 컷인 · 밀물 · 불꽃 · 건너뛰기 ─────────────── */
+
+.admiral-stage-skip {
+  position: absolute;
+  z-index: 95;
+  right: 18px;
+  top: 14px;
+  min-height: 40px;
+  padding: 8px 18px;
+  border: 1px solid var(--admiral-stage-edge);
+  border-radius: 5px;
+  background: var(--admiral-stage-glass);
+  color: var(--admiral-stage-frost);
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+}
+
+.admiral-stage-skip:hover {
+  background: var(--admiral-stage-glass-hover);
+}
+
+.admiral-stage-headline {
+  position: absolute;
+  z-index: 58;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  padding-top: max(40px, 7vh);
+  pointer-events: none;
+  text-align: center;
+  color: var(--admiral-stage-headline-ink);
+  text-shadow: var(--admiral-stage-headline-shadow);
+  font-feature-settings: "palt", "halt";
+}
+
+.admiral-stage-headline-big {
+  display: flex;
+  gap: 0.28em;
+  font-family: var(--admiral-stage-disp);
+  font-weight: var(--weight-bold);
+  font-size: clamp(50px, 10.2vw, 158px);
+  line-height: 1.12;
+  letter-spacing: 0.06em;
+  margin-right: -0.06em;
+}
+
+.admiral-stage-headline-big span {
+  display: inline-block;
+  background: linear-gradient(var(--admiral-stage-headline-top) 24%, var(--admiral-stage-headline-mid) 62%, var(--admiral-stage-headline-bot));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+  filter: var(--admiral-stage-headline-filter);
+}
+
+.admiral-stage-headline.is-hits .admiral-stage-headline-big span {
+  background: linear-gradient(var(--admiral-stage-headline-hit-top) 20%, var(--admiral-stage-headline-hit-mid) 58%, var(--admiral-stage-headline-hit-bot));
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: var(--admiral-stage-headline-hit-filter);
+}
+
+.admiral-stage-headline-sub {
+  font-family: var(--admiral-stage-disp);
+  font-weight: var(--weight-bold);
+  font-size: clamp(24px, 2.8vw, 42px);
+  line-height: 1.4;
+  letter-spacing: 0.12em;
+}
+
+.admiral-stage-headline-sub:first-child {
+  padding-top: 1vh;
+  font-size: clamp(36px, 6vw, 88px);
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+}
+
+.admiral-stage-cut {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.admiral-stage-strip {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  overflow: hidden;
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--admiral-stage-hue, var(--id-amber)) var(--admiral-stage-strip-mix), var(--admiral-stage-strip-mid)),
+    var(--admiral-stage-strip-mid) 46%,
+    var(--admiral-stage-strip-end)
+  );
+  color: var(--admiral-stage-strip-ink);
+}
+
+.admiral-stage-strip.is-right {
+  background: linear-gradient(
+    270deg,
+    color-mix(in oklab, var(--admiral-stage-hue, var(--id-amber)) var(--admiral-stage-strip-mix), var(--admiral-stage-strip-mid)),
+    var(--admiral-stage-strip-mid) 46%,
+    var(--admiral-stage-strip-end)
+  );
+}
+
+.admiral-stage-strip-hull {
+  position: absolute;
+  right: -4%;
+  bottom: -10%;
+  opacity: var(--admiral-stage-strip-hull-opacity);
+}
+
+.admiral-stage-strip.is-right .admiral-stage-strip-hull {
+  right: auto;
+  left: -6%;
+}
+
+.admiral-stage-strip-hull canvas {
+  display: block;
+}
+
+.admiral-stage-strip-avatar {
+  position: absolute;
+  bottom: -8%;
+}
+
+.admiral-stage-strip-text {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  text-shadow: var(--admiral-stage-strip-text-shadow);
+}
+
+.admiral-stage-strip.is-right .admiral-stage-strip-text {
+  text-align: right;
+}
+
+.admiral-stage-strip-text b {
+  display: block;
+  font-family: var(--admiral-stage-disp);
+  font-weight: var(--weight-bold);
+  font-size: clamp(24px, 4.3vw, 60px);
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+}
+
+.admiral-stage-strip-text span {
+  font-size: var(--t-lg);
+  font-weight: var(--weight-medium);
+  color: color-mix(in oklab, var(--admiral-stage-hue, var(--id-amber)) var(--admiral-stage-strip-hue-mix), var(--admiral-stage-tint));
+}
+
+.admiral-stage-tide,
+.admiral-stage-fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.admiral-stage-tide {
+  z-index: 88;
+}
+
+.admiral-stage-fx {
+  z-index: 90;
+}
+
+/* ── 무대 하단 독 · 빠른 답 · 개시 단추 · 계기 링 ─────── */
+
+.admiral-stage-dock {
+  position: absolute;
+  z-index: 62;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0 24px 24px;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.6s;
+}
+
+.admiral-stage-root[data-phase="entering"] .admiral-stage-dock,
+.admiral-stage-root[data-phase="launching"] .admiral-stage-dock {
+  transform: translateY(120%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.admiral-stage-root[data-phase="entering"] .admiral-stage-helm,
+.admiral-stage-root[data-phase="launching"] :is(.admiral-stage-helm, .admiral-stage-talk, .admiral-stage-ghosts) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.admiral-stage-root[data-phase="launching"] :is(.admiral-stage-ship-plate, .admiral-stage-mate) {
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+
+.admiral-stage-root[data-phase="launching"] .admiral-stage-quay {
+  opacity: 0;
+  transition-delay: 0.4s;
+}
+
+.admiral-stage-mine {
+  justify-self: center;
+  width: 100%;
+  max-width: 850px;
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 10px;
+}
+
+.admiral-stage-mine span {
+  max-width: 70%;
+  padding: 8px 15px;
+  border-radius: 14px 14px 3px 14px;
+  background: var(--admiral-stage-mine-bg);
+  color: var(--admiral-stage-primary-ink);
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  animation: admiral-stage-arrive 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.admiral-stage-composer {
+  position: relative;
+  width: 100%;
+  max-width: 850px;
+  border: 1px solid var(--admiral-stage-deck-rim);
+  border-radius: 22px;
+  background: var(--admiral-stage-deck-bg);
+  color: var(--admiral-stage-strong);
+  box-shadow: var(--admiral-stage-deck-shadow);
+}
+
+.admiral-stage-ring {
+  position: absolute;
+  left: -35px;
+  top: -35px;
+  pointer-events: none;
+}
+
+.admiral-stage-answers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 7px;
+  width: 100%;
+  padding: 8px 8px 2px;
+}
+
+.admiral-stage-answer-btn {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  min-height: 56px;
+  padding: 8px 15px 9px;
+  border: 1px solid var(--admiral-stage-edge);
+  border-radius: 14px 14px 5px 5px;
+  background: var(--admiral-stage-rung);
+  color: var(--admiral-stage-strong);
+  text-align: left;
+  transition: background-color 0.25s, border-color 0.25s;
+  animation: admiral-stage-arrive 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.admiral-stage-answer-btn + .admiral-stage-answer-btn {
+  border-radius: 5px 14px 5px 5px;
+  animation-delay: 0.1s;
+}
+
+.admiral-stage-answer-btn:first-child:not(:last-child) {
+  border-radius: 14px 5px 5px 5px;
+}
+
+.admiral-stage-answer-btn:is(:hover, :focus-visible) {
+  background: var(--admiral-stage-rung-hover);
+  border-color: var(--admiral-stage-mid);
+}
+
+.admiral-stage-answer-btn.is-primary {
+  background: linear-gradient(var(--admiral-stage-primary-top), var(--admiral-stage-primary-bottom));
+  border-color: var(--admiral-stage-primary-rim);
+  color: var(--admiral-stage-primary-ink);
+}
+
+.admiral-stage-answer-btn.is-primary:is(:hover, :focus-visible) {
+  background: linear-gradient(var(--admiral-stage-primary-top-hover), var(--admiral-stage-primary-bottom-hover));
+}
+
+.admiral-stage-answer-btn strong {
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  line-height: 1.4;
+}
+
+.admiral-stage-answer-btn small {
+  font-size: var(--t-md);
+  line-height: 1.4;
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-stage-answer-btn.is-primary small {
+  color: var(--admiral-stage-primary-sub);
+}
+
+.admiral-stage-sail {
+  position: relative;
+  overflow: hidden;
+  flex: none;
+  min-width: 152px;
+  height: 44px;
+  padding: 0 22px;
+  border: 1px solid var(--admiral-stage-sail-rim);
+  border-radius: 22px 22px 15px 22px;
+  background: linear-gradient(var(--admiral-stage-sail-top), var(--admiral-stage-sail-bottom));
+  color: var(--admiral-stage-sail-ink);
+  font-family: var(--admiral-stage-disp);
+  font-weight: var(--weight-bold);
+  font-size: var(--t-lg);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  touch-action: none;
+  user-select: none;
+  box-shadow: inset 0 1px 0 var(--admiral-stage-sail-sheen);
+  transition: box-shadow 0.4s;
+}
+
+.admiral-stage-sail:hover {
+  box-shadow: inset 0 1px 0 var(--admiral-stage-sail-sheen), 0 0 26px var(--admiral-stage-sail-glow);
+}
+
+.admiral-stage-sail.is-calling {
+  box-shadow: 0 0 0 2px var(--admiral-stage-sail-call-ring), 0 0 34px var(--admiral-stage-sail-call-glow);
+}
+
+.admiral-stage-sail-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--admiral-stage-sail-fill-start), var(--admiral-stage-sail-fill-mid) 82%, var(--admiral-stage-sail-fill-end));
+  transform: scaleX(var(--admiral-stage-hold, 0));
+  transform-origin: 0 50%;
+}
+
+.admiral-stage-sail-txt {
+  position: relative;
+}
+
+.admiral-stage-sail[data-hot="true"] .admiral-stage-sail-txt {
+  color: var(--admiral-stage-sail-hot-ink);
+}
+
+/* ── 전권 위임 바다 배경 및 도장 ───────────────────── */
+
+.admiral-sea-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--admiral-stage-void);
+  overflow: hidden;
+  transition: opacity 1.4s;
+}
+
+.admiral-sea-backdrop canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.admiral-sea-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--admiral-stage-back-scrim);
+}
+
+.admiral-stage-seal {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  margin: -5px 2px;
+  animation: admiral-stage-stamp 0.5s cubic-bezier(0.3, 0, 0.2, 1) both;
+}
+
+.admiral-stage-seal-bg {
+  fill: var(--admiral-stage-seal-bg);
+}
+
+.admiral-stage-seal-in {
+  fill: none;
+  stroke: var(--admiral-stage-seal-rim);
+  stroke-width: 1.3;
+}
+
+.admiral-stage-seal text {
+  fill: var(--admiral-stage-seal-ink);
+  font-family: var(--admiral-stage-disp);
+  font-weight: var(--weight-bold);
+  font-size: var(--t-base);
+  text-anchor: middle;
+}
+
+.admiral-stage-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 7px 10px;
+}
+
+.admiral-stage-input {
+  flex: 1;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--admiral-stage-strong);
+  font-size: var(--t-base);
+  line-height: 24px;
+  padding: 4px 0;
+}
+
+.admiral-stage-input::placeholder {
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-stage-send-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--admiral-stage-send-gold);
+  color: var(--admiral-stage-gold-ink);
+}
+
+.admiral-stage-send-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@keyframes admiral-stage-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+}
+
+@keyframes admiral-stage-speak {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes admiral-stage-stamp {
+  0% {
+    transform: scale(2.1) rotate(-2deg);
+    opacity: 0;
+    filter: blur(3px);
+  }
+  60% {
+    transform: scale(0.965) rotate(-3deg);
+    opacity: 1;
+    filter: none;
+  }
+  100% {
+    transform: rotate(-3deg);
+  }
+}
+
+@keyframes admiral-stage-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
+}
+
+@media (max-width: 760px) {
+  .admiral-stage-helm {
+    padding: 10px;
+    grid-template-columns: auto 1fr auto;
+  }
+
+  .admiral-stage-helm-btn span {
+    display: none;
+  }
+
+  .admiral-stage-title {
+    max-width: none;
+  }
+
+  .admiral-stage-berth span {
+    display: none;
+  }
+
+  .admiral-stage-ship-plate {
+    min-height: 0;
+    padding: 20px 5px 5px;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .admiral-stage-ship-port {
+    left: 50%;
+    top: -14px;
+    width: 34px;
+    height: 34px;
+    margin: 0 0 0 -17px;
+  }
+
+  .admiral-stage-ship-words span,
+  .admiral-stage-ship-plate::before {
+    display: none;
+  }
+
+  .admiral-stage-sail {
+    min-width: 104px;
+    padding: 0 12px;
+    font-size: var(--t-base);
+    letter-spacing: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admiral-stage-root *,
+  .admiral-stage-root *::before,
+  .admiral-stage-root *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

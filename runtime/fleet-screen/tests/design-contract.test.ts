@@ -1583,7 +1583,8 @@ describe("Console core design contract", () => {
         // [doctrine] identity-file·quiet·조작 허용 배지 면은 다크 3종 보정(채도 봉투·lights-out)이 라이트로
         // 내려오지 않게 지금의 값을 잇는 자리다 — 사용자 범위가 다크 테마였다(목표 f90ef806).
         // [doctrine] 팝오버 그림자는 종이 위 무채색 깊이로, 역할 표식은 중립 행동 잉크와 독립된 기존 금색으로 분화한다.
-        expect(declaration.trim()).toMatch(/^(?:--(?:ink|brass|aurora|coral|warn|positive|apex|crest|canvas|surface|hairline|text|id|identity|provider|shadow|scrollbar|gauge|glass|live-sweep|control|dialog|quiet|agent-control-badge|popover-(?:face|rim|icon-ink|shadow|surface-shadow)|wash-(?:hover|selected)|role-commodore|map|composer-ref)[a-z-]*|--link-ink|--context-rail-accent|--glance-person|--weight-regular|color-scheme):$/);
+        // [doctrine] 제독 작전 무대(--admiral-stage-*)는 다크 밤 항구와 라이트 아침 해무 두 테마를 theme.css에서 함께 조율한다.
+        expect(declaration.trim()).toMatch(/^(?:--(?:ink|brass|aurora|coral|warn|positive|apex|crest|canvas|surface|hairline|text|id|identity|provider|shadow|scrollbar|gauge|glass|live-sweep|control|dialog|quiet|agent-control-badge|popover-(?:face|rim|icon-ink|shadow|surface-shadow)|wash-(?:hover|selected)|role-commodore|map|composer-ref|admiral-stage)[a-z-]*|--link-ink|--context-rail-accent|--glance-person|--weight-regular|color-scheme):$/);
       }
     }
     // 채팅 탐색은 상태나 위치의 별칭이 아닌 독립 채널이다.
