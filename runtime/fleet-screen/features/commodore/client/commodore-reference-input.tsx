@@ -607,7 +607,7 @@ function CommodoreReferenceDeck({
   }, [trigger, takenKeys, totalFull, entityFull, dismissedKeyRef, editorRef, setTrigger]);
 
   const taskforces = useTaskforces();
-  // ── `@` 섹션: 추가 · 플러그인 · 태스크포스(제독) · 사령관 (빈 섹션 자동 숨김) ────
+  // ── `@` 섹션: 추가 · 열린 탭 · 플러그인 · 태스크포스(제독) · 사령관 (빈 섹션 자동 숨김) ────
   const atSections = useMemo((): readonly UnifiedDeckSection[] => {
     if (!atOpen) return [];
     const sections: UnifiedDeckSection[] = [];
@@ -646,8 +646,9 @@ function CommodoreReferenceDeck({
       sections.push({ id: "add", title: ct("composer.deck.section.add"), items: addItems });
     }
 
-    // 2. 내장 도구와 설치 플러그인은 같은 섹션에 표시하되 참조 종류를 구분한다.
+    // 2. 열린 브라우저 탭은 스크롤 없이 바로 고를 수 있도록 추가 직후에 둔다. 내장 도구와 설치 플러그인은 같은 섹션에 표시하되 참조 종류를 구분한다.
     const builtins = isTaskforce ? { plugins: [], tabs: [] } : composerToolItems(withChromeShortcutDismiss(tools, clearTriggerRange), ct, takenKeys, totalFull, pickInlineRef);
+    sections.push(...builtins.tabs);
     if (builtins.plugins.length || installedPlugins.length) {
       const pluginItems: UnifiedDeckItem[] = installedPlugins.map((plugin) => {
         const key = `plugin:${plugin.id}`;
@@ -802,7 +803,7 @@ function CommodoreReferenceDeck({
       });
     }
 
-    return [...sections, ...builtins.tabs];
+    return sections;
   }, [
     atOpen,
     tools,
