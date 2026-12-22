@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { ObjectiveRecord } from "./records/objective-records-domain.js";
-import { readObjectiveLaunchSource } from "../shared/records/launch-source.js";
+import { OBJECTIVES_LAUNCH_SOURCE, readObjectiveLaunchSource } from "../shared/records/launch-source.js";
 import type { StoredObjective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /** 소유는 디렉터리, 위치는 목표의 cwd가 나타낸다. */
@@ -100,10 +100,25 @@ export function documentFromObjective(node: ObjectiveRecord, previous?: Objectiv
     ...(node.sessions?.length ? { sessions: node.sessions.map((child) => ({ id: child.id, ts: child.ts, ...execution(child) })) } : {}),
   } as ObjectiveDocument;
 }
+/**
+ * 저장 파일을 옮기지 않고 읽기 시점에 기존 무출처 목표만 식별한다.
+ * 구상·개시 이력이 있거나 미시작 휴면 목표(enlisted + dormantBorn)인 레코드만 목표 출처로 보며,
+ * 일반 채팅 세션이나 다른 소유자의 레코드는 열지 않는다.
+ */
+function hasObjectiveBoardLifecycle(doc: Record<string, unknown>): boolean {
+  if (doc.commenced === true || doc.planning === true) return true;
+  if (Array.isArray(doc.actions) && doc.actions.some((entry) => object(entry) && (entry.kind === "plan" || entry.kind === "commence"))) return true;
+  const session = object(doc.session) ? doc.session : null;
+  const unstarted = !session || (typeof session.id !== "string" && typeof session.startedAt !== "string");
+  return doc.enlisted === true && doc.dormantBorn === true && unstarted;
+}
 export function objectiveRecordFromDocument(doc: ObjectiveDocument, context: ObjectiveDocumentContext): ObjectiveRecord {
   const normalized = normalizeObjectiveDocument(doc, context);
   const { placementTheaterId: _placed, theaterIdExplicit: _explicit, theaterId: _derived, groupId: _droppedGroupId, ...record } = normalized;
-  return { ...record, commodoreId: context.commodoreId, theaterId: context.theaterIdOf(normalized.cwd as string) } as ObjectiveRecord;
+  const launchedBy = normalized.launchedBy === undefined && hasObjectiveBoardLifecycle(normalized)
+    ? { launchedBy: OBJECTIVES_LAUNCH_SOURCE }
+    : {};
+  return { ...record, ...launchedBy, commodoreId: context.commodoreId, theaterId: context.theaterIdOf(normalized.cwd as string) } as ObjectiveRecord;
 }
 const forbidden = new Set(["pluginId", "userQuestions", "resumeAvailable", "cliId", "launchKindId", "cliLabel", "launchProvider", "launchModel", "launchEffort", "providerSession", "launchKey", "geometry", "theaterId", "theaterIdExplicit", "payload", "parentObjectiveId"]);
 export function assertMinimal(value: unknown): void {

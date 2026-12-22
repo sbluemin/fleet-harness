@@ -1394,6 +1394,40 @@ describe("console static and terminal ticket boundary", () => {
     }
   });
 
+  it("stamps server-owned objectives launchedBy on HTTP POST, defaults missing agent session, and ignores client launchedBy on POST/PATCH", async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-launch-src-"));
+    tempDirs.push(cwd);
+    const fixture = await startFixture();
+    const origin = new URL(fixture.endpoint).origin;
+    const { id: theaterId, commodoreId } = await createTheater(fixture, cwd);
+    const readDoc = (objectiveId: string) => JSON.parse(fs.readFileSync(path.join(fixture.fleetDataDir, "console", "commodore", commodoreId, "objectives", objectiveId, "objective.json"), "utf8"));
+
+    // POST ignores spoofed launchedBy, stamps objectives source, and defaults a dormant claude-code session when omitted.
+    const postRes = await fetch(`${origin}/api/v1/objectives/records`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", origin },
+      body: JSON.stringify({ commodoreId, theaterId, title: "Companion Created", launchedBy: { kind: "feature", featureId: "spoofed" } }),
+    });
+    expect(postRes.status).toBe(201);
+    const createdId = ((await postRes.json()) as { objectiveRecord: { id: string } }).objectiveRecord.id;
+    expect(readDoc(createdId)).toMatchObject({
+      launchedBy: { kind: "feature", featureId: "objectives" },
+      dormantBorn: true,
+      session: { harness: "claude-code" },
+    });
+
+    // PATCH ignores client attempts to overwrite or clear launchedBy.
+    for (const forged of [{ kind: "feature", featureId: "hijacked" }, null]) {
+      const patchRes = await fetch(`${origin}/api/v1/objectives/records/${encodeURIComponent(createdId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", origin },
+        body: JSON.stringify({ title: "Still Owned", launchedBy: forged }),
+      });
+      expect(patchRes.status).toBe(200);
+      expect(readDoc(createdId).launchedBy).toEqual({ kind: "feature", featureId: "objectives" });
+    }
+  });
+
   it("rejects chat WebSocket upgrades without a valid ticket boundary", () => {
     let destroyed = 0;
     const handler = createChatUpgradeHandler({
