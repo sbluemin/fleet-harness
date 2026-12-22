@@ -80,13 +80,16 @@ import {
 } from "../../integration/palette-commands.js";
 import { stashCommissioningReturnFocus, stashKeyboardShortcutsReturnFocus } from "../../integration/shortcuts.js";
 import { chordKeyLabels, resolveShortcutChords, shortcutCommandLabel, useShortcutOverrides } from "../../integration/shortcut-bindings.js";
+import { MAX_TITLE } from "@fleet-console/protocol/features/objectives/shared/types";
 import { presentRailPanel } from "../rail/rail-store.js";
 import { openConsoleArchive, openSettingsSurface } from "../../../../../features/settings/client/settings-door.js";
-import { requestSideBarObjectiveAction, type SideBarObjectiveAction } from "../../../../../features/workspace/client/sidebar/interaction.js";
 import { createSidebarContextNavigator } from "../../../../../features/workspace/client/sidebar/sidebar-context-navigator.js";
+import { fetchObjectiveRecords, renameObjective } from "../../integration/api.js";
+import { useInlineRename } from "../../integration/use-inline-rename.js";
 import {
   closeObjectiveSearch,
   focusObjective,
+  hydrateObjectiveRecords,
   openKeyboardShortcuts,
   openOnboarding,
   openWhatsNew,
@@ -151,6 +154,9 @@ export function ObjectiveSearch({
   // 동작 띠가 펼쳐진 Objective 행과 그 안의 선택. 띠는 한 번에 하나만 선다.
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [actionIndex, setActionIndex] = useState(0);
+  // 팔레트 안에서 바로 이름을 고치는 행 — 사이드바·목표 패널의 마운트 여부에 기대지 않는다.
+  const [renameTarget, setRenameTarget] = useState<PaletteRenameTarget | null>(null);
+  const cancelRenameRef = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
@@ -292,15 +298,21 @@ export function ObjectiveSearch({
   const primaryIndexByKey = useMemo(() => new Map(primaryRows.map((row, index) => [row.key, index])), [primaryRows]);
   const undoAvailable = useMemo(() => canUndoLastClose?.() === true, [state.objectiveRecordSearchOpen, canUndoLastClose]);
   const undoKind = useMemo(() => lastUndoKind?.() ?? null, [state.objectiveRecordSearchOpen, lastUndoKind]);
+  const canRenameObjective = (objectiveId: string): boolean => {
+    const clusterRow = clusterRowById.get(objectiveId);
+    return clusterRow === undefined || typeof clusterRow.rename === "function";
+  };
+  const canRenameActiveObjective = state.activeObjectiveId === null || canRenameObjective(state.activeObjectiveId);
   const commands = useMemo(
     () => buildPaletteCommands(state, railPanels, t, {
       canUndoLastClose: undoAvailable,
       commodore,
       undoKind,
       theWorldEnabled,
+      canRenameActiveObjective,
       theaterSections: sectionEntries.map((section) => ({ theaterId: section.theaterId, sectionId: section.sectionId, pageId: section.pageId, titles: section.titles, icon: section.icon })),
     }),
-    [state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, theWorldEnabled],
+    [state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, theWorldEnabled, canRenameActiveObjective],
   );
   const recentCommandIds = useMemo(() => readRecentCommandIds(), [state.objectiveRecordSearchOpen]);
   const commandSections = useMemo<readonly { readonly id: "recent" | PaletteCommandGroup | "matches"; readonly commands: readonly ScoredPaletteCommand[] }[]>(() => {
@@ -434,12 +446,23 @@ export function ObjectiveSearch({
     };
   }, [open]);
 
+  const cancelPaletteRename = () => {
+    cancelRenameRef.current = true;
+    setRenameTarget(null);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
   usePopupDismiss({
     open,
     layerId,
     surfaceRef: cardRef,
     outsidePolicy: "topmost",
     onDismiss: (reason: PopupDismissReason) => {
+      // 이름 편집 중 첫 Esc는 편집만 취소하고 팔레트 검색칸으로 돌아간다(LIFO).
+      if (reason === "escape" && renameTarget !== null) {
+        cancelPaletteRename();
+        return;
+      }
       // 행 동작 띠(→)가 펼쳐져 있으면 첫 Esc는 띠만 접고, 바깥 클릭·강제 닫기(dismissAllLayers)는 팔레트를 닫는다.
       if (reason === "escape" && actionsFor !== null) {
         setActionsFor(null);
@@ -465,6 +488,7 @@ export function ObjectiveSearch({
       setText("");
       setSelectedIndex(0);
       setActionsFor(null);
+      setRenameTarget(null);
       return;
     }
     if (appliedSeedNonceRef.current === state.objectiveRecordSearchSeedNonce) return;
@@ -473,6 +497,7 @@ export function ObjectiveSearch({
     setText(seed.text);
     setSelectedIndex(0);
     setActionsFor(null);
+    setRenameTarget(null);
     inputRef.current?.focus();
   }, [state.objectiveRecordSearchOpen, state.objectiveRecordSearchSeed, state.objectiveRecordSearchSeedNonce]);
 
@@ -568,7 +593,32 @@ export function ObjectiveSearch({
     closeObjectiveSearch();
   };
 
-  const runAction = (action: PaletteCommandAction, current: boolean) => {
+  const beginPaletteRename = (target: PaletteRenameTarget) => {
+    cancelRenameRef.current = false;
+    setActionsFor(null);
+    setRenameTarget(target);
+  };
+
+  const commitPaletteRename = (nextTitle: string, via: "enter" | "blur") => {
+    if (cancelRenameRef.current) return;
+    const target = renameTarget;
+    setRenameTarget(null);
+    if (!target) return;
+    const trimmed = nextTitle.trim();
+    if (trimmed && trimmed !== target.currentTitle) {
+      const clusterRow = clusterRowById.get(target.objectiveId);
+      if (clusterRow?.rename) {
+        clusterRow.rename(trimmed);
+      } else if (clusterRow === undefined) {
+        void renameObjective(target.objectiveId, trimmed)
+          .then(() => fetchObjectiveRecords(null).then(hydrateObjectiveRecords))
+          .catch(() => undefined);
+      }
+    }
+    if (via === "enter") closeObjectiveSearch();
+  };
+
+  const runAction = (action: PaletteCommandAction, current: boolean, commandRowKey?: string) => {
     switch (action.kind) {
       case "undo-close": {
         previousFocusRef.current = null;
@@ -674,12 +724,15 @@ export function ObjectiveSearch({
         openKeyboardShortcuts();
         break;
       }
-      case "rename-objectiveRecord":
-      case "assign-objective-group": {
-        previousFocusRef.current = null;
-        if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
-        requestSideBarObjectiveAction(action.objectiveId, paletteActionToSideBarAction(action.kind));
-        break;
+      case "rename-objectiveRecord": {
+        const objective = state.objectiveRecords.find((record) => record.id === action.objectiveId);
+        if (!objective || !canRenameObjective(action.objectiveId)) break;
+        beginPaletteRename({
+          objectiveId: action.objectiveId,
+          currentTitle: objective.title,
+          rowKey: commandRowKey ?? objectiveRecordResultKey(action.objectiveId),
+        });
+        return;
       }
       case "whats-new": {
         openWhatsNew();
@@ -718,9 +771,9 @@ export function ObjectiveSearch({
     runAction({ kind: "switch-commodore", commodoreId }, false);
   };
 
-  const runCommand = (command: PaletteCommandEntry) => {
+  const runCommand = (command: PaletteCommandEntry, rowKey: string) => {
     noteCommandRun(command.commandId);
-    runAction(command.action, command.current);
+    runAction(command.action, command.current, rowKey);
   };
 
   // Objective 행의 동작 띠. 정의는 명령 팔레트의 액션과 같다 — 같은 일이 두 자리에 서도 한 경로로 간다.
@@ -728,8 +781,12 @@ export function ObjectiveSearch({
     const actions: RowAction[] = [
       { id: "open", label: t("chrome.objectiveRecordSearch.actionOpen"), glyph: "objective-open", run: () => selectEntry(entry.commodoreId, entry.objectiveId) },
     ];
+    if (canRenameObjective(entry.objectiveId)) {
+      actions.push(
+        { id: "rename", label: t("chrome.objectiveRecordSearch.actionRename"), glyph: "objective-rename", run: () => runAction({ kind: "rename-objectiveRecord", objectiveId: entry.objectiveId }, false) },
+      );
+    }
     actions.push(
-      { id: "rename", label: t("chrome.objectiveRecordSearch.actionRename"), glyph: "objective-rename", run: () => runAction({ kind: "rename-objectiveRecord", objectiveId: entry.objectiveId }, false) },
       { id: "archive", label: t("chrome.objectiveRecordSearch.actionArchive"), glyph: "objective-archive", run: () => runAction({ kind: "archive-objectiveRecord", objectiveId: entry.objectiveId }, false) },
     );
     return actions;
@@ -761,7 +818,8 @@ export function ObjectiveSearch({
       return;
     }
     if (selectedCommand) {
-      runCommand(selectedCommand.command);
+      const commandKey = commandRows[commandPos]?.key ?? commandResultKey(selectedCommand.command.commandId);
+      runCommand(selectedCommand.command, commandKey);
       return;
     }
     const panelEntry = selectedExactRail ?? selectedRestRail;
@@ -779,6 +837,7 @@ export function ObjectiveSearch({
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (renameTarget !== null) return;
     setNavigation("keyboard");
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -814,6 +873,7 @@ export function ObjectiveSearch({
 
   // mouseenter는 행이 포인터 밑으로 그려져도 난다. 좌표가 바뀐 pointermove만 선택을 옮긴다.
   const onPalettePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    if (renameTarget !== null) return;
     const point = { x: event.clientX, y: event.clientY };
     const last = lastPointerRef.current;
     lastPointerRef.current = point;
@@ -1095,6 +1155,7 @@ export function ObjectiveSearch({
                     const active = index === clampedSelectedIndex;
                     const resultKey = objectiveRecordResultKey(entry.objectiveId);
                     const stripOpen = actionsFor === entry.objectiveId;
+                    const isRenaming = renameTarget?.rowKey === resultKey;
                     const actions = stripOpen ? rowActions(entry) : [];
                     const clusterRow = clusterRowById.get(entry.objectiveId);
                     // 좌측 사이드바 컴팩트 지휘관 행과 같은 판정 — 이름 앞 상태 칩과 우측 분수·원형 링으로 맞춘다.
@@ -1105,6 +1166,40 @@ export function ObjectiveSearch({
                     const progress = clusterRow?.progress && clusterRow.progress.total > 0 ? clusterRow.progress : null;
                     return (
                       <div key={entry.objectiveId} className={`objective-search-row${stripOpen ? " has-actions" : ""}`}>
+                        {isRenaming ? (
+                          <div
+                            id={resultOptionId(resultKey)}
+                            className={`objective-search-result objective-search-objective-row is-active is-renaming${row.context ? " is-context" : ""}`}
+                            role="option"
+                            aria-selected={true}
+                            data-palette-index={index}
+                          >
+                            <span className="objective-search-op-mark">
+                              <ObjectiveNameMark
+                                objectiveRecord={{ id: entry.objectiveId, parentObjectiveId: entry.parentObjectiveId }}
+                                status={mark}
+                                size={20}
+                                decorative
+                              />
+                            </span>
+                            <span className="objective-search-result-text">
+                              {row.context ? null : <CompactObjectiveStatusChip tone={tone} label={chipLabel} />}
+                              <PaletteInlineRenameInput
+                                currentTitle={renameTarget.currentTitle}
+                                ariaLabel={t("sidebar.chip.renameAria", { title: renameTarget.currentTitle })}
+                                cancelRef={cancelRenameRef}
+                                onCommit={commitPaletteRename}
+                                onCancel={cancelPaletteRename}
+                              />
+                            </span>
+                            {row.context || !progress ? null : (
+                              <span className="side-bar-cluster-row-progress-static objective-search-objective-progress" aria-hidden="true">
+                                <ClusterRowProgressRing progress={progress} />
+                              </span>
+                            )}
+                            <ChevronGlyph direction="right" className="objective-search-row-arrow is-spacer" />
+                          </div>
+                        ) : (
                         <button
                           id={resultOptionId(resultKey)}
                           ref={(node) => {
@@ -1142,6 +1237,7 @@ export function ObjectiveSearch({
                           )}
                           <ChevronGlyph direction={stripOpen ? "left" : "right"} className="objective-search-row-arrow" />
                         </button>
+                        )}
                         {stripOpen ? (
                           <div className="objective-search-actions" role="group" aria-label={t("chrome.objectiveRecordSearch.actionsAria", { title: entry.objectiveRecordName })}>
                             {actions.map((action, i) => (
@@ -1192,6 +1288,30 @@ export function ObjectiveSearch({
                 const { command } = row.scored;
                 const index = exactCount + primaryCount + railRestCount + position;
                 const active = index === clampedSelectedIndex;
+                const isRenaming = renameTarget?.rowKey === row.key;
+                if (isRenaming) {
+                  return (
+                    <div
+                      id={resultOptionId(row.key)}
+                      key={row.key}
+                      className="objective-search-result is-active is-renaming"
+                      role="option"
+                      aria-selected={true}
+                      data-palette-index={index}
+                    >
+                      <PaletteCommandGlyph command={command} />
+                      <span className="objective-search-result-text">
+                        <PaletteInlineRenameInput
+                          currentTitle={renameTarget.currentTitle}
+                          ariaLabel={t("sidebar.chip.renameAria", { title: renameTarget.currentTitle })}
+                          cancelRef={cancelRenameRef}
+                          onCommit={commitPaletteRename}
+                          onCancel={cancelPaletteRename}
+                        />
+                      </span>
+                    </div>
+                  );
+                }
                 return (
                   <button
                     id={resultOptionId(row.key)}
@@ -1205,7 +1325,7 @@ export function ObjectiveSearch({
                     role="option"
                     aria-selected={active}
                     data-palette-index={index}
-                    onClick={() => runCommand(command)}
+                    onClick={() => runCommand(command, row.key)}
                   >
                     <PaletteCommandGlyph command={command} />
                     <span className="objective-search-result-text">
@@ -1243,13 +1363,75 @@ interface RowAction {
   readonly run: () => void;
 }
 
-function paletteActionToSideBarAction(
-  kind: "rename-objectiveRecord" | "assign-objective-group",
-): SideBarObjectiveAction {
-  switch (kind) {
-    case "rename-objectiveRecord": return "rename";
-    case "assign-objective-group": return "assign-group";
-  }
+interface PaletteRenameTarget {
+  readonly objectiveId: string;
+  readonly currentTitle: string;
+  readonly rowKey: string;
+}
+
+/**
+ * 팔레트 행 인라인 이름 편집 — 사이드바·목표 패널과 같은 `useInlineRename`과 입력 스타일을 재사용한다.
+ * Enter 확정·Esc 취소(팔레트 유지)·blur 확정을 따르며, 조합 중(IME) Enter는 확정으로 삼키지 않는다.
+ */
+function PaletteInlineRenameInput({
+  currentTitle,
+  ariaLabel,
+  cancelRef,
+  onCommit,
+  onCancel,
+}: {
+  readonly currentTitle: string;
+  readonly ariaLabel: string;
+  readonly cancelRef: { current: boolean };
+  readonly onCommit: (nextTitle: string, via: "enter" | "blur") => void;
+  readonly onCancel: () => void;
+}) {
+  const commitViaRef = useRef<"enter" | "blur">("blur");
+  const rename = useInlineRename({
+    currentTitle,
+    onCommit: (next) => {
+      if (cancelRef.current) return;
+      onCommit(next, commitViaRef.current);
+    },
+  });
+  useEffect(() => {
+    rename.begin();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancelRef.current = true;
+      rename.cancel();
+      onCancel();
+      return;
+    }
+    if (event.key === "Enter") {
+      commitViaRef.current = "enter";
+    }
+    rename.handleKeyDown(event);
+  };
+  return (
+    <input
+      className="side-bar-chip-rename-input"
+      ref={rename.inputRef}
+      value={rename.draftTitle}
+      maxLength={MAX_TITLE}
+      aria-label={ariaLabel}
+      onChange={(event) => rename.setDraftTitle(event.target.value)}
+      onKeyDown={handleKeyDown}
+      onKeyUp={(event) => event.stopPropagation()}
+      onBlur={() => {
+        if (cancelRef.current) return;
+        commitViaRef.current = "blur";
+        rename.handleBlur();
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    />
+  );
 }
 
 function clampIndex(index: number, length: number): number {
