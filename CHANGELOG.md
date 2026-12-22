@@ -5,6 +5,42 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.366.0] - 2026-12-22
+
+### fleet-console
+
+#### Changed
+- Step away while planning an operation with Admiral and you come back to the chat, with the operation waiting just above the message box. Select it to pick up the same fleet, conversation and draft without watching the entrance again. To discard a plan, use Close plan in its Log.
+- When you change or take back part of work in progress, Admiral passes it on to the same operation right away instead of preparing a new one and asking for approval again.
+- Objective details in side panels, Flow card switches, and The World's Admiral and Commodore drawers now use the same fade as Admiral operations.
+- New objectives run with one Commander and no members. Split work that is independent or needs another model into separate objectives. Objectives created earlier keep their members.
+- Choosing Plan operation in Admiral now turns Full command off right away, so Admiral asks before delegating again. Turn Full command back on yourself when you want it.
+- Full command in Admiral no longer changes the background or adds a top bar; the message box alone shows the mode. Recall work from the Operations panel.
+- Admiral's Activity panel is now called Operations, and it lists operations newest-created first so new reports no longer reshuffle them.
+
+#### Fixed
+- Speech bubbles and details in Admiral's operation planning no longer cover each other, the ship names or the launch button, even in small windows. Long details scroll in place.
+- Launch titles in Admiral now stay on screen long enough to read when reduced motion is on.
+- Admiral can still find unfinished operations after you clear its conversation.
+- Subagents of an Antigravity Commander can no longer change the objective board.
+- When the first message of an operation plan can't be sent, Admiral now says so above the message box and keeps your text.
+- Keep ship nameplates and wave labels readable on Admiral's planning stage, without lamps, the railing or each other covering them, even with long goals, larger text or small windows.
+- Give each Commodore's launch highlight time to be read, then fade it out into the departure scene. Reduced motion keeps the same reading time.
+- Agents using Fleet Chrome no longer treat a hidden element as ready, or keep waiting for text already shown in a long section.
+- Agents using Fleet Chrome no longer move on before a result appears because a wait without a target element was reported as successful.
+
+### fleet-mobile
+
+#### Changed
+- Objectives without members no longer offer member controls.
+- Leave an operation plan for another screen and you come back to the Admiral chat, with the plan waiting just above the message box. Select it to pick up the same fleet, conversation and draft. To discard a plan, use Close plan in its Log.
+- Choosing Plan operation in Admiral now turns Full command off right away, and Full command no longer adds a top bar. Recall work from the Operations screen.
+- Admiral's Activity screen is now called Operations, and it lists operations newest-created first so new reports no longer reshuffle them.
+
+#### Fixed
+- An operation plan started on another device no longer covers the Admiral chat you are reading.
+- When the first message of an operation plan can't be sent, Admiral now says so above the message box and keeps your text.
+
 ## [1.365.0] - 2026-12-22
 
 ### fleet-console
