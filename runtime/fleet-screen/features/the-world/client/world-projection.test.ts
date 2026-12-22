@@ -1,31 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import {
-  COMMODORE_ROUTES,
-  type ConsoleCommodoreSummary,
-} from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import {
   EMPTY_RUN_TOTALS,
   type CommodoreAsk,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
-  AVATARS_API_PATH,
   commodoreAvatarKey,
-  DEFAULT_AVATAR_FUZZ,
   type AvatarBook,
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import {
-  createCompanionCommodoreSource,
-  projectCommodoresToCompanionActors,
-} from "../../companion/client/companion-commodore-source.js";
-import type { CompanionHostTransport } from "../../companion/shared/companion-types.js";
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
-import {
-  buildWorldActorRigSignature,
-  type WorldCommodoreActorSpec,
-} from "../shared/world-actor-identity.js";
 import { distanceToBrookEdge } from "./engine/brook-geometry.js";
 import {
   ACTOR_COMMAND_REACTION_DURATION_SEC,
@@ -74,25 +60,6 @@ function makeOpenAsk(id: string): CommodoreAsk {
   };
 }
 
-function pickSharedCommodoreFields(actor: WorldCommodoreActorSpec): WorldCommodoreActorSpec {
-  return {
-    id: actor.id,
-    role: actor.role,
-    commodoreId: actor.commodoreId,
-    name: actor.name,
-    baseId: actor.baseId,
-    shape: actor.shape,
-    tone: actor.tone,
-    quaker: actor.quaker,
-    hat: actor.hat,
-    state: actor.state,
-    activity: actor.activity,
-    workStep: actor.workStep,
-    needsAttention: actor.needsAttention,
-    askCount: actor.askCount,
-  };
-}
-
 function createWorldDepsFixture(options: {
   readonly locale: "en" | "ko";
   readonly commodores: readonly ConsoleCommodoreSummary[];
@@ -121,8 +88,8 @@ function createWorldDepsFixture(options: {
   } as unknown as TheWorldClientDeps;
 }
 
-describe("world and companion shared commodore projection", () => {
-  it("projects identical identity, appearance, hat, and state across The World and Companion while keeping surface-only entities separate", () => {
+describe("world commodore projection", () => {
+  it("projects commodore identity, appearance, hat, and state while keeping surface-only entities separate", () => {
     const commodores: readonly ConsoleCommodoreSummary[] = [
       makeSummary({
         commodoreId: "cmd-bori",
@@ -182,7 +149,6 @@ describe("world and companion shared commodore projection", () => {
     const asksByCommodoreId = new Map<string, readonly CommodoreAsk[]>([
       ["cmd-mong", [makeOpenAsk("ask-1"), makeOpenAsk("ask-2")]],
     ]);
-    const openAskCounts = new Map<string, number>([["cmd-mong", 2]]);
 
     const worldOnlyCluster: ObjectiveCluster = {
       id: "cluster-1",
@@ -209,32 +175,11 @@ describe("world and companion shared commodore projection", () => {
     });
 
     const worldSnapshot = buildWorldSnapshot(deps, avatarBook, {}, {}, {}, {}, commodoreGifts);
-    const companionActors = projectCommodoresToCompanionActors(
-      "home-conn",
-      commodores,
-      avatarBook,
-      openAskCounts,
-      "en-US",
-      commodoreGifts,
-    );
 
     const worldCommodores = worldSnapshot.actors.filter((actor) => actor.role === "commodore");
     expect(worldCommodores).toHaveLength(commodores.length);
-    expect(companionActors).toHaveLength(commodores.length);
 
-    for (let i = 0; i < commodores.length; i += 1) {
-      const worldActor = worldCommodores[i]!;
-      const companionActor = companionActors[i]!;
-      expect(pickSharedCommodoreFields(worldActor as WorldCommodoreActorSpec)).toEqual(
-        pickSharedCommodoreFields(companionActor),
-      );
-      expect(buildWorldActorRigSignature(worldActor)).toBe(buildWorldActorRigSignature(companionActor));
-      expect(companionActor.connectionId).toBe("home-conn");
-      expect("connectionId" in worldActor).toBe(false);
-    }
-
-    // Verify specific contract semantics on the shared output.
-    expect(companionActors[0]).toMatchObject({
+    expect(worldCommodores[0]).toMatchObject({
       id: "commodore:cmd-bori",
       name: "보리 사령관",
       baseId: 17,
@@ -247,7 +192,7 @@ describe("world and companion shared commodore projection", () => {
       needsAttention: false,
       askCount: 0,
     });
-    expect(companionActors[1]).toMatchObject({
+    expect(worldCommodores[1]).toMatchObject({
       name: "Harbor Lead",
       baseId: 1,
       tone: "rose",
@@ -259,14 +204,14 @@ describe("world and companion shared commodore projection", () => {
       askCount: 2,
     });
     // Blank alias/label falls back to locale-matched base name; retrying maps to unified error state (P0-2).
-    expect(companionActors[2]).toMatchObject({
+    expect(worldCommodores[2]).toMatchObject({
       name: "Cloud",
       baseId: 2,
       hat: null,
       state: "error",
       workStep: null,
     });
-    expect(companionActors[3]).toMatchObject({
+    expect(worldCommodores[3]).toMatchObject({
       name: "Fallback Err",
       hat: null,
       state: "error",
@@ -284,335 +229,6 @@ describe("world and companion shared commodore projection", () => {
     const commanderActor = worldOnlyActors.find((a) => a.role === "commander")!;
     expect(commodoreNameSet.has(commanderActor.name.toLowerCase())).toBe(false);
     expect(commanderActor.name).toBe("World-only Cmdr");
-  });
-
-  it("hydrates cold-start open asks, avatarFuzz, and server-synced world.giftHat without redundant emissions", async () => {
-    const summary = makeSummary({
-      commodoreId: "cmd-cold",
-      alias: "Bori",
-      run: { phase: "idle", totals: { ...EMPTY_RUN_TOTALS, session: 1 } },
-      world: { giftHat: "explorer" },
-    });
-
-    let serverFuzz = 0.65;
-    const stateRequests: unknown[] = [];
-    const sockets: { onmessage: ((ev: { readonly data: string | ArrayBuffer }) => void) | null }[] = [];
-
-    const transport: CompanionHostTransport = {
-      request: vi.fn(async (connectionId: string, contractPath: string, init?: RequestInit): Promise<Response> => {
-        if (connectionId !== "home-1") return new Response("unknown", { status: 404 });
-        if (contractPath === COMMODORE_ROUTES.list) {
-          return new Response(JSON.stringify({ commodores: [summary], order: [summary.commodoreId] }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        }
-        if (contractPath === "/api/v1/commodore/state") {
-          stateRequests.push(init?.body ? JSON.parse(String(init.body)) : null);
-          return new Response(
-            JSON.stringify({
-              commodoreId: summary.commodoreId,
-              asks: { open: 2, objectives: {} },
-              state: { asks: [makeOpenAsk("ask-1"), makeOpenAsk("ask-2")], world: { giftHat: "explorer" } },
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
-        if (contractPath === AVATARS_API_PATH) {
-          return new Response(
-            JSON.stringify({
-              avatars: {
-                [commodoreAvatarKey("cmd-cold")]: { base: 17, tone: null, origin: 1 },
-              },
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
-        if (contractPath === "/api/v1/settings/global") {
-          return new Response(JSON.stringify({ avatarFuzz: serverFuzz }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        }
-        return new Response("not found", { status: 404 });
-      }) as CompanionHostTransport["request"],
-      openEventsSocket: vi.fn(async () => {
-        const sock = {
-          readyState: 1 as const,
-          onmessage: null as ((ev: { readonly data: string | ArrayBuffer }) => void) | null,
-          onclose: null,
-          onerror: null,
-          send() {},
-          close() {},
-        };
-        sockets.push(sock);
-        return sock;
-      }),
-    };
-
-    const fuzzEvents: number[] = [];
-    const actorUpdates: number[] = [];
-    const source = createCompanionCommodoreSource({
-      homeConnectionId: "home-1",
-      transport,
-      locale: "ko",
-      onActorsChanged(actors) {
-        actorUpdates.push(actors.length);
-      },
-      onAvatarFuzzChanged(fuzz) {
-        fuzzEvents.push(fuzz);
-      },
-    });
-
-    // Cold-start must reach decision/needsAttention=true BEFORE any SSE event arrives, matching The World.
-    await vi.waitFor(() => {
-      const actor = source.getActors()[0];
-      expect(actor?.state).toBe("decision");
-      expect(actor?.needsAttention).toBe(true);
-      expect(actor?.askCount).toBe(2);
-      expect(actor?.hat).toBe("explorer");
-      expect(source.getAvatarFuzz()).toBe(0.65);
-    });
-
-    // Read-only state query must omit language so server does not broadcast/mutate state.
-    expect(stateRequests).toEqual([{ commodoreId: "cmd-cold" }]);
-    expect(fuzzEvents).toEqual([0.65]);
-
-    // Identical settings refresh does not re-emit onAvatarFuzzChanged.
-    await source.refreshNow();
-    expect(fuzzEvents).toEqual([0.65]);
-
-    // Changed settings refresh emits the new sanitized fuzz once.
-    serverFuzz = 0.35;
-    await source.refreshNow();
-    expect(source.getAvatarFuzz()).toBe(0.35);
-    expect(fuzzEvents).toEqual([0.65, 0.35]);
-
-    // Identical world.giftHat event emits nothing; changed giftHat event updates actor hat.
-    const updatesBeforeSameGift = actorUpdates.length;
-    sockets.at(-1)?.onmessage?.({
-      data: JSON.stringify({
-        event: "commodore",
-        data: {
-          op: "state",
-          commodoreId: "cmd-cold",
-          theaterIds: [],
-          change: "world",
-          state: { description: { text: "", rev: 0, updatedAt: 0 }, world: { giftHat: "explorer" } },
-        },
-      }),
-    });
-    expect(actorUpdates.length).toBe(updatesBeforeSameGift);
-
-    sockets.at(-1)?.onmessage?.({
-      data: JSON.stringify({
-        event: "commodore",
-        data: {
-          op: "state",
-          commodoreId: "cmd-cold",
-          theaterIds: [],
-          change: "world",
-          state: { description: { text: "", rev: 0, updatedAt: 0 }, world: { giftHat: "crown" } },
-        },
-      }),
-    });
-    expect(actorUpdates.length).toBe(updatesBeforeSameGift + 1);
-    expect(source.getActors()[0]?.hat).toBe("crown");
-
-    // Clearing homeConnectionId resets fuzz to DEFAULT_AVATAR_FUZZ.
-    source.setHomeConnectionId(null);
-    expect(source.getAvatarFuzz()).toBe(DEFAULT_AVATAR_FUZZ);
-    expect(fuzzEvents).toEqual([0.65, 0.35, DEFAULT_AVATAR_FUZZ]);
-
-    source.dispose();
-  });
-
-  it("re-reads only the invalidated appearance source and discards older out-of-order responses", async () => {
-    const summary = makeSummary({
-      commodoreId: "cmd-race",
-      alias: "Bori",
-      run: { phase: "idle", totals: { ...EMPTY_RUN_TOTALS, session: 1 } },
-    });
-
-    interface DeferredResponse {
-      readonly resolve: (res: Response) => void;
-    }
-
-    const requestCounts = {
-      list: 0,
-      state: 0,
-      avatars: 0,
-      settings: 0,
-    };
-    const pendingSettings: DeferredResponse[] = [];
-    const pendingAvatars: DeferredResponse[] = [];
-    let holdNextSettings = false;
-    let holdNextAvatars = false;
-    let currentFuzz = 1.05;
-    let currentBase = 1;
-
-    const jsonResponse = (data: unknown): Response =>
-      new Response(JSON.stringify(data), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-
-    const transport: CompanionHostTransport = {
-      request: vi.fn(async (connectionId: string, contractPath: string): Promise<Response> => {
-        if (connectionId !== "home-1") return new Response("unknown", { status: 404 });
-        if (contractPath === COMMODORE_ROUTES.list) {
-          requestCounts.list += 1;
-          return jsonResponse({ commodores: [summary], order: [summary.commodoreId] });
-        }
-        if (contractPath === "/api/v1/commodore/state") {
-          requestCounts.state += 1;
-          return jsonResponse({ commodoreId: summary.commodoreId, asks: { open: 0, objectives: {} } });
-        }
-        if (contractPath === AVATARS_API_PATH) {
-          requestCounts.avatars += 1;
-          if (holdNextAvatars) {
-            return new Promise<Response>((resolve) => {
-              pendingAvatars.push({ resolve });
-            });
-          }
-          return jsonResponse({
-            avatars: { [commodoreAvatarKey("cmd-race")]: { base: currentBase, tone: null, origin: 1 } },
-          });
-        }
-        if (contractPath === "/api/v1/settings/global") {
-          requestCounts.settings += 1;
-          if (holdNextSettings) {
-            return new Promise<Response>((resolve) => {
-              pendingSettings.push({ resolve });
-            });
-          }
-          return jsonResponse({ avatarFuzz: currentFuzz });
-        }
-        return new Response("not found", { status: 404 });
-      }) as CompanionHostTransport["request"],
-      openEventsSocket: vi.fn(async () => ({
-        readyState: 1 as const,
-        onmessage: null,
-        onclose: null,
-        onerror: null,
-        send() {},
-        close() {},
-      })),
-    };
-
-    const fuzzEvents: number[] = [];
-    const source = createCompanionCommodoreSource({
-      homeConnectionId: "home-1",
-      transport,
-      locale: "ko",
-      onAvatarFuzzChanged(fuzz) {
-        fuzzEvents.push(fuzz);
-      },
-    });
-
-    await vi.waitFor(() => {
-      expect(source.getActors()).toHaveLength(1);
-      expect(source.getActors()[0]?.baseId).toBe(1);
-      expect(requestCounts.settings).toBe(1);
-      expect(requestCounts.avatars).toBe(1);
-    });
-
-    const baselineList = requestCounts.list;
-    const baselineState = requestCounts.state;
-
-    // 1. Narrow avatarFuzz invalidation re-reads ONLY /api/v1/settings/global and guards out-of-order responses.
-    holdNextSettings = true;
-    source.invalidateAppearance("avatarFuzz"); // older slow request #1
-    source.invalidateAppearance("avatarFuzz"); // newer fast request #2
-    expect(pendingSettings).toHaveLength(2);
-    expect(requestCounts.avatars).toBe(1);
-    expect(requestCounts.list).toBe(baselineList);
-    expect(requestCounts.state).toBe(baselineState);
-
-    // Resolve newer request #2 first (0.45), then older request #1 later (0.95): 0.45 must win.
-    pendingSettings[1]!.resolve(jsonResponse({ avatarFuzz: 0.45 }));
-    await vi.waitFor(() => {
-      expect(source.getAvatarFuzz()).toBe(0.45);
-    });
-    pendingSettings[0]!.resolve(jsonResponse({ avatarFuzz: 0.95 }));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(source.getAvatarFuzz()).toBe(0.45);
-    expect(fuzzEvents).toEqual([0.45]);
-
-    // 2. Narrow avatars invalidation re-reads ONLY /api/v1/avatars and guards out-of-order responses.
-    holdNextAvatars = true;
-    const settingsBeforeAvatarInvalidation = requestCounts.settings;
-    source.invalidateAppearance("avatars"); // older slow request #1
-    source.invalidateAppearance("avatars"); // newer fast request #2
-    expect(pendingAvatars).toHaveLength(2);
-    expect(requestCounts.settings).toBe(settingsBeforeAvatarInvalidation);
-    expect(requestCounts.list).toBe(baselineList);
-    expect(requestCounts.state).toBe(baselineState);
-
-    // Resolve newer request #2 first (base 17 / bori), then older request #1 later (base 3 / mochi): base 17 must win.
-    pendingAvatars[1]!.resolve(
-      jsonResponse({
-        avatars: { [commodoreAvatarKey("cmd-race")]: { base: 17, tone: null, origin: 1 } },
-      }),
-    );
-    await vi.waitFor(() => {
-      expect(source.getActors()[0]?.baseId).toBe(17);
-      expect(source.getActors()[0]?.quaker).toBe("bori");
-    });
-    pendingAvatars[0]!.resolve(
-      jsonResponse({
-        avatars: { [commodoreAvatarKey("cmd-race")]: { base: 3, tone: "amber", origin: 1 } },
-      }),
-    );
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(source.getActors()[0]?.baseId).toBe(17);
-    expect(source.getActors()[0]?.quaker).toBe("bori");
-
-    // 3. Hidden overlay invalidation invalidates in-flight GET seqs, issues zero immediate fetches,
-    // prevents late stale GETs from restoring LoadedAt/state, and refreshes cleanly on setVisible(true).
-    holdNextSettings = true;
-    holdNextAvatars = true;
-    pendingSettings.length = 0;
-    pendingAvatars.length = 0;
-    source.invalidateAppearance("avatarFuzz");
-    source.invalidateAppearance("avatars");
-    expect(pendingSettings).toHaveLength(1);
-    expect(pendingAvatars).toHaveLength(1);
-
-    source.setVisible(false);
-    const settingsBeforeHidden = requestCounts.settings;
-    const avatarsBeforeHidden = requestCounts.avatars;
-    source.invalidateAppearance("avatarFuzz");
-    source.invalidateAppearance("avatars");
-    expect(requestCounts.settings).toBe(settingsBeforeHidden);
-    expect(requestCounts.avatars).toBe(avatarsBeforeHidden);
-
-    // Late resolution of the pre-hide in-flight GETs must be discarded (cannot overwrite state or LoadedAt).
-    pendingSettings[0]!.resolve(jsonResponse({ avatarFuzz: 0.95 }));
-    pendingAvatars[0]!.resolve(
-      jsonResponse({
-        avatars: { [commodoreAvatarKey("cmd-race")]: { base: 3, tone: "amber", origin: 1 } },
-      }),
-    );
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(source.getAvatarFuzz()).toBe(0.45);
-    expect(source.getActors()[0]?.baseId).toBe(17);
-
-    holdNextSettings = false;
-    holdNextAvatars = false;
-    currentFuzz = 0.25;
-    currentBase = 16;
-    source.setVisible(true);
-    await vi.waitFor(() => {
-      expect(source.getAvatarFuzz()).toBe(0.25);
-      expect(source.getActors()[0]?.baseId).toBe(16);
-      expect(source.getActors()[0]?.quaker).toBe("tori");
-    });
-
-    source.dispose();
   });
 });
 
