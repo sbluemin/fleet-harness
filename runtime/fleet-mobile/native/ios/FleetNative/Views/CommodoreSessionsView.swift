@@ -175,6 +175,17 @@ struct CommodoreSessionsSnapshot {
     var isEmpty: Bool { attention.isEmpty && active.isEmpty && fresh.isEmpty && completed.isEmpty }
   }
 
+  /// Status label for a session row: completed, review wait, reply wait (attention or unsettled hold),
+  /// not started, running, or idle.
+  static func statusLabel(for item: ObjectiveItem, waiting: Bool, isKorean: Bool) -> String {
+    if item.isDone { return isKorean ? "완료" : "Completed" }
+    if item.awaitingReview { return isKorean ? "검토 대기" : "Awaiting review" }
+    if waiting || item.hasLivePersonHold { return isKorean ? "응답 대기" : "Awaiting reply" }
+    if item.flowColumn == .fresh { return isKorean ? "시작 전" : "Not started" }
+    let running = item.stoppedAt == nil && (item.planning || (item.commenced && !item.awaitingHandoff))
+    return running ? (isKorean ? "진행 중" : "In progress") : (isKorean ? "대기" : "Idle")
+  }
+
   private func precedes(_ a: ObjectiveItem, _ b: ObjectiveItem) -> Bool {
     if waiting.contains(a.id) != waiting.contains(b.id) { return waiting.contains(a.id) }
     let left = a.missions.isEmpty ? -1 : a.missionProgressFraction
@@ -683,12 +694,7 @@ struct CommodoreSessionsView: View {
   }
 
   private func status(_ item: ObjectiveItem, waiting: Bool) -> String {
-    if item.isDone { return isKorean ? "완료" : "Completed" }
-    if item.flowColumn == .review { return isKorean ? "검토 대기" : "Awaiting review" }
-    if waiting { return isKorean ? "대기" : "Idle" }
-    if item.flowColumn == .fresh { return isKorean ? "시작 전" : "Not started" }
-    let running = item.stoppedAt == nil && (item.planning || (item.commenced && !item.awaitingHandoff))
-    return running ? (isKorean ? "진행 중" : "In progress") : (isKorean ? "대기" : "Idle")
+    CommodoreSessionsSnapshot.statusLabel(for: item, waiting: waiting, isKorean: isKorean)
   }
 
   private func objectiveRow(_ item: ObjectiveItem, waiting: Bool) -> some View {

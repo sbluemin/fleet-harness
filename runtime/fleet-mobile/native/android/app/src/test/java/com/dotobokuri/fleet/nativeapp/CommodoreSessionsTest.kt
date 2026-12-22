@@ -15,6 +15,7 @@ import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesResponseParser
+import com.dotobokuri.fleet.nativeapp.ui.home.CommodoreSessionsLabels
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeObjectiveTone
 import com.dotobokuri.fleet.nativeapp.ui.home.SessionFilter
@@ -145,5 +146,28 @@ class CommodoreSessionsTest {
     assertEquals(listOf("recent", "done"), all.done.map { it.objectiveId })
     assertEquals("review", render(SessionFilter.WAITING).active.single().objectiveId)
     assertTrue(render(SessionFilter.ACTIVE).done.isEmpty())
+  }
+
+  @Test fun statusLabelDistinguishesReviewFromReplyWait() {
+    val review = objective().copy(id = "r", awaitingReview = true)
+    val question = objective().copy(id = "q", commenced = true)
+    val criteria = objective(""","criteriaProposals":[{"id":"p1","kind":"add","text":"Rule"}],"personHolds":[{"target":"criteria","reason":"Approve","at":1}]""").copy(id = "c")
+    val both = objective(""","criteriaProposals":[{"id":"p1","kind":"add","text":"Rule"}],"personHolds":[{"target":"criteria","reason":"Approve","at":1}]""").copy(id = "b", awaitingReview = true)
+    val ask = AttentionRequest("ask", "owner", AttentionRequest.Payload.Ask("Answer?", emptyList(), "q"))
+    val askRow = AttentionRow(ask.rowId, "Owner", "Question", null, AttentionDestination.Question("owner", ask.id))
+    val sections = sessionSections(listOf(review, question, criteria, both), listOf(askRow), listOf(ask), "", SessionFilter.ALL)
+    val byId = sections.active.associateBy { it.objectiveId }
+    val ko = CommodoreSessionsLabels(korean = true)
+    val en = CommodoreSessionsLabels(korean = false)
+
+    assertEquals("검토 대기", ko.state(byId.getValue("r").state))
+    assertEquals("Awaiting review", en.state(byId.getValue("r").state))
+    assertEquals("응답 대기", ko.state(byId.getValue("q").state))
+    assertEquals("Awaiting reply", en.state(byId.getValue("q").state))
+    assertEquals("응답 대기", ko.state(byId.getValue("c").state))
+    assertEquals("Awaiting reply", en.state(byId.getValue("c").state))
+    assertEquals("검토 대기", ko.state(byId.getValue("b").state))
+    assertEquals("Awaiting review", en.state(byId.getValue("b").state))
+    assertTrue(byId.values.all { it.waiting })
   }
 }

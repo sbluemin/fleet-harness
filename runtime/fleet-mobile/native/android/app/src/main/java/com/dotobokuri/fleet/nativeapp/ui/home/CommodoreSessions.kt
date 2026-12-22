@@ -12,7 +12,7 @@ import com.dotobokuri.fleet.nativeapp.objectives.description
 import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
 
 /** How one commander session reads on the list. Order is the list order. */
-internal enum class CommodoreSessionState { REVIEW, RUNNING, IDLE, FRESH, DONE }
+internal enum class CommodoreSessionState { REVIEW, REPLY, RUNNING, IDLE, FRESH, DONE }
 
 internal data class CommodoreSessionRow(
   val objectiveId: String,
@@ -32,7 +32,8 @@ internal fun ObjectiveItem.isRunningSession(): Boolean =
 
 internal fun ObjectiveItem.sessionState(): CommodoreSessionState = when {
   isDone -> CommodoreSessionState.DONE
-  awaitingReview || hasLivePersonHold -> CommodoreSessionState.REVIEW
+  awaitingReview -> CommodoreSessionState.REVIEW
+  hasLivePersonHold -> CommodoreSessionState.REPLY
   isRunningSession() -> CommodoreSessionState.RUNNING
   !isStarted -> CommodoreSessionState.FRESH
   else -> CommodoreSessionState.IDLE
@@ -126,11 +127,18 @@ internal fun sessionSections(
   val done = mutableListOf<CommodoreSessionRow>()
   for (objective in objectives) {
     if (!objective.title.contains(term, ignoreCase = true)) continue
-    val state = objective.sessionState()
-    val needsPerson = state == CommodoreSessionState.REVIEW || objective.id in waiting
+    val baseState = objective.sessionState()
+    val needsPerson = baseState == CommodoreSessionState.REVIEW ||
+      baseState == CommodoreSessionState.REPLY ||
+      objective.id in waiting
+    val state = when {
+      baseState == CommodoreSessionState.DONE || baseState == CommodoreSessionState.REVIEW -> baseState
+      needsPerson -> CommodoreSessionState.REPLY
+      else -> baseState
+    }
     val target = when {
       objective.isDone -> done
-      state == CommodoreSessionState.FRESH && !needsPerson -> fresh
+      baseState == CommodoreSessionState.FRESH && !needsPerson -> fresh
       else -> active
     }
     if (filter == SessionFilter.ACTIVE && target !== active) continue

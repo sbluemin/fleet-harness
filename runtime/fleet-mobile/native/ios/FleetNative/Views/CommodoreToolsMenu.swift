@@ -728,9 +728,34 @@ struct CommodoreDescriptionCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Text(strings.descriptionLabel)
-        .fleetFont(.headline, weight: .semibold)
-        .accessibilityAddTraits(.isHeader)
+      HStack(spacing: 8) {
+        Text(strings.descriptionLabel)
+          .fleetFont(.headline, weight: .semibold)
+          .accessibilityAddTraits(.isHeader)
+        Spacer(minLength: 8)
+        if store.view?.state != nil && store.canEdit && store.editingDescription {
+          let draft = store.descriptionState
+          Button(isKorean ? "취소" : "Cancel") {
+            store.loadLatestDescription()
+            store.closeDescription()
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.small)
+          .disabled(store.isSaving)
+          .accessibilityIdentifier("commodoreDetailDescriptionCancel")
+          Button {
+            Task { await store.saveDescription() }
+          } label: {
+            if store.isSaving { ProgressView().controlSize(.small) }
+            else if draft.conflict { Text(isKorean ? "내 내용으로 저장" : "Save my version") }
+            else { Text(isKorean ? "저장" : "Save") }
+          }
+          .buttonStyle(.borderedProminent)
+          .controlSize(.small)
+          .disabled(!draft.dirty || store.isSaving || !store.canEdit)
+          .accessibilityIdentifier("commodoreDetailDescriptionSave")
+        }
+      }
       if let state = store.view?.state {
         if store.canEdit && store.editingDescription {
           editor
@@ -787,7 +812,7 @@ struct CommodoreDescriptionCard: View {
     }
     TextEditor(text: $store.descriptionDraft)
       .fleetFont(.body)
-      .frame(minHeight: 110, maxHeight: 200)
+      .frame(minHeight: 92, maxHeight: 160)
       .scrollContentBackground(.hidden)
       .padding(8)
       .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
@@ -804,25 +829,6 @@ struct CommodoreDescriptionCard: View {
       .accessibilityIdentifier("commodoreDetailDescription")
     Text(strings.descriptionRev(draft.revision, "\(draft.text.count)/8,000"))
       .fleetFont(.caption1).foregroundStyle(.secondary)
-    HStack {
-      Button(isKorean ? "취소" : "Cancel") {
-        store.loadLatestDescription()
-        store.closeDescription()
-      }
-      .buttonStyle(.bordered)
-      .disabled(store.isSaving)
-      Spacer()
-      Button {
-        Task { await store.saveDescription() }
-      } label: {
-        if store.isSaving { ProgressView().controlSize(.small) }
-        else if draft.conflict { Text(isKorean ? "내 내용으로 저장" : "Save my version") }
-        else { Text(isKorean ? "저장" : "Save") }
-      }
-      .buttonStyle(.borderedProminent)
-      .disabled(!draft.dirty || store.isSaving || !store.canEdit)
-      .accessibilityIdentifier("commodoreDetailDescriptionSave")
-    }
     if let error = store.descriptionError {
       Label(error, systemImage: "exclamationmark.triangle.fill")
         .fleetFont(.footnote).foregroundStyle(.red)

@@ -73,7 +73,7 @@ struct CommodoreMapView: View {
       VStack(spacing: 0) {
         stage(derived)
           .frame(height: min(460, max(340, geo.size.height * 0.54),
-                             profile.editingDescription ? max(110, geo.size.height - 285) : .infinity))
+                             profile.editingDescription ? max(100, geo.size.height - 310) : .infinity))
           .padding(.horizontal, 12)
           .padding(.top, 8)
         ScrollView {

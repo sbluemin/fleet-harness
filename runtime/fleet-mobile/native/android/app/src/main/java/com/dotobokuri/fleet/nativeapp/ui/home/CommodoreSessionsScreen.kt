@@ -107,6 +107,7 @@ internal class CommodoreSessionsLabels(val korean: Boolean) {
 
   fun state(state: CommodoreSessionState): String = when (state) {
     CommodoreSessionState.REVIEW -> if (korean) "검토 대기" else "Awaiting review"
+    CommodoreSessionState.REPLY -> if (korean) "응답 대기" else "Awaiting reply"
     CommodoreSessionState.RUNNING -> if (korean) "진행 중" else "In progress"
     CommodoreSessionState.IDLE -> if (korean) "대기" else "Idle"
     CommodoreSessionState.FRESH -> if (korean) "시작 전" else "Not started"
@@ -358,7 +359,7 @@ private fun SessionRowsCard(palette: HomePalette, labels: CommodoreSessionsLabel
     rows.forEachIndexed { index, row ->
       if (index > 0) CardDivider(palette)
       val waiting = row.waiting && row.state != CommodoreSessionState.DONE
-      val stateLabel = labels.state(if (waiting) CommodoreSessionState.REVIEW else row.state)
+      val stateLabel = labels.state(row.state)
       SessionLine(
         palette = palette,
         title = row.title,

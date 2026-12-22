@@ -165,4 +165,26 @@ final class CommodoreSessionsTests: XCTestCase {
     XCTAssertTrue(restart("B").unreadIDs([item(at: 20)]).isEmpty)
     XCTAssertEqual(restart("A").unreadIDs([item(at: 11)]), ["o"])
   }
+
+  func testStatusLabelDistinguishesReviewFromReplyWait() throws {
+    let review = ObjectiveItem(id: "r", commodoreId: me, title: "Review", awaitingReview: true)
+    let question = ObjectiveItem(id: "q", commodoreId: me, title: "Question", commenced: true)
+    let criteriaJson = """
+    {"id":"c","commodoreId":"c-me","title":"Criteria","criteriaProposals":[{"id":"p1","kind":"add","text":"Rule"}],"personHolds":[{"target":"criteria","reason":"Approve","at":1}]}
+    """
+    let criteria = try JSONDecoder().decode(ObjectiveItem.self, from: Data(criteriaJson.utf8))
+    let bothJson = """
+    {"id":"b","commodoreId":"c-me","title":"Both","awaitingReview":true,"criteriaProposals":[{"id":"p1","kind":"add","text":"Rule"}],"personHolds":[{"target":"criteria","reason":"Approve","at":1}]}
+    """
+    let both = try JSONDecoder().decode(ObjectiveItem.self, from: Data(bothJson.utf8))
+
+    XCTAssertEqual(CommodoreSessionsSnapshot.statusLabel(for: review, waiting: false, isKorean: true), "검토 대기")
+    XCTAssertEqual(CommodoreSessionsSnapshot.statusLabel(for: review, waiting: false, isKorean: false), "Awaiting review")
+    XCTAssertEqual(CommodoreSessionsSnapshot.statusLabel(for: question, waiting: true, isKorean: true), "응답 대기")
+    XCTAssertEqual(CommodoreSessionsSnapshot.statusLabel(for: question, waiting: true, isKorean: false), "Awaiting reply")
+    XCTAssertEqual(CommodoreSessionsSnapshot.statusLabel(for: criteria, waiting: false, isKorean: true), "응답 대기")
+    XCTAssertEqual(CommodoreSessionsSnapshot.statusLabel(for: criteria, waiting: false, isKorean: false), "Awaiting reply")
+    XCTAssertEqual(CommodoreSessionsSnapshot.statusLabel(for: both, waiting: true, isKorean: true), "검토 대기")
+    XCTAssertEqual(CommodoreSessionsSnapshot.statusLabel(for: both, waiting: true, isKorean: false), "Awaiting review")
+  }
 }
