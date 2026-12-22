@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import com.dotobokuri.fleet.nativeapp.more.LocalMoreSplitBack
 import com.dotobokuri.fleet.nativeapp.more.MoreDisplayPort
 import com.dotobokuri.fleet.nativeapp.more.MoreHomePorts
 import com.dotobokuri.fleet.nativeapp.more.MoreIconKey
@@ -70,10 +71,21 @@ class SettingsMoreProvider(
       .map { section ->
         val isUsage = section.id == SECTION_USAGE_ID
         val isModels = section.id == SECTION_MODELS_ID
+        val extras = coordinator.extrasController
+        val strings = SettingsStrings.forLanguage(lang)
         MoreSettingsSectionEntry(
           sectionId = section.id,
           title = section.title(lang),
-          subtitle = section.summary?.invoke(lang),
+          subtitle = section.summary?.invoke(lang) ?: strings.usageSubtitle.takeIf { isUsage },
+          liveSubtitle = if (isUsage && extras != null) {
+            {
+              val live by extras.state.collectAsState()
+              if (live.quotaSummary != null && activeSession?.isReadableNow() == true &&
+                coordinator.state.value.visitEpoch == visitEpoch) {
+                extras.quotaSummaryLine(strings) ?: strings.usageSubtitle
+              } else strings.usageSubtitle
+            }
+          } else null,
           icon = when {
             isUsage -> MoreIconKey.CHART
             isModels -> MoreIconKey.GATE
@@ -97,16 +109,14 @@ class SettingsMoreProvider(
           },
           splitContent = if (section.hasSplitContent) {
             {
+              val returnToMore = LocalMoreSplitBack.current
               SettingsSplitSectionSlot(
                 provider = this,
                 sectionId = section.id,
                 registrationVersion = regVersion,
                 visitEpoch = visitEpoch,
                 onReturnToSplitMenu = {
-                  invokeSplitMenuReturnIfCurrent(
-                    expectedRegistrationVersion = regVersion,
-                    expectedVisitEpoch = visitEpoch,
-                  )
+                  invokeSplitMenuReturnIfCurrent(regVersion, visitEpoch, returnToMore ?: onReturnToSplitMenu)
                 },
               )
             }
@@ -231,11 +241,12 @@ class SettingsMoreProvider(
   private fun invokeSplitMenuReturnIfCurrent(
     expectedRegistrationVersion: Long,
     expectedVisitEpoch: Long,
+    returnToMenu: () -> Unit,
   ) {
     val current = coordinator.state.value
     if (expectedRegistrationVersion != current.registry.registrationVersion) return
     if (expectedVisitEpoch != current.visitEpoch) return
-    onReturnToSplitMenu()
+    returnToMenu()
   }
 
   companion object {

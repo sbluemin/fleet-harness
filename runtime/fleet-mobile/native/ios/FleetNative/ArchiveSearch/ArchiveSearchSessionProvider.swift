@@ -527,13 +527,25 @@ final class ArchiveSearchSessionProvider: ObservableObject {
       latestConversations.map { ObjectiveTargetKey(commodoreId: $0.commodoreId, objectiveId: $0.objectiveId) }
     )
 
-    // Map fresh (not-started) clusters from the shared ObjectiveBrowserStore,
-    // deduplicating strictly by `(commodoreId, objectiveId)` against `activeRecords`.
+    // The board can arrive before /records, or remain available when a refresh fails.
+    // Keep its started and completed objectives searchable as well as fresh clusters.
+    var conversations = latestConversations
     var freshClusters: [ArchiveSearchFreshClusterInput] = []
     for (ownerId, items) in observedBoardObjectives where context.ownsCommodore(ownerId) {
-      for item in items where item.isActiveListed && !item.isDone && item.hasSession != true {
+      for item in items where item.commodoreId == ownerId && item.isActiveListed {
         let key = ObjectiveTargetKey(commodoreId: ownerId, objectiveId: item.id)
         guard !activeConversationKeys.contains(key) else { continue }
+        if item.hasSession == true || item.isDone {
+          let info = resolvePresentation(owner: ownerId, objectiveId: item.id, theaterId: item.theaterId)
+          conversations.append(ArchiveSearchConversationInput(
+            objectiveId: item.id, commodoreId: ownerId, ownerDisplayName: info.ownerName,
+            theaterLabel: info.theaterLabel, title: item.title,
+            updatedAtMs: item.boardUpdatedAt ?? item.done?.at ?? item.createdAt,
+            face: item.isDone ? .done : info.face, isCluster: true,
+            avatarBaseId: info.avatarBaseId, avatarTone: info.avatarTone
+          ))
+          continue
+        }
         let look = resolveAvatarLook(forObjectiveId: item.id)
         freshClusters.append(
           ArchiveSearchFreshClusterInput(
@@ -557,7 +569,7 @@ final class ArchiveSearchSessionProvider: ObservableObject {
       ArchiveSearchDataInput(
         commodores: mappedCommodores,
         taskForces: assembler.searchStore.data.taskForces,
-        conversations: latestConversations,
+        conversations: conversations,
         freshClusters: freshClusters,
         archiveSnapshot: latestArchiveSnapshot,
         archiveLoadState: latestArchiveLoadState,

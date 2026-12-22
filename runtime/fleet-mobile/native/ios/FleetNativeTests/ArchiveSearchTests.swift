@@ -244,6 +244,39 @@ final class ArchiveSearchTests: XCTestCase {
     XCTAssertTrue(afterRestored.isEmpty)
   }
 
+  func testLocalResultsSurvivePartialServerFailureAndReopeningClearsSearch() async {
+    let local = ArchiveSearchConversationInput(
+      objectiveId: "live", commodoreId: "cmd-1", ownerDisplayName: "서윤", theaterLabel: nil,
+      title: "발행 Review Inbox", updatedAtMs: 100, face: .running, isCluster: true, avatarBaseId: 1, avatarTone: nil
+    )
+    var callbacks = makeCallbacks()
+    callbacks.onSearch = { owner, _, _, _ in
+      if owner == "cmd-2" { throw ArchiveActionError.failed("offline") }
+      return ["live", "older"].map {
+        PaletteObjective(id: ObjectiveTargetKey(commodoreId: owner, objectiveId: $0),
+                         title: "발행", done: true, archived: $0 == "older")
+      }
+    }
+    let store = ArchiveSearchStore(accessContext: makeContext(), data: ArchiveSearchDataInput(conversations: [local]),
+                                   callbacks: callbacks)
+    store.openGlobalSearch()
+    store.globalQuery = "서윤 발행"
+    XCTAssertEqual(store.globalResults.conversations, [local])
+    store.globalQuery = "rvw Inbox"
+    XCTAssertEqual(store.globalResults.conversations, [local])
+    store.globalQuery = "발행"
+    XCTAssertEqual(store.globalResults.conversations, [local])
+    await store.loadSupplementalResults(store.searchKey)
+    XCTAssertEqual(store.globalResults.conversations, [local])
+    XCTAssertEqual(store.supplementalResults.map(\.id.objectiveId), ["older"])
+    store.globalFilter = .archived
+    store.closeToDeparture()
+    store.openGlobalSearch()
+    XCTAssertTrue(store.globalQuery.isEmpty)
+    XCTAssertEqual(store.globalFilter, .all)
+    XCTAssertTrue(store.supplementalResults.isEmpty)
+  }
+
   // MARK: - 2. TaskForce Duplicate Name, Disappeared Room, Rapid Tap & Return Reservation
 
   func testTaskForceSelectionRespectsExactIdDisappearanceRapidTapAndNoCloseCall() {
@@ -446,6 +479,7 @@ final class ArchiveSearchTests: XCTestCase {
       )
     )
 
+    store.openArchive()
     let firstTask = Task { await store.restore(entry: entry1) }
     while gateContinuation == nil {
       await Task.yield()
@@ -467,6 +501,12 @@ final class ArchiveSearchTests: XCTestCase {
     XCTAssertTrue(firstResult)
     XCTAssertNil(store.restoringTargetId)
     XCTAssertEqual(generalRefreshes, 1)
+    XCTAssertEqual(store.archiveRows, [entry1, entry2])
+    XCTAssertEqual(store.restoredRows[entry1.id], entry1)
+    store.openArchiveSearch()
+    store.archiveQuery = "Archived Child"
+    XCTAssertEqual(store.archiveSearchEntries, [entry1])
+    store.closeArchiveSearch()
     XCTAssertEqual(store.visibleArchiveEntries.map(\.targetId), ["root-2"])
 
     // Repeat tap on already-restored/hidden entry is rejected without issuing a request.
@@ -542,6 +582,59 @@ final class ArchiveSearchTests: XCTestCase {
     XCTAssertFalse(failResult)
     XCTAssertEqual(store.visibleArchiveEntries.map(\.targetId), ["child-1", "root-2"])
     XCTAssertEqual(store.toast?.kind, .restoreFailed)
+  }
+
+  func testBatchRestoreRequiresCurrentSelectionAndVerifiedResponse() async throws {
+    let context = makeContext()
+    let entries = ["a", "b"].map {
+      ArchiveEntryInput(targetId: $0, rootObjectiveId: $0, commodoreId: "cmd-1", theaterId: nil,
+                        theaterLabel: nil, title: $0, archivedAtMs: 1, location: "archived",
+                        isCompleted: true, avatarBaseId: 1, avatarTone: nil)
+    }
+    var sent = 0
+    let api = ArchiveRecordsAPI(scope: context.scope, context: { context }, presentation: { _, _, _ in
+      .init(ownerName: "Owner", theaterLabel: nil, face: .done, isCluster: true, avatarBaseId: 1, avatarTone: nil)
+    }, send: { request in
+      sent += 1
+      if request.path == "/api/v1/objectives/records/a/access" {
+        let body = try JSONSerialization.data(withJSONObject: [
+          "targetId": "a", "rootObjectiveId": "a", "restoredIds": ["a"],
+          "objectiveRecords": [["id": "a", "title": "a", "theaterId": "th", "commodoreId": "cmd-1", "ts": ["updatedAt": 10]]]
+        ])
+        return ConsoleJSONResponse(status: 200, body: body)
+      }
+      XCTAssertEqual(request.path, "/api/v1/objectives/records/archive/restore")
+      let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: Any]
+      XCTAssertEqual(payload?["targetId"] as? String, "a")
+      XCTAssertEqual(payload?["objectiveIds"] as? [String], ["a", "b"])
+      XCTAssertEqual(payload?["revision"] as? Int, 7)
+      let records: [[String: Any]] = entries.map {
+        ["id": $0.id, "title": $0.title, "theaterId": "th", "commodoreId": "cmd-1",
+         "ts": ["updatedAt": 10], "restoredDormant": true]
+      }
+      let body = try JSONSerialization.data(withJSONObject: ["revision": 8, "objectiveRecords": records])
+      return ConsoleJSONResponse(status: 200, body: body)
+    })
+    let single = try await api.restore(ArchiveRestoreRequest(targetId: "a", rootObjectiveId: "a", commodoreId: "cmd-1"))
+    XCTAssertEqual(single.restoredIds, ["a"])
+    sent = 0
+    var callbacks = makeCallbacks(onRefreshArchive: { _ in ArchiveSnapshotInput(revision: 8, total: 0, entries: []) })
+    callbacks.onRestoreBatch = { entries, revision, _ in try await api.restoreBatch(entries, revision: revision) }
+    let snapshot = ArchiveSnapshotInput(revision: 7, total: 2, entries: entries)
+    let store = ArchiveSearchStore(accessContext: context, data: ArchiveSearchDataInput(archiveSnapshot: snapshot),
+                                   callbacks: callbacks)
+    store.openArchive()
+    let visit = store.visitID
+    let stale = await store.restoreBatch(ids: ["a", "b"], revision: 6, visit: visit)
+    XCTAssertFalse(stale)
+    XCTAssertEqual(sent, 0)
+    let restored = await store.restoreBatch(ids: ["a", "b"], revision: 7, visit: visit)
+    XCTAssertTrue(restored)
+    XCTAssertEqual(store.archiveBadgeCount, 0)
+    store.updateAccessContext(makeContext(isMonitoring: true))
+    let denied = await store.restoreBatch(ids: ["a", "b"], revision: 7, visit: visit)
+    XCTAssertFalse(denied)
+    XCTAssertEqual(sent, 1)
   }
 
   // MARK: - 5. Root Archive 8-Second Undo Receipt, Clock Rollback, Re-Archive & Standalone Separation
@@ -733,6 +826,13 @@ final class ArchiveSearchTests: XCTestCase {
     XCTAssertEqual(store.blockReason, .monitoringBlocked)
     XCTAssertEqual(store.archiveBadgeCount, 0)
     XCTAssertFalse(store.globalResults.hasAnyResults)
+
+    let archive = await store.archiveStandaloneObjective(commodoreId: "cmd-1", objectiveId: "arch-1", title: entry.title)
+    let root = await store.archiveRootRecord(commodoreId: "cmd-1", targetId: "arch-1", title: entry.title)
+    let restore = await store.restore(entry: entry)
+    XCTAssertFalse(archive)
+    XCTAssertNil(root)
+    XCTAssertFalse(restore)
 
     // Connection gap via single socket clears data immediately.
     store.updateAccessContext(makeContext(scope: makeScope(consoleId: "console-B", generation: "g2")))

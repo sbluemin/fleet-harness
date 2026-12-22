@@ -141,6 +141,9 @@ class ArchiveSearchStateController(
       current.copy(
         archiveState = nextArchiveState,
         locallyRestoredIds = nextLocallyRestored,
+        restoredRows = current.restoredRows.filterNot { restored ->
+          sorted.any { it.targetId == restored.targetId && it.targetId !in nextLocallyRestored }
+        },
         archiveBadgeCount = ArchiveSearchEngine.computeArchiveBadgeCount(
           archiveState = nextArchiveState,
           locallyRestoredIds = nextLocallyRestored,
@@ -229,72 +232,66 @@ class ArchiveSearchStateController(
     }
   }
 
-  suspend fun restoreEntry(entry: ArchivedRecordItem): Boolean {
+  suspend fun restoreEntry(entry: ArchivedRecordItem): Boolean = restore(listOf(entry), null)
+
+  suspend fun restoreBatch(entries: List<ArchivedRecordItem>, revision: Long): Boolean =
+    restore(entries, revision)
+
+  private suspend fun restore(entries: List<ArchivedRecordItem>, revision: Long?): Boolean {
     val auth = _state.authority ?: return false
-    if (!auth.canMutate || !auth.ownsCommodore(entry.commodoreId)) return false
-    if (_state.isRestoreBusy) return false
-    if (entry.targetId in _state.locallyRestoredIds || entry.rootObjectiveId in _state.locallyRestoredIds) {
-      return false
-    }
+    if (!auth.canMutate || _state.isRestoreBusy || entries.isEmpty()) return false
     val ready = _state.archiveState as? ArchiveSnapshotState.Ready ?: return false
-    val live = ready.entries.firstOrNull {
-      it.targetId == entry.targetId &&
-        it.rootObjectiveId == entry.rootObjectiveId &&
-        it.commodoreId == entry.commodoreId
-    } ?: return false
+    if (revision != null && (revision != ready.revision || revision != lastRevision)) return false
+    val byTarget = ready.entries.associateBy { it.targetId }
+    val ids = entries.mapTo(mutableSetOf()) { it.targetId }
+    if (ids.size != entries.size || entries.any {
+        !auth.ownsCommodore(it.commodoreId) || byTarget[it.targetId] != it ||
+          it.targetId in _state.locallyRestoredIds || it.rootObjectiveId in _state.locallyRestoredIds
+      }) return false
 
+    val live = entries.first()
     val gen = authorityGeneration
+    val visit = activeVisit
     updateState { it.copy(restoringTargetId = live.targetId) }
-
     return try {
-      val result = gateway.restoreEnsureActive(
-        commodoreId = live.commodoreId,
-        targetId = live.targetId,
-        rootObjectiveId = live.rootObjectiveId,
-      )
-      if (!isGenerationCurrent(gen)) return false
-      val currentAuth = _state.authority ?: return false
-      if (!currentAuth.ownsCommodore(live.commodoreId)) {
-        updateState { it.copy(restoringTargetId = null) }
+      val result = if (revision != null) {
+        gateway.restoreBatch(entries, revision)
+      } else {
+        gateway.restoreEnsureActive(live.commodoreId, live.targetId, live.rootObjectiveId).map { op ->
+          ids.addAll(op.restoredIds)
+          ids.add(op.rootObjectiveId)
+          ids.add(op.targetId)
+          Unit
+        }
+      }
+      if (!isGenerationCurrent(gen) || _state.authority?.canMutate != true) return false
+      if (result.isFailure) {
+        updateState { it.copy(latestToast = nextToast(ArchiveToastKind.RESTORE_FAILED)) }
+        if ((result.exceptionOrNull() as? ArchiveHttpFailure)?.status == 409) gateway.refreshArchiveSnapshot()
         return false
       }
 
-      if (result.isSuccess) {
-        val op = result.getOrThrow()
-        val hiddenIds = buildSet {
-          addAll(_state.locallyRestoredIds)
-          add(live.targetId)
-          add(live.rootObjectiveId)
-          add(op.targetId)
-          add(op.rootObjectiveId)
-          addAll(op.restoredIds)
-        }
-        val toast = nextToast(ArchiveToastKind.RESTORED)
-        updateState { current ->
-          current.copy(
-            locallyRestoredIds = hiddenIds,
-            latestToast = toast,
-            archiveBadgeCount = ArchiveSearchEngine.computeArchiveBadgeCount(
-              archiveState = current.archiveState,
-              locallyRestoredIds = hiddenIds,
-              canShowArchived = currentAuth.canReadSensitiveData,
-            ),
-          )
-        }
-        runCatching { gateway.refreshGeneralObjectives() }
-        if (isGenerationCurrent(gen)) {
-          runCatching { gateway.refreshArchiveSnapshot() }
-        }
-        true
-      } else {
-        val toast = nextToast(ArchiveToastKind.RESTORE_FAILED)
-        updateState { it.copy(latestToast = toast) }
-        false
+      val current = _state.archiveState as? ArchiveSnapshotState.Ready
+      // A newer socket snapshot can already contain a re-archive. Never mask it.
+      val hidden = if (current != null && current.revision > ready.revision) _state.locallyRestoredIds
+        else _state.locallyRestoredIds + ids
+      val keepRow = entries.size == 1 && visit != null && isVisitActive(visit) &&
+        (live.targetId in hidden || current?.entries?.none { it.targetId == live.targetId } == true)
+      updateState { state ->
+        state.copy(
+          locallyRestoredIds = hidden,
+          restoredRows = if (keepRow) state.restoredRows + live else state.restoredRows,
+          activeUndoReceipt = state.activeUndoReceipt?.takeUnless { it.targetId in ids },
+          latestToast = nextToast(ArchiveToastKind.RESTORED),
+          archiveBadgeCount = if (current == null) state.archiveBadgeCount else
+            ArchiveSearchEngine.computeArchiveBadgeCount(current, hidden, true),
+        )
       }
+      runCatching { gateway.refreshGeneralObjectives() }
+      if (isGenerationCurrent(gen)) runCatching { gateway.refreshArchiveSnapshot() }
+      true
     } finally {
-      if (gen == authorityGeneration) {
-        updateState { it.copy(restoringTargetId = null) }
-      }
+      if (gen == authorityGeneration) updateState { it.copy(restoringTargetId = null) }
     }
   }
 
@@ -478,6 +475,7 @@ class ArchiveSearchStateController(
       generation = authorityGeneration,
       returnTarget = effectiveTarget,
     )
+    updateState { it.copy(restoredRows = emptyList()) }
     activeVisit = token.takeIf { isGenerationCurrent(it.generation) }
     selectionLocked = false
     return token
@@ -489,6 +487,7 @@ class ArchiveSearchStateController(
   fun cancelVisit(token: ArchiveSearchVisitToken) {
     if (activeVisit === token) {
       activeVisit = null
+      updateState { it.copy(restoredRows = emptyList()) }
     }
   }
 
@@ -497,7 +496,7 @@ class ArchiveSearchStateController(
     callbacks: ArchiveSearchNavigationCallbacks,
   ): Boolean {
     if (!isVisitActive(token) || selectionLocked) return false
-    activeVisit = null
+    cancelVisit(token)
     callbacks.onClose(token.returnTarget)
     return true
   }
@@ -522,7 +521,7 @@ class ArchiveSearchStateController(
     if (visitToken != null && !isVisitActive(visitToken)) return false
     val liveMatch = currentTaskForces.firstOrNull { it.id == taskForceId } ?: return false
     selectionLocked = true
-    activeVisit = null
+    activeVisit?.let(::cancelVisit)
     callbacks.onClearReturnTarget()
     callbacks.onOpenTaskForce(liveMatch.id)
     return true
@@ -552,7 +551,7 @@ class ArchiveSearchStateController(
           ?: return false
         if (!auth.ownsCommodore(live.commodoreId)) return false
         selectionLocked = true
-        activeVisit = null
+        activeVisit?.let(::cancelVisit)
         callbacks.onClearReturnTarget()
         callbacks.onOpenCommodore(live.commodoreId, live.firstAvailableTheaterId)
         true
@@ -563,7 +562,7 @@ class ArchiveSearchStateController(
         } ?: return false
         if (!auth.ownsCommodore(live.commodoreId)) return false
         selectionLocked = true
-        activeVisit = null
+        activeVisit?.let(::cancelVisit)
         callbacks.onClearReturnTarget()
         callbacks.onOpenObjectiveConversation(live.commodoreId, live.objectiveId)
         true
@@ -576,7 +575,7 @@ class ArchiveSearchStateController(
         } ?: return false
         if (!auth.ownsCommodore(live.commodoreId)) return false
         selectionLocked = true
-        activeVisit = null
+        activeVisit?.let(::cancelVisit)
         callbacks.onClearReturnTarget()
         callbacks.onOpenFreshObjective(live.commodoreId, live.objectiveId)
         true

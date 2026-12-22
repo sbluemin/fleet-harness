@@ -13,6 +13,174 @@ enum ArchiveSearchPalette {
   static let doneAccent = FleetPalette.positive
 }
 
+struct ArchiveHomeActions {
+  let admiral: (() -> Void)?
+  let flow: () -> Void
+  let attention: (() -> Void)?
+  let objective: ((String, String) -> Void)?
+  let assembler: ArchiveSearchHomeAssembler
+
+  @MainActor
+  func open(_ target: ObjectiveTargetKey, visit: UUID?) {
+    guard let objective, let visit, let store = assembler.searchStore, store.visitID == visit,
+          store.accessContext.canReadAndAct, store.accessContext.ownsCommodore(target.commodoreId) else { return }
+    assembler.dismissOverlayForObjectiveOverlay()
+    objective(target.commodoreId, target.objectiveId)
+  }
+}
+
+extension EnvironmentValues {
+  @Entry var archiveSettings: SettingsSessionEnvironment? = nil
+  @Entry var archiveHomeActions: ArchiveHomeActions? = nil
+  @Entry var openLocalPalette: Binding<Bool>? = nil
+}
+
+private func highlighted(_ label: String, _ query: String) -> Text {
+  let tokens = PaletteMatch.tokens(query)
+  guard !tokens.isEmpty, let match = PaletteMatch.match(label, tokens: tokens, partial: true),
+        !match.indices.isEmpty else { return Text(label) }
+  var text = AttributedString(label)
+  for (offset, index) in text.characters.indices.enumerated() where match.indices.contains(offset) {
+    let next = text.characters.index(after: index)
+    text[index..<next].backgroundColor = FleetPalette.settingsAccent.opacity(0.22)
+    text[index..<next].inlinePresentationIntent = .stronglyEmphasized
+  }
+  return Text(text)
+}
+
+private struct PaletteShortcut: Identifiable {
+  let id: String
+  let label: String
+  let aliases: [String]
+  let icon: String
+  let run: @MainActor () -> Void
+
+  @MainActor
+  static func matches(
+    query: String, strings: ArchiveSearchStrings, settings: SettingsSessionEnvironment?,
+    home: ArchiveHomeActions?, visit: UUID?, close: @escaping () -> Void
+  ) -> [Self] {
+    let input = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let commandsOnly = input.hasPrefix(">")
+    let needle = commandsOnly ? String(input.dropFirst()) : input
+    let ko = strings.isKorean
+    let full = home?.assembler.searchStore.accessContext.canReadAndAct == true
+    var rows: [Self] = []
+    func add(_ id: String, _ korean: String, _ english: String, _ icon: String,
+             command: Bool = true, aliases: [String] = [], action: @escaping @MainActor () -> Void) {
+      guard !commandsOnly || command else { return }
+      rows.append(Self(id: id, label: ko ? korean : english, aliases: [ko ? english : korean] + aliases,
+                       icon: icon) {
+        if let home {
+          guard let visit, home.assembler.searchStore.visitID == visit,
+                home.assembler.searchStore.accessContext.canReadAndAct else { return }
+        }
+        close()
+        action()
+      })
+    }
+    if full, let home {
+      if let admiral = home.admiral {
+        add("admiral", "제독", "Admiral", "star", command: false, action: admiral)
+      }
+      add("open-command-board", "플로우 열기", "Open Flow", "square.stack",
+          aliases: ["전체 목표", "all objectives", "command board"], action: home.flow)
+      let departure = home.assembler.searchStore.pendingReturnDeparture ?? .home
+      add("open-archive", "보관함 열기", "Open Archive", "archivebox") {
+        _ = home.assembler.presentArchive(from: departure)
+      }
+      if let attention = home.attention {
+        add("attention", "확인 필요 열기", "Open Attention", "bell", action: attention)
+      }
+    }
+    if let settings {
+      let root = settings.rootCoordinator
+      let generation = root.sessionGeneration
+      if root.rootRegistered {
+        add("open-settings", "설정 열기", "Open Settings", "gearshape",
+            aliases: SettingsStrings.colorModeKeywords + SettingsStrings.fontScaleKeywords + ["기기 외관", "appearance"]) {
+          _ = root.openRoot(expectedGeneration: generation)
+        }
+        for section in root.availableSections where (full || section.id == "help") && section.handler.bodyProvider(for: .phone) != nil {
+          let action: @MainActor () -> Void = {
+            _ = root.openSection(section.id, expectedGeneration: generation)
+          }
+          let aliases = section.keywords + ["설정 \(section.title)", "Settings \(section.title)"]
+          switch section.id {
+          case "whatsnew":
+            add(section.id, "새 기능 보기", "What's New", "sparkles", aliases: aliases + [section.title], action: action)
+          case "quota:usage":
+            add(section.id, "사용량 열기", "Open Usage", "chart.bar", aliases: aliases, action: action)
+          case "commodore:models":
+            add(section.id, "모델 열기", "Open Models", "cpu", aliases: aliases, action: action)
+          default:
+            add(section.id, section.title, section.title, "gearshape", command: false, aliases: aliases, action: action)
+          }
+        }
+      }
+      for (mode, name) in [(SettingsColorMode.dark, "다크"), (.light, "라이트"), (.system, "시스템")] {
+        add("theme-" + mode.rawValue, "테마: " + name, "Switch theme: " + mode.rawValue.capitalized, "circle.lefthalf.filled") {
+          guard generation == root.sessionGeneration else { return }
+          settings.appearanceStore.setColorMode(mode)
+        }
+      }
+    }
+    return PaletteMatch.ranked(rows, query: needle, aliases: true) { [$0.label] + $0.aliases }
+  }
+}
+
+private struct ShortcutRows: View {
+  let rows: [PaletteShortcut]
+  let query: String
+
+  var body: some View {
+    ForEach(rows) { row in
+      Button(action: row.run) {
+        HStack(spacing: 14) {
+          Image(systemName: row.icon).frame(width: 32)
+          highlighted(row.label, query.trimmingCharacters(in: CharacterSet(charactersIn: "> ")))
+            .font(.body.weight(.medium))
+          Spacer()
+          Image(systemName: "chevron.right").font(.caption).foregroundStyle(FleetPalette.secondary)
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("paletteShortcut_\(row.id)")
+    }
+  }
+}
+
+/// Monitoring logins do not own a board or authenticated archive transport.
+struct LocalSettingsPalette: View {
+  let settings: SettingsSessionEnvironment
+  let close: () -> Void
+  @State private var query = ""
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    let strings = ArchiveSearchStrings.current
+    let rows = PaletteShortcut.matches(query: query, strings: strings, settings: settings, home: nil, visit: nil, close: close)
+    ZStack(alignment: .bottom) {
+      ArchiveSearchPalette.canvas.ignoresSafeArea()
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          ShortcutRows(rows: rows, query: query)
+          if rows.isEmpty { Text(strings.globalSearchEmpty).padding() }
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 96)
+      }
+      ArchiveSearchBottomDock(query: $query, placeholder: strings.isKorean ? "설정 검색" : "Search settings",
+                              ariaLabel: strings.globalSearchAria, clearLabel: strings.clearLabel,
+                              closeLabel: strings.closeLabel, showCloseButton: true, isFocused: $focused, onClose: close)
+    }
+    .onAppear { focused = true }
+  }
+}
+
 // MARK: - Global Search Screen
 
 struct GlobalSearchView: View {
@@ -20,6 +188,8 @@ struct GlobalSearchView: View {
   let embedded: Bool
   let autoFocusOnAppear: Bool
 
+  @Environment(\.archiveSettings) private var settings
+  @Environment(\.archiveHomeActions) private var home
   @FocusState private var isSearchFocused: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -44,6 +214,12 @@ struct GlobalSearchView: View {
         let visitID = store.visitID
         let tfGen = store.taskForceDirectoryGeneration
         let tfVisit = store.taskForceDirectoryVisitToken
+        let extra = store.supplementalResults
+        let commandMode = store.searchKey.query.hasPrefix(">")
+        let shortcuts = store.globalFilter == .all || commandMode
+          ? PaletteShortcut.matches(query: store.globalQuery, strings: strings, settings: settings, home: home, visit: visitID) {
+              home?.assembler.dismissOverlayForObjectiveOverlay()
+            } : []
 
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 12) {
@@ -51,7 +227,10 @@ struct GlobalSearchView: View {
               recentSection(results.recentCards, generation: generation, visitID: visitID)
             }
 
-            filterBar
+            if !commandMode { filterBar }
+            if !shortcuts.isEmpty && !store.searchKey.query.isEmpty {
+              ShortcutRows(rows: shortcuts, query: store.globalQuery)
+            }
 
             if !results.commodores.isEmpty || !results.taskForces.isEmpty {
               sectionHeader(strings.filterLabel(.commodore))
@@ -75,11 +254,43 @@ struct GlobalSearchView: View {
 
             if !results.archivedEntries.isEmpty {
               sectionHeader(strings.filterLabel(.archived))
-              ArchiveRowsView(entries: results.archivedEntries, store: store, generation: generation, visitID: visitID)
+              ArchiveRowsView(entries: results.archivedEntries, store: store, generation: generation, visitID: visitID, query: store.globalQuery)
                 .padding(.horizontal, 16)
             }
 
-            if !results.hasAnyResults {
+            if store.searchKey.query.isEmpty {
+              ShortcutRows(rows: shortcuts, query: store.globalQuery)
+            }
+            if !extra.isEmpty {
+              sectionHeader(strings.isKorean ? "추가 목표" : "More objectives")
+              ForEach(extra) { row in
+                Button {
+                  guard visitID == store.visitID, store.supplementalResults.contains(row) else { return }
+                  if row.archived && row.done {
+                    home?.assembler.coordinator.openArchivedFinishedReadOnly(
+                      commodoreId: row.id.commodoreId, objectiveId: row.id.objectiveId)
+                  } else {
+                    home?.open(row.id, visit: visitID)
+                  }
+                } label: {
+                  VStack(alignment: .leading, spacing: 4) {
+                    highlighted(row.title, store.globalQuery).font(.body.weight(.semibold))
+                    let name = store.data.commodores.first { $0.id == row.id.commodoreId }?.displayName
+                    let status = row.archived ? strings.filterLabel(.archived) : strings.faceLabel(row.done ? .done : .idle)
+                    Text([name, status].compactMap { $0 }.joined(separator: " · "))
+                      .font(.caption).foregroundStyle(FleetPalette.secondary)
+                  }
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.horizontal, 16)
+                  .padding(.vertical, 8)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+              }
+            }
+            if store.globalFilter == .archived && !commandMode && store.data.archiveLoadState != .loaded {
+              ArchiveLoadFeedback(store: store)
+            } else if !results.hasAnyResults && extra.isEmpty && shortcuts.isEmpty {
               Text(strings.globalSearchEmpty)
                 .font(.subheadline)
                 .foregroundStyle(FleetPalette.secondary)
@@ -119,6 +330,7 @@ struct GlobalSearchView: View {
       }
       Task { await store.refreshArchive() }
     }
+    .task(id: store.searchKey) { [key = store.searchKey] in await store.loadSupplementalResults(key) }
     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.globalFilter)
     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.toast?.id)
   }
@@ -219,7 +431,7 @@ struct GlobalSearchView: View {
   }
 
   private func commodoreRow(_ commodore: ArchiveSearchCommodoreInput, generation: UInt64, visitID: UUID?) -> some View {
-    let subtitle = commodore.previewText
+    let subtitle = (store.searchKey.query.isEmpty ? commodore.previewText : nil)
       ?? (commodore.theaters.isEmpty
         ? strings.noMessageFallback
         : commodore.theaters.map(\.label).joined(separator: " · "))
@@ -240,14 +452,14 @@ struct GlobalSearchView: View {
         )
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
-            Text(commodore.displayName)
+            highlighted(commodore.displayName, store.globalQuery)
               .font(.body.weight(.semibold))
               .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
             Spacer(minLength: 4)
             kindPill(strings.commodoreBadge)
           }
-          Text(subtitle)
+          highlighted(subtitle, store.globalQuery)
             .font(.subheadline)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
@@ -261,7 +473,7 @@ struct GlobalSearchView: View {
   }
 
   private func taskForceRow(_ taskForce: ArchiveSearchTaskForceInput, generation: UInt64, visitID: UUID?, tfGen: UUID?, tfVisit: UUID?) -> some View {
-    let subtitle = taskForce.previewText ?? taskForce.topic ?? strings.noMessageFallback
+    let subtitle = (store.searchKey.query.isEmpty ? taskForce.previewText : nil) ?? taskForce.topic ?? strings.noMessageFallback
 
     return Button {
       store.selectTaskForce(
@@ -278,14 +490,14 @@ struct GlobalSearchView: View {
         TaskForceAvatarStackView(memberBaseIds: taskForce.memberAvatarBaseIds)
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
-            Text(taskForce.name)
+            highlighted(taskForce.name, store.globalQuery)
               .font(.body.weight(.semibold))
               .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
             Spacer(minLength: 4)
             kindPill(strings.taskForceBadge)
           }
-          Text(subtitle)
+          highlighted(subtitle, store.globalQuery)
             .font(.subheadline)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
@@ -299,8 +511,7 @@ struct GlobalSearchView: View {
   }
 
   private func conversationRow(_ conversation: ArchiveSearchConversationInput, generation: UInt64, visitID: UUID?) -> some View {
-    let ownerOrTheater = conversation.ownerDisplayName ?? conversation.theaterLabel
-    let subtitle = [ownerOrTheater, strings.faceLabel(conversation.face)]
+    let subtitle = [conversation.ownerDisplayName, conversation.theaterLabel, strings.faceLabel(conversation.face)]
       .compactMap { $0 }
       .filter { !$0.isEmpty }
       .joined(separator: " · ")
@@ -327,14 +538,14 @@ struct GlobalSearchView: View {
         )
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
-            Text(conversation.title)
+            highlighted(conversation.title, store.globalQuery)
               .font(.body.weight(.semibold))
               .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
             Spacer(minLength: 4)
             kindPill(conversation.isCluster ? strings.clusterBadge : strings.conversationBadge)
           }
-          Text(subtitle)
+          highlighted(subtitle, store.globalQuery)
             .font(.subheadline)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
@@ -375,14 +586,14 @@ struct GlobalSearchView: View {
         )
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
-            Text(cluster.title)
+            highlighted(cluster.title, store.globalQuery)
               .font(.body.weight(.semibold))
               .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
             Spacer(minLength: 4)
             kindPill(strings.freshBadge)
           }
-          Text(subtitle)
+          highlighted(subtitle, store.globalQuery)
             .font(.subheadline)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
@@ -411,6 +622,10 @@ struct ArchiveListView: View {
   @ObservedObject var store: ArchiveSearchStore
   let embedded: Bool
   let onOpenSearch: (() -> Void)?
+  @State private var ownerID: String?
+  @State private var age: ArchiveAge = .all
+  @State private var selecting = false
+  @State private var selected: Set<String> = []
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -438,7 +653,10 @@ struct ArchiveListView: View {
           } else {
             ScrollView {
               VStack(alignment: .leading, spacing: 14) {
-                contentBody
+                archiveControls
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                  archiveGroups(now: context.date)
+                }
                 Text(strings.archivePhoneOnlyNote)
                   .font(.footnote)
                   .foregroundStyle(FleetPalette.secondary)
@@ -457,6 +675,18 @@ struct ArchiveListView: View {
           .padding(.horizontal, 16)
           .padding(.bottom, 14)
       }
+    }
+    .task { await store.loadRetention() }
+    .onChange(of: store.data.archiveSnapshot?.revision) { _, _ in selected.removeAll() }
+    .onChange(of: ownerID) { _, _ in selected.removeAll() }
+    .onChange(of: age) { _, _ in selected.removeAll() }
+    .onChange(of: store.isArchiveSearchOpen) { _, _ in
+      selecting = false
+      selected.removeAll()
+    }
+    .onChange(of: store.retention) { _, retention in
+      if case .days = retention { return }
+      if age == .expiring { age = .all }
     }
     .onAppear {
       Task { await store.refreshArchive() }
@@ -481,7 +711,7 @@ struct ArchiveListView: View {
 
       Spacer(minLength: 8)
 
-      Text(strings.archiveTitle)
+      Text("\(strings.archiveTitle) · \(store.archiveBadgeCount)")
         .font(.headline.weight(.bold))
 
       Spacer(minLength: 8)
@@ -508,47 +738,125 @@ struct ArchiveListView: View {
     .padding(.vertical, 8)
   }
 
-  @ViewBuilder
-  private var contentBody: some View {
-    let entries = store.visibleArchiveEntries
-    if !entries.isEmpty {
-      ArchiveRowsView(entries: entries, store: store, generation: store.interactionGeneration, visitID: store.visitID)
-        .padding(.horizontal, 16)
-    } else {
-      switch store.data.archiveLoadState {
-      case .loading:
-        HStack(spacing: 10) {
-          ProgressView()
-          Text(strings.loadingLabel)
-            .font(.subheadline)
-            .foregroundStyle(FleetPalette.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
+  private var retentionLabel: String {
+    let ko = strings.isKorean
+    switch store.retention {
+    case .unknown: return ko ? "자동 정리 설정을 확인할 수 없어요." : "Auto-cleanup status unavailable."
+    case .loading: return strings.loadingLabel
+    case .off: return ko ? "자동 정리 꺼짐" : "Auto-cleanup off"
+    case .days(let days): return ko ? "보관 후 \(days)일 뒤 자동 정리" : "Auto-cleanup after \(days) days"
+    }
+  }
 
-      case .failed:
-        VStack(spacing: 12) {
-          Text(strings.archiveLoadFailed)
-            .font(.subheadline)
-            .foregroundStyle(FleetPalette.secondary)
-          Button(strings.retryLabel) {
-            Task { await store.refreshArchive() }
+  private var archiveControls: some View {
+    let ko = strings.isKorean
+    let visit = store.visitID
+    let revision = store.data.archiveSnapshot?.revision
+    return VStack(alignment: .leading, spacing: 10) {
+      Text(retentionLabel + (store.retention == .loading ? "" : (ko ? " · 데스크톱에서 변경" : " · Change on desktop")))
+        .font(.footnote).foregroundStyle(FleetPalette.secondary)
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          Picker(ko ? "사령관" : "Commodore", selection: $ownerID) {
+            Text(ko ? "전체 사령관" : "All commodores").tag(String?.none)
+            ForEach(store.data.commodores) { owner in
+              Text(owner.displayName).tag(Optional(owner.id))
+            }
           }
-          .buttonStyle(.bordered)
-          .accessibilityIdentifier("archiveRetryButton")
+          Picker(ko ? "보관 기간" : "Age", selection: $age) {
+            Text(strings.filterLabel(.all)).tag(ArchiveAge.all)
+            Text(ko ? "30일 이상" : "30+ days").tag(ArchiveAge.old)
+            if case .days = store.retention {
+              Text(ko ? "곧 만료" : "Expiring soon").tag(ArchiveAge.expiring)
+            }
+          }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
+        .pickerStyle(.menu)
+        .tint(FleetPalette.text)
+      }
+      if store.accessContext.canReadAndAct && (store.archiveBadgeCount > 0 || selecting) {
+        HStack {
+          Button(selecting ? (ko ? "취소" : "Cancel") : (ko ? "선택" : "Select")) {
+            selecting.toggle()
+            selected.removeAll()
+          }
+          if selecting {
+            let ids = selected
+            Button("\(strings.archiveRestoreButton) · \(ids.count)") {
+              guard let revision else { return }
+              Task {
+                if await store.restoreBatch(ids: ids, revision: revision, visit: visit), visit == store.visitID {
+                  selected.removeAll()
+                  selecting = false
+                }
+              }
+            }
+            .disabled(ids.isEmpty || revision == nil)
+            .accessibilityIdentifier("archiveRestoreSelected")
+          }
+        }
+        .buttonStyle(.bordered)
+        .disabled(store.isRestoreBusy)
+      }
+    }
+    .padding(.horizontal, 16)
+  }
 
-      case .idle, .loaded:
-        Text(strings.archiveEmpty)
+  @ViewBuilder
+  private func archiveGroups(now: Date) -> some View {
+    let rows = store.archiveRows.filter {
+      (ownerID == nil || $0.commodoreId == ownerID) && age.includes($0, retention: store.retention, now: now)
+    }
+    let groups = Dictionary(grouping: rows, by: \.commodoreId)
+    let owners = store.data.commodores.filter { groups[$0.id] != nil }
+    VStack(alignment: .leading, spacing: 14) {
+      if store.data.archiveLoadState != .loaded {
+        ArchiveLoadFeedback(store: store)
+      } else if rows.isEmpty {
+        Text(ownerID == nil && age == .all ? strings.archiveEmpty : strings.archiveSearchEmpty)
           .font(.subheadline)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity)
           .padding(.vertical, 40)
           .accessibilityIdentifier("archiveEmpty")
       }
+      ForEach(owners) { owner in
+        let items = groups[owner.id] ?? []
+        let count = items.filter { store.restoredRows[$0.id] == nil }.count
+        Text("\(owner.displayName) · \(count)").font(.headline)
+        ArchiveRowsView(entries: items, store: store, generation: store.interactionGeneration,
+                        visitID: store.visitID, selection: selecting ? $selected : nil)
+      }
     }
+    .padding(.horizontal, 16)
+  }
+}
+
+private struct ArchiveLoadFeedback: View {
+  @ObservedObject var store: ArchiveSearchStore
+
+  var body: some View {
+    VStack(spacing: 12) {
+      switch store.data.archiveLoadState {
+      case .idle, .loading:
+        ProgressView(store.strings.loadingLabel)
+      case .failed(let error):
+        switch error {
+        case .forbidden, .unauthorized, .monitoringBlocked:
+          ArchiveSearchBlockedView(message: store.strings.blockMessage(error == .unauthorized ? .unauthorized : .forbidden))
+        default:
+          Text(store.strings.archiveLoadFailed)
+          Button(store.strings.retryLabel) { Task { await store.refreshArchive() } }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("archiveRetryButton")
+        }
+      case .loaded: EmptyView()
+      }
+    }
+    .font(.subheadline)
+    .foregroundStyle(FleetPalette.secondary)
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, 28)
   }
 }
 
@@ -583,7 +891,9 @@ struct ArchiveInSearchView: View {
               .font(.title3.weight(.bold))
               .padding(.horizontal, 18)
 
-            if entries.isEmpty {
+            if entries.isEmpty && store.data.archiveLoadState != .loaded {
+              ArchiveLoadFeedback(store: store)
+            } else if entries.isEmpty {
               Text(strings.archiveSearchEmpty)
                 .font(.subheadline)
                 .foregroundStyle(FleetPalette.secondary)
@@ -591,7 +901,7 @@ struct ArchiveInSearchView: View {
                 .padding(.vertical, 40)
                 .accessibilityIdentifier("archiveSearchEmpty")
             } else {
-              ArchiveRowsView(entries: entries, store: store, generation: store.interactionGeneration, visitID: store.visitID)
+              ArchiveRowsView(entries: entries, store: store, generation: store.interactionGeneration, visitID: store.visitID, query: store.archiveQuery)
                 .padding(.horizontal, 16)
             }
           }
@@ -636,93 +946,89 @@ struct ArchiveRowsView: View {
   @ObservedObject var store: ArchiveSearchStore
   let generation: UInt64
   var visitID: UUID? = nil
+  var query: String = ""
+  var selection: Binding<Set<String>>? = nil
 
+  @Environment(\.archiveHomeActions) private var home
   private var strings: ArchiveSearchStrings { store.strings }
 
   var body: some View {
-    VStack(spacing: 8) {
+    LazyVStack(spacing: 8) {
       ForEach(entries) { entry in
-        let isThisRestoring = store.restoringTargetId == entry.targetId
-        let owner = store.data.commodores.first { $0.commodoreId == entry.commodoreId }
-        let meta = [
-          entry.theaterLabel,
-          entry.archivedAtMs.map { strings.archivedWhen(epochMs: $0) }
-        ]
-        .compactMap { $0 }
-        .filter { !$0.isEmpty }
-        .joined(separator: " · ")
-
-        HStack(spacing: 12) {
-          MongleAvatarView(
-            input: MongleAvatarInput(
-              baseId: entry.avatarBaseId,
-              tone: entry.avatarTone,
-              role: "commander",
-              state: "ended",
-              activity: nil,
-              size: 32
-            )
-          )
-
-          VStack(alignment: .leading, spacing: 3) {
-            Text(entry.title)
-              .font(.body.weight(.medium))
-              .foregroundStyle(FleetPalette.text)
-              .lineLimit(2)
-            if let owner {
-              HStack(spacing: 4) {
-                MongleAvatarView(input: MongleAvatarInput(
-                  baseId: owner.avatarBaseId, tone: owner.avatarTone, role: "commodore",
-                  state: "idle", activity: nil, size: 18
-                ))
-                .accessibilityHidden(true)
-                Text(owner.displayName)
-                  .font(.caption.weight(.medium))
-                  .foregroundStyle(FleetPalette.secondary)
-              }
-            }
-            if !meta.isEmpty {
-              Text(meta)
-                .font(.caption)
-                .foregroundStyle(FleetPalette.secondary)
+        let owner = store.data.commodores.first { $0.id == entry.commodoreId }
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(alignment: .top, spacing: 10) {
+            MongleAvatarView(input: MongleAvatarInput(
+              baseId: entry.avatarBaseId, tone: entry.avatarTone, role: "commander", state: "ended", activity: nil, size: 32
+            ))
+            VStack(alignment: .leading, spacing: 4) {
+              highlighted(entry.title, query)
+                .font(.body.weight(.medium))
+                .foregroundStyle(FleetPalette.text)
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
-            }
-          }
-
-          Spacer(minLength: 8)
-
-          Button {
-            Task { await store.restore(entry: entry, expectedGeneration: generation, expectedVisitID: visitID, requireVisit: true) }
-          } label: {
-            HStack(spacing: 5) {
-              if isThisRestoring {
-                ProgressView()
-                  .controlSize(.small)
-              } else {
-                Image(systemName: "arrow.uturn.backward")
-                  .font(.caption.weight(.semibold))
+              if let owner {
+                highlighted(owner.displayName, query).font(.caption.weight(.medium))
               }
-              Text(isThisRestoring ? strings.archiveRestoringLabel : strings.archiveRestoreButton)
-                .font(.subheadline.weight(.medium))
+              if let date = entry.archivedAtMs {
+                Text(strings.archivedWhen(epochMs: date)).font(.caption)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 40)
-            .background(ArchiveSearchPalette.chipFill, in: Capsule())
-            .overlay(Capsule().strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1))
+            .foregroundStyle(FleetPalette.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let selection, store.accessContext.canReadAndAct, store.restoredRows[entry.id] == nil {
+              let checked = selection.wrappedValue.contains(entry.id)
+              Button {
+                if checked { selection.wrappedValue.remove(entry.id) }
+                else { selection.wrappedValue.insert(entry.id) }
+              } label: {
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                  .font(.title2).frame(width: 44, height: 44)
+              }
+              .accessibilityLabel(entry.title)
+              .accessibilityAddTraits(checked ? .isSelected : [])
+              .disabled(store.isRestoreBusy)
+            }
           }
-          .buttonStyle(.plain)
-          .disabled(store.isRestoreBusy)
-          .opacity(store.isRestoreBusy && !isThisRestoring ? 0.5 : 1.0)
-          .accessibilityIdentifier("archiveRestore_\(entry.targetId)")
+          if store.accessContext.canReadAndAct {
+            actions(entry).frame(maxWidth: .infinity, alignment: .trailing)
+          }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .background(ArchiveSearchPalette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1))
       }
+    }
+  }
+
+  @ViewBuilder
+  private func actions(_ entry: ArchiveEntryInput) -> some View {
+    if store.restoredRows[entry.id] == entry, let owner = entry.commodoreId {
+      HStack {
+        Text(strings.isKorean ? "복원됨" : "Restored").font(.subheadline).foregroundStyle(FleetPalette.positive)
+        Button(strings.isKorean ? "열기" : "Open") {
+          guard store.restoredRows[entry.id] == entry else { return }
+          home?.open(ObjectiveTargetKey(commodoreId: owner, objectiveId: entry.rootObjectiveId), visit: visitID)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("archiveOpen_\(entry.id)")
+      }
+    } else if selection == nil {
+      Button {
+        Task { await store.restore(entry: entry, expectedGeneration: generation, expectedVisitID: visitID, requireVisit: true) }
+      } label: {
+        if store.restoringTargetId == entry.targetId {
+          ProgressView().controlSize(.small)
+        } else {
+          Label(strings.archiveRestoreButton, systemImage: "arrow.uturn.backward")
+            .font(.subheadline.weight(.medium))
+        }
+      }
+      .buttonStyle(.bordered)
+      .disabled(store.isRestoreBusy)
+      .accessibilityIdentifier("archiveRestore_\(entry.targetId)")
     }
   }
 }
@@ -864,7 +1170,7 @@ struct ArchiveToastBanner: View {
 
       Spacer(minLength: 8)
 
-      if case .archivedWithUndo(let receipt) = toast.kind {
+      if case .archivedWithUndo(let receipt) = toast.kind, store.accessContext.canReadAndAct {
         let generation = store.interactionGeneration
         Button(strings.undoLabel) {
           Task {
@@ -877,6 +1183,7 @@ struct ArchiveToastBanner: View {
           }
         }
         .font(.subheadline.weight(.semibold))
+        .disabled(store.isRestoreBusy)
         .accessibilityIdentifier("archiveToastUndo")
 
         Button(strings.archiveTitle) {
@@ -905,6 +1212,7 @@ struct ArchiveToastBanner: View {
   private var messageText: String {
     switch toast.kind {
     case .restored: return strings.toastRestored
+    case .noLongerArchived: return strings.isKorean ? "보관함에서 사라진 항목이에요." : "This item is no longer archived."
     case .restoreFailed: return strings.toastRestoreFailed
     case .archivedWithUndo(let receipt): return strings.toastArchived(title: receipt.title)
     case .standaloneArchived(let title): return strings.toastArchived(title: title)

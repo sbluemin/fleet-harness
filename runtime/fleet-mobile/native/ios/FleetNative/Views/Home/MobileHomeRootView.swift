@@ -436,6 +436,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @Environment(\.fleetAppLightMotion) private var appLightMotion
   private var reduceMotion: Bool { systemReduceMotion || appLightMotion }
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.openLocalPalette) private var openLocalPalette
+  @Environment(\.moreWindowFocused) private var moreWindowFocused
 
   // Pre-keyboard safe area size used for split layout decisions.
   @State private var safeWindowSize: CGSize = .zero
@@ -995,6 +997,11 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           isPresented: $isArchiveSearchPresented
         )
         .padding(.leading, splitListWidth.map { $0 + 1 } ?? 0)
+        .environment(\.archiveHomeActions, ArchiveHomeActions(
+          admiral: showAdmiralActive ? openAdmiralConversation : nil,
+          flow: { openAllObjectives() }, attention: hasLiveAttention ? showHomeList : nil,
+          objective: onOpenObjective, assembler: archiveSearchAssembler
+        ))
         .zIndex(37)
       }
 
@@ -1436,6 +1443,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         },
         onRetryTaskForces: { taskForce.retry() },
         onDismissTaskForceUnavailable: { taskForce.dismissUnavailable() },
+        onOpenSearch: homeSearchAction,
         onOpenCreate: canCreateHomeEntity ? { openCreateSheet() } : nil,
         admiralEnabled: showAdmiralActive,
         admiralStore: admiralStore,
@@ -1488,13 +1496,28 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   private var moreHeader: some View {
     let isKorean = (morePorts?.display.language ?? MoreStrings.current.language) == .ko
+    let snapshot = moreCoordinator.input
     let global = moreCoordinator.phoneProjection.canOpenSearch
+    let unified = global || openLocalPalette != nil
     let rosterLabel = isKorean ? "사령관 검색" : "Search Commodores"
     return HStack(spacing: 4) {
       MobileHomeConsolePill(console: console, compact: true, action: { selectFromRail(openConsoleManager) })
       Button {
+        guard currentMoreSessionScope.isValidSession,
+              snapshot.interactionEpoch == moreCoordinator.input.interactionEpoch else { return }
+        // Switching between split visits uses the rail's own lifecycle. Dismissing
+        // Archive first would send its Back notification to the new search visit.
+        if global, isSplit, objectiveRouter.route == nil,
+           let card = moreCoordinator.splitProjection.cards.first(where: { $0.key == MoreKeys.search }) {
+          moreCoordinator.selectSplitCard(card, capturedAt: snapshot)
+          return
+        }
         selectFromRail {
-          if !global || !moreCoordinator.tapPhoneBottomSearch() {
+          if global {
+            moreCoordinator.tapPhoneBottomSearch(capturedAt: snapshot)
+          } else if let openLocalPalette {
+            openLocalPalette.wrappedValue = true
+          } else {
             openSearchFromTrigger(.moreSearch)
           }
         }
@@ -1505,12 +1528,12 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           .frame(width: 44, height: 44)
       }
       .contextMenu {
-        if global {
+        if unified {
           Button(rosterLabel) { selectFromRail { openSearchFromTrigger(.moreSearch) } }
         }
       }
-      .accessibilityLabel(global ? (isKorean ? "전체 검색" : "Global search") : rosterLabel)
-      .accessibilityHint(global ? (isKorean ? "길게 눌러 사령관 검색" : "Hold to search Commodores") : "")
+      .accessibilityLabel(unified ? (isKorean ? "전체 검색" : "Search") : rosterLabel)
+      .accessibilityHint(unified ? (isKorean ? "길게 눌러 사령관 검색" : "Hold to search Commodores") : "")
       .accessibilityFocused($accessibilityFocus, equals: .moreSearch)
       Button { Task { await onRefresh() } } label: {
         Image(systemName: "arrow.clockwise")
@@ -2057,6 +2080,13 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     store.openDrawer()
   }
 
+  private var homeSearchAction: (() -> Void)? {
+    guard isScopeAligned, session.isValid, console.status == .connected else { return nil }
+    if session.accessGrade == .monitoring { return openLocalPalette.map { binding in { binding.wrappedValue = true } } }
+    guard effectiveArchiveSearchStore != nil else { return nil }
+    return { _ = liveArchiveSearchAssembler?.presentGlobalSearch(from: .home) }
+  }
+
   private func openSearchFromTrigger(_ trigger: MobileHomeAccessibilityTarget) {
     focusCoordinator.captureReturnTarget(trigger)
     store.openSearch()
@@ -2573,14 +2603,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   }
 
   private struct MoreSyncKey: Equatable {
-    let consoleId: String
-    let accountKey: String
-    let sessionGeneration: UInt64
-    let isConnected: Bool
-    let accessGrade: MoreAccessGrade?
-    let commodoreId: String?
-    let theaterId: String?
+    let scope: MoreSessionScope
     let registrationSignature: MoreRegistrationSignature
+    let settingsSections: [MoreSettingsSectionRegistration]
     let language: MoreLanguage
     let lightMotion: Bool
     let attentionCount: Int?
@@ -2633,8 +2658,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         && isRosterVerified
         && session.isValid
         && console.status == .connected
-        && scenePhase == .active
-        && !store.isApprovalPanelOpen
+        && !store.isApprovalPanelOpen,
+      isForeground: scenePhase == .active,
+      hasWindowFocus: moreWindowFocused
     )
   }
 
@@ -2659,14 +2685,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     let scope = currentMoreSessionScope
     let effectiveAttention = resolvedMoreAttentionEntry
     return MoreSyncKey(
-      consoleId: scope.consoleId,
-      accountKey: scope.accountKey,
-      sessionGeneration: scope.sessionGeneration,
-      isConnected: scope.isConnected,
-      accessGrade: scope.accessGrade,
-      commodoreId: scope.commodoreId,
-      theaterId: scope.theaterId,
+      scope: scope,
       registrationSignature: currentMoreRegistrationSignature,
+      settingsSections: morePorts?.settings?.sections ?? [],
       language: morePorts?.display.language ?? MoreStrings.current.language,
       lightMotion: morePorts?.display.lightMotion ?? false,
       attentionCount: effectiveAttention?.count,
@@ -2755,8 +2776,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         visitGeneration: generation
       )
     }
-    settingsHomeBridge.returnToSplitMenu = {
-      openDrawerFromTrigger(.menuButton)
+    settingsHomeBridge.returnToSplitMenu = { [weak moreCoordinator] in
+      moreCoordinator?.handleSplitSettingsBack()
     }
   }
 

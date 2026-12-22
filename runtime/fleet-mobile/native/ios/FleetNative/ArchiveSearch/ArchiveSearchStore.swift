@@ -7,6 +7,11 @@ final class ArchiveSearchStore: ObservableObject {
   @Published var globalQuery: String = ""
   @Published var globalFilter: GlobalSearchFilter = .all
   @Published var archiveQuery: String = ""
+  @Published private(set) var retention: ArchiveRetention = .unknown
+  @Published private(set) var restoredRows: [String: ArchiveEntryInput] = [:]
+  @Published private var remote: [PaletteObjective] = []
+  private var remoteKey: SearchKey?
+  private var surfaceID = UUID()
 
   /// Single restore lock shared across Archive, Global Search, and Archive-in-Search.
   @Published private(set) var restoringTargetId: String?
@@ -50,18 +55,103 @@ final class ArchiveSearchStore: ObservableObject {
     receiptExpiryTask?.cancel()
   }
 
+  // MARK: - Supplemental requests
+
+  struct SearchKey: Equatable {
+    let visit: UUID?
+    let query: String
+    let owners: Set<String>
+  }
+
+  var searchKey: SearchKey {
+    SearchKey(visit: visitID, query: globalQuery.trimmingCharacters(in: .whitespacesAndNewlines),
+              owners: accessContext.validCommodoreIds)
+  }
+
+  /// Local results stay independent. Publish each owner's additional hits as they arrive.
+  func loadSupplementalResults(_ key: SearchKey) async {
+    guard key == searchKey else { return }
+    remoteKey = key
+    remote = []
+    guard let search = callbacks.onSearch, accessContext.canReadAndAct, key.visit != nil,
+          (1...200).contains(key.query.utf16.count), !key.query.hasPrefix(">") else { return }
+    let scope = accessContext.scope
+    let language = strings.isKorean ? "ko" : "en"
+    do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+    guard key == searchKey, accessContext.canReadAndAct else { return }
+    await withTaskGroup(of: [PaletteObjective].self) { group in
+      var owners = key.owners.sorted().makeIterator()
+      func submitNext() {
+        guard let owner = owners.next() else { return }
+        group.addTask {
+          guard !Task.isCancelled else { return [] }
+          return (try? await search(owner, key.query, language, scope)) ?? []
+        }
+      }
+      for _ in 0..<min(4, key.owners.count) { submitNext() }
+      for await hits in group {
+        guard !Task.isCancelled, key == searchKey, accessContext.canReadAndAct else {
+          group.cancelAll()
+          return
+        }
+        if !hits.isEmpty { remote += hits }
+        submitNext()
+      }
+    }
+  }
+
+  var supplementalResults: [PaletteObjective] {
+    guard accessContext.canReadAndAct, remoteKey == searchKey, !remote.isEmpty,
+          globalFilter != .commodore else { return [] }
+    var seen = Set(data.conversations.map { ObjectiveTargetKey(commodoreId: $0.commodoreId, objectiveId: $0.id) })
+    for row in data.freshClusters where row.isEligibleFreshCluster {
+      seen.insert(ObjectiveTargetKey(commodoreId: row.commodoreId, objectiveId: row.id))
+    }
+    for row in data.archiveSnapshot?.entries ?? [] {
+      if let owner = row.commodoreId { seen.insert(ObjectiveTargetKey(commodoreId: owner, objectiveId: row.id)) }
+    }
+    return remote.filter {
+      accessContext.ownsCommodore($0.id.commodoreId) && restoredRows[$0.id.objectiveId] == nil &&
+        (globalFilter == .all || $0.archived == (globalFilter == .archived)) && seen.insert($0.id).inserted
+    }
+  }
+
+  func loadRetention() async {
+    guard accessContext.canReadAndAct, let read = callbacks.onRetention else { return }
+    let surface = surfaceID
+    retention = .loading
+    let value = try? await read(accessContext.scope)
+    guard !Task.isCancelled, surfaceID == surface, accessContext.canReadAndAct else { return }
+    retention = value ?? .unknown
+  }
+
+  func notifyMissingArchive() {
+    toast = ArchiveToastMessage(kind: .noLongerArchived)
+  }
+
   // MARK: - Derived Read Models
 
   var blockReason: ArchiveSearchBlockReason? { accessContext.blockReason }
   var isRestoreBusy: Bool { restoringTargetId != nil }
   var hasActiveVisit: Bool { visitID != nil }
 
+  /// Restored rows belong to the current screen only. Never put them back into
+  /// the server snapshot used to authorize a restore or compute the badge.
+  private var presentedData: ArchiveSearchDataInput {
+    guard !restoredRows.isEmpty else { return data }
+    var presented = data
+    let snapshot = data.archiveSnapshot
+    let entries = (snapshot?.entries ?? []).filter { restoredRows[$0.id] == nil } + restoredRows.values
+    presented.archiveSnapshot = ArchiveSnapshotInput(revision: snapshot?.revision ?? -1, total: entries.count, entries: entries)
+    return presented
+  }
+
   var globalResults: GlobalSearchResults {
     ArchiveSearchEngine.globalSearch(
       query: globalQuery,
       filter: globalFilter,
-      data: data,
-      restoredTargetIds: restoredTargetIds,
+      data: presentedData,
+      restoredTargetIds: restoredTargetIds.subtracting(restoredRows.keys),
       context: accessContext,
       strings: strings
     )
@@ -76,11 +166,16 @@ final class ArchiveSearchStore: ObservableObject {
     )
   }
 
+  var archiveRows: [ArchiveEntryInput] {
+    ArchiveSearchEngine.archiveSearch(query: "", snapshot: presentedData.archiveSnapshot,
+                                      restoredTargetIds: restoredTargetIds.subtracting(restoredRows.keys), context: accessContext)
+  }
+
   var archiveSearchEntries: [ArchiveEntryInput] {
     ArchiveSearchEngine.archiveSearch(
       query: archiveQuery,
-      snapshot: data.archiveSnapshot,
-      restoredTargetIds: restoredTargetIds,
+      snapshot: presentedData.archiveSnapshot,
+      restoredTargetIds: restoredTargetIds.subtracting(restoredRows.keys),
       context: accessContext
     )
   }
@@ -162,6 +257,8 @@ final class ArchiveSearchStore: ObservableObject {
     receiptExpiryTask = nil
 
     data = ArchiveSearchDataInput()
+    resetSurface()
+    retention = .unknown
     globalQuery = ""
     archiveQuery = ""
     restoringTargetId = nil
@@ -196,6 +293,7 @@ final class ArchiveSearchStore: ObservableObject {
     let current = data.archiveSnapshot?.revision ?? -1
     guard incoming.revision >= max(current, minimumArchiveRevision) else { return }
     if incoming.revision > current {
+      for row in incoming.entries { restoredRows.removeValue(forKey: row.id) }
       restoredTargetIds.removeAll()
     } else {
       restoredTargetIds.formIntersection(incoming.entries.map(\.targetId))
@@ -210,6 +308,8 @@ final class ArchiveSearchStore: ObservableObject {
 
   func openGlobalSearch(from departure: ArchiveSearchDeparture = .home) {
     guard accessContext.canReadAndAct else { return }
+    globalQuery = ""
+    globalFilter = .all
     beginVisit(from: departure)
   }
 
@@ -218,7 +318,15 @@ final class ArchiveSearchStore: ObservableObject {
     beginVisit(from: departure)
   }
 
+  private func resetSurface() {
+    surfaceID = UUID()
+    restoredRows = [:]
+    remote = []
+    remoteKey = nil
+  }
+
   private func beginVisit(from departure: ArchiveSearchDeparture) {
+    resetSurface()
     visitID = UUID()
     pendingReturnDeparture = departure
     hasCommittedSelection = false
@@ -256,6 +364,7 @@ final class ArchiveSearchStore: ObservableObject {
   }
 
   func clearReturnReservation() {
+    resetSurface()
     visitID = nil
     taskForceDirectoryGeneration = nil
     taskForceDirectoryVisitToken = nil
@@ -558,6 +667,7 @@ final class ArchiveSearchStore: ObservableObject {
 
     let originScope = accessContext.scope
     let originGeneration = interactionGeneration
+    let surface = surfaceID
     restoringTargetId = latest.targetId
 
     let request = ArchiveRestoreRequest(
@@ -574,9 +684,10 @@ final class ArchiveSearchStore: ObservableObject {
         return false
       }
 
-      restoredTargetIds.insert(latest.targetId)
-      toast = ArchiveToastMessage(kind: .restored)
-      restoringTargetId = nil
+      if surface == surfaceID, hasActiveVisit {
+        restoredRows[latest.id] = latest
+      }
+      finishRestore([latest])
 
       await callbacks.onRefreshGeneralObjectives(originScope)
       if isStillCurrent(scope: originScope, generation: originGeneration),
@@ -590,7 +701,47 @@ final class ArchiveSearchStore: ObservableObject {
         return false
       }
       restoringTargetId = nil
-      toast = ArchiveToastMessage(kind: .restoreFailed)
+      if activeReceipt == nil { toast = ArchiveToastMessage(kind: .restoreFailed) }
+      return false
+    }
+  }
+
+  private func finishRestore(_ entries: [ArchiveEntryInput]) {
+    restoringTargetId = nil
+    let ids = Set(entries.map(\.id))
+    if let receipt = activeReceipt, ids.contains(receipt.targetId) { clearActiveReceipt() }
+    restoredTargetIds.formUnion(ids.intersection(data.archiveSnapshot?.entries.map(\.id) ?? []))
+    remote.removeAll { ids.contains($0.id.objectiveId) }
+    if activeReceipt == nil { toast = ArchiveToastMessage(kind: .restored) }
+  }
+
+  @discardableResult
+  func restoreBatch(ids: Set<String>, revision: Int, visit: UUID?) async -> Bool {
+    guard let visit, visit == visitID, accessContext.canReadAndAct, !isRestoreBusy,
+          let restore = callbacks.onRestoreBatch, let snapshot = data.archiveSnapshot,
+          revision == snapshot.revision, !ids.isEmpty, ids.isDisjoint(with: restoredTargetIds) else { return false }
+    let entries = snapshot.entries.filter { ids.contains($0.id) }
+    guard entries.count == ids.count, entries.allSatisfy({
+      $0.id == $0.rootObjectiveId && $0.commodoreId.map(accessContext.ownsCommodore) == true
+    }) else { return false }
+    if entries.count == 1, let entry = entries.first {
+      return await self.restore(entry: entry, expectedVisitID: visit, requireVisit: true)
+    }
+    let scope = accessContext.scope
+    let generation = interactionGeneration
+    restoringTargetId = entries.first?.id
+    do {
+      try await restore(entries, revision, scope)
+      guard isStillCurrent(scope: scope, generation: generation), accessContext.canReadAndAct else { return false }
+      finishRestore(entries)
+      await callbacks.onRefreshGeneralObjectives(scope)
+      if isStillCurrent(scope: scope, generation: generation) { await refreshArchive() }
+      return true
+    } catch {
+      guard isStillCurrent(scope: scope, generation: generation), accessContext.canReadAndAct else { return false }
+      restoringTargetId = nil
+      if activeReceipt == nil { toast = ArchiveToastMessage(kind: .restoreFailed) }
+      await refreshArchive()
       return false
     }
   }
@@ -616,7 +767,7 @@ final class ArchiveSearchStore: ObservableObject {
             accessContext.ownsCommodore(commodoreId) else {
         return false
       }
-      toast = ArchiveToastMessage(kind: .standaloneArchived(title: title))
+      if activeReceipt == nil { toast = ArchiveToastMessage(kind: .standaloneArchived(title: title)) }
       await callbacks.onRefreshGeneralObjectives(originScope)
       if isStillCurrent(scope: originScope, generation: originGeneration),
          accessContext.canReadAndAct {
@@ -705,6 +856,11 @@ final class ArchiveSearchStore: ObservableObject {
     let originScope = accessContext.scope
     let originGeneration = interactionGeneration
 
+    guard !isRestoreBusy else { return .failure(.busy) }
+    restoringTargetId = targetId
+    defer {
+      if isStillCurrent(scope: originScope, generation: originGeneration) { restoringTargetId = nil }
+    }
     // Consume before the first suspension. A later archive may issue a new receipt while we wait.
     clearActiveReceipt()
     do {

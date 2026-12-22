@@ -6,6 +6,11 @@ struct ArchiveRecordsRequest: Sendable {
   let body: Data?
   var method: String { body == nil ? "GET" : "POST" }
 
+  fileprivate init() {
+    path = "/api/v1/settings/global"
+    body = nil
+  }
+
   fileprivate init(_ suffix: String, _ payload: [String: Any]? = nil) throws {
     path = "/api/v1/objectives/" + suffix
     body = try payload.map { try JSONSerialization.data(withJSONObject: $0) }
@@ -125,6 +130,65 @@ struct ArchiveRecordsAPI {
     }
   }
 
+  private struct PaletteResponse: Decodable, Sendable {
+    struct Hit: Decodable, Sendable {
+      let id, title: String
+      let done, archived: Bool?
+    }
+    let objectives: [Hit]
+  }
+
+  func search(owner: String, query: String, language: String) async throws -> [PaletteObjective] {
+    let result: PaletteResponse = try await request(ArchiveRecordsRequest("palette-search", [
+      "commodoreId": owner, "query": query, "language": language, "limit": 20
+    ]), owner: owner)
+    return result.objectives.compactMap { hit in
+      guard Self.isID(hit.id) else { return nil }
+      return PaletteObjective(id: ObjectiveTargetKey(commodoreId: owner, objectiveId: hit.id),
+                              title: hit.title, done: hit.done == true, archived: hit.archived == true)
+    }
+  }
+
+  private struct GlobalSettings: Decodable, Sendable {
+    let archiveRetentionDays: Int?
+  }
+
+  func retention() async throws -> ArchiveRetention {
+    let settings: GlobalSettings = try await request(ArchiveRecordsRequest())
+    guard let days = settings.archiveRetentionDays else { return .off }
+    guard (1...365).contains(days) else { throw ArchiveActionError.failed("invalid_retention") }
+    return .days(days)
+  }
+
+  private struct BatchResponse: Decodable, Sendable {
+    let objectiveRecords: [Record]
+    let revision: Int
+  }
+
+  func restoreBatch(_ entries: [ArchiveEntryInput], revision: Int) async throws {
+    let allowed = try owners()
+    var expected = [String: String]()
+    for entry in entries {
+      guard let owner = entry.commodoreId, allowed.contains(owner), Self.isID(entry.id),
+            entry.id == entry.rootObjectiveId, expected.updateValue(owner, forKey: entry.id) == nil else {
+        throw ArchiveActionError.failed("invalid_target")
+      }
+    }
+    let ids = expected.keys.sorted()
+    guard let first = ids.first, revision >= 0 else { throw ArchiveActionError.failed("empty_selection") }
+    let result: BatchResponse = try await request(ArchiveRecordsRequest("records/archive/restore", [
+      "targetId": first, "objectiveIds": ids, "revision": revision
+    ]))
+    let current = try owners()
+    for record in result.objectiveRecords {
+      guard let owner = expected.removeValue(forKey: record.id), current.contains(owner),
+            record.matches(root: record.id, owner: owner), record.restoredDormant == true else {
+        throw ArchiveActionError.failed("restore_mismatch")
+      }
+    }
+    guard expected.isEmpty, result.revision > revision else { throw ArchiveActionError.failed("restore_mismatch") }
+  }
+
   func activeRecords() async throws -> [ArchiveSearchConversationInput] {
     let response: Records = try await request(ArchiveRecordsRequest("records"))
     let allowed = try owners()
@@ -228,7 +292,7 @@ struct ArchiveRecordsAPI {
     let result: Access = try await request(call, owner: owner)
     guard result.targetId == target, result.rootObjectiveId == root, result.objectiveRecords.count == 1,
           let record = result.objectiveRecords.first, record.matches(root: root, owner: owner),
-          result.restoredIds.isEmpty || (result.restoredIds == [root] && record.restoredDormant == true) else {
+          result.restoredIds.isEmpty || result.restoredIds == [root] else {
       throw ArchiveActionError.failed("restore_mismatch")
     }
     return ArchiveRestoreOutcome(targetId: target, rootObjectiveId: root, restoredIds: result.restoredIds)

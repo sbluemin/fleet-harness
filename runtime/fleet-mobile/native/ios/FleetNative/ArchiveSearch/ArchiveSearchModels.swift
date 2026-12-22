@@ -328,6 +328,7 @@ enum ArchiveActionError: Error, Equatable, Sendable {
 struct ArchiveToastMessage: Identifiable, Equatable, Sendable {
   enum Kind: Equatable, Sendable {
     case restored
+    case noLongerArchived
     case restoreFailed
     case archivedWithUndo(ArchiveReceipt)
     case standaloneArchived(title: String)
@@ -370,5 +371,32 @@ struct ArchiveSearchCallbacks {
   let onRestoreCluster: @Sendable (_ request: ArchiveRestoreRequest, _ scope: ArchiveSearchScopeKey) async throws -> ArchiveRestoreOutcome
   let onArchiveStandaloneObjective: @Sendable (_ commodoreId: String, _ objectiveId: String, _ scope: ArchiveSearchScopeKey) async throws -> Void
   let onArchiveRootRecord: @Sendable (_ commodoreId: String, _ targetId: String, _ title: String, _ scope: ArchiveSearchScopeKey) async throws -> ArchiveReceipt
+  var onRestoreBatch: (@MainActor ([ArchiveEntryInput], Int, ArchiveSearchScopeKey) async throws -> Void)? = nil
+  var onRetention: (@MainActor (ArchiveSearchScopeKey) async throws -> ArchiveRetention)? = nil
+  var onSearch: (@MainActor (String, String, String, ArchiveSearchScopeKey) async throws -> [PaletteObjective])? = nil
   let onUndoRootArchive: @Sendable (_ commodoreId: String, _ targetId: String, _ archiveId: String, _ scope: ArchiveSearchScopeKey) async throws -> Void
+}
+
+struct PaletteObjective: Identifiable, Equatable, Sendable {
+  let id: ObjectiveTargetKey
+  let title: String
+  let done: Bool
+  let archived: Bool
+}
+
+enum ArchiveRetention: Equatable, Sendable {
+  case loading, unknown, off, days(Int)
+}
+
+enum ArchiveAge {
+  case all, old, expiring
+
+  func includes(_ entry: ArchiveEntryInput, retention: ArchiveRetention, now: Date) -> Bool {
+    if self == .all { return true }
+    guard let at = entry.archivedAtMs else { return false }
+    let age = now.timeIntervalSince1970 - at / 1000
+    if self == .old { return age >= 30 * 86400 }
+    guard case .days(let days) = retention else { return false }
+    return age >= Double(days - 1) * 86400
+  }
 }

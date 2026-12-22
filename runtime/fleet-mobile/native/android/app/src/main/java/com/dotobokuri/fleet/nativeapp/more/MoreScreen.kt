@@ -44,6 +44,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -60,7 +62,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
@@ -73,6 +77,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+/** A split Settings section returns to its owning More rail. */
+internal val LocalMoreSplitBack = compositionLocalOf<(() -> Unit)?> { null }
+
+@Composable
+private fun MoreCardItem.withLiveSubtitle(
+  session: MoreSessionSnapshot,
+  registrations: MoreRegistrations,
+  isSplit: Boolean,
+): MoreCardItem {
+  if (kind != MoreItemKind.SETTINGS_ROW) return this
+  val entry = MoreProjection.resolveSettingsSection(targetId, session, registrations, isSplit)
+  val live = entry?.liveSubtitle ?: return this
+  return copy(subtitle = live())
+}
 
 /**
  * Single-pane (phone) More screen: 2-column card grid + floating bottom search pill +
@@ -90,6 +109,7 @@ fun MorePhoneScreen(
   topBarCenter: (@Composable () -> Unit)? = null,
   strings: MoreStrings = MoreStrings.forLocale(),
   reducedMotion: Boolean? = null,
+  onOpenLocalSearch: (() -> Unit)? = null,
 ) {
   var stateVersion by remember(controller) { mutableIntStateOf(0) }
   val liveSession by rememberUpdatedState(session)
@@ -103,6 +123,9 @@ fun MorePhoneScreen(
   }
 
   val isReducedMotion = rememberMoreReducedMotion(appRequest = reducedMotion)
+  val localSearch = onOpenLocalSearch.takeIf {
+    session.accessLevel == MoreAccessLevel.READ_ONLY && session.hasValidSession
+  }
   val projection = remember(session, registrations, counts, strings) {
     MoreProjection.projectMoreSurface(
       session = session,
@@ -133,7 +156,7 @@ fun MorePhoneScreen(
   ) {
     val compactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().semantics { if (openSheet != null) hideFromAccessibility() }) {
       MorePhoneTopBar(
         strings = strings,
         showSettingsButton = projection.showSettingsButton,
@@ -167,7 +190,7 @@ fun MorePhoneScreen(
               start = 16.dp,
               end = 16.dp,
               top = 12.dp,
-              bottom = if (projection.showBottomSearchPill) (if (compactLandscape) 80.dp else 92.dp) else 24.dp,
+              bottom = if (projection.showBottomSearchPill || localSearch != null) (if (compactLandscape) 80.dp else 92.dp) else 24.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(if (compactLandscape) 10.dp else 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 10.dp else 12.dp),
@@ -182,7 +205,7 @@ fun MorePhoneScreen(
                 controller.snapshotStamp(session, card.key, displayEpoch)
               }
               MoreToolCard(
-                card = card,
+                card = card.withLiveSubtitle(session, registrations, isSplit = false),
                 strings = strings,
                 compact = compactLandscape,
                 customBadge = attentionBadgeSlot?.let { slot -> { slot(card.badgeCount) } },
@@ -196,13 +219,14 @@ fun MorePhoneScreen(
           }
         }
 
-        if (projection.showBottomSearchPill) {
+        if (projection.showBottomSearchPill || localSearch != null) {
           MoreBottomSearchDock(
             strings = strings,
             compact = compactLandscape,
             modifier = Modifier.align(Alignment.BottomCenter),
             onClick = {
-              controller.executePhoneCardTap(searchDisplayStamp, liveSession, liveRegistrations, liveCounts, liveStrings)
+              if (localSearch != null) localSearch()
+              else controller.executePhoneCardTap(searchDisplayStamp, liveSession, liveRegistrations, liveCounts, liveStrings)
             },
           )
         }
@@ -221,15 +245,16 @@ fun MorePhoneScreen(
         null
       }
       if (sheet != null && tool?.sheetContent != null) {
+        val stamp = controller.snapshotStamp(session, MoreKeys.rail(sheet.entryId), displayEpoch)
         MoreToolSheet(
           title = sheet.title,
           strings = liveStrings,
           onBack = {
-            controller.handleToolSheetBack(liveRegistrations)
+            controller.dismissTool(stamp, sheet, liveSession, liveRegistrations, back = true)
             stateVersion += 1
           },
           onClose = {
-            controller.handleToolSheetClose(liveRegistrations)
+            controller.dismissTool(stamp, sheet, liveSession, liveRegistrations, back = false)
             stateVersion += 1
           },
           content = {
@@ -293,7 +318,8 @@ fun MoreSplitScreen(
   val isSearchPane = effectiveKey == MoreKeys.CORE_ARCHIVE || effectiveKey == MoreKeys.CORE_SEARCH
   var wasVisible by remember(controller, session.identity, effectiveKey) { mutableStateOf(false) }
   LaunchedEffect(searchVisitVisible, effectiveKey) {
-    if (wasVisible && !searchVisitVisible && isSearchPane && controller.currentSplitSelection == effectiveKey) {
+    if (wasVisible && !searchVisitVisible && isSearchPane && controller.currentSplitSelection == effectiveKey &&
+      liveRegistrations.hasArchiveVisit?.invoke() != true) {
       controller.handleSplitGlobalSearchBack(liveSession, liveRegistrations, liveCounts, liveStrings)
       stateVersion += 1
     }
@@ -320,7 +346,7 @@ fun MoreSplitScreen(
         .weight(0.32f, fill = false)
     }
     MoreSplitRail(
-      cards = projection.cards,
+      cards = projection.cards.map { it.withLiveSubtitle(session, registrations, isSplit = true) },
       highlightedKey = highlightedKey,
       showSettingsButton = projection.showSettingsButton,
       attentionBadgeSlot = registrations.attention?.badgeContent,
@@ -350,6 +376,7 @@ fun MoreSplitScreen(
         .background(MaterialTheme.colorScheme.background)
         .then(rightPaneModifier),
     ) {
+      if (!session.hasValidSession) return@Box
       if (rightPaneOverride != null) {
         rightPaneOverride()
       } else if (effectiveKey == null) {
@@ -400,7 +427,6 @@ fun MorePluginScreenHost(
   val handleBack = {
     if (hasDetail) onCloseDetail() else onCloseScreen()
   }
-  BackHandler(enabled = true, onBack = handleBack)
   MoreToolSheet(
     title = title,
     strings = strings,
@@ -948,7 +974,7 @@ private fun MoreSplitRail(
                   text = subText,
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
+                  maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
                 )
               }
@@ -984,6 +1010,13 @@ private fun MoreSplitDetailPane(
   onOpenDrawer: () -> Unit,
   onSelectionChanged: () -> Unit,
 ) {
+  val stamp = controller.snapshotStamp(session, effectiveKey, displayEpoch)
+  fun isCurrent() = controller.isCurrentSplitAction(stamp, liveSessionProvider(), liveRegistrationsProvider())
+  fun returnToMenu() {
+    if (controller.returnToSplitMenu(stamp, liveSessionProvider(), liveRegistrationsProvider())) {
+      onSelectionChanged()
+    }
+  }
   when {
     effectiveKey == MoreKeys.CORE_ATTENTION -> {
       registrations.attention?.splitContent?.invoke(onOpenDrawer) ?: MoreSplitEmptyState(strings)
@@ -1006,7 +1039,8 @@ private fun MoreSplitDetailPane(
       } ?: MoreSplitEmptyState(strings)
     }
     effectiveKey == MoreKeys.CORE_SEARCH_ARCHIVE -> {
-      registrations.search?.splitArchiveContent?.invoke {
+      registrations.search?.splitArchiveContent?.invoke back@{
+        if (!isCurrent()) return@back
         controller.handleSplitArchiveSearchBack(
           liveSessionProvider(),
           liveRegistrationsProvider(),
@@ -1031,7 +1065,8 @@ private fun MoreSplitDetailPane(
       } ?: MoreSplitEmptyState(strings)
     }
     effectiveKey == MoreKeys.CORE_SEARCH -> {
-      registrations.search?.splitGlobalContent?.invoke {
+      registrations.search?.splitGlobalContent?.invoke back@{
+        if (!isCurrent()) return@back
         controller.handleSplitGlobalSearchBack(
           liveSessionProvider(),
           liveRegistrationsProvider(),
@@ -1043,10 +1078,10 @@ private fun MoreSplitDetailPane(
     }
     effectiveKey.startsWith("settings:") -> {
       val sectionId = effectiveKey.removePrefix("settings:")
-      MoreProjection.resolveSettingsSection(sectionId, session, registrations, isSplit = true)
-        ?.splitContent
-        ?.invoke()
-        ?: MoreSplitEmptyState(strings)
+      CompositionLocalProvider(LocalMoreSplitBack provides ::returnToMenu) {
+        MoreProjection.resolveSettingsSection(sectionId, session, registrations, isSplit = true)
+          ?.splitContent?.invoke() ?: MoreSplitEmptyState(strings)
+      }
     }
     effectiveKey.startsWith("dest:") -> {
       val entryId = effectiveKey.removePrefix("dest:")
@@ -1057,10 +1092,18 @@ private fun MoreSplitDetailPane(
     }
     effectiveKey.startsWith("rail:") -> {
       val entryId = effectiveKey.removePrefix("rail:")
-      MoreProjection.resolveRailTool(entryId, session, registrations, isSplit = true)
-        ?.splitContent
-        ?.invoke()
-        ?: MoreSplitEmptyState(strings)
+      val tool = MoreProjection.resolveRailTool(entryId, session, registrations, isSplit = true)
+      BackHandler(enabled = tool != null) {
+        if (!isCurrent()) return@BackHandler
+        val live = MoreProjection.resolveRailTool(entryId, liveSessionProvider(), liveRegistrationsProvider(), isSplit = true)
+          ?: return@BackHandler
+        if (live.hasDetail && live.onCloseDetail != null) live.onCloseDetail.invoke()
+        else {
+          returnToMenu()
+          live.onCloseTool?.invoke()
+        }
+      }
+      tool?.splitContent?.invoke() ?: MoreSplitEmptyState(strings)
     }
     else -> MoreSplitEmptyState(strings)
   }
@@ -1097,6 +1140,9 @@ private fun MoreToolSheet(
     modifier = modifier
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
+      .pointerInput(Unit) {
+        awaitPointerEventScope { while (true) awaitPointerEvent() }
+      }
       .semantics { contentDescription = title },
   ) {
     Row(

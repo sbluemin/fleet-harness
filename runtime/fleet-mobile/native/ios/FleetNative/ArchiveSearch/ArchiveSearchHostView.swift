@@ -133,6 +133,18 @@ final class ArchiveSearchHostCoordinator: ObservableObject {
         guard let self else { throw CancellationError() }
         return try await self.runArchiveRoot(commodoreId: commodoreId, targetId: targetId, title: title, scope: scope)
       },
+      onRestoreBatch: { [weak self] entries, revision, scope in
+        guard let self else { throw CancellationError() }
+        try await self.makeAPI(for: scope).restoreBatch(entries, revision: revision)
+      },
+      onRetention: { [weak self] scope in
+        guard let self else { throw CancellationError() }
+        return try await self.makeAPI(for: scope).retention()
+      },
+      onSearch: { [weak self] owner, query, language, scope in
+        guard let self else { throw CancellationError() }
+        return try await self.makeAPI(for: scope).search(owner: owner, query: query, language: language)
+      },
       onUndoRootArchive: { [weak self] commodoreId, targetId, archiveId, scope in
         guard let self else { throw CancellationError() }
         try await self.runUndoRoot(commodoreId: commodoreId, targetId: targetId, archiveId: archiveId, scope: scope)
@@ -345,13 +357,14 @@ final class ArchiveSearchHostCoordinator: ObservableObject {
     }
   }
 
-  func invalidateArchivedFinishedDetailIfOpen() {
-    if case .archivedFinishedReadOnly = activeDestination {
-      finishedReadTask?.cancel()
-      finishedReadTask = nil
-      finishedReadState = .idle
-      activeDestination = nil
+  func refreshOpenDetail(from snapshot: ArchiveSnapshotInput) {
+    guard case .archivedFinishedReadOnly(let target, let generation, let token) = activeDestination else { return }
+    guard snapshot.entries.contains(where: { $0.rootObjectiveId == target.objectiveId && $0.commodoreId == target.commodoreId }) else {
+      searchStore?.notifyMissingArchive()
+      closeActiveDestination()
+      return
     }
+    reloadArchivedFinished(target: target, generation: generation, token: token)
   }
 
   func invalidateAll() {
@@ -501,7 +514,8 @@ struct ArchiveSearchHostView: View {
       }
     }
     .onChange(of: searchStore.data.archiveSnapshot?.revision) { _, _ in
-      coordinator.invalidateArchivedFinishedDetailIfOpen()
+      guard let snapshot = searchStore.data.archiveSnapshot else { return }
+      coordinator.refreshOpenDetail(from: snapshot)
       if case .archivedFinished(let owner) = surface {
         coordinator.loadArchivedFinishedList(for: owner)
       }

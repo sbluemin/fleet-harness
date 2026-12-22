@@ -137,6 +137,7 @@ internal class ArchiveSearchSessionProvider internal constructor(
   private var lastInputs: UpdateInputs = UpdateInputs()
   private var lastCommodoreNames: Map<String, String> = emptyMap()
 
+  private var activeRecords = emptyList<SearchableObjectiveConversation>()
   private var latestActiveObjectives by mutableStateOf<List<SearchableObjectiveConversation>>(emptyList())
   private var latestFreshClusters by mutableStateOf<List<SearchableFreshCluster>>(emptyList())
   private var latestActiveObjectiveIdsByCommodore by mutableStateOf<Map<String, Set<String>>>(emptyMap())
@@ -161,6 +162,7 @@ internal class ArchiveSearchSessionProvider internal constructor(
     refreshObjectives = {
       if (!disposed && isOperational()) {
         boardController.refresh()
+        triggerRefreshActiveRecords(controller.captureGeneration())
       }
     },
     refreshSnapshot = { refreshArchiveSnapshotInternal() },
@@ -318,6 +320,7 @@ internal class ArchiveSearchSessionProvider internal constructor(
       return
     }
 
+    if (initialLoadTriggeredForGeneration != controller.captureGeneration()) clearSensitiveProjections()
     projectBoardState(boardState)
     publishBoundEntryIfOperational()
 
@@ -344,6 +347,7 @@ internal class ArchiveSearchSessionProvider internal constructor(
   }
 
   private fun clearSensitiveProjections() {
+    activeRecords = emptyList()
     latestActiveObjectives = emptyList()
     latestFreshClusters = emptyList()
     latestActiveObjectiveIdsByCommodore = emptyMap()
@@ -362,29 +366,29 @@ internal class ArchiveSearchSessionProvider internal constructor(
       latestActiveObjectiveIdsByCommodore = emptyMap()
       return
     }
-    val activeConversationKeys = latestActiveObjectives.mapTo(HashSet()) { it.commodoreId to it.objectiveId }
+    // A ready board is already searchable while the separate records request is pending or failed.
+    val active = activeRecords.associateByTo(linkedMapOf()) { it.commodoreId to it.objectiveId }
     val aggregate = boardState.aggregate
-    val faceByKey = HashMap<Pair<String, String>, ObjectiveSearchFace>()
     val fresh = ArrayList<SearchableFreshCluster>()
     val activeIdsByOwner = LinkedHashMap<String, Set<String>>()
     for ((ownerId, snapshot) in aggregate.byCommodore) {
       if (!auth.ownsCommodore(ownerId)) continue
       val ids = LinkedHashSet<String>(snapshot.objectives.size)
       for (obj in snapshot.objectives) {
-        if (obj.commodoreId != ownerId) continue
+        if (obj.commodoreId != ownerId || obj.archived || !obj.recorded) continue
         ids.add(obj.id)
-        faceByKey[obj.commodoreId to obj.id] = when (obj.boardColumn) {
+        val face = when (obj.boardColumn) {
           ObjectiveBoardColumn.REVIEW -> ObjectiveSearchFace.REVIEW
           ObjectiveBoardColumn.ACTIVE -> ObjectiveSearchFace.RUNNING
           ObjectiveBoardColumn.DONE -> ObjectiveSearchFace.DONE
           ObjectiveBoardColumn.FRESH -> ObjectiveSearchFace.FRESH
         }
-        val hasActiveConversation = (obj.commodoreId to obj.id) in activeConversationKeys
+        val key = ownerId to obj.id
+        val record = active[key]
         if (obj.boardColumn == ObjectiveBoardColumn.FRESH &&
           !obj.hasSession &&
           !obj.isDone &&
-          !obj.archived &&
-          !hasActiveConversation
+          record == null
         ) {
           fresh.add(
             SearchableFreshCluster(
@@ -399,20 +403,21 @@ internal class ArchiveSearchSessionProvider internal constructor(
               avatarObjectiveId = obj.id,
             ),
           )
+        } else {
+          active[key] = SearchableObjectiveConversation(
+            commodoreId = ownerId,
+            objectiveId = obj.id,
+            title = obj.title,
+            ownerDisplayName = lastCommodoreNames[ownerId],
+            updatedAt = record?.updatedAt ?: obj.boardUpdatedAt ?: obj.createdAt,
+            face = face,
+            avatarObjectiveId = obj.id,
+          )
         }
       }
       activeIdsByOwner[ownerId] = ids
     }
-    if (latestActiveObjectives.isNotEmpty() && faceByKey.isNotEmpty()) {
-      latestActiveObjectives = latestActiveObjectives.map { record ->
-        val resolvedFace = faceByKey[record.commodoreId to record.objectiveId]
-        if (resolvedFace != null && resolvedFace != record.face) {
-          record.copy(face = resolvedFace)
-        } else {
-          record
-        }
-      }
-    }
+    latestActiveObjectives = active.values.toList()
     latestFreshClusters = fresh
     latestActiveObjectiveIdsByCommodore = activeIdsByOwner
   }
@@ -473,11 +478,12 @@ internal class ArchiveSearchSessionProvider internal constructor(
         val records = api.activeRecords()
         if (disposed || !controller.isGenerationCurrent(gen)) return@launch
         val auth = controller.state.authority ?: return@launch
-        latestActiveObjectives = records
+        activeRecords = records
           .filter { auth.ownsCommodore(it.commodoreId) }
           .map { record ->
             record.copy(ownerDisplayName = lastCommodoreNames[record.commodoreId] ?: record.ownerDisplayName)
           }
+        latestActiveObjectives = activeRecords
         projectBoardState(boardController.state.value)
       } catch (e: CancellationException) {
         throw e

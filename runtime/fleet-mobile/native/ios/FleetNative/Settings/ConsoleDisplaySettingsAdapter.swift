@@ -427,6 +427,9 @@ final class SettingsSessionEnvironment: ObservableObject {
       #endif
     }
 
+    let usageSummary = extrasStore.quotaSummaryLine(strings: strings)
+    let usageSubtitle = usageSummary.map(MoreLocalizedText.init)
+      ?? MoreLocalizedText(ko: "구독 한도 요약", en: "Subscription usage summary")
     let sections: [SettingsRegisteredSection] = [
       SettingsRegisteredSection(
         id: "commodore:models",
@@ -444,7 +447,7 @@ final class SettingsSessionEnvironment: ObservableObject {
         group: .use,
         order: -1,
         title: strings.usageTitle,
-        value: extrasStore.quotaSummaryLine(strings: strings),
+        value: usageSummary,
         icon: .chart,
         keywords: SettingsStrings.usageKeywords,
         isAuthorized: isAuthorizedFull,
@@ -518,7 +521,7 @@ final class SettingsSessionEnvironment: ObservableObject {
       SettingsMoreSectionMeta(
         id: "quota:usage",
         title: MoreLocalizedText(ko: "사용량", en: "Usage"),
-        subtitle: MoreLocalizedText(ko: "구독 한도 요약", en: "Subscription usage summary"),
+        subtitle: usageSubtitle,
         iconName: "chart.bar",
         hasMobilePluginRow: true,
         isModelsSection: false,

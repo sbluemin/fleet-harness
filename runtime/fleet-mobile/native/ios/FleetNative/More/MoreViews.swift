@@ -1,5 +1,18 @@
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var moreWindowFocused = true
+}
+
+private struct MoreInteractionGuard: ViewModifier {
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.moreWindowFocused) private var focused
+
+  func body(content: Content) -> some View {
+    content.disabled(scenePhase != .active || !focused)
+  }
+}
+
 // MARK: - Adaptive Visual Tokens
 
 enum MoreTonePalette {
@@ -226,11 +239,12 @@ struct MoreHubView<ToolContent: View, AttentionBadgeView: View>: View {
         #endif
       }
     }
+    .modifier(MoreInteractionGuard())
     .sheet(
       isPresented: Binding(
         get: { coordinator.activePhoneTool != nil },
         set: { presented in
-          if !presented { coordinator.handleToolSheetClose() }
+          if !presented { coordinator.handleToolSheetClose(capturedAt: snapshot) }
         }
       )
     ) {
@@ -238,8 +252,8 @@ struct MoreHubView<ToolContent: View, AttentionBadgeView: View>: View {
         MoreToolSheetView(
           title: activeTool.title,
           strings: strings,
-          onBack: { coordinator.handleToolSheetBack() },
-          onClose: { coordinator.handleToolSheetClose() }
+          onBack: { coordinator.handleToolSheetBack(capturedAt: snapshot) },
+          onClose: { coordinator.handleToolSheetClose(capturedAt: snapshot) }
         ) {
           toolSheetContent(activeTool)
         }
@@ -388,6 +402,7 @@ struct MoreSplitView<SplitContent: View, AttentionBadgeView: View>: View {
       }
       .transaction { $0.animation = nil }
     }
+    .modifier(MoreInteractionGuard())
     .onAppear { coordinator.activateSplit() }
     .onDisappear { coordinator.deactivateSplit() }
   }
@@ -486,6 +501,7 @@ struct MoreToolSheetView<Content: View>: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(title)
+    .modifier(MoreInteractionGuard())
   }
 }
 
@@ -539,6 +555,7 @@ struct MoreDrawerShortcutsFragment: View {
           .accessibilityIdentifier("more.drawer.shortcut.\(shortcut.key)")
         }
       }
+      .modifier(MoreInteractionGuard())
     }
   }
 }
@@ -580,6 +597,7 @@ struct MoreDrawerFooterActionsFragment: View {
         .accessibilityIdentifier("more.drawer.settingsButton")
       }
     }
+    .modifier(MoreInteractionGuard())
   }
 }
 
@@ -617,7 +635,7 @@ private struct MoreGridCardButton<AttentionBadgeView: View>: View {
               .modifier(MoreTextScale(13, relativeTo: .footnote))
               .foregroundStyle(FleetPalette.secondary)
               .multilineTextAlignment(.leading)
-              .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+              .fixedSize(horizontal: false, vertical: true)
           }
         }
 
@@ -715,7 +733,7 @@ private struct MoreSplitRailRowButton<AttentionBadgeView: View>: View {
             Text(subtitle)
               .modifier(MoreTextScale(12, relativeTo: .caption))
               .foregroundStyle(FleetPalette.secondary)
-              .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+              .fixedSize(horizontal: false, vertical: true)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

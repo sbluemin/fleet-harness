@@ -204,6 +204,33 @@ internal class ArchiveSearchHomeCoordinator(
     )
   }
 
+  fun runShortcut(visit: ActiveArchiveSearchVisit, shortcut: SearchShortcut) {
+    if (activeVisit !== visit || !controller.isVisitActive(visit.token) || !authorized()) return
+    if (shortcut.id != "archive") {
+      dismiss()
+      onClearReturnTarget()
+      if (activeRoute != null || !authorized()) return
+    }
+    shortcut.run()
+  }
+
+  /** Both server hits and restored rows may be absent from the board. Detail resolves live by owner + ID. */
+  fun openSearchObjective(visit: ActiveArchiveSearchVisit, owner: String, id: String) {
+    if (activeVisit !== visit || !controller.isVisitActive(visit.token) || !authorized(owner)) return
+    visit.boundCallbacks.onClearReturnTarget()
+    visit.boundCallbacks.onOpenObjectiveConversation(owner, id)
+  }
+
+  suspend fun restoreBatchForVisit(
+    visit: ActiveArchiveSearchVisit,
+    entries: List<ArchivedRecordItem>,
+    revision: Long,
+  ): Boolean {
+    if (activeVisit !== visit || !controller.isVisitActive(visit.token) ||
+      entries.any { !authorized(it.commodoreId) }) return false
+    return controller.restoreBatch(entries, revision)
+  }
+
   /** Explicit restore gated by the live originating [visit]. */
   suspend fun restoreEntryForVisit(
     visit: ActiveArchiveSearchVisit,

@@ -85,7 +85,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dotobokuri.fleet.nativeapp.admiral.LocalAdmiralReducedMotion
+import com.dotobokuri.fleet.nativeapp.archivesearch.LocalSearchRoutes
+import com.dotobokuri.fleet.nativeapp.archivesearch.MonitoringSearchScreen
+import com.dotobokuri.fleet.nativeapp.archivesearch.SearchRoutes
+import com.dotobokuri.fleet.nativeapp.ui.FleetViewModel
 import com.dotobokuri.fleet.nativeapp.attention.AttentionCountBadge
 import com.dotobokuri.fleet.nativeapp.attention.AttentionFullScreen
 import com.dotobokuri.fleet.nativeapp.attention.AttentionPhoneSummarySection
@@ -100,11 +105,13 @@ import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleVisibilityGroup
+import com.dotobokuri.fleet.nativeapp.more.MoreAccessLevel
 import com.dotobokuri.fleet.nativeapp.more.MoreAttentionEntry
 import com.dotobokuri.fleet.nativeapp.more.MoreDrawerFooterActions
 import com.dotobokuri.fleet.nativeapp.more.MoreDrawerShortcutFragment
 import com.dotobokuri.fleet.nativeapp.more.MoreHomePorts
 import com.dotobokuri.fleet.nativeapp.more.MoreHomePortsBridge
+import com.dotobokuri.fleet.nativeapp.more.MoreKeys
 import com.dotobokuri.fleet.nativeapp.more.MoreLiveCounts
 import com.dotobokuri.fleet.nativeapp.more.MoreNavigationController
 import com.dotobokuri.fleet.nativeapp.more.MorePhoneScreen
@@ -434,13 +441,24 @@ internal fun FleetHomeScreen(
       }
     }
 
-    val openUnifiedOrRosterSearch: () -> Unit = {
-      val openGlobal = moreRegistrations.search?.onOpenGlobal
-      if (openGlobal != null) {
-        if (isCoveredByOverlay) onDismissOverlay?.invoke()
-        openGlobal()
-      } else {
+    val searchStamp = moreController.snapshotStamp(moreSession, MoreKeys.CORE_SEARCH)
+    val canUseSearch = {
+      session.isValid && liveMoreSession.hasValidSession &&
+        searchStamp.sessionIdentity == liveMoreSession.identity && searchStamp.stateEpoch == moreController.currentStateEpoch
+    }
+    val openUnifiedOrRosterSearch: () -> Unit = open@{
+      if (!canUseSearch()) return@open
+      val openGlobal = liveMoreRegistrations.search?.onOpenGlobal
+      if (openGlobal == null) {
         openSearchAnimated()
+      } else {
+        if (isCoveredByOverlay) onDismissOverlay?.invoke()
+        if (scopeState.activeTab == HomeTab.MORE) {
+          moreController.executePhoneCardTap(searchStamp, liveMoreSession, liveMoreRegistrations, liveMoreCounts, liveMoreStrings)
+        } else {
+          moreController.clearReturnTargetOnResultNavigation()
+          openGlobal()
+        }
       }
     }
 
@@ -1041,11 +1059,20 @@ internal fun FleetHomeScreen(
 
         // Keep a single destination below the drawer across split-width changes.
         val leading = splitListWidthDp?.plus(1.dp) ?: 0.dp
-        objectiveOverlay?.invoke(
-          Modifier.fillMaxSize().padding(start = leading)
-            .let { m -> if (baseHiddenFromA11y) m.semantics { hideFromAccessibility() } else m },
-          taskForceState, handleOpenTaskForce, handleOpenDrawer,
-        )
+        CompositionLocalProvider(
+          LocalSearchRoutes provides SearchRoutes(
+            settings = viewModel<FleetViewModel>().settingsCoordinator,
+            openFlow = handleOpenObjectivesFromHome,
+            openAdmiral = admiralNav?.open,
+            openAttention = boundAttention?.openList,
+          ),
+        ) {
+          objectiveOverlay?.invoke(
+            Modifier.fillMaxSize().padding(start = leading)
+              .let { m -> if (baseHiddenFromA11y) m.semantics { hideFromAccessibility() } else m },
+            taskForceState, handleOpenTaskForce, handleOpenDrawer,
+          )
+        }
 
         PredictiveBackHandler(
           enabled = (!isCoveredByOverlay || drawerOverArchive) && !isSearchVisible && drawerController.isVisible,
@@ -1187,7 +1214,29 @@ internal fun FleetHomeScreen(
       }
 
       if (isSearchVisible) {
-        HomeSearchOverlay(
+        val searchModifier = Modifier.graphicsLayer {
+          val searchProgress = searchVisibility.value.coerceIn(0f, 1f)
+          alpha = searchProgress
+          if (!reducedMotion) translationX = size.width * 0.18f * (1f - searchProgress)
+        }
+        if (session.accessGrade == ConsoleEntry.ACCESS_MONITORING) {
+          if (!moreSession.hasValidSession) {
+            LaunchedEffect(session) {
+              scopeState.closeSearch()
+              searchVisibility.snapTo(0f)
+            }
+          } else MonitoringSearchScreen(
+            settings = viewModel<FleetViewModel>().settingsCoordinator,
+            query = scopeState.searchQuery,
+            commodores = model.commodores,
+            commodoreAvatar = commodoreAvatar,
+            onQueryChange = scopeState::updateSearchQuery,
+            onSelectCommodore = handleSelectCommodore,
+            onClose = closeSearchAnimated,
+            isCurrent = { scopeState.isSearchOpen && canUseSearch() },
+            modifier = searchModifier,
+          )
+        } else HomeSearchOverlay(
           query = scopeState.searchQuery,
           commodores = model.commodores,
           selectedCommodoreId = scopeState.selectedCommodoreId,
@@ -1195,13 +1244,7 @@ internal fun FleetHomeScreen(
           onQueryChange = scopeState::updateSearchQuery,
           onSelectCommodore = handleSelectCommodore,
           onClose = closeSearchAnimated,
-          modifier = Modifier.graphicsLayer {
-            val searchProgress = searchVisibility.value.coerceIn(0f, 1f)
-            alpha = searchProgress
-            if (!reducedMotion) {
-              translationX = size.width * 0.18f * (1f - searchProgress)
-            }
-          },
+          modifier = searchModifier,
         )
       }
 
@@ -1263,7 +1306,7 @@ private fun MoreHomeHeader(
     IconButton(onClick = openRosterSearch) {
       Icon(
         Icons.Rounded.Search,
-        if (strings.isKorean) "사령관 검색" else "Search Commodores",
+        strings.searchAria,
         tint = palette.primaryText,
       )
     }
@@ -1557,6 +1600,10 @@ private fun SinglePaneHomeLayout(
                 connectionStatus = model.connectionStatus,
                 onOpenDrawer = onOpenDrawer,
                 onOpenConsoleManager = onOpenConsoleManager,
+                onOpenSearch = onOpenSearch.takeIf {
+                  moreSession.hasValidSession && (moreSession.accessLevel == MoreAccessLevel.READ_ONLY ||
+                    moreRegistrations.search?.onOpenGlobal != null || model.commodores.isNotEmpty())
+                },
                 onOpenCreate = onOpenCreate,
               )
               PullToRefreshBox(
@@ -1677,6 +1724,7 @@ private fun SinglePaneHomeLayout(
               },
               strings = moreStrings,
               reducedMotion = moreLightMotion,
+              onOpenLocalSearch = onOpenSearch,
             )
           }
         }

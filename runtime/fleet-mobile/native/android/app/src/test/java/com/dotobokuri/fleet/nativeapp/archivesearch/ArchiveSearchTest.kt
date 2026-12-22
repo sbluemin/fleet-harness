@@ -1,5 +1,16 @@
 package com.dotobokuri.fleet.nativeapp.archivesearch
 
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.settings.ConsoleSessionDisplaySettingsPort
+import com.dotobokuri.fleet.nativeapp.settings.DeviceAppearancePreferences
+import com.dotobokuri.fleet.nativeapp.settings.DeviceAppearanceStore
+import com.dotobokuri.fleet.nativeapp.settings.DeviceColorMode
+import com.dotobokuri.fleet.nativeapp.settings.DisplaySettingsOwnerContext
+import com.dotobokuri.fleet.nativeapp.settings.SettingsCoordinator
+import com.dotobokuri.fleet.nativeapp.settings.SettingsRegistry
+import com.dotobokuri.fleet.nativeapp.settings.SettingsSessionBinding
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -64,6 +75,12 @@ class ArchiveSearchTest {
   private class RecordingGateway : ArchiveOperationGateway {
     data class RestoreCall(val commodoreId: String, val targetId: String, val rootObjectiveId: String)
     data class UndoCall(val commodoreId: String, val targetId: String, val archiveId: String)
+
+    val batches = mutableListOf<Pair<List<ArchivedRecordItem>, Long>>()
+    override suspend fun restoreBatch(entries: List<ArchivedRecordItem>, revision: Long): Result<Unit> {
+      batches.add(entries to revision)
+      return Result.success(Unit)
+    }
 
     val restoreCalls = mutableListOf<RestoreCall>()
     val rootArchiveCalls = mutableListOf<Pair<String, String>>()
@@ -212,6 +229,147 @@ class ArchiveSearchTest {
       listOf("arch-1"),
       ArchiveSearchEngine.searchArchive(input.archiveState, "archived", setOf("arch-2")).archivedRecords.map { it.targetId },
     )
+  }
+
+  @Test
+  fun tokenSearchRanksExactPhrasesAndMergesOnlyNewOwnedServerHits() = runBlocking {
+    val auth = baseAuthority()
+    val input = ArchiveSearchInput(
+      commodores = listOf(SearchableCommodore("cmd-1", "서윤")),
+      activeObjectives = listOf(
+        SearchableObjectiveConversation("cmd-1", "a", "Inbox review"),
+        SearchableObjectiveConversation("cmd-1", "b", "Inside box review", updatedAt = 1000L),
+        SearchableObjectiveConversation("cmd-1", "c", "항해일지 발행"),
+      ),
+    )
+    fun search(query: String) = ArchiveSearchEngine.searchUnified(input, query, UnifiedSearchFilter.ALL)
+    val local = search("review   Inbox")
+    assertEquals(listOf("a", "b"), local.activeObjectives.map { it.objectiveId })
+    assertEquals("c", search("서윤 발행").activeObjectives.single().objectiveId)
+    assertFalse(search("review 발행").hasAnyResult)
+    assertFalse(search("> review").hasAnyResult)
+
+    val api = ArchiveRecordsApi(auth.identity, { auth }, {}, {}) { call ->
+      assertEquals("POST", call.method)
+      assertEquals("/api/v1/objectives/palette-search", call.path)
+      val request = JSONObject(call.body!!)
+      assertEquals("cmd-1", request.getString("commodoreId"))
+      assertEquals("review Inbox", request.getString("query"))
+      assertEquals("ko", request.getString("language"))
+      assertTrue(request.getInt("limit") in 1..50)
+      ConsoleJSONResponse(200, """{"objectives":[{"id":"a","title":"stale"},
+        {"id":"old","title":"review Inbox","done":true,"archived":true}]}""".toByteArray())
+    }
+    val remote = api.paletteSearch("cmd-1", "ko", "review Inbox")
+    val hits = additionalHits(remote + remote + remote.last().copy(owner = "removed"), input, UnifiedSearchFilter.ALL)
+    assertEquals(listOf(PaletteHit("cmd-1", "old", "review Inbox", done = true, archived = true)), hits)
+    assertTrue(additionalHits(remote, input, UnifiedSearchFilter.OBJECTIVE).isEmpty())
+    assertTrue(additionalHits(emptyList(), input, UnifiedSearchFilter.ALL).isEmpty())
+    assertEquals("Inbox review", local.activeObjectives.first().title)
+  }
+
+  @Test
+  fun commandsUseRegisteredDestinationsAndRestrictConsoleActionsByAccess() = runBlocking {
+    val settings = SettingsCoordinator(
+      scope = this,
+      appearanceStore = object : DeviceAppearanceStore {
+        override fun load() = DeviceAppearancePreferences()
+        override fun save(preferences: DeviceAppearancePreferences) = Unit
+      },
+      displaySettingsPort = ConsoleSessionDisplaySettingsPort { null },
+      initialOwnerContext = DisplaySettingsOwnerContext(
+        activeSession = SettingsSessionBinding("console", "acct", "login", "full"),
+      ),
+    )
+    settings.syncRegistry(SettingsRegistry(registrationVersion = 1))
+    val routes = SearchRoutes(settings, openFlow = {}, openAdmiral = {}, openAttention = {})
+    val full = buildShortcuts(routes, settings.state.value, full = true, korean = true, openArchive = {})
+    assertEquals(ShortcutKind.ADMIRAL, full.matching("admiral").first().kind)
+    full.matching("실험 기능").single().run()
+    assertEquals("experiments", settings.state.value.phoneActiveSectionId)
+    assertTrue(full.matching(">admiral").isEmpty())
+    full.matching(">what's new").single().run()
+    assertEquals("whatsnew", settings.state.value.phoneActiveSectionId)
+    settings.syncOwnerContext(DisplaySettingsOwnerContext(
+      activeSession = SettingsSessionBinding("console", "acct", "monitor", "monitoring", isReadOnly = true),
+    ))
+    val restricted = buildShortcuts(routes, settings.state.value, full = false, korean = true, openArchive = null)
+    assertTrue(restricted.matching("experiments").isEmpty())
+    assertTrue(restricted.matching(">archive").isEmpty())
+    assertTrue(restricted.matching(">models").isEmpty())
+    assertTrue(restricted.matching(">flow").isEmpty())
+    assertTrue(restricted.matching(">what's new").isEmpty())
+    restricted.matching("help").single().run()
+    assertEquals("help", settings.state.value.phoneActiveSectionId)
+    restricted.matching(">theme dark").single().run()
+    assertEquals(DeviceColorMode.DARK, settings.state.value.deviceAppearance.colorMode)
+  }
+
+  @Test
+  fun archiveBatchPinsRevisionAndOwnerAndSingleRestoreStaysUntilVisitEnds() {
+    val gateway = RecordingGateway()
+    val controller = ArchiveSearchStateController(gateway)
+    controller.updateAuthority(baseAuthority())
+    val visit = controller.beginVisit(ArchiveSearchVisitSurface.ARCHIVE)
+    val first = ArchivedRecordItem("a", "a", "cmd-1", "First")
+    val second = ArchivedRecordItem("b", "b", "cmd-2", "Second")
+    val both = listOf(first, second)
+    controller.applyArchiveSnapshot(visit.generation, 8, 2, both)
+    assertFalse(runSuspend { controller.restoreBatch(both, 7) })
+    assertFalse(runSuspend { controller.restoreBatch(listOf(first, second.copy(commodoreId = "cmd-1")), 8) })
+    assertTrue(gateway.batches.isEmpty())
+    assertTrue(runSuspend { controller.restoreEntry(first) })
+    assertFalse(runSuspend { controller.restoreBatch(both, 8) })
+    controller.applyArchiveSnapshot(visit.generation, 9, 1, listOf(second))
+    assertEquals(listOf(first), controller.state.restoredRows)
+    assertEquals(1, controller.state.archiveBadgeCount)
+    controller.cancelVisit(visit)
+    assertTrue(controller.state.restoredRows.isEmpty())
+
+    controller.applyArchiveSnapshot(visit.generation, 10, 2, both)
+    assertTrue(runSuspend { controller.restoreBatch(both, 10) })
+    assertEquals(listOf(both to 10L), gateway.batches)
+    assertEquals(0, controller.state.archiveBadgeCount)
+    controller.updateAuthority(baseAuthority(hasFullAccess = false))
+    assertFalse(runSuspend { controller.restoreEntry(second) })
+    assertFalse(runSuspend { controller.restoreBatch(both, 10) })
+    assertFalse(runSuspend { controller.archiveStandaloneObjective("cmd-1", "a", "First") })
+    assertNull(runSuspend { controller.archiveRootRecord("cmd-1", "a", "First") })
+    assertEquals(1, gateway.batches.size)
+    assertEquals(1, gateway.restoreCalls.size)
+    assertTrue(gateway.standaloneArchiveCalls.isEmpty() && gateway.rootArchiveCalls.isEmpty())
+  }
+
+  @Test
+  fun archiveBatchVerifiesAtomicResponseAndExpiryIncludesDueItems() = runBlocking {
+    val auth = baseAuthority()
+    val rows = listOf(ArchivedRecordItem("a", "a", "cmd-1", "First"), ArchivedRecordItem("b", "b", "cmd-2", "Second"))
+    var owner = "cmd-2"
+    val api = ArchiveRecordsApi(auth.identity, { auth }, {}, {}) { call ->
+      if (call.path == "/api/v1/objectives/records/a/access") {
+        return@ArchiveRecordsApi ConsoleJSONResponse(200, """{"targetId":"a","rootObjectiveId":"a","restoredIds":["a"],
+          "objectiveRecords":[{"id":"a","commodoreId":"cmd-1"}]}""".toByteArray())
+      }
+      assertEquals("/api/v1/objectives/records/archive/restore", call.path)
+      val request = JSONObject(call.body!!)
+      assertEquals(12L, request.getLong("revision"))
+      assertEquals("a", request.getString("targetId"))
+      assertEquals("""["a","b"]""", request.getJSONArray("objectiveIds").toString())
+      ConsoleJSONResponse(200, """{"revision":13,"objectiveRecords":[
+        {"id":"b","commodoreId":"$owner","restoredDormant":true},
+        {"id":"a","commodoreId":"cmd-1","restoredDormant":true}]}""".toByteArray())
+    }
+    assertTrue(api.restoreEnsureActive("cmd-1", "a", "a").isSuccess)
+    assertTrue(api.restoreBatch(rows, 12).isSuccess)
+    owner = "cmd-1"
+    assertTrue(api.restoreBatch(rows, 12).isFailure)
+    val days = ArchiveRetention.decode("""{"archiveRetentionDays":30}""".toByteArray()).days
+    val day = 86_400_000L
+    assertFalse(ArchiveAge.EXPIRING.matches(day + 1L, 30 * day, days))
+    assertTrue(ArchiveAge.EXPIRING.matches(day, 30 * day, days))
+    assertTrue(ArchiveAge.EXPIRING.matches(day, 31 * day, days))
+    assertTrue(ArchiveAge.OLD.matches(day, 31 * day, days))
+    assertFalse(ArchiveAge.EXPIRING.matches(day, 31 * day, null))
   }
 
   @Test
