@@ -1879,7 +1879,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
             ...(input.connectionId ? { connectionId: input.connectionId } : {}),
             ...(input.commodoreId ? { commodoreId: input.commodoreId } : {}),
             ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
-            ...(input.surface ? { surface: input.surface, ...(input.section ? { section: input.section } : {}) } : {}),
+            ...(input.surface ? { surface: input.surface, ...(input.section ? { section: input.section } : {}), ...(input.planning ? { planning: input.planning } : {}) } : {}),
           });
         }
         return { ok: true };

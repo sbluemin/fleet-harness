@@ -313,6 +313,11 @@ function createAdmiralDraft() {
 
 let draft = createAdmiralDraft();
 
+/** 지금 연결의 초안. 서버를 바꾸면 다른 객체가 된다. 창 사이로 넘길 때만 직접 읽는다. */
+export function readAdmiralDraft() {
+  return draft;
+}
+
 export function useAdmiralDraft() {
   const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   return { draft, value };

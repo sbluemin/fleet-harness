@@ -54,6 +54,18 @@ export interface ComposerAttachmentDraftItem {
   readonly edited?: boolean;
 }
 
+/** 다른 창에 건네는 칩. 미리보기 주소는 창마다 따로 만들어야 하므로 바이트를 함께 싣는다. */
+export interface ComposerAttachmentTransfer {
+  /** 건네는 쪽의 칩. 받은 쪽이 이 값으로 받았다고 답한다. */
+  readonly key: string;
+  /** 서버에 올라간 번호. 아직 올리는 중이면 null이고 받는 쪽이 새로 올린다. */
+  readonly id: string | null;
+  readonly name: string;
+  readonly file: Blob;
+  /** 편집본이면 되돌릴 원본. */
+  readonly source?: Blob;
+}
+
 export type ComposerAttachmentEditResult = "ok" | "tooLarge" | "failed" | "missing";
 
 export interface ComposerAttachments {
@@ -76,6 +88,10 @@ export interface ComposerAttachments {
    * 미리보기 소유권은 실행 의도로 넘어간다.
    */
   handoff(): readonly ComposerAttachmentDraftItem[];
+  /** 다른 창에 건넬 칩. 스토어는 그대로 둔다 — 받았다는 답이 온 칩만 `releaseSent`로 뺀다. 편집을 저장하는 중인 칩은 건네지 않는다. */
+  transfer(): readonly ComposerAttachmentTransfer[];
+  /** 다른 창에서 온 칩을 뒤에 붙인다. 상한까지만 받고, 받은 칩의 `key`를 돌려준다. */
+  receive(items: readonly ComposerAttachmentTransfer[]): readonly string[];
   /** 슬롯의 칩을 지금 스토어에 합친다. 같은 미리보기는 한 번만 둔다. */
   restore(items: readonly ComposerAttachmentDraftItem[]): void;
   /**
@@ -109,6 +125,8 @@ interface MutableItem {
   previewUrl: string;
   uploading: boolean;
   edited: boolean;
+  /** 지금 보이는 그림의 바이트. 슬롯에서 되살린 편집본은 미리보기만 있어 null이다. */
+  file: Blob | null;
   source: Blob | null;
 }
 
@@ -173,7 +191,7 @@ export function createComposerAttachments(
 
   const stillThere = (key: string): boolean => items.some((item) => item.key === key);
 
-  return {
+  const store: ComposerAttachments = {
     read: () => snapshot,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -202,7 +220,7 @@ export function createComposerAttachments(
         const previewUrl = URL.createObjectURL(file);
         const named = (nameFor?.(file) ?? "").trim();
         const name = named.length > 0 ? named : file.name.trim().length > 0 ? file.name : "pasted image";
-        items.push({ key, id: null, name, previewUrl, uploading: true, edited: false, source: file });
+        items.push({ key, id: null, name, previewUrl, uploading: true, edited: false, file, source: file });
         void port.upload(file).then(({ id }) => {
           if (disposed || canceled.delete(key) || !stillThere(key)) {
             revoke(previewUrl);
@@ -273,13 +291,31 @@ export function createComposerAttachments(
       emit();
       return kept;
     },
+    transfer: () => items.flatMap((item) => item.file && (item.uploading ? item.id === null : item.id !== null)
+      ? [{ key: item.key, id: item.id, name: item.name, file: item.file, ...(item.edited && item.source ? { source: item.source } : {}) }]
+      : []),
+    receive: (incoming) => {
+      if (disposed) return [];
+      const accepted = incoming.slice(0, Math.max(0, limits.max - items.length));
+      for (const { id, name, file, source } of accepted) {
+        if (id === null) continue;
+        items.push({ key: id, id, name, previewUrl: URL.createObjectURL(file), uploading: false, edited: source !== undefined, file, source: source ?? file });
+      }
+      const names = new Map<File, string>();
+      for (const { id, name, file } of accepted) if (id === null) names.set(new File([file], name, { type: file.type }), name);
+      // 올리는 중이던 칩은 여기서 새로 올린다. 보낸 쪽의 업로드는 그쪽이 거둔다.
+      if (names.size) store.add([...names.keys()], (file) => names.get(file) ?? "");
+      if (accepted.length < incoming.length) notice = { kind: "limit" };
+      emit();
+      return accepted.map((item) => item.key);
+    },
     restore: (slot) => {
       if (disposed) return;
       const have = new Set(items.map((item) => item.previewUrl));
       for (const item of slot) {
         if (have.has(item.previewUrl)) continue;
         have.add(item.previewUrl);
-        items.push({ key: item.id, id: item.id, name: item.name, previewUrl: item.previewUrl, uploading: false, edited: item.edited === true, source: carriedSource(item) });
+        items.push({ key: item.id, id: item.id, name: item.name, previewUrl: item.previewUrl, uploading: false, edited: item.edited === true, file: item.edited === true ? null : carriedSource(item), source: carriedSource(item) });
       }
       emit();
     },
@@ -309,7 +345,7 @@ export function createComposerAttachments(
         items = [];
         notice = { kind: "expired" };
       } else {
-        items = slot.map((item) => ({ key: item.id, id: item.id, name: item.name, previewUrl: item.previewUrl, uploading: false, edited: item.edited === true, source: carriedSource(item) }));
+        items = slot.map((item) => ({ key: item.id, id: item.id, name: item.name, previewUrl: item.previewUrl, uploading: false, edited: item.edited === true, file: item.edited === true ? null : carriedSource(item), source: carriedSource(item) }));
         notice = null;
       }
       emit();
@@ -378,6 +414,7 @@ export function createComposerAttachments(
         next.previewUrl = previewUrl;
         next.uploading = false;
         next.edited = true;
+        next.file = file;
         next.source = source;
         if (notice?.kind === "failed" || notice?.kind === "tooLarge") notice = null;
         emit();
@@ -422,6 +459,7 @@ export function createComposerAttachments(
         next.previewUrl = previewUrl;
         next.uploading = false;
         next.edited = false;
+        next.file = source;
         next.source = source;
         if (notice?.kind === "failed" || notice?.kind === "tooLarge") notice = null;
         emit();
@@ -466,4 +504,5 @@ export function createComposerAttachments(
       listeners.clear();
     },
   };
+  return store;
 }
