@@ -314,7 +314,11 @@ describe("desktop companion Admiral", () => {
       expect(pose.x).toBeLessThanOrEqual(bounds.maxX);
       expect(pose.y).toBeGreaterThanOrEqual(bounds.minY);
       expect(pose.y).toBeLessThanOrEqual(bounds.maxY);
+      // Neither the first place nor any step of a walk enters the middle of the screen.
+      const { center } = bounds;
+      expect(pose.x > center.minX + 0.5 && pose.x < center.maxX - 0.5 && pose.y > center.minY + 0.5 && pose.y < center.maxY - 0.5).toBe(false);
     };
+    expectInside();
     const start = sim.getPose()!;
     let farthest = 0;
     for (let i = 0; i < 600; i += 1) {
@@ -325,6 +329,23 @@ describe("desktop companion Admiral", () => {
       if (i === 300) sim.setWorkArea({ x: 0, y: 0, width: 640, height: 480, scaleFactor: 1 });
     }
     expect(farthest).toBeGreaterThan(100);
+
+    // Dropped in the middle, it stays there and then walks out without coming back.
+    sim.setWorkArea({ x: 0, y: 0, width: 1920, height: 1080, scaleFactor: 1 });
+    sim.beginDrag(960, 500);
+    sim.endDrag();
+    expect(sim.getPose()).toMatchObject({ x: 960, y: 500 });
+    let left = false;
+    for (let i = 0; i < 400; i += 1) {
+      if (!sim.hasActiveMotion()) sim.startWalk();
+      sim.step(0.05);
+      const { x, y } = sim.getPose()!;
+      const { center } = sim.getSafeBounds();
+      const inside = x > center.minX + 0.5 && x < center.maxX - 0.5 && y > center.minY + 0.5 && y < center.maxY - 0.5;
+      if (left) expect(inside).toBe(false);
+      left ||= !inside;
+    }
+    expect(left).toBe(true);
 
     for (const star of ["working", "attention", "complete"] as const) {
       sim.syncAdmiral(makeAdmiral(star));

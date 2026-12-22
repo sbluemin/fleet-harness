@@ -51,12 +51,19 @@ export interface CompanionRoamConfig {
   readonly random?: (() => number) | undefined;
 }
 
+interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
 interface AdmiralState {
   spec: CompanionAdmiralSpec;
   x: number;
   y: number;
   targetX: number;
   targetY: number;
+  /** 지금 향하는 곳을 지나 마저 갈 자리들. */
+  legs: Point[];
   yaw: number;
   targetYaw: number;
   moving: boolean;
@@ -94,6 +101,10 @@ const LIVELY_REST_MS = [1_500, 3_500] as const;
 const HOVER_RESUME_DELAY_SEC = 0.45;
 const DEFAULT_SETTLE_DURATION_SEC = 0.36;
 const LOOK_AROUND_DURATION_SEC = 1.65;
+/** 스스로 걸을 때 비우는 화면 가운데(작업 영역 비율). */
+const CENTER_ZONE = { left: 0.17, right: 0.83, top: 0.1, bottom: 0.7 } as const;
+/** 가운데를 돌아갈 길로 늘 남겨 두는 폭. */
+const MIN_LANE_PX = 10;
 const DRAG_CARRY_LIFT_Y = 0.18;
 const ARRIVAL_EPSILON_PX = 3.0;
 const YAW_EPSILON_RAD = 0.02;
@@ -129,6 +140,15 @@ export interface SafeRoamBounds {
   readonly maxY: number;
   readonly actorSizePx: number;
   readonly hitRadiusPx: number;
+  /** 스스로 걸을 때 발이 들어가지 않는 가운데. 위로 지나갈 틈이 없으면 `minY`가 -Infinity다. */
+  readonly center: CompanionCenterZone;
+}
+
+export interface CompanionCenterZone {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
 }
 
 export function computeSafeRoamBounds(width: number, height: number): SafeRoamBounds {
@@ -141,22 +161,98 @@ export function computeSafeRoamBounds(width: number, height: number): SafeRoamBo
   const padTop = clamp(Math.round(actorSizePx * 1.25), 40, Math.floor(h * 0.35));
   const bodyPadBottom = clamp(Math.round(actorSizePx * 0.42), 14, Math.floor(h * 0.35));
   const padBottom = clamp(bodyPadBottom + COMPANION_BOTTOM_SAFE_MARGIN_PX, bodyPadBottom, Math.floor(h * 0.45));
+  const minX = padX;
+  const maxX = Math.max(padX, w - padX);
+  const minY = padTop;
+  const maxY = Math.max(padTop, h - padBottom);
+  // 좌표는 발 위치다. 몸까지 가운데에 걸치지 않게 몸 크기만큼 넓힌다.
+  const top = h * CENTER_ZONE.top;
   return {
-    minX: padX,
-    maxX: Math.max(padX, w - padX),
-    minY: padTop,
-    maxY: Math.max(padTop, h - padBottom),
+    minX,
+    maxX,
+    minY,
+    maxY,
     actorSizePx,
     hitRadiusPx,
+    center: {
+      minX: Math.max(w * CENTER_ZONE.left - actorSizePx / 2, minX + MIN_LANE_PX),
+      maxX: Math.min(w * CENTER_ZONE.right + actorSizePx / 2, maxX - MIN_LANE_PX),
+      minY: top >= minY + MIN_LANE_PX ? top : Number.NEGATIVE_INFINITY,
+      maxY: Math.min(h * CENTER_ZONE.bottom + actorSizePx, maxY - MIN_LANE_PX),
+    },
   };
 }
 
-/** 저장된 위치가 없을 때 처음 서는 자리. */
-export function resolveDefaultPosition(bounds: SafeRoamBounds): { readonly x: number; readonly y: number } {
-  return {
-    x: (bounds.minX + bounds.maxX) / 2,
-    y: bounds.minY + (bounds.maxY - bounds.minY) * 0.88,
-  };
+function isInCenter({ center }: SafeRoamBounds, { x, y }: Point): boolean {
+  return x > center.minX && x < center.maxX && y > center.minY && y < center.maxY;
+}
+
+/** 두 점을 잇는 직선이 가운데를 지나는지. 가장자리를 스치는 것은 지나지 않은 것으로 본다. */
+function crossesCenter({ center }: SafeRoamBounds, from: Point, to: Point): boolean {
+  let enter = 0;
+  let leave = 1;
+  for (const [start, delta, min, max] of [
+    [from.x, to.x - from.x, center.minX + 0.01, center.maxX - 0.01],
+    [from.y, to.y - from.y, center.minY + 0.01, center.maxY - 0.01],
+  ] as const) {
+    if (delta === 0) {
+      if (start <= min || start >= max) return false;
+      continue;
+    }
+    const a = (min - start) / delta;
+    const b = (max - start) / delta;
+    enter = Math.max(enter, Math.min(a, b));
+    leave = Math.min(leave, Math.max(a, b));
+  }
+  return enter < leave;
+}
+
+/** 가운데 안의 점에서 가장 가까운 바깥 자리. */
+function nearestOutsideCenter({ center }: SafeRoamBounds, { x, y }: Point): Point {
+  const exits: Point[] = [{ x: center.minX, y }, { x: center.maxX, y }, { x, y: center.maxY }];
+  if (Number.isFinite(center.minY)) exits.push({ x, y: center.minY });
+  return exits.reduce((best, exit) =>
+    Math.hypot(exit.x - x, exit.y - y) < Math.hypot(best.x - x, best.y - y) ? exit : best);
+}
+
+function pathLength(from: Point, path: readonly Point[]): number {
+  let length = 0;
+  let at = from;
+  for (const next of path) {
+    length += Math.hypot(next.x - at.x, next.y - at.y);
+    at = next;
+  }
+  return length;
+}
+
+/** 화면 가운데를 비켜 `to`까지 가는 가장 짧은 길. 가운데에 놓였을 때만 먼저 가까운 바깥으로 나온다. */
+export function planPathAroundCenter(bounds: SafeRoamBounds, from: Point, to: Point): readonly Point[] {
+  const start = isInCenter(bounds, from) ? nearestOutsideCenter(bounds, from) : from;
+  const { minX, maxX, minY, maxY } = bounds.center;
+  const corners: Point[] = [{ x: minX, y: maxY }, { x: maxX, y: maxY }];
+  if (Number.isFinite(minY)) corners.push({ x: minX, y: minY }, { x: maxX, y: minY });
+  const routes: Point[][] = [[to]];
+  for (const first of corners) {
+    routes.push([first, to]);
+    for (const second of corners) if (second !== first) routes.push([first, second, to]);
+  }
+  let best: Point[] | null = null;
+  for (const route of routes) {
+    let at = start;
+    const clear = route.every((next) => {
+      const free = !crossesCenter(bounds, at, next);
+      at = next;
+      return free;
+    });
+    if (clear && (!best || pathLength(start, route) < pathLength(start, best))) best = route;
+  }
+  const route = best ?? [to];
+  return start === from ? route : [start, ...route];
+}
+
+/** 저장된 위치가 없을 때 처음 서는 자리. 오른쪽 아래라 작업 창과 입력줄을 가리지 않는다. */
+export function resolveDefaultPosition({ center, maxX, minY, maxY }: SafeRoamBounds): Point {
+  return { x: (center.maxX + maxX) / 2, y: minY + (maxY - minY) * 0.9 };
 }
 
 function normalizeWorkArea(area: CompanionWorkArea): CompanionWorkArea {
@@ -298,6 +394,7 @@ export function createCompanionRoamSimulation(
   const halt = (a: AdmiralState): void => {
     a.moving = false;
     a.moveSpeed = 0;
+    a.legs = [];
     a.targetX = a.x;
     a.targetY = a.y;
     a.targetYaw = 0;
@@ -319,44 +416,46 @@ export function createCompanionRoamSimulation(
     sync(a);
   };
 
-  const pickWaypoint = (a: AdmiralState, maxDistance?: number): { readonly x: number; readonly y: number } => {
-    const spanX = Math.max(1, bounds.maxX - bounds.minX);
-    const spanY = Math.max(1, bounds.maxY - bounds.minY);
-    const diagonal = Math.hypot(spanX, spanY);
+  /** 화면 가운데를 둘러싼 띠에서 다음 목적지와 그리로 가는 길을 고른다. */
+  const pickPath = (a: AdmiralState, maxDistance?: number): readonly Point[] | null => {
+    const { center, minX, maxX, minY, maxY } = bounds;
+    const diagonal = Math.hypot(maxX - minX, maxY - minY);
     const minDist = Math.min(diagonal * 0.25, Math.max(78, bounds.actorSizePx * 2));
     const maxDist = maxDistance ?? Math.max(minDist + 80, Math.min(420, diagonal * 0.52));
+    const hasTop = Number.isFinite(center.minY);
 
-    let best: { readonly x: number; readonly y: number } | null = null;
+    let best: readonly Point[] | null = null;
     let bestScore = Number.NEGATIVE_INFINITY;
     for (let attempt = 0; attempt < 24; attempt += 1) {
-      // 작업 창 가운데를 비우고 아래·왼쪽·오른쪽 띠에서만 목적지를 고른다.
-      const zone = rand();
-      const x = bounds.minX + spanX * (zone < 0.58
-        ? 0.04 + rand() * 0.92
-        : zone < 0.79 ? 0.01 + rand() * 0.13 : 0.86 + rand() * 0.13);
-      const y = bounds.minY + spanY * (zone < 0.58 ? 0.76 + rand() * 0.22 : 0.18 + rand() * 0.60);
-      const dist = Math.hypot(x - a.x, y - a.y);
+      const side = rand();
+      const target: Point = side < 0.46
+        ? { x: between([minX, maxX]), y: between([center.maxY, maxY]) }
+        : side < 0.68 || (side < 0.78 && !hasTop)
+          ? { x: between([minX, center.minX]), y: between([minY, maxY]) }
+          : side < 0.9 || !hasTop
+            ? { x: between([center.maxX, maxX]), y: between([minY, maxY]) }
+            : { x: between([minX, maxX]), y: between([minY, center.minY]) };
+      const path = planPathAroundCenter(bounds, a, target);
+      const dist = pathLength(a, path);
       if (dist < minDist * 0.5) continue;
-      if (dist >= minDist && dist <= maxDist) return { x, y };
+      if (dist >= minDist && dist <= maxDist) return path;
       const score = Math.min(dist, maxDist) * 0.25 - Math.max(0, dist - maxDist) * 0.4;
       if (score > bestScore) {
         bestScore = score;
-        best = { x, y };
+        best = path;
       }
     }
-    return best ?? inBounds(
-      a.x + (a.x >= (bounds.minX + bounds.maxX) / 2 ? -1 : 1) * Math.max(ARRIVAL_EPSILON_PX * 4, Math.min(200, spanX * 0.35)),
-      a.y + (a.y >= (bounds.minY + bounds.maxY) / 2 ? -1 : 1) * Math.max(ARRIVAL_EPSILON_PX * 3, Math.min(130, spanY * 0.25)),
-    );
+    return best;
   };
 
   const walk = (a: AdmiralState, maxDistance?: number): boolean => {
     if (mustStand(a)) return false;
-    const target = pickWaypoint(a, maxDistance);
-    if (Math.hypot(target.x - a.x, target.y - a.y) <= ARRIVAL_EPSILON_PX) return false;
+    const path = pickPath(a, maxDistance);
+    if (!path) return false;
     halt(a);
-    a.targetX = target.x;
-    a.targetY = target.y;
+    a.legs = path.slice(1);
+    a.targetX = path[0]!.x;
+    a.targetY = path[0]!.y;
     a.moving = true;
     a.hoverFrozen = false;
     a.hoverResumeTimerSec = 0;
@@ -456,18 +555,14 @@ export function createCompanionRoamSimulation(
         place(admiral, restPosition());
         return true;
       }
-      // 저장한 자리가 없으면 이전 작업 영역에서의 비율을 유지한다.
-      const rescale = (x: number, y: number): { readonly x: number; readonly y: number } => inBounds(
-        bounds.minX + clamp((x - prev.minX) / Math.max(1, prev.maxX - prev.minX), 0, 1) * (bounds.maxX - bounds.minX),
-        bounds.minY + clamp((y - prev.minY) / Math.max(1, prev.maxY - prev.minY), 0, 1) * (bounds.maxY - bounds.minY),
+      // 저장한 자리가 없으면 이전 작업 영역에서의 비율을 유지한다. 걷던 길은 새 화면에 맞지 않으므로 멈추고 다시 고른다.
+      const moved = inBounds(
+        bounds.minX + clamp((admiral.x - prev.minX) / Math.max(1, prev.maxX - prev.minX), 0, 1) * (bounds.maxX - bounds.minX),
+        bounds.minY + clamp((admiral.y - prev.minY) / Math.max(1, prev.maxY - prev.minY), 0, 1) * (bounds.maxY - bounds.minY),
       );
-      const target = rescale(admiral.targetX, admiral.targetY);
-      const moving = admiral.moving;
-      place(admiral, rescale(admiral.x, admiral.y));
-      if (moving) {
-        admiral.targetX = target.x;
-        admiral.targetY = target.y;
-      }
+      if (admiral.moving) halt(admiral);
+      place(admiral, savedPosition || !isInCenter(bounds, moved) ? moved : nearestOutsideCenter(bounds, moved));
+      sync(admiral);
       return true;
     },
 
@@ -485,6 +580,7 @@ export function createCompanionRoamSimulation(
           ...at,
           targetX: at.x,
           targetY: at.y,
+          legs: [],
           yaw: 0,
           targetYaw: 0,
           moving: false,
@@ -709,7 +805,14 @@ export function createCompanionRoamSimulation(
         const dx = a.targetX - a.x;
         const dy = a.targetY - a.y;
         const dist = Math.hypot(dx, dy);
-        if (dist <= ARRIVAL_EPSILON_PX) {
+        const nextLeg = a.legs[0];
+        if (dist <= ARRIVAL_EPSILON_PX && nextLeg) {
+          a.x = a.targetX;
+          a.y = a.targetY;
+          a.legs = a.legs.slice(1);
+          a.targetX = nextLeg.x;
+          a.targetY = nextLeg.y;
+        } else if (dist <= ARRIVAL_EPSILON_PX) {
           place(a, inBounds(a.targetX, a.targetY));
           a.moving = false;
           a.moveSpeed = 0;
@@ -717,7 +820,7 @@ export function createCompanionRoamSimulation(
           a.settleTimer = settleDur;
           a.restTimerSec = sampleRestDelayMs() / 1000;
         } else {
-          const speed = dist < 44 ? a.walkSpeed * (0.38 + 0.62 * (dist / 44)) : a.walkSpeed;
+          const speed = dist < 44 && !nextLeg ? a.walkSpeed * (0.38 + 0.62 * (dist / 44)) : a.walkSpeed;
           const stepDist = Math.min(dist, speed * dt);
           const next = inBounds(a.x + (dx / dist) * stepDist, a.y + (dy / dist) * stepDist);
           a.x = next.x;
