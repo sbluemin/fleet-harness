@@ -1233,4 +1233,110 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(formatAdmiralAttentionReason("delegation_recalled", "ko")).toBe("제독의 위임이 거둬들여졌어요");
     expect(formatAdmiralAttentionReason("delegation_recalled", "en")).toBe("The Admiral delegation was recalled");
   });
+
+  it("renders held operation reason, upcoming waves, advance action, and Operation copy in AdmiralActivityPanel", async () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => { testStorage.unbind(); });
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1480 });
+    cleanups.push(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: originalWidth });
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    const advanceCalls: string[] = [];
+    const heldTask: AdmiralTask = {
+      id: "task-held",
+      title: "결제 개편 작전",
+      description: "2진이 앞 진 완료를 기다려요",
+      emoji: "⚓",
+      delegationIds: [],
+      sourceMessageSeqs: [],
+      status: "attention",
+      createdAt: 1000,
+      updatedAt: 2000,
+      hold: { reason: "delegation_cancelled", at: 2000 },
+      upcoming: [{
+        id: "s2",
+        commodoreId: "comm-2",
+        goal: "요금 안내 화면",
+        items: ["표 정리"],
+        why: "프론트 담당",
+        wave: 2,
+      }],
+    };
+    const { emit } = setupHarness(async (path, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      if (path === "/admiral/transcript") {
+        return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      }
+      if (path === "/admiral/advance") {
+        advanceCalls.push(String(body.taskId ?? ""));
+        return Response.json(makeState({ tasks: [{ ...heldTask, status: "active", hold: undefined }] }));
+      }
+      return Response.json(makeState({
+        tasks: [heldTask],
+        commodores: [{
+          commodoreId: "comm-2",
+          alias: "물결",
+          label: "물결",
+          phase: "idle",
+          openAsks: 0,
+          activeDelegationCount: 0,
+          needsAttention: false,
+          theaters: [],
+          objectives: [],
+        }],
+      }));
+    });
+
+    emit({
+      op: "state",
+      state: makeState({
+        tasks: [heldTask],
+        commodores: [{
+          commodoreId: "comm-2",
+          alias: "물결",
+          label: "물결",
+          phase: "idle",
+          openAsks: 0,
+          activeDelegationCount: 0,
+          needsAttention: false,
+          theaters: [],
+          objectives: [],
+        }],
+      }),
+    });
+    setAdmiralRailOpen(true, false);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+
+    act(() => {
+      root.render(createElement(AdmiralActivityPanel, { language: "ko" }));
+    });
+
+    const rowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-held"] [data-testid="admiral-task-row"]')!;
+    expect(rowBtn.textContent).toContain("앞 진 위임이 취소됨");
+    act(() => { rowBtn.click(); });
+
+    const detail = host.querySelector('[data-hidden="false"] [data-admiral-task-item="task-held"]')!;
+    expect(detail.textContent).toContain("작전 정보");
+    expect(detail.textContent).toContain("다음 진 대기");
+    expect(detail.textContent).toContain("물결");
+    expect(detail.textContent).toContain("요금 안내 화면");
+
+    const advanceBtn = detail.querySelector<HTMLButtonElement>('[data-testid="admiral-advance-btn-task-held"]')!;
+    await act(async () => {
+      advanceBtn.click();
+      await Promise.resolve();
+    });
+    expect(advanceCalls).toEqual(["task-held"]);
+    expect(readAdmiralSnapshot().state?.tasks[0]?.hold).toBeUndefined();
+  });
 });
