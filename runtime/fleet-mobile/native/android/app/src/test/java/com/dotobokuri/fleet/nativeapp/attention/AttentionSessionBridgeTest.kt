@@ -9,11 +9,15 @@ import com.dotobokuri.fleet.nativeapp.connections.RequestLifetime
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationEvent
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
+import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreListResult
+import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.data.JoinResult
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeObjectiveTone
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
@@ -153,8 +157,18 @@ class AttentionSessionBridgeTest {
           binding.store.state.value.entries.any { it.request.id == "req-1" && it.isSubmittable }
       }
 
-      // Submit computer approval -> routes to APPROVALS_ANSWER.
-      val compSel = binding.store.state.value.selectionFor(AttentionRequest.Kind.COMPUTER, "req-1")!!
+      // Both snapshots must yield one home shortcut to the panel, even with a session wait.
+      val owner = CommodoreItem("owner-1", "Owner", CommodoreStatus.IDLE)
+      val board = HomeActiveObjectiveItem("obj-1", owner.id, owner.name, "Build", HomeObjectiveTone.AWAITING,
+        null, clockNow, waitingParticipant = "m1")
+      val home = AttentionProjection(binding.store.state.value, listOf(board), listOf(owner), clockNow, true)
+      val shortcut = home.rows.single()
+      assertEquals("approval:req-1", shortcut.id)
+      assertEquals(AttentionDestination.Approvals, shortcut.destination)
+
+      // Submit the panel's selection through APPROVALS_ANSWER.
+      val compSel = home.entries.single().selection
+      assertEquals("req-1", compSel.request.id)
       assertEquals(
         AttentionSubmitOutcome.Resolved(AttentionTerminalReason.APPROVED),
         binding.store.submit(compSel, AttentionDecision.Always),

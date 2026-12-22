@@ -53,15 +53,36 @@ class AttentionTest {
     val items = listOf(ask, use).map { AttentionEntry(AttentionSelection(login, it, 1), AttentionItemStatus.PENDING) }
     val state = AttentionStoreState(login, AttentionAccessGrade.FULL, true, items, listOf(ask, use), emptyMap(), false, true)
     val projection = AttentionProjection(state, listOf(board.withWaitingSessions(setOf("member"))), listOf(owner), 1, true)
-    assertEquals(listOf(AttentionDestination.Commander(owner.id, board.id), AttentionDestination.Approvals,
+    assertEquals(listOf(AttentionDestination.Approvals,
       AttentionDestination.Information(owner.id, board.id), AttentionDestination.Question(owner.id, ask.id)),
       projection.rows.map { it.destination })
     assertEquals("Designer", projection.entries.single().requestedByLabels["member"])
-    val expired = AttentionProjection(state, listOf(board), listOf(owner), 50, true)
-    assertEquals(2, expired.rows.size)
+    val expired = AttentionProjection(state, listOf(board.withWaitingSessions(setOf("member"))), listOf(owner), 50, true)
+    assertEquals(listOf(AttentionDestination.Commander(owner.id, board.id),
+      AttentionDestination.Information(owner.id, board.id), AttentionDestination.Question(owner.id, ask.id)),
+      expired.rows.map { it.destination })
     assertTrue(expired.entries.isEmpty())
     assertTrue(AttentionProjection(state, listOf(board), emptyList(), 1, true).rows.isEmpty())
     assertTrue(AttentionProjection(state.copy(scope = login.copy(sessionKey = "new")), listOf(board), listOf(owner), 1, true).entries.isEmpty())
+  }
+
+  @Test fun computerRequestsFromEitherSourcePrecedeUnrelatedSessionWaits() {
+    val board = AttentionObjective("obj-1", "owner-1", "Build", AttentionObjective.Wait.Commander)
+    val other = board.copy(id = "obj-2", title = "Test")
+    val waiting = board.copy(id = "obj-3", title = "Deploy")
+    val feed = AttentionFeed(
+      objectives = listOf(waiting, board, other),
+      approvals = listOf(descriptionReq(), computerReq("later", expiresAt = 9_000)),
+      uses = listOf(computerReq("first", expiresAt = 4_000, objectiveId = other.id)),
+      entries = emptyList(),
+    )
+    val rows = feed.rows(now = 1_000, english = true)
+    assertEquals(listOf("approval:first", "approval:later"), rows.take(2).map { it.id })
+    assertEquals(listOf(4_000L, 9_000L), rows.take(2).map { it.expiresAt })
+    assertEquals(listOf(other.title, board.title), rows.take(2).map { it.title })
+    assertTrue(rows.take(2).all { it.destination == AttentionDestination.Approvals && it.ownerId == board.ownerId })
+    assertEquals(waiting.destination, rows.single { it.id == "op:${waiting.id}" }.destination)
+    assertEquals(4, rows.size)
   }
 
 
@@ -109,11 +130,12 @@ class AttentionTest {
     tools: List<String> = listOf("shell"),
     requestedBy: List<String> = listOf("member-1"),
     expiresAt: Long = 10_000L,
+    objectiveId: String = "obj-1",
   ) = AttentionRequest(
     id = id,
     ownerId = ownerId,
     payload = AttentionRequest.Payload.Computer(
-      objectiveId = "obj-1",
+      objectiveId = objectiveId,
       tools = tools,
       requestedBy = requestedBy,
       expiresAt = expiresAt,
