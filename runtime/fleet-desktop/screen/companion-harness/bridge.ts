@@ -1,370 +1,176 @@
 import {
-  type CompanionAppearanceInvalidationKind,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
-import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
-  type CompanionAnchorPoint,
   type CompanionBehaviorPreferences,
-  type CompanionChatOpenMode,
+  type CompanionChatRequest,
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
-  type CompanionSavedActorPosition,
+  type CompanionSavedPosition,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
 import type {
   CompanionChatTargetChangedPayload,
   CompanionDisplayChangedPayload,
-  CompanionLayoutCommandPayload,
-  CompanionOverlayBootstrapData,
   CompanionOverlayBridgeApi,
   CompanionPointerChangedPayload,
-  CompanionStateChangedPayload,
-  CompanionSummonRequestedPayload,
 } from "../companion-overlay";
-
-export interface HarnessSelectionRecord {
-  readonly seq: number;
-  readonly commodoreId: string | null;
-  readonly taskforceId?: string;
-  readonly admiral?: boolean;
-  readonly connectionId?: string | undefined;
-  readonly displayLabel: string;
-  readonly anchor: { readonly x: number; readonly y: number };
-  readonly nearbyAnchors?: readonly CompanionAnchorPoint[] | undefined;
-  readonly openAsk?: boolean | undefined;
-  readonly targetId?: string | undefined;
-  readonly openMode?: CompanionChatOpenMode | undefined;
-  readonly at: number;
-}
+import { HARNESS_HOME_CONNECTION_ID } from "./transport";
 
 export interface HarnessBridgeSnapshot {
-  readonly lastConsoleTarget: { connectionId: string; commodoreId?: string; surface?: "admiral" } | null;
-  readonly selectionRequests: readonly HarnessSelectionRecord[];
-  readonly selectionCount: number;
-  readonly lastSelectedCommodoreId: string | null;
-  readonly selectedCommodoreId: string | null;
-  readonly chatAnchor: {
-    readonly commodoreId: string;
-    readonly displayLabel: string;
-    readonly x: number;
-    readonly y: number;
-  } | null;
+  readonly lastConsoleTarget: { readonly connectionId: string; readonly surface?: "admiral" } | null;
+  readonly chatRequests: readonly CompanionChatRequest[];
+  readonly chatOpen: boolean;
   readonly pointerPassthrough: boolean;
-  readonly lastExternalPointer: CompanionPointerChangedPayload | null;
-  readonly actorPositions: Readonly<Record<string, CompanionSavedActorPosition>>;
+  readonly position: CompanionSavedPosition | null;
   readonly preferences: CompanionBehaviorPreferences;
-  readonly displays: readonly CompanionDisplayDescriptor[];
   readonly powerPaused: boolean;
-}
-
-export interface HarnessBridgeOptions {
-  readonly workArea: CompanionWorkArea;
-  readonly theme: "dark" | "light";
-  readonly locale: string;
-  readonly homeConnectionId?: string | undefined;
-  readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
-  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
+  readonly snoozed: boolean;
 }
 
 export interface HarnessBridgeController {
   readonly bridge: CompanionOverlayBridgeApi;
   readonly emitPointerChanged: (payload: CompanionPointerChangedPayload) => void;
   summon(): void;
-  emitDisplayChanged(workArea: CompanionWorkArea, displays?: readonly CompanionDisplayDescriptor[]): void;
+  resetPosition(): void;
+  closeChat(): void;
+  emitDisplayChanged(workArea: CompanionWorkArea): void;
   emitPowerPaused(paused: boolean): void;
   emitThemeChanged(theme: "dark" | "light"): void;
   emitLocaleChanged(locale: string): void;
-  emitChatTargetChanged(payload: CompanionChatTargetChangedPayload): void;
-  emitStateChanged(payload: CompanionStateChangedPayload): void;
-  emitAppearanceInvalidated(kind: CompanionAppearanceInvalidationKind): void;
-  emitLayoutCommand(command: CompanionLayoutCommandPayload["command"]): void;
   getSnapshot(): HarnessBridgeSnapshot;
   subscribeSnapshot(listener: (snapshot: HarnessBridgeSnapshot) => void): () => void;
-  resetRecords(): void;
 }
-
-const DEFAULT_HOME_CONNECTION_ID = "companion-harness-local";
-const DEFAULT_HARNESS_DISPLAYS: readonly CompanionDisplayDescriptor[] = [
-  { id: 1, label: "Display 1 (Primary)", active: true },
-  { id: 2, label: "Display 2 (External)", active: false },
-];
 
 function createTopic<T>() {
   const listeners = new Set<(payload: T) => void>();
   return {
     subscribe(listener: (payload: T) => void): () => void {
       listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
+      return () => { listeners.delete(listener); };
     },
     emit(payload: T): void {
-      for (const listener of [...listeners]) {
-        listener(payload);
-      }
+      for (const listener of [...listeners]) listener(payload);
     },
   };
 }
 
-export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridgeController {
-  const homeConnectionId = options.homeConnectionId ?? DEFAULT_HOME_CONNECTION_ID;
-
-  const stateChanged = createTopic<CompanionStateChangedPayload>();
+export function createHarnessBridge(options: {
+  readonly workArea: CompanionWorkArea;
+  readonly theme: "dark" | "light";
+  readonly locale: string;
+  readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
+}): HarnessBridgeController {
   const displayChanged = createTopic<CompanionDisplayChangedPayload>();
   const chatTargetChanged = createTopic<CompanionChatTargetChangedPayload>();
   const themeChanged = createTopic<{ readonly theme: "dark" | "light" } | "dark" | "light">();
   const localeChanged = createTopic<{ readonly locale: string } | string>();
-  const appearanceInvalidated = createTopic<{ readonly kind: CompanionAppearanceInvalidationKind }>();
   const pointerChanged = createTopic<CompanionPointerChangedPayload>();
-  const summonRequested = createTopic<CompanionSummonRequestedPayload>();
-  const layoutCommand = createTopic<CompanionLayoutCommandPayload>();
+  const summonRequested = createTopic<void>();
+  const positionReset = createTopic<void>();
   const preferencesChanged = createTopic<{ readonly preferences: CompanionBehaviorPreferences }>();
-  const powerPausedTopic = createTopic<{ readonly paused: boolean }>();
+  const powerPaused = createTopic<{ readonly paused: boolean }>();
+  const snapshotChanged = createTopic<HarnessBridgeSnapshot>();
 
-  const snapshotListeners = new Set<(snapshot: HarnessBridgeSnapshot) => void>();
-
-  let lastConsoleTarget: HarnessBridgeSnapshot["lastConsoleTarget"] = null;
-  let selectionRequests: HarnessSelectionRecord[] = [];
-  let selectedCommodoreId: string | null = null;
-  let chatAnchor: HarnessBridgeSnapshot["chatAnchor"] = null;
-  let pointerPassthrough = true;
-  let lastExternalPointer: CompanionPointerChangedPayload | null = null;
-  let actorPositions: Readonly<Record<string, CompanionSavedActorPosition>> = {};
-  let preferences: CompanionBehaviorPreferences = { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES };
-  let displays: readonly CompanionDisplayDescriptor[] = options.displays ?? DEFAULT_HARNESS_DISPLAYS;
-  let currentWorkArea: CompanionWorkArea = { ...options.workArea };
-  let powerPaused = false;
-
-  const getSnapshot = (): HarnessBridgeSnapshot => ({
-    lastConsoleTarget,
-    selectionRequests: [...selectionRequests],
-    selectionCount: selectionRequests.length,
-    lastSelectedCommodoreId:
-      selectionRequests.length > 0 ? selectionRequests[selectionRequests.length - 1]!.commodoreId : null,
-    selectedCommodoreId,
-    chatAnchor,
-    pointerPassthrough,
-    lastExternalPointer,
-    actorPositions,
-    preferences,
-    displays,
-    powerPaused,
-  });
-
-  const notifySnapshot = (): void => {
-    const snap = getSnapshot();
-    for (const listener of [...snapshotListeners]) {
-      listener(snap);
-    }
-  };
-
-  const bootstrap: CompanionOverlayBootstrapData = {
-    document: "companion-overlay",
-    platform: "darwin",
-    locale: options.locale,
-    theme: options.theme,
-    enabled: true,
-    mainWindowVisible: false,
-    homeConnectionId,
-    connections: options.connections,
-    displays,
-    paused: powerPaused,
-    workArea: { ...options.workArea },
+  let workArea = options.workArea;
+  let displays: readonly CompanionDisplayDescriptor[] = [
+    { id: 1, label: "Display 1 (Primary)", active: true },
+    { id: 2, label: "Display 2 (External)", active: false },
+  ];
+  let snapshot: HarnessBridgeSnapshot = {
+    lastConsoleTarget: null,
+    chatRequests: [],
     chatOpen: false,
-    selectedCommodoreId: null,
-    overlayVisible: true,
-    preferences,
+    pointerPassthrough: true,
+    position: null,
+    preferences: DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+    powerPaused: false,
+    snoozed: false,
   };
-
-  const emitChatTargetChanged = (payload: CompanionChatTargetChangedPayload): void => {
-    selectedCommodoreId = payload.open ? payload.commodoreId : null;
-    if (payload.open && payload.commodoreId && payload.anchor) {
-      chatAnchor = {
-        commodoreId: payload.commodoreId,
-        displayLabel: payload.displayLabel ?? payload.commodoreId,
-        x: Math.round(payload.anchor.x),
-        y: Math.round(payload.anchor.y),
-      };
-    } else {
-      chatAnchor = null;
-    }
-    chatTargetChanged.emit(payload);
-    notifySnapshot();
+  const update = (patch: Partial<HarnessBridgeSnapshot>): void => {
+    snapshot = { ...snapshot, ...patch };
+    snapshotChanged.emit(snapshot);
   };
-
-  const emitPointerChanged = (payload: CompanionPointerChangedPayload): void => {
-    lastExternalPointer = payload;
-    pointerChanged.emit(payload);
-    notifySnapshot();
-  };
-
-  const bridge: CompanionOverlayBridgeApi = {
-    bootstrap,
-    companion: {
-      async setPointerPassthrough(args) {
-        const next = Boolean(args.passthrough);
-        if (pointerPassthrough !== next) {
-          pointerPassthrough = next;
-          notifySnapshot();
-        }
-        return { ok: true, passthrough: next };
-      },
-      async openMainWindow(args) {
-        lastConsoleTarget = args;
-        notifySnapshot();
-        return { ok: true };
-      },
-      async selectCommodore(args) {
-        const seq = selectionRequests.length + 1;
-        const connId = args.connectionId ?? homeConnectionId;
-        const record: HarnessSelectionRecord = {
-          seq,
-          commodoreId: args.commodoreId,
-          ...(args.admiral ? { admiral: true } : {}),
-          connectionId: connId,
-          ...(args.taskforceId ? { taskforceId: args.taskforceId } : {}),
-          displayLabel: args.displayLabel ?? args.commodoreId ?? "",
-          anchor: {
-            x: Math.round(args.anchor.x),
-            y: Math.round(args.anchor.y),
-          },
-          nearbyAnchors: args.nearbyAnchors,
-          openAsk: args.openAsk,
-          openMode: args.openMode,
-          targetId: args.targetId,
-          at: Date.now(),
-        };
-        selectionRequests = [...selectionRequests, record];
-        emitChatTargetChanged({
-          open: true,
-          commodoreId: args.commodoreId,
-          ...(args.admiral ? { admiral: true } : {}),
-          connectionId: connId,
-          anchor: record.anchor,
-          displayLabel: record.displayLabel,
-          openAsk: args.openAsk,
-        });
-        return { ok: true, record };
-      },
-      async saveActorPosition(args) {
-        const key = args.connectionId && args.connectionId !== homeConnectionId
-          ? `${args.connectionId}::${args.commodoreId}`
-          : args.commodoreId;
-        actorPositions = {
-          ...actorPositions,
-          [key]: {
-            xRatio: args.xRatio,
-            yRatio: args.yRatio,
-            snappedEdge: args.snappedEdge,
-            ...(args.pinned !== undefined ? { pinned: args.pinned } : {}),
-          },
-        };
-        notifySnapshot();
-        return { ok: true };
-      },
-      async gatherToEdge() {
-        layoutCommand.emit({ command: "gather-to-edge" });
-        return { ok: true };
-      },
-      async resetPositions() {
-        actorPositions = {};
-        notifySnapshot();
-        layoutCommand.emit({ command: "reset-positions" });
-        return { ok: true };
-      },
-      async setPreferences(patch) {
-        preferences = { ...preferences, ...patch };
-        preferencesChanged.emit({ preferences });
-        notifySnapshot();
-        return { ok: true, preferences };
-      },
-      async selectDisplay(args) {
-        if (!displays.some((d) => d.id === args.displayId)) return { ok: true };
-        displays = displays.map((d) => ({ ...d, active: d.id === args.displayId }));
-        displayChanged.emit({ workArea: { ...currentWorkArea }, displays });
-        notifySnapshot();
-        return { ok: true };
-      },
-    },
-    on: {
-      companionSummonRequested: summonRequested.subscribe,
-      companionStateChanged: stateChanged.subscribe,
-      companionDisplayChanged: displayChanged.subscribe,
-      companionChatTargetChanged: chatTargetChanged.subscribe,
-      companionThemeChanged: themeChanged.subscribe,
-      companionLocaleChanged: localeChanged.subscribe,
-      companionAppearanceInvalidated: appearanceInvalidated.subscribe,
-      companionPointerChanged: pointerChanged.subscribe,
-      companionLayoutCommand: layoutCommand.subscribe,
-      companionPreferencesChanged: preferencesChanged.subscribe,
-      companionPowerPaused: powerPausedTopic.subscribe,
-    },
+  const resetPosition = (): void => {
+    update({ position: null });
+    positionReset.emit();
   };
 
   return {
-    bridge,
-    emitPointerChanged,
-    emitDisplayChanged(workArea, nextDisplays) {
-      currentWorkArea = { ...workArea };
-      if (nextDisplays !== undefined) {
-        displays = nextDisplays;
-      }
-      displayChanged.emit({ workArea: { ...workArea }, displays });
-      notifySnapshot();
+    bridge: {
+      bootstrap: {
+        document: "companion-overlay",
+        platform: "darwin",
+        locale: options.locale,
+        theme: options.theme,
+        enabled: true,
+        mainWindowVisible: false,
+        homeConnectionId: HARNESS_HOME_CONNECTION_ID,
+        connections: options.connections,
+        displays,
+        workArea,
+        chatOpen: false,
+        overlayVisible: true,
+        preferences: snapshot.preferences,
+      },
+      companion: {
+        async setPointerPassthrough({ passthrough }) {
+          if (snapshot.pointerPassthrough !== passthrough) update({ pointerPassthrough: passthrough });
+        },
+        async openMainWindow(args) {
+          update({ lastConsoleTarget: args });
+        },
+        async openChat(request) {
+          update({ chatRequests: [...snapshot.chatRequests, request], chatOpen: true });
+          chatTargetChanged.emit({ open: true });
+        },
+        async savePosition(position) {
+          update({ position });
+        },
+        async setSnoozed({ snoozed }) {
+          update({ snoozed });
+        },
+        async resetPosition() {
+          resetPosition();
+        },
+        async setPreferences(patch) {
+          update({ preferences: { ...snapshot.preferences, ...patch } });
+          preferencesChanged.emit({ preferences: snapshot.preferences });
+        },
+        async selectDisplay({ displayId }) {
+          displays = displays.map((display) => ({ ...display, active: display.id === displayId }));
+          displayChanged.emit({ workArea, displays });
+        },
+      },
+      on: {
+        companionSummonRequested: summonRequested.subscribe,
+        companionPositionReset: positionReset.subscribe,
+        companionDisplayChanged: displayChanged.subscribe,
+        companionChatTargetChanged: chatTargetChanged.subscribe,
+        companionThemeChanged: themeChanged.subscribe,
+        companionLocaleChanged: localeChanged.subscribe,
+        companionPointerChanged: pointerChanged.subscribe,
+        companionPreferencesChanged: preferencesChanged.subscribe,
+        companionPowerPaused: powerPaused.subscribe,
+      },
+    },
+    emitPointerChanged: pointerChanged.emit,
+    summon: () => summonRequested.emit(),
+    resetPosition,
+    closeChat() {
+      update({ chatOpen: false });
+      chatTargetChanged.emit({ open: false });
+    },
+    emitDisplayChanged(next) {
+      workArea = next;
+      displayChanged.emit({ workArea, displays });
     },
     emitPowerPaused(paused) {
-      powerPaused = paused;
-      powerPausedTopic.emit({ paused });
-      notifySnapshot();
+      update({ powerPaused: paused });
+      powerPaused.emit({ paused });
     },
-    emitThemeChanged(theme) {
-      themeChanged.emit({ theme });
-    },
-    emitLocaleChanged(locale) {
-      localeChanged.emit({ locale });
-    },
-    summon() { summonRequested.emit({ lastCommodoreId: getSnapshot().lastSelectedCommodoreId }); },
-    emitChatTargetChanged,
-    emitStateChanged(payload) {
-      selectedCommodoreId = payload.chatOpen ? payload.selectedCommodoreId : null;
-      if (!payload.chatOpen) {
-        chatAnchor = null;
-      }
-      stateChanged.emit(payload);
-      notifySnapshot();
-    },
-    emitAppearanceInvalidated(kind) {
-      appearanceInvalidated.emit({ kind });
-    },
-    emitLayoutCommand(command) {
-      if (command === "reset-positions") {
-        actorPositions = {};
-        notifySnapshot();
-      }
-      layoutCommand.emit({ command });
-    },
-    getSnapshot,
-    subscribeSnapshot(listener) {
-      snapshotListeners.add(listener);
-      return () => {
-        snapshotListeners.delete(listener);
-      };
-    },
-    resetRecords() {
-      lastConsoleTarget = null;
-      selectionRequests = [];
-      selectedCommodoreId = null;
-      chatAnchor = null;
-      pointerPassthrough = true;
-      lastExternalPointer = null;
-      actorPositions = {};
-      preferences = { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES };
-      displays = options.displays ?? DEFAULT_HARNESS_DISPLAYS;
-      powerPaused = false;
-      preferencesChanged.emit({ preferences });
-      powerPausedTopic.emit({ paused: false });
-      notifySnapshot();
-    },
+    emitThemeChanged: (theme) => themeChanged.emit({ theme }),
+    emitLocaleChanged: (locale) => localeChanged.emit({ locale }),
+    getSnapshot: () => snapshot,
+    subscribeSnapshot: snapshotChanged.subscribe,
   };
 }

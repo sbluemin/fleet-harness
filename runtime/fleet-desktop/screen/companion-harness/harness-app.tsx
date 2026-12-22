@@ -1,49 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
-import {
-  DEFAULT_WORLD_WEATHER_MODE,
-  WORLD_WEATHER_MODES,
-  isWorldWeatherMode,
-  type WorldWeatherMode,
-} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import {
-  WORLD_ADMIRAL_HATS,
-  isWorldAdmiralHat,
-  type WorldAdmiralHat,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
-import {
-  COMPANION_ADMIRAL_ACTOR_ID,
-  DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
-  type Companion3dRuntimeHandle,
-  type CompanionCommandReactionKind,
-  type CompanionRenderPerfStats,
-  type CompanionWorkArea,
+import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { WORLD_ADMIRAL_HATS, type WorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type {
+  Companion3dRuntimeHandle,
+  CompanionRenderPerfStats,
+  CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
 import {
   mountCompanionOverlayDocument,
   type CompanionOverlayDocumentHandle,
 } from "../companion-overlay";
-import {
-  createHarnessBridge,
-  type HarnessBridgeController,
-  type HarnessBridgeSnapshot,
-} from "./bridge";
+import { createHarnessBridge, type HarnessBridgeController, type HarnessBridgeSnapshot } from "./bridge";
 import "./companion-harness.css";
-import {
-  replayExternalPointerExit,
-  replayPointerExit,
-  type ReplayEventStep,
-} from "./replay";
-import {
-  getDefaultHarnessRoster,
-  parseHarnessRosterJson,
-  type HarnessRoster,
-} from "./roster";
-import {
-  createHarnessTransport,
-  type HarnessCommodoreStateKind,
-  type HarnessTransportController,
-} from "./transport";
+import { replayExternalPointerExit, replayPointerExit, type ReplayEventStep } from "./replay";
+import { createHarnessTransport, HARNESS_HOME_CONNECTION_ID, type HarnessTransportController } from "./transport";
 
 type BackgroundPreset = "dark-desktop" | "light-desktop" | "wallpaper-grid" | "high-contrast";
 
@@ -66,19 +37,12 @@ const MONITOR_PRESETS: readonly MonitorPreset[] = [
 
 const SCALE_OPTIONS: readonly number[] = [1, 1.5, 2];
 
-const GIFT_HAT_LABELS: Readonly<Record<WorldAdmiralHat, { readonly ko: string; readonly en: string }>> = {
+const ADMIRAL_HAT_LABELS: Readonly<Record<WorldAdmiralHat, { readonly ko: string; readonly en: string }>> = {
   admiral: { ko: "제독 모자", en: "Admiral Cap" },
   crown: { ko: "황금 왕관", en: "Gold Crown" },
   explorer: { ko: "탐험가 모자", en: "Explorer Hat" },
   flower_crown: { ko: "들꽃 화관", en: "Wildflower Crown" },
   none: { ko: "모자 없음", en: "No Hat" },
-};
-
-const WEATHER_MODE_LABELS: Readonly<Record<WorldWeatherMode, { readonly ko: string; readonly en: string }>> = {
-  clear: { ko: "맑음", en: "Clear" },
-  sakura: { ko: "벚꽃", en: "Sakura" },
-  rain: { ko: "비", en: "Rain" },
-  snow: { ko: "눈 (산타모자)", en: "Snow (Santa Hat)" },
 };
 
 const HARNESS_ROAM_SEED = 0x5f3759df;
@@ -88,9 +52,8 @@ const HARNESS_TELEMETRY_MS = 100;
 const HARNESS_ARM_HOLD_MS = 200;
 
 interface ReplayOutcome {
-  readonly targetCommodoreId: string;
   readonly point: { readonly x: number; readonly y: number };
-  readonly observedHoveredId: string | null;
+  readonly observedHovered: boolean;
   readonly observedPassthrough: boolean;
   readonly preserved: boolean;
   readonly steps: readonly ReplayEventStep[];
@@ -116,11 +79,11 @@ function formatReplaySteps(steps: readonly ReplayEventStep[]): string {
   return steps.map((step) => `${step.target}:${step.type}`).join(" -> ");
 }
 
-export function HarnessApp() {
-  const [roster, setRoster] = useState<HarnessRoster>(() => getDefaultHarnessRoster());
-  const [rosterError, setRosterError] = useState<string | null>(null);
-  const [mountGeneration, setMountGeneration] = useState(0);
+const ADMIRAL_STATES: readonly (AdmiralStarState | "off")[] = ["idle", "working", "complete", "attention", "off"];
+const ADMIRAL_TRICKS = ["tumble", "spin", "barrel_roll", "star_hop", "wave"] as const;
 
+export function HarnessApp() {
+  const [mountGeneration, setMountGeneration] = useState(0);
   const [bgPreset, setBgPreset] = useState<BackgroundPreset>("dark-desktop");
   const [monitorPresetId, setMonitorPresetId] = useState<string>("960x540");
   const [monitorWidth, setMonitorWidth] = useState<number>(960);
@@ -139,28 +102,9 @@ export function HarnessApp() {
     }
   });
 
-  const [targetCommodoreId, setTargetCommodoreId] = useState<string>(
-    () => roster.commodores[1]?.commodoreId ?? roster.commodores[0]?.commodoreId ?? "",
-  );
-  const [injectedStates, setInjectedStates] = useState<Readonly<Record<string, HarnessCommodoreStateKind>>>({});
-  const [injectedGifts, setInjectedGifts] = useState<Readonly<Record<string, WorldAdmiralHat>>>({});
+  const [admiralState, setAdmiralState] = useState<AdmiralStarState | "off">("idle");
   const [admiralHat, setAdmiralHat] = useState<WorldAdmiralHat>("admiral");
-  const [weatherMode, setWeatherMode] = useState<WorldWeatherMode>(DEFAULT_WORLD_WEATHER_MODE);
-
-  const [bridgeSnapshot, setBridgeSnapshot] = useState<HarnessBridgeSnapshot>({
-    lastConsoleTarget: null,
-    selectionRequests: [],
-    selectionCount: 0,
-    lastSelectedCommodoreId: null,
-    selectedCommodoreId: null,
-    chatAnchor: null,
-    pointerPassthrough: true,
-    lastExternalPointer: null,
-    actorPositions: {},
-    preferences: { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES },
-    displays: [],
-    powerPaused: false,
-  });
+  const [bridgeSnapshot, setBridgeSnapshot] = useState<HarnessBridgeSnapshot | null>(null);
   const [perfStats, setPerfStats] = useState<CompanionRenderPerfStats | null>(null);
   const [replayArmed, setReplayArmed] = useState(false);
   const [replayOutcome, setReplayOutcome] = useState<ReplayOutcome | null>(null);
@@ -184,7 +128,6 @@ export function HarnessApp() {
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
   const bridgeRef = useRef<HarnessBridgeController | null>(null);
   const transportRef = useRef<HarnessTransportController | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const externalPointerActiveRef = useRef(false);
   const replayTriggerPosRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
@@ -207,22 +150,7 @@ export function HarnessApp() {
   const latestSettingsRef = useRef({ workArea, theme, locale, batteryStillActive });
   latestSettingsRef.current = { workArea, theme, locale, batteryStillActive };
 
-  const movingActorId = useMemo(
-    () => roster.commodores[1]?.commodoreId ?? roster.commodores[0]?.commodoreId ?? null,
-    [roster],
-  );
-  const movingActorIdRef = useRef<string | null>(movingActorId);
-  movingActorIdRef.current = movingActorId;
-
   const isKo = locale === "ko";
-
-  // Keep targetCommodoreId valid when roster changes.
-  useEffect(() => {
-    const valid = roster.commodores.some((entry) => entry.commodoreId === targetCommodoreId);
-    if (!valid) {
-      setTargetCommodoreId(roster.commodores[1]?.commodoreId ?? roster.commodores[0]?.commodoreId ?? "");
-    }
-  }, [roster, targetCommodoreId]);
 
   const executePointerExitReplay = useCallback(
     (triggerClientPos: { readonly x: number; readonly y: number } | null): void => {
@@ -231,21 +159,14 @@ export function HarnessApp() {
       const hostEl = overlayHostRef.current;
       if (!handle || !bridge || !hostEl) return;
 
-      const beforePerf = handle.mount.getPerfStats();
-      if (!beforePerf || beforePerf.actors.length === 0) return;
-
-      const preferredId = movingActorIdRef.current;
-      const targetActor =
-        (preferredId ? beforePerf.actors.find((actor) => actor.commodoreId === preferredId) : undefined)
-        ?? beforePerf.actors[1]
-        ?? beforePerf.actors[0];
-      if (!targetActor) return;
+      const admiral = handle.mount.getPerfStats()?.admiral;
+      if (!admiral) return;
 
       const targetEl = hostEl.querySelector<HTMLElement>("canvas.companion-overlay-canvas") ?? hostEl;
       const replayResult = replayPointerExit({
         target: targetEl,
         emitPointerChanged: bridge.emitPointerChanged,
-        point: { x: targetActor.hitX, y: targetActor.hitY },
+        point: { x: admiral.hitX, y: admiral.hitY },
       });
 
       externalPointerActiveRef.current = true;
@@ -255,14 +176,13 @@ export function HarnessApp() {
         const afterPerf = handle.mount.getPerfStats();
         if (!afterPerf) return null;
         setPerfStats(afterPerf);
-        const observedHoveredId = afterPerf.hoveredCommodoreId;
+        const observedHovered = afterPerf.admiral?.hovered === true;
         const observedPassthrough = afterPerf.pointerPassthrough;
         return {
-          targetCommodoreId: targetActor.commodoreId,
           point: replayResult.point,
-          observedHoveredId,
+          observedHovered,
           observedPassthrough,
-          preserved: observedHoveredId === targetActor.commodoreId && observedPassthrough === false,
+          preserved: observedHovered && !observedPassthrough,
           steps: replayResult.steps,
           at: Date.now(),
         };
@@ -291,14 +211,14 @@ export function HarnessApp() {
     if (!hostEl) return undefined;
 
     const initial = latestSettingsRef.current;
-    const transportCtrl = createHarnessTransport(roster);
+    const transportCtrl = createHarnessTransport();
     const bridgeCtrl = createHarnessBridge({
       workArea: initial.workArea,
       theme: initial.theme,
       locale: initial.locale,
       connections: multiConnectionEnabled
         ? [
-            { id: "companion-harness-local", kind: "home", label: "Home" },
+            { id: HARNESS_HOME_CONNECTION_ID, kind: "home", label: "Home" },
             { id: "companion-harness-remote", kind: "remote", label: "Remote-1" },
           ]
         : undefined,
@@ -315,7 +235,7 @@ export function HarnessApp() {
       setBridgeSnapshot(snap);
     });
 
-    // 고칠 것 11: 리마운트 시 이전 microtask unmount 완료 전 같은 hostEl에 createRoot()를
+    // 리마운트 시 이전 microtask unmount 완료 전 같은 hostEl에 createRoot()를
     // 재호출하던 경고를 막기 위해 마운트 세대마다 독립 자식 컨테이너를 만들어 붙이고 정리 시 즉시 분리한다.
     const mountEl = document.createElement("div");
     mountEl.style.position = "relative";
@@ -366,39 +286,24 @@ export function HarnessApp() {
       if (!stats) return;
       setPerfStats(stats);
 
-      const rt = runtimeRef.current;
-      const secondId = movingActorIdRef.current;
-      if (!autonomousRoamEnabled && rt && secondId && roster.commodores.length >= 2) {
-        const secondActor = stats.actors.find((actor) => actor.commodoreId === secondId);
-        if (
-          secondActor
-          && !secondActor.moving
-          && !secondActor.dragging
-          && !secondActor.needsAttention
-          && stats.selectedCommodoreId !== secondId
-          && stats.hoveredCommodoreId !== secondId
-        ) {
-          rt.triggerActorBehavior(secondId, "walk");
-        }
+      const { admiral } = stats;
+      if (
+        !autonomousRoamEnabled && admiral
+        && !admiral.moving && !admiral.dragging && !admiral.hovered && !admiral.selected
+      ) {
+        runtimeRef.current?.triggerBehavior("walk");
       }
 
-      if (replayArmedRef.current && secondId) {
-        if (stats.hoveredCommodoreId === secondId) {
-          const now = Date.now();
-          if (armHoverSinceRef.current === null) {
-            armHoverSinceRef.current = now;
-          } else if (now - armHoverSinceRef.current >= HARNESS_ARM_HOLD_MS) {
-            armHoverSinceRef.current = null;
-            replayArmedRef.current = false;
-            setReplayArmed(false);
-            executePointerExitReplay(lastUserPointerRef.current);
-          }
-        } else {
-          armHoverSinceRef.current = null;
-        }
-      } else {
+      if (!replayArmedRef.current || !admiral?.hovered) {
         armHoverSinceRef.current = null;
+        return;
       }
+      armHoverSinceRef.current ??= Date.now();
+      if (Date.now() - armHoverSinceRef.current < HARNESS_ARM_HOLD_MS) return;
+      armHoverSinceRef.current = null;
+      replayArmedRef.current = false;
+      setReplayArmed(false);
+      executePointerExitReplay(lastUserPointerRef.current);
     }, HARNESS_TELEMETRY_MS);
 
     return () => {
@@ -419,7 +324,7 @@ export function HarnessApp() {
         docHandle.dispose();
       });
     };
-  }, [roster, mountGeneration, multiConnectionEnabled, autonomousRoamEnabled, executePointerExitReplay]);
+  }, [mountGeneration, multiConnectionEnabled, autonomousRoamEnabled, executePointerExitReplay]);
 
   // Propagate display, theme, and locale updates via real bridge events without remounting.
   useEffect(() => {
@@ -437,12 +342,6 @@ export function HarnessApp() {
   useEffect(() => {
     overlayHandleRef.current?.mount.update({ batteryStillActive });
   }, [batteryStillActive]);
-
-  const handleTriggerCommandReaction = (kind: CompanionCommandReactionKind): void => {
-    const rt = runtimeRef.current;
-    if (!rt || !targetCommodoreId) return;
-    rt.triggerCommandReaction(targetCommodoreId, kind);
-  };
 
   const handleMonitorPresetChange = (event: ChangeEvent<HTMLSelectElement>): void => {
     const presetId = event.target.value;
@@ -466,106 +365,17 @@ export function HarnessApp() {
     setMonitorHeight(next);
   };
 
-  const handleInjectState = (kind: HarnessCommodoreStateKind): void => {
-    if (!targetCommodoreId || !transportRef.current) return;
-    transportRef.current.setCommodoreState(targetCommodoreId, kind);
-    setInjectedStates((prev) => ({ ...prev, [targetCommodoreId]: kind }));
+  const applyAdmiral = (state: AdmiralStarState | "off"): void => {
+    setAdmiralState(state);
+    transportRef.current?.setAdmiral(state === "off" ? null : state);
   };
-
-  const setTargetGift = (value: string): void => {
-    const transport = transportRef.current;
-    if (!transport || !targetCommodoreId || (value !== "" && !isWorldAdmiralHat(value))) return;
-    const nextHat: WorldAdmiralHat | null = value === "" ? null : value;
-    transport.setCommodoreGiftHat(targetCommodoreId, nextHat);
-    setInjectedGifts((prev) => {
-      const next = { ...prev };
-      if (nextHat === null) delete next[targetCommodoreId];
-      else next[targetCommodoreId] = nextHat;
-      return next;
-    });
-  };
-
-  const handleWeatherModeChange = (value: string): void => {
-    if (!isWorldWeatherMode(value) || !transportRef.current) return;
-    transportRef.current.setWeatherMode(value);
-    setWeatherMode(value);
-  };
-
-  const handleSelectCommodore = (commodoreId: string): void => {
-    const bridge = bridgeRef.current;
-    if (!bridge) return;
-    const actor = perfStats?.actors.find((row) => row.commodoreId === commodoreId);
-    const entry = roster.commodores.find((row) => row.commodoreId === commodoreId);
-    setTargetCommodoreId(commodoreId);
-    bridge.emitChatTargetChanged({
-      open: true,
-      commodoreId,
-      connectionId: bridge.bridge.bootstrap.homeConnectionId,
-      anchor: actor ? { x: Math.round(actor.hitX), y: Math.round(actor.hitY) } : undefined,
-      displayLabel: actor?.name ?? entry?.label ?? commodoreId,
-    });
-  };
-
-  const handleClearSelection = (): void => {
-    const bridge = bridgeRef.current;
-    if (!bridge) return;
-    bridge.emitChatTargetChanged({
-      open: false,
-      commodoreId: null,
-      connectionId: bridge.bridge.bootstrap.homeConnectionId,
-    });
-  };
-
-  const remountScene = useCallback((nextRoster?: HarnessRoster): void => {
-    const activeRoster = nextRoster ?? roster;
-    if (bridgeRef.current) {
-      replayExternalPointerExit(bridgeRef.current.emitPointerChanged);
-    }
-    externalPointerActiveRef.current = false;
-    replayTriggerPosRef.current = null;
-    armHoverSinceRef.current = null;
-    setReplayArmed(false);
-    setReplayOutcome(null);
-    setInjectedStates({});
-    setInjectedGifts({});
-    setWeatherMode(DEFAULT_WORLD_WEATHER_MODE);
-    setTargetCommodoreId(
-      activeRoster.commodores[1]?.commodoreId ?? activeRoster.commodores[0]?.commodoreId ?? "",
-    );
-    if (nextRoster) {
-      setRoster(nextRoster);
-    }
-    setMountGeneration((gen) => gen + 1);
-  }, [roster]);
 
   const handleReset = (): void => {
-    remountScene();
-  };
-
-  const handleRosterFileChange = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = parseHarnessRosterJson(text, file.name);
-      if (!parsed.ok) {
-        setRosterError(parsed.error);
-        return;
-      }
-      setRosterError(null);
-      remountScene(parsed.roster);
-    } catch (err) {
-      setRosterError(err instanceof Error ? err.message : "Failed to read selected JSON file.");
-    } finally {
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-    }
-  };
-
-  const handleRestoreDefaultRoster = (): void => {
-    setRosterError(null);
-    remountScene(getDefaultHarnessRoster());
+    setReplayArmed(false);
+    setReplayOutcome(null);
+    setAdmiralState("idle");
+    setAdmiralHat("admiral");
+    setMountGeneration((generation) => generation + 1);
   };
 
   const handleReplayRunClick = (event: MouseEvent<HTMLButtonElement>): void => {
@@ -593,11 +403,7 @@ export function HarnessApp() {
         : "fail"
       : "idle";
 
-  const activeTargetState: HarnessCommodoreStateKind = injectedStates[targetCommodoreId] ?? "idle";
-  const activeHomeConnId = bridgeRef.current?.bridge.bootstrap.homeConnectionId ?? "companion-harness-local";
-  const activeTargetGift: WorldAdmiralHat | undefined = targetCommodoreId
-    ? injectedGifts[targetCommodoreId]
-    : undefined;
+  const lastRequest = bridgeSnapshot?.chatRequests.at(-1);
 
   return (
     <div className="companion-harness-shell" data-theme={theme}>
@@ -615,9 +421,6 @@ export function HarnessApp() {
             </span>
             <span className="companion-harness-pill">
               {isKo ? `언어 ${locale}` : `Locale ${locale}`}
-            </span>
-            <span className="companion-harness-pill" data-testid="harness-roster-summary">
-              {roster.sourceLabel} ({roster.commodores.length})
             </span>
           </div>
         </header>
@@ -638,15 +441,14 @@ export function HarnessApp() {
               className="companion-harness-overlay-host"
               data-testid="harness-overlay-host"
             />
-            {bridgeSnapshot.chatAnchor && (
+            {bridgeSnapshot?.chatOpen && lastRequest && (
               <div
                 className="companion-harness-chat-anchor"
                 data-testid="harness-chat-anchor"
-                data-anchor-placement={bridgeSnapshot.chatAnchor.y > workArea.height - 76 ? "side" : "below"}
-                style={{ left: bridgeSnapshot.chatAnchor.x, top: bridgeSnapshot.chatAnchor.y }}
+                data-anchor-placement={lastRequest.anchor.y > workArea.height - 76 ? "side" : "below"}
+                style={{ left: lastRequest.anchor.x, top: lastRequest.anchor.y }}
               >
-                {bridgeSnapshot.chatAnchor.displayLabel} ({bridgeSnapshot.chatAnchor.commodoreId}) @{" "}
-                {bridgeSnapshot.chatAnchor.x},{bridgeSnapshot.chatAnchor.y}
+                {isKo ? "제독 채팅" : "Admiral chat"} @ {lastRequest.anchor.x},{lastRequest.anchor.y}
               </div>
             )}
           </div>
@@ -656,7 +458,7 @@ export function HarnessApp() {
       <aside className="companion-harness-panel">
         <section className="companion-harness-section">
           <h2 className="companion-harness-section-title">
-            {isKo ? "장면 초기화 · 이탈 재생 (PR #2916)" : "Scene Reset & Exit Replay (PR #2916)"}
+            {isKo ? "장면 초기화 · 이탈 재생" : "Scene Reset & Exit Replay"}
           </h2>
           <div className="companion-harness-btn-row">
             <button
@@ -673,7 +475,7 @@ export function HarnessApp() {
               data-testid="harness-replay-run"
               onClick={handleReplayRunClick}
             >
-              {isKo ? "둘째 위 이탈 재생" : "Replay Exit on 2nd"}
+              {isKo ? "제독 위 이탈 재생" : "Replay Exit on Admiral"}
             </button>
             <button
               type="button"
@@ -685,7 +487,7 @@ export function HarnessApp() {
               {replayArmed
                 ? isKo
                   ? "호버 대기 중…"
-                  : "Armed (hover 2nd)…"
+                  : "Armed (hover the Admiral)…"
                 : isKo
                   ? "호버 시 자동 재생"
                   : "Arm on Hover"}
@@ -699,17 +501,17 @@ export function HarnessApp() {
             {replayArmed ? (
               <span>
                 {isKo
-                  ? `대기 중: ${movingActorId ?? "-"} 위에 실제 포인터를 올리면 이탈 신호를 재생합니다.`
-                  : `Armed: hover real pointer over ${movingActorId ?? "-"} to replay exit signals.`}
+                  ? "제독 위에 실제 포인터를 올리면 이탈 신호를 재생합니다."
+                  : "Hover the real pointer over the Admiral to replay exit signals."}
               </span>
             ) : replayOutcome ? (
               <>
                 <strong>
-                  {replayOutcome.preserved ? "PASS" : "FAIL"} · target={replayOutcome.targetCommodoreId} @ (
+                  {replayOutcome.preserved ? "PASS" : "FAIL"} @ (
                   {Math.round(replayOutcome.point.x)}, {Math.round(replayOutcome.point.y)})
                 </strong>
                 <span>
-                  hovered={replayOutcome.observedHoveredId ?? "null"} · passthrough=
+                  hovered={String(replayOutcome.observedHovered)} · passthrough=
                   {String(replayOutcome.observedPassthrough)}
                 </span>
                 <span>{formatReplaySteps(replayOutcome.steps)}</span>
@@ -724,36 +526,32 @@ export function HarnessApp() {
 
         <section className="companion-harness-section">
           <h2 className="companion-harness-section-title">
-            {isKo ? "선택 요청 기록 · 실시간 호버" : "Selection Requests & Live Hover"}
+            {isKo ? "채팅 요청 · 실시간 상태" : "Chat Requests & Live State"}
           </h2>
-          {bridgeSnapshot.lastConsoleTarget && (
+          {bridgeSnapshot?.lastConsoleTarget && (
             <div data-testid="harness-console-target">
-              {isKo ? "콘솔 열기" : "Open Console"} · {bridgeSnapshot.lastConsoleTarget.connectionId} / {bridgeSnapshot.lastConsoleTarget.surface ?? bridgeSnapshot.lastConsoleTarget.commodoreId}
+              {isKo ? "콘솔 열기" : "Open Console"} · {bridgeSnapshot.lastConsoleTarget.connectionId} / {bridgeSnapshot.lastConsoleTarget.surface}
             </div>
           )}
           <div className="companion-harness-stat-grid">
             <div className="companion-harness-stat">
-              <span className="companion-harness-stat-label">
-                {isKo ? "선택 요청 횟수" : "Selection Count"}
-              </span>
+              <span className="companion-harness-stat-label">{isKo ? "채팅 요청 횟수" : "Chat Requests"}</span>
               <span className="companion-harness-stat-value" data-testid="harness-selection-count">
-                {bridgeSnapshot.selectionCount}
+                {bridgeSnapshot?.chatRequests.length ?? 0}
               </span>
             </div>
             <div className="companion-harness-stat">
-              <span className="companion-harness-stat-label">
-                {isKo ? "마지막 선택 ID" : "Last Selected ID"}
-              </span>
-              <span className="companion-harness-stat-value" data-testid="harness-last-selected-id">
-                {bridgeSnapshot.lastSelectedCommodoreId ?? "none"}
+              <span className="companion-harness-stat-label">{isKo ? "저장된 자리" : "Saved Position"}</span>
+              <span className="companion-harness-stat-value" data-testid="harness-position">
+                {bridgeSnapshot?.position
+                  ? `${bridgeSnapshot.position.xRatio}, ${bridgeSnapshot.position.yRatio}`
+                  : "none"}
               </span>
             </div>
             <div className="companion-harness-stat">
-              <span className="companion-harness-stat-label">
-                {isKo ? "현재 호버 ID (perf)" : "Hovered ID (perf)"}
-              </span>
-              <span className="companion-harness-stat-value" data-testid="harness-hovered-id">
-                {perfStats?.hoveredCommodoreId ?? "none"}
+              <span className="companion-harness-stat-label">{isKo ? "호버 (perf)" : "Hovered (perf)"}</span>
+              <span className="companion-harness-stat-value" data-testid="harness-hovered">
+                {String(perfStats?.admiral?.hovered === true)}
               </span>
             </div>
             <div className="companion-harness-stat">
@@ -761,7 +559,7 @@ export function HarnessApp() {
                 {isKo ? "클릭 통과 (perf)" : "Passthrough (perf)"}
               </span>
               <span className="companion-harness-stat-value" data-testid="harness-passthrough">
-                {String(perfStats?.pointerPassthrough ?? bridgeSnapshot.pointerPassthrough)}
+                {String(perfStats?.pointerPassthrough ?? true)}
               </span>
             </div>
             <div className="companion-harness-stat">
@@ -794,16 +592,11 @@ export function HarnessApp() {
             </div>
           </div>
           <ul className="companion-harness-log" data-testid="harness-selection-log">
-            {bridgeSnapshot.selectionRequests.length === 0 ? (
-              <li>{isKo ? "선택 요청 기록 없음" : "No selection requests recorded"}</li>
-            ) : (
-              bridgeSnapshot.selectionRequests.map((record) => (
-                <li key={record.seq}>
-                  #{record.seq} {record.admiral ? `Admiral / ${record.openMode ?? "chat"}` : record.commodoreId} ({record.displayLabel}) @ {record.anchor.x},
-                  {record.anchor.y}
-                </li>
-              ))
-            )}
+            {bridgeSnapshot?.chatRequests.map((request, index) => (
+              <li key={index}>
+                #{index + 1} {request.openMode ?? (isKo ? "몸" : "body")} · ask={String(request.openAsk)} @ {request.anchor.x},{request.anchor.y}
+              </li>
+            ))}
           </ul>
         </section>
 
@@ -814,20 +607,21 @@ export function HarnessApp() {
               onClick={() => bridgeRef.current?.summon()}>
               Alt+Shift+M
             </button>
-            {(["idle", "working", "complete", "attention", "off"] as const).map(state => (
+            {ADMIRAL_STATES.map((state) => (
               <button key={state} type="button" className="companion-harness-btn"
                 data-testid={`harness-admiral-${state}`}
-                onClick={() => transportRef.current?.setAdmiral(state === "off" ? null : state)}>
+                data-active={admiralState === state ? "true" : "false"}
+                onClick={() => applyAdmiral(state)}>
                 {state}
               </button>
             ))}
           </div>
           <div className="companion-harness-btn-row">
-            {(["tumble", "spin", "barrel_roll", "star_hop", "wave"] as const).map(trick => (
+            {ADMIRAL_TRICKS.map((trick) => (
               <button key={trick} type="button" className="companion-harness-btn"
                 data-testid={`harness-admiral-${trick}`}
-                disabled={!perfStats?.actors.some(a => a.commodoreId === COMPANION_ADMIRAL_ACTOR_ID && a.state === "idle")}
-                onClick={() => runtimeRef.current?.triggerActorBehavior(COMPANION_ADMIRAL_ACTOR_ID, trick, activeHomeConnId)}>
+                disabled={perfStats?.admiral?.starState !== "idle"}
+                onClick={() => runtimeRef.current?.triggerBehavior(trick)}>
                 {trick}
               </button>
             ))}
@@ -845,7 +639,7 @@ export function HarnessApp() {
             >
               {WORLD_ADMIRAL_HATS.map((hat) => (
                 <option key={hat} value={hat}>
-                  {isKo ? GIFT_HAT_LABELS[hat].ko : GIFT_HAT_LABELS[hat].en} ({hat})
+                  {isKo ? ADMIRAL_HAT_LABELS[hat].ko : ADMIRAL_HAT_LABELS[hat].en} ({hat})
                 </option>
               ))}
             </select>
@@ -853,113 +647,23 @@ export function HarnessApp() {
         </section>
 
         <section className="companion-harness-section">
-          <h2 className="companion-harness-section-title">
-            {isKo ? "사령관 선택 · 상태 · 선물" : "Commodore Selection, State & Gift"}
-          </h2>
-          <label className="companion-harness-field">
-            <span>{isKo ? "대상 사령관" : "Target Commodore"}</span>
-            <select
-              data-testid="harness-target-commodore"
-              value={targetCommodoreId}
-              onChange={(event) => setTargetCommodoreId(event.target.value)}
-            >
-              {roster.commodores.map((entry) => (
-                <option key={entry.commodoreId} value={entry.commodoreId}>
-                  {entry.label} ({entry.commodoreId} · base {entry.base})
-                </option>
-              ))}
-            </select>
-          </label>
+          <h2 className="companion-harness-section-title">{isKo ? "창과 연결" : "Window & Connections"}</h2>
           <div className="companion-harness-btn-row">
             <button
               type="button"
               className="companion-harness-btn"
-              data-testid="harness-state-idle"
-              data-active={activeTargetState === "idle" ? "true" : "false"}
-              onClick={() => handleInjectState("idle")}
+              data-testid="harness-reset-position"
+              onClick={() => bridgeRef.current?.resetPosition()}
             >
-              {isKo ? "대기 중" : "Idle"}
+              {isKo ? "위치 초기화" : "Reset Position"}
             </button>
             <button
               type="button"
               className="companion-harness-btn"
-              data-testid="harness-state-working"
-              data-active={activeTargetState === "working" ? "true" : "false"}
-              onClick={() => handleInjectState("working")}
+              data-testid="harness-close-chat"
+              onClick={() => bridgeRef.current?.closeChat()}
             >
-              {isKo ? "작업 중 (리듬)" : "Working (rhythm)"}
-            </button>
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-state-working-edit"
-              data-active={activeTargetState === "working-edit" ? "true" : "false"}
-              onClick={() => handleInjectState("working-edit")}
-            >
-              {isKo ? "작업 중 (edit)" : "Working (edit)"}
-            </button>
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-state-question"
-              data-active={activeTargetState === "question" ? "true" : "false"}
-              onClick={() => handleInjectState("question")}
-            >
-              {isKo ? "질문" : "Question"}
-            </button>
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-state-approval"
-              data-active={activeTargetState === "approval" ? "true" : "false"}
-              onClick={() => handleInjectState("approval")}
-            >
-              {isKo ? "승인" : "Approval"}
-            </button>
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-state-both"
-              data-active={activeTargetState === "both" ? "true" : "false"}
-              onClick={() => handleInjectState("both")}
-            >
-              {isKo ? "질문+승인" : "Ask+Approval"}
-            </button>
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-state-tool-approval"
-              data-active={activeTargetState === "tool-approval" ? "true" : "false"}
-              onClick={() => handleInjectState("tool-approval")}
-            >
-              {isKo ? "도구 승인" : "Tool Approval"}
-            </button>
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-state-error"
-              data-active={activeTargetState === "error" ? "true" : "false"}
-              onClick={() => handleInjectState("error")}
-            >
-              {isKo ? "오류" : "Error"}
-            </button>
-          </div>
-          <div className="companion-harness-btn-row">
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-gather-edge"
-              onClick={() => bridgeRef.current?.emitLayoutCommand("gather-to-edge")}
-            >
-              {isKo ? "가장자리로 모으기" : "Gather to Edge"}
-            </button>
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-reset-positions"
-              onClick={() => bridgeRef.current?.emitLayoutCommand("reset-positions")}
-            >
-              {isKo ? "배치 초기화" : "Reset Positions"}
+              {isKo ? "채팅 닫기" : "Close Chat"}
             </button>
             <button
               type="button"
@@ -968,7 +672,7 @@ export function HarnessApp() {
               data-active={multiConnectionEnabled ? "true" : "false"}
               onClick={() => setMultiConnectionEnabled((prev) => !prev)}
             >
-              {isKo ? "다중 서버 (H1)" : "Multi-Server (H1)"}
+              {isKo ? "다중 서버" : "Multi-Server"}
             </button>
             <button
               type="button"
@@ -977,16 +681,16 @@ export function HarnessApp() {
               data-active={autonomousRoamEnabled ? "true" : "false"}
               onClick={() => setAutonomousRoamEnabled((prev) => !prev)}
             >
-              {isKo ? "자율 산책·교류 (H1)" : "Autonomous Stroll (H1)"}
+              {isKo ? "자율 산책" : "Autonomous Stroll"}
             </button>
             <button
               type="button"
               className="companion-harness-btn"
               data-testid="harness-power-paused-toggle"
-              data-active={bridgeSnapshot.powerPaused ? "true" : "false"}
-              onClick={() => bridgeRef.current?.emitPowerPaused(!bridgeSnapshot.powerPaused)}
+              data-active={bridgeSnapshot?.powerPaused ? "true" : "false"}
+              onClick={() => bridgeRef.current?.emitPowerPaused(!bridgeSnapshot?.powerPaused)}
             >
-              {isKo ? "잠금·절전 정지 (0Hz)" : "Power Paused (0Hz)"}
+              {isKo ? "잠금·절전 정지" : "Power Paused"}
             </button>
             <button
               type="button"
@@ -995,99 +699,7 @@ export function HarnessApp() {
               data-active={batteryStillActive ? "true" : "false"}
               onClick={() => setBatteryStillActive((prev) => !prev)}
             >
-              {isKo ? "배터리 절전 힌트 (P2)" : "Battery Saver Hint (P2)"}
-            </button>
-          </div>
-          <div className="companion-harness-btn-row">
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-reaction-cheer"
-              disabled={!targetCommodoreId}
-              onClick={() => handleTriggerCommandReaction("cheer")}
-            >
-              {isKo ? "V1 반응: cheer" : "V1 Reaction: cheer"}
-            </button>
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-reaction-clap"
-              disabled={!targetCommodoreId}
-              onClick={() => handleTriggerCommandReaction("clap")}
-            >
-              {isKo ? "V1 반응: clap" : "V1 Reaction: clap"}
-            </button>
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-reaction-wave"
-              disabled={!targetCommodoreId}
-              onClick={() => handleTriggerCommandReaction("wave")}
-            >
-              {isKo ? "V1 반응: wave" : "V1 Reaction: wave"}
-            </button>
-          </div>
-          <label className="companion-harness-field">
-            <span>{isKo ? "월드 날씨" : "World Weather"}</span>
-            <select
-              data-testid="harness-weather-select"
-              value={weatherMode}
-              onChange={(event) => handleWeatherModeChange(event.target.value)}
-            >
-              {WORLD_WEATHER_MODES.map((mode) => (
-                <option key={mode} value={mode}>
-                  {isKo ? WEATHER_MODE_LABELS[mode].ko : WEATHER_MODE_LABELS[mode].en} ({mode})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="companion-harness-field">
-            <span>{isKo ? "선물 / 모자" : "Gift / Hat"}</span>
-            <select
-              data-testid="harness-gift-select"
-              value={activeTargetGift ?? ""}
-              disabled={!targetCommodoreId}
-              onChange={(event) => setTargetGift(event.target.value)}
-            >
-              <option value="">{isKo ? "기본 외형" : "Default"}</option>
-              {WORLD_ADMIRAL_HATS.map((hat) => (
-                <option key={hat} value={hat}>
-                  {isKo ? GIFT_HAT_LABELS[hat].ko : GIFT_HAT_LABELS[hat].en} ({hat})
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="companion-harness-btn-row">
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-gift-reset"
-              disabled={!targetCommodoreId || activeTargetGift === undefined}
-              onClick={() => setTargetGift("")}
-            >
-              {isKo ? "이 캐릭터 선물 초기화" : "Reset Character Gift"}
-            </button>
-          </div>
-          <div className="companion-harness-btn-row">
-            {roster.commodores.map((entry) => (
-              <button
-                key={entry.commodoreId}
-                type="button"
-                className="companion-harness-btn"
-                data-testid={`harness-select-commodore-${entry.commodoreId}`}
-                data-active={bridgeSnapshot.selectedCommodoreId === entry.commodoreId ? "true" : "false"}
-                onClick={() => handleSelectCommodore(entry.commodoreId)}
-              >
-                {entry.label}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-clear-selection"
-              onClick={handleClearSelection}
-            >
-              {isKo ? "선택 해제" : "Clear Selection"}
+              {isKo ? "배터리 절전 힌트" : "Battery Saver Hint"}
             </button>
           </div>
         </section>
@@ -1198,65 +810,22 @@ export function HarnessApp() {
 
         <section className="companion-harness-section">
           <h2 className="companion-harness-section-title">
-            {isKo ? "외부 명단 JSON (로컬 파일 전용)" : "External Roster JSON (Local File Only)"}
-          </h2>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            className="companion-harness-file-input"
-            data-testid="harness-roster-file"
-            onChange={(event) => {
-              void handleRosterFileChange(event);
-            }}
-          />
-          <div className="companion-harness-btn-row">
-            <button
-              type="button"
-              className="companion-harness-btn"
-              data-testid="harness-roster-default"
-              onClick={handleRestoreDefaultRoster}
-            >
-              {isKo ? "기본 명단 (A·B) 복원" : "Restore Default (A/B)"}
-            </button>
-          </div>
-          {rosterError && (
-            <div className="companion-harness-error" data-testid="harness-roster-error">
-              {rosterError}
-            </div>
-          )}
-        </section>
-
-        <section className="companion-harness-section">
-          <h2 className="companion-harness-section-title">
-            {isKo ? "액터 실시간 상태 (getPerfStats)" : "Live Actor Telemetry (getPerfStats)"}
+            {isKo ? "제독 실시간 상태 (getPerfStats)" : "Live Admiral Telemetry (getPerfStats)"}
           </h2>
           <ul className="companion-harness-log" data-testid="harness-actors-status">
-            {perfStats && perfStats.actors.length > 0 ? (
-              perfStats.actors.map((actor) => {
-                const actorGift = actor.hat ?? undefined;
-                return (
-                  <li
-                    key={actor.actorKey ?? actor.commodoreId}
-                    data-testid={`harness-actor-${actor.commodoreId}`}
-                    data-moving={actor.moving ? "true" : "false"}
-                    data-state={actor.state}
-                    data-behavior={actor.behaviorKind}
-                    data-reaction={actor.reactionKind ?? ""}
-                    data-hat={actor.hat ?? ""}
-                    data-weather={actor.weatherMode ?? ""}
-                  >
-                    <strong>{actor.name}</strong> ({actor.commodoreId}) ·{" "}
-                    {actor.moving ? "moving" : "idle"} · {actor.behaviorKind} · state={actor.state}
-                    {actor.reactionKind ? ` · reaction=${actor.reactionKind}` : ""}
-                    {actorGift ? ` · gift=${actorGift}` : ""}
-                    {actor.weatherMode ? ` · weather=${actor.weatherMode}` : ""} · {actor.worldAnim}/{actor.expression} ·
-                    hit=({Math.round(actor.hitX)},{Math.round(actor.hitY)})
-                  </li>
-                );
-              })
+            {perfStats?.admiral ? (
+              <li
+                data-testid="harness-admiral-status"
+                data-moving={perfStats.admiral.moving ? "true" : "false"}
+                data-state={perfStats.admiral.starState}
+                data-behavior={perfStats.admiral.behaviorKind}
+              >
+                {perfStats.admiral.behaviorKind} · state={perfStats.admiral.starState} ·{" "}
+                {perfStats.admiral.worldAnim}/{perfStats.admiral.expression} · hat={perfStats.admiral.hat} ·
+                hit=({Math.round(perfStats.admiral.hitX)},{Math.round(perfStats.admiral.hitY)})
+              </li>
             ) : (
-              <li>{isKo ? "렌더러 초기화 대기 중…" : "Waiting for overlay renderer…"}</li>
+              <li>{isKo ? "바탕화면에 제독이 없어요." : "No Admiral on the desktop."}</li>
             )}
           </ul>
         </section>

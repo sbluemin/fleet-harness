@@ -24,8 +24,7 @@ import {
 } from "../../the-world/shared/world-admiral-actor.js";
 import { getCompanionT } from "./i18n.js";
 import {
-  COMPANION_ADMIRAL_ACTOR_ID,
-  type CompanionActorSpec,
+  type CompanionAdmiralSpec,
   type CompanionConnectionDescriptor,
   type CompanionConnectionKind,
   type CompanionHostTransport,
@@ -42,18 +41,7 @@ import {
 const GLOBAL_SETTINGS_API_PATH = "/api/v1/settings/global";
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
-export const RELAY_ERROR_HEADER = "x-fleet-relay-error";
-
-/** 같은 연결 수명을 나눠 쓰는 다른 소스의 이음새. */
-export interface CompanionConnectionPeer {
-  connections(ordered: readonly CompanionConnectionDescriptor[]): void;
-  attached(connectionId: string): void;
-  opened(connectionId: string): void;
-  refresh(connectionId: string): void;
-  hidden(connectionId: string): void;
-  detached(connectionId: string): void;
-  event(connectionId: string, name: string, data: string): void;
-}
+const RELAY_ERROR_HEADER = "x-fleet-relay-error";
 
 export interface CompanionAdmiralSourceOptions {
   readonly homeConnectionId: string | null;
@@ -63,16 +51,15 @@ export interface CompanionAdmiralSourceOptions {
   readonly visible?: boolean | undefined;
   readonly setTimeoutImpl?: typeof globalThis.setTimeout | undefined;
   readonly clearTimeoutImpl?: typeof globalThis.clearTimeout | undefined;
-  readonly peer?: CompanionConnectionPeer | undefined;
-  readonly onActorsChanged?: ((actors: readonly CompanionActorSpec[]) => void) | undefined;
+  readonly onAdmiralChanged?: ((admiral: CompanionAdmiralSpec | null) => void) | undefined;
   readonly onAvatarFuzzChanged?: ((fuzz: number) => void) | undefined;
 }
 
 export interface CompanionAdmiralSource {
-  getActors(): readonly CompanionActorSpec[];
-  getSnapshot(connectionId: string): WorldAdmiralSnapshot | null;
-  /** 설정을 기다리는 동안은 undefined, 활성 제독이 없으면 null. */
-  getSummonAdmiral(waitForSettings?: boolean): CompanionActorSpec | null | undefined;
+  /** 바탕화면에 두는 홈 서버의 제독. 꺼져 있거나 아직 모르면 null. */
+  getAdmiral(): CompanionAdmiralSpec | null;
+  /** 홈의 설정과 첫 질문 스냅숏을 모두 받아 제독이 있는지, 질문이 있는지 확정됐는가. */
+  isSettled(): boolean;
   getAvatarFuzz(): number;
   setHomeConnectionId(connectionId: string | null): void;
   setConnections(connections: readonly CompanionConnectionDescriptor[] | undefined): void;
@@ -122,7 +109,7 @@ function normalizeConnections(
 export function createCompanionAdmiralSource(
   options: CompanionAdmiralSourceOptions,
 ): CompanionAdmiralSource {
-  const { transport, peer } = options;
+  const { transport } = options;
   const scheduleTimer = options.setTimeoutImpl ?? globalThis.setTimeout.bind(globalThis);
   const cancelTimer = options.clearTimeoutImpl ?? globalThis.clearTimeout.bind(globalThis);
 
@@ -138,13 +125,16 @@ export function createCompanionAdmiralSource(
   let avatarFuzz: number = DEFAULT_AVATAR_FUZZ;
   const buckets = new Map<string, ConnectionBucket>();
   let connectionOrder: string[] = [];
-  let currentActors: readonly CompanionActorSpec[] = [];
+  let currentAdmiral: CompanionAdmiralSpec | null = null;
 
   const isBucketActive = (bucket: ConnectionBucket): boolean =>
     !disposed && buckets.get(bucket.descriptor.id) === bucket;
 
-  const isHomeBucket = (bucket: ConnectionBucket): boolean =>
-    bucket.descriptor.kind === "home" || bucket.descriptor.id === homeConnectionId;
+  const homeBucket = (): ConnectionBucket | undefined => {
+    const ordered = connectionOrder.map((id) => buckets.get(id)!);
+    return ordered.find((bucket) => bucket.descriptor.id === homeConnectionId)
+      ?? ordered.find((bucket) => bucket.descriptor.kind === "home");
+  };
 
   const clearReconnectTimer = (bucket: ConnectionBucket): void => {
     if (bucket.reconnectTimer === null) return;
@@ -166,28 +156,20 @@ export function createCompanionAdmiralSource(
   };
 
   const disposeBucket = (bucket: ConnectionBucket): void => {
-    peer?.detached(bucket.descriptor.id);
     bucket.settingsFetchSeq += 1;
     stopEvents(bucket);
   };
 
-  const emitActors = (): void => {
-    const next: CompanionActorSpec[] = [];
-    for (const connectionId of connectionOrder) {
-      const bucket = buckets.get(connectionId);
-      if (!bucket?.admiral) continue;
-      next.push({
-        ...projectWorldAdmiralActor(bucket.admiral),
-        id: COMPANION_ADMIRAL_ACTOR_ID,
-        commodoreId: COMPANION_ADMIRAL_ACTOR_ID,
-        name: getCompanionT(locale)("companion.admiral"),
-        connectionId,
-        connectionKind: bucket.descriptor.kind,
-        connectionLabel: bucket.descriptor.label,
-      });
-    }
-    currentActors = next;
-    options.onActorsChanged?.(next);
+  const emitAdmiral = (): void => {
+    const home = homeBucket();
+    currentAdmiral = home?.admiral
+      ? {
+          ...projectWorldAdmiralActor(home.admiral),
+          name: getCompanionT(locale)("companion.admiral"),
+          connectionId: home.descriptor.id,
+        }
+      : null;
+    options.onAdmiralChanged?.(currentAdmiral);
   };
 
   const emitAvatarFuzz = (nextFuzz: number): void => {
@@ -201,12 +183,12 @@ export function createCompanionAdmiralSource(
       bucket.admiralChanges = undefined;
       const hadAdmiral = Boolean(bucket.admiral);
       bucket.admiral = null;
-      if (hadAdmiral) emitActors();
+      if (hadAdmiral) emitAdmiral();
       return;
     }
     if (!bucket.admiral) {
       bucket.admiral = readWorldAdmiralSnapshot();
-      emitActors();
+      emitAdmiral();
     }
     const changes: WorldAdmiralChanges = { questions: new Map(), fullState: false };
     bucket.admiralChanges = changes;
@@ -241,7 +223,7 @@ export function createCompanionAdmiralSource(
       if (!isCurrent()) return;
       const mergedPayload = styleFromEndpoint !== undefined ? { ...payload, style: styleFromEndpoint } : payload;
       bucket.admiral = readWorldAdmiralSnapshot(mergedPayload, changes);
-      emitActors();
+      emitAdmiral();
     } catch {
       // 상태 조회에 실패해도 활성 제독은 마지막 모습으로 유지한다.
     } finally {
@@ -261,7 +243,7 @@ export function createCompanionAdmiralSource(
       if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
       const payload = (await response.json()) as { avatarFuzz?: unknown; experiments?: { admiral?: unknown } };
       if (!isCurrent()) return;
-      if (isHomeBucket(bucket)) emitAvatarFuzz(sanitizeAvatarFuzz(payload?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ);
+      if (bucket === homeBucket()) emitAvatarFuzz(sanitizeAvatarFuzz(payload?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ);
       const enabled = payload?.experiments?.admiral === true;
       if (refreshState || enabled !== Boolean(bucket.admiral)) await syncAdmiral(bucket, enabled);
     } catch {
@@ -282,7 +264,6 @@ export function createCompanionAdmiralSource(
       bucket.reconnectTimer = null;
       if (!isBucketActive(bucket) || !visible) return;
       startEvents(bucket);
-      peer?.refresh(bucket.descriptor.id);
       void fetchGlobalSettings(bucket);
     }, delay);
   };
@@ -310,11 +291,9 @@ export function createCompanionAdmiralSource(
       const next = applyWorldAdmiralEvent(bucket.admiral, event, bucket.admiralChanges);
       if (next !== bucket.admiral) {
         bucket.admiral = next;
-        emitActors();
+        emitAdmiral();
       }
-      return;
     }
-    peer?.event(bucket.descriptor.id, name, data);
   };
 
   const startEvents = (bucket: ConnectionBucket): void => {
@@ -331,7 +310,6 @@ export function createCompanionAdmiralSource(
         }
         bucket.eventsConnecting = false;
         bucket.eventsSocket = socket;
-        peer?.opened(bucket.descriptor.id);
         bucket.reconnectAttempt = 0;
 
         socket.onmessage = (event) => {
@@ -401,47 +379,32 @@ export function createCompanionAdmiralSource(
       added.push(created);
     }
     connectionOrder = nextOrder;
-    peer?.connections(nextDescriptors);
 
     if (buckets.size === 0) {
       emitAvatarFuzz(DEFAULT_AVATAR_FUZZ);
-      emitActors();
+      emitAdmiral();
       return;
     }
 
     for (const bucket of added) {
-      peer?.attached(bucket.descriptor.id);
       void fetchGlobalSettings(bucket);
       startEvents(bucket);
     }
 
-    if (changed) emitActors();
+    if (changed) emitAdmiral();
   };
 
   reconcileConnections();
 
   return {
-    getActors() {
-      return currentActors;
+    getAdmiral() {
+      return currentAdmiral;
     },
 
-    getSnapshot(connectionId) {
-      return buckets.get(connectionId)?.admiral ?? null;
-    },
-
-    getSummonAdmiral(waitForSettings = true) {
-      const ordered = connectionOrder.map(id => buckets.get(id)!)
-        .sort((a, b) => Number(isHomeBucket(b)) - Number(isHomeBucket(a)));
-      for (const bucket of ordered) {
-        // 활성 직후 기본 포즈가 먼저 표시돼도 첫 질문 스냅숏까지 기다린 뒤 열기 모드를 결정한다.
-        if (waitForSettings && (bucket.admiral === undefined || bucket.admiralChanges?.fullState === false)) {
-          return undefined;
-        }
-        if (bucket.admiral) {
-          return currentActors.find(actor => actor.connectionId === bucket.descriptor.id);
-        }
-      }
-      return null;
+    isSettled() {
+      const home = homeBucket();
+      // 활성 직후 기본 포즈가 먼저 보여도 첫 질문 스냅숏까지 기다린 뒤 여는 방식을 정한다.
+      return home === undefined || (home.admiral !== undefined && home.admiralChanges?.fullState !== false);
     },
 
     getAvatarFuzz() {
@@ -463,7 +426,7 @@ export function createCompanionAdmiralSource(
     setLocale(nextLocale) {
       if (!nextLocale || nextLocale === locale) return;
       locale = nextLocale;
-      if (currentActors.length > 0) emitActors();
+      if (currentAdmiral) emitAdmiral();
     },
 
     setVisible(nextVisible) {
@@ -472,11 +435,9 @@ export function createCompanionAdmiralSource(
       if (disposed) return;
       for (const bucket of buckets.values()) {
         if (!visible) {
-          peer?.hidden(bucket.descriptor.id);
           stopEvents(bucket);
           continue;
         }
-        peer?.refresh(bucket.descriptor.id);
         void fetchGlobalSettings(bucket);
         if (!bucket.eventsSocket && !bucket.eventsConnecting) startEvents(bucket);
       }
@@ -484,11 +445,10 @@ export function createCompanionAdmiralSource(
 
     invalidateAppearance(kind) {
       if (disposed || kind !== "avatarFuzz") return;
-      for (const bucket of buckets.values()) {
-        if (!isHomeBucket(bucket)) continue;
-        if (visible) void fetchGlobalSettings(bucket, false);
-        else bucket.settingsFetchSeq += 1;
-      }
+      const home = homeBucket();
+      if (!home) return;
+      if (visible) void fetchGlobalSettings(home, false);
+      else home.settingsFetchSeq += 1;
     },
 
     async refreshNow() {
@@ -502,7 +462,7 @@ export function createCompanionAdmiralSource(
       for (const bucket of buckets.values()) disposeBucket(bucket);
       buckets.clear();
       connectionOrder = [];
-      currentActors = [];
+      currentAdmiral = null;
     },
   };
 }

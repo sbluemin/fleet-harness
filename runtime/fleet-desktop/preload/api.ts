@@ -88,7 +88,7 @@ const COMPANION_OVERLAY_TOPICS: ReadonlyArray<{ readonly topic: string; readonly
   { topic: COMPANION_BRIDGE_EVENTS["companion.appearanceInvalidated"].topic, method: COMPANION_BRIDGE_EVENTS["companion.appearanceInvalidated"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.pointerChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.pointerChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.summonRequested"].topic, method: COMPANION_BRIDGE_EVENTS["companion.summonRequested"].subscribeMethod },
-  { topic: COMPANION_BRIDGE_EVENTS["companion.layoutCommand"].topic, method: COMPANION_BRIDGE_EVENTS["companion.layoutCommand"].subscribeMethod },
+  { topic: COMPANION_BRIDGE_EVENTS["companion.positionReset"].topic, method: COMPANION_BRIDGE_EVENTS["companion.positionReset"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.preferencesChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.preferencesChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.powerPaused"].topic, method: COMPANION_BRIDGE_EVENTS["companion.powerPaused"].subscribeMethod },
   { topic: CONNECTIONS_BRIDGE_EVENTS["connections.socketMessage"].topic, method: CONNECTIONS_BRIDGE_EVENTS["connections.socketMessage"].subscribeMethod },

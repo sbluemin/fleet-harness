@@ -1,21 +1,14 @@
-import type { AdmiralStarState, AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import type { WorldWeatherMode } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { projectWorldAdmiralActor } from "../../the-world/shared/world-admiral-actor.js";
 
 import type { SocketLike } from "../../../slots/index.js";
 
-import type {
-  ActorCommandReactionEvent,
-  ActorCommandReactionKind,
-  ActorPresentation,
-} from "../../the-world/client/engine/actor-presentation-policy.js";
+import type { ActorPresentation } from "../../the-world/client/engine/actor-presentation-policy.js";
 import type { WorldAnimMode, WorldExpression } from "../../the-world/client/engine/mongle-actor-rig.js";
-import type { WorldAdmiralHat, WorldCommodoreActorSpec } from "../../the-world/shared/world-actor-identity.js";
 
 /**
  * 데스크톱 컴패니언 3D 오버레이 공용 계약.
  *
- * - 캐릭터는 기존 three.js 몽글 3D 리그만 사용하며 2D 대체 캐릭터는 두지 않는다.
+ * - 바탕화면에는 홈 서버의 제독 하나만 둔다. 몸·표정·동작은 더 월드의 3D 몽글 리그를 그대로 쓴다.
  * - 좌표는 오버레이 뷰포트(작업 영역) 기준 로컬 DIP(CSS) 픽셀을 사용한다.
  */
 
@@ -25,24 +18,6 @@ export interface CompanionConnectionDescriptor {
   readonly id: string;
   readonly kind: CompanionConnectionKind;
   readonly label: string;
-}
-
-export const COMPANION_ADMIRAL_ACTOR_ID = "__admiral__" as const;
-export const COMPANION_ACTOR_KEY_SEPARATOR = "::";
-
-export function buildCompanionActorKey(connectionId: string, commodoreId: string): string {
-  return `${connectionId}${COMPANION_ACTOR_KEY_SEPARATOR}${commodoreId}`;
-}
-
-export function parseCompanionActorKey(
-  key: string,
-): { readonly connectionId: string; readonly commodoreId: string } | null {
-  const idx = key.indexOf(COMPANION_ACTOR_KEY_SEPARATOR);
-  if (idx <= 0 || idx + COMPANION_ACTOR_KEY_SEPARATOR.length >= key.length) return null;
-  return {
-    connectionId: key.slice(0, idx),
-    commodoreId: key.slice(idx + COMPANION_ACTOR_KEY_SEPARATOR.length),
-  };
 }
 
 export interface CompanionWorkArea {
@@ -60,10 +35,6 @@ export interface CompanionAnchorPoint {
 
 export type CompanionMotionMode = "calm" | "lively" | "still";
 
-export type CompanionRoamRange = "edge-band" | "free" | "pinned";
-
-export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives";
-
 export interface CompanionDisplayDescriptor {
   readonly id: number;
   readonly label: string;
@@ -71,63 +42,34 @@ export interface CompanionDisplayDescriptor {
 }
 
 export interface CompanionBehaviorPreferences {
-  readonly hideAdmiral?: boolean | undefined;
   readonly motionMode: CompanionMotionMode;
-  readonly roamRange: CompanionRoamRange;
-  readonly interactionsEnabled: boolean;
-  readonly bottomSafeMarginEnabled: boolean;
-  readonly remoteIndicatorEnabled: boolean;
-  readonly alwaysShowNametag: boolean;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
-  readonly commandReactionsEnabled: boolean;
 }
 
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
 
 export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreferences = {
-  hideAdmiral: false,
   motionMode: "calm",
-  roamRange: "edge-band",
-  interactionsEnabled: true,
-  bottomSafeMarginEnabled: false,
-  remoteIndicatorEnabled: true,
-  alwaysShowNametag: false,
   hideOnFullScreen: false,
   stillOnBattery: false,
-  commandReactionsEnabled: true,
 };
 
-export type CompanionCommandReactionKind = ActorCommandReactionKind;
+export type CompanionChatOpenMode = "chat" | "ask";
 
-export type CompanionCommandReactionEvent = ActorCommandReactionEvent;
-
-export interface CompanionActorSelection {
-  readonly admiral?: boolean | undefined;
-  readonly commodoreId: string;
+/** 제독을 눌러 그 서버의 제독 채팅을 여는 요청. */
+export interface CompanionChatRequest {
   readonly connectionId: string;
   readonly anchor: CompanionAnchorPoint;
-  readonly nearbyAnchors?: readonly CompanionAnchorPoint[] | undefined;
-  readonly displayLabel: string;
-  readonly openAsk?: boolean | undefined;
+  /** 답을 기다리는 질문이 있는가. */
+  readonly openAsk: boolean;
+  /** 배지나 메뉴로 무엇을 열지 골랐을 때만 있다. 몸을 누르면 비운다. */
   readonly openMode?: CompanionChatOpenMode | undefined;
-  readonly targetId?: string | undefined;
 }
 
-export type CompanionActorSpec = Omit<WorldCommodoreActorSpec, "role"> & (
-  | { readonly role: "commodore"; readonly actorKind?: "commodore" | undefined }
-  | { readonly role: "admiral"; readonly actorKind: "admiral" }
-) & {
-  readonly admiralStarState?: AdmiralStarState | undefined;
-  readonly admiralStyle?: AdmiralStyle | undefined;
+export type CompanionAdmiralSpec = ReturnType<typeof projectWorldAdmiralActor> & {
+  readonly name: string;
   readonly connectionId: string;
-  readonly connectionKind?: CompanionConnectionKind | undefined;
-  readonly connectionLabel?: string | undefined;
-  readonly approvalCount?: number | undefined;
-  readonly hasObjectiveAttention?: boolean | undefined;
-  readonly hasErrorState?: boolean | undefined;
-  readonly weatherMode?: WorldWeatherMode | undefined;
-  readonly lastCommandReaction?: CompanionCommandReactionEvent | null | undefined;
 };
 
 export type CompanionRenderState =
@@ -138,47 +80,24 @@ export type CompanionRenderState =
   | "empty-stopped"
   | "hidden-stopped";
 
-export type CompanionSnapEdge = "left" | "right" | "top" | "bottom";
-
-export interface CompanionSavedActorPosition {
+/** 작업 영역 대비 정규화(0..1)된 제독 위치. */
+export interface CompanionSavedPosition {
   readonly xRatio: number;
   readonly yRatio: number;
-  readonly snappedEdge: CompanionSnapEdge | null;
-  readonly pinned?: boolean | undefined;
 }
-
-export interface CompanionActorPositionChange extends CompanionSavedActorPosition {
-  readonly commodoreId: string;
-  readonly connectionId?: string | undefined;
-}
-
-export type CompanionAttentionKind = "ask" | "objective" | "both";
 
 export interface CompanionOverlayMarker {
-  readonly actorKey?: string | undefined;
-  readonly connectionId?: string | undefined;
-  readonly connectionKind?: CompanionConnectionKind | undefined;
-  readonly connectionLabel?: string | undefined;
-  readonly commodoreId: string;
   readonly name: string;
   readonly xRatio: number;
   readonly yRatio: number;
-  readonly needsAttention: boolean;
   readonly askCount: number;
-  readonly approvalCount?: number | undefined;
-  readonly hasObjectiveAttention?: boolean | undefined;
-  readonly hasErrorState?: boolean | undefined;
-  readonly hasHat?: boolean | undefined;
-  readonly attentionKind: CompanionAttentionKind | null;
+  readonly hasHat: boolean;
   readonly isHovered: boolean;
-  readonly isSelected?: boolean | undefined;
-  readonly hoverFrozen?: boolean | undefined;
 }
 
 export type CompanionBehaviorKind =
   | "idle"
   | "walk"
-  | "sprint"
   | "wave"
   | "cheer"
   | "spin"
@@ -193,15 +112,10 @@ export type CompanionBehaviorKind =
   | "attention"
   | "work"
   | "drag"
-  | "step-aside"
-  | "interact"
   | "hover-freeze";
 
 export interface CompanionActorPerfEntry {
-  readonly actorKey?: string | undefined;
-  readonly commodoreId: string;
   readonly connectionId: string;
-  readonly connectionKind?: CompanionConnectionKind | undefined;
   readonly name: string;
   readonly x: number;
   readonly y: number;
@@ -209,23 +123,15 @@ export interface CompanionActorPerfEntry {
   readonly hitY: number;
   readonly hitRadius: number;
   readonly moving: boolean;
-  readonly state: MongleState;
+  readonly starState: CompanionAdmiralSpec["admiralStarState"];
   readonly worldAnim: WorldAnimMode;
   readonly expression: WorldExpression;
-  readonly needsAttention: boolean;
   readonly askCount: number;
-  readonly approvalCount?: number | undefined;
-  readonly hasObjectiveAttention?: boolean | undefined;
-  readonly hasErrorState?: boolean | undefined;
-  readonly hat?: WorldAdmiralHat | null | undefined;
-  readonly weatherMode?: WorldWeatherMode | undefined;
+  readonly hat: CompanionAdmiralSpec["hat"];
   readonly dragging: boolean;
-  readonly snappedEdge: CompanionSnapEdge | null;
-  readonly pinned?: boolean | undefined;
-  readonly hoverFrozen?: boolean | undefined;
-  readonly interactingWithActorKey?: string | null | undefined;
+  readonly hovered: boolean;
+  readonly selected: boolean;
   readonly behaviorKind: CompanionBehaviorKind;
-  readonly reactionKind?: CompanionCommandReactionKind | null | undefined;
   readonly actorSizePx: number;
   readonly rigScale: number;
 }
@@ -245,37 +151,22 @@ export interface CompanionRenderPerfStats {
   readonly renderState: CompanionRenderState;
   readonly idleThrottled: boolean;
   readonly targetFps: number;
-  readonly effectiveDpr?: number | undefined;
+  readonly effectiveDpr: number;
   readonly visible: boolean;
   readonly paused: boolean;
-  readonly actorCount: number;
-  readonly movingActorCount: number;
-  readonly selectedCommodoreId: string | null;
-  readonly selectedConnectionId?: string | null | undefined;
-  readonly selectedActorKey?: string | null | undefined;
-  readonly hoveredCommodoreId: string | null;
-  readonly hoveredConnectionId?: string | null | undefined;
-  readonly hoveredActorKey?: string | null | undefined;
-  readonly draggingCommodoreId: string | null;
-  readonly draggingConnectionId?: string | null | undefined;
-  readonly draggingActorKey?: string | null | undefined;
   readonly pointerPassthrough: boolean;
   readonly lastRenderAt: number;
-  readonly pairInteractionCount?: number | undefined;
-  readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
-  readonly batteryStillActive?: boolean | undefined;
-  readonly compileAsyncDone?: boolean | undefined;
+  readonly behaviorPreferences: CompanionBehaviorPreferences;
+  readonly batteryStillActive: boolean;
+  readonly compileAsyncDone: boolean;
   readonly renderer: CompanionRendererInfoSnapshot;
-  readonly actors: readonly CompanionActorPerfEntry[];
+  readonly admiral: CompanionActorPerfEntry | null;
 }
 
 export interface CompanionActorPoseState extends ActorPresentation {
-  readonly actorKey: string;
-  readonly spec: CompanionActorSpec;
+  readonly spec: CompanionAdmiralSpec;
   readonly x: number;
   readonly y: number;
-  readonly targetX: number;
-  readonly targetY: number;
   readonly hitX: number;
   readonly hitY: number;
   readonly hitRadius: number;
@@ -287,9 +178,7 @@ export interface CompanionActorPoseState extends ActorPresentation {
   readonly isSelected: boolean;
   readonly isHovered: boolean;
   readonly dragging: boolean;
-  readonly snappedEdge: CompanionSnapEdge | null;
   readonly behaviorKind: CompanionBehaviorKind;
-  readonly anchor: CompanionAnchorPoint;
 }
 
 export interface CompanionHostTransport {
@@ -304,20 +193,12 @@ export interface CompanionHostTransport {
 }
 
 export interface CompanionOverlayHostCallbacks {
-  readonly roomStorage?: Pick<Storage, "getItem" | "setItem">;
-  readonly onSelectRoom?: (selection: {
-    readonly taskforceId: string;
-    readonly connectionId: string;
-    readonly displayLabel: string;
-    readonly anchor: CompanionAnchorPoint;
-  }) => void;
   readonly onPointerPassthroughChange?: ((passthrough: boolean) => void) | undefined;
-  readonly onSelectCommodore?: ((selection: CompanionActorSelection) => void) | undefined;
-  readonly onActorPositionChange?: ((change: CompanionActorPositionChange) => void) | undefined;
-  readonly onOpenConsole?: ((connectionId: string, commodoreId: string, admiral?: boolean) => void) | undefined;
+  readonly onOpenChat?: ((request: CompanionChatRequest) => void) | undefined;
+  readonly onPositionChange?: ((position: CompanionSavedPosition) => void) | undefined;
+  readonly onOpenConsole?: ((connectionId: string) => void) | undefined;
   readonly onSnooze?: (() => void) | undefined;
-  readonly onGatherToEdge?: (() => void) | undefined;
-  readonly onResetPositions?: (() => void) | undefined;
+  readonly onResetPosition?: (() => void) | undefined;
   readonly onPreferencesChange?: ((patch: CompanionBehaviorPreferencesPatch) => void) | undefined;
   readonly onSelectDisplay?: ((displayId: number) => void) | undefined;
 }

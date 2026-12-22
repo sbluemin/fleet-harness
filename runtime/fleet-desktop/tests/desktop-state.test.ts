@@ -57,6 +57,30 @@ describe("desktop state", () => {
     expect(createDesktopState(file).companion.load()).toEqual(prefs);
     expect(createDesktopState(file).zoom.load()).toBe(1);
 
+    // An older file keeps only the Admiral's place. Commodore places, "Hide Admiral" and removed settings are ignored.
+    fs.writeFileSync(file, JSON.stringify({ companion: {
+      enabled: true,
+      actorPositions: {
+        "comm-1": { xRatio: 0.1, yRatio: 0.1, snappedEdge: "left" },
+        "__admiral__": { xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" },
+      },
+      preferences: { motionMode: "lively", roamRange: "free", hideAdmiral: true, interactionsEnabled: false, stillOnBattery: true },
+    } }));
+    const migrated = {
+      enabled: true,
+      position: { xRatio: 0.8, yRatio: 0.4 },
+      preferences: { motionMode: "lively", hideOnFullScreen: false, stillOnBattery: true },
+    };
+    expect(state.companion.load()).toEqual(migrated);
+    // The previous version still finds the place after any later save, including one for another field.
+    state.zoom.save(1);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).companion.actorPositions).toEqual({
+      "__admiral__": { xRatio: 0.8, yRatio: 0.4, snappedEdge: null },
+    });
+    expect(state.companion.load()).toEqual(migrated);
+    fs.writeFileSync(file, JSON.stringify({ companion: { enabled: true, preferences: { motionMode: "calm", roamRange: "pinned" } } }));
+    expect(state.companion.load().preferences?.motionMode).toBe("still");
+
     // Corrupt companion entry must fail closed to off (false) while preserving zoom.
     fs.writeFileSync(file, JSON.stringify({ zoomLevel: 2, companion: { enabled: "yes" } }));
     expect(state.companion.load()).toEqual({ enabled: false });

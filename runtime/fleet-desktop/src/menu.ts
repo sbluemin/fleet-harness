@@ -13,8 +13,7 @@ export interface NativeCompanionMenuActions {
   readonly toggleEnabled: () => void;
   readonly toggleSession: () => void;
   readonly toggleSnoozed?: () => void;
-  readonly gatherToEdge?: () => void;
-  readonly resetPositions?: () => void;
+  readonly resetPosition?: () => void;
   readonly summonChat?: () => void;
   readonly getPreferences?: () => CompanionBehaviorPreferences;
   readonly setPreferences?: (patch: CompanionBehaviorPreferencesPatch) => void;
@@ -45,25 +44,14 @@ export interface NativeMenuLabels {
   readonly returnToConsole: string;
   readonly enterCompanion: string;
   readonly snoozeCompanion: string;
-  readonly gatherCompanionToEdge: string;
-  readonly resetCompanionPositions: string;
+  readonly resetCompanionPosition: string;
   readonly summonCompanionChat: string;
   readonly companionMotion: string;
   readonly companionMotionCalm: string;
   readonly companionMotionLively: string;
   readonly companionMotionStill: string;
-  readonly companionRange: string;
-  readonly companionRangeEdgeBand: string;
-  readonly companionRangeFree: string;
-  readonly companionRangePinned: string;
-  readonly companionInteractions: string;
-  readonly companionBottomSafeMargin: string;
-  readonly companionRemoteIndicator: string;
-  readonly companionAlwaysShowNametag: string;
-  readonly companionHideAdmiral: string;
   readonly companionHideOnFullScreen: string;
   readonly companionStillOnBattery: string;
-  readonly companionCommandReactions: string;
   readonly companionDisplay: string;
   readonly diagnostics: string;
   readonly quit: string;
@@ -101,26 +89,15 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       returnToConsole: "Fleet Console로 돌아가기",
       enterCompanion: "데스크톱 컴패니언으로 전환",
       snoozeCompanion: "잠시 숨기기 (방해 금지)",
-      gatherCompanionToEdge: "가장자리로 모으기",
-      resetCompanionPositions: "배치 초기화",
-      summonCompanionChat: "확인 대기 사령관 채팅 열기/닫기",
+      resetCompanionPosition: "위치 초기화",
+      summonCompanionChat: "제독 채팅 열기/닫기",
       companionMotion: "움직임",
       companionMotionCalm: "차분하게",
       companionMotionLively: "활발하게",
       companionMotionStill: "가만히",
-      companionRange: "이동 범위",
-      companionRangeEdgeBand: "가장자리 산책",
-      companionRangeFree: "화면 자유 배회",
-      companionRangePinned: "현재 자리 고정",
-      companionInteractions: "사령관끼리 상호작용",
-      companionBottomSafeMargin: "하단 입력줄 안전 여백",
-      companionRemoteIndicator: "원격 서버 미세 표식",
-      companionAlwaysShowNametag: "사령관 이름 항상 표시",
-      companionHideAdmiral: "제독 숨기기",
-      companionHideOnFullScreen: "전체화면 앱 위에서 자동 숨기기",
-      companionStillOnBattery: "배터리 사용 시 가만히 전환",
-      companionCommandReactions: "지휘 이벤트 반응",
-      companionDisplay: "컴패니언 디스플레이",
+      companionHideOnFullScreen: "전체 화면에서 숨기기",
+      companionStillOnBattery: "배터리 사용 시 멈춤",
+      companionDisplay: "모니터 전환",
       diagnostics: "진단 로그",
       quit: "종료",
       quitApp: "Fleet Console 종료",
@@ -151,26 +128,15 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     returnToConsole: "Return to Fleet Console",
     enterCompanion: "Enter Desktop Companion",
     snoozeCompanion: "Snooze Overlay (Do Not Disturb)",
-    gatherCompanionToEdge: "Gather to Edge",
-    resetCompanionPositions: "Reset Positions",
-    summonCompanionChat: "Toggle Attention Commodore Chat",
+    resetCompanionPosition: "Reset Position",
+    summonCompanionChat: "Toggle Admiral Chat",
     companionMotion: "Motion",
     companionMotionCalm: "Calm",
     companionMotionLively: "Lively",
     companionMotionStill: "Still",
-    companionRange: "Roam Range",
-    companionRangeEdgeBand: "Edge Stroll",
-    companionRangeFree: "Free Roam",
-    companionRangePinned: "Pinned in Place",
-    companionInteractions: "Commodore Interactions",
-    companionBottomSafeMargin: "Bottom Input Safe Margin",
-    companionRemoteIndicator: "Remote Server Indicator",
-    companionAlwaysShowNametag: "Always Show Commodore Names",
-    companionHideAdmiral: "Hide Admiral",
-    companionHideOnFullScreen: "Auto-Hide Over Full-Screen Apps",
-    companionStillOnBattery: "Switch to Still on Battery",
-    companionCommandReactions: "Command Event Reactions",
-    companionDisplay: "Companion Display",
+    companionHideOnFullScreen: "Hide in Full Screen",
+    companionStillOnBattery: "Stop on Battery",
+    companionDisplay: "Switch Display",
     diagnostics: "Diagnostics",
     quit: "Quit",
     quitApp: "Quit Fleet Console",
@@ -225,16 +191,10 @@ export function buildCompanionMenuItems(
         click: companion.toggleSnoozed,
       });
     }
-    if (overlayVisible && companion.gatherToEdge) {
+    if (companion.resetPosition) {
       items.push({
-        label: labels.gatherCompanionToEdge,
-        click: companion.gatherToEdge,
-      });
-    }
-    if (companion.resetPositions) {
-      items.push({
-        label: labels.resetCompanionPositions,
-        click: companion.resetPositions,
+        label: labels.resetCompanionPosition,
+        click: companion.resetPosition,
       });
     }
     if (companion.summonChat) {
@@ -251,6 +211,12 @@ export function buildCompanionMenuItems(
         label: labels.companionMotion,
         submenu: [
           {
+            label: labels.companionMotionStill,
+            type: "radio",
+            checked: prefs.motionMode === "still",
+            click: () => companion.setPreferences?.({ motionMode: "still" }),
+          },
+          {
             label: labels.companionMotionCalm,
             type: "radio",
             checked: prefs.motionMode === "calm",
@@ -262,66 +228,7 @@ export function buildCompanionMenuItems(
             checked: prefs.motionMode === "lively",
             click: () => companion.setPreferences?.({ motionMode: "lively" }),
           },
-          {
-            label: labels.companionMotionStill,
-            type: "radio",
-            checked: prefs.motionMode === "still",
-            click: () => companion.setPreferences?.({ motionMode: "still" }),
-          },
         ],
-      });
-      items.push({
-        label: labels.companionRange,
-        submenu: [
-          {
-            label: labels.companionRangeEdgeBand,
-            type: "radio",
-            checked: prefs.roamRange === "edge-band",
-            click: () => companion.setPreferences?.({ roamRange: "edge-band" }),
-          },
-          {
-            label: labels.companionRangeFree,
-            type: "radio",
-            checked: prefs.roamRange === "free",
-            click: () => companion.setPreferences?.({ roamRange: "free" }),
-          },
-          {
-            label: labels.companionRangePinned,
-            type: "radio",
-            checked: prefs.roamRange === "pinned",
-            click: () => companion.setPreferences?.({ roamRange: "pinned" }),
-          },
-        ],
-      });
-      items.push({
-        label: labels.companionInteractions,
-        type: "checkbox",
-        checked: prefs.interactionsEnabled,
-        click: () => companion.setPreferences?.({ interactionsEnabled: !prefs.interactionsEnabled }),
-      });
-      items.push({
-        label: labels.companionAlwaysShowNametag,
-        type: "checkbox",
-        checked: prefs.alwaysShowNametag,
-        click: () => companion.setPreferences?.({ alwaysShowNametag: !prefs.alwaysShowNametag }),
-      });
-      items.push({
-        label: labels.companionBottomSafeMargin,
-        type: "checkbox",
-        checked: prefs.bottomSafeMarginEnabled,
-        click: () => companion.setPreferences?.({ bottomSafeMarginEnabled: !prefs.bottomSafeMarginEnabled }),
-      });
-      items.push({
-        label: labels.companionRemoteIndicator,
-        type: "checkbox",
-        checked: prefs.remoteIndicatorEnabled,
-        click: () => companion.setPreferences?.({ remoteIndicatorEnabled: !prefs.remoteIndicatorEnabled }),
-      });
-      items.push({
-        label: labels.companionHideAdmiral,
-        type: "checkbox",
-        checked: prefs.hideAdmiral === true,
-        click: () => companion.setPreferences?.({ hideAdmiral: !prefs.hideAdmiral }),
       });
       items.push({
         label: labels.companionHideOnFullScreen,
@@ -334,12 +241,6 @@ export function buildCompanionMenuItems(
         type: "checkbox",
         checked: prefs.stillOnBattery,
         click: () => companion.setPreferences?.({ stillOnBattery: !prefs.stillOnBattery }),
-      });
-      items.push({
-        label: labels.companionCommandReactions,
-        type: "checkbox",
-        checked: prefs.commandReactionsEnabled,
-        click: () => companion.setPreferences?.({ commandReactionsEnabled: !prefs.commandReactionsEnabled }),
       });
     }
     const displays = companion.listDisplays?.() ?? [];

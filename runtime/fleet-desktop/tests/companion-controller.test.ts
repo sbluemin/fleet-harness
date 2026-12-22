@@ -49,7 +49,6 @@ import {
 import { createShellUpdater } from "../src/shell-update.js";
 import { createDesktopLifecycle } from "../src/app-lifecycle.js";
 import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow, resolveCompanionChatBackgroundColor } from "../src/window-policy.js";
-import { createDesktopState } from "../src/desktop-state.js";
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import { configureTray } from "../src/tray.js";
 import type { WebContents } from "electron";
@@ -349,8 +348,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(displays.listenerCount()).toBe(0);
 
     // Selecting while disabled is a no-op and spawns no chat window.
-    controller.selectCommodore({
-      commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32",
+    controller.openChat({
       anchor: { x: 400, y: 300 },
     });
     expect(chats).toHaveLength(0);
@@ -499,10 +497,8 @@ describe("companion controller: default off, overlay visibility, click-through, 
     const overlay = overlays[0]!;
 
     // First selection: authoritative state is set BEFORE chat document finishes loading.
-    controller.selectCommodore({
-      commodoreId: "comm-alpha-1",
+    controller.openChat({
       anchor: { x: 1380, y: 780 },
-      displayLabel: "Alpha",
     });
     expect(chats).toHaveLength(1);
     const chat = chats[0]!;
@@ -518,43 +514,25 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(chatBounds.y).toBeGreaterThanOrEqual(workArea.y);
     expect(chatBounds.y + chatBounds.height).toBeLessThanOrEqual(workArea.y + workArea.height);
 
-    // Preload synchronous bootstrap sees the first-selected commodore immediately.
+    // Preload synchronous bootstrap sees the first request immediately.
     const initialBootstrap = ipc.sendSyncBootstrap(chat.webContents) as CompanionChatBootstrapData;
     expect(initialBootstrap.document).toBe("companion-chat");
     expect(initialBootstrap.open).toBe(true);
-    expect(initialBootstrap.commodoreId).toBe("comm-alpha-1");
-    expect(initialBootstrap.displayLabel).toBe("Alpha");
+    expect(initialBootstrap.connectionId).toBe("home");
     expect(initialBootstrap.homeConnectionId).toBe("home");
-
-    // A room shares the native window, never an actor target. Switching back
-    // before load must drop the room from the pushed target as well.
-    const taskforceId = "47d36167-23af-4011-bee3-c77c0e99a79f";
-    controller.selectCommodore({ commodoreId: null, taskforceId, connectionId: "home", anchor: { x: 700, y: 780 } });
-    expect(ipc.sendSyncBootstrap(chat.webContents)).toMatchObject({ open: true, commodoreId: null, taskforceId, connectionId: "home" });
-    expect(controller.getState().selectedCommodoreId).toBeNull();
 
     chat.emit("will-resize");
     chat.win.setBounds({ ...chatBounds, width: 530, height: 485 });
     chat.emit("resized");
     // In-flight re-selection BEFORE did-finish-load updates authoritative state and re-emits on did-finish-load.
-    controller.selectCommodore({
-      commodoreId: "comm-beta-2",
-      anchor: { x: 200, y: 200 },
-      displayLabel: "Beta",
-    });
+    controller.openChat({ anchor: { x: 200, y: 200 }, openMode: "ask" });
     expect(chats).toHaveLength(1);
     expect(chat.getBounds()).toMatchObject({ width: 530, height: 485 });
     chat.webContents.sent.length = 0;
     chat.webContents.emit("did-finish-load");
 
     const targetPush = chat.webContents.sent.find((m) => m.envelope.topic === "companion.chatTargetChanged");
-    expect(targetPush?.envelope.payload).toEqual({
-      open: true,
-      commodoreId: "comm-beta-2",
-      connectionId: "home",
-      anchor: { x: 200, y: 200 },
-      displayLabel: "Beta",
-    });
+    expect(targetPush?.envelope.payload).toEqual({ open: true, connectionId: "home", openAsk: true, openMode: "ask" });
 
     // Closing chat blurs + hides chat window (returning input to underlying app) and resets overlay passthrough.
     controller.setPointerPassthrough(false);
@@ -563,16 +541,16 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(chat.hideCalls).toHaveBeenCalledTimes(1);
     expect(overlay.ignoreCalls.at(-1)).toEqual({ ignore: true, forward: true });
     expect(controller.getState().chatOpen).toBe(false);
-    expect(controller.getState().selectedCommodoreId).toBeNull();
+    expect(controller.getState().chatConnectionId).toBeNull();
 
     // Switching to another app closes the chat without yielding focus again.
-    controller.selectCommodore({ commodoreId: "comm-alpha-1", anchor: { x: 300, y: 300 } });
+    controller.openChat({ anchor: { x: 300, y: 300 } });
     expect(chat.win.isVisible()).toBe(true);
     chat.emit("blur");
     expect(chat.win.isVisible()).toBe(false);
     expect(chat.blurCalls).toHaveBeenCalledTimes(1);
 
-    controller.selectCommodore({ commodoreId: "comm-beta-2", anchor: { x: 200, y: 200 } });
+    controller.openChat({ anchor: { x: 200, y: 200 } });
     const closeEvent = { preventDefault: vi.fn() };
     chat.emit("close", closeEvent);
     expect(closeEvent.preventDefault).toHaveBeenCalledOnce();
@@ -587,11 +565,12 @@ describe("companion controller: default off, overlay visibility, click-through, 
       .rejects.toThrow("bridge_rejected:invalid_args");
     await ipc.invokeCall(main, "companion.enter", {});
     expect(controller.getState().mainWindowVisible).toBe(false);
-    const select = COMPANION_BRIDGE_ACTIONS.selectCommodore.validate;
-    const ask = { admiral: true, commodoreId: null, connectionId: "home", openMode: "ask" };
-    expect(select(ask)).toEqual(ask);
-    expect(select({ ...ask, commodoreId: "eb26545b-5052-4a18-87b9-091e693eaf22" })).toBeNull();
-    expect(select({ ...ask, taskforceId })).toBeNull();
+    const validate = COMPANION_BRIDGE_ACTIONS.openChat.validate;
+    const ask = { connectionId: "home", anchor: { x: 1, y: 2 }, openAsk: true, openMode: "ask" };
+    expect(validate(ask)).toEqual(ask);
+    expect(validate({ ...ask, connectionId: "../rogue" })).toBeNull();
+    expect(validate({ ...ask, openMode: "objectives" })).toBeNull();
+    expect(validate({ ...ask, anchor: { x: "1", y: 2 } })).toBeNull();
 
     bridge.dispose();
     controller.dispose();
@@ -649,7 +628,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     );
     await lifecycle.start();
     controller.enter();
-    controller.selectCommodore({ commodoreId: "comm-1", anchor: { x: 100, y: 100 } });
+    controller.openChat({ anchor: { x: 100, y: 100 } });
     expect(overlays[0]!.win.isDestroyed()).toBe(false);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
 
@@ -725,7 +704,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(small.y + small.height);
   });
 
-  it("unlocks clicks only over a commodore body on inactive macOS overlays without OS pointermove events, restores click-through elsewhere, and stops polling on close", async () => {
+  it("unlocks clicks only over the Admiral on inactive macOS overlays without OS pointermove events, restores click-through elsewhere, and stops polling on close", async () => {
     vi.useFakeTimers();
     try {
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
@@ -806,17 +785,13 @@ describe("companion controller: default off, overlay visibility, click-through, 
       }) as unknown as {
         readonly companion: {
           setPointerPassthrough(args: { readonly passthrough: boolean }): Promise<{ readonly ok: true }>;
-          selectCommodore(args: {
-            readonly commodoreId: string;
-            readonly anchor: { readonly x: number; readonly y: number };
-            readonly displayLabel?: string;
-          }): Promise<{ readonly ok: true }>;
+          openChat(args: { readonly anchor: { readonly x: number; readonly y: number } }): Promise<{ readonly ok: true }>;
         };
         readonly on: Record<string, ((listener: (payload: unknown) => void) => () => void) | undefined>;
       };
 
-      // Simulate overlay hit-testing against a single rendered commodore body without any OS pointermove event.
-      const actor = { commodoreId: "comm-alpha-1", hitX: 400, hitY: 300, hitRadius: 26, displayLabel: "Bori" };
+      // Simulate overlay hit-testing against the rendered Admiral without any OS pointermove event.
+      const actor = { hitX: 400, hitY: 300, hitRadius: 26 };
       let rendererPassthrough = true;
       const syncOverlayHit = (localX: number | null, localY: number | null): void => {
         const hit = localX !== null && localY !== null
@@ -840,11 +815,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
         // Real macOS WindowServer passes clicks through whenever ignoresMouseEvents === true.
         if (isOverlayIgnoringMouse()) return false;
         if (Math.hypot(localX - actor.hitX, localY - actor.hitY) > actor.hitRadius) return false;
-        await overlayApi.companion.selectCommodore({
-          commodoreId: actor.commodoreId,
-          anchor: { x: localX, y: localY },
-          displayLabel: actor.displayLabel,
-        });
+        await overlayApi.companion.openChat({ anchor: { x: localX, y: localY } });
         return true;
       };
 
@@ -859,13 +830,13 @@ describe("companion controller: default off, overlay visibility, click-through, 
       await vi.advanceTimersByTimeAsync(300);
       expect(overlay.webContents.sent.filter((m) => m.envelope.topic === "companion.pointerChanged").length).toBe(pointerMsgsBeforeIdle);
 
-      // 2) Moving the OS cursor onto the commodore body (with ZERO DOM pointermove events) turns passthrough off so a native click opens chat.
+      // 2) Moving the OS cursor onto the Admiral (with ZERO DOM pointermove events) turns passthrough off so a native click opens chat.
       cursorPoint = { x: workArea.x + actor.hitX, y: workArea.y + actor.hitY };
       await vi.advanceTimersByTimeAsync(120);
       expect(isOverlayIgnoringMouse()).toBe(false);
       expect(await tryOsClickAt(actor.hitX, actor.hitY)).toBe(true);
       expect(controller.getState().chatOpen).toBe(true);
-      expect(controller.getState().selectedCommodoreId).toBe(actor.commodoreId);
+      expect(controller.getState().chatConnectionId).toBe("home");
       expect(chats).toHaveLength(1);
 
       // 3) Moving cursor inside the open chat window restores overlay click-through; closing chat and moving to empty space stays click-through.
@@ -909,7 +880,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       homeConnectionId: "home",
       workArea: { x: 0, y: 25, width: 1440, height: 875, scaleFactor: 2 },
       chatOpen: false,
-      selectedCommodoreId: null,
     };
     const chatBootstrap: CompanionChatBootstrapData = {
       schemaVersion: 1,
@@ -921,9 +891,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       mainWindowVisible: false,
       homeConnectionId: "home",
       open: true,
-      commodoreId: "comm-1",
-      anchor: { x: 200, y: 300 },
-      displayLabel: "Bori",
+      connectionId: "home",
     };
 
     const makeIpc = (bootstrap: unknown): PreloadIpcClient => ({
@@ -939,13 +907,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect("add" in overlayApi.connections!).toBe(false);
     expect(Object.keys(overlayApi.companion!).sort()).toEqual([
       "closeChat",
-      "cycleAttention",
-      "gatherToEdge",
       "getState",
+      "openChat",
       "openMainWindow",
-      "resetPositions",
-      "saveActorPosition",
-      "selectCommodore",
+      "resetPosition",
+      "savePosition",
       "selectDisplay",
       "setPointerPassthrough",
       "setPreferences",
@@ -957,9 +923,9 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionAppearanceInvalidated",
       "companionChatTargetChanged",
       "companionDisplayChanged",
-      "companionLayoutCommand",
       "companionLocaleChanged",
       "companionPointerChanged",
+      "companionPositionReset",
       "companionPowerPaused",
       "companionPreferencesChanged",
       "companionStateChanged",
@@ -976,14 +942,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect("add" in chatApi.connections!).toBe(false);
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
       "closeChat",
-      "cycleAttention",
       "getState",
       "openExternal",
       "openMainWindow",
-      "selectCommodore",
     ]);
     expect("setPointerPassthrough" in chatApi.companion!).toBe(false);
-    expect("saveActorPosition" in chatApi.companion!).toBe(false);
+    expect("savePosition" in chatApi.companion!).toBe(false);
     expect("setEnabled" in chatApi.companion!).toBe(false);
     expect(Object.keys(chatApi.on!).sort()).toEqual([
       "companionChatTargetChanged",
@@ -1029,7 +993,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.saveActorPosition.name, { commodoreId: "c1", xRatio: 0.5, yRatio: 0.5, snappedEdge: null }))
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.savePosition.name, { xRatio: 0.5, yRatio: 0.5 }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "file:///etc/passwd" }))
       .rejects.toThrow("bridge_rejected:invalid_args");
@@ -1070,12 +1034,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     // Allowed role-scoped calls succeed:
     await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
       .resolves.toEqual({ ok: true });
-    await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.saveActorPosition.name, { commodoreId: "c1", xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" }))
+    await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.savePosition.name, { xRatio: 0.8, yRatio: 0.4 }))
       .resolves.toEqual({ ok: true });
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.closeChat.name, {}))
       .resolves.toEqual({ ok: true });
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.selectCommodore.name, { commodoreId: "c1" }))
-      .resolves.toEqual({ ok: true });
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openChat.name, {}))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "https://github.com/sbluemin/fleet-harness" }))
       .resolves.toEqual({ ok: true });
 
@@ -1319,24 +1283,13 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(controller.getState().overlayVisible).toBe(true);
     expect(overlays[0]?.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
 
-    // P3: save actor position and confirm it round-trips in bootstrap & store.
-    controller.saveActorPosition({ commodoreId: "comm-1", xRatio: 0.92, yRatio: 0.45, snappedEdge: "right" });
-    expect(controller.getOverlayBootstrapData().actorPositions?.["comm-1"]).toEqual({
-      xRatio: 0.92,
-      yRatio: 0.45,
-      snappedEdge: "right",
-    });
+    // P3: save the Admiral position and confirm it round-trips in bootstrap & store.
+    controller.savePosition({ xRatio: 0.92, yRatio: 0.45 });
+    expect(controller.getOverlayBootstrapData().position).toEqual({ xRatio: 0.92, yRatio: 0.45 });
 
     // V1 + fix 3: chat opens in light theme and updates backgroundColor live on dark switch.
-    controller.selectCommodore({ commodoreId: "comm-1", anchor: { x: 400, y: 300 }, displayLabel: "Tori" });
+    controller.openChat({ anchor: { x: 400, y: 300 }, });
     expect(chats[0]?.createdTheme).toBe("light");
-    const beforeSwitchBounds = chats[0]?.win.getBounds();
-
-    // F1: switching commodore from chat without anchor keeps chat window position stable.
-    controller.selectCommodore({ commodoreId: "comm-2", displayLabel: "Bori" });
-    expect(controller.getChatBootstrapData().commodoreId).toBe("comm-2");
-    expect(chats[0]?.win.getBounds()).toEqual(beforeSwitchBounds);
-
     controller.setTheme("dark");
     expect(chats[0]?.bgCalls).toContain(resolveCompanionChatBackgroundColor("dark"));
 
@@ -1372,7 +1325,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const labels = (trayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
     expect(labels).toContain("Desktop Companion");
     expect(labels).toContain("Return to Fleet Console");
-    expect(labels).toContain("Companion Display");
+    expect(labels).toContain("Switch Display");
 
     controller.toggleEnabled();
     expect(controller.isEnabled()).toBe(false);
@@ -1395,26 +1348,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     });
     expect(capturedOpts[0]?.backgroundColor).toBe(resolveCompanionChatBackgroundColor("light"));
     expect(capturedOpts[0]?.acceptFirstMouse).toBe(true);
-
-    // P3 desktop-state persistence round-trip for displayId + actorPositions.
-    let persistedJson = "";
-    const memFs = {
-      readFileSync: () => persistedJson,
-      mkdirSync: () => undefined,
-      writeFileSync: (_p: string, data: string) => { persistedJson = data; },
-      renameSync: () => undefined,
-    };
-    const state = createDesktopState("/tmp/desktop-state.json", memFs);
-    state.companion.save({
-      enabled: true,
-      displayId: 2,
-      actorPositions: { "comm-1": { xRatio: 0.85, yRatio: 0.4, snappedEdge: "right" } },
-    });
-    expect(state.companion.load()).toEqual({
-      enabled: true,
-      displayId: 2,
-      actorPositions: { "comm-1": { xRatio: 0.85, yRatio: 0.4, snappedEdge: "right" } },
-    });
 
     controller.dispose();
   });
@@ -1508,8 +1441,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     registered.get("Alt+Shift+M")?.();
     expect(emitted.some((e) => e.topic === "companion.summonRequested")).toBe(true);
 
-    // Selecting commodore activates macOS app focus and clears hover nameplate.
-    controller.selectCommodore({ commodoreId: "comm-1", anchor: { x: 60, y: 540 }, displayLabel: "도리" });
+    // Opening the chat activates macOS app focus and clears hover nameplate.
+    controller.openChat({ anchor: { x: 60, y: 540 }, });
     expect(activateApp).toHaveBeenCalled();
     expect(emitted.some((e) => e.topic === "companion.pointerChanged" && (e.payload as { inside: boolean }).inside === false)).toBe(true);
 
@@ -1532,14 +1465,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     // Returning to Console must not destroy the source before a matching acknowledgement.
     const target = { commodoreId: "comm-1", connectionId: "home-1" };
-    controller.selectCommodore({ ...target, openMode: "ask", targetId: "a_pending" });
+    controller.openChat({ connectionId: "home-1", openMode: "ask" });
     await controller.openMainWindow({ ...target, askId: "a_pending" });
     expect(showMain).toHaveBeenLastCalledWith("comm-1", undefined, "home-1", undefined, "a_pending");
     controller.setMainWindowVisible(true);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
     expect(chats[0]!.win.isVisible()).toBe(false);
     controller.enter();
-    controller.selectCommodore(target);
+    controller.openChat({ connectionId: "home-1" });
     expect(chats).toHaveLength(1);
 
     // P3 Korean tray menu labels.
@@ -1570,31 +1503,16 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const koLabels = (koTrayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
     expect(koLabels).toContain("데스크톱 컴패니언");
     expect(koLabels).toContain("Fleet Console로 돌아가기");
-    expect(koLabels).toContain("확인 대기 사령관 채팅 열기/닫기");
+    expect(koLabels).toContain("제독 채팅 열기/닫기");
 
     controller.dispose();
     expect(registered.size).toBe(0);
   });
 
-  it("enforces multi-connection allowlist routing, macOS frontmost focus restore without app.hide, nearby-actor avoidance, cold summon fallback, and F1 snooze/gather/reset controls", async () => {
+  it("enforces multi-connection allowlist routing, macOS frontmost focus restore without app.hide, summon fallback, and snooze/reset controls", async () => {
     vi.useFakeTimers();
     try {
       const desktop: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
-      // P1 nearby actor avoidance: clicking (60, 540) with a nearby actor at (220, 500) avoids covering the nearby actor.
-      const avoided = computeCompanionChatBounds(
-        desktop,
-        { x: 60, y: 540 },
-        { width: 460, height: 620 },
-        [{ x: 220, y: 500 }],
-      );
-      expect(avoided.x).toBeGreaterThanOrEqual(60 + COMPANION_CHAT_ANCHOR_CLEARANCE_X);
-      const overlapsNearby =
-        avoided.x < 220 + 54
-        && avoided.x + avoided.width > 220 - 54
-        && avoided.y < 500 + 36
-        && avoided.y + avoided.height > 500 - 64;
-      expect(overlapsNearby).toBe(false);
-
       const emitted: Array<{ topic: string; payload: unknown }> = [];
       const fakeBridge = {
         attach: vi.fn(() => () => undefined),
@@ -1608,11 +1526,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       const captureFrontmostApp = vi.fn<() => number | null>(() => 777);
       const restoreFrontmostApp = vi.fn();
       const showMain = vi.fn();
-      const resolveColdSummonFallback = vi.fn(async () => ({
-        commodoreId: "comm-remote-1",
-        connectionId: "remote-1",
-        displayLabel: "원격 사령관",
-      }));
       let saved: CompanionPrefs = { enabled: true };
       const controller = createCompanionController({
         platform: "darwin",
@@ -1629,7 +1542,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         activateApp,
         captureFrontmostApp,
         restoreFrontmostApp,
-        resolveColdSummonFallback,
         createOverlayWindow: (wa) => {
           const fake = createFakeOverlayWindow(wa);
           overlays.push(fake);
@@ -1656,16 +1568,13 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       overlays[0]!.webContents.emit("did-finish-load");
 
       // Disallowed connectionId must be ignored.
-      controller.selectCommodore({ commodoreId: "comm-x", connectionId: "rogue-conn" });
+      controller.openChat({ connectionId: "rogue-conn" });
       expect(controller.getState().chatOpen).toBe(false);
 
-      // D3 cold summon fallback when lastSelectedCommodoreId === null.
+      // The shortcut opens the home Admiral even when the overlay never answers.
       controller.summonChat();
       await vi.advanceTimersByTimeAsync(700);
-      expect(resolveColdSummonFallback).toHaveBeenCalledTimes(1);
-      expect(controller.getState().chatOpen).toBe(true);
-      expect(controller.getState().selectedCommodoreId).toBe("comm-remote-1");
-      expect(controller.getState().selectedConnectionId).toBe("remote-1");
+      expect(controller.getState()).toMatchObject({ chatOpen: true, chatConnectionId: "home" });
 
       // P1 macOS focus restore on chat close keeps overlay visible and restores captured external PID.
       expect(captureFrontmostApp).toHaveBeenCalledTimes(1);
@@ -1674,22 +1583,21 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(overlays[0]!.win.isVisible()).toBe(true);
 
       // A native prompt borrows focus; switching to another app dismisses chat without reactivating PID 777.
-      controller.selectCommodore({ commodoreId: "comm-home-1" });
+      controller.openChat({});
       await controller.withNativeDialogFocusGuard(async () => {
         chats[0]!.emit("blur");
         expect(controller.getState().chatOpen).toBe(true);
       });
       chats[0]!.emit("blur");
       expect(chats[0]!.win.isVisible()).toBe(false);
-      expect(controller.getState()).toMatchObject({ chatOpen: false, selectedCommodoreId: null, overlayVisible: true });
+      expect(controller.getState()).toMatchObject({ chatOpen: false, chatConnectionId: null, overlayVisible: true });
       expect(restoreFrontmostApp).toHaveBeenCalledTimes(1);
 
       // P1 macOS mouse-click sequence: hover (passthrough -> false) pre-captures external PID 888
-      // before mouseDown activates Fleet (so selectCommodore sees null), and closeChat still restores 888.
+      // before mouseDown activates Fleet (so openChat sees null), and closeChat still restores 888.
       captureFrontmostApp.mockReturnValueOnce(888).mockReturnValueOnce(null);
       controller.setPointerPassthrough(false);
-      controller.selectCommodore({
-        commodoreId: "comm-home-1",
+      controller.openChat({
         connectionId: "home",
         anchor: { x: 200, y: 500 },
       });
@@ -1698,8 +1606,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(overlays[0]!.win.isVisible()).toBe(true);
 
       // H1 remote select + openAsk + openMainWindow forwards connectionId, and openMainWindow clears focus restore.
-      controller.selectCommodore({
-        commodoreId: "comm-wsl-1",
+      controller.openChat({
         connectionId: "wsl-ubuntu",
         anchor: { x: 60, y: 540 },
         openAsk: true,
@@ -1709,52 +1616,23 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       controller.openMainWindow({ connectionId: "wsl-ubuntu", commodoreId: "comm-wsl-1", objectiveId: "obj-9" });
       expect(showMain).toHaveBeenCalledWith("comm-wsl-1", "obj-9", "wsl-ubuntu");
 
-      // H1 actorPositions: home keeps bare key, remote uses composite key; F1 resetPositions clears all.
-      controller.saveActorPosition({ commodoreId: "comm-home", connectionId: "home", xRatio: 0.2, yRatio: 0.3, snappedEdge: "left" });
-      controller.saveActorPosition({ commodoreId: "comm-remote-1", connectionId: "remote-1", xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" });
-      expect(saved.actorPositions).toEqual({
-        "comm-home": { xRatio: 0.2, yRatio: 0.3, snappedEdge: "left" },
-        "remote-1::comm-remote-1": { xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" },
-      });
+      controller.savePosition({ xRatio: 0.2, yRatio: 0.3 });
+      expect(saved.position).toEqual({ xRatio: 0.2, yRatio: 0.3 });
 
-      // F1 snooze hides overlay while preserving enabled state, gatherToEdge/resetPositions emit layout commands.
+      // F1 snooze hides overlay while preserving enabled state, and a reset clears the saved position.
       const snoozedSnap = controller.setSnoozed(true);
       expect(snoozedSnap.enabled).toBe(true);
       expect(snoozedSnap.snoozed).toBe(true);
       expect(snoozedSnap.overlayVisible).toBe(false);
       expect(overlays[0]!.win.isVisible()).toBe(false);
-      controller.gatherToEdge();
-      expect(controller.getState().snoozed).toBe(false);
-      expect(emitted.some((e) => e.topic === "companion.layoutCommand" && (e.payload as { command: string }).command === "gather-to-edge")).toBe(true);
-      controller.resetPositions();
-      expect(saved.actorPositions).toBeUndefined();
-      expect(emitted.some((e) => e.topic === "companion.layoutCommand" && (e.payload as { command: string }).command === "reset-positions")).toBe(true);
-
-      // D3 cycleAttention emits cycle=true with current exclusion.
-      controller.cycleAttention();
-      expect(emitted.some((e) => e.topic === "companion.summonRequested" && (e.payload as { cycle?: boolean }).cycle === true)).toBe(true);
+      controller.setSnoozed(false);
+      controller.resetPosition();
+      expect(saved.position).toBeUndefined();
+      expect(emitted.some((e) => e.topic === "companion.positionReset")).toBe(true);
 
       // Phase 4: setPreferences persists & emits preferencesChanged.
-      const prefSnap = controller.setPreferences({
-        motionMode: "lively",
-        roamRange: "free",
-        interactionsEnabled: false,
-        bottomSafeMarginEnabled: true,
-        remoteIndicatorEnabled: false,
-        alwaysShowNametag: true,
-      });
-      expect(prefSnap.preferences).toEqual({
-        motionMode: "lively",
-        roamRange: "free",
-        interactionsEnabled: false,
-        bottomSafeMarginEnabled: true,
-        remoteIndicatorEnabled: false,
-        alwaysShowNametag: true,
-        hideAdmiral: false,
-        hideOnFullScreen: false,
-        stillOnBattery: false,
-        commandReactionsEnabled: true,
-      });
+      const prefSnap = controller.setPreferences({ motionMode: "lively" });
+      expect(prefSnap.preferences).toEqual({ motionMode: "lively", hideOnFullScreen: false, stillOnBattery: false });
       expect(saved.preferences).toEqual(prefSnap.preferences);
       expect(emitted.some((e) => e.topic === "companion.preferencesChanged")).toBe(true);
 
@@ -1764,13 +1642,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       controller.setPointerPassthrough(false);
       await Promise.resolve();
       await Promise.resolve();
-      controller.selectCommodore({
-        commodoreId: "comm-home-1",
+      controller.openChat({
         connectionId: "home",
         anchor: { x: 240, y: 500 },
-        openMode: "objectives",
       });
-      expect(controller.getChatBootstrapData().openMode).toBe("objectives");
       controller.closeChat();
       expect(restoreFrontmostApp).toHaveBeenLastCalledWith(999);
 
@@ -1819,7 +1694,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       const appSub = topMenus[0]?.submenu ?? [];
       expect(appSub.some((item) => item.label === "Fleet Console 종료")).toBe(true);
       expect(appSub.some((item) => item.label === "움직임")).toBe(true);
-      expect(appSub.some((item) => item.label === "이동 범위")).toBe(true);
 
       controller.dispose();
     } finally {
@@ -1827,7 +1701,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     }
   });
 
-  it("supports phase 5 power/battery/fullscreen controls, native dialog focus guard, pinned preservation, display lists, and locale home label sync", async () => {
+  it("supports phase 5 power/battery/fullscreen controls, native dialog focus guard, display lists, and locale home label sync", async () => {
     vi.useFakeTimers();
     try {
       const display1: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
@@ -1877,21 +1751,17 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       });
 
       controller.enter();
-      controller.selectCommodore({
-        commodoreId: "11111111-1111-4111-8111-111111111111",
+      controller.openChat({
         anchor: { x: 200, y: 200 },
-        openMode: "objectives",
       });
       expect(chats.length).toBe(1);
       expect(chats[0]!.win.isVisible()).toBe(true);
       expect(controller.getState().chatOpen).toBe(true);
-      expect(controller.getChatBootstrapData().openMode).toBe("objectives");
 
       // P1: setBackgroundThrottling symmetric restore on close/reopen.
       controller.closeChat();
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
-      controller.selectCommodore({
-        commodoreId: "11111111-1111-4111-8111-111111111111",
+      controller.openChat({
         anchor: { x: 200, y: 200 },
       });
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
@@ -1948,38 +1818,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       });
       expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(true, "floating");
 
-      // P3: saveActorPosition preserves existing pinned: true when omitted, and clears/persists pinned: false across bridge + desktop-state reload (commodore & admiral).
-      for (const actorId of ["comm-1", "__admiral__"] as const) {
-        const pinArgs = COMPANION_BRIDGE_ACTIONS.saveActorPosition.validate({
-          commodoreId: actorId, xRatio: 0.2, yRatio: 0.3, snappedEdge: null, pinned: true,
-        });
-        expect(pinArgs?.pinned).toBe(true);
-        controller.saveActorPosition(pinArgs!);
-        controller.saveActorPosition({ commodoreId: actorId, xRatio: 0.5, yRatio: 0.6, snappedEdge: null });
-        expect(saved.actorPositions?.[actorId]?.pinned).toBe(true);
-        const unpinArgs = COMPANION_BRIDGE_ACTIONS.saveActorPosition.validate({
-          commodoreId: actorId, xRatio: 0.5, yRatio: 0.6, snappedEdge: null, pinned: false,
-        });
-        expect(unpinArgs?.pinned).toBe(false);
-        controller.saveActorPosition(unpinArgs!);
-        expect(saved.actorPositions?.[actorId]?.pinned).toBe(false);
-        // Drag save after unpin must not resurrect pinned: true.
-        controller.saveActorPosition({ commodoreId: actorId, xRatio: 0.6, yRatio: 0.6, snappedEdge: null });
-        expect(saved.actorPositions?.[actorId]?.pinned).toBe(false);
-      }
-      let persistedStateJson = "";
-      const reloadFs = {
-        readFileSync: () => persistedStateJson,
-        mkdirSync: () => undefined,
-        writeFileSync: (_p: string, data: string) => { persistedStateJson = data; },
-        renameSync: () => undefined,
-      };
-      const reloadState = createDesktopState("/tmp/companion-unpin-reload.json", reloadFs);
-      reloadState.companion.save(saved);
-      const reloadedPrefs = createDesktopState("/tmp/companion-unpin-reload.json", reloadFs).companion.load();
-      expect(reloadedPrefs.actorPositions?.["comm-1"]?.pinned).toBe(false);
-      expect(reloadedPrefs.actorPositions?.["__admiral__"]?.pinned).toBe(false);
-
       // P2: connection-registry home label updates on en -> ko -> en locale switch without touching custom labels.
       const registry = createConnectionRegistry({ initialLocale: "en" });
       registry.registerHome({ origin: "http://127.0.0.1:4100" });
@@ -1989,7 +1827,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       registry.setLocale("en");
       expect(registry.get("home")?.label).toBe("This computer");
 
-      // P1: tray/app menu exposes the 3 new preference checkboxes in Korean and English.
+      // P1: tray/app menu exposes the preference checkboxes in Korean.
       const koTrayTemplates: unknown[] = [];
       configureTray(
         { setContextMenu: vi.fn() } as never,
@@ -2016,9 +1854,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         },
       );
       const trayLabels = (koTrayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
-      expect(trayLabels).toContain("전체화면 앱 위에서 자동 숨기기");
-      expect(trayLabels).toContain("배터리 사용 시 가만히 전환");
-      expect(trayLabels).not.toContain("단체방 오버레이 알림");
+      expect(trayLabels).toContain("전체 화면에서 숨기기");
+      expect(trayLabels).toContain("배터리 사용 시 멈춤");
 
       controller.dispose();
     } finally {
@@ -2203,8 +2040,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     });
 
     macController.enter();
-    macController.selectCommodore({
-      commodoreId: "11111111-1111-4111-8111-111111111111",
+    macController.openChat({
       anchor: { x: 200, y: 200 },
     });
     expect(order).toEqual(["captureStart"]);
@@ -2216,8 +2052,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(restoredPids).toEqual([4242]);
 
     // 2. P2: batteryStillActive forced state + direct calm/lively click override + AC reset
-    macController.setPreferences({ motionMode: "calm", stillOnBattery: true, commandReactionsEnabled: false });
-    expect(savedPrefs.preferences?.commandReactionsEnabled).toBe(false);
+    macController.setPreferences({ motionMode: "calm", stillOnBattery: true });
     macController.setOnBattery(true);
     expect(macController.getState().batteryStillActive).toBe(true);
     expect(macController.getOverlayBootstrapData().batteryStillActive).toBe(true);

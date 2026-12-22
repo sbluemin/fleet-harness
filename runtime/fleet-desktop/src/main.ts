@@ -16,7 +16,7 @@ import { readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
 
 import { autoUpdater } from "electron-updater";
 
-import type { BridgeAppUpdateState, BridgeOsPermissionStatus, CompanionFocusTarget } from "../bridge/index.js";
+import { DEFAULT_COMPANION_BEHAVIOR_PREFERENCES, type BridgeAppUpdateState, type BridgeOsPermissionStatus, type CompanionFocusTarget } from "../bridge/index.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
 import {
   COMPANION_CHAT_MIN_HEIGHT,
@@ -2051,44 +2051,6 @@ async function boot(): Promise<void> {
       platform: process.platform,
       selfPid: process.pid,
     });
-    const resolveColdSummonFallback = async (): Promise<{
-      readonly commodoreId: string;
-      readonly connectionId?: string;
-      readonly displayLabel?: string;
-    } | null> => {
-      const allowed = toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails);
-      for (const conn of allowed) {
-        try {
-          const response = await ownScreenRelay.handler(
-            new Request(`fleet-desktop://app/s/${encodeURIComponent(conn.id)}/api/v1/commodore/list`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Accept: "application/json",
-              },
-              body: "{}",
-            }),
-            { connectionId: conn.id, contractPath: "/api/v1/commodore/list", search: "" },
-          );
-          if (!response.ok) continue;
-          const parsed = await response.json() as {
-            readonly commodores?: ReadonlyArray<{ readonly commodoreId?: unknown; readonly label?: unknown }>;
-          };
-          const list = Array.isArray(parsed?.commodores) ? parsed.commodores : [];
-          const first = list.find((item) => typeof item?.commodoreId === "string" && item.commodoreId.trim().length > 0);
-          if (first && typeof first.commodoreId === "string") {
-            return {
-              commodoreId: first.commodoreId.trim(),
-              connectionId: conn.id,
-              ...(typeof first.label === "string" && first.label.trim().length > 0 ? { displayLabel: first.label.trim() } : {}),
-            };
-          }
-        } catch {
-          // 다음 허용 연결로 폴백한다.
-        }
-      }
-      return null;
-    };
     const streamConsoleContents = () =>
       window && !window.isDestroyed() && !window.consoleContents.isDestroyed() ? window.consoleContents : null;
     const ownScreenRemoteStreamPublisher = createRemoteStreamPublisher({
@@ -2150,7 +2112,6 @@ async function boot(): Promise<void> {
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
       detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),
       stopWindowsFullScreenDetector: () => windowsFullScreenDetector.stop(),
-      resolveColdSummonFallback,
       globalShortcut: {
         register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
         unregister: (accelerator) => globalShortcut.unregister(accelerator),
@@ -2995,11 +2956,8 @@ async function boot(): Promise<void> {
         companionControllerRef.toggleSnoozed();
         refreshNativeUpdateActions?.();
       },
-      gatherToEdge: () => {
-        companionControllerRef?.gatherToEdge();
-      },
-      resetPositions: () => {
-        companionControllerRef?.resetPositions();
+      resetPosition: () => {
+        companionControllerRef?.resetPosition();
       },
       summonChat: () => {
         companionControllerRef?.summonChat();
@@ -3007,17 +2965,7 @@ async function boot(): Promise<void> {
       getPreferences: () =>
         companionControllerRef?.getPreferences()
         ?? desktopState.companion.load().preferences
-        ?? {
-          motionMode: "calm",
-          roamRange: "edge-band",
-          interactionsEnabled: true,
-          bottomSafeMarginEnabled: false,
-          remoteIndicatorEnabled: true,
-          alwaysShowNametag: false,
-          hideOnFullScreen: false,
-          stillOnBattery: false,
-          commandReactionsEnabled: true,
-        },
+        ?? DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
       setPreferences: (patch: Parameters<CompanionController["setPreferences"]>[0]) => {
         companionControllerRef?.setPreferences(patch);
         refreshNativeUpdateActions?.();

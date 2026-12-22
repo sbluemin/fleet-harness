@@ -279,11 +279,10 @@ type NonMainActionName =
   | "connections.socketSendPresence"
   | "companion.setPointerPassthrough"
   | "companion.openExternal"
-  | "companion.saveActorPosition"
-  | "companion.cycleAttention"
+  | "companion.openChat"
+  | "companion.savePosition"
   | "companion.setSnoozed"
-  | "companion.gatherToEdge"
-  | "companion.resetPositions"
+  | "companion.resetPosition"
   | "companion.setPreferences"
   | "companion.selectDisplay";
 type NonMainEventTopic =
@@ -295,7 +294,7 @@ type NonMainEventTopic =
   | "companion.appearanceInvalidated"
   | "companion.pointerChanged"
   | "companion.summonRequested"
-  | "companion.layoutCommand"
+  | "companion.positionReset"
   | "companion.preferencesChanged"
   | "companion.powerPaused";
 

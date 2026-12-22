@@ -669,9 +669,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.chatTargetChanged",
       "companion.displayChanged",
       "companion.focusCommodore",
-      "companion.layoutCommand",
       "companion.localeChanged",
       "companion.pointerChanged",
+      "companion.positionReset",
       "companion.powerPaused",
       "companion.preferencesChanged",
       "companion.stateChanged",
@@ -738,15 +738,13 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.setViewportPan",
       "chrome.suggest",
       "companion.closeChat",
-      "companion.cycleAttention",
       "companion.enter",
-      "companion.gatherToEdge",
       "companion.getState",
+      "companion.openChat",
       "companion.openExternal",
       "companion.openMainWindow",
-      "companion.resetPositions",
-      "companion.saveActorPosition",
-      "companion.selectCommodore",
+      "companion.resetPosition",
+      "companion.savePosition",
       "companion.selectDisplay",
       "companion.setEnabled",
       "companion.setPointerPassthrough",
@@ -1490,14 +1488,14 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { passthrough: false },
     );
     documentBoundSamples.push({ label: "action:companion.setPointerPassthrough", value: passthroughResult });
-    exercisedActions.add("companion.saveActorPosition");
+    exercisedActions.add("companion.savePosition");
     const savePosResult = await ipc.invokeCall(
       companionOverlayDoc.contents,
       companionOverlayDoc.mainFrame,
-      "companion.saveActorPosition",
-      { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32", xRatio: 0.85, yRatio: 0.4, snappedEdge: "right" },
+      "companion.savePosition",
+      { xRatio: 0.85, yRatio: 0.4 },
     );
-    documentBoundSamples.push({ label: "action:companion.saveActorPosition", value: savePosResult });
+    documentBoundSamples.push({ label: "action:companion.savePosition", value: savePosResult });
     exercisedActions.add("companion.setSnoozed");
     const snoozeResult = await ipc.invokeCall(
       companionOverlayDoc.contents,
@@ -1506,28 +1504,20 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { snoozed: false },
     );
     documentBoundSamples.push({ label: "action:companion.setSnoozed", value: snoozeResult });
-    exercisedActions.add("companion.gatherToEdge");
-    const gatherResult = await ipc.invokeCall(
-      companionOverlayDoc.contents,
-      companionOverlayDoc.mainFrame,
-      "companion.gatherToEdge",
-      {},
-    );
-    documentBoundSamples.push({ label: "action:companion.gatherToEdge", value: gatherResult });
-    exercisedActions.add("companion.resetPositions");
+    exercisedActions.add("companion.resetPosition");
     const resetPosResult = await ipc.invokeCall(
       companionOverlayDoc.contents,
       companionOverlayDoc.mainFrame,
-      "companion.resetPositions",
+      "companion.resetPosition",
       {},
     );
-    documentBoundSamples.push({ label: "action:companion.resetPositions", value: resetPosResult });
+    documentBoundSamples.push({ label: "action:companion.resetPosition", value: resetPosResult });
     exercisedActions.add("companion.setPreferences");
     const setPrefsResult = await ipc.invokeCall(
       companionOverlayDoc.contents,
       companionOverlayDoc.mainFrame,
       "companion.setPreferences",
-      { motionMode: "calm", roamRange: "edge-band", interactionsEnabled: true },
+      { motionMode: "calm" },
     );
     documentBoundSamples.push({ label: "action:companion.setPreferences", value: setPrefsResult });
     exercisedActions.add("companion.selectDisplay");
@@ -1546,19 +1536,14 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { url: "https://example.com/pr/1" },
     );
     documentBoundSamples.push({ label: "action:companion.openExternal", value: companionExternalResult });
-    exercisedActions.add("companion.cycleAttention");
-    const cycleAttentionResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
-      "companion.cycleAttention",
-      {},
+    exercisedActions.add("companion.openChat");
+    const openChatResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.openChat",
+      { anchor: { x: 240, y: 180 }, openAsk: false },
     );
-    documentBoundSamples.push({ label: "action:companion.cycleAttention", value: cycleAttentionResult });
-    await callAction("companion.selectCommodore", {
-      commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32",
-      anchor: { x: 240, y: 180 },
-      displayLabel: "Bori",
-    });
+    documentBoundSamples.push({ label: "action:companion.openChat", value: openChatResult });
     await callAction("companion.closeChat", {});
     await callAction("companion.openMainWindow", { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
     bridge.emit("companion.stateChanged", {
@@ -1567,39 +1552,30 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       mainWindowVisible: true,
       homeConnectionId: "home",
       chatOpen: false,
-      selectedCommodoreId: null,
+      chatConnectionId: null,
     });
     bridge.emit("companion.displayChanged", {
       workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 2 },
     });
     bridge.emit("companion.chatTargetChanged", {
       open: false,
-      commodoreId: null,
       connectionId: "home",
-      anchor: null,
-      displayLabel: null,
     });
     bridge.emit("companion.themeChanged", { theme: "dark" });
     bridge.emit("companion.localeChanged", { locale: "ko" });
     bridge.emit("companion.appearanceInvalidated", { kind: "avatarFuzz" });
     bridge.emit("companion.pointerChanged", { inside: true, x: 240, y: 180 });
     bridge.emit("companion.focusCommodore", { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
-    bridge.emit("companion.layoutCommand", { command: "gather-to-edge" });
+    bridge.emit("companion.positionReset", {});
     bridge.emit("companion.preferencesChanged", {
       preferences: {
         motionMode: "calm",
-        roamRange: "edge-band",
-        interactionsEnabled: true,
-        bottomSafeMarginEnabled: false,
-        remoteIndicatorEnabled: true,
-        alwaysShowNametag: false,
         hideOnFullScreen: false,
         stillOnBattery: false,
-        commandReactionsEnabled: true,
       },
     });
     bridge.emit("companion.powerPaused", { paused: false });
-    bridge.emit("companion.summonRequested", { lastCommodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
+    bridge.emit("companion.summonRequested", {});
 
     // Trigger remaining shell push topics: shell.insetsChanged, shell.windowStateChanged, shell.titleBarCutoutsChanged, connections.wake(resume).
     bridge.emit("shell.insetsChanged", { top: 0, right: 0, bottom: 0, left: 0 });

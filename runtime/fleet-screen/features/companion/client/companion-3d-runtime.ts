@@ -14,13 +14,7 @@ import {
   WebGLRenderer,
 } from "three";
 
-import {
-  areAdmiralStylesEqual,
-  DEFAULT_ADMIRAL_STYLE,
-} from "@fleet-console/protocol/features/admiral/shared/contracts";
-import {
-  hasCommodoreHatClearance,
-} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { areAdmiralStylesEqual } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   DEFAULT_AVATAR_FUZZ,
   sanitizeAvatarFuzz,
@@ -32,33 +26,22 @@ import {
   releaseSharedMongleRigResources,
   type MongleActorRig,
 } from "../../the-world/client/engine/mongle-actor-rig.js";
-import {
-  buildWorldActorRigSignature,
-  type WorldAdmiralHat,
-} from "../../the-world/shared/world-actor-identity.js";
-import {
-  COMPANION_ADMIRAL_ACTOR_ID,
-  buildCompanionActorKey,
-  type CompanionActorPerfEntry,
-  type CompanionActorPoseState,
-  type CompanionActorSelection,
-  type CompanionActorSpec,
-  type CompanionAnchorPoint,
-  type CompanionAttentionKind,
-  type CompanionBehaviorPreferences,
-  type CompanionChatOpenMode,
-  type CompanionCommandReactionKind,
-  type CompanionOverlayHostCallbacks,
-  type CompanionOverlayMarker,
-  type CompanionRendererInfoSnapshot,
-  type CompanionRenderPerfStats,
-  type CompanionRenderState,
-  type CompanionSavedActorPosition,
-  type CompanionWorkArea,
+import type {
+  CompanionActorPerfEntry,
+  CompanionActorPoseState,
+  CompanionAdmiralSpec,
+  CompanionBehaviorPreferences,
+  CompanionChatOpenMode,
+  CompanionChatRequest,
+  CompanionOverlayHostCallbacks,
+  CompanionOverlayMarker,
+  CompanionRendererInfoSnapshot,
+  CompanionRenderPerfStats,
+  CompanionRenderState,
+  CompanionWorkArea,
 } from "../shared/companion-types.js";
 import {
   createCompanionRoamSimulation,
-  pickCompanionHitTarget,
   COMPANION_SIZE_DIVISOR,
   resolveCompanionActorSizePx,
   type CompanionAutonomousAction,
@@ -100,7 +83,6 @@ const THROTTLED_WAKE_ADVANCE_RATIO = 0.68;
 const CALM_UNTHROTTLED_GATE_RATIO = 0.72;
 const CALM_MAX_DPR = 1.25;
 const IDLE_DPR_DOWNSCALE_DELAY_MS = 1_500;
-const MAX_NEARBY_ANCHORS = 32;
 
 /**
  * 작업 영역 크기에 대응하는 3D 몽글 리그 실제 배율(1차 기준의 선형 약 1/2.5).
@@ -115,7 +97,6 @@ export function resolveCompanionActorScale(width: number, height: number): numbe
 }
 
 export interface CompanionActorProjection {
-  readonly actorKey?: string | undefined;
   readonly hitX: number;
   readonly hitY: number;
   readonly hitRadius: number;
@@ -125,12 +106,13 @@ export interface CompanionActorProjection {
 export interface CompanionSceneRendererAdapter {
   resize(width: number, height: number, dpr: number): void;
   prewarmAsync?(
-    poses: readonly CompanionActorPoseState[],
+    pose: CompanionActorPoseState,
     width: number,
     height: number,
   ): Promise<boolean>;
+  /** `pose`가 null이면 마지막 실루엣을 지우고 리그를 해제한다. */
   render(
-    poses: readonly CompanionActorPoseState[],
+    pose: CompanionActorPoseState | null,
     context: {
       readonly width: number;
       readonly height: number;
@@ -140,7 +122,7 @@ export interface CompanionSceneRendererAdapter {
     },
   ): {
     readonly info: CompanionRendererInfoSnapshot;
-    readonly projections: ReadonlyMap<string, CompanionActorProjection>;
+    readonly projection: CompanionActorProjection | null;
     readonly hasActiveTransition?: boolean | undefined;
   };
   dispose(): void;
@@ -159,8 +141,7 @@ export interface Companion3dRuntimeOptions {
   readonly batteryStillActive?: boolean | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
-  readonly retainHover?: (key: string, x: number, y: number, face: CompanionActorProjection) => boolean;
-  readonly onOverlayMarkersChange?: ((markers: readonly CompanionOverlayMarker[], faces: readonly CompanionActorProjection[]) => void) | undefined;
+  readonly onOverlayMarkerChange?: ((marker: CompanionOverlayMarker | null) => void) | undefined;
   /** 테스트에서 WebGL 없는 Node 환경으로 동일 스케줄러·카운터를 검증할 때만 주입한다. */
   readonly createRendererAdapter?: ((canvas: HTMLCanvasElement, initialArea: CompanionWorkArea) => CompanionSceneRendererAdapter) | undefined;
   readonly requestAnimationFrameImpl?: ((cb: FrameRequestCallback) => number) | undefined;
@@ -171,20 +152,9 @@ export interface Companion3dRuntimeOptions {
   readonly exposeWindowPerf?: boolean | undefined;
 }
 
-export interface CompanionPickedActorTarget {
-  readonly actorKey: string;
-  readonly commodoreId: string;
-  readonly connectionId: string;
-  readonly name: string;
-  readonly hitX: number;
-  readonly hitY: number;
-}
-
 export interface Companion3dRuntimeHandle {
-  syncActors(specs: readonly CompanionActorSpec[]): void;
+  syncAdmiral(spec: CompanionAdmiralSpec | null): void;
   setWorkArea(area: CompanionWorkArea): void;
-  setHomeConnectionId(connectionId: string | null): void;
-  setSavedActorPositions(positions: Readonly<Record<string, CompanionSavedActorPosition>> | undefined): void;
   setTheme(theme: "dark" | "light"): void;
   setFuzz(fuzz: number): void;
   setVisible(visible: boolean): void;
@@ -193,30 +163,21 @@ export interface Companion3dRuntimeHandle {
   setBehaviorPreferences(prefs: CompanionBehaviorPreferences): void;
   setBatteryStillActive(active: boolean): void;
   setBadgeHovering(hovering: boolean): void;
-  triggerCommandReaction(
-    commodoreId: string,
-    kind: CompanionCommandReactionKind,
-    connectionId?: string | null,
-  ): boolean;
-  selectActorByKey(actorKey: string, openMode?: CompanionChatOpenMode): CompanionActorSelection | null;
-  setActorPinned(actorKey: string, pinned: boolean): boolean;
-  setSelectedCommodore(commodoreId: string | null, connectionId?: string | null): void;
-  handlePointerDown(clientX: number, clientY: number, pointerId?: number): string | null;
-  handlePointerMove(clientX: number, clientY: number, pointerId?: number): string | null;
-  handlePointerUp(clientX: number, clientY: number, pointerId?: number): CompanionActorSelection | null;
+  /** 채팅이 열려 있는지 알린다. */
+  setSelected(selected: boolean): void;
+  /** 제독의 자리를 기준으로 채팅을 연다. */
+  openChat(openMode: CompanionChatOpenMode): CompanionChatRequest | null;
+  handlePointerDown(clientX: number, clientY: number, pointerId?: number): boolean;
+  handlePointerMove(clientX: number, clientY: number, pointerId?: number): boolean;
+  handlePointerUp(clientX: number, clientY: number, pointerId?: number): CompanionChatRequest | null;
   handlePointerCancel(pointerId?: number): void;
   handlePointerLeave(): void;
   syncExternalPointer(pointer: { readonly x: number; readonly y: number } | null): void;
-  handlePointerClick(clientX: number, clientY: number): CompanionActorSelection | null;
-  handleContextMenu(clientX: number, clientY: number): string | null;
-  pickActorAt(clientX: number, clientY: number): string | null;
-  pickActorTargetAt(clientX: number, clientY: number): CompanionPickedActorTarget | null;
-  startRoamNow(): boolean;
-  startAutonomousCycleNow(): boolean;
-  triggerActorBehavior(commodoreId: string, action: CompanionAutonomousAction, connectionId?: string | null): boolean;
-  stepAsideActor(commodoreId: string, avoidX: number, avoidY: number, connectionId?: string | null): boolean;
-  gatherToEdge(): boolean;
-  resetPositions(): boolean;
+  /** 좌표가 제독 위면 그 자리를, 아니면 null을 준다. */
+  pickAdmiralAt(clientX: number, clientY: number): CompanionActorProjection | null;
+  startWalkNow(): boolean;
+  triggerBehavior(action: CompanionAutonomousAction): boolean;
+  resetPosition(): boolean;
   stopRoamNow(): void;
   getPerfStats(): CompanionRenderPerfStats;
   dispose(): void;
@@ -229,29 +190,18 @@ declare global {
 }
 
 interface RigEntry {
-  readonly signature: string;
+  readonly scaleKey: number;
   readonly rig: MongleActorRig;
-  hat: WorldAdmiralHat | null;
-  snowWeather: number;
-  style?: CompanionActorSpec["admiralStyle"];
+  style: CompanionAdmiralSpec["admiralStyle"];
 }
 
 interface ActivePointerGesture {
   readonly pointerId: number | null;
-  readonly actorKey: string;
-  readonly commodoreId: string;
-  readonly connectionId: string;
   readonly downX: number;
   readonly downY: number;
   readonly offsetX: number;
   readonly offsetY: number;
   dragging: boolean;
-}
-
-function buildRigSignature(spec: CompanionActorSpec, scale: number): string {
-  const qScale = Math.round(scale * 1000);
-  if (spec.actorKind === "admiral") return `admiral:${qScale}`;
-  return `${buildWorldActorRigSignature(spec)}:${qScale}`;
 }
 
 function createThreeCompanionRendererAdapter(
@@ -293,7 +243,7 @@ function createThreeCompanionRendererAdapter(
   keyLight.position.set(4.5, 9.5, 6.5);
   scene.add(keyLight);
 
-  // V1: 채팅창이 열린 대상 사령관 발밑에 은은한 3D 선택 링을 표시한다(공유 리그 무수정).
+  // 채팅창이 열려 있으면 발밑에 은은한 3D 선택 링을 표시한다(공유 리그 무수정).
   const selectionRingGeo = new RingGeometry(0.56, 0.72, 32);
   const selectionRingMat = new MeshBasicMaterial({
     color: 0x60a5fa,
@@ -307,7 +257,7 @@ function createThreeCompanionRendererAdapter(
   selectionRingMesh.renderOrder = 2;
   scene.add(selectionRingMesh);
 
-  const rigs = new Map<string, RigEntry>();
+  let current: RigEntry | null = null;
   const sunDir = new Vector3(0.42, 0.86, 0.56).normalize();
   const warmLightDir = new Vector3(0.68, 0.45, 0.58).normalize();
   const worldTint = new Vector3(1, 1, 1);
@@ -322,65 +272,34 @@ function createThreeCompanionRendererAdapter(
   let compileAsyncStarted = false;
   let compileAsyncDone = false;
 
-  const syncRigs = (poses: readonly CompanionActorPoseState[], actorScale: number): void => {
-    const activeIds = new Set<string>();
+  const releaseRig = (): void => {
+    if (!current) return;
+    scene.remove(current.rig.group);
+    current.rig.dispose();
+    current = null;
+  };
 
-    for (let i = 0; i < poses.length; i += 1) {
-      const pose = poses[i]!;
-      const id = pose.actorKey;
-      activeIds.add(id);
-      const sig = buildRigSignature(pose.spec, actorScale);
-      const style = pose.spec.actorKind === "admiral"
-        ? pose.spec.admiralStyle ?? DEFAULT_ADMIRAL_STYLE : undefined;
-      const existing = rigs.get(id);
-      if (!existing || existing.signature !== sig) {
-        if (existing) {
-          scene.remove(existing.rig.group);
-          existing.rig.dispose();
-        }
-        const rig = createMongleActorRig({
-          baseId: pose.spec.baseId,
-          shape: pose.spec.shape,
-          tone: pose.spec.tone,
-          quaker: pose.spec.quaker,
-          starlight: Boolean(style),
-          role: "commodore",
-          scale: actorScale,
-        });
-        const snowWeather = !style && pose.spec.weatherMode === "snow" ? 1 : 0;
-        if (style) {
-          rig.setAdmiralStyle(style.tone, style.hat, style.cape);
-        } else {
-          rig.setHat(pose.spec.hat);
-          rig.setSnowWeather(snowWeather);
-        }
-        scene.add(rig.group);
-        rigs.set(id, { signature: sig, rig, hat: pose.spec.hat, snowWeather, style });
-      } else if (style) {
-        if (!existing.style || !areAdmiralStylesEqual(existing.style, style)) {
-          existing.rig.setAdmiralStyle(style.tone, style.hat, style.cape);
-          existing.style = style;
-        }
-      } else {
-        if (existing.hat !== pose.spec.hat) {
-          existing.rig.setHat(pose.spec.hat);
-          existing.hat = pose.spec.hat;
-        }
-        const snowWeather = pose.spec.weatherMode === "snow" ? 1 : 0;
-        if (existing.snowWeather !== snowWeather) {
-          existing.rig.setSnowWeather(snowWeather);
-          existing.snowWeather = snowWeather;
-        }
-      }
+  const syncRig = ({ spec }: CompanionActorPoseState, actorScale: number): MongleActorRig => {
+    const scaleKey = Math.round(actorScale * 1000);
+    if (current?.scaleKey !== scaleKey) releaseRig();
+    if (!current) {
+      const rig = createMongleActorRig({
+        baseId: spec.baseId,
+        shape: spec.shape,
+        tone: spec.tone,
+        quaker: spec.quaker,
+        starlight: true,
+        role: "commodore",
+        scale: actorScale,
+      });
+      rig.setAdmiralStyle(spec.admiralStyle.tone, spec.admiralStyle.hat, spec.admiralStyle.cape);
+      scene.add(rig.group);
+      current = { scaleKey, rig, style: spec.admiralStyle };
+    } else if (!areAdmiralStylesEqual(current.style, spec.admiralStyle)) {
+      current.rig.setAdmiralStyle(spec.admiralStyle.tone, spec.admiralStyle.hat, spec.admiralStyle.cape);
+      current.style = spec.admiralStyle;
     }
-
-    for (const [id, entry] of [...rigs.entries()]) {
-      if (!activeIds.has(id)) {
-        scene.remove(entry.rig.group);
-        entry.rig.dispose();
-        rigs.delete(id);
-      }
-    }
+    return current.rig;
   };
 
   const applySize = (width: number, height: number, dpr: number): void => {
@@ -420,7 +339,7 @@ function createThreeCompanionRendererAdapter(
       applySize(width, height, dpr);
     },
 
-    prewarmAsync(poses, width, height) {
+    prewarmAsync(pose, width, height) {
       if (adapterDisposed) return Promise.resolve(false);
       if (compileAsyncStarted) return Promise.resolve(compileAsyncDone);
       compileAsyncStarted = true;
@@ -429,9 +348,7 @@ function createThreeCompanionRendererAdapter(
       if (safeW !== viewportW || safeH !== viewportH) {
         applySize(safeW, safeH, renderer.getPixelRatio());
       }
-      if (poses.length > 0) {
-        syncRigs(poses, resolveCompanionActorScale(safeW, safeH));
-      }
+      syncRig(pose, resolveCompanionActorScale(safeW, safeH));
       camera.updateMatrixWorld();
       const compileFn = (renderer as { compileAsync?: (s: Scene, c: PerspectiveCamera) => Promise<unknown> }).compileAsync;
       if (typeof compileFn !== "function") {
@@ -464,7 +381,7 @@ function createThreeCompanionRendererAdapter(
         });
     },
 
-    render(poses, context) {
+    render(pose, context) {
       const width = Math.max(120, Math.round(context.width));
       const height = Math.max(120, Math.round(context.height));
       if (width !== viewportW || height !== viewportH) {
@@ -472,7 +389,6 @@ function createThreeCompanionRendererAdapter(
       }
 
       const actorScale = resolveCompanionActorScale(width, height);
-      syncRigs(poses, actorScale);
 
       camera.updateMatrixWorld();
       viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -482,21 +398,14 @@ function createThreeCompanionRendererAdapter(
         worldTint.set(1.0, 1.0, 1.0);
       }
 
-      const projections = new Map<string, CompanionActorProjection>();
+      let projection: CompanionActorProjection | null = null;
       let hasActiveTransition = false;
-      let selectedRingTarget: {
-        readonly wx: number;
-        readonly wy: number;
-        readonly wz: number;
-        readonly contactTilt: number;
-      } | null = null;
+      selectionRingMesh.visible = pose?.isSelected === true;
 
-      for (let i = 0; i < poses.length; i += 1) {
-        const pose = poses[i]!;
-        const entry = rigs.get(pose.actorKey);
-        if (!entry) continue;
-
-        // 화면 하단 캐릭터가 상단 캐릭터보다 살짝 앞으로 오도록 얕은 깊이 정렬을 적용한다.
+      if (!pose) {
+        releaseRig();
+      } else {
+        const rig = syncRig(pose, actorScale);
         const depthZ = ((pose.y / height) - 0.5) * 0.45;
         const worldPos = screenToWorldOnDepthPlane(pose.x, pose.y, width, height, depthZ);
         const scaledLiftY = pose.liftY * actorScale;
@@ -504,11 +413,7 @@ function createThreeCompanionRendererAdapter(
         const contactTilt = Math.max(0, 0.44 - camElev);
         const isDarkTheme = context.theme === "dark";
 
-        if (pose.isSelected) {
-          selectedRingTarget = { wx: worldPos.wx, wy: worldPos.wy, wz: worldPos.wz, contactTilt };
-        }
-
-        entry.rig.updatePose({
+        rig.updatePose({
           x: worldPos.wx,
           groundY: worldPos.wy,
           liftY: scaledLiftY,
@@ -531,8 +436,8 @@ function createThreeCompanionRendererAdapter(
           sunDir,
           worldTint,
           viewProj,
-          admiralStarState: entry.style ? pose.spec.admiralStarState ?? "idle" : undefined,
-          admiralTrail: entry.style?.trail,
+          admiralStarState: pose.spec.admiralStarState,
+          admiralTrail: pose.spec.admiralStyle.trail,
           worldAnim: pose.worldAnim,
           expression: pose.expression,
           blush: pose.blush,
@@ -540,37 +445,27 @@ function createThreeCompanionRendererAdapter(
           moveSpeed: pose.moveSpeed,
           jumpVel: pose.jumpVel,
         });
-        if (entry.rig.isHoverTransitioning()) {
-          hasActiveTransition = true;
-        }
+        hasActiveTransition = rig.isHoverTransitioning();
 
-        const centerY = worldPos.wy + scaledLiftY + 0.62 * actorScale;
-        const hasHat = hasCommodoreHatClearance(pose.spec.hat, pose.spec.weatherMode);
-        const topHeightFactor = hasHat ? 1.44 : 1.28;
-        centerScratch.set(worldPos.wx, centerY, worldPos.wz).project(camera);
+        const topHeightFactor = pose.spec.hat === "none" ? 1.28 : 1.44;
+        centerScratch.set(worldPos.wx, worldPos.wy + scaledLiftY + 0.62 * actorScale, worldPos.wz).project(camera);
         topScratch.set(worldPos.wx, worldPos.wy + scaledLiftY + topHeightFactor * actorScale, worldPos.wz).project(camera);
-
-        const hitX = (centerScratch.x * 0.5 + 0.5) * width;
         const hitY = (-centerScratch.y * 0.5 + 0.5) * height;
         const topY = (-topScratch.y * 0.5 + 0.5) * height;
-        const halfH = Math.abs(hitY - topY);
-        const hitRadius = Math.max(22, Math.min(30, Math.round(halfH * 1.3)));
-        projections.set(pose.actorKey, { hitX, hitY, hitRadius, topY });
-      }
+        projection = {
+          hitX: (centerScratch.x * 0.5 + 0.5) * width,
+          hitY,
+          hitRadius: Math.max(22, Math.min(30, Math.round(Math.abs(hitY - topY) * 1.3))),
+          topY,
+        };
 
-      if (selectedRingTarget !== null) {
-        const pulse = 1 + Math.sin(context.elapsedSec * 3.2) * 0.045;
-        selectionRingMesh.visible = true;
-        selectionRingMesh.position.set(
-          selectedRingTarget.wx,
-          selectedRingTarget.wy + 0.012 * actorScale,
-          selectedRingTarget.wz,
-        );
-        selectionRingMesh.scale.setScalar(actorScale * pulse);
-        selectionRingMesh.rotation.set(-Math.PI / 2 + selectedRingTarget.contactTilt, 0, 0);
-        selectionRingMat.opacity = context.theme === "light" ? 0.56 : 0.68;
-      } else {
-        selectionRingMesh.visible = false;
+        if (pose.isSelected) {
+          const pulse = 1 + Math.sin(context.elapsedSec * 3.2) * 0.045;
+          selectionRingMesh.position.set(worldPos.wx, worldPos.wy + 0.012 * actorScale, worldPos.wz);
+          selectionRingMesh.scale.setScalar(actorScale * pulse);
+          selectionRingMesh.rotation.set(-Math.PI / 2 + contactTilt, 0, 0);
+          selectionRingMat.opacity = isDarkTheme ? 0.68 : 0.56;
+        }
       }
 
       renderer.info.reset();
@@ -584,18 +479,14 @@ function createThreeCompanionRendererAdapter(
           textures: renderer.info.memory.textures,
           programs: renderer.info.programs?.length ?? 0,
         },
-        projections,
+        projection,
         hasActiveTransition,
       };
     },
 
     dispose() {
       adapterDisposed = true;
-      for (const entry of rigs.values()) {
-        scene.remove(entry.rig.group);
-        entry.rig.dispose();
-      }
-      rigs.clear();
+      releaseRig();
       scene.remove(selectionRingMesh);
       selectionRingGeo.dispose();
       selectionRingMat.dispose();
@@ -684,8 +575,8 @@ export function createCompanion3dRuntime(
     textures: 0,
     programs: 0,
   };
-  let projectedHitMap: ReadonlyMap<string, CompanionActorProjection> = new Map();
-  let lastEmittedMarkersKey = "";
+  let projectedHit: CompanionActorProjection | null = null;
+  let lastMarkerKey = "";
 
   let pointerPassthrough = true;
   let lastPointerPos: { readonly x: number; readonly y: number } | null = null;
@@ -719,8 +610,8 @@ export function createCompanion3dRuntime(
   const triggerCompileAsyncPrewarm = (): void => {
     if (compileAsyncStarted || disposed || contextLost) return;
     if (typeof rendererAdapter.prewarmAsync !== "function") return;
-    const poses = simulation.getActorPoses();
-    if (poses.length === 0) return;
+    const pose = simulation.getPose();
+    if (!pose) return;
     compileAsyncStarted = true;
     clearCompilePrewarmTimer();
     let settled = false;
@@ -737,7 +628,7 @@ export function createCompanion3dRuntime(
     };
     compilePrewarmTimer = scheduleTimer(() => finishPrewarm(false), 900);
     void rendererAdapter
-      .prewarmAsync(poses, simulation.workArea.width, simulation.workArea.height)
+      .prewarmAsync(pose, simulation.workArea.width, simulation.workArea.height)
       .then(() => {
         if (!disposed && !contextLost) {
           compileAsyncDone = true;
@@ -777,182 +668,82 @@ export function createCompanion3dRuntime(
     rendererAdapter.resize(simulation.workArea.width, simulation.workArea.height, safeDpr);
   };
 
-  const resolveProjectedHit = (pose: CompanionActorPoseState): CompanionActorProjection => {
-    return projectedHitMap.get(pose.actorKey)
-      ?? projectedHitMap.get(pose.spec.commodoreId)
-      ?? {
-        hitX: pose.hitX,
-        hitY: pose.hitY,
-        hitRadius: pose.hitRadius,
-        topY: pose.hitY - pose.hitRadius * 0.85,
-      };
+  const resolveHit = (pose: CompanionActorPoseState): CompanionActorProjection => projectedHit ?? {
+    hitX: pose.hitX,
+    hitY: pose.hitY,
+    hitRadius: pose.hitRadius,
+    topY: pose.hitY - pose.hitRadius * 0.85,
   };
 
-  const emitOverlayMarkers = (clear = false): void => {
-    if (!options.onOverlayMarkersChange) return;
-    if (clear || !isEffectivelyVisible()) {
-      if (lastEmittedMarkersKey !== "") {
-        lastEmittedMarkersKey = "";
-        options.onOverlayMarkersChange([], []);
-      }
+  const emitOverlayMarker = (): void => {
+    if (!options.onOverlayMarkerChange) return;
+    const pose = isEffectivelyVisible() ? simulation.getPose() : null;
+    // 채팅이 열려 있으면 창이 이름을 보여 주므로 바탕화면 이름표는 띄우지 않는다.
+    const isHovered = pose !== null && pose.isHovered && !pose.dragging && !pose.isSelected;
+    if (!pose || (!isHovered && pose.spec.askCount === 0)) {
+      if (lastMarkerKey === "") return;
+      lastMarkerKey = "";
+      options.onOverlayMarkerChange(null);
       return;
     }
-    const poses = simulation.getActorPoses();
-    const prefs = simulation.getBehaviorPreferences();
-    const width = Math.max(1, simulation.workArea.width);
-    const height = Math.max(1, simulation.workArea.height);
-    const markers: CompanionOverlayMarker[] = [];
-    let key = "";
-    for (let i = 0; i < poses.length; i += 1) {
-      const pose = poses[i]!;
-      const isHovered = pose.isHovered && !pose.dragging;
-      const isSelected = pose.isSelected;
-      const meta = simulation.getActorMeta(pose.actorKey);
-      const hoverFrozen = meta.hoverFrozen;
-      const askCount = Math.max(0, pose.spec.askCount);
-      const approvalCount = Math.max(0, pose.spec.approvalCount ?? 0);
-      const hasObjectiveAttention = pose.spec.hasObjectiveAttention === true;
-      const hasSecondaryAttention = hasObjectiveAttention || approvalCount > 0;
-      const needsAttention = pose.spec.needsAttention || askCount > 0 || hasSecondaryAttention;
-      const hasErrorState = pose.spec.hasErrorState === true || pose.spec.state === "error";
-      const showRemoteIndicator = prefs.remoteIndicatorEnabled
-        && Boolean(pose.spec.connectionKind && pose.spec.connectionKind !== "home");
-      const showAlwaysNametag = prefs.alwaysShowNametag && !isSelected;
-      const hasHat = hasCommodoreHatClearance(pose.spec.hat, pose.spec.weatherMode);
-      const attentionKind: CompanionAttentionKind | null = !needsAttention
-        ? null
-        : askCount > 0 && hasSecondaryAttention
-          ? "both"
-          : askCount > 0
-            ? "ask"
-            : "objective";
-      if (
-        !needsAttention
-        && !hasErrorState
-        && !isHovered
-        && !isSelected
-        && !showRemoteIndicator
-        && !showAlwaysNametag
-      ) {
-        continue;
-      }
-      const proj = resolveProjectedHit(pose);
-      const rawTopY = proj.topY ?? (proj.hitY - proj.hitRadius * 0.85);
-      const qx = Math.round(Math.max(0, Math.min(width, proj.hitX)) * 2) / 2;
-      const qy = Math.round(Math.max(0, Math.min(height, rawTopY)) * 2) / 2;
-      const xRatio = qx / width;
-      const yRatio = qy / height;
-      markers.push({
-        actorKey: pose.actorKey,
-        connectionId: pose.spec.connectionId,
-        connectionKind: pose.spec.connectionKind,
-        connectionLabel: pose.spec.connectionLabel,
-        commodoreId: pose.spec.commodoreId,
-        name: pose.spec.name,
-        xRatio,
-        yRatio,
-        needsAttention,
-        askCount,
-        approvalCount,
-        hasObjectiveAttention,
-        hasErrorState,
-        hasHat,
-        attentionKind,
-        isHovered,
-        isSelected,
-        hoverFrozen,
-      });
-      key += `${pose.actorKey}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${approvalCount}:${hasErrorState ? 1 : 0}:${showRemoteIndicator ? 1 : 0}:${showAlwaysNametag ? 1 : 0}:${hasHat ? 1 : 0}:${isHovered ? 1 : 0}:${isSelected ? 1 : 0}:${hoverFrozen ? 1 : 0}|`;
-    }
-    // 이름표가 보일 때만 배지 없는 이웃까지 배치 계산에 포함한다.
-    const faces = (prefs.alwaysShowNametag || markers.some((marker) => marker.isHovered && !marker.isSelected))
-      ? poses.map((pose) => ({ ...resolveProjectedHit(pose), actorKey: pose.actorKey }))
-      : [];
-    for (const face of faces) {
-      key += `${Math.round(face.hitX)},${Math.round(face.hitY)},${face.hitRadius}|`;
-    }
-    if (key !== lastEmittedMarkersKey) {
-      lastEmittedMarkersKey = key;
-      options.onOverlayMarkersChange(markers, faces);
-    }
+    const { width, height } = simulation.workArea;
+    const hit = resolveHit(pose);
+    const x = Math.round(Math.max(0, Math.min(width, hit.hitX)) * 2) / 2;
+    const y = Math.round(Math.max(0, Math.min(height, hit.topY ?? hit.hitY - hit.hitRadius * 0.85)) * 2) / 2;
+    const marker: CompanionOverlayMarker = {
+      name: pose.spec.name,
+      xRatio: x / width,
+      yRatio: y / height,
+      askCount: pose.spec.askCount,
+      hasHat: pose.spec.hat !== "none",
+      isHovered,
+    };
+    const key = JSON.stringify(marker);
+    if (key === lastMarkerKey) return;
+    lastMarkerKey = key;
+    options.onOverlayMarkerChange(marker);
   };
 
   const pickPoseAt = (clientX: number, clientY: number): CompanionActorPoseState | null => {
-    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
-    const poses = simulation.getActorPoses();
-    if (poses.length === 0) return null;
-    const candidates = poses.map((pose) => {
-      const hit = resolveProjectedHit(pose);
-      return {
-        item: pose,
-        y: pose.y,
-        hitX: hit.hitX,
-        hitY: hit.hitY,
-        hitRadius: hit.hitRadius,
-      };
-    });
-    return pickCompanionHitTarget(candidates, clientX, clientY);
+    const pose = simulation.getPose();
+    if (!pose) return null;
+    const hit = resolveHit(pose);
+    return Math.hypot(clientX - hit.hitX, clientY - hit.hitY) <= hit.hitRadius ? pose : null;
   };
 
-  const updatePointerHitAt = (
-    clientX: number,
-    clientY: number,
-    scheduleOnChange: boolean,
-  ): CompanionActorPoseState | null => {
-    const hitPose = pickPoseAt(clientX, clientY);
-    // Keep the actor still while crossing to its label. The gap stays click-through.
-    const previous = simulation.getHoveredActorKey();
-    const face = !hitPose && previous ? projectedHitMap.get(previous) : undefined;
-    const nextHoverKey = hitPose?.actorKey
-      ?? (previous && face && options.retainHover?.(previous, clientX, clientY, face) ? previous : null);
-    if (simulation.setHoveredCommodore(nextHoverKey)) {
-      dirty = true;
-      emitOverlayMarkers();
-      if (scheduleOnChange) {
-        ensureFrameScheduled();
-      }
-    }
-    setPassthrough(hitPose === null);
-    return hitPose;
-  };
-
-  const emitSelectionForActor = (actorKey: string): CompanionActorSelection | null => {
-    const poses = simulation.getActorPoses();
-    const hit = poses.find((pose) => pose.actorKey === actorKey)
-      ?? poses.find((pose) => pose.spec.commodoreId === actorKey);
-    if (!hit) return null;
-
-    simulation.setSelectedCommodore(hit.actorKey);
+  const setHovered = (hovered: boolean): boolean => {
+    if (!simulation.setHovered(hovered)) return false;
     dirty = true;
-    ensureFrameScheduled();
+    emitOverlayMarker();
+    return true;
+  };
 
-    const projected = resolveProjectedHit(hit);
-    const nearbyAnchors: CompanionAnchorPoint[] = [];
-    for (let i = 0; i < poses.length; i += 1) {
-      const other = poses[i]!;
-      if (other.actorKey === hit.actorKey) continue;
-      const otherProj = resolveProjectedHit(other);
-      nearbyAnchors.push({
-        x: Math.max(0, Math.min(simulation.workArea.width, Math.round(otherProj.hitX))),
-        y: Math.max(0, Math.min(simulation.workArea.height, Math.round(otherProj.hitY))),
-      });
-      if (nearbyAnchors.length >= MAX_NEARBY_ANCHORS) break;
+  const updatePointerHitAt = (clientX: number, clientY: number, scheduleOnChange: boolean): boolean => {
+    const hit = pickPoseAt(clientX, clientY) !== null;
+    if (setHovered(hit) && scheduleOnChange) ensureFrameScheduled();
+    setPassthrough(!hit);
+    return hit;
+  };
+
+  const requestChat = (openMode?: CompanionChatOpenMode): CompanionChatRequest | null => {
+    const pose = simulation.getPose();
+    if (!pose) return null;
+    if (simulation.setSelected(true)) {
+      dirty = true;
+      ensureFrameScheduled();
     }
-
-    const selection: CompanionActorSelection = {
-      ...(hit.spec.actorKind === "admiral" ? { admiral: true } : {}),
-      commodoreId: hit.spec.commodoreId,
-      connectionId: hit.spec.connectionId,
+    const hit = resolveHit(pose);
+    const request: CompanionChatRequest = {
+      connectionId: pose.spec.connectionId,
       anchor: {
-        x: Math.max(0, Math.min(simulation.workArea.width, Math.round(projected.hitX))),
-        y: Math.max(0, Math.min(simulation.workArea.height, Math.round(projected.hitY))),
+        x: Math.max(0, Math.min(simulation.workArea.width, Math.round(hit.hitX))),
+        y: Math.max(0, Math.min(simulation.workArea.height, Math.round(hit.hitY))),
       },
-      nearbyAnchors,
-      displayLabel: hit.spec.name,
-      openAsk: hit.spec.askCount > 0,
+      openAsk: openMode === "ask" || (openMode === undefined && pose.spec.askCount > 0),
+      ...(openMode !== undefined ? { openMode } : {}),
     };
-    options.callbacks?.onSelectCommodore?.(selection);
-    return selection;
+    options.callbacks?.onOpenChat?.(request);
+    return request;
   };
 
   const scheduleRoamTimer = (delayMs: number | null, initialRoam = false): void => {
@@ -960,7 +751,6 @@ export function createCompanion3dRuntime(
     if (
       !isEffectivelyVisible()
       || delayMs === null
-      || simulation.getActorCount() === 0
       || activeGesture !== null
     ) {
       return;
@@ -968,7 +758,7 @@ export function createCompanion3dRuntime(
     roamTimer = scheduleTimer(() => {
       roamTimer = null;
       if (!isEffectivelyVisible() || activeGesture !== null) return;
-      const started = initialRoam ? simulation.startRoamCycle() : simulation.startAutonomousCycle();
+      const started = initialRoam ? simulation.startWalk() : simulation.startAutonomousBeat();
       if (started) {
         dirty = true;
         ensureFrameScheduled();
@@ -982,8 +772,7 @@ export function createCompanion3dRuntime(
   };
 
   const renderSingleFrame = (nowMs: number): void => {
-    const poses = simulation.getActorPoses();
-    const result = rendererAdapter.render(poses, {
+    const result = rendererAdapter.render(simulation.getPose(), {
       width: simulation.workArea.width,
       height: simulation.workArea.height,
       elapsedSec,
@@ -991,20 +780,20 @@ export function createCompanion3dRuntime(
       fuzz,
     });
     lastRendererInfo = result.info;
-    projectedHitMap = result.projections;
+    projectedHit = result.projection;
     lastHasActiveTransition = result.hasActiveTransition === true;
     framesRendered += 1;
     lastRenderAt = nowMs;
     const wallNowMs = now();
     lastRenderWallAt = Number.isFinite(wallNowMs) ? Math.max(nowMs, wallNowMs) : nowMs;
-    emitOverlayMarkers();
+    emitOverlayMarker();
   };
 
   const hasActiveHighRateReason = (): boolean =>
     simulation.hasHighRateMotion()
     || activeGesture !== null
     || interactionLocked
-    || simulation.getHoveredActorKey() !== null
+    || simulation.isHovered()
     || lastHasActiveTransition;
 
   const needsHighRateRender = (): boolean =>
@@ -1035,7 +824,7 @@ export function createCompanion3dRuntime(
       renderState = "hidden-stopped";
       return;
     }
-    if (!simulation.getActorCount() && !projectedHitMap.size) {
+    if (!simulation.getPose() && !projectedHit) {
       clearIdleWakeTimer();
       renderState = "empty-stopped";
       return;
@@ -1078,7 +867,7 @@ export function createCompanion3dRuntime(
     idleWakeTimer = scheduleTimer(() => {
       idleWakeTimer = null;
       if (!isEffectivelyVisible()) return;
-      if (!simulation.getActorCount() && !projectedHitMap.size) return;
+      if (!simulation.getPose() && !projectedHit) return;
       wokeFromThrottledTimer = true;
       if (rafId === 0) rafId = raf(tick);
     }, delayMs);
@@ -1098,7 +887,7 @@ export function createCompanion3dRuntime(
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
       renderState = "hidden-stopped";
-      emitOverlayMarkers(true);
+      emitOverlayMarker();
       return;
     }
 
@@ -1106,7 +895,7 @@ export function createCompanion3dRuntime(
     const rawWallNowMs = now();
     const wallNowMs = Number.isFinite(rawWallNowMs) ? Math.max(sampleMs, rawWallNowMs) : sampleMs;
 
-    if (simulation.getActorCount() === 0) {
+    if (!simulation.getPose()) {
       if (dirty) renderSingleFrame(sampleMs); // Clear the last silhouette and release its rig.
       dirty = false;
       lastTickMs = 0;
@@ -1118,11 +907,11 @@ export function createCompanion3dRuntime(
       clearIdleWakeTimer();
       clearRoamTimer();
       renderState = "empty-stopped";
-      emitOverlayMarkers(true);
+      emitOverlayMarker();
       return;
     }
 
-    // 3단 렌더 티어 게이트: 순수 유휴(12Hz) / 저속 산책·교류·작업 포즈·지휘 리액션(20Hz) / 활성 반응(60Hz 상한).
+    // 3단 렌더 티어 게이트: 순수 유휴(12Hz) / 산책·유휴 동작(20Hz) / 사람이 부른 반응(60Hz 상한).
     const activeHighRateNow = hasActiveHighRateReason();
     const highRateNow = dirty || activeHighRateNow;
     const calmNow = !highRateNow && simulation.hasCalmMotion();
@@ -1177,7 +966,7 @@ export function createCompanion3dRuntime(
 
     // P1: Retina 고해상도 DPR 절전 정책:
     // - 호버/드래그/활성 반응(isHighRateDprTier): 원래 고선명 baseDpr 유지
-    // - 저속 산책·교류·작업 포즈(hasCalmMotion): Retina(>=2x)에서 1.25x 상한으로 GPU 필레이트 절감
+    // - 산책·유휴 동작(hasCalmMotion): Retina(>=2x)에서 1.25x 상한으로 GPU 필레이트 절감
     // - 순수 유휴(idleNow): 1.5초 후 1x로 다운스케일
     if (activeHighRateNow) {
       nextWakeDeadlineMs = 0;
@@ -1187,7 +976,7 @@ export function createCompanion3dRuntime(
       simulation.hasHighRateMotion()
       || activeGesture !== null
       || interactionLocked
-      || simulation.getHoveredActorKey() !== null
+      || simulation.isHovered()
       || lastHasActiveTransition;
     if (isHighRateDprTier) {
       idleSinceMs = 0;
@@ -1215,7 +1004,7 @@ export function createCompanion3dRuntime(
       idleSinceMs = 0;
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
-      renderState = simulation.getMovingCount() > 0 ? "moving" : "transition";
+      renderState = "transition";
       clearRoamTimer();
       ensureFrameScheduled();
     } else if (lastHasActiveTransition) {
@@ -1230,7 +1019,7 @@ export function createCompanion3dRuntime(
       simulation.hasCalmMotion()
       && activeGesture === null
       && !interactionLocked
-      && simulation.getHoveredActorKey() === null
+      && !simulation.isHovered()
     ) {
       idleThrottled = false;
       idleSinceMs = 0;
@@ -1251,7 +1040,7 @@ export function createCompanion3dRuntime(
       idleSinceMs = 0;
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
-      renderState = simulation.getMovingCount() > 0 ? "moving" : "idle-animating";
+      renderState = "idle-animating";
       ensureIdleRoamTimerScheduled();
       ensureFrameScheduled();
     }
@@ -1264,7 +1053,7 @@ export function createCompanion3dRuntime(
       renderState = "hidden-stopped";
       return;
     }
-    if (!simulation.getActorCount() && !projectedHitMap.size) {
+    if (!simulation.getPose() && !projectedHit) {
       clearIdleWakeTimer();
       renderState = "empty-stopped";
       return;
@@ -1279,7 +1068,7 @@ export function createCompanion3dRuntime(
     const wasDragging = activeGesture.dragging;
     activeGesture = null;
     if (wasDragging) {
-      simulation.cancelDrag();
+      simulation.endDrag();
       options.onDragStateChange?.(false);
       if (renderSettle && isEffectivelyVisible()) {
         dirty = true;
@@ -1297,10 +1086,10 @@ export function createCompanion3dRuntime(
       badgeHovering = false;
       renderState = "hidden-stopped";
       setPassthrough(true);
-      emitOverlayMarkers(true);
+      emitOverlayMarker();
       return;
     }
-    if (!compileAsyncStarted && simulation.getActorCount() > 0) {
+    if (!compileAsyncStarted && simulation.getPose()) {
       triggerCompileAsyncPrewarm();
     }
     dirty = true;
@@ -1370,47 +1159,35 @@ export function createCompanion3dRuntime(
     options.canvas.addEventListener("webglcontextrestored", onContextRestored);
   }
 
-  const getPerfStats = (): CompanionRenderPerfStats => {
-    const poses = simulation.getActorPoses();
-    const safeBounds = simulation.getSafeBounds();
-    const rigScale = Math.round(resolveCompanionActorScale(simulation.workArea.width, simulation.workArea.height) * 1000) / 1000;
-    const actors: CompanionActorPerfEntry[] = poses.map((pose) => {
-      const hit = resolveProjectedHit(pose);
-      const meta = simulation.getActorMeta(pose.actorKey);
-      return {
-        actorKey: pose.actorKey,
-        commodoreId: pose.spec.commodoreId,
-        connectionId: pose.spec.connectionId,
-        connectionKind: pose.spec.connectionKind,
-        name: pose.spec.name,
-        x: Math.round(pose.x * 10) / 10,
-        y: Math.round(pose.y * 10) / 10,
-        hitX: Math.round(hit.hitX * 10) / 10,
-        hitY: Math.round(hit.hitY * 10) / 10,
-        hitRadius: Math.round(hit.hitRadius * 10) / 10,
-        moving: pose.moving,
-        state: pose.spec.state,
-        worldAnim: pose.worldAnim,
-        expression: pose.expression,
-        needsAttention: pose.spec.needsAttention,
-        askCount: pose.spec.askCount,
-        approvalCount: pose.spec.approvalCount ?? 0,
-        hasObjectiveAttention: pose.spec.hasObjectiveAttention === true,
-        hasErrorState: pose.spec.hasErrorState === true || pose.spec.state === "error",
-        hat: pose.spec.hat,
-        weatherMode: pose.spec.weatherMode,
-        dragging: pose.dragging,
-        snappedEdge: pose.snappedEdge,
-        pinned: meta.pinned,
-        hoverFrozen: meta.hoverFrozen,
-        interactingWithActorKey: meta.interactingWithActorKey,
-        behaviorKind: pose.behaviorKind,
-        reactionKind: meta.reactionKind,
-        actorSizePx: safeBounds.actorSizePx,
-        rigScale,
-      };
-    });
+  const readAdmiralPerf = (): CompanionActorPerfEntry | null => {
+    const pose = simulation.getPose();
+    if (!pose) return null;
+    const hit = resolveHit(pose);
+    const round1 = (value: number): number => Math.round(value * 10) / 10;
+    return {
+      connectionId: pose.spec.connectionId,
+      name: pose.spec.name,
+      x: round1(pose.x),
+      y: round1(pose.y),
+      hitX: round1(hit.hitX),
+      hitY: round1(hit.hitY),
+      hitRadius: round1(hit.hitRadius),
+      moving: pose.moving,
+      starState: pose.spec.admiralStarState,
+      worldAnim: pose.worldAnim,
+      expression: pose.expression,
+      askCount: pose.spec.askCount,
+      hat: pose.spec.hat,
+      dragging: pose.dragging,
+      hovered: pose.isHovered,
+      selected: pose.isSelected,
+      behaviorKind: pose.behaviorKind,
+      actorSizePx: simulation.getSafeBounds().actorSizePx,
+      rigScale: Math.round(resolveCompanionActorScale(simulation.workArea.width, simulation.workArea.height) * 1000) / 1000,
+    };
+  };
 
+  const getPerfStats = (): CompanionRenderPerfStats => {
     const targetFps =
       renderState === "hidden-stopped" || renderState === "empty-stopped"
         ? 0
@@ -1430,26 +1207,24 @@ export function createCompanion3dRuntime(
       effectiveDpr: appliedDpr,
       visible: hostVisible && !documentHidden,
       paused,
-      actorCount: simulation.getActorCount(),
-      movingActorCount: simulation.getMovingCount(),
-      selectedCommodoreId: simulation.getSelectedCommodoreId(),
-      selectedConnectionId: simulation.getSelectedConnectionId(),
-      selectedActorKey: simulation.getSelectedActorKey(),
-      hoveredCommodoreId: simulation.getHoveredCommodoreId(),
-      hoveredConnectionId: simulation.getHoveredConnectionId(),
-      hoveredActorKey: simulation.getHoveredActorKey(),
-      draggingCommodoreId: simulation.getDraggingCommodoreId(),
-      draggingConnectionId: simulation.getDraggingConnectionId(),
-      draggingActorKey: simulation.getDraggingActorKey(),
       pointerPassthrough,
       lastRenderAt,
-      pairInteractionCount: simulation.getPairInteractionCount(),
       behaviorPreferences: simulation.getBehaviorPreferences(),
       batteryStillActive,
       compileAsyncDone,
       renderer: { ...lastRendererInfo },
-      actors,
+      admiral: readAdmiralPerf(),
     };
+  };
+
+  const runNow = (start: () => boolean): boolean => {
+    if (disposed || !isEffectivelyVisible()) return false;
+    clearRoamTimer();
+    if (!start()) return false;
+    hasStartedFirstRoam = true;
+    dirty = true;
+    ensureFrameScheduled();
+    return true;
   };
 
   if (options.exposeWindowPerf !== false && typeof window !== "undefined") {
@@ -1457,19 +1232,11 @@ export function createCompanion3dRuntime(
   }
 
   return {
-    syncActors(specs) {
-      if (disposed) return;
-      const prevCount = simulation.getActorCount();
-      const changed = simulation.syncActors(specs);
-      if (
-        activeGesture
-        && !specs.some((spec) => buildCompanionActorKey(spec.connectionId, spec.commodoreId) === activeGesture!.actorKey)
-      ) {
-        abortActiveGesture(false);
-        setPassthrough(true);
-      }
-      if (!changed && prevCount === specs.length) return;
-      if (simulation.getActorCount() === 0) {
+    syncAdmiral(spec) {
+      if (disposed || !simulation.syncAdmiral(spec)) return;
+      if (!spec) {
+        activeGesture = null;
+        options.onDragStateChange?.(false);
         hasStartedFirstRoam = false;
         clearRoamTimer();
         setPassthrough(true);
@@ -1498,18 +1265,6 @@ export function createCompanion3dRuntime(
         dirty = true;
         ensureFrameScheduled();
       }
-    },
-
-    setHomeConnectionId(connectionId) {
-      if (disposed) return;
-      simulation.setHomeConnectionId(connectionId);
-    },
-
-    setSavedActorPositions(positions) {
-      if (disposed) return;
-      if (!simulation.setSavedActorPositions(positions)) return;
-      dirty = true;
-      ensureFrameScheduled();
     },
 
     setTheme(nextTheme) {
@@ -1553,30 +1308,29 @@ export function createCompanion3dRuntime(
       }
     },
 
-    setSelectedCommodore(commodoreId, connectionId) {
-      if (disposed) return;
-      if (!simulation.setSelectedCommodore(commodoreId, connectionId)) return;
+    setSelected(selected) {
+      if (disposed || !simulation.setSelected(selected)) return;
+      emitOverlayMarker();
       dirty = true;
       ensureFrameScheduled();
     },
 
+    openChat(openMode) {
+      return disposed ? null : requestChat(openMode);
+    },
+
     handlePointerDown(clientX, clientY, pointerId) {
-      if (disposed || !isEffectivelyVisible()) return null;
+      if (disposed || !isEffectivelyVisible()) return false;
       lastPointerPos = { x: clientX, y: clientY };
       const hit = pickPoseAt(clientX, clientY);
       if (!hit) {
-        if (activeGesture === null) {
-          setPassthrough(true);
-        }
-        return null;
+        if (activeGesture === null) setPassthrough(true);
+        return false;
       }
 
       clearRoamTimer();
       activeGesture = {
         pointerId: pointerId ?? null,
-        actorKey: hit.actorKey,
-        commodoreId: hit.spec.commodoreId,
-        connectionId: hit.spec.connectionId,
         downX: clientX,
         downY: clientY,
         offsetX: hit.x - clientX,
@@ -1585,98 +1339,68 @@ export function createCompanion3dRuntime(
       };
       // 누름 즉시 포인터 통과를 false로 고정해 드래그 이탈 시에도 이벤트를 놓치지 않는다.
       setPassthrough(false);
-      const hoverChanged = simulation.setHoveredCommodore(hit.actorKey);
-      const pausedActor = simulation.pauseActorForPointer(hit.actorKey);
-      if (hoverChanged || pausedActor) {
-        dirty = true;
-      }
-      if (hoverChanged || pausedActor || idleThrottled || idleWakeTimer !== null) {
-        ensureFrameScheduled();
-      }
-      return hit.spec.commodoreId;
+      const hoverChanged = setHovered(true);
+      const paused = simulation.pauseForPointer();
+      if (paused) dirty = true;
+      if (hoverChanged || paused || idleThrottled || idleWakeTimer !== null) ensureFrameScheduled();
+      return true;
     },
 
     handlePointerMove(clientX, clientY, pointerId) {
       if (disposed || !isEffectivelyVisible()) {
         abortActiveGesture(false);
         setPassthrough(true);
-        return null;
+        return false;
       }
       lastPointerPos = { x: clientX, y: clientY };
-
-      if (activeGesture !== null) {
-        if (
-          activeGesture.pointerId !== null
-          && pointerId !== undefined
-          && pointerId !== activeGesture.pointerId
-        ) {
-          return activeGesture.commodoreId;
-        }
-        setPassthrough(false);
-        const targetX = clientX + activeGesture.offsetX;
-        const targetY = clientY + activeGesture.offsetY;
-        if (!activeGesture.dragging) {
-          if (Math.hypot(clientX - activeGesture.downX, clientY - activeGesture.downY) >= COMPANION_DRAG_THRESHOLD_PX) {
-            activeGesture.dragging = true;
-            simulation.beginDrag(activeGesture.actorKey, targetX, targetY);
-            options.onDragStateChange?.(true);
-            dirty = true;
-            ensureFrameScheduled();
-          }
-        } else if (simulation.updateDrag(activeGesture.actorKey, targetX, targetY)) {
+      if (activeGesture === null) return updatePointerHitAt(clientX, clientY, true);
+      if (activeGesture.pointerId !== null && pointerId !== undefined && pointerId !== activeGesture.pointerId) {
+        return true;
+      }
+      setPassthrough(false);
+      const targetX = clientX + activeGesture.offsetX;
+      const targetY = clientY + activeGesture.offsetY;
+      if (!activeGesture.dragging) {
+        if (Math.hypot(clientX - activeGesture.downX, clientY - activeGesture.downY) >= COMPANION_DRAG_THRESHOLD_PX) {
+          activeGesture.dragging = true;
+          simulation.beginDrag(targetX, targetY);
+          options.onDragStateChange?.(true);
           dirty = true;
           ensureFrameScheduled();
         }
-        return activeGesture.commodoreId;
+      } else if (simulation.updateDrag(targetX, targetY)) {
+        dirty = true;
+        ensureFrameScheduled();
       }
-
-      const hit = updatePointerHitAt(clientX, clientY, true);
-      simulation.setPointerPosition(lastPointerPos);
-      return hit ? hit.spec.commodoreId : null;
+      return true;
     },
 
     handlePointerUp(clientX, clientY, pointerId) {
       if (disposed || !activeGesture) return null;
-      if (
-        activeGesture.pointerId !== null
-        && pointerId !== undefined
-        && pointerId !== activeGesture.pointerId
-      ) {
+      if (activeGesture.pointerId !== null && pointerId !== undefined && pointerId !== activeGesture.pointerId) {
         return null;
       }
-
-      const gesture = activeGesture;
+      const { dragging } = activeGesture;
       activeGesture = null;
       lastPointerPos = { x: clientX, y: clientY };
 
-      if (gesture.dragging) {
-        const dragResult = simulation.endDrag(gesture.actorKey);
+      if (dragging) {
+        // 끌기는 자리만 옮기고 대화를 열지 않는다.
+        const position = simulation.endDrag();
         options.onDragStateChange?.(false);
-        if (dragResult) {
-          options.callbacks?.onActorPositionChange?.({
-            commodoreId: dragResult.commodoreId,
-            connectionId: dragResult.connectionId,
-            xRatio: dragResult.xRatio,
-            yRatio: dragResult.yRatio,
-            snappedEdge: dragResult.snappedEdge,
-            ...(dragResult.pinned ? { pinned: true } : {}),
-          });
-        }
+        if (position) options.callbacks?.onPositionChange?.(position);
         dirty = true;
         ensureFrameScheduled();
         updatePointerHitAt(clientX, clientY, false);
-        // 드래그는 이동·스냅만 수행하며 대화 팝업을 열지 않는다.
         return null;
       }
-
       if (!isEffectivelyVisible()) {
         setPassthrough(true);
         return null;
       }
-
-      const selection = emitSelectionForActor(gesture.actorKey);
+      const request = requestChat();
       updatePointerHitAt(clientX, clientY, false);
-      return selection;
+      return request;
     },
 
     handlePointerCancel(pointerId) {
@@ -1702,12 +1426,7 @@ export function createCompanion3dRuntime(
       // lastPointerPos·호버·통과 상태를 지우지 않게 하고, 이탈 판정은 syncExternalPointer(null) 한 권위로 일원화한다.
       if (activeGesture !== null || externalPointerInside) return;
       lastPointerPos = null;
-      simulation.setPointerPosition(null);
-      if (simulation.setHoveredCommodore(null)) {
-        dirty = true;
-        emitOverlayMarkers();
-        ensureFrameScheduled();
-      }
+      if (setHovered(false)) ensureFrameScheduled();
       setPassthrough(true);
     },
 
@@ -1724,125 +1443,33 @@ export function createCompanion3dRuntime(
         return;
       }
       if (nextPointer === null) {
-        simulation.setPointerPosition(null);
         if (lastPointerPos === null && pointerPassthrough) return;
         lastPointerPos = null;
-        if (simulation.setHoveredCommodore(null)) {
-          dirty = true;
-          emitOverlayMarkers();
-          ensureFrameScheduled();
-        }
+        if (setHovered(false)) ensureFrameScheduled();
         setPassthrough(true);
         return;
       }
       lastPointerPos = nextPointer;
       updatePointerHitAt(nextPointer.x, nextPointer.y, true);
-      simulation.setPointerPosition(nextPointer);
     },
 
-    handlePointerClick(clientX, clientY) {
-      if (disposed || !isEffectivelyVisible()) return null;
-      lastPointerPos = { x: clientX, y: clientY };
-      const hit = pickPoseAt(clientX, clientY);
-      if (!hit) {
-        setPassthrough(true);
-        return null;
-      }
-      return emitSelectionForActor(hit.actorKey);
+    pickAdmiralAt(clientX, clientY) {
+      const pose = pickPoseAt(clientX, clientY);
+      return pose ? resolveHit(pose) : null;
     },
 
-    handleContextMenu(clientX, clientY) {
-      if (disposed || !isEffectivelyVisible() || activeGesture?.dragging) return null;
-      lastPointerPos = { x: clientX, y: clientY };
-      const hit = pickPoseAt(clientX, clientY);
-      if (!hit) return null;
-      if (!simulation.stepAside(hit.actorKey, clientX, clientY)) return null;
-      dirty = true;
-      ensureFrameScheduled();
-      return hit.spec.commodoreId;
+    startWalkNow() {
+      return runNow(() => simulation.startWalk());
     },
 
-    pickActorAt(clientX, clientY) {
-      const hit = pickPoseAt(clientX, clientY);
-      return hit ? hit.spec.commodoreId : null;
+    triggerBehavior(action) {
+      return runNow(() => simulation.triggerBehavior(action));
     },
 
-    pickActorTargetAt(clientX, clientY) {
-      const hit = pickPoseAt(clientX, clientY);
-      if (!hit) return null;
-      const proj = resolveProjectedHit(hit);
-      return {
-        actorKey: hit.actorKey,
-        commodoreId: hit.spec.commodoreId,
-        connectionId: hit.spec.connectionId,
-        name: hit.spec.name,
-        hitX: proj.hitX,
-        hitY: proj.hitY,
-      };
-    },
-
-    startRoamNow() {
-      if (disposed || !isEffectivelyVisible()) return false;
-      clearRoamTimer();
-      const started = simulation.startRoamCycle();
-      if (started) {
-        hasStartedFirstRoam = true;
-        dirty = true;
-        ensureFrameScheduled();
-      }
-      return started;
-    },
-
-    startAutonomousCycleNow() {
-      if (disposed || !isEffectivelyVisible()) return false;
-      clearRoamTimer();
-      const started = simulation.startAutonomousCycle();
-      if (started) {
-        hasStartedFirstRoam = true;
-        dirty = true;
-        ensureFrameScheduled();
-      }
-      return started;
-    },
-
-    triggerActorBehavior(commodoreId, action, connectionId) {
-      if (disposed || !isEffectivelyVisible()) return false;
-      clearRoamTimer();
-      const started = simulation.triggerActorBehavior(commodoreId, action, connectionId);
-      if (started) {
-        hasStartedFirstRoam = true;
-        dirty = true;
-        ensureFrameScheduled();
-      }
-      return started;
-    },
-
-    stepAsideActor(commodoreId, avoidX, avoidY, connectionId) {
-      if (disposed || !isEffectivelyVisible()) return false;
-      clearRoamTimer();
-      const started = simulation.stepAside(commodoreId, avoidX, avoidY, connectionId);
-      if (started) {
-        dirty = true;
-        ensureFrameScheduled();
-      }
-      return started;
-    },
-
-    gatherToEdge() {
+    resetPosition() {
       if (disposed) return false;
       clearRoamTimer();
-      const moved = simulation.gatherToEdge();
-      if (moved && isEffectivelyVisible()) {
-        dirty = true;
-        ensureFrameScheduled();
-      }
-      return moved;
-    },
-
-    resetPositions() {
-      if (disposed) return false;
-      clearRoamTimer();
-      const moved = simulation.resetPositions();
+      const moved = simulation.resetPosition();
       if (moved && isEffectivelyVisible()) {
         dirty = true;
         ensureFrameScheduled();
@@ -1854,7 +1481,7 @@ export function createCompanion3dRuntime(
       if (disposed) return;
       if (!simulation.setBehaviorPreferences(prefs)) return;
       clearRoamTimer();
-      emitOverlayMarkers();
+      emitOverlayMarker();
       dirty = true;
       ensureFrameScheduled();
     },
@@ -1862,16 +1489,6 @@ export function createCompanion3dRuntime(
     setBatteryStillActive(active: boolean) {
       if (disposed) return;
       batteryStillActive = Boolean(active);
-    },
-
-    triggerCommandReaction(commodoreId, kind, connectionId) {
-      if (disposed || !isEffectivelyVisible()) return false;
-      const started = simulation.triggerCommandReaction(commodoreId, kind, connectionId);
-      if (started) {
-        dirty = true;
-        ensureFrameScheduled();
-      }
-      return started;
     },
 
     setBadgeHovering(hovering: boolean) {
@@ -1886,46 +1503,6 @@ export function createCompanion3dRuntime(
           setPassthrough(true);
         }
       }
-    },
-
-    selectActorByKey(actorKey: string, openMode?: CompanionChatOpenMode): CompanionActorSelection | null {
-      if (disposed) return null;
-      const stats = getPerfStats();
-      const target = stats.actors.find((a) => (a.actorKey ?? buildCompanionActorKey(a.connectionId, a.commodoreId)) === actorKey);
-      if (!target) return null;
-      if (simulation.setSelectedCommodore(actorKey)) {
-        dirty = true;
-        ensureFrameScheduled();
-      }
-      const nearbyAnchors: CompanionAnchorPoint[] = [];
-      for (const other of stats.actors) {
-        const otherKey = other.actorKey ?? buildCompanionActorKey(other.connectionId, other.commodoreId);
-        if (otherKey === actorKey) continue;
-        nearbyAnchors.push({ x: Math.round(other.hitX), y: Math.round(other.hitY) });
-        if (nearbyAnchors.length >= MAX_NEARBY_ANCHORS) break;
-      }
-      const selection: CompanionActorSelection = {
-        ...(target.commodoreId === COMPANION_ADMIRAL_ACTOR_ID ? { admiral: true } : {}),
-        commodoreId: target.commodoreId,
-        connectionId: target.connectionId,
-        anchor: { x: Math.round(target.hitX), y: Math.round(target.hitY) },
-        nearbyAnchors,
-        displayLabel: target.name,
-        openAsk: openMode === "ask" || (openMode === undefined && target.askCount > 0),
-        ...(openMode !== undefined ? { openMode } : {}),
-      };
-      options.callbacks?.onSelectCommodore?.(selection);
-      return selection;
-    },
-
-    setActorPinned(actorKey: string, pinned: boolean) {
-      if (disposed) return false;
-      const change = simulation.setActorPinned(actorKey, pinned);
-      if (!change) return false;
-      options.callbacks?.onActorPositionChange?.(change);
-      dirty = true;
-      ensureFrameScheduled();
-      return true;
     },
 
     stopRoamNow() {
@@ -1952,7 +1529,7 @@ export function createCompanion3dRuntime(
       clearCompilePrewarmTimer();
       idleThrottled = false;
       setPassthrough(true);
-      emitOverlayMarkers(true);
+      emitOverlayMarker();
       if (reducedMotionQuery !== null && typeof reducedMotionQuery.removeEventListener === "function") {
         reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
         reducedMotionQuery = null;
