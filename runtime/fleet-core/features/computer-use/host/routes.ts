@@ -7,12 +7,17 @@ interface ComputerUseRouteDeps {
   readonly readJsonBody: (req: http.IncomingMessage, maxBytes: number) => Promise<unknown>;
   readonly isLoopbackListener: (req: http.IncomingMessage) => boolean;
   readonly isExactConsoleOrigin: (req: http.IncomingMessage) => boolean;
+  readonly canRemoteStopOperator?: (req: http.IncomingMessage) => boolean;
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
 }
 export function createComputerUseRouter(deps: ComputerUseRouteDeps): RouteHandler {
-  const { computerUse, isLoopbackListener, isExactConsoleOrigin, writeJson } = deps;
+  const { computerUse, isLoopbackListener, isExactConsoleOrigin, canRemoteStopOperator, writeJson } = deps;
   return async ({ req, res, pathname }) => {
-    if (!isLoopbackListener(req)) { writeJson(res, 404, { error: "not_found" }); return true; }
+    const isStopOperator = req.method === "POST" && pathname === COMPUTER_USE_STOP_OPERATOR_PATH;
+    if (!isLoopbackListener(req) && !(isStopOperator && canRemoteStopOperator?.(req) === true)) {
+      writeJson(res, 404, { error: "not_found" });
+      return true;
+    }
     if (req.method === "GET" && pathname === "/api/v1/computer-use") {
       writeJson(res, 200, await computerUse.readStatus());
       return true;
@@ -26,7 +31,7 @@ export function createComputerUseRouter(deps: ComputerUseRouteDeps): RouteHandle
       else writeJson(res, "opened" in outcome && !outcome.opened ? 503 : 200, outcome);
       return true;
     }
-    if (req.method === "POST" && pathname === COMPUTER_USE_STOP_OPERATOR_PATH) {
+    if (isStopOperator) {
       const body = await deps.readJsonBody(req, 512);
       if (!body || typeof body !== "object" || !("id" in body) || typeof body.id !== "string" || !/^[\w-]{1,128}$/u.test(body.id) || Object.keys(body).length !== 1) {
         writeJson(res, 400, { error: "invalid_request" }); return true;

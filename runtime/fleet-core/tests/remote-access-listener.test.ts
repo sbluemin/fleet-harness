@@ -14,11 +14,14 @@ import os from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
 
 import { readConsoleLockFile } from "@fleet-console/lifecycle";
 import { PAIRED_DEVICE_LIMIT } from "../features/remote-access/host/paired-devices.js";
 import * as remoteAuth from "../features/remote-access/host/auth.js";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
+import { EVENTS_TICKET_PATH, EVENTS_WS_PATH, parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
+import { PRESENCE_NEGOTIATION_HEADER } from "@fleet-console/protocol/foundation/presence/contract";
 import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isConsoleRosterSummary, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterCommanders, consoleRosterLook, consoleRosterPreview, consoleRosterRun, consoleRosterSections, rosterCommanderIncluded, type RosterCommanderSource } from "../features/commodore/host/roster.js";
 import { normalizeFingerprint } from "../features/remote-access/host/remote-identity.js";
@@ -275,6 +278,209 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       viewerEvents.close();
     }
     expect(spawnHelper).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes computerOperators without apps and individual stop only to full remote mobile sessions", async () => {
+    const mcpFactory = vi.spyOn(computerUseMcp, "createComputerUseMcpHost");
+    const windows: fleetHelper.HelperWindow[] = [
+      { pid: 10, windowId: 101, processStartedAt: 100, app: "Notes", bundleId: "com.example.notes", bundlePath: "/Applications/Notes.app", appKey: "app:/Applications/Notes.app", title: "Notes window", frame: { x: 0, y: 0, w: 100, h: 100 }, front: false, hidden: false, minimized: false, onCurrentSpace: true, engine: "appkit" },
+      { pid: 20, windowId: 201, processStartedAt: 100, app: "Safari", bundleId: "com.example.safari", bundlePath: "/Applications/Safari.app", appKey: "app:/Applications/Safari.app", title: "Safari window", frame: { x: 0, y: 0, w: 100, h: 100 }, front: false, hidden: false, minimized: false, onCurrentSpace: true, engine: "appkit" },
+    ];
+    const spawnHelper = vi.fn(() => {
+      const child = new ChildProcess();
+      const stdout = new PassThrough();
+      const reply = async ({ id, method, params }: { id: number; method: string; params?: { windowId?: number } }) => {
+        const window = windows.find((entry) => entry.windowId === params?.windowId) ?? windows[0]!;
+        const result = method === "hello" ? { protocol: 1, appConcurrency: true, permissions: { accessibility: true, screenRecording: true }, selfCheck: { ok: true } }
+          : method === "windows" ? { windows }
+          : method === "snapshot" ? { window, elements: [], omitted: 0, complete: true } : {};
+        stdout.write(`${JSON.stringify({ id, ok: true, result })}\n`);
+        if (method === "shutdown") child.emit("close", 0, null);
+      };
+      Object.assign(child, { stdout, stdin: new Writable({ write(chunk, _encoding, callback) {
+        void reply(JSON.parse(String(chunk)));
+        callback();
+      } }) });
+      return child;
+    });
+    vi.spyOn(fleetHelper, "createFleetComputerUsePlatform").mockReturnValue({
+      supported: () => true,
+      host: () => ({ status: "connected", platform: "darwin", osRelease: "25.5.0", hostLabel: null }),
+      inspectInstallation: async () => true,
+      createClient: () => new fleetHelper.FleetHelperClient(spawnHelper),
+      readPermissions: async () => ({ accessibility: true, screenRecording: true }),
+      windowState: async () => ({ identity: "matches", onscreen: true }), captureStill: async () => null,
+      resolveApp: async () => ({ error: "exact_target_required" }),
+      openApp: async () => ({ requestDispatched: false, windowReady: false }), openPrivacySettings: async () => false,
+      preparePaste: async () => { throw new Error("unexpected clipboard request"); },
+    });
+    const fixture = await startFixture({ remote: true });
+    const origin = new URL(fixture.loopbackEndpoint).origin;
+    const remoteOrigin = `https://${BIND_HOST}:${fixture.remotePort}`;
+    const local = (route: string, method: string, body: unknown) => fetch(`${origin}/api/v1/${route}`, {
+      method, headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const { experiments } = await (await fetch(`${origin}/api/v1/settings/global`)).json() as { experiments: Record<string, unknown> };
+    expect((await local("settings/global", "PUT", { experiments: { ...experiments, computerUse: true } })).status).toBe(200);
+    const { commodoreId } = await (await local("commodore/create", "POST", { alias: "Mobile stop fixture" })).json() as { commodoreId: string };
+    const { folderGrantId } = await (await local("theaters/folder-grants", "POST", { path: fixture.dir })).json() as { folderGrantId: string };
+    const { theaterId } = await (await local("commodore/theaters/add", "POST", { commodoreId, folderGrantId })).json() as { theaterId: string };
+    const { objectiveRecord: objA } = await (await local("objectives/records", "POST", { commodoreId, theaterId, title: "Operator A" })).json() as { objectiveRecord: { id: string } };
+    const { objectiveRecord: objB } = await (await local("objectives/records", "POST", { commodoreId, theaterId, title: "Operator B" })).json() as { objectiveRecord: { id: string } };
+
+    const connection = mcpFactory.mock.results[0]!.value.connect();
+    const { servers: endpoints } = await connection.getEndpoint();
+    const [{ token: tokenA }] = connection.issueSessionToken({ label: objA.id, cwd: fixture.dir });
+    const [{ token: tokenB }] = connection.issueSessionToken({ label: objB.id, cwd: fixture.dir });
+    const callAs = (token: string, name: string, args: Record<string, unknown> = {}) => fetch(endpoints[0]!.url, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    }).then(async (res) => ((await res.json()) as { result?: { content?: { text?: string }[]; isError?: boolean } }).result);
+
+    const monitorMobile = await joinAs(fixture, "monitoring", "Monitoring Phone");
+    const fullMobile = await joinAs(fixture, "full", "Full Phone");
+    const fullWeb = await joinAs(fixture, "full", "Full Web");
+    const fullDesktop = await joinAs(fixture, "full", "Full Desktop");
+
+    // Approve both operators and have each lease a distinct app concurrently.
+    const approve = async (token: string) => {
+      const pending = callAs(token, "computer_apps");
+      const deadline = Date.now() + 5000;
+      let requestId: string | undefined;
+      while (!requestId && Date.now() < deadline) {
+        const snapshot = await (await fetch(`${origin}/api/v1/objective-use`)).json() as { requests?: { id: string }[] };
+        requestId = snapshot.requests?.[0]?.id;
+        if (!requestId) await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(requestId).toBeDefined();
+      expect((await local("approvals/answer", "POST", { id: requestId, decision: "always" })).status).toBe(200);
+      return await pending;
+    };
+    const listA = await approve(tokenA);
+    const listB = await approve(tokenB);
+    const winId = (text: string | undefined, title: string) => new RegExp(`^(w\\d+) "${title}"`, "mu").exec(text ?? "")![1]!;
+    expect((await callAs(tokenA, "computer_state", { window: winId(listA?.content?.[0]?.text, "Notes window") }))?.isError).not.toBe(true);
+    expect((await callAs(tokenB, "computer_state", { window: winId(listB?.content?.[0]?.text, "Safari window") }))?.isError).not.toBe(true);
+
+    const iosHeaders = { origin: remoteOrigin, [PRESENCE_NEGOTIATION_HEADER]: "1/ios" };
+    const androidHeaders = { origin: remoteOrigin, [PRESENCE_NEGOTIATION_HEADER]: "1/android" };
+    const webHeaders = { origin: remoteOrigin, [PRESENCE_NEGOTIATION_HEADER]: "1/browser;key=web_prof_1234" };
+    const desktopHeaders = { origin: remoteOrigin, "user-agent": "Electron/42", [PRESENCE_NEGOTIATION_HEADER]: "1/desktop" };
+
+    // 1. GET /api/v1/objective-use by audience.
+    const localUse = await (await fetch(`${origin}/api/v1/objective-use`)).json() as { computerOperators: Array<{ id: string; objectiveId: string | null; commodoreId: string | null; actor: string; apps?: string[] }> };
+    expect(localUse.computerOperators).toHaveLength(2);
+    expect(localUse.computerOperators.find((op) => op.objectiveId === objA.id)?.apps).toEqual(["Notes"]);
+    expect(localUse.computerOperators.find((op) => op.objectiveId === objB.id)?.apps).toEqual(["Safari"]);
+
+    for (const mobileHeaders of [iosHeaders, androidHeaders]) {
+      const mobileUseRes = await remoteRequest(fixture, "GET", "/api/v1/objective-use", undefined, fullMobile, mobileHeaders);
+      expect(mobileUseRes.status).toBe(200);
+      const mobileUse = JSON.parse(mobileUseRes.body) as { computerOperators: Array<Record<string, unknown>>; computer: string[]; computerActor: string | null };
+      expect(mobileUse.computerOperators).toHaveLength(2);
+      expect(new Set(mobileUse.computer)).toEqual(new Set([objA.id, objB.id]));
+      expect(mobileUse.computerActor).toBeNull();
+      for (const op of mobileUse.computerOperators) {
+        expect(Object.keys(op).sort()).toEqual(["actor", "commodoreId", "id", "objectiveId"]);
+        expect(op).not.toHaveProperty("apps");
+      }
+    }
+
+    for (const [cookie, extra] of [
+      [fullWeb, webHeaders],
+      [fullWeb, { origin: remoteOrigin }],
+      [fullDesktop, desktopHeaders],
+      [monitorMobile, iosHeaders],
+    ] as const) {
+      const res = await remoteRequest(fixture, "GET", "/api/v1/objective-use", undefined, cookie, extra);
+      expect(res.status).toBe(200);
+      expect(JSON.parse(res.body)).not.toHaveProperty("computerOperators");
+    }
+
+    // 2. Event streams (WS + legacy SSE): initial snapshot and live broadcast per audience.
+    const iosWs = await openRemoteEventWs(fixture, fullMobile, iosHeaders);
+    const androidSse = await openRemoteEvents(fixture, fullMobile, "/api/v1/objectives/events", false, androidHeaders);
+    const webWs = await openRemoteEventWs(fixture, fullWeb, webHeaders);
+    const desktopWs = await openRemoteEventWs(fixture, fullDesktop, desktopHeaders);
+    const monitorWs = await openRemoteEventWs(fixture, monitorMobile, iosHeaders);
+    try {
+      const iosInitial = await iosWs.waitFor("objective-use:state", (data) => Array.isArray(data.computerOperators) && data.computerOperators.length === 2);
+      const androidInitial = await androidSse.waitFor("objective-use:state", (data) => Array.isArray(data.computerOperators) && data.computerOperators.length === 2);
+      for (const snap of [iosInitial, androidInitial]) {
+        for (const op of snap.computerOperators as Array<Record<string, unknown>>) {
+          expect(Object.keys(op).sort()).toEqual(["actor", "commodoreId", "id", "objectiveId"]);
+          expect(op).not.toHaveProperty("apps");
+        }
+      }
+      expect(await webWs.waitFor("objective-use:state", () => true)).not.toHaveProperty("computerOperators");
+      expect(await desktopWs.waitFor("objective-use:state", () => true)).not.toHaveProperty("computerOperators");
+      expect(await monitorWs.waitFor("objective-use:state", () => true)).not.toHaveProperty("computerOperators");
+
+      const opA = (iosInitial.computerOperators as Array<{ id: string; objectiveId: string | null }>).find((op) => op.objectiveId === objA.id)!;
+      const opB = (iosInitial.computerOperators as Array<{ id: string; objectiveId: string | null }>).find((op) => op.objectiveId === objB.id)!;
+
+      // 3. Other computer-use routes remain 404 even for full remote mobile.
+      for (const [method, route] of [
+        ["GET", "/api/v1/computer-use"],
+        ["POST", "/api/v1/computer-use/stop"],
+        ["POST", "/api/v1/computer-use/permission-request"],
+        ["GET", "/api/v1/computer-use/stop-operator"],
+      ] as const) {
+        expect((await remoteRequest(fixture, method, route, method === "POST" ? "{}" : undefined, fullMobile, iosHeaders)).status).toBe(404);
+      }
+
+      // 4. stop-operator authorization gates: exact Origin, monitoring 403, web/desktop 404, invalid/unknown id.
+      expect((await remoteRequest(fixture, "POST", "/api/v1/computer-use/stop-operator", JSON.stringify({ id: opA.id }), fullMobile, { [PRESENCE_NEGOTIATION_HEADER]: "1/ios" })).status).toBe(403);
+      expect((await remoteRequest(fixture, "POST", "/api/v1/computer-use/stop-operator", JSON.stringify({ id: opA.id }), fullMobile, { origin: "https://evil.example", [PRESENCE_NEGOTIATION_HEADER]: "1/ios" })).status).toBe(403);
+      const monitorStop = await remoteRequest(fixture, "POST", "/api/v1/computer-use/stop-operator", JSON.stringify({ id: opA.id }), monitorMobile, iosHeaders);
+      expect(monitorStop.status).toBe(403);
+      expect(JSON.parse(monitorStop.body)).toEqual({ error: "monitoring_read_only" });
+      for (const [cookie, extra] of [
+        [fullWeb, webHeaders],
+        [fullWeb, { origin: remoteOrigin }],
+        [fullDesktop, desktopHeaders],
+      ] as const) {
+        expect((await remoteRequest(fixture, "POST", "/api/v1/computer-use/stop-operator", JSON.stringify({ id: opA.id }), cookie, extra)).status).toBe(404);
+      }
+      expect((await remoteRequest(fixture, "POST", "/api/v1/computer-use/stop-operator", JSON.stringify({}), fullMobile, iosHeaders)).status).toBe(400);
+      const missingStop = await remoteRequest(fixture, "POST", "/api/v1/computer-use/stop-operator", JSON.stringify({ id: "missing-op" }), fullMobile, iosHeaders);
+      expect(missingStop.status).toBe(404);
+      expect(JSON.parse(missingStop.body)).toEqual({ error: "operator_not_found" });
+
+      // 5. Full mobile stops Operator A only; Operator B continues using Computer Use and broadcasts update.
+      const stopA = await remoteRequest(fixture, "POST", "/api/v1/computer-use/stop-operator", JSON.stringify({ id: opA.id }), fullMobile, iosHeaders);
+      expect(stopA.status).toBe(200);
+      expect(JSON.parse(stopA.body)).toEqual({ ok: true });
+
+      const afterStopIos = await iosWs.waitFor("objective-use:state", (data) => Array.isArray(data.computerOperators) && data.computerOperators.length === 1);
+      const afterStopAndroid = await androidSse.waitFor("objective-use:state", (data) => Array.isArray(data.computerOperators) && data.computerOperators.length === 1);
+      expect(afterStopIos.computerOperators).toEqual([{ id: opB.id, objectiveId: objB.id, commodoreId: null, actor: objB.id }]);
+      expect(afterStopAndroid.computerOperators).toEqual([{ id: opB.id, objectiveId: objB.id, commodoreId: null, actor: objB.id }]);
+      expect((afterStopIos.computerOperators as Array<Record<string, unknown>>)[0]).not.toHaveProperty("apps");
+      for (const remoteProbe of [webWs, desktopWs, monitorWs]) {
+        const updated = await remoteProbe.waitFor("objective-use:state", (data) => Array.isArray(data.computer) && data.computer.includes(objB.id));
+        expect(updated).not.toHaveProperty("computerOperators");
+      }
+
+      // Operator B keeps working undisturbed.
+      const bFollowUp = await callAs(tokenB, "computer_state", { window: winId(listB?.content?.[0]?.text, "Safari window") });
+      expect(bFollowUp?.isError).not.toBe(true);
+
+      // Stopping the already-stopped operator id returns 404 operator_not_found.
+      const repeatStopA = await remoteRequest(fixture, "POST", "/api/v1/computer-use/stop-operator", JSON.stringify({ id: opA.id }), fullMobile, androidHeaders);
+      expect(repeatStopA.status).toBe(404);
+      expect(JSON.parse(repeatStopA.body)).toEqual({ error: "operator_not_found" });
+
+      // Local loopback still stops the remaining operator cleanly.
+      expect((await local("computer-use/stop-operator", "POST", { id: opB.id })).status).toBe(200);
+      await iosWs.waitFor("objective-use:state", (data) => Array.isArray(data.computerOperators) && data.computerOperators.length === 0);
+    } finally {
+      iosWs.close();
+      androidSse.close();
+      webWs.close();
+      desktopWs.close();
+      monitorWs.close();
+    }
   });
 
   it("matches admission and catalog gates for individual and batch descriptions", async () => {
@@ -1350,7 +1556,13 @@ function openLoopbackEvents(fixture: Fixture, streamPath = "/api/v1/objectives/e
   });
 }
 
-function openRemoteEvents(fixture: Fixture, cookie: string, streamPath = "/api/v1/objectives/events", desktop = false): Promise<EventProbe> {
+function openRemoteEvents(
+  fixture: Fixture,
+  cookie: string,
+  streamPath = "/api/v1/objectives/events",
+  desktop = false,
+  extraHeaders?: Record<string, string>,
+): Promise<EventProbe> {
   return new Promise((resolve, reject) => {
     const request = https.request({
       host: BIND_HOST,
@@ -1359,11 +1571,83 @@ function openRemoteEvents(fixture: Fixture, cookie: string, streamPath = "/api/v
       method: "GET",
       rejectUnauthorized: false,
       checkServerIdentity: () => undefined,
-      headers: { host: `${BIND_HOST}:${fixture.remotePort}`, origin: `https://${BIND_HOST}:${fixture.remotePort}`, cookie, ...(desktop ? { "user-agent": "Electron/42" } : {}) },
+      headers: {
+        host: `${BIND_HOST}:${fixture.remotePort}`,
+        origin: `https://${BIND_HOST}:${fixture.remotePort}`,
+        cookie,
+        ...(desktop ? { "user-agent": "Electron/42" } : {}),
+        ...extraHeaders,
+      },
     }, (response) => resolve(readEventStream(response)));
     request.on("error", reject);
     request.end();
   });
+}
+
+async function openRemoteEventWs(
+  fixture: Fixture,
+  cookie: string,
+  extraHeaders?: Record<string, string>,
+): Promise<EventProbe> {
+  const ticketRes = await remoteRequest(fixture, "POST", EVENTS_TICKET_PATH, "{}", cookie, {
+    origin: `https://${BIND_HOST}:${fixture.remotePort}`,
+    ...extraHeaders,
+  });
+  expect(ticketRes.status).toBe(200);
+  const { ticket } = JSON.parse(ticketRes.body) as { ticket: string };
+  const ws = new WebSocket(`wss://${BIND_HOST}:${fixture.remotePort}${EVENTS_WS_PATH}?ticket=${encodeURIComponent(ticket)}`, {
+    rejectUnauthorized: false,
+    headers: {
+      host: `${BIND_HOST}:${fixture.remotePort}`,
+      origin: `https://${BIND_HOST}:${fixture.remotePort}`,
+      cookie,
+      ...extraHeaders,
+    },
+  });
+  const events: Array<{ event: string; data: any }> = [];
+  const waiters: Array<{ event: string; match: (data: any) => boolean; resolve: (data: any) => void }> = [];
+  ws.on("message", (raw) => {
+    const parsed = parseConsoleEventFrame(String(raw));
+    if (!parsed) return;
+    let data: any;
+    try { data = JSON.parse(parsed.data); } catch { return; }
+    events.push({ event: parsed.event, data });
+    for (let i = waiters.length - 1; i >= 0; i--) {
+      if (waiters[i]!.event === parsed.event && waiters[i]!.match(data)) {
+        waiters.splice(i, 1)[0]!.resolve(data);
+      }
+    }
+  });
+  await new Promise<void>((resolve, reject) => {
+    ws.once("open", () => resolve());
+    ws.once("error", reject);
+  });
+  let closed = false;
+  const closeWaiters: Array<() => void> = [];
+  ws.once("close", () => {
+    closed = true;
+    while (closeWaiters.length > 0) closeWaiters.shift()!();
+  });
+  return {
+    waitFor(event, match, timeoutMs = 5_000) {
+      const existing = events.find((entry) => entry.event === event && match(entry.data));
+      if (existing) return Promise.resolve(existing.data);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`timed out waiting for ${event}`)), timeoutMs);
+        waiters.push({ event, match, resolve: (data) => { clearTimeout(timer); resolve(data); } });
+      });
+    },
+    waitForClose(timeoutMs = 5_000) {
+      if (closed) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("timed out waiting for ws close")), timeoutMs);
+        closeWaiters.push(() => { clearTimeout(timer); resolve(); });
+      });
+    },
+    seen(event) { return events.filter((entry) => entry.event === event).length; },
+    last(event) { return [...events].reverse().find((entry) => entry.event === event)?.data; },
+    close() { try { ws.close(); } catch { /* ignore */ } },
+  };
 }
 
 async function revoke(fixture: Fixture, resource: string): Promise<number> {

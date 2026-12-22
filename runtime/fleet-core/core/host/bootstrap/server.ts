@@ -41,7 +41,7 @@ import { RemotePreviewHub, createRemotePreviewRouter, receivesRemotePreviewState
 import { createComputerUseRemoteStreamAdapter } from "../../../features/computer-use/host/remote-stream-adapter.js";
 import { REMOTE_STREAM_PUBLISHER_WS_PATH, REMOTE_STREAM_VIEWER_TICKET_PATH, REMOTE_STREAM_VIEWER_WS_PATH, type RemoteStreamChannel } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import { EVENTS_HEARTBEAT_INTERVAL_MS, EVENTS_TICKET_PATH, EVENTS_WS_MAX_BUFFERED_BYTES, EVENTS_WS_PATH, encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
-import { PRESENCE_NEGOTIATION_HEADER_LOWER, parsePresenceAnchor, parsePresenceNegotiationHeader, parsePresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
+import { PRESENCE_NEGOTIATION_HEADER_LOWER, isMobilePresenceDeviceKind, parsePresenceAnchor, parsePresenceNegotiationHeader, parsePresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
 import { OBJECTIVE_PHONE_HANDOFF_HEADER_LOWER, parseObjectivePhoneHandoffHeader } from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
 import { RemoteStreamHub, createRemoteStreamTicketRegistry, createRemoteStreamTransport } from "../../../foundation/remote-stream/index.js";
 import { createEventsTicketRegistry, createEventsWsTransport, type EventsWsClientKind, type EventsWsSocket } from "../transport/events-ws.js";
@@ -266,6 +266,11 @@ interface ConsoleEventSubscriberBase {
    * 능력(`browser-remote-control`)은 셸 게시가 늦을 수 있어 매 프레임에 다시 본다.
    */
   readonly remoteDesktop: boolean;
+  /**
+   * 접속 당시 full 원격 세션이고 `X-Fleet-Presence: 1/ios|1/android`로 휴대폰임을 밝혔다.
+   * 헤더는 구분자일 뿐 권한 근거가 아니며, 권한은 항상 살아 있는 full 세션으로 확인한다.
+   */
+  readonly remoteMobile: boolean;
 }
 
 interface ConsoleEventSseSubscriber extends ConsoleEventSubscriberBase {
@@ -510,13 +515,13 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: "/api/v1/computer-use", summary: "Read local Computer Use status.", category: "Settings", gate: "loopback", transport: "http" },
   { method: "POST", path: "/api/v1/computer-use/permission-request", summary: "Request missing Computer Use permissions from macOS, or open Privacy & Security when they were requested recently.", category: "Settings", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/computer-use/stop", summary: "Stop Computer Use and revoke session access.", category: "Settings", gate: "origin-strict", transport: "http" },
-  { method: "POST", path: COMPUTER_USE_STOP_OPERATOR_PATH, summary: "Stop one current Computer Use operator.", category: "Settings", gate: "origin-strict", transport: "http" },
+  { method: "POST", path: COMPUTER_USE_STOP_OPERATOR_PATH, summary: "Stop one current Computer Use operator. Available on loopback and full remote mobile sessions; monitoring sessions are refused and other remote sessions get 404.", category: "Settings", gate: "origin-strict", transport: "http" },
   { method: "GET", path: "/api/v1/desktop/computer-capture", summary: "Read the window Computer Use is capturing.", category: "Desktop", gate: "loopback", transport: "http" },
   { method: "POST", path: DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, summary: "Capture a still of the current offscreen Computer Use window for the local Desktop.", category: "Desktop", gate: "loopback", transport: "http" },
   { method: "POST", path: DESKTOP_REMOTE_PREVIEW_FRAME_PATH, summary: "Replace the single in-memory still of the Computer Use window while a full remote device is watching. Only the local Desktop window may upload.", category: "Desktop", gate: "loopback", transport: "http" },
   { method: "GET", path: REMOTE_PREVIEW_STATE_PATH, summary: "Read whether a Computer Use still is available for this full remote session, for a screen that subscribed after the event stream opened. Loopback is 404 and monitoring sessions are refused.", category: "Desktop", gate: "origin-write", transport: "http" },
   { method: "GET", path: REMOTE_PREVIEW_FRAME_PATH, summary: "Long-poll the latest Computer Use still for a full remote session. Loopback is 404 and monitoring sessions are refused.", category: "Desktop", gate: "origin-write", transport: "http" },
-  { method: "GET", path: "/api/v1/objective-use", summary: "List the Objectives currently using the computer or the browser.", category: "Observer", gate: "loopback", transport: "http" },
+  { method: "GET", path: "/api/v1/objective-use", summary: "List the Objectives currently using the computer or the browser. Full remote mobile sessions also receive computerOperators without apps.", category: "Observer", gate: "loopback", transport: "http" },
   { method: "GET", path: "/api/v1/browser", summary: "Read whether the managing Desktop's Fleet Browser is connected, plus this viewer's surface mode and execution host.", category: "Settings", gate: "origin-write", transport: "http" },
   { method: "POST", path: DESKTOP_BROWSER_OPEN_PATH, summary: "Ask the connected managing Desktop to open Fleet Browser for a conversation from the local web view.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/state", summary: "Read an Objective's browser tab state; later changes arrive on the Objective event stream.", category: "Console Execution", gate: "origin-write", transport: "http" },
@@ -1897,7 +1902,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const objectiveRecordView = typeof viewId === "string" && Boolean(desktopEngine.viewOwner(viewId));
       const client = objectiveRecordView ? "objective-browser" : clientKindOf(req);
       const remoteDesktop = remoteSession?.access === "full" && client === "desktop" && (isExactConsoleOrigin(req) || isSameOriginConsoleRead(req));
-      const subscriber: ConsoleEventSseSubscriber = { transport: "sse", res, audience, sessionHandle, access: remoteSession?.access ?? null, client, remoteDesktop };
+      const remoteMobile = remoteSession?.access === "full" && isMobilePresenceRequest(req);
+      const subscriber: ConsoleEventSseSubscriber = { transport: "sse", res, audience, sessionHandle, access: remoteSession?.access ?? null, client, remoteDesktop, remoteMobile };
       res.writeHead(200, withSecurityHeaders({
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
@@ -1909,7 +1915,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       writeRawObjectiveSse(subscriber, ":connected\n\n");
       // 붙기 전에 시작된 콘솔·컴퓨터 사용과 허용 요청은 이벤트로 다시 오지 않는다 — 지금 스냅샷을 실어 보낸다.
       // 재연결도 이 자리를 지나므로 끊긴 사이의 변경은 여기서 한 번에 맞춰진다.
-      writeConsoleEvent(subscriber, OBJECTIVE_USE_STATE_EVENT, audience === "local" ? localObjectiveUseSnapshot(undefined, surfaceModeOf(subscriber) === "native") : objectiveRecordUseSnapshot());
+      writeConsoleEvent(subscriber, OBJECTIVE_USE_STATE_EVENT, objectiveUseSnapshotForAudience(objectiveUseAudienceOf(subscriber)));
       writeConsoleEvent(subscriber, APPROVAL_CHANNEL, approvals.snapshot());
       // 셸이 이미 게시한 집이 있으면 붙는 순간 실어 보낸다 — 구 앱 SSE 호환 전용.
       const publishedShell = shellOwner === null ? undefined : desktopShellsByOwner.get(shellOwner);
@@ -2139,6 +2145,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         access: context.access,
         client: context.client,
         remoteDesktop: context.remoteDesktop,
+        remoteMobile: context.audience === "remote"
+          && context.access === "full"
+          && context.presence != null
+          && isMobilePresenceDeviceKind(context.presence.kind),
       };
       consoleEventSubscribers.add(subscriber);
       const heartbeat = setInterval(() => {
@@ -2184,7 +2194,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         if (presenceSocketId !== null) presenceHub.handleMessage(presenceSocketId, data);
       });
       // 붙기 전에 시작된 콘솔·컴퓨터 사용과 허용 요청 스냅샷을 즉시 보낸다.
-      writeConsoleEvent(subscriber, OBJECTIVE_USE_STATE_EVENT, context.audience === "local" ? localObjectiveUseSnapshot(undefined, surfaceModeOf(subscriber) === "native") : objectiveRecordUseSnapshot());
+      writeConsoleEvent(subscriber, OBJECTIVE_USE_STATE_EVENT, objectiveUseSnapshotForAudience(objectiveUseAudienceOf(subscriber)));
       writeConsoleEvent(subscriber, APPROVAL_CHANNEL, approvals.snapshot());
       if (!consoleEventSubscribers.has(subscriber)) return;
       browserService.reconcile();
@@ -2245,7 +2255,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   });
   routeRegistry.register("/api/v1/objective-use", async ({ req, res }) => {
     if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-    writeJson(res, 200, isLoopbackListener(req) ? localObjectiveUseSnapshot(undefined, surfaceModeOfRequest(req) === "native") : objectiveRecordUseSnapshot());
+    const audience: ObjectiveUseAudience = isLoopbackListener(req)
+      ? (surfaceModeOfRequest(req) === "native" ? "native" : "local")
+      : (isFullRemoteMobileRequest(req) ? "remote-mobile" : "remote");
+    writeJson(res, 200, objectiveUseSnapshotForAudience(audience));
     return true;
   });
   /**
@@ -2293,7 +2306,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       target,
     }),
   }));
-  routeRegistry.register("/api/v1/computer-use", createComputerUseRouter({ computerUse, isLoopbackListener, isExactConsoleOrigin, readJsonBody, writeJson }));
+  routeRegistry.register("/api/v1/computer-use", createComputerUseRouter({
+    computerUse,
+    isLoopbackListener,
+    isExactConsoleOrigin,
+    canRemoteStopOperator: isFullRemoteMobileRequest,
+    readJsonBody,
+    writeJson,
+  }));
   routeRegistry.register(FLEET_CHROME_PATH, chrome.route);
   routeRegistry.register("/api/v1/desktop/computer-use", createComputerUseDesktopRouter({ relay: computerUseRelay, isLoopbackListener, managerGate, readJsonBody, writeJson, writeNoContent, withSecurityHeaders, encodeSseData }));
   routeRegistry.register("/api/v1/desktop", async (context) => {
@@ -2907,11 +2927,35 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * 원천(ComputerUseService.owner, browserService, useRequests)이 바뀔 때마다
    * scheduleObjectiveUseBroadcast 로 이 스냅샷을 objectiveRecords SSE 로 밀어 내보낸다.
    */
+  type ObjectiveUseAudience = AccessAudience | "native" | "remote-mobile";
   const OBJECTIVE_USE_STATE_EVENT = "objective-use:state";
   let objectiveRecordUseBroadcastQueued = false;
-  const lastObjectiveUseSnapshot = new Map<AccessAudience | "native", string>();
+  const lastObjectiveUseSnapshot = new Map<ObjectiveUseAudience, string>();
 
-  // 상세 목록에는 현재 점유를 끝낼 수 있는 핸들과 앱 표시명이 있다. 원격에는 기존 요약만 보낸다.
+  function isMobilePresenceRequest(req: http.IncomingMessage): boolean {
+    const negotiated = parsePresenceNegotiationHeader(req.headers[PRESENCE_NEGOTIATION_HEADER_LOWER]);
+    return negotiated.status === "supported" && isMobilePresenceDeviceKind(negotiated.kind);
+  }
+
+  /**
+   * 전체 제어 원격 휴대폰 요청 판정.
+   * `X-Fleet-Presence: 1/ios|1/android`는 스스로 밝히는 구분자일 뿐 권한 근거가 아니며,
+   * 권한은 항상 원격 리스너의 살아 있는 `full` 세션으로 확인한다.
+   */
+  function isFullRemoteMobileRequest(req: http.IncomingMessage): boolean {
+    const listener = listenerForRequest(req);
+    if (listener === null || listener.audience !== "remote") return false;
+    if (!isMobilePresenceRequest(req)) return false;
+    const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
+    return session !== null && session.access === "full";
+  }
+
+  function isFullRemoteMobileSubscriber(subscriber: ConsoleEventSubscriber): boolean {
+    return subscriber.audience === "remote" && subscriber.access === "full" && subscriber.remoteMobile;
+  }
+
+  // 상세 목록에는 현재 점유를 끝낼 수 있는 핸들과 앱 표시명이 있다.
+  // 전체 제어 휴대폰에는 앱 표시명을 뺀 개별 중지용 조작자 목록을 싣고, 나머지 원격(웹·읽기 전용·원격 데스크톱)에는 기존 요약만 보낸다.
   function localComputerOperators(): ComputerUseOperator[] {
     if (!computerUse.status().enabled) return [];
     return computerUse.activeOperators().flatMap(({ id, owner, apps }) => {
@@ -2921,6 +2965,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (!actor || (!objectiveId && !commodoreId)) return [];
       return [{ id, objectiveId, commodoreId, actor, apps }];
     });
+  }
+  function objectiveUseOperatorsSummary(computerOperators: readonly { readonly objectiveId: string | null; readonly commodoreId: string | null; readonly actor: string }[]) {
+    const ids = (values: (string | null)[]) => [...new Set(values.filter((v): v is string => v !== null))];
+    return {
+      computer: ids(computerOperators.map((op) => op.objectiveId)),
+      computerActor: computerOperators.length === 1 ? computerOperators[0]!.actor : null,
+      computerCommodores: ids(computerOperators.map((op) => op.commodoreId)),
+    };
   }
   function objectiveRecordUseSnapshot() {
     const using = listObjectiveUse();
@@ -2938,13 +2990,38 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
   function localObjectiveUseSnapshot(summary = objectiveRecordUseSnapshot(), native = false) {
     const computerOperators = localComputerOperators();
-    const ids = (values: (string | null)[]) => [...new Set(values.filter((v): v is string => v !== null))];
-    return { ...summary, computerOperators,
+    return {
+      ...summary,
+      computerOperators,
       ...(native ? { browserPreviews: [...browserService.chatPreviews(), ...chrome.previews()] } : {}),
-      computer: ids(computerOperators.map((op) => op.objectiveId)),
-      computerActor: computerOperators.length === 1 ? computerOperators[0]!.actor : null,
-      computerCommodores: ids(computerOperators.map((op) => op.commodoreId)),
+      ...objectiveUseOperatorsSummary(computerOperators),
     };
+  }
+
+  /** 전체 제어 휴대폰 전용 스냅샷. 앱 표시명은 빼고 개별 중지용 조작자 목록만 싣는다. */
+  function remoteMobileObjectiveUseSnapshot(summary = objectiveRecordUseSnapshot()) {
+    const computerOperators: Omit<ComputerUseOperator, "apps">[] = localComputerOperators().map(({ id, objectiveId, commodoreId, actor }) => ({
+      id,
+      objectiveId,
+      commodoreId,
+      actor,
+    }));
+    return {
+      ...summary,
+      computerOperators,
+      ...objectiveUseOperatorsSummary(computerOperators),
+    };
+  }
+
+  function objectiveUseAudienceOf(subscriber: ConsoleEventSubscriber): ObjectiveUseAudience {
+    if (subscriber.audience === "local") return surfaceModeOf(subscriber) === "native" ? "native" : "local";
+    return isFullRemoteMobileSubscriber(subscriber) ? "remote-mobile" : "remote";
+  }
+
+  function objectiveUseSnapshotForAudience(audience: ObjectiveUseAudience, summary = objectiveRecordUseSnapshot()) {
+    if (audience === "remote") return summary;
+    if (audience === "remote-mobile") return remoteMobileObjectiveUseSnapshot(summary);
+    return localObjectiveUseSnapshot(summary, audience === "native");
   }
 
   /** 한 틱에 몰린 원천 변화(턴 종료 → settle·revoke·objectiveRecord:changed 등)를 스냅샷 한 번으로 합친다. */
@@ -2960,10 +3037,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function broadcastObjectiveUse(): void {
     if (consoleEventSubscribers.size === 0) { lastObjectiveUseSnapshot.clear(); return; }
     const summary = objectiveRecordUseSnapshot();
-    for (const audience of ["local", "native", "remote"] as const) {
-      const subscribers = [...consoleEventSubscribers].filter((s) => (s.audience === "local" && surfaceModeOf(s) === "native" ? "native" : s.audience) === audience);
+    for (const audience of ["local", "native", "remote-mobile", "remote"] as const) {
+      const subscribers = [...consoleEventSubscribers].filter((s) => objectiveUseAudienceOf(s) === audience);
       if (!subscribers.length) { lastObjectiveUseSnapshot.delete(audience); continue; }
-      const payload = audience === "remote" ? summary : localObjectiveUseSnapshot(summary, audience === "native");
+      const payload = objectiveUseSnapshotForAudience(audience, summary);
       const key = JSON.stringify(payload);
       if (key === lastObjectiveUseSnapshot.get(audience)) continue;
       lastObjectiveUseSnapshot.set(audience, key);
