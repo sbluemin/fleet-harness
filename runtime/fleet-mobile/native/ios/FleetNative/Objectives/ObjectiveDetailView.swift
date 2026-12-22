@@ -37,6 +37,7 @@ struct ObjectiveDetailView: View {
   @State private var activeSheet: DetailActionSheet?
   @State private var activeViewerPresentation: ObjectiveViewerPresentation?
   @State private var relatedObjectiveTarget: ObjectiveTargetKey?
+  @State private var commanderChat: CommanderChatEntry?
   @State private var sharedFolderState: SharedFolderLoadState = .loading
   @State private var sharedFolderReloadTick = 0
   @State private var foldState = ObjectiveDetailFoldState()
@@ -58,6 +59,7 @@ struct ObjectiveDetailView: View {
   private enum DetailConfirmation: Identifiable {
     case commence(isResume: Bool, memberCount: Int)
     case stop
+    case compact(count: Int)
     case handOff
     case reopen
     case archive
@@ -72,6 +74,7 @@ struct ObjectiveDetailView: View {
       switch self {
       case .commence(let isResume, _): return "commence-\(isResume)"
       case .stop: return "stop"
+      case .compact(let count): return "compact-\(count)"
       case .handOff: return "handOff"
       case .reopen: return "reopen"
       case .archive: return "archive"
@@ -281,6 +284,15 @@ struct ObjectiveDetailView: View {
                     Label(strings.reopenAction, systemImage: "arrow.uturn.backward")
                   }
                 }
+                if !objective.isDone {
+                  let sessions = ObjectiveContextCompaction.sessionCount(objective)
+                  Button {
+                    pendingConfirmation = .compact(count: sessions)
+                  } label: {
+                    Label(sessions > 0 ? chatStrings.compact : chatStrings.compactNone, systemImage: "arrow.down.right.and.arrow.up.left")
+                  }
+                  .disabled(sessions == 0)
+                }
                 if !objective.isDone && objective.commander.started {
                   Divider()
                   Button(role: .destructive) {
@@ -343,6 +355,7 @@ struct ObjectiveDetailView: View {
       activeSheet = nil
       activeViewerPresentation = nil
       relatedObjectiveTarget = nil
+      commanderChat = nil
       sharedFolderState = .loading
       sharedFolderReloadTick = 0
       foldState = ObjectiveDetailFoldState()
@@ -370,6 +383,13 @@ struct ObjectiveDetailView: View {
         onReturnToOrigin: { relatedObjectiveTarget = nil }
       )
     }
+    .navigationDestination(item: $commanderChat) { entry in
+      CommanderConversationView(entry: entry, avatarBook: avatarBook, isKorean: strings.isKorean,
+                                onOpenObjective: { commanderChat = nil })
+    }
+    .onChange(of: store.scope?.sessionKey) { _, key in
+      if let chat = commanderChat, chat.session.sessionKey != key { commanderChat = nil }
+    }
     .fullScreenCover(item: $activeViewerPresentation) { presentation in
       ObjectiveFileViewerSheet(
         objectiveId: target.objectiveId,
@@ -391,16 +411,36 @@ struct ObjectiveDetailView: View {
     return { ownerPort.open(owner) }
   }
 
+  private var chatStrings: CommanderChatStrings { CommanderChatStrings(isKorean: strings.isKorean) }
+
+  private func openChat(_ objective: ObjectiveItem, memberId: String? = nil, questionOf participantId: String? = nil) {
+    guard let session = store.detailSession else { return }
+    commanderChat = CommanderChatEntry(session: session, objective: objective, memberId: memberId, opensQuestionOf: participantId)
+  }
+
+  /// A commander that was never started has no session to talk with; its first words go with plan or start.
+  private func canChat(_ objective: ObjectiveItem) -> Bool {
+    !isReadOnlyArchivedMode && !objective.isArchived && store.detailSession != nil
+      && (objective.commander.started || objective.hasSession == true)
+  }
+
   // MARK: - Detail Scroll Body (console order, state-based folding, bottom extension slot)
 
   private func detailScrollView(_ objective: ObjectiveItem) -> some View {
+    ObjectiveConversationDock(
+      session: isReadOnlyArchivedMode || objective.isArchived ? nil : store.detailSession, objective: objective,
+      ownerName: store.scope?.commodoreName(for: objective.commodoreId), store: store, avatarBook: avatarBook, isKorean: strings.isKorean
+    ) {
     VStack(spacing: 0) {
       ScrollViewReader { proxy in
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
             // 1. Current Work (always top, immediately visible)
             if !isReadOnlyArchivedMode, !objective.isArchived, let session = store.detailSession {
-              ObjectiveWaitingInfo(session: session, objective: objective, isKorean: strings.isKorean, onTalk: talkToOwner(objective))
+              ObjectiveWaitingInfo(session: session, objective: objective, isKorean: strings.isKorean, onTalk: talkToOwner(objective),
+                                   onAnswer: canChat(objective) ? { id in
+                                     openChat(objective, questionOf: id)
+                                   } : nil)
             }
             headerSection(objective)
 
@@ -544,6 +584,7 @@ struct ObjectiveDetailView: View {
         bottomExtensionSlot()
       }
     }
+    }
   }
 
   private func foldSectionHeader(
@@ -674,6 +715,9 @@ struct ObjectiveDetailView: View {
           pairedConsoleOrigin: store.detailSession?.consoleOrigin,
           avatarBook: avatarBook,
           strings: strings,
+          onOpenChat: canChat(objective) ? { memberId in
+            openChat(objective, memberId: memberId)
+          } : nil,
           onOpenModelSheet: { sheetTarget in
             activeSheet = .modelLaunch(objective, sheetTarget)
           },
@@ -890,6 +934,17 @@ struct ObjectiveDetailView: View {
           .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)
           .padding(.top, 2)
+      }
+
+      if canChat(objective) {
+        Button {
+          openChat(objective)
+        } label: {
+          Label(chatStrings.title, systemImage: "bubble.left.and.text.bubble.right")
+        }
+        .buttonStyle(ObjectiveSecondaryActionButtonStyle())
+        .padding(.top, 4)
+        .accessibilityIdentifier("objectiveCommanderChatButton")
       }
     }
     .padding(.horizontal, 16)
@@ -2021,6 +2076,15 @@ struct ObjectiveDetailView: View {
         },
         secondaryButton: .cancel(Text(strings.cancelButton))
       )
+    case .compact(let count):
+      return Alert(
+        title: Text(chatStrings.compactTitle),
+        message: Text(chatStrings.compactMessage(count)),
+        primaryButton: .destructive(Text(chatStrings.compactConfirm)) {
+          compactContext()
+        },
+        secondaryButton: .cancel(Text(chatStrings.cancel))
+      )
     case .handOff:
       return Alert(
         title: Text(strings.handOffConfirmTitle),
@@ -2230,6 +2294,23 @@ struct ObjectiveDetailView: View {
         // Ignore cancellation
       } catch {
         actionError = strings.describeTransientError(.client(.unreachable))
+      }
+    }
+  }
+
+  private func compactContext() {
+    guard let session = store.detailSession else { return }
+    let strings = chatStrings, id = target.objectiveId
+    actionError = nil
+    actionNotice = nil
+    Task { @MainActor in
+      do {
+        let counts = try await ObjectiveContextCompaction.run(session: session, objectiveId: id, strings: strings)
+        guard target.objectiveId == id else { return }
+        if counts.requested > 0 { actionNotice = counts.summary(strings) } else { actionError = counts.summary(strings) }
+      } catch {
+        guard target.objectiveId == id, session.isValid else { return }
+        actionError = ObjectiveContextCompaction.describe(error, strings: strings)
       }
     }
   }

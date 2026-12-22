@@ -117,6 +117,8 @@ enum AttachmentPreviewTarget: Hashable, Sendable {
   /// `poster` asks for the still image of a screen recording.
   case commodore(commodoreId: String, messageId: String, attachmentId: String, poster: Bool = false)
   case agent(attachmentId: String)
+  /// An image a commander or member session looked at during its turn.
+  case agentMedia(sessionId: String, mediaId: String, poster: Bool = false)
   case taskForce(taskforceId: String, seq: Int, imageId: String)
   case admiral(messageId: String, attachmentId: String)
 
@@ -124,6 +126,7 @@ enum AttachmentPreviewTarget: Hashable, Sendable {
     switch self {
     case .commodore(_, _, let attachmentId, _): return attachmentId
     case .agent(let attachmentId): return attachmentId
+    case .agentMedia(_, let mediaId, _): return mediaId
     case .taskForce(_, _, let imageId): return imageId
     case .admiral(_, let attachmentId): return attachmentId
     }
@@ -135,6 +138,8 @@ enum AttachmentPreviewTarget: Hashable, Sendable {
       return "commodore:\(commodoreId):\(messageId):\(attachmentId)\(poster ? ":poster" : "")"
     case .agent(let attachmentId):
       return "agent:\(attachmentId)"
+    case .agentMedia(let sessionId, let mediaId, let poster):
+      return "agent-media:\(sessionId):\(mediaId)\(poster ? ":poster" : "")"
     case .taskForce(let taskforceId, let seq, let imageId):
       return "taskforce:\(taskforceId):\(seq):\(imageId)"
     case .admiral(let messageId, let attachmentId):

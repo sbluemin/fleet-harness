@@ -9,8 +9,9 @@ extension ConsoleSessionHandle {
   }
 
   func sendMessage(commodoreId: String, text: String, references: [ComposerReference] = [],
-                   attachmentIds: [String] = [], clientSendId: UUID) async throws -> Data {
+                   attachmentIds: [String] = [], threadObjectiveId: String? = nil, clientSendId: UUID) async throws -> Data {
     var bodyObject: [String: Any] = ["commodoreId": commodoreId, "text": text]
+    if let threadObjectiveId { bodyObject["threadObjectiveId"] = threadObjectiveId }
     if !references.isEmpty { bodyObject["references"] = references.map(\.wire) }
     AttachmentPayload.applyingAttachmentIds(attachmentIds, to: &bodyObject)
     let payload = try JSONSerialization.data(withJSONObject: bodyObject)

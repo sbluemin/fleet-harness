@@ -2,7 +2,9 @@ package com.dotobokuri.fleet.nativeapp.objectives
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -150,13 +152,14 @@ private class ObjectiveWaitingStrings(korean: Boolean) {
   val waiting = if (korean) "입력 대기" else "Waiting for input"
   val commander = if (korean) "지휘관" else "Commander"
   val member = if (korean) "대원" else "Member"
+  val answerInChat = if (korean) "대화에서 답하기" else "Answer in chat"
   val talk = if (korean) "사령관에게 말하기" else "Talk to the Commodore"
 }
 
 /**
  * Shown on objective details only while this objective's commander or a member is really waiting for input:
  * the one waiting speaker (commander first, else the smallest member id) and their open question or last message —
- * the role alone when there is none — and [onTalk] as a short "talk to the commodore" action when given.
+ * the role alone when there is none — and [onAnswerInChat] / [onTalk] actions when given.
  * Needs a valid full-access session; anything else, or no waiting speaker, draws nothing.
  */
 @Composable
@@ -165,6 +168,7 @@ internal fun ObjectiveWaitingInfo(
   objective: ObjectiveItem,
   korean: Boolean,
   onTalk: (() -> Unit)?,
+  onAnswerInChat: ((sessionId: String, isCommander: Boolean) -> Unit)? = null,
 ) {
   val strings = remember(korean) { ObjectiveWaitingStrings(korean) }
   val ids = remember(objective.id, objective.members) { (listOf(objective.id) + objective.members.map { it.id }).toSet() }
@@ -225,8 +229,19 @@ internal fun ObjectiveWaitingInfo(
         )
       }
     }
-    if (onTalk != null) {
-      TextButton(onClick = onTalk, modifier = Modifier.testTag("objective-waiting-talk")) { Text(strings.talk) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      val firstSpeaker = questions.firstOrNull()?.speaker
+      if (onAnswerInChat != null && firstSpeaker != null) {
+        Button(
+          onClick = { onAnswerInChat(firstSpeaker.sessionId, firstSpeaker.isCommander) },
+          modifier = Modifier.testTag("objective-waiting-answer-in-chat"),
+        ) {
+          Text(strings.answerInChat)
+        }
+      }
+      if (onTalk != null) {
+        TextButton(onClick = onTalk, modifier = Modifier.testTag("objective-waiting-talk")) { Text(strings.talk) }
+      }
     }
   }
 }

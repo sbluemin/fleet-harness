@@ -36,7 +36,8 @@ private enum ConversationActivationKey: EnvironmentKey {
   static let defaultValue: UUID? = nil
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
+  /// The verified window of the login's foreground scene; nil outside it.
   var conversationActivation: UUID? {
     get { self[ConversationActivationKey.self] }
     set { self[ConversationActivationKey.self] = newValue }
@@ -1338,10 +1339,12 @@ private struct ConversationRetryBandView: View {
 }
 
 /// What the running turn is doing. Stopping it is the composer's button.
-private struct ConversationWorkingCapsule: View {
+struct ConversationWorkingCapsule: View {
   let name: String
   let step: String?
   let strings: ConversationStrings
+  /// Several participants at once word it themselves.
+  var label: String? = nil
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var pulse: Bool = false
 
@@ -1364,7 +1367,7 @@ private struct ConversationWorkingCapsule: View {
         Text(name).lineLimit(1)
         Text(step).foregroundStyle(FleetPalette.text).lineLimit(1).layoutPriority(1)
       } else {
-        Text(strings.workingLabel(name: name)).lineLimit(1)
+        Text(label ?? strings.workingLabel(name: name)).lineLimit(1)
       }
     }
     .fleetFont(.caption1, weight: .medium)
@@ -1379,7 +1382,7 @@ private struct ConversationWorkingCapsule: View {
 }
 
 /// Hides what would sit on top of, or crowd out, an open `@` or `/` deck.
-private struct DeckHidden<Content: View>: View {
+struct DeckHidden<Content: View>: View {
   @ObservedObject var editor: ReferenceEditorState
   @ViewBuilder let content: () -> Content
 
@@ -1388,7 +1391,7 @@ private struct DeckHidden<Content: View>: View {
 
 /// The visible band of the history: from below the floating title down to the keyboard, with a
 /// short fade so a bubble does not end in a hard line under the title.
-private struct ConversationViewportMask: View {
+struct ConversationViewportMask: View {
   var body: some View {
     VStack(spacing: 0) {
       LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)

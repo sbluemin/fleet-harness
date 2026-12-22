@@ -104,6 +104,7 @@ fun MongleObjectiveAvatarView(
   size: Dp = 24.dp,
   modifier: Modifier = Modifier,
   state: String = MongleSpec.STATE_IDLE,
+  role: String = MongleSpec.ROLE_COMMANDER,
 ) {
   val context = LocalContext.current
   val renderer = remember(context) { MongleSharedRenderer.getInstance(context) }
@@ -112,18 +113,18 @@ fun MongleObjectiveAvatarView(
   val look = remember(renderer, objectiveId, avatarLooks) {
     renderer.spec.resolveObjectiveLook(objectiveId, avatarLooks)
   }
-  val input = remember(look, state, lightBg) {
+  val input = remember(look, role, state, lightBg) {
     MongleAvatarInput(
       baseId = look.base,
       tone = look.tone,
-      role = MongleSpec.ROLE_COMMANDER,
+      role = role,
       state = state,
       activity = null,
       lightBg = lightBg,
     )
   }
 
-  val slotKey = "objective:$objectiveId"
+  val slotKey = "$role:$objectiveId"
   MongleRenderedAvatarBox(
     renderer = renderer,
     slotKey = slotKey,

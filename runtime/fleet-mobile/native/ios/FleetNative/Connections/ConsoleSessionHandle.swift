@@ -55,6 +55,10 @@ enum ConsoleRoute: String, Sendable {
   case objectivePlanRequest = "/api/v1/objectives/plan/request"
   case commanderStart = "/api/v1/objectives/commander/start"
   case commanderSteer = "/api/v1/objectives/commander/steer"
+  case commanderMessage = "/api/v1/objectives/commander/message"
+  case commanderCompact = "/api/v1/objectives/commander/compact"
+  case conversationBroadcast = "/api/v1/objectives/conversation/broadcast"
+  case agentTicket = "/api/v1/agent/ticket"
   case objectiveComplete = "/api/v1/objectives/objective/complete"
   case objectiveHandOff = "/api/v1/objectives/objective/hand-off"
   case objectiveExtend = "/api/v1/objectives/objective/extend"
@@ -179,11 +183,11 @@ final class ConsoleSessionHandle: Sendable {
 
   // Keep the authenticated origin inside this generation. Frame decoding runs
   // off the main actor; invalidation closes an idle receive as well as an upgrade.
-  nonisolated func receiveEvents(ticket: String, onFrame: @Sendable (PinnedEventSocket.Frame) async throws -> Void) async throws {
+  nonisolated func receiveEvents(ticket: String, channel: PinnedEventSocket.Channel = .events, onFrame: @Sendable (PinnedEventSocket.Frame) async throws -> Void) async throws {
     guard lifetime.isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
     guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
-    let socket = try pinned.eventSocket(endpoint: endpoint, ticket: ticket)
+    let socket = try pinned.eventSocket(endpoint: endpoint, ticket: ticket, channel: channel)
     let unregister = await onInvalidate { socket.cancel() }
     defer {
       unregister()
@@ -200,7 +204,7 @@ final class ConsoleSessionHandle: Sendable {
   func post(_ route: ConsoleRoute, body: Data, clientSendId: UUID? = nil) async throws -> ConsoleJSONResponse {
     guard isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full || route == .eventsTicket else { throw ConsoleClientError.monitoringAccessDenied }
-    let sends = route == .message || route == .taskForcePost
+    let sends = [.message, .taskForcePost, .commanderMessage, .conversationBroadcast].contains(route)
     guard sends == (clientSendId != nil) else { throw ConsoleClientError.invalidRequest }
     return try await perform { request in
       try await client.post(endpoint: endpoint, route: route, body: body, clientSendId: clientSendId, request: request)
@@ -331,6 +335,15 @@ final class ConsoleSessionHandle: Sendable {
     guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
     return try await perform { request in
       try await pinned.agentRead(endpoint: endpoint, route: route, request: request)
+    }
+  }
+
+  func agentWrite(_ route: AgentWriteRoute, body: Data) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.agentWrite(endpoint: endpoint, route: route, body: body, request: request)
     }
   }
 

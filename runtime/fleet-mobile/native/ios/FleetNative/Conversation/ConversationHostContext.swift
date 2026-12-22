@@ -139,6 +139,7 @@ final class ConversationHostContext: ObservableObject {
       struct Ask: Decodable {
         struct Settled: Decodable { let outcome: String? }
         let id: String
+        let objectiveId: String?
         let settled: Settled?
       }
       let asks: [Ask]?
@@ -164,6 +165,9 @@ final class ConversationHostContext: ObservableObject {
       timeline.askStates = Dictionary((extras.state.asks ?? []).map { ask in
         (ask.id, ask.settled.map { $0.outcome == "withdrawn" ? "withdrawn" : "answered" } ?? "open")
       }, uniquingKeysWith: { _, last in last })
+      timeline.askObjectives = Dictionary((extras.state.asks ?? []).compactMap { ask in
+        ask.objectiveId.map { (ask.id, $0) }
+      }, uniquingKeysWith: { _, last in last })
     }
     // Another model may run on another CLI.
     if modelBefore != nil, modelBefore != model { recheckCli() }
@@ -172,10 +176,11 @@ final class ConversationHostContext: ObservableObject {
   private struct ConsultBoard: Decodable {
     struct Objective: Decodable {
       struct Consult: Decodable {
-        struct Reply: Decodable { let text: String?; let at: Double }
+        struct Reply: Decodable { let text: String?; let at: Double; let by: ObjectiveActor? }
         let id: String
         let at: Double
         let question: String
+        let missionId: String?
         let reply: Reply?
       }
       let id: String
@@ -201,7 +206,7 @@ final class ConversationHostContext: ObservableObject {
     return board.objectives.flatMap { objective in
       (objective.consultations ?? []).map {
         ConversationConsult(objectiveId: objective.id, objectiveTitle: objective.title, id: $0.id, at: $0.at,
-                            question: $0.question, repliedAt: $0.reply?.at, reply: $0.reply?.text)
+                            question: $0.question, repliedAt: $0.reply?.at, reply: $0.reply?.text, repliedBy: $0.reply?.by, missionId: $0.missionId)
       }
     }
   }

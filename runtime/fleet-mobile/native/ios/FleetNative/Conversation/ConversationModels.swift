@@ -28,11 +28,14 @@ struct ConversationScopeKey: Hashable, Sendable {
   let consoleKey: String
   let accountKey: String
   let commodoreId: String
+  /// A composer other than the one-to-one chat (an objective's goal chat or commander chat) keeps its own draft.
+  let thread: String?
 
-  init(consoleKey: String, accountKey: String, commodoreId: String) {
+  init(consoleKey: String, accountKey: String, commodoreId: String, thread: String? = nil) {
     self.consoleKey = consoleKey
     self.accountKey = accountKey
     self.commodoreId = commodoreId
+    self.thread = thread
   }
 }
 
@@ -74,6 +77,8 @@ struct ConversationWireRunStatus: Decodable, Equatable, Sendable {
   let failedMessage: ConversationWireFailedMessage?
   /// What the running turn is doing now (`CommodoreRunStep`).
   let step: String?
+  /// The session's context window after its last turn.
+  private(set) var context: ConversationContextField? = nil
 
   init(
     phase: String,
@@ -87,6 +92,35 @@ struct ConversationWireRunStatus: Decodable, Equatable, Sendable {
     self.reason = reason
     self.nextWakeAt = nextWakeAt
     self.failedMessage = failedMessage
+  }
+}
+
+/// Never lets an unfamiliar breakdown reject the run status that carries it.
+struct ConversationContextField: Decodable, Equatable, Sendable {
+  let usage: ProfileContextUsage?
+
+  private struct Wire: Decodable {
+    struct Slice: Decodable { let name: String; let tokens: Double }
+    struct Detail: Decodable { let total: Double?; let totalSource: String?; let slices: [Slice]? }
+    let window: Double?
+    let inputTokens: Double?
+    let compactAt: Double?
+    let detail: Detail?
+  }
+
+  init(from decoder: Decoder) throws {
+    guard let wire = try? Wire(from: decoder) else { usage = nil; return }
+    var json: [String: Any] = [:]
+    json["window"] = wire.window
+    json["inputTokens"] = wire.inputTokens
+    json["compactAt"] = wire.compactAt
+    if let detail = wire.detail {
+      var part: [String: Any] = ["slices": (detail.slices ?? []).map { ["name": $0.name, "tokens": $0.tokens] as [String: Any] }]
+      part["total"] = detail.total
+      part["totalSource"] = detail.totalSource
+      json["detail"] = part
+    }
+    usage = ProfileContextUsage(json: json)
   }
 }
 
@@ -413,13 +447,15 @@ struct ConversationTranscriptEntry: Decodable, Equatable, Sendable, Identifiable
   let references: [ConversationMessageReference]?
   let attachments: [ConversationMessageAttachment]?
   let report: ConversationReportBlock?
+  /// The objective whose goal chat this line belongs to.
+  let threadObjectiveId: String?
 
   var id: Int { seq }
 
   private enum CodingKeys: String, CodingKey {
     case seq, at, kind, text, outcome, error, detail, code, retryAt, reason, model, name
     case ok, action, archived, deletedCount, title, alias, to, from, recording, askId, questions, answers
-    case seqs, messageSeq, unrelayed, messageId, objective, references, attachments, report
+    case seqs, messageSeq, unrelayed, messageId, objective, references, attachments, report, threadObjectiveId
     // `read-media` names its stored image `id`; the row identity stays `seq`.
     case mediaId = "id"
   }
@@ -451,6 +487,8 @@ struct ConversationConsult: Equatable, Sendable {
   let repliedAt: Double?
   /// `nil` with `repliedAt` set means the Commodore closed it without advice.
   let reply: String?
+  var repliedBy: ObjectiveActor? = nil
+  var missionId: String? = nil
 }
 
 /// Facts the timeline shows but the transcript does not carry.
@@ -458,6 +496,8 @@ struct ConversationTimelineContext: Equatable, Sendable {
   var consults: [ConversationConsult] = []
   /// Ask ID → `open`, `answered` or `withdrawn`.
   var askStates: [String: String] = [:]
+  /// Ask ID → the objective it was asked about.
+  var askObjectives: [String: String] = [:]
   var clearedAt: Double? = nil
 }
 

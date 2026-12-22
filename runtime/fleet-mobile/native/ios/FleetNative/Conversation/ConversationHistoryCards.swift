@@ -103,6 +103,9 @@ private struct ConversationRecordCard: ViewModifier {
 /// Mail between Commodores, or a Commander's consultation. Collapsed to its first lines.
 struct ConversationRelayCard: View {
   let relay: ConversationRelay
+  /// A line between participants of one objective names both ends itself.
+  var title: String? = nil
+  var portrait: AnyView? = nil
   let time: String
   let avatarBook: [String: MongleLook]
   let strings: ConversationStrings
@@ -132,10 +135,13 @@ struct ConversationRelayCard: View {
     VStack(alignment: .leading, spacing: 8) {
       Button { expanded.toggle() } label: {
         HStack(alignment: .top, spacing: 10) {
-          ConversationReferenceMark(reference: reference, avatarBook: avatarBook, size: 28).accessibilityHidden(true)
+          Group {
+            if let portrait { portrait } else { ConversationReferenceMark(reference: reference, avatarBook: avatarBook, size: 28) }
+          }
+          .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-              Text(strings.relayTitle(relay)).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.text)
+              Text(title ?? strings.relayTitle(relay)).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.text)
                 .lineLimit(expanded ? nil : 1)
               Text(time).fleetFont(.caption2).monospacedDigit().foregroundStyle(FleetPalette.secondary).fixedSize()
             }
@@ -236,6 +242,8 @@ struct ConversationQuestionCard: View {
 /// Images the Commodore looked at during its turn.
 struct ConversationMediaCard: View {
   let commodoreId: String
+  /// Set when a commander or member session looked at them instead.
+  var sessionId: String? = nil
   let items: [ConversationReadMedia]
   let strings: ConversationStrings
   let transport: (any AttachmentTransport)?
@@ -246,9 +254,10 @@ struct ConversationMediaCard: View {
       Label(strings.readMediaTitle(items), systemImage: "eye")
         .fleetFont(.caption1, weight: .medium)
         .foregroundStyle(FleetPalette.secondary)
-      AttachmentMessageStripView(targets: items.map {
+      AttachmentMessageStripView(targets: items.map { item -> AttachmentPreviewTarget in
+        if let sessionId { return .agentMedia(sessionId: sessionId, mediaId: item.id, poster: item.recording) }
         // Each image is kept under its own ID, like a message that holds only itself.
-        .commodore(commodoreId: commodoreId, messageId: $0.id, attachmentId: $0.id, poster: $0.recording)
+        return .commodore(commodoreId: commodoreId, messageId: item.id, attachmentId: item.id, poster: item.recording)
       }, transport: transport, strings: attachmentStrings)
     }
     .frame(maxWidth: .infinity, alignment: .leading)

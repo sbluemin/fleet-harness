@@ -110,6 +110,20 @@ final class PinnedHTTPClient: @unchecked Sendable {
     }
   }
 
+  /// Reaching a resting session or provider OAuth flow may take longer before the server answers.
+  static func timeoutSeconds(for route: ConsoleRoute) -> TimeInterval {
+    switch route {
+    case .quotaAntigravityRefresh, .quotaConnect, .quotaAnthropicBudget,
+         .quotaClaudeStart, .quotaClaudeCancel, .quotaClaudePaste, .quotaClaudeSelect,
+         .quotaCodexStart, .quotaCodexCancel, .quotaCodexSelect, .quotaCodexLogout:
+      return providerActionTimeoutSeconds
+    case .commanderMessage, .conversationBroadcast, .commanderCompact:
+      return attachmentTimeoutSeconds
+    default:
+      return timeoutSeconds
+    }
+  }
+
   static func maxBodyBytes(forArchivePath path: String) -> Int {
     switch path {
     case "/api/v1/objectives/finished",
@@ -257,6 +271,13 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
 
+  func agentWrite(endpoint: ConsoleEndpoint, route: AgentWriteRoute, body: Data, request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    let response = try await performRequest(endpoint: endpoint, method: "POST", path: route.path,
+      includeOrigin: true, body: body, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
   func objectiveFileRead(
     endpoint: ConsoleEndpoint,
     route: ObjectiveFileRoute,
@@ -319,18 +340,9 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
   func post(endpoint: ConsoleEndpoint, route: ConsoleRoute, body: Data, clientSendId: UUID?,
             request: RequestLifetime) async throws -> ConsoleJSONResponse {
-    let timeout: TimeInterval
-    switch route {
-    case .quotaAntigravityRefresh, .quotaConnect, .quotaAnthropicBudget,
-         .quotaClaudeStart, .quotaClaudeCancel, .quotaClaudePaste, .quotaClaudeSelect,
-         .quotaCodexStart, .quotaCodexCancel, .quotaCodexSelect, .quotaCodexLogout:
-      timeout = Self.providerActionTimeoutSeconds
-    default:
-      timeout = Self.timeoutSeconds
-    }
     let response = try await performRequest(endpoint: endpoint, method: "POST", path: route.rawValue,
       includeOrigin: true, body: body, clientSendId: clientSendId, maxBodyBytes: Self.maxBodyBytes(for: route),
-      timeoutSeconds: timeout, request: request)
+      timeoutSeconds: Self.timeoutSeconds(for: route), request: request)
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
@@ -584,6 +596,10 @@ final class PinnedHTTPClient: @unchecked Sendable {
     switch target {
     case .agent(let attachmentId):
       guard Self.isSafeAttachmentIdentifier(attachmentId) else {
+        throw ConsoleClientError.invalidRequest
+      }
+    case .agentMedia(let sessionId, let mediaId, _):
+      guard UUID(uuidString: sessionId) != nil, UUID(uuidString: mediaId) != nil else {
         throw ConsoleClientError.invalidRequest
       }
     case .commodore(let commodoreId, let messageId, let attachmentId, _):

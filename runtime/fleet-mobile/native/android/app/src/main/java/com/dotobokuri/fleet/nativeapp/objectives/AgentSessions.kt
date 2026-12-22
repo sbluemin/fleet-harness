@@ -16,6 +16,12 @@ internal sealed class AgentReadRoute(val path: String) {
   class History(id: UUID) : AgentReadRoute("/api/v1/agent/sessions/$id/chat-history")
 }
 
+/** Only the pinned client can issue an agent session write; session IDs are validated UUIDs. */
+internal sealed class AgentWriteRoute(val path: String) {
+  class ChatAnswer(id: UUID) : AgentWriteRoute("/api/v1/agent/sessions/$id/chat-answer")
+  class ChatStop(id: UUID) : AgentWriteRoute("/api/v1/agent/sessions/$id/chat-stop")
+}
+
 /** One agent session from `GET /api/v1/agent/sessions`. */
 data class AgentSessionSnapshot(
   val sessionId: String,

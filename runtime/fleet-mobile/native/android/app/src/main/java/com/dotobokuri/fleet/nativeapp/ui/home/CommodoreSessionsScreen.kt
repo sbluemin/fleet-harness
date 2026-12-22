@@ -44,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.attention.AttentionCardEntry
 import com.dotobokuri.fleet.nativeapp.attention.AttentionDestination
 import com.dotobokuri.fleet.nativeapp.attention.AttentionRow
@@ -52,9 +54,15 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.objectives.CommanderChatScreen
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveLaunch
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesResponseParser
+import com.dotobokuri.fleet.nativeapp.objectives.description
+import com.dotobokuri.fleet.nativeapp.profile.ProfileJsonParser
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -78,6 +86,7 @@ internal data class CommodoreSessionRow(
   val progress: String?,
   val waiting: Boolean,
   val activityAt: Long,
+  val modelLabel: String? = null,
 )
 
 /** 6272638ac `isRunningObjective`: started, not finished, not waiting for the person's review or handoff. */
@@ -92,9 +101,31 @@ internal fun ObjectiveItem.sessionState(): CommodoreSessionState = when {
   else -> CommodoreSessionState.IDLE
 }
 
-internal fun commodoreSessionRows(objectives: List<ObjectiveItem>, waitingObjectiveIds: Set<String>): List<CommodoreSessionRow> =
+internal fun normalizeSessionModelLabel(
+  objective: ObjectiveItem,
+  launchRoster: List<ProfileModelGroup>,
+  korean: Boolean,
+): String? {
+  val rawModel = objective.commanderModel?.trim()?.takeIf(String::isNotEmpty) ?: return null
+  return ObjectiveLaunch(rawModel, objective.commanderEffort).description(korean, launchRoster)
+}
+
+internal fun commodoreSessionRows(
+  objectives: List<ObjectiveItem>,
+  waitingObjectiveIds: Set<String>,
+  launchRoster: List<ProfileModelGroup> = emptyList(),
+  korean: Boolean = true,
+): List<CommodoreSessionRow> =
   objectives.map {
-    CommodoreSessionRow(it.id, it.title, it.sessionState(), it.progressLabel, it.id in waitingObjectiveIds, it.lastActivityAt)
+    CommodoreSessionRow(
+      objectiveId = it.id,
+      title = it.title,
+      state = it.sessionState(),
+      progress = it.progressLabel,
+      waiting = it.id in waitingObjectiveIds,
+      activityAt = it.lastActivityAt,
+      modelLabel = normalizeSessionModelLabel(it, launchRoster, korean),
+    )
   }.sortedWith(compareBy<CommodoreSessionRow> { it.state.ordinal }.thenByDescending { it.activityAt }.thenBy { it.objectiveId })
 
 /**
@@ -258,20 +289,53 @@ internal fun CommodoreSessionsScreen(
   onTheaters: () -> Unit,
   onBoard: () -> Unit,
   onArchive: () -> Unit,
+  avatarLooks: Map<String, AvatarLook> = emptyMap(),
 ) {
   val palette = rememberHomePalette()
   val labels = remember(korean) { CommodoreSessionsLabels(korean) }
   val bridge = LocalAttentionUiBridge.current
   val entries = LocalCommodoreSessionEntries.current
+  val reducedMotion = rememberReducedMotionEnabled()
   val (load, retry) = rememberCommodoreObjectives(session, commodore.id, korean, refresh = 0)
+  var launchRoster by remember(session.sessionKey) { mutableStateOf<List<ProfileModelGroup>>(emptyList()) }
+  LaunchedEffect(session.sessionKey) {
+    if (!session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL) return@LaunchedEffect
+    val parsed = runCatching {
+      val res = session.readModelRoster("launch")
+      if (res.status in 200..299) {
+        withContext(Dispatchers.Default) { ProfileJsonParser.parseModelRoster(res.body) }
+      } else emptyList()
+    }.getOrDefault(emptyList())
+    if (session.isValid && parsed.isNotEmpty()) launchRoster = parsed
+  }
   val attention = remember(bridge, commodore.id) {
     bridge?.let { commodoreAttentionRows(it.rows, it.panelEntries, commodore.id) }.orEmpty()
   }
   val objectives = (load as? SessionsLoad.Ready)?.objectives
+  val objectivesById = remember(objectives) { objectives.orEmpty().associateBy { it.id } }
+  var activeChatObjectiveId by remember(session.sessionKey, commodore.id) { mutableStateOf<String?>(null) }
+  val activeChatObjective = activeChatObjectiveId?.let { objectivesById[it] }
+  if (activeChatObjective != null) {
+    Dialog(
+      onDismissRequest = { activeChatObjectiveId = null },
+      properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+      CommanderChatScreen(
+        session = session,
+        objective = activeChatObjective,
+        commodoreName = commodore.name,
+        commodore = commodore,
+        avatarLooks = avatarLooks,
+        korean = korean,
+        reducedMotion = reducedMotion,
+        onBack = { activeChatObjectiveId = null },
+      )
+    }
+  }
   val waiting = attention.mapNotNullTo(HashSet()) { row ->
     row.objectiveId().takeIf { row.destination is AttentionDestination.Commander }
   }
-  val rows = objectives?.let { commodoreSessionRows(it, waiting) }.orEmpty()
+  val rows = objectives?.let { commodoreSessionRows(it, waiting, launchRoster, korean) }.orEmpty()
   val listed = rows.mapTo(HashSet()) { it.objectiveId }
   // As on the web, an objective already in the list carries its own mark rather than a second row.
   // Attention never waits for the board: with no rows it is the whole band.
@@ -298,7 +362,9 @@ internal fun CommodoreSessionsScreen(
       if (entries?.openAttention?.invoke(row) == true) onRequest(OwnerConversationRequest())
     },
     onOpenSession = { row ->
-      if (entries?.openSession?.invoke(commodore.id, row.objectiveId) == true) {
+      if (row.objectiveId in objectivesById) {
+        activeChatObjectiveId = row.objectiveId
+      } else if (entries?.openSession?.invoke(commodore.id, row.objectiveId) == true) {
         onRequest(OwnerConversationRequest())
       } else {
         onRequest(OwnerConversationRequest(objectiveId = row.objectiveId))
@@ -409,10 +475,12 @@ private fun SessionRowsCard(palette: HomePalette, labels: CommodoreSessionsLabel
     rows.forEachIndexed { index, row ->
       if (index > 0) CardDivider(palette)
       val waiting = row.waiting && row.state != CommodoreSessionState.DONE
+      val stateLabel = if (waiting) labels.waiting else labels.state(row.state)
+      val detailText = listOfNotNull(stateLabel, row.modelLabel?.takeIf(String::isNotBlank)).joinToString(" · ")
       SessionLine(
         palette = palette,
         title = row.title,
-        detail = if (waiting) labels.waiting else labels.state(row.state),
+        detail = detailText,
         detailColor = when {
           waiting || row.state == CommodoreSessionState.REVIEW -> palette.statusWaiting
           row.state == CommodoreSessionState.RUNNING -> palette.statusLive

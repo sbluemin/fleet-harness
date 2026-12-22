@@ -65,6 +65,14 @@
 		A5FB00000000000000000001 /* ConversationHostContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FB00000000000000000001 /* ConversationHostContext.swift */; };
 		A5FB00000000000000000002 /* ConversationHistoryCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FB00000000000000000002 /* ConversationHistoryCards.swift */; };
 		A5FB00000000000000000003 /* ConversationDecisionBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FB00000000000000000003 /* ConversationDecisionBar.swift */; };
+		A5FC00000000000000000001 /* CommanderChatStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC00000000000000000001 /* CommanderChatStrings.swift */; };
+		A5FC00000000000000000002 /* CommanderChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC00000000000000000002 /* CommanderChatModels.swift */; };
+		A5FC00000000000000000003 /* CommanderChatSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC00000000000000000003 /* CommanderChatSession.swift */; };
+		A5FC00000000000000000004 /* CommanderConversationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC00000000000000000004 /* CommanderConversationStore.swift */; };
+		A5FC00000000000000000005 /* CommanderConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC00000000000000000005 /* CommanderConversationView.swift */; };
+		A5FC00000000000000000006 /* CommanderComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC00000000000000000006 /* CommanderComposerView.swift */; };
+		A5FC00000000000000000007 /* CommanderAskCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC00000000000000000007 /* CommanderAskCard.swift */; };
+		A5FC00000000000000000008 /* ConversationHeaderContextBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC00000000000000000008 /* ConversationHeaderContextBadge.swift */; };
 		A5FA00000000000000000001 /* ReferenceComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA00000000000000000001 /* ReferenceComposer.swift */; };
 		A5FA00000000000000000000 /* ComposerDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA00000000000000000000 /* ComposerDocument.swift */; };
 		A60000000000000000000004 /* ConversationLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000004 /* ConversationLocalization.swift */; };
@@ -77,6 +85,9 @@
 		EA0000000000000000000001 /* DevicePresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB0000000000000000000001 /* DevicePresence.swift */; };
 		A80000000000000000000006 /* AgentSessionReads.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000006 /* AgentSessionReads.swift */; };
 		A8000000000000000000000F /* ObjectiveWaiting.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8000000000000000000000F /* ObjectiveWaiting.swift */; };
+		A5FC00000000000000000009 /* ObjectiveConversationProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC00000000000000000009 /* ObjectiveConversationProjection.swift */; };
+		A5FC0000000000000000000A /* ObjectiveConversationDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC0000000000000000000A /* ObjectiveConversationDock.swift */; };
+		A5FC0000000000000000000B /* ObjectiveContextCompaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC0000000000000000000B /* ObjectiveContextCompaction.swift */; };
 		A70000000000000000000001 /* ObjectiveModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000001 /* ObjectiveModels.swift */; };
 		A70000000000000000000002 /* ObjectiveStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000002 /* ObjectiveStrings.swift */; };
 		A76FAD44B1C997400AC00003 /* PhoneObjectiveHandoffBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B76FAD44B1C997400AC00003 /* PhoneObjectiveHandoffBanner.swift */; };
@@ -176,6 +187,7 @@
 		ABBCD4217FF7553E6774AD47 /* CommodoreLookSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D80A25EB822CCC4999C5B2C /* CommodoreLookSheet.swift */; };
 		23869953BBEE6EDD67673825 /* CommodoreSessionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B1C245412D1B7727380B59C /* CommodoreSessionsView.swift */; };
 		2EA566DCBB5FD6A0B71481AD /* CommodoreDetailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30338484A5019BA4B201F9E1 /* CommodoreDetailTests.swift */; };
+		A5FC0000000000000000000C /* CommanderChatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FC0000000000000000000C /* CommanderChatTests.swift */; };
 		2500767BB64A2761E9E805B8 /* CommodoreMapPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8164C3A45E7B8D9A4BB5308E /* CommodoreMapPanel.swift */; };
 		DFDC2304DDBB70F671025C8A /* CommodoreMapStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A8ED4C2BAFA05797F156663 /* CommodoreMapStage.swift */; };
 		CBAD422526D1F525D90FA363 /* CommodoreMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A076CB88049CC671D8B4E3A3 /* CommodoreMapView.swift */; };
@@ -266,6 +278,14 @@
 		B5FB00000000000000000001 /* ConversationHostContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationHostContext.swift; sourceTree = "<group>"; };
 		B5FB00000000000000000002 /* ConversationHistoryCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationHistoryCards.swift; sourceTree = "<group>"; };
 		B5FB00000000000000000003 /* ConversationDecisionBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationDecisionBar.swift; sourceTree = "<group>"; };
+		B5FC00000000000000000001 /* CommanderChatStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatStrings.swift; sourceTree = "<group>"; };
+		B5FC00000000000000000002 /* CommanderChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatModels.swift; sourceTree = "<group>"; };
+		B5FC00000000000000000003 /* CommanderChatSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatSession.swift; sourceTree = "<group>"; };
+		B5FC00000000000000000004 /* CommanderConversationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderConversationStore.swift; sourceTree = "<group>"; };
+		B5FC00000000000000000005 /* CommanderConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderConversationView.swift; sourceTree = "<group>"; };
+		B5FC00000000000000000006 /* CommanderComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderComposerView.swift; sourceTree = "<group>"; };
+		B5FC00000000000000000007 /* CommanderAskCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderAskCard.swift; sourceTree = "<group>"; };
+		B5FC00000000000000000008 /* ConversationHeaderContextBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationHeaderContextBadge.swift; sourceTree = "<group>"; };
 		B5FA00000000000000000001 /* ReferenceComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReferenceComposer.swift; sourceTree = "<group>"; };
 		B5FA00000000000000000000 /* ComposerDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerDocument.swift; sourceTree = "<group>"; };
 		B60000000000000000000004 /* ConversationLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationLocalization.swift; sourceTree = "<group>"; };
@@ -278,6 +298,9 @@
 		EB0000000000000000000001 /* DevicePresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePresence.swift; sourceTree = "<group>"; };
 		B80000000000000000000006 /* AgentSessionReads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSessionReads.swift; sourceTree = "<group>"; };
 		B8000000000000000000000F /* ObjectiveWaiting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveWaiting.swift; sourceTree = "<group>"; };
+		B5FC00000000000000000009 /* ObjectiveConversationProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveConversationProjection.swift; sourceTree = "<group>"; };
+		B5FC0000000000000000000A /* ObjectiveConversationDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveConversationDock.swift; sourceTree = "<group>"; };
+		B5FC0000000000000000000B /* ObjectiveContextCompaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveContextCompaction.swift; sourceTree = "<group>"; };
 		B70000000000000000000001 /* ObjectiveModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveModels.swift; sourceTree = "<group>"; };
 		B70000000000000000000002 /* ObjectiveStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveStrings.swift; sourceTree = "<group>"; };
 		B76FAD44B1C997400AC00003 /* PhoneObjectiveHandoffBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneObjectiveHandoffBanner.swift; sourceTree = "<group>"; };
@@ -377,6 +400,7 @@
 		6D80A25EB822CCC4999C5B2C /* CommodoreLookSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreLookSheet.swift"; sourceTree = "<group>"; };
 		8B1C245412D1B7727380B59C /* CommodoreSessionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreSessionsView.swift"; sourceTree = "<group>"; };
 		30338484A5019BA4B201F9E1 /* CommodoreDetailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreDetailTests.swift; sourceTree = "<group>"; };
+		B5FC0000000000000000000C /* CommanderChatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommanderChatTests.swift; sourceTree = "<group>"; };
 		8164C3A45E7B8D9A4BB5308E /* CommodoreMapPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreMapPanel.swift"; sourceTree = "<group>"; };
 		8A8ED4C2BAFA05797F156663 /* CommodoreMapStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreMapStage.swift"; sourceTree = "<group>"; };
 		A076CB88049CC671D8B4E3A3 /* CommodoreMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreMapView.swift"; sourceTree = "<group>"; };
@@ -519,6 +543,9 @@
 				B70000000000000000000001 /* ObjectiveModels.swift */,
 				B80000000000000000000006 /* AgentSessionReads.swift */,
 				B8000000000000000000000F /* ObjectiveWaiting.swift */,
+				B5FC00000000000000000009 /* ObjectiveConversationProjection.swift */,
+				B5FC0000000000000000000A /* ObjectiveConversationDock.swift */,
+				B5FC0000000000000000000B /* ObjectiveContextCompaction.swift */,
 				B70000000000000000000002 /* ObjectiveStrings.swift */,
 				B76FAD44B1C997400AC00003 /* PhoneObjectiveHandoffBanner.swift */,
 				B76FAD44B1C997400AC00002 /* PhoneObjectiveHandoffStore.swift */,
@@ -585,6 +612,7 @@
 				B50000000000000000000008 /* HomeNavigationTests.swift */,
 				48B5AB53142AC1F52B119252 /* CommodoreSessionsTests.swift */,
 				30338484A5019BA4B201F9E1 /* CommodoreDetailTests.swift */,
+				B5FC0000000000000000000C /* CommanderChatTests.swift */,
 				B50000000000000000000009 /* HomeObjectivesTests.swift */,
 				0E1A00000000000000000013 /* OpenUIMessageTests.swift */,
 				0E1A00000000000000000022 /* parity.json */,
@@ -691,6 +719,14 @@
 				B5FB00000000000000000001 /* ConversationHostContext.swift */,
 				B5FB00000000000000000002 /* ConversationHistoryCards.swift */,
 				B5FB00000000000000000003 /* ConversationDecisionBar.swift */,
+				B5FC00000000000000000001 /* CommanderChatStrings.swift */,
+				B5FC00000000000000000002 /* CommanderChatModels.swift */,
+				B5FC00000000000000000003 /* CommanderChatSession.swift */,
+				B5FC00000000000000000004 /* CommanderConversationStore.swift */,
+				B5FC00000000000000000005 /* CommanderConversationView.swift */,
+				B5FC00000000000000000006 /* CommanderComposerView.swift */,
+				B5FC00000000000000000007 /* CommanderAskCard.swift */,
+				B5FC00000000000000000008 /* ConversationHeaderContextBadge.swift */,
 				B5FA00000000000000000001 /* ReferenceComposer.swift */,
 				B5FA00000000000000000000 /* ComposerDocument.swift */,
 				B60000000000000000000004 /* ConversationLocalization.swift */,
@@ -951,6 +987,14 @@
 				A5FB00000000000000000001 /* ConversationHostContext.swift in Sources */,
 				A5FB00000000000000000002 /* ConversationHistoryCards.swift in Sources */,
 				A5FB00000000000000000003 /* ConversationDecisionBar.swift in Sources */,
+				A5FC00000000000000000001 /* CommanderChatStrings.swift in Sources */,
+				A5FC00000000000000000002 /* CommanderChatModels.swift in Sources */,
+				A5FC00000000000000000003 /* CommanderChatSession.swift in Sources */,
+				A5FC00000000000000000004 /* CommanderConversationStore.swift in Sources */,
+				A5FC00000000000000000005 /* CommanderConversationView.swift in Sources */,
+				A5FC00000000000000000006 /* CommanderComposerView.swift in Sources */,
+				A5FC00000000000000000007 /* CommanderAskCard.swift in Sources */,
+				A5FC00000000000000000008 /* ConversationHeaderContextBadge.swift in Sources */,
 				A5FA00000000000000000001 /* ReferenceComposer.swift in Sources */,
 				A5FA00000000000000000000 /* ComposerDocument.swift in Sources */,
 				A60000000000000000000004 /* ConversationLocalization.swift in Sources */,
@@ -1007,6 +1051,9 @@
 				A70000000000000000000001 /* ObjectiveModels.swift in Sources */,
 				A80000000000000000000006 /* AgentSessionReads.swift in Sources */,
 				A8000000000000000000000F /* ObjectiveWaiting.swift in Sources */,
+				A5FC00000000000000000009 /* ObjectiveConversationProjection.swift in Sources */,
+				A5FC0000000000000000000A /* ObjectiveConversationDock.swift in Sources */,
+				A5FC0000000000000000000B /* ObjectiveContextCompaction.swift in Sources */,
 				A70000000000000000000002 /* ObjectiveStrings.swift in Sources */,
 				A76FAD44B1C997400AC00003 /* PhoneObjectiveHandoffBanner.swift in Sources */,
 				A76FAD44B1C997400AC00002 /* PhoneObjectiveHandoffStore.swift in Sources */,
@@ -1055,6 +1102,7 @@
 				A50000000000000000000008 /* HomeNavigationTests.swift in Sources */,
 				5A30275F40423E4D9C4EA942 /* CommodoreSessionsTests.swift in Sources */,
 				2EA566DCBB5FD6A0B71481AD /* CommodoreDetailTests.swift in Sources */,
+				A5FC0000000000000000000C /* CommanderChatTests.swift in Sources */,
 				A50000000000000000000009 /* HomeObjectivesTests.swift in Sources */,
 				0E1A00000000000000000003 /* OpenUIMessageTests.swift in Sources */,
 				F8231AD0BDA282AB4F9F841A /* AttentionSessionBridgeTests.swift in Sources */,

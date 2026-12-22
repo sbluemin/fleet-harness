@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
@@ -79,7 +80,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
+import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
 
 // ── Detail Screen ───────────────────────────────────────────────────────────
 
@@ -94,6 +98,7 @@ private enum class DetailConfirmKind {
   ARCHIVE,
   RETURN_HOLD,
   DISCARD_FOLLOWUP,
+  COMPACT,
 }
 
 private enum class DetailInputKind {
@@ -131,6 +136,9 @@ internal fun ObjectiveDetailScreen(
   reviewHeader: (@Composable () -> Unit)? = null,
   onSubmission: ((ReviewSubmission) -> Unit)? = null,
   onOpenRelated: ((String) -> Unit)? = null,
+  avatarLooks: Map<String, AvatarLook> = emptyMap(),
+  commodores: List<CommodoreItem> = emptyList(),
+  activeObjectives: List<HomeActiveObjectiveItem> = emptyList(),
 ) {
   val foundObjective = (resolution as? ObjectiveDetailResolution.Found)?.objective
   val fileTransport = readSession ?: session ?: waitingSession
@@ -172,6 +180,9 @@ internal fun ObjectiveDetailScreen(
   var pendingDiscardFollowup by remember(sessionKey, foundObjective?.id) { mutableStateOf<ObjectiveFollowupCandidate?>(null) }
   var activeInputDialog by remember(sessionKey, foundObjective?.id) { mutableStateOf<DetailInputKind?>(null) }
   var activeViewerTarget by remember(sessionKey, foundObjective?.id) { mutableStateOf<ObjectiveViewerTarget?>(null) }
+  var commanderChatOpen by rememberSaveable(sessionKey, foundObjective?.id) { mutableStateOf(false) }
+  var commanderChatTargetMemberId by rememberSaveable(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
+  var isCompacting by remember(sessionKey, foundObjective?.id) { mutableStateOf(false) }
   var sharedReloadTick by remember(sessionKey, foundObjective?.id) { mutableIntStateOf(0) }
   var sharedFolderState by remember(sessionKey, foundObjective?.id) { mutableStateOf<SharedFolderUiState>(SharedFolderUiState.Loading) }
   val coroutineScope = rememberCoroutineScope()
@@ -264,6 +275,31 @@ internal fun ObjectiveDetailScreen(
     }
   }
 
+  val openCommanderChat: (String?) -> Unit = { targetMemberId ->
+    if (foundObjective != null && fileTransport != null) {
+      commanderChatTargetMemberId = targetMemberId
+      commanderChatOpen = true
+    }
+  }
+
+  if (commanderChatOpen && foundObjective != null && fileTransport != null) {
+    val ownerCommodore = remember(commodores, foundObjective.commodoreId) {
+      commodores.firstOrNull { it.id == foundObjective.commodoreId }
+    }
+    CommanderChatScreen(
+      session = fileTransport,
+      objective = foundObjective,
+      commodoreName = commodoreName,
+      commodore = ownerCommodore,
+      avatarLooks = avatarLooks,
+      korean = strings.isKorean,
+      reducedMotion = reducedMotion,
+      initialTargetMemberId = commanderChatTargetMemberId,
+      onBack = { commanderChatOpen = false },
+    )
+    return
+  }
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     topBar = reviewHeader ?: {
@@ -291,6 +327,16 @@ internal fun ObjectiveDetailScreen(
         },
         actions = {
           if (resolution is ObjectiveDetailResolution.Found) {
+            if (fileTransport != null && !resolution.objective.archived) {
+              IconButton(
+                onClick = { openCommanderChat(null) },
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.ChatBubbleOutline,
+                  contentDescription = if (strings.isKorean) "지휘관 대화" else "Commander chat",
+                )
+              }
+            }
             IconButton(
               onClick = {
                 sharedReloadTick += 1
@@ -394,6 +440,26 @@ internal fun ObjectiveDetailScreen(
                         },
                       )
                     }
+                    val compactable = foundObjective.compactableSessionCount()
+                    DropdownMenuItem(
+                      text = {
+                        Column {
+                          Text(if (strings.isKorean) "컨텍스트 압축" else "Compact context")
+                          if (compactable == 0) {
+                            Text(
+                              text = if (strings.isKorean) "압축할 세션이 없어요" else "No sessions to compact",
+                              style = MaterialTheme.typography.labelSmall,
+                              color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                          }
+                        }
+                      },
+                      enabled = compactable > 0 && !isCompacting && !isMutating,
+                      onClick = {
+                        overflowMenuOpen = false
+                        pendingConfirm = DetailConfirmKind.COMPACT
+                      },
+                    )
                   }
                   if (canArchive) {
                     DropdownMenuItem(
@@ -411,8 +477,20 @@ internal fun ObjectiveDetailScreen(
         },
       )
     },
-    // Reserved for content anchored below the objective detail.
-    bottomBar = {},
+    // B-16 bottom follow-up composer & collapsible goal chat drawer (never auto-opened on entry).
+    bottomBar = {
+      if (foundObjective != null && session != null && !foundObjective.archived && reviewHeader == null) {
+        ObjectiveDetailBottomConversationDock(
+          session = session,
+          objective = foundObjective,
+          commodoreName = commodoreName,
+          commodores = commodores,
+          activeObjectives = activeObjectives,
+          avatarLooks = avatarLooks,
+          korean = strings.isKorean,
+        )
+      }
+    },
   ) { innerPadding ->
     when (resolution) {
       ObjectiveDetailResolution.None,
@@ -532,9 +610,17 @@ internal fun ObjectiveDetailScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp),
           ) {
             item(key = "hero") {
-              // Who is waiting and what they asked, read-only; talking goes to the owning commodore.
+              // Who is waiting and what they asked, read-only; talking goes to the commander chat or owning commodore.
               if (waitingSession != null && !objective.archived) {
-                ObjectiveWaitingInfo(waitingSession, objective, strings.isKorean, onTalkToCommodore)
+                ObjectiveWaitingInfo(
+                  session = waitingSession,
+                  objective = objective,
+                  korean = strings.isKorean,
+                  onTalk = onTalkToCommodore,
+                  onAnswerInChat = { sessionId, isCommander ->
+                    openCommanderChat(if (isCommander) null else sessionId)
+                  },
+                )
               }
               DetailHeroHeader(
                 objective = objective,
@@ -604,6 +690,7 @@ internal fun ObjectiveDetailScreen(
                   isMutating = isMutating,
                   strings = strings,
                   busy = busy,
+                  onCommanderChat = if (fileTransport != null && !objective.archived) ({ openCommanderChat(null) }) else null,
                   onCommence = { pendingConfirm = DetailConfirmKind.COMMENCE },
                   onSteer = { activeInputDialog = DetailInputKind.STEER },
                   onPlan = { activeInputDialog = DetailInputKind.PLAN },
@@ -668,6 +755,8 @@ internal fun ObjectiveDetailScreen(
                       boardController!!.changeRoster(session!!, objective.selectionKey, RosterChange.CancelNext(memberId))
                     }
                   },
+                  avatarLooks = avatarLooks,
+                  onChat = if (fileTransport != null && !objective.archived) openCommanderChat else null,
                 )
               }
             }
@@ -952,6 +1041,16 @@ internal fun ObjectiveDetailScreen(
         strings.followupDiscardAction,
         true,
       )
+      DetailConfirmKind.COMPACT -> {
+        val count = foundObjective.compactableSessionCount()
+        Quad(
+          if (strings.isKorean) "컨텍스트를 압축할까요?" else "Compact context?",
+          if (strings.isKorean) "지휘관과 구성원 세션 ${count}곳에 /compact를 보냅니다. 이전 대화는 요약된 형태로만 이어져요."
+          else "Send /compact to $count sessions (commander and members). Earlier messages will continue only in summarized form.",
+          if (strings.isKorean) "압축" else "Compact",
+          false,
+        )
+      }
     }
     val openFollowups = remember(foundObjective.id, foundObjective.followups) {
       foundObjective.followups.filter { it.state == "open" }
@@ -1069,6 +1168,31 @@ internal fun ObjectiveDetailScreen(
                       candidateId = candidate.id,
                     )
                     if (candidate.id in picks.selected) picks = picks.toggle(candidate)
+                  }
+                }
+              }
+              DetailConfirmKind.COMPACT -> {
+                if (canMutate && !isCompacting) {
+                  pendingConfirm = null
+                  isCompacting = true
+                  actionError = null
+                  actionNotice = null
+                  coroutineScope.launch {
+                    try {
+                      val result = CommanderChatApi.compact(
+                        session = session!!,
+                        objectiveId = foundObjective.id,
+                        language = strings.languageCode,
+                      )
+                      val summary = CommanderChatProtocol.formatCompactResult(result, strings.isKorean)
+                      if (result.requested == 0) actionError = summary else actionNotice = summary
+                    } catch (e: CancellationException) {
+                      throw e
+                    } catch (e: Throwable) {
+                      actionError = e.toCommanderChatError(strings.isKorean, CommanderChatFallbackError.COMPACT)
+                    } finally {
+                      isCompacting = false
+                    }
                   }
                 }
               }
@@ -1700,6 +1824,7 @@ private fun DetailActionBar(
   isMutating: Boolean,
   strings: ObjectivesStrings,
   busy: Boolean,
+  onCommanderChat: (() -> Unit)? = null,
   onCommence: () -> Unit,
   onSteer: () -> Unit,
   onPlan: () -> Unit,
@@ -1717,6 +1842,13 @@ private fun DetailActionBar(
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      if (onCommanderChat != null) {
+        DetailActionButton(
+          label = if (strings.isKorean) "지휘관 대화" else "Commander chat",
+          enabled = !isMutating,
+          onClick = onCommanderChat,
+        )
+      }
       if (!objective.isDone) {
         if (!objective.awaitingReview) {
           DetailActionButton(
