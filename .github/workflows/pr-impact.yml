@@ -3,7 +3,8 @@ name: PR Impact
 on:
   pull_request:
     branches: [canary]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    # An edited run with a skipped job can hide the last successful check from branch protection.
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
 

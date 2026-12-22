@@ -27,7 +27,7 @@ jobs:
               return;
             }
 
-            const guide = "이 저장소의 모든 PR은 `canary` 브랜치를 대상으로 해야 합니다. base를 `canary`로 변경하거나 새 PR을 제출해 주세요.";
+            const guide = "PR 대상을 `canary`로 변경하거나 `canary`에 새 PR을 제출해 주세요. 필수 검사가 시작되지 않으면 PR을 닫았다가 다시 열거나 새 커밋을 푸시해 주세요.";
             // 공개 저장소의 fork PR에는 읽기 전용 토큰이 발급됩니다.
             if (pr.head.repo?.id !== pr.base.repo.id) {
               core.setFailed(guide);
