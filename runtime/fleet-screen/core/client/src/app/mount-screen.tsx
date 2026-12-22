@@ -43,8 +43,7 @@ import { notifyDesktopShellSlotsChanged } from "../integration/desktop-shell.js"
 import { bindDesktopShellUpdateSlot } from "../integration/desktop-shell-update.js";
 import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } from "../integration/feature-registry.js";
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
-import { takeAdmiralDraft } from "../../../../features/admiral/client/admiral-planning-handoff.js";
-import { openAdmiralConversation, openAdmiralPlanning } from "../../../../features/admiral/client/admiral-state.js";
+import { openAdmiralConversation } from "../../../../features/admiral/client/admiral-state.js";
 import { markCompanionEntryGuideSeen } from "../runtime/companion-entry-guide.js";
 import { syncSelectedCommodoreInConsole, syncSelectedObjectiveInConsole } from "../integration/world-bridge.js";
 import { suspendTheWorld, unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
@@ -880,8 +879,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
         suspendTheWorld();
         closeCommandBoard();
         closeStageView();
-        if (!screen.planning) openAdmiralConversation();
-        else if (openAdmiralPlanning() && targetConnectionId) takeAdmiralDraft(targetConnectionId, screen.planning);
+        openAdmiralConversation();
         return;
       }
       if (screen?.surface === "models") {

@@ -1542,18 +1542,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.selectCommodore(target);
     expect(chats).toHaveLength(1);
 
-    // Planning opens only in the main window. The chat keeps its draft alive until that window has taken it.
-    const planning = { connectionId: "home-1", surface: "admiral", planning: "1-2-3-4" } as const;
-    const shown = showMain.mock.calls.length;
-    await controller.openMainWindow(planning);
-    expect(showMain).toHaveBeenCalledTimes(shown);
-    controller.selectCommodore({ commodoreId: null, admiral: true, connectionId: "home-1" });
-    await controller.openMainWindow(planning);
-    expect(showMain).toHaveBeenLastCalledWith(undefined, undefined, "home-1", { surface: "admiral", planning: "1-2-3-4" });
-    controller.setMainWindowVisible(true);
-    expect(chats).toHaveLength(1);
-    expect(chats[0]!.win.isDestroyed()).toBe(false);
-
     // P3 Korean tray menu labels.
     const koTrayTemplates: unknown[] = [];
     configureTray(
@@ -2296,9 +2284,6 @@ describe("companion.openMainWindow argument validation", () => {
     expect(validate({ surface: "models" })).toEqual({ surface: "models" });
     expect(validate({ connectionId: "home", surface: "admiral" })).toEqual({ connectionId: "home", surface: "admiral" });
     expect(validate({ surface: "admiral", section: "pool" })).toBeNull();
-    expect(validate({ connectionId: "home", surface: "admiral", planning: "1-2-3-4" })).toEqual({ connectionId: "home", surface: "admiral", planning: "1-2-3-4" });
-    expect(validate({ connectionId: "home", surface: "models", planning: "1-2-3-4" })).toBeNull();
-    expect(validate({ connectionId: "home", surface: "admiral", planning: "a draft" })).toBeNull();
     expect(validate({ commodoreId: "comm-1", objectiveId: "obj-42" })).toEqual({ commodoreId: "comm-1", objectiveId: "obj-42" });
   });
 

@@ -1642,7 +1642,7 @@ export function openAdmiralConversation(options?: { readonly focusComposer?: boo
   return opened;
 }
 
-/** 콘솔 본 창에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드와 컴패니언도 이 길로 온다. */
+/** 콘솔 본 창에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드도 이 길로 온다. */
 export function openAdmiralPlanning(): boolean {
   void enterAdmiralPlanning();
   return openAdmiralConversation({ focusComposer: true });

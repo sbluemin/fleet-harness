@@ -155,8 +155,6 @@ export interface CompanionAdmiralChatProps {
   readonly onSelect: (id: string, label: string | null) => void;
   readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
   readonly onOpenTaskforce?: (taskforceId: string) => void;
-  /** 입안 무대는 콘솔 본 창에만 있다. 본 창을 열고 쓰던 초안을 넘긴다. */
-  readonly onOpenPlanning?: (() => void) | undefined;
   readonly askNonce: number;
 }
 
@@ -167,7 +165,6 @@ function CompanionAdmiralStageContent({
   onSelect,
   onOpenObjective,
   onOpenTaskforce,
-  onOpenPlanning,
   askNonce,
 }: CompanionAdmiralChatProps & { readonly enabled: boolean }) {
   const snap = useAdmiralSnapshot();
@@ -212,8 +209,7 @@ function CompanionAdmiralStageContent({
       onOpenObjective(objectiveId, commodoreId);
     },
     ...(onOpenTaskforce ? { openTaskforce: onOpenTaskforce } : {}),
-    ...(onOpenPlanning ? { openPlanning: onOpenPlanning } : {}),
-  }), [onSelect, onOpenObjective, onOpenTaskforce, onOpenPlanning, snap.state?.delegations]);
+  }), [onSelect, onOpenObjective, onOpenTaskforce, snap.state?.delegations]);
 
   return (
     <AdmiralNavigationContext.Provider value={navOverrides}>

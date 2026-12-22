@@ -2221,7 +2221,7 @@ async function boot(): Promise<void> {
               ...(commodoreId ? { commodoreId } : {}),
               ...(objectiveId ? { objectiveId } : {}),
               ...(askId ? { askId } : {}),
-              ...(screen ? { surface: screen.surface, ...(screen.section ? { section: screen.section } : {}), ...(screen.planning ? { planning: screen.planning } : {}) } : {}),
+              ...(screen ? { surface: screen.surface, ...(screen.section ? { section: screen.section } : {}) } : {}),
             }
           : null;
         if (payload) {

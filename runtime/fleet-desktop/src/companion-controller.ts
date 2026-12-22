@@ -162,7 +162,7 @@ export interface CompanionControllerDeps {
     commodoreId?: string,
     objectiveId?: string,
     connectionId?: string,
-    screen?: { readonly surface: CompanionMainWindowSurface; readonly section?: CompanionModelsSection; readonly planning?: string },
+    screen?: { readonly surface: CompanionMainWindowSurface; readonly section?: CompanionModelsSection },
     askId?: string,
   ) => void | Promise<unknown>;
   readonly getMainWindowBounds?: () => CompanionBounds | null;
@@ -2134,18 +2134,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         ? {
             surface: input.surface,
             ...(input.section !== undefined ? { section: input.section } : {}),
-            ...(input.planning !== undefined ? { planning: input.planning } : {}),
           }
         : undefined;
       if (input?.askId) {
         if (!targetConnectionId || targetConnectionId !== selectedConnectionId
           || !input.commodoreId || input.commodoreId !== selectedCommodoreId || !chatOpen) return { ok: true };
         // 콘솔에서 질문을 열고 편집 내역을 받을 때까지 원본 채널이 살아 있어야 한다.
-        retainDraftWindow = true;
-      }
-      if (input?.planning) {
-        if (!chatOpen || !selectedAdmiral || targetConnectionId !== (selectedConnectionId ?? homeConnectionId)) return { ok: true };
-        // 본 창이 글과 첨부를 받을 때까지 쓰던 창이 살아 있어야 한다. 받지 못하면 초안은 그 창에 남는다.
         retainDraftWindow = true;
       }
       const showCall = input?.askId && targetConnectionId

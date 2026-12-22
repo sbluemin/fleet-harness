@@ -16,7 +16,7 @@ export interface AdmiralNavigationOverrides {
   readonly openCommodore?: ((commodoreId: string, options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined }) => void) | undefined;
   readonly openObjective?: ((objectiveId: string, commodoreId?: string | null) => void) | undefined;
   readonly openTaskforce?: ((taskforceId: string) => void) | undefined;
-  /** 이 자리에서는 입안 무대를 열지 않고 콘솔 본 창에 넘긴다. 받는 쪽이 글과 첨부를 넣은 뒤에만 여기 초안을 비운다. */
+  /** 더 월드처럼 입안 무대를 열지 않는 자리에서 콘솔의 작전 입안으로 넘긴다. 없으면 그 자리에서 무대를 연다. */
   readonly openPlanning?: (() => void) | undefined;
   readonly activityPanel?: AdmiralActivityHostControls | undefined;
 }

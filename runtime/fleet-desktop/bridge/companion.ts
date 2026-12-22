@@ -192,8 +192,6 @@ export interface CompanionOpenMainWindowInput {
   readonly surface?: CompanionMainWindowSurface;
   /** 모델 페이지의 탭. */
   readonly section?: CompanionModelsSection;
-  /** 제독 화면에서 작전 입안을 연다. 채팅 창이 내놓은 초안의 번호이며, 글과 첨부는 이 다리를 지나지 않는다. */
-  readonly planning?: string;
 }
 
 /** `companion.focusCommodore` 페이로드 — 메인 창이 열면서 고를 서버·사령관·목표, 또는 세울 화면. */
@@ -204,7 +202,6 @@ export interface CompanionFocusTarget {
   readonly askId?: string;
   readonly surface?: CompanionMainWindowSurface;
   readonly section?: CompanionModelsSection;
-  readonly planning?: string;
 }
 
 export type CompanionLayoutCommand = "gather-to-edge" | "reset-positions";
@@ -623,8 +620,6 @@ function validateSetShortcutArgs(raw: unknown): CompanionSetShortcutInput | null
   };
 }
 
-const PLANNING_OFFER_ID = /^\d{1,10}(?:-\d{1,10}){3}$/;
-
 function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput | null {
   if (raw === undefined) return {};
   if (!isPlainRecord(raw)) return null;
@@ -636,7 +631,6 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
   let askId: string | undefined;
   let surface: CompanionMainWindowSurface | undefined;
   let section: CompanionModelsSection | undefined;
-  let planning: string | undefined;
   for (const key of keys) {
     if (key === "connectionId") {
       if (raw.connectionId === undefined) continue;
@@ -661,15 +655,11 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
       if (raw.section === undefined) continue;
       if (raw.section !== "pool" && raw.section !== "providers") return null;
       section = raw.section;
-    } else if (key === "planning") {
-      if (typeof raw.planning !== "string" || !PLANNING_OFFER_ID.test(raw.planning)) return null;
-      planning = raw.planning;
     } else {
       return null;
     }
   }
   if (section !== undefined && surface !== "models") return null;
-  if (planning !== undefined && (surface !== "admiral" || !connectionId)) return null;
   if (surface === "admiral" && (commodoreId || objectiveId)) return null;
   if (askId && (!connectionId || !commodoreId || objectiveId || surface)) return null;
   return {
@@ -679,7 +669,6 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
     ...(objectiveId !== undefined ? { objectiveId } : {}),
     ...(surface !== undefined ? { surface } : {}),
     ...(section !== undefined ? { section } : {}),
-    ...(planning !== undefined ? { planning } : {}),
   };
 }
 
