@@ -341,6 +341,75 @@ final class ObjectiveBrowserStore: ObservableObject {
     return base.filter { $0.commodoreId == filterId }
   }
 
+  func filteredObjectives(
+    filter: ObjectiveBoardFilter,
+    ignoreCommodoreFilter: Bool = false,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> [ObjectiveItem] {
+    let base = allObjectives
+    guard filter.isActive else { return base }
+    return base.filter { item in
+      let ownerName = scope?.commodoreName(for: item.commodoreId) ?? item.commodoreId
+      return filter.matches(
+        objective: item,
+        commodoreName: ownerName,
+        today: today,
+        ignoreCommodoreFilter: ignoreCommodoreFilter
+      )
+    }
+  }
+
+  func objectives(
+    in column: ObjectiveFlowColumn,
+    filter: ObjectiveBoardFilter,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> [ObjectiveItem] {
+    filteredObjectives(filter: filter, today: today)
+      .filter { $0.flowColumn == column }
+      .sorted(by: ObjectiveItem.flowSortOrder)
+  }
+
+  func count(
+    in column: ObjectiveFlowColumn,
+    filter: ObjectiveBoardFilter,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> Int {
+    filteredObjectives(filter: filter, today: today)
+      .reduce(0) { $0 + ($1.flowColumn == column ? 1 : 0) }
+  }
+
+  /// Single-pass objective counts per commodore (respecting quick conditions & search, ignoring commodore selection).
+  func commodoreObjectiveCounts(
+    filter: ObjectiveBoardFilter,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> [String: Int] {
+    var counts: [String: Int] = [:]
+    for item in filteredObjectives(filter: filter, ignoreCommodoreFilter: true, today: today) {
+      counts[item.commodoreId, default: 0] += 1
+    }
+    return counts
+  }
+
+  /// Single-pass counts for the 3 quick conditions within the current commodore + search scope.
+  func quickConditionCounts(
+    filter: ObjectiveBoardFilter,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> (attention: Int, due: Int, overdue: Int) {
+    var baseFilter = filter
+    baseFilter.onlyAttention = false
+    baseFilter.onlyDue = false
+    baseFilter.onlyOverdue = false
+    var attention = 0
+    var due = 0
+    var overdue = 0
+    for item in filteredObjectives(filter: baseFilter, today: today) {
+      if item.needsAttention(today: today) { attention += 1 }
+      if item.hasDueDate { due += 1 }
+      if item.isOverdue(today: today) { overdue += 1 }
+    }
+    return (attention, due, overdue)
+  }
+
   func objectives(in column: ObjectiveFlowColumn, commodoreFilterId: String?) -> [ObjectiveItem] {
     filteredObjectives(commodoreFilterId: commodoreFilterId)
       .filter { $0.flowColumn == column }

@@ -24,6 +24,58 @@ struct ObjectiveStrings: Sendable {
   var allObjectivesTitle: String { isKorean ? "전체 목표" : "All Objectives" }
   var filterAll: String { isKorean ? "전체" : "All" }
   var filterLabel: String { isKorean ? "소속 필터" : "Commodore filter" }
+  var boardSearchPlaceholder: String { isKorean ? "목표·브리핑·사령관 검색" : "Search objectives, brief, commodore" }
+  var clearSearchAccessibility: String { isKorean ? "검색어 지우기" : "Clear search" }
+  var filterButtonTitle: String { isKorean ? "필터" : "Filter" }
+  var filterSheetTitle: String { isKorean ? "보드 필터" : "Board filters" }
+  var filterQuickSectionTitle: String { isKorean ? "빠른 조건" : "Quick filters" }
+  var filterOnlyAttention: String { isKorean ? "확인 필요" : "Needs attention" }
+  var filterOnlyDue: String { isKorean ? "기한 있음" : "Has due date" }
+  var filterOnlyOverdue: String { isKorean ? "기한 지남" : "Overdue" }
+  var filterCommodoreSearchPlaceholder: String { isKorean ? "사령관 이름 검색" : "Search commodores" }
+  var filterCommodoreNoMatch: String { isKorean ? "일치하는 사령관이 없습니다." : "No matching commodores." }
+  var filterClearAll: String { isKorean ? "초기화" : "Clear all" }
+  var filterDone: String { isKorean ? "완료" : "Done" }
+  var filterActiveLabel: String { isKorean ? "적용된 필터" : "Active filters" }
+  var filterNoMatchesTitle: String { isKorean ? "조건에 맞는 목표가 없습니다" : "No matching objectives" }
+  var filterResetAction: String { isKorean ? "필터 초기화" : "Reset filters" }
+  var matchBriefLabel: String { isKorean ? "브리핑" : "Briefing" }
+  var matchContextLabel: String { isKorean ? "맥락" : "Context" }
+
+  func filterCommodoreSectionTitle(_ count: Int) -> String {
+    isKorean ? "사령관 \(count)" : "Commodores (\(count))"
+  }
+
+  func filterSelectedCount(_ count: Int) -> String {
+    isKorean ? "\(count)명 선택됨" : "\(count) selected"
+  }
+
+  func filterScopeSummary(shown: Int, total: Int) -> String {
+    isKorean ? "\(shown) / \(total)" : "\(shown) of \(total)"
+  }
+
+  func filterNoMatchesQueryTitle(_ query: String) -> String {
+    isKorean ? "'\(query)' 검색 결과가 없습니다" : "No matches for \"\(query)\""
+  }
+
+  func filterNoMatchesDescription(total: Int) -> String {
+    isKorean
+      ? "전체 \(total)건 중 현재 조건과 일치하는 목표가 없습니다."
+      : "None of the \(total) objectives match the current filters."
+  }
+
+  func filterRemoveChipAccessibility(_ label: String) -> String {
+    isKorean ? "\(label) 필터 해제" : "Remove \(label) filter"
+  }
+
+  func dueOverdueBadge(_ shortDate: String) -> String {
+    isKorean ? "기한 지남 · \(shortDate)" : "Overdue · \(shortDate)"
+  }
+
+  func dueShortBadge(_ shortDate: String) -> String {
+    isKorean ? "마감 \(shortDate)" : "Due \(shortDate)"
+  }
+
   var readOnlyBadge: String { isKorean ? "읽기 전용" : "Read-only" }
   var refresh: String { isKorean ? "새로고침" : "Refresh" }
   var retry: String { isKorean ? "다시 시도" : "Retry" }

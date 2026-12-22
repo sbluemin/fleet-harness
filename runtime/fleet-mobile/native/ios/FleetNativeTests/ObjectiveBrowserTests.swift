@@ -1023,6 +1023,114 @@ final class ObjectiveBrowserTests: XCTestCase {
 
     store.teardown()
   }
+
+  // MARK: - 13. Board Search, Quick Filters & Multi-Commodore Filter (B-10)
+
+  func testBoardSearchQuickConditionsMultiCommodoreAndQuickBarRetapToggle() async throws {
+    let today = "2026-12-22"
+    let overdueActive = ObjectiveItem(
+      id: "o-overdue", commodoreId: "c1", title: "Ship release notes",
+      commenced: true, note: "Prepare changelog for iOS parity",
+      commander: ObjectiveCommanderInfo(started: true),
+      dueDate: "2026-12-20"
+    )
+    let futureDue = ObjectiveItem(
+      id: "o-due", commodoreId: "c2", title: "Audit accessibility",
+      commenced: true, note: "Dynamic Type review",
+      commander: ObjectiveCommanderInfo(started: true),
+      dueDate: "2026-12-30"
+    )
+    let reviewNoDue = ObjectiveItem(
+      id: "o-review", commodoreId: "c2", title: "Approve criteria",
+      commenced: true, note: "Criteria hold note",
+      commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true
+    )
+    let donePastDue = ObjectiveItem(
+      id: "o-done", commodoreId: "c3", title: "Completed past due",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      done: ObjectiveCompletion(at: 100), dueDate: "2026-12-01"
+    )
+
+    let c1 = Self.makeCommodore(id: "c1", label: "Alpha")
+    let c2 = Self.makeCommodore(id: "c2", label: "Beta")
+    let c3 = Self.makeCommodore(id: "c3", label: "Gamma")
+    let scope = Self.makeScope(sessionKey: "s-filter", commodores: [c1, c2, c3])
+    let fixture = ObjectiveFetchFixture()
+    fixture.setBoard("c1", [overdueActive])
+    fixture.setBoard("c2", [futureDue, reviewNoDue])
+    fixture.setBoard("c3", [donePastDue])
+
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), coalesceDelayNanoseconds: 0)
+    store.rebind(scope: scope, fetcher: fixture.makeFetcher())
+    await Self.waitUntil { store.phase == .loaded }
+
+    // 1) Quick conditions match console semantics (done items do not count as due/overdue).
+    var filter = ObjectiveBoardFilter()
+    filter.onlyAttention = true
+    XCTAssertEqual(Set(store.filteredObjectives(filter: filter, today: today).map(\.id)), ["o-overdue", "o-review"])
+
+    filter = ObjectiveBoardFilter()
+    filter.onlyDue = true
+    XCTAssertEqual(Set(store.filteredObjectives(filter: filter, today: today).map(\.id)), ["o-overdue", "o-due"])
+
+    filter = ObjectiveBoardFilter()
+    filter.onlyOverdue = true
+    XCTAssertEqual(store.filteredObjectives(filter: filter, today: today).map(\.id), ["o-overdue"])
+
+    // 2) Multi-commodore selection + search matching across title, brief, and commodore name.
+    filter = ObjectiveBoardFilter()
+    filter.selectedCommodoreIds = ["c1", "c2"]
+    XCTAssertEqual(Set(store.filteredObjectives(filter: filter, today: today).map(\.id)), ["o-overdue", "o-due", "o-review"])
+
+    // Per-commodore counts ignore commodore filter while respecting search/conditions.
+    filter.searchQuery = "changelog"
+    XCTAssertEqual(store.filteredObjectives(filter: filter, today: today).map(\.id), ["o-overdue"])
+    XCTAssertEqual(store.commodoreObjectiveCounts(filter: filter, today: today), ["c1": 1])
+
+    // Search match excerpt returns brief context only when title/owner did not match directly.
+    let briefExcerpt = ObjectiveSearchMatch.cardContextExcerpt(
+      title: overdueActive.title,
+      note: overdueActive.trimmedNote,
+      owner: "Alpha",
+      query: "changelog",
+      briefLabel: "브리핑",
+      contextLabel: "맥락"
+    )
+    XCTAssertEqual(briefExcerpt?.label, "브리핑")
+    XCTAssertTrue(briefExcerpt?.text.contains("changelog") == true)
+    XCTAssertNil(
+      ObjectiveSearchMatch.cardContextExcerpt(
+        title: overdueActive.title,
+        note: overdueActive.trimmedNote,
+        owner: "Alpha",
+        query: "release",
+        briefLabel: "브리핑",
+        contextLabel: "맥락"
+      )
+    )
+
+    // 3) Quick commodore bar re-tap clears selection even with a single-commodore roster.
+    let screenState = ObjectiveBrowserScreenState()
+    screenState.tapQuickCommodore("c1", roster: [c1])
+    XCTAssertEqual(screenState.filter.selectedCommodoreIds, ["c1"])
+    screenState.tapQuickCommodore("c1", roster: [c1])
+    XCTAssertTrue(screenState.filter.selectedCommodoreIds.isEmpty)
+
+    // Multi-select toggle + clearAll + roster reconciliation.
+    screenState.toggleCommodoreFilter("c1", roster: [c1, c2, c3])
+    screenState.toggleCommodoreFilter("c2", roster: [c1, c2, c3])
+    XCTAssertEqual(screenState.filter.selectedCommodoreIds, ["c1", "c2"])
+    screenState.reconcileRoster([c1])
+    XCTAssertEqual(screenState.filter.selectedCommodoreIds, ["c1"])
+    screenState.filter.onlyOverdue = true
+    screenState.filter.searchQuery = "ship"
+    XCTAssertEqual(screenState.filter.activeFilterCount, 3)
+    screenState.clearAllFilters()
+    XCTAssertFalse(screenState.filter.isActive)
+
+    store.teardown()
+  }
 }
 
 // MARK: - Concurrency-Safe Test Doubles

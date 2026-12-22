@@ -83,6 +83,7 @@
 		A76FAD44B1C997400AC00004 /* PhoneObjectiveHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B76FAD44B1C997400AC00004 /* PhoneObjectiveHandoffTests.swift */; };
 		A70000000000000000000007 /* ObjectiveFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000007 /* ObjectiveFiles.swift */; };
 		A70000000000000000000008 /* ObjectiveFilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000008 /* ObjectiveFilesView.swift */; };
+		A7000000000000000000000A /* ObjectiveFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000000A /* ObjectiveFilterSheet.swift */; };
 		A70000000000000000000009 /* ObjectiveFilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000009 /* ObjectiveFilesTests.swift */; };
 		4F309BBE8DA325F7A1329E8B /* AttentionBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3822465C706F17B6A0273FEC /* AttentionBannerView.swift */; };
 		271606822B945D22289C4D74 /* AttentionFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */; };
@@ -269,6 +270,7 @@
 		B76FAD44B1C997400AC00004 /* PhoneObjectiveHandoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneObjectiveHandoffTests.swift; sourceTree = "<group>"; };
 		B70000000000000000000007 /* ObjectiveFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFiles.swift; sourceTree = "<group>"; };
 		B70000000000000000000008 /* ObjectiveFilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFilesView.swift; sourceTree = "<group>"; };
+		B7000000000000000000000A /* ObjectiveFilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFilterSheet.swift; sourceTree = "<group>"; };
 		B70000000000000000000009 /* ObjectiveFilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFilesTests.swift; sourceTree = "<group>"; };
 		3822465C706F17B6A0273FEC /* AttentionBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionBannerView.swift; sourceTree = "<group>"; };
 		89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionFeed.swift; sourceTree = "<group>"; };
@@ -495,6 +497,7 @@
 				B70000000000000000000005 /* ObjectiveDetailView.swift */,
 				B70000000000000000000007 /* ObjectiveFiles.swift */,
 				B70000000000000000000008 /* ObjectiveFilesView.swift */,
+				B7000000000000000000000A /* ObjectiveFilterSheet.swift */,
 			);
 			path = Objectives;
 			sourceTree = "<group>";
@@ -974,6 +977,7 @@
 				A70000000000000000000005 /* ObjectiveDetailView.swift in Sources */,
 				A70000000000000000000007 /* ObjectiveFiles.swift in Sources */,
 				A70000000000000000000008 /* ObjectiveFilesView.swift in Sources */,
+				A7000000000000000000000A /* ObjectiveFilterSheet.swift in Sources */,
 				AD0000000000000000000001 /* AdmiralModels.swift in Sources */,
 				AD0000000000000000000002 /* AdmiralStrings.swift in Sources */,
 				AD0000000000000000000003 /* AdmiralStore.swift in Sources */,

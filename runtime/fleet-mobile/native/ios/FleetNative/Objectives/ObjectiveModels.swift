@@ -742,6 +742,67 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   var isDone: Bool { done != nil }
   var isArchived: Bool { archived == true }
 
+  var trimmedDueDate: String? {
+    guard let raw = dueDate?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return nil
+    }
+    return raw
+  }
+
+  /// Mirrors console `command-board-data.ts`: non-done objectives with a due date carry a live due badge.
+  var hasDueDate: Bool {
+    !isDone && trimmedDueDate != nil
+  }
+
+  func isOverdue(today: String = ObjectiveDueDate.localTodayIso()) -> Bool {
+    ObjectiveDueDate.isOverdue(trimmedDueDate, done: isDone, today: today)
+  }
+
+  /// Mirrors `needsAttention` in `command-board-data.ts`.
+  func needsAttention(today: String = ObjectiveDueDate.localTodayIso()) -> Bool {
+    hasLivePersonHold || flowColumn == .review || isOverdue(today: today) || awaitingHandoff
+  }
+
+  /// Mirrors `selectTriageItems` in `command-board-data.ts` and `console-decision-rules.md`.
+  func isTriageObjective(today: String = ObjectiveDueDate.localTodayIso()) -> Bool {
+    guard !isArchived else { return false }
+    return flowColumn == .review || hasLivePersonHold || (!isDone && isOverdue(today: today))
+  }
+
+  /// Exact triage objective ordering from `console-decision-rules.md` §3:
+  /// `personHolds` first -> overdue first -> dueDate ascending -> no dueDate last -> `updatedAt` descending -> `id` ascending.
+  static func triageSortOrder(
+    _ lhs: ObjectiveItem,
+    _ rhs: ObjectiveItem,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> Bool {
+    if lhs.hasLivePersonHold != rhs.hasLivePersonHold {
+      return lhs.hasLivePersonHold
+    }
+    let lhsOverdue = lhs.isOverdue(today: today)
+    let rhsOverdue = rhs.isOverdue(today: today)
+    if lhsOverdue != rhsOverdue {
+      return lhsOverdue
+    }
+    switch (lhs.hasDueDate ? lhs.trimmedDueDate : nil, rhs.hasDueDate ? rhs.trimmedDueDate : nil) {
+    case let (lDue?, rDue?) where lDue != rDue:
+      return lDue < rDue
+    case (.some, .none):
+      return true
+    case (.none, .some):
+      return false
+    default:
+      break
+    }
+    if lhs.effectiveUpdatedAt != rhs.effectiveUpdatedAt {
+      return lhs.effectiveUpdatedAt > rhs.effectiveUpdatedAt
+    }
+    if lhs.id != rhs.id {
+      return lhs.id < rhs.id
+    }
+    return lhs.commodoreId < rhs.commodoreId
+  }
+
   /// Mirrors `livePersonHold` + `heldItemStands` in `runtime/fleet-protocol/features/objectives/shared/board-state.ts`.
   var livePersonHoldTargets: [String] {
     var seen = Set<String>()
@@ -1220,5 +1281,195 @@ extension ObjectiveItem {
                                     hasOpenFollowup: followups.contains { $0.state == "open" })
     let reason = personHolds.first { $0.isUnsettled && $0.target == kind.rawValue }?.reason
     return ObjectiveReview(kind: kind, reason: reason)
+  }
+}
+
+// MARK: - Local Due Date Helpers (mirrors local-date.ts)
+
+enum ObjectiveDueDate {
+  /// Local calendar `YYYY-MM-DD`, shared across board filters, badges, and triage sorting.
+  static func localTodayIso(now: Date = Date(), calendar: Calendar = .current) -> String {
+    let comps = calendar.dateComponents([.year, .month, .day], from: now)
+    let year = comps.year ?? 1970
+    let month = comps.month ?? 1
+    let day = comps.day ?? 1
+    return String(format: "%04d-%02d-%02d", year, month, day)
+  }
+
+  static func isOverdue(_ dueDate: String?, done: Bool, today: String = localTodayIso()) -> Bool {
+    guard !done, let dueDate, !dueDate.isEmpty else { return false }
+    return dueDate < today
+  }
+
+  /// Short `M/D` label matching console `formatShortDueDate`.
+  static func shortLabel(_ dueDate: String) -> String {
+    let parts = dueDate.split(separator: "-")
+    guard parts.count == 3, let month = Int(parts[1]), let day = Int(parts[2]) else {
+      return dueDate
+    }
+    return "\(month)/\(day)"
+  }
+}
+
+// MARK: - Board Filter & Search Helpers (B-10)
+
+struct ObjectiveBoardFilter: Equatable, Sendable {
+  var selectedCommodoreIds: Set<String> = []
+  var onlyAttention: Bool = false
+  var onlyDue: Bool = false
+  var onlyOverdue: Bool = false
+  var searchQuery: String = ""
+
+  var trimmedSearchQuery: String {
+    searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  var normalizedSearchQuery: String {
+    trimmedSearchQuery.lowercased()
+  }
+
+  var conditionFilterCount: Int {
+    (onlyAttention ? 1 : 0) + (onlyDue ? 1 : 0) + (onlyOverdue ? 1 : 0)
+  }
+
+  /// Active count inside the Filter bottom sheet (selected commodores + quick conditions).
+  var sheetFilterCount: Int {
+    selectedCommodoreIds.count + conditionFilterCount
+  }
+
+  /// Total active filter count including non-empty search query (matches console `activeFilterCount`).
+  var activeFilterCount: Int {
+    sheetFilterCount + (trimmedSearchQuery.isEmpty ? 0 : 1)
+  }
+
+  var isActive: Bool {
+    activeFilterCount > 0
+  }
+
+  var singleSelectedCommodoreId: String? {
+    selectedCommodoreIds.count == 1 ? selectedCommodoreIds.first : nil
+  }
+
+  /// Deterministic signature for distinguishing filter switches from item resolution in triage.
+  var filterSignature: String {
+    let owners = selectedCommodoreIds.sorted().joined(separator: ",")
+    return "\(owners)|\(trimmedSearchQuery)|\(onlyAttention ? 1 : 0)|\(onlyDue ? 1 : 0)|\(onlyOverdue ? 1 : 0)"
+  }
+
+  func matches(
+    objective: ObjectiveItem,
+    commodoreName: String,
+    today: String = ObjectiveDueDate.localTodayIso(),
+    ignoreCommodoreFilter: Bool = false
+  ) -> Bool {
+    if !ignoreCommodoreFilter && !selectedCommodoreIds.isEmpty && !selectedCommodoreIds.contains(objective.commodoreId) {
+      return false
+    }
+    if onlyAttention && !objective.needsAttention(today: today) {
+      return false
+    }
+    if onlyDue && !objective.hasDueDate {
+      return false
+    }
+    if onlyOverdue && !objective.isOverdue(today: today) {
+      return false
+    }
+    let query = normalizedSearchQuery
+    if !query.isEmpty {
+      let haystack = ObjectiveSearchMatch.cardSearchText(
+        title: objective.title,
+        note: objective.trimmedNote,
+        owner: commodoreName
+      ).lowercased()
+      if !haystack.contains(query) {
+        return false
+      }
+    }
+    return true
+  }
+
+  mutating func clearAll() {
+    selectedCommodoreIds = []
+    onlyAttention = false
+    onlyDue = false
+    onlyOverdue = false
+    searchQuery = ""
+  }
+}
+
+struct ObjectiveSearchExcerpt: Equatable, Sendable {
+  let label: String
+  let text: String
+  let hasLeadingEllipsis: Bool
+  let hasTrailingEllipsis: Bool
+}
+
+enum ObjectiveSearchMatch {
+  static func cardSearchText(title: String, note: String, owner: String) -> String {
+    "\(title) \(note) \(owner)"
+  }
+
+  /// Returns non-overlapping literal case-insensitive ranges matching `query` in `text`.
+  static func matchRanges(in text: String, query: String) -> [Range<String.Index>] {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !text.isEmpty else { return [] }
+    var ranges: [Range<String.Index>] = []
+    var searchStart = text.startIndex
+    while searchStart < text.endIndex,
+          let range = text.range(of: trimmed, options: [.caseInsensitive], range: searchStart..<text.endIndex) {
+      ranges.append(range)
+      searchStart = range.upperBound
+    }
+    return ranges
+  }
+
+  static func excerpt(
+    label: String,
+    in text: String,
+    query: String,
+    leadingChars: Int = 8,
+    trailingChars: Int = 52
+  ) -> ObjectiveSearchExcerpt? {
+    guard let first = matchRanges(in: text, query: query).first else { return nil }
+    var start = first.lowerBound
+    var walkedLeading = 0
+    while start > text.startIndex && walkedLeading < leadingChars {
+      start = text.index(before: start)
+      walkedLeading += 1
+    }
+    var end = first.upperBound
+    var walkedTrailing = 0
+    while end < text.endIndex && walkedTrailing < trailingChars {
+      end = text.index(after: end)
+      walkedTrailing += 1
+    }
+    return ObjectiveSearchExcerpt(
+      label: label,
+      text: String(text[start..<end]),
+      hasLeadingEllipsis: start > text.startIndex,
+      hasTrailingEllipsis: end < text.endIndex
+    )
+  }
+
+  /// Mirrors `CardMatchContext` in `command-board-search.tsx`: returns a brief/context excerpt
+  /// only when the match did not appear directly in `title` or `owner`.
+  static func cardContextExcerpt(
+    title: String,
+    note: String,
+    owner: String,
+    query: String,
+    briefLabel: String,
+    contextLabel: String
+  ) -> ObjectiveSearchExcerpt? {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if !matchRanges(in: title, query: trimmed).isEmpty || !matchRanges(in: owner, query: trimmed).isEmpty {
+      return nil
+    }
+    if let briefMatch = excerpt(label: briefLabel, in: note, query: trimmed) {
+      return briefMatch
+    }
+    let combined = cardSearchText(title: title, note: note, owner: owner)
+    return excerpt(label: contextLabel, in: combined, query: trimmed)
   }
 }
