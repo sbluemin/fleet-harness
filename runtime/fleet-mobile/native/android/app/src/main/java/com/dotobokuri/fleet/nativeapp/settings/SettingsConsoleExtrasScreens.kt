@@ -902,7 +902,7 @@ private fun ConsoleUpdateActions(
       },
       confirmButton = {
         TextButton(onClick = { confirming = false; controller.applyUpdate(offer) }) {
-          Text(if (ko) "업데이트 및 다시 시작" else "Update and restart")
+          Text(if (ko) "업데이트하고 다시 시작" else "Update and restart")
         }
       },
       dismissButton = { TextButton(onClick = { confirming = false }) { Text(if (ko) "취소" else "Cancel") } },
@@ -913,7 +913,7 @@ private fun ConsoleUpdateActions(
 private fun updateReason(code: String, strings: SettingsStrings): String {
   val ko = strings.language == ResolvedLanguage.KO
   return when (code) {
-    "local_channel" -> if (ko) "로컬 채널에서는 업데이트할 수 없어요." else "Updates are unavailable on the local channel."
+    "local_channel" -> if (ko) "로컬 개발 빌드는 Console에서 업데이트할 수 없어요." else "Local development builds are not updated from the console."
     "monitoring_read_only" -> if (ko) "읽기 전용 연결에서는 업데이트할 수 없어요." else "Read-only connections cannot update Console."
     "unauthorized" -> if (ko) "인증이 만료됐어요. 이 Console에 다시 연결해 주세요." else "Authorization expired. Reconnect to this Console."
     "manager_unavailable", "manager_lost" -> if (ko) "관리 Desktop에 연결할 수 없어요. 잠시 후 다시 확인하세요." else "Can’t reach the managing Desktop. Check again in a moment."
