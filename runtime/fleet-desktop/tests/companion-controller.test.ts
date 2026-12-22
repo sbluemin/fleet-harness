@@ -708,21 +708,30 @@ describe("companion controller: default off, overlay visibility, click-through, 
   });
 
   it("hides the macOS Admiral only on the display showing a full-screen app, and brings it back when that ends", async () => {
-    const left = { x: 0, y: 0, width: 1440, height: 900 };
-    const right = { x: 1440, y: 0, width: 1920, height: 1080 };
-    const desktop = (d: typeof left): MacWindowRow[] => [[24, d.x, d.y, d.width, 30], [-2147483603, d.x, d.y, d.width, d.height]];
-    const app = (d: typeof left, top = 0, share = 1): MacWindowRow => [0, d.x, d.y + top, d.width * share, d.height - top];
-    // A window that fills the screen is not a full-screen app, even with the menu bar set to hide.
-    expect(isMacFullScreenSpace([...desktop(left), app(left, 30)], left)).toBe(false);
-    expect(isMacFullScreenSpace([desktop(left)[1]!, app(left)], left)).toBe(false);
-    // Full screen, a split view, and a display with a camera housing.
-    expect(isMacFullScreenSpace([app(left)], left)).toBe(true);
-    expect(isMacFullScreenSpace([app(left, 0, 0.5)], left)).toBe(true);
-    expect(isMacFullScreenSpace([app(left, 38)], left)).toBe(true);
-    // Each display answers for itself, and an empty one keeps the Admiral.
-    expect(isMacFullScreenSpace([app(right), ...desktop(left), app(left, 30)], left)).toBe(false);
-    expect(isMacFullScreenSpace([app(right), ...desktop(left)], right)).toBe(true);
-    expect(isMacFullScreenSpace([app(right)], left)).toBe(false);
+    // Layers and positions recorded on macOS 27.2.1, for a display of this size at the given origin.
+    const at = (x: number) => ({ x, y: 0, width: 3200, height: 1410 });
+    const full = (x: number, ...layers: number[]): MacWindowRow[] => layers.map((layer) => [layer, x, 0, 3200, 1410]);
+    const menuBar = (x: number): MacWindowRow => [24, x, 0, 3200, 30];
+    const desktop = (x: number): MacWindowRow[] => [[0, x + 466, 402, 877, 499], ...full(x, 20, -2147483603, -2147483624, -2147483625, -2147483626)];
+    const behindFullScreen = (x: number) => full(x, -2147483622, -2147483624, -2147483626);
+    const fullScreen = (x: number): MacWindowRow[] => [[0, x, 0, 3200, 1410], ...behindFullScreen(x)];
+
+    expect(isMacFullScreenSpace([menuBar(0), ...desktop(0)], at(0))).toBe(false);
+    // Desktop items and the menu bar are both hidden, and a window fills the screen.
+    expect(isMacFullScreenSpace([[0, 0, 0, 3200, 1410], ...desktop(0)], at(0))).toBe(false);
+    // Either desktop layer is enough.
+    for (const layer of [-2147483603, -2147483625]) {
+      expect(isMacFullScreenSpace([...fullScreen(0), ...full(0, layer)], at(0))).toBe(false);
+    }
+    expect(isMacFullScreenSpace(fullScreen(0), at(0))).toBe(true);
+    // The menu bar can be set to stay in full screen.
+    expect(isMacFullScreenSpace([menuBar(0), [0, 0, 30, 3200, 1380], ...behindFullScreen(0)], at(0))).toBe(true);
+    // Split view.
+    expect(isMacFullScreenSpace([[0, 0, 0, 2319, 1410], [0, 2331, 0, 869, 1410], ...behindFullScreen(0)], at(0))).toBe(true);
+    // Each display answers for itself, and one with no app keeps the Admiral.
+    expect(isMacFullScreenSpace([...fullScreen(3200), ...desktop(0)], at(0))).toBe(false);
+    expect(isMacFullScreenSpace([...fullScreen(3200), ...desktop(0)], at(3200))).toBe(true);
+    expect(isMacFullScreenSpace([...fullScreen(3200), ...full(0, -2147483626)], at(0))).toBe(false);
 
     vi.useFakeTimers();
     try {
