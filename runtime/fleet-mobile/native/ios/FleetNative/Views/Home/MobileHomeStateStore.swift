@@ -8,6 +8,104 @@ struct MobileHomeScopeSnapshot: Equatable, Sendable {
   var homeScrollAnchorId: String? = nil
 }
 
+/// The original order survives live inserts, removals and re-sorts. A new item is only
+/// eligible after the remaining original keys have been exhausted.
+struct AttentionQueue {
+  let visit = UUID()
+  private(set) var keys: [String]
+  private(set) var index: Int
+  private(set) var row: AttentionRow
+  private(set) var selection: AttentionSelection?
+  private(set) var draft = AttentionQuestionDraft()
+  private(set) var submitting = false
+  var pendingResult: AttentionSubmitResult?
+  private(set) var failed = false
+  private(set) var guardToken: UUID?
+  // Start at the state change. Allow the incoming card to render and fade in
+  // before the minimum half-second of visible protection.
+  static let guardDuration: Duration = .milliseconds(750)
+
+  init?(row: AttentionRow, projection: AttentionProjection) {
+    guard let index = projection.rows.firstIndex(of: row) else { return nil }
+    keys = projection.rows.map(\.id)
+    self.index = index
+    self.row = row
+    selection = projection.decision(for: row)
+  }
+
+  mutating func unlock(_ token: UUID) {
+    if guardToken == token { guardToken = nil }
+  }
+
+  mutating func start(_ rendered: AttentionSelection) -> Bool {
+    guard !submitting, guardToken == nil, selection == rendered else { return false }
+    submitting = true
+    failed = false
+    return true
+  }
+
+  enum Update: Equatable { case stay, advance(AttentionRow), finish }
+
+  mutating func reconcile(_ projection: AttentionProjection, result: AttentionSubmitResult? = nil) -> Update {
+    if let result = result ?? pendingResult {
+      pendingResult = nil
+      submitting = false
+      let currentKind: AttentionRequest.Kind = {
+        if let kind = selection?.request.kind { return kind }
+        if case .question = row.destination { return .ask }
+        return .computer
+      }()
+      switch result {
+      case .accepted, .blocked(.alreadyResolved), .blocked(.requestNotFound), .blocked(.expired):
+        break
+      case let .conflictOrNotFound(status, outcome)
+        where AttentionStore.isTerminalConflict(kind: currentKind, status: status, outcome: outcome):
+        break
+      default:
+        failed = true
+        if let live = projection.decision(for: row) {
+          if live.request != selection?.request {
+            draft = AttentionQuestionDraft()
+            guardToken = UUID()
+          }
+          selection = live
+        }
+        return .stay
+      }
+    } else {
+      guard !submitting else { return .stay }
+      if let live = projection.rows.first(where: { $0.id == row.id }) {
+        row = live
+        let updated = projection.decision(for: live)
+        if updated != selection {
+          if updated?.request != selection?.request {
+            draft = AttentionQuestionDraft()
+            failed = false
+          }
+          selection = updated
+          guardToken = UUID()
+        }
+        return .stay
+      }
+    }
+    let remaining = projection.rows.filter { $0.id != row.id }
+    guard let first = remaining.first else { return .finish }
+    let byId = Dictionary(uniqueKeysWithValues: remaining.map { ($0.id, $0) })
+    let successor = (1..<keys.count).lazy.compactMap { [keys, index] offset in
+      byId[keys[(index + offset) % keys.count]]
+    }.first ?? first
+    keys = keys.filter { byId[$0] != nil }
+    if !keys.contains(successor.id) { keys = remaining.map(\.id) }
+    index = keys.firstIndex(of: successor.id) ?? 0
+    row = successor
+    draft = AttentionQuestionDraft()
+    selection = projection.decision(for: successor)
+    failed = false
+    guardToken = UUID()
+    return .advance(successor)
+  }
+}
+
 /// Manages Fleet Mobile Home navigation, selection, overlays, and per-scope state.
 @MainActor
 @Observable
@@ -23,6 +121,7 @@ final class MobileHomeStateStore {
   private(set) var isAttentionListOpen = false
   private(set) var attentionReturnOrigin: MobileHomeTab? = nil
   private(set) var isApprovalPanelOpen = false
+  var attentionQueue: AttentionQueue?
   private(set) var focusedQuestionAskId: String? = nil
 
   // One source of truth on both phone and split. Changing tabs must not also
@@ -66,6 +165,7 @@ final class MobileHomeStateStore {
     isSearchPresented = false
     searchQuery = ""
     isAttentionListOpen = false
+    attentionQueue = nil
     attentionReturnOrigin = nil
     isApprovalPanelOpen = false
     focusedQuestionAskId = nil
@@ -117,14 +217,12 @@ final class MobileHomeStateStore {
     MobileHomeHaptics.selection()
   }
 
-  /// Opens an owner's conversation targeted at a specific ask ID, preserving drafts and clearing
-  /// temporary attention-list return state so Back returns normally instead of forcing the list.
+  /// Standalone conversation focus must not discard an active list return target.
   func openQuestion(commodoreId: String, askId: String, isSplit: Bool) {
     selectedCommodoreId = commodoreId
     focusedQuestionAskId = askId
     if isDrawerOpen { closeDrawer() }
     if isSearchPresented { closeSearch() }
-    clearAttentionReturnOrigin()
     if activeTab != .conversation { activeTab = .conversation }
     _ = isSplit
     MobileHomeHaptics.selection()
@@ -132,6 +230,20 @@ final class MobileHomeStateStore {
 
   func clearFocusedQuestionAskId() {
     focusedQuestionAskId = nil
+  }
+
+  func openHomeAttention(rows: [AttentionRow], openRow: (AttentionRow) -> Void) {
+    if rows.count == 1, let row = rows.first {
+      if row.destination == .approvals { openApprovalPanel() }
+      else { openRow(row) }
+    } else if !rows.isEmpty {
+      openAttentionList(from: .home)
+    }
+  }
+
+  func returnToAttentionList() {
+    attentionQueue = nil
+    closeApprovalPanel()
   }
 
   /// Shared entry API for Home "See all" and More's attention adapter.
@@ -147,6 +259,7 @@ final class MobileHomeStateStore {
     let origin = attentionReturnOrigin
     attentionReturnOrigin = nil
     isAttentionListOpen = false
+    attentionQueue = nil
     if returnToOrigin {
       activeTab = origin ?? .home
     }
@@ -156,6 +269,7 @@ final class MobileHomeStateStore {
   func clearAttentionReturnOrigin() {
     attentionReturnOrigin = nil
     isAttentionListOpen = false
+    attentionQueue = nil
   }
 
   func openApprovalPanel() {
@@ -242,8 +356,8 @@ final class MobileHomeStateStore {
   /// Deterministic back/dismiss priority: ApprovalPanel -> Search -> Drawer -> AttentionList -> Conversation -> More->Home.
   @discardableResult
   func handleBack(isSplit: Bool) -> Bool {
-    if isApprovalPanelOpen {
-      closeApprovalPanel()
+    if attentionQueue != nil || isApprovalPanelOpen {
+      returnToAttentionList()
       return true
     }
     if isSearchPresented {

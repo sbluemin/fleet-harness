@@ -14,12 +14,21 @@ struct AttentionApprovalPanelView: View {
   var nowMs: Int64? = nil
   let onDecision: (AttentionSelection, AttentionDecision) -> Void
   let onClose: () -> Void
+  var returnsToList = false
+  @State private var unlocked: [AttentionSelection]?
+
+  enum Dismissal { case outsideTap, closeButton, escape }
+
+  func dismiss(_ source: Dismissal) {
+    guard source != .outsideTap else { return }
+    onClose()
+  }
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   private var computerSelections: [AttentionSelection] {
-    selections.filter { $0.request.kind == .computer }
+    selections.filter { $0.request.kind == .computer }.sorted { ($0.deadline ?? .max) < ($1.deadline ?? .max) }
   }
 
   private var descriptionSelections: [AttentionSelection] {
@@ -30,15 +39,13 @@ struct AttentionApprovalPanelView: View {
     computerSelections.count + descriptionSelections.count
   }
 
-  private var hasTimedItems: Bool {
-    !computerSelections.isEmpty
-  }
-
   var body: some View {
     ZStack {
       AttentionPalette.scrim
         .ignoresSafeArea()
-        .onTapGesture(perform: onClose)
+        .contentShape(Rectangle())
+        // Consume the tap above the underlying list without dismissing the panel.
+        .onTapGesture { dismiss(.outsideTap) }
         .accessibilityHidden(true)
 
       VStack(spacing: 0) {
@@ -52,18 +59,18 @@ struct AttentionApprovalPanelView: View {
           toastStrip
         }
 
-        AttentionClockScope(active: hasTimedItems && nowMs == nil, overrideNowMs: nowMs) { currentNowMs in
-          ScrollView {
-            if totalApprovalCount == 0 {
-              emptyState
-            } else {
-              VStack(alignment: .leading, spacing: 18) {
-                if !computerSelections.isEmpty {
-                  sectionHeader(
-                    title: strings.approvalNowSection,
-                    note: strings.approvalNowNote
-                  )
+        ScrollView {
+          if totalApprovalCount == 0 {
+            emptyState
+          } else {
+            VStack(alignment: .leading, spacing: 18) {
+              if !computerSelections.isEmpty {
+                sectionHeader(
+                  title: strings.approvalNowSection,
+                  note: strings.approvalNowNote
+                )
 
+                AttentionClockScope(active: nowMs == nil, overrideNowMs: nowMs) { currentNowMs in
                   ForEach(computerSelections, id: \.self) { selection in
                     AttentionComputerCardView(
                       selection: selection,
@@ -74,28 +81,28 @@ struct AttentionApprovalPanelView: View {
                     )
                   }
                 }
+              }
 
-                if !descriptionSelections.isEmpty {
-                  sectionHeader(
-                    title: strings.approvalWaitingSection,
-                    note: strings.approvalWaitingNote
+              if !descriptionSelections.isEmpty {
+                sectionHeader(
+                  title: strings.approvalWaitingSection,
+                  note: strings.approvalWaitingNote
+                )
+
+                ForEach(descriptionSelections, id: \.self) { selection in
+                  AttentionDescriptionCardView(
+                    selection: selection,
+                    cardState: effectiveState(for: selection),
+                    nowMs: nowMs ?? Int64(Date().timeIntervalSince1970 * 1000),
+                    strings: strings,
+                    onDecision: onDecision
                   )
-
-                  ForEach(descriptionSelections, id: \.self) { selection in
-                    AttentionDescriptionCardView(
-                      selection: selection,
-                      cardState: effectiveState(for: selection),
-                      nowMs: currentNowMs,
-                      strings: strings,
-                      onDecision: onDecision
-                    )
-                  }
                 }
               }
-              .padding(.horizontal, 16)
-              .padding(.top, 12)
-              .padding(.bottom, 24)
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 24)
           }
         }
       }
@@ -117,13 +124,19 @@ struct AttentionApprovalPanelView: View {
           : .scale(scale: 0.96).combined(with: .opacity)
       )
     }
-    .accessibilityAction(.escape, onClose)
+    .task(id: selections) {
+      if unlocked != nil {
+        do { try await Task.sleep(for: AttentionQueue.guardDuration) } catch { return }
+      }
+      unlocked = selections
+    }
+    .accessibilityAction(.escape) { dismiss(.escape) }
     .accessibilityIdentifier("attentionApprovalPanel")
   }
 
   private func effectiveState(for selection: AttentionSelection) -> AttentionCardState {
     var state = stateForSelection(selection)
-    if isReadOnly {
+    if isReadOnly || (unlocked != nil && unlocked != selections) {
       state.isReadOnly = true
     }
     return state
@@ -144,15 +157,20 @@ struct AttentionApprovalPanelView: View {
 
       Spacer(minLength: 8)
 
-      Button(action: onClose) {
-        Image(systemName: "xmark")
-          .font(.system(size: 13, weight: .bold))
-          .foregroundStyle(FleetPalette.text)
-          .frame(width: 36, height: 36)
-          .background(AttentionPalette.subtleFill, in: Circle())
+      Button(action: { dismiss(.closeButton) }) {
+        HStack(spacing: 6) {
+          if returnsToList { Text(strings.returnToList).font(.subheadline.weight(.semibold)) }
+          Image(systemName: "xmark")
+            .font(.system(size: 13, weight: .bold))
+            .frame(width: 32, height: 32)
+            .background(AttentionPalette.subtleFill, in: Circle())
+        }
+        .foregroundStyle(FleetPalette.text)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
       }
       .buttonStyle(AttentionPressScaleStyle())
-      .accessibilityLabel(strings.approvalClose)
+      .accessibilityLabel(returnsToList ? strings.returnToList : strings.approvalClose)
       .accessibilityIdentifier("attentionApprovalPanelCloseButton")
     }
     .padding(.horizontal, 18)
@@ -249,8 +267,8 @@ struct AttentionComputerCardView: View {
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-  private static let holdSeconds = 120.0
-  private static let lowThresholdSeconds = 30
+  static let holdSeconds = 240.0
+  static let lowThresholdSeconds = 30
 
   var body: some View {
     if case let .computer(_, tools, requestedBy, expiresAt) = selection.request.payload {
@@ -422,6 +440,74 @@ struct AttentionComputerCardView: View {
 
 // MARK: - Description Proposal Approval Card
 
+struct ApprovalDiff {
+  struct Piece: Equatable {
+    var text: String
+    let changed: Bool
+  }
+  var before: [Piece] = []
+  var after: [Piece] = []
+
+  private static func tokens(_ text: String) -> [String] {
+    var result = [""]
+    var space = false
+    for character in text {
+      if character.isWhitespace != space {
+        result.append("")
+        space.toggle()
+      }
+      result[result.count - 1].append(character)
+    }
+    if space { result.append("") }
+    return result
+  }
+
+  init(before: String, after: String) {
+    let left = Self.tokens(before), right = Self.tokens(after)
+    func append(_ text: String, changed: Bool, to pieces: inout [Piece]) {
+      guard !text.isEmpty else { return }
+      if pieces.last?.changed == changed { pieces[pieces.count - 1].text += text }
+      else { pieces.append(Piece(text: text, changed: changed)) }
+    }
+    if left.count > 160_000 / right.count {
+      // Bound memory for long descriptions by preserving the common prefix and suffix.
+      let prefix = zip(left, right).prefix { $0 == $1 }.count
+      let suffix = zip(left.dropFirst(prefix).reversed(), right.dropFirst(prefix).reversed()).prefix { $0 == $1 }.count
+      for (index, token) in left.enumerated() {
+        append(token, changed: index >= prefix && index < left.count - suffix, to: &self.before)
+      }
+      for (index, token) in right.enumerated() {
+        append(token, changed: index >= prefix && index < right.count - suffix, to: &self.after)
+      }
+      return
+    }
+    let width = right.count + 1
+    var scores = Array(repeating: 0, count: (left.count + 1) * width)
+    for i in left.indices.reversed() {
+      for j in right.indices.reversed() {
+        let k = i * width + j
+        scores[k] = left[i] == right[j] ? scores[k + width + 1] + 1 : max(scores[k + width], scores[k + 1])
+      }
+    }
+    var i = 0, j = 0
+    while i < left.count || j < right.count {
+      let k = i * width + j
+      if i < left.count, j < right.count, left[i] == right[j] {
+        append(left[i], changed: false, to: &self.before)
+        append(right[j], changed: false, to: &self.after)
+        i += 1
+        j += 1
+      } else if j == right.count || (i < left.count && scores[k + width] >= scores[k + 1]) {
+        append(left[i], changed: !left[i].allSatisfy(\.isWhitespace), to: &self.before)
+        i += 1
+      } else {
+        append(right[j], changed: !right[j].allSatisfy(\.isWhitespace), to: &self.after)
+        j += 1
+      }
+    }
+  }
+}
+
 struct AttentionDescriptionCardView: View {
   let selection: AttentionSelection
   let cardState: AttentionCardState
@@ -503,15 +589,16 @@ struct AttentionDescriptionCardView: View {
           .background(AttentionPalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           .accessibilityIdentifier("attentionDescriptionLoading_\(selection.request.id)")
         } else if let before {
+          let diff = ApprovalDiff(before: before, after: after)
           VStack(alignment: .leading, spacing: 8) {
             descriptionBlock(
               label: strings.descriptionNowLabel,
-              text: before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? strings.descriptionNone : before,
+              pieces: diff.before,
               isAfter: false
             )
             descriptionBlock(
               label: strings.descriptionAfterLabel,
-              text: after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? strings.descriptionNone : after,
+              pieces: diff.after,
               isAfter: true
             )
           }
@@ -555,8 +642,18 @@ struct AttentionDescriptionCardView: View {
     }
   }
 
-  private func descriptionBlock(label: String, text: String, isAfter: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
+  private func descriptionBlock(label: String, pieces: [ApprovalDiff.Piece], isAfter: Bool) -> some View {
+    var text = AttributedString()
+    for piece in pieces {
+      var span = AttributedString(piece.text)
+      if piece.changed {
+        span.foregroundColor = isAfter ? AttentionPalette.positiveForeground : AttentionPalette.urgentForeground
+        if isAfter { span.underlineStyle = .single } else { span.strikethroughStyle = .single }
+      }
+      text.append(span)
+    }
+    if text.characters.allSatisfy(\.isWhitespace) { text = AttributedString(strings.descriptionNone) }
+    return VStack(alignment: .leading, spacing: 4) {
       Text(label)
         .font(.caption2.weight(.bold))
         .foregroundStyle(isAfter ? AttentionPalette.positiveForeground : .secondary)
@@ -575,11 +672,73 @@ struct AttentionDescriptionCardView: View {
   }
 }
 
+extension EnvironmentValues {
+  @Entry var queuedQuestionDraft: AttentionQuestionDraft?
+}
+
+struct AttentionQueuedQuestionView: View {
+  let selection: AttentionSelection
+  let cardState: AttentionCardState
+  let guarded: Bool
+  let onDecision: (AttentionSelection, AttentionDecision) -> Void
+  let onBack: () -> Void
+  let onOpenObjective: (() -> Void)?
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 10) {
+        Button(action: onBack) {
+          Image(systemName: "chevron.left")
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(FleetPalette.text)
+            .frame(width: 44, height: 44)
+            .background(AttentionPalette.elevatedSurface, in: Circle())
+            .overlay(Circle().strokeBorder(AttentionPalette.hairline, lineWidth: 1))
+            .shadow(color: AttentionPalette.floatingShadow, radius: 6, x: 0, y: 2)
+        }
+        .buttonStyle(AttentionPressScaleStyle())
+        .accessibilityLabel(AttentionStrings.current.returnToList)
+        .accessibilityIdentifier("attentionQuestionBackButton")
+
+        Spacer(minLength: 4)
+
+        Text(cardState.targetName ?? "")
+          .font(.headline)
+          .foregroundStyle(FleetPalette.text)
+          .lineLimit(2)
+          .multilineTextAlignment(.center)
+          .accessibilityAddTraits(.isHeader)
+
+        Spacer(minLength: 4)
+
+        Color.clear
+          .frame(width: 44, height: 44)
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, 16)
+      .padding(.top, 8)
+      .padding(.bottom, 8)
+
+      ScrollView {
+        AttentionQuestionCardView(selection: selection, cardState: cardState,
+          onDecision: onDecision, onOpenObjective: onOpenObjective)
+          .disabled(guarded)
+          .frame(maxWidth: 680)
+          .padding()
+      }
+      .scrollDismissesKeyboard(.interactively)
+      .id(selection.request.id)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(AttentionPalette.canvas.ignoresSafeArea())
+    .accessibilityAction(.escape, onBack)
+  }
+}
+
 // MARK: - Commodore Question Card
 
 /// Owner-scoped question card that collects answers for all questions (1...4) and submits them once
-/// with the exact rendered `AttentionSelection`. Drafts stay strictly in-memory and reset synchronously
-/// on any selection or revision change via `.id(selection)` plus a synchronous selection guard.
+/// with the exact rendered selection. Keep drafts across retries of an unchanged request only.
 struct AttentionQuestionCardView: View {
   let selection: AttentionSelection
   var cardState: AttentionCardState = AttentionCardState()
@@ -597,7 +756,8 @@ struct AttentionQuestionCardView: View {
       onDecision: onDecision,
       onOpenObjective: onOpenObjective
     )
-    .id(selection)
+    .id(selection.request)
+    .id(selection.scope)
   }
 
   static func clampUTF16(_ value: String, limit: Int) -> String {
@@ -622,37 +782,13 @@ private struct AttentionQuestionCardBody: View {
   let onDecision: (AttentionSelection, AttentionDecision) -> Void
   let onOpenObjective: (() -> Void)?
 
-  @State private var draftSelection: AttentionSelection
-  @State private var selectedOptionIds: [String: [String]] = [:]
-  @State private var customTexts: [String: String] = [:]
+  @Environment(\.queuedQuestionDraft) private var queuedDraft
+  @State private var localDraft = AttentionQuestionDraft()
+  @FocusState private var editingQuestion: String?
+  private var draft: AttentionQuestionDraft { queuedDraft ?? localDraft }
 
   private static let maxOptionsPerQuestion = 4
   private static let maxAnswerUTF16Length = 150
-
-  init(
-    selection: AttentionSelection,
-    cardState: AttentionCardState,
-    strings: AttentionStrings,
-    nowMs: Int64?,
-    onDecision: @escaping (AttentionSelection, AttentionDecision) -> Void,
-    onOpenObjective: (() -> Void)?
-  ) {
-    self.selection = selection
-    self.cardState = cardState
-    self.strings = strings
-    self.nowMs = nowMs
-    self.onDecision = onDecision
-    self.onOpenObjective = onOpenObjective
-    _draftSelection = State(initialValue: selection)
-  }
-
-  private var activeSelectedOptionIds: [String: [String]] {
-    draftSelection == selection ? selectedOptionIds : [:]
-  }
-
-  private var activeCustomTexts: [String: String] {
-    draftSelection == selection ? customTexts : [:]
-  }
 
   var body: some View {
     if case let .ask(reason, questions) = selection.request.payload {
@@ -718,6 +854,13 @@ private struct AttentionQuestionCardBody: View {
             .background(AttentionPalette.awaitingBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
 
+        if questions.contains(where: draft.canFill) {
+          Button(strings.fillPrevious) { draft.fill(questions) }
+            .font(.subheadline.weight(.semibold))
+            .disabled(cardState.isSubmitting || cardState.isReadOnly)
+            .accessibilityIdentifier("attentionFillPrevious")
+        }
+
         ForEach(Array(questions.enumerated()), id: \.element.id) { index, question in
           questionBlock(question: question, index: index, total: questions.count)
         }
@@ -750,6 +893,7 @@ private struct AttentionQuestionCardBody: View {
           }
 
           Button {
+            editingQuestion = nil
             onDecision(selection, .answers(answers))
           } label: {
             Text(cardState.isSubmitting ? strings.submittingLabel : strings.questionSubmitAll)
@@ -776,33 +920,23 @@ private struct AttentionQuestionCardBody: View {
         RoundedRectangle(cornerRadius: 20, style: .continuous)
           .strokeBorder(AttentionPalette.strongHairline, lineWidth: 1)
       )
-      .onChange(of: selection) { _, newSelection in
-        draftSelection = newSelection
-        selectedOptionIds = [:]
-        customTexts = [:]
-      }
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("attentionQuestionCard_\(selection.request.id)")
     }
   }
 
   private func questionBlock(question: AttentionQuestion, index: Int, total: Int) -> some View {
-    let picked = activeSelectedOptionIds[question.id] ?? []
+    let picked = draft.selected[question.id] ?? []
     let textBinding = Binding<String>(
-      get: { activeCustomTexts[question.id] ?? "" },
+      get: { draft.texts[question.id] ?? "" },
       set: { newValue in
-        if draftSelection != selection {
-          draftSelection = selection
-          selectedOptionIds = [:]
-          customTexts = [:]
-        }
-        customTexts[question.id] = AttentionQuestionCardView.clampUTF16(
+        draft.texts[question.id] = AttentionQuestionCardView.clampUTF16(
           newValue,
           limit: Self.maxAnswerUTF16Length
         )
       }
     )
-    let utf16Count = (activeCustomTexts[question.id] ?? "").utf16.count
+    let utf16Count = (draft.texts[question.id] ?? "").utf16.count
     let isDisabled = cardState.isSubmitting || cardState.isReadOnly
 
     return VStack(alignment: .leading, spacing: 8) {
@@ -816,11 +950,9 @@ private struct AttentionQuestionCardBody: View {
             .background(AttentionPalette.awaitingBackground, in: Capsule())
         }
 
-        if total > 1 {
-          Text("\(index + 1)/\(total)")
-            .font(.caption2.monospacedDigit().weight(.semibold))
-            .foregroundStyle(FleetPalette.secondary)
-        }
+        Text("\(index + 1)/\(total)")
+          .font(.caption2.monospacedDigit().weight(.semibold))
+          .foregroundStyle(FleetPalette.secondary)
 
         Spacer()
 
@@ -835,6 +967,14 @@ private struct AttentionQuestionCardBody: View {
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
+
+      if let evidence = question.evidence {
+        let labels = question.options.filter { evidence.selected.contains($0.id) }.map(\.label).joined(separator: ", ")
+        Text([strings.previousAnswer, labels, evidence.reason].filter { !$0.isEmpty }.joined(separator: " · "))
+          .font(.caption)
+          .foregroundStyle(FleetPalette.secondary)
+          .lineLimit(1)
+      }
 
       if !question.options.isEmpty {
         VStack(spacing: 6) {
@@ -894,6 +1034,7 @@ private struct AttentionQuestionCardBody: View {
 
       VStack(alignment: .trailing, spacing: 4) {
         TextField(strings.questionCustomPlaceholder, text: textBinding, axis: .vertical)
+          .focused($editingQuestion, equals: question.id)
           .font(.footnote)
           .lineLimit(1...3)
           .padding(.horizontal, 12)
@@ -922,12 +1063,7 @@ private struct AttentionQuestionCardBody: View {
   }
 
   private func toggleOption(optionId: String, for question: AttentionQuestion) {
-    if draftSelection != selection {
-      draftSelection = selection
-      selectedOptionIds = [:]
-      customTexts = [:]
-    }
-    var current = selectedOptionIds[question.id] ?? []
+    var current = draft.selected[question.id] ?? []
     if question.multiSelect {
       if let existingIndex = current.firstIndex(of: optionId) {
         current.remove(at: existingIndex)
@@ -937,12 +1073,12 @@ private struct AttentionQuestionCardBody: View {
     } else {
       current = current == [optionId] ? [] : [optionId]
     }
-    selectedOptionIds[question.id] = current
+    draft.selected[question.id] = current
   }
 
   private func buildAnswers(for questions: [AttentionQuestion]) -> [AttentionAnswer] {
-    let optionsByQuestion = activeSelectedOptionIds
-    let textsByQuestion = activeCustomTexts
+    let optionsByQuestion = draft.selected
+    let textsByQuestion = draft.texts
     return questions.map { question in
       AttentionAnswer(
         questionId: question.id,

@@ -1,5 +1,4 @@
 import Combine
-import Combine
 import QuartzCore
 import SwiftUI
 
@@ -419,6 +418,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @State private var moreReturnDestination: MoreReturnDestination? = nil
   @State private var observedArchiveBadgeCount: Int = 0
   @State private var objectivesRetryNonce: UInt64 = 0
+  @State private var projectionCache = AttentionProjectionCache()
+  @State private var handoffVisible = false
+  @State private var objectiveWriteInProgress = false
+  @State private var failedDecision: AttentionSelection?
   @State private var attentionItems: [AttentionItemState] = []
   @State private var attentionAccess: AttentionAccess? = nil
   @State private var hasObservedAttentionSnapshot = false
@@ -548,7 +551,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   private func makeAttentionProjection(nowMs: Int64) -> AttentionProjection {
     let live = hasLiveAttention && scenePhase == .active
-    return AttentionProjection(
+    return projectionCache.projection(
       items: live ? attentionItems.filter { $0.selection.scope == attentionStore?.scope } : [],
       objectives: live ? loadedHomeObjectives : [],
       commodores: live ? commodores : [],
@@ -843,7 +846,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     let showSearch = isScopeAligned && store.isSearchPresented
     let showDrawer = isScopeAligned && (store.isDrawerOpen || motion.drawerVisible)
     let showPhoneAttentionList = isScopeAligned && store.isAttentionListOpen && !isSplit
-    let showApprovalPanel = hasLiveAttention && store.isApprovalPanelOpen && scenePhase == .active
+    let showApprovalPanel = hasLiveAttention && scenePhase == .active &&
+      (store.isApprovalPanelOpen || store.attentionQueue?.selection != nil)
     // Keep the overlay mounted across momentary `.inactive` / privacy cover so filter/scroll
     // state survives inside `ConversationForeground`; content stays hidden until re-fetch completes.
     let activeObjectiveRoute: ObjectiveOverlayRoute? = (
@@ -867,7 +871,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     let hideBothPanes = showDrawer || showSearch || searchDismissing || ((showObjectives || showArchiveSearch) && !isSplit) || showPhoneTaskForce || showPhoneAdmiral || showPhoneAttentionList || showApprovalPanel
     let drawerInteractive = showDrawer && !showSearch && !showObjectives && !showApprovalPanel && !showArchiveSearch && store.isDrawerOpen && motion.drawerFullyOpen
 
-    ZStack(alignment: .leading) {
+    let scene = ZStack(alignment: .leading) {
       Group {
         if let listWidth = splitListWidth {
           splitLayout(listWidth: listWidth, detailCovered: showObjectives || showApprovalPanel || showArchiveSearch, attentionProjection: attentionProjection)
@@ -940,13 +944,13 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           owners: attentionProjection.owners,
           avatarBook: avatarBook,
           embedded: false,
-          onSelectRow: { row in handleAttentionRow(row) },
+          onSelectRow: openQueuedRow,
           onBack: { dismissAttentionList() }
         )
         .transition(reduceMotion ? .opacity : .move(edge: .trailing))
         .accessibilityAddTraits(.isModal)
-        .allowsHitTesting(!showObjectives)
-        .accessibilityHidden(showObjectives)
+        .allowsHitTesting(!showObjectives && !showApprovalPanel)
+        .accessibilityHidden(showObjectives || showApprovalPanel)
         .zIndex(25)
       }
 
@@ -970,6 +974,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       ZStack {
         if let activeObjectiveRoute {
           objectiveOverlayLayer(activeObjectiveRoute)
+            .disabled(store.attentionQueue?.guardToken != nil)
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -993,7 +998,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         .zIndex(37)
       }
 
-      if hasLiveAttention && scenePhase == .active && !showApprovalPanel {
+      if hasLiveAttention && scenePhase == .active && !showApprovalPanel && !handoffVisible {
         AttentionRequestBannerView(
           banner: bannerPresentation,
           onTick: { tickNowMs in
@@ -1012,19 +1017,12 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       }
 
       if showApprovalPanel {
-        AttentionApprovalPanelView(
-          selections: attentionProjection.selections,
-          stateForSelection: { attentionProjection.cardState($0) },
-          isReadOnly: session.accessGrade != .full || attentionAccess != .full,
-          onDecision: { selection, decision in
-            submitAttentionDecision(selection, decision)
-          },
-          onClose: { dismissApprovalPanel() }
-        )
-        .accessibilityAddTraits(.isModal)
-        .zIndex(40)
+        decisionOverlay(attentionProjection)
+          .accessibilityAddTraits(.isModal)
+          .zIndex(store.attentionQueue?.selection?.request.kind == .ask ? 32 : 40)
       }
     }
+    .environment(\.attentionCounts, attentionProjection.counts)
     .background(MobileHomePalette.canvas.ignoresSafeArea())
     .background {
       // Captures pre-keyboard safe area so IME presentation never collapses split mode.
@@ -1069,6 +1067,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       }
     }
     // Once an edge drag wins, releasing over the same row must not also tap it.
+    scene
     .disabled(activeGesture != .none)
     .simultaneousGesture(horizontalNavigationGesture)
     .onKeyPress(.escape) {
@@ -1091,40 +1090,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       syncMoreCoordinator()
       armObjectiveOwnerPort()
     }
-    .onReceive(attentionItemsPublisher) { items in
-      let ready = attentionStore?.approvalsReady == true
-      guard items != attentionItems || ready != hasObservedAttentionSnapshot else { return }
-      attentionItems = items
-      hasObservedAttentionSnapshot = ready
-      if ready { syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000)) }
-      else { bannerState = AttentionBannerState(); bannerPresentation = nil }
-      syncMoreCoordinator()
-    }
-    .onReceive(attentionAccessPublisher) { access in
-      if attentionAccess != access {
-        attentionAccess = access
-        syncMoreCoordinator()
-      }
-    }
-    .onChange(of: attentionOwners, initial: true) { _, owners in
-      guard hasLiveAttention, case .loaded = homeObjectivesStore.state else { return }
-      attentionStore?.updateAttentionObjectives(owners)
-      // The first decoded computer snapshot can arrive only after the board index.
-      if !owners.isEmpty && !hasIndexedAttention {
-        hasIndexedAttention = true
-        bannerState = AttentionBannerState()
-        attentionItems = attentionStore?.items ?? []
-      }
-      syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
-      syncMoreCoordinator()
-    }
-    .task(id: attentionProjection.rows.compactMap(\.expiresAt).min()) {
-      guard let deadline = attentionProjection.rows.compactMap(\.expiresAt).min() else { return }
-      let delta = deadline - Int64(Date().timeIntervalSince1970 * 1000)
-      if delta > 0 { try? await Task.sleep(for: .milliseconds(delta)) }
-      if !Task.isCancelled { attentionExpiryTick = Int64(Date().timeIntervalSince1970 * 1000) }
-    }
+    .background { attentionUpdates(attentionProjection) }
     .onChange(of: attentionStore.map(ObjectIdentifier.init)) { _, _ in
+      failedDecision = nil
       resetAttentionBannerState()
       store.clearAttentionReturnOrigin()
       store.closeApprovalPanel()
@@ -1140,6 +1108,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       store.clearAttentionReturnOrigin()
       store.closeApprovalPanel()
       store.clearFocusedQuestionAskId()
+      failedDecision = nil
       resetAttentionBannerState()
       isCreateSheetPresented = false
       pendingCreatedCommodoreId = nil
@@ -1153,7 +1122,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       syncMoreCoordinator()
     }
     .onChange(of: isRosterVerified) { _, _ in armObjectiveOwnerPort() }
-    .onChange(of: objectiveRouter.route) { _, _ in
+    .onChange(of: objectiveRouter.route) { old, new in
+      if old != nil, new == nil, store.attentionQueue?.selection == nil { store.attentionQueue = nil }
       syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
       syncArchiveSearchRuntime()
     }
@@ -1192,6 +1162,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       isCreateSheetPresented = false
       pendingCreatedCommodoreId = nil
       pendingCreatedTaskForceId = nil
+      failedDecision = nil
       resetAttentionBannerState()
       if let visit = taskForce.snapshot.visit { taskForce.close(visit) }
       moreReturnDestination = nil
@@ -1454,7 +1425,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onOpenObjectives: { openAllObjectives() },
         onOpenObjective: { item in openObjectiveFromHome(item) },
         attentionRows: attentionStore != nil ? attentionProjection.rows : [],
-        onOpenAllAttention: { openAttentionListFromHome() },
+        onOpenAllAttention: { openHomeAttention() },
         taskForces: readyTaskForces,
         taskForceGeneration: taskForce.snapshot.generation,
         taskForcePhase: taskForce.snapshot.phase,
@@ -1691,7 +1662,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       owners: attentionProjection.owners,
       avatarBook: avatarBook,
       embedded: true,
-      onSelectRow: { row in handleAttentionRow(row) },
+      onSelectRow: openQueuedRow,
       onOpenMenu: { openDrawerFromTrigger(.menuButton) }
     )
   }
@@ -1738,8 +1709,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onRetryObjectives: { objectivesRetryNonce &+= 1 },
         onOpenObjectives: { openAllObjectives() },
         onOpenObjective: { item in openObjectiveFromHome(item) },
-        attentionRows: attentionStore != nil ? attentionProjection.rows : [],
-        onOpenAllAttention: { openAttentionListFromHome() },
+        attentionProjection: attentionStore != nil ? attentionProjection : nil,
+        onSelectAttention: openQueuedRow,
+        onOpenAllAttention: showHomeList,
         taskForces: readyTaskForces,
         taskForceGeneration: taskForce.snapshot.generation,
         avatarBook: avatarBook,
@@ -1832,7 +1804,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         state = true
       }
       .onChanged { value in
-        guard isScopeAligned, !store.isSearchPresented, !searchDismissing, objectiveRouter.route == nil, activeTaskForceVisit == nil else { return }
+        guard isScopeAligned, !store.isSearchPresented, !searchDismissing, !store.isApprovalPanelOpen,
+              !store.isAttentionListOpen, objectiveRouter.route == nil, activeTaskForceVisit == nil else { return }
         if dragAxis == .vertical { return }
 
         let dx = value.translation.width
@@ -2131,6 +2104,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   private func dismissObjectiveOverlay() {
     guard objectiveRouter.route != nil else { return }
+    if store.attentionQueue != nil, store.attentionQueue?.selection == nil { store.returnToAttentionList() }
     focusCoordinator.queueReturn(fallback: fallbackReturnTarget)
     withAnimation(objectivePopAnimation) {
       objectiveRouter.close()
@@ -2139,11 +2113,152 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   // MARK: - Attention Navigation, Banner & Approval Panel
 
-  private func openAttentionListFromHome() {
-    guard hasLiveAttention, scenePhase == .active else { return }
+  private func attentionUpdates(_ attentionProjection: AttentionProjection) -> some View {
+    Color.clear
+      .onReceive(attentionItemsPublisher) { items in
+        let ready = attentionStore?.approvalsReady == true
+        guard items != attentionItems || ready != hasObservedAttentionSnapshot else { return }
+        attentionItems = items
+        hasObservedAttentionSnapshot = ready
+        if ready { syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000)) }
+        else { bannerState = AttentionBannerState(); bannerPresentation = nil }
+        syncMoreCoordinator()
+      }
+      .onReceive(attentionAccessPublisher) { access in
+        if attentionAccess != access {
+          attentionAccess = access
+          syncMoreCoordinator()
+        }
+      }
+      .onChange(of: attentionOwners, initial: true) { _, owners in
+        guard hasLiveAttention, case .loaded = homeObjectivesStore.state else { return }
+        attentionStore?.updateAttentionObjectives(owners)
+        // The first decoded computer snapshot can arrive only after the board index.
+        if !owners.isEmpty && !hasIndexedAttention {
+          hasIndexedAttention = true
+          bannerState = AttentionBannerState()
+          attentionItems = attentionStore?.items ?? []
+        }
+        syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        syncMoreCoordinator()
+      }
+      .onReceive(session.conversationEvents.handoffs.$banner.map { $0 != nil }.removeDuplicates()) { visible in
+        guard handoffVisible != visible else { return }
+        handoffVisible = visible
+        syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+      }
+      .onChange(of: ObjectIdentifier(attentionProjection)) { _, _ in reconcileQueue() }
+      .onChange(of: homeObjectivesStore.state) { _, phase in
+        if case .loaded = phase, store.attentionQueue?.pendingResult != nil { reconcileQueue() }
+      }
+      .onReceive(objectiveStore?.$isMutating.eraseToAnyPublisher() ?? Just(false).eraseToAnyPublisher()) { writing in
+        guard objectiveWriteInProgress != writing else { return }
+        objectiveWriteInProgress = writing
+        if !writing, store.attentionQueue != nil { objectivesRetryNonce &+= 1 }
+      }
+      .task(id: scenePhase == .active && hasLiveAttention ? store.attentionQueue?.guardToken : nil) {
+        guard scenePhase == .active, hasLiveAttention, let token = store.attentionQueue?.guardToken else { return }
+        do { try await Task.sleep(for: AttentionQueue.guardDuration) } catch { return }
+        store.attentionQueue?.unlock(token)
+      }
+      .task(id: attentionProjection.refreshAt) {
+        let deadline = attentionProjection.refreshAt
+        let delta = deadline - Int64(Date().timeIntervalSince1970 * 1000)
+        if delta > 0 { try? await Task.sleep(for: .milliseconds(delta)) }
+        if !Task.isCancelled { attentionExpiryTick = Int64(Date().timeIntervalSince1970 * 1000) }
+      }
+  }
+
+  private func currentProjection() -> AttentionProjection? {
+    guard hasLiveAttention, scenePhase == .active, let attentionStore else { return nil }
+    return projectionCache.projection(items: attentionStore.items.filter { $0.selection.scope == attentionStore.scope },
+      objectives: loadedHomeObjectives, commodores: commodores, now: Int64(Date().timeIntervalSince1970 * 1000),
+      english: !AttentionStrings.current.isKorean)
+  }
+
+  private func openHomeAttention() {
+    guard let projection = currentProjection() else { return }
     focusCoordinator.captureReturnTarget(.attentionSeeAll)
     withAnimation(objectivePushAnimation) {
-      store.openAttentionList(from: .home)
+      store.openHomeAttention(rows: projection.rows) { row in
+        if case .question = row.destination { openQueuedRow(row) }
+        else { handleAttentionRow(row) }
+      }
+    }
+  }
+
+  private func showHomeList() {
+    guard hasLiveAttention, scenePhase == .active else { return }
+    focusCoordinator.captureReturnTarget(.attentionSeeAll)
+    withAnimation(objectivePushAnimation) { store.openAttentionList(from: .home) }
+  }
+
+  private func openQueuedRow(_ row: AttentionRow) {
+    guard let projection = currentProjection(), let queue = AttentionQueue(row: row, projection: projection) else { return }
+    withAnimation(AttentionMotion.standardAnimation(reducedMotion: reduceMotion)) {
+      if !store.isAttentionListOpen { store.openAttentionList(from: effectiveSnapshot.activeTab) }
+      store.attentionQueue = queue
+      presentQueuedRow(row)
+    }
+  }
+
+  private func presentQueuedRow(_ row: AttentionRow) {
+    switch row.destination {
+    case .approvals: openApprovalPanel()
+    case .question: break // The shared question card is mounted over the original list.
+    case let .information(owner, id), let .commander(owner, id):
+      openObjectiveFromAttention(ownerId: owner, objectiveId: id)
+    case .entry: store.returnToAttentionList()
+    }
+  }
+
+  private func reconcileQueue(result: AttentionSubmitResult? = nil) {
+    if let result { store.attentionQueue?.pendingResult = result }
+    guard var queue = store.attentionQueue, let projection = currentProjection() else { return }
+    // A transient reload, partial roster or inactive scene is not proof of removal.
+    if case .loading = homeObjectivesStore.state { return }
+    if queue.pendingResult == nil && (queue.selection == nil || queue.selection?.request.kind == .computer) {
+      guard case .loaded = homeObjectivesStore.state, homeObjectivesStore.partialError == nil,
+            objectiveStore?.isMutating != true else { return }
+    }
+    let update = queue.reconcile(projection)
+    withAnimation(AttentionMotion.standardAnimation(reducedMotion: reduceMotion)) {
+      store.attentionQueue = queue
+      guard update != .stay else { return }
+      if objectiveRouter.route != nil { objectiveRouter.close() }
+      store.closeApprovalPanel()
+      if case let .advance(next) = update { presentQueuedRow(next) }
+      else { store.returnToAttentionList() }
+    }
+  }
+
+  private func decisionState(_ selection: AttentionSelection, _ projection: AttentionProjection) -> AttentionCardState {
+    var state = projection.cardState(selection)
+    if store.attentionQueue?.submitting == true { state.isSubmitting = true }
+    if store.attentionQueue?.guardToken != nil, selection.request.kind != .ask { state.isReadOnly = true }
+    if store.attentionQueue?.failed == true || failedDecision?.request == selection.request {
+      state.errorMessage = AttentionStrings.current.submitFailure
+    }
+    return state
+  }
+
+  @ViewBuilder
+  private func decisionOverlay(_ projection: AttentionProjection) -> some View {
+    let queue = store.attentionQueue
+    if let selection = queue?.selection, selection.request.kind == .ask {
+      AttentionQueuedQuestionView(selection: selection, cardState: decisionState(selection, projection),
+        guarded: queue?.guardToken != nil, onDecision: submitAttentionDecision, onBack: dismissApprovalPanel,
+        onOpenObjective: selection.request.questionObjectiveId.map { id in
+          { openObjectiveFromAttention(ownerId: selection.request.ownerId, objectiveId: id) }
+        })
+        .environment(\.queuedQuestionDraft, queue?.draft)
+    } else {
+      AttentionApprovalPanelView(
+        selections: queue?.selection.map { [$0] } ?? projection.selections,
+        stateForSelection: { decisionState($0, projection) },
+        isReadOnly: session.accessGrade != .full || attentionAccess != .full,
+        onDecision: submitAttentionDecision, onClose: dismissApprovalPanel, returnsToList: queue != nil
+      )
     }
   }
 
@@ -2172,27 +2287,36 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   }
 
   private func dismissApprovalPanel() {
-    guard store.isApprovalPanelOpen else { return }
+    guard store.isApprovalPanelOpen || store.attentionQueue != nil else { return }
     focusCoordinator.queueReturn(fallback: fallbackReturnTarget)
     withAnimation(AttentionMotion.standardAnimation(reducedMotion: reduceMotion)) {
-      store.closeApprovalPanel()
+      store.returnToAttentionList()
     }
   }
 
   private func submitAttentionDecision(_ selection: AttentionSelection, _ decision: AttentionDecision) {
     guard let attentionStore, hasLiveAttention, scenePhase == .active,
           selection.scope == attentionStore.scope, commodores.contains(where: { $0.id == selection.request.ownerId }) else { return }
+    let visit = store.attentionQueue?.visit
+    if visit != nil, store.attentionQueue?.start(selection) != true { return }
+    failedDecision = nil
     Task { @MainActor in
-      guard hasLiveAttention, scenePhase == .active else { return }
-      _ = await attentionStore.submit(selection, decision: decision)
+      guard hasLiveAttention, scenePhase == .active, visit == store.attentionQueue?.visit else {
+        if let visit, visit == store.attentionQueue?.visit { reconcileQueue(result: .blocked(.noActiveSession)) }
+        return
+      }
+      let result = await attentionStore.submit(selection, decision: decision)
+      guard selection.scope == attentionStore.scope, visit == store.attentionQueue?.visit else { return }
+      if visit != nil {
+        reconcileQueue(result: result)
+      } else if case .uncertain = result {
+        failedDecision = selection
+      }
     }
   }
 
   private func handleAttentionRow(_ row: AttentionRow) {
-    guard hasLiveAttention, scenePhase == .active, let attentionStore else { return }
-    let current = AttentionProjection(items: attentionStore.items, objectives: loadedHomeObjectives,
-      commodores: commodores, now: Int64(Date().timeIntervalSince1970 * 1000), english: !AttentionStrings.current.isKorean)
-    guard current.rows.contains(row) else { return }
+    guard currentProjection()?.rows.contains(row) == true else { return }
     switch row.destination {
     case .approvals:
       openApprovalPanel()
@@ -2261,7 +2385,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     let viewingObjectiveId = objectiveRouter.route?.initialTarget?.objectiveId
     let uses = attentionItems.map(\.selection).filter { $0.scope == attentionStore.scope && $0.request.kind == .computer }.map(\.request)
     bannerState.update(uses, viewing: viewingObjectiveId, now: nowMs)
-    if let req = bannerState.request, projection.uses.contains(req),
+    if let req = bannerState.visibleRequest(handoffVisible: handoffVisible, now: nowMs), projection.uses.contains(req),
        case let .computer(_, _, _, expiresAt) = req.payload {
       let title = projection.titleFor(req) ?? ""
       bannerPresentation = AttentionBannerPresentation(
@@ -2290,7 +2414,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   @discardableResult
   private func performBack() -> Bool {
-    if store.isApprovalPanelOpen {
+    if store.isApprovalPanelOpen || (store.attentionQueue != nil && objectiveRouter.route == nil) {
       dismissApprovalPanel()
       return true
     }

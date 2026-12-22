@@ -200,7 +200,7 @@ describe("Admiral approval gate", () => {
     const bay = harbor();
     await bay.settle();
     const call = (input: unknown) => bay.tool("admiral_delegate", input);
-    const request = { task, delegations: [{ commodoreId: "gull", request: "Fix the login bug" }] };
+    const request = { operation: task, delegations: [{ commodoreId: "gull", request: "Fix the login bug" }] };
     let approvalId = "";
     await bay.say("Fix login", async () => {
       approvalId = (await call(request)).structuredContent.approvalId as string;
@@ -247,7 +247,7 @@ describe("Admiral approval gate", () => {
     });
     expect(bay.sent).toHaveLength(1);
     await bay.say("Try it again", async () => {
-      expect(await bay.tool("admiral_delegate", { delegations: [{ commodoreId: "gull", request: "No task" }] })).toMatchObject({ isError: true, structuredContent: { error: "invalid_task" } });
+      expect(await bay.tool("admiral_delegate", { delegations: [{ commodoreId: "gull", request: "No operation" }] })).toMatchObject({ isError: true, structuredContent: { error: "invalid_operation" } });
       expect(await bay.tool("admiral_delegate", { delegations: [{ retryOf: id, commodoreId: "gull" }] })).toMatchObject({ isError: true, structuredContent: { error: "invalid_retry" } });
       expect(bay.delegate({ task: { id: bay.host.store.getDelegation(id)!.taskId }, delegations: [{ retryOf: id, commodoreId: "gull", request: "Something else" }] })).toMatchObject({ status: "awaiting_approval" });
       expect(await bay.tool("admiral_delegate", { delegations: [{ retryOf: id }] })).toMatchObject({ isError: false, structuredContent: { delegations: [{ status: "queued" }] } });
@@ -260,19 +260,26 @@ describe("Admiral operation planning", () => {
   it("edits the plan only on its stage, as whole batches, and undoes them across a restart", async () => {
     const bay = harbor();
     await bay.settle();
-    const revise = (input: unknown) => bay.host.runtime.revisePlan(input as never);
-    await bay.say("Make sign-in better", () => {
-      revise({ name: "Clear Harbor", edits: [ship("gull", "Login"), ship("tern", "Event prep")] });
+    const revise = async (input: unknown) => {
+      const { isError, structuredContent } = await bay.tool("admiral_plan", input);
+      return isError ? structuredContent.error : structuredContent;
+    };
+    await bay.say("Make sign-in better", async () => {
+      expect(await revise({ name: "Clear Harbor", edits: [ship("gull", "Login"), ship("tern", "Event prep")] })).toMatchObject({ ships: [{ shipId: "s1" }, { shipId: "s2" }] });
       expect(code(() => bay.delegate({ task, delegations: [{ commodoreId: "gull", request: "Now" }] }))).toBe("plan_turn");
-      expect(code(() => revise({ edits: [ship("heron", "Docs"), { ...ship("heron", "Copy"), why: " " }] }))).toBe("why_required");
-      expect(code(() => revise({ edits: [{ op: "add", commodoreId: "ghost", goal: "x", why: "y" }] }))).toBe("unknown_commodore");
+      expect(await revise({ edits: [ship("heron", "Docs"), { ...ship("heron", "Copy"), why: " " }] })).toBe("why_required");
+      expect(await revise({ edits: [{ op: "add", commodoreId: "ghost", goal: "x", why: "y" }] })).toBe("unknown_commodore");
+      expect(await revise({ options: [{ label: "Later", edits: [{ op: "later", shipId: "s1" }] }] })).toBe("invalid_arguments");
     }, true);
     const drafted = bay.state().planning!;
     expect(drafted).toMatchObject({ name: "Clear Harbor", aim: "Make sign-in better", rev: 1, moves: [], ships: [{ id: "s1" }, { id: "s2" }] });
     expect(bay.host.store.transcriptRead().entries.filter((entry) => "planId" in entry && entry.planId === drafted.id).map((entry) => entry.kind)).toEqual(["message", "text"]);
 
-    await bay.say("Drop Tern, bring Heron for docs", () => { revise({ edits: [{ op: "drop", shipId: "s2" }, ship("heron", "Docs", 2)] }); }, true);
-    await bay.say("From the world", () => { expect(code(() => revise({ edits: [{ op: "drop", shipId: "s1" }] }))).toBe("plan_read_only"); });
+    await bay.say("Drop Tern, bring Heron for docs", async () => { await revise({ edits: [{ op: "drop", shipId: "s2" }, ship("heron", "Docs", 2)] }); }, true);
+    await bay.say("From the world", async () => {
+      expect(await revise({ edits: [{ op: "drop", shipId: "s1" }] })).toBe("plan_read_only");
+      expect(await revise({})).toMatchObject({ plan: { name: "Clear Harbor" } });
+    });
     const changed = bay.state().planning!;
     expect(changed).toMatchObject({ rev: 2, ships: [{ id: "s1" }, { id: "s3", wave: 2 }], aside: [{ id: "s2", goal: "Event prep" }], moves: [{ by: "admiral" }] });
 
@@ -288,8 +295,8 @@ describe("Admiral operation planning", () => {
   it("takes a proposed answer once: roster, the person's words and Admiral's next planning turn", async () => {
     const bay = harbor();
     await bay.settle();
-    await bay.say("Ship it", () => {
-      bay.host.runtime.revisePlan({ edits: [ship("gull", "Login")], options: [{ label: "Add Tern", edits: [ship("tern", "Tests")] }, { label: "Leave it" }] });
+    await bay.say("Ship it", async () => {
+      await bay.tool("admiral_plan", { edits: [ship("gull", "Login")], options: [{ label: "Add Tern", edits: [ship("tern", "Tests")] }, { label: "Leave it" }] });
     }, true);
     const plan = bay.state().planning!;
     const [add] = plan.proposal!.options;

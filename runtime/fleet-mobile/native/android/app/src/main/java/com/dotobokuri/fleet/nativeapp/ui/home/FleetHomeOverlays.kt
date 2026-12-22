@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -142,8 +143,7 @@ internal fun HomeGlassDrawerOverlay(
   onOpenCreate: (() -> Unit)? = null,
   connectedDeviceCount: Int? = null,
   onOpenConnectedDevices: (() -> Unit)? = null,
-  moreBadgeCount: Int = 0,
-  moreBadgeUrgent: Boolean = false,
+  onOpenFlow: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
@@ -244,12 +244,22 @@ internal fun HomeGlassDrawerOverlay(
             onClick = onSelectConversation,
           )
 
+          val counts = LocalAttentionUiBridge.current?.counts
+          if (onOpenFlow != null) {
+            DrawerPrimaryRow(
+              icon = Icons.Outlined.TrackChanges,
+              label = if (isKorean) "플로우" else "Flow",
+              isSelected = false,
+              badgeCount = counts?.flowAttention ?: 0,
+              onClick = onOpenFlow,
+            )
+          }
           DrawerPrimaryRow(
             icon = Icons.Outlined.GridView,
             label = HomeTab.MORE.label(isKorean),
             isSelected = activeTab == HomeTab.MORE,
-            badgeCount = moreBadgeCount,
-            badgeUrgent = moreBadgeUrgent,
+            badgeCount = counts?.approvalsOnly ?: 0,
+            badgeUrgent = counts?.hasUrgent == true,
             onClick = onSelectMore,
           )
 
@@ -510,7 +520,8 @@ private fun DrawerCommodoreRow(
   onClick: () -> Unit,
 ) {
   val palette = rememberHomePalette()
-  val statusDot = commodoreStatusDotColor(commodore.status, palette)
+  val count = LocalAttentionUiBridge.current?.counts?.byOwnerId?.get(commodore.id) ?: 0
+  val statusDot = commodoreStatusDotColor(commodore.homeStatus(count), palette)
 
   Row(
     modifier = Modifier
@@ -546,6 +557,7 @@ private fun DrawerCommodoreRow(
       modifier = Modifier.weight(1f),
     )
 
+    if (count > 0) AttentionCountBadge(count)
     if (statusDot != null) {
       Spacer(modifier = Modifier.width(8.dp))
       Box(
@@ -884,6 +896,7 @@ internal fun HomeSplitOverviewPane(
         if (attention != null) {
           AttentionSplitSummarySection(
             rows = attention.rows,
+            counts = attention.counts,
             onOpenRow = attention.openRow,
             onSeeAll = { attention.openFullList(AttentionReturnOrigin.HOME) },
             clock = attention.clock,

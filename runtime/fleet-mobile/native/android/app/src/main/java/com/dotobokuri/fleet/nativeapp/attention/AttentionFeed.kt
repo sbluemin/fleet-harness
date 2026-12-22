@@ -36,41 +36,38 @@ internal class AttentionFeed(
 ) {
   /** Pass an owner only on the sessions screen. Home and More share the entire result. */
   fun rows(ownerId: String? = null, now: Long, english: Boolean): List<AttentionRow> {
-    val deadlines = mutableMapOf<Pair<String, String>, Long>()
-    for (request in uses) {
-      val use = request.payload as? AttentionRequest.Payload.Computer ?: continue
-      if (use.expiresAt <= now) continue
-      val key = request.ownerId to use.objectiveId
-      deadlines[key] = minOf(deadlines[key] ?: Long.MAX_VALUE, use.expiresAt)
-    }
     val seen = mutableSetOf<String>()
-    val urgent = mutableListOf<AttentionRow>()
-    val waiting = mutableListOf<AttentionRow>()
-    val computer = if (english) "Computer use" else "컴퓨터 사용 요청"
-    for (item in objectives) {
-      if (ownerId != null && item.ownerId != ownerId) continue
-      val key = "op:${item.id}"
-      if (!seen.add(key)) continue
-      val deadline = deadlines[item.ownerId to item.id]
-      if (deadline != null) {
-        urgent += AttentionRow(key, item.title, computer, deadline, item.destination)
-      } else if (item.wait != null) {
-        waiting += AttentionRow(key, item.title, if (english) "Waiting for input" else "입력 대기", null, item.destination)
-      }
+    val rows = mutableListOf<AttentionRow>()
+    val computer = if (english) "Computer use request" else "컴퓨터 사용 요청"
+    val review = if (english) "Review approvals" else "승인 목록 보기"
+    val titles = objectives.associate { (it.ownerId to it.id) to it.title }
+    val activeObjectives = mutableSetOf<Pair<String, String>>()
+    // Either snapshot can arrive first. Deduplicate requests, but suppress waits by objective.
+    for (request in approvals + uses) {
+      if (ownerId != null && request.ownerId != ownerId) continue
+      val use = request.payload as? AttentionRequest.Payload.Computer ?: continue
+      val key = "approval:${request.id}"
+      if (use.expiresAt <= now || !seen.add(key)) continue
+      val objective = request.ownerId to use.objectiveId
+      activeObjectives.add(objective)
+      val title = titles[objective]?.takeIf { it.isNotBlank() }
+      rows += AttentionRow(
+        id = key,
+        title = title ?: computer,
+        detail = if (title != null) computer else review,
+        expiresAt = use.expiresAt,
+        destination = AttentionDestination.Approvals,
+        ownerId = request.ownerId,
+      )
     }
-    urgent.sortBy { it.expiresAt }
-    val rows = urgent.apply { addAll(waiting) }
-    // The same request can open its objective and the global panel. These are not duplicate routes.
+    rows.sortBy { it.expiresAt }
     for (request in approvals) {
       if (ownerId != null && request.ownerId != ownerId) continue
+      if (request.payload !is AttentionRequest.Payload.Description) continue
       val key = "approval:${request.id}"
-      val (title, expiresAt) = when (val payload = request.payload) {
-        is AttentionRequest.Payload.Computer -> if (payload.expiresAt > now) computer to payload.expiresAt else continue
-        is AttentionRequest.Payload.Description -> (if (english) "Commodore description change" else "사령관 설명 변경") to null
-        is AttentionRequest.Payload.Ask -> continue
-      }
       if (!seen.add(key)) continue
-      rows += AttentionRow(key, title, if (english) "Review approvals" else "승인 목록 보기", expiresAt, AttentionDestination.Approvals)
+      val title = if (english) "Commodore description change" else "사령관 설명 변경"
+      rows += AttentionRow(key, title, review, null, AttentionDestination.Approvals, ownerId = request.ownerId)
     }
     for (entry in entries) {
       if (ownerId != null && entry.ownerId != ownerId) continue
@@ -88,6 +85,13 @@ internal class AttentionFeed(
           isReview = entry.isReview,
         )
       }
+    }
+    for (item in objectives) {
+      if (ownerId != null && item.ownerId != ownerId) continue
+      if (item.wait == null || (item.ownerId to item.id) in activeObjectives) continue
+      val key = "op:${item.id}"
+      if (!seen.add(key)) continue
+      rows += AttentionRow(key, item.title, if (english) "Waiting for input" else "입력 대기", null, item.destination, ownerId = item.ownerId)
     }
     return rows
   }

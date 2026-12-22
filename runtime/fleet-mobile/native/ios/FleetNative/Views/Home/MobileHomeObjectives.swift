@@ -35,6 +35,30 @@ struct MobileHomeActiveObjective: Equatable, Sendable, Identifiable {
   var needsReview = false
   var review: ObjectiveReview?
   var missionFraction: Double?
+  var dueDate: String?
+  var hasPersonHold = false
+
+  var waitsForPerson: Bool { tone == .awaiting || needsReview || hasPersonHold || waitingParticipant != nil }
+
+  static func dayKey(_ date: Date) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    let parts = calendar.dateComponents([.year, .month, .day], from: date)
+    return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+  }
+
+  func overdue(on day: String) -> Bool {
+    guard let dueDate, !dueDate.isEmpty else { return false }
+    return dueDate < day
+  }
+
+  func precedesInReview(_ other: Self, today: String) -> Bool {
+    if hasPersonHold != other.hasPersonHold { return hasPersonHold }
+    if overdue(on: today) != other.overdue(on: today) { return overdue(on: today) }
+    if dueDate != other.dueDate { return (dueDate ?? "~") < (other.dueDate ?? "~") }
+    if activityAt != other.activityAt { return activityAt > other.activityAt }
+    return id < other.id
+  }
 
   var statusColor: Color {
     waitingParticipant != nil && !needsReview ? FleetPalette.positive : tone.dotColor
@@ -56,16 +80,10 @@ struct MobileHomeActiveObjective: Equatable, Sendable, Identifiable {
   }
 
   static func sortOrder(_ lhs: Self, _ rhs: Self) -> Bool {
-    if lhs.tone != rhs.tone { return lhs.tone.rawValue < rhs.tone.rawValue }
+    if lhs.waitsForPerson != rhs.waitsForPerson { return lhs.waitsForPerson }
+    if lhs.missionFraction != rhs.missionFraction { return (lhs.missionFraction ?? -1) > (rhs.missionFraction ?? -1) }
     if lhs.activityAt != rhs.activityAt { return lhs.activityAt > rhs.activityAt }
     return lhs.id < rhs.id
-  }
-}
-
-extension Array where Element == MobileHomeActiveObjective {
-  // Keep the ledger's review order intact while reserving the first preview slots for active work.
-  var runningFirst: [Element] {
-    filter { $0.tone == .running } + filter { $0.tone != .running }
   }
 }
 
@@ -91,6 +109,7 @@ private struct ObjectiveList: Decodable {
     let title: String
     let createdAt: Double
     let boardUpdatedAt: Double?
+    let dueDate: String?
     let archived: Bool?
     let hasSession: Bool?
     let recorded: Bool?
@@ -109,15 +128,24 @@ private struct ObjectiveList: Decodable {
     let missions: [Mission]?
 
     func active(for owner: CommodoreSummary) -> MobileHomeActiveObjective? {
-      guard removed == nil, recorded != false, archived != true, done == nil,
+      guard removed == nil, recorded != false, archived != true,
             commodoreId == nil || commodoreId == owner.id else { return nil }
       // Match allActiveChips: a review or a live hand-off to the person takes
       // precedence over the fresh glyph. An open follow-up requires review.
-      let criteriaHeld = personHolds?.first { $0.target == "criteria" }.map { hold in
-        hold.settled == nil && criteriaProposals?.isEmpty == false
-      } ?? false
-      let awaiting = awaitingReview == true || criteriaHeld
-      guard awaiting || commander.started || commenced == true || planning == true else { return nil }
+      let liveHolds = (personHolds ?? []).filter { hold in
+        guard hold.settled == nil else { return false }
+        switch hold.target {
+        case "criteria": return criteriaProposals?.isEmpty == false
+        case "review": return awaitingReview == true && done == nil
+        case "followup": return (awaitingReview == true || done != nil) && followups?.contains { $0.state == "open" } == true
+        default: return false
+        }
+      }
+      guard done == nil || !liveHolds.isEmpty else { return nil }
+      let awaiting = awaitingReview == true || !liveHolds.isEmpty
+      let due = done == nil && dueDate?.isEmpty == false ? dueDate : nil
+      guard awaiting || commander.started || commenced == true || planning == true ||
+              (due.map { $0 < MobileHomeActiveObjective.dayKey(Date()) } ?? false) else { return nil }
       let running = stoppedAt == nil && (planning == true || (commenced == true && awaitingHandoff != true))
       let kind = ObjectiveReview.kind(hasProposals: criteriaProposals?.isEmpty == false,
                                       hasOpenFollowup: followups?.contains { $0.state == "open" } == true)
@@ -134,7 +162,8 @@ private struct ObjectiveList: Decodable {
         },
         needsReview: awaiting,
         review: awaiting ? ObjectiveReview(kind: kind, reason: reason) : nil,
-        missionFraction: missions.flatMap { $0.isEmpty ? nil : Double($0.filter(\.done).count) / Double($0.count) }
+        missionFraction: missions.flatMap { $0.isEmpty ? nil : Double($0.filter(\.done).count) / Double($0.count) },
+        dueDate: due, hasPersonHold: !liveHolds.isEmpty
       )
     }
   }
@@ -160,6 +189,7 @@ final class MobileHomeObjectivesStore: ObservableObject {
   private var stopAgentFeed: (() -> Void)?
   private var agentRefresh: Task<Void, Never>?
   private var agentEpoch = 0
+  private var waitingSessions: Set<String> = []
 
   private func watchActivity(_ rows: [MobileHomeActiveObjective], session: ConsoleSessionHandle) {
     stopAgentFeed?()
@@ -183,12 +213,13 @@ final class MobileHomeObjectivesStore: ObservableObject {
       if coalesce { try? await Task.sleep(nanoseconds: 180_000_000) }
       guard !Task.isCancelled, session.isValid, session.accessGrade == .full,
             session.conversationEvents.isReady, self?.feedSessionKey == session.sessionKey else { return }
-      let snapshots = (try? await session.getSessions()) ?? []
+      guard let snapshots = try? await session.getSessions() else { return }
       guard let self, !Task.isCancelled, self.agentEpoch == token, session.isValid, session.accessGrade == .full,
             self.feedSessionKey == session.sessionKey, session.conversationEvents.isReady,
             case let .loaded(rows) = self.state else { return }
       let waiting = Set(snapshots.filter { $0.isChatActive && $0.attentionPending == true }.map(\.sessionId))
-      let updated = rows.map { $0.withWaitingSessions(waiting) }
+      self.waitingSessions = waiting
+      let updated = rows.map { $0.withWaitingSessions(waiting) }.sorted(by: MobileHomeActiveObjective.sortOrder)
       if updated != rows { self.state = .loaded(updated) }
     }
   }
@@ -292,6 +323,7 @@ final class MobileHomeObjectivesStore: ObservableObject {
     feedSubscriptions.removeAll()
     subs.values.forEach { $0() }
     feedSessionKey = nil
+    waitingSessions = []
     feedConnected = false
   }
 
@@ -373,7 +405,10 @@ final class MobileHomeObjectivesStore: ObservableObject {
           ? "일부 사령관의 목표를 불러오지 못했습니다."
           : "Could not load objectives for some Commodores."
       }
-      let loaded = items.values.sorted(by: MobileHomeActiveObjective.sortOrder)
+      // An objective refresh is independent of the session snapshot. Keep verified waits
+      // until the same login publishes a successful replacement.
+      let waiting = feedSessionKey == session.sessionKey ? waitingSessions : []
+      let loaded = items.values.map { $0.withWaitingSessions(waiting) }.sorted(by: MobileHomeActiveObjective.sortOrder)
       state = .loaded(loaded)
       watchActivity(loaded, session: session)
     }

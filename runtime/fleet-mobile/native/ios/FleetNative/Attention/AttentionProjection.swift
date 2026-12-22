@@ -8,23 +8,29 @@ struct AttentionPorts {
   let decide: (AttentionSelection, AttentionDecision) -> Void
 }
 
-struct AttentionProjection {
+final class AttentionProjection {
+  private let english: Bool
   private let items: [AttentionItemState]
   let owners: [String: CommodoreSummary]
   private let names: [String: String]
   private let boards: [String: MobileHomeActiveObjective]
-  private let feed: AttentionFeed
-  private let now: Int64
-  private let english: Bool
   let selections: [AttentionSelection]
   let questions: [AttentionSelection]
-  var uses: [AttentionRequest] { feed.uses }
-  var rows: [AttentionRow] { feed.rows(now: now, english: english) }
-  func rows(for ownerId: String) -> [AttentionRow] { feed.rows(ownerId: ownerId, now: now, english: english) }
+  let uses: [AttentionRequest]
+  let rows: [AttentionRow]
+  let counts: AttentionCountsSnapshot
+  let nextExpiry: Int64?
+  let refreshAt: Int64
+  private let rowsByOwner: [String: [AttentionRow]]
+  private let decisions: [String: AttentionSelection]
+
+  func rows(for ownerId: String) -> [AttentionRow] { rowsByOwner[ownerId] ?? [] }
+  func decision(for row: AttentionRow) -> AttentionSelection? { decisions[row.id] }
 
   init(items: [AttentionItemState], objectives: [MobileHomeActiveObjective], commodores: [CommodoreSummary],
        now: Int64, english: Bool) {
-    self.now = now
+    let date = Date(timeIntervalSince1970: Double(now) / 1000)
+    let today = MobileHomeActiveObjective.dayKey(date)
     self.english = english
     self.items = items
     let owners = Dictionary(grouping: commodores, by: \.commodoreId).compactMapValues { group in
@@ -48,11 +54,15 @@ struct AttentionProjection {
       }
       return true
     }
-    let asks = current.filter { $0.request.kind == .ask }
+    let asks = current.filter { $0.request.kind == .ask }.sorted {
+      let left = $0.request, right = $1.request
+      if (left.askAt ?? 0) != (right.askAt ?? 0) { return (left.askAt ?? 0) < (right.askAt ?? 0) }
+      return left.id < right.id
+    }
     let pending = current.filter { $0.request.kind != .ask }
-    selections = pending
+    selections = pending.sorted { ($0.deadline ?? .max) < ($1.deadline ?? .max) }
     questions = asks
-    let uses = pending.map(\.request).filter { $0.kind == .computer }
+    uses = pending.map(\.request).filter { $0.kind == .computer }
     let routes: [AttentionObjective] = objectives.compactMap { board in
       guard owners[board.commodoreId] != nil, boardIndex[board.id] != nil else { return nil }
       let wait: AttentionObjective.Wait? = board.waitingParticipant.map {
@@ -60,14 +70,15 @@ struct AttentionProjection {
       }
       return AttentionObjective(id: board.id, ownerId: board.commodoreId, title: board.title, wait: wait)
     }
-    var entries = objectives.compactMap { board -> AttentionFeedEntry? in
-      guard board.needsReview, owners[board.commodoreId] != nil, boardIndex[board.id] != nil else { return nil }
+    let reviews = routes.compactMap { boardIndex[$0.id] }.filter { $0.needsReview || $0.hasPersonHold }
+      .sorted { $0.precedesInReview($1, today: today) }
+    let reviewEntries = reviews.map { board -> AttentionFeedEntry in
       let review = board.review ?? ObjectiveReview(kind: .review, reason: nil)
       return AttentionFeedEntry(entryId: "objectives", itemId: board.id, title: board.title,
         detail: review.summary(ko: !english),
         destination: .information(ownerId: board.commodoreId, objectiveId: board.id), kind: review.title(ko: !english))
     }
-    entries += asks.map { selection in
+    let askEntries = asks.map { selection in
       let r = selection.request
       let summary: String
       if case let .ask(reason, questions) = r.payload {
@@ -80,7 +91,18 @@ struct AttentionProjection {
         detail: summary,
         destination: .question(ownerId: r.ownerId, askId: r.id), kind: english ? "Answer question" : "질문 답변")
     }
-    feed = AttentionFeed(objectives: routes, uses: uses, approvals: pending.map(\.request), entries: entries)
+    let feed = AttentionFeed(objectives: routes, uses: uses, approvals: pending.map(\.request), entries: askEntries + reviewEntries)
+    rows = feed.rows(now: now, english: english)
+    nextExpiry = rows.first?.expiresAt
+    let midnight = Calendar.current.dateInterval(of: .day, for: date).map { Int64($0.end.timeIntervalSince1970 * 1000) }
+    refreshAt = min(midnight ?? .max, nextExpiry ?? .max)
+    decisions = Dictionary(current.map { ($0.rowId, $0) }, uniquingKeysWith: { first, _ in first })
+    rowsByOwner = Dictionary(grouping: rows, by: { $0.ownerId ?? "" })
+    let triage = routes.reduce(into: 0) { count, route in
+      if let board = boardIndex[route.id], board.needsReview || board.hasPersonHold || board.overdue(on: today) { count += 1 }
+    }
+    counts = AttentionCountsSnapshot(total: rows.count, flowAttention: triage + asks.count,
+      approvalsOnly: pending.count, byOwnerId: rowsByOwner.mapValues(\.count), hasUrgent: !uses.isEmpty)
   }
 
   func titleFor(_ request: AttentionRequest) -> String? {
@@ -111,5 +133,42 @@ struct AttentionProjection {
     case .ask: result.objectiveTitle = titleFor(r)
     }
     return result
+  }
+}
+
+struct AttentionCountsSnapshot: Equatable, Sendable {
+  var total = 0
+  var flowAttention = 0
+  var approvalsOnly = 0
+  var byOwnerId: [String: Int] = [:]
+  var hasUrgent = false
+
+  func moreTab(summaryVisible: Bool) -> Int { summaryVisible ? 0 : total }
+
+  func avatarState(for owner: CommodoreSummary) -> String {
+    if owner.run.phase == "error" || owner.run.phase == "retrying" { return "error" }
+    if byOwnerId[owner.id, default: 0] > 0 { return "decision" }
+    return owner.run.phase == "turn" ? "running" : "idle"
+  }
+}
+
+/// Home, More and the drawer share a projection until a source changes or a deadline passes.
+@MainActor
+final class AttentionProjectionCache {
+  private struct Input: Equatable {
+    let items: [AttentionItemState]
+    let objectives: [MobileHomeActiveObjective]
+    let owners: [CommodoreSummary]
+    let english: Bool
+  }
+  private var cached: (input: Input, projection: AttentionProjection, start: Int64, end: Int64)?
+
+  func projection(items: [AttentionItemState], objectives: [MobileHomeActiveObjective],
+                  commodores: [CommodoreSummary], now: Int64, english: Bool) -> AttentionProjection {
+    let input = Input(items: items, objectives: objectives, owners: commodores, english: english)
+    if let cached, now >= cached.start, now < cached.end, cached.input == input { return cached.projection }
+    let value = AttentionProjection(items: items, objectives: objectives, commodores: commodores, now: now, english: english)
+    cached = (input, value, now, value.refreshAt)
+    return value
   }
 }
