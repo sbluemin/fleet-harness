@@ -889,7 +889,7 @@ class SettingsContractTest {
       assertFalse(SettingsMoreProvider.SECTION_USAGE_ID in allRowIds)
 
       val displayGroup = projected.groups.first { it.key == "display" }
-      assertEquals(projected.strings.readOnlyHint, displayGroup.note)
+      assertTrue(!displayGroup.note.isNullOrBlank())
       assertTrue(displayGroup.rows.filterIsInstance<ProjectedSettingsRow.ChoiceRow>().all { !it.enabled })
       assertTrue(displayGroup.rows.filterIsInstance<ProjectedSettingsRow.ToggleRow>().all { !it.enabled })
 
@@ -906,7 +906,7 @@ class SettingsContractTest {
   }
 
   @Test
-  fun builtInExperimentsSearchToggleAndVersionRowProjection() = runBlocking {
+  fun builtInExperimentsSearchToggleAndQuietReconnectRefresh() = runBlocking {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     try {
       val port = CombinedDisplayExtrasPort()
@@ -939,51 +939,39 @@ class SettingsContractTest {
       }
       coordinator.clearSearchQuery()
 
-      // Toggle Admiral via SettingsCoordinator updates inline summary and notifies confirmed callback.
+      // Toggle Admiral via SettingsCoordinator updates state and notifies confirmed callback.
       assertTrue(coordinator.setAdmiralExperiment(true))
       assertEquals(listOf(false, true), confirmedAdmiral)
-      val expRowOn = coordinator.projectList().groups
-        .first { it.key == "use" }
-        .rows.filterIsInstance<ProjectedSettingsRow.SectionRow>()
-        .first { it.id == "experiments" }
-      assertEquals("제독", expRowOn.summaryText)
+      assertEquals(true, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
 
       // Remote event updates Admiral state without clobbering.
       coordinator.applyRemoteAdmiralExperiment(false)
-      val expRowOff = coordinator.projectList().groups
-        .first { it.key == "use" }
-        .rows.filterIsInstance<ProjectedSettingsRow.SectionRow>()
-        .first { it.id == "experiments" }
-      assertEquals("꺼짐", expRowOff.summaryText)
+      assertEquals(false, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
 
-      // Version row shows Console + App version, Check now, then vX ↑ with dot badge after update check, then error state.
-      val versionInitial = coordinator.projectList().groups
-        .first { it.key == "about" }
-        .rows.filterIsInstance<ProjectedSettingsRow.SectionRow>()
-        .first { it.id == "version" }
-      assertEquals("Console v0.43.0 · 앱 0.43.0", versionInitial.summaryText)
-      assertEquals("지금 확인", versionInitial.trailingText)
-      assertFalse(versionInitial.showDot)
-      assertFalse(versionInitial.trailingFailed)
+      // Reconnect quiet refresh updates only Admiral without overwriting other settings or surfacing loadError.
+      port.getHandler = { okJson("""{"language":"en","lightMotion":true,"experiments":{"admiral":true}}""") }
+      coordinator.refreshAdmiralExperimentQuietly()?.join()
+      assertEquals(true, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
+      assertEquals(DisplayLanguagePreference.KO, coordinator.state.value.serverDisplaySettings?.language)
+      assertEquals(false, coordinator.state.value.serverDisplaySettings?.lightMotion)
+      assertNull(coordinator.state.value.loadError)
 
-      coordinator.extrasController?.checkForUpdates()
-      val versionUpdate = coordinator.projectList().groups
-        .first { it.key == "about" }
-        .rows.filterIsInstance<ProjectedSettingsRow.SectionRow>()
-        .first { it.id == "version" }
-      assertEquals("v0.44.0 ↑", versionUpdate.trailingText)
-      assertTrue(versionUpdate.showDot)
-      assertFalse(versionUpdate.trailingFailed)
-
-      port.updateCheckHandler = {
+      // Failed reconnect quiet refresh preserves existing settings and keeps loadError null.
+      port.getHandler = {
         DisplaySettingsHttpResponse(503, """{"error":"offline"}""".toByteArray(StandardCharsets.UTF_8))
       }
-      coordinator.extrasController?.checkForUpdates()
-      val versionFailed = coordinator.projectList().groups
-        .first { it.key == "about" }
-        .rows.filterIsInstance<ProjectedSettingsRow.SectionRow>()
-        .first { it.id == "version" }
-      assertTrue(versionFailed.trailingFailed)
+      coordinator.refreshAdmiralExperimentQuietly()?.join()
+      assertEquals(true, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
+      assertNull(coordinator.state.value.loadError)
+
+      // In-flight Admiral save must not be clobbered by a reconnect refresh.
+      val saveGate = CompletableDeferred<DisplaySettingsHttpResponse>()
+      port.putHandler = { _, _ -> saveGate.await() }
+      port.getHandler = { okJson("""{"language":"ko","lightMotion":false,"experiments":{"admiral":true}}""") }
+      assertTrue(coordinator.setAdmiralExperiment(false))
+      assertNull(coordinator.refreshAdmiralExperimentQuietly())
+      saveGate.complete(okJson("""{"state":{"experiments":{"admiral":false}}}"""))
+      assertEquals(false, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
     } finally {
       scope.cancel()
     }

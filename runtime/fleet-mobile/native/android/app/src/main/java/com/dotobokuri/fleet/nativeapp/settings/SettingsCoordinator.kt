@@ -201,6 +201,7 @@ class SettingsCoordinator(
     (displaySettingsPort as? SettingsConsoleExtrasPort)?.let { SettingsConsoleExtrasController(scope, it) }
 
   private var loadJob: Job? = null
+  private var admiralRefreshJob: Job? = null
   private var loadSeq: Long = 0L
   private val saveJobs: MutableMap<DisplaySettingsField, Job> = mutableMapOf()
   private var retryLanguageTarget: DisplayLanguagePreference? = null
@@ -712,6 +713,49 @@ class SettingsCoordinator(
       serverDisplaySettings = display.copy(admiralExperiment = enabled),
       canWriteAdmiralExperiment = writable,
     )
+  }
+
+  /**
+   * Quietly resyncs only `admiralExperiment` after a socket reconnect (`watchAdmiral` `frame == null`).
+   * Never touches other settings, never sets `loadError`, and never clobbers an in-flight save.
+   */
+  fun refreshAdmiralExperimentQuietly(): Job? {
+    val current = _state.value
+    if (DisplaySettingsField.ADMIRAL_EXPERIMENT in current.savingFields) return null
+    val resolved = ownerContext.resolveOwner() as? DisplayOwnerResolution.Resolved ?: return null
+    val session = resolved.session
+    if (!session.isReadableNow()) return null
+
+    val capturedEpoch = current.ownerEpoch
+    val capturedIsRegisteredHome = resolved.isRegisteredHome
+    admiralRefreshJob?.cancel()
+    val job = scope.launch {
+      try {
+        val response = displaySettingsPort.getGlobalSettings(session)
+        val parsed = DisplaySettingsJsonCodec.decodeGetResponse(response.status, response.body)
+        if (!isStillCurrentOwner(capturedEpoch, session, capturedIsRegisteredHome, requireWritable = false)) {
+          return@launch
+        }
+        val latest = _state.value
+        if (DisplaySettingsField.ADMIRAL_EXPERIMENT in latest.savingFields) return@launch
+        val latestDisplay = latest.serverDisplaySettings ?: return@launch
+        val nextAdmiral = parsed.state.admiralExperiment ?: return@launch
+        val nextWritable = parsed.admiralExperimentWritable && !session.isReadOnly
+        if (latestDisplay.admiralExperiment == nextAdmiral && latest.canWriteAdmiralExperiment == nextWritable) {
+          return@launch
+        }
+        _state.value = latest.copy(
+          serverDisplaySettings = latestDisplay.copy(admiralExperiment = nextAdmiral),
+          canWriteAdmiralExperiment = nextWritable,
+        )
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Throwable) {
+        // Preserve current settings without surfacing a load error banner on reconnect sync.
+      }
+    }
+    admiralRefreshJob = job
+    return job
   }
 
   fun retryField(
@@ -1421,6 +1465,8 @@ class SettingsCoordinator(
     loadSeq += 1L
     loadJob?.cancel()
     loadJob = null
+    admiralRefreshJob?.cancel()
+    admiralRefreshJob = null
     saveJobs.values.forEach { it.cancel() }
     saveJobs.clear()
     retryLanguageTarget = null

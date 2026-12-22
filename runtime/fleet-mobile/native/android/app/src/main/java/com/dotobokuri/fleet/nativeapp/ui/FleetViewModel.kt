@@ -205,10 +205,19 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (session.accessGrade == ConsoleEntry.ACCESS_FULL) {
           detachSettingsAdmiralWatch = session.conversationEvents?.watchAdmiral { frame ->
-            frame?.enabled?.let { enabled ->
-              viewModelScope.launch {
-                if (observedSettingsSession === session && session.isValid) {
-                  settingsCoordinator.applyRemoteAdmiralExperiment(enabled)
+            when {
+              frame == null -> {
+                viewModelScope.launch {
+                  if (observedSettingsSession === session && session.isValid) {
+                    settingsCoordinator.refreshAdmiralExperimentQuietly()
+                  }
+                }
+              }
+              frame.enabled != null -> {
+                viewModelScope.launch {
+                  if (observedSettingsSession === session && session.isValid) {
+                    settingsCoordinator.applyRemoteAdmiralExperiment(frame.enabled)
+                  }
                 }
               }
             }
