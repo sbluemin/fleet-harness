@@ -1297,9 +1297,33 @@
   gap: 8px;
   padding: 7px 14px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--surface-panel-raised) 84%, var(--admiral-stage-lamp) 16%);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
   flex-shrink: 0;
   z-index: 2;
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-bar {
+  background: var(--admiral-stage-sea-panel);
+  border-color: var(--admiral-stage-edge);
+  color: var(--admiral-stage-sea-ink);
+  text-shadow: none;
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-link {
+  color: var(--admiral-stage-sea-ink);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-name {
+  color: var(--admiral-stage-lamp);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-close {
+  color: var(--admiral-stage-sea-ink-secondary);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-close:hover {
+  color: var(--admiral-stage-sea-ink);
 }
 
 .admiral-plan-resume-link {
@@ -1406,6 +1430,10 @@
 .admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-conversation-log {
   color: var(--admiral-stage-sea-ink);
   text-shadow: var(--admiral-stage-sea-shadow);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .group-chat-bubble {
+  text-shadow: none;
 }
 
 .admiral-conversation-shell.is-admiral-at-sea .admiral-entry--delegation {

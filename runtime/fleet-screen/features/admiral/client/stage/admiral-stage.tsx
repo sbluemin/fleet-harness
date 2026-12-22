@@ -304,6 +304,8 @@ export function AdmiralStage({
   const tideCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const composerBoxRef = useRef<HTMLDivElement | null>(null);
+  const dockBoxRef = useRef<HTMLDivElement | null>(null);
+  const shipCardRef = useRef<HTMLElement | null>(null);
   const ringRef = useRef<AdmiralComposerRingHandle | null>(null);
   const sailBtnRef = useRef<HTMLButtonElement | null>(null);
   const shipDomMapRef = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -317,6 +319,8 @@ export function AdmiralStage({
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
   const [journalOpen, setJournalOpen] = useState(false);
   const [closePlanArmed, setClosePlanArmed] = useState(false);
+  const [narrowSpeakerKey, setNarrowSpeakerKey] = useState<string | null>(null);
+  const [dockHeight, setDockHeight] = useState(140);
   const [lampsLit, setLampsLit] = useState(skipEntry ? 5 : 0);
   const [headline, setHeadline] = useState<{ big: string; sub: string; hits?: boolean } | null>(null);
   const [cutIns, setCutIns] = useState<readonly CutInStrip[]>([]);
@@ -393,9 +397,62 @@ export function AdmiralStage({
     return out;
   }, [language, mateSpeeches, plan.consults]);
 
+  const selectedShipIdRef = useRef<string | null>(null);
+  selectedShipIdRef.current = selectedShipId;
+  const journalOpenRef = useRef(false);
+  journalOpenRef.current = journalOpen;
+
+  const closeShipCardAndRestoreFocus = useCallback((shipId: string | null) => {
+    setSelectedShipId(null);
+    if (!shipId) return;
+    requestAnimationFrame(() => {
+      shipDomMapRef.current.get(shipId)?.focus({ preventScroll: true });
+    });
+  }, []);
+
+  // 배 카드가 열리면 카드 안으로 초점을 옮겨 키보드 Esc 닫기가 자연스럽게 이어지게 한다.
+  useEffect(() => {
+    if (selectedShipId) {
+      shipCardRef.current?.focus({ preventScroll: true });
+    }
+  }, [selectedShipId]);
+
+  // 하단 독 높이(답 단추·첨부 포함)를 측정해 좁은 폭 말풍선이 독에 가리지 않게 띄운다.
+  useEffect(() => {
+    const el = dockBoxRef.current;
+    if (!el) return;
+    const sync = () => {
+      const h = el.offsetHeight;
+      if (h > 0) setDockHeight(h);
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [phase, plan.proposal?.id, plan.ships.length]);
+
   useEffect(() => {
     if (!journalOpen) setClosePlanArmed(false);
   }, [journalOpen, plan.id]);
+
+  // 캡처 단계에서 Esc를 받아 콘솔의 다른 레이어가 가로채기 전에 배 카드·일지를 닫고 초점을 배로 돌린다.
+  useEffect(() => {
+    const onKeyCapture = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (selectedShipIdRef.current !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeShipCardAndRestoreFocus(selectedShipIdRef.current);
+      } else if (journalOpenRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        setJournalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyCapture, true);
+    return () => window.removeEventListener("keydown", onKeyCapture, true);
+  }, [closeShipCardAndRestoreFocus]);
 
   const ashoreCrewIds = useMemo(
     () => new Set(resolvedMateBubbles.map((b) => b.crewId).filter((id): id is string => Boolean(id))),
@@ -1362,14 +1419,6 @@ export function AdmiralStage({
     document.addEventListener("visibilitychange", onVisibility);
     rafId = requestAnimationFrame(frame);
 
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setSelectedShipId(null);
-        setJournalOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-
     return () => {
       stopped = true;
       if (rafId) cancelAnimationFrame(rafId);
@@ -1377,7 +1426,6 @@ export function AdmiralStage({
       sim.timers.clear();
       sim.wakers.clear();
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("keydown", onKey);
       ro?.disconnect();
       offTheme();
       scene.dispose();
@@ -1450,11 +1498,12 @@ export function AdmiralStage({
 
   const bubbleBaseBottom = Math.max(14, geom.height - geom.feet + 14);
   const twoMates = resolvedMateBubbles.length > 1;
+  const maxMateStackHeight = Math.max(92, Math.round(geom.feet - geom.qy - 26));
   const starBubbleLeft = geom.narrow ? 98 : Math.round(geom.homeX + 90 * geom.starK);
   const mateBubbleRight = geom.narrow ? 82 : twoMates ? 270 : 168;
   const bubbleCenterGap = twoMates ? 36 : 56;
   const bubbleWidth = geom.narrow
-    ? Math.max(200, geom.width - 122)
+    ? Math.max(200, geom.width - 24)
     : Math.min(372, Math.max(200, Math.floor((geom.width - starBubbleLeft - mateBubbleRight - bubbleCenterGap) / 2)));
 
   const ringProgress = phase === "entering" ? 0 : computeStageMomentum(plan, talkCount);
@@ -1475,6 +1524,37 @@ export function AdmiralStage({
               : "waitingThinking",
       ))
     : null;
+
+  const hasStarCard = Boolean(
+    admiralSpeech?.text
+    || waitingText
+    || errorMessage
+    || (crewList.length === 0 && plan.ships.length === 0),
+  );
+
+  // 좁은 폭(390px 등)에서는 제독·사령관 말풍선이 겹치지 않도록 한 장에 탭으로 묶어 모두 읽을 수 있게 한다.
+  const narrowSpeakers = useMemo(() => {
+    const list: { readonly key: string; readonly label: string; readonly tone?: IdentityTone }[] = [];
+    if (hasStarCard) list.push({ key: "star", label: stageText(language, "admiralName") });
+    resolvedMateBubbles.forEach((b, idx) => {
+      if (!b.crewId) return;
+      const crew = crewById.get(b.crewId) ?? fallbackCrew(b.crewId);
+      list.push({ key: `mate-${idx}`, label: crew.name, tone: crew.tone });
+    });
+    return list;
+  }, [crewById, hasStarCard, language, resolvedMateBubbles]);
+
+  const activeNarrowKey = useMemo(() => {
+    if (narrowSpeakerKey && narrowSpeakers.some((s) => s.key === narrowSpeakerKey)) {
+      return narrowSpeakerKey;
+    }
+    if (resolvedMateBubbles.length > 0 && narrowSpeakers.some((s) => s.key === "mate-0")) {
+      return "mate-0";
+    }
+    return narrowSpeakers[0]?.key ?? null;
+  }, [narrowSpeakerKey, narrowSpeakers, resolvedMateBubbles.length]);
+
+  const isLongHeadline = Boolean(headline && (headline.big.length > 8 || headline.sub.length > 14));
 
   return (
     <section
@@ -1547,7 +1627,7 @@ export function AdmiralStage({
                       hat={crew.hat ?? null}
                       role="commodore"
                       state="idle"
-                      size={layout.compact ? 32 : 44}
+                      size={layout.compact ? 26 : 44}
                       label={crew.name}
                       decorative
                       hideBadge={crew.kind === "taskforce"}
@@ -1652,6 +1732,7 @@ export function AdmiralStage({
         <button
           type="button"
           className="admiral-stage-helm-btn admiral-stage-leave"
+          aria-label={stageText(language, "leave")}
           onClick={onLeave}
           data-testid="admiral-stage-leave"
         >
@@ -1670,6 +1751,7 @@ export function AdmiralStage({
           <button
             type="button"
             className="admiral-stage-helm-btn"
+            aria-label={stageText(language, "sound")}
             aria-pressed={soundOn}
             onClick={toggleSound}
           >
@@ -1679,6 +1761,7 @@ export function AdmiralStage({
           <button
             type="button"
             className="admiral-stage-helm-btn"
+            aria-label={stageText(language, "journal")}
             aria-expanded={journalOpen}
             onClick={() => {
               setSelectedShipId(null);
@@ -1695,8 +1778,102 @@ export function AdmiralStage({
 
       {/* 말풍선 (제독·기다림·사령관 의견) — 제독이 입장 행진을 마치고 자리에 선 뒤(talk)에만 띄운다 */}
       {phase === "talk" ? (
-      <div className="admiral-stage-talk" aria-live="polite">
-        {(admiralSpeech?.text || waitingText || errorMessage || (crewList.length === 0 && plan.ships.length === 0)) ? (
+      <div className={`admiral-stage-talk${geom.narrow ? " is-narrow" : ""}`} aria-live="polite">
+        {geom.narrow ? (
+          narrowSpeakers.length > 0 ? (
+            <div
+              className="admiral-stage-narrow-tray"
+              style={{ bottom: `${Math.max(dockHeight + 10, 120)}px` }}
+            >
+              {narrowSpeakers.length > 1 ? (
+                <div className="admiral-stage-narrow-tabs" role="tablist" aria-label={stageText(language, "stageAria")}>
+                  {narrowSpeakers.map((sp) => (
+                    <button
+                      key={sp.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeNarrowKey === sp.key}
+                      className={`admiral-stage-narrow-tab${activeNarrowKey === sp.key ? " is-active" : ""}`}
+                      style={sp.tone ? ({ "--admiral-stage-who": toneToCssVar(sp.tone) } as CSSProperties) : undefined}
+                      onClick={() => setNarrowSpeakerKey(sp.key)}
+                    >
+                      {sp.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {activeNarrowKey === "star" ? (
+                <article className="admiral-stage-say admiral-stage-say--narrow">
+                  <h2>{stageText(language, "admiralName")}</h2>
+                  <div className="admiral-stage-say-body">
+                    {errorMessage ? (
+                      <p role="alert">{errorMessage}</p>
+                    ) : crewList.length === 0 && plan.ships.length === 0 ? (
+                      <>
+                        <p>{stageText(language, "noCommodores")}</p>
+                        {onCreateCommodore ? (
+                          <div className="admiral-stage-acts">
+                            <button type="button" className="admiral-stage-act-btn" onClick={onCreateCommodore}>
+                              {stageText(language, "openCommodoreCreate")}
+                            </button>
+                          </div>
+                        ) : null}
+                      </>
+                    ) : admiralSpeech?.text ? (
+                      <>
+                        <p>{admiralSpeech.text}</p>
+                        {admiralSpeech.small ? <small>{admiralSpeech.small}</small> : null}
+                        {waitingText ? (
+                          <small>
+                            <span className="admiral-stage-waiting-beacon" aria-hidden="true" />
+                            {waitingText}
+                          </small>
+                        ) : null}
+                      </>
+                    ) : waitingText ? (
+                      <>
+                        <p>
+                          <span className="admiral-stage-waiting-beacon" aria-hidden="true" />
+                          {waitingText}
+                        </p>
+                        {waiting?.detail ? <small>{waiting.detail}</small> : null}
+                      </>
+                    ) : null}
+                  </div>
+                </article>
+              ) : (() => {
+                const idx = Number(activeNarrowKey?.replace("mate-", "") ?? 0);
+                const b = resolvedMateBubbles[idx];
+                const crew = b?.crewId ? (crewById.get(b.crewId) ?? fallbackCrew(b.crewId)) : null;
+                if (!b || !crew) return null;
+                return (
+                  <article
+                    className="admiral-stage-say admiral-stage-say--narrow"
+                    style={{ "--admiral-stage-who": toneToCssVar(crew.tone) } as CSSProperties}
+                  >
+                    <h2>{crew.name}</h2>
+                    <div className="admiral-stage-say-body">
+                      {b.lines && b.lines.length > 0 ? (
+                        <dl className="admiral-stage-consult-list">
+                          {b.lines.map((row) => (
+                            <div key={row.label} className="admiral-stage-consult-row">
+                              <dt>{row.label}</dt>
+                              <dd>{row.value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      ) : (
+                        <p>{b.text}</p>
+                      )}
+                    </div>
+                  </article>
+                );
+              })()}
+            </div>
+          ) : null
+        ) : (
+        <>
+        {hasStarCard ? (
           <article
             className="admiral-stage-say admiral-stage-say--star"
             style={{
@@ -1749,6 +1926,7 @@ export function AdmiralStage({
             className={`admiral-stage-mate-stack${twoMates ? " is-two" : ""}`}
             style={{
               "--admiral-stage-bw": `${bubbleWidth}px`,
+              "--admiral-stage-mate-max-h": `${maxMateStackHeight}px`,
               right: `${mateBubbleRight}px`,
               bottom: `${bubbleBaseBottom}px`,
             } as CSSProperties}
@@ -1782,12 +1960,16 @@ export function AdmiralStage({
             })}
           </div>
         ) : null}
+        </>
+        )}
       </div>
       ) : null}
 
       {/* 배 상세 카드 */}
       {selectedShip && selectedCrew ? (
         <aside
+          ref={shipCardRef}
+          tabIndex={-1}
           className="admiral-stage-sheet admiral-stage-card"
           aria-label={selectedShip.goal}
           style={{
@@ -1817,7 +1999,7 @@ export function AdmiralStage({
               type="button"
               className="admiral-stage-close"
               aria-label={stageText(language, "closeAria")}
-              onClick={() => setSelectedShipId(null)}
+              onClick={() => closeShipCardAndRestoreFocus(selectedShip.id)}
             >
               <IconClose />
             </button>
@@ -2051,7 +2233,7 @@ export function AdmiralStage({
 
       {/* 표제 오버레이 */}
       {headline ? (
-        <div className={`admiral-stage-headline${headline.hits ? " is-hits" : ""}`} aria-hidden="true">
+        <div className={`admiral-stage-headline${headline.hits ? " is-hits" : ""}${isLongHeadline ? " is-long-headline" : ""}`} aria-hidden="true">
           {headline.big ? (
             <div className="admiral-stage-headline-big">
               {headline.big.split(" ").map((word, idx) => <span key={idx}>{word}</span>)}
@@ -2063,11 +2245,18 @@ export function AdmiralStage({
 
       {/* 출항 사령관 응답 컷인 */}
       {cutIns.length > 0 ? (
-        <div className="admiral-stage-cut" aria-hidden="true">
+        <div className={`admiral-stage-cut${geom.narrow ? " is-narrow" : ""}`} aria-hidden="true">
           {cutIns.map((strip, idx) => {
-            const avatarSize = Math.round(Math.min((geom.height * strip.heightPct) / 100 * 1.35, 320, geom.width * (geom.narrow ? 0.38 : 1)));
-            const at = geom.narrow ? "2%" : "15%";
-            const hullWidth = Math.round(Math.max(geom.width * 0.72, (geom.height * strip.heightPct) / 100 * 3));
+            const stripPx = (geom.height * strip.heightPct) / 100;
+            const avatarSize = Math.round(
+              Math.min(
+                stripPx * (geom.narrow ? 0.78 : cutIns.length >= 4 ? 1.02 : 1.25),
+                300,
+                geom.width * (geom.narrow ? 0.28 : 1),
+              ),
+            );
+            const at = geom.narrow ? "3%" : "15%";
+            const hullWidth = Math.round(Math.max(geom.width * 0.72, stripPx * 3));
             return (
               <div
                 key={strip.crew.id}
@@ -2126,9 +2315,9 @@ export function AdmiralStage({
       <canvas ref={fxCanvasRef} className="admiral-stage-fx" aria-hidden="true" />
 
       {/* 하단 독: 방금 한 말 + 빠른 답 + 입력창 슬롯 + 개시 단추 */}
-      <div className="admiral-stage-dock">
+      <div ref={dockBoxRef} className="admiral-stage-dock">
         {lastUserText ? (
-          <p className="admiral-stage-mine"><span>{lastUserText}</span></p>
+          <p className={`admiral-stage-mine${resolvedMateBubbles.length > 0 ? " is-centered" : ""}`}><span>{lastUserText}</span></p>
         ) : null}
         <div ref={composerBoxRef} className="admiral-stage-composer">
           <AdmiralComposerRing

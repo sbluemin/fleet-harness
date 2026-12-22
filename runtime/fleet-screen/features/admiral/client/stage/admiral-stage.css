@@ -143,8 +143,8 @@
 }
 
 .admiral-stage-root.is-compact-fleet .admiral-stage-ship-port-avatar {
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
 }
 
 .admiral-stage-ship-words {
@@ -217,24 +217,33 @@
   pointer-events: none;
 }
 
-/* 배가 많을 때(9척+) 명판을 콤팩트하게 — 1줄 말줄임으로 행 간 겹침을 막는다 */
+/* 배가 많을 때(9척+) 명판을 콤팩트하게 — 짧은 명사 목표가 최대 2줄까지 온전히 보이게 한다 */
 .admiral-stage-root.is-compact-fleet .admiral-stage-ship-plate {
   min-height: 36px;
-  padding: 3px 8px 3px 44px;
+  padding: 3px 7px 3px 38px;
+  gap: 6px;
 }
 
 .admiral-stage-root.is-compact-fleet .admiral-stage-ship-port {
-  width: 32px;
-  height: 32px;
-  margin-top: -16px;
+  width: 28px;
+  height: 28px;
+  margin-top: -14px;
   left: 5px;
 }
 
 .admiral-stage-root.is-compact-fleet .admiral-stage-ship-words strong {
-  font-size: var(--t-md);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  font-size: var(--t-xs);
+  line-height: 1.22;
+}
+
+.admiral-stage-root.is-compact-fleet .admiral-stage-ship-words span {
+  font-size: var(--t-2xs);
+  line-height: 1.2;
 }
 
 /* 바뀔 자리 고스트 라벨 */
@@ -532,7 +541,12 @@
   flex-direction: column-reverse;
   gap: 8px;
   width: var(--admiral-stage-bw, 360px);
+  max-height: var(--admiral-stage-mate-max-h, 150px);
   pointer-events: none;
+}
+
+.admiral-stage-mate-stack.is-two {
+  gap: 5px;
 }
 
 .admiral-stage-say--stacked {
@@ -541,8 +555,76 @@
   padding: 8px 14px 10px;
 }
 
+.admiral-stage-mate-stack.is-two .admiral-stage-say--stacked {
+  padding: 5px 12px 6px;
+}
+
+.admiral-stage-mate-stack.is-two .admiral-stage-say--stacked h2 {
+  margin-bottom: 1px;
+  font-size: var(--t-xs);
+  line-height: 1.3;
+}
+
 .admiral-stage-mate-stack.is-two .admiral-stage-say--stacked .admiral-stage-say-body {
-  max-height: min(110px, 18vh);
+  max-height: max(40px, calc((var(--admiral-stage-mate-max-h, 145px) - 56px) / 2));
+}
+
+.admiral-stage-mate-stack.is-two .admiral-stage-consult-row {
+  font-size: var(--t-xs);
+  line-height: 1.32;
+  gap: 5px;
+}
+
+.admiral-stage-narrow-tray {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.admiral-stage-narrow-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.admiral-stage-narrow-tab {
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--admiral-stage-edge);
+  border-radius: var(--radius-pill);
+  background: var(--admiral-stage-glass);
+  color: var(--admiral-stage-frost);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+}
+
+.admiral-stage-narrow-tab.is-active {
+  background: var(--admiral-stage-bubble);
+  border-color: var(--admiral-stage-lit);
+  color: color-mix(in oklab, var(--admiral-stage-who, var(--admiral-stage-who-default)) var(--admiral-stage-who-mix), var(--admiral-stage-tint));
+  font-weight: var(--weight-bold);
+}
+
+.admiral-stage-narrow-tab:focus-visible {
+  box-shadow: var(--admiral-stage-focus);
+}
+
+.admiral-stage-say--narrow {
+  position: relative;
+  width: 100%;
+  padding: 8px 13px 10px;
+}
+
+.admiral-stage-say--narrow::after {
+  display: none;
+}
+
+.admiral-stage-say--narrow .admiral-stage-say-body {
+  max-height: min(140px, 24vh);
 }
 
 .admiral-stage-consult-list {
@@ -930,7 +1012,7 @@
   display: grid;
   justify-items: center;
   align-content: start;
-  padding-top: max(40px, 7vh);
+  padding: max(40px, 7vh) 24px 0;
   pointer-events: none;
   text-align: center;
   color: var(--admiral-stage-headline-ink);
@@ -940,13 +1022,28 @@
 
 .admiral-stage-headline-big {
   display: flex;
-  gap: 0.28em;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.14em 0.28em;
+  max-width: 100%;
   font-family: var(--admiral-stage-disp);
   font-weight: var(--weight-bold);
-  font-size: clamp(50px, 10.2vw, 158px);
+  font-size: clamp(48px, 9.5vw, 148px);
   line-height: 1.12;
   letter-spacing: 0.06em;
-  margin-right: -0.06em;
+}
+
+.admiral-stage-headline.is-long-headline .admiral-stage-headline-big {
+  font-size: clamp(32px, 5.4vw, 84px);
+  letter-spacing: 0.04em;
+}
+
+.admiral-stage-headline.is-long-headline .admiral-stage-headline-big span {
+  animation-name: admiral-stage-headline-reveal-tight;
+}
+
+.admiral-stage-headline.is-long-headline.is-hits .admiral-stage-headline-big span {
+  animation-name: admiral-stage-headline-hit;
 }
 
 .admiral-stage-headline-big span {
@@ -986,9 +1083,11 @@
 
 .admiral-stage-headline-sub:first-child {
   padding-top: 1vh;
-  font-size: clamp(36px, 6vw, 88px);
-  letter-spacing: 0.08em;
+  max-width: 100%;
+  font-size: clamp(28px, 4.6vw, 76px);
+  letter-spacing: 0.06em;
   line-height: 1.2;
+  text-wrap: balance;
 }
 
 .admiral-stage-cut {
@@ -1041,6 +1140,12 @@
 .admiral-stage-strip-avatar {
   position: absolute;
   bottom: -8%;
+}
+
+.admiral-stage-cut.is-narrow .admiral-stage-strip-avatar {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
 }
 
 .admiral-stage-strip-text {
@@ -1130,12 +1235,16 @@
   max-width: 850px;
   display: flex;
   justify-content: flex-end;
-  margin: 0 0 10px;
+  margin: 0 0 6px;
+}
+
+.admiral-stage-mine.is-centered {
+  justify-content: center;
 }
 
 .admiral-stage-mine span {
-  max-width: 70%;
-  padding: 8px 15px;
+  max-width: min(70%, 480px);
+  padding: 7px 14px;
   border-radius: 14px 14px 3px 14px;
   background: var(--admiral-stage-mine-bg);
   color: var(--admiral-stage-primary-ink);
@@ -1428,6 +1537,14 @@
   }
 }
 
+@keyframes admiral-stage-headline-reveal-tight {
+  from {
+    opacity: 0;
+    letter-spacing: 0.18em;
+    filter: blur(6px);
+  }
+}
+
 @keyframes admiral-stage-headline-hit {
   0% {
     transform: scale(1.85);
@@ -1479,7 +1596,7 @@
     grid-template-columns: auto 1fr auto;
   }
 
-  .admiral-stage-helm-btn span {
+  .admiral-stage-helm-btn > span:not(.admiral-stage-icon) {
     display: none;
   }
 

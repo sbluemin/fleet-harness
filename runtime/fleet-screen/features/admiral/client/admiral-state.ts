@@ -1663,6 +1663,10 @@ export function setAdmiralError(error: string | null): void {
   update({ error });
 }
 
+export function focusAdmiralComposer(): void {
+  update({ focusComposerNonce: snapshot.focusComposerNonce + 1 });
+}
+
 export function openAdmiralConversation(options?: { readonly focusComposer?: boolean }): boolean {
   const opened = deps?.conversation
     ? deps.conversation.open(ADMIRAL_SURFACE_ID, {})
