@@ -12,12 +12,13 @@ import {
   type AdmiralStateView,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { COMMODORE_CHANNEL, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/types";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { appendAdmiralDelegation } from "../features/commodore/host/messaging.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
 import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
 import type { ConsoleResidentOptions } from "../features/execution/host/agent/console-resident.js";
-import { createAdmiralFeature, type AdmiralCommodorePort } from "../features/admiral/host/index.js";
+import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectiveDetail } from "../features/admiral/host/index.js";
 import type { DelegateInput, DelegateResult } from "../features/admiral/host/operations.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 
@@ -53,6 +54,7 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
   const refusing = new Set<Bird>();
   const sent: { to: Bird; text: string; id: string }[] = [];
   const logs = new Map<string, CommodoreTranscriptEntry[]>();
+  const objectives: AdmiralObjectiveDetail[] = [];
   let seq = 0;
   const commodores: AdmiralCommodorePort = {
     listCommodores: () => [...roster].map((id) => ({ commodoreId: id, label: names[id], phase: "idle" as const, acceptsMessage: true, openAsks: [], theaters: [] })),
@@ -76,7 +78,7 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
   const writes: { status: number; body: unknown }[] = [];
   let body: unknown = {};
   const start = () => createAdmiralFeature({
-    consoleDataDir: dir, events, commodores, objectives: { listObjectives: () => [] },
+    consoleDataDir: dir, events, commodores, objectives: { listObjectives: () => objectives },
     experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
     http: { writeJson: (_res, status, value) => { writes.push({ status, body: value }); }, readJsonBody: async <T>() => body as T, securityHeaders: () => ({}) },
     security: { validateHost: () => true, isTerminalAuthorized: () => true, isLockAuthorized: () => true, isWriteAdmitted: () => true, expectedOrigin: () => "http://127.0.0.1" },
@@ -111,7 +113,13 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
     return writes.at(-1)! as { status: number; body: T };
   };
   return {
-    dir, script, prompts, sent, roster, refusing, published, post, settle, events,
+    dir, script, prompts, sent, roster, refusing, published, post, settle, events, objectives,
+    /** 그 위임으로 사령관이 남긴 기록 한 줄. */
+    log(id: string, entry: object) {
+      const row = { seq: ++seq + 1_000, at: Date.now(), admiralDelegationId: id, ...entry } as CommodoreTranscriptEntry;
+      logs.set(id, [...(logs.get(id) ?? []), row]);
+      events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId: host.store.getDelegation(id)!.commodoreId, entry: row });
+    },
     get host() { return host; },
     state: () => host.runtime.stateView(),
     /** 사람 말 하나와, 그 턴에서 제독이 할 일. */
@@ -132,15 +140,12 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
     /** 사령관이 그 위임을 끝냈다고 알린다. `text`는 그 턴에 쓴 글이다. */
     report(id: string, outcome: "completed" | "blocked" | "failed" | "cancelled", { summary = "Done", text = "" } = {}) {
       const turnId = `turn-${++seq}`;
-      const entry = {
-        kind: "result", seq: ++seq + 1_000, at: Date.now(), admiralDelegationId: id, turnId,
+      if (text) this.log(id, { kind: "text", turnId, text });
+      this.log(id, {
+        kind: "result", turnId,
         ...(outcome === "completed" || outcome === "blocked" ? { outcome: "ok", delegationReport: { status: outcome, summary } }
           : outcome === "failed" ? { outcome: "error", error: "build broke" } : { outcome: "cancelled" }),
-      } as CommodoreTranscriptEntry;
-      const said = text ? [{ kind: "text", seq: entry.seq - 1, at: Date.now(), admiralDelegationId: id, turnId, text } as CommodoreTranscriptEntry] : [];
-      logs.set(id, [...(logs.get(id) ?? []), ...said, entry]);
-      const commodoreId = host.store.getDelegation(id)!.commodoreId;
-      events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId, entry });
+      });
     },
     async restart(whileDown?: () => void) {
       await host.dispose();
@@ -495,6 +500,47 @@ describe("Admiral operation waves", () => {
     expect(bay.sent).toHaveLength(3);
     bay.report(byGoal(bay, "Two").id, "completed");
     expect(bay.sent.map((row) => row.to)).toEqual(["gull", "tern", "heron", "gull"]);
+  });
+
+  it("takes the answer when the person had the objective folded, and still stops when it was folded without one", async () => {
+    const bay = harbor();
+    await launch(bay, [ship("gull", "Find the cause"), ship("tern", "Write the notice", 2)]);
+    await bay.post("command", { mode: "full" });
+    const board: { status: "open" | "archived"; archived: boolean } & Omit<AdmiralObjectiveDetail, "status" | "archived"> = {
+      objectiveId: "cause", commodoreId: "gull", title: "Cause", status: "open", archived: false, commenced: false, missionsDone: 0, missionsTotal: 0, criteriaTotal: 0, criteriaMet: 0, updatedAt: 1,
+    };
+    bay.objectives.push(board);
+    const fold = (archived: boolean) => {
+      Object.assign(board, { status: archived ? "archived" : "open", archived });
+      bay.events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId: "gull", objectiveId: "cause", objective: { id: "cause", archived } });
+    };
+    const lead = byGoal(bay, "Find the cause");
+    bay.log(lead.id, { kind: "tool", name: "objective", action: "add", ok: true, objectiveId: "cause" });
+    bay.report(lead.id, "blocked", { summary: "No model to run it" });
+    const again = async (request: string) => {
+      let id = "";
+      await bay.say(request, () => {
+        const sent = bay.delegate({ task: { id: lead.taskId }, delegations: [{ commodoreId: "gull", request, retryOf: last(bay.sent).id }] });
+        id = "taskId" in sent ? sent.delegations[0]!.delegationId : "";
+      });
+      bay.log(id, { kind: "wake", reasons: [] });
+      return id;
+    };
+    // 접는 순간에는 아직 답하는 중이다. 답 없이 턴이 끝나면 지금처럼 멈춘다.
+    const silent = await again("Fold the objective");
+    fold(true);
+    expect(bay.host.store.getDelegation(silent)).toMatchObject({ status: "working", needsAttention: false });
+    bay.log(silent, { kind: "result", outcome: "ok" });
+    expect(bay.host.store.getDelegation(silent)).toMatchObject({ status: "failed", attentionReason: "objective_archived" });
+    expect(bay.host.store.getTask(lead.taskId)?.hold).toMatchObject({ reason: "objective_archived" });
+
+    fold(false);
+    const answered = await again("Fold the objective and just read the table");
+    fold(true);
+    expect(bay.host.store.getTask(lead.taskId)?.hold).toBeUndefined();
+    bay.report(answered, "completed", { summary: "Connections ran out at 8 pm" });
+    expect(bay.host.store.getDelegation(answered)).toMatchObject({ status: "completed", summary: "Connections ran out at 8 pm", needsAttention: false });
+    expect(last(bay.sent)).toMatchObject({ to: "tern", text: expect.stringContaining("Connections ran out at 8 pm") });
   });
 
   it("finishes a launch interrupted between the ledger and delivery without sending anything twice", async () => {

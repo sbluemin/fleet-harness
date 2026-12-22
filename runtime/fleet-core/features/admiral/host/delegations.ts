@@ -21,7 +21,7 @@ export function objectiveSummary(row: AdmiralObjectiveDetail): AdmiralCommodoreO
 }
 
 /**
- * 끝나지 않은 채 보관된 목표 — 위임이 더는 진행할 수 없으므로 `objective_archived` 로 실패한다.
+ * 끝나지 않은 채 보관된 목표 — 완료로 보고한 답이 없으면 위임이 더는 진행할 수 없으므로 `objective_archived` 로 실패한다.
  * 완료 후 보관한 목표(`done` + `archived`)는 완료 근거가 남아 있으므로 여기에 들지 않는다.
  */
 export function abandonedByArchive(row: Pick<AdmiralCommodoreObjectiveSummary, "status" | "archived">): boolean {
@@ -437,10 +437,14 @@ export function createDelegationMonitor(deps: {
       delegation, commodorePhase: read?.phase ?? "off", openAsks, replies, objectives,
     });
     const missing = ids.size !== objectives.length;
-    const archived = objectives.some(abandonedByArchive);
+    const abandoned = objectives.some(abandonedByArchive);
+    // 목표를 접었어도 답을 완료로 보고했으면 그 답이 결과다. 그 위임의 턴이 아직 돌면 답을 보고 나서 정한다.
+    const folded = abandoned && (pendingTurn || outcome === "completed");
+    const archived = abandoned && !folded;
+    const standing = folded ? objectives.filter((row) => !abandonedByArchive(row)) : objectives;
     const failed = objectives.find((row) => row.attention === "failed" || row.attention === "stopped");
     const review = objectives.find((row) => row.attention === "review");
-    const allDone = ids.size > 0 && !missing && objectives.every((row) => row.status === "done");
+    const allDone = ids.size > 0 && !missing && standing.every((row) => row.status === "done");
     const asking = openAsks[0];
     const settledAsk = !!item.openAsks?.length && !openAsks.length;
     if (settledAsk && pendingTurn) answeredDuringTurn = true;
