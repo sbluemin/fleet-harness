@@ -280,6 +280,7 @@ export function mountCompanionOverlayDocument(
       anchor: {
         x: Math.round(drawn?.hitX ?? spot.x),
         y: Math.round(drawn?.hitY ?? spot.y),
+        actorSize: drawn?.actorSizePx ?? bounds.actorSizePx,
       },
       openAsk: admiral.askCount > 0,
     }).catch(() => {});

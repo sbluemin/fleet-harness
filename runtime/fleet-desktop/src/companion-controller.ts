@@ -261,16 +261,21 @@ export function computeCompanionChatBounds(
     };
   }
 
+  // 기본 크기(45)에 맞춘 여백을 제독이 커진 만큼 넓힌다.
+  const grown = Math.max(0, (anchor.actorSize ?? 0) - 45);
+  const clearanceX = COMPANION_CHAT_ANCHOR_CLEARANCE_X + Math.ceil(grown * 0.5);
+  const clearanceTop = COMPANION_CHAT_ANCHOR_CLEARANCE_TOP + Math.ceil(grown);
+  const clearanceBottom = COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM + Math.ceil(grown * 0.5);
   const screenAnchorX = workArea.x + anchor.x;
   const screenAnchorY = workArea.y + anchor.y;
 
-  const rightCandidate = Math.round(screenAnchorX + COMPANION_CHAT_ANCHOR_CLEARANCE_X);
-  const leftCandidate = Math.round(screenAnchorX - COMPANION_CHAT_ANCHOR_CLEARANCE_X - width);
+  const rightCandidate = Math.round(screenAnchorX + clearanceX);
+  const leftCandidate = Math.round(screenAnchorX - clearanceX - width);
   const fitsRight = rightCandidate <= maxX;
   const fitsLeft = leftCandidate >= minX;
 
-  const aboveCandidateY = Math.round(screenAnchorY - COMPANION_CHAT_ANCHOR_CLEARANCE_TOP - height);
-  const belowCandidateY = Math.round(screenAnchorY + COMPANION_CHAT_ANCHOR_CLEARANCE_BOTTOM);
+  const aboveCandidateY = Math.round(screenAnchorY - clearanceTop - height);
+  const belowCandidateY = Math.round(screenAnchorY + clearanceBottom);
   const fitsAbove = aboveCandidateY >= minY;
   const fitsBelow = belowCandidateY <= maxY;
 
@@ -297,14 +302,14 @@ export function computeCompanionChatBounds(
 
   // 좁은 화면(예: 960×540) 중앙 액터 등: 최소 폭(320px) 이상을 유지하며 폭만 줄여 아바타 비겹침을 지킨다.
   const rightAvailable = Math.round(workArea.x + workArea.width - COMPANION_CHAT_EDGE_MARGIN - rightCandidate);
-  const leftAvailable = Math.round((screenAnchorX - COMPANION_CHAT_ANCHOR_CLEARANCE_X) - minX);
+  const leftAvailable = Math.round((screenAnchorX - clearanceX) - minX);
   const bestAvailable = Math.max(rightAvailable, leftAvailable);
   if (bestAvailable >= COMPANION_CHAT_MIN_WIDTH) {
     const fittedWidth = Math.min(width, bestAvailable);
     const fittedMaxX = Math.max(minX, Math.round(workArea.x + workArea.width - fittedWidth - COMPANION_CHAT_EDGE_MARGIN));
     const preferredX = rightAvailable >= leftAvailable
       ? rightCandidate
-      : Math.round(screenAnchorX - COMPANION_CHAT_ANCHOR_CLEARANCE_X - fittedWidth);
+      : Math.round(screenAnchorX - clearanceX - fittedWidth);
     const preferredY = Math.round(screenAnchorY - height * 0.65);
     return {
       x: Math.min(fittedMaxX, Math.max(minX, preferredX)),
@@ -1631,7 +1636,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const prevBatteryStillActive = isBatteryStillActive();
       const next = normalizeCompanionBehaviorPreferences({ ...behaviorPreferences, ...patch }, behaviorPreferences);
       const changed =
-        next.motionMode !== behaviorPreferences.motionMode
+        next.actorSize !== behaviorPreferences.actorSize
+        || next.motionMode !== behaviorPreferences.motionMode
         || next.hideOnFullScreen !== behaviorPreferences.hideOnFullScreen
         || next.stillOnBattery !== behaviorPreferences.stillOnBattery;
 
@@ -1904,7 +1910,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         conversationBounds = null;
         applyChatLayer();
       }
-      if (input.anchor) chatAnchor = { x: input.anchor.x, y: input.anchor.y };
+      if (input.anchor) chatAnchor = { ...input.anchor };
       else if (!hadOpenChat) chatAnchor = null;
       ensureAndShowChatWindow(captureWait);
       return { ok: true };

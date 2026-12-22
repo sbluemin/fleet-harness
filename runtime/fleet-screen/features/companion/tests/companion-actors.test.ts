@@ -354,11 +354,31 @@ describe("desktop companion Admiral", () => {
       expect(sim.nextRestDelayMs()).toBeNull();
     }
     sim.syncAdmiral(makeAdmiral());
-    sim.setBehaviorPreferences({ motionMode: "still", hideOnFullScreen: false, stillOnBattery: false });
+    sim.setBehaviorPreferences({ actorSize: "auto", motionMode: "still", hideOnFullScreen: false, stillOnBattery: false });
     expect(sim.startWalk()).toBe(false);
     // 가만히 있을 때도 사람은 옮길 수 있다.
     expect(sim.beginDrag(200, 200)).toBe(true);
     expect(sim.endDrag()).not.toBeNull();
+  });
+
+  it("grows where it stands, stays easy to press when small, and never covers a small screen", () => {
+    const area = { x: 0, y: 0, width: 1920, height: 1080, scaleFactor: 1 };
+    const sim = createCompanionRoamSimulation(area);
+    sim.syncAdmiral(makeAdmiral());
+    sim.beginDrag(500, 600);
+    sim.endDrag();
+    const resize = (actorSize: "auto" | number) => {
+      sim.setBehaviorPreferences({ actorSize, motionMode: "calm", hideOnFullScreen: false, stillOnBattery: false });
+      return sim.getPose()!;
+    };
+    expect(sim.getPose()!.actorSizePx).toBe(45);
+    expect(resize(30)).toMatchObject({ x: 500, y: 600, actorSizePx: 30, hitRadius: 22 });
+    const large = resize(112);
+    expect(large).toMatchObject({ x: 500, y: 600, actorSizePx: 112 });
+    expect(large.hitRadius).toBeGreaterThan(56);
+    sim.setWorkArea({ ...area, width: 960, height: 540 });
+    expect(sim.getPose()!.actorSizePx).toBe(86);
+    expect(resize("auto").actorSizePx).toBe(30);
   });
 
   it("separates click from drag, stays exactly where it is dropped, and restores that place", () => {
@@ -395,7 +415,7 @@ describe("desktop companion Admiral", () => {
     runtime.handlePointerMove(hitX + COMPANION_DRAG_THRESHOLD_PX - 3, hitY + 1, 1);
     runtime.handlePointerUp(hitX + 2, hitY + 1, 1);
     expect(requests).toEqual([{
-      connectionId: "home-1", anchor: { x: Math.round(hitX), y: Math.round(hitY) }, openAsk: false,
+      connectionId: "home-1", anchor: { x: Math.round(hitX), y: Math.round(hitY), actorSize: 35 }, openAsk: false,
     }]);
     runtime.setSelected(false);
     advanceUntilRest(clock, runtime);

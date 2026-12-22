@@ -1578,6 +1578,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     bridge.emit("companion.positionReset", {});
     bridge.emit("companion.preferencesChanged", {
       preferences: {
+        actorSize: "auto",
         motionMode: "calm",
         hideOnFullScreen: false,
         stillOnBattery: false,

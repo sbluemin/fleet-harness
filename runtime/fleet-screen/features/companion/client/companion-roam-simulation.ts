@@ -15,7 +15,10 @@ import {
   type ActorReactionTimers,
 } from "../../the-world/client/engine/actor-presentation-policy.js";
 import {
+  COMPANION_MAX_ACTOR_SIZE,
+  COMPANION_MIN_ACTOR_SIZE,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+  type CompanionActorSize,
   type CompanionActorPoseState,
   type CompanionAdmiralSpec,
   type CompanionBehaviorKind,
@@ -87,10 +90,11 @@ interface AdmiralState {
   presentation: ActorPresentation;
 }
 
-const LEGACY_ACTOR_SIZE_RATIO = 0.11;
-const LEGACY_ACTOR_MIN_PX = 76;
-const LEGACY_ACTOR_MAX_PX = 112;
-export const COMPANION_SIZE_DIVISOR = 2.5;
+/** 자동 크기는 짧은 변의 4.4%다. */
+const AUTO_ACTOR_SIZE_RATIO = 0.044;
+const AUTO_ACTOR_MAX_PX = 45;
+/** 작은 화면을 가리지 않도록 직접 고른 크기도 짧은 변의 16%를 넘지 않는다. */
+const MAX_ACTOR_SIZE_RATIO = 0.16;
 /** 입력줄과 작업 표시줄을 가리지 않도록 늘 비우는 아래 여백. */
 export const COMPANION_BOTTOM_SAFE_MARGIN_PX = 64;
 
@@ -126,11 +130,16 @@ function stepAngle(current: number, target: number, maxStep: number): number {
   return normalizeAngle(current + Math.sign(diff) * maxStep);
 }
 
-/** 짧은 변의 11%(76–112 CSS px)를 1/2.5로 줄인 목표 높이(30–45 CSS px)를 계산한다. */
-export function resolveCompanionActorSizePx(width: number, height: number): number {
-  const shortEdge = Math.max(200, Math.min(width, height));
-  const legacyPx = clamp(Math.round(shortEdge * LEGACY_ACTOR_SIZE_RATIO), LEGACY_ACTOR_MIN_PX, LEGACY_ACTOR_MAX_PX);
-  return clamp(Math.round(legacyPx / COMPANION_SIZE_DIVISOR), 30, 45);
+/** 이 화면에서 고를 수 있는 가장 큰 크기. */
+export function resolveCompanionMaxActorSizePx(width: number, height: number): number {
+  return clamp(Math.floor(Math.min(width, height) * MAX_ACTOR_SIZE_RATIO), COMPANION_MIN_ACTOR_SIZE, COMPANION_MAX_ACTOR_SIZE);
+}
+
+/** 제독의 화면 높이(CSS px). */
+export function resolveCompanionActorSizePx(width: number, height: number, size: CompanionActorSize = "auto"): number {
+  return size === "auto"
+    ? clamp(Math.round(Math.min(width, height) * AUTO_ACTOR_SIZE_RATIO), COMPANION_MIN_ACTOR_SIZE, AUTO_ACTOR_MAX_PX)
+    : clamp(size, COMPANION_MIN_ACTOR_SIZE, resolveCompanionMaxActorSizePx(width, height));
 }
 
 export interface SafeRoamBounds {
@@ -151,12 +160,16 @@ export interface CompanionCenterZone {
   readonly maxY: number;
 }
 
-export function computeSafeRoamBounds(width: number, height: number): SafeRoamBounds {
+export function computeSafeRoamBounds(
+  width: number,
+  height: number,
+  size: CompanionActorSize = "auto",
+): SafeRoamBounds {
   const w = Math.max(120, Math.round(width));
   const h = Math.max(120, Math.round(height));
-  const actorSizePx = resolveCompanionActorSizePx(w, h);
+  const actorSizePx = resolveCompanionActorSizePx(w, h, size);
   // 작은 몸에서도 누르고 끌기 편한 반경(지름 44px 이상)을 유지한다.
-  const hitRadiusPx = clamp(Math.round(actorSizePx * 0.62), 22, 28);
+  const hitRadiusPx = Math.max(22, Math.round(actorSizePx * 0.62));
   const padX = clamp(Math.round(actorSizePx * 0.65), 22, Math.floor(w * 0.35));
   const padTop = clamp(Math.round(actorSizePx * 1.25), 40, Math.floor(h * 0.35));
   const bodyPadBottom = clamp(Math.round(actorSizePx * 0.42), 14, Math.floor(h * 0.35));
@@ -321,7 +334,7 @@ export function createCompanionRoamSimulation(
     ...config.behaviorPreferences,
   };
   let workArea = normalizeWorkArea(initialWorkArea);
-  let bounds = computeSafeRoamBounds(workArea.width, workArea.height);
+  let bounds = computeSafeRoamBounds(workArea.width, workArea.height, preferences.actorSize);
   let savedPosition: CompanionSavedPosition | null =
     config.initialPosition
     && Number.isFinite(config.initialPosition.xRatio)
@@ -549,7 +562,7 @@ export function createCompanionRoamSimulation(
       }
       const prev = bounds;
       workArea = next;
-      bounds = computeSafeRoamBounds(next.width, next.height);
+      bounds = computeSafeRoamBounds(next.width, next.height, preferences.actorSize);
       if (!admiral) return true;
       if (savedPosition && !admiral.moving && !admiral.dragging) {
         place(admiral, restPosition());
@@ -665,19 +678,32 @@ export function createCompanionRoamSimulation(
     },
 
     setBehaviorPreferences(next) {
+      const resized = preferences.actorSize !== next.actorSize;
       if (
-        preferences.motionMode === next.motionMode
+        !resized
+        && preferences.motionMode === next.motionMode
         && preferences.hideOnFullScreen === next.hideOnFullScreen
         && preferences.stillOnBattery === next.stillOnBattery
       ) {
         return false;
       }
+      const motionChanged = preferences.motionMode !== next.motionMode;
       preferences = {
+        actorSize: next.actorSize,
         motionMode: next.motionMode,
         hideOnFullScreen: next.hideOnFullScreen,
         stillOnBattery: next.stillOnBattery,
       };
-      if (!admiral) return true;
+      if (resized) {
+        // 발이 닿은 자리에서 그대로 커지고 작아진다.
+        bounds = computeSafeRoamBounds(workArea.width, workArea.height, preferences.actorSize);
+        if (admiral) {
+          if (admiral.moving) halt(admiral);
+          place(admiral, inBounds(admiral.x, admiral.y));
+          sync(admiral);
+        }
+      }
+      if (!admiral || !motionChanged) return true;
       if (preferences.motionMode === "still") standStill(admiral);
       else admiral.restTimerSec = Math.min(admiral.restTimerSec, sampleRestDelayMs() / 1000);
       return true;
@@ -930,6 +956,7 @@ export function createCompanionRoamSimulation(
         hitX: a.x,
         hitY: a.y - bounds.actorSizePx * 0.43,
         hitRadius: bounds.hitRadiusPx,
+        actorSizePx: bounds.actorSizePx,
         yaw: a.yaw,
         moving: a.moving,
         moveSpeed: a.moveSpeed,

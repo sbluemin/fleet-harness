@@ -31,6 +31,8 @@ export interface CompanionWorkArea {
 export interface CompanionAnchorPoint {
   readonly x: number;
   readonly y: number;
+  /** 제독의 키. 채팅 창이 몸을 비켜 서는 데 쓴다. */
+  readonly actorSize?: number | undefined;
 }
 
 export type CompanionMotionMode = "calm" | "lively" | "still";
@@ -41,7 +43,13 @@ export interface CompanionDisplayDescriptor {
   readonly active: boolean;
 }
 
+/** 제독의 키(CSS px). `auto`는 화면 크기에 맞춘 30~45다. */
+export type CompanionActorSize = "auto" | number;
+export const COMPANION_MIN_ACTOR_SIZE = 30;
+export const COMPANION_MAX_ACTOR_SIZE = 112;
+
 export interface CompanionBehaviorPreferences {
+  readonly actorSize: CompanionActorSize;
   readonly motionMode: CompanionMotionMode;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
@@ -50,6 +58,7 @@ export interface CompanionBehaviorPreferences {
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
 
 export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreferences = {
+  actorSize: "auto",
   motionMode: "calm",
   hideOnFullScreen: false,
   stillOnBattery: false,
@@ -92,6 +101,7 @@ export interface CompanionOverlayMarker {
   readonly yRatio: number;
   readonly askCount: number;
   readonly hasHat: boolean;
+  readonly actorSizePx: number;
   readonly isHovered: boolean;
 }
 
@@ -170,6 +180,7 @@ export interface CompanionActorPoseState extends ActorPresentation {
   readonly hitX: number;
   readonly hitY: number;
   readonly hitRadius: number;
+  readonly actorSizePx: number;
   readonly yaw: number;
   readonly moving: boolean;
   readonly moveSpeed: number;

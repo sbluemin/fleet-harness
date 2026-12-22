@@ -1514,6 +1514,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const leftActor = computeCompanionChatBounds(desktop, { x: 60, y: 540 });
     expect(leftActor.x).toBeGreaterThanOrEqual(60 + COMPANION_CHAT_ANCHOR_CLEARANCE_X);
     const rightActor = computeCompanionChatBounds(desktop, { x: 1360, y: 650 });
+    // The largest Admiral still stands clear of the chat.
+    expect(computeCompanionChatBounds(desktop, { x: 200, y: 540, actorSize: 112 }).x).toBeGreaterThan(200 + 56);
     expect(rightActor.x + rightActor.width).toBeLessThanOrEqual(1360 - COMPANION_CHAT_ANCHOR_CLEARANCE_X);
     const compact: CompanionWorkArea = { x: 0, y: 0, width: 960, height: 540, scaleFactor: 1 };
     const centerCompact = computeCompanionChatBounds(compact, { x: 480, y: 300 });
@@ -1811,7 +1813,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
       // Phase 4: setPreferences persists & emits preferencesChanged.
       const prefSnap = controller.setPreferences({ motionMode: "lively" });
-      expect(prefSnap.preferences).toEqual({ motionMode: "lively", hideOnFullScreen: false, stillOnBattery: false });
+      expect(prefSnap.preferences).toEqual({ actorSize: "auto", motionMode: "lively", hideOnFullScreen: false, stillOnBattery: false });
       expect(saved.preferences).toEqual(prefSnap.preferences);
       expect(emitted.some((e) => e.topic === "companion.preferencesChanged")).toBe(true);
 

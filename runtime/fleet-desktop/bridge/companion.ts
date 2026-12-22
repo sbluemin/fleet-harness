@@ -39,6 +39,8 @@ export interface CompanionWorkArea {
 export interface CompanionAnchor {
   readonly x: number;
   readonly y: number;
+  /** 제독의 키. 채팅 창이 몸을 비켜 서는 데 쓴다. */
+  readonly actorSize?: number;
 }
 
 export type CompanionMotionMode = "calm" | "lively" | "still";
@@ -52,7 +54,13 @@ export interface CompanionDisplayDescriptor {
   readonly active: boolean;
 }
 
+/** 제독의 키(CSS px). `auto`는 화면 크기에 맞춘 30~45다. */
+export type CompanionActorSize = "auto" | number;
+export const COMPANION_MIN_ACTOR_SIZE = 30;
+export const COMPANION_MAX_ACTOR_SIZE = 112;
+
 export interface CompanionBehaviorPreferences {
+  readonly actorSize: CompanionActorSize;
   readonly motionMode: CompanionMotionMode;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
@@ -61,6 +69,7 @@ export interface CompanionBehaviorPreferences {
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
 
 export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreferences = {
+  actorSize: "auto",
   motionMode: "calm",
   hideOnFullScreen: false,
   stillOnBattery: false,
@@ -307,7 +316,8 @@ function validateSetChatPlanningArgs(raw: unknown): { readonly planning: boolean
 
 function validateAnchor(raw: unknown): CompanionAnchor | null {
   if (!isPlainRecord(raw)) return null;
-  const { x, y } = raw;
+  const { x, y, actorSize } = raw;
+  if (actorSize !== undefined && (typeof actorSize !== "number" || !isValidCompanionActorSize(actorSize))) return null;
   if (
     typeof x !== "number"
     || typeof y !== "number"
@@ -320,7 +330,7 @@ function validateAnchor(raw: unknown): CompanionAnchor | null {
   ) {
     return null;
   }
-  return { x: Math.round(x), y: Math.round(y) };
+  return { x: Math.round(x), y: Math.round(y), ...(actorSize !== undefined ? { actorSize } : {}) };
 }
 
 function validateOpenChatArgs(raw: unknown): CompanionOpenChatInput | null {
@@ -343,12 +353,20 @@ export function isValidCompanionMotionMode(value: unknown): value is CompanionMo
   return value === "calm" || value === "lively" || value === "still";
 }
 
+export function isValidCompanionActorSize(value: unknown): value is CompanionActorSize {
+  return value === "auto" || (
+    typeof value === "number" && Number.isInteger(value)
+    && value >= COMPANION_MIN_ACTOR_SIZE && value <= COMPANION_MAX_ACTOR_SIZE
+  );
+}
+
 export function normalizeCompanionBehaviorPreferences(
   raw: unknown,
   fallback: CompanionBehaviorPreferences = DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
 ): CompanionBehaviorPreferences {
   if (!isPlainRecord(raw)) return { ...fallback };
   return {
+    actorSize: isValidCompanionActorSize(raw.actorSize) ? raw.actorSize : fallback.actorSize,
     motionMode: isValidCompanionMotionMode(raw.motionMode) ? raw.motionMode : fallback.motionMode,
     hideOnFullScreen: typeof raw.hideOnFullScreen === "boolean" ? raw.hideOnFullScreen : fallback.hideOnFullScreen,
     stillOnBattery: typeof raw.stillOnBattery === "boolean" ? raw.stillOnBattery : fallback.stillOnBattery,
@@ -358,13 +376,16 @@ export function normalizeCompanionBehaviorPreferences(
 function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesPatch | null {
   if (!isPlainRecord(raw)) return null;
   const keys = Object.keys(raw);
-  if (keys.length === 0 || keys.length > 3) return null;
-  const patch: { motionMode?: CompanionMotionMode; hideOnFullScreen?: boolean; stillOnBattery?: boolean } = {};
+  if (keys.length === 0 || keys.length > 4) return null;
+  const patch: { actorSize?: CompanionActorSize; motionMode?: CompanionMotionMode; hideOnFullScreen?: boolean; stillOnBattery?: boolean } = {};
   for (const key of keys) {
     const value = raw[key];
     if (key === "motionMode") {
       if (!isValidCompanionMotionMode(value)) return null;
       patch.motionMode = value;
+    } else if (key === "actorSize") {
+      if (!isValidCompanionActorSize(value)) return null;
+      patch.actorSize = value;
     } else if (key === "hideOnFullScreen" || key === "stillOnBattery") {
       if (typeof value !== "boolean") return null;
       patch[key] = value;

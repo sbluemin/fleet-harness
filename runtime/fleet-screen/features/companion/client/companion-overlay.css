@@ -315,6 +315,29 @@
   background: rgba(255, 255, 255, 0.06);
 }
 
+.companion-overlay-menu-segmented.is-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.companion-overlay-menu-value {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  color: var(--warn);
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-menu-value {
+  color: var(--warn-ink);
+}
+
+.companion-overlay-menu-slider {
+  width: 100%;
+  margin: 2px 0 0;
+  accent-color: var(--warn);
+  cursor: pointer;
+}
+
 .companion-overlay-stage[data-companion-theme="light"] .companion-overlay-menu-segmented {
   background: rgba(20, 20, 24, 0.06);
 }

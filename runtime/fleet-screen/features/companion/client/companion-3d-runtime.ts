@@ -42,8 +42,6 @@ import type {
 } from "../shared/companion-types.js";
 import {
   createCompanionRoamSimulation,
-  COMPANION_SIZE_DIVISOR,
-  resolveCompanionActorSizePx,
   type CompanionAutonomousAction,
   type CompanionRoamConfig,
   type CompanionRoamSimulation,
@@ -67,8 +65,6 @@ const CAMERA_POS_Y = 2.0;
 const CAMERA_POS_Z = 12.2;
 const INITIAL_ROAM_DELAY_MS = 900;
 const MAX_DPR = 2;
-const MIN_ACTOR_SCALE = 0.32 / COMPANION_SIZE_DIVISOR;
-const MAX_ACTOR_SCALE = 0.88 / COMPANION_SIZE_DIVISOR;
 export const COMPANION_DRAG_THRESHOLD_PX = 6;
 export const COMPANION_IDLE_TARGET_FPS = 12;
 export const COMPANION_IDLE_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_IDLE_TARGET_FPS);
@@ -84,16 +80,11 @@ const CALM_UNTHROTTLED_GATE_RATIO = 0.72;
 const CALM_MAX_DPR = 1.25;
 const IDLE_DPR_DOWNSCALE_DELAY_MS = 1_500;
 
-/**
- * 작업 영역 크기에 대응하는 3D 몽글 리그 실제 배율(1차 기준의 선형 약 1/2.5).
- */
-export function resolveCompanionActorScale(width: number, height: number): number {
-  const safeHeight = Math.max(120, Math.round(height));
+/** 키가 `actorSizePx`인 제독을 그리는 3D 몽글 리그 배율. */
+export function resolveCompanionActorScale(height: number, actorSizePx: number): number {
   const camDist = Math.hypot(CAMERA_POS_X, CAMERA_POS_Y, CAMERA_POS_Z);
   const visibleHeightWorld = 2 * camDist * Math.tan((CAMERA_FOV_DEG * Math.PI) / 360);
-  const targetHeightPx = resolveCompanionActorSizePx(width, safeHeight);
-  const worldUnitsPerPx = visibleHeightWorld / safeHeight;
-  return Math.max(MIN_ACTOR_SCALE, Math.min(MAX_ACTOR_SCALE, (targetHeightPx * worldUnitsPerPx) / 1.45));
+  return (actorSizePx * visibleHeightWorld) / Math.max(120, Math.round(height)) / 1.45;
 }
 
 export interface CompanionActorProjection {
@@ -272,7 +263,15 @@ function createThreeCompanionRendererAdapter(
   let compileAsyncStarted = false;
   let compileAsyncDone = false;
 
+  /** 크기를 바꾼 뒤 한 프레임 더 들고 있는 이전 리그. 새 리그가 셰이더를 이어받은 뒤에 놓아야 다시 컴파일하지 않는다. */
+  let outgoing: MongleActorRig[] = [];
+  const releaseOutgoing = (): void => {
+    for (const rig of outgoing) rig.dispose();
+    outgoing = [];
+  };
+
   const releaseRig = (): void => {
+    releaseOutgoing();
     if (!current) return;
     scene.remove(current.rig.group);
     current.rig.dispose();
@@ -281,7 +280,11 @@ function createThreeCompanionRendererAdapter(
 
   const syncRig = ({ spec }: CompanionActorPoseState, actorScale: number): MongleActorRig => {
     const scaleKey = Math.round(actorScale * 1000);
-    if (current?.scaleKey !== scaleKey) releaseRig();
+    if (current && current.scaleKey !== scaleKey) {
+      scene.remove(current.rig.group);
+      outgoing.push(current.rig);
+      current = null;
+    }
     if (!current) {
       const rig = createMongleActorRig({
         baseId: spec.baseId,
@@ -348,7 +351,7 @@ function createThreeCompanionRendererAdapter(
       if (safeW !== viewportW || safeH !== viewportH) {
         applySize(safeW, safeH, renderer.getPixelRatio());
       }
-      syncRig(pose, resolveCompanionActorScale(safeW, safeH));
+      syncRig(pose, resolveCompanionActorScale(safeH, pose.actorSizePx));
       camera.updateMatrixWorld();
       const compileFn = (renderer as { compileAsync?: (s: Scene, c: PerspectiveCamera) => Promise<unknown> }).compileAsync;
       if (typeof compileFn !== "function") {
@@ -388,8 +391,6 @@ function createThreeCompanionRendererAdapter(
         applySize(width, height, renderer.getPixelRatio());
       }
 
-      const actorScale = resolveCompanionActorScale(width, height);
-
       camera.updateMatrixWorld();
       viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       if (context.theme === "light") {
@@ -405,6 +406,7 @@ function createThreeCompanionRendererAdapter(
       if (!pose) {
         releaseRig();
       } else {
+        const actorScale = resolveCompanionActorScale(height, pose.actorSizePx);
         const rig = syncRig(pose, actorScale);
         const depthZ = ((pose.y / height) - 0.5) * 0.45;
         const worldPos = screenToWorldOnDepthPlane(pose.x, pose.y, width, height, depthZ);
@@ -455,7 +457,7 @@ function createThreeCompanionRendererAdapter(
         projection = {
           hitX: (centerScratch.x * 0.5 + 0.5) * width,
           hitY,
-          hitRadius: Math.max(22, Math.min(30, Math.round(Math.abs(hitY - topY) * 1.3))),
+          hitRadius: pose.hitRadius,
           topY,
         };
 
@@ -470,6 +472,7 @@ function createThreeCompanionRendererAdapter(
 
       renderer.info.reset();
       renderer.render(scene, camera);
+      releaseOutgoing();
 
       return {
         info: {
@@ -679,7 +682,7 @@ export function createCompanion3dRuntime(
     if (!options.onOverlayMarkerChange) return;
     const pose = isEffectivelyVisible() ? simulation.getPose() : null;
     // 채팅이 열려 있으면 창이 이름을 보여 주므로 바탕화면 이름표는 띄우지 않는다.
-    const isHovered = pose !== null && pose.isHovered && !pose.dragging && !pose.isSelected;
+    const isHovered = pose !== null && pose.isHovered && !pose.dragging && !pose.isSelected && !interactionLocked;
     if (!pose || (!isHovered && pose.spec.askCount === 0)) {
       if (lastMarkerKey === "") return;
       lastMarkerKey = "";
@@ -696,6 +699,7 @@ export function createCompanion3dRuntime(
       yRatio: y / height,
       askCount: pose.spec.askCount,
       hasHat: pose.spec.hat !== "none",
+      actorSizePx: pose.actorSizePx,
       isHovered,
     };
     const key = JSON.stringify(marker);
@@ -712,7 +716,8 @@ export function createCompanion3dRuntime(
   };
 
   const setHovered = (hovered: boolean): boolean => {
-    if (!simulation.setHovered(hovered)) return false;
+    // 메뉴가 열려 있으면 커서가 메뉴로 옮겨 가도 제독은 그 자리에 선다.
+    if (!simulation.setHovered(hovered || interactionLocked)) return false;
     dirty = true;
     emitOverlayMarker();
     return true;
@@ -738,6 +743,7 @@ export function createCompanion3dRuntime(
       anchor: {
         x: Math.max(0, Math.min(simulation.workArea.width, Math.round(hit.hitX))),
         y: Math.max(0, Math.min(simulation.workArea.height, Math.round(hit.hitY))),
+        actorSize: pose.actorSizePx,
       },
       openAsk: openMode === "ask" || (openMode === undefined && pose.spec.askCount > 0),
       ...(openMode !== undefined ? { openMode } : {}),
@@ -1182,8 +1188,8 @@ export function createCompanion3dRuntime(
       hovered: pose.isHovered,
       selected: pose.isSelected,
       behaviorKind: pose.behaviorKind,
-      actorSizePx: simulation.getSafeBounds().actorSizePx,
-      rigScale: Math.round(resolveCompanionActorScale(simulation.workArea.width, simulation.workArea.height) * 1000) / 1000,
+      actorSizePx: pose.actorSizePx,
+      rigScale: Math.round(resolveCompanionActorScale(simulation.workArea.height, pose.actorSizePx) * 1000) / 1000,
     };
   };
 
@@ -1300,12 +1306,15 @@ export function createCompanion3dRuntime(
       interactionLocked = locked;
       if (locked) {
         clearRoamTimer();
+        if (!setHovered(true)) emitOverlayMarker();
         setPassthrough(false);
       } else if (lastPointerPos !== null && isEffectivelyVisible()) {
         updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
       } else {
+        setHovered(false);
         setPassthrough(true);
       }
+      ensureFrameScheduled();
     },
 
     setSelected(selected) {

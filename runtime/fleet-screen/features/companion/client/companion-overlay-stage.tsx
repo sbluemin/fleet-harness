@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
   DEFAULT_AVATAR_FUZZ,
@@ -7,7 +7,10 @@ import {
 
 import "./companion-overlay.css";
 import {
+  COMPANION_MAX_ACTOR_SIZE,
+  COMPANION_MIN_ACTOR_SIZE,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+  type CompanionActorSize,
   type CompanionBehaviorPreferences,
   type CompanionBehaviorPreferencesPatch,
   type CompanionConnectionDescriptor,
@@ -21,7 +24,11 @@ import {
   type CompanionWorkArea,
 } from "../shared/companion-types.js";
 import { createCompanion3dRuntime, type Companion3dRuntimeHandle } from "./companion-3d-runtime.js";
-import type { CompanionRoamConfig } from "./companion-roam-simulation.js";
+import {
+  resolveCompanionActorSizePx,
+  resolveCompanionMaxActorSizePx,
+  type CompanionRoamConfig,
+} from "./companion-roam-simulation.js";
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
 import { getCompanionT } from "./i18n.js";
 
@@ -31,7 +38,8 @@ const OVERLAY_MARKER_EDGE_RATIO_ZONE = 0.08;
 const OVERLAY_MARKER_HEAD_ANCHOR_OFFSET_PX = 14;
 const OVERLAY_MARKER_TOP_FLIP_ZONE_PX = 54;
 const OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE = 0.07;
-const OVERLAY_MARKER_BELOW_ACTOR_OFFSET_PX = 48;
+/** 이름표를 아래로 뒤집을 때 머리에서 발밑까지의 거리(제독 키 대비). */
+const OVERLAY_MARKER_BELOW_ACTOR_RATIO = 1.07;
 const OVERLAY_MARKER_ABOVE_MIN_TOP_PX = 26;
 const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
 const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 248;
@@ -41,7 +49,8 @@ const SUBMENU_ESTIMATED_HEIGHT_PX = 100;
 const SUBMENU_GAP_PX = 4;
 const SUBMENU_HOVER_CLICK_DEBOUNCE_MS = 400;
 const CONTEXT_MENU_EDGE_MARGIN_PX = 10;
-const CONTEXT_MENU_ACTOR_CLEARANCE_PX = 44;
+/** 메뉴에서 최대 크기로 키워도 몸이 메뉴에 가려지지 않는 거리. */
+const CONTEXT_MENU_ACTOR_CLEARANCE_PX = 58;
 
 export function computeSubmenuPosition(params: {
   readonly menuLeft: number;
@@ -127,7 +136,7 @@ export interface CompanionOverlayMarkerLayout {
  * 정렬 축과 안전 여백을 계산한다.
  */
 export function computeOverlayMarkerLayout(
-  marker: Pick<CompanionOverlayMarker, "xRatio" | "yRatio">,
+  marker: Pick<CompanionOverlayMarker, "xRatio" | "yRatio" | "actorSizePx">,
   workArea: Pick<CompanionWorkArea, "width" | "height">,
 ): CompanionOverlayMarkerLayout {
   const width = Math.max(1, workArea.width);
@@ -156,7 +165,7 @@ export function computeOverlayMarkerLayout(
 
   const verticalStyle: CSSProperties = edgeY === "below"
     ? {
-        top: `clamp(${OVERLAY_MARKER_EDGE_MARGIN_PX}px, calc(${clampedYRatio * 100}% + ${OVERLAY_MARKER_BELOW_ACTOR_OFFSET_PX}px), calc(100% - ${OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX}px))`,
+        top: `clamp(${OVERLAY_MARKER_EDGE_MARGIN_PX}px, calc(${clampedYRatio * 100}% + ${Math.round(marker.actorSizePx * OVERLAY_MARKER_BELOW_ACTOR_RATIO)}px), calc(100% - ${OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX}px))`,
       }
     : {
         top: `clamp(${OVERLAY_MARKER_ABOVE_MIN_TOP_PX}px, ${clampedYRatio * 100}%, calc(100% - ${OVERLAY_MARKER_EDGE_MARGIN_PX}px))`,
@@ -238,7 +247,14 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   useEffect(() => {
     if (behaviorPreferences) setLocalPreferences(behaviorPreferences);
   }, [behaviorPreferences]);
-  const preferences = behaviorPreferences ?? localPreferences;
+  const savedPreferences = behaviorPreferences ?? localPreferences;
+  /** 슬라이더를 끄는 동안의 크기. 바로 보여 주고, 손을 뗄 때 한 번만 저장한다. */
+  const [sizeDraft, setSizeDraft] = useState<number | null>(null);
+  useEffect(() => setSizeDraft(null), [savedPreferences]);
+  const preferences = useMemo(
+    () => sizeDraft === null ? savedPreferences : { ...savedPreferences, actorSize: sizeDraft },
+    [savedPreferences, sizeDraft],
+  );
 
   const applyPreferencesPatch = (patch: CompanionBehaviorPreferencesPatch): void => {
     const next: CompanionBehaviorPreferences = { ...preferences, ...patch };
@@ -265,6 +281,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
   const closeContextMenu = (): void => {
     displaysOpenedByHoverAt.current = null;
+    setSizeDraft(null);
     setDisplaysOpen(false);
     setSubmenuPos(null);
     setContextMenu(null);
@@ -598,6 +615,20 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     { value: "calm", label: t("companion.menu.motionCalm") },
     { value: "lively", label: t("companion.menu.motionLively") },
   ];
+  const sizeLimit = resolveCompanionMaxActorSizePx(workArea.width, workArea.height);
+  const sizePx = resolveCompanionActorSizePx(workArea.width, workArea.height, preferences.actorSize);
+  const sizeOptions: readonly { readonly value: CompanionActorSize; readonly label: string }[] = [
+    { value: "auto", label: t("companion.menu.sizeAuto") },
+    { value: COMPANION_MIN_ACTOR_SIZE, label: t("companion.menu.sizeSmall") },
+    { value: 45, label: t("companion.menu.sizeMedium") },
+    { value: COMPANION_MAX_ACTOR_SIZE, label: t("companion.menu.sizeLarge") },
+  ];
+  const isSize = (value: CompanionActorSize): boolean => value === "auto" || preferences.actorSize === "auto"
+    ? value === preferences.actorSize
+    : sizePx === Math.min(value, sizeLimit);
+  const saveSizeDraft = (): void => {
+    if (sizeDraft !== null && sizeDraft !== savedPreferences.actorSize) applyPreferencesPatch({ actorSize: sizeDraft });
+  };
   const menuItem = (action: string, label: string, run: () => void) => (
     <button
       type="button"
@@ -699,6 +730,45 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
               if (connectionId) callbacks.onOpenConsole?.(connectionId);
             })}
             <div className="companion-overlay-menu-sep" role="separator" />
+            <div className="companion-overlay-menu-group">
+              <div className="companion-overlay-menu-label-row">
+                <span className="companion-overlay-menu-label">{t("companion.menu.sizeSection")}</span>
+                <strong className="companion-overlay-menu-value" data-companion-menu-size-value="">
+                  {preferences.actorSize === "auto" ? t("companion.menu.sizeAutoValue", { size: sizePx }) : sizePx}
+                </strong>
+              </div>
+              <div className="companion-overlay-menu-segmented is-four" role="group" aria-label={t("companion.menu.sizeSection")}>
+                {sizeOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isSize(option.value)}
+                    className={`companion-overlay-menu-seg${isSize(option.value) ? " is-active" : ""}`}
+                    data-companion-menu-size={option.value}
+                    onClick={() => applyPreferencesPatch({ actorSize: option.value })}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="range"
+                className="companion-overlay-menu-slider"
+                aria-label={t("companion.menu.sizeSection")}
+                min={COMPANION_MIN_ACTOR_SIZE}
+                max={sizeLimit}
+                value={sizePx}
+                onChange={(event) => setSizeDraft(event.target.valueAsNumber)}
+                onPointerUp={saveSizeDraft}
+                onKeyUp={saveSizeDraft}
+                onBlur={saveSizeDraft}
+              />
+              <div className="companion-overlay-menu-label-row companion-overlay-menu-label" aria-hidden="true">
+                <span>{COMPANION_MIN_ACTOR_SIZE}</span>
+                <span>{sizeLimit}</span>
+              </div>
+            </div>
             <div className="companion-overlay-menu-group">
               <div className="companion-overlay-menu-label-row">
                 <span className="companion-overlay-menu-label">{t("companion.menu.motionSection")}</span>

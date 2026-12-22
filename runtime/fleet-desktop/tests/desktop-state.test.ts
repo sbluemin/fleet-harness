@@ -69,7 +69,7 @@ describe("desktop state", () => {
     const migrated = {
       enabled: true,
       position: { xRatio: 0.8, yRatio: 0.4 },
-      preferences: { motionMode: "lively", hideOnFullScreen: false, stillOnBattery: true },
+      preferences: { actorSize: "auto", motionMode: "lively", hideOnFullScreen: false, stillOnBattery: true },
     };
     expect(state.companion.load()).toEqual(migrated);
     // The previous version still finds the place after any later save, including one for another field.
@@ -80,6 +80,13 @@ describe("desktop state", () => {
     expect(state.companion.load()).toEqual(migrated);
     fs.writeFileSync(file, JSON.stringify({ companion: { enabled: true, preferences: { motionMode: "calm", roamRange: "pinned" } } }));
     expect(state.companion.load().preferences?.motionMode).toBe("still");
+
+    // A chosen size survives a restart; one this version does not offer falls back to automatic.
+    const sized = { actorSize: 78, motionMode: "calm", hideOnFullScreen: true, stillOnBattery: false } as const;
+    state.companion.save({ enabled: true, preferences: sized });
+    expect(createDesktopState(file).companion.load().preferences).toEqual(sized);
+    fs.writeFileSync(file, JSON.stringify({ companion: { enabled: true, preferences: { ...sized, actorSize: 400 } } }));
+    expect(state.companion.load().preferences?.actorSize).toBe("auto");
 
     // Corrupt companion entry must fail closed to off (false) while preserving zoom.
     fs.writeFileSync(file, JSON.stringify({ zoomLevel: 2, companion: { enabled: "yes" } }));
