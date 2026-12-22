@@ -9,7 +9,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -79,6 +81,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.memory.CommodoreMemoryController
@@ -92,29 +95,22 @@ import com.dotobokuri.fleet.nativeapp.memory.MemoryStrings
 import com.dotobokuri.fleet.nativeapp.profile.ProfileCommodoreView
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 
-/**
- * The commodore network ("신경망"), as the old phone showed it (6272638ac `CommodoreMapScreen` with
- * `showPanel`): the orbit stage with search, chips, fit and legend on top, and the detail panel below it in
- * one scroll. The panel reads the summary, search results or the chosen node; on the phone the description
- * stayed read-only, so the actions are the memory review draft and opening an objective, both handed to
- * [onRequest]. Title and back belong to the detail screen that hosts this.
- *
- * [coreTone] is the commodore's avatar tone (`AvatarLook.tone`) for the core colour; [avatar] draws the
- * commodore's avatar in the summary head. Both are optional.
- */
+/** The orbit stage stays fixed while its detail panel scrolls independently. */
 @Composable
-fun CommodoreMapScreen(
+internal fun CommodoreMapScreen(
   session: ConsoleSessionHandle,
   commodore: CommodoreItem,
   profile: ProfileCommodoreView?,
   korean: Boolean,
   onRequest: (OwnerConversationRequest) -> Unit,
+  editor: DescriptionEditor,
+  onSave: () -> Unit,
   coreTone: String? = null,
   avatar: (@Composable () -> Unit)? = null,
 ) {
   val strings = remember(korean) { CommodoreMapStrings(korean) }
   val memoryStrings = remember(korean) { MemoryStrings(korean) }
-  val memory = remember(session.sessionKey, commodore.id) {
+  val memory = remember(session.sessionKey, commodore.id, korean) {
     CommodoreMemoryController(session = session, commodoreId = commodore.id, strings = memoryStrings)
   }
   DisposableEffect(memory) {
@@ -125,34 +121,41 @@ fun CommodoreMapScreen(
   val ui = rememberHomePalette()
   val dark = LocalFleetDarkTheme.current
   val palette = remember(dark, coreTone) { commodoreMapPalette(dark, coreTone) }
-  val stageHeight = rememberMapStageHeight()
-
-  Column(
-    Modifier
-      .fillMaxSize()
-      .verticalScroll(rememberScrollState())
-      .testTag("commodore-map"),
-  ) {
-    Spacer(Modifier.height(8.dp))
-    when (val phase = memoryState.phase) {
-      MemoryPhase.Loading -> MapStageMessage(ui, stageHeight, strings.loading)
-      is MemoryPhase.Failed -> MapStageMessage(ui, stageHeight, phase.message, strings.retry) { memory.refresh(quiet = false) }
-      is MemoryPhase.Blocked -> MapStageMessage(ui, stageHeight, "${memoryStrings.blockedTitle(phase.reason)}\n${memoryStrings.blockedBody(phase.reason)}")
-      MemoryPhase.Loaded -> CommodoreMapLoaded(
-        commodore = commodore,
-        profile = profile,
-        entries = memoryState.entries,
-        inlineError = memoryState.inlineError,
-        strings = strings,
-        memoryStrings = memoryStrings,
-        ui = ui,
-        palette = palette,
-        stageHeight = stageHeight,
-        avatar = avatar,
-        onRequest = onRequest,
-      )
+  BoxWithConstraints(Modifier.fillMaxSize().testTag("commodore-map")) {
+    // Leave room for the panel when the keyboard or a short landscape window constrains the stage.
+    val stageHeight = minOf(rememberMapStageHeight(), maxOf(maxHeight * 0.5f, maxHeight - 144.dp))
+    Column(Modifier.fillMaxSize()) {
+      Spacer(Modifier.height(8.dp))
+      when (val phase = memoryState.phase) {
+        MemoryPhase.Loading -> MapStageMessage(ui, stageHeight, strings.loading)
+        is MemoryPhase.Failed -> MapStageMessage(ui, stageHeight, phase.message, strings.retry) { memory.refresh(quiet = false) }
+        is MemoryPhase.Blocked -> {
+          MapStageMessage(ui, stageHeight, "${memoryStrings.blockedTitle(phase.reason)}\n${memoryStrings.blockedBody(phase.reason)}")
+          if (session.accessGrade != ConsoleEntry.ACCESS_FULL) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp)) {
+              CommodoreDetailDescription(editor, profile?.state?.descriptionUpdatedAt, korean, canEdit = false, onSave = {})
+            }
+          }
+        }
+        MemoryPhase.Loaded -> CommodoreMapLoaded(
+          editor = editor,
+          canEdit = profile != null && session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL,
+          onSave = onSave,
+          commodore = commodore,
+          profile = profile,
+          entries = memoryState.entries,
+          inlineError = memoryState.inlineError,
+          strings = strings,
+          memoryStrings = memoryStrings,
+          ui = ui,
+          palette = palette,
+          stageHeight = stageHeight,
+          avatar = avatar,
+          onRequest = onRequest,
+        )
+      }
+      Spacer(Modifier.height(16.dp))
     }
-    Spacer(Modifier.height(16.dp))
   }
 }
 
@@ -186,7 +189,10 @@ private fun MapStageMessage(ui: HomePalette, height: androidx.compose.ui.unit.Dp
 }
 
 @Composable
-private fun CommodoreMapLoaded(
+private fun ColumnScope.CommodoreMapLoaded(
+  editor: DescriptionEditor,
+  canEdit: Boolean,
+  onSave: () -> Unit,
   commodore: CommodoreItem,
   profile: ProfileCommodoreView?,
   entries: List<MemoryEntry>,
@@ -285,6 +291,7 @@ private fun CommodoreMapLoaded(
   }
 
   fun selectNode(next: String?) {
+    if (next != "desc") editor.editing = false
     selectedId = next
     if (next != null) {
       if (searching) searchDetailOpen = true
@@ -293,13 +300,11 @@ private fun CommodoreMapLoaded(
     }
   }
   fun selectFromPanel(id: String) {
-    selectedId = id
-    if (searching) searchDetailOpen = true
+    selectNode(id)
     if (id in visible) orbit.focusNode(id)
   }
   fun closePanel() {
-    if (searching && searchDetailOpen) searchDetailOpen = false
-    selectedId = null
+    selectNode(null)
   }
   fun clearSearch() {
     query = ""
@@ -311,21 +316,20 @@ private fun CommodoreMapLoaded(
   LaunchedEffect(activePicks, statusFilter, selectedId, searching, visible) {
     val id = selectedId ?: return@LaunchedEffect
     if ((activePicks.isEmpty() && statusFilter == null) || searching) return@LaunchedEffect
-    val kept = when {
-      graph.byId.containsKey(id) -> id in visible
-      id.startsWith("obj:") -> statusFilter == null && (activePicks.isEmpty() || MapChipKey.Objective in activePicks)
-      else -> false
-    }
-    if (!kept) selectedId = null
+    // A panel link can point to an objective without a visible dot.
+    if (id.startsWith("obj:")) return@LaunchedEffect
+    if (id !in visible) closePanel()
   }
 
-  // Back, like Esc on the old map: search detail → selection → search → leave the map.
-  BackHandler(enabled = (searching && searchDetailOpen) || selectedId != null || searching || searchOpen) {
+  BackHandler(enabled = editor.editing || selectedId != null || searching || searchOpen || legendOpen) {
     when {
-      searching && searchDetailOpen -> closePanel()
-      selectedId != null -> selectedId = null
-      searching -> clearSearch()
-      else -> searchOpen = false
+      editor.editing -> editor.editing = false
+      selectedId != null -> closePanel()
+      searching || searchOpen -> {
+        clearSearch()
+        searchOpen = false
+      }
+      else -> legendOpen = false
     }
   }
 
@@ -376,8 +380,8 @@ private fun CommodoreMapLoaded(
         onOpen = { searchOpen = true },
         onClose = { if (query.isBlank()) searchOpen = false },
         onQuery = {
+          closePanel()
           query = it
-          searchDetailOpen = false
         },
         onClear = ::clearSearch,
         onSubmit = { resolvedActiveSearchId?.let(::selectFromPanel) },
@@ -419,7 +423,8 @@ private fun CommodoreMapLoaded(
       MapIconButton(ui, strings.fit, Modifier.testTag("commodore-map-fit"), onClick = orbit::fit) { FitGlyph(ui.secondaryText) }
     }
     val notice = when {
-      (searching && searchMatches.isEmpty()) || (statusFilter != null && visibleMemoryCount == 0 && !isEmpty) -> strings.noMatch
+      searching && searchMatches.isEmpty() -> strings.noMatch
+      statusFilter != null && visibleMemoryCount == 0 -> strings.filterEmpty
       isEmpty -> strings.empty
       else -> null
     }
@@ -456,16 +461,19 @@ private fun CommodoreMapLoaded(
     )
   }
 
+  val panelScroll = rememberScrollState()
+  LaunchedEffect(panelNode?.id, searching, statusFilter, editor.editing) { panelScroll.scrollTo(0) }
   Surface(
     shape = RoundedCornerShape(16.dp),
     color = (if (ui.isDark) ui.floatingSurface else ui.subtleSurface).copy(alpha = 0.78f),
     border = BorderStroke(1.dp, ui.hairline),
     modifier = Modifier
+      .weight(1f)
       .padding(start = 12.dp, end = 12.dp, top = 10.dp)
       .fillMaxWidth()
       .testTag("commodore-map-panel"),
   ) {
-    Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.verticalScroll(panelScroll).padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
       val ctx = PanelContext(
         strings = strings, memoryStrings = memoryStrings, ui = ui, palette = palette, branchName = branchName,
         entries = entries, now = now, query = query.trim(), statusFilter = statusFilter,
@@ -483,7 +491,10 @@ private fun CommodoreMapLoaded(
         )
         panelNode?.kind == MapNodeKind.BRANCH && nodeMemoryBranch != null -> BranchPanel(ctx, nodeMemoryBranch)
         panelNode?.kind == MapNodeKind.TOPIC && nodeMemoryBranch != null && nodeTopic != null -> TopicPanel(ctx, nodeMemoryBranch, nodeTopic)
-        panelNode?.kind == MapNodeKind.DESCRIPTION -> DescriptionPanel(ctx, descriptionText, descriptionRev, descriptionUpdatedAt)
+        panelNode?.kind == MapNodeKind.DESCRIPTION -> {
+          PanelNav(ctx, listOf(Crumb(ctx.crumbTop, home = true), Crumb(strings.descriptionLabel)))
+          CommodoreDetailDescription(editor, descriptionUpdatedAt, strings.korean, canEdit, onSave)
+        }
         panelNode != null && panelNode.kind == MapNodeKind.OBJECTIVE && nodeObjective != null -> ObjectivePanel(
           ctx, panelNode,
           onOpenObjective = { onRequest(OwnerConversationRequest(objectiveId = it)) },
@@ -492,6 +503,12 @@ private fun CommodoreMapLoaded(
         else -> SummaryPanel(
           ctx, name = name, profile = profile, stats = stats, descriptionText = descriptionText, descriptionRev = descriptionRev,
           avatar = avatar,
+          onAddDescription = if (canEdit && descriptionText.isBlank()) ({
+            picks = emptySet()
+            statusFilter = null
+            selectFromPanel("desc")
+            editor.editing = true
+          }) else null,
         )
       }
     }
@@ -928,6 +945,7 @@ private fun SummaryPanel(
   stats: MapSummaryStats,
   descriptionText: String,
   descriptionRev: Int,
+  onAddDescription: (() -> Unit)?,
   avatar: (@Composable () -> Unit)?,
 ) {
   val run = profile?.run
@@ -947,7 +965,10 @@ private fun SummaryPanel(
       if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText)
     }
   }
-  descriptionText.lineSequence().firstOrNull()?.takeIf { it.isNotEmpty() }?.let { line ->
+  if (onAddDescription != null) {
+    MapPillButton(ctx.ui, ctx.strings.addDescription, onAddDescription, Modifier.testTag("commodore-map-add-description"))
+  }
+  descriptionText.trim().lineSequence().firstOrNull()?.takeIf { it.isNotEmpty() }?.let { line ->
     // Opens the description node, so its revision and full text are reachable without tapping the canvas.
     Box(Modifier.clickable(onClickLabel = ctx.strings.descriptionLabel, role = Role.Button) { ctx.onSelect("desc") }.testTag("commodore-map-summary-desc")) {
       PanelText(ctx, AnnotatedString(line))
@@ -1172,27 +1193,13 @@ private fun TopicPanel(ctx: PanelContext, branch: MemoryBranch, topic: String) {
   }
 }
 
-/** Read-only on the phone: the old map passed no description editor there. */
-@Composable
-private fun DescriptionPanel(ctx: PanelContext, text: String, rev: Int, updatedAt: Long?) {
-  PanelNav(ctx, listOf(Crumb(ctx.crumbTop, home = true), Crumb(ctx.strings.descriptionLabel)))
-  PanelTitle(ctx, AnnotatedString(ctx.strings.descriptionLabel))
-  if (text.isNotEmpty()) {
-    Text(ctx.strings.descriptionRev(rev, MemoryProjection.formatDay(updatedAt ?: 0L)), style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText)
-    PanelText(ctx, ctx.highlight(text))
-  } else {
-    PanelText(ctx, AnnotatedString(ctx.strings.descriptionPlaceholder), muted = true)
-  }
-  PanelNote(ctx, ctx.strings.descNote)
-}
-
 @Composable
 private fun ObjectivePanel(ctx: PanelContext, node: MapNode, onOpenObjective: (String) -> Unit) {
   val objectiveId = node.objectiveId ?: return
-  val linked = ctx.entries.filter { entry -> entry.sources.any { it.objectiveId == objectiveId } }
+  val linked = MemoryProjection.entriesForSource(objectiveId, ctx.entries)
   PanelNav(ctx, listOf(Crumb(ctx.crumbTop, home = true), Crumb(ctx.strings.goals), Crumb(node.label)))
   PanelTitle(ctx, AnnotatedString(node.label))
-  PanelText(ctx, AnnotatedString(ctx.strings.objectiveLead(linked.size)), muted = true)
-  MapPillButton(ctx.ui, ctx.strings.openObjective, { onOpenObjective(objectiveId) }, Modifier.testTag("commodore-map-open-objective"))
+  PanelText(ctx, AnnotatedString(ctx.memoryStrings.sourceLead(linked.size)), muted = true)
+  MapPillButton(ctx.ui, ctx.memoryStrings.openObjectiveChat, { onOpenObjective(objectiveId) }, Modifier.testTag("commodore-map-open-objective"))
   MemoryRows(ctx, linked) { ctx.branch(it.branch) }
 }

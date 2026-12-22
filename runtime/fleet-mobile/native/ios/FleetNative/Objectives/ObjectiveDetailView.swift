@@ -215,6 +215,7 @@ struct ObjectiveDetailView: View {
       }
       }
     }
+    .modifier(SessionReadObserver(board: store, target: target, session: isReadOnlyArchivedMode ? nil : store.detailSession))
     .navigationTitle(objective == nil ? strings.objectivesTitle : "")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -386,6 +387,7 @@ struct ObjectiveDetailView: View {
     .navigationDestination(item: $commanderChat) { entry in
       CommanderConversationView(entry: entry, avatarBook: avatarBook, isKorean: strings.isKorean,
                                 onOpenObjective: { commanderChat = nil })
+        .modifier(SessionReadObserver(board: store, target: entry.objective.targetKey, session: entry.session))
     }
     .onChange(of: store.scope?.sessionKey) { _, key in
       if let chat = commanderChat, chat.session.sessionKey != key { commanderChat = nil }

@@ -8,7 +8,7 @@ import SwiftUI
 /// The host (detail screen) owns the navigation title and back button, and the memory store lifecycle.
 struct CommodoreMapView: View {
   let commodore: CommodoreSummary
-  let profile: ProfileCommodoreView?
+  @ObservedObject var profile: CommodoreProfileStore
   @ObservedObject var memory: CommodoreMemoryStore
   let isKorean: Bool
   let onRequest: (OwnerConversationRequest) -> Void
@@ -29,7 +29,7 @@ struct CommodoreMapView: View {
 
   init(
     commodore: CommodoreSummary,
-    profile: ProfileCommodoreView?,
+    profile: CommodoreProfileStore,
     memory: CommodoreMemoryStore,
     isKorean: Bool,
     onRequest: @escaping (OwnerConversationRequest) -> Void
@@ -46,7 +46,7 @@ struct CommodoreMapView: View {
   private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
   private var name: String {
-    if let alias = profile?.state.alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty { return alias }
+    if let alias = profile.view?.state.alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty { return alias }
     return commodore.displayName
   }
 
@@ -59,8 +59,8 @@ struct CommodoreMapView: View {
   var body: some View {
     let derived = cache.derive(CommodoreMapCache.Input(
       alias: name,
-      descriptionText: profile?.state.descriptionText ?? "",
-      descriptionUpdatedAt: profile?.state.descriptionUpdatedAt,
+      descriptionText: profile.view?.state.descriptionText ?? "",
+      descriptionUpdatedAt: profile.view?.state.descriptionUpdatedAt,
       entries: memory.entries,
       isKorean: isKorean,
       dark: colorScheme == .dark,
@@ -72,7 +72,8 @@ struct CommodoreMapView: View {
     GeometryReader { geo in
       VStack(spacing: 0) {
         stage(derived)
-          .frame(height: min(460, max(340, geo.size.height * 0.54)))
+          .frame(height: min(460, max(340, geo.size.height * 0.54),
+                             profile.editingDescription ? max(100, geo.size.height - 310) : .infinity))
           .padding(.horizontal, 12)
           .padding(.top, 8)
         ScrollView {
@@ -82,12 +83,30 @@ struct CommodoreMapView: View {
             .padding(.bottom, 16)
         }
         .scrollDismissesKeyboard(.interactively)
+        .id(selectedId)
       }
     }
     .background(Color(.systemGroupedBackground).ignoresSafeArea())
     .environment(\.commodoreMapCoreColor, Color(cgColor: derived.layout.palette.core.cg()))
     .onAppear { memory.start() }
-    .onChange(of: query) { _, _ in searchDetailOpen = false }
+    .onChange(of: query) { _, _ in
+      searchDetailOpen = false
+      selectedId = nil
+    }
+    .onChange(of: selectedId) { _, next in
+      if next != "desc" { profile.closeDescription() }
+    }
+    .navigationBarBackButtonHidden(hasPanelBack)
+    .toolbar {
+      if hasPanelBack {
+        ToolbarItem(placement: .topBarLeading) {
+          Button(action: stepBack) {
+            Image(systemName: "chevron.left").frame(width: 44, height: 44)
+          }
+          .accessibilityLabel(isKorean ? "뒤로" : "Back")
+        }
+      }
+    }
     .onChange(of: derived.fullGraph.branchOrder) { _, order in
       let valid = Set(order)
       let pruned = picks.filter { chip in
@@ -99,6 +118,22 @@ struct CommodoreMapView: View {
     .onChange(of: picks) { _, _ in dropHiddenSelection(derived) }
     .onChange(of: statusFilter) { _, _ in dropHiddenSelection(derived) }
     .accessibilityIdentifier("commodoreMapView")
+  }
+
+  private var hasPanelBack: Bool {
+    selectedId != nil || searchOpen || searching || legendOpen
+  }
+
+  private func stepBack() {
+    if selectedId != nil {
+      closePanel()
+    } else if searchOpen || searching {
+      searchFocused = false
+      searchOpen = false
+      query = ""
+    } else {
+      legendOpen = false
+    }
   }
 
   // MARK: Stage
@@ -133,6 +168,9 @@ struct CommodoreMapView: View {
         .accessibilityLabel(strings.title)
         .accessibilityValue(canvasSelection(derived).flatMap { derived.graph.node($0) }.map(strings.nodeAccessibility) ?? "")
         .accessibilityIdentifier("commodoreMapStage")
+        .accessibilityAction(named: Text(isKorean ? "확대" : "Zoom in")) { command.zoomSteps += 1 }
+        .accessibilityAction(named: Text(isKorean ? "축소" : "Zoom out")) { command.zoomSteps -= 1 }
+        .accessibilityAction(named: Text(strings.fit)) { command.fitToken += 1 }
         topBar(derived)
         overlays(derived)
       }
@@ -317,11 +355,9 @@ struct CommodoreMapView: View {
     }
   }
 
-  /// `noMatch` while search or the status filter leaves nothing, `empty` with no description and no memory.
   private func notice(_ derived: CommodoreMapCache.Derived) -> String? {
-    if (searching && derived.searchMatches.isEmpty) || (statusFilter != nil && derived.visibleMemoryCount == 0 && !derived.isEmpty) {
-      return strings.noMatch
-    }
+    if searching && derived.searchMatches.isEmpty { return strings.noMatch }
+    if statusFilter != nil && derived.visibleMemoryCount == 0 { return strings.filterEmpty }
     return derived.isEmpty ? strings.empty : nil
   }
 
@@ -349,7 +385,8 @@ struct CommodoreMapView: View {
     .foregroundStyle(.secondary)
     .padding(.horizontal, 10)
     .padding(.vertical, 6)
-    .frame(maxWidth: 250, alignment: .leading)
+    .frame(maxWidth: legendOpen ? 250 : nil, alignment: .leading)
+    .fixedSize(horizontal: !legendOpen, vertical: true)
     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color(.separator).opacity(0.6), lineWidth: 0.5))
   }
@@ -383,14 +420,14 @@ struct CommodoreMapView: View {
         CommodoreMapGraphBuilder.resolveDetailNode(derived.graph, id: $0, entries: memory.entries)
       }
       CommodoreMapPanel(
+        profile: profile,
         context: CommodoreMapPanelContext(
           strings: strings,
           memoryStrings: memoryStrings,
           name: name,
-          facts: CommodoreMapPanelFacts(profile: profile),
-          descriptionText: profile?.state.descriptionText ?? "",
-          descriptionRev: profile?.state.descriptionRev ?? 0,
-          descriptionUpdatedAt: profile?.state.descriptionUpdatedAt,
+          facts: CommodoreMapPanelFacts(profile: profile.view),
+          descriptionText: profile.view?.state.descriptionText ?? "",
+          descriptionRev: profile.view?.state.descriptionRev ?? 0,
           entries: memory.entries,
           graph: derived.graph,
           fullGraph: derived.fullGraph,
@@ -402,6 +439,12 @@ struct CommodoreMapView: View {
         node: node,
         avatar: { summaryAvatar },
         onSelect: selectFromPanel,
+        onAddDescription: {
+          picks = []
+          statusFilter = nil
+          selectFromPanel("desc")
+          profile.beginDescription()
+        },
         onClose: closePanel,
         onStatusFilter: { statusFilter = $0 },
         onRequestReview: { entry in onRequest(OwnerConversationRequest(draft: memoryStrings.reviewDraft(for: entry))) },
@@ -455,11 +498,11 @@ struct CommodoreMapView: View {
   }
 
   private func closePanel() {
-    if searching && searchDetailOpen {
-      searchDetailOpen = false
-      selectedId = nil
+    if profile.editingDescription {
+      profile.closeDescription()
       return
     }
+    searchDetailOpen = false
     selectedId = nil
   }
 

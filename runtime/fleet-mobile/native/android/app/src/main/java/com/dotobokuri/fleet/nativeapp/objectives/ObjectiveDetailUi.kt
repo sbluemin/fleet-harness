@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -79,11 +80,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
+import com.dotobokuri.fleet.nativeapp.ui.home.SessionReadStore
 
 // ── Detail Screen ───────────────────────────────────────────────────────────
 
@@ -142,6 +145,16 @@ internal fun ObjectiveDetailScreen(
 ) {
   val foundObjective = (resolution as? ObjectiveDetailResolution.Found)?.objective
   val fileTransport = readSession ?: session ?: waitingSession
+  // Opening a detail from Flow or a memory also acknowledges activity in Commander sessions.
+  val context = LocalContext.current
+  LaunchedEffect(fileTransport, foundObjective) {
+    if (foundObjective != null && !foundObjective.archived && fileTransport?.isValid == true &&
+      fileTransport.accessGrade == ConsoleEntry.ACCESS_FULL
+    ) {
+      SessionReadStore.forConsole(context, fileTransport.activeConsoleId)
+        .unreadIds(listOf(foundObjective), viewingId = foundObjective.id)
+    }
+  }
   val sessions = activity ?: if (fileTransport != null && foundObjective != null && !foundObjective.archived) {
     rememberBoardActivity(fileTransport, listOf(foundObjective), 0)
   } else emptyMap()

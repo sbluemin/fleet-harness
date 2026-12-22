@@ -94,4 +94,113 @@ final class CommodoreDetailTests: XCTestCase {
     XCTAssertThrowsError(try PinnedHTTPClient.verifiedAvatarBook(stored, commodoreId: "c1", base: 2, tone: nil))
     XCTAssertThrowsError(try PinnedHTTPClient.verifiedAvatarBook(stored, commodoreId: "c2", base: 2, tone: "teal"))
   }
+
+  func testDescriptionRetainsDraftAcrossSectionsConflictFailureAndRetry() async throws {
+    let client = DescriptionTransport()
+    let session = client.session()
+    let store = CommodoreProfileStore(session: session, commodoreId: "c1")
+    await store.reload()
+    XCTAssertEqual(store.descriptionDraft, "initial")
+    client.state = ("latest", 2)
+    await store.refreshState()
+    XCTAssertEqual(store.descriptionDraft, "latest")
+    store.beginDescription()
+    store.descriptionDraft = String(repeating: "가", count: 8001)
+    XCTAssertEqual(store.descriptionDraft.count, 8000)
+    store.descriptionDraft = "mine"
+    store.closeDescription()
+    client.state = ("latest", 3)
+    await store.refreshState()
+    store.beginDescription()
+    XCTAssertEqual(store.descriptionDraft, "mine")
+    XCTAssertTrue(store.descriptionState.conflict)
+    store.loadLatestDescription()
+    XCTAssertEqual(store.descriptionDraft, "latest")
+    XCTAssertFalse(store.descriptionState.conflict)
+    await store.saveDescription()
+    XCTAssertTrue(client.writes.isEmpty)
+
+    store.descriptionDraft = "retry"
+    client.state = ("another", 4)
+    await store.refreshState()
+    XCTAssertTrue(store.descriptionState.conflict)
+    client.reject = true
+    await store.saveDescription()
+    XCTAssertNotNil(store.descriptionError)
+    XCTAssertTrue(store.editingDescription)
+    XCTAssertEqual(store.descriptionDraft, "retry")
+    client.reject = false
+    await store.saveDescription()
+    XCTAssertEqual(client.writes, ["retry", "retry"])
+    XCTAssertNil(store.descriptionError)
+    XCTAssertFalse(store.editingDescription || store.isDescriptionDirty || store.descriptionState.conflict)
+    XCTAssertEqual(store.view?.state.descriptionRev, 5)
+    XCTAssertEqual(store.view?.state.descriptionUpdatedAt, 500)
+    XCTAssertEqual(store.descriptionDraft, "retry")
+
+    store.beginDescription()
+    store.descriptionDraft = "do not send"
+    session.invalidate()
+    await store.saveDescription()
+    XCTAssertFalse(store.canEdit)
+    XCTAssertEqual(client.writes.count, 2)
+    let monitor = CommodoreProfileStore(session: client.session(.monitoring), commodoreId: "c1")
+    monitor.beginDescription()
+    XCTAssertFalse(monitor.canEdit || monitor.editingDescription)
+  }
+
+  func testSourceWithOnlyOneCitationStillOpensAsObjectiveDetail() throws {
+    let source = MemorySource(objectiveId: "o1", title: "Source")
+    let entry = MemoryEntry(ref: "person/a/b", branch: .person, topic: "a", slug: "b", title: "Entry",
+                            description: "", why: "", how: "", sources: [source], links: [],
+                            created: 1, updated: 2, verified: 2)
+    let graph = CommodoreMapGraphBuilder.build(.init(alias: "A", descriptionText: "", descriptionUpdatedAt: nil,
+      entries: [entry], nowMs: 3, descriptionLabel: "Description", branchLabel: { $0.rawValue }))
+    let node = try XCTUnwrap(CommodoreMapGraphBuilder.resolveDetailNode(graph, id: "obj:o1", entries: [entry]))
+    XCTAssertEqual(node.objectiveId, source.objectiveId)
+    XCTAssertEqual(node.label, source.title)
+    XCTAssertEqual(MemoryProjection.entriesForSource(objectiveId: source.objectiveId, in: [entry]), [entry])
+  }
+}
+
+private final class DescriptionTransport: ConsoleTransportClient {
+  let pairingSecret: String? = nil
+  @MainActor var state = ("initial", 1)
+  @MainActor var writes = [String]()
+  @MainActor var reject = false
+
+  @MainActor
+  func session(_ grade: ConsoleAccessGrade = .full) -> ConsoleSessionHandle {
+    ConsoleSessionHandle(activeConsoleId: "test", accountKey: "account", sessionKey: "login", accessGrade: grade,
+      endpoint: ConsoleEndpoint(origin: "https://test.invalid", hostname: "test.invalid", port: 443,
+                                label: "test", fingerprint: ""),
+      client: self, onUnauthorized: { _ in XCTFail("Unexpected logout") })
+  }
+
+  func post(endpoint: ConsoleEndpoint, route: ConsoleRoute, body: Data, clientSendId: UUID?,
+            request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    try await MainActor.run {
+      if route == .commodoreDescription {
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
+        XCTAssertEqual(payload["commodoreId"], "c1")
+        let text = try XCTUnwrap(payload["text"])
+        writes.append(text)
+        if reject { return ConsoleJSONResponse(status: 409, body: Data()) }
+        state = (text, state.1 + 1)
+      } else if route != .commodoreState {
+        throw ConsoleClientError.invalidRequest
+      }
+      let description: [String: Any] = ["text": state.0, "rev": state.1, "updatedAt": state.1 * 100]
+      let data = try JSONSerialization.data(withJSONObject: ["commodoreId": "c1", "state": ["description": description]])
+      return ConsoleJSONResponse(status: 200, body: data)
+    }
+  }
+
+  func restorePairing(_ secret: String) throws { throw ConsoleClientError.invalidRequest }
+  func join(target: AccessTarget, deviceName: String) async throws -> ConsoleAccessGrade? { nil }
+  func resume(endpoint: ConsoleEndpoint, deviceName: String) async throws -> ConsoleAccessGrade? { nil }
+  func fetchCommodores(endpoint: ConsoleEndpoint) async throws -> CommodoreListResponse { throw ConsoleClientError.invalidRequest }
+  func fetchRoster(endpoint: ConsoleEndpoint) async throws -> [CommodoreSummary] { [] }
+  func fetchAvatars(endpoint: ConsoleEndpoint) async throws -> [String: MongleLook] { [:] }
+  func resetSession() {}
 }

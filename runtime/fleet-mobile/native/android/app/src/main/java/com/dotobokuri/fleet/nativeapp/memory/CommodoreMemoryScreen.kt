@@ -89,9 +89,9 @@ fun CommodoreMemoryScreen(
   onRequestReview: ((String) -> Unit)? = null,
   /** Stands above the memory list in one scroll (the detail screen's description). Hidden while an entry is open. */
   header: (@Composable () -> Unit)? = null,
+  strings: MemoryStrings = MemoryStrings.current(),
 ) {
-  val strings = remember { MemoryStrings.current() }
-  val controller = remember(session.sessionKey, commodoreId) {
+  val controller = remember(session.sessionKey, commodoreId, strings.isKorean) {
     CommodoreMemoryController(session = session, commodoreId = commodoreId, strings = strings)
   }
 
@@ -102,8 +102,8 @@ fun CommodoreMemoryScreen(
 
   val state by controller.state.collectAsState()
 
-  BackHandler(enabled = state.currentEntry != null) {
-    controller.popTrail()
+  BackHandler(enabled = state.selectedSource != null || state.currentEntry != null) {
+    if (state.selectedSource != null) controller.selectSource(null) else controller.popTrail()
   }
 
   Box(
@@ -115,9 +115,9 @@ fun CommodoreMemoryScreen(
       if (header == null) {
         body()
       } else {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
           Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { header() }
-          Box(Modifier.weight(1f).fillMaxWidth()) { body() }
+          body()
         }
       }
     }
@@ -143,13 +143,7 @@ fun CommodoreMemoryScreen(
             onBack = controller::popTrail,
             onBackToRoot = controller::clearTrail,
             onSelectEntry = controller::openEntry,
-            onSelectSource = { source ->
-              if (onOpenObjective != null) {
-                onOpenObjective(source.objectiveId)
-              } else {
-                controller.selectSource(source)
-              }
-            },
+            onSelectSource = controller::selectSource,
             onRequestReview = onRequestReview?.let { handler ->
               { entry -> handler(strings.reviewDraft(entry)) }
             },
@@ -179,6 +173,7 @@ fun CommodoreMemoryScreen(
       MemorySourceSheetContent(
         source = selectedSource,
         entries = sourceEntries,
+        onOpenObjective = onOpenObjective,
         strings = strings,
         onSelectEntry = { ref ->
           controller.selectSource(null)
@@ -1072,12 +1067,14 @@ private fun MemorySourceSheetContent(
   source: MemorySource,
   entries: List<MemoryEntry>,
   strings: MemoryStrings,
+  onOpenObjective: ((String) -> Unit)?,
   onSelectEntry: (String) -> Unit,
   onClose: () -> Unit,
 ) {
   Column(
     modifier = Modifier
       .fillMaxWidth()
+      .verticalScroll(rememberScrollState())
       .padding(horizontal = 16.dp, vertical = 8.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
@@ -1100,6 +1097,9 @@ private fun MemorySourceSheetContent(
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (onOpenObjective != null) {
+      TextButton(onClick = { onOpenObjective(source.objectiveId) }) { Text(strings.openObjectiveChat) }
+    }
     entries.forEach { entry ->
       Surface(
         shape = RoundedCornerShape(12.dp),

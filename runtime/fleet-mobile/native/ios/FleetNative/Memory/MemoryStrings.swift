@@ -22,15 +22,15 @@ struct MemoryStrings: Sendable {
   var searchPlaceholder: String { isKorean ? "기억 찾기" : "Search memory" }
   var clearSearch: String { isKorean ? "검색 지우기" : "Clear search" }
   var refresh: String { isKorean ? "새로고침" : "Refresh" }
-  var retry: String { isKorean ? "다시 읽기" : "Try again" }
+  var retry: String { isKorean ? "다시 시도" : "Try again" }
   var loading: String { isKorean ? "기억을 불러오는 중…" : "Reading the memory…" }
   var empty: String {
     isKorean
-      ? "아직 없어요. 사령관이 일하며 배운 것 중 남겨 둘 만한 것을 여기에 기록해요."
+      ? "아직 없어요. 사령관이 일하면서 배워 남기고 싶은 내용이 여기에 모입니다."
       : "Nothing yet. What the Commodore learns through its work and wants to keep collects here."
   }
-  var noMatch: String { isKorean ? "맞는 기억이 없어요." : "No memory matches." }
-  var failed: String { isKorean ? "기억을 읽지 못했어요." : "Could not read the memory." }
+  var noMatch: String { isKorean ? "일치하는 기억이 없어요." : "No memory matches." }
+  var failed: String { isKorean ? "기억을 불러오지 못했어요." : "Could not read the memory." }
 
   var filterAll: String { isKorean ? "전체" : "All" }
   var filterStale: String { isKorean ? "확인할 때" : "To verify" }
@@ -57,11 +57,12 @@ struct MemoryStrings: Sendable {
   var requestReviewButton: String {
     isKorean ? "채팅에서 재검증·수정 요청" : "Ask to verify or update in chat"
   }
+  var openConversation: String { isKorean ? "목표 대화 열기" : "Open objective chat" }
   var openObjectiveLabel: String { isKorean ? "목표 열기" : "Open objective" }
   var sourceSheetClose: String { isKorean ? "닫기" : "Close" }
 
   func sourceLead(_ count: Int) -> String {
-    if count <= 1 {
+    if count == 1 {
       return isKorean ? "이 목표에서 나온 기억 1개." : "1 memory from this objective."
     }
     return isKorean

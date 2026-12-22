@@ -1181,6 +1181,12 @@ enum ObjectiveFlowColumn: String, CaseIterable, Hashable, Identifiable, Sendable
   var id: String { rawValue }
 }
 
+struct ObjectiveConsultation: Decodable, Equatable, Sendable {
+  struct Reply: Decodable, Equatable, Sendable { let at: Double }
+  let at: Double
+  let reply: Reply?
+}
+
 struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let id: String
   let commodoreId: String
@@ -1212,6 +1218,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let followups: [ObjectiveFollowupSummary]
   let followupBatches: [ObjectiveFollowupBatch]
   let origin: ObjectiveFollowupOrigin?
+  let consultations: [ObjectiveConsultation]
   let actions: [ObjectiveActionRecord]
   let attachments: [ObjectiveAttachment]
   let retrospectiveRefs: [ObjectiveRetrospectiveRef]
@@ -1224,7 +1231,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded
     case commenced, planning, note, commander, done, awaitingHandoff, awaitingReview
     case handoff, dueDate, today, boardUpdatedAt, stoppedAt, criteria, criteriaProposals
-    case members, missions, decisions, results, personHolds, followups, followupBatches, origin, actions
+    case members, missions, decisions, results, personHolds, followups, followupBatches, origin, consultations, actions
     case attachments, retrospectiveRefs, extensions, removed
     case edited, planRequest
   }
@@ -1243,6 +1250,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
        personHolds: [ObjectivePersonHold] = [], followups: [ObjectiveFollowupSummary] = [],
        followupBatches: [ObjectiveFollowupBatch] = [],
        origin: ObjectiveFollowupOrigin? = nil,
+       consultations: [ObjectiveConsultation] = [],
        actions: [ObjectiveActionRecord] = [],
        attachments: [ObjectiveAttachment] = [],
        retrospectiveRefs: [ObjectiveRetrospectiveRef] = [],
@@ -1280,6 +1288,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     self.followups = followups
     self.followupBatches = followupBatches
     self.origin = origin
+    self.consultations = consultations
     self.actions = actions
     self.attachments = attachments
     self.retrospectiveRefs = retrospectiveRefs
@@ -1321,6 +1330,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     followups = try container.decodeIfPresent([ObjectiveFollowupSummary].self, forKey: .followups) ?? []
     followupBatches = try container.decodeIfPresent([ObjectiveFollowupBatch].self, forKey: .followupBatches) ?? []
     origin = try container.decodeIfPresent(ObjectiveFollowupOrigin.self, forKey: .origin)
+    consultations = try container.decodeIfPresent([ObjectiveConsultation].self, forKey: .consultations) ?? []
     actions = try container.decodeIfPresent([ObjectiveActionRecord].self, forKey: .actions) ?? []
     attachments = try container.decodeIfPresent([ObjectiveAttachment].self, forKey: .attachments) ?? []
     retrospectiveRefs = try container.decodeIfPresent([ObjectiveRetrospectiveRef].self, forKey: .retrospectiveRefs) ?? []
