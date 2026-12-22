@@ -69,6 +69,8 @@ struct ConversationComposerView: View {
   let showHistory: Bool
   let catalog: ConversationReferenceCatalog
   let avatarBook: [String: MongleLook]
+  /// Height between the title and the composer.
+  var deckSpace: CGFloat = 248
   var attachmentStrings: AttachmentStrings = AttachmentStrings()
   let onRetryChoice: (CommodoreConversationViewModel.RetryPrompt, Bool) -> Void
 
@@ -129,16 +131,13 @@ struct ConversationComposerView: View {
           .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
           .accessibilityIdentifier("conversationReadOnlyBanner")
       } else {
-        ConversationComposerDeck(
-          editor: editor, host: host, document: viewModel.document, catalog: catalog, avatarBook: avatarBook,
-          canAttachImage: attachments.canAddMore && !viewModel.isSending, strings: strings,
-          attachImage: { pickingImage = true }, attachQuote: attachQuote,
-          clearHistory: { viewModel.requestClearHistory() },
-          settingFailed: { viewModel.reportActionError(strings.settingFailed) }
-        )
-        if !quotes.isEmpty { quoteTray }
-        AttachmentDraftStripView(store: attachments, strings: attachmentStrings)
-        capsule
+        VStack(alignment: .leading, spacing: 6) {
+          if !quotes.isEmpty { quoteTray }
+          AttachmentDraftStripView(store: attachments, strings: attachmentStrings)
+          capsule
+        }
+        // Floating, so opening a deck does not resize the history behind it.
+        .overlay(alignment: .top) { deck.alignmentGuide(.top) { $0[.bottom] + 6 } }
       }
     }
     .padding(.horizontal, 16)
@@ -146,6 +145,17 @@ struct ConversationComposerView: View {
     .padding(.bottom, 6)
     .animation(reduceMotion ? .easeOut(duration: 0.06) : .easeInOut(duration: 0.18), value: viewModel.sendError)
     .modifier(AttachmentPhotoPicker(isPresented: $pickingImage, store: attachments))
+  }
+
+  private var deck: some View {
+    ConversationComposerDeck(
+      editor: editor, host: host, document: viewModel.document, catalog: catalog, avatarBook: avatarBook,
+      canAttachImage: attachments.canAddMore && !viewModel.isSending, maxHeight: min(248, max(100, deckSpace)),
+      strings: strings,
+      attachImage: { pickingImage = true }, attachQuote: attachQuote,
+      clearHistory: { viewModel.requestClearHistory() },
+      settingFailed: { viewModel.reportActionError(strings.settingFailed) }
+    )
   }
 
   @ViewBuilder

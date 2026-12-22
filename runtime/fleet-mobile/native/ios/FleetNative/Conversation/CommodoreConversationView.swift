@@ -602,15 +602,15 @@ private struct ConversationBody: View {
                 }
               }
 
+              // Scrolling to the end includes this gap, so the last row rests above the fade.
               Color.clear
-                .frame(height: 1)
+                .frame(height: 18)
                 .id(Self.bottomAnchorId)
             }
             .frame(maxWidth: columnMaxWidth)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
             .padding(.top, 12)
-            .padding(.bottom, 8)
           }
           // The composer and Home tabs separate this scroll view from the
           // keyboard. A history drag should dismiss it even on a short swipe.
@@ -730,7 +730,7 @@ private struct ConversationBody: View {
           ConversationComposerView(
             viewModel: viewModel, host: host, attachments: attachmentStore, editor: editor,
             accent: accent, showHistory: showHistory, catalog: referenceCatalog, avatarBook: avatarBook,
-            attachmentStrings: attachmentStrings,
+            deckSpace: viewportHeight, attachmentStrings: attachmentStrings,
             onRetryChoice: { prompt, accepted in
               if accepted && showHistory && canSend && session.isValid && session.accessGrade == .full
                   && viewModel.sessionKey == session.sessionKey && viewModel.scopeKey.accountKey == session.accountKey
@@ -1481,7 +1481,6 @@ private struct ConversationViewportMask: View {
       LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
       Rectangle()
     }
-    .ignoresSafeArea(.container, edges: .bottom)
   }
 }
 

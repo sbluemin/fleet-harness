@@ -89,6 +89,7 @@ struct ConversationComposerDeck: View {
   let catalog: ConversationReferenceCatalog
   let avatarBook: [String: MongleLook]
   let canAttachImage: Bool
+  let maxHeight: CGFloat
   let strings: ConversationStrings
   let attachImage: () -> Void
   let attachQuote: () -> Void
@@ -104,7 +105,7 @@ struct ConversationComposerDeck: View {
         .filter { !$0.items.isEmpty }
       Group {
         if !sections.isEmpty {
-          ComposerDeckView(sections: sections, maxHeight: 248)
+          ComposerDeckView(sections: sections, maxHeight: maxHeight)
             .accessibilityIdentifier(token.isCommand ? "conversationCommandDeck" : "conversationReferenceDeck")
         }
       }
