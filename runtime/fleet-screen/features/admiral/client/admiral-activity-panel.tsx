@@ -71,7 +71,7 @@ import {
   useAdmiralSnapshot,
   type AdmiralActivitySectionKey,
 } from "./admiral-state.js";
-import { formatAdmiralAttentionReason, formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import { formatAdmiralAttentionReason, formatAdmiralRelativeTime, getAdmiralT, plainAdmiralText, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, delegationRecoveryStatus } from "./openui-ports.js";
 
 export interface AdmiralActivityPanelProps {
@@ -462,7 +462,7 @@ function taskConclusion(branches: readonly TaskCommodoreBranch[], language: Admi
     .filter((result) => !result.excluded && !result.recovered && result.status === "completed")
     .sort((a, b) => b.at - a.at)[0];
   const report = latest?.summary || latest?.latestReply || "";
-  const lines = stripMarkdownToPlainText(report)
+  const lines = stripMarkdownToPlainText(plainAdmiralText(report, language))
     .split(/\n| · /).map((line) => line.trim()).filter(Boolean);
   return lines.find((line) => /병합|머지|변경\s*없|\bmerged?\b|\bno changes?\b/i.test(line))
     ?? lines[0] ?? getAdmiralT(language)("admiral.rail.taskStatus.completed");
@@ -1403,7 +1403,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                   ? t("admiral.status.excluded")
                   : (formatAdmiralAttentionReason(branch.attentionReason, language)
                     || formatAdmiralAttentionReason(branch.directSummary, language)
-                    || branch.latestReply
+                    || formatAdmiralAttentionReason(branch.latestReply, language)
                     || delegationStatusLabel(branch.status, language)))
                 : null;
               return (

@@ -12,6 +12,8 @@ const id = z.string().min(1);
 const draftSchema = z.object({
   commodoreId: id.optional(), taskforceId: id.optional(), mentions: z.array(id).optional(), retryOf: id.optional(), request: z.string().min(1),
   theaterId: id.optional(), objectiveIds: z.array(id).optional(), attachmentIds: z.array(id).optional(),
+  /** 이 위임이 대신하는 배. 승인하면 기다리는 진에서 빠진다. */
+  shipId: id.optional(),
 });
 const approvalSchema = z.object({
   id, at: z.number(),
@@ -37,15 +39,19 @@ export type HeldApproval = z.output<typeof approvalSchema>;
 export function createApprovalLedger(deps: { readonly dataDir: string; readonly changed: () => void }) {
   const file = createLedgerFile(path.join(deps.dataDir, APPROVALS_FILE), fileSchema);
   let held: readonly HeldApproval[] = file.read()?.approvals ?? [];
-  const save = (next: readonly HeldApproval[]) => {
+  /** 지금 도는 턴이 새 요청으로 고쳐 쓰는 중일 수 있는 요청. 저장하지 않으므로 턴이 끝나거나 꺼지면 다시 보인다. */
+  let revising: ReadonlySet<string> = new Set();
+  const visible = () => held.filter((row) => !revising.has(row.id));
+  const save = (next: readonly HeldApproval[], hidden = revising) => {
     file.write({ version: 1, approvals: [...next] });
     held = next;
+    revising = hidden;
     deps.changed();
   };
   return {
     all: () => held,
-    count: () => held.length,
-    list: (): readonly AdmiralApproval[] => held.map(({ id, at, task, delegations, shown }) => ({
+    count: () => visible().length,
+    list: (): readonly AdmiralApproval[] => visible().map(({ id, at, task, delegations, shown }) => ({
       id, at, title: shown.title, description: shown.description, emoji: shown.emoji,
       ...("id" in task ? { taskId: task.id } : {}),
       items: delegations.map(({ commodoreId, taskforceId, request }, index) => ({
@@ -57,9 +63,22 @@ export function createApprovalLedger(deps: { readonly dataDir: string; readonly 
       if (!row) throw new AdmiralRefusal("unknown_approval");
       return row;
     },
-    add(row: HeldApproval): void {
+    /** 승인할 요청. 고쳐 쓰는 중이면 새 요청과 함께 나가지 않도록 거절하고, 별개의 일이었을 때 이미 보냈다고 말하지 않게 알려 준다. */
+    ready(approvalId: string): HeldApproval {
+      const row = this.get(approvalId);
+      if (revising.has(row.id)) throw new AdmiralRefusal("approval_being_revised", { next: "Not sent: a newer request was made this turn. If that one replaces it, use drop: true. If not, it comes back after this turn, so say it still waits for approval." });
+      return row;
+    },
+    /** `replacing`은 이 요청이 대신할 수 있는 앞 요청. 같은 쓰기에서 감춰 두 장이 함께 보이는 때가 없다. */
+    add(row: HeldApproval, replacing: readonly string[] = []): void {
       if (held.length >= MAX_APPROVALS) throw new AdmiralRefusal("approval_limit", { limit: MAX_APPROVALS });
-      save([...held, row]);
+      save([...held, row], new Set([...revising, ...replacing]));
+    },
+    /** 턴이 끝났다. 제독이 치우지 않은 앞 요청은 잃지 않게 다시 보인다. */
+    settleRevision(): void {
+      const returning = held.some((row) => revising.has(row.id));
+      revising = new Set();
+      if (returning) deps.changed();
     },
     remove(approvalId: string): void {
       if (held.some((item) => item.id === approvalId)) save(held.filter((item) => item.id !== approvalId));

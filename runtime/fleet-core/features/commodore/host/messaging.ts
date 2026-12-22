@@ -19,6 +19,8 @@ export interface CommodoreMessageInput {
 export interface CommodoreMessageTurn {
   readonly readAttachments: (ids: readonly string[]) => readonly ForwardedImage[];
   readonly readBriefImages: (ids: readonly string[]) => readonly ForwardedImage[];
+  /** 이 턴이 그 사령관에게서 받은 말이 하나뿐이면 그 말의 id. */
+  readonly answering?: ((peerId: string) => string | undefined) | undefined;
 }
 
 /** 제독 위임과 사령관 연락은 수신 기록이 깨움을 일으키기 전에 사본부터 확보한다. */
@@ -55,10 +57,12 @@ export function createCommodoreMessenger(deps: {
     if (new Set(attachmentIds).size !== attachmentIds.length) throw new Error("duplicate_attachment");
     if (attachmentIds.some((id) => !validCommodoreImageId(id))) throw new Error("attachment_not_available");
     const messageId = randomUUID();
+    // 받은 말에 답하면서 무엇에 대한 답인지 빠뜨리는 일이 잦다. 하나로 정해질 때만 채운다.
+    const replyTo = input.replyTo ?? turn?.answering?.(input.to);
     const recipient = deps.store.read(input.to);
     const to = { id: input.to, alias: recipient?.alias ?? "Commodore" };
     const body = {
-      messageId, text: input.text, ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+      messageId, text: input.text, ...(replyTo ? { replyTo } : {}),
       ...(attachmentIds.length ? { attachments: attachmentIds.map((id) => ({ id })) } : {}),
     };
     let imageBytes: number | undefined;

@@ -16,7 +16,7 @@ import {
   answerAdmiralAsk,
   type AdmiralAskFocusRequest,
 } from "./admiral-state.js";
-import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import { formatAdmiralAttentionReason, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives } from "./openui-ports.js";
 
 const CARD_CAP_RATIO = 0.4;
@@ -173,7 +173,7 @@ function AdmiralAskDecisionCard({
   const decision = useMemo<ConversationDecision>(() => ({
     draft,
     id: item.ask.id,
-    title: item.ask.questions[0]?.text ?? item.ask.reason,
+    title: item.ask.questions[0]?.text ?? formatAdmiralAttentionReason(item.ask.reason, language) ?? item.ask.reason,
     createdAt: 0,
     questions: item.ask.questions.map((question) => ({
       id: question.id,
@@ -189,7 +189,7 @@ function AdmiralAskDecisionCard({
     answerMaxLength: MAX_DECISION_ANSWER_INPUT,
     handed: {
       label: ct("commodore.board.ask.reason"),
-      reason: item.ask.reason,
+      reason: formatAdmiralAttentionReason(item.ask.reason, language) ?? item.ask.reason,
     },
     ...(item.objectiveId ? { open: openObjective } : isTaskforce ? { open: openRoom } : {}),
     answer: async (answers) => {
@@ -208,7 +208,7 @@ function AdmiralAskDecisionCard({
         throw error;
       }
     },
-  }), [draft, item.ask, item.delegation.id, item.objectiveId, isTaskforce, ct, openObjective, openRoom, onEnded]);
+  }), [draft, item.ask, item.delegation.id, item.objectiveId, isTaskforce, ct, language, openObjective, openRoom, onEnded]);
 
   if (!Card) return null;
 
@@ -435,11 +435,11 @@ export function useAdmiralDecisionDock({
   const currentSource = isCurrentTaskforce && current.ask.commodoreAlias
     ? `${current.delegation.taskforceName ?? current.delegation.commodoreAlias} (${current.ask.commodoreAlias})`
     : current.ask.commodoreAlias ?? current.delegation.commodoreAlias;
+  const kindLabel = ct("commodore.inbox.kind.ask");
   const heading = singleQuestionText
     ? `${currentSource} · ${singleQuestionText}`
-    : `${currentSource} · ${current.ask.reason}`;
+    : `${currentSource} · ${formatAdmiralAttentionReason(current.ask.reason, language) ?? kindLabel}`;
   const collapseLabel = ct("commodore.decision.collapse");
-  const kindLabel = ct("commodore.inbox.kind.ask");
   const showCard = open || shownKey === current.key;
 
   const line = (

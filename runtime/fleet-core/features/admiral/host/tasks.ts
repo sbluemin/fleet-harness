@@ -31,6 +31,8 @@ export interface PersistedAdmiralTask extends AdmiralTaskMetadata {
   readonly upcoming?: readonly AdmiralPlanShip[];
   /** 사람이 막힌 채로 다음 진을 보낸 위임. 뒤의 진은 이 위임을 기다리지 않는다. */
   readonly passed?: readonly string[];
+  /** 배로 떠난 위임 번호와 그 진. 앞 진과 먼저 떠난 배를 가리고, 다음 진에 누구의 보고를 실을지 정한다. */
+  readonly sailed?: Readonly<Record<string, number>>;
 }
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter("en", { granularity: "grapheme" });
@@ -181,7 +183,7 @@ export function supersedeDelegations(delegations: readonly AdmiralDelegation[]):
  * 다시 맡겨 새 위임이 대신하는 앞선 위임. 주의·진행·진의 판정은 새 위임만 본다.
  * 보내지 못한 재시도보다 앞선 위임이 먼저 끝났으면(`recoveredBy`가 그 앞선 위임) 대신한 적이 없다.
  */
-function replacedIds(owned: readonly AdmiralDelegation[]): ReadonlySet<string> {
+export function replacedIds(owned: readonly AdmiralDelegation[]): ReadonlySet<string> {
   return new Set(owned.flatMap((item) => item.retryOf && item.recoveredBy !== item.retryOf ? [item.retryOf] : []));
 }
 
@@ -192,6 +194,8 @@ export function isTaskUnresolved(task: Pick<AdmiralTask, "status">): boolean {
 export interface WaveStanding {
   readonly state: "ready" | "waiting" | "held";
   readonly blocked: readonly AdmiralDelegation[];
+  /** 저절로는 끝나지 않는 앞 진. 사람이 다음 진을 보내면 뒤의 진도 더는 기다리지 않는다. 일하는 중인 위임은 들지 않는다. */
+  readonly stuck: readonly AdmiralDelegation[];
 }
 
 /**
@@ -201,10 +205,14 @@ export interface WaveStanding {
 export function waveStanding(record: PersistedAdmiralTask, owned: readonly AdmiralDelegation[]): WaveStanding | null {
   if (!record.upcoming?.length) return null;
   const replaced = replacedIds(owned);
-  const front = owned.filter((item) => !isDelegationHistory(item) && !replaced.has(item.id) && !record.passed?.includes(item.id));
+  const next = Math.min(...record.upcoming.map((ship) => ship.wave));
+  // 사람이 먼저 보낸 같은 진이나 뒤 진의 배는 앞 진이 아니다.
+  const front = owned.filter((item) => !isDelegationHistory(item) && !replaced.has(item.id) && !record.passed?.includes(item.id)
+    && (record.sailed?.[item.id] ?? 0) < next);
   const blocked = front.filter((item) => item.status === "failed" || item.status === "cancelled");
-  if (blocked.length) return { state: "held", blocked };
-  return { state: front.every((item) => item.status === "completed") ? "ready" : "waiting", blocked };
+  const stuck = front.filter((item) => blocked.includes(item) || item.status === "waiting_input");
+  if (blocked.length) return { state: "held", blocked, stuck };
+  return { state: front.every((item) => item.status === "completed") ? "ready" : "waiting", blocked, stuck };
 }
 
 /**

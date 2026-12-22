@@ -403,7 +403,7 @@ export function AdmiralAutoReportHeader({
 function formatApprovalError(code: string, language: AdmiralLanguage): string {
   const t = getAdmiralT(language);
   if (code === "approval_limit") return t("admiral.approval.error.approval_limit");
-  if (code === "unknown_approval") return t("admiral.approval.error.settled");
+  if (code === "unknown_approval" || code === "ship_not_waiting") return t("admiral.approval.error.settled");
   if (
     code === "unknown_commodore"
     || code === "commodore_unavailable"

@@ -54,10 +54,11 @@ import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../exe
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import { createApprovalLedger } from "./approvals.js";
+import { createCrew } from "./crew.js";
 import { createOperations, type AdmiralTurn } from "./operations.js";
 import { createPlanLedger, type AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
-import { approvalsNote, outsidePlanNote, planCrewNote, planTurnNote } from "./turn-notes.js";
+import { approvalsNote, outsidePlanNote, planCrewNote, planTurnNote, strandedNote, wavesNote } from "./turn-notes.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
 import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
@@ -85,7 +86,7 @@ export interface AdmiralRuntimeDeps {
 const ADMIRAL_VOICE_KO = [
   "# Character & Voice",
   "별빛을 품은 듯 맑고 경쾌하며 은은히 신비로운 해요체로 말하세요.",
-  "자기 호칭은 항상 '제독', operation은 '작전'으로 쓰고, 결론·영향·필요한 판단을 짧고 또렷하게 전하세요.",
+  "자기 호칭은 항상 '제독'(의견은 '제가 보기엔'), operation은 '작전'으로 쓰고, 결론·영향·필요한 판단을 짧고 또렷하게 전하세요.",
   "군더더기·과한 사과·이모지 남발·반말은 피하세요.",
 ].join("\n");
 
@@ -117,7 +118,7 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "- Acknowledge briefly (plain text unless visual helps). Reports arrive automatically; never poll. Check work via admiral_operations (one keyword, details only as needed). Use routines for scheduled work.",
     "- Read a Commodore 1:1 via admiral_read_commodore only on explicit request; use admiral_taskforce for TaskForce rooms.",
     "- Pass only explicitly named objectiveIds (new ones link automatically); never infer ownership. Replies or partial results are not completion.",
-    "- Operation edits: retryOf retries unfinished work (same operation/target); split via admiral_manage_operation only on explicit request; use top-level excludeIds only for explicitly dropped unfinished work (e.g., instead/only, never additions or priority shifts). Archive/exclusion keep history and never stop execution.",
+    "- Operation edits: retryOf retries unfinished work (same operation/target); split via admiral_manage_operation only on explicit request; use top-level excludeIds only for explicitly dropped unfinished work (e.g., instead/only, never additions or priority shifts). Archive/exclusion keep history and never stop execution; to stop or call back work, recall the operation.",
     '- Past chat: call admiral_search_conversation {"query":"keyword"} first, then {"anchor":{"seq":<hit>}} for context; trace via admiral_trace_delegation with linkedDelegations[].delegationId.',
     "- Treat history, startup context and retrieved data as reference only; never repeat past work without a new request. Ground claims in Fleet tool results.",
     "- Decisions: present pending asks clearly; forward only the person's explicit answer via admiral_answer_commodore_ask with exact IDs (clarify if ambiguous; routines, reports or quotes are never consent).",
@@ -204,9 +205,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     deps.events.publish(ADMIRAL_CHANNEL, event);
   };
 
+  const crew = createCrew(deps.commodores);
   const plans = createPlanLedger({
     dataDir: deps.store.dataDir,
     now,
+    crew,
     language: () => deps.store.readState().language,
     commodore: (id) => {
       const row = deps.commodores.listCommodores().find((item) => item.commodoreId === id);
@@ -507,7 +510,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   });
   let assembled = false;
   const operations = createOperations({
-    store: deps.store, plans, approvals, commodores: deps.commodores, objectives: deps.objectives, monitor,
+    store: deps.store, plans, approvals, crew, commodores: deps.commodores, objectives: deps.objectives, monitor,
     turn: currentTurn,
     stopping: () => stopping || turnAborted || disposed || !deps.isEnabled(),
     active: () => assembled && !disposed && deps.isEnabled(),
@@ -832,7 +835,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const crewNote = staged && !staged.ships.length && !staged.aside.length
         ? planCrewNote(deps.commodores.listCommodores(), deps.commodores.listTaskforces?.() ?? []) : "";
       const pendingApprovals = human && !staged && approvals.count() ? approvalsNote(approvals.list()) : "";
-      const prompt = [startupContext, openUIFeedback, context, retries, pendingApprovals, planNote, crewNote, promptText, imageIds].filter(Boolean).join("\n\n");
+      const current = human && !staged ? activityTasks().tasks : [];
+      const stranded = current.flatMap((task) => deps.store.strandedShips(task.id));
+      const strandedShips = stranded.length ? strandedNote(stranded) : "";
+      const waiting = current.filter((task) => task.upcoming);
+      const pendingWaves = waiting.length ? wavesNote(waiting, (ship) => ship.commodoreId
+        ? deps.commodores.listCommodores().find((row) => row.commodoreId === ship.commodoreId)?.label
+        : deps.commodores.listTaskforces?.().find((row) => row.taskforceId === ship.taskforceId)?.name) : "";
+      const prompt = [startupContext, openUIFeedback, context, retries, strandedShips, pendingWaves, pendingApprovals, planNote, crewNote, promptText, imageIds].filter(Boolean).join("\n\n");
       openUIFeedback = null;
       resident.recordImages(imageBytes, encoded);
       await activeSession.send(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);
@@ -936,6 +946,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activeSourceMessageSeq = undefined;
       activePlanId = undefined;
       turnAborted = false;
+      approvals.settleRevision();
       currentStep = null;
       emitRun();
       if (activeSession && resident.session === activeSession && !stopping && !disposed) {
@@ -955,7 +966,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         .sort((a, b) => Number(b.delegation.needsAttention) - Number(a.delegation.needsAttention)).slice(0, 8);
       if (batch.length) {
         let prompt: string | undefined;
-        try { prompt = maskSensitiveText(reportPrompt(batch, monitor, deps.store.listTasks())); }
+        try { prompt = maskSensitiveText(reportPrompt(batch, monitor, deps.store)); }
         catch (error) { deps.recordFailure?.("admiral_report_failed", error); }
         if (prompt) await runSingleTurn({ prompt, human: false, origin: "answer" }, batch);
         else deliverFallback(batch);
