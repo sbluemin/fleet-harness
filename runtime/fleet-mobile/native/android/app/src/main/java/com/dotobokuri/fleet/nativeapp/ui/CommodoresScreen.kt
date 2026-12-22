@@ -255,6 +255,9 @@ private fun ConnectedHome(
   val foreground = lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED && LocalWindowInfo.current.isWindowFocused
   var boardSnapshot by remember(session.sessionKey) { mutableStateOf<HomeActiveObjectivesState.Ready?>(null) }
   val activeObjectives = boardSnapshot?.items.orEmpty()
+  val remoteControlBoards = boardSnapshot?.remoteControlBoards.orEmpty().ifEmpty {
+    activeObjectives.map { it.toBoard() }
+  }
   DisposableEffect(session, foreground, state.managerVisible) {
     val release = if (state.isReadOnly && foreground && !state.managerVisible) session.monitorRemoteState() else null
     onDispose { release?.invoke() }
@@ -267,7 +270,9 @@ private fun ConnectedHome(
     delay((deadline - System.currentTimeMillis()).coerceAtLeast(0))
     session.remoteState.expireHandoffs(System.currentTimeMillis())
   }
-  val directory = remember(state.commodores, activeObjectives) { ComputerDirectory(state.commodores, activeObjectives) }
+  val directory = remember(state.commodores, remoteControlBoards) {
+    ComputerDirectory(state.commodores, remoteControlBoards)
+  }
   val users = remember(remote, directory) { remote.users(directory) }
   val remoteActions = remember(session) { RemoteActionsController(session) }
   DisposableEffect(session, remoteActions) {

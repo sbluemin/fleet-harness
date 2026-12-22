@@ -67,7 +67,7 @@ class RemoteActionsAndBrowserPreviewTest {
       activityAt = 1L,
       memberRoles = mapOf("member-1" to "QA"),
     )
-    val directory = ComputerDirectory(listOf(owner), listOf(board))
+    val directory = ComputerDirectory(listOf(owner), listOf(board.toBoard()))
 
     // 1. Only computerOperators present (no browserPreviews field): stop works, browser cards hidden.
     val opsOnly = RemoteFeed.USE.decode(
@@ -262,7 +262,7 @@ class RemoteActionsAndBrowserPreviewTest {
         )!!,
       )
       val board2 = HomeActiveObjectiveItem("obj-2", "c-2", "Second", "Task Two", HomeObjectiveTone.RUNNING, null, 2L, memberRoles = mapOf("m2" to "Dev"))
-      val remainingUsers = store.state.value.users(ComputerDirectory(emptyList(), listOf(board2)))
+      val remainingUsers = store.state.value.users(ComputerDirectory(emptyList(), listOf(board2.toBoard())))
       assertEquals(1, remainingUsers.size)
       assertEquals("op-2", remainingUsers.single().operatorId)
       assertEquals("Dev · Task Two", remainingUsers.single().name)
@@ -374,7 +374,7 @@ class RemoteActionsAndBrowserPreviewTest {
       activityAt = 1L,
       memberRoles = mapOf("actor-A" to "Designer", "actor-B" to "Verifier"),
     )
-    val directory = ComputerDirectory(listOf(owner), listOf(board))
+    val directory = ComputerDirectory(listOf(owner), listOf(board.toBoard()))
     val opA = ComputerOperator(id = "op-A", objectiveId = "obj-1", commodoreId = "c-1", actor = "actor-A")
     val opB = ComputerOperator(id = "op-B", objectiveId = "obj-1", commodoreId = "c-1", actor = "actor-B")
     val targetA = PreviewTarget(id = "win-A", commodoreId = "c-1", objectiveId = "obj-1", actor = "actor-A", minimized = false, sending = true)

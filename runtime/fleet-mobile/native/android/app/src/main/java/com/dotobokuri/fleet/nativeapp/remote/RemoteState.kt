@@ -3,7 +3,7 @@ package com.dotobokuri.fleet.nativeapp.remote
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
-import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeObjectiveBoard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +94,7 @@ internal data class ComputerUser(
 // Computer actors are participant IDs. Only labels obtained from the verified roster/board may be shown.
 internal class ComputerDirectory(
   private val roster: List<CommodoreItem>,
-  private val boards: List<HomeActiveObjectiveItem>,
+  private val boards: List<HomeObjectiveBoard>,
 ) {
   private fun String?.label(id: String?) = this?.trim()?.takeIf {
     it.isNotEmpty() && it != id && !uuid.matches(it)
