@@ -254,6 +254,11 @@ function usableShortcut(shortcut: CompanionOverlayBootstrapData["shortcut"]): st
   return shortcut?.status === "registered" ? shortcut.accelerator : null;
 }
 
+/** 다른 앱 뒤에 있는 채팅은 화면에 없는 것과 같다. 그동안 제독은 평소처럼 걷고 목록을 연다. */
+function isChatBehind(state: { readonly chatOpen: boolean; readonly chatInFront?: boolean | undefined }): boolean {
+  return state.chatOpen && state.chatInFront === false;
+}
+
 export function mountCompanionOverlayDocument(
   rootEl: HTMLElement,
   bridge: CompanionOverlayBridgeApi,
@@ -270,6 +275,7 @@ export function mountCompanionOverlayDocument(
   void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
 
   let runtimeRef: Companion3dRuntimeHandle | null = null;
+  let chatBehind = isChatBehind(bootstrap);
   let summonRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
   const openChatAtAdmiral = (openMode?: "plan", waitMs = SUMMON_WAIT_MS): void => {
@@ -310,7 +316,7 @@ export function mountCompanionOverlayDocument(
       paused: bootstrap.paused === true,
       theme: initialTheme,
       locale: initialLocale,
-      chatOpen: bootstrap.chatOpen,
+      chatOpen: bootstrap.chatOpen && !chatBehind,
       initialPosition: bootstrap.position,
       behaviorPreferences: bootstrap.preferences,
       batteryStillActive: bootstrap.batteryStillActive === true,
@@ -358,13 +364,14 @@ export function mountCompanionOverlayDocument(
   if (typeof bridge.on.companionStateChanged === "function") {
     cleanups.push(
       bridge.on.companionStateChanged((payload) => {
+        chatBehind = isChatBehind(payload);
         mount.update({
           visible: showsAdmiral(payload),
           ...(typeof payload.paused === "boolean" ? { paused: payload.paused } : {}),
           homeConnectionId: payload.homeConnectionId,
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
-          chatOpen: payload.chatOpen,
+          chatOpen: payload.chatOpen && !chatBehind,
           ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
           ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
           ...(payload.shortcut !== undefined ? { chatShortcut: usableShortcut(payload.shortcut) } : {}),
@@ -397,7 +404,7 @@ export function mountCompanionOverlayDocument(
   if (typeof bridge.on.companionChatTargetChanged === "function") {
     cleanups.push(
       bridge.on.companionChatTargetChanged((payload) => {
-        mount.update({ chatOpen: payload.open });
+        mount.update({ chatOpen: payload.open && !chatBehind });
       }),
     );
   }
