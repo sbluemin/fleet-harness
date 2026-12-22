@@ -10,6 +10,7 @@ import {
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { imageByteLength } from "../../execution/host/agent/resident-attachments.js";
 import type { ApprovalLedger, HeldApproval } from "./approvals.js";
+import type { Crew } from "./crew.js";
 import { linkedIds, objectiveSummary, type DelegationMonitor } from "./delegations.js";
 import { isClearedDelegation, isClearedTask } from "./memory-search.js";
 import type { PlanLedger } from "./plan.js";
@@ -74,6 +75,7 @@ export interface OperationsDeps {
   readonly store: AdmiralStore;
   readonly plans: PlanLedger;
   readonly approvals: ApprovalLedger;
+  readonly crew: Crew;
   readonly commodores: AdmiralCommodorePort;
   readonly objectives: AdmiralObjectivesPort;
   readonly monitor: DelegationMonitor;
@@ -572,8 +574,13 @@ export function createOperations(deps: OperationsDeps) {
       }
       const task = taskOf(input);
       const taskId = isExistingTaskRef(task) ? task.id : undefined;
-      const aboard = boarding(input.delegations, taskId, turn.kind);
-      const items = input.delegations.map((draft, index) => {
+      // 이름으로 부른 상대는 여기서 번호가 된다. 뒤의 견주기와 승인, 원장은 번호만 본다.
+      const drafts = input.delegations.map((draft, index) => {
+        try { return { ...deps.crew.target(draft), ...(draft.mentions ? { mentions: draft.mentions.map(deps.crew.commodore) } : {}) }; }
+        catch (error) { throw error instanceof AdmiralRefusal ? new AdmiralRefusal(error.message, { index, ...error.details }) : error; }
+      });
+      const aboard = boarding(drafts, taskId, turn.kind);
+      const items = drafts.map((draft, index) => {
         const ship = aboard[index];
         return ship ? loaded(draft, ship, taskId!, turn) : { draft: verbatim(draft, index), approved: alreadyApproved(draft, turn) };
       });

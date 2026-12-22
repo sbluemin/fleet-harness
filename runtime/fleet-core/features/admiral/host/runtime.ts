@@ -54,6 +54,7 @@ import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../exe
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import { createApprovalLedger } from "./approvals.js";
+import { createCrew } from "./crew.js";
 import { createOperations, type AdmiralTurn } from "./operations.js";
 import { createPlanLedger, type AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
@@ -204,9 +205,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     deps.events.publish(ADMIRAL_CHANNEL, event);
   };
 
+  const crew = createCrew(deps.commodores);
   const plans = createPlanLedger({
     dataDir: deps.store.dataDir,
     now,
+    crew,
     language: () => deps.store.readState().language,
     commodore: (id) => {
       const row = deps.commodores.listCommodores().find((item) => item.commodoreId === id);
@@ -507,7 +510,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   });
   let assembled = false;
   const operations = createOperations({
-    store: deps.store, plans, approvals, commodores: deps.commodores, objectives: deps.objectives, monitor,
+    store: deps.store, plans, approvals, crew, commodores: deps.commodores, objectives: deps.objectives, monitor,
     turn: currentTurn,
     stopping: () => stopping || turnAborted || disposed || !deps.isEnabled(),
     active: () => assembled && !disposed && deps.isEnabled(),

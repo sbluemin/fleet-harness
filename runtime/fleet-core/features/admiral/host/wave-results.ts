@@ -3,7 +3,7 @@ import type { AdmiralCommodorePort, AdmiralObjectiveDetail } from "./ports.js";
 import { maskSecrets } from "./reports.js";
 
 /** 다음 진에 싣는 앞 진의 보고 전체. 위임 글(4,000자)과 합쳐도 사령관 기록과 태스크포스 방의 한 통(16,000자)에 든다. */
-export const MAX_WAVE_RESULTS = 8_000;
+const MAX_WAVE_RESULTS = 8_000;
 /** 원장에 옮겨 둔 답은 이 길이에서 이미 잘려 있을 수 있다. */
 const LEDGER_REPLY = 2_000;
 

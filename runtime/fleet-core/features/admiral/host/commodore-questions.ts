@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { AdmiralQueryToolTrail } from "../../commodore/host/admiral-query.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
+import { createCrew } from "./crew.js";
 import type { PlanLedger } from "./plan.js";
 import type { AdmiralCommodorePort } from "./ports.js";
 import { errorResult, makeTool, okResult } from "./tools.js";
@@ -47,7 +48,7 @@ export interface AdmiralCommodoreQuestion {
 
 export interface CommodoreQuestionsDeps {
   readonly dataDir: string;
-  readonly commodores: Pick<AdmiralCommodorePort, "askCommodore" | "connectQueryInbox" | "cancelAsk">;
+  readonly commodores: Pick<AdmiralCommodorePort, "listCommodores" | "listTaskforces" | "askCommodore" | "connectQueryInbox" | "cancelAsk">;
   /** 결과 전달 턴을 큐에 넣는다. `done`은 그 턴이 끝난 뒤, 정상 결말이었는지와 함께 부른다. */
   readonly wake: (prompt: string, done: (delivered: boolean) => void, planId?: string) => void;
   /** 입안 무대의 턴이면 그 입안. 여기서 물은 것은 제독이 옮겨 말하기 전에 바로 무대에 보인다. */
@@ -229,12 +230,14 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
     return { queryId, commodoreAlias: sent.commodoreAlias, expiresAt };
   };
 
+  const crew = createCrew(deps.commodores);
   const tool: ConsoleMcpTool = makeTool(
     "admiral_ask_commodore",
     "Ask one Commodore a read-only question about its Theaters or Fleet behavior. Make it self-contained (bare 'operation' or 'task' means Admiral's own cards). Returns immediately; the answer arrives automatically. Creates no work.",
     z.object({ commodoreId: z.string().min(1).max(128), question: z.string().trim().min(1).max(MAX_QUESTION_CHARS) }).strict(),
-    ({ commodoreId, question }) => {
+    ({ commodoreId: given, question }) => {
       if (deps.blocked()) return errorResult("admiral_read_only");
+      const commodoreId = crew.commodore(given);
       try { return okResult({ ...ask(commodoreId, question), status: "pending" }); }
       catch (error) { return errorResult(error instanceof Error && ERROR_CODE.test(error.message) ? error.message : "commodore_question_failed"); }
     },

@@ -51,13 +51,14 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
     },
   };
   const roster = new Set<Bird>(Object.keys(names) as Bird[]);
+  const labels: Record<Bird, string> = { ...names };
   const refusing = new Set<Bird>();
   const sent: { to: Bird; text: string; id: string }[] = [];
   const logs = new Map<string, CommodoreTranscriptEntry[]>();
   const objectives: AdmiralObjectiveDetail[] = [];
   let seq = 0;
   const commodores: AdmiralCommodorePort = {
-    listCommodores: () => [...roster].map((id) => ({ commodoreId: id, label: names[id], phase: "idle" as const, acceptsMessage: true, openAsks: [], theaters: [] })),
+    listCommodores: () => [...roster].map((id) => ({ commodoreId: id, label: labels[id], phase: "idle" as const, acceptsMessage: true, openAsks: [], theaters: [] })),
     dispatchToCommodore: (id, text, delegationId) => {
       if (refusing.has(id as Bird)) throw new Error("commodore_unavailable");
       sent.push({ to: id as Bird, text, id: delegationId });
@@ -113,7 +114,7 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
     return writes.at(-1)! as { status: number; body: T };
   };
   return {
-    dir, script, prompts, sent, roster, refusing, published, post, settle, events, objectives,
+    dir, script, prompts, sent, roster, labels, refusing, published, post, settle, events, objectives,
     /** 그 위임으로 사령관이 남긴 기록 한 줄. */
     log(id: string, entry: object) {
       const row = { seq: ++seq + 1_000, at: Date.now(), admiralDelegationId: id, ...entry } as CommodoreTranscriptEntry;
@@ -335,6 +336,50 @@ describe("Admiral operation planning", () => {
     expect((await bay.post("planUndo", { planId: changed.id })).body.planning).toMatchObject({ rev: 4, ships: changed.ships, aside: changed.aside });
     expect((await bay.post("planUndo", { planId: changed.id, moveId: changed.moves[0]!.id })).body.planning).toMatchObject({ rev: 5, ships: drafted.ships, moves: [] });
     expect((await bay.post("planUndo", { planId: changed.id })).status).toBe(409);
+  });
+
+  it("takes a Commodore by exact name, keeps only the id, and names the crew when a reference is wrong", async () => {
+    const asked: string[] = [];
+    const bay = harbor(undefined, { askCommodore: (commodoreId) => { asked.push(commodoreId); return { commodoreId, commodoreAlias: "Heron" }; }, connectQueryInbox: () => () => undefined });
+    await bay.settle();
+    const call = async (name: string, input: unknown) => (await bay.tool(name, input)).structuredContent;
+    await bay.say("Plan it", async () => {
+      // 번호에서 한 글자가 빠지면 짐작해 맞추지 않고, 쓸 수 있는 이름을 알려 준다.
+      const typo = { names: ["Gull", "Tern", "Heron"], error: "unknown_commodore" };
+      expect(await call("admiral_plan", { edits: [{ ...ship("tern", "Login"), commodoreId: "ter" }] })).toMatchObject({ ...typo, commodoreId: "ter", edit: 0 });
+      expect(await call("admiral_plan", { edits: [{ ...ship("tern", "Login"), commodoreId: "tern gull" }] })).toMatchObject(typo);
+      expect(await call("admiral_plan", {
+        edits: [{ ...ship("tern", "Login"), commodoreId: " Tern " }], options: [{ label: "Add Heron", edits: [{ ...ship("heron", "Docs", 2), commodoreId: "Heron" }] }],
+      })).toMatchObject({ ships: [{ commodoreId: "tern" }] });
+      expect(await call("admiral_ask_commodore", { commodoreId: "Heron", question: "How long?" })).toMatchObject({ status: "pending" });
+      expect(await call("admiral_ask_commodore", { commodoreId: "hero", question: "How long?" })).toMatchObject(typo);
+    }, true);
+    expect(asked).toEqual(["heron"]);
+
+    // 그사이 이름이 서로 바뀌어도 짜 둔 편성과 제안은 처음 고른 사령관을 가리킨다.
+    Object.assign(bay.labels, { tern: "Heron", heron: "Tern" });
+    const plan = bay.state().planning!;
+    const picked = (await bay.post("planEdit", { planId: plan.id, rev: plan.rev, edit: { op: "option", proposalId: plan.proposal!.id, optionId: "o1" } })).body.planning!;
+    expect(picked.ships.map((row) => row.commodoreId)).toEqual(["tern", "heron"]);
+    const { taskId } = (await bay.post<{ taskId: string }>("planLaunch", { planId: plan.id, rev: picked.rev })).body;
+    expect(bay.sent.map((row) => row.to)).toEqual(["tern"]);
+
+    await bay.host.runtime.waitForIdle();
+    await bay.say("Send the next one, and read Gull", async () => {
+      expect(await call("admiral_delegate", { operation: { id: taskId }, delegations: [{ commodoreId: "Tern", request: "Docs, shorter" }] })).toMatchObject({ status: "awaiting_approval", ships: [{ shipId: "s2" }] });
+      expect(await call("admiral_delegate", { operation: task, delegations: [{ commodoreId: "gul", request: "Look" }] })).toMatchObject({ error: "unknown_commodore", index: 0, names: ["Gull", "Heron", "Tern"] });
+      expect(await call("admiral_read_commodore", { commodoreId: "Gull" })).toMatchObject({ commodoreId: "gull" });
+      expect(await call("admiral_list_commodores", { commodoreId: "gul" })).toMatchObject({ error: "unknown_commodore" });
+    });
+    // 승인을 기다리는 동안 이름이 바뀌어도 승인한 상대에게 간다. 이름이 겹치면 번호와 함께 되묻는다.
+    Object.assign(bay.labels, { tern: "Gull", heron: "Lark" });
+    await bay.post("approval", { id: bay.state().approvals![0]!.id, approve: true });
+    expect(last(bay.sent).to).toBe("heron");
+    await bay.say("Ask Gull", async () => {
+      expect(await call("admiral_read_commodore", { commodoreId: "Gull" })).toMatchObject({
+        error: "ambiguous_commodore", matches: [{ commodoreId: "gull", name: "Gull" }, { commodoreId: "tern", name: "Gull" }],
+      });
+    });
   });
 
   it("takes a proposed answer once: roster, the person's words and Admiral's next planning turn", async () => {

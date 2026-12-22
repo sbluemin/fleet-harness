@@ -17,6 +17,7 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { z } from "zod";
 import { decisionAnswersSchema } from "../../commodore/host/schemas/questions.js";
+import { createCrew } from "./crew.js";
 import { linkedIds, objectiveSummary, type DelegationMonitor } from "./delegations.js";
 import type { AgentWorkspace } from "../../execution/host/agent/console-resident.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
@@ -305,6 +306,7 @@ function delegationDetail(
 export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTool[] {
   const now = deps.now ?? Date.now;
   const refreshDelegationFromLive = deps.monitor.refresh;
+  const crew = createCrew(deps.commodores);
   const activeContext = () => {
     const state = deps.store.readState();
     const allDelegations = deps.store.listDelegations();
@@ -325,8 +327,9 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     "admiral_list_commodores",
     "{} lists Commodores and TaskForces. Keyword searches both. Details by commodoreId or taskforceId.",
     z.object({ query: keyword, commodoreId: idSchema.optional(), taskforceId: idSchema.optional(), offset }).strict(),
-    ({ query, commodoreId, taskforceId, offset = 0 }) => {
-      if (commodoreId && taskforceId) return errorResult("invalid_arguments");
+    ({ query, offset = 0, ...given }) => {
+      if (given.commodoreId && given.taskforceId) return errorResult("invalid_arguments");
+      const { commodoreId, taskforceId } = crew.target(given);
       const needle = query?.toLowerCase();
       const role = (description?: string) => {
         const at = needle && description ? description.toLowerCase().indexOf(needle) : -1;
@@ -372,7 +375,6 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           .some((value) => value?.toLowerCase().includes(needle));
       });
       const match = rows[0];
-      if (commodoreId && !match) return errorResult("unknown_commodore");
       if (!commodoreId && needle && rows.length === 0 && tfRows.length === 1) {
         return tfDetail(tfRows[0]!.taskforceId);
       }
@@ -782,7 +784,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       afterSeq: z.number().int().min(0).optional(),
       limit: z.number().int().min(1).max(100).optional(),
     }).strict(),
-    ({ commodoreId, offset = 0, ...options }) => {
+    ({ commodoreId: given, offset = 0, ...options }) => {
+      const commodoreId = crew.commodore(given);
       const key = JSON.stringify([commodoreId, options.afterSeq, options.limit]);
       const page = deps.pages.conversations.get(key);
       if (offset && page?.next !== offset) return errorResult("restart_from_first_page");
@@ -817,7 +820,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       limit: z.number().int().min(1).max(100).optional(),
       offset,
     }).strict(),
-    (input) => {
+    ({ taskforceId: room, mentions: called, ...rest }) => {
+      const input = { ...rest, taskforceId: room && crew.taskforce(room), mentions: called?.map(crew.commodore) };
       if (input.action === "read") {
         if (!input.taskforceId) {
           const rooms = deps.commodores.listTaskforces?.() ?? [];
@@ -912,9 +916,12 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       delegationId: idSchema.optional(),
       answers: decisionAnswersSchema.shape.answers,
     }).strict(),
-    (input) => {
+    ({ commodoreId: given, ...rest }) => {
       if (deps.stopping() || !deps.inHumanTurn()) return errorResult("human_answer_required");
       const { state } = activeContext();
+      // 방의 질문은 방 번호로도 온다. 그 밖에는 다른 자리와 같이 이름도 받는다.
+      const from = given && (deps.commodores.listTaskforces?.() ?? []).some((row) => row.taskforceId === given) ? given : given && crew.commodore(given);
+      const input = { ...rest, commodoreId: from };
       const item = deps.store.listDelegations().find((row) => !isClearedDelegation(row, state)
         && (!input.delegationId || row.id === input.delegationId)
         && row.openAsks?.some((ask) => ask.id === input.askId && (

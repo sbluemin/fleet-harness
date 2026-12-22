@@ -34,7 +34,7 @@ const PLAN_GUIDE = [
 
 /** 첫 편성에서만 싣는 명단. 명단을 부르는 왕복 한 번을 줄여 첫 장면이 빨리 선다. */
 export function planCrewNote(commodores: readonly AdmiralCommodoreRecord[], taskforces: readonly AdmiralTaskforceRecord[]): string {
-  return "Crew: " + JSON.stringify([
+  return "Crew (commodoreId and taskforceId also take the exact label or name): " + JSON.stringify([
     ...commodores.map(({ commodoreId, label, description, theaters }) => ({ commodoreId, label, role: preview(description, 120), ...(theaters.length > 1 ? { theaters: theaters.map(({ theaterId, label: name }) => ({ theaterId, name })) } : {}) })),
     ...taskforces.map(({ taskforceId, name, topic, members }) => ({ taskforceId, name, topic: preview(topic, 80), members: members.map((member) => member.label) })),
   ].slice(0, 40));

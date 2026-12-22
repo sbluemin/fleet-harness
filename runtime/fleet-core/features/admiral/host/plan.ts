@@ -8,6 +8,7 @@ import type {
   AdmiralPlanOption,
   AdmiralPlanShip,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { Crew } from "./crew.js";
 import { createLedgerFile } from "./ledger-file.js";
 import { planShipsSchema } from "./plan-schema.js";
 import { personPickedWhy, planMoveText, type PlanWord } from "./plan-words.js";
@@ -49,6 +50,7 @@ export interface AdmiralPlanRevision {
 export interface PlanLedgerDeps {
   readonly dataDir: string;
   readonly language: () => "en" | "ko";
+  readonly crew: Pick<Crew, "target">;
   readonly commodore: (id: string) => { readonly name: string; readonly theaterIds: readonly string[] } | null;
   readonly taskforce: (id: string) => { readonly name: string; readonly members: number } | null;
   readonly changed: (plan: AdmiralPlan | null) => void;
@@ -160,7 +162,18 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
   const nameOf = (ship: PlanTarget): string =>
     (ship.commodoreId ? deps.commodore(ship.commodoreId)?.name : ship.taskforceId ? deps.taskforce(ship.taskforceId)?.name : undefined) ?? "?";
 
-  /** 편집 묶음을 차례로 적용한다. 하나라도 틀리면 몇 번째인지와 함께 던지고 아무것도 남기지 않는다. */
+  /** 이름으로 가리킨 상대를 번호로 바꾼다. 배 번호로 짚었거나 이미 편성에 있는 상대면 명단을 보지 않으므로, 사라진 사령관의 배도 내릴 수 있다. */
+  const identified = (change: AdmiralPlanChange, roster: Pick<Roster, "ships" | "aside">): AdmiralPlanChange => {
+    if (change.op === "undo" || (change.op !== "add" && change.op !== "set" && change.shipId !== undefined)) return change;
+    const aboard = change.op !== "add" && [...roster.ships, ...roster.aside].some((ship) =>
+      change.taskforceId ? ship.taskforceId === change.taskforceId : !!change.commodoreId && ship.commodoreId === change.commodoreId);
+    return aboard ? change : deps.crew.target(change);
+  };
+
+  /**
+   * 편집 묶음을 차례로 적용한다. 하나라도 틀리면 몇 번째인지와 함께 던지고 아무것도 남기지 않는다.
+   * 적용한 편집은 번호로 바꾼 모양으로 돌려준다. 제안으로 저장해 두어도 이름이 바뀌는 데 흔들리지 않는다.
+   */
   const apply = (start: Roster, firstShip: number, changes: readonly AdmiralPlanChange[]) => {
     let ships = [...start.ships];
     let aside = [...start.aside];
@@ -237,13 +250,18 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
       const written = ({ goal, items, fallback: blocked, theaterId: place }: AdmiralPlanShip) => JSON.stringify([goal, items, blocked, place]);
       if (!moved && written(next) !== written(sailing)) words.push(() => ({ kind: "revised", name: nameOf(next) }));
     };
-    changes.forEach((change, edit) => {
-      try { step(change); }
+    const applied: AdmiralPlanChange[] = [];
+    changes.forEach((raw, edit) => {
+      try {
+        const change = identified(raw, { ships, aside });
+        step(change);
+        applied.push(change);
+      }
       catch (error) { throw error instanceof AdmiralRefusal ? new AdmiralRefusal(error.message, { edit, ...error.details }) : error; }
     });
     const closed = closeWaves(ships);
     const after = new Map(closed.map((ship) => [ship.id, ship]));
-    return { roster: { ...start, ships: closed, aside }, nextShip, words: words.flatMap((word) => word(after) ?? []) };
+    return { roster: { ...start, ships: closed, aside }, nextShip, applied, words: words.flatMap((word) => word(after) ?? []) };
   };
 
   /** 바뀐 편성을 한 번에 저장한다. 지난 제안은 더는 이 편성의 것이 아니므로 사라진다. */
@@ -305,11 +323,11 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
     const options = input.options.map((option, index): AdmiralPlanOption => {
       const id = `o${index + 1}`;
       try {
-        const changes = [...(option.edits ?? [])];
         const label = requiredText(option.label, "label", PLAN_LIMITS.why);
         const detail = option.detail?.trim();
-        const preview = changes.length ? apply(rosterOf(next.plan), next.nextShip, changes).roster.ships : undefined;
-        offers[id] = changes;
+        const outcome = option.edits?.length ? apply(rosterOf(next.plan), next.nextShip, option.edits) : undefined;
+        const preview = outcome?.roster.ships;
+        offers[id] = outcome?.applied ?? [];
         return { id, label, ...(detail ? { detail } : {}), ...(preview ? { ships: preview } : {}) };
       } catch (error) {
         throw error instanceof AdmiralRefusal ? new AdmiralRefusal(error.message, { option: index, ...error.details }) : error;
