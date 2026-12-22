@@ -5,20 +5,7 @@ import UIKit
 /// use the same attachment, with the avatar supplied by the caller.
 private final class ReferenceAttachment: NSTextAttachment {
   var candidate: ComposerCandidate?
-  var chip: UIView?
-  override var usesTextAttachmentView: Bool { true }
-
-  override func viewProvider(for parentView: UIView?, location: any NSTextLocation,
-                             textContainer: NSTextContainer?) -> NSTextAttachmentViewProvider? {
-    ReferenceProvider(textAttachment: self, parentView: parentView,
-                      textLayoutManager: textContainer?.textLayoutManager, location: location)
-  }
-}
-
-private final class ReferenceProvider: NSTextAttachmentViewProvider {
-  override func loadView() {
-    view = (textAttachment as? ReferenceAttachment)?.chip
-  }
+  var portrait: UIView?
 }
 
 @MainActor
@@ -101,6 +88,8 @@ struct ReferenceSuggestions<Avatar: View>: View {
 }
 
 struct ReferenceTextView: UIViewRepresentable {
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.displayScale) private var displayScale
   @Binding var document: ComposerDocument
   var state: ReferenceEditorState?
   let candidates: [ComposerCandidate]
@@ -119,10 +108,11 @@ struct ReferenceTextView: UIViewRepresentable {
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
   func makeUIView(context: Context) -> UITextView {
-    let view = ReferenceInput(usingTextLayoutManager: true)
+    let view = ReferenceInput(frame: .zero, textContainer: nil)
     view.backgroundColor = .clear
     view.isEditable = state != nil
-    view.isSelectable = state != nil
+    view.isSelectable = true
+    view.isUserInteractionEnabled = state != nil
     view.isScrollEnabled = false
     view.textContainerInset = UIEdgeInsets(top: state == nil ? 0 : 8, left: 0, bottom: state == nil ? 0 : 8, right: 0)
     view.textContainer.lineFragmentPadding = 0
@@ -157,7 +147,7 @@ struct ReferenceTextView: UIViewRepresentable {
     view.accessibilityIdentifier = identifier
     view.accessibilityLabel = label
     if state == nil { view.accessibilityValue = document.serialized(names: [:]) }
-    if old.candidates != candidates || old.fontSize != fontSize || old.foreground != foreground {
+    if old.candidates != candidates || old.fontSize != fontSize || old.foreground != foreground || old.colorScheme != colorScheme {
       coordinator.needsStyle = true
     }
     guard view.markedTextRange == nil else { return }
@@ -187,19 +177,27 @@ struct ReferenceTextView: UIViewRepresentable {
       let size = min(17, max(13, fontSize - 2))
       let width = ceil((name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]).width)
       attachment.bounds = CGRect(x: 0, y: -5, width: min(width + 36, 164), height: size + 9)
-      let chip = UIHostingConfiguration {
-        HStack(spacing: 3) {
-          avatar(chip.id)
-          Text(name).font(.system(size: size, weight: .semibold)).lineLimit(1)
-        }
-        .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .foregroundStyle(stale ? Color.red : Color(uiColor: foreground))
-        .background((stale ? Color.red : Color(uiColor: foreground)).opacity(0.14), in: Capsule())
-      }.margins(.all, 0).makeContentView()
-      chip.backgroundColor = .clear
-      chip.isUserInteractionEnabled = false
-      attachment.chip = chip
+      let badge = HStack(spacing: 3) {
+        Color.clear.frame(width: 16, height: 16)
+        Text(name).font(.system(size: size, weight: .semibold)).lineLimit(1)
+      }
+      .padding(.horizontal, 6)
+      .frame(width: attachment.bounds.width, height: attachment.bounds.height)
+      .foregroundStyle(stale ? Color.red : Color(uiColor: foreground))
+      .background((stale ? Color.red : Color(uiColor: foreground)).opacity(0.14), in: Capsule())
+      .environment(\.colorScheme, colorScheme)
+      // TextKit can rasterize the label, but a Metal portrait requires a live view.
+      let renderer = ImageRenderer(content: badge)
+      renderer.scale = displayScale
+      attachment.image = renderer.uiImage
+      let hosted = UIHostingConfiguration { avatar(chip.id) }.margins(.all, 0).makeContentView()
+      hosted.backgroundColor = .clear
+      hosted.isUserInteractionEnabled = false
+      let portrait = ReferencePortrait(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
+      hosted.frame = portrait.bounds
+      portrait.isUserInteractionEnabled = false
+      portrait.addSubview(hosted)
+      attachment.portrait = portrait
       result.addAttribute(.attachment, value: attachment, range: NSRange(location: offset, length: 1))
     }
     return result
@@ -238,7 +236,15 @@ struct ReferenceTextView: UIViewRepresentable {
 
     func apply(_ next: ComposerDocument, caret: Int, to view: UITextView) {
       guard view.markedTextRange == nil else { return }
+      // An IME may keep the preceding syllable even after unmarkText when
+      // the replacement has the same UTF-16 length (e.g. @민 → chip + space).
+      // Notify UIKit of this explicit edit without resigning the keyboard.
+      let input = view.inputDelegate
+      input?.textWillChange(view)
+      input?.selectionWillChange(view)
       render(next, caret: caret, in: view)
+      input?.selectionDidChange(view)
+      input?.textDidChange(view)
       parent.document = next
       parent.state?.token = next.token(at: view.selectedRange)
       view.scrollRangeToVisible(view.selectedRange)
@@ -278,9 +284,44 @@ struct ReferenceTextView: UIViewRepresentable {
   }
 }
 
+private final class ReferencePortrait: UIView {}
+
 private final class ReferenceInput: UITextView {
   var send: (() -> Void)?
   var deleteReference: (() -> Bool)?
+
+  private func chipFrame(at offset: Int) -> CGRect? {
+    // A lazy conversation row may be laid out offscreen. firstRect(for:) can
+    // return an empty rect there, so ask TextKit for the typographic bounds.
+    guard let manager = textLayoutManager, let content = manager.textContentManager,
+          let start = content.location(content.documentRange.location, offsetBy: offset),
+          let end = content.location(start, offsetBy: 1),
+          let range = NSTextRange(location: start, end: end) else { return nil }
+    manager.ensureLayout(for: range)
+    var frame: CGRect?
+    manager.enumerateTextSegments(in: range, type: .standard, options: .rangeNotRequired) { _, rect, _, _ in
+      frame = rect.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
+      return false
+    }
+    return frame
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard bounds.width > 0 else { return }
+    var active: [UIView] = []
+    let full = NSRange(location: 0, length: textStorage.length)
+    textStorage.enumerateAttribute(.attachment, in: full) { item, range, _ in
+      guard let portrait = (item as? ReferenceAttachment)?.portrait,
+            let rect = chipFrame(at: range.location), !rect.isEmpty else { return }
+      portrait.frame = CGRect(x: rect.minX + 6, y: rect.midY - 8, width: 16, height: 16)
+      if portrait.superview !== self { addSubview(portrait) }
+      active.append(portrait)
+    }
+    for case let portrait as ReferencePortrait in subviews where !active.contains(portrait) {
+      portrait.removeFromSuperview()
+    }
+  }
 
   override func deleteBackward() {
     // Some keyboard paths bypass shouldChangeTextIn for a single separator.

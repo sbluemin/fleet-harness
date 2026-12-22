@@ -503,7 +503,9 @@ struct TaskForceRoomView: View {
       Text(strings.reference(seq, text: viewModel.bySeq[seq]?.text, replaces: replaces))
         .fleetFont(.caption1, weight: .medium)
         .foregroundStyle(replaces ? accent.ink.opacity(0.8) : FleetPalette.secondary)
-        .lineLimit(1).padding(.vertical, 4).contentShape(Rectangle())
+        .lineLimit(1)
+        .truncationMode(!replaces && strings.isKorean ? .middle : .tail)
+        .padding(.vertical, 4).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("taskforceSource:\(seq)")
