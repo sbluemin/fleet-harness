@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentWire
+import com.dotobokuri.fleet.nativeapp.attachments.ImageExportActions
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -348,6 +349,7 @@ private fun MarkdownImageLightboxContent(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
+        ImageExportActions(bytes)
         IconButton(onClick = onDismiss) {
           Icon(
             imageVector = Icons.Outlined.Close,

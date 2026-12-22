@@ -405,8 +405,10 @@ class SettingsContractTest {
       return providerHandler(request)
     }
 
+    var statusJson = """{"name":"test","version":"1.0.0","port":47470}"""
+
     override suspend fun getConsoleStatus(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
-      okJson("""{"name":"test","version":"1.0.0","port":47470}""")
+      okJson(statusJson)
 
     override suspend fun checkConsoleUpdates(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
       okJson("""{"updateAvailable":false}""")
@@ -471,6 +473,68 @@ class SettingsContractTest {
       }${if (revalidating) ""","revalidating":true""" else ""}
     }
   """.trimIndent()
+
+  @Test
+  fun restartConsentIsSessionBoundAndRecoveryVerifiesTheHostWithoutReapplying() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      val port = ScriptedExtrasPort()
+      val controller = SettingsConsoleExtrasController(scope, port)
+      val offerId = "00000000-0000-4000-8000-000000000001"
+      val server = "00000000-0000-4000-8000-000000000002"
+      val operation = "00000000-0000-4000-8000-000000000003"
+      val before = "00000000-0000-4000-8000-000000000004"
+      val after = "00000000-0000-4000-8000-000000000005"
+      val policy = """{"installation":"desktop-wsl","manager":"ready","requiresHostRestartAck":true,
+        "block":null,"operationId":null,"offerId":"$offerId"}"""
+      port.statusJson = """{"name":"PC","version":"1.0.0","updateAvailable":true,"latestVersion":"1.1.0","updatePolicy":$policy}"""
+      controller.syncSession(session("home"))
+      val stale = checkNotNull(controller.state.value.offer)
+      controller.syncSession(session("home", gen = "2"))
+      controller.applyUpdate(stale)
+      assertTrue(port.providerRequests.isEmpty())
+
+      var current = "1.0.0"
+      val identity = """"operationId":"$operation","serverId":"$server","generation":"$before","executor":"manager",
+        "fromVersion":"1.0.0","targetVersion":"1.1.0","startedAt":"2026-01-01T00:00:00Z""""
+      var offline = true
+      port.providerHandler = { request ->
+        when (request.path) {
+          "/api/v1/contract" -> okJson("""{"contract":{"major":2,"minor":2},"capabilities":["console-update-v1"],
+            "server":{"id":"$server","version":"$current"}}""")
+          "/api/v1/updates/apply" -> DisplaySettingsHttpResponse(409, """{"error":"update_already_in_progress",
+            "operation":{$identity,"step":"stopping","stop":"requested","revision":2}}""".encodeToByteArray())
+          "/api/v1/updates/progress?operationId=$operation" -> {
+            if (offline) throw java.io.IOException()
+            okJson("""{"state":"completed","operation":{$identity,"step":"completed","stop":"confirmed",
+              "revision":4,"observedVersion":"1.1.0","observedGeneration":"$after"}}""")
+          }
+          else -> error("Unexpected update request")
+        }
+      }
+      val confirmed = checkNotNull(controller.state.value.offer)
+      controller.applyUpdate(confirmed)
+      controller.applyUpdate(confirmed)
+      assertEquals("reconnecting", controller.state.value.updateProgress?.step)
+      assertNull(controller.state.value.updateCheckError)
+      controller.syncSession(null)
+      offline = false
+      controller.syncSession(session("home", gen = "3"))
+      // A successful worker report alone must not mark a still-old Console as updated.
+      assertEquals("unconfirmed", controller.state.value.updateProgress?.step)
+      current = "1.1.0"
+      port.statusJson = """{"name":"PC","version":"$current","updateAvailable":false,"updatePolicy":$policy}"""
+      controller.checkForUpdates()
+      assertEquals("completed", controller.state.value.updateProgress?.step)
+      assertEquals(current, controller.state.value.consoleStatus?.version)
+      val body = JSONObject(port.providerRequests.single { it.first == "POST /api/v1/updates/apply" }.second)
+      assertEquals(offerId, body.getString("offerId"))
+      assertTrue(body.getBoolean("acknowledgeHostRestart"))
+      assertNotNull(java.util.UUID.fromString(body.getString("requestId")))
+    } finally {
+      scope.cancel()
+    }
+  }
 
   @Test
   fun codexAccountSelectUpdatesRevalidatesBlocksDuplicatesAndLoginNeededAndRecoversOnErrors() = runBlocking {

@@ -25,12 +25,14 @@ data class SettingsConsoleStatusInfo(
   val requestedPort: Int?,
   val effectivePort: Int,
   val portHonored: Boolean,
+  val updatePolicy: ConsoleUpdatePolicy? = null,
 )
 
 data class SettingsUpdateCheckResult(
   val updateAvailable: Boolean,
   val latestVersion: String?,
   val shellUpdateRequired: Boolean,
+  val updatePolicy: ConsoleUpdatePolicy? = null,
 )
 
 data class SettingsQuotaWindow(
@@ -166,10 +168,14 @@ data class SettingsModelGroup(
   val rows: List<SettingsModelRow>,
 )
 
+data class SettingsReleaseItem(val text: String, val product: String? = null)
+
+internal data class ReleaseNotesResult(val notes: List<SettingsReleaseNote>, val stale: Boolean)
+
 data class SettingsReleaseNoteSection(
   val id: String,
   val heading: String,
-  val items: List<String>,
+  val items: List<SettingsReleaseItem>,
 )
 
 data class SettingsReleaseNote(
@@ -177,6 +183,7 @@ data class SettingsReleaseNote(
   val version: String,
   val date: String?,
   val sections: List<SettingsReleaseNoteSection>,
+  val localizationFallback: Boolean,
 )
 
 interface SettingsConsoleExtrasPort {
@@ -218,6 +225,7 @@ internal object SettingsConsoleExtrasCodec {
       updateAvailable = obj.optBoolean("updateAvailable", false),
       latestVersion = obj.optStringOrNull("latestVersion"),
       shellUpdateRequired = obj.optBoolean("shellUpdateRequired", false),
+      updatePolicy = ConsoleUpdatePolicy.decode(obj.optJSONObject("updatePolicy")),
       port = port,
       portMode = obj.optStringOrNull("portMode") ?: "dynamic",
       requestedPort = if (obj.has("requestedPort") && !obj.isNull("requestedPort")) obj.optInt("requestedPort") else null,
@@ -233,6 +241,7 @@ internal object SettingsConsoleExtrasCodec {
       updateAvailable = obj.optBoolean("updateAvailable", false),
       latestVersion = obj.optStringOrNull("latestVersion"),
       shellUpdateRequired = obj.optBoolean("shellUpdateRequired", false),
+      updatePolicy = ConsoleUpdatePolicy.decode(obj.optJSONObject("updatePolicy")),
     )
   }
 
@@ -365,7 +374,7 @@ internal object SettingsConsoleExtrasCodec {
     return groups
   }
 
-  fun decodeReleaseNotes(status: Int, body: ByteArray): List<SettingsReleaseNote> {
+  fun decodeReleaseNotes(status: Int, body: ByteArray): ReleaseNotesResult {
     val obj = parseSuccessObject(status, body)
     val notesArray = obj.optJSONArray("notes") ?: throw IllegalArgumentException("Missing notes")
     val notes = mutableListOf<SettingsReleaseNote>()
@@ -379,12 +388,14 @@ internal object SettingsConsoleExtrasCodec {
         val secObj = rawSections.optJSONObject(s) ?: continue
         val heading = secObj.optStringOrNull("heading") ?: continue
         val rawItems = secObj.optJSONArray("items") ?: JSONArray()
-        val items = mutableListOf<String>()
+        val items = mutableListOf<SettingsReleaseItem>()
         for (k in 0 until rawItems.length()) {
           val rawItem = rawItems.opt(k)
           when (rawItem) {
-            is String -> if (rawItem.isNotBlank()) items.add(rawItem)
-            is JSONObject -> rawItem.optStringOrNull("text")?.let { items.add(it) }
+            is String -> if (rawItem.isNotBlank()) items.add(SettingsReleaseItem(rawItem))
+            is JSONObject -> rawItem.optStringOrNull("text")?.let {
+              items.add(SettingsReleaseItem(it, rawItem.optStringOrNull("product")))
+            }
           }
         }
         if (items.isNotEmpty()) {
@@ -403,10 +414,11 @@ internal object SettingsConsoleExtrasCodec {
           version = version,
           date = date,
           sections = sections,
+          localizationFallback = noteObj.optBoolean("localizationFallback", false),
         ),
       )
     }
-    return notes
+    return ReleaseNotesResult(notes, obj.optBoolean("stale", false))
   }
 
   private fun decodeProvider(id: String, obj: JSONObject): SettingsQuotaProvider {
@@ -518,6 +530,7 @@ data class SettingsConsoleExtrasState(
   val consoleStatus: SettingsConsoleStatusInfo? = null,
   val statusLoading: Boolean = false,
   val statusError: String? = null,
+  val updateProgress: ConsoleUpdateProgress? = null,
   val updateChecking: Boolean = false,
   val updateCheckResult: SettingsUpdateCheckResult? = null,
   val updateCheckError: String? = null,
@@ -550,6 +563,7 @@ data class SettingsConsoleExtrasState(
   val compactSaveFailed: Boolean = false,
   val releaseNotes: List<SettingsReleaseNote> = emptyList(),
   val releaseNotesLocale: String? = null,
+  val releaseNotesStale: Boolean = false,
   val releaseNotesLoading: Boolean = false,
   val releaseNotesError: String? = null,
 ) {
@@ -557,7 +571,7 @@ data class SettingsConsoleExtrasState(
     get() = updateCheckResult?.updateAvailable ?: consoleStatus?.updateAvailable ?: false
 
   val effectiveLatestVersion: String?
-    get() = updateCheckResult?.latestVersion ?: consoleStatus?.latestVersion
+    get() = if (updateCheckResult != null) updateCheckResult.latestVersion else consoleStatus?.latestVersion
 
   val quotaBusy: Boolean
     get() = quotaLoading || antigravityRefreshing || selectingCodexAccountId != null ||
@@ -599,6 +613,7 @@ class SettingsConsoleExtrasController(
   private val _state = MutableStateFlow(SettingsConsoleExtrasState())
   val state: StateFlow<SettingsConsoleExtrasState> = _state.asStateFlow()
 
+  private var updateWatch: UpdateWatch? = null
   private var boundSession: SettingsSessionBinding? = null
   private val jobs = mutableMapOf<String, Job>()
   private var reconciler = QuotaSummaryReconciler()
@@ -618,6 +633,8 @@ class SettingsConsoleExtrasController(
       validSession?.isReadOnly == boundSession?.isReadOnly &&
       (validSession != null) == (boundSession != null)
     if (same) return
+    // Never restore consent when the connection changes before the request was sent.
+    if (updateWatch?.canResume == false) updateWatch = null
 
     jobs.values.forEach { it.cancel() }
     jobs.clear()
@@ -635,7 +652,9 @@ class SettingsConsoleExtrasController(
     )
 
     if (validSession != null) {
-      loadConsoleStatus(force = false)
+      val watch = updateWatch?.takeIf { it.consoleId == validSession.consoleId && it.accountKey == validSession.accountKey }
+      updateWatch = watch
+      if (watch != null) startUpdateWatch(validSession, watch) else loadConsoleStatus(force = false)
       loadQuotaSummary(force = false)
     }
   }
@@ -655,6 +674,7 @@ class SettingsConsoleExtrasController(
 
   fun loadConsoleStatus(force: Boolean = false) {
     val current = _state.value
+    if (current.updateProgress?.busy == true || current.updateChecking) return
     if (!force && (current.consoleStatus != null || current.statusLoading)) return
     val session = boundSession?.takeIf { it.isReadableNow() } ?: return
     val epoch = current.sessionEpoch
@@ -667,9 +687,12 @@ class SettingsConsoleExtrasController(
         if (!isCurrent(epoch, session)) return@launch
         _state.value = _state.value.copy(
           consoleStatus = decoded,
+          updateCheckResult = null,
+          updateCheckError = null,
           statusLoading = false,
           statusError = null,
         )
+        joinActiveUpdate(session, decoded.updatePolicy)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Throwable) {
@@ -677,6 +700,7 @@ class SettingsConsoleExtrasController(
         _state.value = _state.value.copy(
           statusLoading = false,
           statusError = error.message ?: "status_failed",
+          updateCheckError = error.updateError(),
         )
       }
     }
@@ -684,11 +708,21 @@ class SettingsConsoleExtrasController(
 
   fun checkForUpdates() {
     val current = _state.value
-    if (current.updateChecking) return
+    if (current.updateChecking || current.statusLoading || current.updateProgress?.busy == true) return
     val session = boundSession?.takeIf { it.isWritableNow() } ?: return
     val epoch = current.sessionEpoch
+    if (current.updateProgress?.step == "unconfirmed") {
+      updateWatch?.let {
+        startUpdateWatch(session, it, recheck = true)
+        return
+      }
+    }
+    if (current.consoleStatus == null) {
+      loadConsoleStatus(force = true)
+      return
+    }
     jobs["updateCheck"]?.cancel()
-    _state.value = current.copy(updateChecking = true, updateCheckError = null)
+    _state.value = current.copy(updateChecking = true, updateCheckError = null, updateProgress = null)
     jobs["updateCheck"] = scope.launch {
       try {
         val response = port.checkConsoleUpdates(session)
@@ -699,14 +733,54 @@ class SettingsConsoleExtrasController(
           updateCheckResult = decoded,
           updateCheckError = null,
         )
+        joinActiveUpdate(session, decoded.updatePolicy)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Throwable) {
         if (!isCurrent(epoch, session)) return@launch
         _state.value = _state.value.copy(
           updateChecking = false,
-          updateCheckError = error.message ?: "update_check_failed",
+          updateCheckError = error.updateError(),
         )
+      }
+    }
+  }
+
+  internal fun applyUpdate(confirmed: UpdateOffer) {
+    val session = boundSession?.takeIf { it.isWritableNow() } ?: return
+    if (_state.value.offer != confirmed) return
+    startUpdateWatch(session, UpdateWatch(session.consoleId, session.accountKey, null, confirmed.target), confirmed)
+  }
+
+  private fun joinActiveUpdate(session: SettingsSessionBinding, policy: ConsoleUpdatePolicy?) {
+    val id = policy?.operationId ?: return
+    startUpdateWatch(session, UpdateWatch(session.consoleId, session.accountKey, id))
+  }
+
+  private fun startUpdateWatch(
+    session: SettingsSessionBinding,
+    watch: UpdateWatch,
+    offer: UpdateOffer? = null,
+    recheck: Boolean = false,
+  ) {
+    val epoch = _state.value.sessionEpoch
+    jobs["update"]?.cancel()
+    updateWatch = watch
+    _state.value = _state.value.copy(
+      updateProgress = ConsoleUpdateProgress("preparing", offer?.target),
+      updateCheckError = null,
+      statusError = null,
+    )
+    jobs["update"] = scope.launch {
+      watch.follow(session, port, offer, recheck) { progress, status ->
+        if (isCurrent(epoch, session) && updateWatch === watch) {
+          if (!progress.busy && progress.step != "unconfirmed") updateWatch = null
+          _state.value = _state.value.copy(
+            updateProgress = progress.takeUnless { it.step == "idle" },
+            consoleStatus = status ?: _state.value.consoleStatus,
+            updateCheckResult = if (status == null) _state.value.updateCheckResult else null,
+          )
+        }
       }
     }
   }
@@ -1271,14 +1345,22 @@ class SettingsConsoleExtrasController(
     val session = boundSession?.takeIf { it.isReadableNow() } ?: return
     val epoch = current.sessionEpoch
     jobs["releaseNotes"]?.cancel()
-    _state.value = current.copy(releaseNotesLoading = true, releaseNotesError = null)
+    _state.value = current.copy(
+      releaseNotesLoading = true,
+      releaseNotesError = null,
+      releaseNotesLocale = targetLocale,
+      releaseNotes = if (targetLocale == current.releaseNotesLocale) current.releaseNotes else emptyList(),
+    )
     jobs["releaseNotes"] = scope.launch {
       try {
-        val response = port.getReleaseNotes(session, locale = targetLocale)
+        val response = if (force) {
+          port.sendProviderRequest(session, SettingsProviderRequest.refreshReleaseNotes(targetLocale))
+        } else port.getReleaseNotes(session, locale = targetLocale)
         val decoded = SettingsConsoleExtrasCodec.decodeReleaseNotes(response.status, response.body)
         if (!isCurrent(epoch, session)) return@launch
         _state.value = _state.value.copy(
-          releaseNotes = decoded,
+          releaseNotes = decoded.notes,
+          releaseNotesStale = decoded.stale,
           releaseNotesLocale = targetLocale,
           releaseNotesLoading = false,
           releaseNotesError = null,

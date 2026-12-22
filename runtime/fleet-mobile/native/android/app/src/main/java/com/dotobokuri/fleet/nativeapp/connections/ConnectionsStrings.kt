@@ -61,6 +61,13 @@ data class ConnectionsStrings(
   val noQrInPhoto: String,
   val photoUnreadable: String,
 ) {
+  val scanAction get() = if (isKorean) "QR 스캔" else "Scan QR"
+  val paste get() = if (isKorean) "붙여넣기" else "Paste"
+  val fullControl get() = if (isKorean) "전체 제어" else "Full control"
+  val forgetActiveBody get() = if (isKorean)
+    "현재 연결이 즉시 끊기고 이 기기에서 연결 정보가 삭제돼요. 서버의 기기 등록은 유지돼요."
+  else "This disconnects you immediately and removes the connection from this device. The device stays registered on the server."
+
   val storageUnavailable: String get() = if (isKorean)
     "보안 저장소를 열 수 없어요. 기기의 잠금을 해제하고 앱을 다시 열어 주세요."
   else "Secure storage is unavailable. Unlock your device and reopen the app."

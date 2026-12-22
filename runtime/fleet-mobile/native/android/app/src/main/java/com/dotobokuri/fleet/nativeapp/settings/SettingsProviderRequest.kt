@@ -42,6 +42,25 @@ class SettingsProviderRequest private constructor(
     private val ACCOUNT_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
     private const val LOGIN_ID_MAX = 128
 
+    internal fun refreshReleaseNotes(locale: String) = SettingsProviderRequest(
+      "GET", "/api/v1/updates/release-notes?locale=${if (locale == "ko") "ko" else "en"}&force=true",
+      readTimeoutMs = SLOW_READ_TIMEOUT_MS,
+    )
+
+    internal fun updateContract() = SettingsProviderRequest("GET", "/api/v1/contract")
+
+    internal fun applyUpdate(offerId: String, requestId: String) = SettingsProviderRequest(
+      "POST", "/api/v1/updates/apply",
+      json(JSONObject().put("offerId", offerId).put("requestId", requestId).put("acknowledgeHostRestart", true)),
+      SLOW_READ_TIMEOUT_MS,
+    )
+
+    internal fun updateProgress(operationId: String?, requestId: String?): SettingsProviderRequest {
+      val query = if (operationId != null) "operationId=$operationId" else "requestId=${requireNotNull(requestId)}"
+      require(isUpdateId(query.substringAfter('=')))
+      return SettingsProviderRequest("GET", "/api/v1/updates/progress?$query", readTimeoutMs = 5_000)
+    }
+
     fun modelAuthState() = SettingsProviderRequest("GET", "/api/v1/model-auth/state")
 
     fun saveAnthropicKey(apiKey: String) = SettingsProviderRequest(

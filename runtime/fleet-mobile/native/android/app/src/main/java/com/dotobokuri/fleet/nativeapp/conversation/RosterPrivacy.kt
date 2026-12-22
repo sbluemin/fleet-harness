@@ -51,6 +51,7 @@ import com.dotobokuri.fleet.nativeapp.attachments.SystemPickerTrip
 import com.dotobokuri.fleet.nativeapp.attachments.SystemPickerTripRelay
 import com.dotobokuri.fleet.nativeapp.connections.ConnectionsStrings
 import com.dotobokuri.fleet.nativeapp.connections.findHostActivity
+import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import com.dotobokuri.fleet.nativeapp.ui.FleetUiState
 import com.dotobokuri.fleet.nativeapp.ui.FleetViewModel
 import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase
@@ -233,11 +234,13 @@ private fun RosterRecovery(
 ) {
   val locale = LocalConfiguration.current.locales[0]
   val strings = ConnectionsStrings.forLocale(locale)
+  val updating = vm.settingsCoordinator.extrasController?.state?.collectAsState()?.value?.updateProgress?.busy == true
   val offline = phase == GAP && hub?.canRetryConnection?.collectAsState()?.value == true
   // Back from a photo picker that stopped the app: re-verify behind the same blank cover as the
   // conversation. A failure or an offline socket still says so and offers its retry.
-  if (quiet && phase != FAILED && !offline) return
+  if (!updating && quiet && phase != FAILED && !offline) return
   val message = when {
+    updating -> if (isAppKorean()) "이 Console에 다시 연결하고 있어요." else "Waiting for this Console to reconnect."
     offline -> if (strings.isKorean) "콘솔에 다시 연결하는 중이에요." else "Reconnecting to the console…"
     phase == FAILED -> if (strings.isKorean) "사령관 목록을 불러오지 못했어요." else "Couldn't load the Commodore list."
     else -> if (strings.isKorean) "사령관 목록을 확인하는 중…" else "Checking the Commodore list…"
