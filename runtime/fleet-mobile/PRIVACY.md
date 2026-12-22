@@ -45,10 +45,12 @@ External links you explicitly choose to open are handed off to your device's bro
 
 - **Camera** — used to read a Console access link from a QR code and to take a photo you choose to
   attach to a message. QR scanning frames are neither stored nor transmitted; a photo you capture is
-  sent only to the paired Console where you attach and send it.
+  sent only to the paired Console where you attach it (and replaced or discarded if you edit or
+  remove it before sending).
 - **Photos (Add Only)** (iOS) — used only to save an image you explicitly choose to save from a
   conversation or viewer into your Photos library. Selecting existing photos or files uses the
-  system picker, so the app receives only the items you choose.
+  system picker, so the app receives only the items you choose; clipboard images or text are read
+  only when you explicitly tap paste.
 - **Local network** (iOS) — used only to reach a Console running on your own network.
 
 ## Children
@@ -109,11 +111,11 @@ Fleet Console 화면은 앱 안에 실려 있으며, 서버에는 API 요청·�
 ## 권한
 
 - **카메라** — QR 코드에서 Console 접속 링크를 읽거나, 메시지에 첨부할 사진을 직접 촬영할 때만
-  사용합니다. QR 스캔 프레임은 저장하지도 전송하지도 않으며, 촬영한 사진은 사용자가 첨부해 전송한
-  페어링 Console로만 전달됩니다.
+  사용합니다. QR 스캔 프레임은 저장하지도 전송하지도 않으며, 촬영한 사진은 사용자가 첨부한 페어링
+  Console로만 전달됩니다(전송 전 편집·삭제하면 교체되거나 취소됩니다).
 - **사진 저장(추가 전용)**(iOS) — 대화나 이미지 뷰어에서 사용자가 직접 저장하기로 선택한 이미지만 사진
   앱에 저장할 때 사용합니다. 기존 사진이나 파일을 첨부할 때는 시스템 선택기를 사용하므로 사용자가 고른
-  항목만 앱에 전달됩니다.
+  항목만 앱에 전달되며, 클립보드 이미지·텍스트는 사용자가 직접 붙여넣기를 눌렀을 때만 읽습니다.
 - **로컬 네트워크**(iOS) — 사용자의 네트워크에서 실행 중인 Console에 접속할 때만 사용합니다.
 
 ## 아동
