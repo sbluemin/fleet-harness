@@ -721,7 +721,7 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
     const params = readParams(ctx.params);
     if (!params) return null;
     // 플릿 브라우저의 주석·스크린샷은 이 대화의 사령관 입력창에 붙는다 — 읽기 전용(보관) 대화에는 입력창이 없다.
-    return { scopeId: `commodore:${params.commodoreId}`, ...(params.readOnly || !params.theaterId ? {} : { attach: (files: readonly File[]) => attachToCommodoreComposer(params.commodoreId, files) }) };
+    return { scopeId: `commodore:${params.commodoreId}`, ...(params.readOnly ? {} : { attach: (files: readonly File[]) => attachToCommodoreComposer(params.commodoreId, files) }) };
   },
   // 목표에서 연 읽기 전용 기록에는 엣지 스택이 없으므로 기존 머리 줄 전환을 유지한다.
   toolbarTail: (ctx) => {

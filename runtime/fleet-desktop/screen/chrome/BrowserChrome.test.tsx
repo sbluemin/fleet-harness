@@ -1148,4 +1148,53 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     });
     expect(scrollBySpy).toHaveBeenCalledWith(expect.objectContaining({ top: 96 }));
   });
+
+  it("shows an error toast when screenshot attachment fails without overwriting an existing state.notice", async () => {
+    const initial = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-collapsed",
+      scenario: "active",
+      surfaceMode: "window",
+      lang: "ko",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "tab-1",
+    });
+    const snapshot: ChromeSnapshot = { ...initial, captureAvailable: true, notice: null };
+    const h = mountHarness(snapshot);
+    (h.actions.deliverAttachment as ReturnType<typeof vi.fn>).mockResolvedValue({ delivered: false });
+
+    act(() => {
+      h.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
+    });
+    const attachScreenshotBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (btn) => btn.textContent?.includes("스크린샷 첨부"),
+    );
+    expect(attachScreenshotBtn).toBeDefined();
+
+    await act(async () => {
+      attachScreenshotBtn!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const toast = document.querySelector(".fc-toast.is-error");
+    expect(toast).not.toBeNull();
+    expect(toast?.textContent).toContain("첨부하지 못했어요");
+
+    // When main already displays state.notice, screenshot failure must not overwrite it.
+    h.updateSnapshot({ ...snapshot, notice: "캡처 실패 안내" });
+    act(() => {
+      h.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
+    });
+    const attachScreenshotBtn2 = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (btn) => btn.textContent?.includes("스크린샷 첨부"),
+    );
+    await act(async () => {
+      attachScreenshotBtn2!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(document.querySelector(".fc-toast.is-error")?.textContent).toBe("캡처 실패 안내");
+  });
 });

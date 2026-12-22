@@ -252,6 +252,9 @@ const en: Record<string, string> = {
   "fileChooser.body": "Choose a file on this computer to send to the remote page.",
   "fileChooser.pick": "Choose file…",
   "fileChooser.tooLarge": "Selected files exceed the upload limit (max 10 files, 25 MiB each, 50 MiB total).",
+  "attachFailed": "Couldn't attach to the chat. Open an active chat and try again.",
+  "annotate.pausedOnTabSwitch": "Paused annotation after switching tabs. Reopen Annotate on the original tab to continue.",
+  "annotate.tabChanged": "Switched to another tab, so the annotation wasn't attached. Return to the original tab and try again.",
 };
 
 const ko: Record<string, string> = {
@@ -500,6 +503,9 @@ const ko: Record<string, string> = {
   "fileChooser.body": "지금 보는 기기에서 파일을 골라 원격 페이지에 올립니다.",
   "fileChooser.pick": "파일 선택…",
   "fileChooser.tooLarge": "파일 크기나 개수 한도를 넘겼어요(최대 10개, 파일당 25 MiB, 합계 50 MiB).",
+  "attachFailed": "대화에 첨부하지 못했어요. 입력할 수 있는 대화를 연 뒤 다시 시도해 주세요.",
+  "annotate.pausedOnTabSwitch": "탭을 바꿔 주석을 잠시 닫았어요. 원래 탭에서 주석을 다시 열면 이어서 할 수 있어요.",
+  "annotate.tabChanged": "다른 탭으로 바뀌어 주석을 첨부하지 않았어요. 원래 탭으로 돌아간 뒤 다시 시도해 주세요.",
 };
 
 export function createChromeTranslator(lang: ChromeLang): ChromeTranslator {

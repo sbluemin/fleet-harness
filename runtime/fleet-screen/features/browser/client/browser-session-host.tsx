@@ -55,7 +55,7 @@ export function BrowserSessionHost({ language, services }: {
       pluginAttach([file]);
       return true;
     }
-    setNotice(t("terminal.browser.requestFailed"));
+    setNotice(t("terminal.browser.attachFailed"));
     return false;
   });
 

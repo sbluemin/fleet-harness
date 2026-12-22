@@ -22,6 +22,7 @@ vi.mock("./commodore-state.js", async () => ({
 const { ExtendAction } = await import("./commodore-person-inbox.js");
 const { CommodoreClearButton, CommodoreComposer, disposeCommodoreDraft, fillCommodoreComposerDraft } = await import("./commodore-inbox-section.js");
 const { CommodoreChatWidthButton } = await import("./commodore-chat-width.js");
+const { commodoreConversationSurface } = await import("./commodore-conversation.js");
 const { getT: getCommodoreT } = await import("./i18n/index.js");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -282,5 +283,27 @@ describe("CommodoreComposer draftKey isolation", () => {
     } finally {
       disposeCommodoreDraft("tf-lock-desk");
     }
+  });
+});
+
+describe("commodoreConversationSurface.sessionBrowser", () => {
+  it("exposes attach without theaterId and omits attach on readOnly conversations", () => {
+    const unlinked = commodoreConversationSurface.sessionBrowser?.({
+      params: { commodoreId: "comm-1" },
+      language: "ko",
+      theme: "dark",
+      close: vi.fn(),
+    });
+    expect(unlinked?.scopeId).toBe("commodore:comm-1");
+    expect(typeof unlinked?.attach).toBe("function");
+
+    const archived = commodoreConversationSurface.sessionBrowser?.({
+      params: { commodoreId: "comm-1", theaterId: "theater-1", readOnly: true },
+      language: "ko",
+      theme: "dark",
+      close: vi.fn(),
+    });
+    expect(archived?.scopeId).toBe("commodore:comm-1");
+    expect(archived?.attach).toBeUndefined();
   });
 });
