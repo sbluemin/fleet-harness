@@ -22,13 +22,13 @@ import {
   clearAdmiralLastRecall,
   closeAdmiralRailDrawer,
   decideAdmiralApproval,
-  dismissAdmiralPlanStage,
   editAdmiralPlan,
   enterAdmiralPlanning,
   hasVisibleAdmiralTranscript,
   installAdmiralState,
   isAdmiralRailVisible,
   launchAdmiralPlan,
+  leaveAdmiralPlanStage,
   loadAdmiralStyle,
   openAdmiralDelegationInRail,
   readAdmiralSnapshot,
@@ -620,7 +620,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(host.querySelector('[data-admiral-task-item="task-active"]')).toBeNull();
     act(() => { openAdmiralDelegationInRail("del-b", false); });
     act(() => { vi.advanceTimersByTime(32); });
-    const focusedTask = host.querySelector('[data-hidden="false"] [data-admiral-task-item="task-active"]');
+    const focusedTask = host.querySelector('.admiral-pane[data-hidden="false"] [data-admiral-task-item="task-active"]');
     expect(focusedTask?.querySelector('[data-testid="admiral-task-row"]')?.getAttribute("aria-expanded")).toBe("true");
     expect(focusedTask?.querySelector('[data-admiral-branch-commodore]')).not.toBeNull();
     act(() => { host.querySelector<HTMLButtonElement>(".admiral-all")!.click(); });
@@ -1091,7 +1091,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(formatAdmiralAttentionReason(kept, "en")).toBe(kept);
   });
 
-  it("handles operation planning events, planId live stream isolation, option edits, 409 plan_changed launch guard, and stage dismiss/reopen", async () => {
+  it("handles operation planning events, planId live stream isolation, option edits, 409 plan_changed launch guard, and stage enter/leave", async () => {
     const calls: { path: string; body: Record<string, unknown> }[] = [];
     const basePlan = {
       id: "plan-1",
@@ -1114,6 +1114,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     };
     let launchConflict = true;
     let commandFails = true;
+    let messageFails = true;
 
     const { emit } = setupHarness(async (path, init) => {
       const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
@@ -1126,7 +1127,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
         return Response.json(makeState({ command: body.mode as "ask" | "full" }));
       }
       if (path === "/admiral/message") {
-        return Response.json({ ok: true });
+        return messageFails ? Response.json({ error: "admiral_stopping" }, { status: 503 }) : Response.json({ ok: true });
       }
       if (path === "/admiral/plan-edit") {
         return Response.json({ error: "proposal_expired" }, { status: 409 });
@@ -1152,26 +1153,40 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(await enterAdmiralPlanning()).toBe(true);
     expect(readAdmiralSnapshot()).toMatchObject({ composing: "plan", state: { command: "ask" } });
 
-    // 2. Sending a planning message sends plan: true and marks fresh entry
+    // 2. A plan started elsewhere never covers the chat, even after choosing planning or a failed first message
+    expect(readAdmiralSnapshot().planStage).toBeNull();
+    expect(await sendAdmiralMessage("결제 열어 줘", "ko", { plan: true })).toBe(false);
+    emit({ op: "plan", plan: { ...basePlan, id: "plan-other" } });
+    expect(readAdmiralSnapshot()).toMatchObject({ planStage: null, state: { planning: { id: "plan-other" } } });
+    emit({ op: "plan", plan: null });
+
+    // Sending the first planning message sends plan: true and enters with the entrance
+    messageFails = false;
+    calls.length = 0;
     expect(await sendAdmiralMessage("결제 열어 줘", "ko", { plan: true })).toBe(true);
     const msgCall = calls.find((c) => c.path === "/admiral/message");
     expect(msgCall?.body).toEqual({ text: "결제 열어 줘", language: "ko", plan: true });
-    expect(readAdmiralSnapshot().planEntryMode).toBe("fresh");
+    expect(readAdmiralSnapshot().planStage).toBe("fresh");
 
-    // 3. op:"plan" hydrates state.planning; live delta with planId stays isolated from normal chat visibility
+    // 3. op:"plan" hydrates state.planning and keeps the stage; live delta with planId stays isolated from normal chat visibility
     emit({ op: "plan", plan: basePlan });
-    expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-1");
+    expect(readAdmiralSnapshot()).toMatchObject({ planStage: "fresh", state: { planning: { id: "plan-1" } } });
     emit({ op: "live", event: { kind: "text-delta", turnId: "t-plan", planId: "plan-1", text: "함대를 편성했어요" } });
     expect(readAdmiralSnapshot().live.planId).toBe("plan-1");
     expect(hasVisibleAdmiralTranscript(readAdmiralSnapshot())).toBe(false);
 
-    // 4. Dismissing stage preserves server planning and reopening resumes without fresh entry
-    dismissAdmiralPlanStage();
-    expect(readAdmiralSnapshot().planStageDismissedId).toBe("plan-1");
-    expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-1");
+    // 4. Leaving the Admiral screen returns to the chat, keeps server planning and re-enters without the entrance
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    act(() => { root.render(createElement(AdmiralConversationBody, { language: "ko" })); });
+    expect(host.querySelector('[data-testid="admiral-composer-input"]')).toBeNull();
+    act(() => { root.unmount(); });
+    expect(readAdmiralSnapshot()).toMatchObject({ planStage: null, composing: "chat", state: { planning: { id: "plan-1" } } });
     expect(await enterAdmiralPlanning()).toBe(true);
-    expect(readAdmiralSnapshot().planStageDismissedId).toBeNull();
-    expect(readAdmiralSnapshot().planEntryMode).toBe("resume");
+    expect(readAdmiralSnapshot().planStage).toBe("resume");
+    leaveAdmiralPlanStage();
+    expect(readAdmiralSnapshot().planStage).toBeNull();
+    expect(await enterAdmiralPlanning()).toBe(true);
 
     // 5. Option edit sends single plan-edit call and records 409 proposal_expired cleanly
     const editRes = await editAdmiralPlan("plan-1", 2, { op: "option", proposalId: "p1", optionId: "o1" });
@@ -1187,7 +1202,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     const okRes = await launchAdmiralPlan("plan-1", 2);
     expect(okRes).toEqual({ ok: true, taskId: "task_plan-1" });
     expect(readAdmiralSnapshot().state?.planning).toBeUndefined();
-    expect(readAdmiralSnapshot().composing).toBe("chat");
+    expect(readAdmiralSnapshot()).toMatchObject({ planStage: null, composing: "chat" });
   });
 
   it("handles approvals events, approval decisions/limits, recall results (including 0/0), and delegation_recalled copy", async () => {
@@ -1355,7 +1370,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(rowBtn.textContent).toContain("앞 진 위임이 취소됨");
     act(() => { rowBtn.click(); });
 
-    const detail = host.querySelector('[data-hidden="false"] [data-admiral-task-item="task-held"]')!;
+    const detail = host.querySelector('.admiral-pane[data-hidden="false"] [data-admiral-task-item="task-held"]')!;
     expect(detail.textContent).toContain("작전 정보");
     expect(detail.textContent).toContain("다음 진 대기");
     expect(detail.textContent).toContain("물결");
@@ -1370,7 +1385,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(readAdmiralSnapshot().state?.tasks[0]?.hold).toBeUndefined();
   });
 
-  it("hands planning over via nav.openPlanning in hosted surfaces (The World) instead of opening the stage inline, and shows the World resume banner", () => {
+  it("hands planning over via nav.openPlanning in hosted surfaces (The World) instead of opening the stage inline, and shows where to resume it", () => {
     const openPlanningSpy = vi.fn();
     const activePlan = {
       id: "plan-world-1",
@@ -1423,10 +1438,10 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     // Stage must NOT mount inline inside hosted surface
     expect(host.querySelector('[data-testid="admiral-stage"]')).toBeNull();
 
-    // Single-line World resume banner appears and delegates to openPlanning
-    const resumeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-plan-resume-world-btn"]');
+    // The resume line above the composer delegates to openPlanning
+    const resumeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-plan-resume-btn"]');
     expect(resumeBtn).not.toBeNull();
-    expect(resumeBtn?.textContent).toContain("작전 입안 중 · 콘솔에서 이어 가기");
+    expect(resumeBtn?.textContent).toContain("콘솔에서 이어서 입안하기");
     act(() => { resumeBtn!.click(); });
     expect(openPlanningSpy).toHaveBeenCalledTimes(1);
 
