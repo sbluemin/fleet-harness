@@ -1,0 +1,175 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
+import { appendAdmiralDelegation, createCommodoreMessenger, type CommodoreMessageTurn } from "../features/commodore/host/messaging.js";
+import { createCommodoreStore, type CommodoreStore } from "../features/commodore/host/store.js";
+import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
+import type { ConsoleResidentOptions } from "../features/execution/host/agent/console-resident.js";
+
+const GULL = "11111111-1111-4111-8111-111111111111";
+const HERON = "22222222-2222-4222-8222-222222222222";
+
+interface Turn {
+  readonly who: string;
+  readonly prompt: string;
+  cancelled: boolean;
+  call(tool: string, input: unknown): Promise<{ isError?: boolean }>;
+  finish(failed?: boolean): Promise<void>;
+}
+
+const dirs: string[] = [];
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => {
+  vi.useRealTimers();
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** 서로 연락하는 두 사령관. 턴은 시험이 끝낼 때까지 열려 있다. */
+function harbor() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "peer-reply-")); dirs.push(root);
+  const dirOf = (id: string) => { const dir = path.join(root, id); fs.mkdirSync(dir, { recursive: true }); return dir; };
+  const turns: Turn[] = [];
+  let store: CommodoreStore;
+  const send = (from: string, input: Parameters<ReturnType<typeof createCommodoreMessenger>>[1], turn?: CommodoreMessageTurn) =>
+    createCommodoreMessenger({ store, acceptsMessage: () => true, assertWritable: () => undefined })(from, input, turn);
+  store = createCommodoreStore({ dirOf, theatersOf: () => [], theaterIdsOf: () => [], commodoreIds: () => [GULL, HERON], emit: () => undefined } as Parameters<typeof createCommodoreStore>[0]);
+  store.setAlias(GULL, "Gull"); store.setAlias(HERON, "Heron");
+  const supervisor = createCommodoreSupervisor({
+    store, cwd: dirOf, theaterIds: () => [], theater: () => null, emit: () => undefined,
+    experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+    board: () => ({
+      tools: () => [], objective: () => null,
+      watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }),
+    }),
+    managementTools: (id, turn) => createCommodoreManagementTools({ stopping: turn.stopping, list: () => [], create: () => { throw new Error("unused"); }, message: (input) => send(id, input, turn) }),
+    agent: { createSession: async (options: ConsoleResidentOptions) => {
+      const tools = (options.tools?.custom ?? []).flatMap((group) => group.tools);
+      const who = tools.some((tool) => tool.name === "commodores") && options.cwd.includes(GULL) ? "Gull" : "Heron";
+      return {
+        send: (input) => new Promise<void>((resolve) => {
+          const turn: Turn = {
+            who, prompt: String(input), cancelled: false,
+            call: async (name, args) => await tools.find((tool) => tool.name === name)!.execute(args, { cwd: options.cwd }) as { isError?: boolean },
+            finish: async (failed = false) => {
+              options.onEvent?.(turn.cancelled ? { kind: "cancelled" } : { kind: "result", isError: failed, source: "message" });
+              resolve();
+              await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+            },
+          };
+          turns.push(turn);
+        }),
+        steer: () => false,
+        cancel: () => { const turn = turns.findLast((item) => item.who === who)!; turn.cancelled = true; queueMicrotask(() => { void turn.finish(); }); },
+        dispose: async () => undefined,
+      };
+    } },
+  });
+  const tick = () => vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+  const last = (who: string) => turns.findLast((turn) => turn.who === who)!;
+  return {
+    store, supervisor, turns, tick, last, send,
+    results: () => store.transcriptRead(GULL, { limit: 100 }).entries.flatMap((entry) => entry.kind === "result" ? [[entry.admiralDelegationId, entry.outcome, entry.delegationReport?.status]] : []),
+    /** 갈매기가 위임을 받아 왜가리에게 묻고, 답을 기다린다고 보고한 뒤 턴을 끝낸다. */
+    async askHeron(status: "working" | "completed" = "working") {
+      const order = appendAdmiralDelegation(store, GULL, { text: "Write the apology from Heron's summary", delegationId: "d1" });
+      await tick();
+      expect((await last("Gull").call("commodores", { action: "message", to: HERON, text: "Two lines, please" })).isError).toBeFalsy();
+      expect((await last("Gull").call("admiral_report", { status, summary: "Asked Heron" })).isError).toBeFalsy();
+      await last("Gull").finish();
+      await tick();
+      return order.seq;
+    },
+    /** 모델이 무엇에 대한 답인지 적지 않고 답한다. */
+    async heronAnswers(text = "Slow at 20:04, back at 21:40") {
+      expect((await last("Heron").call("commodores", { action: "message", to: GULL, text })).isError).toBeFalsy();
+      await last("Heron").finish();
+      await tick();
+    },
+  };
+}
+
+describe("a peer's answer to a delegated Commodore", () => {
+  it("continues the delegation it was asked for, so the finished work reaches the Admiral", async () => {
+    const bay = harbor();
+    await bay.askHeron();
+    await bay.heronAnswers();
+    const turn = bay.last("Gull");
+    expect(turn.prompt).toContain("back at 21:40");
+    expect(turn.prompt).toContain("Write the apology from Heron's summary");
+    expect((await turn.call("admiral_report", { status: "completed", summary: "Apology written" })).isError).toBeFalsy();
+    await turn.finish();
+    expect(bay.results()).toEqual([["d1", "ok", "working"], ["d1", "ok", "completed"]]);
+    expect(bay.store.pendingReceived(GULL)).toEqual([]);
+    // 끝난 위임은 뒤에 온 말로 다시 열리지 않는다.
+    bay.send(HERON, { to: GULL, text: "One more thing", replyTo: bay.store.transcriptRead(GULL, { limit: 100 }).entries.flatMap((entry) => entry.kind === "sent" ? [entry.messageId] : [])[0]! });
+    await bay.tick();
+    expect((await bay.last("Gull").call("admiral_report", { status: "completed", summary: "Again" })).isError).toBe(true);
+    await bay.last("Gull").finish();
+    expect(bay.results().at(-1)).toEqual([undefined, "ok", undefined]);
+    await bay.supervisor.dispose();
+  });
+
+  it("keeps the person's words and unrelated mail out of the delegation's turn", async () => {
+    const bay = harbor();
+    await bay.askHeron();
+    const answer = bay.last("Heron");
+    // 답보다 먼저 온 다른 연락과 사람 말이 같은 줄에 선다.
+    bay.send(HERON, { to: GULL, text: "Unrelated: the pier is closed" });
+    expect((await answer.call("commodores", { action: "message", to: GULL, text: "Slow at 20:04" })).isError).toBeFalsy();
+    bay.store.transcriptAppend(GULL, { kind: "message", text: "Hello from the person" });
+    await answer.finish();
+    await bay.tick();
+    const mixed = bay.last("Gull");
+    expect(mixed.prompt).toContain("Hello from the person");
+    expect(mixed.prompt).toContain("the pier is closed");
+    expect(mixed.prompt).not.toContain("Slow at 20:04");
+    expect((await mixed.call("admiral_report", { status: "completed", summary: "?" })).isError).toBe(true);
+    await mixed.finish();
+    await bay.tick();
+    expect(bay.last("Gull").prompt).toContain("Slow at 20:04");
+    expect(bay.last("Gull").prompt).not.toContain("the pier is closed");
+    expect((await bay.last("Gull").call("admiral_report", { status: "completed", summary: "Done" })).isError).toBeFalsy();
+    await bay.last("Gull").finish();
+    await bay.supervisor.dispose();
+  });
+
+  it("does not revive a delegation the person took back", async () => {
+    const waiting = harbor();
+    const order = await waiting.askHeron();
+    expect(waiting.supervisor.recallDelegation(GULL, "d1", order)).toBe("none");
+    await waiting.heronAnswers();
+    expect((await waiting.last("Gull").call("admiral_report", { status: "completed", summary: "?" })).isError).toBe(true);
+    await waiting.last("Gull").finish();
+    await waiting.supervisor.dispose();
+
+    const running = harbor();
+    const seq = await running.askHeron();
+    await running.heronAnswers();
+    const turns = running.turns.length;
+    expect(running.supervisor.recallDelegation(GULL, "d1", seq)).toBe("running");
+    await running.tick();
+    expect(running.last("Gull").cancelled).toBe(true);
+    // 거둔 일의 답이 보통 연락으로 되살아나 이어 돌지 않는다.
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(running.turns).toHaveLength(turns);
+    expect(running.store.pendingReceived(GULL)).toEqual([]);
+    await running.supervisor.dispose();
+  });
+
+  it("tries the same delegation again when the turn that received the answer fails", async () => {
+    const bay = harbor();
+    await bay.askHeron();
+    await bay.heronAnswers();
+    await bay.last("Gull").finish(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const retry = bay.last("Gull");
+    expect(retry.prompt).toContain("back at 21:40");
+    expect((await retry.call("admiral_report", { status: "completed", summary: "Done" })).isError).toBeFalsy();
+    await retry.finish();
+    expect(bay.results()).toEqual([["d1", "ok", "working"], ["d1", "error", undefined], ["d1", "ok", "completed"]]);
+    await bay.supervisor.dispose();
+  });
+});

@@ -16,6 +16,8 @@ export interface CommodoreTurnBindings {
   readonly readAttachments: CommodoreAttachmentReader;
   /** 보내는 사령관이 자기 목표에 붙인 이미지 — 이번 턴 첨부와 같은 ID 공간으로 복사한다. 남의 목표는 읽지 않는다. */
   readonly readBriefImages: CommodoreAttachmentReader;
+  /** 이 턴이 그 사령관에게서 받은 말이 하나뿐이면 그 말의 id — 답장이 무엇에 대한 답인지 채운다. */
+  readonly answering?: (peerId: string) => string | undefined;
   stopping(): boolean;
 }
 
