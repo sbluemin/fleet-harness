@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import androidx.compose.runtime.saveable.SaverScope
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
@@ -980,10 +981,16 @@ class ObjectivesBrowserTest {
   @Test
   fun followupCandidatesAndBatchItemsParseExactStatesAndBuildAdoptCompleteBodies() {
     val objJson = objectiveJson("obj-fu", commodoreId = "c1", awaitingReview = true)
+      .put("origin", JSONObject("""{"objectiveId":"parent","title":null,"userImpact":"Resume work"}"""))
       .put(
         "followups",
         JSONArray()
-          .put(JSONObject().put("id", "cand-1").put("rev", 3).put("state", "open").put("title", "Resume upload").put("summary", "Retry failed step"))
+          .put(JSONObject("""
+            {"id":"cand-1","rev":3,"state":"open","title":"Resume upload","summary":"Retry failed step",
+             "userImpact":"No lost uploads","brief":"Resume a partial file",
+             "evidence":[{"kind":"file","path":"src/main.kt","line":9},{"kind":"command","text":"check"},
+               {"kind":"artifact","path":"../outside"},{"kind":"file","path":"/etc/private"}]}
+          """.trimIndent()))
           .put(JSONObject().put("id", "cand-2").put("rev", 1).put("state", "selected").put("title", "Already picked"))
           .put(JSONObject().put("id", "cand-3").put("state", "discarded").put("title", "Dropped")),
       )
@@ -1005,6 +1012,12 @@ class ObjectivesBrowserTest {
     val item = parsed.objectives.single()
     assertEquals(listOf("open", "selected", "discarded"), item.followups.map { it.state })
     assertEquals(3, item.followups[0].rev)
+    assertEquals(ObjectiveFollowupOrigin("parent", null, "Resume work"), item.followupOrigin)
+    val candidate = item.followups.first()
+    assertEquals("No lost uploads", candidate.userImpact)
+    assertEquals("Resume a partial file", candidate.brief)
+    assertEquals(listOf("src/main.kt", "check"), candidate.evidence.map { it.value })
+    assertEquals(9, candidate.evidence.first().line)
     assertEquals(2, item.followupBatchItems.size)
     assertEquals("failed", item.followupBatchItems[0].state)
     // Missing/unknown batch item state must NOT default to "confirming".
@@ -1025,6 +1038,52 @@ class ObjectivesBrowserTest {
     )
     assertEquals("batch-10", completeJson.getString("batchId"))
     assertEquals(1, completeJson.getJSONArray("followups").length())
+
+    val second = candidate.copy(id = "another", rev = 4)
+    val picks = FollowupPicks().toggle(candidate).toggle(second)
+    val scope = object : SaverScope {
+      override fun canBeSaved(value: Any) = value is String
+    }
+    val restored = with(FollowupPicks.Saver) { restore(scope.save(picks)!!)!! }
+    assertEquals(picks.completeBatch, restored.completeBatch)
+    assertEquals(picks.adoptBatch, restored.adoptBatch)
+    assertTrue(restored.adoptBatch != restored.completeBatch)
+    assertEquals(listOf("cand-1" to 3, "another" to 4), restored.selected.toList())
+    assertFalse(restored.stale(listOf(second, candidate)))
+    assertTrue(restored.stale(listOf(second, candidate.copy(rev = 5))))
+    assertTrue(restored.toggle(second).adoptBatch != restored.adoptBatch)
+  }
+
+  @Test
+  fun criterionNotesAndApprovalHistoryStayWithTheirProposals() {
+    val obj = objectiveJson("goal", personHoldTarget = "criteria")
+      .put("criteria", JSONArray("""
+        [{"id":"a","text":"One","by":"commander"},{"id":"b","text":"Revised","by":"commander","met":"https://example.org"}]
+      """.trimIndent()))
+      .put("actions", JSONArray("""
+        [{"id":"1","at":1,"kind":"criteria-approved","by":"human","proposal":{"kind":"add","text":"One"}},
+         {"id":"2","at":2,"kind":"criteria-approved","by":{"kind":"commodore"},"proposal":{"kind":"revise","target":"b"}},
+         {"id":"3","at":3,"kind":"criteria-approved","by":{"kind":"objectiveRecord","title":"Planning"},"proposal":{"kind":"revise","target":"a"}},
+         {"id":"4","at":4,"kind":"criteria-rejected","by":"human","proposal":{"kind":"revise","target":"a"}}]
+      """.trimIndent()))
+      .put("criteriaProposals", JSONArray("""[{"id":"proposal","kind":"add","text":"Three","annotation":"Keep this"}]"""))
+    val goal = ObjectivesResponseParser.parseStateResponse(stateResponse(obj).body, "c1").objectives.single()
+    assertEquals("commander", goal.criteria.first().by.kind)
+    assertEquals(ObjectiveActor("objectiveRecord", "Planning"), goal.criteria.first().approvedBy)
+    assertEquals(ObjectiveActor("commodore"), goal.criteria.last().approvedBy)
+    assertEquals("Keep this", goal.criteriaProposals.single().annotation)
+    val note = "가".repeat(300)
+    fun body(text: String) = JSONObject(ObjectivesResponseParser.buildAnnotationBody("goal", "proposal", text, "ko").decodeToString())
+    assertEquals(note, body(note).getString("annotation"))
+    assertTrue(runCatching { body(note + "x") }.isFailure)
+    val deletion = body("")
+    assertEquals("", deletion.getString("annotation"))
+    assertEquals("goal", deletion.getString("objectiveId"))
+    assertEquals("proposal", deletion.getString("proposalId"))
+    assertEquals("ko", deletion.getString("language"))
+    val target = goal.livePersonHoldTargets.single()
+    val returned = JSONObject(ObjectivesResponseParser.buildPersonHoldReturnBody(goal.id, target, "ko").decodeToString())
+    assertEquals("criteria", returned.getString("target"))
   }
 
   @Test

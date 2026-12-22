@@ -1,7 +1,5 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,8 +29,6 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
@@ -61,6 +56,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -133,6 +129,7 @@ internal fun ObjectiveDetailScreen(
   busy: Boolean = false,
   reviewHeader: (@Composable () -> Unit)? = null,
   onSubmission: ((ReviewSubmission) -> Unit)? = null,
+  onOpenRelated: ((String) -> Unit)? = null,
 ) {
   val foundObjective = (resolution as? ObjectiveDetailResolution.Found)?.objective
   val fileTransport = readSession ?: session ?: waitingSession
@@ -147,7 +144,21 @@ internal fun ObjectiveDetailScreen(
     (onArchiveStandalone != null || canMutate)
   var overflowMenuOpen by remember(sessionKey, foundObjective?.id) { mutableStateOf(false) }
   var actionError by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
+  var followupError by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
   var actionNotice by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
+  var editingNote by remember(sessionKey, foundObjective?.id) { mutableStateOf<ObjectiveProposalItem?>(null) }
+  var picks by rememberSaveable(sessionKey, foundObjective?.id, stateSaver = FollowupPicks.Saver) {
+    mutableStateOf(FollowupPicks())
+  }
+  var related by rememberSaveable(sessionKey, foundObjective?.id) { mutableStateOf(emptyList<String>()) }
+  val openRelated: (String) -> Unit = onOpenRelated ?: { id ->
+    val existing = related.indexOf(id)
+    related = when {
+      id == foundObjective?.id -> emptyList()
+      existing >= 0 -> related.take(existing + 1)
+      else -> related + id
+    }
+  }
   var pendingConfirm by remember(sessionKey, foundObjective?.id) { mutableStateOf<DetailConfirmKind?>(null) }
   var pendingProposals by remember(sessionKey, foundObjective?.id) { mutableStateOf(emptyList<ObjectiveProposalItem>()) }
   var pendingReturnHoldTarget by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
@@ -158,10 +169,12 @@ internal fun ObjectiveDetailScreen(
   var sharedFolderState by remember(sessionKey, foundObjective?.id) { mutableStateOf<SharedFolderUiState>(SharedFolderUiState.Loading) }
   val coroutineScope = rememberCoroutineScope()
 
-  LaunchedEffect(foundObjective?.id, foundObjective?.boardUpdatedAt, sessionKey, fileTransport, sharedReloadTick) {
+  val evidenceFold = foundObjective?.let { rememberDetailFold(sessionKey, it, DetailSection.EVIDENCE) }
+  LaunchedEffect(foundObjective?.id, foundObjective?.boardUpdatedAt, sessionKey, fileTransport, sharedReloadTick, evidenceFold?.value) {
+    if (evidenceFold?.value != true) return@LaunchedEffect
     val obj = foundObjective
     val transport = fileTransport
-    if (obj == null || transport == null) {
+    if (transport == null) {
       sharedFolderState = SharedFolderUiState.Loading
       return@LaunchedEffect
     }
@@ -199,9 +212,7 @@ internal fun ObjectiveDetailScreen(
   LaunchedEffect(foundObjective?.id, foundObjective?.archived, foundObjective?.followups, canMutate) {
     if (pendingConfirm == DetailConfirmKind.DISCARD_FOLLOWUP) {
       val target = pendingDiscardFollowup
-      val stillOpen = canMutate &&
-        target != null &&
-        foundObjective?.followups?.any { it.id == target.id && it.state == "open" } == true
+      val stillOpen = canMutate && target != null && target.state == "open" && target in foundObjective.followups
       if (!stillOpen) {
         pendingConfirm = null
         pendingDiscardFollowup = null
@@ -229,9 +240,10 @@ internal fun ObjectiveDetailScreen(
     }
   }
 
-  fun runMutation(block: suspend () -> Unit) {
+  fun runMutation(inFollowups: Boolean = false, block: suspend () -> Unit) {
     if (isMutating || session == null || boardController == null) return
     actionError = null
+    followupError = null
     actionNotice = null
     coroutineScope.launch {
       try {
@@ -239,7 +251,8 @@ internal fun ObjectiveDetailScreen(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Throwable) {
-        actionError = strings.describeActionError(e)
+        val message = strings.describeActionError(e)
+        if (inFollowups) followupError = message else actionError = message
       }
     }
   }
@@ -283,7 +296,7 @@ internal fun ObjectiveDetailScreen(
                 contentDescription = strings.refreshAria,
               )
             }
-            if ((canMutate || canArchive) && foundObjective != null) {
+            if (canMutate || canArchive) {
               Box {
                 IconButton(
                   onClick = { overflowMenuOpen = true },
@@ -449,19 +462,31 @@ internal fun ObjectiveDetailScreen(
       }
       is ObjectiveDetailResolution.Found -> {
         val objective = resolution.objective
-        LaunchedEffect(focusMissionId, objective.id) {
-          if (focusMissionId == null) return@LaunchedEffect
-          val position = objective.missions.indexOfFirst { it.id == focusMissionId }
-          if (position < 0) return@LaunchedEffect
-          val sections = listOf(objective.note.isNotBlank() || objective.criteriaTotalCount > 0,
-            objective.criteria.isNotEmpty(), objective.criteriaProposals.isNotEmpty()).count { it }
-          listState.scrollToItem(2 + sections + position)
-        }
-        var briefExpanded by rememberSaveable(sessionKey, objective.commodoreId, objective.id) {
-          mutableStateOf(false)
-        }
-        var retroExpanded by rememberSaveable(sessionKey, objective.commodoreId, objective.id) {
-          mutableStateOf(false)
+        val hasBrief = objective.note.isNotBlank() || objective.followupOrigin != null
+        val hasFollowups = objective.followups.isNotEmpty() || objective.followupBatchItems.isNotEmpty()
+        val hasMembers = objective.members.isNotEmpty() || objective.commanderStarted
+        val hasHold = objective.livePersonHoldTargets.isNotEmpty()
+        val hasProposals = objective.criteriaProposals.isNotEmpty()
+        val showFeedback = (actionError != null && pendingConfirm == null && editingNote == null) || actionNotice != null
+        val focused = objective.missions.indexOfFirst { it.id == focusMissionId }
+        var briefOpen by rememberDetailFold(sessionKey, objective, DetailSection.BRIEF)
+        var membersOpen by rememberDetailFold(sessionKey, objective, DetailSection.MEMBERS)
+        var criteriaOpen by rememberDetailFold(
+          sessionKey, objective, DetailSection.CRITERIA, hasProposals || "criteria" in objective.livePersonHoldTargets,
+        )
+        var missionsOpen by rememberDetailFold(sessionKey, objective, DetailSection.MISSIONS, focused >= 0)
+        var followupOpen by rememberDetailFold(
+          sessionKey, objective, DetailSection.FOLLOWUP, "followup" in objective.livePersonHoldTargets,
+        )
+        val evidenceOpen = evidenceFold?.value == true
+        LaunchedEffect(focusMissionId, objective.id, focused) {
+          if (focused < 0) return@LaunchedEffect
+          missionsOpen = true
+          val preceding = listOf(
+            showFeedback, hasHold, hasProposals, canMutate, hasBrief, hasMembers, objective.criteria.isNotEmpty(),
+          ).count { it }
+          // Hero and missions header are always present for a focused mission.
+          listState.scrollToItem(2 + preceding + focused)
         }
 
         PullToRefreshBox(
@@ -494,7 +519,7 @@ internal fun ObjectiveDetailScreen(
               )
             }
 
-            if (actionError != null && pendingConfirm == null) {
+            if (actionError != null && pendingConfirm == null && editingNote == null) {
               item(key = "action_error") {
                 ActionFeedbackBanner(
                   message = actionError!!,
@@ -515,10 +540,11 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (canMutate && boardController != null && objective.livePersonHoldTargets.isNotEmpty()) {
+            if (hasHold) {
               item(key = "person_hold_banner") {
                 DetailPersonHoldSection(
                   targets = objective.livePersonHoldTargets,
+                  canMutate = canMutate,
                   reasons = objective.livePersonHoldReasons,
                   isMutating = isMutating,
                   strings = strings,
@@ -530,13 +556,17 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (objective.criteriaProposals.isNotEmpty()) {
+            if (hasProposals) {
               item(key = "proposals_section") {
                 DetailProposalsSection(
                   objective = objective,
                   strings = strings,
                   canMutate = canMutate && !objective.isDone,
                   isMutating = isMutating,
+                  onNote = { proposal ->
+                    actionError = null
+                    editingNote = proposal
+                  },
                   onApprove = { proposalId ->
                     pendingProposals = objective.criteriaProposals.filter { it.id == proposalId }
                     pendingConfirm = DetailConfirmKind.APPROVE
@@ -554,45 +584,7 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (objective.followups.isNotEmpty() || objective.followupBatchItems.isNotEmpty()) {
-              item(key = "followups_section") {
-                DetailFollowupsSection(
-                  objective = objective,
-                  canMutate = canMutate,
-                  isMutating = isMutating,
-                  strings = strings,
-                  onAdopt = { candidate ->
-                    runMutation {
-                      val batchId = java.util.UUID.randomUUID().toString()
-                      boardController!!.adoptFollowups(
-                        session!!,
-                        objective.selectionKey,
-                        batchId = batchId,
-                        followups = listOf(candidate.id to candidate.rev),
-                      )
-                    }
-                  },
-                  onDiscard = { candidate ->
-                    if (canMutate && !isMutating && candidate.state == "open") {
-                      pendingDiscardFollowup = candidate
-                      pendingConfirm = DetailConfirmKind.DISCARD_FOLLOWUP
-                    }
-                  },
-                  onRetry = { batchItem ->
-                    runMutation {
-                      boardController!!.retryFollowup(
-                        session!!,
-                        objective.selectionKey,
-                        batchId = batchItem.batchId,
-                        candidateId = batchItem.candidateId,
-                      )
-                    }
-                  },
-                )
-              }
-            }
-
-            if (canMutate && boardController != null) {
+            if (canMutate) {
               item(key = "action_bar") {
                 DetailActionBar(
                   objective = objective,
@@ -611,39 +603,49 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (objective.note.isNotBlank() || objective.criteriaTotalCount > 0) {
+            if (hasBrief) {
               item(key = "overview") {
-                DetailOverviewSection(
-                  objective = objective,
-                  strings = strings,
-                  expanded = briefExpanded,
-                  reducedMotion = reducedMotion,
-                  onToggleExpanded = { briefExpanded = !briefExpanded },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  DetailFoldHeader(strings.sectionOverview, strings, briefOpen) { briefOpen = !briefOpen }
+                  if (briefOpen) {
+                    objective.followupOrigin?.let { FollowupOriginBanner(it, strings, openRelated) }
+                    if (objective.note.isNotBlank()) Text(
+                      text = objective.note.trim(),
+                      style = MaterialTheme.typography.bodyMedium,
+                    )
+                  }
+                }
+              }
+            }
+
+            if (hasMembers) {
+              item(key = "members") {
+                DetailFoldHeader(
+                  if (strings.isKorean) "구성원" else "Members", strings, membersOpen,
+                  (objective.members.size + 1).toString(),
+                ) { membersOpen = !membersOpen }
+                if (membersOpen) DetailMembersSummary(objective, strings)
               }
             }
 
             if (objective.criteria.isNotEmpty()) {
               item(key = "criteria_section") {
-                DetailCriteriaSection(
-                  criteria = objective.criteria,
-                  metCount = objective.criteriaMetCount,
-                  strings = strings,
-                )
+                DetailFoldHeader(
+                  strings.sectionCriteria, strings, criteriaOpen,
+                  strings.criteriaCountMeta(objective.criteriaMetCount, objective.criteriaTotalCount),
+                ) { criteriaOpen = !criteriaOpen }
+                if (criteriaOpen) DetailCriteriaSection(objective.criteria, objective.criteriaMetCount, strings)
               }
             }
 
             if (objective.missions.isNotEmpty()) {
               item(key = "missions_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                  HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                  SectionHeader(
-                    title = strings.sectionMissions,
-                    trailing = strings.missionsSummary(objective.missionsDoneCount, objective.missionsTotalCount),
-                  )
-                }
+                DetailFoldHeader(
+                  strings.sectionMissions, strings, missionsOpen,
+                  strings.missionsSummary(objective.missionsDoneCount, objective.missionsTotalCount),
+                ) { missionsOpen = !missionsOpen }
               }
-              itemsIndexed(
+              if (missionsOpen) itemsIndexed(
                 items = objective.missions,
                 key = { _, mission -> "mission:${mission.id}" },
               ) { index, mission ->
@@ -667,7 +669,15 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (objective.results.isNotEmpty()) {
+            if (objective.results.isNotEmpty() || fileTransport != null) {
+              item(key = "evidence_header") {
+                DetailFoldHeader(
+                  if (strings.isKorean) "증거 · 공유 폴더" else "Evidence and shared folder",
+                  strings, evidenceOpen,
+                ) { evidenceFold?.value = !evidenceOpen }
+              }
+            }
+            if (evidenceOpen && objective.results.isNotEmpty()) {
               item(key = "results_section") {
                 DetailResultsSection(
                   results = objective.results,
@@ -679,7 +689,7 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (fileTransport != null) {
+            if (evidenceOpen && fileTransport != null) {
               item(key = "shared_folder_section") {
                 DetailSharedFolderSection(
                   state = sharedFolderState,
@@ -692,15 +702,56 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (objective.handoff != null) {
-              item(key = "retro") {
-                DetailRetroSection(
-                  handoff = objective.handoff,
-                  strings = strings,
-                  expanded = retroExpanded,
-                  reducedMotion = reducedMotion,
-                  onToggleExpanded = { retroExpanded = !retroExpanded },
-                )
+            if (objective.handoff != null || hasFollowups) {
+              item(key = "followup_header") {
+                DetailFoldHeader(
+                  if (strings.isKorean) "회고 · 후속 후보" else "Retrospective and follow-ups",
+                  strings, followupOpen,
+                ) { followupOpen = !followupOpen }
+              }
+              if (followupOpen && objective.handoff != null) {
+                item(key = "retro") { DetailRetroSection(objective.handoff, strings) }
+              }
+              followupError?.let { error ->
+                item(key = "followup_error") {
+                  ActionFeedbackBanner(error, isError = true) {
+                    followupError = null
+                    onSubmission?.invoke(ReviewSubmission.IDLE)
+                  }
+                }
+              }
+              if (hasFollowups && (followupOpen || "followup" in objective.livePersonHoldTargets)) {
+                item(key = "followups_section") {
+                  DetailFollowupsSection(
+                    objective = objective,
+                    canMutate = canMutate,
+                    isMutating = isMutating,
+                    strings = strings,
+                    picks = picks,
+                    onPicks = { picks = it },
+                    onAdopt = {
+                      val request = picks
+                      runMutation(inFollowups = true) {
+                        boardController!!.adoptFollowups(
+                          session!!, objective.selectionKey, request.adoptBatch, request.selected.toList(),
+                        )
+                        picks = FollowupPicks()
+                      }
+                    },
+                    onDiscard = { candidate ->
+                      pendingDiscardFollowup = candidate
+                      pendingConfirm = DetailConfirmKind.DISCARD_FOLLOWUP
+                    },
+                    onRetry = { batchItem ->
+                      runMutation(inFollowups = true) {
+                        boardController!!.retryFollowup(
+                          session!!, objective.selectionKey, batchItem.batchId, batchItem.candidateId,
+                        )
+                      }
+                    },
+                    onOpen = openRelated,
+                  )
+                }
               }
             }
 
@@ -711,6 +762,43 @@ internal fun ObjectiveDetailScreen(
         }
       }
     }
+  }
+
+  val relatedId = related.lastOrNull()
+  if (relatedId != null && foundObjective != null && fileTransport != null && onOpenRelated == null) {
+    RelatedObjectiveDialog(
+      target = ObjectiveSelectionKey(foundObjective.commodoreId, relatedId),
+      transport = fileTransport,
+      controller = boardController.takeIf { session != null },
+      commodoreName = commodoreName,
+      theaterNames = theaterNames,
+      strings = strings,
+      reducedMotion = reducedMotion,
+      onTalk = onTalkToCommodore,
+      onOpen = openRelated,
+      onBack = { related = related.dropLast(1) },
+    )
+  }
+
+  val note = editingNote
+  if (note != null && foundObjective != null && canMutate && !foundObjective.isDone) {
+    ProposalNoteDialog(
+      proposal = note,
+      strings = strings,
+      sending = isMutating,
+      error = actionError,
+      onDismiss = {
+        editingNote = null
+        actionError = null
+        onSubmission?.invoke(ReviewSubmission.IDLE)
+      },
+      onSave = { annotation ->
+        runMutation {
+          boardController!!.annotateCriterionProposal(session!!, foundObjective.selectionKey, note.id, annotation)
+          editingNote = null
+        }
+      },
+    )
   }
 
   if (foundObjective != null && activeViewerTarget != null) {
@@ -792,18 +880,18 @@ internal fun ObjectiveDetailScreen(
     val openFollowups = remember(foundObjective.id, foundObjective.followups) {
       foundObjective.followups.filter { it.state == "open" }
     }
-    var selectedFollowupIds by remember(pendingConfirm, foundObjective.id) {
-      mutableStateOf(emptySet<String>())
-    }
+    val completing = pendingConfirm == DetailConfirmKind.COMPLETE
+    val staleSelection = completing && picks.stale(openFollowups)
+    val cannotComplete = completing && (foundObjective.isDone || !foundObjective.awaitingReview ||
+      foundObjective.hasPendingEdits || foundObjective.criteriaProposals.isNotEmpty())
     val blockedByTurn = busy && pendingConfirm in setOf(
       DetailConfirmKind.COMMENCE, DetailConfirmKind.HAND_OFF, DetailConfirmKind.COMPLETE, DetailConfirmKind.REOPEN,
     )
     val proposalStale = when (pendingConfirm) {
-      DetailConfirmKind.APPROVE -> pendingProposal == null || pendingProposal !in foundObjective.criteriaProposals
-      DetailConfirmKind.APPROVE_ALL -> pendingProposals != foundObjective.criteriaProposals
+      DetailConfirmKind.APPROVE -> foundObjective.isDone || pendingProposal == null || pendingProposal !in foundObjective.criteriaProposals
+      DetailConfirmKind.APPROVE_ALL -> foundObjective.isDone || pendingProposals != foundObjective.criteriaProposals
       else -> false
     }
-    var batchId by remember(openFollowups, selectedFollowupIds) { mutableStateOf<String?>(null) }
     val dismiss = {
       if (!isMutating) {
         pendingConfirm = null
@@ -821,7 +909,8 @@ internal fun ObjectiveDetailScreen(
           Text(dialogBody)
           if (proposalStale) Text(strings.describeServerErrorCode("unknown_proposal"), color = MaterialTheme.colorScheme.error)
           actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-          if (pendingConfirm == DetailConfirmKind.COMPLETE && openFollowups.isNotEmpty()) {
+          if (staleSelection) StaleFollowupNotice(strings, !isMutating) { picks = FollowupPicks() }
+          if (completing && openFollowups.isNotEmpty()) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
               text = strings.completeFollowupsLabel,
@@ -829,38 +918,9 @@ internal fun ObjectiveDetailScreen(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             openFollowups.forEach { candidate ->
-              val checked = selectedFollowupIds.contains(candidate.id)
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .clickable(enabled = !isMutating) {
-                    selectedFollowupIds = if (checked) {
-                      selectedFollowupIds - candidate.id
-                    } else {
-                      selectedFollowupIds + candidate.id
-                    }
-                  }
-                  .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                androidx.compose.material3.Checkbox(
-                  checked = checked,
-                  enabled = !isMutating,
-                  onCheckedChange = { isChecked ->
-                    selectedFollowupIds = if (isChecked) {
-                      selectedFollowupIds + candidate.id
-                    } else {
-                      selectedFollowupIds - candidate.id
-                    }
-                  },
-                )
-                Text(
-                  text = candidate.title,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.weight(1f),
-                )
+              key(candidate.id) {
+                FollowupChoice(candidate, strings, candidate.id in picks.selected, !isMutating,
+                  onToggle = { picks = picks.toggle(candidate) })
               }
             }
           }
@@ -868,16 +928,10 @@ internal fun ObjectiveDetailScreen(
       },
       confirmButton = {
         TextButton(
-          enabled = !isMutating && !blockedByTurn && !proposalStale,
+          enabled = !isMutating && !blockedByTurn && !proposalStale && !staleSelection && !cannotComplete &&
+            (if (pendingConfirm == DetailConfirmKind.ARCHIVE) canArchive else canMutate),
           onClick = {
             val kind = pendingConfirm
-            val chosenFollowups = if (kind == DetailConfirmKind.COMPLETE) {
-              openFollowups
-                .filter { selectedFollowupIds.contains(it.id) }
-                .map { it.id to it.rev }
-            } else {
-              emptyList()
-            }
             when (kind) {
               DetailConfirmKind.APPROVE -> runMutation {
                 boardController!!.approveCriterionProposal(session!!, foundObjective.selectionKey, pendingProposal!!.id)
@@ -898,13 +952,14 @@ internal fun ObjectiveDetailScreen(
                 boardController!!.handOffObjective(session!!, foundObjective.selectionKey)
               }
               DetailConfirmKind.COMPLETE -> runMutation {
-                if (chosenFollowups.isNotEmpty() && batchId == null) batchId = java.util.UUID.randomUUID().toString()
+                val request = picks
                 boardController!!.completeObjective(
                   session!!,
                   foundObjective.selectionKey,
-                  batchId = batchId,
-                  followups = chosenFollowups,
+                  batchId = request.completeBatch.takeIf { request.selected.isNotEmpty() },
+                  followups = request.selected.toList(),
                 )
+                picks = FollowupPicks()
               }
               DetailConfirmKind.REOPEN -> runMutation {
                 boardController!!.completeObjective(session!!, foundObjective.selectionKey, undone = true)
@@ -930,20 +985,14 @@ internal fun ObjectiveDetailScreen(
               }
               DetailConfirmKind.DISCARD_FOLLOWUP -> {
                 val candidate = pendingDiscardFollowup
-                val stillOpen = canMutate &&
-                  candidate != null &&
-                  session != null &&
-                  boardController != null &&
-                  boardController.canWrite(session) &&
-                  !foundObjective.archived &&
-                  foundObjective.followups.any { it.id == candidate.id && it.state == "open" }
-                if (stillOpen && candidate != null) {
+                if (canMutate && candidate != null && candidate.state == "open" && candidate in foundObjective.followups) {
                   runMutation {
                     boardController!!.discardFollowup(
                       session!!,
                       foundObjective.selectionKey,
                       candidateId = candidate.id,
                     )
+                    if (candidate.id in picks.selected) picks = picks.toggle(candidate)
                   }
                 }
               }
@@ -968,7 +1017,8 @@ internal fun ObjectiveDetailScreen(
     )
   }
 
-  if (foundObjective != null && activeInputDialog != null && session != null && boardController != null) {
+  if (foundObjective != null && activeInputDialog != null && canMutate &&
+    (!foundObjective.isDone || activeInputDialog == DetailInputKind.EXTEND)) {
     val dismissInput: () -> Unit = {
       activeInputDialog = null
       onSubmission?.invoke(ReviewSubmission.IDLE)
@@ -1103,99 +1153,6 @@ private fun DetailHeroHeader(
 }
 
 @Composable
-private fun DetailOverviewSection(
-  objective: ObjectiveItem,
-  strings: ObjectivesStrings,
-  expanded: Boolean,
-  reducedMotion: Boolean,
-  onToggleExpanded: () -> Unit,
-) {
-  val brief = objective.note.trim()
-  var overflows by remember(objective.id, brief) { mutableStateOf(false) }
-
-  Column(
-    modifier = Modifier
-      .fillMaxWidth()
-      .then(
-        if (reducedMotion) Modifier
-        else Modifier.animateContentSize(tween(ObjectivesMotion.EXPAND_MS, easing = ObjectivesMotion.EaseOut)),
-      ),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-
-    if (brief.isNotEmpty()) {
-      SectionHeader(title = strings.sectionOverview, trailing = null)
-      Text(
-        text = brief,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onBackground,
-        maxLines = if (expanded) Int.MAX_VALUE else 3,
-        overflow = TextOverflow.Ellipsis,
-        onTextLayout = { layout ->
-          if (!expanded && layout.hasVisualOverflow) {
-            overflows = true
-          }
-        },
-      )
-      if (overflows || expanded) {
-        TextButton(
-          onClick = onToggleExpanded,
-          contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
-          modifier = Modifier
-            .heightIn(min = 48.dp)
-            .semantics {
-              stateDescription = if (expanded) strings.briefLess else strings.briefMore
-            },
-        ) {
-          Text(
-            text = if (expanded) strings.briefLess else strings.briefMore,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Spacer(modifier = Modifier.width(4.dp))
-          Icon(
-            imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      }
-    }
-
-    if (objective.criteriaTotalCount > 0) {
-      val met = objective.criteriaMetCount
-      val total = objective.criteriaTotalCount
-      val ratio = met.toFloat() / total.toFloat()
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .semantics(mergeDescendants = true) {
-            stateDescription = strings.criteriaProgress(met, total)
-          },
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Text(
-          text = strings.criteriaProgress(met, total),
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        LinearProgressIndicator(
-          progress = { ratio.coerceIn(0f, 1f) },
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(2.dp)
-            .clip(RoundedCornerShape(999.dp)),
-          color = MaterialTheme.colorScheme.onBackground,
-          trackColor = MaterialTheme.colorScheme.outlineVariant,
-        )
-      }
-    }
-  }
-}
-
-@Composable
 private fun DetailCriteriaSection(
   criteria: List<ObjectiveCriterionItem>,
   metCount: Int,
@@ -1205,11 +1162,9 @@ private fun DetailCriteriaSection(
     modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
-    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-    Spacer(modifier = Modifier.height(6.dp))
-    SectionHeader(
-      title = strings.sectionCriteria,
-      trailing = strings.criteriaCountMeta(metCount, criteria.size),
+    LinearProgressIndicator(
+      progress = { metCount.toFloat() / criteria.size },
+      modifier = Modifier.fillMaxWidth().semantics { stateDescription = strings.criteriaProgress(metCount, criteria.size) },
     )
     criteria.forEachIndexed { index, criterion ->
       if (index > 0) {
@@ -1245,14 +1200,19 @@ private fun DetailCriteriaSection(
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
           Text(
-            text = criterion.text,
+            text = objectiveLinks(criterion.text),
             style = MaterialTheme.typography.bodyMedium,
             color = if (criterion.isMet) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground,
+          )
+          Text(
+            text = criterion.sourceLabel(strings.isKorean),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           val evidence = criterion.metEvidence?.trim()
           if (!evidence.isNullOrEmpty()) {
             Text(
-              text = strings.criterionEvidence(evidence),
+              text = objectiveLinks(strings.criterionEvidence(evidence)),
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1269,6 +1229,7 @@ private fun DetailProposalsSection(
   strings: ObjectivesStrings,
   canMutate: Boolean = false,
   isMutating: Boolean = false,
+  onNote: (ObjectiveProposalItem) -> Unit,
   onApprove: ((String) -> Unit)? = null,
   onReject: ((String) -> Unit)? = null,
   onApproveAll: (() -> Unit)? = null,
@@ -1303,7 +1264,7 @@ private fun DetailProposalsSection(
         )
         if (proposal.kind == "revise" && !targetText.isNullOrBlank()) {
           Text(
-            text = targetText,
+            text = objectiveLinks(targetText),
             style = MaterialTheme.typography.bodySmall,
             textDecoration = TextDecoration.LineThrough,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1316,7 +1277,7 @@ private fun DetailProposalsSection(
         }
         if (!bodyText.isNullOrBlank()) {
           Text(
-            text = bodyText,
+            text = objectiveLinks(bodyText),
             style = MaterialTheme.typography.bodyMedium,
             textDecoration = if (proposal.kind == "retire") TextDecoration.LineThrough else null,
             color = MaterialTheme.colorScheme.onBackground,
@@ -1324,16 +1285,28 @@ private fun DetailProposalsSection(
         }
         if (!proposal.reason.isNullOrBlank()) {
           Text(
-            text = proposal.reason,
+            text = objectiveLinks(proposal.reason),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
+        proposal.annotation?.let { memo ->
+          Text(
+            text = objectiveLinks(if (strings.isKorean) "메모 · $memo" else "Note · $memo"),
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
         if (canMutate && onApprove != null && onReject != null) {
           Row(
-            modifier = Modifier.padding(top = 6.dp),
+            modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
+            TextButton(onClick = { onNote(proposal) }, enabled = !isMutating) {
+              Text(when {
+                proposal.annotation == null -> if (strings.isKorean) "메모" else "Add note"
+                else -> if (strings.isKorean) "메모 수정" else "Edit note"
+              })
+            }
             OutlinedButton(
               onClick = { onReject(proposal.id) },
               enabled = !isMutating,
@@ -1601,71 +1574,17 @@ private fun DetailResultsSection(
 }
 
 @Composable
-private fun DetailRetroSection(
-  handoff: ObjectiveHandoffItem,
-  strings: ObjectivesStrings,
-  expanded: Boolean,
-  reducedMotion: Boolean,
-  onToggleExpanded: () -> Unit,
-) {
-  Column(
-    modifier = Modifier
-      .fillMaxWidth()
-      .then(
-        if (reducedMotion) Modifier
-        else Modifier.animateContentSize(tween(ObjectivesMotion.EXPAND_MS, easing = ObjectivesMotion.EaseOut)),
-      ),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+private fun DetailRetroSection(handoff: ObjectiveHandoffItem, strings: ObjectivesStrings) {
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     SectionHeader(
       title = strings.sectionRetrospective,
       trailing = if (handoff.byCommander) strings.retroByCommander else strings.retroByReviewer,
     )
-    if (expanded) {
-      if (handoff.wentWell.isEmpty() && handoff.fellShort.isEmpty()) {
-        Text(
-          text = strings.retroEmpty,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      } else {
-        if (handoff.wentWell.isNotEmpty()) {
-          RetroPairBlock(
-            heading = strings.retroWentWell,
-            pairs = handoff.wentWell,
-          )
-        }
-        if (handoff.fellShort.isNotEmpty()) {
-          RetroPairBlock(
-            heading = strings.retroFellShort,
-            pairs = handoff.fellShort,
-          )
-        }
-      }
+    if (handoff.wentWell.isEmpty() && handoff.fellShort.isEmpty()) {
+      Text(strings.retroEmpty, style = MaterialTheme.typography.bodySmall)
     }
-    TextButton(
-      onClick = onToggleExpanded,
-      contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
-      modifier = Modifier
-        .heightIn(min = 48.dp)
-        .semantics {
-          stateDescription = if (expanded) strings.briefLess else strings.briefMore
-        },
-    ) {
-      Text(
-        text = if (expanded) strings.briefLess else strings.briefMore,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Spacer(modifier = Modifier.width(4.dp))
-      Icon(
-        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(18.dp),
-      )
-    }
+    if (handoff.wentWell.isNotEmpty()) RetroPairBlock(strings.retroWentWell, handoff.wentWell)
+    if (handoff.fellShort.isNotEmpty()) RetroPairBlock(strings.retroFellShort, handoff.fellShort)
   }
 }
 
@@ -1881,140 +1800,9 @@ private fun DetailActionBar(
 }
 
 @Composable
-private fun DetailFollowupsSection(
-  objective: ObjectiveItem,
-  canMutate: Boolean,
-  isMutating: Boolean,
-  strings: ObjectivesStrings,
-  onAdopt: (ObjectiveFollowupCandidate) -> Unit,
-  onDiscard: (ObjectiveFollowupCandidate) -> Unit,
-  onRetry: (ObjectiveFollowupBatchItem) -> Unit,
-) {
-  val canAdoptState = objective.awaitingReview || objective.isDone
-  Surface(
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-    shape = RoundedCornerShape(10.dp),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      if (objective.followups.isNotEmpty()) {
-        Text(
-          text = "${strings.followupsSectionTitle} (${objective.followups.size})",
-          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        objective.followups.forEach { candidate ->
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(8.dp))
-              .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f))
-              .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = candidate.title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-              )
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text = strings.followupStateLabel(candidate.state),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            candidate.summary?.let { summary ->
-              Text(
-                text = summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            if (canMutate && candidate.state == "open") {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                if (canAdoptState) {
-                  OutlinedButton(
-                    onClick = { onAdopt(candidate) },
-                    enabled = !isMutating,
-                  ) {
-                    Text(strings.followupAdoptAction)
-                  }
-                }
-                TextButton(
-                  onClick = { onDiscard(candidate) },
-                  enabled = !isMutating,
-                ) {
-                  Text(strings.followupDiscardAction)
-                }
-              }
-            }
-          }
-        }
-      }
-
-      if (objective.followupBatchItems.isNotEmpty()) {
-        Text(
-          text = strings.followupBatchesSectionTitle,
-          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        objective.followupBatchItems.forEach { item ->
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(8.dp))
-              .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f))
-              .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Text(
-                text = item.title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              val batchErrorText = strings.followupBatchErrorLabel(item.error)
-              Text(
-                text = batchErrorText?.let { "${strings.followupStateLabel(item.state)} · $it" }
-                  ?: strings.followupStateLabel(item.state),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (item.state == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            if (canMutate && (item.state == "failed" || item.state == "confirming")) {
-              OutlinedButton(
-                onClick = { onRetry(item) },
-                enabled = !isMutating,
-              ) {
-                Text(strings.followupRetryAction)
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
 private fun DetailPersonHoldSection(
   targets: List<String>,
+  canMutate: Boolean,
   reasons: Map<String, String>,
   isMutating: Boolean,
   strings: ObjectivesStrings,
@@ -2039,29 +1827,23 @@ private fun DetailPersonHoldSection(
         color = tokens.apexInk,
       )
       targets.forEach { target ->
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = strings.personHoldTargetLabel(target),
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = tokens.textPrimary,
+          )
+          reasons[target]?.takeIf { it.isNotBlank() }?.let { reason ->
             Text(
-              text = strings.personHoldTargetLabel(target),
-              style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-              color = tokens.textPrimary,
+              text = objectiveLinks(reason),
+              style = MaterialTheme.typography.bodySmall,
+              color = tokens.textSecondary,
             )
-            reasons[target]?.takeIf { it.isNotBlank() }?.let { reason ->
-              Text(
-                text = reason,
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.textSecondary,
-              )
-            }
           }
-          Spacer(modifier = Modifier.width(8.dp))
-          OutlinedButton(
+          if (canMutate) OutlinedButton(
             onClick = { onReturn(target) },
             enabled = !isMutating,
+            modifier = Modifier.align(Alignment.End),
           ) {
             Text(strings.returnToCommodoreAction)
           }

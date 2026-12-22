@@ -1391,6 +1391,23 @@ class ObjectivesBoardController(
     performWrite(session, ConsoleRoute.CRITERION_REJECT, body, target.commodoreId)
   }
 
+  suspend fun annotateCriterionProposal(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    proposalId: String,
+    annotation: String,
+  ) {
+    val language = synchronized(lock) {
+      val current = (_state.value as? ObjectivesBoardUiState.Content)?.aggregate?.find(target)
+      if (current == null || current.archived || current.isDone || current.criteriaProposals.none { it.id == proposalId }) {
+        throw ObjectiveActionException(serverCode = "unknown_proposal")
+      }
+      activeLanguage
+    }
+    val body = ObjectivesResponseParser.buildAnnotationBody(target.objectiveId, proposalId, annotation, language)
+    performWrite(session, ConsoleRoute.CRITERION_ANNOTATE, body, target.commodoreId)
+  }
+
   suspend fun returnPersonHold(
     session: ConsoleSessionHandle,
     target: ObjectiveSelectionKey,

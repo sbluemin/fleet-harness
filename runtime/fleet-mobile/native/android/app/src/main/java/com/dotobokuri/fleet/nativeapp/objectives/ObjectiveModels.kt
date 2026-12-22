@@ -68,6 +68,8 @@ data class ObjectiveCriterionItem(
   val id: String,
   val text: String,
   val metEvidence: String?,
+  val by: ObjectiveActor = ObjectiveActor("human"),
+  val approvedBy: ObjectiveActor? = null,
 ) {
   val isMet: Boolean get() = metEvidence != null
 }
@@ -78,6 +80,7 @@ data class ObjectiveProposalItem(
   val targetId: String?,
   val text: String?,
   val reason: String?,
+  val annotation: String? = null,
 )
 
 data class ObjectiveMemberItem(
@@ -186,6 +189,19 @@ data class ObjectiveHandoffItem(
   val fellShort: List<ObjectiveRetroPair>,
 )
 
+data class ObjectiveFollowupOrigin(
+  val objectiveId: String,
+  val title: String?,
+  val userImpact: String?,
+)
+
+data class ObjectiveFollowupEvidence(
+  val kind: String,
+  val value: String,
+  val line: Int?,
+  val note: String?,
+)
+
 data class ObjectiveFollowupCandidate(
   val id: String,
   val rev: Int = 0,
@@ -193,6 +209,8 @@ data class ObjectiveFollowupCandidate(
   val title: String,
   val summary: String? = null,
   val userImpact: String? = null,
+  val brief: String? = null,
+  val evidence: List<ObjectiveFollowupEvidence> = emptyList(),
 )
 
 data class ObjectiveFollowupBatchItem(
@@ -202,6 +220,7 @@ data class ObjectiveFollowupBatchItem(
   val state: String,
   val objectiveId: String? = null,
   val error: String? = null,
+  val snapshot: ObjectiveFollowupCandidate? = null,
 )
 
 data class ObjectiveItem(
@@ -247,6 +266,7 @@ data class ObjectiveItem(
   val livePersonHoldReasons: Map<String, String> = emptyMap(),
   val followups: List<ObjectiveFollowupCandidate> = emptyList(),
   val followupBatchItems: List<ObjectiveFollowupBatchItem> = emptyList(),
+  val followupOrigin: ObjectiveFollowupOrigin? = null,
 ) {
   val isDone: Boolean get() = doneAt != null
   val hasPendingEdits: Boolean get() = commanderStarted && editedKinds.isNotEmpty()
@@ -512,7 +532,8 @@ object ObjectivesResponseParser {
     val commanderEffort = commanderObj?.optStringNonBlank("effort")
 
     val missions = parseMissions(obj.optJSONArray("missions"))
-    val criteria = parseCriteria(obj.optJSONArray("criteria"))
+    val actions = obj.boardActions()
+    val criteria = parseCriteria(obj.optJSONArray("criteria"), actions)
     val criteriaProposals = parseProposals(obj.optJSONArray("criteriaProposals"))
     val members = parseMembers(obj.optJSONArray("members"))
     val decisions = parseDecisions(obj.optJSONArray("decisions"))
@@ -561,7 +582,7 @@ object ObjectivesResponseParser {
       decisions = decisions,
       results = results,
       handoff = handoff,
-      actions = obj.boardActions(),
+      actions = actions,
       actionCounts = obj.boardActionCounts(),
       memberHistory = obj.membershipChanges(),
       consultations = obj.boardConsultations(),
@@ -575,6 +596,11 @@ object ObjectivesResponseParser {
       livePersonHoldReasons = livePersonHoldReasons,
       followups = followups,
       followupBatchItems = followupBatchItems,
+      followupOrigin = obj.optJSONObject("origin")?.let { origin ->
+        origin.optStringNonBlank("objectiveId")?.let { source ->
+          ObjectiveFollowupOrigin(source, origin.optStringNonBlank("title"), origin.optStringNonBlank("userImpact"))
+        }
+      },
     )
   }
 
@@ -635,7 +661,7 @@ object ObjectivesResponseParser {
     return result
   }
 
-  private fun parseCriteria(array: JSONArray?): List<ObjectiveCriterionItem> {
+  private fun parseCriteria(array: JSONArray?, actions: List<ObjectiveBoardActionItem>): List<ObjectiveCriterionItem> {
     if (array == null) return emptyList()
     val result = ArrayList<ObjectiveCriterionItem>(array.length())
     for (i in 0 until array.length()) {
@@ -648,7 +674,15 @@ object ObjectivesResponseParser {
       } else {
         null
       }
-      result.add(ObjectiveCriterionItem(id = id, text = text, metEvidence = metEvidence))
+      // An add proposal has no target yet. Later revisions match the assigned criterion id.
+      val approval = actions.lastOrNull { action ->
+        action.kind == "criteria-approved" && when (action.proposalKind) {
+          "add" -> action.proposalText == text
+          null -> false
+          else -> action.proposalTarget == id
+        }
+      }
+      result.add(ObjectiveCriterionItem(id, text, metEvidence, c.actor("by"), approval?.actor))
     }
     return result
   }
@@ -667,6 +701,7 @@ object ObjectivesResponseParser {
           targetId = p.optStringNonBlank("target"),
           text = p.optStringNonBlank("text"),
           reason = p.optStringNonBlank("reason"),
+          annotation = p.optStringNonBlank("annotation"),
         ),
       )
     }
@@ -985,26 +1020,47 @@ object ObjectivesResponseParser {
     return obj.toString().toByteArray(Charsets.UTF_8)
   }
 
-  private fun parseFollowups(arr: JSONArray?): List<ObjectiveFollowupCandidate> {
-    if (arr == null) return emptyList()
-    val out = ArrayList<ObjectiveFollowupCandidate>(arr.length())
+  private fun parseFollowupEvidence(array: JSONArray?): List<ObjectiveFollowupEvidence> = buildList {
+    if (array == null) return@buildList
+    for (index in 0 until array.length()) {
+      val entry = array.optJSONObject(index) ?: continue
+      val kind = entry.optStringNonBlank("kind") ?: continue
+      val value = when (kind) {
+        "command" -> entry.optStringNonBlank("text") ?: continue
+        "file", "artifact" -> {
+          val path = entry.optStringNonBlank("path") ?: continue
+          if (path.startsWith('/') || path.startsWith('~') || '\\' in path ||
+            path.getOrNull(1) == ':' || ".." in path.split('/')) continue
+          path
+        }
+        else -> continue
+      }
+      val line = (entry.opt("line") as? Number)?.toInt()?.takeIf { kind == "file" && it > 0 }
+      add(ObjectiveFollowupEvidence(kind, value, line, entry.optStringNonBlank("note")))
+    }
+  }
+
+  private fun JSONObject.followupBody(id: String, rev: Int, state: String, title: String): ObjectiveFollowupCandidate {
+    val visible = state != "discarded"
+    return ObjectiveFollowupCandidate(
+      id, rev, state, title,
+      summary = optStringNonBlank("summary"),
+      userImpact = if (visible) optStringNonBlank("userImpact") else null,
+      brief = if (visible) optStringNonBlank("brief") else null,
+      evidence = if (visible) parseFollowupEvidence(optJSONArray("evidence")) else emptyList(),
+    )
+  }
+
+  private fun parseFollowups(arr: JSONArray?): List<ObjectiveFollowupCandidate> = buildList {
+    if (arr == null) return@buildList
     for (i in 0 until arr.length()) {
       val item = arr.optJSONObject(i) ?: continue
       val id = item.optStringNonBlank("id") ?: continue
       val title = item.optStringNonBlank("title") ?: continue
-      val state = item.optStringNonBlank("state") ?: "open"
-      out.add(
-        ObjectiveFollowupCandidate(
-          id = id,
-          rev = item.optInt("rev", 0),
-          state = state,
-          title = title,
-          summary = item.optStringNonBlank("summary"),
-          userImpact = item.optStringNonBlank("userImpact"),
-        ),
-      )
+      val state = item.optStringNonBlank("state") ?: continue
+      if (state !in setOf("open", "selected", "discarded")) continue
+      add(item.followupBody(id, item.optInt("rev", 1), state, title))
     }
-    return out
   }
 
   private fun parseFollowupBatchItems(arr: JSONArray?): List<ObjectiveFollowupBatchItem> {
@@ -1029,6 +1085,7 @@ object ObjectivesResponseParser {
             state = state,
             objectiveId = entry.optStringNonBlank("objectiveId"),
             error = entry.optStringNonBlank("error"),
+            snapshot = entry.optJSONObject("snapshot")?.followupBody(candidateId, entry.optInt("rev", 1), state, title),
           ),
         )
       }
@@ -1077,6 +1134,16 @@ object ObjectivesResponseParser {
       .put("language", normalizedLanguage)
       .toString()
       .toByteArray(Charsets.UTF_8)
+  }
+
+  fun buildAnnotationBody(objectiveId: String, proposalId: String, annotation: String, language: String): ByteArray {
+    require(annotation.length <= 300)
+    return JSONObject()
+      .put("objectiveId", objectiveId)
+      .put("proposalId", proposalId)
+      .put("language", if (language.equals("ko", ignoreCase = true)) "ko" else "en")
+      .put("annotation", annotation.trim())
+      .toString().encodeToByteArray()
   }
 
   fun buildPersonHoldReturnBody(objectiveId: String, target: String, language: String): ByteArray {
