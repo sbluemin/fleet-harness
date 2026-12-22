@@ -17,7 +17,7 @@ import type { PlanLedger } from "./plan.js";
 import type { AdmiralCommodorePort, AdmiralForwardImage, AdmiralObjectivesPort } from "./ports.js";
 import { AdmiralRefusal } from "./refusal.js";
 import type { AdmiralStore, CreateAdmiralDelegationInput, DeliveredTo, ScopeExclusion } from "./store.js";
-import { isDelegationHistory, isExistingTaskRef, normalizeTaskMetadata, type AdmiralDelegationTaskInput } from "./tasks.js";
+import { isDelegationActive, isDelegationHistory, isExistingTaskRef, normalizeTaskMetadata, type AdmiralDelegationTaskInput } from "./tasks.js";
 import { waveResults } from "./wave-results.js";
 
 /** 지금 도는 제독 턴. 도는 턴이 없으면 `kind`가 null이다. */
@@ -473,6 +473,17 @@ export function createOperations(deps: OperationsDeps) {
     return stoppedSeq !== undefined ? message.seq > stoppedSeq : message.at > previous.updatedAt;
   };
 
+  /**
+   * 사람이 이미 맡긴 일의 방향을 바꾸는 말이면 다시 승인받지 않는다. 뜻은 제독이 판단하고, 서버는 사람 말로 시작한 턴에서
+   * 같은 작전의 끝나지 않은 같은 상대에게 가는지만 확인한다. 그 상대에게 갈 요청이 승인을 기다리면 두 번 나가지 않게 함께 묻는다.
+   */
+  const steers = (draft: DelegationDraft, taskId: string | undefined, turn: AdmiralTurn): boolean =>
+    turn.kind === "person" && !!taskId && !draft.retryOf
+    && !approvals.all().some(({ task, delegations }) => "id" in task && task.id === taskId && delegations.some((row) => sameTarget(row, draft)))
+    && store.listDelegations().some((item) => item.taskId === taskId && isDelegationActive(item) && sameTarget(item, draft)
+      && (!draft.theaterId || draft.theaterId === item.theaterId)
+      && (!item.taskforceMentions?.length || (!!draft.mentions?.length && draft.mentions.every((id) => item.taskforceMentions!.includes(id)))));
+
   const hold = (bundle: Bundle, turn: AdmiralTurn): DelegateResult => {
     const { items, taskId } = prepare(bundle, turn.messageSeq, turn.kind === "person");
     const task = taskId ? store.getTask(taskId)! : normalizeTaskMetadata(bundle.task as Parameters<typeof normalizeTaskMetadata>[0])!;
@@ -580,13 +591,13 @@ export function createOperations(deps: OperationsDeps) {
       const aboard = boarding(drafts, taskId, turn.kind);
       const items = drafts.map((draft, index) => {
         const ship = aboard[index];
-        return ship ? loaded(draft, ship, taskId!, turn) : { draft: verbatim(draft, index), approved: alreadyApproved(draft, turn) };
+        return ship ? loaded(draft, ship, taskId!, turn) : { draft: verbatim(draft, index), approved: steers(draft, taskId, turn) || alreadyApproved(draft, turn) };
       });
       const bundle: Bundle = { task, delegations: items.map((item) => item.draft), ...(input.excludeIds ? { excludeIds: input.excludeIds } : {}) };
       const ships = aboard.flatMap((ship) => ship ? [waitingShip(ship)] : []);
       const direct = store.readState().command === "full" || turn.kind === "routine"
-        // 배를 그대로 보내면서 "그건 됐어"라고 한 앞 진을 함께 빼는 것은 새 위임이 아니다.
-        || (items.every((item) => item.approved) && (!input.excludeIds || ships.length === items.length));
+        // 배를 그대로 보내거나 하던 일에 이으면서 "그건 됐어"라고 한 일을 함께 빼는 것은 새 위임이 아니다.
+        || (items.every((item) => item.approved) && (!input.excludeIds || !drafts.some((draft) => draft.retryOf)));
       if (!direct) return { ...hold(bundle, turn), ...(ships.length ? { ships } : {}) };
       if (!ships.length) return sendNow(bundle, turn);
       const sent = claim(bundle, items.map(() => randomUUID()), turn, turn.kind === "person", turn.turnId);

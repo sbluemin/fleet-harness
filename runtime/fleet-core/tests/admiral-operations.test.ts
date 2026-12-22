@@ -303,6 +303,36 @@ describe("Admiral approval gate", () => {
     expect(bay.sent.map(({ to, text }) => [to, text])).toEqual([["tern", "Read the logs, alerts and metrics"], ["heron", "Tidy the docs"]]);
   });
 
+  it("steers unfinished work without asking again, and only the same Commodore's in the same operation on the person's word", async () => {
+    const bay = harbor();
+    await bay.settle();
+    await bay.post("command", { mode: "full" });
+    await bay.say("Fix login", () => { bay.delegate({ task, delegations: [{ commodoreId: "gull", request: "Center the tabs" }] }); });
+    await bay.post("command", { mode: "ask" });
+    // 대화를 비워도 끝나지 않은 일에는 이을 수 있다.
+    await bay.host.runtime.clear();
+    const [first] = bay.host.store.listDelegations();
+    const change = { task: { id: first!.taskId }, delegations: [{ commodoreId: "gull", request: "Keep the tabs left" }] };
+    await bay.say("Keep them left after all", () => {
+      expect(bay.delegate(change)).toMatchObject({ taskId: first!.taskId, delegations: [{ status: "queued" }] });
+      const held = { status: "awaiting_approval" };
+      expect(bay.delegate({ ...change, task: { ...task, title: "New" } })).toMatchObject(held);
+      expect(bay.delegate({ ...change, delegations: [...change.delegations, { commodoreId: "tern", request: "Help" }] })).toMatchObject(held);
+      // 같은 상대에게 갈 말이 승인을 기다리면 앞질러 나가지 않는다.
+      expect(bay.delegate(change)).toMatchObject(held);
+    });
+    expect(bay.sent.map(({ to, text }) => [to, text])).toEqual([["gull", "Center the tabs"], ["gull", "Keep the tabs left"]]);
+    for (const { id } of bay.state().approvals!) await bay.post("approval", { id, approve: false });
+
+    // 사람 말로 시작하지 않은 턴과 끝난 일은 면제하지 않는다.
+    expect(bay.delegate(change)).toMatchObject({ status: "awaiting_approval" });
+    await bay.post("approval", { id: last(bay.state().approvals!).id, approve: false });
+    for (const { id } of [...bay.sent]) bay.report(id, "completed");
+    await bay.host.runtime.waitForIdle();
+    await bay.say("And make them bold", () => { expect(bay.delegate(change)).toMatchObject({ status: "awaiting_approval" }); });
+    expect(bay.sent).toHaveLength(2);
+  });
+
   it("re-sends a failed delegation verbatim only when the person spoke after it failed", async () => {
     const bay = harbor();
     await bay.settle();

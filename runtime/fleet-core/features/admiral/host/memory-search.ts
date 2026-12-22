@@ -29,6 +29,7 @@ import type {
 } from "./ports.js";
 import { MAX_RESULT_BYTES } from "./tool-pages.js";
 import type { AdmiralPersistedState, AdmiralStore } from "./store.js";
+import { isDelegationUnresolved, isTaskUnresolved } from "./tasks.js";
 
 /**
  * Admiral 대화 검색 · 전후 원문 조회 · 위임/결과 근거 추적 · 최소 토큰 시작 맥락.
@@ -109,7 +110,7 @@ export function isActiveDelegation(delegation: AdmiralDelegation): boolean {
  * clear 뒤에는 태스크 원장에 남아 있더라도 요청·요약·응답을
  * trace나 새 세션 시작 맥락으로 되살리지 않는다.
  */
-export function isClearedDelegation(delegation: AdmiralDelegation, state: AdmiralPersistedState): boolean {
+export function predatesClear(delegation: AdmiralDelegation, state: AdmiralPersistedState): boolean {
   if (state.clearedThrough <= 0) return false;
   if (delegation.sourceMessageSeq !== undefined && delegation.sourceMessageSeq <= state.clearedThrough) return true;
   if (delegation.transcriptSeq !== undefined && delegation.transcriptSeq <= state.clearedThrough) return true;
@@ -117,12 +118,17 @@ export function isClearedDelegation(delegation: AdmiralDelegation, state: Admira
   return state.clearedAt === undefined || delegation.createdAt <= state.clearedAt;
 }
 
+/** 작전 조회에서 감출 위임. 대화를 비워도 끝나지 않은 일은 화면처럼 남아, 제독이 찾아 이을 수 있다. */
+export function isClearedDelegation(delegation: AdmiralDelegation, state: AdmiralPersistedState): boolean {
+  return !isDelegationUnresolved(delegation) && predatesClear(delegation, state);
+}
+
 export function isClearedTask(
   task: AdmiralTask,
   delegationsById: ReadonlyMap<string, AdmiralDelegation>,
   state: AdmiralPersistedState,
 ): boolean {
-  if (state.clearedThrough <= 0) return false;
+  if (state.clearedThrough <= 0 || isTaskUnresolved(task)) return false;
   if (task.sourceMessageSeqs.some((seq) => seq > state.clearedThrough)) return false;
   const members = task.delegationIds.flatMap((id) => {
     const item = delegationsById.get(id);
@@ -354,7 +360,7 @@ export function searchAdmiralConversation(raw: AdmiralSearchConversationInput, d
 
   const state = deps.store.readState();
   const clearedThrough = state.clearedThrough;
-  const activeDelegations = deps.store.listDelegations().filter((d) => !isClearedDelegation(d, state));
+  const activeDelegations = deps.store.listDelegations().filter((d) => !predatesClear(d, state));
 
   if (raw.anchor) {
     if (
@@ -573,7 +579,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
   if (raw.delegationId !== undefined) {
     const found = deps.store.getDelegation(raw.delegationId);
     if (!found) fail("unknown_delegation");
-    if (isClearedDelegation(found, state)) {
+    if (predatesClear(found, state)) {
       return {
         query: { delegationId: raw.delegationId },
         cleared: true,
@@ -584,11 +590,11 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
     matched = [{ delegation: found, linkBasis: "delegationId" }];
   } else if (raw.messageSeq !== undefined) {
     matched = allDelegations
-      .filter((d) => !isClearedDelegation(d, state) && d.sourceMessageSeq === raw.messageSeq)
+      .filter((d) => !predatesClear(d, state) && d.sourceMessageSeq === raw.messageSeq)
       .map((delegation) => ({ delegation, linkBasis: "sourceMessageSeq" as const }));
   } else if (raw.turnId !== undefined) {
     const byTurn = allDelegations.filter((d) => d.sourceTurnId === raw.turnId);
-    const activeByTurn = byTurn.filter((d) => !isClearedDelegation(d, state));
+    const activeByTurn = byTurn.filter((d) => !predatesClear(d, state));
     if (byTurn.length > 0 && activeByTurn.length === 0) {
       return {
         query: { turnId: raw.turnId },
@@ -830,7 +836,7 @@ export function buildAdmiralStartupContext(
 ): string | null {
   const state = deps.store.readState();
   const activeDelegations = deps.store.listDelegations().filter(
-    (d) => !isClearedDelegation(d, state)
+    (d) => !predatesClear(d, state)
       && !d.recoveredBy && d.excludedAt === undefined && (isActiveDelegation(d) || d.status === "failed" || d.needsAttention),
   );
   if (!activeDelegations.length) return null;
