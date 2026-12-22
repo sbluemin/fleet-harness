@@ -795,7 +795,7 @@ struct ArchiveListView: View {
             .accessibilityIdentifier("archiveRestoreSelected")
           }
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(ObjectiveSecondaryActionButtonStyle(compact: false))
         .disabled(store.isRestoreBusy)
       }
     }
@@ -847,7 +847,7 @@ private struct ArchiveLoadFeedback: View {
         default:
           Text(store.strings.archiveLoadFailed)
           Button(store.strings.retryLabel) { Task { await store.refreshArchive() } }
-            .buttonStyle(.bordered)
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle(compact: false))
             .accessibilityIdentifier("archiveRetryButton")
         }
       case .loaded: EmptyView()
@@ -986,6 +986,7 @@ struct ArchiveRowsView: View {
                 Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                   .font(.title2).frame(width: 44, height: 44)
               }
+              .tint(FleetPalette.text)
               .accessibilityLabel(entry.title)
               .accessibilityAddTraits(checked ? .isSelected : [])
               .disabled(store.isRestoreBusy)
@@ -1012,7 +1013,7 @@ struct ArchiveRowsView: View {
           guard store.restoredRows[entry.id] == entry else { return }
           home?.open(ObjectiveTargetKey(commodoreId: owner, objectiveId: entry.rootObjectiveId), visit: visitID)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(ObjectiveSecondaryActionButtonStyle(compact: false))
         .accessibilityIdentifier("archiveOpen_\(entry.id)")
       }
     } else if selection == nil {
@@ -1020,13 +1021,13 @@ struct ArchiveRowsView: View {
         Task { await store.restore(entry: entry, expectedGeneration: generation, expectedVisitID: visitID, requireVisit: true) }
       } label: {
         if store.restoringTargetId == entry.targetId {
-          ProgressView().controlSize(.small)
+          ProgressView().controlSize(.small).tint(FleetPalette.text)
         } else {
           Label(strings.archiveRestoreButton, systemImage: "arrow.uturn.backward")
             .font(.subheadline.weight(.medium))
         }
       }
-      .buttonStyle(.bordered)
+      .buttonStyle(ObjectiveSecondaryActionButtonStyle(compact: false))
       .disabled(store.isRestoreBusy)
       .accessibilityIdentifier("archiveRestore_\(entry.targetId)")
     }

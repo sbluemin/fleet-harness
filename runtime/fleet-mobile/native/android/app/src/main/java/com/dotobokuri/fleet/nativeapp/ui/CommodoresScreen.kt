@@ -72,7 +72,9 @@ import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffBanner
 import com.dotobokuri.fleet.nativeapp.admiral.BindAdmiralRendererLifecycle
 import com.dotobokuri.fleet.nativeapp.mongle.BindMongleRendererLifecycle
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.mongle.MongleObjectiveAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
+import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveDetailResolution
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownLightboxHost
 import com.dotobokuri.fleet.nativeapp.chatfile.ChatFileLinkHost
@@ -87,7 +89,9 @@ import com.dotobokuri.fleet.nativeapp.settings.SettingsReturnOrigin
 import com.dotobokuri.fleet.nativeapp.settings.resolveEffectiveReducedMotion
 import com.dotobokuri.fleet.nativeapp.settings.toSettingsSessionBinding
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveAuthorityContext
+import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchAvatarSlots
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchDestinationHost
+import com.dotobokuri.fleet.nativeapp.archivesearch.ObjectiveSearchFace
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchSharedState
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchStrings
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSnapshotState
@@ -1226,7 +1230,7 @@ private fun ConnectedHome(
                 val searchAvatarSlots = remember(state.avatarLooks, state.commodores) {
                   val commodoresById = state.commodores.associateBy { it.id }
                   val looks = state.avatarLooks
-                  object : com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchAvatarSlots {
+                  object : ArchiveSearchAvatarSlots {
                     @Composable
                     override fun CommodoreAvatar(
                       commodoreId: String,
@@ -1262,11 +1266,20 @@ private fun ConnectedHome(
                     @Composable
                     override fun ObjectiveAvatar(
                       objectiveId: String,
-                      face: com.dotobokuri.fleet.nativeapp.archivesearch.ObjectiveSearchFace,
+                      face: ObjectiveSearchFace,
                       size: androidx.compose.ui.unit.Dp,
                     ) {
-                      com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchAvatarSlots.Default
-                        .ObjectiveAvatar(objectiveId, face, size)
+                      if (MongleSpec.objectiveAvatarKey(objectiveId) !in looks) {
+                        ArchiveSearchAvatarSlots.Default.ObjectiveAvatar(objectiveId, face, size)
+                        return
+                      }
+                      MongleObjectiveAvatarView(
+                        objectiveId = objectiveId,
+                        avatarLooks = looks,
+                        fallbackInitial = "O",
+                        size = size,
+                        state = face.name.lowercase(),
+                      )
                     }
 
                     @Composable
@@ -1274,8 +1287,17 @@ private fun ConnectedHome(
                       targetId: String,
                       size: androidx.compose.ui.unit.Dp,
                     ) {
-                      com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchAvatarSlots.Default
-                        .ArchivedAvatar(targetId, size)
+                      if (MongleSpec.objectiveAvatarKey(targetId) !in looks) {
+                        ArchiveSearchAvatarSlots.Default.ArchivedAvatar(targetId, size)
+                        return
+                      }
+                      MongleObjectiveAvatarView(
+                        objectiveId = targetId,
+                        avatarLooks = looks,
+                        fallbackInitial = "O",
+                        size = size,
+                        state = "ended",
+                      )
                     }
                   }
                 }
