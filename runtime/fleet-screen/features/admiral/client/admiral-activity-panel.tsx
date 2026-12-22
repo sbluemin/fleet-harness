@@ -22,6 +22,7 @@ import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/
 import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
 import { prefersReducedMotion } from "../../commodore/client/motion.js";
 import {
+  findAnyObjective,
   findFinishedObjective,
   finishedObjectivesRevision,
   subscribeFinishedObjectivesStore,
@@ -1376,6 +1377,27 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     );
   };
 
+  const closeButton = (
+    <button
+      ref={closeButtonRef}
+      type="button"
+      className="commodore-objective-panel-close-btn"
+      data-objective-panel-close=""
+      aria-label={t("admiral.rail.closeAria")}
+      title={t("admiral.rail.closeAria")}
+      onClick={handleClose}
+    >
+      <CloseGlyph />
+    </button>
+  );
+
+  const handleOpenSheetCommodore = () => {
+    const owner = shownObjectiveId && findAnyObjective(shownObjectiveId)?.commodoreId;
+    if (!owner) return;
+    if (isDrawerViewport) closeAdmiralRailDrawer();
+    openCommodoreConversation(owner);
+  };
+
   return (
     <ObjectivePanelShell
       contextKey="admiral"
@@ -1398,8 +1420,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       returnFocusSelector='[data-edge-chip="activity"]'
       testId="admiral-activity-panel"
       renderBody={() => (
-        <>
-          <div className="commodore-objective-panel-search-wrap admiral-activity-search">
+        <div className="commodore-objective-panel-stage admiral-activity-stage">
+          <div className="commodore-objective-panel-search-wrap admiral-activity-search" inert={detailOpen}>
             <div className="commodore-objective-panel-top-row">
               <div className="admiral-navigation">
                 <button type="button" className="admiral-all" ref={backRef} inert={!focused} onClick={leaveTask}>
@@ -1430,17 +1452,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                   </button>
                 </div>
               </div>
-              <button
-                ref={closeButtonRef}
-                type="button"
-                className="commodore-objective-panel-close-btn"
-                data-objective-panel-close=""
-                aria-label={t("admiral.rail.closeAria")}
-                title={t("admiral.rail.closeAria")}
-                onClick={handleClose}
-              >
-                <CloseGlyph />
-              </button>
+              {!detailOpen && closeButton}
             </div>
             {filterOpen ? (
               <div className="commodore-objective-panel-filters" role="group" aria-label={t("admiral.rail.filterAria")}>
@@ -1568,33 +1580,36 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                 {selected && renderTaskItem(selected, false)}
               </div>
             </div>
-            <div
-              className="commodore-objective-panel-detail"
-              inert={!detailOpen}
-              onTransitionEnd={(event) => {
-                if (!detailOpen && event.target === event.currentTarget && event.propertyName === "transform") {
-                  setLeavingObjectiveId(null);
-                }
-              }}
-            >
-              {shownObjectiveId ? (
-                <CommandBoardCardSheet
-                  key={shownObjectiveId}
-                  objectiveId={shownObjectiveId}
-                  accent={admiralAccent}
-                  closing={!railVisible || !detailOpen}
-                  language={language}
-                  hideWorldShortcut={isEmbedded}
-                  backLabel={t("admiral.rail.backAria")}
-                  autoFocusClose={detailAutoFocus.active}
-                  onClose={handleBackToList}
-                  onOpenObjective={null}
-                  onSelectObjective={handleSelectRelatedObjective}
-                />
-              ) : null}
-            </div>
           </div>
-        </>
+          <div
+            className="commodore-objective-panel-detail"
+            inert={!detailOpen}
+            onTransitionEnd={(event) => {
+              if (!detailOpen && event.target === event.currentTarget && event.propertyName === "transform") {
+                setLeavingObjectiveId(null);
+              }
+            }}
+          >
+            {shownObjectiveId ? (
+              <CommandBoardCardSheet
+                key={shownObjectiveId}
+                objectiveId={shownObjectiveId}
+                accent={admiralAccent}
+                closing={!railVisible || !detailOpen}
+                language={language}
+                hideWorldShortcut={isEmbedded}
+                backLabel={t("admiral.rail.backAria")}
+                autoFocusClose={detailAutoFocus.active}
+                onClose={handleBackToList}
+                headerAction={detailOpen ? closeButton : undefined}
+                resolveTimeline={!nav}
+                onOpenCommodore={nav ? undefined : handleOpenSheetCommodore}
+                onOpenObjective={nav ? null : undefined}
+                onSelectObjective={handleSelectRelatedObjective}
+              />
+            ) : null}
+          </div>
+        </div>
       )}
     />
   );

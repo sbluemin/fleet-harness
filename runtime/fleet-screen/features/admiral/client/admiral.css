@@ -919,6 +919,8 @@
 
 
 .admiral-task-report-body .markdown-body { color: var(--text-primary); }
+.admiral-activity-stage { display: flex; flex-direction: column; }
+.admiral-activity-search[inert] { opacity: 0; transform: translateX(-32%); }
 .admiral-navigation { display: grid; flex: 1; min-width: 0; }
 .admiral-navigation > * { grid-area: 1 / 1; }
 .admiral-navigation > [inert], .admiral-pane[data-hidden="true"] {
