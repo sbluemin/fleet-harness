@@ -117,7 +117,7 @@ internal fun ObjectiveRosterSection(
         )
       }
     }
-    if (editable && objective.members.size < MAX_OBJECTIVE_MEMBERS) {
+    if (editable && !objective.isSolo && objective.members.size < MAX_OBJECTIVE_MEMBERS) {
       OutlinedButton(onClick = { onEdit(RosterEditor.Details(null)) }, enabled = !sending) {
         Icon(Icons.Outlined.Add, contentDescription = null)
         Text(if (ko) "구성원 추가" else "Add member")

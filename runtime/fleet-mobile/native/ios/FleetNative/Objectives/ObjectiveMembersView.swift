@@ -55,7 +55,7 @@ struct ObjectiveMembersSectionView: View {
         memberRow(member)
       }
 
-      if touchable {
+      if touchable && !objective.isSolo {
         Button {
           onAddMember()
         } label: {

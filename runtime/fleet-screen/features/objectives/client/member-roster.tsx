@@ -180,6 +180,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
     return t("objectives.members.idle");
   };
 
+  const commanderBrief = t(objective.executionMode === "solo" ? "objectives.commander.soloBrief" : "objectives.commander.brief");
   const labels = { auto: t("objectives.commander.effortAuto"), fallback: t("objectives.launch.default") };
   const commanderState = objectiveRecordOwnState(objective.id);
   const commanderHasSession = objective.commander.started || objective.hasSession === true;
@@ -195,11 +196,11 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
   return <div ref={rosterRef} className={`objectives-members${readOnly ? " is-compact" : ""}`}>
     <div id="objectives-sec-members">
     <div className="objectives-member-slot">
-      <div className="objectives-member is-commander" {...(readOnly ? { "data-toolbar-tip": "", "data-tip": t("objectives.commander.brief") } : {})}>
+      <div className="objectives-member is-commander" {...(readOnly ? { "data-toolbar-tip": "", "data-tip": commanderBrief } : {})}>
           <CommanderMark objective={objective} objectiveRecordState={objectiveRecordState} size={28} />
         <div className="objectives-member-body">
           <span className="objectives-member-name"><span className="objectives-member-role-fit">{t("objectives.commander.title")}</span></span>
-          {readOnly ? <span className="objectives-sr">{t("objectives.commander.brief")}</span> : <span className="objectives-member-brief">{t("objectives.commander.brief")}</span>}
+          {readOnly ? <span className="objectives-sr">{commanderBrief}</span> : <span className="objectives-member-brief">{commanderBrief}</span>}
         </div>
         <div className="objectives-member-meta">
           {commanderHasSession ? <CommanderLaunchControl t={t} commander={objective.commander} state={commanderState} rows={rows} touchable={touchable} onPick={pickCommander} /> : null}
@@ -210,7 +211,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
       {commanderHasSession && commanderNext?.failed && commanderNext.cause ? <NextFailureDetails cause={commanderNext.cause} t={t} /> : null}
       {fault?.id === COMMANDER_SLOT_ID && !commanderPicked ? <p className="objectives-member-note is-error" role="alert">{hasLaunchReason(fault.code) ? launchReason(t, fault.code) : t("objectives.toast.failed", { code: fault.code })}</p> : null}
     </div>
-    {objective.members.length === 0 && !readOnly ? <p className="objectives-members-empty">{t("objectives.members.empty")}</p> : null}
+    {objective.members.length === 0 && !readOnly && objective.executionMode !== "solo" ? <p className="objectives-members-empty">{t("objectives.members.empty")}</p> : null}
     {objective.members.map((member, index) => {
       const state = member.sessionName !== null ? objectiveRecordState(member.id) : "closed";
       const launched = memberLaunched(member, objectiveRecordState);

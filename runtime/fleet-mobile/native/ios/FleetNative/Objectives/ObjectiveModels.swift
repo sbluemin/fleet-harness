@@ -1226,6 +1226,10 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let removed: ObjectiveRemoved?
   let edited: ObjectiveEditedInfo?
   let planRequest: String?
+  /// `solo` objectives have no members. Absent on objectives created before the mode was stored.
+  let executionMode: String?
+
+  var isSolo: Bool { executionMode == "solo" }
 
   private enum CodingKeys: String, CodingKey {
     case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded
@@ -1233,7 +1237,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     case handoff, dueDate, today, boardUpdatedAt, stoppedAt, criteria, criteriaProposals
     case members, missions, decisions, results, personHolds, followups, followupBatches, origin, consultations, actions
     case attachments, retrospectiveRefs, extensions, removed
-    case edited, planRequest
+    case edited, planRequest, executionMode
   }
 
   init(id: String, commodoreId: String, theaterId: String = "", title: String,
@@ -1257,7 +1261,8 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
        extensions: [ObjectiveExtension] = [],
        removed: ObjectiveRemoved? = nil,
        edited: ObjectiveEditedInfo? = nil,
-       planRequest: String? = nil) {
+       planRequest: String? = nil,
+       executionMode: String? = nil) {
     self.id = id
     self.commodoreId = commodoreId
     self.theaterId = theaterId
@@ -1296,6 +1301,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     self.removed = removed
     self.edited = edited
     self.planRequest = planRequest
+    self.executionMode = executionMode
   }
 
   init(from decoder: Decoder) throws {
@@ -1338,6 +1344,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     removed = try container.decodeIfPresent(ObjectiveRemoved.self, forKey: .removed)
     edited = try container.decodeIfPresent(ObjectiveEditedInfo.self, forKey: .edited)
     planRequest = try container.decodeIfPresent(String.self, forKey: .planRequest)
+    executionMode = try container.decodeIfPresent(String.self, forKey: .executionMode)
   }
 
   /// Last completed mission title for board row preview (mirrors `command-board.tsx`).

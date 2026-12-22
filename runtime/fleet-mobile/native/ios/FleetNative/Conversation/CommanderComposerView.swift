@@ -23,7 +23,7 @@ struct CommanderComposerView: View {
   private var chips: [ComposerCandidate] { Array(store.document.chips.values) }
 
   private var placeholder: String {
-    store.commanderOnly ? strings.placeholder(to: strings.commander) : strings.placeholder
+    store.commanderOnly || store.objective.members.isEmpty ? strings.placeholder(to: strings.commander) : strings.placeholder
   }
 
   /// One place: it stops the work until there is something to send.

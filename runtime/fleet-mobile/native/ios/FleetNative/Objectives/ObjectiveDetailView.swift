@@ -58,7 +58,7 @@ struct ObjectiveDetailView: View {
 
   private enum DetailConfirmation: Identifiable {
     case commence(isResume: Bool, memberCount: Int)
-    case stop
+    case stop(memberCount: Int)
     case compact(count: Int)
     case handOff
     case reopen
@@ -297,7 +297,7 @@ struct ObjectiveDetailView: View {
                 if !objective.isDone && objective.commander.started {
                   Divider()
                   Button(role: .destructive) {
-                    pendingConfirmation = .stop
+                    pendingConfirmation = .stop(memberCount: objective.members.count)
                   } label: {
                     Label(strings.stopAction, systemImage: "stop.circle")
                   }
@@ -695,14 +695,16 @@ struct ObjectiveDetailView: View {
     let totalCount = objective.members.count + 1
     let warningCount = (objective.commander.outcome == "failed" || objective.commander.next?.isFailed == true ? 1 : 0)
       + objective.members.filter(\.hasDiagnosticWarning).count
-    let countText = warningCount > 0
+    let countText = objective.isSolo
+      ? (warningCount > 0 ? (strings.isKorean ? "경고 \(warningCount)" : "\(warningCount) warning") : "")
+      : warningCount > 0
       ? (strings.isKorean ? "\(totalCount)명 · 경고 \(warningCount)" : "\(totalCount) · \(warningCount) warning")
       : "\(totalCount)"
 
     return VStack(alignment: .leading, spacing: 0) {
       foldSectionHeader(
         section: .members,
-        title: strings.membersSectionTitle,
+        title: objective.isSolo ? strings.commanderRole : strings.membersSectionTitle,
         countText: countText,
         objective: objective
       )
@@ -883,7 +885,7 @@ struct ObjectiveDetailView: View {
       store.scope?.commodoreName(for: objective.commodoreId),
       store.scope?.theaterLabel(commodoreId: objective.commodoreId, theaterId: objective.theaterId),
     ].compactMap { $0 }.filter { !$0.isEmpty }
-    affiliationParts.append(strings.crewCountLabel(memberCount: objective.members.count))
+    if !objective.isSolo { affiliationParts.append(strings.crewCountLabel(memberCount: objective.members.count)) }
 
     var metricParts: [String] = []
     if objective.totalMissionCount > 0 {
@@ -1704,7 +1706,7 @@ struct ObjectiveDetailView: View {
 
             if objective.commander.started {
               Button(role: .destructive) {
-                pendingConfirmation = .stop
+                pendingConfirmation = .stop(memberCount: objective.members.count)
               } label: {
                 Label(strings.stopAction, systemImage: "stop.fill")
               }
@@ -2069,10 +2071,10 @@ struct ObjectiveDetailView: View {
         },
         secondaryButton: .cancel(Text(strings.cancelButton))
       )
-    case .stop:
+    case .stop(let memberCount):
       return Alert(
         title: Text(strings.stopConfirmTitle),
-        message: Text(strings.stopConfirmMessage),
+        message: Text(strings.stopConfirmMessage(memberCount: memberCount)),
         primaryButton: .destructive(Text(strings.stopAction)) {
           runMutation { try await store.stopObjective(target: target) }
         },

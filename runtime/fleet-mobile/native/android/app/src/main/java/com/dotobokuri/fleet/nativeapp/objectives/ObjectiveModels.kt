@@ -300,7 +300,10 @@ data class ObjectiveItem(
   val followupOrigin: ObjectiveFollowupOrigin? = null,
   val attachments: List<ObjectiveAttachment> = emptyList(),
   val retrospectiveRefs: List<RetrospectiveRef> = emptyList(),
+  /** `solo` objectives have no members. Null on objectives created before the mode was stored. */
+  val executionMode: String? = null,
 ) {
+  val isSolo: Boolean get() = executionMode == "solo"
   val isDone: Boolean get() = doneAt != null
   val hasBrief: Boolean get() = note.isNotBlank() || attachments.isNotEmpty() || followupOrigin != null
   val showRetroCount: Boolean get() = !commenced && !isDone && retrospectiveRefs.isNotEmpty()
@@ -609,6 +612,7 @@ object ObjectivesResponseParser {
 
     return ObjectiveItem(
       id = id,
+      executionMode = obj.optStringNonBlank("executionMode"),
       commodoreId = commodoreId,
       theaterId = theaterId,
       title = title,

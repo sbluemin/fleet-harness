@@ -987,7 +987,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       : seated?.context ? local(seated.context.placeholder)
       : board?.actionsOnly ? t("group.board.placeholder")
         : composerQuotePlaceholder(quotes.length, ct) ?? (target ? t("group.composer.placeholderTo", { name: targetName(target) })
-          : commanderOnly ? t("group.composer.placeholderTo", { name: commander?.name ?? t("group.commander") })
+          : commanderOnly || members.length === 0 ? t("group.composer.placeholderTo", { name: commander?.name ?? t("group.commander") })
             : t("group.composer.placeholder"));
   const chips = board ? board.suggestions : [];
   const note = board?.note ?? null;

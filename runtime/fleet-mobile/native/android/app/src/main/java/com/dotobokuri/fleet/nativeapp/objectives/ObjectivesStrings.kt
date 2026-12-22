@@ -219,8 +219,9 @@ data class ObjectivesStrings(
     get() = if (isKorean) "보드 변경 사항을 지휘관에게 먼저 지시해 주세요." else "Steer the Commander with your board changes first."
 
   val stopConfirmTitle: String get() = if (isKorean) "목표 실행을 중지할까요?" else "Stop this objective?"
-  val stopConfirmMessage: String
-    get() = if (isKorean) "지휘관과 모든 구성원의 현재 실행을 중단합니다. 편성과 기록은 유지됩니다."
+  fun stopConfirmMessage(memberCount: Int): String =
+    if (memberCount == 0) (if (isKorean) "지휘관의 현재 실행을 중단합니다. 기록은 유지됩니다." else "Interrupts the Commander. The history is preserved.")
+    else if (isKorean) "지휘관과 모든 구성원의 현재 실행을 중단합니다. 편성과 기록은 유지됩니다."
     else "Interrupts the Commander and all members. The roster and history are preserved."
   val completeConfirmTitle: String get() = if (isKorean) "목표를 완료할까요?" else "Complete this objective?"
   val completeConfirmMessage: String
@@ -292,6 +293,7 @@ data class ObjectivesStrings(
   }
 
   fun commenceConfirmMessage(memberCount: Int, isResume: Boolean): String = when {
+    isResume && memberCount == 0 -> if (isKorean) "지휘관을 다시 깨워 작업을 이어갑니다." else "Wakes the Commander to resume work."
     isResume -> if (isKorean) "지휘관과 구성원을 다시 깨워 작업을 이어갑니다." else "Wakes the Commander and members to resume work."
     memberCount > 0 -> if (isKorean) "지휘관과 대원 ${memberCount}명을 기동해 목표를 개시합니다."
     else "Launches the Commander and $memberCount ${if (memberCount == 1) "member" else "members"} to start."

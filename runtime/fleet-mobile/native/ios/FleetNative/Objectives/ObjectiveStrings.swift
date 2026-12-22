@@ -647,8 +647,11 @@ struct ObjectiveStrings: Sendable {
   }
 
   var stopConfirmTitle: String { isKorean ? "목표 실행을 중지할까요?" : "Stop this objective?" }
-  var stopConfirmMessage: String {
-    isKorean
+  func stopConfirmMessage(memberCount: Int) -> String {
+    if memberCount == 0 {
+      return isKorean ? "지휘관의 현재 실행을 중단합니다. 기록은 유지됩니다." : "Interrupts the Commander. The history is preserved."
+    }
+    return isKorean
       ? "지휘관과 모든 구성원의 현재 실행을 중단합니다. 편성과 기록은 유지됩니다."
       : "Interrupts the Commander and all members. The roster and history are preserved."
   }
@@ -680,6 +683,9 @@ struct ObjectiveStrings: Sendable {
   }
 
   func commenceConfirmMessage(memberCount: Int, isResume: Bool) -> String {
+    if isResume && memberCount == 0 {
+      return isKorean ? "지휘관을 다시 깨워 작업을 이어갑니다." : "Wakes the Commander to resume work."
+    }
     if isResume {
       return isKorean ? "지휘관과 구성원을 다시 깨워 작업을 이어갑니다." : "Wakes the Commander and members to resume work."
     }
