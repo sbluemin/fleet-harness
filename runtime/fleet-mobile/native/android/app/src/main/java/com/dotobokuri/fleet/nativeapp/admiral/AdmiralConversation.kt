@@ -191,7 +191,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
     ko.word("지우기", "Clear"), danger = true, dismiss = { clear = false }) { store.change(ConsoleRoute.ADMIRAL_CLEAR) }
   decision?.let { DecisionSheet(nav, it, openDecision, close) }
   when (panel) {
-    Panel.ACTIVITY -> ActivitySheet(nav, openDecision, close)
+    Panel.ACTIVITY -> ActivitySheet(nav, reduced, openDecision, close)
     Panel.TOOLS -> ToolsSheet(
       store = store,
       close = close,
