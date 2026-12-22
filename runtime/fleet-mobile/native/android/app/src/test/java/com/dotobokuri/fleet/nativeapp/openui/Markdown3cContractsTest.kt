@@ -113,11 +113,19 @@ class Markdown3cContractsTest {
     val objSpans = parsed.spans.filter { it.style == InlineStyle.OBJECTIVE_LINK }
     assertEquals(listOf("objective:$uuid", "objective:$otherUuid"), objSpans.map { it.url })
 
-    // 파일 링크: 경로·행·열 보존 + 비클릭 FILE_REF
-    assertTrue(parsed.text.contains("App.kt (src/App.kt:42:5)"))
-    assertTrue(parsed.text.contains("Core (runtime/core.ts:10:2)"))
-    assertTrue(parsed.text.contains("Win (C:/work/a.kt:7:3)"))
-    assertEquals(3, parsed.spans.count { it.style == InlineStyle.FILE_REF })
+    // 파일 링크(B17): 명시적 라벨이 있으면 라벨만 본문에 표시(호스트 경로 미노출), FileRef에 경로·행·열 보존
+    assertTrue(parsed.text.contains("App.kt"))
+    assertTrue(parsed.text.contains("Core"))
+    assertTrue(parsed.text.contains("Win"))
+    assertTrue(!parsed.text.contains("src/App.kt:42:5"))
+    assertTrue(!parsed.text.contains("C:/work/a.kt:7:3"))
+    val fileSpans = parsed.spans.filter { it.style == InlineStyle.FILE_REF }
+    assertEquals(3, fileSpans.size)
+    assertEquals(FileRef("src/App.kt", 42, 5), fileSpans[0].fileRef)
+    assertEquals(FileRef("runtime/core.ts", 10, 2), fileSpans[1].fileRef)
+    assertEquals(FileRef("C:/work/a.kt", 7, 3), fileSpans[2].fileRef)
+    assertEquals("/tmp/host/weekly.png", formatFileRefLabel("", FileRef("/tmp/host/weekly.png")))
+    assertEquals("원본 그래프", formatFileRefLabel("원본 그래프", FileRef("/tmp/host/weekly.png")))
 
     // 미해결 위키 링크: 원문 보존
     assertTrue(parsed.text.contains("[[wiki:guide-1]]"))

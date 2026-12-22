@@ -83,16 +83,21 @@ data class ConversationUiState(
    */
   val canUseOpenUiActions: Boolean get() = canCompose && historyVerified && !isSending &&
     retryPrompt == null && !hasSeparatedUnsettledSend
+  val cliFailureCause: CommodoreCliFailureCause?
+    get() {
+      if (!canCompose || isWorking) return null
+      ConversationTimelineProjector.trailingCliFailure(entries)?.let { return it }
+      if (runPhase == CommodoreRunPhase.ERROR || runPhase == CommodoreRunPhase.RETRYING) {
+        return commodoreCliCause(runReason)
+      }
+      return null
+    }
+
   val showRetryBand: Boolean get() {
     if (!canCompose || isWorking) return false
+    if (cliFailureCause != null) return false
     if (runPhase != CommodoreRunPhase.RETRYING && runPhase != CommodoreRunPhase.ERROR) return false
-    return runReason !in CLI_ERROR_CODES
-  }
-
-  companion object {
-    private val CLI_ERROR_CODES = setOf(
-      "cli_missing", "claude_cli_missing", "agy_cli_missing", "cli_signed_out", "claude_signed_out",
-    )
+    return commodoreCliCause(runReason) == null
   }
 }
 

@@ -1125,6 +1125,23 @@ private fun ConnectedHome(
                   openObjectiveLink(ObjectiveSelectionKey(ownerId, objectiveId))
                 }
               }),
+              consultations = (sharedBoardController?.state?.collectAsState()?.value as? com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBoardUiState.Content)
+                ?.aggregate
+                ?.objectivesFor(commodoreId)
+                ?.flatMap { obj ->
+                  obj.consultations.map { c ->
+                    com.dotobokuri.fleet.nativeapp.conversation.ConversationConsultation(
+                      id = c.id,
+                      objectiveId = obj.id,
+                      objectiveTitle = obj.title,
+                      question = c.question,
+                      askedAt = c.at,
+                      replyText = c.reply?.text,
+                      repliedAt = c.reply?.at,
+                      noAdvice = c.reply != null && c.reply.text == null,
+                    )
+                  }
+                }.orEmpty(),
             )
           }
         },

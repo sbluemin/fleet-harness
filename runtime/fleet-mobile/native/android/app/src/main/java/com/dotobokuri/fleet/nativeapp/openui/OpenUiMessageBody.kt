@@ -59,7 +59,7 @@ internal val LocalMarkdownContext = compositionLocalOf { MarkdownRenderContext()
  */
 internal class OpenUiBlockState(
   val final: Boolean,
-  private val ports: OpenUiPorts,
+  val ports: OpenUiPorts,
   private val openExternal: (String) -> Unit,
   private val sent: MutableState<String?>,
   private val drafted: MutableState<String?>,

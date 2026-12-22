@@ -12,7 +12,45 @@ import java.util.Locale
 
 enum class CommodoreRunPhase { TURN, IDLE, RETRYING, ERROR, OFF, UNKNOWN }
 
-enum class MessageDeliveryState { NORMAL, PENDING, UNDELIVERED, SKIPPED }
+enum class MessageDeliveryState { NORMAL, PENDING, UNDELIVERED, CLI_BLOCKED, SKIPPED }
+
+enum class CommodoreCliFailureCause { MISSING, SIGNED_OUT }
+
+internal fun commodoreCliCause(code: String?): CommodoreCliFailureCause? = when (code?.trim()) {
+  "agent_cli_unavailable", "cli_missing", "claude_cli_missing", "agy_cli_missing", "codex_cli_missing" ->
+    CommodoreCliFailureCause.MISSING
+  "agent_signed_out", "cli_signed_out", "claude_signed_out", "authentication_required" ->
+    CommodoreCliFailureCause.SIGNED_OUT
+  else -> null
+}
+
+data class ConversationReadMedia(
+  val id: String,
+  val recording: Boolean = false,
+)
+
+data class TranscriptAskQuestion(
+  val text: String,
+  val options: List<String> = emptyList(),
+  val multiSelect: Boolean = false,
+)
+
+data class TranscriptAskAnswer(
+  val question: String,
+  val selected: List<String> = emptyList(),
+  val text: String = "",
+)
+
+data class ConversationConsultation(
+  val id: String,
+  val objectiveId: String,
+  val objectiveTitle: String,
+  val question: String,
+  val askedAt: Long,
+  val replyText: String?,
+  val repliedAt: Long?,
+  val noAdvice: Boolean = false,
+)
 
 enum class ConversationReferenceKind { OBJECTIVE, PEER_OBJECTIVE, COMMODORE, PLUGIN, FILE, UNKNOWN }
 
@@ -144,6 +182,42 @@ sealed interface TranscriptEntry {
     override val at: Long,
     val text: String,
     val reportObjectives: List<ConversationObjectiveRef> = emptyList(),
+    val turnId: String? = null,
+  ) : TranscriptEntry
+
+  data class PeerRelay(
+    override val seq: Long,
+    override val at: Long,
+    val isReceived: Boolean,
+    val peerId: String,
+    val peerAlias: String,
+    val text: String,
+    val ok: Boolean = true,
+    val error: String? = null,
+  ) : TranscriptEntry
+
+  data class ReadMedia(
+    override val seq: Long,
+    override val at: Long,
+    val id: String,
+    val recording: Boolean = false,
+    val turnId: String? = null,
+  ) : TranscriptEntry
+
+  data class AskLogged(
+    override val seq: Long,
+    override val at: Long,
+    val askId: String,
+    val reason: String,
+    val questions: List<TranscriptAskQuestion>,
+    val objective: ConversationObjectiveRef? = null,
+  ) : TranscriptEntry
+
+  data class AskAnswered(
+    override val seq: Long,
+    override val at: Long,
+    val askId: String,
+    val answers: List<TranscriptAskAnswer>,
   ) : TranscriptEntry
 
   data class Wake(override val seq: Long, override val at: Long) : TranscriptEntry
@@ -155,7 +229,7 @@ sealed interface TranscriptEntry {
     override val at: Long,
     val targets: List<ConversationObjectiveRef>,
   ) : TranscriptEntry
-  data class Session(override val seq: Long, override val at: Long) : TranscriptEntry
+  data class Session(override val seq: Long, override val at: Long, val reason: String? = null) : TranscriptEntry
   data class Other(override val seq: Long, override val at: Long) : TranscriptEntry
 }
 
@@ -224,6 +298,47 @@ sealed interface ConversationTimelineItem {
     val reportObjectives: List<ConversationObjectiveRef> = emptyList(),
     val messageId: String? = null,
     val attachments: List<ConversationMessageAttachment> = emptyList(),
+    val readMedia: List<ConversationReadMedia> = emptyList(),
+  ) : ConversationTimelineItem
+
+  data class PeerRelayCard(
+    override val anchorKey: String,
+    val seq: Long,
+    override val at: Long,
+    val isReceived: Boolean,
+    val peerId: String,
+    val peerAlias: String,
+    val text: String,
+    val ok: Boolean,
+    val errorNote: String? = null,
+  ) : ConversationTimelineItem
+
+  data class ConsultationCard(
+    override val anchorKey: String,
+    override val at: Long,
+    val objectiveId: String,
+    val objectiveTitle: String,
+    val isReply: Boolean,
+    val text: String,
+    val noAdvice: Boolean = false,
+  ) : ConversationTimelineItem
+
+  data class AskRecordCard(
+    override val anchorKey: String,
+    val seq: Long,
+    override val at: Long,
+    val askId: String,
+    val reason: String,
+    val questions: List<TranscriptAskQuestion>,
+    val objective: ConversationObjectiveRef? = null,
+  ) : ConversationTimelineItem
+
+  data class AskAnswerCard(
+    override val anchorKey: String,
+    val seq: Long,
+    override val at: Long,
+    val askId: String,
+    val answers: List<TranscriptAskAnswer>,
   ) : ConversationTimelineItem
 }
 
@@ -353,6 +468,10 @@ internal object ConversationJsonParser {
     val seq = obj.optLong("seq", -1L)
     val at = obj.optLong("at", -1L)
     if (kind.isEmpty() || seq < 0L || at < 0L) return null
+    // 1:1 conversation hides Admiral delegation turns (except `ask` which requires the person's reply).
+    if (kind != "ask" && !optStrictString(obj, "admiralDelegationId").isNullOrBlank()) {
+      return TranscriptEntry.Other(seq, at)
+    }
 
     return when (kind) {
       "message" -> {
@@ -384,11 +503,84 @@ internal object ConversationJsonParser {
       "text" -> {
         val stripped = REPORT_MARKER_REGEX.replace(obj.optString("text", ""), "").trim()
         val reportObjectives = parseReportObjectives(obj.optJSONObject("report"))
+        val turnId = optStrictString(obj, "turnId")?.trim()?.takeIf(String::isNotEmpty)
         if (stripped.isEmpty() && reportObjectives.isEmpty()) {
           TranscriptEntry.Other(seq, at)
         } else {
-          TranscriptEntry.CommodoreText(seq, at, stripped, reportObjectives)
+          TranscriptEntry.CommodoreText(seq, at, stripped, reportObjectives, turnId)
         }
+      }
+      "sent", "received" -> {
+        val isReceived = kind == "received"
+        val peerObj = obj.optJSONObject(if (isReceived) "from" else "to") ?: return TranscriptEntry.Other(seq, at)
+        val peerId = optStrictString(peerObj, "id")?.trim().orEmpty()
+        val peerAlias = optStrictString(peerObj, "alias")?.trim().orEmpty()
+        val text = obj.optString("text", "").trim()
+        if (peerId.isEmpty() && peerAlias.isEmpty()) return TranscriptEntry.Other(seq, at)
+        TranscriptEntry.PeerRelay(
+          seq = seq,
+          at = at,
+          isReceived = isReceived,
+          peerId = peerId,
+          peerAlias = peerAlias.ifEmpty { peerId },
+          text = text,
+          ok = if (isReceived) true else obj.optBoolean("ok", true),
+          error = if (isReceived) null else optStrictString(obj, "error")?.trim()?.takeIf(String::isNotEmpty),
+        )
+      }
+      "read-media" -> {
+        val mediaId = optStrictString(obj, "id")?.trim()?.takeIf(String::isNotEmpty) ?: return TranscriptEntry.Other(seq, at)
+        TranscriptEntry.ReadMedia(
+          seq = seq,
+          at = at,
+          id = mediaId,
+          recording = obj.optBoolean("recording", false),
+          turnId = optStrictString(obj, "turnId")?.trim()?.takeIf(String::isNotEmpty),
+        )
+      }
+      "ask" -> {
+        val askId = optStrictString(obj, "askId")?.trim()?.takeIf(String::isNotEmpty) ?: return TranscriptEntry.Other(seq, at)
+        val reason = obj.optString("reason", "").trim()
+        val qArr = obj.optJSONArray("questions")
+        val questions = if (qArr != null) {
+          (0 until qArr.length()).mapNotNull { idx ->
+            val q = qArr.optJSONObject(idx) ?: return@mapNotNull null
+            val qText = q.optString("text", "").trim()
+            if (qText.isEmpty()) return@mapNotNull null
+            val optsArr = q.optJSONArray("options")
+            val options = if (optsArr != null) {
+              (0 until optsArr.length()).mapNotNull { j -> optsArr.optString(j).trim().takeIf(String::isNotEmpty) }
+            } else emptyList()
+            TranscriptAskQuestion(qText, options, q.optBoolean("multiSelect", false))
+          }
+        } else emptyList()
+        TranscriptEntry.AskLogged(
+          seq = seq,
+          at = at,
+          askId = askId,
+          reason = reason,
+          questions = questions,
+          objective = parseLeadingObjective(obj.optJSONObject("objective")),
+        )
+      }
+      "ask-answered" -> {
+        val askId = optStrictString(obj, "askId")?.trim()?.takeIf(String::isNotEmpty) ?: return TranscriptEntry.Other(seq, at)
+        val ansArr = obj.optJSONArray("answers")
+        val answers = if (ansArr != null) {
+          (0 until ansArr.length()).mapNotNull { idx ->
+            val a = ansArr.optJSONObject(idx) ?: return@mapNotNull null
+            val q = a.optString("question", "").trim()
+            val selArr = a.optJSONArray("selected")
+            val selected = if (selArr != null) {
+              (0 until selArr.length()).mapNotNull { j -> selArr.optString(j).trim().takeIf(String::isNotEmpty) }
+            } else emptyList()
+            val txt = a.optString("text", "").trim()
+            if (q.isEmpty() && selected.isEmpty() && txt.isEmpty()) null
+            else TranscriptAskAnswer(q, selected, txt)
+          }
+        } else emptyList()
+        if (answers.isEmpty()) TranscriptEntry.Other(seq, at)
+        else TranscriptEntry.AskAnswered(seq, at, askId, answers)
       }
       "tool" -> {
         // Older hosts reported pure archives in a tool array, not as state "archived".
@@ -405,7 +597,7 @@ internal object ConversationJsonParser {
         }
         if (targets.isEmpty()) TranscriptEntry.Other(seq, at) else TranscriptEntry.ArchivedTool(seq, at, targets)
       }
-      "session" -> TranscriptEntry.Session(seq, at)
+      "session" -> TranscriptEntry.Session(seq, at, optStrictString(obj, "reason")?.trim()?.takeIf(String::isNotEmpty))
       "wake" -> TranscriptEntry.Wake(seq, at)
       "result" -> TranscriptEntry.Result(
         seq = seq,
@@ -599,6 +791,79 @@ internal object TranscriptMerger {
 
 internal object ConversationTimelineProjector {
   private const val TIME_GAP_MS = 5L * 60L * 1000L
+  private val FALLBACK_REASON_REGEX = Regex("^fallback:(model_off|roster_empty):(.+)$")
+
+  /**
+   * Computes message seqs blocked by a CLI failure (`undelivered` paired with a following CLI `error`),
+   * matching protocol `cliBlockedMessageSeqs`.
+   */
+  fun cliBlockedMessageSeqs(entries: List<TranscriptEntry>): Set<Long> {
+    val blocked = HashSet<Long>()
+    for (at in entries.indices) {
+      val entry = entries[at]
+      if (entry is TranscriptEntry.DeliveryMarker && (entry.kind == "requeued" || entry.kind == "delivered")) {
+        blocked.removeAll(entry.seqs.toSet())
+        continue
+      }
+      if (entry !is TranscriptEntry.DeliveryMarker || entry.kind != "undelivered" || entry.seqs.isEmpty()) continue
+      var cliErrorFound = false
+      for (next in at + 1 until entries.size) {
+        val candidate = entries[next]
+        if (candidate is TranscriptEntry.ErrorEntry) {
+          cliErrorFound = commodoreCliCause(candidate.code) != null
+          break
+        }
+        if (candidate is TranscriptEntry.Wake ||
+          candidate is TranscriptEntry.HumanMessage ||
+          candidate is TranscriptEntry.CommodoreText ||
+          candidate is TranscriptEntry.Result ||
+          candidate is TranscriptEntry.Session ||
+          candidate is TranscriptEntry.AskLogged ||
+          candidate is TranscriptEntry.AskAnswered ||
+          candidate is TranscriptEntry.PeerRelay ||
+          (candidate is TranscriptEntry.DeliveryMarker && candidate.kind in setOf("delivered", "requeued", "skipped"))
+        ) {
+          break
+        }
+      }
+      if (cliErrorFound) blocked.addAll(entry.seqs)
+    }
+    return blocked
+  }
+
+  /**
+   * Matches web `commodoreCliFailure`: returns the active CLI failure cause only when the trailing
+   * relevant transcript event is a CLI error (never after a newer message, wake, or result).
+   */
+  fun trailingCliFailure(entries: List<TranscriptEntry>): CommodoreCliFailureCause? {
+    for (i in entries.lastIndex downTo 0) {
+      when (val entry = entries[i]) {
+        is TranscriptEntry.ErrorEntry -> return commodoreCliCause(entry.code)
+        is TranscriptEntry.Result,
+        is TranscriptEntry.Wake,
+        is TranscriptEntry.HumanMessage,
+        is TranscriptEntry.CommodoreText,
+        is TranscriptEntry.Session,
+        is TranscriptEntry.AskLogged,
+        is TranscriptEntry.AskAnswered,
+        is TranscriptEntry.ArchivedTool -> return null
+        is TranscriptEntry.DeliveryMarker -> if (entry.kind == "skipped") return null
+        else -> continue
+      }
+    }
+    return null
+  }
+
+  private fun fallbackNote(reason: String?, strings: ConversationStrings): String? {
+    if (reason.isNullOrBlank()) return null
+    val match = FALLBACK_REASON_REGEX.matchEntire(reason) ?: return null
+    val model = match.groupValues[2]
+    return if (match.groupValues[1] == "roster_empty") {
+      strings.fallbackRosterEmpty(model)
+    } else {
+      strings.fallbackModelOff(model)
+    }
+  }
 
   private fun mergeArchives(
     report: List<ConversationObjectiveRef>,
@@ -623,13 +888,16 @@ internal object ConversationTimelineProjector {
     locale: Locale,
     liveText: String = "",
     nowMs: Long = System.currentTimeMillis(),
+    consultations: List<ConversationConsultation> = emptyList(),
+    hasMore: Boolean = false,
   ): List<ConversationTimelineItem> {
-    if (entries.isEmpty() && liveText.isBlank()) return emptyList()
+    if (entries.isEmpty() && liveText.isBlank() && consultations.isEmpty()) return emptyList()
 
     val delivered = HashSet<Long>()
     val undelivered = HashSet<Long>()
     val requeued = HashSet<Long>()
     val skipped = HashSet<Long>()
+    val cliBlocked = cliBlockedMessageSeqs(entries)
     var lastWakeSeq = -1L
 
     for (e in entries) {
@@ -697,6 +965,7 @@ internal object ConversationTimelineProjector {
     }
 
     val pendingArchives = mutableListOf<TranscriptEntry.ArchivedTool>()
+    var lastReplyTurnId: String? = null
     for ((index, e) in entries.withIndex()) {
       // Don't infer an association across a missing turn boundary during backfill.
       if (pendingArchives.isNotEmpty() && index > 0 && entries[index - 1].seq != e.seq - 1) {
@@ -720,12 +989,14 @@ internal object ConversationTimelineProjector {
         is TranscriptEntry.HumanMessage -> {
           val state = when {
             skipped.contains(e.seq) -> MessageDeliveryState.SKIPPED
+            cliBlocked.contains(e.seq) -> MessageDeliveryState.CLI_BLOCKED
             undelivered.contains(e.seq) -> MessageDeliveryState.UNDELIVERED
             (e.seq > lastWakeSeq || requeued.contains(e.seq)) && !delivered.contains(e.seq) -> MessageDeliveryState.PENDING
             else -> MessageDeliveryState.NORMAL
           }
           val note = when (state) {
             MessageDeliveryState.SKIPPED -> strings.skipped
+            MessageDeliveryState.CLI_BLOCKED -> strings.cliNotSent
             MessageDeliveryState.UNDELIVERED -> strings.undelivered
             MessageDeliveryState.PENDING -> strings.pending
             MessageDeliveryState.NORMAL -> null
@@ -750,6 +1021,7 @@ internal object ConversationTimelineProjector {
           lastHuman = true
         }
         is TranscriptEntry.CommodoreText -> {
+          lastReplyTurnId = e.turnId
           raw.add(
             ConversationTimelineItem.MessageBubble(
               anchorKey = "c${e.seq}",
@@ -764,35 +1036,160 @@ internal object ConversationTimelineProjector {
           if (e.text.isNotBlank()) pendingArchives.clear()
           lastHuman = false
         }
+        is TranscriptEntry.ReadMedia -> {
+          val media = ConversationReadMedia(e.id, e.recording)
+          val lastItem = raw.lastOrNull() as? ConversationTimelineItem.MessageBubble
+          if (lastItem != null && !lastItem.isHuman && e.turnId != null && lastReplyTurnId == e.turnId) {
+            raw[raw.lastIndex] = lastItem.copy(readMedia = lastItem.readMedia + media)
+          } else {
+            raw.add(
+              ConversationTimelineItem.MessageBubble(
+                anchorKey = "c${e.seq}",
+                seq = e.seq,
+                at = e.at,
+                isHuman = false,
+                text = "",
+                isContinuedFromSameSpeaker = lastHuman == false,
+                readMedia = listOf(media),
+              ),
+            )
+            lastHuman = false
+          }
+          lastReplyTurnId = e.turnId
+        }
+        is TranscriptEntry.PeerRelay -> {
+          raw.add(
+            ConversationTimelineItem.PeerRelayCard(
+              anchorKey = "c${e.seq}",
+              seq = e.seq,
+              at = e.at,
+              isReceived = e.isReceived,
+              peerId = e.peerId,
+              peerAlias = e.peerAlias,
+              text = e.text,
+              ok = e.ok,
+              errorNote = if (!e.ok) e.error else null,
+            ),
+          )
+          lastHuman = null
+        }
+        is TranscriptEntry.AskLogged -> {
+          raw.add(
+            ConversationTimelineItem.AskRecordCard(
+              anchorKey = "c${e.seq}",
+              seq = e.seq,
+              at = e.at,
+              askId = e.askId,
+              reason = e.reason,
+              questions = e.questions,
+              objective = e.objective,
+            ),
+          )
+          lastHuman = null
+        }
+        is TranscriptEntry.AskAnswered -> {
+          raw.add(
+            ConversationTimelineItem.AskAnswerCard(
+              anchorKey = "c${e.seq}",
+              seq = e.seq,
+              at = e.at,
+              askId = e.askId,
+              answers = e.answers,
+            ),
+          )
+          lastHuman = null
+        }
         is TranscriptEntry.Result -> when (e.outcome) {
           "cancelled" -> {
             raw.add(ConversationTimelineItem.SystemNote("n${e.seq}", e.at, strings.turnStopped, false))
             lastHuman = null
           }
           "error" -> {
-            raw.add(ConversationTimelineItem.SystemNote("n${e.seq}", e.at, strings.turnError(e.detail ?: e.error ?: "error"), true))
-            lastHuman = null
+            if (commodoreCliCause(e.error) == null) {
+              raw.add(ConversationTimelineItem.SystemNote("n${e.seq}", e.at, strings.turnError(e.detail ?: e.error ?: "error"), true))
+              lastHuman = null
+            }
           }
         }
         is TranscriptEntry.ErrorEntry -> {
-          val reason = e.detail ?: e.code
-          val text = e.retryAt?.let { strings.errorRetryNote(reason, formatClockFast(it)) } ?: strings.errorNote(reason)
-          raw.add(ConversationTimelineItem.SystemNote("n${e.seq}", e.at, text, true))
-          lastHuman = null
+          // CLI failures are shown by CommodoreCliFailureCard (B4) instead of a duplicate error note.
+          if (commodoreCliCause(e.code) == null) {
+            val reason = e.detail ?: e.code
+            val text = e.retryAt?.let { strings.errorRetryNote(reason, formatClockFast(it)) } ?: strings.errorNote(reason)
+            raw.add(ConversationTimelineItem.SystemNote("n${e.seq}", e.at, text, true))
+            lastHuman = null
+          }
+        }
+        is TranscriptEntry.Session -> {
+          fallbackNote(e.reason, strings)?.let { note ->
+            raw.add(ConversationTimelineItem.SystemNote("n${e.seq}", e.at, note, false))
+            lastHuman = null
+          }
         }
         is TranscriptEntry.DeliveryMarker -> if (e.kind == "skipped") {
           raw.add(ConversationTimelineItem.SystemNote("n${e.seq}", e.at, strings.skippedNote(e.detail ?: e.code ?: "skipped"), true))
           lastHuman = null
         }
-        is TranscriptEntry.Wake, is TranscriptEntry.Session, is TranscriptEntry.Other -> Unit
+        is TranscriptEntry.Wake, is TranscriptEntry.Other -> Unit
       }
     }
 
-    val out = ArrayList<ConversationTimelineItem>(raw.size + 8)
+    // Interleave board consultations chronologically (matching web `withConsultations` & `commodoreConsultationCutoff`).
+    val mergedRaw: List<ConversationTimelineItem> = if (consultations.isEmpty()) {
+      raw
+    } else {
+      val pageCutoff = if (hasMore) entries.firstOrNull()?.at?.let { it - 1L } else null
+      val consultItems = ArrayList<ConversationTimelineItem.ConsultationCard>(consultations.size * 2)
+      for (c in consultations) {
+        if (pageCutoff == null || c.askedAt > pageCutoff) {
+          consultItems.add(
+            ConversationTimelineItem.ConsultationCard(
+              anchorKey = "consult:${c.objectiveId}:${c.id}:ask",
+              at = c.askedAt,
+              objectiveId = c.objectiveId,
+              objectiveTitle = c.objectiveTitle,
+              isReply = false,
+              text = c.question,
+            ),
+          )
+        }
+        val replyAt = c.repliedAt
+        if (replyAt != null && (pageCutoff == null || replyAt > pageCutoff)) {
+          consultItems.add(
+            ConversationTimelineItem.ConsultationCard(
+              anchorKey = "consult:${c.objectiveId}:${c.id}:reply",
+              at = replyAt,
+              objectiveId = c.objectiveId,
+              objectiveTitle = c.objectiveTitle,
+              isReply = true,
+              text = c.replyText.orEmpty(),
+              noAdvice = c.noAdvice,
+            ),
+          )
+        }
+      }
+      if (consultItems.isEmpty()) {
+        raw
+      } else {
+        consultItems.sortBy { it.at }
+        val interleaved = ArrayList<ConversationTimelineItem>(raw.size + consultItems.size)
+        var next = 0
+        for (item in raw) {
+          while (next < consultItems.size && consultItems[next].at < item.at) {
+            interleaved.add(consultItems[next++])
+          }
+          interleaved.add(item)
+        }
+        while (next < consultItems.size) interleaved.add(consultItems[next++])
+        interleaved
+      }
+    }
+
+    val out = ArrayList<ConversationTimelineItem>(mergedRaw.size + 8)
     var prevAt: Long? = null
     var prevYear = -1
     var prevDay = -1
-    for (item in raw) {
+    for (item in mergedRaw) {
       cal.timeInMillis = item.at
       val itemYear = cal.get(Calendar.YEAR)
       val itemDay = cal.get(Calendar.DAY_OF_YEAR)
@@ -807,7 +1204,7 @@ internal object ConversationTimelineProjector {
       prevDay = itemDay
     }
     if (liveText.isNotBlank()) {
-      val cont = (raw.lastOrNull() as? ConversationTimelineItem.MessageBubble)?.isHuman == false
+      val cont = (mergedRaw.lastOrNull() as? ConversationTimelineItem.MessageBubble)?.isHuman == false
       out.add(ConversationTimelineItem.MessageBubble("live:stream", Long.MAX_VALUE, nowMs, false, liveText, isContinuedFromSameSpeaker = cont, isStreaming = true))
     }
     return out
