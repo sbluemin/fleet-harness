@@ -22,6 +22,7 @@ import type {
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import { resolveWorldActorEffectiveHat, useWorldWeatherMode } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 
 export type RoutineTimelineBucket = "all" | "next24h" | "running" | "attention" | "recent" | "paused";
@@ -163,6 +164,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
   onOpenDialogue,
 }: WorldRoutineHubContentProps) {
   const t = getWorldT(locale);
+  const weatherMode = useWorldWeatherMode();
   const online = (deps.useCommodoreOnline ?? useAlwaysOnline)();
   const routines = snapshot.routines ?? [];
   const [bucket, setBucket] = useState<RoutineTimelineBucket>("all");
@@ -1157,6 +1159,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                                 role={actor.role}
                                 state={actor.state}
                                 activity={actor.activity}
+                                hat={resolveWorldActorEffectiveHat(actor, weatherMode)}
                                 size={18}
                                 label={actor.name}
                                 decorative

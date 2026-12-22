@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { resolveEffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -12,6 +13,7 @@ import {
 import type { MusterNoteFrozenBatch } from "../standup/muster-note-delivery.js";
 import type { StandupCommodoreEntry, StandupFilterMode } from "../standup/standup-status-adapter.js";
 import { useStandupSession } from "../standup/use-standup-session.js";
+import { useWorldWeatherMode } from "../world-store.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldIcon } from "./world-icons.js";
 import { getMusterNoteT } from "./world-muster-note-i18n.js";
@@ -93,6 +95,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
 }: WorldStandupOverlayProps) {
   const t = getWorldT(locale);
   const tNote = getMusterNoteT(locale);
+  const weatherMode = useWorldWeatherMode();
   const effectiveUnassignedApprovals = unassignedApprovals ?? [];
   const session = useStandupSession(
     sessionOpen,
@@ -954,6 +957,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                         role="commodore"
                         state={entry.avatarState ?? "idle"}
                         activity={entry.avatarActivity ?? null}
+                        hat={resolveEffectiveCommodoreHat(entry.avatarHat ?? null, weatherMode)}
                         size={15}
                         label={entry.name}
                         hideBadge

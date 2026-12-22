@@ -16,6 +16,7 @@ export interface MusterNoteRecipient {
   readonly baseId?: number | undefined;
   readonly avatarState?: WorldActorSpec["state"] | undefined;
   readonly avatarActivity?: WorldActorSpec["activity"] | undefined;
+  readonly avatarHat?: WorldActorSpec["hat"] | undefined;
   readonly hasAgenda: boolean;
 }
 
@@ -74,6 +75,7 @@ export function resolveMusterNoteRecipients(params: {
       baseId: entry?.baseId,
       avatarState: entry?.avatarState,
       avatarActivity: entry?.avatarActivity,
+      avatarHat: entry ? entry.avatarHat : (commodore.world?.giftHat ?? null),
       hasAgenda: entry ? hasStandupAgenda(entry) : false,
     });
   }
@@ -89,6 +91,7 @@ export function resolveMusterNoteRecipients(params: {
       baseId: entry.baseId,
       avatarState: entry.avatarState,
       avatarActivity: entry.avatarActivity,
+      avatarHat: entry.avatarHat,
       hasAgenda: hasStandupAgenda(entry),
     });
   }

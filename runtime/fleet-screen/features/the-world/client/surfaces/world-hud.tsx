@@ -3,6 +3,8 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 
+import { AdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
+
 import {
   formatCommodoreStatusLabel,
   formatCommodoreStepLabel,
@@ -698,9 +700,16 @@ export const WorldHud = memo(function WorldHud({
                     else openAdmiralCommandRoom();
                   }}
                 >
-                  <span className={`the-world-admiral-star-ring is-${admiralStarState}${admiralLive.hasError ? " is-error" : ""}`} aria-hidden="true">
-                    <WorldIcon name="sparkle" size={12} tone="amber" />
-                  </span>
+                  <AdmiralAvatar
+                    state={admiralStarState}
+                    attentionTone={admiralLive.hasError ? "coral" : "warn"}
+                    hat={store.admiralStyle.hat}
+                    tone={store.admiralStyle.tone}
+                    cape={store.admiralStyle.cape}
+                    size={20}
+                    decorative
+                    testId="world-hud-admiral-avatar"
+                  />
                   <span>{t("theWorld.admiral.chipLabel")}</span>
                   {admiralAsks > 0 ? (
                     <span className="the-world-admiral-ask-pill" data-testid="world-hud-admiral-asks">

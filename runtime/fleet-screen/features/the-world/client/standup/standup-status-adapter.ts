@@ -190,6 +190,7 @@ export interface StandupCommodoreEntry {
   readonly baseId?: number | undefined;
   readonly avatarState?: WorldActorSpec["state"] | undefined;
   readonly avatarActivity?: WorldActorSpec["activity"] | undefined;
+  readonly avatarHat?: WorldActorSpec["hat"] | undefined;
   readonly status: StandupCommodoreStatus;
   readonly statusLabel: string;
   readonly statusTone: StandupStatusTone;
@@ -553,6 +554,7 @@ export function buildStandupEntries(params: {
       baseId: actor.baseId,
       avatarState: actor.state,
       avatarActivity: actor.activity,
+      avatarHat: actor.hat,
       status: statusInfo.status,
       statusLabel,
       statusTone: statusInfo.tone,

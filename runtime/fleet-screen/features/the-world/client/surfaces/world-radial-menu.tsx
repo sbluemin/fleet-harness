@@ -20,6 +20,7 @@ import {
   removeCompanionActorId,
   requestActorEmote,
   requestApproachActor,
+  resolveWorldActorEffectiveHat,
   triggerWorldChoreography,
   useWorldStore,
 } from "../world-store.js";
@@ -415,6 +416,7 @@ export function WorldRadialMenu({
             role={actor.role}
             state={actor.state}
             activity={actor.activity}
+            hat={resolveWorldActorEffectiveHat(actor, store.weatherMode)}
             size={20}
             label={actor.name}
             decorative

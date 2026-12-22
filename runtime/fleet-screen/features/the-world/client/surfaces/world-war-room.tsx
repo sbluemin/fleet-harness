@@ -34,8 +34,10 @@ import { resolveVillageWorkSource } from "../village-aura-state.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import {
   getWarRoomViewState,
+  resolveWorldActorEffectiveHat,
   updateWarRoomViewState,
   usePinnedDestinations,
+  useWorldWeatherMode,
   type WorldWarRoomCommodoreFilter,
   type WorldWarRoomDistrictScope,
   type WorldWarRoomSortMode,
@@ -187,6 +189,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   onConsolidationTriggered,
 }: WorldWarRoomProps) {
   const t = getWorldT(locale);
+  const weatherMode = useWorldWeatherMode();
   const pinnedDestinations = usePinnedDestinations();
   const pinnedSet = useMemo(() => new Set(pinnedDestinations), [pinnedDestinations]);
 
@@ -1221,6 +1224,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                             role={ownerActor.role}
                                             state={ownerActor.state}
                                             activity={ownerActor.activity}
+                                            hat={resolveWorldActorEffectiveHat(ownerActor, weatherMode)}
                                             size={18}
                                             label={ownerActor.name}
                                             hideBadge
@@ -1436,6 +1440,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                   role={actor.role}
                                   state={actor.state}
                                   activity={actor.activity}
+                                  hat={resolveWorldActorEffectiveHat(actor, weatherMode)}
                                   size={28}
                                   label={actor.name}
                                   decorative

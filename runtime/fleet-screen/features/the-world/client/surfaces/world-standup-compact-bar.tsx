@@ -1,9 +1,11 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { resolveEffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { memo, useEffect, useRef } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { getWorldT } from "../i18n/index.js";
 import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js";
+import { useWorldWeatherMode } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 
 export interface WorldStandupCompactBarProps {
@@ -33,6 +35,7 @@ export const WorldStandupCompactBar = memo(function WorldStandupCompactBar({
   onReturnToStandup,
 }: WorldStandupCompactBarProps) {
   const t = getWorldT(locale);
+  const weatherMode = useWorldWeatherMode();
   const pillRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   const matchedIndex = entries.findIndex((entry) => entry.commodoreId === focusedCommodoreId);
@@ -112,6 +115,7 @@ export const WorldStandupCompactBar = memo(function WorldStandupCompactBar({
                       role="commodore"
                       state={entry.avatarState ?? "idle"}
                       activity={entry.avatarActivity ?? null}
+                      hat={resolveEffectiveCommodoreHat(entry.avatarHat ?? null, weatherMode)}
                       size={15}
                       label={entry.name}
                       hideBadge

@@ -21,8 +21,10 @@ import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   activateChat,
   markMailboxRead,
+  resolveWorldActorEffectiveHat,
   setAmbientChatCollapsed,
   useMailboxReadKeys,
+  useWorldWeatherMode,
 } from "../world-store.js";
 import {
   getWorldPresenceSurface,
@@ -336,6 +338,7 @@ export const WorldMailbox = memo(function WorldMailbox({
     }
     return map;
   }, [snapshot.actors]);
+  const weatherMode = useWorldWeatherMode();
 
   const actorByCommodoreId = useMemo(() => {
     const map = new Map<string, WorldActorSpec>();
@@ -679,6 +682,7 @@ export const WorldMailbox = memo(function WorldMailbox({
                                   role={actor.role}
                                   state={actor.state}
                                   activity={actor.activity}
+                                  hat={resolveWorldActorEffectiveHat(actor, weatherMode)}
                                   size={20}
                                   label={item.commodoreName}
                                   decorative

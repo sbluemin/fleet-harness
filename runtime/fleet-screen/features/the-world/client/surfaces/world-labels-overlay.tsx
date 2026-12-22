@@ -302,18 +302,19 @@ function resolveAdmiralStatusBadge(
   starState: WorldAdmiralStarState,
   hasError: boolean,
   isEn: boolean,
-): { readonly icon: WorldIconName; readonly tone: WorldIconTone; readonly label: string } {
+): { readonly icon: WorldIconName; readonly tone: WorldIconTone; readonly label: string } | null {
+  if (hasError) {
+    return { icon: "warning", tone: "warn", label: isEn ? "Error" : "오류" };
+  }
   switch (starState) {
     case "working":
       return { icon: "sparkle", tone: "teal", label: isEn ? "Working" : "작업 중" };
     case "complete":
       return { icon: "confetti", tone: "teal", label: isEn ? "Complete" : "완료" };
     case "attention":
-      return hasError
-        ? { icon: "warning", tone: "warn", label: isEn ? "Error" : "오류" }
-        : { icon: "question", tone: "amber", label: isEn ? "Needs input" : "확인 필요" };
+      return { icon: "question", tone: "amber", label: isEn ? "Needs input" : "확인 필요" };
     default:
-      return { icon: "sparkle", tone: "cerulean", label: isEn ? "Ready" : "대기" };
+      return null;
   }
 }
 
@@ -3011,7 +3012,7 @@ export const WorldLabelsOverlay = memo(
       && !photoMode
       && !cinemaMode
       && !standupOpen
-      && (playerLabelRevealed || admiralEnabled);
+      && (playerLabelRevealed || admiralOpenAsksCount > 0 || admiralStatusBadge !== null);
     const showDistrictTooltip =
       showWorldSigns
       && !photoMode
