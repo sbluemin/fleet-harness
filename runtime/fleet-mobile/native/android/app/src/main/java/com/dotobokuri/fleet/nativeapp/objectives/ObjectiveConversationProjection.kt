@@ -1,6 +1,8 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationMessageSegment
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuote
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuoteCodec
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationReferenceKind
 import com.dotobokuri.fleet.nativeapp.conversation.TranscriptEntry
 import java.text.DateFormat
@@ -40,6 +42,7 @@ internal sealed interface ObjectiveChatItem {
     val kind: String, // "message" | "ask" | "answer" | "consult" | "reply"
     val speaker: ObjectiveChatSpeaker,
     val text: String,
+    val quotes: List<ConversationQuote> = emptyList(),
   ) : ObjectiveChatItem
 
   data class Decision(
@@ -89,15 +92,16 @@ internal object ObjectiveConversationProjector {
     for (entry in entries) {
       when (entry) {
         is TranscriptEntry.HumanMessage -> {
-          val text = extractObjectiveHumanText(entry, id)
-          if (!text.isNullOrBlank()) {
+          val parsed = extractObjectiveHumanContent(entry, id)
+          if (parsed != null) {
             rawLines.add(
               ObjectiveChatItem.Line(
                 id = "c${entry.seq}",
                 at = entry.at,
                 kind = "message",
                 speaker = human,
-                text = text,
+                text = parsed.first,
+                quotes = parsed.second,
               ),
             )
           }
@@ -258,7 +262,10 @@ internal object ObjectiveConversationProjector {
     )
   }
 
-  private fun extractObjectiveHumanText(entry: TranscriptEntry.HumanMessage, objectiveId: String): String? {
+  private fun extractObjectiveHumanContent(
+    entry: TranscriptEntry.HumanMessage,
+    objectiveId: String,
+  ): Pair<String, List<ConversationQuote>>? {
     val hasSelfRef = entry.segments.any {
       it is ConversationMessageSegment.Reference &&
         it.kind == ConversationReferenceKind.OBJECTIVE &&
@@ -267,8 +274,8 @@ internal object ObjectiveConversationProjector {
     if (entry.threadObjectiveId != objectiveId && entry.leadingObjective?.id != objectiveId && !hasSelfRef) {
       return null
     }
-    if (entry.segments.isNotEmpty()) {
-      val rendered = buildString {
+    val raw = if (entry.segments.isNotEmpty()) {
+      buildString {
         entry.segments.forEachIndexed { idx, seg ->
           when (seg) {
             is ConversationMessageSegment.Text -> append(seg.text)
@@ -282,15 +289,19 @@ internal object ObjectiveConversationProjector {
           }
         }
       }.trim()
-      if (rendered.isNotEmpty()) return rendered
-    }
-    val raw = entry.text.trim()
-    val leadTitle = entry.leadingObjective?.takeIf { it.id == objectiveId }?.title
-    return if (leadTitle != null && raw.startsWith("[$leadTitle]\n")) {
-      raw.removePrefix("[$leadTitle]\n").trim()
     } else {
-      raw
-    }.takeIf(String::isNotEmpty)
+      val trimmed = entry.text.trim()
+      val leadTitle = entry.leadingObjective?.takeIf { it.id == objectiveId }?.title
+      if (leadTitle != null && trimmed.startsWith("[$leadTitle]\n")) {
+        trimmed.removePrefix("[$leadTitle]\n").trim()
+      } else {
+        trimmed
+      }
+    }
+    val (body, quotes) = ConversationQuoteCodec.split(raw)
+    val cleanBody = body.trim()
+    if (cleanBody.isEmpty() && quotes.isEmpty()) return null
+    return cleanBody to quotes
   }
 
   private fun firstNonBlankLine(raw: String?): String? =

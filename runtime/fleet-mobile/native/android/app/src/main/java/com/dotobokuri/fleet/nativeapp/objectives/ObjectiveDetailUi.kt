@@ -300,6 +300,9 @@ internal fun ObjectiveDetailScreen(
     return
   }
 
+  val drawerOverlayHost = remember(session?.sessionKey, foundObjective?.id) { ObjectiveDrawerOverlayHost() }
+
+  Box(modifier = Modifier.fillMaxSize()) {
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     topBar = reviewHeader ?: {
@@ -488,6 +491,7 @@ internal fun ObjectiveDetailScreen(
           activeObjectives = activeObjectives,
           avatarLooks = avatarLooks,
           korean = strings.isKorean,
+          overlayHost = drawerOverlayHost,
         )
       }
     },
@@ -899,6 +903,8 @@ internal fun ObjectiveDetailScreen(
         }
       }
     }
+  }
+  drawerOverlayHost.active?.invoke()
   }
 
   val editor = rosterEditor

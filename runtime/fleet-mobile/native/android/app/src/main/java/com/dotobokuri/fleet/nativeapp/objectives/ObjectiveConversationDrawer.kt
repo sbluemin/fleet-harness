@@ -1,8 +1,5 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -36,7 +33,6 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -62,7 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,14 +68,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
-import com.dotobokuri.fleet.nativeapp.attachments.LocalSystemPickerTrip
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentDraftStrip
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentLimits
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
+import com.dotobokuri.fleet.nativeapp.attachments.ImageMenuItems
+import com.dotobokuri.fleet.nativeapp.attachments.ImageSource
+import com.dotobokuri.fleet.nativeapp.attachments.rememberComposerPicker
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.COMMODORE_REFERENCE_LIMITS
+import com.dotobokuri.fleet.nativeapp.conversation.ComposerEditors
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuote
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuoteCodec
+import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuoteTray
+import com.dotobokuri.fleet.nativeapp.conversation.PasteQuoteItem
+import com.dotobokuri.fleet.nativeapp.conversation.SentQuotes
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationJsonParser
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationStrings
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
@@ -123,6 +127,10 @@ import kotlinx.coroutines.withContext
  * - Reuses #3736 `ReferenceComposer` + `buildCommodoreAtDeckSections` (`ReferenceCandidateAvatar`).
  * - Sends to `POST /api/v1/commodore/message` with `threadObjectiveId = objective.id`.
  */
+internal class ObjectiveDrawerOverlayHost {
+  var active by mutableStateOf<(@Composable () -> Unit)?>(null)
+}
+
 @Composable
 internal fun ObjectiveDetailBottomConversationDock(
   session: ConsoleSessionHandle,
@@ -133,12 +141,13 @@ internal fun ObjectiveDetailBottomConversationDock(
   avatarLooks: Map<String, AvatarLook>,
   korean: Boolean,
   modifier: Modifier = Modifier,
+  overlayHost: ObjectiveDrawerOverlayHost? = null,
 ) {
   val palette = rememberHomePalette()
   val isDark = LocalFleetDarkTheme.current
   val accent = remember(isDark) { conversationAccent(null, isDark) }
   val scope = rememberCoroutineScope()
-  val context = LocalContext.current
+  val clipboard = LocalClipboardManager.current
   val locale = remember(korean) { if (korean) Locale.KOREAN else Locale.ENGLISH }
   val convStrings = remember(locale) { ConversationStrings(locale) }
   val attachmentStrings = remember(locale) { AttachmentStrings(locale) }
@@ -148,6 +157,7 @@ internal fun ObjectiveDetailBottomConversationDock(
   var drawerOpen by remember(session.sessionKey, objective.id) { mutableStateOf(false) }
   var decisionsOnly by remember(session.sessionKey, objective.id) { mutableStateOf(false) }
   var document by remember(session.sessionKey, objective.id) { mutableStateOf(ReferenceDocument()) }
+  var quotes by remember(session.sessionKey, objective.id) { mutableStateOf<List<ConversationQuote>>(emptyList()) }
   var entries by remember(session.sessionKey, objective.id) { mutableStateOf<List<TranscriptEntry>>(emptyList()) }
   var isLoading by remember(session.sessionKey, objective.id) { mutableStateOf(false) }
   var isSending by remember(session.sessionKey, objective.id) { mutableStateOf(false) }
@@ -155,6 +165,7 @@ internal fun ObjectiveDetailBottomConversationDock(
   var reloadTick by remember(session.sessionKey, objective.id) { mutableIntStateOf(0) }
   var triggerAtNonce by remember { mutableLongStateOf(0L) }
   var moreMenuOpen by remember { mutableStateOf(false) }
+  val editors = remember(session.sessionKey, objective.id) { ComposerEditors() }
 
   val attachmentState = remember(session.sessionKey, objective.id, attachmentStrings) {
     AttachmentComposerState(
@@ -162,35 +173,22 @@ internal fun ObjectiveDetailBottomConversationDock(
       transport = session,
       limits = AttachmentLimits(maxCount = AttachmentLimits.MAX_COMMODORE_IMAGES),
       strings = attachmentStrings,
+      uploadOnAdd = false,
     )
   }
   val attachmentItems by attachmentState.items.collectAsState()
   val hasFailedAttachments = attachmentItems.any { it.state.failure != null }
-  val pickerTrip = LocalSystemPickerTrip.current
-  val multiImagePicker = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxOf(2, attachmentState.limits.maxCount)),
-  ) { uris ->
-    pickerTrip?.end()
-    if (uris.isNotEmpty()) attachmentState.addContentUris(context, uris)
-  }
-  val singleImagePicker = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri ->
-    pickerTrip?.end()
-    if (uri != null) attachmentState.addContentUris(context, listOf(uri))
-  }
-  val launchImagePicker: () -> Unit = {
-    val slots = attachmentState.remainingSlots
-    if (slots > 0 && attachmentState.remainingBytes > 0) {
-      val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-      pickerTrip?.begin()
-      try {
-        if (slots == 1) singleImagePicker.launch(req) else multiImagePicker.launch(req)
-      } catch (_: RuntimeException) {
-        pickerTrip?.end()
-        attachmentState.reportError(attachmentStrings.pickerUnavailableMessage)
+  val launchImagePicker = rememberComposerPicker(attachmentState, attachmentStrings)
+
+  DisposableEffect(overlayHost, editors.imageId, editors.quoteId, readOnly) {
+    if (overlayHost != null && !readOnly && (editors.imageId != null || editors.quoteId != null)) {
+      overlayHost.active = {
+        editors.Overlay(attachmentState, attachmentStrings, quotes) { quotes = it }
       }
+    } else {
+      overlayHost?.active = null
     }
+    onDispose { overlayHost?.active = null }
   }
 
   // Refresh owning commodore transcript when drawer opens or new events arrive.
@@ -255,13 +253,15 @@ internal fun ObjectiveDetailBottomConversationDock(
     )
   }
 
-  val hasSendable = document.value.text.trim().isNotEmpty() || document.chips.isNotEmpty() || attachmentItems.isNotEmpty()
+  val hasSendable = document.value.text.trim().isNotEmpty() || document.chips.isNotEmpty() || quotes.isNotEmpty() || attachmentItems.isNotEmpty()
   val canSend = !readOnly && !isSending && hasSendable && !hasFailedAttachments
 
   val doSend: () -> Unit = {
     if (canSend) {
       val submittedDocument = document
-      val (text, refs) = submittedDocument.serializeCommodoreMessage()
+      val submittedQuotes = quotes
+      val (rawText, refs) = submittedDocument.serializeCommodoreMessage()
+      val text = ConversationQuoteCodec.compose(rawText, submittedQuotes)
       val hasImages = attachmentItems.isNotEmpty()
       if (text.isNotEmpty() || refs.isNotEmpty() || hasImages) {
         isSending = true
@@ -282,6 +282,9 @@ internal fun ObjectiveDetailBottomConversationDock(
             )
             if (document.value.text == submittedDocument.value.text && document.chips == submittedDocument.chips) {
               document = ReferenceDocument()
+            }
+            if (submittedQuotes.isNotEmpty()) {
+              quotes = quotes - submittedQuotes.toSet()
             }
             if (attachmentIds.isNotEmpty()) {
               attachmentState.clearSentAttachments(attachmentIds)
@@ -508,10 +511,19 @@ internal fun ObjectiveDetailBottomConversationDock(
 
       // Bottom-anchored 1:1 shared `@` composer (sends with `threadObjectiveId = objective.id`)
       Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        if (!readOnly) {
+          ConversationQuoteTray(quotes, korean, editors) { quotes = it }
+        }
         if (!readOnly && attachmentItems.isNotEmpty()) {
-          AttachmentDraftStrip(state = attachmentState, strings = attachmentStrings)
+          AttachmentDraftStrip(
+            state = attachmentState,
+            strings = attachmentStrings,
+            enabled = !isSending,
+            onEdit = { editors.imageId = it },
+          )
         }
         ReferenceComposer(
+          imageInput = attachmentState.takeIf { !readOnly && !isSending },
           document = document,
           candidates = referenceCandidates,
           onEdit = { document = it },
@@ -542,9 +554,21 @@ internal fun ObjectiveDetailBottomConversationDock(
               avatarLooks = avatarLooks,
               strings = convStrings,
               canAttachImage = !readOnly && attachmentState.canAddMore && !isSending,
-              onAttachImage = launchImagePicker,
-              canPasteQuote = false,
-              onPasteQuote = {},
+              onAttachImage = {
+                document = document.clearToken()
+                launchImagePicker(ImageSource.Photos)
+              },
+              canPasteQuote = !readOnly && !isSending,
+              onPasteQuote = {
+                document = document.clearToken()
+                val text = clipboard.getText()?.text.orEmpty()
+                if (text.isNotBlank()) {
+                  quotes = ConversationQuoteCodec.add(
+                    quotes,
+                    ConversationQuote(excerpt = text, sourceLabel = if (korean) "클립보드" else "Clipboard"),
+                  )
+                }
+              },
               onPickCandidate = { candidate ->
                 document = document.select(candidate, COMMODORE_REFERENCE_LIMITS)
               },
@@ -573,14 +597,11 @@ internal fun ObjectiveDetailBottomConversationDock(
                   onDismissRequest = { moreMenuOpen = false },
                   properties = PopupProperties(focusable = false),
                 ) {
-                  DropdownMenuItem(
-                    text = { Text(convStrings.menuAttachImage) },
-                    leadingIcon = { Icon(Icons.Outlined.Image, null, Modifier.size(18.dp)) },
-                    enabled = attachmentState.canAddMore && !isSending,
-                    onClick = {
-                      moreMenuOpen = false
-                      launchImagePicker()
-                    },
+                  ImageMenuItems(attachmentState, attachmentStrings, launchImagePicker) { moreMenuOpen = false }
+                  PasteQuoteItem(
+                    korean = korean,
+                    onQuote = { quotes = ConversationQuoteCodec.add(quotes, it) },
+                    dismiss = { moreMenuOpen = false },
                   )
                   DropdownMenuItem(
                     text = { Text(convStrings.menuInsertMention) },
@@ -723,12 +744,21 @@ private fun ObjectiveChatRow(
             )
           }
           Surface(color = accentBubble, shape = shape) {
-            Text(
-              text = item.text,
-              style = MaterialTheme.typography.bodySmall,
-              color = accentInk,
+            Column(
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              if (item.quotes.isNotEmpty()) {
+                SentQuotes(item.quotes, korean)
+              }
+              if (item.text.isNotEmpty()) {
+                Text(
+                  text = item.text,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = accentInk,
+                )
+              }
+            }
           }
         }
       } else {
