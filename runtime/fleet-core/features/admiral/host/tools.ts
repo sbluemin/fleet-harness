@@ -437,7 +437,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Send a request's items under one operation ({title,description,emoji} or {id} + revisions) to Commodores/TaskForces. Forward images via attachmentIds, not descriptions. {retryOf} alone resends the original. {shipId} alone sends a waiting ship as approved; separate marks other work for its Commodore. approvalId alone sends a request the person approved; drop:true discards it.",
+    "Send items to Commodores/TaskForces under one operation, {title,description,emoji} or {id}. {id} goes at once to a Commodore still working on it. Forward images via attachmentIds, not descriptions. {retryOf} alone resends the original. {shipId} alone sends a waiting ship as approved; separate marks other work for its Commodore. approvalId alone sends a request the person approved; drop:true discards it.",
     z.object({
       operation: taskInputSchema.optional(),
       excludeIds,

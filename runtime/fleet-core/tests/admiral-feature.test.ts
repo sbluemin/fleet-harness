@@ -1783,8 +1783,13 @@ describe("experimental Admiral feature contract", () => {
     await sourceRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: sourceRoute.path });
     expect(harness.writes.at(-1)?.body).toMatchObject({ entries: [] });
     const afterClearTasks = capturedToolsA.find((tool) => tool.name === "admiral_operations")!;
+    // Unfinished work stays findable, as on the person's screen; finished work goes with the conversation.
+    const afterClearList = await afterClearTasks.execute({}, { cwd: dirA }) as { readonly structuredContent: { readonly operations: readonly { readonly operationId: string }[] } };
+    expect(afterClearList.structuredContent.operations.map((row) => row.operationId)).toEqual([goodDelegate.structuredContent.operationId]);
+    expect(await afterClearTasks.execute({ delegationId: delId }, { cwd: dirA })).toMatchObject({ isError: false });
+    expect(await afterClearTasks.execute({ delegationId: unverifiedDel.id }, { cwd: dirA })).toMatchObject({ isError: true });
+    admiralA.store.updateDelegation(delId, { status: "completed" });
     expect(await afterClearTasks.execute({ includeArchived: true }, { cwd: dirA })).toMatchObject({ structuredContent: { operations: [] } });
-    expect(await afterClearTasks.execute({ delegationId: delId }, { cwd: dirA })).toMatchObject({ isError: true });
 
     const afterClearAnchor = await searchTool.execute({ anchor: { seq: 1 } }, { cwd: dirA }) as {
       readonly structuredContent: { readonly anchorFound: boolean; readonly cleared: boolean; readonly items: readonly unknown[] };

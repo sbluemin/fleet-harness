@@ -303,6 +303,62 @@ describe("Admiral approval gate", () => {
     expect(bay.sent.map(({ to, text }) => [to, text])).toEqual([["tern", "Read the logs, alerts and metrics"], ["heron", "Tidy the docs"]]);
   });
 
+  it("steers unfinished work without asking again, and only the same Commodore's in the same operation on the person's word", async () => {
+    const bay = harbor();
+    await bay.settle();
+    await bay.post("command", { mode: "full" });
+    await bay.say("Fix login", () => { bay.delegate({ task, delegations: [{ commodoreId: "gull", request: "Center the tabs" }] }); });
+    await bay.post("command", { mode: "ask" });
+    // 대화를 비워도 끝나지 않은 일에는 이을 수 있다.
+    await bay.host.runtime.clear();
+    const [first] = bay.host.store.listDelegations();
+    const change = { task: { id: first!.taskId }, delegations: [{ commodoreId: "gull", request: "Keep the tabs left" }] };
+    await bay.say("Keep them left after all", () => {
+      expect(bay.delegate(change)).toMatchObject({ taskId: first!.taskId, delegations: [{ status: "queued" }] });
+      const held = { status: "awaiting_approval" };
+      expect(bay.delegate({ ...change, task: { ...task, title: "New" } })).toMatchObject(held);
+      expect(bay.delegate({ ...change, delegations: [...change.delegations, { commodoreId: "tern", request: "Help" }] })).toMatchObject(held);
+      // 같은 상대에게 갈 말이 승인을 기다리면 앞질러 나가지 않는다.
+      expect(bay.delegate(change)).toMatchObject(held);
+    });
+    expect(bay.sent.map(({ to, text }) => [to, text])).toEqual([["gull", "Center the tabs"], ["gull", "Keep the tabs left"]]);
+    for (const { id } of bay.state().approvals!) await bay.post("approval", { id, approve: false });
+
+    // 사람 말로 시작하지 않은 턴과 끝난 일은 면제하지 않는다.
+    expect(bay.delegate(change)).toMatchObject({ status: "awaiting_approval" });
+    await bay.post("approval", { id: last(bay.state().approvals!).id, approve: false });
+    for (const { id } of [...bay.sent]) bay.report(id, "completed");
+    await bay.host.runtime.waitForIdle();
+    await bay.say("And make them bold", () => { expect(bay.delegate(change)).toMatchObject({ status: "awaiting_approval" }); });
+    expect(bay.sent).toHaveLength(2);
+  });
+
+  it("keeps a steered delegation in its Theater and asks before it reaches a newcomer to the TaskForce", async () => {
+    const theaters = [{ theaterId: "first", label: "First" }, { theaterId: "second", label: "Second" }];
+    const members = [{ commodoreId: "gull", label: "Gull" }];
+    const bay = harbor(undefined, {
+      listCommodores: () => [{ commodoreId: "gull", label: "Gull", phase: "idle", acceptsMessage: true, openAsks: [], theaters }],
+      listTaskforces: () => [{ taskforceId: "room", name: "Room", topic: "", members, chainPaused: false, judging: [], lastSeq: 0 }] as never,
+      dispatchToTaskforce: () => ({ taskforceId: "room", taskforceName: "Room", memberIds: members.map((row) => row.commodoreId), seq: 1, at: 1 }) as never,
+      readTaskforce: () => ({
+        taskforceId: "room", name: "Room", topic: "", judging: [], chain: null, lastSeq: 1, entries: [],
+        members: members.map((row) => ({ ...row, inRoom: true, phase: "turn", acceptsMessage: true, readSeq: 0 })),
+      }) as never,
+    });
+    await bay.settle();
+    await bay.post("command", { mode: "full" });
+    await bay.say("Start", () => { bay.delegate({ task, delegations: [{ commodoreId: "gull", theaterId: "second", request: "A" }, { taskforceId: "room", request: "B" }] }); });
+    await bay.post("command", { mode: "ask" });
+    const id = bay.host.store.listTasks()[0]!.id;
+    await bay.say("Change both", () => {
+      bay.delegate({ task: { id }, delegations: [{ commodoreId: "gull", request: "A2" }, { taskforceId: "room", request: "B2" }] });
+      expect(bay.host.store.listDelegations().find((row) => row.request === "A2")).toMatchObject({ theaterId: "second" });
+      members.push({ commodoreId: "tern", label: "Tern" });
+      expect(bay.delegate({ task: { id }, delegations: [{ taskforceId: "room", request: "B3" }] })).toMatchObject({ status: "awaiting_approval" });
+    });
+    expect(bay.host.store.listDelegations().map((row) => row.request).sort()).toEqual(["A", "A2", "B", "B2"]);
+  });
+
   it("re-sends a failed delegation verbatim only when the person spoke after it failed", async () => {
     const bay = harbor();
     await bay.settle();
