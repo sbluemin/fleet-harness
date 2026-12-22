@@ -20,7 +20,10 @@ internal data class AttentionRow(
   val badgeLabel: String? = null,
   val isReview: Boolean = false,
   val browserHandoff: Boolean = false,
-)
+) {
+  val browserSpaceId: String?
+    get() = if (browserHandoff) id.removePrefix("browser:").takeIf(String::isNotBlank) else null
+}
 
 internal data class AttentionScope(val consoleId: String, val accountKey: String, val sessionKey: String)
 

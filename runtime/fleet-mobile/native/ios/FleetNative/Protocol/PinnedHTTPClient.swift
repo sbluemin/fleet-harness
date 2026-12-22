@@ -284,9 +284,10 @@ final class PinnedHTTPClient: @unchecked Sendable {
   }
 
   func remoteControlRead(endpoint: ConsoleEndpoint, route: RemoteControlReadRoute,
+                         includePresence: Bool = false,
                          request: RequestLifetime) async throws -> ConsoleJSONResponse {
     let response = try await performRequest(endpoint: endpoint, method: "GET", path: route.rawValue,
-      includeOrigin: true, body: nil, request: request)
+      includeOrigin: true, body: nil, includePresence: includePresence, request: request)
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
@@ -300,6 +301,41 @@ final class PinnedHTTPClient: @unchecked Sendable {
       request: request)
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
     return try Self.screenShareFrame(from: response)
+  }
+
+  /// Stops one active computer-use operator on the host. Full-access only; never falls back to global stop.
+  func stopComputerOperator(endpoint: ConsoleEndpoint, operatorId: String,
+                            request: RequestLifetime) async throws -> StopOperatorResult {
+    let body = try Self.stopOperatorBody(id: operatorId)
+    let response = try await performRequest(endpoint: endpoint, method: "POST",
+      path: "/api/v1/computer-use/stop-operator", includeOrigin: true, body: body,
+      includePresence: true, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return Self.stopOperatorResult(from: response)
+  }
+
+  /// One JPEG frame of an agent's browser tab. Memory-only: raw socket has no URLCache and never touches disk.
+  func browserPreviewFrame(endpoint: ConsoleEndpoint, spaceId: String, participantId: String, tabId: String,
+                           request: RequestLifetime) async throws -> BrowserPreviewFrameResult {
+    guard let path = Self.browserPreviewPath(spaceId: spaceId, participantId: participantId, tabId: tabId) else {
+      throw ConsoleClientError.invalidRequest
+    }
+    let response = try await performRequest(endpoint: endpoint, method: "GET", path: path, includeOrigin: true, body: nil,
+      accept: "image/jpeg", maxBodyBytes: Self.maxBrowserPreviewBytes, timeoutSeconds: Self.browserPreviewTimeoutSeconds,
+      includePresence: true, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return try Self.browserPreviewFrame(from: response)
+  }
+
+  /// Requests +2m handoff wait extension. HTTP 200 alone is only accepted; confirmation waits for WS `browser:state`.
+  func extendBrowserHandoff(endpoint: ConsoleEndpoint, spaceId: String, extendMs: Int,
+                            request: RequestLifetime) async throws -> BrowserHandoffExtendResult {
+    let body = try Self.browserHandoffExtendBody(spaceId: spaceId, extendMs: extendMs)
+    let response = try await performRequest(endpoint: endpoint, method: "POST",
+      path: "/api/v1/browser/objectives/global/control", includeOrigin: true, body: body,
+      includePresence: true, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return Self.browserHandoffExtendResult(from: response)
   }
 
   func agentRead(endpoint: ConsoleEndpoint, route: AgentReadRoute, request: RequestLifetime) async throws -> ConsoleJSONResponse {
@@ -761,6 +797,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
     clientSendId: UUID? = nil,
     maxBodyBytes: Int = PinnedHTTPClient.maxBodyBytes,
     timeoutSeconds: TimeInterval = PinnedHTTPClient.timeoutSeconds,
+    includePresence: Bool = false,
     request: RequestLifetime = RequestLifetime()
   ) async throws -> HTTPResponseData {
     let detach = lifetime.register { request.cancel() }
@@ -768,13 +805,15 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return try await withTaskCancellationHandler {
       try await send(endpoint: endpoint, method: method, path: path, includeOrigin: includeOrigin,
                      body: body, contentType: contentType, accept: accept, clientSendId: clientSendId,
-                     maxBodyBytes: maxBodyBytes, timeoutSeconds: timeoutSeconds, request: request)
+                     maxBodyBytes: maxBodyBytes, timeoutSeconds: timeoutSeconds, includePresence: includePresence,
+                     request: request)
     } onCancel: { request.cancel() }
   }
 
   private func send(endpoint: ConsoleEndpoint, method: String, path: String, includeOrigin: Bool,
                     body: Data?, contentType: String, accept: String, clientSendId: UUID?,
-                    maxBodyBytes: Int, timeoutSeconds: TimeInterval, request: RequestLifetime) async throws -> HTTPResponseData {
+                    maxBodyBytes: Int, timeoutSeconds: TimeInterval, includePresence: Bool,
+                    request: RequestLifetime) async throws -> HTTPResponseData {
     try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async { [cookieStore] in
         do {
@@ -790,6 +829,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
             clientSendId: clientSendId,
             maxBodyBytes: maxBodyBytes,
             timeoutSeconds: timeoutSeconds,
+            includePresence: includePresence,
             request: request
           )
           continuation.resume(returning: result)
@@ -816,6 +856,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
     clientSendId: UUID? = nil,
     maxBodyBytes: Int = PinnedHTTPClient.maxBodyBytes,
     timeoutSeconds: TimeInterval = PinnedHTTPClient.timeoutSeconds,
+    includePresence: Bool = false,
     request: RequestLifetime = RequestLifetime()
   ) throws -> HTTPResponseData {
     guard request.isValid, endpoint.origin == "https://\(endpoint.authority)",
@@ -830,7 +871,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
     let requestData = encodeRequest(endpoint: endpoint, method: method, path: path, includeOrigin: includeOrigin,
                                     body: body, contentType: contentType, accept: accept, cookieStore: cookieStore,
-                                    clientSendId: clientSendId)
+                                    clientSendId: clientSendId, includePresence: includePresence)
     guard request.isValid else { throw CancellationError() }
     try socket.writeAll(requestData)
     let rawResponse = try socket.readUntilEOF(maxBytes: maxHeaderBytes + maxBodyBytes)
@@ -856,14 +897,17 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
   static func encodeRequest(endpoint: ConsoleEndpoint, method: String, path: String, includeOrigin: Bool,
                             body: Data?, contentType: String, accept: String, cookieStore: FleetCookieStore,
-                            clientSendId: UUID?) -> Data {
+                            clientSendId: UUID?, includePresence: Bool = false) -> Data {
     var headerLines: [String] = [
       "\(method) \(path) HTTP/1.1",
       "Host: \(endpoint.authority)",
       "Accept: \(accept)",
     ]
-    if method == "POST", path == ConsoleRoute.eventsTicket.rawValue {
+    let isEventsTicket = method == "POST" && path == ConsoleRoute.eventsTicket.rawValue
+    if includePresence || isEventsTicket {
       headerLines.append("X-Fleet-Presence: 1/ios")
+    }
+    if isEventsTicket {
       headerLines.append("X-Fleet-Objective-Handoff: 1")
     }
     if let clientSendId {

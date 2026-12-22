@@ -127,6 +127,15 @@ private struct ObjectiveList: Decodable {
     let personHolds: [Hold]?
     let missions: [Mission]?
 
+    func remoteControlBoard(for owner: CommodoreSummary) -> RemoteControlNames.Board? {
+      guard removed == nil, archived != true,
+            commodoreId == nil || commodoreId == owner.id else { return nil }
+      let roles = Dictionary(grouping: members ?? [], by: \.id).compactMapValues { participants in
+        participants.count == 1 ? participants[0].role : nil
+      }
+      return RemoteControlNames.Board(id: id, commodoreId: owner.id, title: title, roles: roles)
+    }
+
     func active(for owner: CommodoreSummary) -> MobileHomeActiveObjective? {
       guard removed == nil, recorded != false, archived != true,
             commodoreId == nil || commodoreId == owner.id else { return nil }
@@ -179,6 +188,7 @@ final class MobileHomeObjectivesStore: ObservableObject {
   }
 
   @Published private(set) var state: State = .loading
+  @Published private(set) var remoteControlBoards: [RemoteControlNames.Board] = []
   @Published private(set) var partialError: String?
   private let maxConcurrency: Int
   private var generation: UInt64 = 0
@@ -234,6 +244,10 @@ final class MobileHomeObjectivesStore: ObservableObject {
 
   /// Immediately removes a hidden/removed objective from Home chips and split rows.
   func removeHidden(commodoreId: String, objectiveId: String) {
+    let filteredBoards = remoteControlBoards.filter { !($0.commodoreId == commodoreId && $0.id == objectiveId) }
+    if filteredBoards.count != remoteControlBoards.count {
+      remoteControlBoards = filteredBoards
+    }
     guard case .loaded(let items) = state else { return }
     let filtered = items.filter { !($0.commodoreId == commodoreId && $0.id == objectiveId) }
     if filtered.count != items.count {
@@ -243,6 +257,10 @@ final class MobileHomeObjectivesStore: ObservableObject {
 
   /// Immediately removes all active objectives for a removed commodore.
   func removeCommodore(_ commodoreId: String) {
+    let filteredBoards = remoteControlBoards.filter { $0.commodoreId != commodoreId }
+    if filteredBoards.count != remoteControlBoards.count {
+      remoteControlBoards = filteredBoards
+    }
     guard case .loaded(let items) = state else { return }
     let filtered = items.filter { $0.commodoreId != commodoreId }
     if filtered.count != items.count {
@@ -357,17 +375,20 @@ final class MobileHomeObjectivesStore: ObservableObject {
     partialError = nil
     guard session.isValid, session.accessGrade == .full else {
       state = .unavailable
+      remoteControlBoards = []
       return
     }
     state = .loading
     guard !isRosterRefreshing else { return }
     if let rosterError {
       state = .failed(rosterError)
+      remoteControlBoards = []
       return
     }
     var seen = Set<String>()
     var owners = commodores.filter { seen.insert($0.id).inserted }.makeIterator()
     var items = [String: MobileHomeActiveObjective]()
+    var allBoards = [String: RemoteControlNames.Board]()
     var failures = 0
     var denied = false
     await withTaskGroup(of: OwnerResult.self) { group in
@@ -381,8 +402,9 @@ final class MobileHomeObjectivesStore: ObservableObject {
           return
         }
         switch result {
-        case .loaded(let rows):
+        case .loaded(let rows, let boards):
           for item in rows { items[item.id] = item }
+          for board in boards { allBoards[board.id] = board }
         case .failed: failures += 1
         case .denied:
           denied = true
@@ -397,8 +419,10 @@ final class MobileHomeObjectivesStore: ObservableObject {
     guard !Task.isCancelled, generation == attempt, session.isValid else { return }
     if denied {
       state = .unavailable
-    } else if failures > 0 && items.isEmpty {
+      remoteControlBoards = []
+    } else if failures > 0 && items.isEmpty && allBoards.isEmpty {
       state = .failed(FleetAppLanguage.isKorean ? "진행 중인 목표를 불러오지 못했습니다." : "Could not load active objectives.")
+      remoteControlBoards = []
     } else {
       if failures > 0 {
         partialError = FleetAppLanguage.isKorean
@@ -409,13 +433,14 @@ final class MobileHomeObjectivesStore: ObservableObject {
       // until the same login publishes a successful replacement.
       let waiting = feedSessionKey == session.sessionKey ? waitingSessions : []
       let loaded = items.values.map { $0.withWaitingSessions(waiting) }.sorted(by: MobileHomeActiveObjective.sortOrder)
+      remoteControlBoards = Array(allBoards.values)
       state = .loaded(loaded)
       watchActivity(loaded, session: session)
     }
   }
 
   private enum OwnerResult: Sendable {
-    case loaded([MobileHomeActiveObjective])
+    case loaded([MobileHomeActiveObjective], [RemoteControlNames.Board])
     case failed, denied
   }
 
@@ -428,7 +453,10 @@ final class MobileHomeObjectivesStore: ObservableObject {
       if response.status == 403 { return .denied }
       guard response.status == 200 else { return .failed }
       let list = try JSONDecoder().decode(ObjectiveList.self, from: response.body)
-      return .loaded(list.objectives.compactMap { $0.active(for: owner) })
+      return .loaded(
+        list.objectives.compactMap { $0.active(for: owner) },
+        list.objectives.compactMap { $0.remoteControlBoard(for: owner) }
+      )
     } catch ConsoleClientError.monitoringAccessDenied {
       return .denied
     } catch {

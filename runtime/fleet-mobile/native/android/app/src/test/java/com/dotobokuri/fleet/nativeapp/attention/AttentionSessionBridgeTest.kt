@@ -286,7 +286,7 @@ class AttentionSessionBridgeTest {
       assertTrue(targets.last().minimized)
       val board = HomeActiveObjectiveItem("obj-1", "owner-1", "Owner", "Build", HomeObjectiveTone.RUNNING,
         null, 1, memberRoles = mapOf("member" to "Designer"))
-      val directory = ComputerDirectory(emptyList(), listOf(board))
+      val directory = ComputerDirectory(emptyList(), listOf(board.toBoard()))
       val use = RemoteFeed.USE.decode(JSONObject("""{"computer":["obj-1"],"computerActor":"member"}"""), true)!!
       assertEquals("Designer · Build", use.users(directory).single().name)
       assertNull(use.users(ComputerDirectory(emptyList(), emptyList())).single().name)

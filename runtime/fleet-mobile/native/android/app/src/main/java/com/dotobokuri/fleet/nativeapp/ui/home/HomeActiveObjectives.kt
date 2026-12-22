@@ -38,6 +38,15 @@ enum class HomeActiveObjectivesErrorReason {
 }
 
 @Immutable
+data class HomeObjectiveBoard(
+  val id: String,
+  val commodoreId: String,
+  val commodoreName: String,
+  val title: String,
+  val memberRoles: Map<String, String> = emptyMap(),
+)
+
+@Immutable
 data class HomeActiveObjectiveItem(
   val id: String,
   val commodoreId: String,
@@ -64,6 +73,14 @@ data class HomeActiveObjectiveItem(
   fun withWaitingSessions(ids: Set<String>) = copy(
     waitingParticipant = if (id in ids) id else memberRoles.keys.filter { it in ids }.minOrNull(),
   )
+
+  fun toBoard(): HomeObjectiveBoard = HomeObjectiveBoard(
+    id = id,
+    commodoreId = commodoreId,
+    commodoreName = commodoreName,
+    title = title,
+    memberRoles = memberRoles,
+  )
 }
 
 sealed interface HomeActiveObjectivesState {
@@ -73,6 +90,7 @@ sealed interface HomeActiveObjectivesState {
     val items: List<HomeActiveObjectiveItem>,
     val hasPartialFailure: Boolean = false,
     val sessionsReady: Boolean = true,
+    val remoteControlBoards: List<HomeObjectiveBoard> = items.map { it.toBoard() },
   ) : HomeActiveObjectivesState
   data class Error(val reason: HomeActiveObjectivesErrorReason) : HomeActiveObjectivesState
 }
@@ -87,6 +105,11 @@ internal object HomeActiveObjectivesCodec {
       .toString()
       .toByteArray(Charsets.UTF_8)
 
+  data class DecodedObjectives(
+    val active: List<HomeActiveObjectiveItem>,
+    val remoteControlBoards: List<HomeObjectiveBoard>,
+  )
+
   /**
    * Matches `mobile-home.tsx` `allActiveChips` + `clusters.ts` `objectiveSidebarRow` +
    * `commander-sort.ts` `isNotStartedRow`: excludes removed, archived, settled done, and
@@ -97,7 +120,17 @@ internal object HomeActiveObjectivesCodec {
     body: ByteArray,
     commodoreId: String,
     commodoreName: String,
-  ): List<HomeActiveObjectiveItem> {
+  ): List<HomeActiveObjectiveItem> = decodeAll(body, commodoreId, commodoreName).active
+
+  /**
+   * Decodes both active Home objectives and all non-removed, non-archived board metadata
+   * (including unrecorded, unstarted, and completed objectives) for remote-control name resolution.
+   */
+  fun decodeAll(
+    body: ByteArray,
+    commodoreId: String,
+    commodoreName: String,
+  ): DecodedObjectives {
     val root = try {
       JSONObject(body.toString(Charsets.UTF_8))
     } catch (e: Exception) {
@@ -107,6 +140,7 @@ internal object HomeActiveObjectivesCodec {
       ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
 
     val out = ArrayList<HomeActiveObjectiveItem>(objectives.length())
+    val boards = ArrayList<HomeObjectiveBoard>(objectives.length())
     for (i in 0 until objectives.length()) {
       val obj = objectives.optJSONObject(i) ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
       val id = obj.optString("id").trim()
@@ -115,8 +149,20 @@ internal object HomeActiveObjectivesCodec {
         throw FleetException(FleetErrorCode.INVALID_RESPONSE)
       }
       if (!obj.isNull("commodoreId") && obj.optString("commodoreId") != commodoreId) continue
-      if (!obj.isNull("removed") || obj.optBoolean("archived", false) ||
-        !obj.optBoolean("recorded", true)) continue
+      if (!obj.isNull("removed") || obj.optBoolean("archived", false)) continue
+
+      val memberRoles = participantRoles(obj.optJSONArray("members"))
+      boards.add(
+        HomeObjectiveBoard(
+          id = id,
+          commodoreId = commodoreId,
+          commodoreName = commodoreName,
+          title = title,
+          memberRoles = memberRoles,
+        ),
+      )
+
+      if (!obj.optBoolean("recorded", true)) continue
 
       val done = !obj.isNull("done")
       val awaitingReview = !done && obj.optBoolean("awaitingReview", false)
@@ -158,7 +204,7 @@ internal object HomeActiveObjectivesCodec {
           tone = tone,
           progressLabel = progressLabel,
           activityAt = activityAt,
-          memberRoles = participantRoles(obj.optJSONArray("members")),
+          memberRoles = memberRoles,
           needsReview = awaitingReview || hasPersonHold,
           reviewKind = reviewKind,
           reviewReason = reviewReason,
@@ -168,7 +214,7 @@ internal object HomeActiveObjectivesCodec {
         ),
       )
     }
-    return sort(out)
+    return DecodedObjectives(active = sort(out), remoteControlBoards = boards)
   }
 
   fun sort(items: List<HomeActiveObjectiveItem>): List<HomeActiveObjectiveItem> =
@@ -290,6 +336,7 @@ internal class HomeActiveObjectivesLoader(private val maxConcurrency: Int = 3) {
 
     val job = scope.launch(Dispatchers.Default) {
       val rows = mutableListOf<HomeActiveObjectiveItem>()
+      val boards = mutableListOf<HomeObjectiveBoard>()
       var failures = 0
       for (batch in commodores.distinctBy { it.id }.chunked(maxConcurrency.coerceAtLeast(1))) {
         ensureActive()
@@ -299,7 +346,10 @@ internal class HomeActiveObjectivesLoader(private val maxConcurrency: Int = 3) {
         }
         for (result in results) {
           when (result) {
-            is HomeActiveObjectivesState.Ready -> rows.addAll(result.items)
+            is HomeActiveObjectivesState.Ready -> {
+              rows.addAll(result.items)
+              boards.addAll(result.remoteControlBoards)
+            }
             HomeActiveObjectivesState.Unavailable -> {
               publish(session, result)
               return@launch
@@ -308,12 +358,13 @@ internal class HomeActiveObjectivesLoader(private val maxConcurrency: Int = 3) {
           }
         }
       }
-      val next = if (rows.isEmpty() && failures > 0) {
+      val next = if (rows.isEmpty() && boards.isEmpty() && failures > 0) {
         HomeActiveObjectivesState.Error(HomeActiveObjectivesErrorReason.LOAD_FAILED)
       } else {
         HomeActiveObjectivesState.Ready(
           items = HomeActiveObjectivesCodec.sort(rows.distinctBy { it.id }),
           hasPartialFailure = failures > 0,
+          remoteControlBoards = boards.distinctBy { it.commodoreId to it.id },
         )
       }
       publish(session, next)
@@ -344,7 +395,13 @@ internal class HomeActiveObjectivesLoader(private val maxConcurrency: Int = 3) {
       val body = HomeActiveObjectivesCodec.encodeRequest(owner.id)
       val response = fetcher?.invoke(owner.id, body) ?: session.post(ConsoleRoute.OBJECTIVES_STATE, body)
       when (response.status) {
-        200 -> HomeActiveObjectivesState.Ready(HomeActiveObjectivesCodec.decode(response.body, owner.id, owner.name))
+        200 -> {
+          val decoded = HomeActiveObjectivesCodec.decodeAll(response.body, owner.id, owner.name)
+          HomeActiveObjectivesState.Ready(
+            items = decoded.active,
+            remoteControlBoards = decoded.remoteControlBoards,
+          )
+        }
         403 -> HomeActiveObjectivesState.Unavailable
         else -> HomeActiveObjectivesState.Error(HomeActiveObjectivesErrorReason.LOAD_FAILED)
       }

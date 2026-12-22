@@ -66,6 +66,10 @@ android {
 
   testOptions {
     unitTests.isReturnDefaultValues = true
+    unitTests.all {
+      // Desktop JVM HttpURLConnection strips Origin unless enabled; Android allows Origin natively.
+      it.systemProperty("sun.net.http.allowRestrictedHeaders", "true")
+    }
   }
 
   packaging {

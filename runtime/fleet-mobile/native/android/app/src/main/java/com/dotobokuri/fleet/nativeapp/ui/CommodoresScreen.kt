@@ -45,6 +45,8 @@ import androidx.lifecycle.compose.currentStateAsState
 import com.dotobokuri.fleet.nativeapp.remote.ComputerDirectory
 import com.dotobokuri.fleet.nativeapp.remote.LocalComputerDirectory
 import com.dotobokuri.fleet.nativeapp.remote.LocalComputerUsers
+import com.dotobokuri.fleet.nativeapp.remote.LocalRemoteActions
+import com.dotobokuri.fleet.nativeapp.remote.RemoteActionsController
 import com.dotobokuri.fleet.nativeapp.remote.RemoteState
 import com.dotobokuri.fleet.nativeapp.attention.AttentionAccessGrade
 import com.dotobokuri.fleet.nativeapp.attention.AttentionApprovalPanel
@@ -253,6 +255,9 @@ private fun ConnectedHome(
   val foreground = lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED && LocalWindowInfo.current.isWindowFocused
   var boardSnapshot by remember(session.sessionKey) { mutableStateOf<HomeActiveObjectivesState.Ready?>(null) }
   val activeObjectives = boardSnapshot?.items.orEmpty()
+  val remoteControlBoards = boardSnapshot?.remoteControlBoards.orEmpty().ifEmpty {
+    activeObjectives.map { it.toBoard() }
+  }
   DisposableEffect(session, foreground, state.managerVisible) {
     val release = if (state.isReadOnly && foreground && !state.managerVisible) session.monitorRemoteState() else null
     onDispose { release?.invoke() }
@@ -265,8 +270,18 @@ private fun ConnectedHome(
     delay((deadline - System.currentTimeMillis()).coerceAtLeast(0))
     session.remoteState.expireHandoffs(System.currentTimeMillis())
   }
-  val directory = remember(state.commodores, activeObjectives) { ComputerDirectory(state.commodores, activeObjectives) }
+  val directory = remember(state.commodores, remoteControlBoards) {
+    ComputerDirectory(state.commodores, remoteControlBoards)
+  }
   val users = remember(remote, directory) { remote.users(directory) }
+  val remoteActions = remember(session) { RemoteActionsController(session) }
+  DisposableEffect(session, remoteActions) {
+    val detach = session.onInvalidate { remoteActions.dispose() }
+    onDispose {
+      detach()
+      remoteActions.dispose()
+    }
+  }
   val handoffStack = remember(session) { ObjectiveHandoffStack() }
   val handoff = handoffStack.top
   val responses = remember(login, currentStore) { AttentionResponses() }
@@ -930,11 +945,18 @@ private fun ConnectedHome(
     return true
   }
 
+  val fullRemoteActions = remoteActions.takeIf {
+    session.isValid && session.accessGrade == com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry.ACCESS_FULL &&
+      !state.isReadOnly && !state.managerVisible &&
+      state.rosterValidation.phase == RosterValidationPhase.VERIFIED
+  }
+
   CompositionLocalProvider(
     com.dotobokuri.fleet.nativeapp.admiral.LocalAdmiral provides
       com.dotobokuri.fleet.nativeapp.admiral.rememberAdmiral(session, vm::bindAdmiral),
     LocalComputerDirectory provides directory,
     LocalComputerUsers provides users,
+    LocalRemoteActions provides fullRemoteActions,
     LocalAttentionUiBridge provides attentionBridge.takeIf { projection != null && !it.readOnly },
     LocalCommodoreSessionEntries provides sessionEntries.takeIf { !state.isReadOnly },
   ) {

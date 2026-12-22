@@ -207,7 +207,9 @@ private fun homeObjectives(
     when (val loaded = current) {
       is HomeActiveObjectivesState.Ready -> {
         previous = loaded
-        hidden = hidden.intersect(loaded.items.map { it.commodoreId to it.id }.toSet())
+        val present = (loaded.items.map { it.commodoreId to it.id } +
+          loaded.remoteControlBoards.map { it.commodoreId to it.id }).toSet()
+        hidden = hidden.intersect(present)
       }
       HomeActiveObjectivesState.Loading -> Unit
       else -> previous = null
@@ -216,6 +218,7 @@ private fun homeObjectives(
   val display = if (current == HomeActiveObjectivesState.Loading) previous ?: current else current
   if (display !is HomeActiveObjectivesState.Ready || !session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL) return display
   val boards = display.items.filterNot { (it.commodoreId to it.id) in hidden }
+  val visibleRemoteBoards = display.remoteControlBoards.filterNot { (it.commodoreId to it.id) in hidden }
   val ids = remember(boards) { boards.flatMap { it.memberRoles.keys + it.id }.toSet() }
   var waiting by remember(loader, ids) { mutableStateOf<Set<String>?>(null) }
   var activityRevision by remember(loader, ids) { mutableIntStateOf(0) }
@@ -237,10 +240,11 @@ private fun homeObjectives(
       waiting = sessions.filter { it.chatActive && it.attentionPending && it.sessionId in ids }.map { it.sessionId }.toSet()
     }
   }
-  return remember(display, boards, waiting) {
+  return remember(display, boards, visibleRemoteBoards, waiting) {
     display.copy(
       items = HomeActiveObjectivesCodec.sort(boards.map { it.withWaitingSessions(waiting.orEmpty()) }),
       sessionsReady = waiting != null || ids.isEmpty(),
+      remoteControlBoards = visibleRemoteBoards,
     )
   }
 }

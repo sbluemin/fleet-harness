@@ -117,6 +117,12 @@ final class HomeObjectivesTests: XCTestCase {
       items.map(\.id),
       ["obj-review", "obj-fresh-person-hold", "obj-idle-session-started", "obj-stopped-session"]
     )
+    // Remote-control name resolution retains unstarted/done non-removed, non-archived boards too.
+    let rcBoardIds = Set(store.remoteControlBoards.map(\.id))
+    XCTAssertTrue(rcBoardIds.contains("obj-fresh-unstarted"))
+    XCTAssertTrue(rcBoardIds.contains("obj-done"))
+    XCTAssertFalse(rcBoardIds.contains("obj-removed"))
+    XCTAssertFalse(rcBoardIds.contains("obj-archived"))
     guard items.count == 4 else { return }
     XCTAssertEqual(items[0].tone, .awaiting)
     XCTAssertEqual(items[0].commodoreName, "모바일")

@@ -567,10 +567,26 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   }
 
   /// Named only while this login is live, so an ended session never claims that the computer is in use.
+  private var remoteControlNames: RemoteControlNames {
+    let boards = homeObjectivesStore.remoteControlBoards.isEmpty
+      ? loadedHomeObjectives.map(\.remoteControlBoard)
+      : homeObjectivesStore.remoteControlBoards
+    return RemoteControlNames(commodores: commodores, boards: boards)
+  }
+
   private var computerUsers: [String]? {
     let use = session.remoteControl.computerUse
     guard use.isActive, isScopeAligned, session.isValid else { return nil }
-    return RemoteControlNames(commodores: commodores, boards: loadedHomeObjectives.map(\.remoteControlBoard)).users(of: use)
+    return remoteControlNames.users(of: use)
+  }
+
+  private var remoteControlContext: RemoteControlViewContext? {
+    guard isScopeAligned, session.isValid else { return nil }
+    return RemoteControlViewContext(
+      store: session.remoteControl,
+      names: remoteControlNames,
+      isFullAccess: session.accessGrade == .full
+    )
   }
 
   private struct MonitoringRefresh: Equatable {
@@ -1059,6 +1075,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
     .environment(\.attentionCounts, attentionProjection.counts)
     .environment(\.computerUsers, computerUsers)
+    .environment(\.remoteControlContext, remoteControlContext)
     .background(MobileHomePalette.canvas.ignoresSafeArea())
     .background {
       // Captures pre-keyboard safe area so IME presentation never collapses split mode.

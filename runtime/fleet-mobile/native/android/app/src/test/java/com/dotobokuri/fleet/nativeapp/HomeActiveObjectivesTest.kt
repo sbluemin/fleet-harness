@@ -14,6 +14,9 @@ import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.data.JoinResult
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
+import com.dotobokuri.fleet.nativeapp.remote.ComputerDirectory
+import com.dotobokuri.fleet.nativeapp.remote.RemoteFeed
+import com.dotobokuri.fleet.nativeapp.remote.decode
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectivesCodec
 import com.dotobokuri.fleet.nativeapp.ui.home.prioritizeHomeObjectiveChips
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectivesLoader
@@ -113,6 +116,8 @@ class HomeActiveObjectivesTest {
         .put(JSONObject("""{"id":"rem-1","title":"정리됨","removed":{"at":100},"commander":{"started":true}}"""))
         // Excluded: archived
         .put(JSONObject("""{"id":"arc-1","title":"보관됨","archived":true,"commander":{"started":true}}"""))
+        // Excluded from active chips: unrecorded & unstarted, but retained for remote-control name resolution
+        .put(JSONObject("""{"id":"unrecorded-op","title":"Operator A","recorded":false,"commander":{"started":false},"commenced":false}"""))
         // Excluded: not started (fresh without person hold)
         .put(JSONObject("""{"id":"fresh-skip","title":"미착수","commander":{"started":false},"commenced":false}"""))
         // Included: commander started even while commodore is idle
@@ -156,8 +161,25 @@ class HomeActiveObjectivesTest {
         ),
     ).toString().toByteArray(Charsets.UTF_8)
 
-    val items = HomeActiveObjectivesCodec.decode(payload, commodoreId = "cm-1", commodoreName = "모바일")
+    val decoded = HomeActiveObjectivesCodec.decodeAll(payload, commodoreId = "cm-1", commodoreName = "모바일")
+    val items = decoded.active
     assertEquals(listOf("await-hold", "run-1", "idle-started"), items.map { it.id })
+    // Remote-control board metadata retains unrecorded, unstarted, and completed boards while excluding removed/archived.
+    val rcBoardIds = decoded.remoteControlBoards.map { it.id }.toSet()
+    assertTrue("unrecorded-op" in rcBoardIds)
+    assertTrue("fresh-skip" in rcBoardIds)
+    assertTrue("done-1" in rcBoardIds)
+    assertTrue("rem-1" !in rcBoardIds)
+    assertTrue("arc-1" !in rcBoardIds)
+    val rcDirectory = ComputerDirectory(listOf(commodore("cm-1", "모바일")), decoded.remoteControlBoards)
+    val opState = RemoteFeed.USE.decode(
+      JSONObject("""{"computer":["unrecorded-op"],"computerOperators":[{"id":"op-1","objectiveId":"unrecorded-op","actor":"unrecorded-op"}]}"""),
+      streamed = true,
+    )!!
+    val resolvedOp = opState.users(rcDirectory).single()
+    assertEquals("Operator A", resolvedOp.name)
+    assertEquals("cm-1", resolvedOp.commodoreId)
+    assertEquals("op-1", resolvedOp.operatorId)
     assertEquals(HomeObjectiveTone.AWAITING, items[0].tone)
     assertEquals(null, items[0].progressLabel)
     assertEquals(HomeObjectiveTone.RUNNING, items[1].tone)
