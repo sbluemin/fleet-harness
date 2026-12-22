@@ -31,6 +31,7 @@ import { useAdmiralStyle } from "../admiral-state.js";
 import type { AdmiralLanguage } from "../i18n.js";
 import { createFleetSilhouetteCanvas, FLEET_GUN_ORIGINS, FLEET_SHIP_W, FLEET_SHIP_WL, shipLayerForKey } from "./fleet-art.js";
 import { createHarborScene, createTideOverlay, type HarborShipDraw } from "./harbor-scene.js";
+import { AdmiralComposerRing, type AdmiralComposerRingHandle } from "./admiral-composer-ring.js";
 import { createStageAudio } from "./stage-audio.js";
 import { stageText } from "./stage-copy.js";
 import {
@@ -89,6 +90,8 @@ export interface AdmiralStageProps {
   readonly previewShips?: readonly AdmiralPlanShip[] | null;
   readonly heardShipIds?: ReadonlySet<string> | null;
   readonly typing?: boolean;
+  readonly ringPulseKey?: number;
+  readonly ringPulseSend?: number;
   readonly composerSlot?: ReactNode;
   readonly onSelectOption?: (proposalId: string, option: AdmiralPlanOption) => void;
   readonly onHoverOption?: (option: AdmiralPlanOption | null) => void;
@@ -96,6 +99,7 @@ export interface AdmiralStageProps {
   readonly onUndo?: (moveId?: string) => void;
   readonly onLaunch?: () => Promise<boolean>;
   readonly onLeave?: () => void;
+  readonly onClosePlan?: () => void;
   readonly onLaunchComplete?: () => void;
   readonly onCreateCommodore?: () => void;
   readonly onHoldProgress?: (heat: number) => void;
@@ -258,6 +262,8 @@ export function AdmiralStage({
   previewShips,
   heardShipIds,
   typing = false,
+  ringPulseKey = 0,
+  ringPulseSend = 0,
   composerSlot,
   onSelectOption,
   onHoverOption,
@@ -265,6 +271,7 @@ export function AdmiralStage({
   onUndo,
   onLaunch,
   onLeave,
+  onClosePlan,
   onLaunchComplete,
   onCreateCommodore,
   onHoldProgress,
@@ -281,6 +288,8 @@ export function AdmiralStage({
   const starCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const tideCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const composerBoxRef = useRef<HTMLDivElement | null>(null);
+  const ringRef = useRef<AdmiralComposerRingHandle | null>(null);
   const sailBtnRef = useRef<HTMLButtonElement | null>(null);
   const shipDomMapRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const audioRef = useRef(createStageAudio());
@@ -495,6 +504,33 @@ export function AdmiralStage({
       sim.light.blazeTo = momentum > 1 ? 1 : 0;
     }
   }, [crewById, dawnOverride, layout.spots, plan.moves.length, plan.ships, skipEntry]);
+
+  // 입력·전송 펄스를 계기 링에 전달
+  useEffect(() => {
+    if (ringPulseKey > 0) ringRef.current?.pulseKey();
+  }, [ringPulseKey]);
+
+  useEffect(() => {
+    if (ringPulseSend > 0) ringRef.current?.pulseSend();
+  }, [ringPulseSend]);
+
+  // 사령관 의견 대기 중 주기적 발광 신호(모스)
+  useEffect(() => {
+    if (phase !== "talk" || !waiting?.consultingIds?.length) return;
+    const ids = waiting.consultingIds;
+    const fire = () => {
+      const sim = simRef.current;
+      if (sim.launching) return;
+      const target = plan.ships.find((s) => ids.includes(shipCrewId(s)));
+      if (target) {
+        sim.beams.push({ shipId: target.id, t: 0 });
+        ringRef.current?.pulseMorse();
+      }
+    };
+    fire();
+    const id = setInterval(fire, 3200);
+    return () => clearInterval(id);
+  }, [phase, plan.ships, waiting?.consultingIds]);
 
   // 대기/말하기/입력 중 제독 자세 반응
   useEffect(() => {
@@ -893,6 +929,7 @@ export function AdmiralStage({
         const btn = sailBtnRef.current;
         if (btn) btn.style.setProperty("--admiral-stage-hold", String(sim.held));
         setSailHot(sim.held > 0.55);
+        ringRef.current?.setHeat(sim.held);
         onHoldProgressRef.current?.(sim.held);
         L.rushTo = sim.held > 0.05 ? sim.held * 0.1 : 0;
         L.lift = Math.max(L.lift, -70 + sim.held * 66);
@@ -903,6 +940,7 @@ export function AdmiralStage({
         }
         if (sim.held === 0) {
           sim.drumAt = 0;
+          ringRef.current?.setHeat(0);
           onHoldProgressRef.current?.(0);
         }
         if (sim.held >= 1) {
@@ -910,6 +948,8 @@ export function AdmiralStage({
           sim.held = 0;
           sim.drumAt = 0;
           setSailHot(false);
+          ringRef.current?.setHeat(0);
+          ringRef.current?.pulseBlast();
           onHoldProgressRef.current?.(0);
           void startLaunchRef.current();
         }
@@ -1316,9 +1356,18 @@ export function AdmiralStage({
 
   const bubbleBaseBottom = Math.max(14, geom.height - geom.feet + 14);
   const twoMates = resolvedMateBubbles.length > 1;
+  const starBubbleLeft = geom.narrow ? 98 : Math.round(geom.homeX + 90 * geom.starK);
+  const mateBubbleRight = geom.narrow ? 82 : twoMates ? 270 : 168;
+  const bubbleCenterGap = twoMates ? 36 : 56;
   const bubbleWidth = geom.narrow
     ? Math.max(200, geom.width - 122)
-    : Math.min(372, Math.max(240, (geom.width - (twoMates ? 540 : 400)) / 2));
+    : Math.min(372, Math.max(200, Math.floor((geom.width - starBubbleLeft - mateBubbleRight - bubbleCenterGap) / 2)));
+
+  const ringProgress = clamp(0.18 + plan.ships.length * 0.12 + plan.moves.length * 0.08, 0.15, 0.95);
+  const ringWorking = Boolean(waiting || admiralSpeech?.streaming);
+  const ringScanning = waiting?.kind === "consulting";
+  const ringReady = plan.ships.length > 0 && phase === "talk";
+  const ringUserTurn = !ringWorking && phase === "talk" && Boolean(plan.proposal?.options.length || plan.ships.length > 0);
 
   const waitingText = waiting
     ? (waiting.label ?? stageText(
@@ -1551,7 +1600,7 @@ export function AdmiralStage({
             className="admiral-stage-say admiral-stage-say--star"
             style={{
               "--admiral-stage-bw": `${bubbleWidth}px`,
-              left: `${geom.narrow ? 98 : geom.homeX + 98 * geom.starK}px`,
+              left: `${starBubbleLeft}px`,
               bottom: `${bubbleBaseBottom}px`,
             } as CSSProperties}
           >
@@ -1602,7 +1651,7 @@ export function AdmiralStage({
               style={{
                 "--admiral-stage-bw": `${bubbleWidth}px`,
                 "--admiral-stage-who": toneToCssVar(crew.tone),
-                right: `${geom.narrow ? 82 : twoMates ? 286 : 176}px`,
+                right: `${mateBubbleRight}px`,
                 bottom: `${bubbleBaseBottom + (twoMates && idx === 0 ? 74 : idx === 1 ? -8 : 0)}px`,
               } as CSSProperties}
             >
@@ -1827,6 +1876,21 @@ export function AdmiralStage({
           ) : (
             <p>{stageText(language, "journalEmpty")}</p>
           )}
+          {onClosePlan ? (
+            <div className="admiral-stage-journal-foot">
+              <button
+                type="button"
+                className="admiral-stage-journal-close-plan"
+                data-testid="admiral-stage-close-plan"
+                onClick={() => {
+                  setJournalOpen(false);
+                  onClosePlan();
+                }}
+              >
+                {stageText(language, "closePlan")}
+              </button>
+            </div>
+          ) : null}
         </aside>
       ) : null}
 
@@ -1906,60 +1970,73 @@ export function AdmiralStage({
       <canvas ref={tideCanvasRef} className="admiral-stage-tide" aria-hidden="true" />
       <canvas ref={fxCanvasRef} className="admiral-stage-fx" aria-hidden="true" />
 
-      {/* 하단 독: 방금 한 말 + 빠른 답 + 입력창 슬롯 / 개시 단추 */}
+      {/* 하단 독: 방금 한 말 + 빠른 답 + 입력창 슬롯 + 개시 단추 */}
       <div className="admiral-stage-dock">
         {lastUserText ? (
           <p className="admiral-stage-mine"><span>{lastUserText}</span></p>
         ) : null}
-        {composerSlot ? (
-          composerSlot
-        ) : (
-          <div className="admiral-stage-composer">
-            {plan.proposal && plan.proposal.options.length > 0 ? (
-              <div className="admiral-stage-answers" role="group" aria-label={stageText(language, "answersAria")}>
-                {plan.proposal.options.map((opt, idx) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={`admiral-stage-answer-btn${idx === 0 ? " is-primary" : ""}`}
-                    onPointerEnter={() => onHoverOption?.(opt)}
-                    onFocus={() => onHoverOption?.(opt)}
-                    onPointerLeave={() => onHoverOption?.(null)}
-                    onBlur={() => onHoverOption?.(null)}
-                    onClick={() => onSelectOption?.(plan.proposal!.id, opt)}
-                  >
-                    <strong>{opt.label}</strong>
-                    {opt.detail ? (
-                      <small>{idx === 0 ? `${stageText(language, "recommendedPrefix")}${opt.detail}` : opt.detail}</small>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <div className="admiral-stage-line">
-              <div style={{ flex: 1 }} />
-              {plan.ships.length > 0 ? (
+        <div ref={composerBoxRef} className="admiral-stage-composer">
+          <AdmiralComposerRing
+            hostRef={composerBoxRef}
+            mode="plan"
+            working={ringWorking}
+            scanning={ringScanning}
+            ready={ringReady}
+            userTurn={ringUserTurn}
+            progress={ringProgress}
+            ringRef={ringRef}
+          />
+          {plan.proposal && plan.proposal.options.length > 0 ? (
+            <div className="admiral-stage-answers" role="group" aria-label={stageText(language, "answersAria")}>
+              {plan.proposal.options.map((opt, idx) => (
                 <button
-                  ref={sailBtnRef}
+                  key={opt.id}
                   type="button"
-                  className="admiral-stage-sail"
-                  data-hot={sailHot ? "true" : undefined}
-                  title={stageText(language, isReducedMotionPreferred() ? "sailTitleCalm" : "sailTitle")}
-                  onPointerDown={handleSailPointerDown}
-                  onPointerUp={() => setPress(false)}
-                  onPointerCancel={() => setPress(false)}
-                  onKeyDown={handleSailKeyDown}
-                  onKeyUp={() => setPress(false)}
-                  onBlur={() => setPress(false)}
-                  onClick={handleSailClick}
+                  className={`admiral-stage-answer-btn${idx === 0 ? " is-primary" : ""}`}
+                  data-testid={`admiral-stage-option-${opt.id}`}
+                  onPointerEnter={() => onHoverOption?.(opt)}
+                  onFocus={() => onHoverOption?.(opt)}
+                  onPointerLeave={() => onHoverOption?.(null)}
+                  onBlur={() => onHoverOption?.(null)}
+                  onClick={() => {
+                    onHoverOption?.(null);
+                    onSelectOption?.(plan.proposal!.id, opt);
+                  }}
                 >
-                  <span className="admiral-stage-sail-fill" />
-                  <span className="admiral-stage-sail-txt">{sailLabel ?? stageText(language, "sailLabel")}</span>
+                  <strong>{opt.label}</strong>
+                  {opt.detail ? (
+                    <small>{idx === 0 ? `${stageText(language, "recommendedPrefix")}${opt.detail}` : opt.detail}</small>
+                  ) : null}
                 </button>
-              ) : null}
+              ))}
             </div>
+          ) : null}
+          <div className="admiral-stage-line">
+            <div className="admiral-stage-composer-slot">
+              {composerSlot ?? <div style={{ flex: 1 }} />}
+            </div>
+            {plan.ships.length > 0 ? (
+              <button
+                ref={sailBtnRef}
+                type="button"
+                className="admiral-stage-sail"
+                data-hot={sailHot ? "true" : undefined}
+                data-testid="admiral-stage-sail-btn"
+                title={stageText(language, isReducedMotionPreferred() ? "sailTitleCalm" : "sailTitle")}
+                onPointerDown={handleSailPointerDown}
+                onPointerUp={() => setPress(false)}
+                onPointerCancel={() => setPress(false)}
+                onKeyDown={handleSailKeyDown}
+                onKeyUp={() => setPress(false)}
+                onBlur={() => setPress(false)}
+                onClick={handleSailClick}
+              >
+                <span className="admiral-stage-sail-fill" />
+                <span className="admiral-stage-sail-txt">{sailLabel ?? stageText(language, "sailLabel")}</span>
+              </button>
+            ) : null}
           </div>
-        )}
+        </div>
       </div>
     </section>
   );

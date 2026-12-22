@@ -980,3 +980,259 @@
   .admiral-more-action > span { transition: opacity 210ms ease, visibility 210ms; }
   .admiral-pane button { transition: background 160ms ease, color 160ms ease; }
 }
+
+/* ── 5. 입력창 명령 방식 고르기 (대화 · 전권 위임 · 작전 입안) 및 입안 이어 가기 줄 ── */
+
+.admiral-composer-with-modes {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  overflow: visible;
+  transition: border-color 400ms ease, background-color 400ms ease, box-shadow 400ms ease;
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan,
+.admiral-composer-with-modes.is-admiral-mode-full {
+  border-color: var(--admiral-stage-deck-rim);
+  background: var(--admiral-stage-deck-bg);
+  color: var(--admiral-stage-strong);
+  box-shadow: var(--admiral-stage-deck-shadow);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-full {
+  background: var(--admiral-stage-deck-auto-bg);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .fc-composer-input,
+.admiral-composer-with-modes.is-admiral-mode-full .fc-composer-input {
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .fc-composer-input:empty::before,
+.admiral-composer-with-modes.is-admiral-mode-full .fc-composer-input:empty::before {
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .fc-composer-send:not(.is-idle):not(.is-stop),
+.admiral-composer-with-modes.is-admiral-mode-full .fc-composer-send:not(.is-idle):not(.is-stop) {
+  background: var(--admiral-stage-send-gold);
+  color: var(--admiral-stage-gold-ink);
+}
+
+.admiral-composer-modebar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 5px 10px 4px 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-modebar {
+  border-bottom-color: var(--admiral-stage-deck-inner-rim);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-full .admiral-composer-modebar {
+  border-bottom-color: var(--admiral-stage-deck-auto-rim);
+}
+
+.admiral-composer-modes {
+  display: flex;
+  gap: 2px;
+  flex: none;
+  max-width: 100%;
+}
+
+.admiral-composer-mode-btn {
+  min-height: 28px;
+  padding: 3px 11px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.admiral-composer-mode-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.admiral-composer-mode-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-composer-mode-btn[aria-checked="true"] {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-mode-btn,
+.admiral-composer-with-modes.is-admiral-mode-full .admiral-composer-mode-btn {
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-mode-btn:hover,
+.admiral-composer-with-modes.is-admiral-mode-full .admiral-composer-mode-btn:hover {
+  background: var(--admiral-stage-deck-wash);
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-full .admiral-composer-mode-btn[aria-checked="true"] {
+  background: linear-gradient(var(--admiral-stage-gold-top), var(--admiral-stage-gold-bottom));
+  color: var(--admiral-stage-gold-ink);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-mode-btn[aria-checked="true"] {
+  background: var(--admiral-stage-plan-chip-bg);
+  color: var(--admiral-stage-plan-chip-ink);
+}
+
+.admiral-composer-mode-note {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-mode-note,
+.admiral-composer-with-modes.is-admiral-mode-full .admiral-composer-mode-note {
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-composer-input-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px 6px 10px;
+  min-width: 0;
+}
+
+.admiral-composer-input-row .fc-attachment-tray {
+  flex-basis: 100%;
+}
+
+.admiral-plan-resume-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--surface-panel-raised) 84%, var(--admiral-stage-lamp) 16%);
+  flex-shrink: 0;
+  z-index: 2;
+}
+
+.admiral-plan-resume-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.admiral-plan-resume-link:hover {
+  background: var(--wash-hover);
+}
+
+.admiral-plan-resume-link:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-plan-resume-name {
+  color: var(--conversation-accent);
+  font-weight: var(--weight-bold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admiral-plan-resume-close {
+  flex: none;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.admiral-plan-resume-close:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.admiral-plan-resume-close:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-conversation-stage {
+  position: relative;
+  z-index: 1;
+}
+
+@container group-chat (max-width: 520px) {
+  .admiral-composer-mode-note {
+    display: none;
+  }
+
+  .admiral-composer-modes {
+    width: 100%;
+  }
+
+  .admiral-composer-mode-btn {
+    flex: 1;
+    padding-inline: 6px;
+    font-size: var(--t-xs);
+  }
+}
+
+@media (max-width: 760px) {
+  .admiral-composer-mode-note {
+    display: none;
+  }
+
+  .admiral-composer-modes {
+    width: 100%;
+  }
+
+  .admiral-composer-mode-btn {
+    flex: 1;
+    padding-inline: 6px;
+    font-size: var(--t-xs);
+  }
+}
+
+@media (forced-colors: active) {
+  .admiral-composer-mode-btn:focus-visible,
+  .admiral-plan-resume-link:focus-visible,
+  .admiral-plan-resume-close:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

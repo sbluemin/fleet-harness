@@ -20,13 +20,19 @@ import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/ex
 import {
   answerAdmiralAsk,
   closeAdmiralRailDrawer,
+  dismissAdmiralPlanStage,
+  editAdmiralPlan,
+  hasVisibleAdmiralTranscript,
   installAdmiralState,
   isAdmiralRailVisible,
+  launchAdmiralPlan,
   loadAdmiralStyle,
   openAdmiralDelegationInRail,
   readAdmiralSnapshot,
   readAdmiralStyle,
+  reopenAdmiralPlanStage,
   sendAdmiralMessage,
+  setAdmiralCommandMode,
   setAdmiralRailOpen,
   toggleAdmiralRail,
 } from "../client/admiral-state.js";
@@ -1069,5 +1075,95 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(formatAdmiralAttentionReason("admiral_turn_failed", "en")).toBe("Admiral ran into an error while responding.");
     expect(formatAdmiralAttentionReason("authentication-required", "ko")).toBe("Claude에 로그인되지 않았어요");
     expect(formatAdmiralAttentionReason("authentication-required", "en")).toBe("Not signed in to Claude");
+  });
+
+  it("handles operation planning events, planId live stream isolation, option edits, 409 plan_changed launch guard, and stage dismiss/reopen", async () => {
+    const calls: { path: string; body: Record<string, unknown> }[] = [];
+    const basePlan = {
+      id: "plan-1",
+      rev: 2,
+      name: "새벽 항로",
+      aim: "결제 흐름 정리",
+      ships: [{
+        id: "s1",
+        commodoreId: "comm-1",
+        goal: "결제 완성",
+        items: ["체크아웃 정리"],
+        why: "결제 담당",
+        wave: 1,
+      }],
+      aside: [],
+      moves: [],
+      consults: [],
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    let launchConflict = true;
+
+    const { emit } = setupHarness(async (path, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      calls.push({ path, body });
+      if (path === "/admiral/transcript") {
+        return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      }
+      if (path === "/admiral/command") {
+        return Response.json(makeState({ command: body.mode as "ask" | "full" }));
+      }
+      if (path === "/admiral/message") {
+        return Response.json({ ok: true });
+      }
+      if (path === "/admiral/plan-edit") {
+        return Response.json({ error: "proposal_expired" }, { status: 409 });
+      }
+      if (path === "/admiral/plan-launch") {
+        if (launchConflict) {
+          return Response.json({ error: "plan_changed" }, { status: 409 });
+        }
+        return Response.json({ taskId: "task_plan-1", state: makeState() });
+      }
+      return Response.json(makeState({ planning: basePlan }));
+    });
+
+    // 1. Start from an empty transcript and switch command mode via POST /admiral/command
+    emit({ op: "cleared", clearedThrough: 0, star: makeState().star });
+    expect(await setAdmiralCommandMode("full")).toBe(true);
+    expect(readAdmiralSnapshot().state?.command).toBe("full");
+
+    // 2. Sending a planning message sends plan: true and marks fresh entry
+    expect(await sendAdmiralMessage("결제 열어 줘", "ko", { plan: true })).toBe(true);
+    const msgCall = calls.find((c) => c.path === "/admiral/message");
+    expect(msgCall?.body).toEqual({ text: "결제 열어 줘", language: "ko", plan: true });
+    expect(readAdmiralSnapshot().planEntryMode).toBe("fresh");
+
+    // 3. op:"plan" hydrates state.planning; live delta with planId stays isolated from normal chat visibility
+    emit({ op: "plan", plan: basePlan });
+    expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-1");
+    emit({ op: "live", event: { kind: "text-delta", turnId: "t-plan", planId: "plan-1", text: "함대를 편성했어요" } });
+    expect(readAdmiralSnapshot().live.planId).toBe("plan-1");
+    expect(hasVisibleAdmiralTranscript(readAdmiralSnapshot())).toBe(false);
+
+    // 4. Dismissing stage preserves server planning and reopening resumes without fresh entry
+    dismissAdmiralPlanStage();
+    expect(readAdmiralSnapshot().planStageDismissedId).toBe("plan-1");
+    expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-1");
+    reopenAdmiralPlanStage();
+    expect(readAdmiralSnapshot().planStageDismissedId).toBeNull();
+    expect(readAdmiralSnapshot().planEntryMode).toBe("resume");
+
+    // 5. Option edit sends single plan-edit call and records 409 proposal_expired cleanly
+    const editRes = await editAdmiralPlan("plan-1", 2, { op: "option", proposalId: "p1", optionId: "o1" });
+    expect(editRes).toEqual({ ok: false, error: "proposal_expired" });
+    expect(readAdmiralSnapshot().planStageError).toBe("proposal_expired");
+
+    // 6. Launch rejects 409 plan_changed without clearing planning, then succeeds on matching rev
+    const conflictRes = await launchAdmiralPlan("plan-1", 1);
+    expect(conflictRes).toEqual({ ok: false, error: "plan_changed" });
+    expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-1");
+
+    launchConflict = false;
+    const okRes = await launchAdmiralPlan("plan-1", 2);
+    expect(okRes).toEqual({ ok: true, taskId: "task_plan-1" });
+    expect(readAdmiralSnapshot().state?.planning).toBeUndefined();
+    expect(readAdmiralSnapshot().composing).toBe("chat");
   });
 });
