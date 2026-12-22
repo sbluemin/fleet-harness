@@ -3818,6 +3818,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeGazette();
     closeAdmiralCustomizer();
     closeRoundtable();
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
     setControlsGuideOpen(false);
     setPondViewOpen(false);
     if (getWorldStoreSnapshot().overviewMode) {
@@ -3827,6 +3829,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (getWorldStoreSnapshot().photoMode) setPhotoMode(false);
     if (getWorldStoreSnapshot().cinemaMode) setCinemaMode(false);
     if (getWorldStoreSnapshot().sittingAtCampfire) setSittingAtCampfire(false);
+
+    if (req.kind === "admiral") {
+      if (admiralLive.enabled) {
+        playDistrictSelect();
+        openAdmiralCommandRoom();
+      }
+      return;
+    }
 
     if (req.kind === "taskforce" && req.taskforceId) {
       approachRoundtableAndArrive(req.taskforceId);
@@ -3941,7 +3951,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       triggerArrivalReaction();
       openArrivalDrawer();
     }
-  }, [approachRoundtableAndArrive, clearPendingDiveArrival, deps, pushToast, showLandedFlightNav, showTravelingFlightNav, snapshot.actors.length, store.lifecycle, store.sidebarFocusRequest, syncStandupCommodoreTarget]);
+  }, [admiralLive.enabled, approachRoundtableAndArrive, clearPendingDiveArrival, deps, pushToast, showLandedFlightNav, showTravelingFlightNav, snapshot.actors.length, store.lifecycle, store.sidebarFocusRequest, syncStandupCommodoreTarget]);
 
   // 캔버스 클릭 & 구역/제독 호버 피킹 (드래그 회전과 구분)
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
@@ -5911,11 +5921,24 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   useEffect(() => {
     if (store.lifecycle !== "open" || panelMode === null) return;
     if (store.sidebarFocusRequest !== null) return;
-    if (store.inspectedObjectiveId !== null) return;
+    if (isAdmiralSelected) {
+      if (deps.isAdmiralSelectedInConsole?.()) return;
+      deps.syncSelectedAdmiralInConsole?.();
+      return;
+    }
+    if (store.inspectedObjectiveId !== null) {
+      const objectiveCommodoreId = selectedActor?.commodoreId
+        ?? deps.resolveObjectiveCommodoreId?.(store.inspectedObjectiveId)
+        ?? "";
+      if (!objectiveCommodoreId) return;
+      if (deps.getViewedObjectiveId?.() === store.inspectedObjectiveId) return;
+      deps.syncSelectedObjectiveInWorld?.(objectiveCommodoreId, store.inspectedObjectiveId);
+      return;
+    }
     if (!selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) return;
     if (deps.getViewedCommodoreId() === selectedActor.commodoreId) return;
     deps.syncSelectedCommodoreInConsole?.(selectedActor.commodoreId);
-  }, [deps, panelMode, selectedActor, store.inspectedObjectiveId, store.lifecycle, store.sidebarFocusRequest]);
+  }, [deps, isAdmiralSelected, panelMode, selectedActor, store.inspectedObjectiveId, store.lifecycle, store.sidebarFocusRequest]);
 
   // 명시적으로 연 원탁 회의(`activeRoundtableTaskforceId`)만 콘솔 선택과 동기화한다(근접·목록 팝오버만으로는 바꾸지 않는다).
   useEffect(() => {
@@ -7165,6 +7188,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             open={controlsGuideOpen}
             onClose={handleCloseControlsGuide}
             locale={locale}
+            admiralEnabled={admiralLive.enabled}
           />
           <WorldStandupOverlay
             open={

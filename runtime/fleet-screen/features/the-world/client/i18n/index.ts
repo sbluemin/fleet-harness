@@ -366,6 +366,7 @@ export const theWorldEn = {
   "theWorld.admiral.chipLabel": "Admiral",
   "theWorld.admiral.hudAria": "Open Admiral Command Room",
   "theWorld.admiral.hudAriaWithAsks": "Open Admiral Command Room ({count} open questions)",
+  "theWorld.admiral.hudCloseAria": "Close Admiral Command Room",
   "theWorld.admiral.openInConsoleAria": "Open Admiral in Console",
   "theWorld.admiral.state.idle": "Idle",
   "theWorld.admiral.state.working": "Working",
@@ -665,6 +666,8 @@ export const theWorldEn = {
   "theWorld.controls.skyQuickDesc": "Sky Quick Command popover",
   "theWorld.controls.companionKeys": "E → Walk Together",
   "theWorld.controls.companionDesc": "Multi-Commodore walk & V-squadron flight",
+  "theWorld.controls.admiralCommandRoomKeys": "E (Open Meadow)",
+  "theWorld.controls.admiralCommandRoomDesc": "Open Admiral Command Room",
   "theWorld.controls.stampBookKeys": "Tools ▾",
   "theWorld.controls.stampBookDesc": "Starlight Voyage Stamp Book & rewards",
   // Sprint 22: Brookside Fishing & Encyclopedia · Night Aurora · Parade Bell · Autumn Biome
@@ -1987,6 +1990,7 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.admiral.chipLabel": "제독",
   "theWorld.admiral.hudAria": "제독 지휘실 열기",
   "theWorld.admiral.hudAriaWithAsks": "제독 지휘실 열기 (미응답 질문 {count}건)",
+  "theWorld.admiral.hudCloseAria": "제독 지휘실 닫기",
   "theWorld.admiral.openInConsoleAria": "콘솔에서 제독 열기",
   "theWorld.admiral.state.idle": "대기",
   "theWorld.admiral.state.working": "작업 중",
@@ -2286,6 +2290,8 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.controls.skyQuickDesc": "공중 퀵 지시 팝오버",
   "theWorld.controls.companionKeys": "E → 함께 산책하기",
   "theWorld.controls.companionDesc": "여러 명 편대 동행 산책 & V자 하늘 비행",
+  "theWorld.controls.admiralCommandRoomKeys": "E (빈 초원)",
+  "theWorld.controls.admiralCommandRoomDesc": "제독 지휘실 열기",
   "theWorld.controls.stampBookKeys": "도구 ▾",
   "theWorld.controls.stampBookDesc": "별빛 항해 수첩 (스탬프 · 외형 보상)",
   // Sprint 22: 시냇가 힐링 낚시 & 어류 도감 · 밤하늘 오로라 · 소집 종 · 가을 단풍 바이옴

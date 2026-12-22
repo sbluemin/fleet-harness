@@ -9,12 +9,14 @@ export interface WorldControlsGuideProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly locale?: ConsoleLocale | undefined;
+  readonly admiralEnabled?: boolean | undefined;
 }
 
 interface GuideEntry {
   readonly keys?: string | undefined;
   readonly keysKey?: TheWorldMessageKey | undefined;
   readonly isMenuLocation?: boolean | undefined;
+  readonly admiralOnly?: boolean | undefined;
   readonly descKey: TheWorldMessageKey;
   readonly icon: WorldIconName;
   readonly tone: WorldIconTone;
@@ -44,6 +46,7 @@ const GUIDE_GROUPS: readonly {
     titleKey: "theWorld.guide.groupInteract",
     items: [
       { keys: "E", descKey: "theWorld.guide.interactDesc", icon: "greet", tone: "amber" },
+      { keysKey: "theWorld.controls.admiralCommandRoomKeys", descKey: "theWorld.controls.admiralCommandRoomDesc", icon: "sparkle", tone: "amber", admiralOnly: true },
       { keysKey: "theWorld.controls.companionKeys", descKey: "theWorld.controls.companionDesc", icon: "crew", tone: "teal" },
       { keys: "Tab", descKey: "theWorld.guide.urgentDesc", icon: "bell", tone: "amber" },
       { keys: "B", descKey: "theWorld.controls.emoteWheelDesc", icon: "cheer", tone: "rose" },
@@ -82,6 +85,7 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
   open,
   onClose,
   locale,
+  admiralEnabled = false,
 }: WorldControlsGuideProps) {
   const t = getWorldT(locale);
   const [query, setQuery] = useState("");
@@ -91,9 +95,19 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
 
   const normalizedQuery = query.trim().toLowerCase();
 
+  const visibleGroups = useMemo(
+    () => (admiralEnabled
+      ? GUIDE_GROUPS
+      : GUIDE_GROUPS.map((group) => ({
+          ...group,
+          items: group.items.filter((item) => !item.admiralOnly),
+        }))),
+    [admiralEnabled],
+  );
+
   const filteredGroups = useMemo(() => {
-    if (!normalizedQuery) return GUIDE_GROUPS;
-    return GUIDE_GROUPS
+    if (!normalizedQuery) return visibleGroups;
+    return visibleGroups
       .map((group) => {
         const groupTitleMatches = t(group.titleKey).toLowerCase().includes(normalizedQuery);
         if (groupTitleMatches) return group;
@@ -105,7 +119,7 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
         return matchedItems.length > 0 ? { ...group, items: matchedItems } : null;
       })
       .filter((group): group is (typeof GUIDE_GROUPS)[number] => group !== null);
-  }, [normalizedQuery, t]);
+  }, [normalizedQuery, t, visibleGroups]);
 
   const updateScrollHint = useCallback(() => {
     const el = bodyRef.current;

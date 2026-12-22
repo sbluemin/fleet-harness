@@ -8,6 +8,7 @@ export interface SidebarWorldPort {
   readonly focusCommodore: (commodoreId: string) => void;
   readonly focusObjective: (commodoreId: string, objectiveId: string) => void;
   readonly openTaskforce: (taskforceId: string) => void;
+  readonly openAdmiral?: () => void;
 }
 
 export interface SidebarContextNavigatorDeps {
@@ -22,6 +23,8 @@ export interface SidebarContextNavigatorDeps {
   readonly openObjectiveInConsole: (commodoreId: string, objectiveId: string) => void;
   readonly openTaskforceInConsole: (taskforceId: string) => void;
   readonly syncTaskforceInWorld?: (taskforceId: string) => void;
+  readonly openAdmiralInConsole?: () => void;
+  readonly syncAdmiralInWorld?: () => void;
   readonly closeStageView: () => void;
 }
 
@@ -34,6 +37,7 @@ export interface SidebarContextActions {
   readonly reselectCommodore: (commodoreId: string) => void;
   readonly openObjective: (commodoreId: string, objectiveId: string, worldObjectiveId?: string) => void;
   readonly openTaskforce: (taskforceId: string) => void;
+  readonly openAdmiral: () => void;
   readonly openConsoleSurface: (openSurface: () => void, toggleInConsole?: () => void) => void;
 }
 
@@ -59,6 +63,10 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
         deps.closeStageView();
         deps.openTaskforceInConsole(taskforceId);
       },
+      openAdmiral: () => {
+        deps.closeStageView();
+        deps.openAdmiralInConsole?.();
+      },
       openConsoleSurface: (openSurface, toggleInConsole) => {
         (toggleInConsole ?? openSurface)();
       },
@@ -80,6 +88,16 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
         (deps.syncTaskforceInWorld ?? deps.openTaskforceInConsole)(taskforceId);
         deps.theWorld.openTaskforce(taskforceId);
       },
+      openAdmiral: () => {
+        deps.closeStageView();
+        if (deps.theWorld.openAdmiral) {
+          (deps.syncAdmiralInWorld ?? deps.openAdmiralInConsole)?.();
+          deps.theWorld.openAdmiral();
+          return;
+        }
+        deps.theWorld.suspend();
+        deps.openAdmiralInConsole?.();
+      },
       openConsoleSurface: (openSurface) => {
         deps.theWorld.suspend();
         openSurface();
@@ -96,6 +114,7 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
     openObjective: (commodoreId, objectiveId, worldObjectiveId) =>
       resolve().openObjective(commodoreId, objectiveId, worldObjectiveId),
     openTaskforce: (taskforceId) => resolve().openTaskforce(taskforceId),
+    openAdmiral: () => resolve().openAdmiral(),
     openConsoleSurface: (openSurface, toggleInConsole) =>
       resolve().openConsoleSurface(openSurface, toggleInConsole),
   };

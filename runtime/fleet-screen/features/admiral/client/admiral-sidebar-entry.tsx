@@ -1,6 +1,11 @@
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { useProvidedFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
-import { closeCommandBoard, useCommandBoardOpen } from "../../workspace/client/command-board/command-board-store.js";
+import {
+  clearCommandBoardWorldReturn,
+  closeCommandBoard,
+  useCommandBoardOpen,
+} from "../../workspace/client/command-board/command-board-store.js";
 import { closeStageView, useActiveStageViewId } from "../../workspace/client/conversation/stage-view-store.js";
 import { AdmiralAvatar } from "./admiral-avatar.js";
 import {
@@ -19,6 +24,7 @@ export function AdmiralSidebarEntry({ compact }: { readonly compact: boolean }) 
   const surface = useConversationSurface();
   const commandBoardOpen = useCommandBoardOpen();
   const activeStageViewId = useActiveStageViewId();
+  const theWorld = useProvidedFeatureRegistry()?.theWorld;
 
   if (!enabled) return null;
 
@@ -39,6 +45,12 @@ export function AdmiralSidebarEntry({ compact }: { readonly compact: boolean }) 
   const handleOpen = () => {
     closeCommandBoard();
     closeStageView();
+    if (theWorld?.getContext() === "world") {
+      clearCommandBoardWorldReturn();
+      openAdmiralConversation({ focusComposer: false });
+      theWorld.openAdmiral();
+      return;
+    }
     openAdmiralConversation();
   };
 

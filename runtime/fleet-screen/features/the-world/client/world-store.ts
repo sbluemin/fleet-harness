@@ -836,7 +836,7 @@ export interface WorldCurrentZoneInfo {
 
 export interface WorldSidebarFocusRequest {
   readonly nonce: number;
-  readonly kind: "commodore" | "objective" | "taskforce";
+  readonly kind: "commodore" | "objective" | "taskforce" | "admiral";
   readonly commodoreId?: string | null | undefined;
   readonly objectiveId?: string | null | undefined;
   readonly taskforceId?: string | null | undefined;
@@ -5010,6 +5010,18 @@ export function requestSidebarOpenTaskforce(taskforceId: string): void {
       nonce: nextNonce(),
       kind: "taskforce",
       taskforceId,
+    },
+  };
+  emit();
+}
+
+export function requestSidebarOpenAdmiral(): void {
+  if (!isWorldForegroundLifecycle(storeRef.state.lifecycle)) return;
+  storeRef.state = {
+    ...storeRef.state,
+    sidebarFocusRequest: {
+      nonce: nextNonce(),
+      kind: "admiral",
     },
   };
   emit();
