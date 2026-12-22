@@ -42,6 +42,7 @@ import {
 import { AdmiralActivityPanel, buildTaskCommodoreBranches } from "../client/admiral-activity-panel.js";
 import { AdmiralConversationBody } from "../client/admiral-conversation.js";
 import { formatAdmiralAttentionReason, formatAdmiralTurnFailure } from "../client/i18n.js";
+import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
 import { AdmiralNavigationContext } from "../client/admiral-nav-context.js";
 import { applyObjectiveResponse } from "../../objectives/client/objectives-state.js";
 import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
@@ -1181,6 +1182,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       items: [{ commodoreId: "comm-1", alias: "소금", request: "결제 로그 확인" }],
     };
     let approveFail: string | null = "approval_limit";
+    let beforeReply = () => {};
 
     const { emit } = setupHarness(async (path, init) => {
       const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
@@ -1188,6 +1190,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
         return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
       }
       if (path === "/admiral/approval") {
+        beforeReply();
         if (approveFail) return Response.json({ error: approveFail }, { status: 409 });
         return Response.json(makeState({ approvals: [] }));
       }
@@ -1229,6 +1232,14 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     });
     clearAdmiralLastRecall();
     expect(readAdmiralSnapshot().lastRecall).toBeNull();
+
+    // A reply that lands after switching Consoles never shows the previous Console's operations here.
+    beforeReply = resetUnmigratedStoresForConnectionSwitch;
+    for (const failure of [null, "unknown_approval"]) {
+      approveFail = failure;
+      expect(await decideAdmiralApproval("apr-1", true)).toEqual({ ok: false, error: "admiral_connection_changed" });
+      expect(readAdmiralSnapshot()).toMatchObject({ state: null, error: null });
+    }
 
     // 4. commodore.errorCode.delegation_recalled resolves in both KO and EN
     expect(formatAdmiralAttentionReason("delegation_recalled", "ko")).toBe("제독의 위임이 거둬들여졌어요");

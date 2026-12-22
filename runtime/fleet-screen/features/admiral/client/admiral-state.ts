@@ -977,12 +977,14 @@ export function installAdmiralState(nextDeps: AdmiralRuntimeDeps): () => void {
 export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralStateView | null> {
   if (!deps || !isAdmiralExperimentEnabled()) return null;
   const seqBefore = styleMutationSeq;
+  const epoch = snapshot.connectionEpoch;
   update({ loading: true, error: null });
   try {
     const state = await postAdmiralJson<AdmiralStateView>(
       ADMIRAL_API_PATHS.state,
       language ? { language } : {},
     );
+    if (epoch !== snapshot.connectionEpoch) return null;
     const canAdoptStyle = seqBefore === styleMutationSeq && state.style !== undefined && (state.stylePersisted === true || !snapshot.styleLoaded);
     const nextStyle = canAdoptStyle ? sanitizeAdmiralStyle(state.style) : snapshot.style;
     const nextStylePersisted = canAdoptStyle ? (state.stylePersisted ?? snapshot.stylePersisted) : snapshot.stylePersisted;
@@ -1003,6 +1005,7 @@ export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralS
     scheduleAutoSettleIfComplete(state);
     return state;
   } catch (err) {
+    if (epoch !== snapshot.connectionEpoch) return null;
     const message = err instanceof Error ? err.message : String(err);
     update({ loading: false, error: message === "admiral_disabled" ? null : message });
     return null;
@@ -1250,169 +1253,119 @@ export async function sendAdmiralMessage(
   }
 }
 
+/** 요청하는 사이 서버를 바꿨다. 화면은 이 코드를 오류로 보이지 않는다. */
+export const ADMIRAL_CONNECTION_CHANGED = "admiral_connection_changed";
+
+/**
+ * 제독의 상태를 바꾸는 요청. 서버를 바꾼 뒤 도착한 응답과 오류는 버린다.
+ * 그러지 않으면 앞 서버의 작전과 승인이 지금 서버의 것처럼 보인다.
+ */
+async function mutateAdmiral<T>(
+  path: string,
+  body: Record<string, unknown>,
+): Promise<{ readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: string }> {
+  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+  const epoch = snapshot.connectionEpoch;
+  let result: { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: string };
+  try { result = { ok: true, data: await postAdmiralJson<T>(path, body) }; }
+  catch (err) { result = { ok: false, error: err instanceof Error ? err.message : String(err) }; }
+  return epoch === snapshot.connectionEpoch ? result : { ok: false, error: ADMIRAL_CONNECTION_CHANGED };
+}
+
 export async function setAdmiralCommandMode(mode: AdmiralCommandMode): Promise<boolean> {
-  if (!deps || !isAdmiralExperimentEnabled()) return false;
-  try {
-    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.command, { mode });
-    update({ state, error: null });
-    return true;
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    update({ error: message });
-    return false;
-  }
+  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.command, { mode });
+  if (res.ok) update({ state: res.data, error: null });
+  else if (res.error !== ADMIRAL_CONNECTION_CHANGED && res.error !== "admiral_disabled") update({ error: res.error });
+  return res.ok;
 }
 
-export async function decideAdmiralApproval(
-  id: string,
-  approve: boolean,
-): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+type AdmiralMutationOutcome = { readonly ok: true } | { readonly ok: false; readonly error: string };
+
+export async function decideAdmiralApproval(id: string, approve: boolean): Promise<AdmiralMutationOutcome> {
   clearAutoSettle();
-  try {
-    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.approval, { id, approve });
-    update({ state, error: null });
-    scheduleAutoSettleIfComplete(state);
-    return { ok: true };
-  } catch (err) {
-    const code = err instanceof Error ? err.message : String(err);
-    if (code === "unknown_approval") void loadAdmiralState();
-    return { ok: false, error: code };
+  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.approval, { id, approve });
+  if (!res.ok) {
+    if (res.error === "unknown_approval") void loadAdmiralState();
+    return res;
   }
+  update({ state: res.data, error: null });
+  scheduleAutoSettleIfComplete(res.data);
+  return { ok: true };
 }
 
-export async function editAdmiralPlan(
-  planId: string,
-  rev: number,
-  edit: AdmiralPlanEdit,
-): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+/** 무대에 보일 오류. 서버를 바꿔 버린 요청은 지금 무대의 오류가 아니다. */
+function failPlanStage(error: string, reload: readonly string[], patch: Partial<AdmiralClientSnapshot> = {}): AdmiralMutationOutcome {
+  if (reload.includes(error)) void loadAdmiralState();
+  if (error !== ADMIRAL_CONNECTION_CHANGED && error !== "admiral_disabled") update({ planStageError: error, ...patch });
+  return { ok: false, error };
+}
+
+export async function editAdmiralPlan(planId: string, rev: number, edit: AdmiralPlanEdit): Promise<AdmiralMutationOutcome> {
   const isOption = edit.op === "option";
-  update({
-    planStageError: null,
-    ...(isOption ? { planWaitingSince: Date.now() } : {}),
-  });
-  try {
-    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.planEdit, { planId, rev, edit });
-    update({ state, error: null, planStageError: null });
-    return { ok: true };
-  } catch (err) {
-    const code = err instanceof Error ? err.message : String(err);
-    if (code === "proposal_expired" || code === "plan_changed" || code === "unknown_plan") {
-      void loadAdmiralState();
-    }
-    update({ planStageError: code, ...(isOption ? { planWaitingSince: null } : {}) });
-    return { ok: false, error: code };
-  }
+  update({ planStageError: null, ...(isOption ? { planWaitingSince: Date.now() } : {}) });
+  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.planEdit, { planId, rev, edit });
+  if (!res.ok) return failPlanStage(res.error, ["proposal_expired", "plan_changed", "unknown_plan"], isOption ? { planWaitingSince: null } : {});
+  update({ state: res.data, error: null, planStageError: null });
+  return { ok: true };
 }
 
-export async function undoAdmiralPlan(
-  planId: string,
-  moveId?: string,
-): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+export async function undoAdmiralPlan(planId: string, moveId?: string): Promise<AdmiralMutationOutcome> {
   update({ planStageError: null });
-  try {
-    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.planUndo, {
-      planId,
-      ...(moveId ? { moveId } : {}),
-    });
-    update({ state, error: null, planStageError: null });
-    return { ok: true };
-  } catch (err) {
-    const code = err instanceof Error ? err.message : String(err);
-    update({ planStageError: code });
-    return { ok: false, error: code };
-  }
+  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.planUndo, { planId, ...(moveId ? { moveId } : {}) });
+  if (!res.ok) return failPlanStage(res.error, []);
+  update({ state: res.data, error: null, planStageError: null });
+  return { ok: true };
 }
+
+/** 입안이 끝나 무대에서 대화로 돌아갈 때의 상태. */
+const PLAN_STAGE_DONE = { error: null, planStageError: null, planWaitingSince: null, planStageDismissedId: null, composing: "chat" } as const;
 
 export async function launchAdmiralPlan(
   planId: string,
   rev: number,
 ): Promise<{ readonly ok: true; readonly taskId: string } | { readonly ok: false; readonly error: string }> {
-  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
   update({ planStageError: null });
-  try {
-    const res = await postAdmiralJson<{ readonly taskId: string; readonly state?: AdmiralStateView }>(
-      ADMIRAL_API_PATHS.planLaunch,
-      { planId, rev },
-    );
-    update({
-      ...(res.state ? { state: res.state } : {}),
-      error: null,
-      planStageError: null,
-      planWaitingSince: null,
-      planStageDismissedId: null,
-      composing: "chat",
-    });
-    if (res.state) scheduleAutoSettleIfComplete(res.state);
-    return { ok: true, taskId: res.taskId };
-  } catch (err) {
-    const code = err instanceof Error ? err.message : String(err);
-    if (code === "plan_changed" || code === "plan_empty" || code === "unknown_plan") {
-      void loadAdmiralState();
-    }
-    update({ planStageError: code });
-    return { ok: false, error: code };
+  const res = await mutateAdmiral<{ readonly taskId: string; readonly state?: AdmiralStateView }>(ADMIRAL_API_PATHS.planLaunch, { planId, rev });
+  if (!res.ok) {
+    failPlanStage(res.error, ["plan_changed", "plan_empty", "unknown_plan"]);
+    return res;
   }
+  const { state, taskId } = res.data;
+  update({ ...(state ? { state } : {}), ...PLAN_STAGE_DONE });
+  if (state) scheduleAutoSettleIfComplete(state);
+  return { ok: true, taskId };
 }
 
 export async function closeAdmiralPlan(planId: string): Promise<boolean> {
-  if (!deps || !isAdmiralExperimentEnabled()) return false;
-  try {
-    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.planClose, { planId });
-    update({
-      state,
-      error: null,
-      planStageError: null,
-      planWaitingSince: null,
-      planStageDismissedId: null,
-      composing: "chat",
-    });
+  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.planClose, { planId });
+  if (res.ok) {
+    update({ state: res.data, ...PLAN_STAGE_DONE });
     return true;
-  } catch (err) {
-    const code = err instanceof Error ? err.message : String(err);
-    if (code === "unknown_plan") {
-      void loadAdmiralState();
-      return true;
-    }
-    update({ planStageError: code });
-    return false;
   }
-}
-
-export async function advanceAdmiralOperation(
-  taskId: string,
-): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
-  try {
-    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.advance, { taskId });
-    update({ state, error: null });
-    scheduleAutoSettleIfComplete(state);
-    return { ok: true };
-  } catch (err) {
-    const code = err instanceof Error ? err.message : String(err);
-    if (code === "operation_not_held" || code === "unknown_task") void loadAdmiralState();
-    return { ok: false, error: code };
-  }
-}
-
-export async function recallAdmiralOperation(
-  taskId: string,
-): Promise<{ readonly ok: true; readonly result: AdmiralRecallResult } | { readonly ok: false; readonly error: string }> {
-  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
-  try {
-    const result = await postAdmiralJson<AdmiralRecallResult>(ADMIRAL_API_PATHS.recall, { taskId });
-    update({
-      lastRecall: { taskId, at: Date.now(), result },
-      error: null,
-    });
+  if (res.error === "unknown_plan") {
     void loadAdmiralState();
-    return { ok: true, result };
-  } catch (err) {
-    const code = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: code };
+    return true;
   }
+  return failPlanStage(res.error, []).ok;
+}
+
+export async function advanceAdmiralOperation(taskId: string): Promise<AdmiralMutationOutcome> {
+  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.advance, { taskId });
+  if (!res.ok) {
+    if (res.error === "operation_not_held" || res.error === "unknown_task") void loadAdmiralState();
+    return res;
+  }
+  update({ state: res.data, error: null });
+  scheduleAutoSettleIfComplete(res.data);
+  return { ok: true };
+}
+
+export async function recallAdmiralOperation(taskId: string): Promise<AdmiralMutationOutcome> {
+  const res = await mutateAdmiral<AdmiralRecallResult>(ADMIRAL_API_PATHS.recall, { taskId });
+  if (!res.ok) return res;
+  update({ lastRecall: { taskId, at: Date.now(), result: res.data }, error: null });
+  void loadAdmiralState();
+  return { ok: true };
 }
 
 export function clearAdmiralLastRecall(): void {

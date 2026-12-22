@@ -63,6 +63,7 @@ import { AdmiralWelcomeHero } from "./admiral-welcome.js";
 import { LazyAdmiralComposerRing, LazyAdmiralSeaBackdrop, LazyAdmiralStage } from "./admiral-stage-lazy.js";
 import type { AdmiralComposerRingHandle, StageCrewInfo, StageSpeechBubble, StageWaitingStatus } from "./stage/index.js";
 import {
+  ADMIRAL_CONNECTION_CHANGED,
   useAdmiralDraft,
   clearAdmiralLastRecall,
   clearAdmiralPendingDraft,
@@ -1350,7 +1351,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     setRecallError(null);
     try {
       const res = await recallAdmiralOperation(taskId);
-      if (!res.ok) {
+      if (!res.ok && res.error !== ADMIRAL_CONNECTION_CHANGED) {
         setRecallError(t("admiral.recall.failed"));
       }
     } finally {
