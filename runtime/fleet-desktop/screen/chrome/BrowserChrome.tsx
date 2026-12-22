@@ -426,21 +426,27 @@ function BrowserChromeInner({
     }
   }, [openTabs]);
 
+  const hasMainWindowToast = useCallback((): boolean => {
+    if (state.mode !== "pane") return false;
+    const doc = (chromeRootEl ?? chromeRootRef.current)?.ownerDocument;
+    return Boolean(doc?.querySelector(".app-toast"));
+  }, [state.mode, chromeRootEl]);
+
   const handleAttachScreenshot = useCallback(() => {
     void Promise.resolve(actions.deliverAttachment({ surface: state.surface, kind: "screenshot", capture: true }))
       .then((result) => {
         if (!mountedRef.current) return;
         if (result?.delivered === true) {
           showLocalToast("info", t("deliveredChat"));
-        } else if (!stateNoticeRef.current) {
+        } else if (!stateNoticeRef.current && !hasMainWindowToast()) {
           showLocalToast("error", t("attachFailed"));
         }
       })
       .catch(() => {
-        if (!mountedRef.current || stateNoticeRef.current) return;
+        if (!mountedRef.current || stateNoticeRef.current || hasMainWindowToast()) return;
         showLocalToast("error", t("attachFailed"));
       });
-  }, [actions, state.surface, showLocalToast, t]);
+  }, [actions, state.surface, showLocalToast, hasMainWindowToast, t]);
 
   const handleOpenAnnotate = useCallback(() => {
     annotateOriginTabIdRef.current = state.chrome?.activeTabId ?? null;
@@ -1045,7 +1051,7 @@ function BrowserChromeInner({
             showLocalToast("info", t("deliveredChat"));
           }}
           onDeliverFailed={() => {
-            if (!stateNoticeRef.current) {
+            if (!stateNoticeRef.current && !hasMainWindowToast()) {
               showLocalToast("error", t("attachFailed"));
             }
           }}
