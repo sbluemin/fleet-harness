@@ -5936,7 +5936,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
     if (!selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) return;
-    if (deps.getViewedCommodoreId() === selectedActor.commodoreId) return;
+    if (deps.getViewedCommodoreId() === selectedActor.commodoreId && !deps.getViewedObjectiveId?.()) return;
     deps.syncSelectedCommodoreInConsole?.(selectedActor.commodoreId);
   }, [deps, isAdmiralSelected, panelMode, selectedActor, store.inspectedObjectiveId, store.lifecycle, store.sidebarFocusRequest]);
 
