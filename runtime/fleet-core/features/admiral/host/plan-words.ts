@@ -22,6 +22,12 @@ function clip(text: string): string {
   return chars.length > MAX_NAME ? `${chars.slice(0, MAX_NAME - 1).join("")}…` : text;
 }
 
+/** 목표는 “…한다”로 끝날 수도 있어 따옴표로 감싸고 조사를 붙인다. */
+function quoted(goal: string): string {
+  const text = clip(goal);
+  return `“${text}”${josa(text, "을", "를").slice(text.length)}`;
+}
+
 function wordKo(word: PlanWord): string {
   switch (word.kind) {
     case "called": return `${josa(clip(word.name), "을", "를")} 불렀어요`;
@@ -29,9 +35,9 @@ function wordKo(word: PlanWord): string {
     case "held": return `${josa(clip(word.name), "을", "를")} 보류했어요`;
     case "recalled": return `${josa(clip(word.name), "을", "를")} 다시 불렀어요`;
     case "revised": return `${clip(word.name)}의 할 일을 고쳤어요`;
-    case "assigned": return `${josa(clip(word.goal), "을", "를")} ${clip(word.name)}에게 맡겼어요`;
-    case "later": return `${josa(clip(word.goal), "을", "를")} ${word.wave}진으로 미뤘어요`;
-    case "sooner": return `${josa(clip(word.goal), "을", "를")} ${word.wave}진으로 당겼어요`;
+    case "assigned": return `${quoted(word.goal)} ${clip(word.name)}에게 맡겼어요`;
+    case "later": return `${quoted(word.goal)} ${word.wave}진으로 미뤘어요`;
+    case "sooner": return `${quoted(word.goal)} ${word.wave}진으로 당겼어요`;
     case "named": return `작전 이름을 “${clip(word.name)}”로 정했어요`;
     case "aim": return "작전의 뜻을 고쳤어요";
     case "due": return "기한을 고쳤어요";

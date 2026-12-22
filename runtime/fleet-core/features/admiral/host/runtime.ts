@@ -749,10 +749,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     return session;
   };
 
-  const endAborted = (turnId: string): undefined => {
-    phase = "idle";
-    appendTranscript({ kind: "result", outcome: "cancelled", turnId });
-  };
+  /** 개시하거나 접어서 끊긴 입안 턴이다. 사람이 멈춘 것이 아니므로 대화에 중지했다고 남기지 않는다. */
+  const endAborted = (): undefined => { phase = "idle"; };
 
   const runSingleTurn = async (turn: Pick<PendingTurn, "prompt" | "human" | "origin" | "sourceMessageSeq" | "images" | "planId" | "taken">, batch: ReportBatch = []) => {
     const { prompt: promptText, human, sourceMessageSeq, images } = turn;
@@ -800,7 +798,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       }
       do {
         activeSession = await ensureSession(imageBytes, encoded);
-        if (turnAborted) return endAborted(turnId);
+        if (turnAborted) return endAborted();
         if (stopping || disposed || !deps.isEnabled() || outdatedReport()) return;
         // 기동 대기 중 계정·모델·언어가 바뀌었으면 입력을 건네기 전에 다시 연다.
       } while (!resident.matches(sessionInputs()));
@@ -845,7 +843,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (summary.costUsd !== undefined) {
         deps.store.addRunTotals({ costUsd: summary.costUsd });
       }
-      if (summary.cancelled || stopping || turnAborted || disposed) {
+      if (turnAborted && !stopping && !disposed) return endAborted();
+      if (summary.cancelled || stopping || disposed) {
         phase = "idle";
         appendTranscript({ kind: "result", outcome: "cancelled", turnId });
         return;
@@ -903,7 +902,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (stopping || disposed || !deps.isEnabled()) return;
       flushThinking();
       flushText();
-      if (turnAborted) return endAborted(turnId);
+      if (turnAborted) return endAborted();
       const raw = error instanceof Error ? error.message : "admiral_turn_failed";
       const safeDetail = maskSensitiveText(raw).slice(0, 300);
       deps.recordFailure?.("admiral_turn_exception", error);
