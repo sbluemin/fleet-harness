@@ -71,21 +71,125 @@ final class RemoteControlTests: XCTestCase {
     XCTAssertNil(names.users(of: ComputerUse()))
   }
 
-  func testMonitoringReadsOnlyWhoUsesTheComputerAndNeverAPreview() async throws {
+  func testNewRemoteActionWireHeadersPartialMergeAndURLRedaction() throws {
+    let endpoint = ConsoleEndpoint(origin: "https://console.test:44321", hostname: "console.test", port: 44321,
+                                   label: "Test", fingerprint: "")
+    let stopBody = try PinnedHTTPClient.stopOperatorBody(id: "op-1")
+    let stopWire = String(decoding: PinnedHTTPClient.encodeRequest(
+      endpoint: endpoint, method: "POST", path: "/api/v1/computer-use/stop-operator", includeOrigin: true,
+      body: stopBody, contentType: "application/json", accept: "application/json",
+      cookieStore: FleetCookieStore(), clientSendId: nil, includePresence: true
+    ), as: UTF8.self)
+    XCTAssertTrue(stopWire.contains("\r\nOrigin: https://console.test:44321\r\n"))
+    XCTAssertTrue(stopWire.contains("\r\nX-Fleet-Presence: 1/ios\r\n"))
+    XCTAssertTrue(stopWire.hasSuffix("\r\n\r\n{\"id\":\"op-1\"}"))
+
+    let previewPath = try XCTUnwrap(PinnedHTTPClient.browserPreviewPath(
+      spaceId: "commodore:cmd-1", participantId: "member 1", tabId: "tab/1"
+    ))
+    XCTAssertEqual(previewPath, "/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame?participantId=member%201&tabId=tab%2F1")
+    XCTAssertFalse(previewPath.contains("/viewer/"))
+    let previewWire = String(decoding: PinnedHTTPClient.encodeRequest(
+      endpoint: endpoint, method: "GET", path: previewPath, includeOrigin: true,
+      body: nil, contentType: "application/json", accept: "image/jpeg",
+      cookieStore: FleetCookieStore(), clientSendId: nil, includePresence: true
+    ), as: UTF8.self)
+    XCTAssertTrue(previewWire.contains("\r\nOrigin: https://console.test:44321\r\n"))
+    XCTAssertTrue(previewWire.contains("\r\nX-Fleet-Presence: 1/ios\r\n"))
+
+    let extendBody = try PinnedHTTPClient.browserHandoffExtendBody(spaceId: "commodore:cmd-1")
+    let extendWire = String(decoding: PinnedHTTPClient.encodeRequest(
+      endpoint: endpoint, method: "POST", path: "/api/v1/browser/objectives/global/control", includeOrigin: true,
+      body: extendBody, contentType: "application/json", accept: "application/json",
+      cookieStore: FleetCookieStore(), clientSendId: nil, includePresence: true
+    ), as: UTF8.self)
+    XCTAssertTrue(extendWire.contains("\r\nOrigin: https://console.test:44321\r\n"))
+    XCTAssertTrue(extendWire.contains("\r\nX-Fleet-Presence: 1/ios\r\n"))
+    XCTAssertTrue(extendWire.hasSuffix("\r\n\r\n{\"action\":\"extend\",\"extendMs\":120000,\"spaceId\":\"commodore:cmd-1\"}"))
+
+    // Partial merge safety: missing computerOperators still parses browserPreviews, and url is never kept.
+    let previewOnlyBytes = try JSONSerialization.data(withJSONObject: [
+      "computer": [],
+      "browserPreviews": [[
+        "ownerId": "cmd-1",
+        "participantId": "cmd-1",
+        "actorLabel": "550e8400-e29b-41d4-a716-446655440000",
+        "spaceId": "commodore:cmd-1",
+        "tabId": "tab-1",
+        "title": "   ",
+        "url": "https://secret.example/private?token=xyz",
+        "action": "navigate",
+      ]],
+    ] as [String: Any])
+    let previewOnly = try XCTUnwrap(RemoteControlWire.objectiveUse(previewOnlyBytes))
+    XCTAssertNil(previewOnly.computerUse.operators)
+    XCTAssertEqual(previewOnly.browserPreviews.count, 1)
+    let preview = try XCTUnwrap(previewOnly.browserPreviews.first)
+    XCTAssertNil(preview.title)
+    XCTAssertFalse(String(reflecting: preview).contains("secret.example"))
+    let names = RemoteControlNames(commodores: [owner], boards: [])
+    XCTAssertEqual(names.browserPreviewActor(for: preview), "Harbor")
+
+    // Missing browserPreviews still parses computerOperators.
+    let operatorsOnlyBytes = try JSONSerialization.data(withJSONObject: [
+      "computerCommodores": ["cmd-1"],
+      "computerOperators": [["id": "op-1", "commodoreId": "cmd-1", "actor": "cmd-1", "apps": ["Safari"]]],
+    ] as [String: Any])
+    let operatorsOnly = try XCTUnwrap(RemoteControlWire.objectiveUse(operatorsOnlyBytes))
+    XCTAssertEqual(operatorsOnly.computerUse.operators?.map(\.id), ["op-1"])
+    XCTAssertTrue(operatorsOnly.browserPreviews.isEmpty)
+
+    // Wire response parsing for 404 codes & 403.
+    let opNotFound = HTTPResponseData(statusCode: 404, headers: [], body: Data("{\"error\":\"operator_not_found\"}".utf8))
+    XCTAssertEqual(PinnedHTTPClient.stopOperatorResult(from: opNotFound), .notFound)
+    let previewNotCurrent = HTTPResponseData(statusCode: 404, headers: [], body: Data("{\"error\":\"browser_preview_not_current\"}".utf8))
+    XCTAssertEqual(try PinnedHTTPClient.browserPreviewFrame(from: previewNotCurrent), .notCurrent)
+  }
+
+  func testMonitoringReadsOnlyWhoUsesTheComputerAndNeverSendsControlOrPreviewRequests() async throws {
     let transport = FakeRemoteControl(accessGrade: .monitoring)
-    transport.bodies[.computerUse] = ["computer": [], "computerActor": NSNull(), "computerCommodores": ["cmd-1"]]
+    transport.bodies[.computerUse] = [
+      "computer": [],
+      "computerActor": NSNull(),
+      "computerCommodores": ["cmd-1"],
+      "computerOperators": [["id": "op-1", "commodoreId": "cmd-1", "actor": "cmd-1"]],
+      "browserPreviews": [[
+        "ownerId": "cmd-1", "participantId": "cmd-1", "actorLabel": "Harbor",
+        "spaceId": "commodore:cmd-1", "tabId": "tab-1", "title": "Docs", "action": "navigate",
+      ]],
+    ]
     let store = RemoteControlStore(transport: transport)
     await store.refreshForMonitoring()
     XCTAssertEqual(store.computerUse.commodoreIds, ["cmd-1"])
+    XCTAssertTrue(store.browserPreviews.isEmpty)
+    XCTAssertFalse(store.canControl)
 
     store.receive(.opened)
     store.receive(try screen(["window-1"]))
-    let watch = Task { await store.watch("window-1") }
+    store.receive(try event("browser:state", [
+      "browserId": "global",
+      "spaces": [[
+        "id": "commodore:cmd-1", "label": "Harbor", "control": "user",
+        "attention": ["reason": "Sign in", "expiresAt": 40_000],
+      ]],
+    ]))
+    let watchScreen = Task { await store.watch("window-1") }
+    let watchBrowser = Task {
+      await store.watchBrowserPreview(.init(spaceId: "commodore:cmd-1", participantId: "cmd-1", tabId: "tab-1"))
+    }
+    await store.stopComputerOperator("op-1")
+    store.extendBrowserHandoff(spaceId: "commodore:cmd-1")
     try await Task.sleep(for: .milliseconds(50))
-    watch.cancel()
-    await watch.value
+    watchScreen.cancel()
+    watchBrowser.cancel()
+    await watchScreen.value
+    await watchBrowser.value
+
     XCTAssertEqual(Set(transport.reads), [.computerUse])
     XCTAssertTrue(transport.frames.isEmpty)
+    XCTAssertTrue(transport.stopCalls.isEmpty)
+    XCTAssertTrue(transport.browserFrameCalls.isEmpty)
+    XCTAssertTrue(transport.extendCalls.isEmpty)
   }
 
   func testStreamOutranksASlowReadAndALostConnectionKeepsNothing() async throws {
@@ -156,6 +260,185 @@ final class RemoteControlTests: XCTestCase {
     watch.cancel()
     await watch.value
   }
+
+  func testIndividualStopLocksInFlightRequeriesOn404WithGenerationGuardAndHandles403Safely() async throws {
+    let transport = FakeRemoteControl()
+    let store = RemoteControlStore(transport: transport)
+    store.receive(try event("objective-use:state", [
+      "computerCommodores": ["cmd-1"],
+      "computerOperators": [["id": "op-1", "commodoreId": "cmd-1", "actor": "cmd-1"]],
+    ]))
+
+    // Duplicate tap while in flight is ignored; 404 triggers GET /api/v1/objective-use (not global stop).
+    transport.bodies[.computerUse] = ["computerCommodores": [], "computerOperators": []]
+    let firstStop = Task { await store.stopComputerOperator("op-1") }
+    await settle { transport.stopWaiting == 1 }
+    XCTAssertTrue(store.isStoppingOperator("op-1"))
+    await store.stopComputerOperator("op-1")
+    XCTAssertEqual(transport.stopCalls, ["op-1"])
+
+    transport.answerStop(.notFound)
+    await firstStop.value
+    XCTAssertFalse(store.isStoppingOperator("op-1"))
+    XCTAssertEqual(transport.reads, [.computerUse])
+    XCTAssertTrue(store.computerUse.operators?.isEmpty ?? false)
+
+    // Generation guard: a newer WS objective-use:state outranks a slow 404 re-fetch.
+    store.receive(try event("objective-use:state", [
+      "computerCommodores": ["cmd-1"],
+      "computerOperators": [["id": "op-2", "commodoreId": "cmd-1", "actor": "cmd-1"]],
+    ]))
+    transport.holdReads = true
+    transport.bodies[.computerUse] = ["computerCommodores": [], "computerOperators": []]
+    let guardedStop = Task { await store.stopComputerOperator("op-2") }
+    await settle { transport.stopWaiting == 1 }
+    transport.answerStop(.notFound)
+    await settle { transport.reads.count == 2 }
+    store.receive(try event("objective-use:state", [
+      "computerCommodores": ["cmd-2"],
+      "computerOperators": [["id": "op-3", "commodoreId": "cmd-2", "actor": "cmd-2"]],
+    ]))
+    transport.holdReads = false
+    await guardedStop.value
+    XCTAssertEqual(store.computerUse.operators?.map(\.id), ["op-3"])
+
+    // 403 safely unlocks without propagating error.
+    let forbiddenStop = Task { await store.stopComputerOperator("op-3") }
+    await settle { transport.stopWaiting == 1 }
+    transport.answerStop(.forbidden)
+    await forbiddenStop.value
+    XCTAssertFalse(store.isStoppingOperator("op-3"))
+  }
+
+  func testBrowserPreviewPollsSequentiallyBacksOffAndDismissesOn404UntilStateChanges() async throws {
+    let transport = FakeRemoteControl()
+    var recordedSleeps: [Duration] = []
+    let store = RemoteControlStore(transport: transport, sleep: { duration in
+      await MainActor.run { recordedSleeps.append(duration) }
+      try await Task.sleep(for: .milliseconds(2))
+    })
+
+    store.receive(try event("objective-use:state", [
+      "browserPreviews": [
+        [
+          "ownerId": "cmd-1", "participantId": "p1", "actorLabel": "Harbor",
+          "spaceId": "commodore:cmd-1", "tabId": "tab-1", "title": "Docs", "action": "navigate",
+        ],
+        [
+          "ownerId": "cmd-2", "participantId": "p2", "actorLabel": "Other",
+          "spaceId": "commodore:cmd-2", "tabId": "tab-9", "title": "Other", "action": "act",
+        ],
+      ],
+    ]))
+    XCTAssertEqual(store.browserPreviews(for: "cmd-1").map(\.tabId), ["tab-1"])
+    let key = BrowserPreview.Key(spaceId: "commodore:cmd-1", participantId: "p1", tabId: "tab-1")
+    let picture = store.browserPicture(for: key)
+
+    // Card and viewer share a single sequential poller (never overlapping).
+    let card = Task { await store.watchBrowserPreview(key) }
+    await settle { transport.browserFrameWaiting == 1 }
+    let viewer = Task { await store.watchBrowserPreview(key) }
+    XCTAssertEqual(transport.browserFrameWaiting, 1)
+
+    // 200 -> 450ms interval, decodes image in memory.
+    transport.answerBrowserFrame(.success(.frame(jpeg: FakeRemoteControl.jpeg)))
+    await settle { picture.image != nil && transport.browserFrameWaiting == 1 }
+    XCTAssertEqual(recordedSleeps.last, .milliseconds(450))
+
+    // Transient errors -> 1500ms, 2000ms, 2500ms, 3000ms, 3000ms.
+    for expectedMs in [1500, 2000, 2500, 3000, 3000] {
+      transport.answerBrowserFrame(.failure(ConsoleClientError.httpStatus(502)))
+      await settle { transport.browserFrameWaiting == 1 }
+      XCTAssertTrue(picture.hasError)
+      XCTAssertEqual(recordedSleeps.last, .milliseconds(expectedMs))
+    }
+
+    // 404 browser_preview_not_current -> immediately removes card, drops image, stops polling.
+    transport.answerBrowserFrame(.success(.notCurrent))
+    await settle { store.browserPreviews(for: "cmd-1").isEmpty }
+    XCTAssertNil(picture.image)
+    let countAfter404 = transport.browserFrameCalls.count
+
+    // Unchanged state does not resurrect or re-poll the 404'd key.
+    store.receive(try event("objective-use:state", [
+      "browserPreviews": [[
+        "ownerId": "cmd-1", "participantId": "p1", "actorLabel": "Harbor",
+        "spaceId": "commodore:cmd-1", "tabId": "tab-1", "title": "Docs", "action": "navigate",
+      ]],
+    ]))
+    try await Task.sleep(for: .milliseconds(30))
+    XCTAssertTrue(store.browserPreviews(for: "cmd-1").isEmpty)
+    XCTAssertEqual(transport.browserFrameCalls.count, countAfter404)
+
+    // New objective-use:state with a different tabId displays & polls normally.
+    store.receive(try event("objective-use:state", [
+      "browserPreviews": [[
+        "ownerId": "cmd-1", "participantId": "p1", "actorLabel": "Harbor",
+        "spaceId": "commodore:cmd-1", "tabId": "tab-2", "title": "Next", "action": "act",
+      ]],
+    ]))
+    XCTAssertEqual(store.browserPreviews(for: "cmd-1").map(\.tabId), ["tab-2"])
+
+    card.cancel()
+    viewer.cancel()
+    await card.value
+    await viewer.value
+  }
+
+  func testBrowserHandoffExtendRequiresStreamConfirmationAndFailsVisiblyOtherwise() async throws {
+    let transport = FakeRemoteControl()
+    let store = RemoteControlStore(
+      transport: transport,
+      now: { Date(timeIntervalSince1970: 10) },
+      extendConfirmationTimeout: .milliseconds(40)
+    )
+    func handoffEvent(expiresAt: Int64?) throws -> ConversationEvent {
+      var attention: [String: Any] = ["reason": "Sign in"]
+      if let expiresAt { attention["expiresAt"] = expiresAt }
+      return try event("browser:state", [
+        "browserId": "global",
+        "spaces": [["id": "commodore:cmd-1", "label": "Harbor", "control": "user", "attention": attention]],
+      ])
+    }
+
+    store.receive(try handoffEvent(expiresAt: 40_000))
+    store.extendBrowserHandoff(spaceId: "commodore:cmd-1")
+    XCTAssertEqual(store.handoffExtendState(for: "commodore:cmd-1"), .pending(previousExpiresAt: 40_000))
+    // Duplicate tap while pending is ignored.
+    store.extendBrowserHandoff(spaceId: "commodore:cmd-1")
+    await settle { transport.extendWaiting == 1 }
+    XCTAssertEqual(transport.extendCalls.count, 1)
+    XCTAssertEqual(transport.extendCalls.first?.extendMs, 120_000)
+
+    // HTTP 200 alone does NOT confirm success!
+    transport.answerExtend(.accepted)
+    try await Task.sleep(for: .milliseconds(10))
+    XCTAssertEqual(store.handoffExtendState(for: "commodore:cmd-1"), .pending(previousExpiresAt: 40_000))
+
+    // WS browser:state with increased expiresAt confirms success and unlocks.
+    store.receive(try handoffEvent(expiresAt: 160_000))
+    XCTAssertEqual(store.handoffExtendState(for: "commodore:cmd-1"), .idle)
+
+    // HTTP 200 without subsequent expiresAt increase -> transitions to visible .failed after timeout.
+    store.extendBrowserHandoff(spaceId: "commodore:cmd-1")
+    await settle { transport.extendWaiting == 1 }
+    transport.answerExtend(.accepted)
+    await settle { store.handoffExtendState(for: "commodore:cmd-1") == .failed }
+
+    // HTTP 403 -> transitions directly to .failed.
+    store.extendBrowserHandoff(spaceId: "commodore:cmd-1")
+    await settle { transport.extendWaiting == 1 }
+    transport.answerExtend(.forbidden)
+    await settle { store.handoffExtendState(for: "commodore:cmd-1") == .failed }
+
+    // Handoff disappearing while pending -> transitions to .failed (not silently reset to .idle).
+    store.extendBrowserHandoff(spaceId: "commodore:cmd-1")
+    await settle { transport.extendWaiting == 1 }
+    transport.answerExtend(.accepted)
+    try await Task.sleep(for: .milliseconds(5))
+    store.receive(try event("browser:state", ["browserId": "global", "spaces": []]))
+    XCTAssertEqual(store.handoffExtendState(for: "commodore:cmd-1"), .failed)
+  }
 }
 
 @MainActor
@@ -175,6 +458,18 @@ private final class FakeRemoteControl: RemoteControlTransport {
   private(set) var cancelled = 0
   private var pending: [CheckedContinuation<ScreenShareFrameResult, Error>] = []
   var waiting: Int { pending.count }
+
+  private(set) var stopCalls: [String] = []
+  private var pendingStops: [CheckedContinuation<StopOperatorResult, Error>] = []
+  var stopWaiting: Int { pendingStops.count }
+
+  private(set) var browserFrameCalls: [BrowserPreview.Key] = []
+  private var pendingBrowserFrames: [CheckedContinuation<BrowserPreviewFrameResult, Error>] = []
+  var browserFrameWaiting: Int { pendingBrowserFrames.count }
+
+  private(set) var extendCalls: [(spaceId: String, extendMs: Int)] = []
+  private var pendingExtends: [CheckedContinuation<BrowserHandoffExtendResult, Error>] = []
+  var extendWaiting: Int { pendingExtends.count }
 
   init(accessGrade: ConsoleAccessGrade = .full) { self.accessGrade = accessGrade }
 
@@ -197,5 +492,31 @@ private final class FakeRemoteControl: RemoteControlTransport {
     }
   }
 
+  func stopComputerOperator(id: String) async throws -> StopOperatorResult {
+    stopCalls.append(id)
+    return try await withCheckedThrowingContinuation { pendingStops.append($0) }
+  }
+
+  func browserPreviewFrame(spaceId: String, participantId: String, tabId: String) async throws -> BrowserPreviewFrameResult {
+    browserFrameCalls.append(BrowserPreview.Key(spaceId: spaceId, participantId: participantId, tabId: tabId))
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { pendingBrowserFrames.append($0) }
+    } onCancel: {
+      Task { @MainActor in
+        self.pendingBrowserFrames.popLast()?.resume(throwing: CancellationError())
+      }
+    }
+  }
+
+  func extendBrowserHandoff(spaceId: String, extendMs: Int) async throws -> BrowserHandoffExtendResult {
+    extendCalls.append((spaceId: spaceId, extendMs: extendMs))
+    return try await withCheckedThrowingContinuation { pendingExtends.append($0) }
+  }
+
   func answer(_ result: ScreenShareFrameResult) { pending.removeFirst().resume(returning: result) }
+  func answerStop(_ result: StopOperatorResult) { pendingStops.removeFirst().resume(returning: result) }
+  func answerBrowserFrame(_ result: Result<BrowserPreviewFrameResult, Error>) {
+    pendingBrowserFrames.removeFirst().resume(with: result)
+  }
+  func answerExtend(_ result: BrowserHandoffExtendResult) { pendingExtends.removeFirst().resume(returning: result) }
 }

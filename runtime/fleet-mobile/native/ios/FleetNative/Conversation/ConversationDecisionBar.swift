@@ -164,7 +164,7 @@ struct ConversationDecisionBar: View {
       }
     } else if let handoff = projection.handoff(for: queue.row) {
       AttentionClockScope(active: true, overrideNowMs: nil) { now in
-        BrowserHandoffCard(handoff: handoff, source: projection.remoteNames.source(of: handoff), nowMs: now)
+        LiveBrowserHandoffCard(handoff: handoff, source: projection.remoteNames.source(of: handoff), nowMs: now)
       }
     } else if let target = objectiveTarget(queue.row), let objectiveStore {
       ConversationObjectiveDecisionCard(

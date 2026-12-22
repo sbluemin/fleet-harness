@@ -69,7 +69,9 @@ struct AttentionApprovalPanelView: View {
               if !handoffs.isEmpty {
                 AttentionClockScope(active: nowMs == nil, overrideNowMs: nowMs) { currentNowMs in
                   ForEach(handoffs) { handoff in
-                    BrowserHandoffCard(handoff: handoff, source: handoffSource(handoff), nowMs: currentNowMs)
+                    LiveBrowserHandoffCard(
+                      handoff: handoff, source: handoffSource(handoff), nowMs: currentNowMs, isReadOnly: isReadOnly
+                    )
                   }
                 }
               }

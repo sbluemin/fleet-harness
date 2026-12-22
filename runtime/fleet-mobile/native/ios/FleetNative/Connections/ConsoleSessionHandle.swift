@@ -473,6 +473,35 @@ extension ConsoleSessionHandle: RemoteControlTransport {
       try await pinned.screenShareFrame(endpoint: endpoint, target: target, afterSeq: afterSeq, request: request)
     }
   }
+
+  func stopComputerOperator(id: String) async throws -> StopOperatorResult {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.stopComputerOperator(endpoint: endpoint, operatorId: id, request: request)
+    }
+  }
+
+  func browserPreviewFrame(spaceId: String, participantId: String, tabId: String) async throws -> BrowserPreviewFrameResult {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.browserPreviewFrame(
+        endpoint: endpoint, spaceId: spaceId, participantId: participantId, tabId: tabId, request: request
+      )
+    }
+  }
+
+  func extendBrowserHandoff(spaceId: String, extendMs: Int) async throws -> BrowserHandoffExtendResult {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.extendBrowserHandoff(endpoint: endpoint, spaceId: spaceId, extendMs: extendMs, request: request)
+    }
+  }
 }
 
 /// Cancellation can race socket construction on a worker queue. Never run a callback under the lock.
