@@ -687,7 +687,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     void Promise.resolve(probeResult)
       .then((isFullScreen) => {
         if (gen !== fullScreenMonitorGeneration || !shouldMonitorWindowsFullScreen()) return;
-        if (isFullScreen === true && !chatOpen) {
+        // 사람이 앞에 띄운 채팅과 함께 있으면 전체 화면에서도 제독을 숨기지 않는다.
+        if (isFullScreen === true && !(chatOpen && !chatBehind)) {
           if (!hiddenByFullScreen) {
             hiddenByFullScreen = true;
             if (overlayWindow && !overlayWindow.isDestroyed()) {

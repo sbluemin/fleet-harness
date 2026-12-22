@@ -1,5 +1,6 @@
 import "@fleet-console/screen/theme.css";
 import "./companion-overlay.css";
+import { showsAdmiral } from "../bridge/companion.js";
 
 import {
   isCompanionAppearanceInvalidationKind,
@@ -52,6 +53,8 @@ export interface CompanionOverlayBootstrapData {
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly workArea: CompanionWorkArea;
   readonly chatOpen: boolean;
+  readonly chatPlanning?: boolean | undefined;
+  readonly chatInFront?: boolean | undefined;
   readonly overlayVisible?: boolean | undefined;
   readonly position?: CompanionSavedPosition | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
@@ -69,6 +72,8 @@ export interface CompanionStateChangedPayload {
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly chatOpen: boolean;
+  readonly chatPlanning?: boolean | undefined;
+  readonly chatInFront?: boolean | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
@@ -258,9 +263,7 @@ export function mountCompanionOverlayDocument(
   const transport = options.transport ?? createDesktopHomeRelayTransport(bridge);
   const initialTheme: "dark" | "light" = bootstrap.theme === "light" ? "light" : "dark";
   const initialLocale = typeof bootstrap.locale === "string" && bootstrap.locale.length > 0 ? bootstrap.locale : "ko";
-  const initialVisible = typeof bootstrap.overlayVisible === "boolean"
-    ? bootstrap.enabled && bootstrap.overlayVisible && bootstrap.snoozed !== true
-    : bootstrap.enabled && bootstrap.snoozed !== true;
+  const initialVisible = showsAdmiral({ ...bootstrap, overlayVisible: bootstrap.overlayVisible !== false });
   applyDocumentMeta(initialTheme, initialLocale);
 
   // 초기 상태는 빈 영역 클릭 통과(passthrough: true)로 동기화한다.
@@ -356,7 +359,7 @@ export function mountCompanionOverlayDocument(
     cleanups.push(
       bridge.on.companionStateChanged((payload) => {
         mount.update({
-          visible: payload.enabled && payload.overlayVisible && payload.snoozed !== true,
+          visible: showsAdmiral(payload),
           ...(typeof payload.paused === "boolean" ? { paused: payload.paused } : {}),
           homeConnectionId: payload.homeConnectionId,
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),

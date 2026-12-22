@@ -20,6 +20,11 @@
   touch-action: none;
 }
 
+/* 창은 그대로 두고 제독만 내릴 때 마지막 모습이 남지 않게 한다. */
+.companion-overlay-stage[data-companion-visible="false"] .companion-overlay-canvas {
+  visibility: hidden;
+}
+
 .companion-overlay-stage[data-companion-hover="true"] .companion-overlay-canvas {
   cursor: grab;
 }

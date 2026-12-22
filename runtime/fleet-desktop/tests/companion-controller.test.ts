@@ -52,6 +52,7 @@ import { createDesktopLifecycle } from "../src/app-lifecycle.js";
 import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow, resolveCompanionChatBackgroundColor } from "../src/window-policy.js";
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import { configureTray } from "../src/tray.js";
+import { showsAdmiral } from "../bridge/companion.js";
 import type { WebContents } from "electron";
 
 interface FakeWebContents extends CompanionWebContentsLike {
@@ -2264,6 +2265,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     // 3. P2: Win11 hideOnFullScreen polls, hides on full-screen, restores on exit, and stops detector on disable/dispose
     let winFullScreen = true;
     const stopDetector = vi.fn();
+    let winChat: ReturnType<typeof createFakeChatWindow> | null = null;
     let winPrefs: CompanionPrefs = { enabled: true };
     const winStore: CompanionStateStore = {
       load: () => winPrefs,
@@ -2277,7 +2279,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialHomeConnectionId: "home",
       displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+      createChatWindow: (bounds) => {
+        winChat = createFakeChatWindow(bounds);
+        return winChat.win;
+      },
       hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
       detectWindowsFullScreenApp: async () => winFullScreen,
@@ -2294,6 +2299,18 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     winFullScreen = false;
     await new Promise((r) => setTimeout(r, 240));
     expect(winController.getState().overlayVisible).toBe(true);
+
+    // The Admiral stays with a chat in front of a full-screen app, but not with a planning window behind it.
+    winController.openChat({ connectionId: "home" });
+    winFullScreen = true;
+    await new Promise((r) => setTimeout(r, 240));
+    expect(winController.getState().overlayVisible).toBe(true);
+    winController.setChatPlanning(true);
+    expect(showsAdmiral(winController.getState())).toBe(false);
+    winChat!.emit("blur");
+    expect(showsAdmiral(winController.getState())).toBe(true);
+    await new Promise((r) => setTimeout(r, 240));
+    expect(winController.getState().overlayVisible).toBe(false);
 
     winController.setPreferences({ hideOnFullScreen: false });
     expect(stopDetector).toHaveBeenCalled();
