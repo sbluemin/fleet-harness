@@ -92,8 +92,7 @@
   overflow-wrap: break-word;
 }
 
-.companion-chat-shell .group-chat-empty,
-.companion-chat-shell .objectives-commodore-empty {
+.companion-chat-shell .group-chat-empty {
   word-break: keep-all;
   overflow-wrap: break-word;
 }
@@ -156,6 +155,20 @@
   overscroll-behavior: contain;
 }
 
+/* 선택지가 더 있으면 끝을 흐리고, 끝까지 내리면 걷는다. 넘치지 않으면 시간축이 없어 흐리지 않는다. */
+@supports (animation-timeline: scroll()) {
+  .companion-chat-shell .group-card-questions {
+    -webkit-mask-image: linear-gradient(to top, transparent 0, #000 var(--companion-question-fade, 0px));
+    mask-image: linear-gradient(to top, transparent 0, #000 var(--companion-question-fade, 0px));
+    animation: companion-question-fade linear both;
+    animation-timeline: scroll(self y);
+  }
+  @keyframes companion-question-fade {
+    0%, 98% { --companion-question-fade: 28px; }
+    100% { --companion-question-fade: 0px; }
+  }
+}
+
 .companion-chat-shell .group-card-questions > .group-card-question,
 .companion-chat-shell .group-card-questions + .group-card-foot {
   flex: none;
@@ -210,6 +223,11 @@
 /* The floating window keeps quick replies available even below the phone breakpoint. */
 .companion-admiral .commodore-decision-quick.is-option {
   display: block;
+}
+
+/* 답이 줄어들면 무엇을 고르는지 알 수 없다. 그때는 제목을 눌러 펼친 카드에서 답한다. */
+.companion-admiral .commodore-decision-line[data-quick-cut] .commodore-decision-quick.is-option {
+  display: none;
 }
 
 .companion-admiral-stage > .admiral-stage-root {
@@ -309,14 +327,38 @@
 .companion-notice-cards-list > :focus { box-shadow: inset 0 0 0 1px var(--warn); }
 .companion-notice-cards-list .approval-card { background: var(--companion-notice-face); }
 
-/* 내용이 길면 내용만 흐르고 답하는 단추는 보이는 자리에 남는다. */
-.companion-notice-cards-list :is(.approval-actions, .group-card-foot) {
+.companion-notice-cards-list :is(.approval-actions, .group-card-foot) { padding-block: var(--space-1); }
+
+/* 목록보다 큰 카드는 내용만 흐르고 답하는 단추는 보이는 자리에 남는다. */
+.companion-notice-cards-list > [data-tall] :is(.approval-actions, .group-card-foot) {
   position: sticky;
   bottom: 0;
   z-index: 1;
-  padding-block: var(--space-1);
   background: var(--companion-notice-face);
 }
+
+/* 가려진 내용이 있으면 글이 단추 위에서 흐려지고, 더 있다는 말이 선다. */
+.companion-notice-cards-list [data-covers]::before {
+  content: var(--companion-more, "↓");
+  position: absolute;
+  inset: auto 0 100%;
+  padding-top: 22px;
+  background: linear-gradient(to top, var(--companion-notice-face) 58%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* 다음 카드가 목록 끝에서 반만 잘린 글로 끝나지 않게 한다. */
+.companion-notice-cards-list {
+  -webkit-mask-image: linear-gradient(to top, transparent 0, #000 var(--companion-list-fade, 0px));
+  mask-image: linear-gradient(to top, transparent 0, #000 var(--companion-list-fade, 0px));
+}
+
+/* 대화가 읽을 만큼 남지 않으면 카드와 입력창 사이에 끝자락만 비치지 않게 한다. */
+.companion-notice-cards[data-open="cards"][data-squeezed] ~ .admiral-conversation-shell .group-chat-log { visibility: hidden; }
 
 .companion-notice-cards-list .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
 .companion-notice-cards-list .group-card-route { flex: 1 1 140px; }
@@ -392,7 +434,8 @@
 .companion-server-chip-count { flex: none; font-variant-numeric: tabular-nums; }
 
 @media (max-height: 560px) {
-  .companion-admiral.conversation-column.has-avatar-header { --conversation-avatar-overlay-top: 86px; }
+  .companion-admiral.conversation-column.has-avatar-header { --conversation-avatar-overlay-top: 82px; }
+  .companion-admiral .objectives-commodore-foot .commodore-decision-shell .commodore-decision-line { min-height: 32px; padding-block: 0; }
   /* 이름이 제독 옆에 서므로, 서버 줄은 그 이름 아래 빈자리에 들어간다. */
   .companion-chat-shell:has(.has-server-switch) { --companion-server-switch: 0px; }
   .companion-admiral.has-server-switch .companion-server-switch { max-width: calc(100% - 144px); margin: -34px 0 0 84px; }
@@ -413,7 +456,7 @@
   .companion-notice-cards-list :is(.approval-btn, .group-card-send) { min-height: 0; padding: 3px 10px; font-size: var(--t-xs); }
   .companion-notice-cards-list :is(.approval-actions, .group-card-foot) { padding-block: 2px; }
   /* 제안마다 단추가 있으면 돌려주기보다 그 단추가 먼저다. */
-  .companion-notice-cards-list .commodore-person-inbox-detail:has(.commodore-person-inbox-acts) .group-card-foot { position: static; }
+  .companion-notice-cards-list > [data-tall] .commodore-person-inbox-detail:has(.commodore-person-inbox-acts) .group-card-foot { position: static; }
   .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-deck { max-height: calc(100vh - 252px); }
   .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-items { max-height: max(56px, calc(100vh - 340px)); }
 }

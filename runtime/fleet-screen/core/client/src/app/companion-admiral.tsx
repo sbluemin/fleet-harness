@@ -71,6 +71,39 @@ export interface CompanionAdmiralChatProps {
   readonly onSelectServer: (connectionId: string) => void;
 }
 
+/** 빠른 답이 하나라도 글이 잘리면 줄에 표시한다. 폭이나 질문이 바뀔 때만 다시 잰다. */
+function useQuickAnswerFit(body: HTMLElement | null): void {
+  useLayoutEffect(() => {
+    if (!body || typeof ResizeObserver === "undefined") return undefined;
+    let line: HTMLElement | null = null;
+    const measure = (): void => {
+      if (!line) return;
+      line.removeAttribute("data-quick-cut");
+      const cut = [...line.querySelectorAll<HTMLElement>(".commodore-decision-quick.is-option")]
+        .some((option) => option.scrollWidth > option.clientWidth);
+      line.toggleAttribute("data-quick-cut", cut);
+    };
+    const sizes = new ResizeObserver(measure);
+    const find = (): void => {
+      const next = body.querySelector<HTMLElement>('[data-testid="admiral-decision-line"]');
+      if (next === line) return;
+      sizes.disconnect();
+      line = next;
+      if (next) sizes.observe(next);
+    };
+    const changes = new MutationObserver((records) => {
+      find();
+      if (line && records.some((record) => line!.contains(record.target))) measure();
+    });
+    changes.observe(body, { childList: true, characterData: true, subtree: true });
+    find();
+    return () => {
+      sizes.disconnect();
+      changes.disconnect();
+    };
+  }, [body]);
+}
+
 function CompanionAdmiralStageContent({
   language,
   enabled,
@@ -181,6 +214,8 @@ function CompanionAdmiralStageContent({
     },
   }), [navigation]);
 
+  const [body, setBody] = useState<HTMLElement | null>(null);
+  useQuickAnswerFit(body);
   const [hasServers, setHasServers] = useState(false);
   const planned = useRef(0);
   const ready = enabled && snap.installed;
@@ -248,7 +283,7 @@ function CompanionAdmiralStageContent({
           headerSessionId={avatarHeaderConfig?.context?.id}
           hidden={!enabled || !snap.installed}
         >
-          <div className="conversation-body is-surface">
+          <div ref={setBody} className="conversation-body is-surface">
             {enabled && snap.installed ? (
               <>
                 {planStage ? null : (
