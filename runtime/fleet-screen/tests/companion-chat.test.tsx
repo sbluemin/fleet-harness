@@ -1114,6 +1114,7 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
         if (path.startsWith("/api/v1/objectives/records")) {
           return jsonResponse({ records: [] });
         }
+        if (path.startsWith("/api/v1/admiral/")) return jsonResponse({ error: "not_found" }, 404);
         if (path.startsWith("/api/v1/updates")) {
           return jsonResponse({ status: "idle" });
         }
@@ -1172,7 +1173,7 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
 
     // Phase 3: Home settings resolve with theWorld: true -> App mounts, Companion stays enabled & enters session.
     await act(async () => {
-      resolveInitialSettings?.(jsonResponse(makeGlobalSettingsState({ experiments: { theWorld: true } })));
+      resolveInitialSettings?.(jsonResponse(makeGlobalSettingsState({ experiments: { theWorld: true, admiral: true } })));
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(companion.setEnabledSpy).not.toHaveBeenCalled();
@@ -1213,6 +1214,123 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     expect(companion.isSessionActive()).toBe(false);
   });
 
+  it("never leaves an empty desktop: pairs Companion with the home Admiral once, then follows the person's choice", async () => {
+    window.history.replaceState(null, "", "/objectives");
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false, media: query, onchange: null, addListener: () => undefined, removeListener: () => undefined,
+      addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => false,
+    }));
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    cleanups.push(() => {
+      vi.unstubAllGlobals();
+      Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+    });
+    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+
+    /** 한 번의 앱 실행. `device`를 넘기면 같은 기기에서 다시 켠 것이다. */
+    const launch = async (
+      experiments: { theWorld: boolean; admiral: boolean },
+      options: { enabled?: boolean; device?: ScreenSlots["shell"]["storage"]; save?: () => Response; remoteFirst?: boolean } = {},
+    ) => {
+      let saved = experiments;
+      const puts: string[] = [];
+      const serve = (id: string, kind: "home" | "remote") => createFakeServerConnection({
+        id, kind, label: id, status: "open",
+        onRequest: async (path, init) => {
+          if (path === "/api/v1/settings/global") {
+            if ((init?.method ?? "GET").toUpperCase() !== "GET") {
+              const next = (JSON.parse(String(init?.body)) as { experiments?: typeof saved }).experiments;
+              if (!next) return jsonResponse({ state: makeGlobalSettingsState({ experiments: saved }) });
+              puts.push(id);
+              if (options.save) return options.save();
+              saved = { ...saved, ...next };
+              return jsonResponse({ state: makeGlobalSettingsState({ experiments: saved }) });
+            }
+            return jsonResponse(makeGlobalSettingsState({ experiments: kind === "home" ? saved : { theWorld: false, admiral: false } }));
+          }
+          if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [], order: [] });
+          if (path.startsWith("/api/v1/admiral/")) return jsonResponse({ error: "not_found" }, 404);
+          return jsonResponse({});
+        },
+      });
+      const home = serve("pair-home", "home");
+      const remote = serve("pair-remote", "remote");
+      const companion = createFakeCompanionControls(options.enabled ?? true);
+      const bundle = createFakeScreenSlots({ connections: [home, remote], home, popupRoot: host, withStorage: true });
+      const slots = withCompanionSlot(bundle.slots, companion.controls);
+      const device = options.device ?? slots.shell.storage;
+      const target = document.createElement("div");
+      document.body.appendChild(target);
+      let mounted!: ReturnType<typeof mountScreenForTest>;
+      act(() => { mounted = mountScreenForTest(target, { ...slots, shell: { ...slots.shell, storage: device } }); });
+      if (options.remoteFirst) act(() => { mounted.servers.select(remote.id); });
+      await settle();
+      let live = true;
+      const quit = () => {
+        if (!live) return;
+        live = false;
+        act(() => { mounted.unmount(); });
+        target.remove();
+      };
+      cleanups.push(quit);
+      const push = async (next: { theWorld: boolean; admiral: boolean }) => {
+        act(() => home.emitEvent("settings:experiments", JSON.stringify({ experiments: next })));
+        await settle();
+      };
+      return { companion, puts, device, saved: () => saved, push, quit };
+    };
+
+    // Right after the update: the Admiral is turned on once and Companion stays on.
+    const updated = await launch({ theWorld: true, admiral: false });
+    expect(updated.puts).toEqual(["pair-home"]);
+    expect(updated.saved()).toMatchObject({ theWorld: true, admiral: true });
+    expect(updated.companion.enabledSlot.get()).toBe(true);
+    updated.quit();
+
+    // First restart changes nothing. The person then turns the Admiral off, which ends Companion.
+    const restarted = await launch(updated.saved(), { device: updated.device });
+    expect(restarted.companion.enabledSlot.get()).toBe(true);
+    await restarted.push({ theWorld: true, admiral: false });
+    expect(restarted.companion.enabledSlot.get()).toBe(false);
+    restarted.quit();
+
+    // Second restart never turns the Admiral back on by itself, even if Companion was still saved as on.
+    const again = await launch({ theWorld: true, admiral: false }, { device: updated.device });
+    expect(again.companion.enabledSlot.get()).toBe(false);
+    expect([...restarted.puts, ...again.puts]).toEqual([]);
+    // Turning Companion on by hand turns the Admiral on with it.
+    act(() => { again.companion.enabledSlot.set(true); });
+    await settle();
+    expect(again.saved().admiral).toBe(true);
+    expect(again.companion.enabledSlot.get()).toBe(true);
+    again.quit();
+
+    // A failed save, or one that turned on only half, ends Companion.
+    const failed = await launch({ theWorld: true, admiral: false }, { save: () => jsonResponse({ error: "io" }, 500) });
+    expect(failed.companion.enabledSlot.get()).toBe(false);
+    failed.quit();
+    const half = await launch({ theWorld: false, admiral: false }, {
+      enabled: false,
+      save: () => jsonResponse({ state: makeGlobalSettingsState({ experiments: { theWorld: true, admiral: false } }) }),
+    });
+    act(() => { half.companion.enabledSlot.set(true); });
+    await settle();
+    expect(half.puts).toEqual(["pair-home"]);
+    expect(half.companion.enabledSlot.get()).toBe(false);
+    half.quit();
+
+    // While a remote server is on screen, only the home server's settings count.
+    const remote = await launch({ theWorld: true, admiral: false }, { remoteFirst: true });
+    // 뒤에 있는 홈 서버의 읽기는 보이는 서버의 첫 화면이 끝난 뒤에 나간다.
+    await vi.waitFor(async () => { await settle(); expect(remote.puts).toEqual(["pair-home"]); });
+    await settle();
+    expect(remote.saved().admiral).toBe(true);
+    expect(remote.companion.enabledSlot.get()).toBe(true);
+    await remote.push({ theWorld: true, admiral: false });
+    expect(remote.companion.enabledSlot.get()).toBe(false);
+  });
+
   it("P1: companion entry (window close / shortcut / tray) unloads suspended The World across multi-server buckets via closed path while keeping #3008 in-Console suspend intact", async () => {
     const origGetAnimations = (document as { getAnimations?: () => Animation[] }).getAnimations;
     if (typeof origGetAnimations !== "function") {
@@ -1244,6 +1362,7 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
         if (path === "/api/v1/settings/global") {
           return jsonResponse(makeGlobalSettingsState({ experiments: { theWorld: true } }));
         }
+        if (path.startsWith("/api/v1/admiral/")) return jsonResponse({ error: "not_found" }, 404);
         return jsonResponse({});
       },
     });
@@ -1257,6 +1376,7 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
         if (path === "/api/v1/settings/global") {
           return jsonResponse(makeGlobalSettingsState({ experiments: { theWorld: true } }));
         }
+        if (path.startsWith("/api/v1/admiral/")) return jsonResponse({ error: "not_found" }, 404);
         return jsonResponse({});
       },
     });
