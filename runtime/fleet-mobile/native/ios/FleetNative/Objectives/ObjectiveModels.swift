@@ -119,10 +119,68 @@ struct ObjectiveHandoff: Decodable, Equatable, Sendable {
   let retrospective: ObjectiveRetrospective?
 }
 
+enum ObjectiveActor: Decodable, Equatable, Sendable {
+  case human
+  case commander
+  case commodore(commodoreId: String, why: String?)
+  case objectiveRecord(objectiveId: String, title: String?)
+
+  private enum CodingKeys: String, CodingKey {
+    case kind, commodoreId, why, objectiveId, title
+  }
+
+  init(from decoder: Decoder) throws {
+    if let single = try? decoder.singleValueContainer(),
+       let raw = try? single.decode(String.self) {
+      self = raw == "commander" ? .commander : .human
+      return
+    }
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let kind = try container.decodeIfPresent(String.self, forKey: .kind)
+    switch kind {
+    case "commodore":
+      let id = try container.decodeIfPresent(String.self, forKey: .commodoreId) ?? ""
+      let why = try container.decodeIfPresent(String.self, forKey: .why)
+      self = .commodore(commodoreId: id, why: why)
+    case "objectiveRecord":
+      let id = try container.decodeIfPresent(String.self, forKey: .objectiveId) ?? ""
+      let title = try container.decodeIfPresent(String.self, forKey: .title)
+      self = .objectiveRecord(objectiveId: id, title: title)
+    default:
+      self = .human
+    }
+  }
+
+  var isHuman: Bool {
+    if case .human = self { return true }
+    return false
+  }
+}
+
 struct ObjectiveCriterion: Decodable, Equatable, Sendable, Identifiable {
   let id: String
   let text: String
+  let by: ObjectiveActor?
   let met: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, text, by, met
+  }
+
+  init(id: String, text: String, by: ObjectiveActor? = nil, met: String? = nil) {
+    self.id = id
+    self.text = text
+    self.by = by
+    self.met = met
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    text = try container.decode(String.self, forKey: .text)
+    by = try container.decodeIfPresent(ObjectiveActor.self, forKey: .by)
+    met = try container.decodeIfPresent(String.self, forKey: .met)
+  }
 
   var isMet: Bool { met != nil }
   var trimmedEvidence: String? {
@@ -139,6 +197,87 @@ struct ObjectiveCriterionProposal: Decodable, Equatable, Sendable, Identifiable 
   let target: String?
   let text: String?
   let reason: String?
+  let annotation: String?
+  let annotationBy: ObjectiveActor?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, kind, target, text, reason, annotation, annotationBy
+  }
+
+  init(
+    id: String,
+    kind: String,
+    target: String? = nil,
+    text: String? = nil,
+    reason: String? = nil,
+    annotation: String? = nil,
+    annotationBy: ObjectiveActor? = nil
+  ) {
+    self.id = id
+    self.kind = kind
+    self.target = target
+    self.text = text
+    self.reason = reason
+    self.annotation = annotation
+    self.annotationBy = annotationBy
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    kind = try container.decode(String.self, forKey: .kind)
+    target = try container.decodeIfPresent(String.self, forKey: .target)
+    text = try container.decodeIfPresent(String.self, forKey: .text)
+    reason = try container.decodeIfPresent(String.self, forKey: .reason)
+    annotation = try container.decodeIfPresent(String.self, forKey: .annotation)
+    annotationBy = try container.decodeIfPresent(ObjectiveActor.self, forKey: .annotationBy)
+  }
+
+  var trimmedAnnotation: String? {
+    guard let value = annotation?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
+      return nil
+    }
+    return value
+  }
+}
+
+struct ObjectiveActionRecord: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let at: Double
+  let by: ObjectiveActor
+  let kind: String
+  let targetId: String?
+  let proposal: ObjectiveCriterionProposal?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, at, by, kind, targetId, proposal
+  }
+
+  init(
+    id: String,
+    at: Double = 0,
+    by: ObjectiveActor = .human,
+    kind: String,
+    targetId: String? = nil,
+    proposal: ObjectiveCriterionProposal? = nil
+  ) {
+    self.id = id
+    self.at = at
+    self.by = by
+    self.kind = kind
+    self.targetId = targetId
+    self.proposal = proposal
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    at = try container.decodeIfPresent(Double.self, forKey: .at) ?? 0
+    by = try container.decodeIfPresent(ObjectiveActor.self, forKey: .by) ?? .human
+    kind = try container.decode(String.self, forKey: .kind)
+    targetId = try container.decodeIfPresent(String.self, forKey: .targetId)
+    proposal = try container.decodeIfPresent(ObjectiveCriterionProposal.self, forKey: .proposal)
+  }
 }
 
 struct ObjectiveMember: Decodable, Equatable, Sendable, Identifiable {
@@ -333,6 +472,109 @@ struct ObjectivePersonHold: Decodable, Equatable, Sendable {
   var isUnsettled: Bool { settled == nil }
 }
 
+struct ObjectiveFollowupEvidence: Decodable, Equatable, Sendable {
+  let kind: String
+  let path: String?
+  let line: Int?
+  let text: String?
+  let note: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case kind, path, line, text, note
+  }
+
+  init(kind: String, path: String? = nil, line: Int? = nil, text: String? = nil, note: String? = nil) {
+    self.kind = kind
+    self.path = path
+    self.line = line
+    self.text = text
+    self.note = note
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    kind = try container.decode(String.self, forKey: .kind)
+    path = try container.decodeIfPresent(String.self, forKey: .path)
+    line = try container.decodeIfPresent(Int.self, forKey: .line)
+    text = try container.decodeIfPresent(String.self, forKey: .text)
+    note = try container.decodeIfPresent(String.self, forKey: .note)
+  }
+
+  /// Mirrors `asEvidence` in console `followups.ts`: reject absolute paths, home, backslashes, and `..` segments.
+  var isSafeToDisplay: Bool {
+    switch kind {
+    case "file", "artifact":
+      guard let path, !path.isEmpty else { return false }
+      if path.hasPrefix("/") || path.hasPrefix("~") || path.hasPrefix("\\") || path.contains("\\") {
+        return false
+      }
+      if path.count >= 2 {
+        let chars = Array(path)
+        if chars[0].isASCII && chars[0].isLetter && chars[1] == ":" {
+          return false
+        }
+      }
+      if path.split(separator: "/").contains("..") {
+        return false
+      }
+      return true
+    case "command":
+      return !(text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    default:
+      return false
+    }
+  }
+
+  var displayCode: String {
+    switch kind {
+    case "file":
+      let base = path ?? ""
+      if let line { return "\(base):\(line)" }
+      return base
+    case "command":
+      return text ?? ""
+    default:
+      return path ?? ""
+    }
+  }
+}
+
+struct ObjectiveFollowupOrigin: Decodable, Equatable, Sendable {
+  let objectiveId: String
+  let title: String?
+  let candidateId: String?
+  let userImpact: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case objectiveId, title, candidateId, userImpact
+  }
+
+  init(objectiveId: String, title: String? = nil, candidateId: String? = nil, userImpact: String? = nil) {
+    self.objectiveId = objectiveId
+    self.title = title
+    self.candidateId = candidateId
+    self.userImpact = userImpact
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    objectiveId = try container.decode(String.self, forKey: .objectiveId)
+    title = try container.decodeIfPresent(String.self, forKey: .title)
+    candidateId = try container.decodeIfPresent(String.self, forKey: .candidateId)
+    userImpact = try container.decodeIfPresent(String.self, forKey: .userImpact)
+  }
+
+  var trimmedTitle: String? {
+    guard let value = title?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+    return value
+  }
+
+  var trimmedUserImpact: String? {
+    guard let value = userImpact?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+    return value
+  }
+}
+
 struct ObjectiveFollowupSummary: Decodable, Equatable, Sendable {
   let id: String?
   let state: String
@@ -341,9 +583,10 @@ struct ObjectiveFollowupSummary: Decodable, Equatable, Sendable {
   let rev: Int?
   let userImpact: String?
   let brief: String?
+  let evidence: [ObjectiveFollowupEvidence]
 
   private enum CodingKeys: String, CodingKey {
-    case id, state, title, summary, rev, userImpact, brief
+    case id, state, title, summary, rev, userImpact, brief, evidence
   }
 
   init(
@@ -353,7 +596,8 @@ struct ObjectiveFollowupSummary: Decodable, Equatable, Sendable {
     summary: String? = nil,
     rev: Int? = nil,
     userImpact: String? = nil,
-    brief: String? = nil
+    brief: String? = nil,
+    evidence: [ObjectiveFollowupEvidence] = []
   ) {
     self.id = id
     self.state = state
@@ -362,6 +606,7 @@ struct ObjectiveFollowupSummary: Decodable, Equatable, Sendable {
     self.rev = rev
     self.userImpact = userImpact
     self.brief = brief
+    self.evidence = evidence.filter(\.isSafeToDisplay)
   }
 
   init(from decoder: Decoder) throws {
@@ -371,8 +616,29 @@ struct ObjectiveFollowupSummary: Decodable, Equatable, Sendable {
     title = try container.decodeIfPresent(String.self, forKey: .title)
     summary = try container.decodeIfPresent(String.self, forKey: .summary)
     rev = try container.decodeIfPresent(Int.self, forKey: .rev)
-    userImpact = try container.decodeIfPresent(String.self, forKey: .userImpact)
-    brief = try container.decodeIfPresent(String.self, forKey: .brief)
+    userImpact = state == "discarded" ? nil : try container.decodeIfPresent(String.self, forKey: .userImpact)
+    brief = state == "discarded" ? nil : try container.decodeIfPresent(String.self, forKey: .brief)
+    if state == "discarded" {
+      evidence = []
+    } else {
+      let rawEvidence = try container.decodeIfPresent([ObjectiveFollowupEvidence].self, forKey: .evidence) ?? []
+      evidence = rawEvidence.filter(\.isSafeToDisplay)
+    }
+  }
+
+  var trimmedBrief: String? {
+    guard let value = brief?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+    return value
+  }
+
+  var trimmedSummary: String? {
+    guard let value = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+    return value
+  }
+
+  var trimmedUserImpact: String? {
+    guard let value = userImpact?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+    return value
   }
 }
 
@@ -430,20 +696,23 @@ struct ObjectiveFollowupBatchItem: Decodable, Equatable, Sendable, Identifiable 
 
 struct ObjectiveFollowupBatch: Decodable, Equatable, Sendable, Identifiable {
   let id: String
+  let at: Double
   let items: [ObjectiveFollowupBatchItem]
 
   private enum CodingKeys: String, CodingKey {
-    case id, items
+    case id, at, items
   }
 
-  init(id: String, items: [ObjectiveFollowupBatchItem] = []) {
+  init(id: String, at: Double = 0, items: [ObjectiveFollowupBatchItem] = []) {
     self.id = id
+    self.at = at
     self.items = items
   }
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try container.decode(String.self, forKey: .id)
+    at = try container.decodeIfPresent(Double.self, forKey: .at) ?? 0
     items = try container.decodeIfPresent([ObjectiveFollowupBatchItem].self, forKey: .items) ?? []
   }
 }
@@ -632,6 +901,8 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let personHolds: [ObjectivePersonHold]
   let followups: [ObjectiveFollowupSummary]
   let followupBatches: [ObjectiveFollowupBatch]
+  let origin: ObjectiveFollowupOrigin?
+  let actions: [ObjectiveActionRecord]
   let removed: ObjectiveRemoved?
   let edited: ObjectiveEditedInfo?
   let planRequest: String?
@@ -640,7 +911,7 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded
     case commenced, planning, note, commander, done, awaitingHandoff, awaitingReview
     case handoff, dueDate, today, boardUpdatedAt, stoppedAt, criteria, criteriaProposals
-    case members, missions, decisions, results, personHolds, followups, followupBatches, removed
+    case members, missions, decisions, results, personHolds, followups, followupBatches, origin, actions, removed
     case edited, planRequest
   }
 
@@ -657,6 +928,8 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
        decisions: [ObjectiveDecision] = [], results: [ObjectiveResultItem] = [],
        personHolds: [ObjectivePersonHold] = [], followups: [ObjectiveFollowupSummary] = [],
        followupBatches: [ObjectiveFollowupBatch] = [],
+       origin: ObjectiveFollowupOrigin? = nil,
+       actions: [ObjectiveActionRecord] = [],
        removed: ObjectiveRemoved? = nil,
        edited: ObjectiveEditedInfo? = nil,
        planRequest: String? = nil) {
@@ -689,6 +962,8 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     self.personHolds = personHolds
     self.followups = followups
     self.followupBatches = followupBatches
+    self.origin = origin
+    self.actions = actions
     self.removed = removed
     self.edited = edited
     self.planRequest = planRequest
@@ -725,9 +1000,37 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     personHolds = try container.decodeIfPresent([ObjectivePersonHold].self, forKey: .personHolds) ?? []
     followups = try container.decodeIfPresent([ObjectiveFollowupSummary].self, forKey: .followups) ?? []
     followupBatches = try container.decodeIfPresent([ObjectiveFollowupBatch].self, forKey: .followupBatches) ?? []
+    origin = try container.decodeIfPresent(ObjectiveFollowupOrigin.self, forKey: .origin)
+    actions = try container.decodeIfPresent([ObjectiveActionRecord].self, forKey: .actions) ?? []
     removed = try container.decodeIfPresent(ObjectiveRemoved.self, forKey: .removed)
     edited = try container.decodeIfPresent(ObjectiveEditedInfo.self, forKey: .edited)
     planRequest = try container.decodeIfPresent(String.self, forKey: .planRequest)
+  }
+
+  /// Mirrors `criterionApproval` in console `actors.ts`.
+  func criterionApprover(for criterion: ObjectiveCriterion) -> ObjectiveActor? {
+    for action in actions.reversed() {
+      guard action.kind == "criteria-approved", let proposal = action.proposal else { continue }
+      if (proposal.kind == "add" && proposal.text == criterion.text)
+        || (proposal.kind != "add" && proposal.target == criterion.id) {
+        return action.by
+      }
+    }
+    return nil
+  }
+
+  /// Mirrors `isFollowupSelectable` in console `followups.ts`.
+  var isFollowupSelectableForComplete: Bool {
+    !isDone && awaitingReview && !hasPendingEdits && criteriaProposals.isEmpty
+  }
+
+  /// Live unsettled personHolds deduplicated by target (order preserved).
+  var livePersonHoldEntries: [ObjectivePersonHold] {
+    let liveTargets = Set(livePersonHoldTargets)
+    var seen = Set<String>()
+    return personHolds.filter { hold in
+      hold.isUnsettled && liveTargets.contains(hold.target) && seen.insert(hold.target).inserted
+    }
   }
 
   var targetKey: ObjectiveTargetKey {
@@ -1182,6 +1485,23 @@ struct ObjectiveProposalActionRequest: Encodable, Sendable {
   }
 }
 
+struct ObjectiveCriterionAnnotateRequest: Encodable, Sendable {
+  static let maxAnnotationLength = 300
+
+  let objectiveId: String
+  let proposalId: String
+  let annotation: String
+  let language: String
+
+  init(objectiveId: String, proposalId: String, annotation: String, language: String) {
+    self.objectiveId = objectiveId
+    self.proposalId = proposalId
+    let trimmed = annotation.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.annotation = String(trimmed.prefix(Self.maxAnnotationLength))
+    self.language = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+  }
+}
+
 struct ObjectivePersonHoldReturnRequest: Encodable, Sendable {
   let objectiveId: String
   let target: String
@@ -1471,5 +1791,74 @@ enum ObjectiveSearchMatch {
     }
     let combined = cardSearchText(title: title, note: note, owner: owner)
     return excerpt(label: contextLabel, in: combined, query: trimmed)
+  }
+}
+
+// MARK: - Objective Detail Fold Policy (mirrors command-board-detail-fold.ts)
+
+enum ObjectiveDetailFoldSection: String, CaseIterable, Hashable, Sendable {
+  case brief
+  case retroRefs
+  case members
+  case criteria
+  case missions
+  case evidence
+  case followup
+}
+
+struct ObjectiveDetailFoldState: Equatable, Sendable {
+  private(set) var overrides: [ObjectiveDetailFoldSection: Bool] = [:]
+
+  /// State-based default openness matching `SECTION_DEFAULTS` in `command-board-detail-fold.ts`,
+  /// plus auto-expand on pending criteria proposals/hold or open follow-ups/followup hold.
+  static func defaultOpen(
+    for section: ObjectiveDetailFoldSection,
+    objective: ObjectiveItem
+  ) -> Bool {
+    let column = objective.flowColumn
+    switch section {
+    case .brief:
+      return column == .fresh
+    case .retroRefs:
+      return column == .fresh
+    case .members:
+      return true
+    case .criteria:
+      if !objective.criteriaProposals.isEmpty || objective.livePersonHoldTargets.contains("criteria") {
+        return true
+      }
+      return column != .active
+    case .missions:
+      return column == .fresh || column == .active
+    case .evidence:
+      return column == .review || column == .done
+    case .followup:
+      if objective.livePersonHoldTargets.contains("followup") || objective.followups.contains(where: { $0.state == "open" }) {
+        return true
+      }
+      return true
+    }
+  }
+
+  func isOpen(_ section: ObjectiveDetailFoldSection, for objective: ObjectiveItem) -> Bool {
+    if let override = overrides[section] {
+      return override
+    }
+    return Self.defaultOpen(for: section, objective: objective)
+  }
+
+  /// Mirrors `withFoldOverride` in `command-board-detail-fold.ts`: clears the override when returning to default.
+  mutating func setOpen(_ next: Bool, section: ObjectiveDetailFoldSection, for objective: ObjectiveItem) {
+    let fallback = Self.defaultOpen(for: section, objective: objective)
+    if next == fallback {
+      overrides.removeValue(forKey: section)
+    } else {
+      overrides[section] = next
+    }
+  }
+
+  mutating func toggle(_ section: ObjectiveDetailFoldSection, for objective: ObjectiveItem) {
+    let current = isOpen(section, for: objective)
+    setOpen(!current, section: section, for: objective)
   }
 }

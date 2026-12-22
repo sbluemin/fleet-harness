@@ -1545,6 +1545,20 @@ final class ObjectiveBrowserStore: ObservableObject {
     _ = try await performWrite(route: .criterionReject, body: payload, commodoreId: target.commodoreId)
   }
 
+  func annotateCriterionProposal(
+    target: ObjectiveTargetKey,
+    proposalId: String,
+    annotation: String
+  ) async throws {
+    let payload = ObjectiveCriterionAnnotateRequest(
+      objectiveId: target.objectiveId,
+      proposalId: proposalId,
+      annotation: annotation,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .criterionAnnotate, body: payload, commodoreId: target.commodoreId)
+  }
+
   func returnPersonHold(target: ObjectiveTargetKey, holdTarget: String) async throws {
     let payload = ObjectivePersonHoldReturnRequest(
       objectiveId: target.objectiveId,

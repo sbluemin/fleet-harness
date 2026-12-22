@@ -390,11 +390,12 @@ struct ObjectiveBrowserView: View {
 
 /// Direct objective detail host that falls back to `POST /api/v1/objectives/objective/get`
 /// in read-only mode when the target is omitted from the active board (such as an archived objective).
-private struct DirectObjectiveDetailContainer: View {
+struct DirectObjectiveDetailContainer: View {
   @ObservedObject var store: ObjectiveBrowserStore
   let target: ObjectiveTargetKey
   let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
+  var showBackButton: Bool = true
   let onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)?
   let onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)?
   let onReturnToOrigin: (() -> Void)?
@@ -427,8 +428,8 @@ private struct DirectObjectiveDetailContainer: View {
           target: target,
           avatarBook: avatarBook,
           strings: strings,
-          showBackButton: true,
-          onBack: { onReturnToOrigin?() },
+          showBackButton: showBackButton,
+          onBack: showBackButton ? { onReturnToOrigin?() } : nil,
           onArchiveStandalone: onArchiveStandalone,
           onArchiveRootRecord: onArchiveRootRecord
         )
@@ -473,14 +474,16 @@ private struct DirectObjectiveDetailContainer: View {
       .navigationTitle(strings.objectivesTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button { onReturnToOrigin?() } label: {
-            HStack(spacing: 4) {
-              Image(systemName: "chevron.backward")
-              Text(strings.backToOrigin)
+        if showBackButton {
+          ToolbarItem(placement: .topBarLeading) {
+            Button { onReturnToOrigin?() } label: {
+              HStack(spacing: 4) {
+                Image(systemName: "chevron.backward")
+                Text(strings.backToOrigin)
+              }
             }
+            .accessibilityIdentifier("objectiveDetailDirectBackButton")
           }
-          .accessibilityIdentifier("objectiveDetailDirectBackButton")
         }
       }
       .accessibilityIdentifier("objectiveDetailLoading")
@@ -491,8 +494,8 @@ private struct DirectObjectiveDetailContainer: View {
         target: target,
         avatarBook: avatarBook,
         strings: strings,
-        showBackButton: true,
-        onBack: { onReturnToOrigin?() },
+        showBackButton: showBackButton,
+        onBack: showBackButton ? { onReturnToOrigin?() } : nil,
         readonlyObjective: item,
         onRefreshReadOnly: { reloadTick += 1 }
       )
@@ -501,21 +504,23 @@ private struct DirectObjectiveDetailContainer: View {
       ObjectiveBlockedStateView(
         reason: .objectiveRemoved,
         strings: strings,
-        onReturn: { onReturnToOrigin?() }
+        onReturn: showBackButton ? { onReturnToOrigin?() } : nil
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)
       .navigationTitle(strings.objectivesTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button { onReturnToOrigin?() } label: {
-            HStack(spacing: 4) {
-              Image(systemName: "chevron.backward")
-              Text(strings.backToOrigin)
+        if showBackButton {
+          ToolbarItem(placement: .topBarLeading) {
+            Button { onReturnToOrigin?() } label: {
+              HStack(spacing: 4) {
+                Image(systemName: "chevron.backward")
+                Text(strings.backToOrigin)
+              }
             }
+            .accessibilityIdentifier("objectiveDetailDirectBackButton")
           }
-          .accessibilityIdentifier("objectiveDetailDirectBackButton")
         }
       }
 

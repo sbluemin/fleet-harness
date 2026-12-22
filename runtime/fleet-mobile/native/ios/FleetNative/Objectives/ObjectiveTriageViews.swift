@@ -361,6 +361,10 @@ struct ObjectiveDecisionPacketView: View {
 
   // Preserved per-objective across failed attempts and cancelled confirmation alerts.
   @State private var selectedFollowupsByTarget: [ObjectiveTargetKey: [String: Int]] = [:]
+  @State private var expandedFollowupByTarget: [ObjectiveTargetKey: String] = [:]
+  @State private var annotationDraftsByProposal: [String: String] = [:]
+  @State private var openAnnotationProposals: Set<String> = []
+  @State private var annotationErrorByProposal: [String: String] = [:]
   @State private var adoptBatchKeys: [String: String] = [:]
   @State private var actionErrorByStep: [String: String] = [:]
   @State private var showAllMissions = false
@@ -1108,61 +1112,53 @@ struct ObjectiveDecisionPacketView: View {
     return VStack(alignment: .leading, spacing: 10) {
       ForEach(proposals) { proposal in
         let targetCriterion = proposal.target.flatMap { tid in objective.criteria.first { $0.id == tid } }
-        VStack(alignment: .leading, spacing: 6) {
-          Text(strings.proposalKindLabel(proposal.kind))
-            .fleetFont(.caption1, weight: .semibold)
-            .foregroundStyle(FleetPalette.apex)
-          if proposal.kind == "revise", let old = targetCriterion?.text {
-            Text(old)
-              .fleetFont(.caption1)
-              .strikethrough()
-              .foregroundStyle(FleetPalette.secondary)
-          }
-          if proposal.kind == "retire" {
-            Text(targetCriterion?.text ?? "")
-              .fleetFont(.footnote)
-              .strikethrough()
-              .foregroundStyle(FleetPalette.secondary)
-          } else {
-            Text(proposal.text ?? targetCriterion?.text ?? "")
-              .fleetFont(.footnote)
-              .foregroundStyle(FleetPalette.text)
-          }
-          if let reason = proposal.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
-            Text(reason)
-              .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.secondary)
-          }
-
-          if canAct {
-            HStack(spacing: 8) {
-              Button(strings.rejectProposal) {
-                runPacketMutation(stepKey: stepKey) {
-                  try await store.rejectCriterionProposal(target: objective.targetKey, proposalId: proposal.id)
-                }
-              }
-              .buttonStyle(.bordered)
-              .tint(.primary)
-              .controlSize(.small)
-              .disabled(actionsLocked)
-              .accessibilityIdentifier("objectivePacketRejectProposal_\(proposal.id)")
-
-              Button(strings.approveProposal) {
-                pendingConfirmation = .approveProposal(
-                  target: objective.targetKey,
-                  stepKey: stepKey,
-                  proposalId: proposal.id
-                )
-              }
-              .buttonStyle(ObjectiveNeutralProminentButtonStyle(compact: true))
-              .disabled(actionsLocked)
-              .accessibilityIdentifier("objectivePacketApproveProposal_\(proposal.id)")
+        let draftKey = "\(objective.targetKey.id):\(proposal.id)"
+        let draftBinding = Binding<String>(
+          get: { annotationDraftsByProposal[draftKey] ?? proposal.trimmedAnnotation ?? "" },
+          set: { annotationDraftsByProposal[draftKey] = $0 }
+        )
+        let editorOpenBinding = Binding<Bool>(
+          get: { openAnnotationProposals.contains(draftKey) },
+          set: { isOpen in
+            if isOpen {
+              openAnnotationProposals.insert(draftKey)
+            } else {
+              openAnnotationProposals.remove(draftKey)
             }
           }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        )
+        ObjectiveCriterionProposalCard(
+          proposal: proposal,
+          targetCriterion: targetCriterion,
+          canAct: canAct,
+          isBusy: actionsLocked,
+          pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+          strings: strings,
+          annotationDraft: draftBinding,
+          isAnnotationEditorOpen: editorOpenBinding,
+          annotationError: annotationErrorByProposal[draftKey],
+          onSaveAnnotation: { text in
+            saveProposalAnnotation(
+              target: objective.targetKey,
+              stepKey: stepKey,
+              proposalId: proposal.id,
+              draftKey: draftKey,
+              annotation: text
+            )
+          },
+          onReject: {
+            runPacketMutation(stepKey: stepKey) {
+              try await store.rejectCriterionProposal(target: objective.targetKey, proposalId: proposal.id)
+            }
+          },
+          onApprove: {
+            pendingConfirmation = .approveProposal(
+              target: objective.targetKey,
+              stepKey: stepKey,
+              proposalId: proposal.id
+            )
+          }
+        )
       }
 
       if canAct {
@@ -1332,6 +1328,7 @@ struct ObjectiveDecisionPacketView: View {
     allowDiscard: Bool
   ) -> some View {
     let picks = selectedFollowupsByTarget[objective.targetKey] ?? [:]
+    let expandedId = expandedFollowupByTarget[objective.targetKey]
     return VStack(alignment: .leading, spacing: 8) {
       ForEach(Array(candidates.enumerated()), id: \.offset) { index, candidate in
         let title = (candidate.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
@@ -1339,58 +1336,40 @@ struct ObjectiveDecisionPacketView: View {
         let candidateId = candidate.id
         let rev = candidate.rev
         let isChecked = candidateId.flatMap { cid in rev.map { picks[cid] == $0 } } ?? false
+        let expandKey = candidateId ?? "idx-\(index)"
 
-        HStack(alignment: .top, spacing: 10) {
-          if canAct, let candidateId, let rev {
-            Button {
-              toggleFollowupPick(target: objective.targetKey, candidateId: candidateId, rev: rev)
-            } label: {
-              Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                .font(.system(size: 18))
-                .foregroundStyle(isChecked ? FleetPalette.text : FleetPalette.secondary)
+        ObjectiveFollowupCandidateRow(
+          candidate: candidate,
+          fallbackIndex: index,
+          selectable: canAct && candidateId != nil && rev != nil,
+          isSelected: isChecked,
+          isExpanded: expandedId == expandKey,
+          allowDiscard: canAct && allowDiscard && candidateId != nil,
+          isBusy: actionsLocked,
+          pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+          strings: strings,
+          onToggleSelect: {
+            guard let candidateId, let rev else { return }
+            toggleFollowupPick(target: objective.targetKey, candidateId: candidateId, rev: rev)
+          },
+          onToggleExpand: {
+            if expandedId == expandKey {
+              expandedFollowupByTarget.removeValue(forKey: objective.targetKey)
+            } else {
+              expandedFollowupByTarget[objective.targetKey] = expandKey
             }
-            .buttonStyle(.plain)
-            .disabled(packetState.isSubmitting || store.isMutating)
-            .accessibilityLabel(title)
-            .accessibilityAddTraits(isChecked ? .isSelected : [])
-            .accessibilityIdentifier("objectivePacketFollowupCheck_\(candidateId)")
-          }
-
-          VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-              .fleetFont(.footnote, weight: .semibold)
-              .foregroundStyle(FleetPalette.text)
-            if let summary = candidate.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-              Text(summary)
-                .fleetFont(.caption1)
-                .foregroundStyle(FleetPalette.secondary)
-            }
-            if let impact = candidate.userImpact?.trimmingCharacters(in: .whitespacesAndNewlines), !impact.isEmpty {
-              Text(impact)
-                .fleetFont(.caption2)
-                .foregroundStyle(FleetPalette.secondary)
-            }
-          }
-          Spacer(minLength: 4)
-
-          if canAct, allowDiscard, let candidateId {
-            Button(strings.triageDiscardFollowupAction) {
+          },
+          onDiscard: candidateId.map { cid in
+            {
               pendingConfirmation = .discardFollowup(
                 target: objective.targetKey,
                 stepKey: stepKey,
-                candidateId: candidateId,
+                candidateId: cid,
                 title: title
               )
             }
-            .fleetFont(.caption1, weight: .medium)
-            .foregroundStyle(FleetPalette.secondary)
-            .buttonStyle(.plain)
-            .disabled(actionsLocked)
-            .accessibilityIdentifier("objectivePacketDiscardFollowup_\(candidateId)")
           }
-        }
-        .padding(10)
-        .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        )
       }
     }
   }
@@ -1510,6 +1489,56 @@ struct ObjectiveDecisionPacketView: View {
         },
         secondaryButton: .cancel(Text(strings.cancelButton))
       )
+    }
+  }
+
+  private func saveProposalAnnotation(
+    target: ObjectiveTargetKey,
+    stepKey: String,
+    proposalId: String,
+    draftKey: String,
+    annotation: String
+  ) {
+    guard !actionsLocked else { return }
+    annotationErrorByProposal.removeValue(forKey: draftKey)
+    packetState.isSubmitting = true
+    Task {
+      do {
+        try await store.annotateCriterionProposal(
+          target: target,
+          proposalId: proposalId,
+          annotation: annotation
+        )
+        await MainActor.run {
+          packetState.isSubmitting = false
+          let trimmed = annotation.trimmingCharacters(in: .whitespacesAndNewlines)
+          if trimmed.isEmpty {
+            annotationDraftsByProposal.removeValue(forKey: draftKey)
+          } else {
+            annotationDraftsByProposal[draftKey] = String(trimmed.prefix(ObjectiveCriterionAnnotateRequest.maxAnnotationLength))
+          }
+          openAnnotationProposals.remove(draftKey)
+        }
+      } catch let actionError as ObjectiveActionError {
+        await MainActor.run {
+          packetState.isSubmitting = false
+          if ObjectiveTriageQueue.isAlreadyResolvedError(actionError) {
+            annotationErrorByProposal.removeValue(forKey: draftKey)
+            store.refresh(reason: .manual)
+            packetState.skipStaleStep(in: snapshot.steps, filterSignature: filterSignature)
+          } else {
+            // Preserve the user's annotation draft on failure.
+            annotationErrorByProposal[draftKey] = strings.describeActionError(actionError)
+          }
+        }
+      } catch is CancellationError {
+        await MainActor.run { packetState.isSubmitting = false }
+      } catch {
+        await MainActor.run {
+          packetState.isSubmitting = false
+          annotationErrorByProposal[draftKey] = strings.describeTransientError(.client(.unreachable))
+        }
+      }
     }
   }
 

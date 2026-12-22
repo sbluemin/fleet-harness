@@ -1351,6 +1351,226 @@ final class ObjectiveBrowserTests: XCTestCase {
     )
     XCTAssertNil(ObjectiveTriageQueue.resumeReviewKey(keys: ["k0", "k1"], index: 0, available: []))
   }
+
+  // MARK: - 15. B-22 Followups/Origin, B-20 Annotations/Source/Links & Detail Folding
+
+  func testFollowupEvidenceOriginCriterionSourceLinksAndDetailFolding() throws {
+    let json = """
+    {
+      "objectives": [
+        {
+          "id": "obj-child",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Child follow-up",
+          "createdAt": 1000,
+          "commenced": true,
+          "planning": false,
+          "note": "Brief body",
+          "commander": { "sessionName": "cmd", "started": true },
+          "done": null,
+          "awaitingHandoff": false,
+          "awaitingReview": true,
+          "handoff": null,
+          "today": false,
+          "origin": {
+            "objectiveId": "obj-parent",
+            "title": "Parent objective",
+            "candidateId": "cand-0",
+            "userImpact": "Users keep draft state across retries"
+          },
+          "criteria": [
+            { "id": "cr-add", "text": "Verify https://example.com/spec passes", "by": "commander" },
+            { "id": "cr-rev", "text": "Keep retry batch id", "by": "commander", "met": "Checked in test" }
+          ],
+          "criteriaProposals": [
+            {
+              "id": "p1",
+              "kind": "add",
+              "text": "New check",
+              "reason": "Needed for safety",
+              "annotation": "Keep threshold strict",
+              "annotationBy": "human"
+            }
+          ],
+          "actions": [
+            {
+              "id": "act-1",
+              "at": 1100,
+              "by": { "kind": "commodore", "commodoreId": "c1" },
+              "kind": "criteria-approved",
+              "proposal": { "id": "old-p1", "kind": "add", "text": "Verify https://example.com/spec passes" }
+            },
+            {
+              "id": "act-2",
+              "at": 1200,
+              "by": "human",
+              "kind": "criteria-approved",
+              "proposal": { "id": "old-p2", "kind": "revise", "target": "cr-rev", "text": "Keep retry batch id" }
+            }
+          ],
+          "personHolds": [
+            { "target": "criteria", "reason": "Threshold is human call", "at": 1300, "settled": null },
+            { "target": "review", "reason": "Verify user impact", "at": 1350, "settled": null },
+            { "target": "followup", "reason": "Pick next priority", "at": 1400, "settled": null }
+          ],
+          "followups": [
+            {
+              "id": "f1",
+              "state": "open",
+              "title": "Harden upload resume",
+              "summary": "Keep chunk offset",
+              "rev": 2,
+              "userImpact": "No lost uploads on reconnect",
+              "brief": "Preserve chunk cursor across reconnects.",
+              "evidence": [
+                { "kind": "file", "path": "src/upload.swift", "line": 42, "note": "Retry loop" },
+                { "kind": "command", "text": "xcodebuild test", "note": "Repro command" },
+                { "kind": "file", "path": "/etc/passwd", "note": "Unsafe absolute" },
+                { "kind": "file", "path": "../escape.txt", "note": "Unsafe traversal" },
+                { "kind": "artifact", "path": "~/home.log", "note": "Unsafe home" }
+              ]
+            },
+            {
+              "id": "f2",
+              "state": "discarded",
+              "title": "Old idea",
+              "summary": "Dropped",
+              "userImpact": "Should be stripped",
+              "brief": "Should be stripped",
+              "evidence": [{ "kind": "command", "text": "echo hi" }]
+            }
+          ],
+          "followupBatches": [
+            {
+              "id": "b-old",
+              "at": 100,
+              "items": [{ "candidateId": "c-old", "title": "Older", "state": "created", "objectiveId": "obj-next-1" }]
+            },
+            {
+              "id": "b-new",
+              "at": 200,
+              "items": [{ "candidateId": "c-new", "title": "Newer", "state": "failed", "error": "request_timeout" }]
+            }
+          ],
+          "members": [],
+          "missions": [],
+          "decisions": [],
+          "results": [],
+          "removed": null
+        }
+      ],
+      "launch": { "available": true }
+    }
+    """
+
+    let decoded = try ObjectiveStateTransport.decode(ConsoleJSONResponse(status: 200, body: Data(json.utf8)))
+    let item = try XCTUnwrap(decoded.objectives.first)
+
+    // B-22: origin + sanitized follow-up evidence + stripped discarded details.
+    XCTAssertEqual(item.origin?.objectiveId, "obj-parent")
+    XCTAssertEqual(item.origin?.trimmedTitle, "Parent objective")
+    XCTAssertEqual(item.origin?.trimmedUserImpact, "Users keep draft state across retries")
+
+    let openFollowup = try XCTUnwrap(item.followups.first { $0.id == "f1" })
+    XCTAssertEqual(openFollowup.evidence.count, 2)
+    XCTAssertEqual(openFollowup.evidence[0].displayCode, "src/upload.swift:42")
+    XCTAssertEqual(openFollowup.evidence[1].displayCode, "xcodebuild test")
+
+    let discardedFollowup = try XCTUnwrap(item.followups.first { $0.id == "f2" })
+    XCTAssertNil(discardedFollowup.trimmedBrief)
+    XCTAssertNil(discardedFollowup.trimmedUserImpact)
+    XCTAssertTrue(discardedFollowup.evidence.isEmpty)
+
+    // B-22: order-independent batch key for idempotent retry on multi-select.
+    let target = ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-child")
+    let key1 = ObjectiveCompleteConfirmationSheet.batchKey(
+      target: target,
+      selections: [ObjectiveFollowupSelection(id: "f2", rev: 1), ObjectiveFollowupSelection(id: "f1", rev: 2)]
+    )
+    let key2 = ObjectiveCompleteConfirmationSheet.batchKey(
+      target: target,
+      selections: [ObjectiveFollowupSelection(id: "f1", rev: 2), ObjectiveFollowupSelection(id: "f2", rev: 1)]
+    )
+    XCTAssertEqual(key1, key2)
+
+    // B-20: criterion proposal annotation decoding + 300-char cap + empty-string delete payload.
+    XCTAssertEqual(item.criteriaProposals.first?.trimmedAnnotation, "Keep threshold strict")
+    let longAnnotation = String(repeating: "a", count: 350)
+    let cappedReq = ObjectiveCriterionAnnotateRequest(
+      objectiveId: "obj-child",
+      proposalId: "p1",
+      annotation: longAnnotation,
+      language: "ko"
+    )
+    XCTAssertEqual(cappedReq.annotation.count, 300)
+    let deleteReq = ObjectiveCriterionAnnotateRequest(
+      objectiveId: "obj-child",
+      proposalId: "p1",
+      annotation: "   ",
+      language: "en"
+    )
+    XCTAssertEqual(deleteReq.annotation, "")
+
+    // B-20: criterion source & approver attribution + livePersonHoldEntries preserving every target's reason.
+    let koStrings = ObjectiveStrings(isKorean: true)
+    let enStrings = ObjectiveStrings(isKorean: false)
+    let crAdd = item.criteria[0]
+    let crRev = item.criteria[1]
+    XCTAssertEqual(
+      koStrings.criterionSourceLabel(by: crAdd.by, approver: item.criterionApprover(for: crAdd)),
+      "지휘관 제안 · 사령관이 승인함"
+    )
+    XCTAssertEqual(
+      enStrings.criterionSourceLabel(by: crAdd.by, approver: item.criterionApprover(for: crAdd)),
+      "Proposed by Commander · Approved by Commodore"
+    )
+    XCTAssertEqual(
+      koStrings.criterionSourceLabel(by: crRev.by, approver: item.criterionApprover(for: crRev)),
+      "지휘관 제안"
+    )
+    XCTAssertEqual(item.livePersonHoldEntries.map(\.target), ["criteria", "review", "followup"])
+    XCTAssertEqual(item.livePersonHoldEntries.map(\.reason), [
+      "Threshold is human call",
+      "Verify user impact",
+      "Pick next priority",
+    ])
+
+    // B-20: safe external linkification rejects paired console origin and non-http schemes.
+    let linked = ObjectiveLinkText.attributed(
+      "Docs https://example.com/spec and console https://console.local:47470/secret",
+      pairedConsoleOrigin: "https://console.local:47470"
+    )
+    let extractedLinks = linked.runs.compactMap(\.link).map(\.absoluteString)
+    XCTAssertEqual(extractedLinks, ["https://example.com/spec"])
+
+    // Detail folding defaults match command-board-detail-fold.ts + auto-expand on criteria proposals/holds.
+    let freshObj = ObjectiveItem(id: "o1", commodoreId: "c1", title: "Fresh")
+    let activeObj = ObjectiveItem(id: "o2", commodoreId: "c1", title: "Active", commenced: true, commander: ObjectiveCommanderInfo(started: true))
+    let activeWithProposal = ObjectiveItem(
+      id: "o3", commodoreId: "c1", title: "Active + Proposal",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      criteriaProposals: [ObjectiveCriterionProposal(id: "p1", kind: "add", text: "Check")]
+    )
+    let doneObj = ObjectiveItem(id: "o4", commodoreId: "c1", title: "Done", commenced: true, commander: ObjectiveCommanderInfo(started: true), done: ObjectiveCompletion(at: 10))
+
+    var fold = ObjectiveDetailFoldState()
+    XCTAssertTrue(fold.isOpen(.brief, for: freshObj))
+    XCTAssertFalse(fold.isOpen(.evidence, for: freshObj))
+    XCTAssertFalse(fold.isOpen(.brief, for: activeObj))
+    XCTAssertFalse(fold.isOpen(.criteria, for: activeObj))
+    XCTAssertTrue(fold.isOpen(.missions, for: activeObj))
+    XCTAssertTrue(fold.isOpen(.criteria, for: activeWithProposal))
+    XCTAssertFalse(fold.isOpen(.missions, for: doneObj))
+    XCTAssertTrue(fold.isOpen(.evidence, for: doneObj))
+
+    // Toggling back to default clears the override so column transitions keep following defaults.
+    fold.toggle(.brief, for: activeObj)
+    XCTAssertTrue(fold.isOpen(.brief, for: activeObj))
+    XCTAssertEqual(fold.overrides[.brief], true)
+    fold.toggle(.brief, for: activeObj)
+    XCTAssertNil(fold.overrides[.brief])
+  }
 }
 
 // MARK: - Concurrency-Safe Test Doubles

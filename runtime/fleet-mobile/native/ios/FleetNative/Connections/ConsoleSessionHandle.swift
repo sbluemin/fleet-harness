@@ -57,6 +57,7 @@ enum ConsoleRoute: String, Sendable {
   case criterionApprove = "/api/v1/objectives/criterion/approve"
   case criterionApproveAll = "/api/v1/objectives/criterion/approve-all"
   case criterionReject = "/api/v1/objectives/criterion/reject"
+  case criterionAnnotate = "/api/v1/objectives/criterion/annotate"
   case personHoldReturn = "/api/v1/objectives/person-hold/return"
   case followupDiscard = "/api/v1/objectives/followup/discard"
   case followupAdopt = "/api/v1/objectives/followup/adopt"

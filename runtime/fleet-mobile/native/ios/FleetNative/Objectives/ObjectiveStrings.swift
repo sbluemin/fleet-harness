@@ -442,8 +442,91 @@ struct ObjectiveStrings: Sendable {
   var approveProposal: String { isKorean ? "승인" : "Approve" }
   var rejectProposal: String { isKorean ? "거절" : "Reject" }
   var approveAllProposals: String { isKorean ? "모두 승인" : "Approve all" }
+  var annotateProposalAction: String { isKorean ? "메모" : "Annotate" }
+  var annotateProposalEditAction: String { isKorean ? "메모 수정" : "Edit note" }
+  var annotateProposalPlaceholder: String {
+    isKorean ? "기준 제안에 남길 메모 (최대 300자)" : "Add a note to this proposal (max 300 chars)"
+  }
+  var annotateProposalDeleteAction: String { isKorean ? "메모 삭제" : "Remove note" }
+  var criterionProposedByCommander: String { isKorean ? "지휘관 제안" : "Proposed by Commander" }
+  var followupOriginLabel: String { isKorean ? "출처" : "Source" }
+  var followupOriginDeleted: String { isKorean ? "원본 삭제됨" : "Original deleted" }
+  var followupUserImpactLabel: String { isKorean ? "사용자 영향" : "User impact" }
+  var followupBriefLabel: String { isKorean ? "브리핑" : "Briefing" }
+  var followupNoEditHint: String {
+    isKorean ? "후보는 생성 전에 수정하지 않고 선택하거나 폐기합니다." : "Select or discard candidates as-is before creation."
+  }
+  var followupOpenCreatedObjective: String { isKorean ? "목표 열기" : "Open objective" }
+  var followupSectionTitle: String { isKorean ? "회고 · 후속 후보" : "Retrospective & follow-ups" }
+  var evidenceSectionTitle: String { isKorean ? "증거 · 공유 폴더" : "Evidence & shared folder" }
+  var completeSheetSubtitle: String {
+    isKorean
+      ? "함께 진행할 후속 후보를 고르면 완료와 동시에 새 목표를 만듭니다."
+      : "Select any follow-up candidates to create them atomically when completing."
+  }
   var returnToCommodoreAction: String { isKorean ? "사령관에게 돌려주기" : "Return to Commodore" }
   var personHoldBannerTitle: String { isKorean ? "사령관이 확인을 넘겼습니다" : "Handed over by Commodore" }
+
+  func followupEvidenceCountLabel(_ count: Int) -> String {
+    isKorean ? "근거 \(count)" : "Evidence \(count)"
+  }
+
+  func followupEvidenceKindLabel(_ kind: String) -> String {
+    switch kind {
+    case "file": return isKorean ? "파일" : "File"
+    case "command": return isKorean ? "명령" : "Command"
+    case "artifact": return isKorean ? "산출물" : "Artifact"
+    default: return kind
+    }
+  }
+
+  func followupDiscardedCountLabel(_ count: Int) -> String {
+    isKorean ? "폐기됨 \(count)건" : "Discarded (\(count))"
+  }
+
+  func followupAdoptSelectedLabel(_ count: Int) -> String {
+    isKorean ? "선택한 후속 \(count)건 채택" : "Adopt \(count) selected"
+  }
+
+  func actorApprovedPhrase(_ actor: ObjectiveActor?) -> String? {
+    guard let actor, !actor.isHuman else { return nil }
+    switch actor {
+    case .human:
+      return nil
+    case .commander:
+      return isKorean ? "지휘관이 승인함" : "Approved by Commander"
+    case .commodore:
+      return isKorean ? "사령관이 승인함" : "Approved by Commodore"
+    case .objectiveRecord(_, let title):
+      if let title, !title.isEmpty {
+        return isKorean ? "「\(title)」 세션이 승인함" : "Approved by \"\(title)\""
+      }
+      return isKorean ? "다른 세션이 승인함" : "Approved by another session"
+    }
+  }
+
+  func criterionSourceLabel(by: ObjectiveActor?, approver: ObjectiveActor?) -> String? {
+    if case .commander = by {
+      if let approved = actorApprovedPhrase(approver) {
+        return "\(criterionProposedByCommander) · \(approved)"
+      }
+      return criterionProposedByCommander
+    }
+    guard let by, !by.isHuman else { return nil }
+    switch by {
+    case .human:
+      return nil
+    case .commander:
+      return criterionProposedByCommander
+    case .commodore:
+      return isKorean ? "사령관 작성" : "Added by Commodore"
+    case .objectiveRecord(_, let title):
+      if let title, !title.isEmpty {
+        return isKorean ? "「\(title)」 세션 작성" : "Added by \"\(title)\""
+      }
+      return isKorean ? "다른 세션 작성" : "Added by another session"
+    }
+  }
 
   func proposalKindLabel(_ kind: String) -> String {
     switch kind {
