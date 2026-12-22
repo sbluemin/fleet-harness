@@ -3,6 +3,8 @@ package com.dotobokuri.fleet.nativeapp.connections
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreListResult
+import com.dotobokuri.fleet.nativeapp.data.CommodoreSidebarLayout
+import com.dotobokuri.fleet.nativeapp.data.CommodoreSidebarSection
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
@@ -11,14 +13,41 @@ import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import java.util.UUID
 import org.json.JSONObject
 
+internal data class ConsoleRosterSnapshot(
+  val commodores: List<CommodoreItem>,
+  val sidebarLayout: CommodoreSidebarLayout = CommodoreSidebarLayout.EMPTY,
+)
+
 /** Monitoring reads the minimized GET roster, never the POST-only full list. */
 internal object ConsoleRoster {
-  fun decode(body: String?): List<CommodoreItem> = try {
+  fun decode(body: String?): List<CommodoreItem> = decodeSnapshot(body).commodores
+
+  fun decodeSnapshot(body: String?): ConsoleRosterSnapshot = try {
     val root = JSONObject(body.orEmpty())
     val rows = root.getJSONArray("commodores")
     require(root.getInt("v") == 1 && rows.length() <= 40)
+    val sections = mutableListOf<CommodoreSidebarSection>()
+    val sectionIds = mutableSetOf<String>()
+    val sectionsArr = root.optJSONArray("sections")
+    if (sectionsArr != null) {
+      for (i in 0 until sectionsArr.length()) {
+        val sec = sectionsArr.optJSONObject(i) ?: continue
+        val secId = sec.optString("id").trim()
+        val secName = sec.optString("name").trim()
+        if (secId.isNotEmpty() && secName.isNotEmpty() && sectionIds.add(secId)) {
+          sections.add(
+            CommodoreSidebarSection(
+              id = secId,
+              name = secName,
+              collapsed = sec.optBoolean("collapsed", false),
+            ),
+          )
+        }
+      }
+    }
+    val membership = LinkedHashMap<String, String>()
     val ids = mutableSetOf<String>()
-    List(rows.length()) { index ->
+    val commodores = List(rows.length()) { index ->
       val row = rows.getJSONObject(index)
       val id = row.getString("id")
       val name = row.getString("name")
@@ -29,9 +58,23 @@ internal object ConsoleRoster {
         "quiet" -> CommodoreStatus.IDLE
         else -> throw FleetException(FleetErrorCode.INVALID_RESPONSE)
       }
+      val sectionId = if (!row.isNull("section")) row.optString("section").trim() else ""
+      if (sectionId.isNotEmpty() && sectionId in sectionIds) {
+        membership[id] = sectionId
+      }
       CommodoreItem(id, name, status, active = status != CommodoreStatus.IDLE,
         runPhase = if (status == CommodoreStatus.WORKING) "turn" else "idle")
     }
+    val layout = if (sections.isEmpty()) {
+      CommodoreSidebarLayout.EMPTY
+    } else {
+      CommodoreSidebarLayout(
+        sections = sections,
+        membership = membership,
+        unsectionedCollapsed = root.optBoolean("unsectionedCollapsed", false),
+      )
+    }
+    ConsoleRosterSnapshot(commodores = commodores, sidebarLayout = layout)
   } catch (_: Exception) {
     throw FleetException(FleetErrorCode.INVALID_RESPONSE)
   }

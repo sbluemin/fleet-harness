@@ -24,6 +24,8 @@ final class ConsoleSessionViewModel: ObservableObject {
     let objectiveStore: ObjectiveBrowserStore?
     var endpoint: ConsoleEndpoint
     var commodores: [CommodoreSummary]
+    /// The order and sections the server last confirmed; a failed save falls back to exactly this.
+    var sidebar = CommodoreSidebarState()
     // Live is created only after the login's list succeeds, before any foreground lease.
     var validation = RosterValidation(epoch: 0, phase: .verified)
     var avatars: [String: MongleLook] = [:]
@@ -49,6 +51,10 @@ final class ConsoleSessionViewModel: ObservableObject {
   let settingsEnvironment: SettingsSessionEnvironment
   @Published private var snapshot = ConsoleSnapshot()
   @Published private var pendingId: String?
+  /// The order and sections being saved. Dropping it shows the confirmed ones again.
+  @Published private var pendingSidebar: CommodoreSidebarState?
+  @Published private(set) var isSavingSidebar = false
+  @Published var sidebarError: CommodoreSidebarFailure?
   @Published private(set) var isConnecting = false
   @Published var linkInput = ""
   @Published var connectError: String?
@@ -67,7 +73,12 @@ final class ConsoleSessionViewModel: ObservableObject {
   var accountKey: String? { session?.accountKey }
   var accessGrade: ConsoleAccessGrade? { session?.accessGrade }
   var connectedEndpoint: ConsoleEndpoint? { live?.endpoint }
-  var commodores: [CommodoreSummary] { live?.commodores ?? [] }
+  var commodores: [CommodoreSummary] {
+    guard let live else { return [] }
+    guard let pendingSidebar, pendingSidebar.order != live.sidebar.order else { return live.commodores }
+    return CommodoreListResponse(commodores: live.commodores, order: pendingSidebar.order).orderedCommodores
+  }
+  var sidebar: CommodoreSidebarState { pendingSidebar ?? live?.sidebar ?? CommodoreSidebarState() }
   var rosterValidation: RosterValidation? { live?.validation }
   var avatarBook: [String: MongleLook] { live?.avatars ?? [:] }
   /// The stored book once it is known, nil before. The look editor waits for it so a fallback look is never
@@ -247,6 +258,9 @@ final class ConsoleSessionViewModel: ObservableObject {
     live?.client.resetSession()
     live = nil
     settingsEnvironment.syncSession(activeHandle: nil, homeRegistration: .unregistered)
+    pendingSidebar = nil
+    isSavingSidebar = false
+    sidebarError = nil
     pendingId = nil
     isConnecting = false
     connectError = nil
@@ -296,7 +310,7 @@ final class ConsoleSessionViewModel: ObservableObject {
       next.lastActiveId = id
       // Commit the consumed grant before reading the roster. A failed read can then be retried without it.
       guard save(next) else { return }
-      let rows = try await fetchList(client, paired.endpoint, grade)
+      let (rows, sidebar) = try await fetchList(client, paired.endpoint, grade)
       guard generation == attempt, let current = record(id), current.state == .ready else { return }
       let handle = ConsoleSessionHandle(
         activeConsoleId: id, accountKey: current.accountKey, sessionKey: attempt.uuidString,
@@ -330,7 +344,7 @@ final class ConsoleSessionViewModel: ObservableObject {
       }
       live = Live(
         session: handle, client: client, objectiveStore: objectiveStore, endpoint: current.endpoint,
-        commodores: rows, attentionBridge: attentionBridge
+        commodores: rows, sidebar: sidebar, attentionBridge: attentionBridge
       )
       attentionStore = attentionBridge.store
       syncObjectiveStoreGate()
@@ -351,9 +365,51 @@ final class ConsoleSessionViewModel: ObservableObject {
   }
 
   private func fetchList(_ client: any ConsoleTransportClient, _ endpoint: ConsoleEndpoint,
-                         _ grade: ConsoleAccessGrade) async throws -> [CommodoreSummary] {
-    if grade == .monitoring { return try await client.fetchRoster(endpoint: endpoint) }
-    return try await client.fetchCommodores(endpoint: endpoint).orderedCommodores
+                         _ grade: ConsoleAccessGrade) async throws -> ([CommodoreSummary], CommodoreSidebarState) {
+    if grade == .monitoring { return (try await client.fetchRoster(endpoint: endpoint), CommodoreSidebarState()) }
+    let list = try await client.fetchCommodores(endpoint: endpoint)
+    return (list.orderedCommodores, CommodoreSidebarState(order: list.order ?? [], layout: list.sidebarLayout))
+  }
+
+  /// Shows the change at once and saves it. A failed save returns to the confirmed order and sections in the
+  /// same step and says so. The task's result is nil unless it was saved.
+  /// Runs synchronously up to the write, so a dragged row never jumps back for a frame.
+  @discardableResult
+  func updateSidebar(_ command: CommodoreSidebarCommand) -> Task<CommodoreSidebarResult?, Never>? {
+    guard let source = live, canWrite, !isSavingSidebar else { return nil }
+    isSavingSidebar = true
+    sidebarError = nil
+    pendingSidebar = source.sidebar.applying(command)
+    let attempt = generation
+    return Task { await saveSidebar(command, from: source, generation: attempt) }
+  }
+
+  private func saveSidebar(_ command: CommodoreSidebarCommand, from source: Live,
+                           generation attempt: UUID) async -> CommodoreSidebarResult? {
+    let outcome: Result<ConsoleJSONResponse, Error>
+    do { outcome = .success(try await source.session.post(command.route, body: command.body())) }
+    catch { outcome = .failure(error) }
+    // A new login already cleared the pending state and owns it now.
+    guard generation == attempt, live?.session === source.session else { return nil }
+    isSavingSidebar = false
+    pendingSidebar = nil
+    var result: CommodoreSidebarResult?
+    if case .success(let response) = outcome, (200..<300).contains(response.status),
+       let list = try? JSONDecoder().decode(CommodoreListResponse.self, from: response.body) {
+      let created = (try? JSONDecoder().decode(CommodoreSidebarResult.self, from: response.body)) ?? CommodoreSidebarResult()
+      // Only the order is taken: during a reconnect the rows must stay as redacted as the gap left them.
+      let rows = CommodoreListResponse(commodores: live?.commodores ?? [], order: list.order).orderedCommodores
+      live?.commodores = rows
+      // `commodore/order` answers without the sections; they did not change.
+      live?.sidebar = CommodoreSidebarState(order: list.order ?? [], layout: list.sidebarLayout ?? source.sidebar.layout)
+      result = created
+    } else {
+      sidebarError = command.route == .commodoreOrder ? .order : .section
+    }
+    // A list read that started before this write must not paint the old order back.
+    roster.epoch &+= 1
+    if live?.validation.phase != .gap { requestRoster() }
+    return result
   }
 
   func refresh() async {
@@ -431,7 +487,7 @@ final class ConsoleSessionViewModel: ObservableObject {
       }
       roster.pending = false
       let epoch = roster.epoch
-      let result: Result<[CommodoreSummary], Error>
+      let result: Result<([CommodoreSummary], CommodoreSidebarState), Error>
       do {
         result = .success(try await fetchList(source.client, source.endpoint, source.session.accessGrade))
       } catch {
@@ -442,7 +498,8 @@ final class ConsoleSessionViewModel: ObservableObject {
       // A late 401 is as stale as a late success across a newer gap/clear.
       guard roster.epoch == epoch, current.validation.phase != .gap else { continue }
       switch result {
-      case .success(let rows):
+      case .success(let (rows, sidebar)):
+        current.sidebar = sidebar
         current.commodores = rows.filter { !roster.removed.contains($0.id) }
         let validation = current.validation
         current.validation = validation.phase == .verified

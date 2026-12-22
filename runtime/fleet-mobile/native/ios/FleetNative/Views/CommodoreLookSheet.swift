@@ -118,11 +118,11 @@ struct CommodoreLookSheet: View {
   let aliasError: () -> String?
   let saveLook: (Int, String?) async throws -> [String: MongleLook]
   let describe: (Error) -> String
-  let onSaved: (_ notice: String) -> Void
+  /// `previous` is the look to put back, when the look changed.
+  let onSaved: (_ notice: String, _ previous: MongleLook?) -> Void
   let onCancel: () -> Void
 
   @State private var draft: CommodoreLookDraft
-  @State private var preview = "idle"
   @State private var isSaving = false
   @State private var errorText: String?
   @Environment(\.commodoreAvatarBookSaved) private var bookSaved
@@ -139,7 +139,7 @@ struct CommodoreLookSheet: View {
     aliasError: @escaping () -> String?,
     saveLook: @escaping (Int, String?) async throws -> [String: MongleLook],
     describe: @escaping (Error) -> String,
-    onSaved: @escaping (_ notice: String) -> Void,
+    onSaved: @escaping (_ notice: String, _ previous: MongleLook?) -> Void,
     onCancel: @escaping () -> Void
   ) {
     self.commodoreId = commodoreId
@@ -161,7 +161,7 @@ struct CommodoreLookSheet: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 22) {
-          hero
+          CommodoreLookHero(base: draft.base, tone: draft.tone, isKorean: isKorean)
           nameField
           if let errorText {
             Label(errorText, systemImage: "exclamationmark.triangle.fill")
@@ -170,8 +170,11 @@ struct CommodoreLookSheet: View {
               .accessibilityIdentifier("commodoreLookError")
           }
           if let spec {
-            shapeSection(spec)
-            toneSection(spec)
+            CommodoreLookPicker(
+              base: draft.base, tone: draft.tone, isKorean: isKorean, isDisabled: isSaving,
+              onBase: { draft.selectBase($0, promoted: spec.isPromotedBase($0)) },
+              onTone: { draft.selectTone($0, promoted: isPromoted) }
+            )
             actions(spec)
           }
         }
@@ -206,30 +209,6 @@ struct CommodoreLookSheet: View {
 
   // MARK: Parts
 
-  private var hero: some View {
-    VStack(spacing: 10) {
-      if let spec {
-        MongleAvatarView(input: MongleAvatarInput(
-          baseId: draft.base, tone: draft.tone, role: "commodore", state: preview,
-          activity: nil, size: 88
-        ))
-        .id("\(draft.base)-\(draft.tone ?? "")")
-        Picker(strings.preview, selection: $preview) {
-          ForEach(CommodoreLookStrings.previewStates, id: \.self) { state in
-            Text(strings.state(state)).tag(state)
-          }
-        }
-        .pickerStyle(.segmented)
-        .accessibilityLabel(strings.preview)
-        .accessibilityIdentifier("commodoreLookPreview")
-        Text(strings.baseName(draft.base, spec: spec))
-          .fleetFont(.footnote)
-          .foregroundStyle(.secondary)
-      }
-    }
-    .frame(maxWidth: .infinity)
-  }
-
   private var nameField: some View {
     TextField(label, text: $draft.name)
       .textInputAutocapitalization(.never)
@@ -246,88 +225,6 @@ struct CommodoreLookSheet: View {
       .disabled(isSaving)
       .accessibilityLabel(strings.nameAria(label))
       .accessibilityIdentifier("commodoreLookName")
-  }
-
-  private func shapeSection(_ spec: MongleSpec) -> some View {
-    let plain = spec.presets.filter { !spec.isPromotedBase($0.id) }
-    let promoted = spec.presets.filter { spec.isPromotedBase($0.id) }
-    return VStack(alignment: .leading, spacing: 10) {
-      sectionTitle(strings.shape)
-      baseGrid(plain, spec: spec, group: strings.baseGroup)
-      if !promoted.isEmpty {
-        sectionTitle(strings.promotedGroup)
-          .padding(.top, 4)
-        baseGrid(promoted, spec: spec, group: strings.promotedGroup)
-      }
-    }
-  }
-
-  private func baseGrid(_ presets: [MonglePreset], spec: MongleSpec, group: String) -> some View {
-    LazyVGrid(columns: [GridItem(.adaptive(minimum: 56, maximum: 72), spacing: 10)], spacing: 10) {
-      ForEach(presets, id: \.id) { preset in
-        let selected = draft.base == preset.id
-        let promoted = spec.isPromotedBase(preset.id)
-        Button {
-          draft.selectBase(preset.id, promoted: promoted)
-        } label: {
-          // Grid faces hold still ("fresh") so the open sheet does not keep redrawing every cell.
-          MongleAvatarView(input: MongleAvatarInput(
-            baseId: preset.id, tone: promoted ? nil : draft.tone, role: "commodore", state: "fresh",
-            activity: nil, size: 44
-          ))
-          .frame(width: 56, height: 56)
-          .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-              .fill(selected ? Color.accentColor.opacity(0.16) : Color(.secondarySystemGroupedBackground))
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-              .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
-          )
-        }
-        .buttonStyle(.plain)
-        .disabled(isSaving)
-        .accessibilityLabel(strings.baseName(preset.id, spec: spec))
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("commodoreLookBase.\(preset.id)")
-      }
-    }
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel(group)
-  }
-
-  private func toneSection(_ spec: MongleSpec) -> some View {
-    let effective = draft.tone ?? spec.preset(forBase: draft.base).tone
-    return VStack(alignment: .leading, spacing: 10) {
-      sectionTitle(strings.toneGroup)
-      HStack(spacing: 10) {
-        ForEach(CommodoreLookStrings.tones, id: \.self) { tone in
-          let rgb = spec.vivid[tone] ?? [0.5, 0.5, 0.5]
-          let selected = !isPromoted && effective == tone
-          Button {
-            draft.selectTone(tone, promoted: isPromoted)
-          } label: {
-            Circle()
-              .fill(Color(red: Double(rgb[0]), green: Double(rgb[1]), blue: Double(rgb[2])))
-              .frame(width: 30, height: 30)
-              .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2.5).padding(-4))
-              .frame(width: 38, height: 38)
-              .contentShape(Circle())
-          }
-          .buttonStyle(.plain)
-          .disabled(isSaving || isPromoted)
-          .accessibilityLabel(strings.tone(tone))
-          .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-          .accessibilityIdentifier("commodoreLookTone.\(tone)")
-        }
-      }
-      .opacity(isPromoted ? 0.4 : 1)
-      if isPromoted {
-        Text(strings.toneLocked)
-          .fleetFont(.footnote)
-          .foregroundStyle(.secondary)
-      }
-    }
   }
 
   private func actions(_ spec: MongleSpec) -> some View {
@@ -349,13 +246,6 @@ struct CommodoreLookSheet: View {
     }
     .buttonStyle(.bordered)
     .disabled(isSaving)
-  }
-
-  private func sectionTitle(_ text: String) -> some View {
-    Text(text)
-      .fleetFont(.subheadline, weight: .semibold)
-      .foregroundStyle(.secondary)
-      .accessibilityAddTraits(.isHeader)
   }
 
   // MARK: Save
@@ -386,12 +276,262 @@ struct CommodoreLookSheet: View {
       onSaved(strings.savedNotice(
         voiceChanged: voiceChanged, lookChanged: before.lookChanged,
         aliasCleared: before.nameChanged && before.savedAlias == nil
-      ))
+      ), result.lookSaved ? before.storedLook : nil)
     case .name:
       errorText = aliasError() ?? strings.nameFailed
     case .look(let detail):
       let head = result.nameSaved ? strings.partialFailed : strings.lookFailed
       errorText = detail.isEmpty ? head : "\(head) \(detail)"
+    }
+  }
+}
+
+// MARK: - Shared look parts (editor and create sheet)
+
+struct CommodoreLookHero: View {
+  let base: Int
+  let tone: String?
+  let isKorean: Bool
+  var size: CGFloat = 88
+
+  @State private var preview = "idle"
+  private let spec = MongleSpec.shared
+  private var strings: CommodoreLookStrings { CommodoreLookStrings(isKorean: isKorean) }
+
+  var body: some View {
+    VStack(spacing: 10) {
+      if let spec {
+        MongleAvatarView(input: MongleAvatarInput(
+          baseId: base, tone: tone, role: "commodore", state: preview,
+          activity: nil, size: size
+        ))
+        .id("\(base)-\(tone ?? "")")
+        Picker(strings.preview, selection: $preview) {
+          ForEach(CommodoreLookStrings.previewStates, id: \.self) { state in
+            Text(strings.state(state)).tag(state)
+          }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityLabel(strings.preview)
+        .accessibilityIdentifier("commodoreLookPreview")
+        Text(strings.baseName(base, spec: spec))
+          .fleetFont(.footnote)
+          .foregroundStyle(.secondary)
+      }
+    }
+    .frame(maxWidth: .infinity)
+  }
+}
+
+struct CommodoreLookPicker: View {
+  let base: Int
+  let tone: String?
+  let isKorean: Bool
+  let isDisabled: Bool
+  let onBase: (Int) -> Void
+  let onTone: (String) -> Void
+
+  private var strings: CommodoreLookStrings { CommodoreLookStrings(isKorean: isKorean) }
+  private var isPromoted: Bool { MongleSpec.shared?.isPromotedBase(base) ?? false }
+
+  var body: some View {
+    if let spec = MongleSpec.shared {
+      VStack(alignment: .leading, spacing: 22) {
+        shapeSection(spec)
+        toneSection(spec)
+      }
+    }
+  }
+
+  private func shapeSection(_ spec: MongleSpec) -> some View {
+    let plain = spec.presets.filter { !spec.isPromotedBase($0.id) }
+    let promoted = spec.presets.filter { spec.isPromotedBase($0.id) }
+    return VStack(alignment: .leading, spacing: 10) {
+      if !promoted.isEmpty {
+        sectionTitle(strings.promotedGroup)
+        baseGrid(promoted, spec: spec, group: strings.promotedGroup)
+      }
+      sectionTitle(strings.baseGroup)
+        .padding(.top, promoted.isEmpty ? 0 : 4)
+      baseGrid(plain, spec: spec, group: strings.baseGroup)
+    }
+  }
+
+  private func baseGrid(_ presets: [MonglePreset], spec: MongleSpec, group: String) -> some View {
+    LazyVGrid(columns: [GridItem(.adaptive(minimum: 56, maximum: 72), spacing: 10)], spacing: 10) {
+      ForEach(presets, id: \.id) { preset in
+        let selected = base == preset.id
+        let promoted = spec.isPromotedBase(preset.id)
+        Button {
+          onBase(preset.id)
+        } label: {
+          // Hold grid faces still in their vivid idle look so the open sheet does not keep redrawing every cell.
+          MongleAvatarView(input: MongleAvatarInput(
+            baseId: preset.id, tone: promoted ? nil : tone, role: "commodore", state: "idle",
+            activity: nil, size: 44, isStatic: true
+          ))
+          .frame(width: 56, height: 56)
+          .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+              .fill(selected ? Color.accentColor.opacity(0.16) : Color(.secondarySystemGroupedBackground))
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+              .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
+          )
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityLabel(strings.baseName(preset.id, spec: spec))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("commodoreLookBase.\(preset.id)")
+      }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(group)
+  }
+
+  private func toneSection(_ spec: MongleSpec) -> some View {
+    let effective = tone ?? spec.preset(forBase: base).tone
+    return VStack(alignment: .leading, spacing: 10) {
+      sectionTitle(strings.toneGroup)
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 38, maximum: 44), spacing: 6)], alignment: .leading, spacing: 8) {
+        ForEach(CommodoreLookStrings.tones, id: \.self) { swatch in
+          let rgb = spec.vivid[swatch] ?? [0.5, 0.5, 0.5]
+          let selected = !isPromoted && effective == swatch
+          Button {
+            onTone(swatch)
+          } label: {
+            Circle()
+              .fill(Color(red: Double(rgb[0]), green: Double(rgb[1]), blue: Double(rgb[2])))
+              .frame(width: 30, height: 30)
+              .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2.5).padding(-4))
+              .frame(width: 38, height: 38)
+              .contentShape(Circle())
+          }
+          .buttonStyle(.plain)
+          .disabled(isDisabled || isPromoted)
+          .accessibilityLabel(strings.tone(swatch))
+          .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+          .accessibilityIdentifier("commodoreLookTone.\(swatch)")
+        }
+      }
+      .opacity(isPromoted ? 0.4 : 1)
+      if isPromoted {
+        Text(strings.toneLocked)
+          .fleetFont(.footnote)
+          .foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private func sectionTitle(_ text: String) -> some View {
+    Text(text)
+      .fleetFont(.subheadline, weight: .semibold)
+      .foregroundStyle(.secondary)
+      .accessibilityAddTraits(.isHeader)
+  }
+}
+
+// MARK: - Editing host
+
+/// Opens the editor for a loaded Commodore, applies the saved book and offers to take a new look back for 8 seconds.
+struct CommodoreLookEditing: ViewModifier {
+  @ObservedObject var store: CommodoreProfileStore
+  @Binding var isPresented: Bool
+
+  private struct Applied: Equatable {
+    let id = UUID()
+    let message: String
+    let previous: MongleLook?
+    var failed = false
+  }
+
+  @State private var applied: Applied?
+  @State private var isUndoing = false
+  @Environment(\.commodoreDetailAvatarBook) private var avatarBook
+  @Environment(\.commodoreAvatarBookSaved) private var bookSaved
+
+  func body(content: Content) -> some View {
+    let ko = store.strings.isKorean
+    content
+      .sheet(isPresented: $isPresented) {
+        if let avatarBook, let spec = MongleSpec.shared, let view = store.view {
+          CommodoreLookSheet(
+            commodoreId: store.commodoreId,
+            label: store.summary.map(\.label) ?? store.displayName,
+            alias: view.state.alias,
+            look: spec.resolveLook(forCommodoreId: store.commodoreId, in: avatarBook),
+            isKorean: ko,
+            saveAlias: { await store.saveAlias($0) },
+            aliasError: { store.errorMessage },
+            saveLook: { try await store.setAvatar(MongleLook(base: $0, tone: $1)) },
+            describe: { store.strings.errorMessage($0) },
+            onSaved: { message, previous in
+              store.statusNotice = nil
+              applied = Applied(message: message, previous: previous)
+              isPresented = false
+            },
+            onCancel: { isPresented = false }
+          )
+          .environment(\.locale, Locale(identifier: ko ? "ko" : "en"))
+        }
+      }
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if let applied { banner(applied, strings: CommodoreLookStrings(isKorean: ko)) }
+      }
+      .animation(.easeOut(duration: 0.18), value: applied)
+      .task(id: applied?.id) {
+        guard let shown = applied else { return }
+        try? await Task.sleep(for: .seconds(8))
+        if !Task.isCancelled, applied?.id == shown.id, !isUndoing { applied = nil }
+      }
+  }
+
+  private func banner(_ applied: Applied, strings: CommodoreLookStrings) -> some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(applied.failed ? strings.lookFailed : applied.previous == nil ? applied.message : strings.applied)
+          .fleetFont(.subheadline, weight: .semibold)
+        if !applied.failed, applied.previous != nil, applied.message == strings.voiceNextTurn {
+          Text(applied.message).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if let previous = applied.previous {
+        Button(strings.undo) { undo(to: previous) }
+          .fleetFont(.subheadline, weight: .semibold)
+          .frame(minHeight: 44)
+          .disabled(isUndoing || !store.canEdit)
+          .accessibilityIdentifier("commodoreLookUndo")
+      }
+    }
+    .foregroundStyle(FleetPalette.text)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 6)
+    .frame(minHeight: 52)
+    .background(MobileHomePalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(MobileHomePalette.strongHairline, lineWidth: 1))
+    .padding(.horizontal, 16)
+    .padding(.vertical, 10)
+    .frame(maxWidth: 560)
+    .transition(.move(edge: .bottom).combined(with: .opacity))
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("commodoreLookApplied")
+  }
+
+  private func undo(to previous: MongleLook) {
+    guard !isUndoing else { return }
+    isUndoing = true
+    Task {
+      do {
+        bookSaved?(try await store.setAvatar(previous))
+        applied = nil
+      } catch {
+        // Shown again with the same way back, so the tap can be repeated.
+        applied = Applied(message: "", previous: previous, failed: true)
+      }
+      isUndoing = false
     }
   }
 }
@@ -405,7 +545,7 @@ struct CommodoreLookStrings {
   static let previewStates = ["idle", "running", "awaiting", "unseen", "ended"]
 
   var title: String { isKorean ? "이름·모양 바꾸기" : "Name and look" }
-  var shape: String { isKorean ? "모양" : "Shape" }
+  var shape: String { isKorean ? "모양과 색" : "Shape and color" }
   var cancel: String { isKorean ? "취소" : "Cancel" }
   var save: String { isKorean ? "저장" : "Save" }
   var reroll: String { isKorean ? "다시 뽑기" : "Draw again" }
@@ -414,6 +554,8 @@ struct CommodoreLookStrings {
   var baseGroup: String { isKorean ? "캐릭터" : "Character" }
   var toneGroup: String { isKorean ? "색" : "Color" }
   var promotedGroup: String { isKorean ? "진급 사령관" : "Promoted commodores" }
+  var applied: String { isKorean ? "적용했어요" : "Applied" }
+  var undo: String { isKorean ? "되돌리기" : "Undo" }
   var toneLocked: String { isKorean ? "시그니처 색으로 고정" : "Locked to the signature color" }
   var voiceNextTurn: String { isKorean ? "다음 턴부터 새 세션으로 답해요" : "Replies start a fresh session from the next turn" }
   var aliasSaved: String { isKorean ? "별칭을 저장했어요" : "Alias saved" }

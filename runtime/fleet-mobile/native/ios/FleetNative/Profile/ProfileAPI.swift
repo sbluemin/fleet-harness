@@ -23,6 +23,25 @@ struct ProfileAPI {
     return try ProfileJSONParser.parseModelRoster(from: response.body)
   }
 
+  /// Scores, thresholds and the routing pool behind the model recommendations. The quota only refines them.
+  func loadModelGuide(roster: [ProfileModelGroup]) async throws -> ProfileModelGuide {
+    async let quotaTask = try? session.readQuotaSummary()
+    let settings = try await session.readAgentSettings()
+    let quota = await quotaTask
+    return ProfileModelGuide(
+      settings: try SettingsConsoleExtrasCodec.decodeAgentSettings(status: settings.status, body: settings.body),
+      quota: quota.flatMap { try? SettingsConsoleExtrasCodec.decodeQuotaSummary(status: $0.status, body: $0.body) },
+      roster: roster
+    )
+  }
+
+  func clearTranscript(commodoreId: String) async throws -> ProfileCommodoreView {
+    let data = try await post(.commodoreClear, payload: ["commodoreId": commodoreId, "confirm": true])
+    let updated = try ProfileJSONParser.parseCommodoreView(from: data)
+    session.reportRosterEvent(.cleared, commodoreId: commodoreId)
+    return updated
+  }
+
   func updateAlias(commodoreId: String, alias: String?, language: String) async throws -> ProfileCommodoreView {
     let normalized = alias?.trimmingCharacters(in: .whitespacesAndNewlines)
     let value: Any = (normalized?.isEmpty == false) ? normalized! : NSNull()
@@ -146,6 +165,10 @@ struct ProfileAPI {
     let result = try ProfileJSONParser.parseDeleteResult(from: data)
     session.reportRosterEvent(.removed, commodoreId: commodoreId)
     return result
+  }
+
+  func reportRemoved(commodoreId: String) {
+    session.reportRosterEvent(.removed, commodoreId: commodoreId)
   }
 
   private func post(_ route: ConsoleRoute, payload: [String: Any]) async throws -> Data {

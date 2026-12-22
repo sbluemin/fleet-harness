@@ -42,6 +42,14 @@ data class JoinResult(
 data class CommodoreListResult(
   val commodores: List<CommodoreItem>,
   val cookies: Map<String, String>,
+  val order: List<String> = emptyList(),
+  val sidebarLayout: CommodoreSidebarLayout = CommodoreSidebarLayout.EMPTY,
+)
+
+data class CommodoreListSnapshot(
+  val commodores: List<CommodoreItem>,
+  val order: List<String> = emptyList(),
+  val sidebarLayout: CommodoreSidebarLayout = CommodoreSidebarLayout.EMPTY,
 )
 
 internal class FleetRemoteClient(
@@ -243,7 +251,13 @@ internal class FleetRemoteClient(
     }
     get("/api/v1/contract")
     val roster = get("/api/v1/console-roster")
-    return CommodoreListResult(ConsoleRoster.decode(roster.body), cookies)
+    val decoded = ConsoleRoster.decodeSnapshot(roster.body)
+    return CommodoreListResult(
+      commodores = decoded.commodores,
+      cookies = cookies,
+      order = decoded.commodores.map { it.id },
+      sidebarLayout = decoded.sidebarLayout,
+    )
   }
 
   override fun fetchCommodores(
@@ -260,10 +274,15 @@ internal class FleetRemoteClient(
     )
 
     return when (listResponse.code) {
-      in 200..299 -> CommodoreListResult(
-        commodores = parseCommodoreListResponse(listResponse.body),
-        cookies = listResponse.cookies,
-      )
+      in 200..299 -> {
+        val snapshot = parseCommodoreListSnapshot(listResponse.body)
+        CommodoreListResult(
+          commodores = snapshot.commodores,
+          cookies = listResponse.cookies,
+          order = snapshot.order,
+          sidebarLayout = snapshot.sidebarLayout,
+        )
+      }
       401 -> throw FleetException(code = listResponse.authError(), httpStatus = 401)
       403 -> throw FleetException(code = FleetErrorCode.ACCESS_DENIED, httpStatus = 403)
       429 -> throw FleetException(
@@ -764,7 +783,50 @@ internal class FleetRemoteClient(
       return book
     }
 
-    fun parseCommodoreListResponse(rawBody: String?): List<CommodoreItem> {
+    fun parseCommodoreListResponse(rawBody: String?): List<CommodoreItem> =
+      parseCommodoreListSnapshot(rawBody).commodores
+
+    fun parseSidebarLayout(obj: JSONObject?): CommodoreSidebarLayout {
+      if (obj == null) return CommodoreSidebarLayout.EMPTY
+      val sections = mutableListOf<CommodoreSidebarSection>()
+      val knownIds = mutableSetOf<String>()
+      val sectionsArr = obj.optJSONArray("sections")
+      if (sectionsArr != null) {
+        for (i in 0 until sectionsArr.length()) {
+          val sec = sectionsArr.optJSONObject(i) ?: continue
+          val id = sec.optString("id").trim()
+          val name = sec.optString("name").trim()
+          if (id.isNotEmpty() && name.isNotEmpty() && knownIds.add(id)) {
+            sections.add(
+              CommodoreSidebarSection(
+                id = id,
+                name = name,
+                collapsed = sec.optBoolean("collapsed", false),
+              ),
+            )
+          }
+        }
+      }
+      val membership = LinkedHashMap<String, String>()
+      val memberObj = obj.optJSONObject("membership")
+      if (memberObj != null && knownIds.isNotEmpty()) {
+        val keys = memberObj.keys()
+        while (keys.hasNext()) {
+          val rowId = keys.next().trim()
+          val sectionId = if (!memberObj.isNull(rowId)) memberObj.optString(rowId).trim() else ""
+          if (rowId.isNotEmpty() && sectionId in knownIds) {
+            membership[rowId] = sectionId
+          }
+        }
+      }
+      return CommodoreSidebarLayout(
+        sections = sections,
+        membership = membership,
+        unsectionedCollapsed = obj.optBoolean("unsectionedCollapsed", false),
+      )
+    }
+
+    fun parseCommodoreListSnapshot(rawBody: String?): CommodoreListSnapshot {
       val root = try {
         JSONObject(rawBody ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE))
       } catch (e: FleetException) {
@@ -775,11 +837,15 @@ internal class FleetRemoteClient(
 
       val array = root.optJSONArray("commodores") ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
       val orderArray = root.optJSONArray("order")
+      val orderList = mutableListOf<String>()
       val orderIndex = mutableMapOf<String, Int>()
       if (orderArray != null) {
         for (i in 0 until orderArray.length()) {
           val id = orderArray.optString(i).takeIf(String::isNotEmpty) ?: continue
-          if (id !in orderIndex) orderIndex[id] = i
+          if (id !in orderIndex) {
+            orderIndex[id] = orderList.size
+            orderList.add(id)
+          }
         }
       }
 
@@ -829,9 +895,15 @@ internal class FleetRemoteClient(
         parsed.add(i to item)
       }
 
-      return parsed
+      val sorted = parsed
         .sortedWith(compareBy<Pair<Int, CommodoreItem>> { (_, item) -> orderIndex[item.id] ?: Int.MAX_VALUE }.thenBy { it.first })
         .map { it.second }
+      val sidebarLayout = parseSidebarLayout(root.optJSONObject("sidebarLayout"))
+      return CommodoreListSnapshot(
+        commodores = sorted,
+        order = orderList,
+        sidebarLayout = sidebarLayout,
+      )
     }
   }
 }

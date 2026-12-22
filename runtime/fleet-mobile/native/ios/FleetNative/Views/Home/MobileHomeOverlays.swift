@@ -103,6 +103,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
   let avatar: (CommodoreSummary) -> Avatar
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.commodoreSidebar) private var sidebar
 
   private var searchLabel: String {
     let ko = ArchiveSearchStrings.current.isKorean
@@ -240,68 +241,23 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
               .padding(.bottom, 6)
               .id("drawerRosterTop")
 
+              CommodoreSidebarFailureNotice()
+              let tfStrings = TaskForceStrings()
+              let boundGeneration = taskForceGeneration
               LazyVStack(spacing: 2) {
-                ForEach(commodores) { commodore in
-                  let count = counts.byOwnerId[commodore.id, default: 0]
-                  let isSelected = selectedTaskForceId == nil && selectedCommodoreId == commodore.commodoreId
-                  Button {
-                    onSelectCommodore(commodore)
-                  } label: {
-                    HStack(spacing: 14) {
-                      avatar(commodore)
-                        .frame(width: 44, height: 44)
-                        .scaleEffect(30.0 / 44.0)
-                        .frame(width: 30, height: 30)
-                        .modifier(DrawerAvatarPlayback())
-                        .accessibilityHidden(true)
-
-                      Text(commodore.displayName)
-                        .fleetFont(.body, weight: isSelected ? .semibold : .regular)
-                        .foregroundStyle(FleetPalette.text)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-
-                      Spacer(minLength: 8)
-
-                      AttentionCountBadge(count: count)
-                      if isSelected {
-                        Circle()
-                          .fill(Color.primary)
-                          .frame(width: 6, height: 6)
-                          .accessibilityHidden(true)
-                      }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(
-                      isSelected
-                        ? RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MobileHomePalette.subtleFill)
-                        : nil
-                    )
-                    .contentShape(Rectangle())
-                  }
-                  .buttonStyle(MobileHomeRowPressStyle())
-                  .padding(.horizontal, 10)
-                  .accessibilityLabel(commodore.displayName.withAttentionCount(count))
-                  .accessibilityHint(FleetAppLanguage.isKorean ? "대화를 엽니다" : "Opens conversation")
-                  .accessibilityAction(.escape, onClose)
-                  .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-                  .accessibilityFocused(accessibilityFocus, equals: .drawerCommodore(commodore.commodoreId))
-                  .accessibilityIdentifier("mobileHomeDrawerCommodore_\(commodore.commodoreId)")
-                }
-              }
-
-              if !taskForces.isEmpty, let onSelectTaskForce {
-                let tfStrings = TaskForceStrings()
-                let boundGeneration = taskForceGeneration
-                LazyVStack(spacing: 2) {
-                  ForEach(taskForces) { room in
+                CommodoreSidebarRows(faces: sidebar.faces(commodores, onSelectTaskForce == nil ? [] : taskForces), inset: 22) { face in
+                  switch face {
+                  case .commodore(let commodore):
+                    commodoreRow(commodore)
+                  case .taskForce(let room):
                     TaskForceHomeRow(
                       room: room,
                       avatarBook: avatarBook,
                       isSelected: selectedTaskForceId == room.id,
                       strings: tfStrings,
-                      onOpen: { id in onSelectTaskForce(id, boundGeneration) }
+                      onOpen: { id in onSelectTaskForce?(id, boundGeneration) }
                     )
+                    .commodoreRowMenu(room.id, isCommodore: false)
                     .modifier(DrawerAvatarPlayback())
                     .padding(.horizontal, 10)
                     .padding(.vertical, 2)
@@ -309,7 +265,6 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
                     .accessibilityIdentifier("mobileHomeDrawerTaskForce_\(room.id)")
                   }
                 }
-                .padding(.top, 4)
               }
             } else {
               Text(
@@ -410,6 +365,55 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("mobileHomeGlassDrawer")
+  }
+
+  private func commodoreRow(_ commodore: CommodoreSummary) -> some View {
+    let count = counts.byOwnerId[commodore.id, default: 0]
+    let isSelected = selectedTaskForceId == nil && selectedCommodoreId == commodore.commodoreId
+    return Button {
+      onSelectCommodore(commodore)
+    } label: {
+      HStack(spacing: 14) {
+        avatar(commodore)
+          .frame(width: 44, height: 44)
+          .scaleEffect(30.0 / 44.0)
+          .frame(width: 30, height: 30)
+          .modifier(DrawerAvatarPlayback())
+          .accessibilityHidden(true)
+
+        Text(commodore.displayName)
+          .fleetFont(.body, weight: isSelected ? .semibold : .regular)
+          .foregroundStyle(FleetPalette.text)
+          .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+
+        Spacer(minLength: 8)
+
+        AttentionCountBadge(count: count)
+        if isSelected {
+          Circle()
+            .fill(Color.primary)
+            .frame(width: 6, height: 6)
+            .accessibilityHidden(true)
+        }
+      }
+      .padding(.horizontal, 14)
+      .padding(.vertical, 9)
+      .background(
+        isSelected
+          ? RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MobileHomePalette.subtleFill)
+          : nil
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(MobileHomeRowPressStyle())
+    .commodoreRowMenu(commodore.commodoreId)
+    .padding(.horizontal, 10)
+    .accessibilityLabel(commodore.displayName.withAttentionCount(count))
+    .accessibilityHint(FleetAppLanguage.isKorean ? "대화를 엽니다" : "Opens conversation")
+    .accessibilityAction(.escape, onClose)
+    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    .accessibilityFocused(accessibilityFocus, equals: .drawerCommodore(commodore.commodoreId))
+    .accessibilityIdentifier("mobileHomeDrawerCommodore_\(commodore.commodoreId)")
   }
 
   private func drawerPrimaryRow(tab: MobileHomeTab) -> some View {
@@ -574,6 +578,13 @@ enum MobileHomeCreateKind: String, CaseIterable, Identifiable, Sendable {
   var id: String { rawValue }
 }
 
+/// Each presentation starts from its own values, so the sheet never opens on the previous ones.
+struct MobileHomeCreateRequest: Identifiable {
+  let id = UUID()
+  var kind: MobileHomeCreateKind = .commodore
+  var memberIds: [String] = []
+}
+
 enum MobileHomeCreationError: LocalizedError, Sendable {
   case invalidInput(String)
   case server(String)
@@ -699,13 +710,39 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
   let onClose: () -> Void
   let avatar: (CommodoreSummary) -> Avatar
 
-  @State private var selectedKind: MobileHomeCreateKind = .commodore
+  @State private var selectedKind: MobileHomeCreateKind
   @State private var commodoreAlias = ""
+  @State private var lookBase: Int
+  @State private var lookTone: String? = nil
+  @State private var showsLook = true
+  /// Set once the Commodore exists: another try only saves its look, never a second Commodore.
+  @State private var createdCommodoreId: String? = nil
   @State private var taskForceName = ""
   @State private var taskForceTopic = ""
-  @State private var selectedMemberIds: [String] = []
+  @State private var selectedMemberIds: [String]
   @State private var isSubmitting = false
   @State private var errorMessage: String? = nil
+  @Environment(\.commodoreAvatarBookSaved) private var bookSaved
+
+  init(
+    request: MobileHomeCreateRequest,
+    session: ConsoleSessionHandle,
+    commodores: [CommodoreSummary],
+    onCreatedCommodore: @escaping (String) -> Void,
+    onCreatedTaskForce: @escaping (String) -> Void,
+    onClose: @escaping () -> Void,
+    avatar: @escaping (CommodoreSummary) -> Avatar
+  ) {
+    self.session = session
+    self.commodores = commodores
+    self.onCreatedCommodore = onCreatedCommodore
+    self.onCreatedTaskForce = onCreatedTaskForce
+    self.onClose = onClose
+    self.avatar = avatar
+    _selectedKind = State(initialValue: request.kind)
+    _selectedMemberIds = State(initialValue: request.memberIds)
+    _lookBase = State(initialValue: Int.random(in: 1...max(1, MongleSpec.shared?.plainCount ?? 1)))
+  }
 
   private var isKorean: Bool { ArchiveSearchStrings.current.isKorean }
 
@@ -735,7 +772,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
             Text(isKorean ? "태스크포스" : "TaskForce").tag(MobileHomeCreateKind.taskForce)
           }
           .pickerStyle(.segmented)
-          .disabled(isSubmitting)
+          .disabled(isSubmitting || createdCommodoreId != nil)
           .onChange(of: selectedKind) { _, _ in
             errorMessage = nil
           }
@@ -769,13 +806,16 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
       }
+      .scrollDismissesKeyboard(.interactively)
       .background(MobileHomePalette.canvas)
       .navigationTitle(isKorean ? "새로 만들기" : "New")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button(isKorean ? "취소" : "Cancel") {
+          Button(createdCommodoreId == nil ? (isKorean ? "취소" : "Cancel") : (isKorean ? "닫기" : "Close")) {
             onClose()
           }
           .disabled(isSubmitting)
@@ -803,15 +843,23 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
   }
 
   private var commodoreForm: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    let nameLimit = CommodoreLookDraft.maxAliasLength
+    return VStack(alignment: .leading, spacing: 10) {
+      CommodoreLookHero(base: lookBase, tone: lookTone, isKorean: isKorean)
+        .padding(.bottom, 6)
+
       Text(isKorean ? "사령관 이름" : "Commodore name")
         .fleetFont(.footnote, weight: .semibold)
         .foregroundStyle(FleetPalette.secondary)
 
       TextField(
-        isKorean ? "예: 프론트엔드 담당" : "e.g. Frontend Lead",
+        isKorean ? "사령관 이름 입력" : "Commodore name",
         text: $commodoreAlias
       )
+      .onChange(of: commodoreAlias) { _, next in
+        let clamped = CommodoreLookDraft.clamp(next)
+        if clamped != next { commodoreAlias = clamped }
+      }
       .fleetFont(.body)
       .padding(.horizontal, 14)
       .padding(.vertical, 12)
@@ -820,7 +868,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
         RoundedRectangle(cornerRadius: 14, style: .continuous)
           .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
       )
-      .disabled(isSubmitting)
+      .disabled(isSubmitting || createdCommodoreId != nil)
       .submitLabel(.done)
       .onSubmit {
         if canSubmit { submit() }
@@ -828,12 +876,32 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
       .accessibilityIdentifier("mobileHomeCreateCommodoreAliasField")
 
       Text(
-        isKorean
-          ? "새 사령관을 만들고 바로 대화를 시작합니다."
-          : "Creates a new Commodore and opens its conversation."
+        commodoreAlias.unicodeScalars.count >= nameLimit
+          ? (isKorean ? "사령관 이름은 최대 \(nameLimit)자까지 쓸 수 있어요." : "Names can be up to \(nameLimit) characters.")
+          : (isKorean ? "만들면 대화가 열리고, 이어서 작전 구역을 추가할 수 있어요." : "Opens its conversation, then lets you add a Theater.")
       )
       .fleetFont(.footnote)
       .foregroundStyle(FleetPalette.secondary)
+
+      DisclosureGroup(isExpanded: $showsLook) {
+        CommodoreLookPicker(
+          base: lookBase, tone: lookTone, isKorean: isKorean, isDisabled: isSubmitting,
+          onBase: { base in
+            lookBase = base
+            // A promoted Commodore keeps its signature color.
+            if MongleSpec.shared?.isPromotedBase(base) == true { lookTone = nil }
+          },
+          onTone: { lookTone = $0 }
+        )
+        .padding(.top, 12)
+      } label: {
+        Text(CommodoreLookStrings(isKorean: isKorean).shape)
+          .fleetFont(.body, weight: .semibold)
+          .foregroundStyle(FleetPalette.text)
+          .frame(minHeight: 44)
+          .accessibilityIdentifier("mobileHomeCreateLook")
+      }
+      .tint(FleetPalette.secondary)
     }
   }
 
@@ -985,7 +1053,23 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
       do {
         switch kind {
         case .commodore:
-          let createdId = try await MobileHomeCreationAPI.createCommodore(session: session, alias: alias)
+          let createdId: String
+          if let existing = createdCommodoreId {
+            createdId = existing
+          } else {
+            createdId = try await MobileHomeCreationAPI.createCommodore(session: session, alias: alias)
+          }
+          createdCommodoreId = createdId
+          do {
+            bookSaved?(try await session.setCommodoreAvatar(commodoreId: createdId, base: lookBase, tone: lookTone))
+          } catch is CancellationError {
+            return
+          } catch {
+            errorMessage = isKorean
+              ? "사령관은 만들었지만 모양을 저장하지 못했어요. 다시 시도해 주세요."
+              : "The Commodore was created, but its look wasn't saved. Try again."
+            return
+          }
           onCreatedCommodore(createdId)
         case .taskForce:
           let createdId = try await MobileHomeCreationAPI.createTaskForce(

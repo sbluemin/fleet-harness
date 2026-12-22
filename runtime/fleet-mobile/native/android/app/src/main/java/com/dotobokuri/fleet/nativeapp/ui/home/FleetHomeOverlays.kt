@@ -1,9 +1,18 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -99,7 +108,12 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.data.CommodoreSidebarLayout
+import com.dotobokuri.fleet.nativeapp.data.CommodoreSidebarSection
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
+import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
+import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
 import com.dotobokuri.fleet.nativeapp.presence.DrawerConnectedDevicesRow
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeMixedItem
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceHomeRow
@@ -144,11 +158,20 @@ internal fun HomeGlassDrawerOverlay(
   connectedDeviceCount: Int? = null,
   onOpenConnectedDevices: (() -> Unit)? = null,
   onOpenFlow: (() -> Unit)? = null,
+  sidebarLayout: CommodoreSidebarLayout = CommodoreSidebarLayout.EMPTY,
+  canManageSidebar: Boolean = false,
+  onLongPressCommodore: ((CommodoreItem) -> Unit)? = null,
+  onToggleSectionCollapse: ((sectionId: String?, collapsed: Boolean) -> Unit)? = null,
+  onManageSection: ((CommodoreSidebarSection) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
   val appLocale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
   val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
+  val sidebarLabels = remember(isKorean) { HomeSidebarLabels(isKorean) }
+  val sidebarBuckets = remember(sidebarLayout, commodores) {
+    HomeSidebarLayoutLogic.buildBuckets(sidebarLayout, commodores)
+  }
   val tfStrings = remember(appLocale) { TaskForceStrings.forLocale(appLocale) }
   val memberNameById = remember(commodores) { commodores.associate { it.id to it.name } }
   val memberName: (String) -> String = { id -> memberNameById[id] ?: tfStrings.commodoreFallback }
@@ -344,16 +367,36 @@ internal fun HomeGlassDrawerOverlay(
               )
             }
 
-            items(
-              items = commodores,
-              key = { it.id },
-            ) { commodore ->
-              DrawerCommodoreRow(
-                commodore = commodore,
-                isSelected = selectedTaskForceId == null && commodore.id == selectedCommodoreId,
-                commodoreAvatar = commodoreAvatar,
-                onClick = { onSelectCommodore(commodore) },
-              )
+            sidebarBuckets.forEach { bucket ->
+              if (bucket.showHeader) {
+                val secId = bucket.section?.id
+                item(key = "__drawer_sec_${secId ?: "__none__"}__") {
+                  SidebarSectionHeaderRow(
+                    section = bucket.section,
+                    itemCount = bucket.items.size,
+                    collapsed = bucket.collapsed,
+                    compact = true,
+                    canManage = canManageSidebar,
+                    labels = sidebarLabels,
+                    onToggleCollapse = { onToggleSectionCollapse?.invoke(secId, !bucket.collapsed) },
+                    onManageSection = onManageSection,
+                  )
+                }
+              }
+              if (!bucket.collapsed) {
+                items(
+                  items = bucket.items,
+                  key = { it.id },
+                ) { commodore ->
+                  DrawerCommodoreRow(
+                    commodore = commodore,
+                    isSelected = selectedTaskForceId == null && commodore.id == selectedCommodoreId,
+                    commodoreAvatar = commodoreAvatar,
+                    onClick = { onSelectCommodore(commodore) },
+                    onLongClick = onLongPressCommodore?.let { handler -> { handler(commodore) } },
+                  )
+                }
+              }
             }
 
             if (taskForces.isNotEmpty() && onSelectTaskForce != null) {
@@ -512,12 +555,14 @@ private fun DrawerPrimaryRow(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerCommodoreRow(
   commodore: CommodoreItem,
   isSelected: Boolean,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
   onClick: () -> Unit,
+  onLongClick: (() -> Unit)? = null,
 ) {
   val palette = rememberHomePalette()
   val count = LocalAttentionUiBridge.current?.counts?.byOwnerId?.get(commodore.id) ?: 0
@@ -531,11 +576,12 @@ private fun DrawerCommodoreRow(
       .let { if (isSelected) it.background(palette.selectedRowBg) else it }
       .heightIn(min = 48.dp)
       .semantics { selected = isSelected }
-      .clickable(
+      .combinedClickable(
         interactionSource = remember { MutableInteractionSource() },
         indication = ripple(),
         role = Role.Button,
         onClick = onClick,
+        onLongClick = onLongClick,
       )
       .padding(horizontal = 12.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -777,6 +823,36 @@ internal fun selectRecentActivityCommodores(
     .sortedByDescending { it.lastAt } // Stable for ties: keep the roster order.
     .take(8)
 
+internal data class SplitOverviewHighlights(
+  val needsAttention: List<CommodoreItem>,
+  val working: List<CommodoreItem>,
+)
+
+/**
+ * Unified iOS + Android split overview highlight classification (A9):
+ * Needs attention (`ERROR` -> `RETRYING` -> `WAITING` / attention count > 0) comes first,
+ * followed by `WORKING` commodores not already in needsAttention.
+ */
+internal fun partitionSplitOverviewHighlights(
+  commodores: List<CommodoreItem>,
+  attentionCountsByOwner: Map<String, Int>,
+): SplitOverviewHighlights {
+  val attentionItems = commodores
+    .map { it to it.homeStatus(attentionCountsByOwner[it.id] ?: 0) }
+    .filter { (_, st) -> st == CommodoreStatus.ERROR || st == CommodoreStatus.RETRYING || st == CommodoreStatus.WAITING }
+    .sortedBy { (_, st) ->
+      when (st) {
+        CommodoreStatus.ERROR -> 0
+        CommodoreStatus.RETRYING -> 1
+        else -> 2
+      }
+    }
+    .map { it.first }
+  val attentionIds = attentionItems.map { it.id }.toSet()
+  val workingItems = commodores.filter { it.id !in attentionIds && it.status == CommodoreStatus.WORKING }
+  return SplitOverviewHighlights(needsAttention = attentionItems, working = workingItems)
+}
+
 @Composable
 internal fun HomeSplitOverviewPane(
   consoleLabel: String,
@@ -793,6 +869,7 @@ internal fun HomeSplitOverviewPane(
   onRetryObjectives: () -> Unit,
   onOpenObjectives: (() -> Unit)? = null,
   onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
+  onOpenCreate: (() -> Unit)? = null,
   taskForces: List<TaskForceSummary> = emptyList(),
   selectedTaskForceId: String? = null,
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
@@ -806,8 +883,9 @@ internal fun HomeSplitOverviewPane(
   val tfStrings = remember(appLocale) { TaskForceStrings.forLocale(appLocale) }
   val memberNameById = remember(commodores) { commodores.associate { it.id to it.name } }
   val memberName: (String) -> String = { id -> memberNameById[id] ?: tfStrings.commodoreFallback }
-  val workingItems = remember(commodores) {
-    commodores.filter { it.status == CommodoreStatus.WORKING }
+  val attentionByOwner = attention?.counts?.byOwnerId.orEmpty()
+  val highlights = remember(commodores, attentionByOwner) {
+    partitionSplitOverviewHighlights(commodores, attentionByOwner)
   }
   val recentMixed = remember(commodores, taskForces) {
     val all = buildList<TaskForceHomeMixedItem<CommodoreItem>> {
@@ -879,7 +957,7 @@ internal fun HomeSplitOverviewPane(
       }
     } else if (commodores.isEmpty()) {
       item(key = "__split_empty__") {
-        HomeEmptyState(onRefresh = onRetry)
+        HomeEmptyState(onRefresh = onRetry, onCreateCommodore = onOpenCreate)
       }
     } else {
       if (errorMessage != null) {
@@ -904,6 +982,33 @@ internal fun HomeSplitOverviewPane(
         }
       }
 
+      if (highlights.needsAttention.isNotEmpty()) {
+        item(key = "__split_needs_attention__") {
+          val hasError = highlights.needsAttention.any { it.status == CommodoreStatus.ERROR }
+          SplitOverviewSection(
+            title = if (isKorean) "확인이 필요한 사령관" else "Commodores needing attention",
+            dotColor = if (hasError) palette.statusError else palette.statusWaiting,
+            emptyMessage = "",
+            items = highlights.needsAttention,
+            commodoreAvatar = commodoreAvatar,
+            onSelectCommodore = onSelectCommodore,
+          )
+        }
+      }
+
+      if (highlights.working.isNotEmpty()) {
+        item(key = "__split_working__") {
+          SplitOverviewSection(
+            title = if (isKorean) "작업 중인 사령관" else "Commodores working",
+            dotColor = palette.statusLive,
+            emptyMessage = "",
+            items = highlights.working,
+            commodoreAvatar = commodoreAvatar,
+            onSelectCommodore = onSelectCommodore,
+          )
+        }
+      }
+
       item(key = "__split_active_objectives__") {
         SplitActiveObjectivesSection(
           state = activeObjectivesState,
@@ -911,19 +1016,6 @@ internal fun HomeSplitOverviewPane(
           onOpenObjectives = onOpenObjectives,
           onOpenObjective = onOpenObjective,
         )
-      }
-
-      if (workingItems.isNotEmpty()) {
-        item(key = "__split_working__") {
-          SplitOverviewSection(
-            title = if (isKorean) "작업 중인 사령관" else "Working Commodores",
-            dotColor = palette.statusLive,
-            emptyMessage = "",
-            items = workingItems,
-            commodoreAvatar = commodoreAvatar,
-            onSelectCommodore = onSelectCommodore,
-          )
-        }
       }
 
       item(key = "__split_recent__") {
@@ -1387,19 +1479,33 @@ internal fun HomeCreateSheet(
   onCreatedCommodore: (String) -> Unit,
   onCreatedTaskForce: (String) -> Unit,
   onDismiss: () -> Unit,
+  initialKind: HomeCreateKind = HomeCreateKind.COMMODORE,
+  initialMemberIds: List<String> = emptyList(),
 ) {
+  val context = LocalContext.current
+  val spec = remember(context) { MongleSharedRenderer.getInstance(context).spec }
   val palette = rememberHomePalette()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val coroutineScope = rememberCoroutineScope()
   val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
+  val lookLabels = remember(isKorean) { CommodoreLookLabels(isKorean) }
 
-  var selectedKind by remember { mutableStateOf(HomeCreateKind.COMMODORE) }
+  var selectedKind by remember(initialKind) { mutableStateOf(initialKind) }
   var commodoreAlias by remember { mutableStateOf("") }
+  var selectedBase by remember { mutableStateOf((1..spec.plainCount).random()) }
+  var selectedTone by remember { mutableStateOf<String?>(null) }
+  var previewState by remember { mutableStateOf("idle") }
+  var createdCommodoreId by remember { mutableStateOf<String?>(null) }
   var taskForceName by remember { mutableStateOf("") }
   var taskForceTopic by remember { mutableStateOf("") }
-  var selectedMemberIds by remember { mutableStateOf<List<String>>(emptyList()) }
+  var selectedMemberIds by remember(initialMemberIds) { mutableStateOf(initialMemberIds.distinct()) }
   var isSubmitting by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
+
+  val promotedBase = selectedBase > spec.plainCount
+  val previewCommodoreId = "__create_preview__"
+  val previewKey = MongleSpec.commodoreAvatarKey(previewCommodoreId)
+  val aliasCodePoints = commodoreAlias.codePointCount(0, commodoreAlias.length)
 
   val canSubmit = !isSubmitting && session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL &&
     when (selectedKind) {
@@ -1420,7 +1526,9 @@ internal fun HomeCreateSheet(
       errorMessage = null
       isSubmitting = true
       val kind = selectedKind
-      val alias = commodoreAlias
+      val alias = clampCommodoreAlias(commodoreAlias)
+      val baseToSave = selectedBase
+      val toneToSave = if (promotedBase) null else selectedTone
       val name = taskForceName
       val topic = taskForceTopic
       val members = selectedMemberIds
@@ -1428,7 +1536,9 @@ internal fun HomeCreateSheet(
         try {
           when (kind) {
             HomeCreateKind.COMMODORE -> {
-              val createdId = HomeCreationApi.createCommodore(session, alias, ko = isKorean)
+              val createdId = createdCommodoreId ?: HomeCreationApi.createCommodore(session, alias, ko = isKorean)
+              createdCommodoreId = createdId
+              session.setCommodoreLook(createdId, baseToSave, toneToSave)
               onCreatedCommodore(createdId)
             }
             HomeCreateKind.TASK_FORCE -> {
@@ -1439,7 +1549,7 @@ internal fun HomeCreateSheet(
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
-          errorMessage = e.message ?: if (isKorean) "생성에 실패했습니다." else "Creation failed."
+          errorMessage = e.message ?: if (isKorean) "사령관을 만들지 못했어요. 다시 시도해 주세요." else "Could not create the commodore. Try again."
         } finally {
           isSubmitting = false
         }
@@ -1455,14 +1565,13 @@ internal fun HomeCreateSheet(
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .verticalScroll(rememberScrollState())
         .imePadding()
-        .navigationBarsPadding()
-        .padding(horizontal = 20.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(16.dp),
+        .navigationBarsPadding(),
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
@@ -1478,6 +1587,15 @@ internal fun HomeCreateSheet(
           Text(if (isKorean) "취소" else "Cancel")
         }
       }
+
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f, fill = false)
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+      ) {
 
       // Segmented mode toggle (Commodore / TaskForce)
       Row(
@@ -1549,29 +1667,200 @@ internal fun HomeCreateSheet(
 
       when (selectedKind) {
         HomeCreateKind.COMMODORE -> {
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          val previewStates = listOf("running", "awaiting", "unseen", "idle", "ended")
+          val promotedIds = spec.presets.map { it.id }.filter { it > spec.plainCount }
+          val shownTone = if (promotedBase) spec.preset(selectedBase).tone else selectedTone ?: spec.preset(selectedBase).tone
+
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            // A1: Live Monggle preview + 5 preview state toggles
+            Box(
+              modifier = Modifier
+                .size(84.dp)
+                .semantics { contentDescription = lookLabels.base(selectedBase) },
+              contentAlignment = Alignment.Center,
+            ) {
+              MongleAvatarView(
+                commodoreId = previewCommodoreId,
+                avatarLooks = mapOf(previewKey to AvatarLook(selectedBase, if (promotedBase) null else selectedTone)),
+                runPhase = null,
+                runStep = null,
+                fallbackInitial = commodoreAlias.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F",
+                size = 84.dp,
+                previewState = previewState,
+              )
+            }
+
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
+              horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              previewStates.forEach { stateKey ->
+                val isSelected = stateKey == previewState
+                Box(
+                  modifier = Modifier
+                    .heightIn(min = 32.dp)
+                    .background(if (isSelected) palette.selectedRowBg else Color.Transparent, CircleShape)
+                    .selectable(selected = isSelected, role = Role.RadioButton) { previewState = stateKey }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = lookLabels.state(stateKey),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isSelected) palette.primaryText else palette.mutedText,
+                    maxLines = 1,
+                  )
+                }
+              }
+            }
+
             OutlinedTextField(
               value = commodoreAlias,
-              onValueChange = {
-                commodoreAlias = it
+              onValueChange = { next ->
+                commodoreAlias = clampCommodoreAlias(next)
                 errorMessage = null
               },
-              label = { Text(if (isKorean) "사령관 이름" else "Commodore name") },
-              placeholder = { Text(if (isKorean) "예: 프론트엔드 담당" else "e.g. Frontend Lead") },
+              label = { Text(if (isKorean) "이름" else "Name") },
+              placeholder = { Text(if (isKorean) "사령관 이름 입력" else "Commodore name") },
+              supportingText = {
+                val limitText = if (aliasCodePoints >= COMMODORE_ALIAS_MAX_LENGTH) {
+                  if (isKorean) "사령관 이름은 최대 ${COMMODORE_ALIAS_MAX_LENGTH}자까지 쓸 수 있어요."
+                  else "Names can be up to $COMMODORE_ALIAS_MAX_LENGTH characters."
+                } else {
+                  "$aliasCodePoints/$COMMODORE_ALIAS_MAX_LENGTH"
+                }
+                Text(limitText)
+              },
               singleLine = true,
               enabled = !isSubmitting,
               keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
               keyboardActions = KeyboardActions(onDone = { submitAction() }),
               modifier = Modifier.fillMaxWidth(),
             )
+
+            // Shape selector: Promoted (3) above Plain (15)
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = lookLabels.shape,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.primaryText,
+                modifier = Modifier.weight(1f),
+              )
+              TextButton(
+                onClick = {
+                  selectedBase = (1..spec.plainCount).filter { it != selectedBase }.random()
+                },
+                enabled = !isSubmitting,
+              ) {
+                Text(lookLabels.reroll)
+              }
+            }
+
+            if (promotedIds.isNotEmpty()) {
+              Text(
+                text = lookLabels.promotedGroup,
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.secondaryText,
+                modifier = Modifier.fillMaxWidth(),
+              )
+              CreateLookBaseRow(
+                ids = promotedIds,
+                selectedBase = selectedBase,
+                tone = null,
+                previewCommodoreId = previewCommodoreId,
+                previewKey = previewKey,
+                labels = lookLabels,
+                enabled = !isSubmitting,
+                palette = palette,
+                onSelect = { next ->
+                  selectedBase = next
+                  selectedTone = null
+                },
+              )
+            }
+
+            Text(
+              text = lookLabels.baseGroup,
+              style = MaterialTheme.typography.labelMedium,
+              color = palette.secondaryText,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            (1..spec.plainCount).chunked(5).forEach { rowIds ->
+              CreateLookBaseRow(
+                ids = rowIds,
+                selectedBase = selectedBase,
+                tone = if (promotedBase) null else selectedTone,
+                previewCommodoreId = previewCommodoreId,
+                previewKey = previewKey,
+                labels = lookLabels,
+                enabled = !isSubmitting,
+                palette = palette,
+                onSelect = { next -> selectedBase = next },
+              )
+            }
+
+            // 8 tone dots
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup()
+                .semantics { contentDescription = lookLabels.toneGroup },
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              COMMODORE_LOOK_TONES.forEach { toneKey ->
+                val rgb = spec.vivid[toneKey]
+                val swatchColor = if (rgb != null && rgb.size >= 3) Color(rgb[0], rgb[1], rgb[2]) else palette.mutedText
+                val isSelected = toneKey == shownTone
+                Box(
+                  modifier = Modifier
+                    .size(34.dp)
+                    .alpha(if (promotedBase) 0.35f else 1f)
+                    .selectable(
+                      selected = isSelected,
+                      enabled = !promotedBase && !isSubmitting,
+                      role = Role.RadioButton,
+                    ) { selectedTone = toneKey }
+                    .semantics { contentDescription = lookLabels.tone(toneKey) },
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .size(24.dp)
+                      .then(if (isSelected) Modifier.border(2.dp, palette.primaryText, CircleShape) else Modifier)
+                      .padding(if (isSelected) 3.dp else 0.dp)
+                      .background(swatchColor, CircleShape),
+                  )
+                }
+              }
+            }
+            if (promotedBase) {
+              Text(
+                text = lookLabels.toneLocked,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.mutedText,
+                modifier = Modifier.fillMaxWidth(),
+              )
+            }
             Text(
               text = if (isKorean) {
-                "새 사령관을 만들고 바로 대화를 시작합니다."
+                "만든 뒤에 작전 구역을 바로 연결할 수 있어요."
               } else {
-                "Creates a new Commodore and opens its conversation."
+                "You can link a Theater right after creating this Commodore."
               },
               style = MaterialTheme.typography.bodySmall,
               color = palette.mutedText,
+              modifier = Modifier.fillMaxWidth(),
             )
           }
         }
@@ -1708,26 +1997,77 @@ internal fun HomeCreateSheet(
         }
       }
 
-      Button(
-        onClick = submitAction,
-        enabled = canSubmit,
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 48.dp),
-        shape = RoundedCornerShape(14.dp),
-      ) {
-        if (isSubmitting) {
-          CircularProgressIndicator(
-            modifier = Modifier.size(18.dp),
-            strokeWidth = 2.dp,
-            color = MaterialTheme.colorScheme.onPrimary,
-          )
-        } else {
-          Text(if (isKorean) "만들기" else "Create")
-        }
       }
 
-      Spacer(modifier = Modifier.height(8.dp))
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(0.5.dp)
+          .background(palette.hairline),
+      )
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp, vertical = 12.dp),
+      ) {
+        Button(
+          onClick = submitAction,
+          enabled = canSubmit,
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+          shape = RoundedCornerShape(14.dp),
+        ) {
+          if (isSubmitting) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(18.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+          } else {
+            Text(if (isKorean) "만들기" else "Create")
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CreateLookBaseRow(
+  ids: List<Int>,
+  selectedBase: Int,
+  tone: String?,
+  previewCommodoreId: String,
+  previewKey: String,
+  labels: CommodoreLookLabels,
+  enabled: Boolean,
+  palette: HomePalette,
+  onSelect: (Int) -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth().selectableGroup(),
+    horizontalArrangement = Arrangement.SpaceEvenly,
+  ) {
+    ids.forEach { id ->
+      val isSelected = id == selectedBase
+      Box(
+        modifier = Modifier
+          .size(48.dp)
+          .then(if (isSelected) Modifier.border(2.dp, palette.primaryText, CircleShape) else Modifier)
+          .selectable(selected = isSelected, enabled = enabled, role = Role.RadioButton) { onSelect(id) }
+          .semantics { contentDescription = labels.base(id) },
+        contentAlignment = Alignment.Center,
+      ) {
+        MongleAvatarView(
+          commodoreId = previewCommodoreId,
+          avatarLooks = mapOf(previewKey to AvatarLook(id, tone)),
+          runPhase = null,
+          runStep = null,
+          fallbackInitial = labels.base(id).take(1),
+          size = 36.dp,
+        )
+      }
     }
   }
 }

@@ -28,6 +28,12 @@ internal class ProfileApi(
     return ProfileJsonParser.parseModelRoster(response.body)
   }
 
+  suspend fun loadRoutingPoolSummary(launchRoster: List<ProfileModelGroup> = emptyList()): ProfileRoutingPoolSummary {
+    val response = session.readAgentSettings()
+    ensureOk(response)
+    return ProfileJsonParser.parseRoutingPoolSummary(response.body, launchRoster)
+  }
+
   suspend fun updateAlias(commodoreId: String, alias: String?, language: String): ProfileCommodoreView {
     val normalized = alias?.trim()?.takeIf { it.isNotEmpty() }
     val body = JSONObject()

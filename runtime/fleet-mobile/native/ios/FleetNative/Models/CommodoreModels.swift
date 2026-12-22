@@ -104,6 +104,8 @@ struct CommodoreSummary: Decodable, Equatable, Sendable, Identifiable {
 struct CommodoreListResponse: Decodable, Equatable, Sendable {
   let commodores: [CommodoreSummary]
   let order: [String]?
+  /// Absent on servers without sections.
+  var sidebarLayout: CommodoreSidebarLayout? = nil
 
   var orderedCommodores: [CommodoreSummary] {
     guard let order, !order.isEmpty else { return commodores }

@@ -34,6 +34,8 @@ enum ConsoleRoute: String, Sendable {
   case commodoreSkipFailed = "/api/v1/commodore/skip-failed"
   case commodoreClear = "/api/v1/commodore/clear"
   case commodoreList = "/api/v1/commodore/list"
+  case commodoreOrder = "/api/v1/commodore/order"
+  case commodoreSidebar = "/api/v1/commodore/sidebar"
   case commodoreAlias = "/api/v1/commodore/alias"
   case commodoreDescription = "/api/v1/commodore/description"
   case commodoreCoordinates = "/api/v1/commodore/coordinates"

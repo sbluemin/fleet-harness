@@ -989,7 +989,16 @@ private fun ConnectedHome(
           isLoading = state.isRefreshing && state.commodores.isEmpty(),
           isRefreshing = state.isRefreshing,
           errorMessage = state.errorMessage,
+          sidebarLayout = state.sidebarLayout,
         ),
+        onApplySidebarSnapshot = if (state.isReadOnly) null else ({ snapshot ->
+          vm.applySidebarLayoutUpdate(
+            session = session,
+            commodores = snapshot.commodores,
+            order = snapshot.order,
+            sidebarLayout = snapshot.sidebarLayout,
+          )
+        }),
         navigationStore = homeNavigationStore,
         moreController = moreController,
         systemReducedMotion = systemReducedMotion,

@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -67,8 +68,13 @@ fun CommodoreRoutinesScreen(
   session: ConsoleSessionHandle,
   commodoreId: String,
 ) {
-  val controller = remember(session.sessionKey, commodoreId) {
-    CommodoreRoutinesController(session = session, commodoreId = commodoreId)
+  val appLocale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
+  val controller = remember(session.sessionKey, commodoreId, appLocale) {
+    CommodoreRoutinesController(
+      session = session,
+      commodoreId = commodoreId,
+      strings = RoutinesStrings.current(appLocale),
+    )
   }
   val state by controller.state.collectAsState()
   val strings = controller.strings
@@ -77,6 +83,10 @@ fun CommodoreRoutinesScreen(
 
   LaunchedEffect(controller) {
     controller.load(isPullRefresh = false)
+  }
+  DisposableEffect(controller) {
+    val detach = controller.observeRealtime(scope)
+    onDispose { detach() }
   }
 
   val selectedRoutine = remember(state.routines, selectedRoutineId) {

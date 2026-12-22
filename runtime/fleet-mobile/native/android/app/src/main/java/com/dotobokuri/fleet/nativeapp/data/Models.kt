@@ -43,6 +43,22 @@ enum class CommodoreStatus(val labelKo: String, val labelEn: String) {
 
 data class CommodoreTheater(val id: String, val label: String, val available: Boolean)
 
+data class CommodoreSidebarSection(
+  val id: String,
+  val name: String,
+  val collapsed: Boolean = false,
+)
+
+data class CommodoreSidebarLayout(
+  val sections: List<CommodoreSidebarSection> = emptyList(),
+  val membership: Map<String, String> = emptyMap(),
+  val unsectionedCollapsed: Boolean = false,
+) {
+  companion object {
+    val EMPTY = CommodoreSidebarLayout()
+  }
+}
+
 data class CommodoreItem(
   val id: String,
   val name: String,

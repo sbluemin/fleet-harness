@@ -10,6 +10,7 @@ struct MongleAvatarInput: Equatable {
   let state: String
   let activity: String?
   let size: CGFloat
+  var isStatic: Bool = false
 }
 
 struct MongleAvatarView: View {
@@ -313,7 +314,7 @@ private struct MongleMetalRepresentable: UIViewRepresentable {
 
     private func syncPoseTransition(nextState: String, nextActivity: String?) {
       guard nextState != currentState || nextActivity != currentActivity else { return }
-      if reduceMotion {
+      if reduceMotion || input.isStatic {
         prevState = nextState
         prevActivity = nextActivity
         currentState = nextState
@@ -358,7 +359,7 @@ private struct MongleMetalRepresentable: UIViewRepresentable {
         return
       }
 
-      if reduceMotion || currentState == "fresh" {
+      if reduceMotion || input.isStatic || currentState == "fresh" {
         view.enableSetNeedsDisplay = true
         view.isPaused = true
         if needsStaticRedraw || !reportedFirstFrame {
@@ -400,7 +401,7 @@ private struct MongleMetalRepresentable: UIViewRepresentable {
       }
 
       let now = CACurrentMediaTime()
-      let frozen = reduceMotion || currentState == "fresh"
+      let frozen = reduceMotion || input.isStatic || currentState == "fresh"
       var finishedTransition = false
       if !frozen && transProgress < 1.0 {
         let durationSec = max(spec.transitionMs / 1000.0, 0.001)

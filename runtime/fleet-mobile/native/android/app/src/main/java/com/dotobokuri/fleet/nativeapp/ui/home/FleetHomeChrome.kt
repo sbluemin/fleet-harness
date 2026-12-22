@@ -5,8 +5,10 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.outlined.TrackChanges
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -612,6 +615,7 @@ internal fun HomeSectionHeader(
 internal fun homePreviewText(commodore: CommodoreItem, isKorean: Boolean = true): String =
   commodore.preview?.takeIf { it.isNotBlank() } ?: if (isKorean) "아직 대화가 없습니다" else "No messages yet"
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HomeCommodoreRow(
   commodore: CommodoreItem,
@@ -622,6 +626,7 @@ internal fun HomeCommodoreRow(
   compact: Boolean = false,
   objectiveChips: List<HomeActiveObjectiveItem> = emptyList(),
   onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
+  onLongClick: (() -> Unit)? = null,
 ) {
   val palette = rememberHomePalette()
   val previewText = homePreviewText(commodore, com.dotobokuri.fleet.nativeapp.settings.isAppKorean())
@@ -640,11 +645,12 @@ internal fun HomeCommodoreRow(
         modifier = Modifier
           .fillMaxWidth()
           .heightIn(min = if (compact) 64.dp else 76.dp)
-          .clickable(
+          .combinedClickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = ripple(),
             role = Role.Button,
             onClick = onClick,
+            onLongClick = onLongClick,
           )
           .padding(horizontal = horizontalInnerPadding, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1196,32 +1202,58 @@ internal fun HomeLoadingState(
 @Composable
 internal fun HomeEmptyState(
   onRefresh: () -> Unit,
+  onCreateCommodore: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
+  val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .padding(horizontal = 24.dp, vertical = 44.dp),
+      .padding(horizontal = 24.dp, vertical = 40.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.Center,
   ) {
     Text(
-      text = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "표시할 사령관이 없습니다." else "No Commodores to show.",
-      style = MaterialTheme.typography.bodyLarge,
+      text = if (isKorean) "첫 사령관을 만들어 보세요" else "Create your first commodore",
+      style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+      color = palette.primaryText,
+      textAlign = TextAlign.Center,
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text = if (isKorean) {
+        "사령관이 세션을 묶어 줘요. 만든 뒤에 작전 구역을 추가해 주세요."
+      } else {
+        "A commodore holds your sessions. After you create one, add Theaters to it."
+      },
+      style = MaterialTheme.typography.bodyMedium,
       color = palette.mutedText,
       textAlign = TextAlign.Center,
     )
-    Spacer(modifier = Modifier.height(14.dp))
-    OutlinedButton(
-      onClick = onRefresh,
-      shape = RoundedCornerShape(14.dp),
-      border = BorderStroke(1.dp, palette.hairlineStrong),
+    Spacer(modifier = Modifier.height(18.dp))
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text(
-        text = if (com.dotobokuri.fleet.nativeapp.settings.isAppKorean()) "새로고침" else "Refresh",
-        color = palette.primaryText,
-      )
+      if (onCreateCommodore != null) {
+        Button(
+          onClick = onCreateCommodore,
+          shape = RoundedCornerShape(14.dp),
+        ) {
+          Text(if (isKorean) "새 사령관" else "New commodore")
+        }
+      }
+      OutlinedButton(
+        onClick = onRefresh,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, palette.hairlineStrong),
+      ) {
+        Text(
+          text = if (isKorean) "새로고침" else "Refresh",
+          color = palette.primaryText,
+        )
+      }
     }
   }
 }

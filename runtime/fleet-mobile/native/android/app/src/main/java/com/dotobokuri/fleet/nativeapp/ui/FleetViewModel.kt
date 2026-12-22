@@ -19,6 +19,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.connections.EncryptedFileConsoleStore
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.data.CommodoreSidebarLayout
 import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBlockReason
@@ -75,6 +76,8 @@ sealed interface FleetUiState {
     val avatarLooks: Map<String, AvatarLook> = emptyMap(),
     val sessionId: Long,
     val rosterValidation: RosterValidation = RosterValidation(0L, RosterValidationPhase.VERIFYING),
+    val commodoreOrder: List<String> = emptyList(),
+    val sidebarLayout: CommodoreSidebarLayout = CommodoreSidebarLayout.EMPTY,
   ) : FleetUiState {
     val activeConsoleId: String get() = session.activeConsoleId
     val sessionKey: String get() = session.sessionKey
@@ -303,6 +306,13 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   fun connectWithLink(rawLink: String) = coordinator.connectWithLink(rawLink)
 
   fun refresh() = coordinator.refresh()
+
+  internal fun applySidebarLayoutUpdate(
+    session: ConsoleSessionHandle,
+    commodores: List<CommodoreItem>? = null,
+    order: List<String>? = null,
+    sidebarLayout: CommodoreSidebarLayout? = null,
+  ) = coordinator.applySidebarLayoutUpdate(session, commodores, order, sidebarLayout)
 
   fun disconnect() = coordinator.disconnect()
 

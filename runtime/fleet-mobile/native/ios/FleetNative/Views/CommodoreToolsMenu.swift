@@ -98,7 +98,7 @@ enum CommodoreDetailSection: String, Hashable, CaseIterable {
     case .map: ko ? "신경망" : "Network"
     case .sessions: ko ? "지휘관 세션" : "Commander sessions"
     case .theaters: ko ? "작전 구역" : "Theaters"
-    case .routines: ko ? "활동" : "Tasks"
+    case .routines: ko ? "루틴" : "Routines"
     case .info: ko ? "정보" : "Info"
     case .settings: ko ? "설정" : "Settings"
     }
@@ -148,7 +148,9 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
   @Environment(\.openCommodoreBoard) private var openBoard
   @Environment(\.commodoreArchive) private var archive
   @State private var showArchive = false
-  @State private var notice: String?
+  @State private var modelTarget: ProfileModelTarget?
+  @State private var confirmsClear = false
+  @State private var clearedNotice = false
   @Environment(\.commodoreDetailAvatarBook) private var avatarBook
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -182,7 +184,10 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
           destination(section)
         }
     }
-    .onDisappear { memory.stop() }
+    .onDisappear {
+      memory.stop()
+      routines.stop()
+    }
   }
 
   // MARK: Root
@@ -191,7 +196,10 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
     ScrollView {
       VStack(spacing: 24) {
         hero
+        contextCard
+        modelCard
         cards
+        clearCard
         if let usage {
           Text(usage)
             .fleetFont(.footnote)
@@ -228,47 +236,32 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
     .accessibilityIdentifier("commodoreDetailView")
     .refreshable { await refresh() }
     .task { await load() }
-    .onAppear { memory.start() }
+    .onAppear {
+      memory.start()
+      routines.start()
+    }
+    // A finished turn moves the context figure; the roster already hears about it.
+    .onChange(of: commodore.run.phase) { _, _ in Task { await profile.refreshState() } }
     .task(id: attentionProjection?.rows(for: commodore.commodoreId)) { await loadSessionsValue() }
-    .sheet(isPresented: $showLookSheet) {
-      lookSheet
+    .modifier(ProfileModelSheets(store: profile, target: $modelTarget))
+    .modifier(CommodoreLookEditing(store: profile, isPresented: $showLookSheet))
+    .alert(clearStrings.clearHistoryConfirmTitle, isPresented: $confirmsClear) {
+      Button(strings.cancel, role: .cancel) {}
+      Button(clearStrings.clearHistoryConfirmAction, role: .destructive) {
+        Task { clearedNotice = await profile.clearTranscript() }
+      }
+    } message: {
+      Text(clearStrings.clearHistoryConfirmMessage)
     }
   }
+
+  private var clearStrings: ConversationStrings { ConversationStrings(language: isKorean ? .ko : .en) }
 
   /// The editor opens only on loaded values: the stored alias (profile) and the stored avatar book. Before
   /// either arrives the button stays disabled, so a fallback name or look never stands in for the real one.
   private var canEditLook: Bool {
     profile.view != nil && avatarBook != nil && MongleSpec.shared != nil
       && !profile.isSaving && session.accessGrade == .full
-  }
-
-  @ViewBuilder
-  private var lookSheet: some View {
-    if let avatarBook, let spec = MongleSpec.shared, let view = profile.view {
-      makeLookSheet(look: spec.resolveLook(forCommodoreId: commodore.commodoreId, in: avatarBook), alias: view.state.alias)
-    }
-  }
-
-  private func makeLookSheet(look: MongleLook, alias: String?) -> some View {
-    CommodoreLookSheet(
-      commodoreId: commodore.commodoreId,
-      label: commodore.label.isEmpty ? name : commodore.label,
-      alias: alias,
-      look: look,
-      isKorean: isKorean,
-      saveAlias: { next in await profile.saveAlias(next) },
-      aliasError: { profile.errorMessage },
-      saveLook: { [session, commodoreId = commodore.commodoreId] base, tone in
-        try await session.setCommodoreAvatar(commodoreId: commodoreId, base: base, tone: tone)
-      },
-      describe: { strings.errorMessage($0) },
-      onSaved: { message in
-        notice = message
-        showLookSheet = false
-      },
-      onCancel: { showLookSheet = false }
-    )
-    .environment(\.locale, Locale(identifier: isKorean ? "ko" : "en"))
   }
 
   private var hero: some View {
@@ -299,16 +292,7 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
           .multilineTextAlignment(.center)
       }
 
-      if let notice {
-        Label(notice, systemImage: "checkmark.circle.fill")
-          .fleetFont(.footnote)
-          .foregroundStyle(.secondary)
-          .multilineTextAlignment(.center)
-          .accessibilityIdentifier("commodoreDetailNotice")
-      }
-
       Button {
-        notice = nil
         showLookSheet = true
       } label: {
         Text(isKorean ? "편집" : "Edit")
@@ -350,6 +334,130 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
     }
   }
 
+  // MARK: Context, models, history
+
+  @ViewBuilder
+  private var contextCard: some View {
+    if let view = profile.view {
+      let context = view.run.context
+      let title = isKorean ? "컨텍스트" : "Context"
+      VStack(alignment: .leading, spacing: 8) {
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .firstTextBaseline) { contextHeading(title, context) }
+          VStack(alignment: .leading, spacing: 2) { contextHeading(title, context) }
+        }
+        if let context {
+          ProgressView(value: min(1, context.ratio))
+            .tint(context.tone == .critical ? FleetPalette.coral : context.tone == .warning ? FleetPalette.warn : FleetPalette.aurora)
+            .accessibilityHidden(true)
+          ForEach(contextNotes(context), id: \.self) { note in
+            Text(note).fleetFont(.caption1).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          }
+        } else {
+          Text(isKorean ? "측정 전 · 이 세션은 아직 한 턴도 돌지 않았어요." : "Not measured yet · this session has not run a turn.")
+            .fleetFont(.caption1)
+            .foregroundStyle(.secondary)
+        }
+      }
+      .padding(14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("commodoreDetailContext")
+    }
+  }
+
+  @ViewBuilder
+  private func contextHeading(_ title: String, _ context: ProfileContextUsage?) -> some View {
+    Text(title).fleetFont(.body)
+    if let context {
+      Spacer(minLength: 8)
+      let sizes = "\(ProfileContextUsage.tokens(context.occupied)) / \(ProfileContextUsage.tokens(context.window))"
+      let estimate = context.estimated ? (isKorean ? "추정 " : "Estimate ") : ""
+      Text("\(context.percent)% · \(estimate)\(sizes)")
+        .fleetFont(.subheadline, weight: .semibold)
+        .monospacedDigit()
+        .foregroundStyle(context.tone == .critical ? FleetPalette.coral : context.tone == .warning ? FleetPalette.warn : Color.primary)
+    }
+  }
+
+  private func contextNotes(_ context: ProfileContextUsage) -> [String] {
+    var notes: [String] = []
+    let top = context.slices.sorted { $0.tokens > $1.tokens }.prefix(3)
+    if !top.isEmpty {
+      let names = isKorean
+        ? ["Messages": "대화", "Conversation and other": "대화와 기타", "MCP tools": "MCP 도구", "System prompt": "시스템 프롬프트",
+           "Skills": "스킬", "System tools": "시스템 도구", "Memory files": "메모리 파일"] : [:]
+      notes.append(top.map { "\(names[$0.name] ?? $0.name) \(ProfileContextUsage.tokens($0.tokens))" }.joined(separator: " · "))
+    }
+    if let percent = context.compactPercent {
+      notes.append(isKorean
+        ? "대화가 창의 \(percent)%에 닿으면 사령관이 같은 세션에서 대화 요약을 요청해요. 값은 마지막 턴 기준이에요."
+        : "When the conversation reaches \(percent)% of the window, the Commodore requests a summary in the same session. Figures are from the last turn.")
+    }
+    return notes
+  }
+
+  /// The two models change from here in one step (the Console keeps them on its context rail).
+  @ViewBuilder
+  private var modelCard: some View {
+    if let view = profile.view {
+      VStack(spacing: 0) {
+        actionRow(strings.commodoreModelLabel, icon: "cpu", value: profile.commodoreModelSummary(view), id: "commodoreDetailModel") {
+          modelTarget = .commodore
+        }
+        Divider().padding(.leading, 56)
+        actionRow(strings.commanderModelLabel, icon: "arrow.triangle.branch", value: profile.commanderModelSummary(view),
+                  id: "commodoreDetailCommanderModel") {
+          modelTarget = .commander
+        }
+      }
+      .background(Color(.secondarySystemGroupedBackground))
+      .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .disabled(profile.isSaving || !profile.canEdit)
+    }
+  }
+
+  @ViewBuilder
+  private var clearCard: some View {
+    if profile.view != nil, profile.canEdit {
+      VStack(alignment: .leading, spacing: 8) {
+        Button(role: .destructive) {
+          clearedNotice = false
+          confirmsClear = true
+        } label: {
+          rowBody(icon: "eraser", label: isKorean ? "대화 기록 지우기" : "Clear conversation", value: nil, tint: .red) {
+            if profile.isSaving { ProgressView() }
+          }
+        }
+        .buttonStyle(CommodoreDetailRowStyle())
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .disabled(profile.isSaving)
+        .accessibilityIdentifier("commodoreDetailClear")
+        if clearedNotice {
+          Label(isKorean ? "대화 기록을 지웠어요." : "Conversation cleared.", systemImage: "checkmark.circle.fill")
+            .fleetFont(.footnote)
+            .foregroundStyle(.secondary)
+        } else if let error = profile.errorMessage {
+          Label(error, systemImage: "exclamationmark.triangle.fill").fleetFont(.footnote).foregroundStyle(.red)
+        }
+      }
+    }
+  }
+
+  private func actionRow(_ label: String, icon: String, value: String, id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      rowBody(icon: icon, label: label, value: value) { rowChevron }
+    }
+    .buttonStyle(CommodoreDetailRowStyle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(label)
+    .accessibilityValue(value)
+    .accessibilityAddTraits(.isButton)
+    .accessibilityIdentifier(id)
+  }
+
   private var cards: some View {
     VStack(spacing: 16) {
       card(CommodoreDetailSection.firstCard)
@@ -374,40 +482,11 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
 
   private func row(_ section: CommodoreDetailSection) -> some View {
     let value = value(for: section)
-    let stacked = dynamicTypeSize.isAccessibilitySize
     return Button {
       guard session.isValid, path.last != section else { return }
       path.append(section)
     } label: {
-      HStack(spacing: 12) {
-        Image(systemName: section.icon)
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(Color.secondary)
-          .frame(width: 30, height: 30)
-          .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-          .accessibilityHidden(true)
-
-        if stacked {
-          VStack(alignment: .leading, spacing: 2) {
-            rowLabel(section)
-            if let value { rowValue(value) }
-          }
-          Spacer(minLength: 8)
-        } else {
-          rowLabel(section)
-          Spacer(minLength: 8)
-          if let value { rowValue(value) }
-        }
-
-        Image(systemName: "chevron.right")
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(.tertiary)
-          .accessibilityHidden(true)
-      }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 11)
-      .frame(minHeight: 52)
-      .contentShape(Rectangle())
+      rowBody(icon: section.icon, label: section.title(isKorean), value: value) { rowChevron }
     }
     .buttonStyle(CommodoreDetailRowStyle())
     .accessibilityElement(children: .ignore)
@@ -417,10 +496,48 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
     .accessibilityIdentifier(section.accessibilityIdentifier)
   }
 
-  private func rowLabel(_ section: CommodoreDetailSection) -> some View {
-    Text(section.title(isKorean))
+  private func rowBody<Trailing: View>(
+    icon: String, label: String, value: String?, tint: Color = .primary, @ViewBuilder trailing: () -> Trailing
+  ) -> some View {
+    let stacked = dynamicTypeSize.isAccessibilitySize
+    return HStack(spacing: 12) {
+      Image(systemName: icon)
+        .font(.system(size: 15, weight: .semibold))
+        .foregroundStyle(tint == .primary ? Color.secondary : tint)
+        .frame(width: 30, height: 30)
+        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .accessibilityHidden(true)
+
+      if stacked {
+        VStack(alignment: .leading, spacing: 2) {
+          rowLabel(label, tint: tint)
+          if let value { rowValue(value) }
+        }
+        Spacer(minLength: 8)
+      } else {
+        rowLabel(label, tint: tint)
+        Spacer(minLength: 8)
+        if let value { rowValue(value) }
+      }
+      trailing()
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 11)
+    .frame(minHeight: 52)
+    .contentShape(Rectangle())
+  }
+
+  private var rowChevron: some View {
+    Image(systemName: "chevron.right")
+      .font(.system(size: 13, weight: .semibold))
+      .foregroundStyle(.tertiary)
+      .accessibilityHidden(true)
+  }
+
+  private func rowLabel(_ text: String, tint: Color) -> some View {
+    Text(text)
       .fleetFont(.body)
-      .foregroundStyle(.primary)
+      .foregroundStyle(tint)
       .lineLimit(2)
   }
 
@@ -541,7 +658,7 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
   /// Values come only from stores this screen already reads; without one the row shows just its chevron.
   private func value(for section: CommodoreDetailSection) -> String? {
     switch section {
-    case .map:
+    case .map, .settings: // the models already stand in their own card
       return nil
     case .sessions:
       return sessionsValue
@@ -554,9 +671,6 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
     case .info:
       guard memory.phase == .loaded, !memory.entries.isEmpty else { return nil }
       return CommodoreDetailValues.count(memory.entries.count, isKorean: isKorean)
-    case .settings:
-      guard let view = profile.view else { return nil }
-      return view.state.model ?? view.defaults.model
     }
   }
 

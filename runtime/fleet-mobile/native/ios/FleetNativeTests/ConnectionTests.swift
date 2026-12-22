@@ -614,6 +614,46 @@ final class ConnectionTests: XCTestCase {
     }
   }
 
+  /// The sidebar order is shared with every other window: a failed save must leave it as it was, and a flat
+  /// reorder must not drop rows (TaskForces) this client has not loaded.
+  func testSidebarSaveShowsAtOnceRollsBackOnFailureAndIsClosedToMonitoring() async throws {
+    let (vm, factory, _) = try await rosterSession()
+    let saved = CommodoreSidebarState(order: ["a", "room", "b"], layout: CommodoreSidebarLayout())
+    factory.sidebar = saved
+    await vm.refresh()
+    XCTAssertEqual(vm.sidebar, saved)
+
+    let move = saved.moveCommand(rowId: "b", sectionId: nil, targetId: "a", after: false, visible: ["a", "b"])
+    XCTAssertEqual(move, .order(["b", "a", "room"]))
+    factory.postHandler = { _, _ in ConsoleJSONResponse(status: 500, body: Data("{}".utf8)) }
+    let failing = try XCTUnwrap(vm.updateSidebar(move))
+    XCTAssertEqual(vm.commodores.map(\.id), ["b", "a"])
+    XCTAssertNil(vm.updateSidebar(move), "a second save must wait for the first")
+    let failed = await failing.value
+    XCTAssertNil(failed)
+    XCTAssertEqual(vm.sidebar, saved)
+    XCTAssertEqual(vm.commodores.map(\.id), ["a", "b"])
+    XCTAssertEqual(vm.sidebarError, .order)
+
+    factory.postHandler = { route, body in
+      XCTAssertEqual(route, .commodoreSidebar)
+      let sent = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+      XCTAssertEqual(sent?["rowId"] as? String, "a")
+      return ConsoleJSONResponse(status: 200, body: Data(#"""
+      {"commodores":[],"order":["a","room","b"],"createdSectionId":"s1",
+       "sidebarLayout":{"sections":[{"id":"s1","name":"Work","collapsed":false}],"membership":{"a":"s1"},"unsectionedCollapsed":false}}
+      """#.utf8))
+    }
+    let created = await vm.updateSidebar(.create(name: "Work", rowId: "a"))?.value
+    XCTAssertEqual(created?.createdSectionId, "s1")
+    XCTAssertEqual(vm.sidebar.sectionId(of: "a"), "s1")
+    XCTAssertNil(vm.sidebar.sectionId(of: "b"))
+    XCTAssertNil(vm.sidebarError)
+
+    let (monitoring, _, _) = try await rosterSession(grade: .monitoring)
+    XCTAssertNil(monitoring.updateSidebar(move))
+  }
+
   func testPriorLoginCannotVerifyTheReplacementEvenForTheSameAccount() async throws {
     let (vm, factory, old) = try await rosterSession()
     let gate = AsyncGate()
@@ -881,6 +921,8 @@ private final class FakeTransportFactory: ConsoleTransportFactory, @unchecked Se
   var nextResumeError: ConsoleClientError? = nil
   var nextFetchError: ConsoleClientError? = nil
 
+  var sidebar: CommodoreSidebarState?
+  var postHandler: (@Sendable (ConsoleRoute, Data) throws -> ConsoleJSONResponse)?
   var commodoresByOrigin: [String: [CommodoreSummary]] = [:]
   var rosterByOrigin: [String: [CommodoreSummary]] = [:]
   var fetchGateByOrigin: [String: AsyncGate] = [:]
@@ -917,6 +959,7 @@ private final class FakeTransportClient: ConsoleTransportClient, @unchecked Send
       return ConsoleJSONResponse(status: 200, body: responseBody)
     }
     if let postGate { await postGate.wait() }
+    if let handler = factory.postHandler { return try handler(route, body) }
     throw ConsoleClientError.sessionEnded
   }
   var pairingSecret: String? = nil
@@ -969,7 +1012,7 @@ private final class FakeTransportClient: ConsoleTransportClient, @unchecked Send
       throw error
     }
     let list = factory.commodoresByOrigin[endpoint.origin] ?? []
-    return CommodoreListResponse(commodores: list, order: nil)
+    return CommodoreListResponse(commodores: list, order: factory.sidebar?.order, sidebarLayout: factory.sidebar?.layout)
   }
 
   func fetchRoster(endpoint: ConsoleEndpoint) async throws -> [CommodoreSummary] {

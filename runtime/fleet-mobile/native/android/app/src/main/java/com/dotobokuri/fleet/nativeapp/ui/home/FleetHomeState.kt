@@ -22,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.data.CommodoreSidebarLayout
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -61,6 +62,7 @@ data class HomeUiModel(
   val isLoading: Boolean = false,
   val isRefreshing: Boolean = false,
   val errorMessage: String? = null,
+  val sidebarLayout: CommodoreSidebarLayout = CommodoreSidebarLayout.EMPTY,
 ) {
   val scopeKey: HomeScopeKey
     get() = HomeScopeKey(activeConsoleId = activeConsoleId, accountKey = accountKey)
@@ -241,11 +243,16 @@ fun resolveHomeSplitListWidthDp(
   safeHeightDp: Float,
 ): Dp? {
   if (!safeWidthDp.isFinite() || !safeHeightDp.isFinite()) return null
-  if (safeWidthDp < 640f || safeHeightDp < 480f) return null
-  val maxByContent = safeWidthDp - 360f
-  if (maxByContent < 240f) return null
-  val preferred = (safeWidthDp * 0.32f).roundToInt().toFloat()
-  return min(380f, min(maxByContent, preferred.coerceAtLeast(240f))).dp
+  // Unfolded foldables in portrait (e.g., Galaxy Z Fold 2 1768x2208 ≈ 589dp wide) enter 2-pane split,
+  // while folded cover screens (~320-360dp), Flip 5 (~360-411dp), and phone landscape (<480dp tall) stay single-pane.
+  if (safeWidthDp < 560f || safeHeightDp < 480f) return null
+  val minListWidth = if (safeWidthDp >= 640f) 240f else 220f
+  val minContentWidth = if (safeWidthDp >= 640f) 360f else 340f
+  val maxByContent = safeWidthDp - minContentWidth
+  if (maxByContent < minListWidth) return null
+  val preferredRatio = if (safeWidthDp >= 640f) 0.32f else 0.40f
+  val preferred = (safeWidthDp * preferredRatio).roundToInt().toFloat()
+  return min(380f, min(maxByContent, preferred.coerceAtLeast(minListWidth))).dp
 }
 
 fun resolveHomeDrawerWidthDp(windowWidthDp: Dp): Dp {

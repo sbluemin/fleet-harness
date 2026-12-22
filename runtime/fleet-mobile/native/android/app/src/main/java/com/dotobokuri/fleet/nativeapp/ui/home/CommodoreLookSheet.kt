@@ -85,6 +85,9 @@ internal class CommodoreLookLabels(val korean: Boolean) {
   val aliasSaved: String get() = if (korean) "별칭을 저장했어요" else "Alias saved"
   val aliasCleared: String get() = if (korean) "별칭을 지웠어요" else "Alias cleared"
   val changesSaved: String get() = if (korean) "변경 사항을 저장했어요" else "Changes saved"
+  val lookApplied: String get() = if (korean) "적용했어요" else "Applied"
+  val undo: String get() = if (korean) "되돌리기" else "Undo"
+  val undoFailed: String get() = if (korean) "이전 모습으로 되돌리지 못했어요." else "Couldn't restore the previous look."
   val lookUnavailable: String get() = if (korean) "저장된 모양을 불러오지 못했어요." else "Couldn't load the saved look."
   val retry: String get() = if (korean) "다시 시도" else "Retry"
   val voiceNextTurn: String get() = if (korean) "다음 턴부터 새 세션으로 답해요" else "Replies start a fresh session from the next turn"
@@ -221,6 +224,7 @@ internal fun CommodoreLookSheet(
   shownLook: AvatarLook,
   labels: CommodoreLookLabels,
   onSaved: (alias: String?) -> Unit,
+  onLookApplied: ((previousLook: AvatarLook, appliedLook: AvatarLook) -> Unit)? = null,
   onClose: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -295,14 +299,18 @@ internal fun CommodoreLookSheet(
       when (result) {
         is CommodoreIdentitySaveResult.Saved -> {
           if (plan.nameChanged) onSaved(plan.alias)
-          // Only a name-only save speaks of the alias; any look change is "changes saved".
-          val message = when {
-            voiceChanged -> labels.voiceNextTurn
-            plan.lookChanged -> labels.changesSaved
-            plan.alias == null -> labels.aliasCleared
-            else -> labels.aliasSaved
+          if (plan.lookChanged && before != null && onLookApplied != null) {
+            onLookApplied(before, AvatarLook(plan.base, plan.tone))
+          } else {
+            // Only a name-only save speaks of the alias; any look change is "changes saved".
+            val message = when {
+              voiceChanged -> labels.voiceNextTurn
+              plan.lookChanged -> labels.changesSaved
+              plan.alias == null -> labels.aliasCleared
+              else -> labels.aliasSaved
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
           }
-          Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
           onClose()
         }
         CommodoreIdentitySaveResult.NameFailed -> failure = labels.nameFailed

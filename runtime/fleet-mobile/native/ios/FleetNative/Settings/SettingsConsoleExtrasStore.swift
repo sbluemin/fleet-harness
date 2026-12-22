@@ -32,6 +32,8 @@ struct SettingsQuotaWindow: Identifiable, Equatable, Sendable {
   let usedPercent: Double?
   let resetsAt: Double?
   let pressure: String?
+  /// Restates the other windows, so it must not count as a limit of its own.
+  var isAggregate = false
 }
 
 struct SettingsQuotaSpend: Equatable, Sendable {
@@ -140,6 +142,8 @@ struct SettingsModelCatalogModel: Identifiable, Equatable, Sendable {
   let ultrafast: Bool
   let description: String?
   let effortLevels: [String]
+  /// Published score per effort. An effort without a score has no key.
+  var intelligence: [String: Double] = [:]
 
   var supportedSpeeds: [SettingsModelSpeed] {
     var result: [SettingsModelSpeed] = [.standard]
@@ -165,6 +169,8 @@ struct SettingsAgentSettings: Equatable, Sendable {
   let modelPool: SettingsModelPoolState
   let catalogProviders: [SettingsModelCatalogProvider]
   let modelLogin: [String: String?]
+  /// Recommended score per role. Older servers do not send it.
+  var roleThresholds: [String: Double] = [:]
 
   var catalogModelMap: [String: SettingsModelCatalogModel] {
     var map: [String: SettingsModelCatalogModel] = [:]
@@ -561,7 +567,8 @@ enum SettingsConsoleExtrasCodec {
             fast: fast,
             ultrafast: ultrafast,
             description: description,
-            effortLevels: effortLevels
+            effortLevels: effortLevels,
+            intelligence: ((modelObj["intelligence"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
           )
         )
       }
@@ -624,7 +631,8 @@ enum SettingsConsoleExtrasCodec {
     return SettingsAgentSettings(
       modelPool: SettingsModelPoolState(models: poolModels, providerPriority: providerPriority),
       catalogProviders: catalogProviders,
-      modelLogin: modelLogin
+      modelLogin: modelLogin,
+      roleThresholds: ((catalogObj["roleThresholds"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
     )
   }
 
@@ -739,7 +747,8 @@ enum SettingsConsoleExtrasCodec {
             label: label,
             usedPercent: usedPercent,
             resetsAt: resetsAt,
-            pressure: pressure
+            pressure: pressure,
+            isAggregate: (win["isAggregate"] as? Bool) ?? false
           )
         )
       }

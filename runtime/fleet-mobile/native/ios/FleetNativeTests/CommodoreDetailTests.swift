@@ -66,6 +66,16 @@ final class CommodoreDetailTests: XCTestCase {
     XCTAssertEqual(books, [savedBook])
   }
 
+  func testDeletionIsOnlyConfirmedByTheCommodoresName() throws {
+    // The server's name is composed; an iOS keyboard or a pasted macOS name may be decomposed.
+    let body = Data(#"{"commodore":{"theaters":[]},"confirmationAlias":"해솔 Café"}"#.utf8)
+    let preview = try ProfileJSONParser.parseDeletePreview(from: body)
+    XCTAssertTrue(preview.isConfirmed(by: " \("해솔 Café".decomposedStringWithCanonicalMapping)\n"))
+    for typed in ["", "해솔", "해솔 cafe", "해솔  Café"] { XCTAssertFalse(preview.isConfirmed(by: typed), typed) }
+    let unnamed = try ProfileJSONParser.parseDeletePreview(from: Data(#"{"confirmationAlias":" "}"#.utf8))
+    XCTAssertFalse(unnamed.isConfirmed(by: ""))
+  }
+
   func testAvatarWriteTargetsOnlyThisCommodoreKey() throws {
     let body = try PinnedHTTPClient.commodoreAvatarSetBody(commodoreId: "c1", base: 16, tone: nil)
     let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])

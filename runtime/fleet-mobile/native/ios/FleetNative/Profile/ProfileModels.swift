@@ -43,6 +43,8 @@ struct ProfileRunStatus: Sendable, Equatable {
   let sessionCount: Int
   let costUsd: Double
   let actions: Int
+  /// The current session's context window. Nil until its first turn ends.
+  let context: ProfileContextUsage?
 }
 
 struct ProfileTheaterSummary: Sendable, Equatable, Identifiable {
@@ -65,6 +67,7 @@ struct ProfileModelChip: Sendable, Equatable, Identifiable {
   let id: String
   let label: String
   let effort: String
+  let intelligence: Double?
 }
 
 struct ProfileModelRow: Sendable, Equatable, Identifiable {
@@ -75,6 +78,11 @@ struct ProfileModelRow: Sendable, Equatable, Identifiable {
   let chips: [ProfileModelChip]
   let fastSupported: Bool
   let ultrafastSupported: Bool
+  let quotaScopes: [String]
+
+  func recommendedEffort(threshold: Double) -> String? {
+    chips.first { ($0.intelligence ?? -.infinity) >= threshold }?.effort
+  }
 }
 
 struct ProfileModelGroup: Sendable, Equatable, Identifiable {
@@ -97,10 +105,27 @@ struct ProfileFolderListing: Sendable, Equatable {
   let roots: [String]
   let entries: [ProfileFolderEntry]
   let truncated: Bool
+
+  /// Every folder on the way to this one, with the absolute path a tap opens (Console `buildBreadcrumb`).
+  var breadcrumbs: [(label: String, path: String)] {
+    let drive = #"^[A-Za-z]:\\"#
+    guard roots.contains(where: { $0.range(of: drive + "$", options: .regularExpression) != nil })
+      || path.range(of: drive, options: .regularExpression) != nil else {
+      return path.split(separator: "/").reduce(into: [("/", "/")]) { crumbs, part in
+        crumbs.append((String(part), (crumbs.count == 1 ? "" : crumbs[crumbs.count - 1].1) + "/\(part)"))
+      }
+    }
+    let root = path.range(of: drive, options: .regularExpression).map { String(path[$0]) } ?? roots[0]
+    return path.dropFirst(root.count).split(separator: "\\").reduce(into: [(root, root)]) { crumbs, part in
+      let parent = crumbs[crumbs.count - 1].1
+      crumbs.append((String(part), parent + (parent.hasSuffix("\\") ? "" : "\\") + part))
+    }
+  }
 }
 
 struct ProfileDeletePreview: Sendable, Equatable {
   let confirmationAlias: String
+  let theaterLabels: [String]
   let objectivesTotal: Int
   let objectivesActive: Int
   let objectivesArchived: Int
@@ -110,6 +135,15 @@ struct ProfileDeletePreview: Sendable, Equatable {
   let diskBytes: Int64
   let diskBytesTruncated: Bool
   let legacyWarning: Bool
+
+  /// The Console's rule: surrounding space and the Unicode form are forgiven, nothing else is.
+  func isConfirmed(by typed: String) -> Bool {
+    func normalize(_ text: String) -> String {
+      text.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+    }
+    let wanted = normalize(confirmationAlias)
+    return !wanted.isEmpty && normalize(typed) == wanted
+  }
 }
 
 struct ProfileDeleteResult: Sendable, Equatable {
@@ -173,7 +207,8 @@ enum ProfileJSONParser {
       nextWakeAt: doubleValue(runObj?["nextWakeAt"]),
       sessionCount: intValue(totalsObj?["session"]) ?? 0,
       costUsd: doubleValue(totalsObj?["costUsd"]) ?? 0,
-      actions: intValue(totalsObj?["actions"]) ?? 0
+      actions: intValue(totalsObj?["actions"]) ?? 0,
+      context: ProfileContextUsage(json: runObj?["context"] as? [String: Any])
     )
     let theaterIds = (root["theaterIds"] as? [String]) ?? []
     return ProfileCommodoreView(
@@ -244,7 +279,7 @@ enum ProfileJSONParser {
           let chipLabel = nonEmptyString(chipObj["label"]) ?? chipId
           let chipLaunch = chipObj["launch"] as? [String: Any]
           let effort = nonEmptyString(chipLaunch?["effort"]) ?? chipId
-          return ProfileModelChip(id: chipId, label: chipLabel, effort: effort)
+          return ProfileModelChip(id: chipId, label: chipLabel, effort: effort, intelligence: doubleValue(chipObj["intelligence"]))
         }
         return ProfileModelRow(
           id: rowId,
@@ -253,7 +288,8 @@ enum ProfileJSONParser {
           defaultEffort: defaultEffort,
           chips: chips,
           fastSupported: (rowObj["fastSupported"] as? Bool) ?? false,
-          ultrafastSupported: (rowObj["ultrafastSupported"] as? Bool) ?? false
+          ultrafastSupported: (rowObj["ultrafastSupported"] as? Bool) ?? false,
+          quotaScopes: (rowObj["quotaScopes"] as? [String]) ?? []
         )
       }
       guard !rows.isEmpty else { return nil }
@@ -299,6 +335,7 @@ enum ProfileJSONParser {
     let objectives = root["objectives"] as? [String: Any]
     return ProfileDeletePreview(
       confirmationAlias: confirmationAlias,
+      theaterLabels: (((root["commodore"] as? [String: Any])?["theaters"] as? [[String: Any]]) ?? []).compactMap { nonEmptyString($0["label"]) },
       objectivesTotal: intValue(objectives?["total"]) ?? 0,
       objectivesActive: intValue(objectives?["active"]) ?? 0,
       objectivesArchived: intValue(objectives?["archived"]) ?? 0,
