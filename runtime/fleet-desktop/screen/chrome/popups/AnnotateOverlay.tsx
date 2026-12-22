@@ -58,6 +58,23 @@ export type AnnotateMark =
   | { readonly kind: "stroke"; readonly stroke: AnnotateStroke }
   | { readonly kind: "pin"; readonly pin: AnnotatePin };
 
+export interface AnnotateDraft {
+  readonly marks: readonly AnnotateMark[];
+  readonly draftPin: AnnotatePoint | null;
+  readonly commentText: string;
+}
+
+export function hasAnnotateDraftContent(draft: AnnotateDraft): boolean {
+  return draft.marks.length > 0 || draft.commentText.trim().length > 0;
+}
+
+class AnnotateTabMismatchError extends Error {
+  constructor() {
+    super("Active tab changed while attaching annotation");
+    this.name = "AnnotateTabMismatchError";
+  }
+}
+
 export interface AnnotateElementInfo {
   readonly tag: string;
   readonly id: string | null;
@@ -124,6 +141,77 @@ export function drawAnnotateStroke(ctx: CanvasRenderingContext2D, stroke: Annota
   ctx.fill();
 }
 
+function wrapAnnotatePinText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string[] {
+  if (!text) return [""];
+  const limit = Math.max(1, maxWidth);
+  const lines: string[] = [];
+
+  for (const paragraph of text.split(/\r?\n/u)) {
+    if (!paragraph) {
+      lines.push("");
+      continue;
+    }
+    if (ctx.measureText(paragraph).width <= limit) {
+      lines.push(paragraph);
+      continue;
+    }
+
+    const tokens = paragraph.match(/\s+|\S+/gu) ?? [paragraph];
+    let current = "";
+    let pendingSpace = "";
+
+    const pushCurrent = () => {
+      if (current.length > 0) {
+        lines.push(current);
+        current = "";
+      }
+      pendingSpace = "";
+    };
+
+    for (const token of tokens) {
+      if (/^\s+$/u.test(token)) {
+        if (current.length > 0) pendingSpace += token;
+        continue;
+      }
+
+      const candidate = current.length > 0 ? `${current}${pendingSpace}${token}` : token;
+      if (ctx.measureText(candidate).width <= limit) {
+        current = candidate;
+        pendingSpace = "";
+        continue;
+      }
+
+      if (current.length > 0 && ctx.measureText(token).width <= limit) {
+        pushCurrent();
+        current = token;
+        continue;
+      }
+
+      const chars = Array.from(token);
+      for (let i = 0; i < chars.length; i += 1) {
+        const ch = chars[i]!;
+        const prefix = i === 0 && current.length > 0 ? pendingSpace : "";
+        const next = `${current}${prefix}${ch}`;
+        if (current.length > 0 && ctx.measureText(next).width > limit) {
+          pushCurrent();
+          current = ch;
+        } else {
+          current = next;
+          if (i === 0) pendingSpace = "";
+        }
+      }
+    }
+
+    if (current.length > 0) lines.push(current);
+  }
+
+  return lines.length > 0 ? lines : [""];
+}
+
 export function drawAnnotatePin(
   ctx: CanvasRenderingContext2D,
   pin: AnnotatePin,
@@ -131,36 +219,68 @@ export function drawAnnotatePin(
   scale: number,
   color: string,
   canvasWidth: number,
+  canvasHeight?: number,
 ): void {
   const x = pin.x * scale;
   const y = pin.y * scale;
   const r = 11 * scale;
   ctx.font = `500 ${12 * scale}px system-ui, sans-serif`;
   ctx.textBaseline = "middle";
-  const pad = 6 * scale;
+  const padX = 6 * scale;
+  const padY = 3 * scale;
+  const lineHeight = 16 * scale;
   const gap = 6 * scale;
-  const boxHeight = 22 * scale;
-  const w = Math.min(ctx.measureText(pin.text).width + pad * 2, canvasWidth * 0.6);
-  const left = x + r + gap + w <= canvasWidth ? x + r + gap : Math.max(0, x - r - gap - w);
+  const margin = 4 * scale;
+
+  const usableCanvasWidth = Math.max(24 * scale, canvasWidth - margin * 2);
+  const maxBoxWidth = Math.min(canvasWidth * 0.6, usableCanvasWidth);
+  const maxTextWidth = Math.max(12 * scale, maxBoxWidth - padX * 2);
+  const lines = wrapAnnotatePinText(ctx, pin.text, maxTextWidth);
+  const longestLineWidth = lines.reduce((max, line) => Math.max(max, ctx.measureText(line).width), 0);
+  const w = Math.min(maxBoxWidth, Math.max(longestLineWidth + padX * 2, 24 * scale));
+  const boxHeight = Math.max(22 * scale, lines.length * lineHeight + padY * 2);
+
+  let left: number;
+  if (x + r + gap + w <= canvasWidth - margin) {
+    left = x + r + gap;
+  } else if (x - r - gap - w >= margin) {
+    left = x - r - gap - w;
+  } else {
+    left = Math.max(margin, Math.min(x + r + gap, canvasWidth - margin - w));
+    if (left < 0) left = 0;
+  }
+
+  const effectiveHeight =
+    canvasHeight !== undefined && canvasHeight > 0 ? canvasHeight : (ctx.canvas?.height ?? 0);
+  let top = y - boxHeight / 2;
+  if (effectiveHeight > 0) {
+    top = Math.max(margin, Math.min(top, effectiveHeight - margin - boxHeight));
+    if (top < 0) top = 0;
+  }
+
   ctx.fillStyle = "#ffffff";
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.5 * scale;
   ctx.beginPath();
   if (typeof ctx.roundRect === "function") {
-    ctx.roundRect(left, y - boxHeight / 2, w, boxHeight, 4 * scale);
+    ctx.roundRect(left, top, w, boxHeight, 4 * scale);
   } else {
-    ctx.rect(left, y - boxHeight / 2, w, boxHeight);
+    ctx.rect(left, top, w, boxHeight);
   }
   ctx.fill();
   ctx.stroke();
+
   ctx.save();
   ctx.beginPath();
-  ctx.rect(left, y - boxHeight / 2, w, boxHeight);
+  ctx.rect(left, top, w, boxHeight);
   ctx.clip();
   ctx.fillStyle = "#111111";
   ctx.textAlign = "left";
-  ctx.fillText(pin.text, left + pad, y);
+  lines.forEach((line, index) => {
+    ctx.fillText(line, left + padX, top + padY + lineHeight * (index + 0.5));
+  });
   ctx.restore();
+
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fillStyle = color;
@@ -211,10 +331,11 @@ async function defaultComposeAnnotatedPng(
       }
       ctx.drawImage(image, 0, 0, out.width, out.height);
       const factor = shot.width > 0 ? out.width / shot.width : 1;
-      marks.forEach((mark, index) => {
+      let pinNumber = 0;
+      for (const mark of marks) {
         if (mark.kind === "stroke") drawAnnotateStroke(ctx, mark.stroke, factor);
-        else drawAnnotatePin(ctx, mark.pin, index + 1, factor, pinColor, out.width);
-      });
+        else drawAnnotatePin(ctx, mark.pin, ++pinNumber, factor, pinColor, out.width, out.height);
+      }
       const encoded = out.toDataURL("image/png").split(",")[1] ?? "";
       resolve(encoded || shot.data);
     };
@@ -231,6 +352,8 @@ export interface AnnotateOverlayProps {
   readonly guardInset?: number;
   readonly viewportPan?: { readonly x: number; readonly y: number } | null;
   readonly returnFocusTo?: RefObject<HTMLElement | null>;
+  readonly originTabId?: string | null;
+  readonly initialDraft?: AnnotateDraft | null;
   readonly initialMarks?: readonly AnnotateMark[];
   readonly initialHover?: AnnotateElementInfo | null;
   readonly composePng?: (
@@ -238,6 +361,9 @@ export interface AnnotateOverlayProps {
     marks: readonly AnnotateMark[],
     pinColor: string,
   ) => Promise<string>;
+  readonly onClear?: () => void;
+  readonly onTabSwitch?: (originTabId: string, draft: AnnotateDraft) => void;
+  readonly onTabMismatch?: () => void;
   readonly onClose: () => void;
   readonly onDelivered: () => void;
   readonly onDeliverFailed: () => void;
@@ -251,9 +377,14 @@ export function AnnotateOverlay({
   guardInset = 0,
   viewportPan = null,
   returnFocusTo,
+  originTabId,
+  initialDraft = null,
   initialMarks,
   initialHover = null,
   composePng,
+  onClear,
+  onTabSwitch,
+  onTabMismatch,
   onClose,
   onDelivered,
   onDeliverFailed,
@@ -264,13 +395,36 @@ export function AnnotateOverlay({
   const commentInputRef = useRef<HTMLInputElement | null>(null);
   const swatchRefs = useRef<Partial<Record<InkKey, HTMLButtonElement | null>>>({});
 
-  const [marks, setMarks] = useState<readonly AnnotateMark[]>(() => initialMarks ?? []);
+  const [marks, setMarks] = useState<readonly AnnotateMark[]>(() => initialDraft?.marks ?? initialMarks ?? []);
   const [tool, setTool] = useState<AnnotateTool>("comment");
   const [colorKey, setColorKey] = useState<InkKey>("red");
-  const [draftPin, setDraftPin] = useState<AnnotatePoint | null>(null);
-  const [commentText, setCommentText] = useState("");
+  const [draftPin, setDraftPin] = useState<AnnotatePoint | null>(() => initialDraft?.draftPin ?? null);
+  const [commentText, setCommentText] = useState(() => initialDraft?.commentText ?? "");
   const [hover, setHover] = useState<AnnotateElementInfo | null>(initialHover);
   const [attaching, setAttaching] = useState(false);
+
+  const currentTabId = state.chrome?.activeTabId ?? null;
+  const originTabIdRef = useRef<string | null>(
+    originTabId !== undefined ? originTabId : currentTabId,
+  );
+  const activeTabIdRef = useRef<string | null>(currentTabId);
+  activeTabIdRef.current = currentTabId;
+  const draftRef = useRef<AnnotateDraft>({ marks, draftPin, commentText });
+  draftRef.current = { marks, draftPin, commentText };
+  const tabSwitchHandledRef = useRef(false);
+
+  useEffect(() => {
+    const startedTabId = originTabIdRef.current;
+    if (startedTabId === null || currentTabId === startedTabId || tabSwitchHandledRef.current) {
+      return;
+    }
+    tabSwitchHandledRef.current = true;
+    if (onTabSwitch) {
+      onTabSwitch(startedTabId, draftRef.current);
+    } else {
+      onClose();
+    }
+  }, [currentTabId, onTabSwitch, onClose]);
 
   const drawingRef = useRef<AnnotateStroke | null>(null);
   const inspectSeqRef = useRef(0);
@@ -485,6 +639,12 @@ export function AnnotateOverlay({
 
   const handleAttach = (): void => {
     if (marks.length === 0 || state.busy || attaching) return;
+    const startedTabId = originTabIdRef.current;
+    if (startedTabId !== null && activeTabIdRef.current !== startedTabId) {
+      if (onTabMismatch) onTabMismatch();
+      else onDeliverFailed();
+      return;
+    }
     const doc = rootRef.current?.ownerDocument;
     if (!doc) return;
     setAttaching(true);
@@ -492,6 +652,9 @@ export function AnnotateOverlay({
 
     void Promise.resolve(actions.captureScreenshot({ surface: state.surface }))
       .then(async (shot) => {
+        if (startedTabId !== null && activeTabIdRef.current !== startedTabId) {
+          throw new AnnotateTabMismatchError();
+        }
         if (!shot || !shot.data || shot.width <= 0) {
           throw new Error("Empty screenshot capture");
         }
@@ -499,6 +662,9 @@ export function AnnotateOverlay({
           ? await composePng(shot, marks, pinColor)
           : await defaultComposeAnnotatedPng(doc, shot, marks, pinColor);
         if (!pngBase64) throw new Error("Empty composed annotation PNG");
+        if (startedTabId !== null && activeTabIdRef.current !== startedTabId) {
+          throw new AnnotateTabMismatchError();
+        }
         return actions.deliverAttachment({
           surface: state.surface,
           kind: "annotation",
@@ -513,9 +679,13 @@ export function AnnotateOverlay({
           onDeliverFailed();
         }
       })
-      .catch(() => {
+      .catch((error) => {
         setAttaching(false);
-        onDeliverFailed();
+        if (error instanceof AnnotateTabMismatchError && onTabMismatch) {
+          onTabMismatch();
+        } else {
+          onDeliverFailed();
+        }
       });
   };
 
@@ -670,40 +840,43 @@ export function AnnotateOverlay({
           )}
 
           <div className="fc-pins">
-            {marks.map((mark, index) => {
-              if (mark.kind !== "pin") return null;
-              const pinX = mark.pin.x * stageScale - panX;
-              const pinY = mark.pin.y * stageScale - panY;
-              if (
-                emulatedFrame.emulated
-                && hasRect
-                && (pinX < 0 || pinX > emulatedFrame.width || pinY < 0 || pinY > emulatedFrame.height)
-              ) {
-                return null;
-              }
-              const n = index + 1;
-              return (
-                <span
-                  key={`pin-${index}-${mark.pin.x}-${mark.pin.y}`}
-                  className="fc-pinwrap"
-                  style={{ left: `${pinX}px`, top: `${pinY}px` }}
-                >
-                  <button
-                    className="fc-pin"
-                    type="button"
-                    aria-label={t("removePin", { n: String(n) })}
-                    onClick={() => {
-                      setMarks((prev) => prev.filter((_m, i) => i !== index));
-                    }}
+            {(() => {
+              let pinNumber = 0;
+              return marks.map((mark, index) => {
+                if (mark.kind !== "pin") return null;
+                const n = ++pinNumber;
+                const pinX = mark.pin.x * stageScale - panX;
+                const pinY = mark.pin.y * stageScale - panY;
+                if (
+                  emulatedFrame.emulated
+                  && hasRect
+                  && (pinX < 0 || pinX > emulatedFrame.width || pinY < 0 || pinY > emulatedFrame.height)
+                ) {
+                  return null;
+                }
+                return (
+                  <span
+                    key={`pin-${index}-${mark.pin.x}-${mark.pin.y}`}
+                    className="fc-pinwrap"
+                    style={{ left: `${pinX}px`, top: `${pinY}px` }}
                   >
-                    {String(n)}
-                  </button>
-                  <span className="fc-pin-label" role="tooltip">
-                    {mark.pin.text}
+                    <button
+                      className="fc-pin"
+                      type="button"
+                      aria-label={t("removePin", { n: String(n) })}
+                      onClick={() => {
+                        setMarks((prev) => prev.filter((_m, i) => i !== index));
+                      }}
+                    >
+                      {String(n)}
+                    </button>
+                    <span className="fc-pin-label" role="tooltip">
+                      {mark.pin.text}
+                    </span>
                   </span>
-                </span>
-              );
-            })}
+                );
+              });
+            })()}
           </div>
 
           {draftPin && draftPinStage && (
@@ -712,7 +885,7 @@ export function AnnotateOverlay({
                 className="fc-pin is-anchor"
                 style={{ left: `${draftPinStage.x}px`, top: `${draftPinStage.y}px` }}
               >
-                {String(marks.length + 1)}
+                {String(marks.reduce((acc, m) => acc + (m.kind === "pin" ? 1 : 0), 0) + 1)}
               </span>
               <div
                 className="fc-comment"
@@ -816,7 +989,11 @@ export function AnnotateOverlay({
               className="fc-button"
               type="button"
               disabled={marks.length === 0 || attaching}
-              onClick={() => setMarks([])}
+              onClick={() => {
+                setMarks([]);
+                cancelDraftPin();
+                onClear?.();
+              }}
             >
               {t("clear")}
             </button>

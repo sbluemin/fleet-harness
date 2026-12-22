@@ -12,7 +12,7 @@ import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.
 import { BrowserChrome } from "../BrowserChrome.js";
 import { createChromeTranslator } from "../messages.js";
 import { buildPreviewSnapshot, type PreviewOptions } from "../preview/fixtures.js";
-import { AnnotateOverlay, formatRgbHex } from "./AnnotateOverlay.js";
+import { AnnotateOverlay, drawAnnotatePin, formatRgbHex } from "./AnnotateOverlay.js";
 
 const BASE_PREVIEW_OPTIONS: PreviewOptions = {
   mode: "managed",
@@ -572,5 +572,221 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
     expect(stage.style.top).toBe("0px");
     expect(stage.style.width).toBe("895px");
     expect(stage.style.height).toBe("1206px");
+  });
+
+  it("numbers pins starting from 1 regardless of preceding strokes and wraps long CJK text within canvas bounds", async () => {
+    const host = document.createElement("div");
+    const popupRoot = document.createElement("div");
+    document.body.append(host, popupRoot);
+
+    const fake = createFakeScreenSlots({ popupRoot });
+    const actions = createMockActions();
+    const snapshot = makeSnapshot();
+    const t = createChromeTranslator("ko");
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+      popupRoot.remove();
+    });
+
+    const initialMarks = [
+      { kind: "stroke" as const, stroke: { tool: "pen" as const, color: "#d94343", points: [{ x: 10, y: 10 }, { x: 30, y: 30 }] } },
+      { kind: "stroke" as const, stroke: { tool: "arrow" as const, color: "#d94343", a: { x: 20, y: 20 }, b: { x: 60, y: 60 } } },
+      { kind: "pin" as const, pin: { x: 100, y: 120, text: "첫 번째 핀" } },
+    ];
+
+    act(() => {
+      root.render(
+        <PopupLayerProvider slot={fake.slots.popups} screenRoot={host}>
+          <AnnotateOverlay
+            state={snapshot}
+            t={t}
+            actions={actions}
+            pageRect={{ x: 0, y: 0, width: 500, height: 400 }}
+            initialMarks={initialMarks}
+            onClose={() => undefined}
+            onDelivered={() => undefined}
+            onDeliverFailed={() => undefined}
+          />
+        </PopupLayerProvider>,
+      );
+    });
+
+    // Existing pin after 2 strokes must be numbered 1, not 3.
+    const pinBtn = popupRoot.querySelector<HTMLButtonElement>(".fc-pins .fc-pin")!;
+    expect(pinBtn.textContent).toBe("1");
+    expect(pinBtn.getAttribute("aria-label")).toBe("주석 1 제거");
+
+    // Clicking canvas for a new draft pin must show anchor number 2, not 4.
+    const stage = popupRoot.querySelector<HTMLDivElement>(".fc-annotate-stage")!;
+    stage.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 500, height: 400, right: 500, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const canvas = popupRoot.querySelector<HTMLCanvasElement>(".fc-sketch")!;
+    await act(async () => {
+      canvas.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+      await Promise.resolve();
+    });
+    expect(popupRoot.querySelector(".fc-pin.is-anchor")?.textContent).toBe("2");
+
+    // drawAnnotatePin wraps long space-less Korean text across multiple lines and clamps inside canvas bounds.
+    const fillTextCalls: Array<{ text: string; x: number; y: number }> = [];
+    const roundRectCalls: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const fakeCtx = {
+      canvas: { width: 500, height: 400 },
+      font: "",
+      textBaseline: "middle",
+      textAlign: "left",
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      measureText: (txt: string) => ({ width: Array.from(txt).length * 10 }),
+      beginPath: vi.fn(),
+      roundRect: vi.fn((x: number, y: number, w: number, h: number) => {
+        roundRectCalls.push({ x, y, w, h });
+      }),
+      rect: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      clip: vi.fn(),
+      fillText: vi.fn((text: string, x: number, y: number) => {
+        fillTextCalls.push({ text, x, y });
+      }),
+    } as unknown as CanvasRenderingContext2D;
+
+    const longKorean = "한글주석긴텍스트잘림검증문장입니다일이삼사오육칠팔구십가나다라마바사아자차카타파하열글자더추가하여길게작성한주석핀입니다";
+    drawAnnotatePin(fakeCtx, { x: 480, y: 390, text: longKorean }, 1, 1, "#2f6fdd", 500, 400);
+
+    const badgeCall = fillTextCalls.at(-1)!;
+    expect(badgeCall.text).toBe("1");
+    const wrappedLines = fillTextCalls.slice(0, -1).map((c) => c.text);
+    expect(wrappedLines.length).toBeGreaterThan(1);
+    expect(wrappedLines.join("")).toBe(longKorean);
+
+    const bubble = roundRectCalls[0]!;
+    expect(bubble.h).toBeGreaterThan(22);
+    expect(bubble.x).toBeGreaterThanOrEqual(0);
+    expect(bubble.x + bubble.w).toBeLessThanOrEqual(500);
+    expect(bubble.y).toBeGreaterThanOrEqual(0);
+    expect(bubble.y + bubble.h).toBeLessThanOrEqual(400);
+  });
+
+  it("pauses and restores per-tab annotation drafts on tab switch, closes silently when empty, and blocks mismatched-tab attach", async () => {
+    const host = document.createElement("div");
+    const popupRoot = document.createElement("div");
+    document.body.append(host, popupRoot);
+
+    const fake = createFakeScreenSlots({ popupRoot });
+    const actions = createMockActions();
+    const tab1Snap = makeSnapshot({ lang: "ko", activeTabId: "tab-1" });
+    const tab2Snap = makeSnapshot({ lang: "ko", activeTabId: "tab-2" });
+
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+      popupRoot.remove();
+    });
+
+    const renderSnap = (snap: ChromeSnapshot) => {
+      act(() => {
+        root.render(
+          <BrowserChrome
+            state={snap}
+            actions={actions}
+            popups={fake.slots.popups}
+            onPageAreaElement={() => undefined}
+          />,
+        );
+      });
+    };
+
+    const openAnnotateFromMenu = () => {
+      act(() => host.querySelector<HTMLButtonElement>(".fc-more-button")!.click());
+      const annotateBtn = Array.from(popupRoot.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+        (btn) => btn.textContent?.includes("주석"),
+      );
+      expect(annotateBtn).toBeDefined();
+      act(() => annotateBtn!.click());
+    };
+
+    renderSnap(tab1Snap);
+
+    // 1. Empty annotate overlay closes silently on tab switch without a toast.
+    openAnnotateFromMenu();
+    expect(popupRoot.querySelector(".fc-annotate")).not.toBeNull();
+    renderSnap(tab2Snap);
+    expect(popupRoot.querySelector(".fc-annotate")).toBeNull();
+    expect(popupRoot.querySelector(".fc-toast")).toBeNull();
+
+    // 2. Annotate with a pin on tab-1 pauses on tab switch, shows toast, and restores when reopened on tab-1.
+    renderSnap(tab1Snap);
+    openAnnotateFromMenu();
+    const stage = popupRoot.querySelector<HTMLDivElement>(".fc-annotate-stage")!;
+    stage.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 500, height: 400, right: 500, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const canvas = popupRoot.querySelector<HTMLCanvasElement>(".fc-sketch")!;
+    await act(async () => {
+      canvas.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 120, clientY: 140 }));
+      await Promise.resolve();
+    });
+    const commentInput = popupRoot.querySelector<HTMLInputElement>(".fc-comment-input")!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(commentInput, "탭1 주석");
+      commentInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => popupRoot.querySelector<HTMLButtonElement>(".fc-comment-ok")!.click());
+    expect(popupRoot.querySelectorAll(".fc-pinwrap")).toHaveLength(1);
+
+    // Switch to tab-2 -> closes overlay and shows pause toast.
+    renderSnap(tab2Snap);
+    expect(popupRoot.querySelector(".fc-annotate")).toBeNull();
+    expect(popupRoot.querySelector(".fc-toast")?.textContent).toContain("원래 탭에서 주석을 다시 열면");
+
+    // Return to tab-1 and reopen Annotate -> restores saved pin.
+    renderSnap(tab1Snap);
+    openAnnotateFromMenu();
+    expect(popupRoot.querySelectorAll(".fc-pinwrap")).toHaveLength(1);
+    expect(popupRoot.querySelector(".fc-pin-label")?.textContent).toBe("탭1 주석");
+
+    // Explicit close clears the draft so reopening starts empty.
+    act(() => popupRoot.querySelector<HTMLButtonElement>('.fc-sketchbar button[aria-label="닫기"]')!.click());
+    expect(popupRoot.querySelector(".fc-annotate")).toBeNull();
+    openAnnotateFromMenu();
+    expect(popupRoot.querySelectorAll(".fc-pinwrap")).toHaveLength(0);
+
+    // 3. Standalone AnnotateOverlay blocks handleAttach when activeTabId differs from originTabId.
+    const onTabMismatch = vi.fn();
+    const standaloneActions = createMockActions();
+    act(() => {
+      root.render(
+        <PopupLayerProvider slot={fake.slots.popups} screenRoot={host}>
+          <AnnotateOverlay
+            state={tab2Snap}
+            t={createChromeTranslator("ko")}
+            actions={standaloneActions}
+            pageRect={{ x: 0, y: 0, width: 500, height: 400 }}
+            originTabId="tab-1"
+            initialMarks={[{ kind: "pin", pin: { x: 50, y: 50, text: "원래 탭 핀" } }]}
+            onTabSwitch={() => undefined}
+            onTabMismatch={onTabMismatch}
+            onClose={() => undefined}
+            onDelivered={() => undefined}
+            onDeliverFailed={() => undefined}
+          />
+        </PopupLayerProvider>,
+      );
+    });
+    await act(async () => {
+      popupRoot.querySelector<HTMLButtonElement>(".fc-sketchbar .fc-button.is-primary")!.click();
+      await Promise.resolve();
+    });
+    expect(onTabMismatch).toHaveBeenCalledTimes(1);
+    expect(standaloneActions.captureScreenshot).not.toHaveBeenCalled();
+    expect(standaloneActions.deliverAttachment).not.toHaveBeenCalled();
   });
 });

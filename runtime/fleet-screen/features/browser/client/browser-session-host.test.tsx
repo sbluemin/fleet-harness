@@ -130,7 +130,7 @@ describe("PageSlot attachment receiver and passive notice portal (B4)", () => {
     expect(accepted).toBe(false);
     const unprovidedToast = document.body.querySelector(".app-toast");
     expect(unprovidedToast).not.toBeNull();
-    expect(unprovidedToast?.textContent).toContain("browser could not complete");
+    expect(unprovidedToast?.textContent).toContain("Couldn't attach to this chat");
 
     act(() => root?.unmount());
     container.remove();

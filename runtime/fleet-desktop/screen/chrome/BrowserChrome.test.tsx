@@ -1011,6 +1011,48 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     expect(backBtn.disabled).toBe(false);
     expect(h.host.querySelector('[data-fc-nav-progress="true"]')).toBeNull();
 
+    // Submitting a new URL while an earlier URL navigation is still in flight supersedes it and keeps the typed URL visible.
+    let resolveSlowUrl!: () => void;
+    let resolveNextUrl!: () => void;
+    (h.actions.navigate as ReturnType<typeof vi.fn>)
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveSlowUrl = resolve; }))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveNextUrl = resolve; }));
+
+    const urlInput = h.host.querySelector<HTMLInputElement>(".fc-url-input")!;
+    const urlForm = h.host.querySelector<HTMLFormElement>("form.fc-url")!;
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      urlInput.focus();
+      valueSetter.call(urlInput, "http://127.0.0.1:19888/hang");
+      urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      urlForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    act(() => {
+      urlInput.focus();
+      valueSetter.call(urlInput, "http://127.0.0.1:19888/tab2");
+      urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      urlForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(h.actions.navigate).toHaveBeenLastCalledWith({ surface: baseSnapshot.surface, url: "http://127.0.0.1:19888/tab2" });
+    expect(urlInput.value).toBe("http://127.0.0.1:19888/tab2");
+
+    await act(async () => {
+      resolveSlowUrl();
+      await Promise.resolve();
+    });
+    // Stale first navigation completing must not clear the newer submitted URL.
+    expect(urlInput.value).toBe("http://127.0.0.1:19888/tab2");
+
+    await act(async () => {
+      resolveNextUrl();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
     // Feature 2: Unified mobile viewport chip shows 375×812 · 80%, 1:1 toggle, and responsive reset.
     const chip = h.host.querySelector<HTMLElement>('[data-fc-viewport-chip="true"]')!;
     expect(chip).not.toBeNull();
@@ -1065,5 +1107,54 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       key: "setViewport",
       args: { surface: baseSnapshot.surface, preset: "responsive" },
     });
+  });
+
+  it("shows an error toast when screenshot attachment fails without overwriting an existing state.notice", async () => {
+    const initial = buildPreviewSnapshot({
+      mode: "managed",
+      layout: "vertical-collapsed",
+      scenario: "active",
+      surfaceMode: "window",
+      lang: "ko",
+      platform: "darwin",
+      spaceId: "default",
+      activeTabId: "tab-1",
+    });
+    const snapshot: ChromeSnapshot = { ...initial, captureAvailable: true, notice: null };
+    const h = mountHarness(snapshot);
+    (h.actions.deliverAttachment as ReturnType<typeof vi.fn>).mockResolvedValue({ delivered: false });
+
+    act(() => {
+      h.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
+    });
+    const attachScreenshotBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (btn) => btn.textContent?.includes("스크린샷 첨부"),
+    );
+    expect(attachScreenshotBtn).toBeDefined();
+
+    await act(async () => {
+      attachScreenshotBtn!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const toast = document.querySelector(".fc-toast.is-error");
+    expect(toast).not.toBeNull();
+    expect(toast?.textContent).toContain("첨부하지 못했어요");
+
+    // When main already displays state.notice, screenshot failure must not overwrite it.
+    h.updateSnapshot({ ...snapshot, notice: "캡처 실패 안내" });
+    act(() => {
+      h.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
+    });
+    const attachScreenshotBtn2 = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (btn) => btn.textContent?.includes("스크린샷 첨부"),
+    );
+    await act(async () => {
+      attachScreenshotBtn2!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(document.querySelector(".fc-toast.is-error")?.textContent).toBe("캡처 실패 안내");
   });
 });

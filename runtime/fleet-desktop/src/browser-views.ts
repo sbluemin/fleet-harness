@@ -82,6 +82,12 @@ export interface PageHost {
   reclaimFocus(): void;
 }
 
+export interface BrowserNavigationFailureInfo {
+  readonly errorCode: number;
+  readonly errorDescription: string;
+  readonly url: string;
+}
+
 /** 브라우저 표면(칸·독립 창)과 그 크롬을 그리는 쪽. 페이지가 놓일 자리는 이 표면이 정한다 — 서버나 Console 이 아니다. */
 export interface BrowserSurfaceHost {
   /** `viewOnly` 는 보기 전용 셸이 자기 표면을 세울 때만 싣는다 — 관리 세션은 싣지 않는다. */
@@ -94,6 +100,10 @@ export interface BrowserSurfaceHost {
   inputLocked(): boolean;
   /** 사람이 초점을 둔 페이지가 alert·confirm 을 띄웠다 — 크롬 카드가 서면 그 단추로 초점을 옮긴다. */
   focusPageDialog?(): void;
+  /** 표시 중인 메인 프레임의 페이지 로드가 실패했다(사용자 취소 -3 제외). */
+  navigationFailed?(info: BrowserNavigationFailureInfo): void;
+  /** 표시 중인 메인 프레임이 정상 문서로 이동했다 — 이전 로드 실패 알림을 지울 때 쓴다. */
+  navigationSucceeded?(): void;
   refresh(): void;
   dispose(): void;
 }
@@ -1488,7 +1498,25 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       return { action: "deny" };
     });
     // 새 문서가 자리잡을 때마다 다시 넣는다 — 삽입한 스타일은 그 문서에만 산다.
-    contents.on("did-navigate", () => { void contents.insertCSS(PAGE_NO_DRAG_CSS, { cssOrigin: "user" }).catch(() => undefined); });
+    contents.on("did-navigate", (_event: unknown, url: unknown) => {
+      void contents.insertCSS(PAGE_NO_DRAG_CSS, { cssOrigin: "user" }).catch(() => undefined);
+      const current = live.get(spec.id);
+      if (current?.presented && typeof url === "string" && !url.startsWith("chrome-error://") && !url.startsWith("about:blank")) {
+        deps.surface.navigationSucceeded?.();
+      }
+    });
+    // 메인 프레임 로드 실패(차단 포트·연결 거부·없는 도메인 등)는 크롬 알림으로 전한다 — 사용자 취소(-3 / ERR_ABORTED)는 알리지 않는다.
+    contents.on("did-fail-load", (_event: unknown, errorCode: unknown, errorDescription: unknown, validatedURL: unknown, isMainFrame: unknown) => {
+      if (isMainFrame !== true) return;
+      const code = typeof errorCode === "number" ? errorCode : 0;
+      const description = typeof errorDescription === "string" ? errorDescription : "";
+      if (code === -3 || description.toUpperCase().includes("ERR_ABORTED")) return;
+      const url = typeof validatedURL === "string" ? validatedURL : "";
+      if (url.startsWith("chrome-error://")) return;
+      const current = live.get(spec.id);
+      if (!current?.presented || deps.surface.inputLocked()) return;
+      deps.surface.navigationFailed?.({ errorCode: code, errorDescription: description, url });
+    });
     attachShortcutSource(contents, spec.id);
     // 잠긴 페이지가 초점을 얻으면(뷰 사이 Tab 이동 등) 사람의 키가 에이전트가 모는 페이지로 향한다 — 곧바로 거둔다.
     contents.on("focus", () => {

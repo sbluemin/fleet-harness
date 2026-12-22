@@ -1225,6 +1225,68 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     releaseBack();
     await firstBack;
 
+    // Superseding a slow URL navigation with a newer URL must not block newTab or let the stale error overwrite the newer result.
+    let resolveSlow!: (res: Response) => void;
+    const slowUrls: string[] = [];
+    let newTabCount = 0;
+    fake.setFetchHandler(async (path, init) => {
+      if (path.endsWith("/navigate")) {
+        const url = (init?.body as { url?: string } | undefined)?.url ?? "";
+        slowUrls.push(url);
+        if (url.endsWith("/hang")) {
+          return await new Promise<Response>((resolve) => { resolveSlow = resolve; });
+        }
+        if (url.endsWith(":1/")) {
+          return new Response(JSON.stringify({ ok: false, error: "net::ERR_UNSAFE_PORT" }), { status: 200 });
+        }
+        if (url.includes("refused")) {
+          return new Response(JSON.stringify({ ok: false, error: "net::ERR_CONNECTION_REFUSED" }), { status: 200 });
+        }
+        if (url.includes("nonexistent")) {
+          return new Response(JSON.stringify({ ok: false, error: "net::ERR_NAME_NOT_RESOLVED" }), { status: 200 });
+        }
+        if (url.includes("cancelled")) {
+          return new Response(JSON.stringify({ ok: false, error: "net::ERR_ABORTED" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true, error: null }), { status: 200 });
+      }
+      if (path.endsWith("/tabs") && (init?.body as { action?: string } | undefined)?.action === "create") {
+        newTabCount += 1;
+        return new Response("{}", { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const slowNav = bundle.dispatch("chrome.navigate", { surface: ref, url: "http://127.0.0.1:9999/hang" }, caller);
+    await bundle.dispatch("chrome.newTab", { surface: ref }, caller);
+    await bundle.dispatch("chrome.navigate", { surface: ref, url: "http://127.0.0.1:9999/tab2" }, caller);
+    resolveSlow(new Response(JSON.stringify({ ok: false, error: "net::ERR_CONNECTION_REFUSED" }), { status: 200 }));
+    await slowNav;
+    expect(slowUrls).toEqual(["http://127.0.0.1:9999/hang", "http://127.0.0.1:9999/tab2"]);
+    expect(newTabCount).toBe(1);
+    expect(fake.notices.at(-1)?.text).toBeNull();
+
+    // Navigation errors surface concise localized notices; user-cancelled (-3 / ERR_ABORTED) stays quiet.
+    await bundle.dispatch("chrome.navigate", { surface: ref, url: "http://127.0.0.1:1/" }, caller);
+    expect(fake.notices.at(-1)).toMatchObject({ kind: "error", text: "보안상 차단된 포트라서 열 수 없어요." });
+
+    await bundle.dispatch("chrome.navigate", { surface: ref, url: "http://127.0.0.1:19999/refused" }, caller);
+    expect(fake.notices.at(-1)).toMatchObject({ kind: "error", text: "서버가 연결을 거부했어요." });
+
+    await bundle.dispatch("chrome.navigate", { surface: ref, url: "http://nonexistent.invalid/" }, caller);
+    expect(fake.notices.at(-1)).toMatchObject({ kind: "error", text: "이 주소를 찾을 수 없어요." });
+
+    await bundle.dispatch("chrome.navigate", { surface: ref, url: "http://127.0.0.1:9999/cancelled" }, caller);
+    expect(fake.notices.at(-1)?.text).toBeNull();
+
+    // Restore viewport fetch behavior for subsequent assertions.
+    fake.setFetchHandler(async (path, init) => {
+      if (path.endsWith("/viewport")) {
+        viewportBodies.push(init?.body);
+      }
+      return new Response("{}", { status: 200 });
+    });
+
     await bundle.dispatch("chrome.setViewport", { surface: ref, displayScale: "actual" }, caller);
     await bundle.dispatch("chrome.setViewportPan", { surface: ref, x: 10, y: 140 }, caller);
     await bundle.dispatch("chrome.setViewport", { surface: ref, preset: "responsive" }, caller);
