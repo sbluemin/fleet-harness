@@ -525,7 +525,7 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: "/api/v1/browser", summary: "Read whether the managing Desktop's Fleet Browser is connected, plus this viewer's surface mode and execution host.", category: "Settings", gate: "origin-write", transport: "http" },
   { method: "POST", path: DESKTOP_BROWSER_OPEN_PATH, summary: "Ask the connected managing Desktop to open Fleet Browser for a conversation from the local web view.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/state", summary: "Read an Objective's browser tab state; later changes arrive on the Objective event stream.", category: "Console Execution", gate: "origin-write", transport: "http" },
-  { method: "GET", path: "/api/v1/browser/objectives/:spaceId/preview-frame", summary: "Read a participant's current tab frame for its Commodore chat on the managing Desktop.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "GET", path: "/api/v1/browser/objectives/:spaceId/preview-frame", summary: "Read a participant's current tab frame for its Commodore chat on the managing Desktop or a remote full mobile app.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "GET", path: "/api/v1/browser/objectives/:objectiveId/screenshot", summary: "Capture the active tab of an Objective's browser.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/tabs", summary: "Create, close or select a tab in an Objective's browser.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/browser/objectives/:objectiveId/navigate", summary: "Navigate an Objective's browser tab as the user.", category: "Console Execution", gate: "origin-strict", transport: "http" },
@@ -1902,7 +1902,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const objectiveRecordView = typeof viewId === "string" && Boolean(desktopEngine.viewOwner(viewId));
       const client = objectiveRecordView ? "objective-browser" : clientKindOf(req);
       const remoteDesktop = remoteSession?.access === "full" && client === "desktop" && (isExactConsoleOrigin(req) || isSameOriginConsoleRead(req));
-      const remoteMobile = remoteSession?.access === "full" && isMobilePresenceRequest(req);
+      const remoteMobile = remoteSession?.access === "full" && client !== "desktop" && isMobilePresenceRequest(req);
       const subscriber: ConsoleEventSseSubscriber = { transport: "sse", res, audience, sessionHandle, access: remoteSession?.access ?? null, client, remoteDesktop, remoteMobile };
       res.writeHead(200, withSecurityHeaders({
         "Content-Type": "text/event-stream",
@@ -2147,6 +2147,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         remoteDesktop: context.remoteDesktop,
         remoteMobile: context.audience === "remote"
           && context.access === "full"
+          && context.client !== "desktop"
           && context.presence != null
           && isMobilePresenceDeviceKind(context.presence.kind),
       };
@@ -2257,7 +2258,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     const audience: ObjectiveUseAudience = isLoopbackListener(req)
       ? (surfaceModeOfRequest(req) === "native" ? "native" : "local")
-      : (isFullRemoteMobileRequest(req) ? "remote-mobile" : "remote");
+      : (isFullRemoteMobileRequest(req) && isSameOriginConsoleRead(req) ? "remote-mobile" : "remote");
     writeJson(res, 200, objectiveUseSnapshotForAudience(audience));
     return true;
   });
@@ -2270,6 +2271,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     surfaceMode: (req) => surfaceModeOfRequest(req),
     isNativeBrowserWrite: (req) => isNativeBrowserWrite(req),
     isRemoteBrowserControl: (req) => isRemoteBrowserControl(req),
+    isRemoteFullMobile: (req) => isFullRemoteMobileRequest(req) && isExactConsoleOrigin(req),
     remoteFitOwner: (req) => remoteDesktopSession(req)?.handle ?? null,
     remoteViewerOpen: (req) => {
       const owner = remoteDesktopSession(req)?.handle;
@@ -2945,13 +2947,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function isFullRemoteMobileRequest(req: http.IncomingMessage): boolean {
     const listener = listenerForRequest(req);
     if (listener === null || listener.audience !== "remote") return false;
-    if (!isMobilePresenceRequest(req)) return false;
+    if (clientKindOf(req) === "desktop" || !isMobilePresenceRequest(req)) return false;
     const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
     return session !== null && session.access === "full";
   }
 
   function isFullRemoteMobileSubscriber(subscriber: ConsoleEventSubscriber): boolean {
-    return subscriber.audience === "remote" && subscriber.access === "full" && subscriber.remoteMobile;
+    return subscriber.audience === "remote" && subscriber.access === "full" && subscriber.client !== "desktop" && subscriber.remoteMobile;
   }
 
   // 상세 목록에는 현재 점유를 끝낼 수 있는 핸들과 앱 표시명이 있다.
@@ -2998,7 +3000,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     };
   }
 
-  /** 전체 제어 휴대폰 전용 스냅샷. 앱 표시명은 빼고 개별 중지용 조작자 목록만 싣는다. */
+  /** 전체 제어 휴대폰 전용 스냅샷. 앱 표시명을 뺀 개별 중지용 조작자 목록과 플릿 브라우저 대화 미리보기(외부 Chrome 제외)를 싣는다. */
   function remoteMobileObjectiveUseSnapshot(summary = objectiveRecordUseSnapshot()) {
     const computerOperators: Omit<ComputerUseOperator, "apps">[] = localComputerOperators().map(({ id, objectiveId, commodoreId, actor }) => ({
       id,
@@ -3009,6 +3011,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     return {
       ...summary,
       computerOperators,
+      browserPreviews: browserService.chatPreviews(),
       ...objectiveUseOperatorsSummary(computerOperators),
     };
   }
@@ -3469,6 +3472,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (listener.audience === "remote" && !access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience)) {
       return "unauthorized";
     }
+    // 브라우저 viewer/* 경로와 원격 스트림의 browser 채널은 Desktop 셸 전용이다. 원격 웹·모바일은 닫는다.
+    if (clientKindOf(req) !== "desktop" || isMobilePresenceRequest(req)) return "forbidden";
     const admitted = req.method === "POST" ? isExactConsoleOrigin(req) : isSameOriginConsoleRead(req);
     return admitted ? "ok" : "forbidden";
   }

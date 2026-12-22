@@ -1,7 +1,7 @@
 import { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
 import { UPDATE_MANAGER_ENV, UPDATE_MANAGER_LEASE_HEADER, UPDATE_MANAGER_PATH, type UpdateManagerLease } from "@fleet-console/protocol/features/updates/shared/manager";
 import { parseConsoleUpdateApplyResponse, parseConsoleUpdateProgress, type ConsoleUpdatePolicy } from "@fleet-console/protocol/features/updates/shared/contract";
 import fs from "node:fs";
@@ -28,6 +28,8 @@ import { normalizeFingerprint } from "../features/remote-access/host/remote-iden
 import { parseAccessLink } from "../features/remote-access/host/access-link.js";
 import { createConsoleServer, type ConsoleServer, type ConsoleServerDeps } from "../core/host/bootstrap/server.js";
 import type { ConsoleRemoteAccessSettings } from "../features/settings/host/settings-domain.js";
+import * as browserMcpModule from "../features/browser/host/mcp.js";
+import * as chromeRelayModule from "../features/browser/host/chrome-relay.js";
 import * as computerUseMcp from "../features/computer-use/host/mcp.js";
 import * as fleetHelper from "../features/computer-use/runtime/fleet-helper.js";
 import type { ComputerUseWindowState } from "../features/computer-use/runtime/platform.js";
@@ -480,6 +482,337 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       webWs.close();
       desktopWs.close();
       monitorWs.close();
+    }
+  });
+
+  it("opens Fleet Browser chat previews and handoff extend only to remote full mobile while locking viewer/* to Desktop", async () => {
+    const ownerId = "desktop-mobile-preview-owner";
+    const consolePackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../fleet-console");
+    vi.stubEnv(DESKTOP_DEVELOPMENT_ENV, "1");
+    vi.stubEnv(DESKTOP_PROTOCOL_VERSION_ENV, String(DESKTOP_PROTOCOL_VERSION));
+    vi.stubEnv(DESKTOP_OWNER_KIND_ENV, "desktop");
+    vi.stubEnv(DESKTOP_OWNER_ID_ENV, ownerId);
+    vi.stubEnv(DESKTOP_RESOURCE_ROOT_ENV, consolePackageRoot);
+
+    const browserFactory = vi.spyOn(browserMcpModule, "createBrowserMcpHost");
+    const chromePreview = {
+      ownerId: "chrome-owner",
+      participantId: "chrome-participant",
+      actorLabel: "Chrome",
+      spaceId: "chrome",
+      tabId: "chrome-tab-1",
+      title: "External Chrome",
+      url: "https://chrome.example.com/",
+      action: "navigate",
+      source: "chrome" as const,
+    };
+    const origCreateChromeRelay = chromeRelayModule.createChromeRelay;
+    vi.spyOn(chromeRelayModule, "createChromeRelay").mockImplementation((deps) => {
+      const relay = origCreateChromeRelay(deps);
+      return { ...relay, previews: () => [chromePreview] };
+    });
+
+    const fixture = await startFixture({ remote: true });
+    const loopbackOrigin = new URL(fixture.loopbackEndpoint).origin;
+    const remoteOrigin = `https://${BIND_HOST}:${fixture.remotePort}`;
+    const managerHeaders = {
+      Authorization: `Bearer ${fixture.lockToken}`,
+      [DESKTOP_BROWSER_OWNER_HEADER]: ownerId,
+    };
+    const desktopLocalHeaders = { Origin: loopbackOrigin, "User-Agent": "FleetDesktop Electron/42" };
+    const desktopRemoteHeaders = { origin: remoteOrigin, "user-agent": "FleetDesktop Electron/42" };
+    const iosHeaders = { origin: remoteOrigin, "x-fleet-presence": "1/ios" };
+    const androidHeaders = { origin: remoteOrigin, "x-fleet-presence": "1/android" };
+    const webHeaders = { origin: remoteOrigin, "user-agent": "Mozilla/5.0 Chrome/140" };
+
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const browserEventsAbort = new AbortController();
+    let handoffPromise: Promise<unknown> | null = null;
+    let disposeMcp: (() => Promise<void>) | null = null;
+    const openedSockets: WebSocket[] = [];
+    try {
+      // Connect managing Desktop engine and prove native shell.
+      const hostSse = await fetch(`${loopbackOrigin}${DESKTOP_BROWSER_EVENTS_PATH}`, {
+        headers: { ...managerHeaders, Accept: "text/event-stream" },
+        signal: browserEventsAbort.signal,
+      });
+      expect(hostSse.status).toBe(200);
+      expect((await fetch(`${loopbackOrigin}${DESKTOP_BROWSER_RELAY_PATH}`, {
+        method: "POST",
+        headers: { ...managerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ hello: { product: "Chrome/134", userAgent: "Mozilla/5.0", hostLabel: "studio", platform: "darwin", accessPath: "loopback" } }),
+      })).status).toBe(204);
+      expect((await fetch(`${loopbackOrigin}/api/v1/desktop/shell`, {
+        method: "PUT",
+        headers: { ...managerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ homeOrigin: loopbackOrigin, version: "1.0.0" }),
+      })).status).toBe(204);
+
+      // Drive the Desktop engine SSE relay automatically for CDP calls (create tab, navigate, captureScreenshot).
+      const attachedViews = new Set<string>();
+      const handledCommands = new Set<number>();
+      let lastViewId = "";
+      const relayPump = (async () => {
+        const reader = hostSse.body!.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          buf += decoder.decode(chunk.value, { stream: true });
+          let idx = buf.indexOf("\n\n");
+          while (idx !== -1) {
+            const block = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            const dataLine = block.split("\n").find((line) => line.startsWith("data:"));
+            if (dataLine) {
+              const snap = JSON.parse(dataLine.slice(5).trim()) as {
+                views?: Array<{ id: string }>;
+                commands?: Array<{ id: number; viewId: string; method: string }>;
+              };
+              const newAttached: string[] = [];
+              const newSizes: Array<{ viewId: string; width: number; height: number; scale: number }> = [];
+              for (const view of snap.views ?? []) {
+                lastViewId = view.id;
+                if (!attachedViews.has(view.id)) {
+                  attachedViews.add(view.id);
+                  newAttached.push(view.id);
+                  newSizes.push({ viewId: view.id, width: 1024, height: 768, scale: 1 });
+                }
+              }
+              const results: Array<{ id: number; result: unknown }> = [];
+              const events: Array<{ viewId: string; method: string; params: Record<string, unknown> }> = [];
+              for (const cmd of snap.commands ?? []) {
+                if (handledCommands.has(cmd.id)) continue;
+                handledCommands.add(cmd.id);
+                if (cmd.method === "Page.captureScreenshot") {
+                  results.push({ id: cmd.id, result: { data: jpegBytes.toString("base64") } });
+                } else if (cmd.method === "Page.getNavigationHistory") {
+                  results.push({ id: cmd.id, result: { currentIndex: 0, entries: [{ url: "https://app.example.com/login?secret=1", title: "Login" }] } });
+                } else if (cmd.method === "Page.navigate") {
+                  results.push({ id: cmd.id, result: { frameId: "main" } });
+                  events.push(
+                    { viewId: cmd.viewId, method: "Page.frameNavigated", params: { frame: { id: "main", url: "https://app.example.com/login?secret=1" } } },
+                    { viewId: cmd.viewId, method: "Page.loadEventFired", params: {} },
+                  );
+                } else {
+                  results.push({ id: cmd.id, result: {} });
+                }
+              }
+              if (newAttached.length > 0 || results.length > 0 || events.length > 0) {
+                await fetch(`${loopbackOrigin}${DESKTOP_BROWSER_RELAY_PATH}`, {
+                  method: "POST",
+                  headers: { ...managerHeaders, "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    ...(newAttached.length > 0 ? { attached: newAttached, sizes: newSizes } : {}),
+                    ...(results.length > 0 ? { results } : {}),
+                    ...(events.length > 0 ? { events } : {}),
+                  }),
+                }).catch(() => undefined);
+              }
+            }
+            idx = buf.indexOf("\n\n");
+          }
+        }
+      })().catch(() => undefined);
+      void relayPump;
+
+      // Create a Commodore and run a real browser MCP navigate + login handoff in its space.
+      const created = await (await fetch(`${loopbackOrigin}/api/v1/commodore/create`, {
+        method: "POST",
+        headers: { ...desktopLocalHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ alias: "Preview Commodore" }),
+      })).json() as { commodoreId: string };
+      const spaceId = `commodore:${created.commodoreId}`;
+      const mcpConnection = browserFactory.mock.results[0]!.value.connectPlugin({ pluginId: "commodore", scopeId: spaceId, enabled: () => true });
+      disposeMcp = () => mcpConnection.dispose();
+      const callBrowserTool = async (name: string, args: Record<string, unknown>) => {
+        const tool = mcpConnection.tools.find((entry: { readonly name: string }) => entry.name === name);
+        expect(tool).toBeDefined();
+        return tool!.execute(args);
+      };
+
+      await callBrowserTool("navigate", { url: "https://app.example.com/login?secret=1" });
+      handoffPromise = callBrowserTool("handoff", { action: "request", kind: "login", reason: "Sign in", timeout_ms: 60_000 });
+
+      // Wait for login handoff preview to appear on managing Desktop.
+      let fleetPreview!: { spaceId: string; participantId: string; tabId: string; handoffExpiresAt: number; url: string };
+      await vi.waitFor(async () => {
+        const localUse = await (await fetch(`${loopbackOrigin}/api/v1/objective-use`, { headers: desktopLocalHeaders })).json() as {
+          browserPreviews?: Array<{ spaceId: string; participantId: string; tabId: string; handoffExpiresAt?: number; url: string; source?: string }>;
+        };
+        const found = localUse.browserPreviews?.find((p) => p.spaceId === spaceId && typeof p.handoffExpiresAt === "number");
+        expect(found).toBeDefined();
+        expect(localUse.browserPreviews?.some((p) => p.source === "chrome")).toBe(true);
+        fleetPreview = found as typeof fleetPreview;
+      });
+      expect(fleetPreview.url).toBe("https://app.example.com/login");
+
+      // Ingest a viewer frame for remote Desktop viewer/frame regression check.
+      expect(lastViewId).toBeTruthy();
+      expect((await fetch(`${loopbackOrigin}${DESKTOP_BROWSER_FRAME_PATH}`, {
+        method: "POST",
+        headers: {
+          ...managerHeaders,
+          "Content-Type": "image/jpeg",
+          [DESKTOP_BROWSER_VIEW_HEADER]: lastViewId,
+          [DESKTOP_BROWSER_FRAME_WIDTH_HEADER]: "8",
+          [DESKTOP_BROWSER_FRAME_HEIGHT_HEADER]: "4",
+        },
+        body: jpegBytes,
+      })).status).toBe(204);
+
+      const fullMobileCookie = await joinAs(fixture, "full", "iPhone");
+      const monMobileCookie = await joinAs(fixture, "monitoring", "Monitor iPhone");
+      const fullWebCookie = await joinAs(fixture, "full", "Remote Web");
+      const fullDesktopCookie = await joinAs(fixture, "full", "Remote Desktop");
+      const monDesktopCookie = await joinAs(fixture, "monitoring", "Monitor Desktop");
+      expect((await remoteRequest(fixture, "PUT", "/api/v1/desktop/shell", JSON.stringify({ homeOrigin: "http://127.0.0.1:50692", version: "1.0.0", capabilities: ["browser-remote-control"] }), fullDesktopCookie, desktopRemoteHeaders)).status).toBe(204);
+
+      const openEventsWs = async (cookie: string, headers: Record<string, string>) => {
+        const ticketRes = await remoteRequest(fixture, "POST", EVENTS_TICKET_PATH, "{}", cookie, headers);
+        expect(ticketRes.status).toBe(200);
+        const { ticket } = JSON.parse(ticketRes.body) as { ticket: string };
+        const ws = new WebSocket(`wss://${BIND_HOST}:${fixture.remotePort}${EVENTS_WS_PATH}?ticket=${encodeURIComponent(ticket)}`, {
+          headers: { origin: remoteOrigin, cookie, ...headers },
+          rejectUnauthorized: false,
+        });
+        openedSockets.push(ws);
+        const events: Array<{ event: string; data: Record<string, unknown> }> = [];
+        ws.on("message", (raw) => {
+          const parsed = JSON.parse(String(raw)) as { event?: string; data?: Record<string, unknown> };
+          if (parsed.event && parsed.data) events.push({ event: parsed.event, data: parsed.data });
+        });
+        await new Promise<void>((resolve, reject) => {
+          ws.once("open", () => resolve());
+          ws.once("error", reject);
+        });
+        return { ws, events };
+      };
+
+      const fullIosWs = await openEventsWs(fullMobileCookie, iosHeaders);
+      const monIosWs = await openEventsWs(monMobileCookie, iosHeaders);
+      const fullWebWs = await openEventsWs(fullWebCookie, webHeaders);
+
+      // Contract 1: objective-use:state & GET /api/v1/objective-use (both browserPreviews and computerOperators coexist)
+      for (const mobileHeaders of [iosHeaders, androidHeaders] as const) {
+        const res = await remoteRequest(fixture, "GET", "/api/v1/objective-use", undefined, fullMobileCookie, mobileHeaders);
+        expect(res.status).toBe(200);
+        const body = JSON.parse(res.body) as { browserPreviews?: Array<{ spaceId: string; source?: string }>; computerOperators?: unknown[] };
+        expect(Array.isArray(body.computerOperators)).toBe(true);
+        expect(body.browserPreviews).toHaveLength(1);
+        expect(body.browserPreviews![0]!.spaceId).toBe(spaceId);
+        expect(body.browserPreviews!.some((p) => p.source === "chrome")).toBe(false);
+      }
+      await vi.waitFor(() => {
+        const mobileEvent = fullIosWs.events.find((e) => e.event === "objective-use:state");
+        expect(Array.isArray(mobileEvent?.data.computerOperators)).toBe(true);
+        expect(mobileEvent?.data.browserPreviews).toHaveLength(1);
+        expect((mobileEvent?.data.browserPreviews as Array<{ source?: string }>).some((p) => p.source === "chrome")).toBe(false);
+        const monEvent = monIosWs.events.find((e) => e.event === "objective-use:state");
+        expect(monEvent).toBeDefined();
+        expect("browserPreviews" in monEvent!.data).toBe(false);
+        expect("computerOperators" in monEvent!.data).toBe(false);
+        const webEvent = fullWebWs.events.find((e) => e.event === "objective-use:state");
+        expect(webEvent).toBeDefined();
+        expect("browserPreviews" in webEvent!.data).toBe(false);
+        expect("computerOperators" in webEvent!.data).toBe(false);
+      });
+      // Monitoring mobile, full web, and full mobile without exact Origin omit browserPreviews.
+      for (const [cookie, headers] of [
+        [monMobileCookie, iosHeaders],
+        [fullWebCookie, webHeaders],
+        [fullMobileCookie, { "x-fleet-presence": "1/ios" }],
+      ] as const) {
+        const res = await remoteRequest(fixture, "GET", "/api/v1/objective-use", undefined, cookie, headers);
+        expect(res.status).toBe(200);
+        expect("browserPreviews" in (JSON.parse(res.body) as Record<string, unknown>)).toBe(false);
+      }
+
+      // Contract 2: preview-frame
+      const previewPath = `/api/v1/browser/objectives/${encodeURIComponent(spaceId)}/preview-frame?participantId=${encodeURIComponent(fleetPreview.participantId)}&tabId=${encodeURIComponent(fleetPreview.tabId)}`;
+      const localPreview = await fetch(`${loopbackOrigin}${previewPath}`, { headers: desktopLocalHeaders });
+      expect(localPreview.status).toBe(200);
+      expect(Buffer.from(await localPreview.arrayBuffer())).toEqual(jpegBytes);
+      for (const mobileHeaders of [iosHeaders, androidHeaders] as const) {
+        const okFrame = await remoteRequest(fixture, "GET", previewPath, undefined, fullMobileCookie, mobileHeaders);
+        expect(okFrame.status).toBe(200);
+        expect(okFrame.headers["content-type"]).toBe("image/jpeg");
+        expect(okFrame.raw).toEqual(jpegBytes);
+      }
+      const staleFrame = await remoteRequest(fixture, "GET", `/api/v1/browser/objectives/${encodeURIComponent(spaceId)}/preview-frame?participantId=stale&tabId=${encodeURIComponent(fleetPreview.tabId)}`, undefined, fullMobileCookie, iosHeaders);
+      expect(staleFrame.status).toBe(404);
+      expect(JSON.parse(staleFrame.body)).toEqual({ error: "browser_preview_not_current" });
+      for (const [cookie, headers] of [
+        [monMobileCookie, iosHeaders],
+        [fullWebCookie, webHeaders],
+        [fullDesktopCookie, desktopRemoteHeaders],
+      ] as const) {
+        const denied = await remoteRequest(fixture, "GET", previewPath, undefined, cookie, headers);
+        expect(denied.status).toBe(403);
+      }
+
+      // Contract 3: global/control extend only for remote full mobile; all other control/write routes stay 403.
+      const beforeEventsCount = fullIosWs.events.filter((e) => e.event === "objective-use:state").length;
+      const extended = await remoteRequest(fixture, "POST", "/api/v1/browser/objectives/global/control", JSON.stringify({ spaceId, action: "extend", extendMs: 120_000 }), fullMobileCookie, iosHeaders);
+      expect(extended.status).toBe(200);
+      expect(JSON.parse(extended.body)).toMatchObject({ spaceId, control: "user" });
+      await vi.waitFor(() => {
+        const useEvents = fullIosWs.events.filter((e) => e.event === "objective-use:state");
+        expect(useEvents.length).toBeGreaterThan(beforeEventsCount);
+        const latestPreviews = useEvents.at(-1)!.data.browserPreviews as Array<{ handoffExpiresAt?: number }>;
+        expect(latestPreviews[0]!.handoffExpiresAt).toBeGreaterThan(fleetPreview.handoffExpiresAt);
+      });
+      for (const [pathName, payload] of [
+        ["/api/v1/browser/objectives/global/control", { spaceId, action: "take" }],
+        ["/api/v1/browser/objectives/global/control", { spaceId, action: "return", outcome: "completed" }],
+        ["/api/v1/browser/objectives/global/control", { spaceId, action: "stop" }],
+        [`/api/v1/browser/objectives/${encodeURIComponent(spaceId)}/control`, { spaceId, action: "extend", extendMs: 60_000 }],
+        ["/api/v1/browser/objectives/global/navigate", { url: "https://example.com", spaceId }],
+        ["/api/v1/browser/objectives/global/tabs", { action: "create", spaceId }],
+        ["/api/v1/browser/objectives/global/input", { tabId: fleetPreview.tabId, type: "click", x: 1, y: 1 }],
+      ] as const) {
+        const denied = await remoteRequest(fixture, "POST", pathName, JSON.stringify(payload), fullMobileCookie, iosHeaders);
+        expect(denied.status).toBe(403);
+        expect(JSON.parse(denied.body)).toEqual({ error: "browser_viewer_read_only" });
+      }
+      expect((await remoteRequest(fixture, "POST", "/api/v1/browser/objectives/global/control", JSON.stringify({ spaceId, action: "extend", extendMs: 60_000 }), monMobileCookie, iosHeaders)).status).toBe(403);
+      expect((await remoteRequest(fixture, "POST", "/api/v1/browser/objectives/global/control", JSON.stringify({ spaceId, action: "extend", extendMs: 60_000 }), fullWebCookie, webHeaders)).status).toBe(403);
+
+      // Contract 5: viewer/* closed to remote web & remote mobile (full and monitoring), open to remote Desktop (full and monitoring).
+      const viewerRoutes: Array<readonly ["GET" | "POST", string]> = [
+        ["GET", `/api/v1/browser/viewer/frame?tabId=${encodeURIComponent(fleetPreview.tabId)}&afterSeq=0&waitMs=0`],
+        ["GET", `${DESKTOP_BROWSER_VIEWER_STREAM_PATH}?tabId=${encodeURIComponent(fleetPreview.tabId)}&afterSeq=0`],
+        ["GET", DESKTOP_BROWSER_VIEWER_PATH],
+        ["GET", DESKTOP_BROWSER_VIEWER_EVENTS_PATH],
+        ["POST", `/api/v1/browser/viewer/unwatch?tabId=${encodeURIComponent(fleetPreview.tabId)}`],
+      ];
+      for (const [cookie, headers] of [
+        [fullMobileCookie, iosHeaders],
+        [monMobileCookie, iosHeaders],
+        [fullWebCookie, webHeaders],
+      ] as const) {
+        for (const [method, route] of viewerRoutes) {
+          const denied = await remoteRequest(fixture, method, route, method === "POST" ? "{}" : undefined, cookie, headers);
+          expect(denied.status).toBe(403);
+        }
+      }
+      for (const cookie of [fullDesktopCookie, monDesktopCookie]) {
+        const chromeRes = await remoteRequest(fixture, "GET", DESKTOP_BROWSER_VIEWER_PATH, undefined, cookie, desktopRemoteHeaders);
+        expect(chromeRes.status).toBe(200);
+        const frameRes = await remoteRequest(fixture, "GET", `/api/v1/browser/viewer/frame?tabId=${encodeURIComponent(fleetPreview.tabId)}&afterSeq=0&waitMs=0`, undefined, cookie, desktopRemoteHeaders);
+        expect(frameRes.status).toBe(200);
+      }
+      // Full remote Desktop keeps full control (return completes the handoff and clears preview-frame).
+      const returned = await remoteRequest(fixture, "POST", "/api/v1/browser/objectives/global/control", JSON.stringify({ spaceId, action: "return", outcome: "completed" }), fullDesktopCookie, desktopRemoteHeaders);
+      expect(returned.status).toBe(200);
+      await handoffPromise;
+    } finally {
+      for (const ws of openedSockets) ws.close();
+      await disposeMcp?.().catch(() => undefined);
+      browserEventsAbort.abort();
+      await handoffPromise?.catch(() => undefined);
+      vi.unstubAllEnvs();
     }
   });
 
@@ -1738,7 +2071,7 @@ function remoteRequest(
   body?: string,
   cookie?: string,
   extraHeaders?: Record<string, string>,
-): Promise<{ status: number; headers: import("node:http").IncomingHttpHeaders; body: string }> {
+): Promise<{ status: number; headers: import("node:http").IncomingHttpHeaders; body: string; raw: Buffer }> {
   return new Promise((resolve, reject) => {
     const request = https.request({
       host: BIND_HOST,
@@ -1757,7 +2090,10 @@ function remoteRequest(
     }, (response) => {
       const chunks: Buffer[] = [];
       response.on("data", (chunk: Buffer) => chunks.push(chunk));
-      response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks).toString("utf8") }));
+      response.on("end", () => {
+        const raw = Buffer.concat(chunks);
+        resolve({ status: response.statusCode ?? 0, headers: response.headers, body: raw.toString("utf8"), raw });
+      });
     });
     request.on("error", reject);
     if (body) request.write(body);

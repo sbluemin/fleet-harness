@@ -40,6 +40,11 @@ interface BrowserRouteDeps {
    * `browser-remote-control` 을 모두 가진 요청만 참이다. 없으면 원격 쓰기는 열리지 않는다.
    */
   readonly isRemoteBrowserControl?: (req: IncomingMessage) => boolean;
+  /**
+   * 원격 full 휴대폰 요청. 유효한 full 원격 세션, exact console origin, `X-Fleet-Presence` (`1/ios`·`1/android`)를
+   * 모두 가진 요청만 참이며, 대화 미리보기 프레임(`preview-frame`)과 handoff 대기 시간 연장(`global/control` `extend`)만 연다.
+   */
+  readonly isRemoteFullMobile?: (req: IncomingMessage) => boolean;
   /** 이 요청의 원격 맞춤 소유자(세션 handle). 원격 Desktop 세션이 아니면 null. */
   readonly remoteFitOwner?: (req: IncomingMessage) => string | null;
   /** 락 토큰으로 증명된 관리 Desktop 메인 프로세스. Origin 이 없는 브라우저 액션을 이 경우에만 허용한다. */
@@ -72,6 +77,7 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
   const { browserService, desktopEngine, browserMcp, objectiveRecords, isWriteAdmitted, isExactConsoleOrigin, isLoopbackListener, isSameOriginConsoleRead, surfaceMode, isNativeBrowserWrite, isManagingDesktopProcess, viewerFrameRead, writeJson, readJsonBody, readUrl, withSecurityHeaders } = deps;
   const sendingChromeFrames = new Set<string>();
   const isRemoteBrowserControl = deps.isRemoteBrowserControl ?? (() => false);
+  const isRemoteFullMobile = deps.isRemoteFullMobile ?? (() => false);
   const withSurface = <T extends object>(req: IncomingMessage, body: T) => ({ ...body, surfaceMode: surfaceMode(req) });
   const executionHost = (): BrowserExecutionHost => browserService.availability().executionHost;
   return async ({ req, res, pathname }) => {
@@ -225,26 +231,50 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     if (!match) { writeJson(res, 404, { error: "not_found" }); return true; }
     const requestedId = decodeURIComponent(match[1] ?? "");
     const action = match[2] ?? "";
-    // 전역 id 는 Objective 로 해석하지 않는다. 문맥별 별칭도 모두 같은 브라우저를 연다.
-    const global = requestedId === GLOBAL_BROWSER_OWNER_ID;
-    const requested = global ? null : objectiveRecords.get(requestedId);
-    const rootId = requested ? deps.browserOwnerOf?.(requested.id) ?? requested.id : null;
-    const objectiveRecord = rootId ? objectiveRecords.get(rootId) : null;
-    const sessionOwner = !requested && !global && browserMcp.isSessionOwner?.(requestedId) === true;
-    if (!global && !objectiveRecord && !sessionOwner) { writeJson(res, 404, { error: "objectiveRecord_not_found" }); return true; }
-    const objectiveId = BROWSER_GLOBAL_ID;
-    // 사람이 보고 있는 스페이스는 셸이 안다 — 표시 탭이 없을 때의 새 탭·뷰포트 요청에 실어 보낸다.
-    const spaceId = (body: Record<string, unknown>): string | undefined => typeof body.spaceId === "string" && body.spaceId && body.spaceId.length <= 256 ? body.spaceId : undefined;
-    // 상태는 쓸 수 없을 때도 답한다 — 패널이 왜 닫혀 있는지 그 답으로 듣는다.
-    if (!isHumanRead(req.method ?? "GET", pathname, action) && !admitsBrowserWrite(isNativeBrowserWrite(req), isRemoteBrowserControl(req), action)) { writeJson(res, 403, { error: "browser_viewer_read_only" }); return true; }
-    if (action === "preview-frame" && (!sessionOwner || !commodoreOfBrowserSpace(requestedId))) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
-    if (action !== "state" && action !== "surface" && !browserService.available()) { writeJson(res, 409, { error: "browser_unavailable", ...browserService.availability() }); return true; }
     const fail = (error: unknown) => {
       if (error instanceof BrowserPolicyError && error.code === "browser_remote_input_unavailable") { writeJson(res, 503, { error: error.code, message: error.message }); return; }
       if (error instanceof BrowserPolicyError) { writeJson(res, 400, { error: error.code, message: error.message, ...error.detail }); return; }
       const message = error instanceof Error ? error.message : "browser_request_failed";
       writeJson(res, 500, { error: message.startsWith("browser_") ? message : "browser_request_failed" });
     };
+    // 전역 id 는 Objective 로 해석하지 않는다. 문맥별 별칭도 모두 같은 브라우저를 연다.
+    const global = requestedId === GLOBAL_BROWSER_OWNER_ID;
+    const requested = global ? null : objectiveRecords.get(requestedId);
+    const rootId = requested ? deps.browserOwnerOf?.(requested.id) ?? requested.id : null;
+    const objectiveRecord = rootId ? objectiveRecords.get(rootId) : null;
+    const sessionOwner = !requested && !global && browserMcp.isSessionOwner?.(requestedId) === true;
+    const nativeWrite = isNativeBrowserWrite(req);
+    const remoteControl = isRemoteBrowserControl(req);
+    const remoteFullMobile = !nativeWrite && !remoteControl && isRemoteFullMobile(req);
+    if (action === "preview-frame") {
+      if (!nativeWrite && !remoteFullMobile) { writeJson(res, 403, { error: "browser_viewer_read_only" }); return true; }
+      if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+      if (!sessionOwner || !commodoreOfBrowserSpace(requestedId)) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
+      if (!browserService.available()) { writeJson(res, 409, { error: "browser_unavailable", ...browserService.availability() }); return true; }
+      if (!isSameOriginConsoleRead(req)) { writeJson(res, 403, { error: "forbidden" }); return true; }
+      const params = readUrl(req).searchParams;
+      const controller = new AbortController();
+      const onClose = () => controller.abort();
+      res.once("close", onClose);
+      try {
+        const frame = await browserService.chatFrame(requestedId, params.get("participantId") ?? "", params.get("tabId") ?? "", controller.signal);
+        if (res.destroyed) return true;
+        if (!frame) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
+        res.writeHead(200, withSecurityHeaders({ "Content-Type": "image/jpeg", "Content-Length": String(frame.length), "Cache-Control": "no-store", [DESKTOP_BROWSER_FRAME_SEQ_HEADER]: String(Date.now()) }));
+        res.end(frame);
+      } catch (error) { if (!res.destroyed) fail(error); }
+      finally { res.off("close", onClose); }
+      return true;
+    }
+    if (!global && !objectiveRecord && !sessionOwner) { writeJson(res, 404, { error: "objectiveRecord_not_found" }); return true; }
+    const objectiveId = BROWSER_GLOBAL_ID;
+    // 사람이 보고 있는 스페이스는 셸이 안다 — 표시 탭이 없을 때의 새 탭·뷰포트 요청에 실어 보낸다.
+    const spaceId = (body: Record<string, unknown>): string | undefined => typeof body.spaceId === "string" && body.spaceId && body.spaceId.length <= 256 ? body.spaceId : undefined;
+    // 상태는 쓸 수 없을 때도 답한다 — 패널이 왜 닫혀 있는지 그 답으로 듣는다.
+    const canWrite = admitsBrowserWrite(nativeWrite, remoteControl, action);
+    const mobileControlExtendOnly = !canWrite && global && req.method === "POST" && action === "control" && remoteFullMobile;
+    if (!isHumanRead(req.method ?? "GET", pathname, action) && !canWrite && !mobileControlExtendOnly) { writeJson(res, 403, { error: "browser_viewer_read_only" }); return true; }
+    if (!mobileControlExtendOnly && action !== "state" && action !== "surface" && !browserService.available()) { writeJson(res, 409, { error: "browser_unavailable", ...browserService.availability() }); return true; }
     if (req.method === "GET" && action === "state") {
       // 뒤따르는 변화는 Objective 스트림의 browser:state 로 간다 — 이 답은 그 스트림에 붙는 화면의 출발점이다.
       writeJson(res, 200, withSurface(req, browserService.state(objectiveId)));
@@ -259,22 +289,6 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       if (!icon) { writeJson(res, 404, { error: "not_found" }); return true; }
       res.writeHead(200, { ...withSecurityHeaders({ "Content-Type": icon.type, "Cache-Control": "no-store", "Content-Length": String(icon.body.byteLength) }), "Content-Security-Policy": "default-src 'none'; sandbox" });
       res.end(icon.body);
-      return true;
-    }
-    if (req.method === "GET" && action === "preview-frame") {
-      if (!isSameOriginConsoleRead(req)) { writeJson(res, 403, { error: "forbidden" }); return true; }
-      const params = readUrl(req).searchParams;
-      const controller = new AbortController();
-      const onClose = () => controller.abort();
-      res.once("close", onClose);
-      try {
-        const frame = await browserService.chatFrame(requestedId, params.get("participantId") ?? "", params.get("tabId") ?? "", controller.signal);
-        if (res.destroyed) return true;
-        if (!frame) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
-        res.writeHead(200, withSecurityHeaders({ "Content-Type": "image/jpeg", "Content-Length": String(frame.length), "Cache-Control": "no-store", [DESKTOP_BROWSER_FRAME_SEQ_HEADER]: String(Date.now()) }));
-        res.end(frame);
-      } catch (error) { if (!res.destroyed) fail(error); }
-      finally { res.off("close", onClose); }
       return true;
     }
     if (req.method === "GET" && action === "screenshot") {
@@ -294,6 +308,10 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
     const body = await readJsonBody<Record<string, unknown>>(req, action === "file-chooser" ? BROWSER_FILE_UPLOAD_MAX_BYTES : undefined);
     if (!body) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+    if (mobileControlExtendOnly) {
+      if (body.action !== "extend") { writeJson(res, 403, { error: "browser_viewer_read_only" }); return true; }
+      if (!browserService.available()) { writeJson(res, 409, { error: "browser_unavailable", ...browserService.availability() }); return true; }
+    }
     try {
       if (action === "history") {
         if (typeof body.query !== "string" || body.query.length > 2048) { writeJson(res, 400, { error: "invalid_request" }); return true; }
