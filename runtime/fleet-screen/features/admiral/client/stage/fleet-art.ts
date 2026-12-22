@@ -15,18 +15,7 @@ export const FLEET_SHIP_H = 520;
 /** 흘수선(수면 위치, 0..FLEET_SHIP_H). */
 export const FLEET_SHIP_WL = 446;
 
-export const FLEET_SHIP_CLASS = {
-  battleship: 0,
-  cruiser: 1,
-  destroyer: 2,
-  carrier: 3,
-  picket: 4,
-  transport: 5,
-} as const;
-
-export type FleetShipClass = keyof typeof FLEET_SHIP_CLASS;
-
-export const FLEET_SHIP_CLASS_COUNT = 6;
+const FLEET_SHIP_CLASS_COUNT = 6;
 
 /** 함종별 예포 포구 좌표([가로 비율 0..1, 원본 세로 px]). */
 export const FLEET_GUN_ORIGINS: readonly (readonly [number, number])[] = [

@@ -319,6 +319,7 @@ export function AdmiralStage({
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
   const [journalOpen, setJournalOpen] = useState(false);
   const [closePlanArmed, setClosePlanArmed] = useState(false);
+  const [launchRejectedTick, setLaunchRejectedTick] = useState(0);
   const [narrowSpeakerKey, setNarrowSpeakerKey] = useState<string | null>(null);
   const [dockHeight, setDockHeight] = useState(140);
   const [lampsLit, setLampsLit] = useState(skipEntry ? 5 : 0);
@@ -470,6 +471,8 @@ export function AdmiralStage({
     leaving: new Set<ShipRuntime>(),
     ghosts: [] as HarborShipDraw[],
     formation: null as ReadonlyMap<string, { x: number; y: number; w: number; far: number }> | null,
+    formationPhase: null as "form" | "go" | null,
+    formationShips: null as readonly AdmiralPlanShip[] | null,
     light: { dawn: initialDawn, dawnTo: initialDawn, blaze: 0, blazeTo: 0, lift: -70, liftTo: -70, flash: 0, dim: 0, dimTo: 0, rush: 0, rushTo: 0, scroll: 0 },
     search: 0,
     searchTo: 0,
@@ -524,13 +527,16 @@ export function AdmiralStage({
   simRef.current.lampsTarget = lampsLit;
 
   // plan 변경 시 함대 런타임 동기화 — 입장 행진 중(entering)에는 배를 먼저 세우지 않고 제독이 자리에 선 뒤(talk) 입항시킨다.
+  // 출항 연출 중(launching / formation)에는 위임 상태 갱신이나 창 크기 변경으로 effect가 다시 돌아도
+  // 배의 자리·줄·크기·밝기·목록을 건드리지 않는다(기함 jump 페이드 방지).
   useEffect(() => {
     const sim = simRef.current;
+    if (sim.launching || sim.formation || phase === "launching") {
+      return;
+    }
     if (phase === "entering") {
-      if (!sim.launching) {
-        sim.light.dawnTo = dawnOverride ?? 0;
-        sim.light.blazeTo = 0;
-      }
+      sim.light.dawnTo = dawnOverride ?? 0;
+      sim.light.blazeTo = 0;
       return;
     }
     const calm = isReducedMotionPreferred();
@@ -598,11 +604,9 @@ export function AdmiralStage({
       }
     }
     const nextDawn = dawnOverride ?? computeStageMomentum(plan, talkCount) * 0.84;
-    if (!sim.launching) {
-      sim.light.dawnTo = Math.min(1, nextDawn);
-      sim.light.blazeTo = nextDawn > 1 ? 1 : 0;
-    }
-  }, [crewById, dawnOverride, layout.spots, phase, plan, skipEntry, talkCount]);
+    sim.light.dawnTo = Math.min(1, nextDawn);
+    sim.light.blazeTo = nextDawn > 1 ? 1 : 0;
+  }, [crewById, dawnOverride, launchRejectedTick, layout.spots, phase, plan, skipEntry, talkCount]);
 
   // 입력·전송 펄스를 계기 링에 전달
   useEffect(() => {
@@ -850,7 +854,11 @@ export function AdmiralStage({
         const accepted = await onLaunch();
         if (!accepted) {
           sim.launching = false;
+          sim.formation = null;
+          sim.formationPhase = null;
+          sim.formationShips = null;
           setPose("stand", "front");
+          setLaunchRejectedTick((n) => n + 1);
           return;
         }
       }
@@ -925,6 +933,8 @@ export function AdmiralStage({
 
       // 3. 외해 출항 대형 + 제독 선두함 승선 + 3연발 예포
       sim.quayTo = 1;
+      sim.formationPhase = "form";
+      sim.formationShips = plan.ships;
       const form = computeSailFormation(plan.ships, sim.geom.width, sim.geom.height, sim.geom.narrow, "form");
       sim.formation = form;
       for (const [id, target] of form) {
@@ -966,7 +976,8 @@ export function AdmiralStage({
 
       // 4. 수평선 너머로 출항 → 밝은 밀물로 대화 복귀
       setHeadline(null);
-      sim.formation = computeSailFormation(plan.ships, sim.geom.width, sim.geom.height, sim.geom.narrow, "go");
+      sim.formationPhase = "go";
+      sim.formation = computeSailFormation(sim.formationShips ?? plan.ships, sim.geom.width, sim.geom.height, sim.geom.narrow, "go");
       await beat(1700);
       audioRef.current.play("tide");
       await flood(1, 1.4, 1);
@@ -1020,6 +1031,20 @@ export function AdmiralStage({
         sim.star.x = sim.star.tx = g.homeX;
         sim.star.y = g.feet;
       }
+      if (sim.formation && sim.formationPhase && sim.formationShips) {
+        const resizedForm = computeSailFormation(sim.formationShips, w, h, g.narrow, sim.formationPhase);
+        sim.formation = resizedForm;
+        for (const [id, target] of resizedForm) {
+          const rec = sim.ships.get(id);
+          if (rec) {
+            rec.tx = target.x;
+            rec.ty = target.y;
+            rec.tw = target.w;
+            rec.far = target.far;
+            rec.jump = null;
+          }
+        }
+      }
       setGeom(g);
       const d = Math.min(window.devicePixelRatio || 1, 1.5);
       fxCanvas.width = Math.round(w * d);
@@ -1039,7 +1064,8 @@ export function AdmiralStage({
       rafId = requestAnimationFrame(frame);
       if (document.hidden) return;
       const t = ms / 1000;
-      const dt = Math.min(0.05, sim.lastT ? t - sim.lastT : 0.016);
+      const rawDt = sim.lastT ? Math.max(0, t - sim.lastT) : 0.016;
+      const dt = Math.min(0.05, rawDt);
       sim.lastT = t;
 
       const calm = isReducedMotionPreferred();
@@ -1056,9 +1082,11 @@ export function AdmiralStage({
         scene.size(G.width, G.height, Math.min(window.devicePixelRatio || 1, sim.quality));
       }
 
-      // 개시 단추 길게 누르기 진행
+      // 개시 단추 길게 누르기 진행: 저프레임 환경에서도 1.45초 안팎에 차도록 누르고 있는 동안만
+      // 실제 경과 시간을 쓰되, 잠깐 멈췄다 돌아올 때 저절로 떠나지 않게 한 번에 0.25초까지만 채운다.
       if (sim.holding || sim.held > 0) {
-        sim.held = clamp(sim.held + (sim.holding ? dt / 1.45 : -dt * 1.6), 0, 1);
+        const holdDt = Math.min(0.25, rawDt);
+        sim.held = clamp(sim.held + (sim.holding ? holdDt / 1.45 : -dt * 1.6), 0, 1);
         const btn = sailBtnRef.current;
         if (btn) btn.style.setProperty("--admiral-stage-hold", String(sim.held));
         setSailHot(sim.held > 0.55);
@@ -1247,9 +1275,9 @@ export function AdmiralStage({
       if (!sim.launching) {
         resolvedMateBubblesRef.current.forEach((b, slotIdx) => {
           if (!b.crewId) return;
-          const mx = G.narrow ? G.width - 42 : slotIdx ? G.width - 216 : G.width - 92;
-          const my = G.narrow ? G.feet - 98 - slotIdx * 92 : slotIdx ? G.feet - 8 : G.feet;
-          const ms = G.narrow ? 0.74 : slotIdx ? 1.12 : 1.62;
+          const mx = G.narrow ? G.width - 42 - slotIdx * 62 : slotIdx ? G.width - 216 : G.width - 92;
+          const my = G.narrow ? G.feet - slotIdx * 4 : slotIdx ? G.feet - 8 : G.feet;
+          const ms = G.narrow ? (slotIdx ? 0.68 : 0.74) : slotIdx ? 1.12 : 1.62;
           spots.push([mx, my - 4, slotIdx ? 0.7 : 1, (118 * ms) / 1.62]);
         });
       }
@@ -1662,9 +1690,9 @@ export function AdmiralStage({
         {resolvedMateBubbles.map((b, slotIdx) => {
           if (!b.crewId) return null;
           const crew = crewById.get(b.crewId) ?? fallbackCrew(b.crewId);
-          const x = geom.narrow ? geom.width - 42 : slotIdx ? geom.width - 216 : geom.width - 92;
-          const y = geom.narrow ? geom.feet - 98 - slotIdx * 92 : slotIdx ? geom.feet - 8 : geom.feet;
-          const scale = geom.narrow ? 0.74 : slotIdx ? 1.12 : 1.62;
+          const x = geom.narrow ? geom.width - 42 - slotIdx * 62 : slotIdx ? geom.width - 216 : geom.width - 92;
+          const y = geom.narrow ? geom.feet - slotIdx * 4 : slotIdx ? geom.feet - 8 : geom.feet;
+          const scale = geom.narrow ? (slotIdx ? 0.68 : 0.74) : slotIdx ? 1.12 : 1.62;
           const mState: MongleState = b.streaming ? "running" : "idle";
           const mAct: MongleActivity | null = b.streaming ? "think" : null;
           return (
@@ -1780,10 +1808,16 @@ export function AdmiralStage({
       {phase === "talk" ? (
       <div className={`admiral-stage-talk${geom.narrow ? " is-narrow" : ""}`} aria-live="polite">
         {geom.narrow ? (
-          narrowSpeakers.length > 0 ? (
+          narrowSpeakers.length > 0 ? (() => {
+            const narrowTrayBottom = Math.max(dockHeight + 8, 80);
+            const narrowTrayMaxHeight = Math.max(116, Math.round(geom.height - narrowTrayBottom - (geom.feet + 6)));
+            return (
             <div
               className="admiral-stage-narrow-tray"
-              style={{ bottom: `${Math.max(dockHeight + 10, 120)}px` }}
+              style={{
+                bottom: `${narrowTrayBottom}px`,
+                "--admiral-stage-narrow-max-h": `${narrowTrayMaxHeight}px`,
+              } as CSSProperties}
             >
               {narrowSpeakers.length > 1 ? (
                 <div className="admiral-stage-narrow-tabs" role="tablist" aria-label={stageText(language, "stageAria")}>
@@ -1870,7 +1904,8 @@ export function AdmiralStage({
                 );
               })()}
             </div>
-          ) : null
+            );
+          })() : null
         ) : (
         <>
         {hasStarCard ? (
@@ -2385,6 +2420,3 @@ export function AdmiralStage({
     </section>
   );
 }
-
-/** 무대 위 및 전권 위임 입력창 둘레에 얹히는 계기 눈금/금줄 컴포넌트. */
-export { AdmiralStageLaunchButton } from "./admiral-stage-launch-button.js";
