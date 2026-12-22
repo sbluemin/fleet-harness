@@ -4,6 +4,34 @@ import XCTest
 
 @MainActor
 final class AttentionSessionBridgeTests: XCTestCase {
+  func testHomeOpensApprovalPanelForSingleComputerRequestBeforeUsageSnapshot() async {
+    let client = FakeBridgeTransportClient()
+    let handle = Self.makeSessionHandle(client: client, accessGrade: .full)
+    let bridge = ConsoleAttentionHubBridge(session: handle, now: { 1_000 })
+    defer { bridge.detach() }
+    let owner = CommodoreSummary(commodoreId: "cmd-1", alias: nil, label: "Owner", theaters: [], active: true,
+      run: CommodoreRunStatus(phase: "idle", step: nil, reason: nil, nextWakeAt: nil), last: nil)
+    let board = MobileHomeActiveObjective(id: "obj-1", commodoreId: owner.id, commodoreName: owner.displayName,
+      title: "Deploy", tone: .awaiting, progress: nil, activityAt: 1, waitingParticipant: "obj-1")
+    bridge.store.updateAttentionObjectives([board.id: owner.id])
+    client.setResponse(for: .approvalsList, status: 200, json: [
+      "requests": [[
+        "id": "req-1", "type": "computer.use", "retention": "memory", "status": "pending", "expiresAt": 5_000,
+        "payload": ["objectiveId": board.id, "tools": ["click"], "requestedBy": ["agent-1"]],
+      ]],
+    ])
+    _ = await bridge.store.refreshApprovals()
+    let projection = AttentionProjection(items: bridge.store.items, objectives: [board],
+      commodores: [owner], now: 1_000, english: true)
+    XCTAssertEqual(projection.rows.map(\.id), ["approval:req-1"])
+    XCTAssertEqual(projection.selections.map(\.request.id), ["req-1"])
+    let home = MobileHomeStateStore()
+    home.openHomeAttention(rows: projection.rows)
+    XCTAssertTrue(home.isApprovalPanelOpen)
+    XCTAssertFalse(home.isAttentionListOpen)
+    XCTAssertEqual(home.activeTab, .home)
+  }
+
   // MARK: - 1. Single Hub Events, Late Objective Owners, Initial Roster Owners, approvalsReady & Reconnect
 
   func testHubBridgePreservesEarlyComputerAndDescriptionSyncsRosterOwnersAndReconcilesOnReconnect() async throws {

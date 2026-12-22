@@ -32,41 +32,39 @@ struct AttentionFeed {
 
   /// Pass an owner only on the sessions screen. Home and More share the entire result.
   func rows(ownerId: String? = nil, now: Int64, english: Bool) -> [AttentionRow] {
-    var deadlines: [String: (owner: String, time: Int64)] = [:]
-    for request in uses {
-      guard case let .computer(id, _, _, end) = request.payload, end > now else { continue }
-      if deadlines[id].map({ $0.time > end }) ?? true { deadlines[id] = (request.ownerId, end) }
-    }
+    let computer = AttentionStrings(isKorean: !english).computerTitle
+    let review = english ? "Review approvals" : "승인 목록 보기"
     var seen: Set<String> = []
     var urgent: [AttentionRow] = []
-    var waiting: [AttentionRow] = []
-    let computer = english ? "Computer use" : "컴퓨터 사용 요청"
+    var objectivesWithComputerRequests: Set<String> = []
+    let byId = Dictionary(objectives.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+    // Either snapshot can arrive first. Each request opens the panel, even if its session also waits.
+    for request in approvals + uses where ownerId == nil || request.ownerId == ownerId {
+      guard case let .computer(id, _, _, end) = request.payload, end > now else { continue }
+      let key = "approval:\(request.id)"
+      guard seen.insert(key).inserted else { continue }
+      var title: String?
+      if let objective = byId[id], objective.ownerId == request.ownerId {
+        objectivesWithComputerRequests.insert(id)
+        if !objective.title.isEmpty { title = objective.title }
+      }
+      urgent.append(AttentionRow(id: key, title: title ?? computer, detail: title == nil ? review : computer,
+        expiresAt: end, destination: .approvals, approvalOwnerId: request.ownerId))
+    }
+    var rows = urgent.sorted { ($0.expiresAt ?? 0) < ($1.expiresAt ?? 0) }
+    for request in approvals where ownerId == nil || request.ownerId == ownerId {
+      guard case .description = request.payload else { continue }
+      let key = "approval:\(request.id)"
+      guard seen.insert(key).inserted else { continue }
+      rows.append(AttentionRow(id: key, title: english ? "Commodore description change" : "사령관 설명 변경",
+        detail: review, expiresAt: nil, destination: .approvals, approvalOwnerId: request.ownerId))
+    }
     for item in objectives where ownerId == nil || item.ownerId == ownerId {
       let key = "op:\(item.id)"
-      guard seen.insert(key).inserted else { continue }
-      if let deadline = deadlines[item.id], deadline.owner == item.ownerId {
-        urgent.append(AttentionRow(id: key, title: item.title, detail: computer, expiresAt: deadline.time, destination: item.destination))
-      } else if item.wait != nil {
-        waiting.append(AttentionRow(id: key, title: item.title, detail: english ? "Waiting for input" : "입력 대기", expiresAt: nil, destination: item.destination))
-      }
-    }
-    var rows = urgent.sorted { ($0.expiresAt ?? 0) < ($1.expiresAt ?? 0) } + waiting
-    // The same request can open its objective and the global panel. These are not duplicate routes.
-    for request in approvals where ownerId == nil || ownerId == request.ownerId {
-      let key = "approval:\(request.id)"
-      let title: String
-      let expiresAt: Int64?
-      switch request.payload {
-      case let .computer(_, _, _, end) where end > now:
-        title = computer
-        expiresAt = end
-      case .description:
-        title = english ? "Commodore description change" : "사령관 설명 변경"
-        expiresAt = nil
-      default: continue
-      }
-      guard seen.insert(key).inserted else { continue }
-      rows.append(AttentionRow(id: key, title: title, detail: english ? "Review approvals" : "승인 목록 보기", expiresAt: expiresAt, destination: .approvals, approvalOwnerId: request.ownerId))
+      guard item.wait != nil, !objectivesWithComputerRequests.contains(item.id), seen.insert(key).inserted else { continue }
+      rows.append(AttentionRow(id: key, title: item.title, detail: english ? "Waiting for input" : "입력 대기",
+        expiresAt: nil, destination: item.destination))
     }
     for entry in entries where ownerId == nil || entry.ownerId == ownerId {
       let key = "plugin:\(entry.entryId):\(entry.itemId)"

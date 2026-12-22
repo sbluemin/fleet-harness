@@ -1454,7 +1454,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onOpenObjectives: { openAllObjectives() },
         onOpenObjective: { item in openObjectiveFromHome(item) },
         attentionRows: attentionStore != nil ? attentionProjection.rows : [],
-        onOpenAllAttention: { openAttentionListFromHome() },
+        onOpenAllAttention: { openHomeAttention() },
         taskForces: readyTaskForces,
         taskForceGeneration: taskForce.snapshot.generation,
         taskForcePhase: taskForce.snapshot.phase,
@@ -1739,7 +1739,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onOpenObjectives: { openAllObjectives() },
         onOpenObjective: { item in openObjectiveFromHome(item) },
         attentionRows: attentionStore != nil ? attentionProjection.rows : [],
-        onOpenAllAttention: { openAttentionListFromHome() },
+        onOpenAllAttention: { openHomeAttention() },
         taskForces: readyTaskForces,
         taskForceGeneration: taskForce.snapshot.generation,
         avatarBook: avatarBook,
@@ -2139,11 +2139,18 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   // MARK: - Attention Navigation, Banner & Approval Panel
 
-  private func openAttentionListFromHome() {
-    guard hasLiveAttention, scenePhase == .active else { return }
+  private func currentAttentionRows() -> [AttentionRow] {
+    guard hasLiveAttention, scenePhase == .active, let attentionStore else { return [] }
+    return AttentionProjection(items: attentionStore.items, objectives: loadedHomeObjectives,
+      commodores: commodores, now: Int64(Date().timeIntervalSince1970 * 1000), english: !AttentionStrings.current.isKorean).rows
+  }
+
+  private func openHomeAttention() {
+    let rows = currentAttentionRows()
+    guard !rows.isEmpty else { return }
     focusCoordinator.captureReturnTarget(.attentionSeeAll)
     withAnimation(objectivePushAnimation) {
-      store.openAttentionList(from: .home)
+      store.openHomeAttention(rows: rows)
     }
   }
 
@@ -2189,10 +2196,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   }
 
   private func handleAttentionRow(_ row: AttentionRow) {
-    guard hasLiveAttention, scenePhase == .active, let attentionStore else { return }
-    let current = AttentionProjection(items: attentionStore.items, objectives: loadedHomeObjectives,
-      commodores: commodores, now: Int64(Date().timeIntervalSince1970 * 1000), english: !AttentionStrings.current.isKorean)
-    guard current.rows.contains(row) else { return }
+    guard currentAttentionRows().contains(row) else { return }
     switch row.destination {
     case .approvals:
       openApprovalPanel()

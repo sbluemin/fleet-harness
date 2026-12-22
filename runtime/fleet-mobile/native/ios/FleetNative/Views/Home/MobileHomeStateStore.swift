@@ -134,6 +134,14 @@ final class MobileHomeStateStore {
     focusedQuestionAskId = nil
   }
 
+  func openHomeAttention(rows: [AttentionRow]) {
+    if rows.count == 1, let row = rows.first, row.destination == .approvals, row.expiresAt != nil {
+      openApprovalPanel()
+    } else {
+      openAttentionList(from: .home)
+    }
+  }
+
   /// Shared entry API for Home "See all" and More's attention adapter.
   func openAttentionList(from origin: MobileHomeTab?) {
     if isDrawerOpen { closeDrawer() }

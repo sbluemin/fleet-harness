@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class AttentionTests: XCTestCase {
-  func testHomeProjectsValidatedMemberAskAndReviewWithoutInventingAnApproval() {
+  func testHomeProjectsOneComputerApprovalAlongsideIndependentReviewAndAsk() {
     let scope = AttentionScope(consoleId: "local", accountKey: "person", sessionKey: "generation")
     let owner = CommodoreSummary(commodoreId: "owner", alias: nil, label: "Owner", theaters: [], active: true,
       run: CommodoreRunStatus(phase: "idle", step: nil, reason: nil, nextWakeAt: nil), last: nil)
@@ -17,13 +17,41 @@ final class AttentionTests: XCTestCase {
       phase: .ready, canSubmit: true) }
     let projection = AttentionProjection(items: items, objectives: [board.withWaitingSessions(["member"])],
       commodores: [owner], now: 1, english: true)
-    XCTAssertEqual(projection.rows.map(\.destination), [.commander(ownerId: owner.id, objectiveId: board.id), .approvals, .information(ownerId: owner.id, objectiveId: board.id),
-      .question(ownerId: owner.id, askId: ask.id)])
+    XCTAssertEqual(projection.rows.map(\.destination), [
+      .approvals, .information(ownerId: owner.id, objectiveId: board.id), .question(ownerId: owner.id, askId: ask.id)
+    ])
+    XCTAssertEqual(projection.rows(for: owner.id).first?.title, board.title)
+    XCTAssertEqual(projection.rows.first?.approvalOwnerId, owner.id)
     XCTAssertEqual(projection.cardState(items[1].selection).requesterNames["member"], "Designer")
-    let expired = AttentionProjection(items: items, objectives: [board], commodores: [owner], now: 50, english: true)
-    XCTAssertEqual(expired.rows.count, 2)
+    let expired = AttentionProjection(items: items, objectives: [board.withWaitingSessions(["member"])],
+      commodores: [owner], now: 50, english: true)
+    XCTAssertEqual(expired.rows.map(\.destination), [
+      .commander(ownerId: owner.id, objectiveId: board.id), .information(ownerId: owner.id, objectiveId: board.id),
+      .question(ownerId: owner.id, askId: ask.id)
+    ])
     XCTAssertTrue(expired.selections.isEmpty)
     XCTAssertTrue(AttentionProjection(items: items, objectives: [board], commodores: [], now: 1, english: true).rows.isEmpty)
+  }
+
+  func testComputerApprovalsFromEitherSourcePrecedeWaitOnlyObjectivesByExpiry() {
+    let objectives = ["obj-1", "obj-2", "obj-3"].map {
+      AttentionObjective(id: $0, ownerId: "cmd-1", title: $0, wait: .commander)
+    }
+    let approval = Self.makeComputerRequest(id: "later", expiresAt: 90)
+    let usage = Self.makeComputerRequest(id: "first", objectiveId: "obj-2", expiresAt: 30)
+    let shared = Self.makeComputerRequest(id: "middle", expiresAt: 60)
+    let feed = AttentionFeed(objectives: objectives, uses: [shared, usage], approvals: [approval, shared], entries: [])
+    let rows = feed.rows(now: 1, english: false)
+    XCTAssertEqual(rows.map(\.id), ["approval:first", "approval:middle", "approval:later", "op:obj-3"])
+    XCTAssertEqual(rows.map(\.expiresAt), [30, 60, 90, nil])
+    XCTAssertEqual(rows.map(\.destination), [
+      .approvals, .approvals, .approvals, .commander(ownerId: "cmd-1", objectiveId: "obj-3")
+    ])
+    XCTAssertTrue(feed.rows(ownerId: "cmd-2", now: 1, english: false).isEmpty)
+    let home = MobileHomeStateStore()
+    home.openHomeAttention(rows: rows)
+    XCTAssertTrue(home.isAttentionListOpen)
+    XCTAssertFalse(home.isApprovalPanelOpen)
   }
 
   // MARK: - 1. Cross-Window Lock & Distinct Request Isolation
