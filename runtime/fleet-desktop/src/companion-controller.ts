@@ -66,6 +66,8 @@ const MACOS_OVERLAY_POINTER_IDLE_2_AFTER_MS = 5_000;
 const SUMMON_FALLBACK_TIMEOUT_MS = 600;
 const FRONTMOST_CAPTURE_GUARD_MS = 250;
 const WINDOWS_FULLSCREEN_POLL_MS = 1_800;
+/** 전체 화면으로 드나드는 연출이 끝난 뒤의 창 배치를 한 번 더 확인한다. */
+const MACOS_FULLSCREEN_SETTLE_MS = 700;
 
 export interface CompanionGlobalShortcutAdapter {
   register(accelerator: string, callback: () => void): boolean;
@@ -177,6 +179,8 @@ export interface CompanionControllerDeps {
   readonly frontmostCaptureTimeoutMs?: number;
   /** Windows: 현재 전면 외부 앱이 전체화면(영상·게임·브라우저 F11·프레젠테이션) 상태인지 조회한다. */
   readonly detectWindowsFullScreenApp?: () => boolean | Promise<boolean>;
+  /** macOS: 이 작업 영역의 모니터가 전체 화면 앱을 보이고 있는지 한 번 확인한다. 알 수 없으면 `null`이다. */
+  readonly detectMacFullScreenSpace?: (workArea: CompanionWorkArea) => Promise<boolean | null>;
   /** Windows: 전체화면 감지 백그라운드 헬퍼를 즉시 정리한다. */
   readonly stopWindowsFullScreenDetector?: () => void;
   /** Windows 전체화면 감지 폴링 주기(ms). 기본 1800ms. */
@@ -615,9 +619,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   let lastDisplaysSignature = JSON.stringify(listDisplaysInternal());
 
-  const shouldMonitorWindowsFullScreen = (): boolean =>
-    platform === "win32"
-    && enabled
+  const mayHideOnFullScreen = (): boolean =>
+    enabled
     && sessionActive
     && !snoozed
     && !powerPaused
@@ -625,8 +628,42 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     && !disposed
     && behaviorPreferences.hideOnFullScreen
     && overlayWindow !== null
-    && !overlayWindow.isDestroyed()
-    && deps.detectWindowsFullScreenApp !== undefined;
+    && !overlayWindow.isDestroyed();
+
+  const shouldMonitorWindowsFullScreen = (): boolean =>
+    platform === "win32" && deps.detectWindowsFullScreenApp !== undefined && mayHideOnFullScreen();
+
+  const hideOverlayForFullScreen = (): void => {
+    if (hiddenByFullScreen) return;
+    hiddenByFullScreen = true;
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      try {
+        overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+      } catch {
+        // 무시
+      }
+      try {
+        overlayWindow.hide();
+      } catch {
+        // 무시
+      }
+    }
+    overlayVisible = false;
+    overlayPassthrough = true;
+    clearOverlayHover();
+    emitStateChanged();
+  };
+
+  const showOverlayAfterFullScreen = (): void => {
+    if (!hiddenByFullScreen) return;
+    hiddenByFullScreen = false;
+    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+    applyOverlayPassthrough(true, true);
+    overlayWindow.showInactive();
+    overlayVisible = true;
+    startOverlayPointerSync();
+    emitStateChanged();
+  };
 
   const stopFullScreenMonitor = (restoreIfHidden = false): void => {
     fullScreenMonitorGeneration += 1;
@@ -640,24 +677,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     } catch {
       // 무시
     }
-    if (restoreIfHidden && hiddenByFullScreen) {
-      hiddenByFullScreen = false;
-      if (
-        enabled
-        && sessionActive
-        && !snoozed
-        && !powerPaused
-        && !quitting
-        && !disposed
-        && overlayWindow !== null
-        && !overlayWindow.isDestroyed()
-      ) {
-        applyOverlayPassthrough(true, true);
-        overlayWindow.showInactive();
-        overlayVisible = true;
-        emitStateChanged();
-      }
-    } else if (!restoreIfHidden) {
+    if (restoreIfHidden && enabled && sessionActive && !snoozed && !powerPaused && !quitting && !disposed) {
+      showOverlayAfterFullScreen();
+    } else {
       hiddenByFullScreen = false;
     }
   };
@@ -693,35 +715,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       .then((isFullScreen) => {
         if (gen !== fullScreenMonitorGeneration || !shouldMonitorWindowsFullScreen()) return;
         // 사람이 앞에 띄운 채팅과 함께 있으면 전체 화면에서도 제독을 숨기지 않는다.
-        if (isFullScreen === true && !(chatOpen && !chatBehind)) {
-          if (!hiddenByFullScreen) {
-            hiddenByFullScreen = true;
-            if (overlayWindow && !overlayWindow.isDestroyed()) {
-              try {
-                overlayWindow.setIgnoreMouseEvents(true, { forward: true });
-              } catch {
-                // 무시
-              }
-              try {
-                overlayWindow.hide();
-              } catch {
-                // 무시
-              }
-            }
-            overlayVisible = false;
-            overlayPassthrough = true;
-            clearOverlayHover();
-            emitStateChanged();
-          }
-        } else if (isFullScreen !== true && hiddenByFullScreen) {
-          hiddenByFullScreen = false;
-          if (overlayWindow && !overlayWindow.isDestroyed()) {
-            applyOverlayPassthrough(true, true);
-            overlayWindow.showInactive();
-            overlayVisible = true;
-            emitStateChanged();
-          }
-        }
+        if (isFullScreen !== true) showOverlayAfterFullScreen();
+        else if (!chatOpen || chatBehind) hideOverlayForFullScreen();
       })
       .catch(() => undefined)
       .finally(() => {
@@ -734,7 +729,38 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       });
   };
 
-  const syncWindowsFullScreenMonitor = (): void => {
+  /**
+   * macOS 패널은 Electron이 전체 화면 위 표시를 늘 켜 두어 창 설정으로는 숨길 수 없다.
+   * Space나 모니터가 바뀔 때만 제독이 있는 모니터를 확인해 창을 숨긴다. 알 수 없으면 그대로 둔다.
+   */
+  const checkMacFullScreen = (): void => {
+    const detect = deps.detectMacFullScreenSpace;
+    if (!detect || !mayHideOnFullScreen()) {
+      stopFullScreenMonitor(true);
+      return;
+    }
+    fullScreenMonitorGeneration += 1;
+    const gen = fullScreenMonitorGeneration;
+    const probe = (): void => {
+      void detect(workArea).then((isFullScreen) => {
+        if (gen !== fullScreenMonitorGeneration || !mayHideOnFullScreen()) return;
+        if (isFullScreen === true) hideOverlayForFullScreen();
+        else if (isFullScreen === false) showOverlayAfterFullScreen();
+      }).catch(() => undefined);
+    };
+    if (fullScreenPollTimer !== null) clearTimeout(fullScreenPollTimer);
+    fullScreenPollTimer = setTimeout(() => {
+      fullScreenPollTimer = null;
+      probe();
+    }, MACOS_FULLSCREEN_SETTLE_MS);
+    probe();
+  };
+
+  const syncFullScreenMonitor = (): void => {
+    if (platform === "darwin") {
+      checkMacFullScreen();
+      return;
+    }
     if (platform !== "win32") return;
     if (!shouldMonitorWindowsFullScreen()) {
       stopFullScreenMonitor(true);
@@ -742,21 +768,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     if (!fullScreenCheckInFlight && fullScreenPollTimer === null) {
       runWindowsFullScreenCheck();
-    }
-  };
-
-  const applyWindowFullScreenVisibility = (): void => {
-    if (platform === "win32") {
-      syncWindowsFullScreenMonitor();
-      return;
-    }
-    if (platform !== "darwin") return;
-    const visibleOnFullScreen = !behaviorPreferences.hideOnFullScreen;
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.setVisibleOnAllWorkspaces?.(true, {
-        visibleOnFullScreen,
-        skipTransformProcessType: true,
-      });
     }
   };
 
@@ -1027,6 +1038,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const current = chatWindow.getBounds();
       setChatBounds(fitCompanionBounds(workAreaAround(current), current));
     }
+    if (platform === "darwin" && (changed || displaysListChanged)) syncFullScreenMonitor();
     if (displaysListChanged) {
       emitStateChanged();
     } else {
@@ -1048,6 +1060,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     unsubscribeActiveSpace = deps.subscribeActiveSpace?.(() => {
       spaceChangedAt = now();
       if (chatBehind) tuckPlanningAway();
+      syncFullScreenMonitor();
     }) ?? null;
   };
 
@@ -1127,7 +1140,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     ensureDisplaySubscription();
 
     if (overlayWindow && !overlayWindow.isDestroyed()) {
-      applyWindowFullScreenVisibility();
       overlayWindow.setBounds({
         x: workArea.x,
         y: workArea.y,
@@ -1140,7 +1152,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         overlayVisible = true;
         startOverlayPointerSync();
       }
-      syncWindowsFullScreenMonitor();
+      syncFullScreenMonitor();
       return;
     }
 
@@ -1160,7 +1172,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       : null;
 
     created.setAlwaysOnTop(true, "floating");
-    applyWindowFullScreenVisibility();
+    if (platform === "darwin") {
+      // 프로세스 종류를 바꾸면 Dock 아이콘이 사라지므로 그대로 둔다.
+      created.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    }
     created.setBounds({
       x: workArea.x,
       y: workArea.y,
@@ -1218,6 +1233,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       deps.log?.(`companion overlay load failed: ${error instanceof Error ? error.message : String(error)}`);
     });
     created.showInactive();
+    syncFullScreenMonitor();
   };
 
   const restoreCapturedFrontmostApp = (): void => {
@@ -1683,7 +1699,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         savePrefs();
       }
       if (hideOnFullScreenChanged) {
-        applyWindowFullScreenVisibility();
+        syncFullScreenMonitor();
       }
       const nextEffective = effectivePreferences();
       const nextBatteryStillActive = isBatteryStillActive();
@@ -2102,7 +2118,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           overlayVisible = true;
         }
         startOverlayPointerSync();
-        syncWindowsFullScreenMonitor();
+        syncFullScreenMonitor();
       }
       deps.getBridge()?.emit("companion.powerPaused", { paused: powerPaused });
       emitStateChanged();

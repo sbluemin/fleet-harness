@@ -49,6 +49,7 @@ import {
 } from "../src/screen-bridge.js";
 import { createShellUpdater } from "../src/shell-update.js";
 import { createDesktopLifecycle } from "../src/app-lifecycle.js";
+import { isMacFullScreenSpace, type MacWindowRow } from "../src/macos-fullscreen.js";
 import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow, resolveCompanionChatBackgroundColor } from "../src/window-policy.js";
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import { configureTray } from "../src/tray.js";
@@ -401,7 +402,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
 
     const overlay = overlays[0]!;
     expect(overlay.loadedUrls).toEqual([DESKTOP_COMPANION_OVERLAY_URL]);
-    expect(overlay.workspacesCalls).toEqual([{ visible: true, options: { visibleOnFullScreen: false, skipTransformProcessType: true } }]);
+    expect(overlay.workspacesCalls).toEqual([{ visible: true, options: { visibleOnFullScreen: true, skipTransformProcessType: true } }]);
     expect(overlay.ignoreCalls).toEqual([{ ignore: true, forward: true }]);
 
     // Initial bootstrap read BEFORE did-finish-load already reports overlayVisible: true (no race).
@@ -704,6 +705,85 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(bounds.y).toBeGreaterThanOrEqual(small.y);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(small.x + small.width);
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(small.y + small.height);
+  });
+
+  it("hides the macOS Admiral only on the display showing a full-screen app, and brings it back when that ends", async () => {
+    const left = { x: 0, y: 0, width: 1440, height: 900 };
+    const right = { x: 1440, y: 0, width: 1920, height: 1080 };
+    const desktop = (d: typeof left): MacWindowRow[] => [[24, d.x, d.y, d.width, 30], [-2147483603, d.x, d.y, d.width, d.height]];
+    const app = (d: typeof left, top = 0, share = 1): MacWindowRow => [0, d.x, d.y + top, d.width * share, d.height - top];
+    // A window that fills the screen is not a full-screen app, even with the menu bar set to hide.
+    expect(isMacFullScreenSpace([...desktop(left), app(left, 30)], left)).toBe(false);
+    expect(isMacFullScreenSpace([desktop(left)[1]!, app(left)], left)).toBe(false);
+    // Full screen, a split view, and a display with a camera housing.
+    expect(isMacFullScreenSpace([app(left)], left)).toBe(true);
+    expect(isMacFullScreenSpace([app(left, 0, 0.5)], left)).toBe(true);
+    expect(isMacFullScreenSpace([app(left, 38)], left)).toBe(true);
+    // Each display answers for itself, and an empty one keeps the Admiral.
+    expect(isMacFullScreenSpace([app(right), ...desktop(left), app(left, 30)], left)).toBe(false);
+    expect(isMacFullScreenSpace([app(right), ...desktop(left)], right)).toBe(true);
+    expect(isMacFullScreenSpace([app(right)], left)).toBe(false);
+
+    vi.useFakeTimers();
+    try {
+      let answer: boolean | null = false;
+      let changeSpace = (): void => {};
+      const detect = vi.fn(async () => answer);
+      const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+      const controller = createCompanionController({
+        platform: "darwin",
+        store: createInMemoryCompanionStore({ enabled: true }),
+        initialLocale: "ko",
+        initialTheme: "dark",
+        initialHomeConnectionId: "home",
+        displays: createFakeDisplays(workArea).source,
+        subscribeActiveSpace: (listener) => { changeSpace = listener; return () => undefined; },
+        detectMacFullScreenSpace: detect,
+        createOverlayWindow: (area) => {
+          const fake = createFakeOverlayWindow(area);
+          overlays.push(fake);
+          return fake.win;
+        },
+        createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+        hideMainWindow: vi.fn(),
+        showMainWindow: vi.fn(),
+        getBridge: () => null,
+      });
+      controller.setPreferences({ hideOnFullScreen: true });
+      controller.enter();
+      const moveTo = async (next: boolean | null) => {
+        answer = next;
+        changeSpace();
+        await vi.advanceTimersByTimeAsync(0);
+        return [overlays[0]!.win.isVisible(), controller.getState().overlayVisible];
+      };
+      expect(await moveTo(false)).toEqual([true, true]);
+      expect(await moveTo(true)).toEqual([false, false]);
+      // The shortcut still opens the chat there, without bringing the Admiral out.
+      controller.openChat({ connectionId: "home" });
+      expect(controller.getState()).toMatchObject({ chatOpen: true, chatInFront: true, overlayVisible: false });
+      controller.closeChat();
+      // An unreadable answer changes nothing.
+      expect(await moveTo(null)).toEqual([false, false]);
+      expect(await moveTo(false)).toEqual([true, true]);
+
+      // The layout can still be moving when the Space changes, so it is read once more and then left alone.
+      await vi.advanceTimersByTimeAsync(5_000);
+      detect.mockClear();
+      changeSpace();
+      answer = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(detect).toHaveBeenCalledTimes(2);
+      expect(controller.getState().overlayVisible).toBe(false);
+      controller.setPreferences({ hideOnFullScreen: false });
+      expect(overlays[0]!.win.isVisible()).toBe(true);
+      expect(await moveTo(true)).toEqual([true, true]);
+
+      expect(overlays[0]!.workspacesCalls.every(({ options }) => (options as { skipTransformProcessType?: boolean }).skipTransformProcessType === true)).toBe(true);
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("widens only while planning, never closes a plan by accident, and always returns to the original chat", async () => {
@@ -1987,12 +2067,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       });
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 
-      // P1: hideOnFullScreen dynamically updates setVisibleOnAllWorkspaces on the open overlay.
       controller.setPreferences({ hideOnFullScreen: false });
-      expect(overlays[0]!.workspacesCalls.at(-1)?.options).toEqual({
-        visibleOnFullScreen: true,
-        skipTransformProcessType: true,
-      });
       // The setting is about the Admiral. The chat a person opened still shows over a full-screen app.
       expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 

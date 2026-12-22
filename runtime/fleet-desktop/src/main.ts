@@ -54,6 +54,7 @@ import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
 import { HOME_CONNECTION_KEY, SidecarSupervisor, type SidecarRuntime } from "./sidecar-supervisor.js";
 import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupResult } from "./managed-connections.js";
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
+import { detectMacFullScreenSpace } from "./macos-fullscreen.js";
 import { createWindowsFullScreenDetector } from "./windows-fullscreen.js";
 import { createDisabledNativeUpdateActions, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
@@ -2109,6 +2110,7 @@ async function boot(): Promise<void> {
               const id = systemPreferences.subscribeWorkspaceNotification("NSWorkspaceActiveSpaceDidChangeNotification", () => listener());
               return () => systemPreferences.unsubscribeWorkspaceNotification(id);
             },
+            detectMacFullScreenSpace: (area: Electron.Rectangle) => detectMacFullScreenSpace(screen.getDisplayMatching(area).bounds),
           }
         : {}),
       captureFrontmostApp: captureDarwinFrontmostAppPid,

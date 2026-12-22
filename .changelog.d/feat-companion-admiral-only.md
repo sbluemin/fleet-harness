@@ -21,6 +21,8 @@ branch: feat/companion-admiral-only
 #### Fixed
 - On macOS, the Dock icon no longer disappears after you open the Companion chat.
   ko: macOS에서 컴패니언 채팅을 연 뒤 Dock 아이콘이 사라지지 않습니다.
+- On macOS, Hide in full screen now hides Admiral on the display showing a full-screen app and leaves other displays alone.
+  ko: macOS에서 '전체 화면에서 숨기기'가 전체 화면 앱이 있는 모니터의 제독을 숨깁니다. 다른 모니터에서는 그대로 보입니다.
 
 ### fleet-console
 #### Fixed
