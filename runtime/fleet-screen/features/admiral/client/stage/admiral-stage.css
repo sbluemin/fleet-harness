@@ -16,6 +16,11 @@
   word-break: keep-all;
 }
 
+/* 데스크톱에서는 창 맨 위 줄이 창을 끄는 자리다. 그 줄에 걸친 무대의 단추는 여기서 빼지 않으면 클릭을 창 끌기가 가져간다. */
+.admiral-stage-root :is(button, a, input, select, textarea, [role="button"], [role="tab"], [role="menu"], [tabindex]) {
+  -webkit-app-region: no-drag;
+}
+
 .admiral-stage-root.is-revealed {
   background: var(--admiral-stage-void);
 }
