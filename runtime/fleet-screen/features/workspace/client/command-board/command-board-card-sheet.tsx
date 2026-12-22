@@ -1986,9 +1986,9 @@ function ObjectiveDetailBody({
             </FoldSection>
           ) : null}
 
-          {/* ④ 구성원 */}
-          <FoldSection ref={presence?.anchor} section="members" glyph={<UsersGlyph />} title={ot("objectives.members.title")}
-            meta={<span className="command-board-sheet-sec-meta">{members.length + 1}</span>}
+          {/* ④ 구성원 — 구성원이 없는 새 목표에서는 지휘관 실행 설정만 남는다. */}
+          <FoldSection ref={presence?.anchor} section="members" glyph={<UsersGlyph />} title={ot(objective.executionMode === "solo" ? "objectives.commander.title" : "objectives.members.title")}
+            meta={objective.executionMode === "solo" ? null : <span className="command-board-sheet-sec-meta">{members.length + 1}</span>}
             empty={false} noneLabel={noneLabel} open={sectionOpen("members")} onToggle={() => toggleSection("members")}>
             {objective.commander && <MemberRoster objective={objective} t={ot} touchable={!objective.done && !objective.archived}
               objectiveRecordState={objectiveRecordState} objectiveRecordOwnState={objectiveRecordOwnState}

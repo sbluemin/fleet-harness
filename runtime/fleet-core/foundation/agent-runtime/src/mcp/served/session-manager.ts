@@ -56,6 +56,8 @@ export interface ExecutorServerEndpoint {
   readonly url: string;
   /** 이 서버의 도구를 도구 검색 뒤로 미루지 않고 첫 턴부터 싣는다(vendor HTTP 서버 설정의 `alwaysLoad`). */
   readonly alwaysLoad?: boolean;
+  /** 이 서버를 세션의 주 에이전트만 쓴다 — 런타임이 서브에이전트에게서 거둔다. */
+  readonly mainThreadOnly?: boolean;
 }
 
 export interface ExecutorEndpoint {

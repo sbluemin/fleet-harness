@@ -74,6 +74,8 @@ export interface ClaudeServedMcpServer {
   readonly toolTimeoutSeconds?: number;
   /** true면 이 서버의 도구를 도구 검색 뒤로 미루지 않는다(vendor `alwaysLoad`). 생략은 vendor 기본이다. */
   readonly alwaysLoad?: boolean;
+  /** true면 이 서버를 주 에이전트만 쓴다. 서브에이전트의 호출은 실행 전에 거절하고, 기본 서브에이전트에는 도구를 싣지 않는다. */
+  readonly mainThreadOnly?: boolean;
 }
 
 /**

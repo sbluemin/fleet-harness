@@ -3788,6 +3788,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           if (!objectives) throw new Error("objectives_unavailable");
           return objectives.isCommanderSession(sessionId);
         },
+        isSoloCommander: (sessionId) => {
+          if (!objectives) throw new Error("objectives_unavailable");
+          return objectives.isSoloCommander(sessionId);
+        },
         host: { ...consoleFeaturePorts, computerUseMcp, browserMcp, chromeMcp, recordMcp, useRequests, useContext, requestLifetime, lifecycle: { registerCleanup: (cleanup) => { executionCleanupCallbacks.add(cleanup); return () => executionCleanupCallbacks.delete(cleanup); } } },
         dataDir: durablePaths.dir,
         recordFailure,
@@ -4028,7 +4032,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 구성원 세션에는 토큰을 내지 않고, 직접 불러도 실행 전에 거절한다.
       const objectivesFeature = objectives;
       featureCleanupCallbacks.add(pluginMcp.registerReserved(FLEET_MODELS_MCP_SERVER, [catalogModelsTool], {
-        admit: (caller) => caller.kind === "objectiveRecord" && objectivesFeature.isCommanderSession(caller.objectiveId),
+        // 구성원의 모델을 고르는 데만 쓰인다. 단독 목표의 지휘관에게는 내지 않는다.
+        admit: (caller) => caller.kind === "objectiveRecord" && objectivesFeature.isCommanderSession(caller.objectiveId) && !objectivesFeature.isSoloCommander(caller.objectiveId),
         refusal: "not_commander",
         alwaysLoad: true,
         instructions: COMMANDER_MODELS_INSTRUCTIONS,

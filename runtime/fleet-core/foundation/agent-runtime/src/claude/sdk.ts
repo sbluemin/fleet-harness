@@ -73,7 +73,9 @@ export async function createClaudeSdk(
     request: ClaudeSessionRequest,
     model: string,
   ): Record<string, unknown> => ({
-    env: { ...env, ...(options.autoMemoryEnabled === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: options.autoMemoryEnabled ? "0" : "1" }) },
+    env: { ...env, ...(options.autoMemoryEnabled === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: options.autoMemoryEnabled ? "0" : "1" }),
+      // 내장 종류는 이 서버를 물려받는다. 목록도 호출마다 약 1,000토큰이다(CLI 2.1.355 실측).
+      ...(mainThreadOnlyServers(request).length ? { CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS: "1" } : {}) },
     model,
     ...(options.executablePath === undefined ? {} : { pathToClaudeCodeExecutable: options.executablePath }),
     ...(request.systemPrompt === undefined
@@ -106,6 +108,7 @@ export async function createClaudeSdk(
     ...(request.mcpServers === undefined && request.servedMcpServers === undefined && request.externalMcpServers === undefined
       ? {}
       : { mcpServers: vendorMcpServers(request) }),
+    ...mainThreadOnlyOptions(request),
     ...(request.plugins === undefined || request.plugins.length === 0
       ? {}
       : { plugins: request.plugins.map((plugin) => ({ type: "local" as const, path: plugin.path, ...(plugin.skipMcp ? { skipMcpDiscovery: true } : {}) })) }),
@@ -366,6 +369,27 @@ function vendorServedMcpServers(
     ...(server.toolTimeoutSeconds === undefined ? {} : { timeout: Math.round(server.toolTimeoutSeconds * 1000) }),
     ...(server.alwaysLoad === undefined ? {} : { alwaysLoad: server.alwaysLoad }),
   }]));
+}
+
+/** 서브에이전트를 쓰는 세션에서 주 에이전트만 쓸 서버의 도구 접두사. 서브에이전트가 없는 세션이면 비어 있다. */
+function mainThreadOnlyServers(request: ClaudeSessionRequest): readonly string[] {
+  if (request.disallowedTools?.includes("Agent")) return [];
+  return (request.servedMcpServers ?? []).filter((server) => server.mainThreadOnly).map((server) => `mcp__${server.name}`);
+}
+
+/**
+ * `mainThreadOnly` 서버를 서브에이전트에게서 거둔다. 자식의 MCP 요청은 서브에이전트 여부를 밝히지 않으므로(CLI 2.1.355
+ * 실측) 서버가 아니라 여기서 막는다. 내장 종류를 끄고(위 env) 이 서버가 없는 정의 하나만 남긴다. 정의를 거치지 않고
+ * 에이전트를 띄우는 도구(`Workflow`)는 호출자가 `disallowedTools`로 뺀다.
+ */
+function mainThreadOnlyOptions(request: ClaudeSessionRequest): Record<string, unknown> {
+  const servers = mainThreadOnlyServers(request);
+  if (!servers.length) return {};
+  return { agents: { "general-purpose": {
+    description: "General-purpose agent for research and multi-step work.",
+    prompt: "Complete the task and report the result concisely.",
+    disallowedTools: servers,
+  } } };
 }
 
 /**

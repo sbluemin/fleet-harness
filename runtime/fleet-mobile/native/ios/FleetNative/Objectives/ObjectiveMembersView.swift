@@ -55,7 +55,7 @@ struct ObjectiveMembersSectionView: View {
         memberRow(member)
       }
 
-      if touchable {
+      if touchable && !objective.isSolo {
         Button {
           onAddMember()
         } label: {
@@ -106,7 +106,7 @@ struct ObjectiveMembersSectionView: View {
             }
           }
 
-          Text(strings.commanderBrief)
+          Text(objective.isSolo ? strings.soloCommanderBrief : strings.commanderBrief)
             .fleetFont(.caption1)
             .foregroundStyle(FleetPalette.secondary)
             .fixedSize(horizontal: false, vertical: true)

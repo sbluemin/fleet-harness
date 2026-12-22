@@ -280,7 +280,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
       : formatShortDueDate(dueDate))
     : null;
   const hasCriteriaSection = objective.criteria.length > 0 || objective.criteriaProposals.length > 0;
-  const hasMembersSection = !objective.done || objective.members.length > 0;
+  const hasMembersSection = objective.executionMode !== "solo" && (!objective.done || objective.members.length > 0);
   return (
     <div className="objectives-fresh-conversation" style={accent}>
       <MissionDockSplit language={language} renderMissionGraph={(direction, controls) => <MissionDockGraph objective={objective} direction={direction} controls={controls} language={language} />}>
@@ -474,7 +474,7 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
           className="conversation-profile-link"
           onClick={() => { close(); openObjectiveDetail({ objectiveId, commodoreId: objective.commodoreId }); }}
         >
-          {t("objectives.tabs.goal")} · {t("objectives.tabs.crew")}
+          {t("objectives.tabs.goal")} · {t(objective.executionMode === "solo" ? "objectives.commander.title" : "objectives.tabs.crew")}
         </button>
       </div>
     );

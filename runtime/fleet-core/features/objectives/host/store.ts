@@ -35,6 +35,7 @@ import {
   storedSteerNoticesSchema,
 } from "./schemas/types.js";
 import {
+  EXECUTION_MODES,
   MAX_CRITERIA,
   MAX_OBJECTIVE_ACTIONS,
   type ObjectiveActor, type ObjectiveReviewer, type ObjectiveAction,
@@ -547,6 +548,7 @@ function readObjective(dir: string, segment: string, commodoreId: string, suppli
       if (Array.isArray(parsed.missions) && parsed.missions.some((mission) => { const row = mission as { assignmentTs?: unknown; quietWokenFor?: unknown }; const bad = (at: unknown) => at !== undefined && (typeof at !== "number" || !Number.isFinite(at) || at < 0); return bad(row.assignmentTs) || bad(row.quietWokenFor); })) throw new ObjectiveStoreError("invalid_stored_board_time");
       if (parsed.addedBy !== undefined && typeof parsed.addedBy !== "string" && (parsed.addedBy?.kind !== "commodore" || !objectiveActorSchema.safeParse(parsed.addedBy).success)) throw new ObjectiveStoreError("invalid_stored_actor");
       if (parsed.requestSource !== undefined && !objectiveRequestSourceSchema.safeParse(parsed.requestSource).success) throw new ObjectiveStoreError("invalid_stored_request_source");
+      if (parsed.executionMode !== undefined && !EXECUTION_MODES.includes(parsed.executionMode)) throw new ObjectiveStoreError("invalid_stored_execution_mode");
       // "archive"는 완료가 보관하던 옛 버전이 디스크에 남긴 의도다 — 로드는 받아 주고, 적용 없이 승인만 한다(launch.applyObjectiveIntent).
       const intent = parsed.lifecycleIntent;
       if (intent !== undefined && (!intent || typeof intent !== "object" || typeof intent.requestId !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(intent.requestId) || (intent.action !== "archive" && intent.action !== "ensure-active"))) throw new ObjectiveStoreError("invalid_objectiveRecord_intent");
@@ -877,6 +879,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       today: stored.today === true,
       addedBy,
       requestSource: stored.requestSource ?? null,
+      executionMode: stored.executionMode ?? "members",
       done: stored.done ? { ...stored.done, by: stored.done.by ?? "human" } : null,
       actions: stored.actions ?? [],
       memberHistory: stored.memberHistory ?? [],
@@ -1430,6 +1433,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         ...(init.today ? { today: true as const } : {}),
         ...(init.addedBy ? { addedBy: init.addedBy } : {}),
         requestSource: objectiveRequestSourceSchema.parse(init.requestSource ?? { kind: "direct" }),
+        executionMode: "solo",
         ...(init.origin ? { origin: init.origin } : {}),
         ...(criteriaTexts.length ? { criteria: criteriaTexts.map((text) => ({ id: randomUUID(), text, by: init.by ?? "human" })) } : {}),
         enlisted: true,
@@ -1806,6 +1810,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     }),
 
     memberAdd: (objectiveId, input, by) => update(objectiveId, (stored) => {
+      if (stored.executionMode === "solo") throw new ObjectiveStoreError("solo_objective");
       if ((stored.members?.length ?? 0) >= MAX_MEMBERS) throw new ObjectiveStoreError("too_many_members");
       const launch = canonicalStoredLaunch(input.launch);
       return { ...stored, members: [...(stored.members ?? []), { id: randomUUID(), role: input.role.trim(), ...(input.brief ? { brief: input.brief } : {}), ...(launch ? { launch } : {}), launchBy: by === "commander" || input.launch === undefined ? "commander" : "human", by }] };
@@ -1884,6 +1889,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       }
       // 검증과 편성 변경은 한 번의 update 안에서 끝난다 — 실패하면 기준 제안도 임무도 바뀌지 않는다.
       const proposals = input.criteria === undefined ? stored.criteriaProposals : proposalsOf(stored, input.criteria);
+      if (input.members !== undefined && stored.executionMode === "solo") throw new ObjectiveStoreError("solo_objective");
       if (input.members !== undefined && stored.members?.length) throw new ObjectiveStoreError("members_exist");
       const members = input.members?.length ? input.members.map((member): StoredMember => {
         const launch = canonicalStoredLaunch(member.launch);

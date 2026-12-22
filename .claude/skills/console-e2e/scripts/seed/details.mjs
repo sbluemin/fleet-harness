@@ -28,7 +28,7 @@ export async function seedDetails({ api, objectiveId, fakeDir }) {
   const board = tool("objective_read").objective;
   const [first, second] = board.graph.missions;
   tool("mission_place", { missionId: first.missionId, prerequisites: [] });
-  tool("mission_place", { missionId: second.missionId, prerequisites: [{ missionId: first.missionId }], member: board.members[0].id });
+  tool("mission_place", { missionId: second.missionId, prerequisites: [{ missionId: first.missionId }] });
 
   const root = tool("evidence_dir").root;
   mkdirSync(root, { recursive: true });

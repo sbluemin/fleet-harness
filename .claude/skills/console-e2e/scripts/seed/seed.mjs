@@ -90,7 +90,6 @@ try {
     for (let o = 1; o <= spec.objectives; o += 1) {
       const title = `Seed objective ${c}.${o}`;
       const [found] = await addSeedObjectives(turn, make, commodoreId, entry.theaters[0].theaterId, [title]);
-      for (const member of spec.members ?? []) await make.member(found.id, member);
       for (const mission of spec.missions ?? []) await make.mission(found.id, mission);
       entry.objectives.push({ objectiveId: found.id, title });
     }

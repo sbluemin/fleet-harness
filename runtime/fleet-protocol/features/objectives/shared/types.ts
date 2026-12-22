@@ -640,6 +640,10 @@ export interface PendingCommander {
   readonly effort?: string;
 }
 
+/** 수행 방식 — 새 목표는 늘 solo 다(지휘관이 자기 CLI의 서브에이전트로 혼자 수행). members 는 구성원을 편성하던 옛 목표에만 남는다. */
+export const EXECUTION_MODES = ["solo", "members"] as const;
+export type ExecutionMode = (typeof EXECUTION_MODES)[number];
+
 export interface StoredObjective {
   /** 아직 지휘관 Objective 이 없다 — 첫 기동 때 제거한다. */
   readonly pending?: true;
@@ -679,6 +683,8 @@ export interface StoredObjective {
   readonly addedBy?: string | Extract<ObjectiveActor, { kind: "commodore" }>;
   /** 없으면 출처 미상인 기존 목표다. 읽으면서 추정하거나 채우지 않는다. */
   readonly requestSource?: ObjectiveRequestSource;
+  /** 없으면 이 값을 저장하기 전에 만든 목표다 — members 로 읽는다. */
+  readonly executionMode?: ExecutionMode;
   /** 마지막으로 개시한 손 — 행위 기록이 접혀도 남는다. 개시 출처를 기록하기 전의 옛 레코드에는 없다(누가 개시했는지 모른다). */
   readonly commencedBy?: ObjectiveActor;
   /**
@@ -889,6 +895,8 @@ export interface Objective {
   readonly today: boolean;
   readonly addedBy: { readonly objectiveId: string; readonly title: string | null } | Extract<ObjectiveActor, { kind: "commodore" }> | null;
   readonly requestSource: ObjectiveRequestSource | null;
+  /** 수행 방식을 모르는 옛 콘솔이 보낸 목표에는 없다 — members 와 같다. */
+  readonly executionMode?: ExecutionMode;
   readonly done: ObjectiveCompletion | null;
   /** 인계 대기 — 끝나지 않은 목표의 모든 임무와 모든 달성 기준이 끝났고 인계 기록이 없다. 계산한 값이다. */
   readonly awaitingHandoff: boolean;

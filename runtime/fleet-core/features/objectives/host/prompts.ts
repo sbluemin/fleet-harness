@@ -46,7 +46,10 @@ const visualBlocks = `\n\n${OPENUI_GUIDE}`;
  * 쓰지 말라는 뜻으로 읽으면 사람이 개시 전에 계획을 보지 못한다. 사람이 함께 준 맥락이 있으면 그 아래 인용으로.
  */
 export function planTurn(objective: Objective, language: PromptLanguage, by: ObjectiveActor = "human"): string {
-  const word = language === "ko"
+  const word = objective.executionMode === "solo" ? (language === "ko"
+    ? `목표 \`${objective.id}\` 을 구상하세요 — 임무와 선행을 보드에 올리고, 임무는 수행하지 마세요.`
+    : `Plan objective \`${objective.id}\` — lay the missions and their prerequisites out on the board; do not carry out any mission.`)
+    : language === "ko"
     ? `목표 \`${objective.id}\` 을 구상하세요 — 편성(구성원·임무·선행·담당)을 보드에 올리고, 임무는 수행하지 마세요.`
     : `Plan objective \`${objective.id}\` — lay the lineup (members, missions, prerequisites and assignments) out on the board; do not carry out any mission.`;
   const annotated = objective.criteriaProposals.filter((proposal) => !!proposal.annotation);
@@ -159,7 +162,15 @@ export function interruptedMemberMissionsNotice(
     : `These missions are not completed, and their member sessions do not know the previous instructions. Reissue them now:\n${lines.join("\n")}`;
 }
 
-export function commanderFreshTurnNotice(objectiveId: string, language: PromptLanguage, memberMissionsNotice = ""): string {
+/** 단독 목표의 새 세션 안내 — 이전 대화의 서브에이전트도 남아 있지 않다. */
+const soloFresh = (language: PromptLanguage): string => language === "ko"
+  ? "이전 대화는 모델 입력에 실리지 않았고, 그 세션의 서브에이전트와 백그라운드 작업은 끝났을 수 있습니다. `fleet-commander` 의 `objective_read` 도구로 보드를 확인하고 작업 폴더의 현재 상태와 대조해, 기록이 없는 임무부터 이어서 진행하세요. 보드가 장기 기억입니다."
+  : "Past conversation was not loaded into the model context, and that session's subagents and background tasks may have ended. Check the board with `fleet-commander` (`objective_read` tool), compare it with the current state of the work folder, and continue from the missions without a record. The board is the long-term memory.";
+
+export function commanderFreshTurnNotice(objectiveId: string, language: PromptLanguage, memberMissionsNotice = "", solo = false): string {
+  if (solo) return language === "ko"
+    ? `[목표 \`${objectiveId}\` 지휘관 새 세션]\n새 세션으로 열렸습니다(역할: 지휘관). ${soloFresh(language)}\n\n`
+    : `[Objective \`${objectiveId}\` commander fresh session]\nOpened as a fresh session (role: commander). ${soloFresh(language)}\n\n`;
   const extra = memberMissionsNotice ? `\n\n${memberMissionsNotice}\n\n` : " ";
   return language === "ko"
     ? `[목표 \`${objectiveId}\` 지휘관 새 세션]\n새 세션으로 열렸습니다(역할: 지휘관). 이전 대화는 모델 입력에 실리지 않았습니다. 구성원 세션도 새로 열리거나 정리되어, 진행 중이던 구성원 턴이나 백그라운드 작업은 끝났을 수 있고 지휘관이 메시지를 보내야만 다시 움직입니다. \`fleet-commander\` 의 \`objective_read\` 또는 \`objective_mine\` 도구로 보드를 확인하고, 결과가 보드나 결과물에 없는 열린 미션은 담당 구성원에게 다시 맡기며 진행하세요.${extra}보드가 장기 기억이며 필요하면 사령관이 방향을 조정(steer)합니다.\n\n`
@@ -185,6 +196,9 @@ export function commanderRestTurn(objective: Objective, facts: { readonly roles:
  * 재시작 이어가기 — Console 이 다시 서며 진행 중이던 턴이 끊겼을 수 있다는 사실만 싣는다. 무엇을 이어 할지는 지휘관이 보드에서 정한다.
  */
 export function restartTurn(objective: Objective, language: PromptLanguage, options?: { readonly fresh?: boolean; readonly memberMissionsNotice?: string }): string {
+  if (objective.executionMode === "solo") return language === "ko"
+    ? `목표 \`${objective.id}\`: Console 이 다시 시작돼 진행 중이던 턴이 끊겼을 수 있습니다. ${options?.fresh ? `새 세션으로 열렸습니다(역할: 지휘관). ${soloFresh(language)}` : "`fleet-commander` 로 보드를 다시 읽고 이어서 진행하세요."}`
+    : `Objective \`${objective.id}\`: Console restarted, so a turn in progress may have been cut off. ${options?.fresh ? `Opened as a fresh session (role: commander). ${soloFresh(language)}` : "Read the board again with `fleet-commander` and continue."}`;
   if (options?.fresh) {
     const extra = options.memberMissionsNotice ? `\n\n${options.memberMissionsNotice}\n\n` : " ";
     return language === "ko"

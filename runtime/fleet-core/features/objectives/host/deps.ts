@@ -48,6 +48,8 @@ export interface ObjectivesFeatureDeps {
     readonly admit: (caller: ConsoleCaller) => boolean;
     readonly refusal: string;
     readonly alwaysLoad?: boolean;
+    readonly mainThreadOnly?: boolean;
+    readonly alternate?: { readonly when: (caller: ConsoleCaller) => boolean; readonly tools: readonly ConsoleMcpTool[] };
   }) => () => void;
   readonly commodoreCommander?: CommodoreFeature["host"]["commander"];
   /** 그 사령관 세션이 지금 도는 모델·강도. 판단 모델의 첫 후보다. */

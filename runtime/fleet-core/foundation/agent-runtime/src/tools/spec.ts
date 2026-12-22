@@ -8,6 +8,8 @@ export interface AgentToolCtx {
   readonly sessionLabel?: string;
   readonly toolCallId?: string;
   readonly signal?: AbortSignal;
+  /** 세션이 띄운 서브에이전트의 호출이다(Codex·agy가 `_meta`로 밝힌다). */
+  readonly subagent?: true;
 }
 
 export interface AgentToolSpec {

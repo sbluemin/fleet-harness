@@ -178,6 +178,19 @@ it("forwards native launch denies without hooks and defaults Claude spawn depth 
   }
 });
 
+it("keeps a main-thread-only served MCP server away from subagents", async () => {
+  const sdk = await createClaudeSdk({ home, models: [MODEL] });
+  try {
+    const session = await sdk.openSession({ model: MODEL, servedMcpServers: [{ name: "fleet-board", url: "http://127.0.0.1:1/mcp", mainThreadOnly: true }] });
+    // 내장 종류를 끄고 남긴 유일한 정의에 그 서버가 없다. Fleet 소유 hook은 쓰지 않는다.
+    const options = runVendorSession.mock.calls.at(-1)?.[0].options as unknown as { agents: Record<string, { disallowedTools: string[] }>; env: Record<string, string> };
+    expect(options.env.CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS).toBe("1");
+    expect(Object.values(options.agents).map((agent) => agent.disallowedTools)).toEqual([["mcp__fleet-board"]]);
+    expect(options).not.toHaveProperty("hooks");
+    session.close();
+  } finally { await sdk.dispose(); }
+});
+
 describe("fail-closed refusals", () => {
 
   it("refuses a second concurrent turn on one instance", async () => {

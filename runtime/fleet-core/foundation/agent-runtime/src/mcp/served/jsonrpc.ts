@@ -31,6 +31,7 @@ export type ToolCallArrivedCallback = (
   toolName: string,
   args: Record<string, unknown>,
   signal?: AbortSignal,
+  subagent?: true,
 ) => string;
 
 export interface ToolCallArrivalOptions {
@@ -246,7 +247,7 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
     token: string,
     options?: ProcessJsonRpcOptions,
   ): Promise<JsonRpcResponse> | JsonRpcResponse {
-    const p = params as { readonly name?: string; readonly arguments?: Record<string, unknown> } | undefined;
+    const p = params as { readonly name?: string; readonly arguments?: Record<string, unknown>; readonly _meta?: unknown } | undefined;
     if (!p?.name) {
       return makeError(id, -32602, "tool name missing");
     }
@@ -273,7 +274,8 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
     const callAbort = optInAbort ? new AbortController() : null;
     let toolCallId: string;
     try {
-      toolCallId = callAbort ? cb(toolName, p.arguments ?? {}, callAbort.signal) : cb(toolName, p.arguments ?? {});
+      toolCallId = isSubagentCall(p._meta) ? cb(toolName, p.arguments ?? {}, callAbort?.signal, true)
+        : callAbort ? cb(toolName, p.arguments ?? {}, callAbort.signal) : cb(toolName, p.arguments ?? {});
     } finally {
       if (arrivingResults.get(token) === synchronousResults) {
         if (previousResults) arrivingResults.set(token, previousResults);
@@ -616,6 +618,14 @@ function hasToolsCallRequest(value: unknown): boolean {
 function isToolsCallMethod(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   return (value as JsonRpcRequest).method === "tools/call";
+}
+
+/** A Codex sub-thread and an agy sub-conversation share the session token but name their parent in `_meta`. */
+function isSubagentCall(meta: unknown): boolean {
+  if (!meta || typeof meta !== "object") return false;
+  const fields = meta as Record<string, unknown>;
+  const turn = fields["x-codex-turn-metadata"] as { readonly parent_thread_id?: unknown } | null | undefined;
+  return !!turn?.parent_thread_id || !!fields["antigravity.google/parent_conversation_id"];
 }
 
 function sendJsonRpcPayload(

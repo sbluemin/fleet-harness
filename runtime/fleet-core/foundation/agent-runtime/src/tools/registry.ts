@@ -93,6 +93,7 @@ export function createMcpToolRegistry(): McpToolRegistry {
         sessionLabel: ctx?.sessionLabel,
         toolCallId: ctx?.toolCallId,
         signal: ctx?.signal,
+        ...(ctx?.subagent ? { subagent: true } : {}),
       };
 
       const spec = primaryToolSpecs.get(name);

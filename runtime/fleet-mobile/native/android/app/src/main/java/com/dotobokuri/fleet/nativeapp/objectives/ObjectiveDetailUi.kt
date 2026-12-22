@@ -757,11 +757,11 @@ internal fun ObjectiveDetailScreen(
             }
 
             item(key = "members") {
-              val label = if (strings.isKorean) "구성원" else "Members"
+              val label = if (objective.isSolo) strings.commanderRole else if (strings.isKorean) "구성원" else "Members"
               DetailFoldHeader(
                 label, strings, membersOpen,
                 if (objective.hasRosterWarning) (if (strings.isKorean) "확인 필요" else "Needs attention")
-                else (objective.members.size + 1).toString(),
+                else if (objective.isSolo) null else (objective.members.size + 1).toString(),
               ) { membersOpen = !membersOpen }
               if (membersOpen) {
                 ObjectiveRosterSection(
@@ -1020,7 +1020,7 @@ internal fun ObjectiveDetailScreen(
       )
       DetailConfirmKind.STOP -> Quad(
         strings.stopConfirmTitle,
-        strings.stopConfirmMessage,
+        strings.stopConfirmMessage(foundObjective.members.size),
         strings.stopAction,
         true,
       )
@@ -1329,7 +1329,7 @@ private fun DetailHeroHeader(
   val metaParts = buildList {
     if (affiliation.isNotEmpty()) add(affiliation)
     // Headcount always includes the Commander (`members.size + 1`), accurate even when `members` is empty.
-    add(strings.membersCount(objective.members.size + 1))
+    if (!objective.isSolo) add(strings.membersCount(objective.members.size + 1))
     if (objective.hasLivePersonHold) add(strings.personTurnBadge)
     if (objective.today) add(strings.todayBadge)
     if (objective.dueDate != null) add(strings.dueDateLabel(objective.dueDate))
