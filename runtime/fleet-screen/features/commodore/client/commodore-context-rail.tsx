@@ -99,6 +99,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       objectives: allGoals,
       asks: view?.state.asks,
       finished: index.finished,
+      archived: index.archived,
       name,
       clearedAt: consultationCutoff,
     });
@@ -109,7 +110,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       }
     }
     return false;
-  }, [usesObjectivePanel, commodoreId, t, entries, live, allGoals, view?.state.asks, index.finished, name, consultationCutoff, panelState.readWatermarks]);
+  }, [usesObjectivePanel, commodoreId, t, entries, live, allGoals, view?.state.asks, index.finished, index.archived, name, consultationCutoff, panelState.readWatermarks]);
   if (commodoreId === null) return null;
 
   const openGoals = allGoals.filter((objective) => objective.done === null);

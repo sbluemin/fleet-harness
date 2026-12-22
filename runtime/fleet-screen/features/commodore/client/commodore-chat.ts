@@ -17,7 +17,8 @@ import { commodoreLanguage, readCommodore } from "./commodore-state.js";
 import type { AskCardEntry } from "../../execution/shared/conversation/ask-card.js";
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { commodoreEn, type CommodoreMessageKey } from "./i18n/index.js";
-import { objectiveChipTone, objectiveStatusLabel } from "../../objectives/client/objective-status-chip.js";
+import { getT as getConsoleT } from "../../../core/client/src/i18n/index.js";
+import { COMPACT_STATUS_CHIP_KEY } from "../../objectives/client/objective-status-chip.js";
 
 export const clockTime = (at: number): string => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
@@ -87,7 +88,7 @@ function quotedMessageWords(entry: Extract<CommodoreTranscriptEntry, { kind: "me
  * 깨움·세션 교대(열림·재시작·멈춤)·문맥 압축 같은 실행 경과도 세우지 않는다.
  * 라이브 글자 흐름은 마지막 확정 줄 뒤의 흐르는 말풍선 하나다.
  */
-export function commodoreConversationEntries(t: T, theaterId: string, entries: readonly CommodoreTranscriptEntry[], live: readonly CommodoreLiveEvent[], objectives: readonly Objective[], asks?: readonly CommodoreAsk[], finished: readonly Objective[] | null = null, name = t("commodore.name"), clearedAt: number | null = null): readonly AgentConversationEntry[] {
+export function commodoreConversationEntries(t: T, theaterId: string, entries: readonly CommodoreTranscriptEntry[], live: readonly CommodoreLiveEvent[], objectives: readonly Objective[], asks?: readonly CommodoreAsk[], finished: readonly Objective[] | null = null, name = t("commodore.name"), clearedAt: number | null = null, archived?: CommodoreObjectiveIndex["archived"]): readonly AgentConversationEntry[] {
   const commodore: ConversationSpeaker = { kind: "commodore", commodoreId: theaterId, name };
   const mentionResults = new Map(entries.flatMap((entry) => entry.kind === "mention-result" ? [[entry.messageSeq, entry.unrelayed] as const] : []));
   const human: ConversationSpeaker = { kind: "human", name: "Human" };
@@ -101,7 +102,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
   const lastWakeSeq = entries.reduce((max, entry) => entry.kind === "wake" ? Math.max(max, entry.seq) : max, -1);
   const delivered = new Set(entries.flatMap((entry) => (entry.kind === "delivered" ? entry.seqs : [])));
   const requeuedWaiting = new Set(entries.flatMap((entry) => (entry.kind === "requeued" && entry.seq > lastWakeSeq ? entry.seqs : [])));
-  const index: CommodoreObjectiveIndex = { live: objectives, finished };
+  const index: CommodoreObjectiveIndex = { live: objectives, finished, archived };
   const out: AgentConversationEntry[] = [];
   let replyTurn: string | undefined;
   // 실패한 턴의 1줄 요약 — 바로 뒤의 재시도 예약(error 줄)이 같은 실패를 한 줄로 잇는다.
@@ -147,7 +148,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
             : entry.report;
           pendingArchiveTools = [];
           out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text, format: "markdown", streaming: false,
-            ...(report ? { report } : {}) });
+            ...(report ? { report: withArchivedTargets(report, index) } : {}) });
         }
         break;
       }
@@ -431,6 +432,11 @@ function findIndexedObjective(index: CommodoreObjectiveIndex, objectiveId: strin
   return index.live.find((candidate) => candidate.id === objectiveId) ?? index.finished?.find((candidate) => candidate.id === objectiveId);
 }
 
+/** 보관은 작업 상태보다 먼저 서고, 진행 신호가 아니므로 중립 톤이다. */
+export function archivedTargetState(language: string) {
+  return { text: getConsoleT(language === "ko" ? "ko" : "en")(COMPACT_STATUS_CHIP_KEY.archived), tone: "neutral" } as const;
+}
+
 /** 목표의 현재 실시간 상태 — 과거 액션명 대신 보드의 지금 상태를 배지로 표시한다. */
 function objectiveLiveStatus(
   t: T,
@@ -439,10 +445,6 @@ function objectiveLiveStatus(
 ): { readonly text: string; readonly tone: "active" | "done" | "warn" | "fail" | "neutral" } | undefined {
   const objective = findIndexedObjective(index, objectiveId);
   if (!objective || objective.removed) return undefined;
-  // 보관은 작업 상태보다 먼저 선다 — 라벨은 상태 칩 해석기가 정하고, 진행 신호가 아니므로 중립 톤이다.
-  if (objectiveChipTone(objective, "idle") === "archived") {
-    return { text: objectiveStatusLabel(objective, t("commodore.status.done"), commodoreLanguage() ?? "en"), tone: "neutral" };
-  }
   if (objective.done) return { text: t("commodore.status.done"), tone: "done" };
   if (objective.awaitingReview) return { text: t("commodore.status.review"), tone: "warn" };
   if (objective.awaitingHandoff) return { text: t("commodore.status.handoff"), tone: "warn" };
@@ -558,7 +560,9 @@ export function commodoreBoardActionFromTool(
   if (entry.action === "consult_answer" || entry.action === "archive" || entry.action === "remove" || isCreatedCommodoreTool(entry)) return null;
   const rawTarget = objectiveTarget(t, index, entry.objectiveId, entry.title);
   const target = entry.deletedCount && !rawTarget.id && entry.title ? { label: entry.title } : rawTarget;
-  const targetState = objectiveLiveStatus(t, index, entry.objectiveId);
+  const targetState = rawTarget.archived
+    ? archivedTargetState(commodoreLanguage() ?? "en")
+    : objectiveLiveStatus(t, index, entry.objectiveId);
   return {
     kind: "board-action",
     id: `c${entry.seq}`,
@@ -588,26 +592,36 @@ export function plainFirstLine(text: string): string {
     .trim();
 }
 
-/**
- * 기록 줄이 가리키는 목표를 찾는 자리 — 보드의 목표(`live`)와 읽어 둔 끝난 목표(`finished`, 아직 못 읽었으면 null). 보드에서 빠진
- * 완료 목표도 이름을 찾고 열 수 있게 둘을 함께 본다.
- */
+/** 기록 줄은 보드와 완료 목록 외에 미완료 목표도 담긴 보관함 제목을 함께 본다. */
 export interface CommodoreObjectiveIndex {
   readonly live: readonly Objective[];
   readonly finished: readonly Objective[] | null;
+  /** 소유 사령관의 보관함. null이면 보드나 보관함을 아직 확인하지 못했다. */
+  readonly archived?: ReadonlyMap<string, string> | null;
+}
+
+function withArchivedTargets(report: CommodoreReport, index: CommodoreObjectiveIndex): CommodoreReport {
+  const { archived } = index;
+  if (!archived?.size) return report;
+  return { ...report, objectives: report.objectives.map((item) => {
+    const title = archived.get(item.id);
+    return title === undefined ? item : { ...item, title, state: "archive" };
+  }) };
 }
 
 /**
- * 줄이 가리키는 목표 — 이름은 지금 보드의 제목이다(기록의 제목 인자는 추가·이름 바꾸기에만 있다). 찾은 목표는 열 수 있고, 지워졌거나
- * 합쳐진 목표는 이름만 남는다. 끝난 목표까지 읽었는데 없으면 보드에 없는 목표다 — 지워졌을 수도, 끝나기 전에 보관됐을 수도 있어(보관은
- * 되돌릴 수 있다) 지웠다고 단정하지 않는다. 아직 못 읽었으면 id 를 둔다.
- * 목표 id 가 없는 줄(추가·정리·병합)은 기록의 제목만 글자로 선다.
+ * 지금 제목을 우선하고 지워졌거나 합쳐진 목표는 이름만 남긴다. 보드·완료 목록·보관함을 다 읽기 전에는
+ * 기록의 id 와 제목을 유지한다. 어디에도 없어도 삭제로 단정하지 않고 보드에 없다고만 알린다.
  */
-export function objectiveTarget(t: T, index: CommodoreObjectiveIndex, objectiveId: string | undefined, title: string | undefined): { readonly id?: string; readonly label?: string } {
+export function objectiveTarget(t: T, index: CommodoreObjectiveIndex, objectiveId: string | undefined, title: string | undefined): { readonly id?: string; readonly label?: string; readonly archived?: boolean } {
   if (!objectiveId) return title ? { label: title } : {};
-  const objective = index.live.find((candidate) => candidate.id === objectiveId) ?? index.finished?.find((candidate) => candidate.id === objectiveId);
-  if (objective) return objective.removed ? { label: objective.title } : { id: objective.id, label: objective.title };
-  if (index.finished === null) return { id: objectiveId, ...(title ? { label: title } : {}) };
+  const objective = findIndexedObjective(index, objectiveId);
+  if (objective?.removed) return { label: objective.title };
+  if (objective && !objective.archived) return { id: objective.id, label: objective.title };
+  const label = index.archived?.get(objectiveId);
+  if (label !== undefined) return { id: objectiveId, label, archived: true };
+  if (objective) return { id: objective.id, label: objective.title, archived: true };
+  if (index.finished === null || !index.archived) return { id: objectiveId, ...(title ? { label: title } : {}) };
   return { label: t("commodore.target.gone") };
 }
 

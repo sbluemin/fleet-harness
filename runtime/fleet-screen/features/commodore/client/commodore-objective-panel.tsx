@@ -907,10 +907,11 @@ export function CommodoreObjectivePanel({
       objectives: allGoals,
       asks: view?.state.asks,
       finished: index.finished,
+      archived: index.archived,
       name,
       clearedAt: consultationCutoff,
     }),
-    [t, commodoreId, entries, live, allGoals, view?.state.asks, index.finished, name, consultationCutoff],
+    [t, commodoreId, entries, live, allGoals, view?.state.asks, index.finished, index.archived, name, consultationCutoff],
   );
 
   const lastRowRef = useRef<string | null>(null);

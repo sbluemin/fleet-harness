@@ -55,7 +55,7 @@ import {
 } from "./commodore-objective-panel-store.js";
 import { type CommodoreOutgoingReference, commodoreLanguage, setCommodoreCoordinates, useCommodore, useCommodoreRoster } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
-import { goToObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, useObjectiveTheater, renderObjectiveAvatar } from "./board.js";
+import { goToObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, useObjectiveTheater, useArchivedObjectiveTitles, renderObjectiveAvatar } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { useComposerTools, withChromeShortcutDismiss } from "./composer-tools.js";
@@ -256,13 +256,17 @@ function boundedReferenceValue(
 }
 
 /**
- * 사령관 기록 줄이 가리키는 목표를 찾는 자리 — 보드의 목표와 읽어 둔 끝난 목표.
+ * 사령관 기록 줄이 가리키는 목표를 찾는 자리 — 보드의 목표와 읽어 둔 끝난 목표·보관함.
  */
 export function useCommodoreObjectiveIndex(theaterId: string): CommodoreObjectiveIndex {
   const board = useObjectiveTheater(theaterId);
   const read = () => (finishedObjectivesLoaded(theaterId) ? finishedObjectives(theaterId) : null);
   const finished = useSyncExternalStore(subscribeFinishedObjectivesStore, read, read);
-  return useMemo(() => ({ live: board.objectives, finished }), [board.objectives, finished]);
+  const archive = useArchivedObjectiveTitles();
+  return useMemo(() => ({
+    live: board.objectives, finished,
+    archived: board.loaded ? archive(theaterId) : null,
+  }), [board, finished, archive, theaterId]);
 }
 
 function effortDescriptionKey(effort: string): "composer.deck.effort.low" | "composer.deck.effort.medium" | "composer.deck.effort.high" | "composer.deck.effort.xhigh" | "composer.deck.effort.max" | "composer.deck.effort.persistent" {

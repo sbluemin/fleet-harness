@@ -54,6 +54,9 @@ import { PaletteActionGlyph, PaletteCommandGlyph, PaletteRailIcon } from "./pale
 import { resolveObjectiveActivity, resolveObjectiveDisplayActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
 import { useClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
 import { ClusterRowProgressRing, CompactObjectiveStatusChip, compactObjectiveTone } from "../../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
+import { useAllObjectives } from "../../../../../features/objectives/client/objectives-state.js";
+import { openCommanderConversation } from "../../../../../features/workspace/client/commander-tab/commander-navigation.js";
+import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { COMPACT_STATUS_CHIP_KEY } from "../../../../../features/objectives/client/objective-status-chip.js";
 import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/client/sidebar/side-bar-row-style.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
@@ -145,7 +148,6 @@ export function ObjectiveSearch({
   // 활성 행을 마지막으로 옮긴 입력 — 키보드일 때만 활성 행이 포커스 링을 그리고, 마우스가 옮긴 행은 hover 워시뿐이다.
   const [navigation, setNavigation] = useState<"keyboard" | "pointer">("keyboard");
   const [providerSearchGroups, setRailSearchGroups] = useState<readonly RailSearchGroup[]>([]);
-  const railSearchGroups = providerSearchGroups;
   // 동작 띠가 펼쳐진 Objective 행과 그 안의 선택. 띠는 한 번에 하나만 선다.
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [actionIndex, setActionIndex] = useState(0);
@@ -165,6 +167,27 @@ export function ObjectiveSearch({
   // 섹션 상태(실험 기능이 뒤늦게 알려지거나 scope가 바뀌는 일)를 팔레트가 열려 있는 동안 다시 읽는다.
   const [sectionVersion, setSectionVersion] = useState(0);
   const commodores = useCommodoreList();
+  // 지휘관 기록이 없는 시작 전 목표는 플로우와 같은 보드에서 읽는다. 현재 Theater나 비동기 패널 검색을 기다리지 않는다.
+  const objectives = useAllObjectives();
+  const railSearchGroups = useMemo<readonly RailSearchGroup[]>(() => {
+    if (!state.objectiveRecordSearchOpen) return providerSearchGroups;
+    const query = text.trim();
+    const listed = new Set(entries.map((entry) => entry.objectiveId));
+    const owners = new Map(commodores.map((row) => [row.commodoreId, row.alias || row.label]));
+    const results: PaneSearchResult[] = [];
+    for (const objective of objectives) {
+      if (listed.has(objective.id) || objective.done || isObjectiveStarted(objective)) continue;
+      if (query && !fuzzyMatchPaletteLabel(objective.title, query)) continue;
+      const { id, title, commodoreId } = objective;
+      results.push({
+        id: `objectives:${id}`, title, subtitle: owners.get(commodoreId) ?? t("chrome.objectiveRecordSearch.sectionFormer"),
+        icon: <ObjectiveNameMark objectiveRecord={{ id }} status="idle" size={20} decorative />,
+        activate: () => openCommanderConversation(commodoreId, id),
+      });
+    }
+    if (!results.length) return providerSearchGroups;
+    return [{ panelId: "objectives", panelTitle: t("commandBoard.col.fresh"), results }, ...providerSearchGroups];
+  }, [state.objectiveRecordSearchOpen, entries, commodores, objectives, text, t, providerSearchGroups]);
   const admiralEnabled = useAdmiralExperimentEnabled();
   const admiralSnapshot = useAdmiralSnapshot();
   const admiralT = useMemo(() => getAdmiralT(language), [language]);
