@@ -119,6 +119,7 @@ const EN = {
   "admiral.conversation.loadOlder": "Load earlier messages",
   "admiral.conversation.loadingOlder": "Loading…",
   "admiral.conversation.errorPrefix": "Error:",
+  "admiral.conversation.turnError": "Admiral ran into an error while responding.",
   "admiral.conversation.delegationLabel": "Delegated to {alias}",
   "admiral.conversation.reportBadge": "Auto report",
   "admiral.conversation.reportStreaming": "Reporting update",
@@ -259,6 +260,7 @@ const KO: Record<AdmiralMessageKey, string> = {
   "admiral.conversation.loadOlder": "이전 대화 불러오기",
   "admiral.conversation.loadingOlder": "불러오는 중…",
   "admiral.conversation.errorPrefix": "오류:",
+  "admiral.conversation.turnError": "제독이 응답하는 중 오류가 발생했어요.",
   "admiral.conversation.delegationLabel": "{alias}에게 위임",
   "admiral.conversation.reportBadge": "자동 보고",
   "admiral.conversation.reportStreaming": "자동 보고 중",
@@ -314,9 +316,13 @@ export function formatAdmiralAttentionReason(
     case "objective_archived": return t("admiral.rail.objectiveArchived");
     case "commodore_turn_failed":
     case "turn_failed": return t("admiral.rail.turnFailed");
-    case "admiral_turn_failed": return ct("commodore.errorCode.turn_failed");
+    case "admiral_turn_failed":
+    case "admiral_turn_error": return t("admiral.conversation.turnError");
     case "authentication-required":
-    case "authentication_required": return ct("commodore.errorCode.agent_signed_out");
+    case "authentication_required":
+    case "authentication_failed":
+    case "chat_cli_signed_out": return ct("commodore.errorCode.agent_signed_out");
+    case "chat_cli_unavailable": return ct("commodore.errorCode.agent_cli_unavailable");
     case "commodore_undelivered": return t("admiral.rail.undelivered");
     case "failed": return t("admiral.status.failed");
     case "stopped": return ct("commodore.status.stopped");
@@ -332,6 +338,110 @@ export function formatAdmiralAttentionReason(
     return `${trimmed.slice(0, -" · stopped".length)} · ${ct("commodore.status.stopped")}`;
   }
   return trimmed;
+}
+
+const GENERIC_ADMIRAL_FAILURE_CODES = new Set([
+  "admiral_turn_failed",
+  "admiral_turn_error",
+  "turn_failed",
+  "failed",
+]);
+
+const SINGLE_ERROR_CODE_RE = /^[a-z][a-z0-9_-]*$/iu;
+
+function classifyAdmiralTurnFailureCode(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (GENERIC_ADMIRAL_FAILURE_CODES.has(lower)) return null;
+
+  if (SINGLE_ERROR_CODE_RE.test(trimmed)) {
+    if (
+      lower === "authentication-required"
+      || lower === "authentication_required"
+      || lower === "authentication_failed"
+      || lower === "unauthorized"
+      || lower === "agent_signed_out"
+      || lower === "chat_cli_signed_out"
+    ) {
+      return "agent_signed_out";
+    }
+    if (lower === "agent_cli_unavailable" || lower === "chat_cli_unavailable") {
+      return "agent_cli_unavailable";
+    }
+    if (lower === "too_many_requests" || lower === "rate_limited") {
+      return "rate_limited";
+    }
+    if (lower === "timeout" || lower === "timed_out") {
+      return "network";
+    }
+    if (Object.hasOwn(commodoreEn, `commodore.errorCode.${lower}`)) {
+      return lower;
+    }
+    const formattedKo = formatAdmiralAttentionReason(lower, "ko");
+    if (formattedKo && formattedKo !== lower) return lower;
+    return null;
+  }
+
+  if (/\b(?:authentication[_-]?(?:required|failed)|agent_signed_out|chat_cli_signed_out|unauthorized)\b|not logged in|please run \/login|no codex sign-in|no codex account is selected|codex account pinned to this turn is no longer available|no account home|\b401\b.{0,40}(?:unauth|auth|login|token|cred)/iu.test(trimmed)) {
+    return "agent_signed_out";
+  }
+  if (/\b(?:agent_cli_unavailable|chat_cli_unavailable)\b|\bspawn\b.{0,80}\benoent\b|\benoent\b.{0,60}\bspawn\b|\bcli\s+(?:is\s+)?(?:unavailable|not found|missing)\b|(?:executable|command|binary)\s+not found/iu.test(trimmed)) {
+    return "agent_cli_unavailable";
+  }
+  if (/\b429\b|rate[ _-]?limit|overloaded|too many requests|quota|usage[ _-]?limit/iu.test(trimmed)) {
+    return "rate_limited";
+  }
+  if (/budget[ _-]?exceeded/iu.test(trimmed)) {
+    return "budget_exceeded";
+  }
+  if (/prompt is too long|prompt too long|context[ _-]?(?:length|window)[^.]{0,40}(?:exceed|too long)|context_length_exceeded/iu.test(trimmed)) {
+    return "prompt_too_long";
+  }
+  if (/image[^.]{0,80}(?:too large|exceeds?|\bover\b|\bmax(?:imum)?\b|\b5\s*mb\b)/iu.test(trimmed)) {
+    return "image_too_large";
+  }
+  if (/\b413\b|request (?:body|entity) too large|payload too large|too many bytes/iu.test(trimmed)) {
+    return "payload_too_large";
+  }
+  if (/\b5\d\d\b|internal server error|bad gateway|service unavailable|server_error/iu.test(trimmed)) {
+    return "upstream_error";
+  }
+  if (/ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|network error|fetch failed|socket hang|timed?[ _-]?out|connection error/iu.test(trimmed)) {
+    return "network";
+  }
+  if (/\b400\b|invalid[ _-]?request|malformed|message required|base64 image blocks/iu.test(trimmed)) {
+    return "invalid_request";
+  }
+  if (/exited with code|exited with signal|was ended by SIG|process (?:exited|terminated)/iu.test(trimmed)) {
+    return "cli_exited";
+  }
+  if (/\bsession_disposed\b|\bdisposed\b/iu.test(trimmed)) {
+    return "session_disposed";
+  }
+  if (/\bmodel_unavailable\b|model[ _-]?(?:not[ _-]?found|unavailable)/iu.test(trimmed)) {
+    return "model_unavailable";
+  }
+  return null;
+}
+
+/**
+ * 제독 자신의 턴 실패(`admiral_turn_failed`)를 한/영 안내 문구로 바꾼다.
+ * `detail`에 로그인 풀림·CLI 없음·사용 한도 등 알려진 원인이 있으면 기존 오류 문구로 표시하고,
+ * 알 수 없는 원인은 기본 안내 문구로 내려 `detail` 원문·계정·경로를 노출하지 않는다.
+ */
+export function formatAdmiralTurnFailure(
+  error: string | null | undefined,
+  detail: string | null | undefined,
+  language: AdmiralLanguage,
+): string {
+  const causeCode = classifyAdmiralTurnFailureCode(error) ?? classifyAdmiralTurnFailureCode(detail);
+  if (causeCode) {
+    const formatted = formatAdmiralAttentionReason(causeCode, language);
+    if (formatted) return formatted;
+  }
+  return formatAdmiralAttentionReason("admiral_turn_failed", language)
+    ?? getAdmiralT(language)("admiral.conversation.turnError");
 }
 
 export function formatAdmiralRelativeTime(at: number, language: AdmiralLanguage, now = Date.now()): string {

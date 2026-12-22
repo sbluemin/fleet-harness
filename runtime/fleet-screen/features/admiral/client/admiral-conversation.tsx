@@ -69,7 +69,7 @@ import {
   stopAdmiralTurn,
   useAdmiralSnapshot,
 } from "./admiral-state.js";
-import { formatAdmiralAttentionReason, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import { formatAdmiralAttentionReason, formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort, type NormalizedDelegationObjective } from "./openui-ports.js";
 
 export interface AdmiralConversationBodyProps {
@@ -613,7 +613,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
               id: `a${entry.seq}`,
               at: entry.at,
               tone: "warn",
-              text: entry.error || entry.detail || t("admiral.conversation.errorPrefix"),
+              text: formatAdmiralTurnFailure(entry.error, entry.detail, language),
             });
           } else if (entry.outcome === "cancelled") {
             out.push({

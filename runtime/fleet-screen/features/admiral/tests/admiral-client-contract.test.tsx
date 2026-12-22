@@ -31,6 +31,7 @@ import {
   toggleAdmiralRail,
 } from "../client/admiral-state.js";
 import { AdmiralActivityPanel, buildTaskCommodoreBranches } from "../client/admiral-activity-panel.js";
+import { formatAdmiralAttentionReason, formatAdmiralTurnFailure } from "../client/i18n.js";
 import { AdmiralNavigationContext } from "../client/admiral-nav-context.js";
 import { applyObjectiveResponse } from "../../objectives/client/objectives-state.js";
 import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
@@ -1039,5 +1040,34 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(readAdmiralStyle()).toEqual({ tone: "teal", hat: "explorer", cape: "forest", trail: "stardust" });
     expect(sharedCanvas().dataset.starHat).toBe("explorer");
     expect(getWorldStoreSnapshot().admiralStyle.hat).toBe("explorer");
+  });
+
+  it("formats Admiral own turn failures with known error copy and never exposes raw detail, paths, or accounts", () => {
+    // Known causes from detail map to existing KO/EN error messages
+    expect(formatAdmiralTurnFailure("admiral_turn_failed", "authentication-required", "ko")).toBe("Claude에 로그인되지 않았어요");
+    expect(formatAdmiralTurnFailure("admiral_turn_failed", "Not logged in · Please run /login (/Users/alice/.claude)", "en")).toBe("Not signed in to Claude");
+    expect(formatAdmiralTurnFailure("admiral_turn_failed", "agent_cli_unavailable", "ko")).toBe("선택한 모델의 에이전트 CLI를 쓸 수 없어요");
+    expect(formatAdmiralTurnFailure("admiral_turn_failed", "spawn /Users/alice/.local/bin/claude ENOENT", "en")).toBe("The agent CLI for the selected model is unavailable");
+    expect(formatAdmiralTurnFailure("admiral_turn_failed", "API Error: 429 usage limit reached", "ko")).toBe("요청 한도");
+    expect(formatAdmiralTurnFailure("admiral_turn_failed", "API Error: 429 rate limit exceeded", "en")).toBe("rate limit");
+    expect(formatAdmiralTurnFailure("admiral_turn_failed", "network", "ko")).toBe("네트워크");
+    expect(formatAdmiralTurnFailure("admiral_turn_failed", "network", "en")).toBe("network");
+
+    // Unknown details containing file paths or accounts fall back to safe default copy without leaking raw text
+    const leaked = "TypeError: failed reading /Users/alice/private/token.json for alice@example.com";
+    const fallbackKo = formatAdmiralTurnFailure("admiral_turn_failed", leaked, "ko");
+    const fallbackEn = formatAdmiralTurnFailure("admiral_turn_failed", leaked, "en");
+    expect(fallbackKo).toBe("제독이 응답하는 중 오류가 발생했어요.");
+    expect(fallbackEn).toBe("Admiral ran into an error while responding.");
+    expect(fallbackKo).not.toContain("admiral_turn_failed");
+    expect(fallbackKo).not.toContain("/Users/alice");
+    expect(fallbackKo).not.toContain("alice@example.com");
+    expect(fallbackEn).not.toContain("TypeError");
+
+    // formatAdmiralAttentionReason shares the same default copy and auth mapping
+    expect(formatAdmiralAttentionReason("admiral_turn_failed", "ko")).toBe("제독이 응답하는 중 오류가 발생했어요.");
+    expect(formatAdmiralAttentionReason("admiral_turn_failed", "en")).toBe("Admiral ran into an error while responding.");
+    expect(formatAdmiralAttentionReason("authentication-required", "ko")).toBe("Claude에 로그인되지 않았어요");
+    expect(formatAdmiralAttentionReason("authentication-required", "en")).toBe("Not signed in to Claude");
   });
 });
