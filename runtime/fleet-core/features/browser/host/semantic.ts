@@ -18,10 +18,31 @@ export interface BrowserCondition {
   status_max?: number;
   network_idle_ms?: number;
 }
-export interface BrowserElementState { tag: string; type: string | null; editable: boolean; connected: boolean; visible: boolean; enabled: boolean; checked: boolean | null; value: string | null; text: string; attributes: Record<string, string | null> }
+export interface BrowserElementState {
+  tag: string;
+  type: string | null;
+  editable: boolean;
+  connected: boolean;
+  visible: boolean;
+  enabled: boolean;
+  checked: boolean | null;
+  value: string | null;
+  text: string;
+  attributes: Record<string, string | null>;
+  /** 내부 전량 비교 결과(2,000자 절단 전). 외부 actual 응답에는 싣지 않는다. */
+  textMatches?: boolean;
+  textContainsMatches?: boolean;
+}
 
 /** `act` 직후 호출된 `wait_for(network_url_contains)`가 방금 완료된 요청을 놓치지 않도록 허용하는 최근 회고 창. */
 const RECENT_NETWORK_WINDOW_MS = 2_000;
+
+function isPersistentStreamRequest(entry: { readonly type?: string; readonly mimeType?: string | null }): boolean {
+  const type = (entry.type ?? "").toLowerCase();
+  if (type === "eventsource" || type === "websocket") return true;
+  const mime = (entry.mimeType ?? "").toLowerCase();
+  return mime.includes("text/event-stream");
+}
 
 /** 조건 대기는 관측만 반복한다. 시간 초과나 후속 관측 실패 때문에 입력을 다시 보내지 않는다. */
 export async function waitForBrowser(service: BrowserService, objectiveId: string, condition: BrowserCondition, tabId: string | null | undefined, signal: AbortSignal, timeoutMs = 5000) {
@@ -60,12 +81,14 @@ export async function waitForBrowser(service: BrowserService, objectiveId: strin
       try {
         if (hasNetwork) {
           const entries = service.networkRequests(objectiveId, { tabId, includeDataUrls: false, limit: 400 });
+          const lastActionAt = typeof service.lastActionAt === "function" ? service.lastActionAt(objectiveId, tabId) : null;
+          const lookbackSince = lastActionAt !== null ? lastActionAt - 50 : started - RECENT_NETWORK_WINDOW_MS;
           let matchedRequest: { requestId: string; method: string; url: string; status: number | null; failed?: string } | null = null;
           if (hasNetworkUrl) {
             for (let i = entries.length - 1; i >= 0; i -= 1) {
               const entry = entries[i]!;
               if (!entry.finished) continue;
-              if ((entry.finishedAt ?? entry.at) < started - RECENT_NETWORK_WINDOW_MS) continue;
+              if ((entry.finishedAt ?? entry.at) < lookbackSince) continue;
               const urlMatched = typeof service.networkUrlMatches === "function"
                 ? service.networkUrlMatches(objectiveId, tabId, entry.requestId, condition.network_url_contains!)
                 : entry.url.includes(condition.network_url_contains!);
@@ -84,7 +107,9 @@ export async function waitForBrowser(service: BrowserService, objectiveId: strin
           }
           let idleOk = !hasNetworkIdle;
           let currentIdleMs = 0;
-          const pendingCount = entries.filter((entry) => !entry.finished).length;
+          const pendingEntries = entries.filter((entry) => !entry.finished && !isPersistentStreamRequest(entry));
+          const pendingCount = pendingEntries.length;
+          const pendingUrls = pendingEntries.slice(0, 5).map((entry) => entry.url);
           if (hasNetworkIdle) {
             const now = Date.now();
             if (pendingCount > 0) {
@@ -102,6 +127,7 @@ export async function waitForBrowser(service: BrowserService, objectiveId: strin
           }
           last = {
             pendingCount,
+            ...(pendingUrls.length > 0 ? { pendingUrls } : {}),
             ...(hasNetworkIdle ? { idleMs: currentIdleMs } : {}),
             ...(matchedRequest ? { request: matchedRequest } : {}),
           };
@@ -128,16 +154,20 @@ export async function waitForBrowser(service: BrowserService, objectiveId: strin
           if (!condition.target) throw new BrowserPolicyError("browser_condition_invalid", "An element condition requires target.");
           const ref = await service.targetRef(objectiveId, condition.target, tabId);
           if (controlError) throw controlError;
-          const state = await service.elementState(objectiveId, ref, condition.attribute ? [condition.attribute] : [], tabId);
+          const textCheck = condition.text !== undefined || condition.text_contains !== undefined
+            ? { ...(condition.text !== undefined ? { text: condition.text } : {}), ...(condition.text_contains !== undefined ? { textContains: condition.text_contains } : {}) }
+            : undefined;
+          const rawState = await service.elementState(objectiveId, ref, condition.attribute ? [condition.attribute] : [], tabId, textCheck);
           if (controlError) throw controlError;
+          const { textMatches: fullTextMatches, textContainsMatches: fullTextContainsMatches, ...state } = rawState;
           last = state;
           const hasOtherCheck = condition.attribute !== undefined || condition.value !== undefined || condition.text !== undefined || condition.text_contains !== undefined;
           const expected = condition.state ?? (hasOtherCheck ? undefined : "visible");
           const stateMatches = expected === undefined || ({ visible: state.visible, hidden: !state.visible, enabled: state.enabled, disabled: !state.enabled, checked: state.checked === true, unchecked: state.checked === false })[expected];
           const attrMatches = condition.attribute === undefined || state.attributes[condition.attribute] === condition.equals;
           const valueMatches = condition.value === undefined || state.value === condition.value;
-          const textMatches = condition.text === undefined || state.text.trim() === condition.text.trim();
-          const textContainsMatches = condition.text_contains === undefined || state.text.includes(condition.text_contains);
+          const textMatches = condition.text === undefined || (fullTextMatches !== undefined ? fullTextMatches : state.text.trim() === condition.text.trim());
+          const textContainsMatches = condition.text_contains === undefined || (fullTextContainsMatches !== undefined ? fullTextContainsMatches : state.text.includes(condition.text_contains));
           if (stateMatches && attrMatches && valueMatches && textMatches && textContainsMatches) return { matched: true, elapsedMs: Date.now() - started, actual: state };
         }
       } catch (error) {
@@ -278,24 +308,30 @@ export function parseAccessibilityLine(line: string): { readonly role: string; r
   return { role, name, ref };
 }
 
-/** A2: role·표시 이름만을 대상으로 검색한다. 순수 숫자 토큰은 앞뒤 숫자 경계를 지켜 42가 142나 ref_o1_42에 걸리지 않게 한다. */
-export function filterAccessibilityLines(treeText: string, query: string, limit = 40): string[] {
+/** A2/A7: role·표시 이름만을 대상으로 검색하며 전체 일치 건수를 함께 계산한다. */
+export function filterAccessibilityLinesWithTotal(treeText: string, query: string, limit = 40): { readonly hits: string[]; readonly total: number } {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!terms.length) return [];
+  if (!terms.length) return { hits: [], total: 0 };
   const matchers = terms.map((term) => (/^\d+$/.test(term)
     ? { test: (haystack: string) => new RegExp(`(?<!\\d)${term}(?!\\d)`).test(haystack) }
     : { test: (haystack: string) => haystack.includes(term) }));
   const hits: string[] = [];
+  let total = 0;
   for (const line of treeText.split("\n")) {
     const parsed = parseAccessibilityLine(line);
     if (!parsed) continue;
     const haystack = `${parsed.role} ${parsed.name}`.toLowerCase();
     if (matchers.every((matcher) => matcher.test(haystack))) {
-      hits.push(line.trim());
-      if (hits.length >= limit) break;
+      total += 1;
+      if (hits.length < limit) hits.push(line.trim());
     }
   }
-  return hits;
+  return { hits, total };
+}
+
+/** A2: role·표시 이름만을 대상으로 검색한다. 순수 숫자 토큰은 앞뒤 숫자 경계를 지켜 42가 142나 ref_o1_42에 걸리지 않게 한다. */
+export function filterAccessibilityLines(treeText: string, query: string, limit = 40): string[] {
+  return filterAccessibilityLinesWithTotal(treeText, query, limit).hits;
 }
 
 /** A2: 이름·역할 검색(query)과 ref 조회(ref)를 분리해 실행한다. ref 조회는 폼 값·본문 없이 최소 안전한 식별/상태만 돌려준다. */
@@ -339,11 +375,22 @@ export async function findInBrowser(
     };
   }
   const query = input.query!.trim();
-  const page = await service.readPage(objectiveId, { tabId: input.tabId, filter: "all", maxChars: 400_000, preserveRefs: true });
-  const hits = filterAccessibilityLines(page.text, query);
-  return hits.length
-    ? hits.join("\n")
-    : `No elements match "${query}" by role/name. Use observe or read_page to see the tree, or pass ref to look up a specific ref ID.`;
+  const page = await service.readPage(objectiveId, { tabId: input.tabId, filter: "all", maxChars: 400_000, preserveRefs: true, deferRefs: true });
+  const { hits, total } = filterAccessibilityLinesWithTotal(page.text, query);
+  if (hits.length > 0 && page.commitRefs) {
+    const returnedRefs = new Set<string>();
+    for (const line of hits) {
+      const parsed = parseAccessibilityLine(line);
+      if (parsed?.ref) returnedRefs.add(parsed.ref);
+    }
+    page.commitRefs(returnedRefs);
+  }
+  if (!hits.length) {
+    return `No elements match "${query}" by role/name. Use observe or read_page to see the tree, or pass ref to look up a specific ref ID.`;
+  }
+  return total > hits.length
+    ? `${hits.join("\n")}\n…(showing ${hits.length} of ${total} matches for "${query}"; narrow your query or use observe with within)`
+    : hits.join("\n");
 }
 
 /** A3: 모호한 타깃 후보 요약. 동일하게 보이는 후보에만 주변 영역명(region)·행 대표 문맥(row)과 구별 가능한 경우 검증 가능한 ref를 붙인다. */
@@ -535,45 +582,76 @@ type ActionSnapshot = {
   summary: (string | null)[];
 };
 
-export async function readActionSnapshot(service: BrowserService, objectiveId: string, tabId: string, plan: ActionComparison) {
+export type ActionSnapshotResult =
+  | { readonly ok: true; readonly snapshot: ActionSnapshot }
+  | { readonly ok: false; readonly reason: string };
+
+export async function readActionSnapshot(service: BrowserService, objectiveId: string, tabId: string, plan: ActionComparison): Promise<ActionSnapshotResult> {
   // 입력칸 및 이를 포함하는 영역은 페이지 안에서 제외한다. 잘린 이름·값으로는 비교하지 않는다.
-  const { value } = await service.evaluate<ActionSnapshot>(objectiveId, `(() => {
+  const { value, error } = await service.evaluate<ActionSnapshotResult>(objectiveId, `(() => {
     const { scope, rows, key, fields, summary = [] } = ${JSON.stringify(plan)};
-    const one = (root, selector) => {
-      const matches = root.querySelectorAll(selector);
-      if (matches.length !== 1) throw new Error('not unique');
+    const fail = (reason) => ({ ok: false, reason });
+    const one = (root, selector, label) => {
+      let matches;
+      try { matches = root.querySelectorAll(selector); } catch { throw new Error(label + ' selector "' + selector + '" is invalid'); }
+      if (matches.length !== 1) throw new Error(label + ' selector "' + selector + '" matched ' + matches.length + ' elements (must match exactly 1)');
       return matches[0];
     };
     const controls = 'input,textarea,select,[contenteditable],[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]';
     let remaining = 24000;
-    const read = (root, selector) => {
-      const el = one(root, selector);
+    const read = (root, selector, label) => {
+      const el = one(root, selector, label);
       if (el.closest(controls) || el.querySelector(controls)) return null;
-      if (!el.checkVisibility({ visibilityProperty: true }) || typeof el.innerText !== 'string') throw new Error('not visible');
+      if (!el.checkVisibility({ visibilityProperty: true }) || typeof el.innerText !== 'string') throw new Error(label + ' selector "' + selector + '" is not visible');
       const text = el.innerText.trim();
       remaining -= text.length;
-      if (remaining < 0 || text.length > 1000) throw new Error('too large');
+      if (remaining < 0 || text.length > 1000) throw new Error(label + ' selector "' + selector + '" text exceeds size limit');
       return text;
     };
-    const region = one(document, scope);
-    const items = region.querySelectorAll(rows);
-    if (!items.length || items.length > 200) return null;
-    const seen = new Set();
-    const result = [];
-    for (const row of items) {
-      const name = read(row, key);
-      if (!name || name.length > 120 || seen.has(name)) return null;
-      seen.add(name);
-      result.push({ key: name, values: fields.map(field => read(row, field)) });
+    try {
+      const region = one(document, scope, 'scope');
+      let items;
+      try { items = region.querySelectorAll(rows); } catch { return fail('rows selector "' + rows + '" is invalid'); }
+      if (!items.length || items.length > 200) return fail('rows selector "' + rows + '" matched ' + items.length + ' elements inside scope (expected 1-200)');
+      const seen = new Set();
+      const result = [];
+      for (const row of items) {
+        const name = read(row, key, 'key');
+        if (!name) return fail('row key selector "' + key + '" produced empty or form-control text');
+        if (name.length > 120) return fail('row key exceeds 120 chars');
+        if (seen.has(name)) return fail('duplicate row key "' + name + '"');
+        seen.add(name);
+        result.push({ key: name, values: fields.map(field => read(row, field, 'field')) });
+      }
+      return { ok: true, snapshot: { document: performance.timeOrigin, rows: result, summary: summary.map(field => read(region, field, 'summary (inside scope)')) } };
+    } catch (err) {
+      return fail(err && err.message ? String(err.message) : 'snapshot failed');
     }
-    return { document: performance.timeOrigin, rows: result, summary: summary.map(field => read(region, field)) };
   })()`, tabId);
-  return value ?? null;
+  if (!value) return { ok: false, reason: error || "snapshot evaluation failed" };
+  if ("ok" in value) return value;
+  return { ok: true, snapshot: value as unknown as ActionSnapshot };
 }
 
-export function compareActionSnapshots(plan: ActionComparison, before: ActionSnapshot | null, after: ActionSnapshot | null) {
-  const unavailable = { comparable: false } as const;
-  if (!before || !after || before.document !== after.document || before.rows.length !== after.rows.length) return unavailable;
+function unwrapSnapshot(input: ActionSnapshot | ActionSnapshotResult | null): { snapshot: ActionSnapshot | null; reason: string | null } {
+  if (!input) return { snapshot: null, reason: "snapshot unavailable" };
+  if ("ok" in input) return input.ok ? { snapshot: input.snapshot, reason: null } : { snapshot: null, reason: input.reason };
+  return { snapshot: input, reason: null };
+}
+
+export function compareActionSnapshots(
+  plan: ActionComparison,
+  beforeInput: ActionSnapshot | ActionSnapshotResult | null,
+  afterInput: ActionSnapshot | ActionSnapshotResult | null,
+) {
+  const beforeWrap = unwrapSnapshot(beforeInput);
+  if (!beforeWrap.snapshot) return { comparable: false, reason: `before: ${beforeWrap.reason ?? "snapshot unavailable"}` } as const;
+  const afterWrap = unwrapSnapshot(afterInput);
+  if (!afterWrap.snapshot) return { comparable: false, reason: `after: ${afterWrap.reason ?? "snapshot unavailable"}` } as const;
+  const before = beforeWrap.snapshot;
+  const after = afterWrap.snapshot;
+  if (before.document !== after.document) return { comparable: false, reason: "document navigated during action" } as const;
+  if (before.rows.length !== after.rows.length) return { comparable: false, reason: `row count changed (${before.rows.length} -> ${after.rows.length})` } as const;
   const prior = new Map(before.rows.map(row => [row.key, row.values]));
   const changes: { row?: string; field: string; before: string; after: string }[] = [];
   const compare = (fields: string[], left: (string | null)[], right: (string | null)[], row?: string) => {
@@ -584,7 +662,7 @@ export function compareActionSnapshots(plan: ActionComparison, before: ActionSna
   };
   for (const row of after.rows) {
     const values = prior.get(row.key);
-    if (!values) return unavailable;
+    if (!values) return { comparable: false, reason: `row keys changed (new or missing key "${row.key}")` } as const;
     compare(plan.fields, values, row.values, row.key);
   }
   compare(plan.summary ?? [], before.summary, after.summary);

@@ -205,6 +205,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
               && service.networkDetailNeedsPage?.(objectiveId, target, input.requestId, input.include_previous_navigation === true) === false);
           if (target !== null && mode !== "none" && mode !== "change" && needsPage) { const open = service.tabDialog(objectiveId, target); if (open) return dialogOpen(open, false); }
           const actionToken = service.beginActiveAction?.(objectiveId, caller, id, target, summarizeActionLabel(id, input)) ?? 0;
+          if (mode === "write" || mode === "open") service.recordAgentAction?.(objectiveId, target);
           try {
             return await run(input, objectiveId, signal, caller);
           } finally {
@@ -407,7 +408,10 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       catch (error) { verification = { matched: false, error: error instanceof Error ? error.message : "unavailable", retryInput: false }; }
     }
     const sideEffects = baseline ? await service.collectSideEffects?.(objectiveId, caller.spaceId, args.tabId ?? null, baseline, signal) : undefined;
-    const after = plan && before && !signal.aborted ? await readActionSnapshot(service, objectiveId, args.tabId, plan).catch(() => null) : null;
+    const beforeOk = before !== null && (!("ok" in before) || before.ok);
+    const after = plan && beforeOk && !signal.aborted
+      ? await readActionSnapshot(service, objectiveId, args.tabId, plan).catch((err) => ({ ok: false as const, reason: err instanceof Error ? err.message : "snapshot failed" }))
+      : null;
     const comparison = plan ? compareActionSnapshots(plan, before, after) : undefined;
     return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false, comparison, ...(sideEffects ? { sideEffects } : {}) }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller, { within: args.observe_within as BrowserTarget | undefined, maxChars: typeof args.observe_max_chars === "number" ? args.observe_max_chars : undefined })], isError: false };
   });
@@ -419,9 +423,22 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { url: { type: "string" }, tabId: TAB_ID }, required: ["url"], additionalProperties: false,
   }, "open", async (args, objectiveId, _signal, caller) => {
     const result = await service.navigate(objectiveId, String(args.url), "agent", args.tabId ?? null, caller);
+    const httpFailed = result.ok && typeof result.status === "number" && result.status >= 400;
+    const ok = result.ok && !httpFailed;
     // 로드 중에 뜬 대화상자로 끝났다 — 항해는 이미 페이지에 갔다.
-    const error = !result.ok && result.tab.dialog ? service.pageDialogNotice(objectiveId, caller.spaceId, result.tab.id, result.tab.dialog, true) : result.error;
-    return text({ ok: result.ok, error, tab: { tabId: result.tab.id, url: result.tab.url, title: result.tab.title }, ...tabsContext(objectiveId, caller) }, !result.ok);
+    const error = !result.ok && result.tab.dialog
+      ? service.pageDialogNotice(objectiveId, caller.spaceId, result.tab.id, result.tab.dialog, true)
+      : httpFailed
+        ? `HTTP ${result.status}`
+        : result.error;
+    return text({
+      ok,
+      error,
+      ...(typeof result.status === "number" ? { status: result.status } : {}),
+      ...(result.timedOut ? { timedOut: true, loading: result.tab.loading } : {}),
+      tab: { tabId: result.tab.id, url: result.tab.url, title: result.tab.title },
+      ...tabsContext(objectiveId, caller),
+    }, !ok);
   });
 
   const computer = spec("computer", "Click/tap/hover by observed ref or coordinate, scroll_to by ref. Use viewport CSS [x,y] from capture, applying scale then crop offset. Drag from start_coordinate to coordinate. Pass text for type (newline presses Enter) or key (xdotool chord). Only Fleet Browser requires dialog_id from tabs_context or refusal to accept/dismiss dialogs. Verify effects via capture or Fleet Browser observe (delta for changes).", {
@@ -529,7 +546,12 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   }, "read", async (args, objectiveId) => {
     const since = typeof args.since === "string" && args.since.trim() ? args.since.trim() : undefined;
     const page = await service.readPage(objectiveId, { tabId: args.tabId ?? null, filter: args.filter ?? (since ? "interactive" : undefined), maxChars: typeof args.max_chars === "number" ? args.max_chars : 50_000, ...(since ? { since } : {}) });
-    return text(page.text || "(empty page)");
+    const body = page.text || "(empty page)";
+    if (!page.delta && page.observationId) {
+      const meta = `[observationId: ${page.observationId}${page.fallbackReason ? `; fallback=full (${page.fallbackReason})` : ""}]`;
+      return text(`${meta}\n${body}`);
+    }
+    return text(body);
   });
 
   const find = spec("find", "Pass exactly one of query (role/name words only) or ref (exact ID). Preserves observe refs.", {
@@ -760,7 +782,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     execute: async (args, context) => {
       const batchArgs = args as { actions?: { name: string; input?: Record<string, unknown>; require_match?: boolean; only_if?: BrowserCondition }[]; compact_tabs?: boolean };
       const actions = batchArgs.actions ?? [];
-      const compactTabs = batchArgs.compact_tabs === true;
+      const compactTabs = batchArgs.compact_tabs !== false;
       const content: BrowserContent[] = [];
       // 스텝마다 새 호출이 열리므로 「중단」은 세대로 이어 본다 — 한 번 눌렸으면 남은 스텝은 시작하지 않는다.
       const objectiveId = context.sessionLabel ?? "";

@@ -1140,7 +1140,7 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     try {
       const tab = await service.createTab(OBJECTIVE, null, "agent", { caller: { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" } });
       const page = await service.readPage(OBJECTIVE, { tabId: tab.id, filter: "interactive" });
-      expect(page.text).toContain('[cross-origin origin="http://127.0.0.1:4101" rect=35,257,484x214; use handoff for user input]');
+      expect(page.text).toContain('[cross-origin origin="http://127.0.0.1:4101" rect=35,257,484x214; use coordinate click/type via computer or handoff for user input]');
       expect(page.text).toContain("expanded=false");
       expect(page.text).toContain('- alert "카드 번호를 입력하세요"');
     } finally {
@@ -3211,6 +3211,171 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     } finally {
       await service.dispose();
       session.disconnect();
+    }
+  });
+
+  it("A5–A8 & A10: accurate navigate errors/main-frame wait, wait_for long-text/lookback/SSE, find ref preservation, bounded console/read_page meta/compare reason, and OOPIF iframe guidance", async () => {
+    let navMode: "unsafe" | "refused" | "http500" | "slow" = "unsafe";
+    let mainFrameStopped = false;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Page.navigate") {
+        const url = String(params.url ?? "");
+        if (navMode === "unsafe") return { frameId: "main-1", loaderId: "L-unsafe", errorText: "net::ERR_UNSAFE_PORT" };
+        if (navMode === "refused") {
+          setTimeout(() => {
+            desktop.emit({ method: "Network.requestWillBeSent", sessionId: "view-v3-1", params: { requestId: "req-refused", loaderId: "L-refused", frameId: "main-1", type: "Document", request: { url, method: "GET" } } });
+            desktop.emit({ method: "Network.loadingFailed", sessionId: "view-v3-1", params: { requestId: "req-refused", loaderId: "L-refused", frameId: "main-1", type: "Document", errorText: "net::ERR_CONNECTION_REFUSED" } });
+            desktop.emit({ method: "Page.frameStoppedLoading", sessionId: "view-v3-1", params: { frameId: "main-1" } });
+          }, 5);
+          return { frameId: "main-1", loaderId: "L-refused" };
+        }
+        if (navMode === "http500") {
+          setTimeout(() => {
+            desktop.emit({ method: "Network.requestWillBeSent", sessionId: "view-v3-1", params: { requestId: "req-500", loaderId: "L-500", frameId: "main-1", type: "Document", request: { url, method: "GET" } } });
+            desktop.emit({ method: "Network.responseReceived", sessionId: "view-v3-1", params: { requestId: "req-500", loaderId: "L-500", frameId: "main-1", type: "Document", response: { status: 500, statusText: "Internal Server Error", mimeType: "text/html", headers: {} } } });
+            desktop.emit({ method: "Network.loadingFinished", sessionId: "view-v3-1", params: { requestId: "req-500", encodedDataLength: 64 } });
+            desktop.emit({ method: "Page.loadEventFired", sessionId: "view-v3-1", params: {} });
+          }, 5);
+          return { frameId: "main-1", loaderId: "L-500" };
+        }
+        if (navMode === "slow") {
+          mainFrameStopped = false;
+          setTimeout(() => {
+            desktop.emit({ method: "Page.frameStoppedLoading", sessionId: "view-v3-1", params: { frameId: "child-iframe-1" } });
+          }, 5);
+          setTimeout(() => {
+            mainFrameStopped = true;
+            desktop.emit({ method: "Network.requestWillBeSent", sessionId: "view-v3-1", params: { requestId: "req-slow", loaderId: "L-slow", frameId: "main-1", type: "Document", request: { url, method: "GET" } } });
+            desktop.emit({ method: "Network.responseReceived", sessionId: "view-v3-1", params: { requestId: "req-slow", loaderId: "L-slow", frameId: "main-1", type: "Document", response: { status: 200, statusText: "OK", mimeType: "text/html", headers: {} } } });
+            desktop.emit({ method: "Network.loadingFinished", sessionId: "view-v3-1", params: { requestId: "req-slow", encodedDataLength: 128 } });
+            desktop.emit({ method: "Page.frameStoppedLoading", sessionId: "view-v3-1", params: { frameId: "main-1" } });
+          }, 35);
+          return { frameId: "main-1", loaderId: "L-slow" };
+        }
+      }
+      if (method === "Page.getNavigationHistory") {
+        return { currentIndex: 0, entries: [{ url: "http://127.0.0.1:4100/xorigin", title: "XOrigin" }] };
+      }
+      if (method === "Page.getFrameTree") {
+        // OOPIF: childFrames is empty even though an Iframe AX node exists
+        return { frameTree: { frame: { id: "main-1", url: "http://127.0.0.1:4100/xorigin" }, childFrames: [] } };
+      }
+      if (method === "Accessibility.getFullAXTree") {
+        const nodes: Record<string, unknown>[] = [
+          { nodeId: "root", role: { value: "RootWebArea" }, name: { value: "Page" }, childIds: ["oopif", ...Array.from({ length: 1200 }, (_, i) => `b${i}`)] },
+          { nodeId: "oopif", parentId: "root", role: { value: "Iframe" }, name: { value: "" }, backendDOMNodeId: 9999 },
+        ];
+        for (let i = 0; i < 1200; i += 1) {
+          nodes.push({ nodeId: `b${i}`, parentId: "root", role: { value: "button" }, name: { value: `Item ${i + 1}` }, backendDOMNodeId: 1000 + i });
+        }
+        return { nodes };
+      }
+      if (method === "DOM.resolveNode" && params.backendNodeId === 9999) {
+        return { object: { objectId: "obj-oopif" } };
+      }
+      if (method === "Runtime.callFunctionOn" && params.objectId === "obj-oopif") {
+        return {
+          result: {
+            value: {
+              accessible: false,
+              opaqueSandbox: false,
+              srcOrigin: "http://localhost:4100",
+              rawSrc: "http://localhost:4100/one",
+              rect: { x: 16, y: 40, width: 300, height: 150 },
+            },
+          },
+        };
+      }
+      if (method === "DOM.resolveNode" && typeof params.backendNodeId === "number") {
+        return { object: { objectId: `obj-${params.backendNodeId}` } };
+      }
+      if (method === "Runtime.callFunctionOn") {
+        return {
+          result: {
+            value: {
+              tag: "button", type: null, editable: false, connected: true, visible: true, enabled: true, checked: null,
+              value: null, text: "a".repeat(2000), attributes: {}, textContainsMatches: true,
+            },
+          },
+        };
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const tool = (name: string) => specs.find((s) => s.id === name)!;
+    const ctx = { sessionLabel: OBJECTIVE, participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1", signal: new AbortController().signal } as never;
+    try {
+      // A6: new-tab navigation propagates unsafe port error instead of ok:true
+      navMode = "unsafe";
+      const newTabUnsafe = await tool("navigate").execute({ url: "http://127.0.0.1:1/" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(newTabUnsafe.isError).toBe(true);
+      expect(parseJson(newTabUnsafe)).toMatchObject({ ok: false, error: "net::ERR_UNSAFE_PORT" });
+
+      // A6: normal connection refused (no Page.navigate errorText, Network.loadingFailed)
+      navMode = "refused";
+      const refused = await tool("navigate").execute({ url: "http://127.0.0.1:59999/" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(refused.isError).toBe(true);
+      expect(parseJson(refused)).toMatchObject({ ok: false, error: "net::ERR_CONNECTION_REFUSED" });
+
+      // A6: HTTP 500 surfaces status & fails
+      navMode = "http500";
+      const http500 = await tool("navigate").execute({ url: "http://127.0.0.1:4100/nope" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(http500.isError).toBe(true);
+      expect(parseJson(http500)).toMatchObject({ ok: false, status: 500, error: "HTTP 500" });
+
+      // A6: subframe completion does not end navigate before main frame stops loading
+      navMode = "slow";
+      const slowNav = await tool("navigate").execute({ url: "http://127.0.0.1:4100/slow" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(slowNav.isError).toBe(false);
+      expect(mainFrameStopped).toBe(true);
+      expect(parseJson(slowNav)).toMatchObject({ ok: true, status: 200 });
+
+      // A10: OOPIF iframe exposes origin, rect, and coordinate click/type guidance even when Page.getFrameTree has no childFrames
+      const obs = parseJson(await tool("observe").execute({ max_chars: 2000 }, ctx) as { content: { type: string; text: string }[] });
+      expect(String(obs.text)).toContain('[cross-origin origin="http://localhost:4100" rect=16,40,300x150; use coordinate click/type via computer or handoff for user input]');
+      const firstRef = /button "Item 1" \[(ref_[^\]]+)\]/.exec(String(obs.text))?.[1]!;
+      expect(firstRef).toBeTruthy();
+
+      // A7: find reports total matches beyond 40 and preserves earlier observe ref (does not evict 1,200 refs)
+      const found = await tool("find").execute({ query: "button" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(found.isError).toBe(false);
+      expect(found.content[0]!.text).toContain("showing 40 of 1200 matches");
+      const lookupFirst = await tool("find").execute({ ref: firstRef }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(lookupFirst.isError).toBe(false);
+      expect(parseJson(lookupFirst).ref).toBe(firstRef);
+
+      // A8: read_page exposes observationId and fallbackReason; console messages cap giant entries
+      const rp = await tool("read_page").execute({ since: "o99999", max_chars: 600 }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(rp.isError).toBe(false);
+      expect(rp.content[0]!.text).toMatch(/^\[observationId: o\d+; fallback=full \(unknown_observation\)\]\n/);
+
+      desktop.emit({ method: "Runtime.consoleAPICalled", sessionId: "view-v3-1", params: { type: "log", args: [{ value: "x".repeat(50_000) }] } });
+      const consoleOut = await tool("read_console_messages").execute({}, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(consoleOut.isError).toBe(false);
+      expect(consoleOut.content[0]!.text.length).toBeLessThan(3_000);
+      expect(consoleOut.content[0]!.text).toContain("truncated, 50000 chars total");
+
+      // A5: wait_for matches text beyond 2,000 chars, matches completed request since last action (>2s ago), and ignores EventSource for network_idle_ms
+      const longTextWait = parseJson(await tool("wait_for").execute({
+        condition: { target: { ref: firstRef }, text_contains: "저장 완료" },
+        timeout_ms: 100,
+      }, ctx) as { content: { type: string; text: string }[] });
+      expect(longTextWait.matched).toBe(true);
+      expect((longTextWait.actual as Record<string, unknown>).textContainsMatches).toBeUndefined();
+
+      desktop.emit({ method: "Network.requestWillBeSent", sessionId: "view-v3-1", params: { requestId: "req-sse", loaderId: "L-slow", type: "EventSource", request: { url: "http://127.0.0.1:4100/events", method: "GET" } } });
+      const sseIdle = parseJson(await tool("wait_for").execute({ condition: { network_idle_ms: 30 }, timeout_ms: 500 }, ctx) as { content: { type: string; text: string }[] });
+      expect(sseIdle.matched).toBe(true);
+      expect(sseIdle.pendingCount).toBe(0);
+    } finally {
+      await service.dispose();
     }
   });
 });
