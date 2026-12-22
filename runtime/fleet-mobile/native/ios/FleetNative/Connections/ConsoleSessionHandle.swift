@@ -54,6 +54,8 @@ enum ConsoleRoute: String, Sendable {
   case objectiveHandOff = "/api/v1/objectives/objective/hand-off"
   case objectiveExtend = "/api/v1/objectives/objective/extend"
   case objectiveArchive = "/api/v1/objectives/objective/archive"
+  case objectivesFinished = "/api/v1/objectives/finished"
+  case attachmentRemove = "/api/v1/objectives/attachment/remove"
   case criterionApprove = "/api/v1/objectives/criterion/approve"
   case criterionApproveAll = "/api/v1/objectives/criterion/approve-all"
   case criterionReject = "/api/v1/objectives/criterion/reject"
@@ -352,6 +354,27 @@ extension ConsoleSessionHandle: ObjectiveFileTransport {
     guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
     return try await perform { request in
       try await pinned.objectiveFileRead(endpoint: endpoint, route: route, request: request)
+    }
+  }
+
+  func uploadObjectiveAttachment(
+    objectiveId: String,
+    name: String,
+    data: Data,
+    mimeType: String
+  ) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.uploadObjectiveAttachment(
+        endpoint: endpoint,
+        objectiveId: objectiveId,
+        name: name,
+        data: data,
+        mimeType: mimeType,
+        request: request
+      )
     }
   }
 }

@@ -724,8 +724,14 @@ struct ObjectiveStrings: Sendable {
       return isKorean ? "검토 대기 상태가 아닙니다." : "This objective is not awaiting review."
     case "not_awaiting_handoff":
       return isKorean ? "인계 대기 상태가 아닙니다." : "This objective is not awaiting hand-off."
-    case "unknown_objective", "unknown_proposal", "unknown_followup", "unknown_member":
+    case "unknown_objective", "unknown_proposal", "unknown_followup", "unknown_member", "unknown_attachment":
       return isKorean ? "대상을 찾을 수 없습니다. 보드를 새로고침해 주세요." : "Target not found. Please refresh the board."
+    case "attachment_too_large":
+      return briefAttachmentTooLarge
+    case "attachment_unsupported":
+      return briefAttachmentUnsupported
+    case "attachment_limit", "too_many_attachments":
+      return briefAttachmentLimitReached
     case "invalid_request", "invalid_objectiveRecord":
       return isKorean ? "입력 값이 올바르지 않습니다." : "Invalid request input."
     default:
@@ -842,5 +848,197 @@ struct ObjectiveStrings: Sendable {
       return isKorean ? "파일을 불러오지 못했어요. (HTTP \(httpStatus))" : "Couldn't load file (HTTP \(httpStatus))."
     }
     return isKorean ? "파일을 불러오지 못했어요." : "Couldn't load file."
+  }
+
+  // MARK: - Stage 4: Board Density, Create Launch Mode, Due Date, Attachments, File Nav, Retro Refs
+
+  func latestCompletedMissionLine(_ title: String) -> String {
+    isKorean ? "최근 완료 · \(title)" : "Last completed · \(title)"
+  }
+
+  func retroRefsCountBadge(_ count: Int) -> String {
+    isKorean ? "지난 아쉬움 \(count)" : "\(count) past lessons"
+  }
+
+  var rowHasBriefLabel: String {
+    isKorean ? "브리핑" : "Brief"
+  }
+
+  var rowMoreActionsAccessibility: String {
+    isKorean ? "목표 작업" : "Objective actions"
+  }
+
+  func archivedCompletedHeader(count: Int) -> String {
+    isKorean ? "보관된 완료 목표 \(count)" : "Archived completed (\(count))"
+  }
+
+  var archivedCompletedLoading: String {
+    isKorean ? "보관된 완료 목표를 불러오는 중…" : "Loading archived completed…"
+  }
+
+  var createLaunchModeSection: String {
+    isKorean ? "생성 후 실행 방식" : "After creating"
+  }
+
+  func createLaunchModeLabel(_ mode: ObjectiveCreateLaunchMode) -> String {
+    switch mode {
+    case .registerOnly: return isKorean ? "등록만" : "Register only"
+    case .plan: return isKorean ? "바로 구상" : "Plan right away"
+    case .commence: return isKorean ? "바로 개시" : "Start right away"
+    }
+  }
+
+  var dueDateSectionLabel: String {
+    isKorean ? "마감일" : "Due date"
+  }
+
+  var dueDateToggleLabel: String {
+    isKorean ? "마감일 설정" : "Set due date"
+  }
+
+  var dueDateClearAction: String {
+    isKorean ? "마감일 해제" : "Clear due date"
+  }
+
+  var scheduleBusyLockedNotice: String {
+    isKorean
+      ? "지휘관이 작업 중이라 마감일과 오늘 설정을 바꿀 수 없어요."
+      : "Due date and Today can't be changed while the commander is working."
+  }
+
+  var briefAttachmentsTitle: String {
+    isKorean ? "브리핑 이미지" : "Brief images"
+  }
+
+  func briefAttachmentsCountLabel(count: Int, max: Int = 20) -> String {
+    isKorean ? "\(count)/\(max)장" : "\(count)/\(max)"
+  }
+
+  var briefAttachmentAddAction: String {
+    isKorean ? "이미지 추가" : "Add image"
+  }
+
+  var briefAttachmentUploading: String {
+    isKorean ? "업로드 중…" : "Uploading…"
+  }
+
+  func briefAttachmentBadge(_ number: Int) -> String {
+    isKorean ? "이미지 \(number)" : "Image \(number)"
+  }
+
+  var briefAttachmentDeleteConfirmTitle: String {
+    isKorean ? "이미지를 삭제할까요?" : "Remove this image?"
+  }
+
+  func briefAttachmentDeleteConfirmMessage(_ name: String) -> String {
+    isKorean
+      ? "\"\(name)\" 이미지를 브리핑 첨부에서 삭제합니다."
+      : "Remove \"\(name)\" from the brief attachments."
+  }
+
+  var briefAttachmentDeleteAction: String {
+    isKorean ? "삭제" : "Remove"
+  }
+
+  var briefAttachmentLimitReached: String {
+    isKorean ? "이미지는 목표당 최대 20장까지 첨부할 수 있어요." : "Up to 20 images can be attached per objective."
+  }
+
+  var briefAttachmentTooLarge: String {
+    isKorean ? "이미지는 10MB 이하만 첨부할 수 있어요." : "Images must be 10 MB or smaller."
+  }
+
+  var briefAttachmentUnsupported: String {
+    isKorean ? "PNG, JPEG, WebP, GIF 이미지만 첨부할 수 있어요." : "Only PNG, JPEG, WebP, or GIF images are supported."
+  }
+
+  var fileViewerPreviousAction: String {
+    isKorean ? "이전 파일" : "Previous file"
+  }
+
+  var fileViewerNextAction: String {
+    isKorean ? "다음 파일" : "Next file"
+  }
+
+  var prStaleBadge: String {
+    isKorean ? "오래됨" : "Stale"
+  }
+
+  func prLinkedMissionBadge(_ number: Int) -> String {
+    isKorean ? "임무 #\(number)" : "Mission #\(number)"
+  }
+
+  func prErrorCodeLabel(_ code: String) -> String {
+    switch code {
+    case "gh_unavailable": return isKorean ? "gh CLI 없음" : "gh unavailable"
+    case "auth_required": return isKorean ? "GitHub 인증 필요" : "GitHub auth required"
+    case "forbidden": return isKorean ? "접근 권한 없음" : "Access forbidden"
+    case "not_found_or_forbidden": return isKorean ? "찾을 수 없거나 권한 없음" : "Not found or forbidden"
+    case "rate_limited": return isKorean ? "GitHub 요청 한도 초과" : "GitHub rate limited"
+    case "timeout": return isKorean ? "조회 시간 초과" : "Lookup timed out"
+    case "network": return isKorean ? "네트워크 오류" : "Network error"
+    case "invalid_response": return isKorean ? "응답 형식 오류" : "Invalid response"
+    default: return isKorean ? "조회 실패 (\(code))" : "Lookup failed (\(code))"
+    }
+  }
+
+  var retroRefsSectionTitle: String {
+    isKorean ? "반영된 지난 아쉬움" : "Applied past lessons"
+  }
+
+  var retroRefsLoading: String {
+    isKorean ? "출처 목표를 불러오는 중…" : "Loading source objective…"
+  }
+
+  var retroRefsSourceMissing: String {
+    isKorean ? "출처 목표를 찾을 수 없어요." : "Source objective could not be found."
+  }
+
+  func retroRefsPartialMissing(_ count: Int) -> String {
+    isKorean ? "원문 \(count)건을 찾지 못했어요." : "\(count) referenced item(s) could not be found."
+  }
+
+  var retroRefsArchivedBadge: String {
+    isKorean ? "보관됨" : "Archived"
+  }
+
+  var retroRefsEmptySource: String {
+    isKorean ? "일치하는 아쉬움 기록이 없어요." : "No matching retrospective items found."
+  }
+
+  func handoffNoRetrospectiveNotice(by actor: ObjectiveActor?) -> String {
+    guard let actor else {
+      return isKorean ? "지휘관이 회고를 남기지 않았어요." : "Commander handed off without a retrospective."
+    }
+    switch actor {
+    case .commander:
+      return isKorean ? "지휘관이 회고를 남기지 않았어요." : "Commander handed off without a retrospective."
+    case .human:
+      return isKorean ? "사람이 회고 없이 인계했어요." : "Handed off by a person without a retrospective."
+    case .commodore:
+      return isKorean ? "사령관이 회고 없이 인계했어요." : "Handed off by the commodore without a retrospective."
+    case .objectiveRecord(_, let title):
+      if let title, !title.isEmpty {
+        return isKorean ? "「\(title)」에서 회고 없이 인계했어요." : "Handed off from \"\(title)\" without a retrospective."
+      }
+      return isKorean ? "회고 없이 인계했어요." : "Handed off without a retrospective."
+    }
+  }
+
+  func handoffActorSubtitle(by actor: ObjectiveActor?) -> String? {
+    guard let actor else { return nil }
+    switch actor {
+    case .commander:
+      return nil
+    case .human:
+      return isKorean ? "인계자 · 사람" : "Handed off by person"
+    case .commodore:
+      return isKorean ? "인계자 · 사령관" : "Handed off by commodore"
+    case .objectiveRecord(_, let title):
+      if let title, !title.isEmpty {
+        return isKorean ? "인계자 · \(title)" : "Handed off by \(title)"
+      }
+      return nil
+    }
   }
 }

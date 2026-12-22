@@ -241,7 +241,108 @@ struct ObjectiveRetrospective: Decodable, Equatable, Sendable {
 
 struct ObjectiveHandoff: Decodable, Equatable, Sendable {
   let at: Double
+  let by: ObjectiveActor?
   let retrospective: ObjectiveRetrospective?
+
+  private enum CodingKeys: String, CodingKey {
+    case at, by, retrospective
+  }
+
+  init(at: Double, by: ObjectiveActor? = nil, retrospective: ObjectiveRetrospective? = nil) {
+    self.at = at
+    self.by = by
+    self.retrospective = retrospective
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    at = try container.decode(Double.self, forKey: .at)
+    by = try container.decodeIfPresent(ObjectiveActor.self, forKey: .by)
+    retrospective = try container.decodeIfPresent(ObjectiveRetrospective.self, forKey: .retrospective)
+  }
+
+  /// Mirrors `retrospective.tsx`: older records omit `by` when handed off by the commander.
+  var isByCommander: Bool {
+    guard let by else { return true }
+    if case .commander = by { return true }
+    return false
+  }
+}
+
+struct ObjectiveAttachment: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let n: Int
+  let name: String
+  let type: String
+  let bytes: Int
+  let width: Int?
+  let height: Int?
+  let at: Double
+
+  private enum CodingKeys: String, CodingKey {
+    case id, n, name, type, bytes, width, height, at
+  }
+
+  init(
+    id: String,
+    n: Int,
+    name: String,
+    type: String = "image/png",
+    bytes: Int = 0,
+    width: Int? = nil,
+    height: Int? = nil,
+    at: Double = 0
+  ) {
+    self.id = id
+    self.n = n
+    self.name = name
+    self.type = type
+    self.bytes = bytes
+    self.width = width
+    self.height = height
+    self.at = at
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    n = try container.decodeIfPresent(Int.self, forKey: .n) ?? 0
+    name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+    type = try container.decodeIfPresent(String.self, forKey: .type) ?? "image/png"
+    bytes = try container.decodeIfPresent(Int.self, forKey: .bytes) ?? 0
+    width = try container.decodeIfPresent(Int.self, forKey: .width)
+    height = try container.decodeIfPresent(Int.self, forKey: .height)
+    at = try container.decodeIfPresent(Double.self, forKey: .at) ?? 0
+  }
+}
+
+struct ObjectiveRetrospectiveRef: Decodable, Equatable, Hashable, Sendable {
+  let sourceObjectiveId: String
+  let handoffAt: Double
+  let index: Int
+}
+
+struct ObjectiveExtension: Decodable, Equatable, Sendable {
+  let n: Int
+  let at: Double
+  let previousHandoff: ObjectiveHandoff?
+
+  private enum CodingKeys: String, CodingKey {
+    case n, at, previousHandoff
+  }
+
+  init(n: Int, at: Double = 0, previousHandoff: ObjectiveHandoff? = nil) {
+    self.n = n
+    self.at = at
+    self.previousHandoff = previousHandoff
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    n = try container.decodeIfPresent(Int.self, forKey: .n) ?? 0
+    at = try container.decodeIfPresent(Double.self, forKey: .at) ?? 0
+    previousHandoff = try container.decodeIfPresent(ObjectiveHandoff.self, forKey: .previousHandoff)
+  }
 }
 
 enum ObjectiveActor: Decodable, Equatable, Sendable {
@@ -373,9 +474,10 @@ struct ObjectiveActionRecord: Decodable, Equatable, Sendable, Identifiable {
   let kind: String
   let targetId: String?
   let proposal: ObjectiveCriterionProposal?
+  let handoff: ObjectiveHandoff?
 
   private enum CodingKeys: String, CodingKey {
-    case id, at, by, kind, targetId, proposal
+    case id, at, by, kind, targetId, proposal, handoff
   }
 
   init(
@@ -384,7 +486,8 @@ struct ObjectiveActionRecord: Decodable, Equatable, Sendable, Identifiable {
     by: ObjectiveActor = .human,
     kind: String,
     targetId: String? = nil,
-    proposal: ObjectiveCriterionProposal? = nil
+    proposal: ObjectiveCriterionProposal? = nil,
+    handoff: ObjectiveHandoff? = nil
   ) {
     self.id = id
     self.at = at
@@ -392,6 +495,7 @@ struct ObjectiveActionRecord: Decodable, Equatable, Sendable, Identifiable {
     self.kind = kind
     self.targetId = targetId
     self.proposal = proposal
+    self.handoff = handoff
   }
 
   init(from decoder: Decoder) throws {
@@ -402,6 +506,7 @@ struct ObjectiveActionRecord: Decodable, Equatable, Sendable, Identifiable {
     kind = try container.decode(String.self, forKey: .kind)
     targetId = try container.decodeIfPresent(String.self, forKey: .targetId)
     proposal = try container.decodeIfPresent(ObjectiveCriterionProposal.self, forKey: .proposal)
+    handoff = try container.decodeIfPresent(ObjectiveHandoff.self, forKey: .handoff)
   }
 }
 
@@ -917,20 +1022,40 @@ struct ObjectiveEditedInfo: Decodable, Equatable, Sendable {
 }
 
 struct ObjectivePrObservation: Decodable, Equatable, Sendable {
+  struct ErrorPayload: Decodable, Equatable, Sendable {
+    let code: String
+  }
+
+  struct LastSuccess: Decodable, Equatable, Sendable {
+    let state: String
+    let checkedAt: Double
+  }
+
   let state: String
   let checkedAt: Double?
   let stale: Bool
   let title: String?
+  let errorCode: String?
+  let lastSuccess: LastSuccess?
 
   private enum CodingKeys: String, CodingKey {
-    case state, checkedAt, stale, title
+    case state, checkedAt, stale, title, error, lastSuccess
   }
 
-  init(state: String, checkedAt: Double? = nil, stale: Bool = false, title: String? = nil) {
+  init(
+    state: String,
+    checkedAt: Double? = nil,
+    stale: Bool = false,
+    title: String? = nil,
+    errorCode: String? = nil,
+    lastSuccess: LastSuccess? = nil
+  ) {
     self.state = state
     self.checkedAt = checkedAt
     self.stale = stale
     self.title = title
+    self.errorCode = errorCode
+    self.lastSuccess = lastSuccess
   }
 
   init(from decoder: Decoder) throws {
@@ -939,6 +1064,8 @@ struct ObjectivePrObservation: Decodable, Equatable, Sendable {
     checkedAt = try container.decodeIfPresent(Double.self, forKey: .checkedAt)
     stale = try container.decodeIfPresent(Bool.self, forKey: .stale) ?? false
     title = try container.decodeIfPresent(String.self, forKey: .title)
+    errorCode = try container.decodeIfPresent(ErrorPayload.self, forKey: .error)?.code
+    lastSuccess = try container.decodeIfPresent(LastSuccess.self, forKey: .lastSuccess)
   }
 }
 
@@ -1085,6 +1212,9 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let followupBatches: [ObjectiveFollowupBatch]
   let origin: ObjectiveFollowupOrigin?
   let actions: [ObjectiveActionRecord]
+  let attachments: [ObjectiveAttachment]
+  let retrospectiveRefs: [ObjectiveRetrospectiveRef]
+  let extensions: [ObjectiveExtension]
   let removed: ObjectiveRemoved?
   let edited: ObjectiveEditedInfo?
   let planRequest: String?
@@ -1093,7 +1223,8 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded
     case commenced, planning, note, commander, done, awaitingHandoff, awaitingReview
     case handoff, dueDate, today, boardUpdatedAt, stoppedAt, criteria, criteriaProposals
-    case members, missions, decisions, results, personHolds, followups, followupBatches, origin, actions, removed
+    case members, missions, decisions, results, personHolds, followups, followupBatches, origin, actions
+    case attachments, retrospectiveRefs, extensions, removed
     case edited, planRequest
   }
 
@@ -1112,6 +1243,9 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
        followupBatches: [ObjectiveFollowupBatch] = [],
        origin: ObjectiveFollowupOrigin? = nil,
        actions: [ObjectiveActionRecord] = [],
+       attachments: [ObjectiveAttachment] = [],
+       retrospectiveRefs: [ObjectiveRetrospectiveRef] = [],
+       extensions: [ObjectiveExtension] = [],
        removed: ObjectiveRemoved? = nil,
        edited: ObjectiveEditedInfo? = nil,
        planRequest: String? = nil) {
@@ -1146,6 +1280,9 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     self.followupBatches = followupBatches
     self.origin = origin
     self.actions = actions
+    self.attachments = attachments
+    self.retrospectiveRefs = retrospectiveRefs
+    self.extensions = extensions
     self.removed = removed
     self.edited = edited
     self.planRequest = planRequest
@@ -1184,9 +1321,31 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     followupBatches = try container.decodeIfPresent([ObjectiveFollowupBatch].self, forKey: .followupBatches) ?? []
     origin = try container.decodeIfPresent(ObjectiveFollowupOrigin.self, forKey: .origin)
     actions = try container.decodeIfPresent([ObjectiveActionRecord].self, forKey: .actions) ?? []
+    attachments = try container.decodeIfPresent([ObjectiveAttachment].self, forKey: .attachments) ?? []
+    retrospectiveRefs = try container.decodeIfPresent([ObjectiveRetrospectiveRef].self, forKey: .retrospectiveRefs) ?? []
+    extensions = try container.decodeIfPresent([ObjectiveExtension].self, forKey: .extensions) ?? []
     removed = try container.decodeIfPresent(ObjectiveRemoved.self, forKey: .removed)
     edited = try container.decodeIfPresent(ObjectiveEditedInfo.self, forKey: .edited)
     planRequest = try container.decodeIfPresent(String.self, forKey: .planRequest)
+  }
+
+  /// Last completed mission title for board row preview (mirrors `command-board.tsx`).
+  var latestCompletedMissionTitle: String? {
+    missions.last(where: \.done)?.displayTitle
+  }
+
+  /// Show retrospective-ref count badge on board rows before start and while not done.
+  var shouldShowRetroRefsBadge: Bool {
+    !commenced && !isDone && !retrospectiveRefs.isEmpty
+  }
+
+  /// 1-based mission index (`#N`) for linked PR/result display.
+  func missionNumber(for missionId: String?) -> Int? {
+    guard let missionId, !missionId.isEmpty,
+          let index = missions.firstIndex(where: { $0.id == missionId }) else {
+      return nil
+    }
+    return index + 1
   }
 
   /// Mirrors `criterionApproval` in console `actors.ts`.
@@ -1557,23 +1716,69 @@ struct ObjectiveRecordCreateResponse: Decodable, Sendable {
   let objectiveRecord: Record
 }
 
+enum ObjectiveCreateLaunchMode: String, CaseIterable, Identifiable, Sendable {
+  case registerOnly
+  case plan
+  case commence
+
+  var id: String { rawValue }
+}
+
 struct ObjectivePatchPayload: Encodable, Sendable {
   let title: String?
   let note: String?
   let today: Bool?
+  let dueDate: ObjectiveNullablePatch<String>
   let launch: ObjectiveCommanderLaunch?
 
   init(
     title: String? = nil,
     note: String? = nil,
     today: Bool? = nil,
+    dueDate: ObjectiveNullablePatch<String> = .omit,
     launch: ObjectiveCommanderLaunch? = nil
   ) {
     self.title = title
     self.note = note
     self.today = today
+    self.dueDate = dueDate
     self.launch = launch
   }
+
+  private enum CodingKeys: String, CodingKey {
+    case title, note, today, dueDate, launch
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encodeIfPresent(title, forKey: .title)
+    try container.encodeIfPresent(note, forKey: .note)
+    try container.encodeIfPresent(today, forKey: .today)
+    switch dueDate {
+    case .omit:
+      break
+    case .clear:
+      try container.encodeNil(forKey: .dueDate)
+    case .set(let value):
+      try container.encode(value, forKey: .dueDate)
+    }
+    try container.encodeIfPresent(launch, forKey: .launch)
+  }
+}
+
+struct ObjectiveAttachmentRemoveRequest: Encodable, Sendable {
+  let objectiveId: String
+  let attachmentId: String
+  let language: String
+}
+
+struct ObjectiveFinishedRequest: Encodable, Sendable {
+  let commodoreId: String
+  let language: String
+}
+
+struct ObjectiveFinishedResponse: Decodable, Sendable {
+  let objectives: [ObjectiveItem]
 }
 
 enum ObjectiveNullablePatch<Value: Encodable & Sendable>: Sendable {
@@ -1907,6 +2112,31 @@ enum ObjectiveDueDate {
     }
     return "\(month)/\(day)"
   }
+
+  /// Parses local calendar `YYYY-MM-DD` to a local midday `Date` for `DatePicker`.
+  static func date(from iso: String?, calendar: Calendar = .current) -> Date? {
+    guard let iso else { return nil }
+    let trimmed = iso.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parts = trimmed.split(separator: "-")
+    guard parts.count == 3,
+          let year = Int(parts[0]),
+          let month = Int(parts[1]),
+          let day = Int(parts[2]),
+          (1...12).contains(month),
+          (1...31).contains(day) else {
+      return nil
+    }
+    var comps = DateComponents()
+    comps.year = year
+    comps.month = month
+    comps.day = day
+    comps.hour = 12
+    return calendar.date(from: comps)
+  }
+
+  static func isoString(from date: Date, calendar: Calendar = .current) -> String {
+    localTodayIso(now: date, calendar: calendar)
+  }
 }
 
 // MARK: - Board Filter & Search Helpers (B-10)
@@ -2098,7 +2328,7 @@ struct ObjectiveDetailFoldState: Equatable, Sendable {
     case .brief:
       return column == .fresh
     case .retroRefs:
-      return column == .fresh
+      return !objective.commenced && !objective.isDone
     case .members:
       if objective.commander.outcome == "failed"
           || objective.commander.next?.isFailed == true
@@ -2369,5 +2599,97 @@ enum ObjectiveLaunchRosterParser {
     guard let raw = value as? String else { return nil }
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
+  }
+}
+
+// MARK: - Applied Retrospective Refs Resolver (B-25, mirrors command-board-retro-refs.tsx)
+
+struct ObjectiveRetroSourceGroup: Equatable, Identifiable, Sendable {
+  let sourceObjectiveId: String
+  let refs: [ObjectiveRetrospectiveRef]
+
+  var id: String { sourceObjectiveId }
+}
+
+enum ObjectiveRetroSourceLoadState: Equatable, Sendable {
+  case loading
+  case loaded(ObjectiveItem)
+  case missing
+  case failed(String)
+}
+
+enum ObjectiveRetroRefsResolver {
+  /// Groups `retrospectiveRefs` by `sourceObjectiveId` in first-appearance order.
+  static func groupBySource(_ refs: [ObjectiveRetrospectiveRef]) -> [ObjectiveRetroSourceGroup] {
+    var order: [String] = []
+    var bySource: [String: [ObjectiveRetrospectiveRef]] = [:]
+    for ref in refs {
+      if bySource[ref.sourceObjectiveId] == nil {
+        order.append(ref.sourceObjectiveId)
+        bySource[ref.sourceObjectiveId] = []
+      }
+      bySource[ref.sourceObjectiveId]?.append(ref)
+    }
+    return order.compactMap { id in
+      guard let grouped = bySource[id] else { return nil }
+      return ObjectiveRetroSourceGroup(sourceObjectiveId: id, refs: grouped)
+    }
+  }
+
+  /// Mirrors `findMatchingRetrospective` in `command-board-retro-refs.tsx`:
+  /// checks current `handoff`, `extensions[].previousHandoff`, and `actions[]` (`hand-off`).
+  static func findMatchingRetrospective(
+    in source: ObjectiveItem,
+    handoffAt: Double
+  ) -> ObjectiveRetrospective? {
+    if let handoff = source.handoff, handoff.at == handoffAt, let retro = handoff.retrospective {
+      return retro
+    }
+    for ext in source.extensions {
+      if let prev = ext.previousHandoff, prev.at == handoffAt, let retro = prev.retrospective {
+        return retro
+      }
+    }
+    for action in source.actions {
+      if action.kind == "hand-off",
+         let handoff = action.handoff,
+         handoff.at == handoffAt,
+         let retro = handoff.retrospective {
+        return retro
+      }
+    }
+    return nil
+  }
+
+  struct ResolvedPairs: Equatable, Sendable {
+    let pairs: [ObjectiveRetrospectivePair]
+    let missingCount: Int
+  }
+
+  /// Resolves `fellShort` pairs for a source objective, tracking missing indices.
+  /// Mirrors `resolveSourcePairs` in `command-board-retro-refs.tsx`.
+  static func resolveSourcePairs(
+    source: ObjectiveItem,
+    refs: [ObjectiveRetrospectiveRef]
+  ) -> ResolvedPairs {
+    var pairs: [ObjectiveRetrospectivePair] = []
+    var missingCount = 0
+    for ref in refs {
+      guard let retro = findMatchingRetrospective(in: source, handoffAt: ref.handoffAt),
+            ref.index >= 0,
+            ref.index < retro.fellShort.count else {
+        missingCount += 1
+        continue
+      }
+      pairs.append(retro.fellShort[ref.index])
+    }
+    return ResolvedPairs(pairs: pairs, missingCount: missingCount)
+  }
+
+  /// Validates that a fetched source objective belongs to the same commodore, is not self, and is not removed.
+  static func isValidSource(_ source: ObjectiveItem, for target: ObjectiveItem) -> Bool {
+    source.id != target.id
+      && source.commodoreId == target.commodoreId
+      && source.removed == nil
   }
 }

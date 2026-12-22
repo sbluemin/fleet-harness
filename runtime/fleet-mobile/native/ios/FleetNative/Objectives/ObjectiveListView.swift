@@ -702,6 +702,8 @@ struct ObjectiveListView: View {
   @Namespace private var tabUnderlineNamespace
   @State private var showingCreateSheet = false
   @State private var showingFilterSheet = false
+  @State private var isArchivedCompletedExpanded = true
+  @State private var selectedArchivedCompleted: ObjectiveItem?
   @StateObject private var packetState = ObjectiveDecisionPacketState()
 
   private var creatableCommodores: [CommodoreSummary] {
@@ -806,9 +808,22 @@ struct ObjectiveListView: View {
         commodores: creatableCommodores,
         initialCommodoreId: screenState.selectedCommodoreFilterId,
         strings: strings
-      ) { _ in
+      ) { _, launchMode in
         screenState.selectBoardMode(.board)
-        screenState.selectTab(.fresh)
+        screenState.selectTab(launchMode == .registerOnly ? .fresh : .active)
+      }
+    }
+    .sheet(item: $selectedArchivedCompleted) { archivedItem in
+      NavigationStack {
+        ObjectiveDetailView(
+          store: store,
+          target: archivedItem.targetKey,
+          avatarBook: avatarBook,
+          strings: strings,
+          showBackButton: true,
+          onBack: { selectedArchivedCompleted = nil },
+          readonlyObjective: archivedItem
+        )
       }
     }
     .sheet(isPresented: $showingFilterSheet) {
@@ -1404,26 +1419,37 @@ struct ObjectiveListView: View {
       ForEach(Array(rows.enumerated()), id: \.element.targetKey) { index, item in
         let key = item.targetKey
         let owner = store.scope?.commodore(for: item.commodoreId)
+        let theaterLabel = store.scope?.theaterLabel(commodoreId: item.commodoreId, theaterId: item.theaterId)
+        let canArchiveRow = !item.isArchived && (item.isDone || item.hasSession == true)
+          && (onArchiveRootRecord != nil || store.canWriteToSession)
+        let archiveAction: (() -> Void)? = canArchiveRow ? {
+          if let onArchiveRootRecord, item.hasSession == true {
+            Task { _ = await onArchiveRootRecord(item.commodoreId, item.id, item.title) }
+          } else {
+            Task { try? await store.archiveObjective(target: item.targetKey) }
+          }
+        } : nil
+
         ObjectiveRowView(
           objective: item,
           commodore: owner,
           commodoreName: store.scope?.commodoreName(for: item.commodoreId) ?? item.commodoreId,
+          theaterLabel: theaterLabel,
           searchQuery: searchQuery,
           today: today,
           avatarBook: avatarBook,
           strings: strings,
-          reduceMotion: reduceMotion
+          reduceMotion: reduceMotion,
+          onArchive: archiveAction
         ) {
           onSelectObjective(item)
         }
         .id(key)
         .accessibilityFocused($focusedRowKey, equals: key)
         .contextMenu {
-          if item.hasSession == true, !item.isArchived, let onArchiveRootRecord {
-            Button {
-              Task { _ = await onArchiveRootRecord(item.commodoreId, item.id, item.title) }
-            } label: {
-              Label(strings.isKorean ? "보관" : "Archive", systemImage: "archivebox")
+          if let archiveAction {
+            Button(action: archiveAction) {
+              Label(strings.archiveAction, systemImage: "archivebox")
             }
           }
         }
@@ -1436,9 +1462,130 @@ struct ObjectiveListView: View {
         }
       }
     }
-    if let selectedOwner = screenState.selectedCommodoreFilterId, let archivedFinishedSection {
-      archivedFinishedSection(selectedOwner)
-        .padding(.top, 10)
+    if screenState.activeTab == .done, let selectedOwner = screenState.selectedCommodoreFilterId {
+      archivedCompletedInlineSection(
+        commodoreId: selectedOwner,
+        searchQuery: searchQuery,
+        today: today
+      )
+      .padding(.top, 12)
+      .task(id: "\(selectedOwner)#\(store.scope?.sessionKey ?? "")#\(store.lastUpdatedAt?.timeIntervalSince1970 ?? 0)") {
+        store.loadFinishedObjectives(commodoreId: selectedOwner)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func archivedCompletedInlineSection(
+    commodoreId: String,
+    searchQuery: String,
+    today: String
+  ) -> some View {
+    let rawItems = store.archivedFinishedObjectives(for: commodoreId)
+    let ownerName = store.scope?.commodoreName(for: commodoreId) ?? commodoreId
+    let owner = store.scope?.commodore(for: commodoreId)
+    let items: [ObjectiveItem] = searchQuery.isEmpty ? rawItems : rawItems.filter { item in
+      ObjectiveSearchMatch.cardSearchText(
+        title: item.title,
+        note: item.trimmedNote,
+        owner: ownerName
+      ).localizedCaseInsensitiveContains(searchQuery)
+    }
+    let isLoading = store.loadingFinishedCommodoreIds.contains(commodoreId)
+    let errorText = store.finishedLoadErrorByCommodore[commodoreId]
+
+    if isLoading && items.isEmpty {
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        Text(strings.archivedCompletedLoading)
+          .fleetFont(.footnote)
+          .foregroundStyle(FleetPalette.secondary)
+      }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 10)
+      .accessibilityIdentifier("objectiveArchivedCompletedLoading")
+    } else if let errorText, items.isEmpty {
+      HStack(spacing: 10) {
+        Text(errorText)
+          .fleetFont(.footnote)
+          .foregroundStyle(FleetPalette.secondary)
+        Spacer(minLength: 8)
+        Button(strings.retry) {
+          store.loadFinishedObjectives(commodoreId: commodoreId, force: true)
+        }
+        .fleetFont(.footnote, weight: .semibold)
+      }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 10)
+    } else if !items.isEmpty {
+      VStack(alignment: .leading, spacing: 0) {
+        Button {
+          if reduceMotion {
+            isArchivedCompletedExpanded.toggle()
+          } else {
+            withAnimation(.easeOut(duration: 0.16)) {
+              isArchivedCompletedExpanded.toggle()
+            }
+          }
+        } label: {
+          HStack(spacing: 8) {
+            Image(systemName: "archivebox")
+              .font(.caption)
+              .foregroundStyle(FleetPalette.secondary)
+            Text(strings.archivedCompletedHeader(count: items.count))
+              .fleetFont(.caption1, weight: .semibold)
+              .foregroundStyle(FleetPalette.secondary)
+            Spacer(minLength: 4)
+            Image(systemName: isArchivedCompletedExpanded ? "chevron.up" : "chevron.down")
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(FleetPalette.secondary)
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 11)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("objectiveArchivedCompletedToggle_\(commodoreId)")
+
+        if isArchivedCompletedExpanded {
+          Rectangle()
+            .fill(MobileHomePalette.hairline)
+            .frame(height: 1)
+
+          ForEach(Array(items.enumerated()), id: \.element.targetKey) { index, item in
+            let theaterLabel = store.scope?.theaterLabel(commodoreId: item.commodoreId, theaterId: item.theaterId)
+            ObjectiveRowView(
+              objective: item,
+              commodore: owner,
+              commodoreName: ownerName,
+              theaterLabel: theaterLabel,
+              searchQuery: searchQuery,
+              today: today,
+              avatarBook: avatarBook,
+              strings: strings,
+              reduceMotion: reduceMotion,
+              onArchive: nil
+            ) {
+              selectedArchivedCompleted = item
+            }
+            .accessibilityIdentifier("objectiveArchivedCompletedRow_\(item.id)")
+
+            if index < items.count - 1 {
+              Rectangle()
+                .fill(MobileHomePalette.hairline)
+                .frame(height: 1)
+                .padding(.horizontal, 16)
+            }
+          }
+        }
+      }
+      .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+          .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+      )
+      .padding(.horizontal, 16)
+      .accessibilityIdentifier("objectiveArchivedCompletedSection_\(commodoreId)")
     }
   }
 }
@@ -1449,11 +1596,13 @@ private struct ObjectiveRowView: View {
   let objective: ObjectiveItem
   let commodore: CommodoreSummary?
   let commodoreName: String
+  let theaterLabel: String?
   let searchQuery: String
   let today: String
   let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
   let reduceMotion: Bool
+  let onArchive: (() -> Void)?
   let onTap: () -> Void
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1468,99 +1617,173 @@ private struct ObjectiveRowView: View {
       contextLabel: strings.matchContextLabel
     )
     let overdue = objective.isOverdue(today: today)
+    let hasBrief = !objective.trimmedNote.isEmpty
+    let hasAttachments = !objective.attachments.isEmpty
 
-    Button(action: onTap) {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(ObjectiveHighlightedText.make(objective.title, query: searchQuery))
-          .fleetFont(.body, weight: .semibold)
-          .foregroundStyle(FleetPalette.text)
-          .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-          .fixedSize(horizontal: false, vertical: true)
+    HStack(alignment: .top, spacing: 6) {
+      Button(action: onTap) {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(ObjectiveHighlightedText.make(objective.title, query: searchQuery))
+            .fleetFont(.body, weight: .semibold)
+            .foregroundStyle(FleetPalette.text)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+            .fixedSize(horizontal: false, vertical: true)
 
-        if let contextExcerpt {
-          HStack(spacing: 0) {
-            Text("\(contextExcerpt.label) · \(contextExcerpt.hasLeadingEllipsis ? "…" : "")")
-            Text(ObjectiveHighlightedText.make(contextExcerpt.text, query: searchQuery))
-            if contextExcerpt.hasTrailingEllipsis {
-              Text("…")
+          if let contextExcerpt {
+            HStack(spacing: 0) {
+              Text("\(contextExcerpt.label) · \(contextExcerpt.hasLeadingEllipsis ? "…" : "")")
+              Text(ObjectiveHighlightedText.make(contextExcerpt.text, query: searchQuery))
+              if contextExcerpt.hasTrailingEllipsis {
+                Text("…")
+              }
             }
-          }
-          .fleetFont(.caption1)
-          .foregroundStyle(FleetPalette.secondary)
-          .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-        }
-
-        if let review = objective.pendingReview {
-          let label = review.title(ko: strings.isKorean)
-          Text(strings.isKorean ? "내 차례 · \(label)" : "Your turn · \(label)")
-            .fleetFont(.caption1, weight: .semibold)
-            .foregroundStyle(FleetPalette.apex)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(FleetPalette.apex.opacity(0.12), in: Capsule())
-          Text(review.summary(ko: strings.isKorean))
-            .fleetFont(.footnote)
+            .fleetFont(.caption1)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-        }
-
-        if objective.hasDueDate, let due = objective.trimmedDueDate {
-          let short = ObjectiveDueDate.shortLabel(due)
-          Text(overdue ? strings.dueOverdueBadge(short) : strings.dueShortBadge(short))
-            .fleetFont(.caption1, weight: overdue ? .semibold : .medium)
-            .foregroundStyle(overdue ? FleetPalette.coral : FleetPalette.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(
-              (overdue ? FleetPalette.coral : FleetPalette.secondary).opacity(0.12),
-              in: Capsule()
-            )
-        }
-
-        if let time = strings.formatTimestamp(objective.effectiveUpdatedAt) {
-          Text(time)
-            .fleetFont(.footnote)
-            .foregroundStyle(FleetPalette.secondary)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-        }
-
-        HStack(spacing: 6) {
-          if let commodore {
-            MongleAvatarView(
-              input: ObjectiveAvatarResolver.commodoreInput(for: commodore, book: avatarBook, size: 18)
-            )
           }
-          Text(ObjectiveHighlightedText.make(commodoreName, query: searchQuery))
-            .fleetFont(.footnote)
-            .foregroundStyle(FleetPalette.secondary)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
 
-          if let progressText = objective.missionProgressText {
-            ObjectiveProgressRing(
-              fraction: Double(objective.completedMissionCount) / Double(max(1, objective.totalMissionCount)),
-              color: objective.flowColumn.tint
-            )
-            Text(progressText)
+          if let review = objective.pendingReview {
+            let label = review.title(ko: strings.isKorean)
+            Text(strings.isKorean ? "내 차례 · \(label)" : "Your turn · \(label)")
+              .fleetFont(.caption1, weight: .semibold)
+              .foregroundStyle(FleetPalette.apex)
+              .padding(.horizontal, 8)
+              .padding(.vertical, 3)
+              .background(FleetPalette.apex.opacity(0.12), in: Capsule())
+            Text(review.summary(ko: strings.isKorean))
               .fleetFont(.footnote)
-              .monospacedDigit()
               .foregroundStyle(FleetPalette.secondary)
+              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
           }
+
+          if let latestDone = objective.latestCompletedMissionTitle {
+            Label(strings.latestCompletedMissionLine(latestDone), systemImage: "checkmark.circle")
+              .fleetFont(.caption1)
+              .foregroundStyle(FleetPalette.secondary)
+              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+          }
+
+          if objective.hasDueDate || objective.shouldShowRetroRefsBadge || objective.isArchived {
+            HStack(spacing: 6) {
+              if objective.hasDueDate, let due = objective.trimmedDueDate {
+                let short = ObjectiveDueDate.shortLabel(due)
+                Text(overdue ? strings.dueOverdueBadge(short) : strings.dueShortBadge(short))
+                  .fleetFont(.caption1, weight: overdue ? .semibold : .medium)
+                  .foregroundStyle(overdue ? FleetPalette.coral : FleetPalette.secondary)
+                  .padding(.horizontal, 8)
+                  .padding(.vertical, 2)
+                  .background(
+                    (overdue ? FleetPalette.coral : FleetPalette.secondary).opacity(0.12),
+                    in: Capsule()
+                  )
+              }
+
+              if objective.shouldShowRetroRefsBadge {
+                Text(strings.retroRefsCountBadge(objective.retrospectiveRefs.count))
+                  .fleetFont(.caption2, weight: .medium)
+                  .foregroundStyle(FleetPalette.secondary)
+                  .padding(.horizontal, 7)
+                  .padding(.vertical, 2)
+                  .background(MobileHomePalette.subtleFill, in: Capsule())
+              }
+
+              if objective.isArchived {
+                Text(strings.retroRefsArchivedBadge)
+                  .fleetFont(.caption2, weight: .medium)
+                  .foregroundStyle(FleetPalette.secondary)
+                  .padding(.horizontal, 7)
+                  .padding(.vertical, 2)
+                  .background(MobileHomePalette.subtleFill, in: Capsule())
+              }
+            }
+          }
+
+          if let time = strings.formatTimestamp(objective.effectiveUpdatedAt) {
+            Text(time)
+              .fleetFont(.footnote)
+              .foregroundStyle(FleetPalette.secondary)
+              .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+          }
+
+          HStack(spacing: 6) {
+            if let commodore {
+              MongleAvatarView(
+                input: ObjectiveAvatarResolver.commodoreInput(for: commodore, book: avatarBook, size: 18)
+              )
+            }
+            Text(ObjectiveHighlightedText.make(commodoreName, query: searchQuery))
+              .fleetFont(.footnote)
+              .foregroundStyle(FleetPalette.secondary)
+              .lineLimit(1)
+
+            if let theaterLabel, !theaterLabel.isEmpty {
+              Text("· \(theaterLabel)")
+                .fleetFont(.footnote)
+                .foregroundStyle(FleetPalette.secondary)
+                .lineLimit(1)
+            }
+
+            if let progressText = objective.missionProgressText {
+              ObjectiveProgressRing(
+                fraction: Double(objective.completedMissionCount) / Double(max(1, objective.totalMissionCount)),
+                color: objective.flowColumn.tint
+              )
+              Text(progressText)
+                .fleetFont(.footnote)
+                .monospacedDigit()
+                .foregroundStyle(FleetPalette.secondary)
+            }
+
+            if hasBrief {
+              Image(systemName: "doc.text")
+                .font(.caption2)
+                .foregroundStyle(FleetPalette.tertiary)
+                .accessibilityLabel(strings.rowHasBriefLabel)
+            }
+
+            if hasAttachments {
+              Image(systemName: "photo")
+                .font(.caption2)
+                .foregroundStyle(FleetPalette.tertiary)
+                .accessibilityHidden(true)
+            }
+          }
+          .padding(.top, 2)
         }
-        .padding(.top, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
       }
-      .padding(.horizontal, 18)
-      .padding(.vertical, 16)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .contentShape(Rectangle())
+      .buttonStyle(ObjectivePressButtonStyle(reduceMotion: reduceMotion))
+      .accessibilityElement(children: .combine)
+      .accessibilityLabel(accessibilityLabelText)
+      .accessibilityIdentifier("objectiveRow_\(objective.commodoreId)_\(objective.id)")
+
+      if let onArchive {
+        Menu {
+          Button(action: onArchive) {
+            Label(strings.archiveAction, systemImage: "archivebox")
+          }
+        } label: {
+          Image(systemName: "ellipsis")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(FleetPalette.secondary)
+            .frame(width: 32, height: 32)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(strings.rowMoreActionsAccessibility)
+        .accessibilityIdentifier("objectiveRowOverflow_\(objective.id)")
+      }
     }
-    .buttonStyle(ObjectivePressButtonStyle(reduceMotion: reduceMotion))
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(accessibilityLabelText)
-    .accessibilityIdentifier("objectiveRow_\(objective.commodoreId)_\(objective.id)")
+    .padding(.horizontal, 18)
+    .padding(.vertical, 16)
   }
 
   private var accessibilityLabelText: String {
-    var parts = [objective.title, commodoreName, strings.flowColumnLabel(objective.flowColumn)]
+    var parts = [objective.title, commodoreName]
+    if let theaterLabel, !theaterLabel.isEmpty {
+      parts.append(theaterLabel)
+    }
+    parts.append(strings.flowColumnLabel(objective.flowColumn))
     if let review = objective.pendingReview {
       parts += [review.title(ko: strings.isKorean), review.summary(ko: strings.isKorean)]
     }
@@ -1736,7 +1959,7 @@ private struct CreateObjectiveSheet: View {
   let commodores: [CommodoreSummary]
   let initialCommodoreId: String?
   let strings: ObjectiveStrings
-  let onCreated: (ObjectiveTargetKey) -> Void
+  let onCreated: (ObjectiveTargetKey, ObjectiveCreateLaunchMode) -> Void
 
   @Environment(\.dismiss) private var dismiss
   @State private var selectedCommodoreId: String
@@ -1744,6 +1967,9 @@ private struct CreateObjectiveSheet: View {
   @State private var createdId: String?
   @State private var title: String = ""
   @State private var note: String = ""
+  @State private var launchMode: ObjectiveCreateLaunchMode = .registerOnly
+  @State private var hasDueDate: Bool = false
+  @State private var dueDateValue: Date = Date()
   @State private var isSubmitting = false
   @State private var errorMessage: String?
 
@@ -1752,7 +1978,7 @@ private struct CreateObjectiveSheet: View {
     commodores: [CommodoreSummary],
     initialCommodoreId: String?,
     strings: ObjectiveStrings,
-    onCreated: @escaping (ObjectiveTargetKey) -> Void
+    onCreated: @escaping (ObjectiveTargetKey, ObjectiveCreateLaunchMode) -> Void
   ) {
     self.store = store
     self.commodores = commodores
@@ -1831,6 +2057,40 @@ private struct CreateObjectiveSheet: View {
             .disabled(isSubmitting)
         }
 
+        Section(strings.createLaunchModeSection) {
+          Picker(strings.createLaunchModeSection, selection: $launchMode) {
+            ForEach(ObjectiveCreateLaunchMode.allCases) { mode in
+              Text(strings.createLaunchModeLabel(mode)).tag(mode)
+            }
+          }
+          .pickerStyle(.segmented)
+          .disabled(isSubmitting)
+          .accessibilityIdentifier("createObjectiveLaunchModePicker")
+
+          if launchMode != .registerOnly && !store.isLaunchAvailable(for: selectedCommodoreId) {
+            Text(strings.launchUnavailableReason)
+              .fleetFont(.caption1)
+              .foregroundStyle(FleetPalette.secondary)
+          }
+        }
+
+        Section(strings.dueDateSectionLabel) {
+          Toggle(strings.dueDateToggleLabel, isOn: $hasDueDate)
+            .disabled(isSubmitting)
+            .accessibilityIdentifier("createObjectiveDueDateToggle")
+
+          if hasDueDate {
+            DatePicker(
+              strings.dueDateSectionLabel,
+              selection: $dueDateValue,
+              displayedComponents: .date
+            )
+            .datePickerStyle(.compact)
+            .disabled(isSubmitting)
+            .accessibilityIdentifier("createObjectiveDueDatePicker")
+          }
+        }
+
         if let errorMessage {
           Section {
             Label(errorMessage, systemImage: "exclamationmark.triangle")
@@ -1861,6 +2121,7 @@ private struct CreateObjectiveSheet: View {
 
   private func submit() {
     guard canSubmit else { return }
+    let dueIso: String? = hasDueDate ? ObjectiveDueDate.isoString(from: dueDateValue) : nil
     isSubmitting = true
     errorMessage = nil
     Task {
@@ -1870,11 +2131,13 @@ private struct CreateObjectiveSheet: View {
           theaterId: selectedTheaterId,
           title: title,
           note: note,
+          dueDate: dueIso,
+          launchMode: launchMode,
           existingObjectiveId: createdId
         )
         await MainActor.run {
           isSubmitting = false
-          onCreated(key)
+          onCreated(key, launchMode)
           dismiss()
         }
       } catch let actionError as ObjectiveActionError {

@@ -1749,6 +1749,168 @@ final class ObjectiveBrowserTests: XCTestCase {
     XCTAssertTrue(diagMember.failure?.rawDiagnosticText.contains("429 too many requests") == true)
     XCTAssertEqual(diagMember.noReportTool, true)
   }
+
+  // MARK: - 17. Due Date Patch, Retro Refs Resolution, PR Meta & Archived Finished Fail-Closed (Stage 4)
+
+  func testStage4DueDatePatchRetroRefsAndArchivedFinishedFailClosed() async throws {
+    // 1) ObjectivePatchPayload encodes dueDate as explicit null on .clear, string on .set, omitted on .omit.
+    let clearData = try JSONEncoder().encode(ObjectivePatchPayload(dueDate: .clear))
+    let clearObj = try XCTUnwrap(JSONSerialization.jsonObject(with: clearData) as? [String: Any])
+    XCTAssertTrue(clearObj.keys.contains("dueDate"))
+    XCTAssertTrue(clearObj["dueDate"] is NSNull)
+
+    let setData = try JSONEncoder().encode(ObjectivePatchPayload(dueDate: .set("2026-12-31")))
+    let setObj = try XCTUnwrap(JSONSerialization.jsonObject(with: setData) as? [String: Any])
+    XCTAssertEqual(setObj["dueDate"] as? String, "2026-12-31")
+
+    let omitData = try JSONEncoder().encode(ObjectivePatchPayload(title: "Keep due"))
+    let omitObj = try XCTUnwrap(JSONSerialization.jsonObject(with: omitData) as? [String: Any])
+    XCTAssertFalse(omitObj.keys.contains("dueDate"))
+
+    // 2) Decoding attachments, retrospectiveRefs, extensions, handoff.by, and PR observation error/stale/mission link.
+    let wireJSON = """
+    {
+      "objectives": [
+        {
+          "id": "obj-cur",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Current Objective",
+          "commenced": false,
+          "note": "## Scope\\n- Item A",
+          "attachments": [
+            { "id": "att-1", "n": 1, "name": "wire.png", "type": "image/png", "bytes": 4096, "width": 800, "height": 600, "at": 100 }
+          ],
+          "retrospectiveRefs": [
+            { "sourceObjectiveId": "obj-src", "handoffAt": 1000, "index": 0 },
+            { "sourceObjectiveId": "obj-src", "handoffAt": 2000, "index": 0 },
+            { "sourceObjectiveId": "obj-src", "handoffAt": 2000, "index": 9 }
+          ],
+          "missions": [
+            { "id": "m1", "title": "First done", "text": "body", "done": true },
+            { "id": "m2", "title": "Second done", "text": "body", "done": true }
+          ],
+          "results": [
+            {
+              "id": "r-pr",
+              "kind": "pr",
+              "sourceMissionId": "m2",
+              "url": "https://github.com/org/repo/pull/42",
+              "owner": "org",
+              "repo": "repo",
+              "number": 42,
+              "observation": {
+                "state": "error",
+                "checkedAt": 500,
+                "stale": true,
+                "error": { "code": "rate_limited" },
+                "lastSuccess": { "state": "open", "checkedAt": 400 }
+              }
+            }
+          ],
+          "handoff": { "at": 3000, "by": "human" }
+        },
+        {
+          "id": "obj-src",
+          "commodoreId": "c1",
+          "title": "Source Objective",
+          "archived": true,
+          "done": { "at": 2500 },
+          "handoff": {
+            "at": 2000,
+            "by": "commander",
+            "retrospective": {
+              "wentWell": [],
+              "fellShort": [
+                { "point": "Missed empty state", "ifOnly": "Check zero items first" }
+              ]
+            }
+          },
+          "extensions": [
+            {
+              "n": 1,
+              "at": 1500,
+              "previousHandoff": {
+                "at": 1000,
+                "retrospective": {
+                  "wentWell": [],
+                  "fellShort": [
+                    { "point": "Late verification", "ifOnly": "Run simulator earlier" }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+    """
+    let decoded = try ObjectiveStateTransport.decode(ConsoleJSONResponse(status: 200, body: Data(wireJSON.utf8)))
+    let current = try XCTUnwrap(decoded.objectives.first { $0.id == "obj-cur" })
+    let source = try XCTUnwrap(decoded.objectives.first { $0.id == "obj-src" })
+
+    XCTAssertEqual(current.attachments.count, 1)
+    XCTAssertEqual(current.attachments.first?.n, 1)
+    XCTAssertEqual(current.latestCompletedMissionTitle, "Second done")
+    XCTAssertTrue(current.shouldShowRetroRefsBadge)
+    XCTAssertEqual(current.missionNumber(for: "m2"), 2)
+    XCTAssertEqual(current.handoff?.isByCommander, false)
+    XCTAssertEqual(current.results.first?.observation?.stale, true)
+    XCTAssertEqual(current.results.first?.observation?.errorCode, "rate_limited")
+    XCTAssertEqual(current.results.first?.observation?.lastSuccess?.state, "open")
+    XCTAssertTrue(ObjectiveDetailFoldState.defaultOpen(for: .retroRefs, objective: current))
+
+    // 3) Retro refs resolution across current handoff & extensions.previousHandoff + missing index accounting.
+    let groups = ObjectiveRetroRefsResolver.groupBySource(current.retrospectiveRefs)
+    XCTAssertEqual(groups.count, 1)
+    XCTAssertTrue(ObjectiveRetroRefsResolver.isValidSource(source, for: current))
+    XCTAssertFalse(ObjectiveRetroRefsResolver.isValidSource(current, for: current))
+    let resolved = ObjectiveRetroRefsResolver.resolveSourcePairs(source: source, refs: groups[0].refs)
+    XCTAssertEqual(resolved.pairs.map(\.point), ["Late verification", "Missed empty state"])
+    XCTAssertEqual(resolved.missingCount, 1)
+
+    // 4) Archived completed objectives load, filter active/foreign rows, and clear fail-closed on gap.
+    let c1 = Self.makeCommodore(id: "c1", label: "Alpha")
+    let scope = Self.makeScope(sessionKey: "s-finished", commodores: [c1])
+    let activeDone = ObjectiveItem(
+      id: "o-active-done", commodoreId: "c1", title: "Active Done",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      done: ObjectiveCompletion(at: 100)
+    )
+    let archivedDone = ObjectiveItem(
+      id: "o-arch-done", commodoreId: "c1", title: "Archived Done",
+      archived: true, commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      done: ObjectiveCompletion(at: 200)
+    )
+    let foreignDone = ObjectiveItem(
+      id: "o-foreign-done", commodoreId: "c2", title: "Foreign Done",
+      archived: true, commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      done: ObjectiveCompletion(at: 300)
+    )
+
+    let fixture = ObjectiveFetchFixture()
+    fixture.setBoard("c1", [activeDone])
+    let feed = FakeObjectiveFeed(isReady: true)
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), coalesceDelayNanoseconds: 0)
+    store.rebind(
+      scope: scope,
+      fetcher: fixture.makeFetcher(),
+      eventFeed: feed.asEventFeed(),
+      finishedFetcher: { _, _ in [activeDone, archivedDone, foreignDone] }
+    )
+    await Self.waitUntil { store.phase == .loaded }
+
+    store.loadFinishedObjectives(commodoreId: "c1")
+    await Self.waitUntil { store.archivedFinishedObjectives(for: "c1").map(\.id) == ["o-arch-done"] }
+    XCTAssertEqual(store.archivedFinishedObjectives(for: "c1").map(\.id), ["o-arch-done"])
+
+    feed.broadcast(.gap)
+    await Self.waitUntil { store.phase == .reconnecting }
+    XCTAssertTrue(store.archivedFinishedObjectives(for: "c1").isEmpty)
+    XCTAssertTrue(store.finishedArchivedByCommodore.isEmpty)
+
+    store.teardown()
+  }
 }
 
 // MARK: - Concurrency-Safe Test Doubles
