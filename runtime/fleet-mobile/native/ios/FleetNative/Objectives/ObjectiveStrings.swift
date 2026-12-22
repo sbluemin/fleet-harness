@@ -283,6 +283,9 @@ struct ObjectiveStrings: Sendable {
   var commanderBrief: String {
     isKorean ? "임무를 조율하고 결과를 종합합니다." : "Coordinates missions and synthesizes results."
   }
+  var soloCommanderBrief: String {
+    isKorean ? "목표 전체를 계획하고 수행합니다." : "Plans and carries out the whole objective."
+  }
   var membersSectionTitle: String { isKorean ? "구성원" : "Members" }
   var addMemberAction: String { isKorean ? "구성원 추가" : "Add member" }
   var editMemberTitle: String { isKorean ? "구성원 편집" : "Edit member" }
