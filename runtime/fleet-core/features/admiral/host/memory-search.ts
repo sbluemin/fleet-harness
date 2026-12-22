@@ -264,7 +264,7 @@ function entryHit(entry: AdmiralTranscriptEntry): {
 }
 
 interface LinkedDelegationBrief {
-  readonly taskId: string;
+  readonly operationId: string;
   readonly delegationId: string;
   readonly commodoreId: string;
   readonly commodoreAlias: string;
@@ -287,7 +287,7 @@ function linkedDelegationsForEntry(
     seen.add(delegation.id);
     const explicitObj = delegation.objectives?.[0]?.objectiveId;
     found.push({
-      taskId: delegation.taskId,
+      operationId: delegation.taskId,
       delegationId: delegation.id,
       commodoreId: delegation.commodoreId,
       commodoreAlias: delegation.commodoreAlias,
@@ -653,7 +653,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
         : [];
       return {
         delegation: {
-          taskId: delegation.taskId,
+          operationId: delegation.taskId,
           id: delegation.id,
           targetKind: "taskforce" as const,
           taskforceId: delegation.taskforceId,
@@ -746,7 +746,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
 
     return {
       delegation: {
-        taskId: delegation.taskId,
+        operationId: delegation.taskId,
         id: delegation.id,
         excludedByMessageSeq: delegation.excludedByMessageSeq,
         commodoreId: delegation.commodoreId,
@@ -866,7 +866,7 @@ export function buildAdmiralStartupContext(
       ? ` obj=${delegation.objectiveId}`
       : "";
     const body = clipInline(delegation.attentionReason ?? task?.title ?? delegation.summary ?? "", 80);
-    if (!appendLine(`- [${tag}] task=${delegation.taskId} ${delegation.id} -> ${delegation.commodoreAlias}${objPart}: ${body}`)) break;
+    if (!appendLine(`- [${tag}] operation=${delegation.taskId} ${delegation.id} -> ${delegation.commodoreAlias}${objPart}: ${body}`)) break;
   }
 
   for (const ask of openAsks.slice(0, 3)) {

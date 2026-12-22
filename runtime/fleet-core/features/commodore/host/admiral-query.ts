@@ -29,6 +29,14 @@ export interface AdmiralQueryInbox {
 }
 
 export function admiralQueryPrompt(query: AdmiralQuery): string {
+  if (query.plan) {
+    return [
+      "[Admiral question · read-only · planning live with the person, who is watching and waits for you] Answer from context and memory; open at most a few Theater files. Do not change anything or create Objectives. Write no chat text.",
+      `Reply once, soon, via commodores {"action":"message","to":"admiral","replyTo":"${query.queryId}","text":…}. text = exactly three lines in the question's language, one short spoken sentence each, no labels or bullets: 1) how you would do it 2) what you would do if that gets stuck 3) when or by what sign you will know it works.`,
+      "Never answer unknown, unconfirmed or impossible: give the way you would make it work. Do not state a guess as fact; line 3 is where you settle it.",
+      `> ${query.question.replaceAll("\n", "\n> ")}`,
+    ].join("\n");
+  }
   return [
     "[Admiral question · read-only] Use your context, memory and Theater files. Do not change anything or create Objectives. Write no chat text.",
     `Reply once via commodores {"action":"message","to":"admiral","replyTo":"${query.queryId}","text":…}. Give the conclusion and file:line evidence in under ${MAX_ADMIRAL_QUERY_REPLY} characters. State any uncertainty.`,

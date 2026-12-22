@@ -34,7 +34,7 @@ import { createCommodoreManagementTools } from "../features/commodore/host/conso
 import { QUESTION_QUEUE_TTL_MS, QUESTION_TTL_MS } from "../features/admiral/host/commodore-questions.js";
 
 const releaseTask = { title: "Release readiness", description: "Check service health and deployment gates.", emoji: "🚀" };
-type DispatchResult = { taskId: string; delegations: { delegationId: string }[] };
+type DispatchResult = { operationId: string; delegations: { delegationId: string }[] };
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -396,8 +396,8 @@ describe("experimental Admiral feature contract", () => {
           send: async () => {
             const listTool = capturedTools.find((t) => t.name === "admiral_list_commodores")!;
             const delegateTool = capturedTools.find((t) => t.name === "admiral_delegate")!;
-            const checkTool = capturedTools.find((t) => t.name === "admiral_tasks")!;
-            const updateTool = capturedTools.find((t) => t.name === "admiral_manage_task")!;
+            const checkTool = capturedTools.find((t) => t.name === "admiral_operations")!;
+            const updateTool = capturedTools.find((t) => t.name === "admiral_manage_operation")!;
 
             const toolCtx = { cwd: dir };
             type ToolRes = { readonly isError?: boolean; readonly structuredContent?: unknown };
@@ -412,7 +412,7 @@ describe("experimental Admiral feature contract", () => {
             options.onEvent?.({ kind: "tool-end", id: "c1", name: "admiral_list_commodores", isError: Boolean(listed.isError) });
 
             options.onEvent?.({ kind: "tool-start", id: "c2", name: "admiral_delegate", input: { commodoreId } });
-            const delegated = await delegateTool.execute({ task: releaseTask, delegations: [{ commodoreId, request: "Check backend status" }] }, toolCtx) as ToolRes;
+            const delegated = await delegateTool.execute({ operation: releaseTask, delegations: [{ commodoreId, request: "Check backend status" }] }, toolCtx) as ToolRes;
             options.onEvent?.({ kind: "tool-end", id: "c2", name: "admiral_delegate", isError: Boolean(delegated.isError) });
             const delegationId = (delegated.structuredContent as DispatchResult).delegations[0]!.delegationId;
 
@@ -493,9 +493,9 @@ describe("experimental Admiral feature contract", () => {
     await admiral.runtime.waitForIdle();
 
     const invalid = await capturedTools.find((tool) => tool.name === "admiral_delegate")!.execute({
-      task: { id: "missing" }, delegations: [{ commodoreId, request: "Must never be dispatched" }],
+      operation: { id: "missing" }, delegations: [{ commodoreId, request: "Must never be dispatched" }],
     }, { cwd: dir });
-    expect(invalid).toMatchObject({ isError: true, structuredContent: { error: "unknown_task" } });
+    expect(invalid).toMatchObject({ isError: true, structuredContent: { error: "unknown_operation" } });
     expect(dispatchedMessages).toHaveLength(1);
     expect(dispatchedMessages[0]?.commodoreId).toBe(commodoreId);
 
@@ -623,7 +623,7 @@ describe("experimental Admiral feature contract", () => {
     expect(host.runtime.stateView().tasks).toEqual([]);
     const dispatch = async (requests: { request: string; objectiveIds?: string[]; retryOf?: string }[], task: typeof releaseTask | { id: string; description?: string }) => {
       const result = await tools.find((tool) => tool.name === "admiral_delegate")!.execute({
-        task, delegations: requests.map((row) => ({ commodoreId, ...row })),
+        operation: task, delegations: requests.map((row) => ({ commodoreId, ...row })),
       }, { cwd: dir }) as { structuredContent: DispatchResult };
       return result.structuredContent;
     };
@@ -634,11 +634,11 @@ describe("experimental Admiral feature contract", () => {
     const a = batch.delegations[0]!.delegationId;
     const b = batch.delegations[1]!.delegationId;
     expect(host.runtime.stateView().tasks).toEqual([expect.objectContaining({
-      id: batch.taskId, delegationIds: expect.arrayContaining([a, b]), status: "active",
+      id: batch.operationId, delegationIds: expect.arrayContaining([a, b]), status: "active",
     })]);
-    const manage = async (input: object) => tools.find((tool) => tool.name === "admiral_manage_task")!.execute(input, { cwd: dir });
+    const manage = async (input: object) => tools.find((tool) => tool.name === "admiral_manage_operation")!.execute(input, { cwd: dir });
     // Archiving hides even unfinished work from the list and the star; live updates never undo it.
-    expect(await manage({ action: "archive", taskId: batch.taskId })).toMatchObject({ isError: false });
+    expect(await manage({ action: "archive", operationId: batch.operationId })).toMatchObject({ isError: false });
     expect(host.runtime.stateView()).toMatchObject({ tasks: [], historyCount: 1, star: { activeTasks: 0 } });
     const publish = (entry: typeof history[number]) => events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId, entry });
     const complete = (id: string, seq: number, summary: string) => {
@@ -653,7 +653,7 @@ describe("experimental Admiral feature contract", () => {
     publish(simple);
     expect(host.store.getDelegation(b)).toMatchObject({ status: "working", objectives: [] });
     expect(host.store.getDelegation(b)?.latestReply).toBeUndefined();
-    expect(host.store.getTask(batch.taskId)?.archivedAt).toBeDefined();
+    expect(host.store.getTask(batch.operationId)?.archivedAt).toBeDefined();
     complete(a, 5, "Linked proof");
     const update = (n: number) => {
       objectives[n]!.status = "done";
@@ -666,9 +666,9 @@ describe("experimental Admiral feature contract", () => {
     await vi.advanceTimersByTimeAsync(250);
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("Confirm B");
-    expect(host.store.getTask(batch.taskId)).toMatchObject({ status: "attention", archivedAt: expect.any(Number) });
+    expect(host.store.getTask(batch.operationId)).toMatchObject({ status: "attention", archivedAt: expect.any(Number) });
     expect(host.runtime.stateView()).toMatchObject({ tasks: [], star: { attentionCount: 0 } });
-    expect(await manage({ action: "restore", taskId: batch.taskId })).toMatchObject({ isError: false });
+    expect(await manage({ action: "restore", operationId: batch.operationId })).toMatchObject({ isError: false });
     expect(host.runtime.stateView().star.attentionCount).toBe(1);
     const waiting = host.runtime.stateView().tasks[0]!;
     expect(waiting.status).toBe("attention");
@@ -731,31 +731,31 @@ describe("experimental Admiral feature contract", () => {
     expect(isTaskVisibleByDefault(finished, expiry)).toBe(false);
     host.runtime.sendMessage("Busy turn");
     await vi.advanceTimersByTimeAsync(0);
-    const split = await manage({ action: "split", taskId: batch.taskId, delegationIds: [b],
+    const split = await manage({ action: "split", operationId: batch.operationId, delegationIds: [b],
       ...releaseTask, title: "Direct verification" });
     expect(split).toMatchObject({ isError: false });
     const other = host.store.getDelegation(b)!.taskId;
-    expect(other).not.toBe(batch.taskId);
-    expect(host.store.getTask(batch.taskId)?.delegationIds).toEqual([a]);
-    expect(await manage({ action: "merge", taskId: batch.taskId, sourceTaskIds: [other], title: "Combined readiness" }))
+    expect(other).not.toBe(batch.operationId);
+    expect(host.store.getTask(batch.operationId)?.delegationIds).toEqual([a]);
+    expect(await manage({ action: "merge", operationId: batch.operationId, sourceOperationIds: [other], title: "Combined readiness" }))
       .toMatchObject({ isError: false });
     expect(host.runtime.stateView().tasks).toEqual([expect.objectContaining({
       title: "Combined readiness", delegationIds: expect.arrayContaining([a, b]),
     })]);
-    expect(await manage({ action: "archive", taskId: batch.taskId })).toMatchObject({ isError: false });
+    expect(await manage({ action: "archive", operationId: batch.operationId })).toMatchObject({ isError: false });
     expect(host.runtime.stateView()).toMatchObject({ historyCount: 1, tasks: [], delegations: [] });
     harness.setBody({ query: "Combined" });
     const historyRoute = host.routes.find((r) => r.path === ADMIRAL_API_PATHS.taskHistory)!;
     await historyRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: historyRoute.path });
     expect(harness.writes.at(-1)?.body).toMatchObject({
-      tasks: [expect.objectContaining({ id: batch.taskId })], delegations: expect.arrayContaining([
+      tasks: [expect.objectContaining({ id: batch.operationId })], delegations: expect.arrayContaining([
         expect.objectContaining({ id: a }), expect.objectContaining({ id: b }),
       ]),
     });
-    const search = tools.find((tool) => tool.name === "admiral_tasks")!;
-    expect(await search.execute({}, { cwd: dir })).toMatchObject({ structuredContent: { tasks: [] } });
+    const search = tools.find((tool) => tool.name === "admiral_operations")!;
+    expect(await search.execute({}, { cwd: dir })).toMatchObject({ structuredContent: { operations: [] } });
     expect(await search.execute({ query: "Combined" }, { cwd: dir })).toMatchObject({
-      structuredContent: { tasks: [expect.objectContaining({ taskId: batch.taskId, status: "completed" })] },
+      structuredContent: { operations: [expect.objectContaining({ operationId: batch.operationId, status: "completed" })] },
     });
 
     // A second answer from the same dispatch can finish after the normal coalescing window.
@@ -776,9 +776,9 @@ describe("experimental Admiral feature contract", () => {
       reportDelegationIds: [left, right],
     });
 
-    const freight = await dispatch([{ request: "Freight" }], { id: shipping.taskId, description: "Check delivery, stock and freight." });
+    const freight = await dispatch([{ request: "Freight" }], { id: shipping.operationId, description: "Check delivery, stock and freight." });
     const failed = freight.delegations[0]!.delegationId;
-    expect(host.store.getTask(shipping.taskId)).toMatchObject({
+    expect(host.store.getTask(shipping.operationId)).toMatchObject({
       status: "active", description: "Check delivery, stock and freight.",
     });
     const failure = { kind: "result", outcome: "ok", admiralDelegationId: failed, seq: 11, at: Date.now(),
@@ -786,7 +786,7 @@ describe("experimental Admiral feature contract", () => {
     history.push(failure);
     publish(failure);
     expect(host.runtime.stateView().star.attentionCount).toBe(1);
-    expect(host.store.getTask(shipping.taskId)?.status).toBe("attention");
+    expect(host.store.getTask(shipping.operationId)?.status).toBe("attention");
     host.runtime.sendMessage("Busy turn retry");
     await vi.advanceTimersByTimeAsync(0);
     const retry = await dispatch([{ request: "Check freight again", retryOf: failed }], { id: host.store.getDelegation(failed)!.taskId });
@@ -798,7 +798,7 @@ describe("experimental Admiral feature contract", () => {
     publish(failure);
     expect(host.store.getDelegation(failed)).toMatchObject({ status: "waiting_input", recoveredBy: recovered, needsAttention: false });
     expect(host.runtime.stateView().star.attentionCount).toBe(0);
-    expect(host.store.getTask(shipping.taskId)?.status).toBe("completed");
+    expect(host.store.getTask(shipping.operationId)?.status).toBe("completed");
 
     await vi.advanceTimersByTimeAsync(5000);
     const fallback = host.store.transcriptRead().entries.filter((entry) =>
@@ -832,15 +832,15 @@ describe("experimental Admiral feature contract", () => {
     const staleTask = host.store.getDelegation(stale)!.taskId;
     asks.push({ id: "rollout", admiralDelegationId: stale, reason: "Which region?", questions });
     events.publish(COMMODORE_CHANNEL, { op: "state", change: "asks", commodoreId });
-    await manage({ action: "update", taskId: staleTask, title: "Staging first" });
+    await manage({ action: "update", operationId: staleTask, title: "Staging first" });
     expect(host.store.getTask(staleTask)?.status).toBe("attention");
     expect(host.store.getDelegation(stale)).toMatchObject({ status: "waiting_input", openAsks: [expect.objectContaining({ id: "rollout" })] });
     const change = host.runtime.sendMessage("Busy turn: drop rollout and only check staging");
     await vi.advanceTimersByTimeAsync(0);
     const send = tools.find((tool) => tool.name === "admiral_delegate")!;
-    const replacement = { task: { id: staleTask, title: "Staging only" }, delegations: [{ commodoreId, request: "Check staging" }] };
+    const replacement = { operation: { id: staleTask, title: "Staging only" }, delegations: [{ commodoreId, request: "Check staging" }] };
     expect(await send.execute({ ...replacement, excludeIds: [linked] }, { cwd: dir }))
-      .toMatchObject({ isError: true, structuredContent: { error: "task_mismatch" } });
+      .toMatchObject({ isError: true, structuredContent: { error: "operation_mismatch" } });
     const accepted = await send.execute({ ...replacement, excludeIds: [stale] }, { cwd: dir }) as { structuredContent: DispatchResult };
     release!();
     await host.runtime.waitForIdle();
@@ -1069,10 +1069,10 @@ describe("experimental Admiral feature contract", () => {
       const results: ToolResult[] = [];
       duringTurn = async (tools) => {
         results.push(await call(tools, "admiral_search_conversation", { query: "Use" }));
-        const first = await call(tools, "admiral_delegate", { task, delegations: [{ commodoreId, request: "Look at the screen", attachmentIds: [id] }] });
+        const first = await call(tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, request: "Look at the screen", attachmentIds: [id] }] });
         results.push(first);
-        results.push(await call(tools, "admiral_delegate", { task: { id: first.structuredContent.taskId }, delegations: [{ taskforceId, request: "Same screen", attachmentIds: [id] }] }));
-        results.push(await call(tools, "admiral_delegate", { task, delegations: [{ commodoreId, request: "Not the person's", attachmentIds: [randomUUID()] }] }));
+        results.push(await call(tools, "admiral_delegate", { operation: { id: first.structuredContent.operationId }, delegations: [{ taskforceId, request: "Same screen", attachmentIds: [id] }] }));
+        results.push(await call(tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, request: "Not the person's", attachmentIds: [randomUUID()] }] }));
       };
       admiral.runtime.sendMessage("Continue");
       await admiral.runtime.waitForIdle();
@@ -1082,12 +1082,12 @@ describe("experimental Admiral feature contract", () => {
       expect(dispatched.map(({ target, images }) => [target, images.map((image) => Buffer.from(image.bytes).equals(png))])).toEqual([[commodoreId, [true]], [taskforceId, [true]]]);
       expect(results[3]?.structuredContent).toMatchObject({ error: "attachment_not_available" });
       // 사람 턴 밖(자동 보고 턴과 같은 경로)과 clear 이전 이미지는 아무것도 보내지 않는다.
-      const outside = await call(sessions[1]!.tools!.custom![0]!.tools, "admiral_delegate", { task, delegations: [{ commodoreId, request: "Report turn", attachmentIds: [id] }] });
+      const outside = await call(sessions[1]!.tools!.custom![0]!.tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, request: "Report turn", attachmentIds: [id] }] });
       expect(outside.structuredContent).toMatchObject({ error: "attachment_requires_person_turn" });
       await admiral.runtime.clear();
       expect(admiral.store.images.read("admiral", messageId, id)).toBeNull();
       duringTurn = async (tools) => {
-        results.push(await call(tools, "admiral_delegate", { task, delegations: [{ commodoreId, request: "After clear", attachmentIds: [id] }] }));
+        results.push(await call(tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, request: "After clear", attachmentIds: [id] }] }));
       };
       admiral.runtime.sendMessage("Forward the earlier image");
       await admiral.runtime.waitForIdle();
@@ -1221,7 +1221,7 @@ describe("experimental Admiral feature contract", () => {
     expect(capturedSessions[0]?.systemPrompt).toContain("제독");
     expect(capturedSessions[0]?.systemPrompt).toContain("openui-lang");
     expect(capturedTools.find((t) => t.name === "admiral_delegate")?.description).toBeTruthy();
-    expect(capturedTools.find((t) => t.name === "admiral_manage_task")?.description).toBeTruthy();
+    expect(capturedTools.find((t) => t.name === "admiral_manage_operation")?.description).toBeTruthy();
     expect(capturedSessions[0]?.browserScopeId).toBe(ADMIRAL_BROWSER_SCOPE_ID);
 
     const stateKo = admiral.runtime.stateView();
@@ -1409,9 +1409,9 @@ describe("experimental Admiral feature contract", () => {
             if (turnNumber === 1) {
               options.onEvent?.({ kind: "thinking", text: "SECRET_THINKING_SHOULD_NEVER_APPEAR" });
               const delegateTool = capturedTools.find((t) => t.name === "admiral_delegate")!;
-              const updateTool = capturedTools.find((t) => t.name === "admiral_manage_task")!;
+              const updateTool = capturedTools.find((t) => t.name === "admiral_manage_operation")!;
               const res = await delegateTool.execute({
-                task: releaseTask,
+                operation: releaseTask,
                 delegations: [{ commodoreId, objectiveIds: ["obj-orion-1"], request: "Verify release gate for v2.1" }],
               }, toolCtx) as { readonly structuredContent: DispatchResult };
               createdDelegationId = res.structuredContent.delegations[0]!.delegationId;
@@ -1700,7 +1700,7 @@ describe("experimental Admiral feature contract", () => {
     const searchTool = capturedToolsA.find((t) => t.name === "admiral_search_conversation")!;
     const traceTool = capturedToolsA.find((t) => t.name === "admiral_trace_delegation")!;
     const delegateTool = capturedToolsA.find((t) => t.name === "admiral_delegate")!;
-    const updateTool = capturedToolsA.find((t) => t.name === "admiral_manage_task")!;
+    const updateTool = capturedToolsA.find((t) => t.name === "admiral_manage_operation")!;
 
     // 1. Access boundary: unknown path/store args rejected; store B records never visible from A.
     const rejectedForeignArg = await searchTool.execute({ query: "SECRET", consoleDataDir: dirB }, { cwd: dirA }) as { readonly isError?: boolean };
@@ -1711,14 +1711,14 @@ describe("experimental Admiral feature contract", () => {
     expect(crossStoreSearch.structuredContent.results).toEqual([]);
 
     // 2. Anti-mislinking: cross-commodore objectiveId rejected on delegate/update, and same-commodore other objectiveId rejected in evidence.
-    const badDelegate = await delegateTool.execute({ task: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveIds: ["obj-b-1"], request: "cross-link" }] }, { cwd: dirA }) as {
+    const badDelegate = await delegateTool.execute({ operation: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveIds: ["obj-b-1"], request: "cross-link" }] }, { cwd: dirA }) as {
       readonly isError?: boolean;
       readonly structuredContent: { readonly error: string };
     };
     expect(badDelegate.isError).toBe(true);
     expect(badDelegate.structuredContent.error).toBe("unknown_objective");
 
-    const goodDelegate = await delegateTool.execute({ task: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveIds: ["obj-a-1"], request: "alpha task" }] }, { cwd: dirA }) as {
+    const goodDelegate = await delegateTool.execute({ operation: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveIds: ["obj-a-1"], request: "alpha task" }] }, { cwd: dirA }) as {
       readonly isError?: boolean;
       readonly structuredContent: DispatchResult;
     };
@@ -1781,8 +1781,8 @@ describe("experimental Admiral feature contract", () => {
     harness.setBody({ taskId: unverifiedDel.taskId });
     await sourceRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: sourceRoute.path });
     expect(harness.writes.at(-1)?.body).toMatchObject({ entries: [] });
-    const afterClearTasks = capturedToolsA.find((tool) => tool.name === "admiral_tasks")!;
-    expect(await afterClearTasks.execute({ includeArchived: true }, { cwd: dirA })).toMatchObject({ structuredContent: { tasks: [] } });
+    const afterClearTasks = capturedToolsA.find((tool) => tool.name === "admiral_operations")!;
+    expect(await afterClearTasks.execute({ includeArchived: true }, { cwd: dirA })).toMatchObject({ structuredContent: { operations: [] } });
     expect(await afterClearTasks.execute({ delegationId: delId }, { cwd: dirA })).toMatchObject({ isError: true });
 
     const afterClearAnchor = await searchTool.execute({ anchor: { seq: 1 } }, { cwd: dirA }) as {
@@ -2115,11 +2115,11 @@ describe("experimental Admiral feature contract", () => {
 
     // 2. Delegation to TaskForce room creates a tracked taskforce delegation.
     const delegated = await delegateTool.execute({
-      task: { title: "API contract review", description: "Align REST and SSE contracts in TF", emoji: "🤝" },
+      operation: { title: "API contract review", description: "Align REST and SSE contracts in TF", emoji: "🤝" },
       delegations: [{ taskforceId: tfId, request: "Please align REST and SSE schemas." }],
     }, { cwd: dir }) as {
       readonly isError?: boolean;
-      readonly structuredContent: { readonly taskId: string; readonly delegations: readonly { readonly delegationId: string; readonly taskforceId: string }[] };
+      readonly structuredContent: { readonly operationId: string; readonly delegations: readonly { readonly delegationId: string; readonly taskforceId: string }[] };
     };
     expect(delegated.isError).toBe(false);
     const delId = delegated.structuredContent.delegations[0]!.delegationId;
@@ -2192,7 +2192,7 @@ describe("experimental Admiral feature contract", () => {
 
     // 8. Second delegation in same room: retrying failure keeps active; terminal error surfaces failed even while judging/pending retain members.
     const delegated2 = await delegateTool.execute({
-      task: { title: "Follow-up audit", description: "Audit error codes in TF", emoji: "🔍" },
+      operation: { title: "Follow-up audit", description: "Audit error codes in TF", emoji: "🔍" },
       delegations: [{ taskforceId: tfId, request: "Audit error code format." }],
     }, { cwd: dir }) as {
       readonly structuredContent: { readonly delegations: readonly { readonly delegationId: string }[] };

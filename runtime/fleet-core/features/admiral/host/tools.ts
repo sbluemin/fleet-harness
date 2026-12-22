@@ -25,7 +25,7 @@ import { nextRoutineAt } from "../../execution/host/agent/resident-routines.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { safeErrorCode, type Operations } from "./operations.js";
-import type { AdmiralPlanRevision } from "./plan.js";
+import type { AdmiralPlanChange, AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
 import type { AdmiralStore } from "./store.js";
 import {
@@ -35,6 +35,7 @@ import {
   MAX_ADMIRAL_TASK_TITLE,
   searchAdmiralTasks,
 } from "./tasks.js";
+import { planRoster, planView } from "./turn-notes.js";
 import { detailPage, listPage, preview, type AdmiralPages } from "./tool-pages.js";
 
 export function okResult(value: unknown) {
@@ -52,13 +53,30 @@ export function errorResult(error: string, extra: Record<string, unknown> = {}) 
   };
 }
 
+const ID_LENGTH = 128;
+const MAX_OFFSET = 1_000_000;
+
+/** 모델에게 보일 입력 모양. 검사는 서버의 원래 스키마가 하므로, 고르는 데 쓰지 않는 한도는 싣지 않는다. */
+function modelSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(modelSchema);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key, limit]) => !(key === "minLength" || (key === "maxLength" && limit === ID_LENGTH)
+      || (key === "maximum" && (limit === Number.MAX_SAFE_INTEGER || limit === MAX_OFFSET))))
+    .map(([key, child]) => [key, modelSchema(child)]));
+}
+
+/** 저장과 API는 `taskId`를 그대로 쓴다. 모델이 읽고 쓰는 자리에서만 작전이라 부른다. */
+const operationCode = (code: string) => code.replace(/(^|_)task(?=_|$)/g, "$1operation");
+const operationKeys = ({ taskId, ...rest }: Readonly<Record<string, unknown>>) => ({ ...(taskId !== undefined ? { operationId: taskId } : {}), ...rest });
+
 export function makeTool<S extends z.ZodTypeAny>(
   name: string,
   description: string,
   schema: S,
   run: (input: z.output<S>) => Promise<ReturnType<typeof okResult>> | ReturnType<typeof okResult>,
 ): ConsoleMcpTool {
-  const rawSchema = z.toJSONSchema(schema, { target: "draft-7" }) as Record<string, unknown>;
+  const rawSchema = modelSchema(z.toJSONSchema(schema, { target: "draft-7" })) as Record<string, unknown>;
   const { $schema: _drop, ...inputSchema } = rawSchema;
   return {
     name,
@@ -74,7 +92,7 @@ export function makeTool<S extends z.ZodTypeAny>(
       try {
         return await run(parsed.data);
       } catch (error) {
-        return errorResult(safeErrorCode(error, "admiral_tool_failed"), error instanceof AdmiralRefusal ? error.details : {});
+        return errorResult(operationCode(safeErrorCode(error, "admiral_tool_failed")), error instanceof AdmiralRefusal ? operationKeys(error.details) : {});
       }
     },
   };
@@ -133,7 +151,7 @@ export interface AdmiralToolDeps {
 }
 
 const keyword = z.string().trim().min(1).max(200).optional();
-const idSchema = z.string().min(1).max(128);
+const idSchema = z.string().min(1).max(ID_LENGTH);
 const excludeIds = z.array(idSchema).min(1).max(20).optional();
 const taskTitleSchema = z.string().trim().min(1).max(MAX_ADMIRAL_TASK_TITLE);
 const taskDescriptionSchema = z.string().trim().min(1).max(MAX_ADMIRAL_TASK_DESCRIPTION);
@@ -148,15 +166,32 @@ const taskMetadataSchema = z.object({
 // Keep the model schema flat. Scope changes can travel with a follow-up.
 const taskInputSchema = taskMetadataSchema.partial().extend({ id: idSchema.optional() })
   .refine((value) => value.id || (value.title && value.description && value.emoji),
-    { message: "New tasks require title, description and emoji. Extend with id." });
+    { message: "New operations require title, description and emoji. Extend with id." });
 
-const offset = z.number().int().min(0).max(1_000_000).optional();
+const MAX_PLAN_EDITS = 40;
+const planEditSchema = z.object({
+  op: z.enum(["add", "set", "drop", "hold", "recall", "undo"]),
+  shipId: idSchema.optional(),
+  commodoreId: idSchema.optional(),
+  taskforceId: idSchema.optional(),
+  theaterId: idSchema.optional(),
+  goal: z.string().optional(),
+  why: z.string().optional(),
+  items: z.array(z.string()).optional(),
+  wave: z.number().int().min(1).optional(),
+  fallback: z.string().optional(),
+}).strict();
+
+/** 승인을 기다릴 때만 싣는다. 카드가 없는 화면에서는 제독의 글이 전부다. */
+const APPROVAL_NEXT = "Not sent. Say in text who gets what, then ask the person to approve.";
+
+const offset = z.number().int().min(0).max(MAX_OFFSET).optional();
 
 function delegationSummary(item: AdmiralDelegation) {
   const { id, taskId, status, targetKind, taskforceId, taskforceName, commodoreId, commodoreAlias, attentionReason, recoveredBy } = item;
   return {
     delegationId: id,
-    taskId,
+    operationId: taskId,
     status,
     ...(targetKind === "taskforce" && taskforceId
       ? { targetKind, taskforceId, taskforceName: taskforceName ?? commodoreAlias }
@@ -198,7 +233,7 @@ function taskListRow(task: AdmiralTask, delegationsById: ReadonlyMap<string, Adm
     Number(b.needsAttention) - Number(a.needsAttention) || b.updatedAt - a.updatedAt,
   );
   return {
-    taskId: task.id,
+    operationId: task.id,
     emoji: task.emoji,
     title: task.title,
     description: preview(task.description, 100),
@@ -207,6 +242,8 @@ function taskListRow(task: AdmiralTask, delegationsById: ReadonlyMap<string, Adm
     delegationCount: task.delegationIds.length,
     updatedAt: task.updatedAt,
     ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {}),
+    ...(task.hold ? { hold: task.hold.reason } : {}),
+    ...(task.upcoming ? { upcoming: task.upcoming.map(({ goal, wave }) => ({ goal, wave })) } : {}),
     delegations: prioritized.slice(0, 5).map(taskDelegationPreview),
   };
 }
@@ -217,7 +254,7 @@ function delegationDetail(
   omitTaskId = false,
 ) {
   const { objectives, openAsks: _asks, taskId, ...rest } = snapshot.delegation;
-  const base = omitTaskId ? rest : { taskId, ...rest };
+  const base = omitTaskId ? rest : { operationId: taskId, ...rest };
   const delegation = objectives?.every((item) => snapshot.objectives.some((o) => o.objectiveId === item.objectiveId))
     ? base : { ...base, objectives };
   return {
@@ -357,24 +394,53 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Send a request's items in delegations[] under one task ({title,description,emoji} or {id} + revisions) to Commodores/TaskForces. Forward images via attachmentIds, not descriptions. Awaiting approval: only {approvalId} on clear consent, plus drop:true on refusal (not \"wait\").",
+    "Send a request's items under one operation ({title,description,emoji} or {id} + revisions) to Commodores/TaskForces. Forward images via attachmentIds, not descriptions. {retryOf} alone resends the original. approvalId alone sends a request the person approved; drop:true discards it.",
     z.object({
-      task: taskInputSchema.optional(),
+      operation: taskInputSchema.optional(),
       excludeIds,
       delegations: z.array(delegationItemSchema).min(1).max(20).optional(),
       approvalId: idSchema.optional(),
       drop: z.literal(true).optional(),
     }).strict(),
-    ({ task, excludeIds, delegations, approvalId, drop }) => {
+    ({ operation, excludeIds, delegations, approvalId, drop }) => {
       // 저장한 내용 그대로 보내거나 버리므로, 승인 번호에 새 내용을 섞을 수 없다.
-      if (approvalId) return task || excludeIds || delegations ? errorResult("invalid_arguments") : okResult(deps.operations.delegate({ approvalId, drop }));
-      if (!delegations || drop) return errorResult("invalid_arguments");
-      return okResult(deps.operations.delegate({
-        // 모두 그대로 다시 맡기는 건이면 원래 태스크를 잇는다. 아니면 `invalid_task`로 거절된다.
-        task: task && (task.id ? { ...task, id: task.id } : taskMetadataSchema.parse(task)),
+      if (approvalId ? operation || excludeIds || delegations : !delegations || drop) return errorResult("invalid_arguments");
+      const result = deps.operations.delegate(approvalId ? { approvalId, drop } : {
+        // 모두 그대로 다시 맡기는 건이면 원래 작전을 잇는다. 아니면 `invalid_operation`으로 거절된다.
+        task: operation && (operation.id ? { ...operation, id: operation.id } : taskMetadataSchema.parse(operation)),
         excludeIds,
-        delegations,
-      }));
+        delegations: delegations!,
+      });
+      if ("taskId" in result) return okResult(operationKeys({ ...result }));
+      return okResult(result.status === "awaiting_approval" ? { ...result, next: APPROVAL_NEXT } : result);
+    },
+  );
+
+  const planTool = makeTool(
+    "admiral_plan",
+    "The operation being planned on stage. {} reads it. One call applies all edits or none; options[].edits take the same shape and preview the choice.",
+    z.object({
+      name: z.string().optional(),
+      aim: z.string().optional(),
+      due: z.string().optional(),
+      win: z.string().optional(),
+      edits: z.array(planEditSchema).min(1).max(MAX_PLAN_EDITS).optional(),
+      // 같은 모양을 두 번 싣지 않는다. 실제 검사는 아래에서 한다.
+      options: z.array(z.object({ label: z.string(), detail: z.string().optional(), edits: z.array(z.looseObject({})).max(MAX_PLAN_EDITS).optional() }).strict()).max(4).optional(),
+    }).strict(),
+    ({ options, edits, ...text }) => {
+      if (!options && !edits && !Object.keys(text).length) {
+        const plan = deps.plan.read();
+        return okResult({ plan: plan && planView(plan) });
+      }
+      const choices: NonNullable<AdmiralPlanRevision["options"]>[number][] = [];
+      for (const [option, { edits: raw, ...choice }] of (options ?? []).entries()) {
+        const parsed = z.array(planEditSchema).optional().safeParse(raw);
+        if (!parsed.success) return errorResult("invalid_arguments", { option, issues: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })) });
+        choices.push({ ...choice, ...(parsed.data ? { edits: parsed.data as AdmiralPlanChange[] } : {}) });
+      }
+      // 빈 목표나 이유, 없는 배는 원장이 몇 번째 편집인지와 함께 거절한다.
+      return okResult(planRoster(deps.plan.revise({ ...text, ...(edits ? { edits: edits as AdmiralPlanChange[] } : {}), ...(options ? { options: choices } : {}) })));
     },
   );
 
@@ -382,21 +448,21 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     delegationIds.map((id) => `${id}:${deps.store.tracking(id).pending ?? ""}`).join("|");
 
   const tasks = makeTool(
-    "admiral_tasks",
+    "admiral_operations",
     "{} active and recent (24h). query or includeArchived covers history. ID for details and asks.",
     z.object({
-      taskId: idSchema.optional(),
+      operationId: idSchema.optional(),
       delegationId: idSchema.optional(),
       query: keyword,
       includeArchived: z.boolean().optional(),
       offset,
     }).strict(),
     (input) => {
-      if (input.taskId && input.delegationId) return errorResult("invalid_arguments");
+      if (input.operationId && input.delegationId) return errorResult("invalid_arguments");
 
       const { state, allDelegations, delegationsById } = activeContext();
 
-      if (!input.taskId && !input.delegationId) {
+      if (!input.operationId && !input.delegationId) {
         const visibleDelegations = allDelegations.filter((item) => !isClearedDelegation(item, state));
         const visibleDelegationsById = new Map(visibleDelegations.map((item) => [item.id, item]));
         const visibleTasks = deps.store.listTasks().filter((task) => !isClearedTask(task, delegationsById, state));
@@ -407,13 +473,13 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             : visibleTasks.filter((task) => isTaskVisibleByDefault(task, now()));
         // Page in stable creation order so updatedAt shifts never skip or duplicate rows.
         const list = [...matched].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-        return okResult(listPage("tasks", list, input.offset ?? 0, (task) => taskListRow(task, visibleDelegationsById)));
+        return okResult(listPage("operations", list, input.offset ?? 0, (task) => taskListRow(task, visibleDelegationsById)));
       }
 
-      if (input.taskId) {
-        const id = input.taskId;
+      if (input.operationId) {
+        const id = input.operationId;
         const initial = deps.store.getTask(id);
-        if (!initial || isClearedTask(initial, delegationsById, state)) return errorResult("unknown_task");
+        if (!initial || isClearedTask(initial, delegationsById, state)) return errorResult("unknown_operation");
         const page = deps.pages.tasks.get(id);
         if (input.offset && (!page || page.next !== input.offset || page.token !== taskPendingToken(initial.delegationIds))) {
           return errorResult("restart_from_first_page");
@@ -432,7 +498,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             return [delegationDetail(snapshot, deps.pages.replies.get(delegationId), true)];
           });
           const freshTask = deps.store.getTask(id) ?? initial;
-          detail = { task: freshTask, delegations: memberDetails };
+          detail = { operation: freshTask, delegations: memberDetails };
         }
         if (deps.stopping() || deps.reporting()) return errorResult("admiral_read_only");
         const result = detailPage(detail, input.offset ?? 0);
@@ -476,16 +542,16 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
   );
 
   const manageTask = makeTool(
-    "admiral_manage_task",
-    "Update/archive/restore task, merge into taskId, or split delegationIds (explicit request only; requires title, description, emoji).",
+    "admiral_manage_operation",
+    "Update/archive/restore an operation, merge into operationId, or split delegationIds (explicit request only; requires title, description, emoji).",
     z.object({
       action: z.enum(["update", "merge", "split", "archive", "restore"]),
-      taskId: idSchema.optional(),
+      operationId: idSchema.optional(),
       title: taskTitleSchema.optional(),
       description: taskDescriptionSchema.optional(),
       emoji: taskEmojiSchema.optional(),
       excludeIds,
-      sourceTaskIds: z.array(idSchema).min(1).max(20).optional(),
+      sourceOperationIds: z.array(idSchema).min(1).max(20).optional(),
       delegationIds: z.array(idSchema).min(1).max(50).optional(),
       delegationId: idSchema.optional(),
       summary: z.string().max(1000).optional(),
@@ -495,7 +561,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     (input) => {
       const { state, delegationsById } = activeContext();
       if (input.excludeIds && (input.action !== "update" || input.delegationId)) return errorResult("invalid_scope_change");
-      const exclusion = deps.operations.scopeChange(input.taskId, input.excludeIds, deps.inHumanTurn() ? deps.currentSourceMessageSeq() : undefined);
+      const exclusion = deps.operations.scopeChange(input.operationId, input.excludeIds, deps.inHumanTurn() ? deps.currentSourceMessageSeq() : undefined);
       const visibleTask = (taskId: string) => {
         const task = deps.store.getTask(taskId);
         return task && !isClearedTask(task, delegationsById, state) ? task : null;
@@ -508,26 +574,26 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       const hasMetadataPatch = Object.keys(metadataPatch).length > 0;
 
       if (input.action === "archive" || input.action === "restore") {
-        if (!input.taskId) return errorResult("missing_task_id");
-        if (!visibleTask(input.taskId)) return errorResult("unknown_task");
-        const task = deps.store.archiveTask(input.taskId, input.action === "archive");
+        if (!input.operationId) return errorResult("missing_operation_id");
+        if (!visibleTask(input.operationId)) return errorResult("unknown_operation");
+        const task = deps.store.archiveTask(input.operationId, input.action === "archive");
         deps.onTasksChanged();
         return okResult({
-          taskId: task.id,
+          operationId: task.id,
           status: task.status,
           ...(task.archivedAt !== undefined ? { archivedAt: task.archivedAt } : {}),
         });
       }
 
       if (input.action === "merge") {
-        if (!input.taskId || !input.sourceTaskIds?.length) return errorResult("invalid_arguments");
-        if (!visibleTask(input.taskId) || input.sourceTaskIds.some((id) => !visibleTask(id))) {
-          return errorResult("unknown_task");
+        if (!input.operationId || !input.sourceOperationIds?.length) return errorResult("invalid_arguments");
+        if (!visibleTask(input.operationId) || input.sourceOperationIds.some((id) => !visibleTask(id))) {
+          return errorResult("unknown_operation");
         }
-        const task = deps.store.mergeTasks(input.taskId, input.sourceTaskIds, hasMetadataPatch ? metadataPatch : undefined);
+        const task = deps.store.mergeTasks(input.operationId, input.sourceOperationIds, hasMetadataPatch ? metadataPatch : undefined);
         deps.onTasksChanged();
         return okResult({
-          taskId: task.id,
+          operationId: task.id,
           status: task.status,
           delegationCount: task.delegationIds.length,
         });
@@ -535,30 +601,30 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
       if (input.action === "split") {
         const nextTask = taskMetadataSchema.safeParse(metadataPatch);
-        if (!input.taskId || !input.delegationIds?.length || !nextTask.success) return errorResult("invalid_arguments");
-        if (!visibleTask(input.taskId)) return errorResult("unknown_task");
+        if (!input.operationId || !input.delegationIds?.length || !nextTask.success) return errorResult("invalid_arguments");
+        if (!visibleTask(input.operationId)) return errorResult("unknown_operation");
         if (input.delegationIds.some((id) => {
           const item = deps.store.getDelegation(id);
           return !item || isClearedDelegation(item, state);
         })) return errorResult("unknown_delegation");
-        const { source, created } = deps.store.splitTask(input.taskId, input.delegationIds, nextTask.data);
+        const { source, created } = deps.store.splitTask(input.operationId, input.delegationIds, nextTask.data);
         deps.onTasksChanged();
         return okResult({
-          sourceTaskId: source.id,
+          sourceOperationId: source.id,
           sourceCount: source.delegationIds.length,
-          createdTaskId: created.id,
+          createdOperationId: created.id,
           createdCount: created.delegationIds.length,
         });
       }
 
       // action === "update"
-      const hasTaskUpdate = Boolean(input.taskId && (hasMetadataPatch || exclusion));
+      const hasTaskUpdate = Boolean(input.operationId && (hasMetadataPatch || exclusion));
       const hasDelegationUpdate = Boolean(
         input.delegationId && (input.summary !== undefined || input.objectiveIds?.length || input.note),
       );
       if (!hasTaskUpdate && !hasDelegationUpdate) return errorResult("invalid_arguments");
 
-      if (hasTaskUpdate && !visibleTask(input.taskId!)) return errorResult("unknown_task");
+      if (hasTaskUpdate && !visibleTask(input.operationId!)) return errorResult("unknown_operation");
 
       let preparedDelegation: {
         readonly current: AdmiralDelegation;
@@ -567,7 +633,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       if (hasDelegationUpdate) {
         const current = deps.store.getDelegation(input.delegationId!);
         if (!current || isClearedDelegation(current, state)) return errorResult("unknown_delegation");
-        if (input.taskId && current.taskId !== input.taskId) return errorResult("task_mismatch");
+        if (input.operationId && current.taskId !== input.operationId) return errorResult("operation_mismatch");
         const objectives = current.targetKind === "taskforce"
           ? [...new Set([...linkedIds(current), ...(input.objectiveIds ?? [])])].map((id) => {
               const row = deps.objectives.listObjectives().find((candidate) => candidate.objectiveId === id);
@@ -580,7 +646,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
       let updatedTask: AdmiralTask | undefined;
       if (hasTaskUpdate) {
-        updatedTask = deps.store.updateTask(input.taskId!, metadataPatch, exclusion);
+        updatedTask = deps.store.updateTask(input.operationId!, metadataPatch, exclusion);
       }
 
       let updatedDelegation: AdmiralDelegation | undefined;
@@ -621,7 +687,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
       if (!updatedDelegation) deps.onTasksChanged();
       return okResult({
-        ...(updatedTask ? { taskId: updatedTask.id, status: updatedTask.status } : {}),
+        ...(updatedTask ? { operationId: updatedTask.id, status: updatedTask.status } : {}),
         ...(updatedDelegation ? { delegationId: updatedDelegation.id, delegationStatus: updatedDelegation.status } : {}),
       });
     },
@@ -880,6 +946,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
   return [
     listCommodores,
     delegate,
+    planTool,
     tasks,
     manageTask,
     readCommodore,

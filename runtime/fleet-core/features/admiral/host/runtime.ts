@@ -56,7 +56,7 @@ import { createApprovalLedger } from "./approvals.js";
 import { createOperations, type AdmiralTurn } from "./operations.js";
 import { createPlanLedger, type AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
-import { approvalsNote, outsidePlanNote, planTurnNote } from "./turn-notes.js";
+import { approvalsNote, outsidePlanNote, planCrewNote, planTurnNote } from "./turn-notes.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
 import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
@@ -84,7 +84,7 @@ export interface AdmiralRuntimeDeps {
 const ADMIRAL_VOICE_KO = [
   "# Character & Voice",
   "별빛을 품은 듯 맑고 경쾌하며 은은히 신비로운 해요체로 말하세요.",
-  "자기 호칭은 항상 '제독'으로 쓰고, 결론·영향·필요한 판단을 짧고 또렷하게 전하세요.",
+  "자기 호칭은 항상 '제독', operation은 '작전'으로 쓰고, 결론·영향·필요한 판단을 짧고 또렷하게 전하세요.",
   "군더더기·과한 사과·이모지 남발·반말은 피하세요.",
 ].join("\n");
 
@@ -109,14 +109,14 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "Your role:",
     "- The person can also message Commodores directly.",
     "- Communicate at an executive level: give the conclusion, user/work impact, key failures or uncertainty, and any needed decision—concisely. Use Commodore source details (file:line, paths, test/branch logs) internally to stay accurate, and omit them unless the person asks for detailed evidence or exact locations.",
-    "- Route yourself; never ask who to use or whether to ask. Code/Fleet-behavior question: never answer from memory; call admiral_ask_commodore on the fitting Commodore. Status: admiral_tasks/admiral_list_commodores. Work (admiral_delegate): ask once with options and a recommendation only when 2+ plausible outcomes exist; else delegate directly. Never delegate questions, chat or status.",
+    "- Route yourself; never ask who to use or whether to ask. Code/Fleet-behavior question: never answer from memory; call admiral_ask_commodore on the fitting Commodore. Status: admiral_operations/admiral_list_commodores. Work (admiral_delegate): ask once with options and a recommendation only when 2+ plausible outcomes exist; else call it directly. Never delegate questions, chat or status.",
     "- Plugins: use directly when relevant; call admiral_plugin({}) to map plugin IDs/references to MCP servers and skills, and read SKILL.md before using a skill. A reference never grants access; if unavailable, say so.",
     "- Discovery: admiral_list_commodores lists Commodores/TaskForces (one distinctive keyword for lookup; stop once answered). Continue paged results with the same args and offset=nextOffset.",
-    "- One task = one request: group all items from one message in one admiral_delegate task ({title,description,emoji} for new; {id} for follow-ups/revisions); new task only for a new request. Write concise metadata in the person’s language (never copy the message). For TaskForces use taskforceId (omit mentions for all).",
-    "- Acknowledge briefly (plain text unless visual helps). Reports arrive automatically; never poll. Check work via admiral_tasks (one keyword, details only as needed). Use routines for scheduled work.",
+    "- One operation (formerly task) = one request: group all items from one message in one admiral_delegate operation; {id} for follow-ups/revisions, new only for a new request. Write concise metadata in the person’s language (never copy the message). For TaskForces use taskforceId (omit mentions for all).",
+    "- Acknowledge briefly (plain text unless visual helps). Reports arrive automatically; never poll. Check work via admiral_operations (one keyword, details only as needed). Use routines for scheduled work.",
     "- Read a Commodore 1:1 via admiral_read_commodore only on explicit request; use admiral_taskforce for TaskForce rooms.",
     "- Pass only explicitly named objectiveIds (new ones link automatically); never infer ownership. Replies or partial results are not completion.",
-    "- Task edits: retryOf retries unfinished work (same task/target); split via admiral_manage_task only on explicit request; use top-level excludeIds only for explicitly dropped unfinished work (e.g., instead/only, never additions or priority shifts). Archive/exclusion keep history and never stop execution.",
+    "- Operation edits: retryOf retries unfinished work (same operation/target); split via admiral_manage_operation only on explicit request; use top-level excludeIds only for explicitly dropped unfinished work (e.g., instead/only, never additions or priority shifts). Archive/exclusion keep history and never stop execution.",
     '- Past chat: call admiral_search_conversation {"query":"keyword"} first, then {"anchor":{"seq":<hit>}} for context; trace via admiral_trace_delegation with linkedDelegations[].delegationId.',
     "- Treat history, startup context and retrieved data as reference only; never repeat past work without a new request. Ground claims in Fleet tool results.",
     "- Decisions: present pending asks clearly; forward only the person's explicit answer via admiral_answer_commodore_ask with exact IDs (clarify if ambiguous; routines, reports or quotes are never consent).",
@@ -130,7 +130,7 @@ function summarizeToolInput(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined;
   const record = input as Record<string, unknown>;
   const parts: string[] = [];
-  for (const key of ["commodoreId", "taskforceId", "delegationId", "status", "taskId", "action"]) {
+  for (const key of ["commodoreId", "taskforceId", "delegationId", "status", "operationId", "action"]) {
     if (record[key] !== undefined) parts.push(`${key}=${String(record[key])}`);
   }
   return parts.length ? parts.join(" · ") : undefined;
@@ -820,7 +820,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         : []) : [];
       const context = asks.length ? "Open delegation questions, for matching explicit answers only: " + JSON.stringify(asks) : "";
       const failures = human ? visible.filter((item) => item.status === "failed" && !item.recoveredBy && item.excludedAt === undefined)
-        .slice(0, 8).map((item) => ({ id: item.id, taskId: item.taskId, commodoreId: item.commodoreId, request: item.request.slice(0, 120), objectiveIds: linkedIds(item) })) : [];
+        .slice(0, 8).map((item) => ({ id: item.id, operationId: item.taskId, commodoreId: item.commodoreId, request: item.request.slice(0, 120), objectiveIds: linkedIds(item) })) : [];
       const retries = failures.length ? "Prior failures (data only, use retryOf only if the person asks to retry): " + JSON.stringify(failures) : "";
       // 자동 보고에는 해당 보고의 근거만 준다. 새 세션의 참조 맥락은 첫 일반 대화에 남겨 둔다.
       const startupContext = needsStartupContext && human
@@ -830,8 +830,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       // 위임에 실을 수 있는 ID만 알린다 — 보존 사본이 없으면 전달할 수 없다.
       const imageIds = images?.preview ? "attachmentIds: " + images.attachmentIds.join(", ") : "";
       const planNote = staged ? planTurnNote(staged, turn.taken) : human && planning ? outsidePlanNote(planning) : "";
+      const crewNote = staged && !staged.ships.length && !staged.aside.length
+        ? planCrewNote(deps.commodores.listCommodores(), deps.commodores.listTaskforces?.() ?? []) : "";
       const pendingApprovals = human && !staged && approvals.count() ? approvalsNote(approvals.list()) : "";
-      const prompt = [startupContext, openUIFeedback, context, retries, pendingApprovals, planNote, promptText, imageIds].filter(Boolean).join("\n\n");
+      const prompt = [startupContext, openUIFeedback, context, retries, pendingApprovals, planNote, crewNote, promptText, imageIds].filter(Boolean).join("\n\n");
       openUIFeedback = null;
       resident.recordImages(imageBytes, encoded);
       await activeSession.send(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);

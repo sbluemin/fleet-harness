@@ -1,21 +1,61 @@
-import type { AdmiralApproval, AdmiralPlan, AdmiralPlanOption } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AdmiralApproval, AdmiralPlan, AdmiralPlanOption, AdmiralPlanShip } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AdmiralCommodoreRecord, AdmiralTaskforceRecord } from "./ports.js";
+import { preview } from "./tool-pages.js";
 
 /** 한 턴에만 싣는 참고 글. 해당하지 않는 턴의 토큰은 늘지 않는다. */
 
+const shipRow = ({ id, ...ship }: AdmiralPlanShip) => ({ shipId: id, ...ship });
+const shipName = ({ id, commodoreId, taskforceId, goal, wave }: AdmiralPlanShip) =>
+  ({ shipId: id, ...(taskforceId ? { taskforceId } : { commodoreId }), goal, wave });
+
+/** 모델이 읽는 입안. 일지와 시각은 싣지 않는다. */
+export function planView({ name, aim, due, win, ships, aside, proposal, consults }: AdmiralPlan) {
+  return {
+    name, aim, ...(due ? { due } : {}), ...(win ? { win } : {}), ships: ships.map(shipRow), aside: aside.map(shipName),
+    ...(proposal ? { options: proposal.options.map((option) => option.label) } : {}),
+    ...(consults.length ? { consults: consults.map(({ commodoreId, question, status, approach, fallback, check }) => ({ commodoreId, question, status, approach, fallback, check })) } : {}),
+  };
+}
+
+/** 편성을 바꾼 도구의 답. 방금 보낸 글을 되풀이하지 않고 배 번호와 자리만 돌려준다. */
+export function planRoster({ ships, aside }: AdmiralPlan) {
+  return { ships: ships.map(shipName), aside: aside.map(shipName) };
+}
+
+const PLAN_GUIDE = [
+  "[Planning stage] You and the person shape this operation by talking freely; there are no steps or forms. The person launches it whenever they like. You cannot launch or delegate; never say it has launched.",
+  "- Move the stage first: call admiral_plan, then speak. On the first message draft at once: an evocative short name, the aim, and ships. One ship = one goal for one Commodore/TaskForce; why = what makes them right for it. Use a later wave only for work that needs an earlier result.",
+  "- Apply every instruction in a message in one call. drop = not needed, hold = later or undecided, recall = bring back, set = change or reassign, undo = take back the last move. Focusing on one thing drops the rest. A date or reason is not work: use due.",
+  "- If the words fit more than one ship or meaning, change nothing; say what you understood and ask in one line.",
+  "- When you don't know, ask the fitting Commodore with admiral_ask_commodore; the person sees both of you. Never end on unknown, unconfirmed or impossible: offer the way that should work, and what settles it. Never state a guess as fact.",
+  "- Give options only when a real choice is open: 2-3, recommended first, each with its edits. Otherwise none.",
+  "- Speak 1-3 short plain sentences in the person's language, with an opinion. No cards, Markdown or roster recital; the stage shows it.",
+].join("\n");
+
+/** 첫 편성에서만 싣는 명단. 명단을 부르는 왕복 한 번을 줄여 첫 장면이 빨리 선다. */
+export function planCrewNote(commodores: readonly AdmiralCommodoreRecord[], taskforces: readonly AdmiralTaskforceRecord[]): string {
+  return "Crew: " + JSON.stringify([
+    ...commodores.map(({ commodoreId, label, description, theaters }) => ({ commodoreId, label, role: preview(description, 120), theaters: theaters.map((theater) => theater.label) })),
+    ...taskforces.map(({ taskforceId, name, topic, members }) => ({ taskforceId, name, topic: preview(topic, 80), members: members.map((member) => member.label) })),
+  ].slice(0, 40));
+}
+
 /** 입안 무대의 턴. `taken`은 사람이 방금 눌러 이미 편성에 반영된 답이다. */
 export function planTurnNote(plan: AdmiralPlan, taken?: AdmiralPlanOption): string {
-  const { id: _id, moves: _moves, createdAt: _created, updatedAt: _updated, ...state } = plan;
-  return ["Operation being planned: " + JSON.stringify(state), ...(taken ? ["Already applied by the person, do not apply again: " + JSON.stringify(taken.label)] : [])].join("\n");
+  return [
+    PLAN_GUIDE,
+    "Plan now: " + JSON.stringify(planView(plan)),
+    ...(taken ? ["The person picked this option and it is already applied; carry on from it: " + JSON.stringify(taken.label)] : []),
+  ].join("\n");
 }
 
 /** 입안 중이지만 무대 밖에서 온 말. */
-export function outsidePlanNote(_plan: AdmiralPlan): string {
-  return "An operation is being planned on the Console stage. It is read-only here.";
+export function outsidePlanNote(plan: AdmiralPlan): string {
+  return `An operation${plan.name ? ` "${plan.name}"` : ""} is being planned on the Console stage; admiral_plan({}) only reads it here. If this message seems meant for it, ask the person to continue there.`;
 }
 
 /** 사람의 승인을 기다리는 위임. */
 export function approvalsNote(approvals: readonly AdmiralApproval[]): string {
-  return "Delegations awaiting the person's approval: " + JSON.stringify(approvals.map(({ id, title, items }) => ({
-    approvalId: id, title, to: items.map((item) => item.alias),
-  })));
+  return "Awaiting the person's approval: " + JSON.stringify(approvals.map(({ id, title, items }) => ({ approvalId: id, title, to: items.map((item) => item.alias) })))
+    + "\nOnly if this message clearly agrees, call admiral_delegate with that approvalId; if it clearly refuses, add drop:true. On hesitation or \"wait\" leave it. If it could mean more than one, ask which.";
 }
