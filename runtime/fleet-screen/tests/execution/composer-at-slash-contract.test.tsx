@@ -446,6 +446,8 @@ describe("unified @ and / composer contracts", () => {
       });
     };
     const assertTabsSection = (host: HTMLElement) => {
+      const sectionIds = [...host.querySelectorAll<HTMLElement>(".fc-unified-deck-section")].map((el) => el.dataset.sectionId);
+      expect(sectionIds.slice(0, 3)).toEqual(["add", "tabs", "plugins"]);
       const rows = [...host.querySelectorAll<HTMLButtonElement>('[data-section-id="tabs"] .fc-unified-deck-row')];
       expect(rows.map((row) => ({
         id: row.dataset.deckItemId,

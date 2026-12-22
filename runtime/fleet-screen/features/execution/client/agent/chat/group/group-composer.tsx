@@ -1306,6 +1306,7 @@ function GroupComposerDeck({
     sections.push({ id: "add", title: ct("composer.deck.section.add"), items: addItems });
 
     const builtins = composerToolItems(withChromeShortcutDismiss(tools, clearTriggerRange), ct, takenContextKeys, contextFull, pickNonRecipientRef);
+    sections.push(...builtins.tabs);
     const pluginItems = installedPlugins.map((plugin): UnifiedDeckItem => {
       const key = `plugin:${plugin.id}`;
       const isTaken = takenContextKeys.has(key);
@@ -1426,7 +1427,7 @@ function GroupComposerDeck({
       sections.push({ id: "conversations", title: ct("composer.deck.section.conversations"), items: conversationItems });
     }
 
-    return [...sections, ...builtins.tabs];
+    return sections;
   }, [
     atOpen,
     tools,
