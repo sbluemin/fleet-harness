@@ -3,17 +3,66 @@ package com.dotobokuri.fleet.nativeapp.conversation
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 
-internal data class ReferenceCandidate(val id: String, val name: String, val label: String = name)
-internal data class ReferenceToken(val at: Int, val query: String)
+internal const val MAX_COMMODORE_REFERENCES = 12
+internal const val MAX_COMMODORE_ENTITY_REFERENCES = 3
+
+enum class ReferenceCandidateKind {
+  OBJECTIVE,
+  PEER_OBJECTIVE,
+  COMMODORE,
+  PLUGIN,
+}
+
+data class ReferenceLimits(
+  val maxTotal: Int = MAX_COMMODORE_REFERENCES,
+  val maxEntities: Int = MAX_COMMODORE_ENTITY_REFERENCES,
+)
+
+data class ReferenceCandidate(
+  val id: String,
+  val name: String,
+  val label: String = name,
+  val kind: ReferenceCandidateKind = ReferenceCandidateKind.COMMODORE,
+  val ownerCommodoreId: String? = null,
+  val subtitle: String? = null,
+  val indented: Boolean = false,
+  val disabled: Boolean = false,
+  val disabledBadge: String? = null,
+) {
+  val key: String
+    get() = when (kind) {
+      ReferenceCandidateKind.COMMODORE -> id
+      ReferenceCandidateKind.OBJECTIVE -> "objective:$id"
+      ReferenceCandidateKind.PEER_OBJECTIVE -> "peerObjective:${ownerCommodoreId.orEmpty()}:$id"
+      ReferenceCandidateKind.PLUGIN -> "plugin:$id"
+    }
+
+  val isEntity: Boolean
+    get() = kind == ReferenceCandidateKind.COMMODORE ||
+      kind == ReferenceCandidateKind.OBJECTIVE ||
+      kind == ReferenceCandidateKind.PEER_OBJECTIVE
+}
+
+data class ReferenceToken(val at: Int, val query: String)
+data class SlashCommandToken(val query: String, val end: Int)
+
+sealed interface CommodoreOutgoingReference {
+  data class OwnedObjective(val id: String) : CommodoreOutgoingReference
+  data class PeerObjective(val id: String, val commodoreId: String) : CommodoreOutgoingReference
+  data class Commodore(val id: String) : CommodoreOutgoingReference
+  data class Plugin(val id: String) : CommodoreOutgoingReference
+}
 
 // The IME edits one object character per reference. Display labels never enter its composing buffer.
 internal const val REFERENCE_MARK = '\uFFFC'
 
-internal data class ReferenceDocument(
+data class ReferenceDocument(
   val value: TextFieldValue = TextFieldValue(),
   val chips: Map<Int, ReferenceCandidate> = emptyMap(),
 ) {
   val ids get() = chips.toSortedMap().values.map { it.id }.distinct()
+  val keys get() = chips.toSortedMap().values.map { it.key }.distinct()
+  val entityCount get() = chips.values.count { it.isEntity }
 
   fun serialize(name: (ReferenceCandidate) -> String): String = buildString {
     value.text.forEachIndexed { index, char ->
@@ -21,6 +70,28 @@ internal data class ReferenceDocument(
       if (chip == null) append(char) else append("@").append(name(chip))
     }
   }.trim()
+
+  /**
+   * Serializes a 1:1 Commodore message: keeps inline U+FFFC markers at valid chip positions
+   * in exact order alongside the matching outgoing `references` payload.
+   */
+  fun serializeCommodoreMessage(): Pair<String, List<CommodoreOutgoingReference>> {
+    val refs = ArrayList<CommodoreOutgoingReference>(chips.size)
+    val sb = StringBuilder(value.text.length)
+    value.text.forEachIndexed { index, char ->
+      if (char == REFERENCE_MARK) {
+        val chip = chips[index]
+        val outgoing = chip?.toOutgoingReference()
+        if (outgoing != null) {
+          sb.append(REFERENCE_MARK)
+          refs.add(outgoing)
+        }
+      } else {
+        sb.append(char)
+      }
+    }
+    return sb.toString().trim() to refs
+  }
 
   fun token(): ReferenceToken? {
     val caret = value.selection.end
@@ -31,10 +102,36 @@ internal data class ReferenceDocument(
     return if (query.any { it.isWhitespace() || it == '@' || it == REFERENCE_MARK }) null else ReferenceToken(at, query)
   }
 
-  fun suggestions(candidates: List<ReferenceCandidate>): List<ReferenceCandidate> {
+  fun slashToken(): SlashCommandToken? {
+    val caret = value.selection.end
+    if (!value.selection.collapsed || caret == 0) return null
+    if (!value.text.startsWith('/')) return null
+    val query = value.text.substring(1, caret)
+    return if (query.any { it.isWhitespace() || it == '/' || it == '@' || it == REFERENCE_MARK }) null
+    else SlashCommandToken(query, caret)
+  }
+
+  fun canSelect(candidate: ReferenceCandidate, limits: ReferenceLimits? = null): Boolean {
+    if (candidate.disabled) return false
+    if (candidate.key in keys) return false
+    if (limits != null) {
+      if (chips.size >= limits.maxTotal) return false
+      if (candidate.isEntity && entityCount >= limits.maxEntities) return false
+    }
+    return true
+  }
+
+  fun suggestions(candidates: List<ReferenceCandidate>, limits: ReferenceLimits? = null): List<ReferenceCandidate> {
     val query = token()?.query ?: return emptyList()
-    val selected = ids.toSet()
-    return candidates.filter { it.id !in selected && it.label.contains(query, ignoreCase = true) }
+    val selected = keys.toSet()
+    return candidates.filter {
+      !it.disabled && it.key !in selected && (
+        it.label.contains(query, ignoreCase = true) ||
+          (it.subtitle?.contains(query, ignoreCase = true) == true)
+        )
+    }.filter { candidate ->
+      limits == null || (chips.size < limits.maxTotal && (!candidate.isEntity || entityCount < limits.maxEntities))
+    }
   }
 
   fun startReference(): ReferenceDocument {
@@ -44,15 +141,41 @@ internal data class ReferenceDocument(
     return replace(start, value.selection.max, prefix)
   }
 
-  fun select(candidate: ReferenceCandidate): ReferenceDocument {
+  fun clearToken(): ReferenceDocument {
+    val tok = token()
+    if (tok != null) return replace(tok.at, value.selection.end, "")
+    val slash = slashToken()
+    if (slash != null) return replace(0, slash.end, "")
+    return this
+  }
+
+  fun select(candidate: ReferenceCandidate, limits: ReferenceLimits? = null): ReferenceDocument {
     val token = token() ?: return this
-    if (candidate.id in ids) return this
+    if (!canSelect(candidate, limits)) return this
     return replace(token.at, value.selection.end, "$REFERENCE_MARK ", candidate)
   }
 
   fun remove(id: String): ReferenceDocument {
-    val offset = chips.entries.firstOrNull { it.value.id == id }?.key ?: return this
+    val offset = chips.entries.firstOrNull { it.value.id == id || it.value.key == id }?.key ?: return this
     return replace(offset, offset + 1, "")
+  }
+
+  fun fillDraft(text: String, preserveExisting: Boolean): ReferenceDocument {
+    val hasExistingText = value.text.isNotBlank()
+    val preserve = preserveExisting && (hasExistingText || chips.isNotEmpty())
+    if (!preserve) {
+      return ReferenceDocument(TextFieldValue(text, TextRange(text.length)), emptyMap())
+    }
+    if (hasExistingText && value.text.contains(text)) {
+      return copy(value = value.copy(selection = TextRange(value.text.length)))
+    }
+    val prefix = if (value.text.endsWith("\n") || value.text.isEmpty()) "" else "\n\n"
+    val nextText = value.text.trimEnd() + prefix + text
+    // Existing chips stay at their original offsets because we only trim trailing spaces after the last chip
+    // or append after existing content.
+    val trimmedLength = value.text.trimEnd().length
+    val safeChips = chips.filterKeys { it < trimmedLength }
+    return ReferenceDocument(TextFieldValue(nextText, TextRange(nextText.length)), safeChips)
   }
 
   private fun replace(from: Int, end: Int, text: String, chip: ReferenceCandidate? = null): ReferenceDocument {
@@ -99,4 +222,18 @@ internal data class ReferenceDocument(
     }
     return ReferenceDocument(next, mapped)
   }
+
+  companion object {
+    fun fromPlainText(text: String, selectionEnd: Int = text.length): ReferenceDocument =
+      ReferenceDocument(TextFieldValue(text, TextRange(selectionEnd.coerceIn(0, text.length))), emptyMap())
+  }
+}
+
+private fun ReferenceCandidate.toOutgoingReference(): CommodoreOutgoingReference? = when (kind) {
+  ReferenceCandidateKind.OBJECTIVE -> CommodoreOutgoingReference.OwnedObjective(id)
+  ReferenceCandidateKind.PEER_OBJECTIVE -> ownerCommodoreId?.takeIf { it.isNotBlank() }?.let {
+    CommodoreOutgoingReference.PeerObjective(id, it)
+  }
+  ReferenceCandidateKind.COMMODORE -> CommodoreOutgoingReference.Commodore(id)
+  ReferenceCandidateKind.PLUGIN -> CommodoreOutgoingReference.Plugin(id)
 }

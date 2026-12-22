@@ -251,28 +251,12 @@ struct MarkdownFileRef: Equatable, Sendable {
     return path
   }
 
-  /// 라벨과 파일 좌표를 누락 없이 표시할 문자열을 만든다.
+  /// 본문에는 라벨만 보인다. 전체 경로는 파일 뷰어가 보여 주므로, 라벨이 없으면 파일 이름과 좌표로 대신한다.
   func displayText(label: String) -> String {
-    let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-    let coord = formattedCoordinate
-    if trimmedLabel.isEmpty { return coord }
-    // 라벨이 이미 경로와 행·열을 모두 담고 있으면 중복하지 않는다.
-    let normalizedLabel = trimmedLabel.replacingOccurrences(of: "\\", with: "/")
-    if normalizedLabel == coord { return trimmedLabel }
-    if normalizedLabel.contains(path) {
-      if let line {
-        let hasLine = normalizedLabel.contains(":\(line)") || normalizedLabel.contains("#L\(line)") || normalizedLabel.contains("(\(line)")
-        if let column {
-          let hasCol = normalizedLabel.contains(":\(line):\(column)") || normalizedLabel.contains("C\(column)") || normalizedLabel.contains("\(line), \(column)") || normalizedLabel.contains("\(line),\(column)")
-          if hasLine && hasCol { return trimmedLabel }
-        } else if hasLine {
-          return trimmedLabel
-        }
-      } else {
-        return trimmedLabel
-      }
-    }
-    return "\(trimmedLabel) (\(coord))"
+    let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.isEmpty else { return trimmed }
+    let name = path.split(separator: "/").last.map(String.init) ?? path
+    return MarkdownFileRef(path: name, line: line, column: column).formattedCoordinate
   }
 
   /// `runtime/fleet-screen/foundation/markdown/file-ref.ts`의 `parseFileRef`와 같은 규칙.

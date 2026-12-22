@@ -11,6 +11,7 @@ final class AttachmentComposerStore: ObservableObject {
   let limits: AttachmentLimits
   private let strings: AttachmentStrings
   private var transport: (any AttachmentTransport)?
+  private var boundSession: String?
   private var uploadTasks: [UUID: Task<String, Error>] = [:]
 
   init(
@@ -65,8 +66,25 @@ final class AttachmentComposerStore: ObservableObject {
     items.compactMap(\.uploadedId)
   }
 
-  func setTransport(_ transport: (any AttachmentTransport)?) {
-    self.transport = transport
+  /// Uploaded IDs belong to the login that made them. A new login uploads the kept images again.
+  func bind(_ next: any AttachmentTransport, sessionKey: String) {
+    guard transport == nil || boundSession != sessionKey else { return }
+    boundSession = sessionKey
+    transport = next
+    restartUploads()
+  }
+
+  /// A message whose receipt never arrived may have claimed these IDs. Keep the images, not the IDs.
+  func restartUploads() {
+    for task in uploadTasks.values { task.cancel() }
+    uploadTasks.removeAll()
+    errorMessage = nil
+    for item in items { _ = startUpload(for: item.id) }
+  }
+
+  /// Drops the images a recorded message carried and keeps any added since.
+  func releaseSent(_ uploadedIds: [String]) {
+    clearSentItems(ids: Set(items.filter { $0.uploadedId.map(uploadedIds.contains) == true }.map(\.id)))
   }
 
   func clearError() {

@@ -14,11 +14,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.AlternateEmail
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -47,6 +51,27 @@ import com.dotobokuri.fleet.nativeapp.ui.fleetTokens
 
 private const val CHIP_TAG = "inline-reference"
 
+internal data class ComposerDeckAction(
+  val id: String,
+  val label: String,
+  val subtitle: String? = null,
+  val value: String? = null,
+  val searchText: String = "",
+  val indented: Boolean = false,
+  val disabled: Boolean = false,
+  val checked: Boolean = false,
+  val icon: @Composable () -> Unit = {},
+  val children: List<ComposerDeckAction> = emptyList(),
+  val onSelect: () -> Unit = {},
+)
+
+internal data class ComposerDeckSection(
+  val id: String,
+  val title: String,
+  val items: List<ComposerDeckAction>,
+  val prefiltered: Boolean = false,
+)
+
 // Project a one-character object into a styled label. A tap inside snaps to the nearer edge.
 internal class ReferenceTransformation(
   private val chips: Map<Int, ReferenceCandidate>,
@@ -62,10 +87,10 @@ internal class ReferenceTransformation(
       val chip = chips[index]?.takeIf { char == REFERENCE_MARK }
       if (chip == null) output.append(char)
       else {
-        val current = candidates[chip.id]
-        val ink = if (current == null) error else tint
+        val current = candidates[chip.key] ?: candidates[chip.id]
+        val ink = if (current == null && candidates.isNotEmpty()) error else tint
         // Keep one em free for the avatar without inserting anything in the IME buffer.
-        output.pushStringAnnotation(CHIP_TAG, chip.id)
+        output.pushStringAnnotation(CHIP_TAG, chip.key)
         output.pushStyle(SpanStyle(color = ink, fontWeight = FontWeight.SemiBold))
         output.append("\u00a0\u2003\u00a0${current?.label ?: chip.label}\u00a0")
         output.pop()
@@ -100,8 +125,8 @@ private fun ReferenceDecorations(
   val density = LocalDensity.current
   for (range in text.getStringAnnotations(CHIP_TAG, 0, text.length)) {
     val member = members[range.item]
-    val candidate = member ?: chips.values.firstOrNull { it.id == range.item } ?: continue
-    val color = if (member == null) error else tint
+    val candidate = member ?: chips.values.firstOrNull { it.key == range.item || it.id == range.item } ?: continue
+    val color = if (member == null && members.isNotEmpty()) error else tint
     val startLine = layout.getLineForOffset(range.start)
     val endLine = layout.getLineForOffset(range.end - 1)
     for (line in startLine..endLine) {
@@ -116,7 +141,7 @@ private fun ReferenceDecorations(
     }
     val icon = layout.getBoundingBox(range.start + 1)
     val size = minOf(icon.width, icon.height)
-    key(range.item) {
+    key("${range.start}:${range.item}") {
       Box(Modifier.absoluteOffset {
         IntOffset((icon.center.x - size / 2).roundToInt(), (icon.center.y - size / 2).roundToInt())
       }.clearAndSetSemantics { }) {
@@ -139,7 +164,7 @@ internal fun ReferencePicker(
     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
   ) {
     LazyColumn(Modifier.heightIn(max = 196.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
-      items(candidates, key = { it.id }) { candidate ->
+      items(candidates, key = { it.key }) { candidate ->
         Row(
           modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { onPick(candidate) }
             .heightIn(min = 48.dp).padding(horizontal = 16.dp),
@@ -150,6 +175,142 @@ internal fun ReferencePicker(
           Text(candidate.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
+    }
+  }
+}
+
+@Composable
+internal fun UnifiedComposerDeck(
+  sections: List<ComposerDeckSection>,
+  note: String? = null,
+  submenuTitle: String? = null,
+  onBackSubmenu: (() -> Unit)? = null,
+  onPick: (ComposerDeckAction) -> Unit,
+) {
+  if (sections.isEmpty() && submenuTitle == null) return
+  Surface(
+    shape = RoundedCornerShape(18.dp),
+    shadowElevation = 4.dp,
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+  ) {
+    Column(Modifier.fillMaxWidth()) {
+      if (submenuTitle != null && onBackSubmenu != null) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onBackSubmenu)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(
+            submenuTitle,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+      }
+      LazyColumn(Modifier.heightIn(max = 240.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+        for (section in sections) {
+          if (section.items.isEmpty()) continue
+          if (section.title.isNotBlank()) {
+            item(key = "hdr:${section.id}") {
+              Text(
+                text = section.title,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+              )
+            }
+          }
+          items(section.items, key = { "${section.id}:${it.id}" }) { action ->
+            val enabled = !action.disabled
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                  if (enabled) Modifier.clickable(role = Role.Button) { onPick(action) } else Modifier,
+                )
+                .alpha(if (enabled) 1f else 0.52f)
+                .heightIn(min = 44.dp)
+                .padding(start = if (action.indented) 32.dp else 16.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) { action.icon() }
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                  text = action.label,
+                  style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (action.checked) FontWeight.SemiBold else FontWeight.Normal,
+                  ),
+                  color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                if (!action.subtitle.isNullOrBlank()) {
+                  Text(
+                    text = action.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+              if (!action.value.isNullOrBlank()) {
+                Text(
+                  text = action.value,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.widthIn(max = 120.dp),
+                )
+              }
+              if (action.checked) {
+                Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+              } else if (action.children.isNotEmpty()) {
+                Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            }
+          }
+        }
+      }
+      if (!note.isNullOrBlank()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        Text(
+          text = note,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+      }
+    }
+  }
+}
+
+internal fun filterDeckSections(sections: List<ComposerDeckSection>, query: String): List<ComposerDeckSection> {
+  val needle = query.trim()
+  if (needle.isEmpty()) return sections.filter { it.items.isNotEmpty() }
+  return sections.mapNotNull { section ->
+    if (section.prefiltered) {
+      section.takeIf { it.items.isNotEmpty() }
+    } else {
+      val matched = section.items.filter { item ->
+        item.label.contains(needle, ignoreCase = true) ||
+          (item.subtitle?.contains(needle, ignoreCase = true) == true) ||
+          item.searchText.contains(needle, ignoreCase = true)
+      }
+      if (matched.isEmpty()) null else section.copy(items = matched)
     }
   }
 }
@@ -170,32 +331,141 @@ internal fun ReferenceComposer(
   tray: @Composable () -> Unit,
   leading: @Composable () -> Unit,
   trailing: @Composable () -> Unit,
+  enabled: Boolean = true,
+  showAtButton: Boolean = true,
+  focusNonce: Long = 0L,
+  triggerAtNonce: Long = 0L,
+  referenceLimits: ReferenceLimits? = null,
+  atSectionsProvider: ((query: String) -> List<ComposerDeckSection>)? = null,
+  atDeckNote: String? = null,
+  slashSectionsProvider: ((query: String) -> List<ComposerDeckSection>)? = null,
+  onDeckModeChanged: ((mode: String?) -> Unit)? = null,
 ) {
   val tokens = fleetTokens(LocalFleetDarkTheme.current)
   val focus = remember { FocusRequester() }
   val keyboard = LocalSoftwareKeyboardController.current
   var focused by remember { mutableStateOf(false) }
   var dismissed by remember(document.value) { mutableStateOf(false) }
-  val suggestions = if (focused && !dismissed) document.suggestions(candidates) else emptyList()
+  var slashSubmenu by remember(document.value.text) { mutableStateOf<ComposerDeckAction?>(null) }
+
+  LaunchedEffect(focusNonce) {
+    if (focusNonce > 0L && enabled) {
+      focus.requestFocus()
+      keyboard?.show()
+    }
+  }
+  LaunchedEffect(triggerAtNonce) {
+    if (triggerAtNonce > 0L && enabled) {
+      val next = document.startReference()
+      onEdit(next)
+      dismissed = false
+      slashSubmenu = null
+      focus.requestFocus()
+      keyboard?.show()
+    }
+  }
+
+  val atToken = if (enabled && focused && !dismissed) document.token() else null
+  val slashToken = if (enabled && focused && !dismissed && atToken == null && slashSectionsProvider != null) {
+    document.slashToken()
+  } else null
+
+  val useStructuredAt = atSectionsProvider != null
+  val structuredAtSections = remember(atToken, atSectionsProvider, document.chips, candidates) {
+    if (atToken != null && atSectionsProvider != null) {
+      filterDeckSections(atSectionsProvider(atToken.query), atToken.query)
+    } else emptyList()
+  }
+  val legacySuggestions = if (!useStructuredAt && atToken != null) {
+    document.suggestions(candidates, referenceLimits)
+  } else emptyList()
+
+  val slashSections = remember(slashToken, slashSectionsProvider, slashSubmenu) {
+    if (slashToken == null || slashSectionsProvider == null) emptyList()
+    else {
+      val sub = slashSubmenu
+      if (sub != null) {
+        listOf(ComposerDeckSection(id = "sub:${sub.id}", title = "", items = sub.children, prefiltered = true))
+      } else {
+        filterDeckSections(slashSectionsProvider(slashToken.query), slashToken.query)
+      }
+    }
+  }
+
+  val deckMode = when {
+    slashSections.isNotEmpty() -> "slash"
+    structuredAtSections.isNotEmpty() || legacySuggestions.isNotEmpty() -> "at"
+    else -> null
+  }
+  val deckVisible = deckMode != null
+
   val tint = MaterialTheme.colorScheme.primary
   val error = MaterialTheme.colorScheme.error
-  val members = remember(candidates) { candidates.associateBy { it.id } }
+  val members = remember(candidates) {
+    buildMap {
+      for (c in candidates) {
+        put(c.key, c)
+        putIfAbsent(c.id, c)
+      }
+    }
+  }
   val transformation = remember(document.chips, members, tint, error) {
     ReferenceTransformation(document.chips, members, tint, error)
   }
   var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
   val scroll = rememberScrollState()
   val maxHeight = with(LocalDensity.current) { 132.sp.toDp() }
-  SideEffect { onPickerVisibility(suggestions.isNotEmpty()) }
+  SideEffect {
+    onPickerVisibility(deckVisible)
+    onDeckModeChanged?.invoke(deckMode)
+  }
   fun apply(next: ReferenceDocument) {
     onEdit(next)
     dismissed = false
+    slashSubmenu = null
     focus.requestFocus()
     keyboard?.show()
   }
 
-  BackHandler(enabled = suggestions.isNotEmpty()) { dismissed = true }
-  ReferencePicker(suggestions, { avatar(it, 26.dp) }) { apply(document.select(it)) }
+  BackHandler(enabled = deckVisible) {
+    if (slashSubmenu != null) {
+      slashSubmenu = null
+    } else {
+      dismissed = true
+    }
+  }
+
+  when {
+    slashSections.isNotEmpty() -> {
+      UnifiedComposerDeck(
+        sections = slashSections,
+        submenuTitle = slashSubmenu?.label,
+        onBackSubmenu = slashSubmenu?.let { { slashSubmenu = null } },
+        onPick = { action ->
+          if (action.children.isNotEmpty()) {
+            slashSubmenu = action
+          } else {
+            slashSubmenu = null
+            action.onSelect()
+          }
+        },
+      )
+    }
+    structuredAtSections.isNotEmpty() -> {
+      UnifiedComposerDeck(
+        sections = structuredAtSections,
+        note = atDeckNote,
+        onPick = { action ->
+          dismissed = false
+          action.onSelect()
+        },
+      )
+    }
+    legacySuggestions.isNotEmpty() -> {
+      ReferencePicker(legacySuggestions, { avatar(it, 26.dp) }) { apply(document.select(it, referenceLimits)) }
+    }
+  }
+
   Surface(
     modifier = Modifier.fillMaxWidth(), color = tokens.surfaceCapsule, shape = RoundedCornerShape(25.dp),
     border = BorderStroke(1.dp, if (focused) accent.bubble else tokens.surfaceCapsuleRim),
@@ -204,11 +474,16 @@ internal fun ReferenceComposer(
       tray()
       Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         leading()
-        IconButton(
-          onClick = { apply(document.startReference()) },
-          modifier = Modifier.size(40.dp),
-        ) { Icon(Icons.Outlined.AlternateEmail, pickLabel, Modifier.size(20.dp)) }
-        Box(Modifier.weight(1f).padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+        if (showAtButton && enabled) {
+          IconButton(
+            onClick = { apply(document.startReference()) },
+            modifier = Modifier.size(40.dp),
+          ) { Icon(Icons.Outlined.AlternateEmail, pickLabel, Modifier.size(20.dp)) }
+        }
+        Box(
+          Modifier.weight(1f).padding(start = if (!showAtButton) 4.dp else 0.dp, top = 8.dp, bottom = 8.dp),
+          contentAlignment = Alignment.CenterStart,
+        ) {
           if (document.value.text.isEmpty()) {
             Text(placeholder, style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -219,16 +494,20 @@ internal fun ReferenceComposer(
             }
             BasicTextField(
               value = document.value,
-              onValueChange = { onEdit(document.edit(it)) },
+              onValueChange = { if (enabled) onEdit(document.edit(it)) },
+              enabled = enabled,
               visualTransformation = transformation,
               onTextLayout = { layout = it },
-              textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, lineHeight = 22.sp),
+              textStyle = MaterialTheme.typography.bodyMedium.copy(
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 22.sp,
+              ),
               cursorBrush = SolidColor(tint),
               keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
               modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
                 .onPreviewKeyEvent {
                   if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter) &&
-                    !it.isShiftPressed && document.value.composition == null && canSend) {
+                    !it.isShiftPressed && document.value.composition == null && !deckVisible && canSend) {
                     onSend()
                     true
                   } else false

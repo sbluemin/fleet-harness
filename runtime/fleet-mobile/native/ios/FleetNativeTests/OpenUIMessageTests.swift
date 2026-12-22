@@ -785,8 +785,10 @@ final class OpenUIMessageTests: XCTestCase {
       "fleet-objective://\(allowedId)",
       "https://github.com/org/repo/blob/main/very-long-segment-name-for-shortening.swift",
     ])
-    // 파일 열기 권한이 없으면 좌표만 남긴다.
-    XCTAssertTrue(plain.contains("runtime/ios/View.swift:42:7"))
+    // 호스트 경로는 본문에 드러내지 않는다. 라벨이 없을 때만 파일 이름으로 대신한다.
+    XCTAssertTrue(plain.contains("핵심 파일"))
+    XCTAssertFalse(plain.contains("runtime/ios"))
+    XCTAssertEqual(MarkdownFileRef.parse("/tmp/host/View.swift:42")?.displayText(label: " "), "View.swift:42")
     // 미해결 위키 링크 원문 보존
     XCTAssertTrue(plain.contains("[[wiki:design-doc]]"))
     // 원시 HTML 비실행(평문 유지)

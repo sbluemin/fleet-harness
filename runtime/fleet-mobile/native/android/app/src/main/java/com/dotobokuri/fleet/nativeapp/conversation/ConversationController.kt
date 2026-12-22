@@ -21,6 +21,12 @@ import java.util.UUID
 // Identity, not text or a reusable send ID, distinguishes successive prompts.
 class RetryPrompt internal constructor(internal val sendId: String, internal val epoch: Long)
 
+data class MidTurnFollowupStatus(
+  val seq: Long,
+  val preview: String,
+  val steered: Boolean = false,
+)
+
 data class ConversationUiState(
   val scope: ConversationScopeKey,
   val sessionKey: String,
@@ -28,12 +34,15 @@ data class ConversationUiState(
   val readOnly: Boolean = false,
   val isRemoved: Boolean = false,
   val entries: List<TranscriptEntry> = emptyList(),
-  // Streamed text and its read-only targets must disappear at the same verification boundary.
-  val liveReply: CommodoreStreamEvent.LiveTextDelta? = null,
+  // Streamed text blocks split by [turnId, source, threadObjectiveId, reportBlockId] (B6)
+  // and cleared at the same verification boundary.
+  val liveReplies: List<CommodoreStreamEvent.LiveTextDelta> = emptyList(),
   val runPhase: CommodoreRunPhase = CommodoreRunPhase.UNKNOWN,
+  val runStep: String? = null,
   val runReason: String? = null,
   val runNextWakeAt: Long? = null,
   val runHasFailedMessage: Boolean = false,
+  val midTurnFollowup: MidTurnFollowupStatus? = null,
   val isStoppingTurn: Boolean = false,
   val isRetryingTurn: Boolean = false,
   val isClearingHistory: Boolean = false,
@@ -53,15 +62,19 @@ data class ConversationUiState(
   val failedOriginal: String? = null,
   internal val failedOriginalId: String? = null,
   internal val hasSeparatedUnsettledSend: Boolean = false,
-  val draftText: String = "",
+  val draftDocument: ReferenceDocument = ReferenceDocument(),
   val draftSyncNonce: Long = 0L,
+  val composerFocusNonce: Long = 0L,
   val recentSentAnchorKey: String? = null,
   val recentSentNonce: Long = 0L,
 ) {
-  val liveText: String get() = liveReply?.text.orEmpty()
-  val isWorking: Boolean get() = runPhase == CommodoreRunPhase.TURN || liveText.isNotBlank()
+  val draftText: String get() = draftDocument.value.text
+  val liveReply: CommodoreStreamEvent.LiveTextDelta? get() = liveReplies.lastOrNull()
+  val liveText: String get() = liveReplies.joinToString("\n\n") { it.text }
+  val isWorking: Boolean get() = runPhase == CommodoreRunPhase.TURN || liveReplies.any { it.text.isNotBlank() }
   val canCompose: Boolean get() = !readOnly && !isRemoved
-  val hasSendableInput: Boolean get() = draftText.isNotBlank() || quotes.isNotEmpty()
+  val hasSendableInput: Boolean get() = draftDocument.value.text.isNotBlank() ||
+    draftDocument.chips.isNotEmpty() || quotes.isNotEmpty()
   val canSendNow: Boolean get() = canCompose && !isSending && hasSendableInput &&
     retryPrompt == null && !hasSeparatedUnsettledSend
   /**
@@ -70,16 +83,21 @@ data class ConversationUiState(
    */
   val canUseOpenUiActions: Boolean get() = canCompose && historyVerified && !isSending &&
     retryPrompt == null && !hasSeparatedUnsettledSend
+  val cliFailureCause: CommodoreCliFailureCause?
+    get() {
+      if (!canCompose || isWorking) return null
+      ConversationTimelineProjector.trailingCliFailure(entries)?.let { return it }
+      if (runPhase == CommodoreRunPhase.ERROR || runPhase == CommodoreRunPhase.RETRYING) {
+        return commodoreCliCause(runReason)
+      }
+      return null
+    }
+
   val showRetryBand: Boolean get() {
     if (!canCompose || isWorking) return false
+    if (cliFailureCause != null) return false
     if (runPhase != CommodoreRunPhase.RETRYING && runPhase != CommodoreRunPhase.ERROR) return false
-    return runReason !in CLI_ERROR_CODES
-  }
-
-  companion object {
-    private val CLI_ERROR_CODES = setOf(
-      "cli_missing", "claude_cli_missing", "agy_cli_missing", "cli_signed_out", "claude_signed_out",
-    )
+    return commodoreCliCause(runReason) == null
   }
 }
 
@@ -104,6 +122,7 @@ internal class ConversationController(
   private val initialReconnectDelayMs: Long = INITIAL_RECONNECT_MS,
   private val maxReconnectDelayMs: Long = MAX_RECONNECT_MS,
   private val richMessageSender: ConversationRichMessageSender? = null,
+  private val referencedMessageSender: ConversationReferencedMessageSender? = null,
   private val prepareAttachments: (suspend () -> List<String>)? = null,
   private val onAttachmentsSent: (() -> Unit)? = null,
   private val onAttachmentsDiscarded: (() -> Unit)? = null,
@@ -132,11 +151,16 @@ internal class ConversationController(
   private var turnActionJob: Job? = null
 
   private val _uiState = MutableStateFlow(
-    ConversationUiState(
-      scope = scope, sessionKey = sessionKey,
-      commodoreDisplayName = initialCommodoreName.ifBlank { strings.defaultCommodoreName },
-      readOnly = initialReadOnly, draftText = memoryStore.loadDraft(scope), draftSyncNonce = 1L,
-    ).withSendBoundary(),
+    memoryStore.loadDraftState(scope).let { initialDraft ->
+      ConversationUiState(
+        scope = scope, sessionKey = sessionKey,
+        commodoreDisplayName = initialCommodoreName.ifBlank { strings.defaultCommodoreName },
+        readOnly = initialReadOnly,
+        draftDocument = initialDraft.document,
+        quotes = initialDraft.quotes,
+        draftSyncNonce = 1L,
+      ).withSendBoundary()
+    },
   )
   val uiState: StateFlow<ConversationUiState> = _uiState.asStateFlow()
 
@@ -175,7 +199,8 @@ internal class ConversationController(
     olderJob?.cancel(); olderJob = null
     transcriptLoaded = false
     _uiState.update { it.copy(
-      entries = emptyList(), liveReply = null, hasMore = false, runPhase = CommodoreRunPhase.UNKNOWN,
+      entries = emptyList(), liveReplies = emptyList(), hasMore = false,
+      runPhase = CommodoreRunPhase.UNKNOWN, runStep = null, midTurnFollowup = null,
       historyVerified = false, historyEpoch = it.historyEpoch + 1,
       isLoadingOlder = false, isInitialLoading = true, recentSentAnchorKey = null,
     ).withSendBoundary() }
@@ -187,8 +212,9 @@ internal class ConversationController(
     if (!removed && access?.valid() == false) memoryStore.clearSession(sessionKey)
     dispose()
     _uiState.update { it.copy(
-      entries = emptyList(), liveReply = null, hasMore = false, runPhase = CommodoreRunPhase.OFF,
-      runReason = null, runNextWakeAt = null, runHasFailedMessage = false,
+      entries = emptyList(), liveReplies = emptyList(), hasMore = false, runPhase = CommodoreRunPhase.OFF,
+      runStep = null, runReason = null, runNextWakeAt = null, runHasFailedMessage = false,
+      midTurnFollowup = null,
       isStoppingTurn = false, isRetryingTurn = false, isClearingHistory = false, isConfirmingClearHistory = false,
       quotes = emptyList(),
       isInitialLoading = false, isLoadingOlder = false, isSending = false, readOnly = true,
@@ -233,11 +259,15 @@ internal class ConversationController(
       // Subscribe before reading. A mid-stream join needs only this fresh read;
       // a subsequent upgrade queues another without cancelling the first.
       val boundary = eventHub?.clearBoundary(scope.commodoreId) ?: 0L
-      val draft = memoryStore.loadDraft(scope)
+      val restored = memoryStore.loadDraftState(scope)
       draftRevision = memoryStore.draftRevision(scope)
       _uiState.update {
-        it.copy(clearedThrough = maxOf(it.clearedThrough, boundary), draftText = draft,
-          draftSyncNonce = it.draftSyncNonce + if (draft != it.draftText) 1L else 0L).withSendBoundary()
+        it.copy(
+          clearedThrough = maxOf(it.clearedThrough, boundary),
+          draftDocument = restored.document,
+          quotes = restored.quotes,
+          draftSyncNonce = it.draftSyncNonce + if (restored.document != it.draftDocument) 1L else 0L,
+        ).withSendBoundary()
       }
       hubDetach = eventHub?.subscribe(scope.commodoreId, ::handleHubSignal)
       readRetryCount = 0
@@ -254,9 +284,22 @@ internal class ConversationController(
 
   fun onDraftChanged(newText: String) {
     if (disposed || _uiState.value.draftText == newText) return
-    memoryStore.saveDraft(scope, newText)
-    draftRevision = memoryStore.draftRevision(scope)
-    _uiState.update { it.copy(draftText = newText).withSendBoundary() }
+    onDraftDocumentChanged(ReferenceDocument.fromPlainText(newText))
+  }
+
+  fun onDraftDocumentChanged(next: ReferenceDocument) {
+    if (disposed) return
+    val current = _uiState.value
+    if (current.draftDocument == next) return
+    val contentChanged = current.draftDocument.value.text != next.value.text ||
+      current.draftDocument.chips != next.chips
+    if (contentChanged) {
+      memoryStore.saveDraftState(scope, ConversationDraftState(next, current.quotes))
+      draftRevision = memoryStore.draftRevision(scope)
+    } else {
+      memoryStore.updateDraftSelection(scope, next)
+    }
+    _uiState.update { it.copy(draftDocument = next).withSendBoundary() }
   }
 
   fun discardFailedOriginal(expectedId: String? = pendingSend?.clientSendId) {
@@ -269,17 +312,45 @@ internal class ConversationController(
     }
   }
 
+  /** Discards a separated unconfirmed send and immediately sends the current draft (B12). */
+  fun discardFailedOriginalAndSend(expectedId: String? = pendingSend?.clientSendId) {
+    if (disposed || !isActive || access?.valid() == false || _uiState.value.failedOriginal == null) return
+    val pending = pendingSend ?: return
+    if (pending.clientSendId != expectedId) return
+    clearPendingSend()
+    submit(null)
+  }
+
   fun addQuote(quote: ConversationQuote) {
     if (disposed || !_uiState.value.canCompose) return
+    var updatedQuotes: List<ConversationQuote>? = null
     _uiState.update { current ->
       if (current.quotes.size >= ConversationQuoteCodec.MAX_QUOTES) return@update current
       if (current.quotes.any { it.excerpt == quote.excerpt && it.sourceLabel == quote.sourceLabel }) return@update current
-      current.copy(quotes = current.quotes + quote)
+      val nextQuotes = current.quotes + quote
+      updatedQuotes = nextQuotes
+      current.copy(quotes = nextQuotes)
+    }
+    updatedQuotes?.let { nextQuotes ->
+      memoryStore.saveDraftState(scope, ConversationDraftState(_uiState.value.draftDocument, nextQuotes))
+      draftRevision = memoryStore.draftRevision(scope)
+      _uiState.update { it.withSendBoundary() }
     }
   }
 
   fun removeQuote(id: String) {
-    _uiState.update { current -> current.copy(quotes = current.quotes.filterNot { it.id == id }) }
+    var updatedQuotes: List<ConversationQuote>? = null
+    _uiState.update { current ->
+      val nextQuotes = current.quotes.filterNot { it.id == id }
+      if (nextQuotes.size == current.quotes.size) return@update current
+      updatedQuotes = nextQuotes
+      current.copy(quotes = nextQuotes)
+    }
+    updatedQuotes?.let { nextQuotes ->
+      memoryStore.saveDraftState(scope, ConversationDraftState(_uiState.value.draftDocument, nextQuotes))
+      draftRevision = memoryStore.draftRevision(scope)
+      _uiState.update { it.withSendBoundary() }
+    }
   }
 
   fun dismissTurnActionError() {
@@ -310,8 +381,10 @@ internal class ConversationController(
       try {
         val raw = withContext(ioDispatcher) { action() }
         if (disposed || access?.valid() == false) return@launch
-        if (clearSlashDraft) onDraftChanged("")
-        _uiState.update { it.copy(quotes = emptyList()) }
+        if (clearSlashDraft) onDraftDocumentChanged(ReferenceDocument())
+        memoryStore.saveDraftState(scope, ConversationDraftState(_uiState.value.draftDocument, emptyList()))
+        draftRevision = memoryStore.draftRevision(scope)
+        _uiState.update { it.copy(quotes = emptyList()).withSendBoundary() }
         onAttachmentsDiscarded?.invoke()
         val meta = ConversationJsonParser.parseActionResponse(raw)
         if (meta != null) applyActionMeta(meta)
@@ -385,10 +458,12 @@ internal class ConversationController(
     _uiState.update {
       it.copy(
         runPhase = phase,
+        runStep = if (phase == CommodoreRunPhase.TURN) (meta.runStep ?: it.runStep) else null,
         runReason = meta.runReason,
         runNextWakeAt = meta.nextWakeAt,
         runHasFailedMessage = meta.hasFailedMessage,
-        liveReply = if (phase == CommodoreRunPhase.TURN) it.liveReply else null,
+        liveReplies = if (phase == CommodoreRunPhase.TURN) it.liveReplies else emptyList(),
+        midTurnFollowup = if (phase == CommodoreRunPhase.TURN) it.midTurnFollowup else null,
       )
     }
   }
@@ -416,14 +491,27 @@ internal class ConversationController(
   }
 
   /**
-   * Fills the composer with an OpenUI draft without sending (web `fillCommodoreComposerDraft`):
-   * the text replaces the draft; quotes and attachments stay.
+   * Fills the composer with an OpenUI or host draft without sending (web `fillCommodoreComposerDraft`):
+   * when [preserveExisting] is true and a draft already exists, appends on a new paragraph preserving
+   * existing text and inline references; otherwise replaces text. Always schedules composer focus.
    */
-  fun fillDraftFromOpenUi(text: String) {
+  fun fillDraftFromOpenUi(text: String, preserveExisting: Boolean = false) {
     if (disposed || !isActive || !_uiState.value.canUseOpenUiActions || access?.valid() == false) return
-    if (text.isBlank()) return
-    onDraftChanged(text)
-    _uiState.update { it.copy(draftSyncNonce = it.draftSyncNonce + 1L) }
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return
+    val nextDoc = _uiState.value.draftDocument.fillDraft(trimmed, preserveExisting)
+    onDraftDocumentChanged(nextDoc)
+    _uiState.update { it.copy(draftSyncNonce = it.draftSyncNonce + 1L, composerFocusNonce = it.composerFocusNonce + 1L) }
+  }
+
+  /** Appends or fills a draft requested from outside the conversation (e.g. commodore detail) and focuses composer. */
+  fun applyOwnerDraft(text: String, preserveExisting: Boolean = true) {
+    if (disposed || !_uiState.value.canCompose) return
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return
+    val nextDoc = _uiState.value.draftDocument.fillDraft(trimmed, preserveExisting)
+    onDraftDocumentChanged(nextDoc)
+    _uiState.update { it.copy(draftSyncNonce = it.draftSyncNonce + 1L, composerFocusNonce = it.composerFocusNonce + 1L) }
   }
 
   fun retryLoad() {
@@ -471,7 +559,7 @@ internal class ConversationController(
 
   fun sendDraft() {
     val state = _uiState.value
-    if (state.draftText.trim() == "/clear" && state.quotes.isEmpty() && clearHistoryAction != null) {
+    if (state.draftDocument.chips.isEmpty() && state.draftText.trim() == "/clear" && state.quotes.isEmpty() && clearHistoryAction != null) {
       requestClearHistory()
       return
     }
@@ -481,11 +569,12 @@ internal class ConversationController(
   private fun submit(confirmation: RetryPrompt?) {
     val state = _uiState.value
     if (disposed || !isActive || !state.canSendNow || access?.valid() == false) return
-    val composed = ConversationQuoteCodec.compose(state.draftText.trim(), state.quotes).trim()
+    val (serializedBody, outgoingReferences) = state.draftDocument.serializeCommodoreMessage()
+    val composed = ConversationQuoteCodec.compose(serializedBody, state.quotes).trim()
     if (composed.isEmpty()) return
     if (draftRevision == null) {
       // Quote-only message: ensure store has a revision for the outbox boundary.
-      memoryStore.saveDraft(scope, composed)
+      memoryStore.saveDraftState(scope, ConversationDraftState(state.draftDocument, state.quotes))
       draftRevision = memoryStore.draftRevision(scope)
     }
     val revision = draftRevision ?: return
@@ -501,12 +590,14 @@ internal class ConversationController(
       }
       return
     }
+    val readableRaw = state.draftDocument.serialize { it.label }.ifBlank { composed }
     val send = UnsettledSendRecord(
       clientSendId = previous?.clientSendId ?: UUID.randomUUID().toString(),
-      rawDraft = state.draftText.ifBlank { composed },
+      rawDraft = readableRaw,
       draftRevision = revision,
       composedText = previous?.composedText ?: composed,
       attachmentIds = previous?.attachmentIds.orEmpty(),
+      references = previous?.references?.takeIf { it.isNotEmpty() } ?: outgoingReferences,
       unconfirmed = previous?.unconfirmed == true,
     )
     startSend(send, confirmation, revision)
@@ -539,10 +630,15 @@ internal class ConversationController(
           if (pendingSend !== send || access?.valid() == false || (confirmation != null &&
               (!latest.historyVerified || latest.historyEpoch != confirmation.epoch ||
                 memoryStore.draftRevision(scope) !== revision))) return@withContext null
-          val raw = if (richMessageSender != null) {
-            richMessageSender.invoke(send.composedText, attachmentIds, send.clientSendId)
-          } else {
-            messageSender(send.composedText, send.clientSendId)
+          val raw = when {
+            referencedMessageSender != null -> referencedMessageSender.invoke(
+              send.composedText,
+              attachmentIds,
+              send.references,
+              send.clientSendId,
+            )
+            richMessageSender != null -> richMessageSender.invoke(send.composedText, attachmentIds, send.clientSendId)
+            else -> messageSender(send.composedText, send.clientSendId)
           }
           ConversationJsonParser.parseMessageReceipt(raw, scope.commodoreId)
         }
@@ -604,11 +700,18 @@ internal class ConversationController(
         TranscriptMerger.merge(current.entries, listOf(entry), current.clearedThrough)
       } else current.entries
       val anchor = "c${entry.seq}"
+      val followup = if (current.isWorking) {
+        val preview = entry.text.replace('\n', ' ').trim().ifBlank { send.rawDraft.replace('\n', ' ').trim() }
+        if (preview.isNotEmpty()) MidTurnFollowupStatus(entry.seq, preview, steered = false) else current.midTurnFollowup
+      } else {
+        current.midTurnFollowup
+      }
       current.copy(
         entries = merged,
-        draftText = if (shouldClearDraft) "" else current.draftText,
+        draftDocument = if (shouldClearDraft) ReferenceDocument() else current.draftDocument,
         draftSyncNonce = if (shouldClearDraft) current.draftSyncNonce + 1L else current.draftSyncNonce,
-        quotes = if (send.detached) current.quotes else emptyList(),
+        quotes = if (send.detached || !shouldClearDraft) current.quotes else emptyList(),
+        midTurnFollowup = followup,
         recentSentAnchorKey = anchor,
         recentSentNonce = if (current.recentSentAnchorKey != anchor) current.recentSentNonce + 1L else current.recentSentNonce,
       ).withSendBoundary()
@@ -629,7 +732,7 @@ internal class ConversationController(
       HubSignal.Ready -> {
         readRetryCount = 0
         syncDelayMs = initialReconnectDelayMs
-        _uiState.update { it.copy(liveReply = null) }
+        _uiState.update { it.copy(liveReplies = emptyList()) }
         syncLatestAndBackfill(resetError = true)
       }
       is HubSignal.Event -> applyStreamEvent(signal.event)
@@ -786,10 +889,12 @@ internal class ConversationController(
         entries = merged,
         hasMore = if (keptOlder) current.hasMore else windowHasMore,
         clearedThrough = effectiveCleared,
-        liveReply = if (cleared || settlesLive) null else current.liveReply,
+        liveReplies = if (cleared || settlesLive) emptyList() else current.liveReplies,
         runPhase = inferredRun?.first ?: current.runPhase,
+        runStep = if ((inferredRun?.first ?: current.runPhase) == CommodoreRunPhase.TURN) current.runStep else null,
         runReason = inferredRun?.second ?: current.runReason,
         runNextWakeAt = inferredRun?.third ?: current.runNextWakeAt,
+        midTurnFollowup = if (cleared || (inferredRun?.first ?: current.runPhase) != CommodoreRunPhase.TURN) null else current.midTurnFollowup,
         historyVerified = true,
         isInitialLoading = false,
         loadError = null,
@@ -890,18 +995,37 @@ internal class ConversationController(
             is TranscriptEntry.ErrorEntry -> CommodoreRunPhase.ERROR
             else -> current.runPhase
           }
+          val nextFollowup = when {
+            nextPhase != CommodoreRunPhase.TURN -> null
+            entry is TranscriptEntry.DeliveryMarker && entry.kind == "delivered" &&
+              current.midTurnFollowup != null && current.midTurnFollowup.seq in entry.seqs ->
+              current.midTurnFollowup.copy(steered = true)
+            else -> current.midTurnFollowup
+          }
           current.copy(
             entries = TranscriptMerger.merge(current.entries, listOf(entry), current.clearedThrough),
-            liveReply = if (settlesLive) null else current.liveReply,
+            liveReplies = if (settlesLive) emptyList() else current.liveReplies,
             runPhase = nextPhase,
+            runStep = if (nextPhase == CommodoreRunPhase.TURN) current.runStep else null,
+            midTurnFollowup = nextFollowup,
           )
         }
         if (gapDetected) syncLatestAndBackfill(resetError = false)
       }
-      is CommodoreStreamEvent.LiveTextDelta -> _uiState.update {
-        it.copy(
-          liveReply = event.copy(text = (it.liveText + event.text).take(MAX_LIVE_CHARS)),
+      is CommodoreStreamEvent.LiveTextDelta -> _uiState.update { current ->
+        val existing = current.liveReplies
+        val last = existing.lastOrNull()
+        val updated = if (last != null && last.streamKey == event.streamKey) {
+          val mergedText = (last.text + event.text).take(MAX_LIVE_CHARS)
+          val mergedObjectives = event.reportObjectives.ifEmpty { last.reportObjectives }
+          existing.dropLast(1) + last.copy(text = mergedText, reportObjectives = mergedObjectives)
+        } else {
+          existing + event.copy(text = event.text.take(MAX_LIVE_CHARS))
+        }
+        current.copy(
+          liveReplies = updated,
           runPhase = CommodoreRunPhase.TURN,
+          runStep = current.runStep ?: "text",
         )
       }
       is CommodoreStreamEvent.LiveToolStart -> _uiState.update { it.copy(runPhase = CommodoreRunPhase.TURN) }
@@ -915,17 +1039,20 @@ internal class ConversationController(
             entries = current.entries.filter { it.seq > event.clearedThrough },
             clearedThrough = event.clearedThrough,
             hasMore = false,
-            liveReply = null,
+            liveReplies = emptyList(),
+            midTurnFollowup = null,
           ).withSendBoundary()
         }
       }
       is CommodoreStreamEvent.RunChanged -> _uiState.update {
         it.copy(
           runPhase = event.phase,
+          runStep = if (event.phase == CommodoreRunPhase.TURN) event.step else null,
           runReason = event.reason,
           runNextWakeAt = event.nextWakeAt,
           runHasFailedMessage = event.hasFailedMessage,
-          liveReply = if (event.phase == CommodoreRunPhase.TURN) it.liveReply else null,
+          liveReplies = if (event.phase == CommodoreRunPhase.TURN) it.liveReplies else emptyList(),
+          midTurnFollowup = if (event.phase == CommodoreRunPhase.TURN) it.midTurnFollowup else null,
         )
       }
       is CommodoreStreamEvent.StateUpdated -> {

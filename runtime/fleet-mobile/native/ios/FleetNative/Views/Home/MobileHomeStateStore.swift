@@ -25,9 +25,18 @@ struct AttentionQueue {
   // before the minimum half-second of visible protection.
   static let guardDuration: Duration = .milliseconds(750)
 
-  init?(row: AttentionRow, projection: AttentionProjection) {
-    guard let index = projection.rows.firstIndex(of: row) else { return nil }
-    keys = projection.rows.map(\.id)
+  // A conversation goes through its own Commodore's part of the same order.
+  private let ownerId: String?
+
+  private func rows(in projection: AttentionProjection) -> [AttentionRow] {
+    ownerId.map(projection.rows(for:)) ?? projection.rows
+  }
+
+  init?(row: AttentionRow, projection: AttentionProjection, ownerId: String? = nil) {
+    let rows = ownerId.map(projection.rows(for:)) ?? projection.rows
+    guard let index = rows.firstIndex(of: row) else { return nil }
+    self.ownerId = ownerId
+    keys = rows.map(\.id)
     self.index = index
     self.row = row
     selection = projection.decision(for: row)
@@ -74,7 +83,7 @@ struct AttentionQueue {
       }
     } else {
       guard !submitting else { return .stay }
-      if let live = projection.rows.first(where: { $0.id == row.id }) {
+      if let live = rows(in: projection).first(where: { $0.id == row.id }) {
         row = live
         let updated = projection.decision(for: live)
         if updated != selection {
@@ -88,7 +97,7 @@ struct AttentionQueue {
         return .stay
       }
     }
-    let remaining = projection.rows.filter { $0.id != row.id }
+    let remaining = rows(in: projection).filter { $0.id != row.id }
     guard let first = remaining.first else { return .finish }
     let byId = Dictionary(uniqueKeysWithValues: remaining.map { ($0.id, $0) })
     let successor = (1..<keys.count).lazy.compactMap { [keys, index] offset in

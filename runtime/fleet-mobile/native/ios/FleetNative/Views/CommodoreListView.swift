@@ -320,7 +320,8 @@ private struct CommodoreConversationLinkHost: View {
             objectiveStore: objectiveStore,
             archiveData: nil
           )
-        }
+        },
+        objectiveStore: objectiveStore
       )
     }
   }
@@ -363,7 +364,8 @@ private struct ObservedArchiveConversationLinkHost: View {
           objectiveStore: objectiveStore,
           archiveData: archiveData
         )
-      }
+      },
+      objectiveStore: objectiveStore
     )
   }
 }

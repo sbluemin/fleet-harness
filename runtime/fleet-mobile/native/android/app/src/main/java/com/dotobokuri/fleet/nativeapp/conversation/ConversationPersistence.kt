@@ -1,6 +1,13 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentLimits
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 internal class ConversationAccess(
   val valid: () -> Boolean,
@@ -20,12 +27,21 @@ data class ReadingAnchor(
 /** The draft generation distinguishes a new edit even when its text is identical. */
 internal class DraftRevision
 
+internal data class ConversationDraftState(
+  val document: ReferenceDocument = ReferenceDocument(),
+  val quotes: List<ConversationQuote> = emptyList(),
+) {
+  val isEmpty: Boolean
+    get() = document.value.text.isEmpty() && document.chips.isEmpty() && quotes.isEmpty()
+}
+
 internal class UnsettledSendRecord(
   val clientSendId: String,
   val rawDraft: String,
   val draftRevision: DraftRevision,
   val composedText: String = rawDraft,
   var attachmentIds: List<String> = emptyList(),
+  val references: List<CommodoreOutgoingReference> = emptyList(),
   var sendError: String? = null,
   // A refusal of a later attempt cannot resolve a previous ambiguous send.
   var unconfirmed: Boolean = false,
@@ -38,24 +54,66 @@ internal class UnsettledSendRecord(
 
 /**
  * Process-scoped in-memory store keyed directly by [ConversationScopeKey] (excluding sessionKey)
- * for drafts and reading anchors, and by ([ConversationScopeKey], sessionKey) for unsettled sends
- * so an unsettled original never leaks across logins.
- * Survives Fold/density Activity recreation without plaintext disk writes
- * or putting large draft text into Activity state Bundles.
+ * for structured drafts (text + references + selection + quotes) and reading anchors, and by
+ * ([ConversationScopeKey], sessionKey) for unsettled sends and session-bound draft attachments
+ * so nothing leaks across logins.
+ * Survives Commodore/tab switches and Fold/density Activity recreation without plaintext disk
+ * writes or putting large draft text into Activity state Bundles.
  */
 internal class ConversationMemoryStore {
   private data class SessionScopeKey(val scope: ConversationScopeKey, val sessionKey: String)
 
-  private class Draft(val text: String, val revision: DraftRevision = DraftRevision())
+  private class Draft(val state: ConversationDraftState, val revision: DraftRevision = DraftRevision())
   private val drafts = ConcurrentHashMap<ConversationScopeKey, Draft>()
   private val anchors = ConcurrentHashMap<ConversationScopeKey, ReadingAnchor>()
   private val unsettledSends = ConcurrentHashMap<SessionScopeKey, UnsettledSendRecord>()
+  private val attachments = ConcurrentHashMap<SessionScopeKey, AttachmentComposerState>()
+  private val attachmentScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-  fun loadDraft(scope: ConversationScopeKey): String = drafts[scope]?.text.orEmpty()
+  fun loadDraftState(scope: ConversationScopeKey): ConversationDraftState =
+    drafts[scope]?.state ?: ConversationDraftState()
+
+  fun loadDraft(scope: ConversationScopeKey): String = drafts[scope]?.state?.document?.value?.text.orEmpty()
   fun draftRevision(scope: ConversationScopeKey): DraftRevision? = drafts[scope]?.revision
 
+  fun saveDraftState(scope: ConversationScopeKey, state: ConversationDraftState) {
+    if (state.isEmpty) drafts.remove(scope) else drafts[scope] = Draft(state)
+  }
+
+  /** Updates cursor/selection without changing [DraftRevision], so caret movement never separates an unsettled send. */
+  fun updateDraftSelection(scope: ConversationScopeKey, document: ReferenceDocument) {
+    val existing = drafts[scope] ?: return
+    if (existing.state.document.value.text == document.value.text && existing.state.document.chips == document.chips) {
+      drafts[scope] = Draft(existing.state.copy(document = document), existing.revision)
+    }
+  }
+
   fun saveDraft(scope: ConversationScopeKey, text: String) {
-    if (text.isEmpty()) drafts.remove(scope) else drafts[scope] = Draft(text)
+    val existingQuotes = drafts[scope]?.state?.quotes.orEmpty()
+    val nextState = ConversationDraftState(
+      document = ReferenceDocument.fromPlainText(text),
+      quotes = existingQuotes,
+    )
+    saveDraftState(scope, nextState)
+  }
+
+  fun attachmentState(
+    scope: ConversationScopeKey,
+    sessionKey: String,
+    transport: AttachmentTransport,
+    strings: AttachmentStrings,
+  ): AttachmentComposerState {
+    val key = SessionScopeKey(scope, sessionKey)
+    val state = attachments.computeIfAbsent(key) {
+      AttachmentComposerState(
+        scope = attachmentScope,
+        limits = AttachmentLimits.Default,
+        transport = transport,
+        strings = strings,
+      )
+    }
+    state.setTransport(transport)
+    return state
   }
 
   fun loadReadingAnchor(scope: ConversationScopeKey): ReadingAnchor =
@@ -94,6 +152,10 @@ internal class ConversationMemoryStore {
 
   fun clearSession(sessionKey: String) {
     unsettledSends.keys.removeIf { it.sessionKey == sessionKey }
+    val removed = attachments.keys.filter { it.sessionKey == sessionKey }
+    for (key in removed) {
+      attachments.remove(key)?.discardAll()
+    }
   }
 
   companion object {

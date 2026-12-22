@@ -199,25 +199,14 @@ fun formatFileRef(ref: FileRef): String = buildString {
 }
 
 /**
- * 결정 `f8b44f2a`: 파일 링크는 경로·행·열을 누락 없이 보존해 비클릭 코드 표기로 표시한다.
- * 라벨이 이미 경로와 행·열을 담고 있으면 라벨을 유지하고, 아니면 `라벨 (경로:행:열)` 형태로 보존한다.
+ * 마크다운 파일 링크의 본문 표시 문자열 (B17).
+ * 명시적 링크 라벨(`[원본 그래프](/tmp/.../weekly.png)`)이 있으면 웹 콘솔과 동일하게 라벨만 표시해
+ * 호스트 절대 경로 원문을 본문에 노출하지 않는다(전체 경로는 파일 뷰어 상단과 접근성 동작에서 노출).
+ * 라벨이 비어 있을 때만 `path[:line[:col]]`로 대체한다.
  */
 fun formatFileRefLabel(label: String, ref: FileRef): String {
-  val formatted = formatFileRef(ref)
   val trimmed = label.trim()
-  if (trimmed.isEmpty()) return formatted
-  val normalizedLabel = trimmed.replace('\\', '/')
-  val hasPath = normalizedLabel.contains(ref.path)
-  val hasLine = ref.line == null ||
-    normalizedLabel.contains(":${ref.line}") ||
-    normalizedLabel.contains("#L${ref.line}", ignoreCase = true) ||
-    normalizedLabel.contains("(${ref.line}")
-  val hasCol = ref.column == null ||
-    normalizedLabel.contains(":${ref.line}:${ref.column}") ||
-    normalizedLabel.contains("C${ref.column}", ignoreCase = true) ||
-    normalizedLabel.contains(", ${ref.column})") ||
-    normalizedLabel.contains(",${ref.column})")
-  return if (hasPath && hasLine && hasCol) trimmed else "$trimmed ($formatted)"
+  return trimmed.ifEmpty { formatFileRef(ref) }
 }
 
 // ---- 외부 링크 줄임 (desktop core.ts:665-674 shortLinkLabel)

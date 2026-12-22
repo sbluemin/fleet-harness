@@ -2,6 +2,9 @@ package com.dotobokuri.fleet.nativeapp.conversation
 
 import android.content.Context
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.RepeatMode
@@ -54,11 +57,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -131,6 +139,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -142,19 +151,29 @@ import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPickerButton
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewTarget
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport
+import com.dotobokuri.fleet.nativeapp.attachments.LocalSystemPickerTrip
 import com.dotobokuri.fleet.nativeapp.attention.AttentionQuestionCard
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.chatfile.LocalChatFileLinks
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
+import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
+import com.dotobokuri.fleet.nativeapp.openui.CommodoreLinkPreview
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.openui.ObjectiveLinkPreview
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiMessageBody
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
 import com.dotobokuri.fleet.nativeapp.openui.OpenUiSegment
 import com.dotobokuri.fleet.nativeapp.openui.splitOpenUiSegments
+import com.dotobokuri.fleet.nativeapp.profile.ProfileApi
+import com.dotobokuri.fleet.nativeapp.profile.ProfileCommodoreView
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import com.dotobokuri.fleet.nativeapp.ui.home.ChatChromeGeometry
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
 import com.dotobokuri.fleet.nativeapp.ui.home.LocalChatChromeTop
 import com.dotobokuri.fleet.nativeapp.ui.home.OwnerConversationRequest
 import com.dotobokuri.fleet.nativeapp.ui.home.chatDockFade
@@ -281,6 +300,17 @@ fun CommodoreConversationScreen(
   /** OpenUI `commodore:<id>` opens only a commodore in the current roster. */
   canOpenCommodore: (commodoreId: String) -> Boolean = { false },
   onOpenCommodore: ((commodoreId: String) -> Unit)? = null,
+  commodores: List<CommodoreItem> = emptyList(),
+  activeObjectives: List<HomeActiveObjectiveItem> = emptyList(),
+  avatarLooks: Map<String, AvatarLook> = emptyMap(),
+  onOpenPeerObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
+  consultations: List<ConversationConsultation> = emptyList(),
+  objectivesById: Map<String, ObjectiveItem> = emptyMap(),
+  isBoardMutating: Boolean = false,
+  onApproveCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)? = null,
+  onApproveAllCriterionProposals: (suspend (objectiveId: String) -> Unit)? = null,
+  onRejectCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)? = null,
+  onCompleteObjective: (suspend (objectiveId: String) -> Unit)? = null,
 ) {
   if (!session.isValid || consoleId != session.activeConsoleId) return
   val scope = ConversationScopeKey(consoleId, session.accountKey, commodoreId)
@@ -289,6 +319,10 @@ fun CommodoreConversationScreen(
     CommodoreConversationBody(
       scope, session, modifier, commodoreName, isActive, tone, onOpenObjective, ownerRequest,
       canOpenObjective, resolveObjective, canOpenCommodore, onOpenCommodore,
+      commodores, activeObjectives, avatarLooks, onOpenPeerObjective, consultations,
+      objectivesById, isBoardMutating,
+      onApproveCriterionProposal, onApproveAllCriterionProposals, onRejectCriterionProposal,
+      onCompleteObjective,
     )
   }
 }
@@ -307,6 +341,17 @@ private fun CommodoreConversationBody(
   resolveObjective: (objectiveId: String) -> ObjectiveLinkPreview?,
   canOpenCommodore: (commodoreId: String) -> Boolean,
   onOpenCommodore: ((commodoreId: String) -> Unit)?,
+  commodores: List<CommodoreItem>,
+  activeObjectives: List<HomeActiveObjectiveItem>,
+  avatarLooks: Map<String, AvatarLook>,
+  onOpenPeerObjective: ((commodoreId: String, objectiveId: String) -> Unit)?,
+  consultations: List<ConversationConsultation>,
+  objectivesById: Map<String, ObjectiveItem>,
+  isBoardMutating: Boolean,
+  onApproveCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)?,
+  onApproveAllCriterionProposals: (suspend (objectiveId: String) -> Unit)?,
+  onRejectCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)?,
+  onCompleteObjective: (suspend (objectiveId: String) -> Unit)?,
 ) {
   val readOnly = session.accessGrade != "full"
   val chatFileLinks = LocalChatFileLinks.current
@@ -323,22 +368,47 @@ private fun CommodoreConversationBody(
   val memoryStore = ConversationMemoryStore.shared
   val coroutineScope = rememberCoroutineScope()
 
-  val attachmentState = remember(scopeKey, session.sessionKey) {
-    AttachmentComposerState(
-      scope = coroutineScope,
-      limits = AttachmentLimits.Default,
+  val attachmentState = remember(scopeKey, session.sessionKey, attachmentStrings) {
+    memoryStore.attachmentState(
+      scope = scopeKey,
+      sessionKey = session.sessionKey,
       transport = session,
       strings = attachmentStrings,
     )
   }
   val attachmentItems by attachmentState.items.collectAsState()
   val hasFailedAttachments = attachmentItems.any { it.state.failure != null }
+  val clipboard = LocalClipboardManager.current
+  val pickerTrip = LocalSystemPickerTrip.current
+  val multiImagePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxOf(2, attachmentState.limits.maxCount)),
+  ) { uris ->
+    pickerTrip?.end()
+    if (uris.isNotEmpty()) attachmentState.addContentUris(context, uris)
+  }
+  val singleImagePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    pickerTrip?.end()
+    if (uri != null) attachmentState.addContentUris(context, listOf(uri))
+  }
+  val launchImagePicker: () -> Unit = {
+    val slots = attachmentState.remainingSlots
+    if (slots > 0 && attachmentState.remainingBytes > 0) {
+      val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+      pickerTrip?.begin()
+      try {
+        if (slots == 1) singleImagePicker.launch(request) else multiImagePicker.launch(request)
+      } catch (e: RuntimeException) {
+        pickerTrip?.end()
+        attachmentState.reportError(attachmentStrings.pickerUnavailableMessage)
+      }
+    }
+  }
 
   val attention = LocalAttentionUiBridge.current
-  val ownerQuestions = remember(attention?.questions, scopeKey.commodoreId, attention?.focusedAskId) {
-    attention?.questions
-      ?.filter { it.selection.request.ownerId == scopeKey.commodoreId }
-      .orEmpty()
+  val hasOwnerDecisions = remember(attention?.rows, scopeKey.commodoreId) {
+    attention?.rows?.any { it.ownerId == scopeKey.commodoreId } == true
   }
 
   val controller = remember {
@@ -359,6 +429,9 @@ private fun CommodoreConversationBody(
       ),
       richMessageSender = { text, attachmentIds, id ->
         session.sendMessage(scopeKey.commodoreId, text, id, attachmentIds)
+      },
+      referencedMessageSender = { text, attachmentIds, references, id ->
+        session.sendMessage(scopeKey.commodoreId, text, id, attachmentIds, references)
       },
       prepareAttachments = { attachmentState.prepareAttachmentIdsForSend() },
       onAttachmentsSent = { attachmentState.clearAfterSend() },
@@ -397,11 +470,21 @@ private fun CommodoreConversationBody(
   val uiState by controller.uiState.collectAsState()
   val showHistory = isActive && resumed && session.isValid && uiState.historyVerified &&
     uiState.historyEpoch == controller.uiState.value.historyEpoch
-  val baseTimeline = remember(showHistory, uiState.entries, strings, locale) {
-    if (showHistory) ConversationTimelineProjector.project(uiState.entries, strings, locale) else emptyList()
+  val baseTimeline = remember(showHistory, uiState.entries, strings, locale, consultations, uiState.hasMore) {
+    if (showHistory) {
+      ConversationTimelineProjector.project(
+        entries = uiState.entries,
+        strings = strings,
+        locale = locale,
+        consultations = consultations,
+        hasMore = uiState.hasMore,
+      )
+    } else emptyList()
   }
-  val hasLiveItem = showHistory && uiState.liveText.isNotBlank()
-  val totalTimelineItems = baseTimeline.size + if (hasLiveItem) 1 else 0
+  val liveBlocks = remember(showHistory, uiState.liveReplies) {
+    if (showHistory) uiState.liveReplies.filter { it.text.isNotBlank() } else emptyList()
+  }
+  val totalTimelineItems = baseTimeline.size + liveBlocks.size
   val lastListIndex = (totalTimelineItems - 1 + if (uiState.hasMore) 1 else 0).coerceAtLeast(0)
 
   val initialAnchor = remember { memoryStore.loadReadingAnchor(scopeKey) }
@@ -441,17 +524,6 @@ private fun CommodoreConversationBody(
         anchorRestored = true
       }
     }
-  }
-
-  // Direct asks are a one-shot focus request. Preserve the ordinary draft and history owner.
-  LaunchedEffect(attention?.focusedAskId, showHistory, anchorRestored, ownerQuestions) {
-    val requested = attention?.focusedAskId ?: return@LaunchedEffect
-    if (!showHistory || uiState.isRemoved || uiState.isInitialLoading || uiState.loadError != null ||
-      (!anchorRestored && totalTimelineItems != 0)) return@LaunchedEffect
-    val index = ownerQuestions.indexOfFirst { it.selection.request.id == requested }
-    if (index < 0 || !session.isValid || !resumed) return@LaunchedEffect
-    listState.scrollToItem(totalTimelineItems + index + if (uiState.hasMore) 1 else 0)
-    attention.clearFocusedAsk()
   }
 
   LaunchedEffect(baseTimeline) {
@@ -538,25 +610,11 @@ private fun CommodoreConversationBody(
     if (hasNewEntries) lastSeenMaxSeq = maxSeq
   }
 
-  // Keep TextFieldValue in Compose memory (initialized from process-scoped store) — never in Activity Bundle.
-  var textFieldValue by remember {
-    val initial = uiState.draftText
-    mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
-  }
-  LaunchedEffect(uiState.draftSyncNonce) {
-    if (textFieldValue.text != uiState.draftText) {
-      textFieldValue = TextFieldValue(uiState.draftText, TextRange(uiState.draftText.length))
-    }
-  }
-
   LaunchedEffect(ownerRequest?.value) {
     val request = ownerRequest?.value ?: return@LaunchedEffect
     val incoming = request.draft?.trim().orEmpty()
     if (incoming.isNotEmpty() && uiState.canCompose) {
-      val current = controller.uiState.value.draftText
-      val combined = if (current.isEmpty()) incoming else "$current\n$incoming"
-      controller.onDraftChanged(combined)
-      textFieldValue = TextFieldValue(combined, TextRange(combined.length))
+      controller.applyOwnerDraft(incoming, preserveExisting = true)
     }
     val targetObjectiveId = request.objectiveId
     if (!targetObjectiveId.isNullOrBlank() &&
@@ -568,6 +626,75 @@ private fun CommodoreConversationBody(
       onOpenObjective?.invoke(targetObjectiveId)
     }
     ownerRequest.value = null
+  }
+
+  // Composer @ / / deck data (lazily loaded only when a deck opens).
+  var deckVisible by remember { mutableStateOf(false) }
+  var decisionExpanded by remember { mutableStateOf(false) }
+  var deckMode by remember { mutableStateOf<String?>(null) }
+  var triggerAtNonce by remember { mutableStateOf(0L) }
+  var moreMenuOpen by remember { mutableStateOf(false) }
+  var installedPlugins by remember(scopeKey.consoleId, session.sessionKey) { mutableStateOf<List<String>>(emptyList()) }
+  var pluginsLoaded by remember(scopeKey.consoleId, session.sessionKey) { mutableStateOf(false) }
+  var slashCommodoreView by remember(scopeKey, session.sessionKey) { mutableStateOf<ProfileCommodoreView?>(null) }
+  var slashModelRoster by remember(scopeKey.consoleId, session.sessionKey) { mutableStateOf<List<ProfileModelGroup>>(emptyList()) }
+  var isLoadingSlashModels by remember(scopeKey, session.sessionKey) { mutableStateOf(false) }
+  var slashActionNotice by remember(scopeKey, session.sessionKey) { mutableStateOf<String?>(null) }
+  val profileApi = remember(session) { ProfileApi(session) }
+  val languageCode = if (strings.isKo) "ko" else "en"
+
+  LaunchedEffect(deckMode, scopeKey, session.sessionKey) {
+    if (deckMode == "at" && !pluginsLoaded && !readOnly && session.isValid) {
+      pluginsLoaded = true
+      installedPlugins = session.listGlobalInstalledPlugins()
+    }
+    if (deckMode == "slash" && !readOnly && session.isValid) {
+      if (slashCommodoreView == null || slashModelRoster.isEmpty()) {
+        isLoadingSlashModels = true
+        try {
+          if (slashCommodoreView == null) {
+            slashCommodoreView = runCatching { profileApi.loadState(scopeKey.commodoreId, languageCode) }.getOrNull()
+          }
+          if (slashModelRoster.isEmpty()) {
+            slashModelRoster = runCatching { profileApi.loadModelRoster("agent") }.getOrDefault(emptyList())
+          }
+        } finally {
+          isLoadingSlashModels = false
+        }
+      }
+    }
+  }
+
+  val commodoresById = remember(commodores) { commodores.associateBy { it.id } }
+  val resolveCommodorePreview: (String) -> CommodoreLinkPreview? = remember(commodoresById) {
+    { id ->
+      commodoresById[id]?.let { item ->
+        val subtitle = item.theaters.mapNotNull { it.label.takeIf(String::isNotBlank) }.joinToString(" · ")
+          .takeIf(String::isNotBlank)
+        CommodoreLinkPreview(id = item.id, title = item.name, subtitle = subtitle)
+      }
+    }
+  }
+  val openUiCommodoreAvatar: @Composable (String, String, Dp) -> Unit = remember(avatarLooks, commodoresById) {
+    { id, fallback, size ->
+      val item = commodoresById[id]
+      MongleAvatarView(
+        commodoreId = id,
+        avatarLooks = avatarLooks,
+        runPhase = item?.runPhase,
+        runStep = item?.runStep,
+        fallbackInitial = fallback,
+        size = size,
+      )
+    }
+  }
+  val referenceCandidates = remember(scopeKey.commodoreId, commodores, activeObjectives, installedPlugins) {
+    buildCommodoreReferenceCandidates(
+      currentCommodoreId = scopeKey.commodoreId,
+      commodores = commodores,
+      activeObjectives = activeObjectives,
+      installedPlugins = installedPlugins,
+    )
   }
 
   // Home reserves tabs on phones; on split screens the pane reaches the bottom edge.
@@ -583,12 +710,23 @@ private fun CommodoreConversationBody(
   // and pads its first and last rows clear of them, so the body runs behind both edges.
   val pageColor = chatPageColor(isDarkTheme)
   val chromeTop = LocalChatChromeTop.current
+  var paneHeightPx by remember { mutableIntStateOf(0) }
   var dockHeightPx by remember { mutableIntStateOf(0) }
   val dockHeight = with(density) { dockHeightPx.toDp() }
+  val maxDecisionCardHeight = remember(paneHeightPx, bottomOverlapPx, chromeTop, density) {
+    if (paneHeightPx <= 0) {
+      480.dp
+    } else {
+      val availableDp = with(density) { (paneHeightPx - bottomOverlapPx).coerceAtLeast(0).toDp() }
+      // Reserve header (`chromeTop`), collapsed decision bar (~48dp), composer (~64dp), and gaps (~28dp).
+      (availableDp - chromeTop - 140.dp).coerceAtLeast(180.dp)
+    }
+  }
   Box(
     modifier = modifier.fillMaxSize().background(pageColor)
       .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
       .onGloballyPositioned { pane ->
+        paneHeightPx = pane.size.height
         belowPanePx = (root.height - pane.positionInWindow().y.roundToInt() - pane.size.height).coerceAtLeast(0)
       }
       .padding(bottom = with(density) { bottomOverlapPx.toDp() }),
@@ -609,7 +747,7 @@ private fun CommodoreConversationBody(
             }
           }
         }
-        totalTimelineItems == 0 && ownerQuestions.isEmpty() -> {
+        totalTimelineItems == 0 && !hasOwnerDecisions -> {
           Box(
             Modifier.fillMaxSize().padding(top = chromeTop, bottom = dockHeight).padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center,
@@ -664,6 +802,10 @@ private fun CommodoreConversationBody(
                 when (item) {
                   is ConversationTimelineItem.TimeDivider -> "time"
                   is ConversationTimelineItem.SystemNote -> "note"
+                  is ConversationTimelineItem.PeerRelayCard -> "relay"
+                  is ConversationTimelineItem.ConsultationCard -> "consult"
+                  is ConversationTimelineItem.AskRecordCard -> "ask_record"
+                  is ConversationTimelineItem.AskAnswerCard -> "ask_answer"
                   is ConversationTimelineItem.MessageBubble -> if (item.isHuman) "human" else "agent"
                 }
               },
@@ -685,6 +827,44 @@ private fun CommodoreConversationBody(
                     color = if (item.isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                   )
+                }
+                is ConversationTimelineItem.PeerRelayCard -> {
+                  val peerItem = commodoresById[item.peerId]
+                  val peerName = peerItem?.name?.takeIf(String::isNotBlank) ?: item.peerAlias
+                  val openPeer = onOpenCommodore?.takeIf {
+                    !readOnly && session.isValid && canOpenCommodore(item.peerId)
+                  }
+                  PeerRelayRow(
+                    item = item,
+                    peerName = peerName,
+                    avatarLooks = avatarLooks,
+                    peerItem = peerItem,
+                    strings = strings,
+                    onOpenPeer = openPeer?.let { opener -> { opener(item.peerId) } },
+                  )
+                }
+                is ConversationTimelineItem.ConsultationCard -> {
+                  val openGoal = onOpenObjective?.takeIf {
+                    !readOnly && session.isValid && canOpenObjective(item.objectiveId)
+                  }
+                  ConsultationRow(
+                    item = item,
+                    strings = strings,
+                    onOpenObjective = openGoal?.let { opener -> { opener(item.objectiveId) } },
+                  )
+                }
+                is ConversationTimelineItem.AskRecordCard -> {
+                  val goalId = item.objective?.openableObjectiveId?.takeIf {
+                    !readOnly && session.isValid && canOpenObjective(it)
+                  }
+                  AskRecordRow(
+                    item = item,
+                    strings = strings,
+                    onOpenObjective = if (goalId != null && onOpenObjective != null) ({ onOpenObjective(goalId) }) else null,
+                  )
+                }
+                is ConversationTimelineItem.AskAnswerCard -> {
+                  AskAnswerRow(item = item, strings = strings)
                 }
                 is ConversationTimelineItem.MessageBubble -> {
                   val animateSent = item.isHuman && item.anchorKey == uiState.recentSentAnchorKey && uiState.recentSentNonce > 0L
@@ -742,10 +922,12 @@ private fun CommodoreConversationBody(
                     item = item,
                     openUiPorts = OpenUiPorts(
                       send = if (openUiLive) controller::sendOpenUiReply else null,
-                      draft = if (openUiLive) controller::fillDraftFromOpenUi else null,
+                      draft = if (openUiLive) ({ controller.fillDraftFromOpenUi(it) }) else null,
                       canOpen = openUiNavigator::canOpen,
                       open = openUiNavigator::open,
                       resolveObjective = resolveObjective,
+                      resolveCommodore = resolveCommodorePreview,
+                      commodoreAvatar = openUiCommodoreAvatar,
                       imageLoader = session,
                       // Desktop commodore-chat-pane: only this commodore's own finished replies on a full-access login.
                       openFile = if (!readOnly && sessionWritable && !item.isHuman && !item.isStreaming) {
@@ -762,28 +944,37 @@ private fun CommodoreConversationBody(
                     bubbleBodyStyle = bubbleBodyStyle,
                     accent = accent,
                     onOpenObjective = openObjective,
+                    onOpenCommodore = onOpenCommodore?.takeIf { sessionWritable && !item.isStreaming },
+                    onOpenPeerObjective = onOpenPeerObjective?.takeIf { sessionWritable && !item.isStreaming },
                     onQuote = if (uiState.canCompose && !item.isStreaming) controller::addQuote else null,
                     modifier = if (animateSent) sentBubbleMotion(item.anchorKey, uiState.recentSentNonce, reducedMotion) else Modifier,
                   )
                 }
               }
             }
-            if (hasLiveItem) {
-              item(key = "live:stream", contentType = "agent") {
-                val continued = (baseTimeline.lastOrNull() as? ConversationTimelineItem.MessageBubble)?.isHuman == false
+            if (liveBlocks.isNotEmpty()) {
+              items(
+                items = liveBlocks.withIndex().toList(),
+                key = { (idx, block) -> "live:${block.reportBlockId ?: block.streamKey}:$idx" },
+                contentType = { "agent" },
+              ) { (idx, block) ->
+                val continued = if (idx > 0) true else (baseTimeline.lastOrNull() as? ConversationTimelineItem.MessageBubble)?.isHuman == false
+                val anchorKey = "live:${block.reportBlockId ?: idx}:$idx"
                 MessageBubbleRow(
                   item = ConversationTimelineItem.MessageBubble(
-                    anchorKey = "live:stream",
-                    seq = Long.MAX_VALUE,
+                    anchorKey = anchorKey,
+                    seq = Long.MAX_VALUE - (liveBlocks.size - idx),
                     at = 0L,
                     isHuman = false,
-                    text = uiState.liveText,
-                    reportObjectives = uiState.liveReply?.reportObjectives.orEmpty(),
+                    text = block.text,
+                    reportObjectives = block.reportObjectives,
                     isContinuedFromSameSpeaker = continued,
                     isStreaming = true,
                   ),
                   openUiPorts = OpenUiPorts(
                     resolveObjective = resolveObjective,
+                    resolveCommodore = resolveCommodorePreview,
+                    commodoreAvatar = openUiCommodoreAvatar,
                     imageLoader = session,
                   ),
                   commodoreId = scopeKey.commodoreId,
@@ -798,37 +989,12 @@ private fun CommodoreConversationBody(
                 )
               }
             }
-            if (ownerQuestions.isNotEmpty() && !uiState.isRemoved && session.isValid && attention != null) {
-              items(
-                items = ownerQuestions,
-                key = { entry ->
-                  "ask:${entry.selection.scope.sessionKey}:${entry.selection.request.id}:${entry.selection.revision}"
-                },
-                contentType = { "attention_question" },
-              ) { entry ->
-                AttentionQuestionCard(
-                  selection = entry.selection,
-                  onDecide = { selection, decision ->
-                    attention.submitDecision(selection, decision)
-                    if (attention.focusedAskId == selection.request.id) {
-                      attention.clearFocusedAsk()
-                    }
-                  },
-                  status = entry.status,
-                  readOnly = attention.readOnly,
-                  errorMessage = entry.errorMessage,
-                  objectiveTitle = entry.objectiveTitle,
-                  clock = attention.clock,
-                  modifier = Modifier.padding(top = 6.dp),
-                )
-              }
-            }
           }
         }
       }
 
       androidx.compose.animation.AnimatedVisibility(
-        visible = !isNearBottom && totalTimelineItems > 0,
+        visible = !deckVisible && !decisionExpanded && !isNearBottom && totalTimelineItems > 0,
         enter = fadeIn(tween(if (reducedMotion) REDUCED_FADE_MS else 160)),
         exit = fadeOut(tween(if (reducedMotion) REDUCED_FADE_MS else 140)),
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = dockHeight + 10.dp),
@@ -876,13 +1042,27 @@ private fun CommodoreConversationBody(
     Column(
       modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
         .onSizeChanged { dockHeightPx = it.height }
+        .background(pageColor)
         .chatDockFade(pageColor)
-        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = if (bottomOverlapPx > 0) 6.dp else 4.dp),
+        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (bottomOverlapPx > 0) 8.dp else 6.dp),
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       if (showHistory) {
+        slashActionNotice?.let { notice ->
+          InlineNoticeBanner(notice, false, null, null, strings.dismissAria) { slashActionNotice = null }
+        }
         uiState.turnActionError?.let { actionError ->
           InlineNoticeBanner(actionError, true, null, null, strings.dismissAria, controller::dismissTurnActionError)
+        }
+      }
+      if (showHistory) {
+        uiState.cliFailureCause?.let { cause ->
+          CommodoreCliFailureCard(
+            cause = cause,
+            isBusy = uiState.isRetryingTurn,
+            strings = strings,
+            onResend = controller::retryTurnNow,
+          )
         }
       }
       if (showHistory && uiState.showRetryBand) {
@@ -900,10 +1080,20 @@ private fun CommodoreConversationBody(
         )
       }
       if (showHistory && uiState.isWorking) {
+        uiState.midTurnFollowup?.let { followup ->
+          MidTurnFollowupBanner(
+            text = if (followup.steered) {
+              strings.midTurnFollowupSteered(followup.preview)
+            } else {
+              strings.midTurnFollowupQueued(followup.preview)
+            },
+            accent = accent,
+          )
+        }
         WorkingIndicatorRow(
-          label = strings.working(uiState.commodoreDisplayName),
+          label = strings.working(uiState.commodoreDisplayName, uiState.runStep),
           reducedMotion = reducedMotion,
-          canStop = uiState.canCompose,
+          canStop = false,
           isStopping = uiState.isStoppingTurn,
           strings = strings,
           onStop = controller::stopTurn,
@@ -924,7 +1114,7 @@ private fun CommodoreConversationBody(
                 session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL &&
                 session.activeConsoleId == scopeKey.consoleId && session.accountKey == scopeKey.accountKey &&
                 controller.scope == scopeKey && controller.sessionKey == session.sessionKey &&
-                textFieldValue.composition == null && textFieldValue.text == controller.uiState.value.draftText) {
+                uiState.draftDocument.value.composition == null) {
                 controller.confirmRetry(retry)
               } else {
                 controller.cancelRetry(retry)
@@ -947,11 +1137,28 @@ private fun CommodoreConversationBody(
           dismissLabel = null,
           onDismiss = null,
         )
+        if (uiState.hasSendableInput && !uiState.isSending && !hasFailedAttachments) {
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = {
+              failedOriginalOpen = false
+              confirmingDiscardOriginal = false
+              controller.discardFailedOriginalAndSend(uiState.failedOriginalId)
+            }) {
+              Text(
+                text = strings.discardAndSendCurrent,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
+        }
         if (failedOriginalOpen) {
           FailedOriginalInlinePanel(
             originalText = failedOriginal!!,
             isKo = strings.isKo,
             confirmingDiscard = confirmingDiscardOriginal,
+            canSendCurrent = uiState.hasSendableInput && !uiState.isSending && !hasFailedAttachments,
+            sendCurrentLabel = strings.discardAndSendCurrent,
             onClose = {
               failedOriginalOpen = false
               confirmingDiscardOriginal = false
@@ -963,8 +1170,31 @@ private fun CommodoreConversationBody(
               confirmingDiscardOriginal = false
               controller.discardFailedOriginal(uiState.failedOriginalId)
             },
+            onDiscardAndSendCurrent = {
+              failedOriginalOpen = false
+              confirmingDiscardOriginal = false
+              controller.discardFailedOriginalAndSend(uiState.failedOriginalId)
+            },
           )
         }
+      }
+
+      if (showHistory && !uiState.isRemoved && session.isValid && attention != null) {
+        CommodoreDecisionDock(
+          scopeKey = scopeKey,
+          attention = attention,
+          objectivesById = objectivesById,
+          avatarLooks = avatarLooks,
+          isBoardMutating = isBoardMutating,
+          isKorean = strings.isKo,
+          maxExpandedHeight = maxDecisionCardHeight,
+          onOpenObjective = onOpenObjective?.takeIf { session.isValid },
+          onApproveCriterionProposal = onApproveCriterionProposal?.takeIf { !readOnly && session.isValid },
+          onApproveAllCriterionProposals = onApproveAllCriterionProposals?.takeIf { !readOnly && session.isValid },
+          onRejectCriterionProposal = onRejectCriterionProposal?.takeIf { !readOnly && session.isValid },
+          onCompleteObjective = onCompleteObjective?.takeIf { !readOnly && session.isValid },
+          onExpandedChanged = { decisionExpanded = it },
+        )
       }
 
       if (showHistory && uiState.canCompose && uiState.quotes.isNotEmpty()) {
@@ -983,27 +1213,253 @@ private fun CommodoreConversationBody(
         )
       }
 
-      ComposerCapsule(
+      val canSendEffective = uiState.canSendNow && !hasFailedAttachments
+      val canAttachMore = uiState.canCompose && !uiState.isSending && attachmentState.canAddMore
+      val pasteClipboardQuote: () -> Unit = {
+        val clip = clipboard.getText()?.text?.trim().orEmpty()
+        if (clip.isNotEmpty()) {
+          controller.addQuote(
+            ConversationQuote(
+              excerpt = clip,
+              sourceLabel = strings.clipboardQuoteSource,
+            ),
+          )
+        }
+      }
+      val atTotalFull = uiState.draftDocument.chips.size >= MAX_COMMODORE_REFERENCES ||
+        uiState.draftDocument.entityCount >= MAX_COMMODORE_ENTITY_REFERENCES
+      ReferenceComposer(
+        document = uiState.draftDocument,
+        candidates = referenceCandidates,
+        onEdit = controller::onDraftDocumentChanged,
         accent = accent,
-        value = textFieldValue,
-        onValueChange = { next ->
-          textFieldValue = next
-          controller.onDraftChanged(next.text)
-        },
-        enabled = uiState.canCompose,
-        isSending = uiState.isSending,
-        canSend = uiState.canSendNow && !hasFailedAttachments,
         placeholder = when {
           uiState.readOnly -> strings.readOnlyPlaceholder
           uiState.quotes.isNotEmpty() -> strings.quotePlaceholder
           else -> strings.placeholder
         },
-        composerAria = strings.composerAria,
-        sendAria = strings.sendAria,
-        sendingAria = strings.sendingAria,
-        attachmentState = if (uiState.canCompose) attachmentState else null,
-        attachmentStrings = attachmentStrings,
+        composerLabel = strings.composerAria,
+        pickLabel = strings.mentionAria,
+        canSend = canSendEffective,
         onSend = controller::sendDraft,
+        onPickerVisibility = { deckVisible = it },
+        enabled = uiState.canCompose,
+        showAtButton = false,
+        focusNonce = uiState.composerFocusNonce,
+        triggerAtNonce = triggerAtNonce,
+        referenceLimits = COMMODORE_REFERENCE_LIMITS,
+        onDeckModeChanged = { deckMode = it },
+        atDeckNote = if (atTotalFull) {
+          strings.referenceLimitNote(MAX_COMMODORE_REFERENCES, MAX_COMMODORE_ENTITY_REFERENCES)
+        } else null,
+        atSectionsProvider = { query ->
+          val hasClip = clipboard.getText()?.text?.isNotBlank() == true
+          buildCommodoreAtDeckSections(
+            query = query,
+            document = uiState.draftDocument,
+            currentCommodoreId = scopeKey.commodoreId,
+            currentCommodoreName = uiState.commodoreDisplayName,
+            commodores = commodores,
+            activeObjectives = activeObjectives,
+            installedPlugins = installedPlugins,
+            avatarLooks = avatarLooks,
+            strings = strings,
+            canAttachImage = canAttachMore,
+            onAttachImage = {
+              controller.onDraftDocumentChanged(uiState.draftDocument.clearToken())
+              launchImagePicker()
+            },
+            canPasteQuote = hasClip,
+            onPasteQuote = {
+              controller.onDraftDocumentChanged(uiState.draftDocument.clearToken())
+              pasteClipboardQuote()
+            },
+            onPickCandidate = { candidate ->
+              controller.onDraftDocumentChanged(
+                uiState.draftDocument.select(candidate, COMMODORE_REFERENCE_LIMITS),
+              )
+            },
+          )
+        },
+        slashSectionsProvider = { _ ->
+          buildCommodoreSlashDeckSections(
+            strings = strings,
+            commodoreView = slashCommodoreView,
+            agentRoster = slashModelRoster,
+            isLoadingModels = isLoadingSlashModels,
+            canClear = uiState.canCompose,
+            onClear = {
+              controller.onDraftDocumentChanged(uiState.draftDocument.clearToken())
+              controller.requestClearHistory()
+            },
+            onSelectModel = { modelId, defaultEffort ->
+              controller.onDraftDocumentChanged(uiState.draftDocument.clearToken())
+              val currentEffort = slashCommodoreView?.let {
+                it.state.effort?.takeIf(String::isNotBlank) ?: it.defaults.effort
+              } ?: defaultEffort ?: "high"
+              val nextEffort = defaultEffort ?: currentEffort
+              coroutineScope.launch {
+                runCatching {
+                  profileApi.updateCoordinates(
+                    commodoreId = scopeKey.commodoreId,
+                    model = modelId,
+                    effort = nextEffort,
+                    speed = slashCommodoreView?.state?.speed,
+                    language = languageCode,
+                  )
+                }.onSuccess { updated ->
+                  slashCommodoreView = updated
+                  slashActionNotice = null
+                }.onFailure { err ->
+                  slashActionNotice = strings.loadErrorMessage(err)
+                }
+              }
+            },
+            onSelectEffort = { effort ->
+              controller.onDraftDocumentChanged(uiState.draftDocument.clearToken())
+              val currentModel = slashCommodoreView?.let {
+                it.state.model?.takeIf(String::isNotBlank) ?: it.defaults.model
+              } ?: return@buildCommodoreSlashDeckSections
+              coroutineScope.launch {
+                runCatching {
+                  profileApi.updateCoordinates(
+                    commodoreId = scopeKey.commodoreId,
+                    model = currentModel,
+                    effort = effort,
+                    speed = slashCommodoreView?.state?.speed,
+                    language = languageCode,
+                  )
+                }.onSuccess { updated ->
+                  slashCommodoreView = updated
+                  slashActionNotice = null
+                }.onFailure { err ->
+                  slashActionNotice = strings.loadErrorMessage(err)
+                }
+              }
+            },
+          )
+        },
+        avatar = { candidate, size ->
+          ReferenceCandidateAvatar(candidate, avatarLooks, commodoresById, size)
+        },
+        tray = {},
+        leading = {
+          if (uiState.canCompose) {
+            Box {
+              IconButton(
+                onClick = { moreMenuOpen = true },
+                enabled = !uiState.isSending,
+                modifier = Modifier.size(40.dp),
+              ) {
+                Icon(Icons.Outlined.Add, strings.composerMoreAria, Modifier.size(22.dp))
+              }
+              DropdownMenu(
+                expanded = moreMenuOpen,
+                onDismissRequest = { moreMenuOpen = false },
+                properties = PopupProperties(focusable = false),
+              ) {
+                DropdownMenuItem(
+                  text = { Text(strings.menuAttachImage) },
+                  leadingIcon = { Icon(Icons.Outlined.Image, null, Modifier.size(18.dp)) },
+                  enabled = canAttachMore,
+                  onClick = {
+                    moreMenuOpen = false
+                    launchImagePicker()
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text(strings.menuInsertMention) },
+                  leadingIcon = { Icon(Icons.Outlined.AlternateEmail, null, Modifier.size(18.dp)) },
+                  onClick = {
+                    moreMenuOpen = false
+                    triggerAtNonce += 1L
+                  },
+                )
+                if (clipboard.getText()?.text?.isNotBlank() == true) {
+                  DropdownMenuItem(
+                    text = { Text(strings.menuPasteQuote) },
+                    leadingIcon = { Icon(Icons.Outlined.FormatQuote, null, Modifier.size(18.dp)) },
+                    onClick = {
+                      moreMenuOpen = false
+                      pasteClipboardQuote()
+                    },
+                  )
+                }
+                DropdownMenuItem(
+                  text = { Text(strings.menuClearHistory, color = MaterialTheme.colorScheme.error) },
+                  leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error) },
+                  onClick = {
+                    moreMenuOpen = false
+                    controller.requestClearHistory()
+                  },
+                )
+              }
+            }
+          }
+        },
+        trailing = {
+          Spacer(Modifier.width(4.dp))
+          val showStopInComposer = uiState.isWorking && !uiState.hasSendableInput && !uiState.isSending && uiState.canCompose
+          if (showStopInComposer) {
+            IconButton(
+              onClick = controller::stopTurn,
+              enabled = !uiState.isStoppingTurn,
+              modifier = Modifier.size(44.dp).semantics {
+                contentDescription = if (uiState.isStoppingTurn) strings.stoppingTurn else strings.stopTurn
+              },
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(34.dp)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.errorContainer),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (uiState.isStoppingTurn) {
+                  CircularProgressIndicator(
+                    Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                } else {
+                  Icon(
+                    Icons.Rounded.Stop,
+                    null,
+                    Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                }
+              }
+            }
+          } else {
+            IconButton(
+              onClick = { if (canSendEffective) controller.sendDraft() },
+              enabled = canSendEffective,
+              modifier = Modifier.size(44.dp).semantics {
+                contentDescription = if (uiState.isSending) strings.sendingAria else strings.sendAria
+              },
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(34.dp)
+                  .clip(CircleShape)
+                  .background(accent.button.copy(alpha = if (canSendEffective || uiState.isSending) 1f else 0.5f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (uiState.isSending) {
+                  CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.icon)
+                } else {
+                  Icon(
+                    Icons.Rounded.ArrowUpward,
+                    null,
+                    Modifier.size(18.dp),
+                    tint = accent.icon.copy(alpha = if (canSendEffective) 1f else 0.5f),
+                  )
+                }
+              }
+            }
+          }
+        },
       )
     }
 
@@ -1087,6 +1543,8 @@ internal fun MessageBubbleRow(
   bubbleBodyStyle: TextStyle,
   accent: ConversationAccent,
   onOpenObjective: ((String) -> Unit)? = null,
+  onOpenCommodore: ((String) -> Unit)? = null,
+  onOpenPeerObjective: ((String, String) -> Unit)? = null,
   onQuote: ((ConversationQuote) -> Unit)? = null,
   openUiPorts: OpenUiPorts = OpenUiPorts(),
   modifier: Modifier = Modifier,
@@ -1098,10 +1556,16 @@ internal fun MessageBubbleRow(
   val (agentFill, agentInk) = chatAgentBubbleColors(isDarkTheme)
   val speaker = if (item.isHuman) strings.humanLabel else commodoreName
   val openable = onOpenObjective != null && !item.isStreaming
-  val hasInteractiveRefs = openable && (
-    item.leadingObjective?.openableObjectiveId != null ||
-      item.segments.any { it is ConversationMessageSegment.Reference && it.openableObjectiveId != null } ||
-      item.reportObjectives.any { it.openableObjectiveId != null }
+  val hasInteractiveRefs = (openable || onOpenCommodore != null || onOpenPeerObjective != null) && !item.isStreaming && (
+    (openable && item.leadingObjective?.openableObjectiveId != null) ||
+      item.segments.any { seg ->
+        seg is ConversationMessageSegment.Reference && (
+          (openable && seg.kind == ConversationReferenceKind.OBJECTIVE && seg.openableObjectiveId != null) ||
+            (onOpenPeerObjective != null && seg.kind == ConversationReferenceKind.PEER_OBJECTIVE && seg.openableObjectiveId != null && seg.commodoreId != null) ||
+            (onOpenCommodore != null && seg.kind == ConversationReferenceKind.COMMODORE && !seg.id.isNullOrBlank())
+          )
+      } ||
+      (openable && item.reportObjectives.any { it.openableObjectiveId != null })
     )
   val hasOpenUi = !item.isHuman && remember(item.text) {
     splitOpenUiSegments(item.text).any { it is OpenUiSegment.Block }
@@ -1276,25 +1740,56 @@ internal fun MessageBubbleRow(
           )
         }
 
-        if (item.isHuman && openable && item.segments.any { it is ConversationMessageSegment.Reference && it.openableObjectiveId != null }) {
+        if (item.isHuman && item.segments.any { it is ConversationMessageSegment.Reference }) {
           val linkStyles = TextLinkStyles(
-            style = SpanStyle(textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium),
+            style = SpanStyle(textDecoration = TextDecoration.Underline, fontWeight = FontWeight.SemiBold),
           )
-          val annotated = remember(item.segments, onOpenObjective, linkStyles) {
+          val chipStyle = SpanStyle(
+            fontWeight = FontWeight.SemiBold,
+            background = inkColor.copy(alpha = 0.16f),
+          )
+          val annotated = remember(item.segments, onOpenObjective, onOpenCommodore, onOpenPeerObjective, openable, linkStyles, chipStyle) {
             buildAnnotatedString {
               for (seg in item.segments) {
                 when (seg) {
                   is ConversationMessageSegment.Text -> append(seg.text)
                   is ConversationMessageSegment.Reference -> {
                     val refId = seg.openableObjectiveId
-                    if (refId != null) {
-                      withLink(LinkAnnotation.Clickable(tag = "objective:$refId", styles = linkStyles) {
-                        onOpenObjective?.invoke(refId)
-                      }) {
-                        append('@').append(seg.title)
+                    val peerOwner = seg.commodoreId
+                    val refCommodoreId = seg.id
+                    when {
+                      openable && seg.kind == ConversationReferenceKind.OBJECTIVE && refId != null -> {
+                        withLink(LinkAnnotation.Clickable(tag = "objective:$refId", styles = linkStyles) {
+                          onOpenObjective?.invoke(refId)
+                        }) {
+                          pushStyle(chipStyle)
+                          append(" @${seg.title} ")
+                          pop()
+                        }
                       }
-                    } else {
-                      append('@').append(seg.title)
+                      !item.isStreaming && onOpenPeerObjective != null && seg.kind == ConversationReferenceKind.PEER_OBJECTIVE && refId != null && peerOwner != null -> {
+                        withLink(LinkAnnotation.Clickable(tag = "peerObjective:$peerOwner:$refId", styles = linkStyles) {
+                          onOpenPeerObjective.invoke(peerOwner, refId)
+                        }) {
+                          pushStyle(chipStyle)
+                          append(" @${seg.title} ")
+                          pop()
+                        }
+                      }
+                      !item.isStreaming && onOpenCommodore != null && seg.kind == ConversationReferenceKind.COMMODORE && !refCommodoreId.isNullOrBlank() -> {
+                        withLink(LinkAnnotation.Clickable(tag = "commodore:$refCommodoreId", styles = linkStyles) {
+                          onOpenCommodore.invoke(refCommodoreId)
+                        }) {
+                          pushStyle(chipStyle)
+                          append(" @${seg.title} ")
+                          pop()
+                        }
+                      }
+                      else -> {
+                        pushStyle(chipStyle)
+                        append(" @${seg.title} ")
+                        pop()
+                      }
                     }
                   }
                 }
@@ -1337,12 +1832,47 @@ internal fun MessageBubbleRow(
             }
           }
         }
+        if (!item.isHuman && item.readMedia.isNotEmpty()) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            for (media in item.readMedia) {
+              Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = inkColor.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, inkColor.copy(alpha = 0.16f)),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Icon(
+                    imageVector = if (media.recording) Icons.Outlined.Videocam else Icons.Outlined.Image,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = inkColor.copy(alpha = 0.78f),
+                  )
+                  Text(
+                    text = if (media.recording) strings.readMediaRecording else strings.readMediaImage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = inkColor.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+          }
+        }
       }
       }
       if (hasBubbleActions) {
         DropdownMenu(
           expanded = menuExpanded,
           onDismissRequest = { menuExpanded = false },
+          properties = PopupProperties(focusable = false),
         ) {
           if (onQuote != null) {
             DropdownMenuItem(
@@ -1377,6 +1907,310 @@ internal fun MessageBubbleRow(
         style = MaterialTheme.typography.labelSmall,
         color = if (pending) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
         modifier = Modifier.padding(end = 6.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun CommodoreCliFailureCard(
+  cause: CommodoreCliFailureCause,
+  isBusy: Boolean,
+  strings: ConversationStrings,
+  onResend: () -> Unit,
+) {
+  val title = if (cause == CommodoreCliFailureCause.MISSING) strings.cliMissingTitle else strings.cliSignedOutTitle
+  val body = if (cause == CommodoreCliFailureCause.MISSING) strings.cliMissingBody else strings.cliSignedOutBody
+  Surface(
+    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          Icons.Outlined.ErrorOutline,
+          contentDescription = null,
+          modifier = Modifier.size(17.dp),
+          tint = MaterialTheme.colorScheme.error,
+        )
+        Text(
+          text = title,
+          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+      }
+      Text(
+        text = body,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        OutlinedButton(
+          onClick = onResend,
+          enabled = !isBusy,
+          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+          Text(strings.cliResendAction, style = MaterialTheme.typography.labelMedium)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PeerRelayRow(
+  item: ConversationTimelineItem.PeerRelayCard,
+  peerName: String,
+  avatarLooks: Map<String, AvatarLook>,
+  peerItem: CommodoreItem?,
+  strings: ConversationStrings,
+  onOpenPeer: (() -> Unit)?,
+) {
+  Surface(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(vertical = 2.dp)
+      .let { if (onOpenPeer != null) it.clickable(role = Role.Button, onClick = onOpenPeer) else it },
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    border = BorderStroke(
+      1.dp,
+      if (item.ok) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
+    ),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+      verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        MongleAvatarView(
+          commodoreId = item.peerId,
+          avatarLooks = avatarLooks,
+          runPhase = peerItem?.runPhase,
+          runStep = peerItem?.runStep,
+          fallbackInitial = peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C",
+          size = 22.dp,
+        )
+        Text(
+          text = if (item.isReceived) strings.peerReceivedPrefix else strings.peerSentPrefix,
+          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.primary,
+          maxLines = 1,
+        )
+        Text(
+          text = peerName,
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+      }
+      if (item.text.isNotBlank()) {
+        Text(
+          text = item.text,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 4,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (!item.ok && !item.errorNote.isNullOrBlank()) {
+        Text(
+          text = item.errorNote,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun ConsultationRow(
+  item: ConversationTimelineItem.ConsultationCard,
+  strings: ConversationStrings,
+  onOpenObjective: (() -> Unit)?,
+) {
+  Surface(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(vertical = 2.dp)
+      .let { if (onOpenObjective != null) it.clickable(role = Role.Button, onClick = onOpenObjective) else it },
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = if (item.isReply) strings.consultReplyLabel else strings.consultAskLabel,
+          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.primary,
+          maxLines = 1,
+        )
+        Text(
+          text = item.objectiveTitle,
+          style = MaterialTheme.typography.labelMedium.copy(
+            fontWeight = FontWeight.Medium,
+            textDecoration = if (onOpenObjective != null) TextDecoration.Underline else TextDecoration.None,
+          ),
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+      }
+      Text(
+        text = if (item.noAdvice) strings.consultNoAdvice else item.text,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (item.noAdvice) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        maxLines = 4,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun AskRecordRow(
+  item: ConversationTimelineItem.AskRecordCard,
+  strings: ConversationStrings,
+  onOpenObjective: (() -> Unit)?,
+) {
+  Surface(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+      verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = strings.askLoggedLabel,
+          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.primary,
+        )
+        item.objective?.let { goal ->
+          Text(
+            text = goal.title,
+            style = MaterialTheme.typography.labelMedium.copy(
+              textDecoration = if (onOpenObjective != null) TextDecoration.Underline else TextDecoration.None,
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+              .weight(1f)
+              .let { if (onOpenObjective != null) it.clickable(role = Role.Button, onClick = onOpenObjective) else it },
+          )
+        }
+      }
+      if (item.reason.isNotBlank()) {
+        Text(
+          text = item.reason,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      item.questions.forEachIndexed { idx, q ->
+        val prefix = if (item.questions.size > 1) "${idx + 1}. " else ""
+        val opts = q.options.takeIf { it.isNotEmpty() }?.joinToString(" / ")?.let { list ->
+          if (q.multiSelect) "$list (${strings.askMultiHint})" else list
+        }
+        Text(
+          text = if (opts != null) "$prefix${q.text} — $opts" else "$prefix${q.text}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun AskAnswerRow(
+  item: ConversationTimelineItem.AskAnswerCard,
+  strings: ConversationStrings,
+) {
+  Surface(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Text(
+        text = strings.askAnsweredLabel,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.primary,
+      )
+      item.answers.forEachIndexed { idx, ans ->
+        val reply = listOfNotNull(
+          ans.selected.takeIf { it.isNotEmpty() }?.joinToString(" · "),
+          ans.text.takeIf { it.isNotBlank() },
+        ).joinToString(" — ").ifBlank { "—" }
+        val prefix = if (item.answers.size > 1) "${idx + 1}. " else ""
+        Text(
+          text = if (ans.question.isNotBlank()) "$prefix${ans.question} → $reply" else "$prefix$reply",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun MidTurnFollowupBanner(
+  text: String,
+  accent: ConversationAccent,
+) {
+  Surface(
+    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    shape = RoundedCornerShape(12.dp),
+    color = accent.bubble.copy(alpha = 0.14f),
+    border = BorderStroke(1.dp, accent.bubble.copy(alpha = 0.35f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(Modifier.size(7.dp).clip(CircleShape).background(accent.button))
+      Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
       )
     }
   }
@@ -1615,10 +2449,13 @@ private fun FailedOriginalInlinePanel(
   originalText: String,
   isKo: Boolean,
   confirmingDiscard: Boolean,
+  canSendCurrent: Boolean = false,
+  sendCurrentLabel: String = "",
   onClose: () -> Unit,
   onRequestDiscard: () -> Unit,
   onCancelDiscard: () -> Unit,
   onConfirmDiscard: () -> Unit,
+  onDiscardAndSendCurrent: () -> Unit = {},
 ) {
   val bg = MaterialTheme.colorScheme.surfaceVariant
   val fg = MaterialTheme.colorScheme.onSurface
@@ -1676,6 +2513,15 @@ private fun FailedOriginalInlinePanel(
           horizontalArrangement = Arrangement.End,
           verticalAlignment = Alignment.CenterVertically,
         ) {
+          if (canSendCurrent && sendCurrentLabel.isNotBlank()) {
+            TextButton(onClick = onDiscardAndSendCurrent) {
+              Text(
+                text = sendCurrentLabel,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
           TextButton(onClick = onRequestDiscard) {
             Text(
               text = if (isKo) "원문 버리기" else "Discard original",

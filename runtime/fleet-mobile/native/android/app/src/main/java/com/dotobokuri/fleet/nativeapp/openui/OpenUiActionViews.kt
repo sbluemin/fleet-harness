@@ -181,7 +181,22 @@ internal fun EntityCardView(node: OpenUiNode.EntityCard) {
 private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, subtitle: String?, badge: String?, tone: OpenUiTone?) {
   val block = LocalOpenUiBlock.current
   val labels = LocalOpenUiLabels.current
-  val shownTitle = title?.let { OpenUiText.withoutUuid(it) }?.takeIf { it.isNotBlank() && it != "…" } ?: labels.targetTitle(target)
+  val targetId = raw.substringAfter(':', "").trim()
+  val resolvedCommodore = if (target == OpenUiTarget.Commodore && targetId.isNotEmpty()) {
+    runCatching { block.ports.resolveCommodore(targetId) }.getOrNull()
+  } else null
+  val resolvedObjective = if (target == OpenUiTarget.Objective && targetId.isNotEmpty()) {
+    runCatching { block.ports.resolveObjective(targetId) }.getOrNull()
+  } else null
+  val cleanedTitle = title?.let { OpenUiText.withoutUuid(it) }?.takeIf { it.isNotBlank() && it != "…" }
+  val shownTitle = cleanedTitle
+    ?: resolvedCommodore?.title?.takeIf { it.isNotBlank() }
+    ?: resolvedObjective?.title?.takeIf { it.isNotBlank() }
+    ?: labels.targetTitle(target)
+  val shownSubtitle = subtitle?.takeIf { it.isNotBlank() }
+    ?: resolvedCommodore?.subtitle?.takeIf { it.isNotBlank() }
+    ?: resolvedObjective?.subtitle?.takeIf { it.isNotBlank() }
+  val shownBadge = badge?.takeIf { it.isNotBlank() } ?: resolvedObjective?.badge?.takeIf { it.isNotBlank() }
   val route = block.gate.route(raw)
   if (route == OpenUiOpenRoute.UNAVAILABLE) {
     Row(
@@ -200,7 +215,7 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
           BodyText(shownTitle, weight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
           TagText(labels.unavailable)
         }
-        subtitle?.let { MutedText(it) }
+        shownSubtitle?.let { MutedText(it) }
       }
     }
     return
@@ -208,6 +223,7 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
   val defaultSub = labels.targetTitle(target)
   val goLabel = (target as? OpenUiTarget.Https)?.host ?: labels.open
   val enabled = block.final
+  val commodoreAvatarSlot = if (target == OpenUiTarget.Commodore && targetId.isNotEmpty()) block.ports.commodoreAvatar else null
   Row(
     Modifier
       .fillMaxWidth()
@@ -218,18 +234,22 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    EntityAvatar(
-      when (target) {
-        OpenUiTarget.Commodore -> "◉"
-        OpenUiTarget.Objective -> "◎"
-        is OpenUiTarget.Mission -> "⚑"
-        else -> "🌐"
-      },
-    )
+    if (commodoreAvatarSlot != null) {
+      commodoreAvatarSlot(targetId, shownTitle.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C", 28.dp)
+    } else {
+      EntityAvatar(
+        when (target) {
+          OpenUiTarget.Commodore -> "◉"
+          OpenUiTarget.Objective -> "◎"
+          is OpenUiTarget.Mission -> "⚑"
+          else -> "🌐"
+        },
+      )
+    }
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         BodyText(shownTitle, weight = FontWeight.Medium)
-        badge?.let { b ->
+        shownBadge?.let { b ->
           val color = if (tone == null) MaterialTheme.colorScheme.onSurfaceVariant else toneColor(tone)
           Text(
             OpenUiText.withoutUuid(b),
@@ -239,7 +259,7 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
           )
         }
       }
-      MutedText(subtitle ?: defaultSub)
+      MutedText(shownSubtitle ?: defaultSub)
     }
     Text(
       "$goLabel ${if (target is OpenUiTarget.Https) "↗" else "›"}",

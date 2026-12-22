@@ -117,6 +117,7 @@ enum class ConsoleRoute(internal val path: String) {
   UPDATES_CHECK("/api/v1/updates/check"),
   COMMODORE_STATE("/api/v1/commodore/state"),
   COMMODORE_ASK_ANSWER("/api/v1/commodore/ask/answer"),
+  COMMODORE_PLUGINS_GLOBAL_LIST("/api/v1/commodore/plugins/global/list"),
   CHAT_FILE_PREVIEW(com.dotobokuri.fleet.nativeapp.chatfile.ChatFileContract.PATH),
 }
 

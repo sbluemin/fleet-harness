@@ -9,11 +9,21 @@ package com.dotobokuri.fleet.nativeapp.openui
  * - 초안은 입력창만 채우고 보내지 않는다. 잠금과 무관하게 다시 채울 수 있다.
  * - 열기: 정식 https는 렌더러가 직접 외부로 열고, 사령관·목표·미션은 화면이 준 [OpenUiPorts.canOpen]/[OpenUiPorts.open]으로만 연다.
  */
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Dp
+
 /** 목표 링크 목적지 미리보기 정보(네트워크 없이 메모리 보드에서 해석). */
 data class ObjectiveLinkPreview(
   val title: String,
   val subtitle: String? = null,
   val badge: String? = null,
+)
+
+/** 사령관 엔티티 카드 미리보기 정보(네트워크 없이 메모리 로스터에서 해석, B16). */
+data class CommodoreLinkPreview(
+  val id: String,
+  val title: String,
+  val subtitle: String? = null,
 )
 
 /** 페어링된 콘솔 출처 이미지를 고정 HTTPS 클라이언트로 불러오는 포트. */
@@ -35,6 +45,10 @@ class OpenUiPorts(
   val open: (String) -> Unit = {},
   /** 목표 ID(UUID)의 제목·부제·배지 메타데이터를 메모리에서 해석한다(부작용·네트워크 없음). */
   val resolveObjective: (String) -> ObjectiveLinkPreview? = { null },
+  /** 사령관 ID의 이름·부제(작전 구역 등) 메타데이터를 메모리에서 해석한다(B16). */
+  val resolveCommodore: (String) -> CommodoreLinkPreview? = { null },
+  /** 사령관 EntityCard에 실제 몽글 아바타를 그리는 슬롯(B16). */
+  val commodoreAvatar: (@Composable (commodoreId: String, fallbackInitial: String, size: Dp) -> Unit)? = null,
   /** 페어링된 콘솔 출처 이미지 로더. null이면 콘솔 상대 이미지는 불러오지 않는다. */
   val imageLoader: MarkdownImageLoader? = null,
   /**

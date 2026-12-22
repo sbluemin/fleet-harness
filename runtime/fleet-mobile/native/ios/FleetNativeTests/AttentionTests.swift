@@ -109,6 +109,21 @@ final class AttentionTests: XCTestCase {
     XCTAssertTrue(home.isAttentionListOpen)
     XCTAssertEqual(home.attentionReturnOrigin, .more)
     XCTAssertNil(home.attentionQueue)
+
+    // A conversation's queue follows the same order but never moves on to another Commodore's decision.
+    let peer = CommodoreSummary(commodoreId: "cmd-2", alias: nil, label: "Peer", theaters: [], active: true, run: owner.run, last: nil)
+    func shared(_ ids: [(String, String)]) -> AttentionProjection {
+      AttentionProjection(items: ids.map { id, owner in
+        AttentionItemState(selection: .init(scope: scope, request: Self.makeAskRequest(id: id, ownerId: owner), revision: 1),
+                           phase: .ready, canSubmit: true)
+      }, objectives: [], commodores: [owner, peer], now: 1, english: true)
+    }
+    let mixed = shared([("a", "cmd-1"), ("b", "cmd-2"), ("c", "cmd-1")])
+    var scoped = try XCTUnwrap(AttentionQueue(row: mixed.rows(for: "cmd-1")[0], projection: mixed, ownerId: "cmd-1"))
+    let withoutFirst = shared([("b", "cmd-2"), ("c", "cmd-1")])
+    XCTAssertEqual(scoped.reconcile(withoutFirst), .advance(withoutFirst.rows(for: "cmd-1")[0]))
+    XCTAssertNotNil(scoped.guardToken)
+    XCTAssertEqual(scoped.reconcile(shared([("b", "cmd-2")])), .finish)
   }
 
   func testSharedCountsAndDecisionOrderIncludeOverdueOnlyInFlow() {

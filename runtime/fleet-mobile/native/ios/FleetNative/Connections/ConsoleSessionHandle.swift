@@ -73,6 +73,8 @@ enum ConsoleRoute: String, Sendable {
   case quotaCodexSelect = "/api/v1/quota/codex/select"
   case updatesCheck = "/api/v1/updates/check"
   case commodoreState = "/api/v1/commodore/state"
+  case commodoreCliStatus = "/api/v1/commodore/cli-status"
+  case commodoreGlobalPlugins = "/api/v1/commodore/plugins/global/list"
   case commodoreAskAnswer = "/api/v1/commodore/ask/answer"
   case admiralState = "/api/v1/admiral/state"
   case admiralStyle = "/api/v1/admiral/style"

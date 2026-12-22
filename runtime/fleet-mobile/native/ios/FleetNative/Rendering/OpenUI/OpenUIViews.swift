@@ -699,19 +699,32 @@ private struct OpenUIEntityRow: View {
 
   private var small: CGFloat { fontSize * 0.82 }
 
+  /// 모델이 이름을 적지 않은 사령관 카드도 명부의 이름·소속·몽글로 그린다.
+  private var commodore: OpenUICommodorePreview? {
+    guard entity.target == .commodore, let id = entity.raw.split(separator: ":").last else { return nil }
+    return interaction.ports.resolveCommodore?(String(id))
+  }
+
   var body: some View {
     let kind = labels.targetLabel(entity.target)
+    let commodore = commodore
+    let title = entity.title ?? commodore?.title ?? kind
+    let subtitle = entity.subtitle ?? commodore.flatMap { $0.subtitle.isEmpty ? nil : $0.subtitle }
     if !OpenUIBlockController.canOpen(entity.raw, ports: interaction.ports) {
-      OpenUIInertLabel(title: entity.title ?? kind, subtitle: entity.subtitle, labels: labels, fontSize: fontSize)
+      OpenUIInertLabel(title: title, subtitle: subtitle, labels: labels, fontSize: fontSize)
     } else {
       Button {
         controller.activate(.open(entity.raw), key: key, isFinal: interaction.isFinal, ports: interaction.ports) { openURL($0) }
       } label: {
         HStack(spacing: 8) {
-          Image(systemName: OpenUIStyle.symbol(entity.target)).foregroundStyle(.secondary)
+          if let commodore {
+            MongleAvatarView(input: commodore.avatar).accessibilityHidden(true)
+          } else {
+            Image(systemName: OpenUIStyle.symbol(entity.target)).foregroundStyle(.secondary)
+          }
           VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
-              Text(verbatim: entity.title ?? kind).font(.system(size: small, weight: .semibold)).foregroundStyle(.primary)
+              Text(verbatim: title).font(.system(size: small, weight: .semibold)).foregroundStyle(.primary)
               if let badge = entity.badge {
                 Text(verbatim: badge).font(.system(size: small * 0.88, weight: .medium))
                   .foregroundStyle(OpenUIStyle.color(entity.tone))
@@ -719,7 +732,7 @@ private struct OpenUIEntityRow: View {
                   .background(OpenUIStyle.color(entity.tone).opacity(0.14), in: Capsule())
               }
             }
-            Text(verbatim: entity.subtitle ?? kind).font(.system(size: small * 0.92)).foregroundStyle(.secondary)
+            Text(verbatim: subtitle ?? kind).font(.system(size: small * 0.92)).foregroundStyle(.secondary)
           }
           Spacer(minLength: 4)
           HStack(spacing: 3) {
