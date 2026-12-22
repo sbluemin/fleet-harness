@@ -1910,7 +1910,6 @@
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-real-chat-host[data-role="admiral"] .admiral-approval-btn:not(.is-primary):hover:not(:disabled) {
-  border-color: var(--wdc-border);
   background: color-mix(in oklab, var(--wdc-ink-strong) 13%, transparent);
 }
 
