@@ -19,8 +19,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
- * SharedPreferences-backed store for device-only appearance preferences.
- * Strictly stores ONLY `colorMode` and `fontScale` — never `language` or `lightMotion`.
+ * SharedPreferences-backed store for device-local appearance preferences (`colorMode`, `fontScale`)
+ * and the last server-confirmed display language preference (never optimistic edits or `lightMotion`).
  */
 class SharedPreferencesDeviceAppearanceStore(
   private val prefs: SharedPreferences,
@@ -37,10 +37,20 @@ class SharedPreferencesDeviceAppearanceStore(
       .apply()
   }
 
+  override fun loadConfirmedLanguage(): DisplayLanguagePreference? =
+    DisplayLanguagePreference.fromWireValue(prefs.getString(KEY_CONFIRMED_LANGUAGE, null))
+
+  override fun saveConfirmedLanguage(preference: DisplayLanguagePreference) {
+    prefs.edit()
+      .putString(KEY_CONFIRMED_LANGUAGE, preference.wireValue)
+      .apply()
+  }
+
   companion object {
     const val PREFS_NAME = "fleet_native_device_appearance"
     const val KEY_COLOR_MODE = "color_mode"
     const val KEY_FONT_SCALE = "font_scale"
+    const val KEY_CONFIRMED_LANGUAGE = "confirmed_language"
 
     fun create(context: Context): SharedPreferencesDeviceAppearanceStore =
       SharedPreferencesDeviceAppearanceStore(
@@ -91,7 +101,7 @@ class AndroidSystemMotionProbe(
         context.contentResolver,
         Settings.Global.ANIMATOR_DURATION_SCALE,
       )
-      scale == 0f
+      scale <= 0f
     } catch (_: Settings.SettingNotFoundException) {
       !ValueAnimator.areAnimatorsEnabled()
     } catch (_: SecurityException) {

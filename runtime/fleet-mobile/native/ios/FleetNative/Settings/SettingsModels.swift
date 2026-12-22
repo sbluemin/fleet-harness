@@ -39,8 +39,8 @@ struct DeviceAppearanceSnapshot: Equatable, Sendable {
 
 enum SettingsLanguagePreference: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
   case auto
-  case ko
   case en
+  case ko
 }
 
 enum ResolvedSettingsLanguage: String, Equatable, Hashable, Sendable {

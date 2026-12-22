@@ -127,6 +127,12 @@ struct SettingsStrings: Equatable, Sendable {
       : "Avatars that are working or calling for you keep moving smoothly, and the other looping motion rests to save GPU."
   }
 
+  var legacyMotionReadOnlyHint: String {
+    isKorean
+      ? "이전 버전 서버에서는 읽기만 지원해요."
+      : "Older server versions support reading this setting only."
+  }
+
   // MARK: - Status & Errors
 
   var loadFailedFallback: String {
@@ -418,16 +424,16 @@ struct SettingsStrings: Equatable, Sendable {
   var experimentsTitle: String { isKorean ? "실험 기능" : "Experiments" }
   var experimentsOn: String { isKorean ? "켜짐" : "On" }
   var experimentsOff: String { isKorean ? "꺼짐" : "Off" }
-  var experimentsAdmiralTitle: String { isKorean ? "제독 (Admiral)" : "Admiral" }
+  var experimentsIntro: String {
+    isKorean
+      ? "골라서 켜는 시험 기능이에요. 바뀌거나 없어질 수 있어요."
+      : "Optional features that may change or be removed."
+  }
+  var experimentsAdmiralTitle: String { isKorean ? "제독" : "Admiral" }
   var experimentsAdmiralDetail: String {
     isKorean
-      ? "한곳에서 요청을 받아 알맞은 사령관에게 위임하고, 진행 상황과 확인 요청을 모아 챙겨 주는 개인 에이전트를 켜요."
-      : "Enable a personal agent that routes requests to the right Commodore and tracks progress and decisions in one place."
-  }
-  var experimentsAdmiralFootnote: String {
-    isKorean
-      ? "콘솔 전역 실험 설정과 실시간으로 동기화돼요. 켜면 홈과 서랍 최상단에 제독이 나타나요."
-      : "Synced live with Console global experiments. When enabled, Admiral appears at the top of Home and the drawer."
+      ? "사령관과 함께 제독을 켜요. 제독에게 요청을 보내 각 사령관에게 라우팅하고 활동 패널에서 진행과 확인을 모아 볼 수 있으며, 사령관과 직접 대화할 수도 있어요."
+      : "Turns on Admiral alongside your Commodores. Message Admiral to route requests across Commodores and track progress in the activity panel, or message any Commodore directly."
   }
 
   static let experimentsKeywords: [String] = [

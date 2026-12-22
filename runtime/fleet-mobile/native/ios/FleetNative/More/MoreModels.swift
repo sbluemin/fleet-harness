@@ -141,7 +141,8 @@ struct MoreSearchRegistration: Equatable, Sendable {
 }
 
 struct MoreSettingsRegistration: Equatable, Sendable {
-  var requiresFullAccess: Bool = true
+  /// Device appearance and help stay available to monitoring sessions; full-only sections gate themselves.
+  var requiresFullAccess: Bool = false
 }
 
 /// Real core screen registrations. Nil entries are omitted and non-executable everywhere.

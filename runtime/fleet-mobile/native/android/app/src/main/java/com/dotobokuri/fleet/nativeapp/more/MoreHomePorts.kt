@@ -52,6 +52,7 @@ data class MoreArchiveSearchPort(
 data class MoreSettingsPort(
   val openRoot: () -> Unit,
   val sections: List<MoreSettingsSectionEntry> = emptyList(),
+  val requiresFullSession: Boolean = false,
 )
 
 /**
@@ -173,7 +174,7 @@ object MoreHomePortsBridge {
 
     val settingsRootReg = ports.settings?.let { settings ->
       MoreSettingsRootRegistration(
-        requiresFullSession = true,
+        requiresFullSession = settings.requiresFullSession,
         onOpenRoot = settings.openRoot,
       )
     }

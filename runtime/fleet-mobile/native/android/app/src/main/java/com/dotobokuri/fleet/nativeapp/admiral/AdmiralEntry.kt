@@ -40,34 +40,6 @@ internal class AdmiralNavigation(
 internal fun Boolean.word(ko: String, en: String) = if (this) ko else en
 
 @Composable
-internal fun AdmiralSetting(store: AdmiralStore) {
-  val ko = isAppKorean()
-  val state = store.state
-  Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer,
-    contentColor = MaterialTheme.colorScheme.onSurface) {
-    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      AdmiralAvatarView(
-        style = state.style,
-        state = state.status,
-        activity = state.activityStep,
-        attentionTone = state.attentionTone,
-        sizeDp = 42.dp,
-      )
-      Column(Modifier.weight(1f)) {
-        Text(ko.word("제독 · 실험 기능", "Admiral · Experimental"), fontWeight = FontWeight.SemiBold)
-        Text(ko.word("이 콘솔의 사령관에게 일을 맡기고 보고를 한곳에서 받아요.", "Delegate work and review reports across this console."),
-          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (store.settingError) TextButton(onClick = store::refresh) {
-          Text(ko.word("설정을 다시 불러오기", "Reload settings"))
-        }
-      }
-      Switch(checked = store.enabled == true, onCheckedChange = store::toggle,
-        enabled = store.enabled != null && !store.saving && store.session.isValid)
-    }
-  }
-}
-
-@Composable
 internal fun Starlight(tone: String, sizeDp: Dp) {
   val tint = conversationAccent(tone, true).button
   val shade = conversationAccent(tone, false).bubble
