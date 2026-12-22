@@ -42,7 +42,7 @@ import {
   type BridgeSocketMessageEvent,
   type BridgeSocketOpenResult,
 } from "../bridge/connections.js";
-import type { CompanionChatOpenMode, CompanionConnectionDescriptor, CompanionConnectionKind } from "../bridge/companion.js";
+import type { CompanionChatNoticeTarget, CompanionChatOpenMode, CompanionConnectionDescriptor, CompanionConnectionKind } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
   createBridgeSocketByteTransport,
@@ -68,6 +68,7 @@ export interface CompanionChatBootstrapData {
   readonly connectionId: string | null;
   readonly openAsk?: boolean;
   readonly openMode?: CompanionChatOpenMode;
+  readonly notice?: CompanionChatNoticeTarget;
 }
 
 export interface CompanionChatTargetChangedEvent {
@@ -75,6 +76,7 @@ export interface CompanionChatTargetChangedEvent {
   readonly connectionId: string | null;
   readonly openAsk?: boolean;
   readonly openMode?: CompanionChatOpenMode;
+  readonly notice?: CompanionChatNoticeTarget;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -237,6 +239,12 @@ function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
   };
 }
 
+function isNoticeTarget(raw: unknown): raw is CompanionChatNoticeTarget {
+  const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  return (rec.kind === "approval" || rec.kind === "ask" || rec.kind === "review")
+    && typeof rec.id === "string" && typeof rec.seq === "number";
+}
+
 function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   return {
@@ -244,6 +252,7 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
     ...(rec.openAsk === true ? { openAsk: true } : {}),
     ...(rec.openMode === "chat" || rec.openMode === "ask" || rec.openMode === "plan" ? { openMode: rec.openMode } : {}),
+    ...(isNoticeTarget(rec.notice) ? { notice: rec.notice } : {}),
   };
 }
 
@@ -935,11 +944,12 @@ export function mountDesktopCompanionChat(
   const mountFn = options.mountCompanionChat ?? defaultMountCompanionChat;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
-  const toTarget = ({ open, connectionId, openAsk, openMode }: CompanionChatTargetChangedEvent) => ({
+  const toTarget = ({ open, connectionId, openAsk, openMode, notice }: CompanionChatTargetChangedEvent) => ({
     open,
     connectionId: slotsHandle.isAllowedConnectionId(connectionId) ? connectionId : currentHomeConnectionId,
     ...(openAsk ? { openAsk } : {}),
     ...(openMode ? { openMode } : {}),
+    ...(notice && slotsHandle.isAllowedConnectionId(connectionId) ? { notice } : {}),
   });
 
   const handle = mountFn(rootEl, slotsHandle.slots, {

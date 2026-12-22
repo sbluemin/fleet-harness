@@ -528,14 +528,14 @@ describe("companion controller: default off, overlay visibility, click-through, 
     chat.win.setBounds({ ...chatBounds, width: 530, height: 485 });
     chat.emit("resized");
     // In-flight re-selection BEFORE did-finish-load updates authoritative state and re-emits on did-finish-load.
-    controller.openChat({ anchor: { x: 200, y: 200 }, openMode: "ask" });
+    controller.openChat({ anchor: { x: 200, y: 200 }, openMode: "ask", notice: { kind: "ask", id: "branch:ask" } });
     expect(chats).toHaveLength(1);
     expect(chat.getBounds()).toMatchObject({ width: 530, height: 485 });
     chat.webContents.sent.length = 0;
     chat.webContents.emit("did-finish-load");
 
     const targetPush = chat.webContents.sent.find((m) => m.envelope.topic === "companion.chatTargetChanged");
-    expect(targetPush?.envelope.payload).toEqual({ open: true, connectionId: "home", openAsk: true, openMode: "ask" });
+    expect(targetPush?.envelope.payload).toEqual({ open: true, connectionId: "home", openAsk: true, openMode: "ask", notice: { kind: "ask", id: "branch:ask", seq: 1 } });
 
     // Closing chat blurs + hides chat window (returning input to underlying app) and resets overlay passthrough.
     controller.setPointerPassthrough(false);
@@ -549,6 +549,8 @@ describe("companion controller: default off, overlay visibility, click-through, 
     // Switching to another app closes the chat without yielding focus again.
     controller.openChat({ anchor: { x: 300, y: 300 } });
     expect(chat.win.isVisible()).toBe(true);
+    expect(chat.webContents.sent.findLast((m) => m.envelope.topic === "companion.chatTargetChanged")?.envelope.payload)
+      .toEqual({ open: true, connectionId: "home" });
     chat.emit("blur");
     expect(chat.win.isVisible()).toBe(false);
     expect(chat.blurCalls).toHaveBeenCalledTimes(1);
@@ -573,6 +575,8 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(validate(ask)).toEqual(ask);
     expect(validate({ ...ask, connectionId: "../rogue" })).toBeNull();
     expect(validate({ ...ask, openMode: "objectives" })).toBeNull();
+    expect(validate({ ...ask, notice: { kind: "ask", id: "branch:ask" } })).toMatchObject({ notice: { kind: "ask", id: "branch:ask" } });
+    expect(validate({ ...ask, notice: { kind: "ask", id: "<script>" } })).toBeNull();
     expect(validate({ ...ask, anchor: { x: "1", y: 2 } })).toBeNull();
 
     bridge.dispose();

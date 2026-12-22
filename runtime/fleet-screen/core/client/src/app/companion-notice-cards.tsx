@@ -1,0 +1,237 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  APPROVAL_CHANNEL,
+  APPROVAL_LIST_ROUTE,
+  type ApprovalSnapshot,
+} from "@fleet-console/protocol/foundation/approval/contract";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { ChevronGlyph } from "@fleet-console/ui/react";
+
+import type { AdmiralDirectAsks } from "../../../../features/admiral/client/admiral-decision-dock.js";
+import type { AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
+import {
+  commodoreListLoaded,
+  readCommodoreList,
+  subscribeCommodoreList,
+  useCommodoreList,
+  useCommodoreListFailed,
+} from "../../../../features/commodore/client/commodore-list.js";
+import {
+  answerCommodoreAsk,
+  commodoreRevision,
+  loadCommodore,
+  openAsks,
+  readCommodore,
+  subscribeCommodore,
+  useCommodoreEnabled,
+  useCommodoreExperimentKnown,
+} from "../../../../features/commodore/client/commodore-state.js";
+import { ApprovalCardFrame } from "../../../../features/execution/client/approval/cards.js";
+import { ApprovalCard } from "../../../../features/execution/client/approval/panel.js";
+import type { ApprovalItem } from "../../../../features/execution/client/approval/store.js";
+import { livePersonHolds } from "../../../../features/objectives/client/board-commodore.js";
+import { HandedFollowupCard } from "../../../../features/objectives/client/handed-followups.js";
+import { HandedInboxDetail } from "../../../../features/objectives/client/handed-inbox.js";
+import { isObjectiveBoardSettled, loadBoard, objectivesApi, useAllObjectives } from "../../../../features/objectives/client/objectives-state.js";
+import { requestServer } from "../runtime/server-bucket.js";
+import type { ServerStore } from "../runtime/server-store.js";
+
+/** 이 채팅이 붙은 서버의 실시간 소식. */
+export interface CompanionChatEvents {
+  subscribe(channel: string, listener: (payload: unknown) => void): () => void;
+  onReconnect(listener: () => void): () => void;
+}
+
+interface Loaded<T> {
+  readonly items: readonly T[];
+  /** 한 번이라도 받았는가. 받기 전의 빈 목록은 '없음'이 아니다. */
+  readonly loaded: boolean;
+}
+
+/** 컴퓨터 사용과 사령관 설명 변경. 곧 끝나는 것부터 보인다. */
+export function useCompanionApprovals(server: ServerStore, events: CompanionChatEvents): Loaded<ApprovalItem> & { readonly answered: (id: string) => void } {
+  const [state, setState] = useState<Loaded<ApprovalItem>>({ items: [], loaded: false });
+  useEffect(() => {
+    let generation = 0;
+    const apply = (payload: unknown): void => {
+      const requests = (payload as Partial<ApprovalSnapshot> | null)?.requests;
+      if (!Array.isArray(requests)) return;
+      const items = requests.filter((item) => item.status === "pending")
+        .map((item): ApprovalItem => ({ ...item, payload: item.payload as ApprovalItem["payload"] ?? {} }))
+        .sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) || a.createdAt - b.createdAt);
+      setState({ items, loaded: true });
+    };
+    const read = async (): Promise<void> => {
+      const current = ++generation;
+      try {
+        const response = await requestServer(`/api/v1/${APPROVAL_LIST_ROUTE}`, {
+          method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+        }, server);
+        const payload: unknown = response.ok ? await response.json() : null;
+        // 읽는 사이 온 소식이 더 새롭다.
+        if (current === generation) apply(payload);
+      } catch {
+        // 다음 소식이나 다시 연결될 때 받는다.
+      }
+    };
+    const offs = [
+      events.subscribe(APPROVAL_CHANNEL, (payload) => { generation += 1; apply(payload); }),
+      events.onReconnect(() => void read()),
+    ];
+    void read();
+    return () => {
+      generation += 1;
+      for (const off of offs) off();
+    };
+  }, [events, server]);
+  return {
+    ...state,
+    answered: (id) => setState((current) => ({ ...current, items: current.items.filter((item) => item.id !== id) })),
+  };
+}
+
+function useCommodoreIds(): { readonly key: string; readonly loaded: boolean } {
+  const key = useCommodoreList().map((row) => row.commodoreId).join("\n");
+  const loaded = useSyncExternalStore(subscribeCommodoreList, () => commodoreListLoaded(), () => false);
+  // 읽지 못한 목록은 비어 보여도 '없음'이 아니다.
+  const failed = useCommodoreListFailed();
+  return { key, loaded: loaded && !failed };
+}
+
+const idsOf = (key: string): readonly string[] => key ? key.split("\n") : [];
+
+/** 사람이 직접 시킨 일의 질문. 제독이 맡긴 일의 질문과 겹치는 것은 답하는 자리가 하나로 합친다. */
+export function useCompanionDirectAsks(): AdmiralDirectAsks {
+  const { key, loaded: listLoaded } = useCommodoreIds();
+  const enabled = useCommodoreEnabled();
+  const known = useCommodoreExperimentKnown();
+  const revision = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
+  const objectives = useAllObjectives();
+  useEffect(() => {
+    if (enabled) for (const id of idsOf(key)) void loadCommodore(id).catch(() => undefined);
+  }, [enabled, key]);
+  return useMemo(() => {
+    const ids = idsOf(key);
+    const rows = new Map(readCommodoreList().map((row) => [row.commodoreId, row]));
+    return {
+      loaded: listLoaded && known && (!enabled || ids.every((id) => readCommodore(id).view)),
+      items: ids.flatMap((commodoreId) => openAsks(commodoreId).map((ask) => ({
+        commodoreId,
+        commodoreAlias: rows.get(commodoreId)?.alias || rows.get(commodoreId)?.label || commodoreId.slice(0, 8),
+        objectiveTitle: objectives.find((objective) => objective.id === ask.objectiveId)?.title ?? null,
+        ask,
+        answer: (answers) => answerCommodoreAsk(commodoreId, ask.id, answers),
+      }))),
+    };
+    // `revision`이 사령관 저장소의 변화를 알린다.
+  }, [enabled, key, known, listLoaded, objectives, revision]);
+}
+
+/** 사람에게 넘어온 목표. 오래 기다린 것부터 보인다. */
+export function useCompanionReviews(): Loaded<Objective> {
+  const { key, loaded: listLoaded } = useCommodoreIds();
+  const objectives = useAllObjectives();
+  useEffect(() => {
+    const api = objectivesApi();
+    if (api) for (const id of idsOf(key)) void loadBoard(api, id).catch(() => undefined);
+  }, [key]);
+  return useMemo(() => {
+    const at = (objective: Objective): number => livePersonHolds(objective)[0]!.at;
+    return {
+      loaded: listLoaded && idsOf(key).every((id) => isObjectiveBoardSettled(id)),
+      items: objectives.filter((objective) => livePersonHolds(objective).length > 0).sort((a, b) => at(a) - at(b)),
+    };
+  }, [key, listLoaded, objectives]);
+}
+
+const TEXT = {
+  ko: { title: "확인할 일", fold: "접기", unfold: "펼치기", review: "검토 대기", from: (name: string) => `사령관 ${name}`, reason: "넘긴 이유", open: "콘솔에서 자세히", openHint: "콘솔이 열리면 컴패니언은 닫혀요." },
+  en: { title: "Waiting for you", fold: "Collapse", unfold: "Expand", review: "Review", from: (name: string) => `Commodore ${name}`, reason: "Why it's yours", open: "See details in Console", openHint: "Opening Console closes the companion." },
+} as const;
+
+export interface CompanionCardFocus {
+  /** 승인 요청 id나 목표 id. */
+  readonly id: string;
+  readonly nonce: number;
+}
+
+/** 제독 이름과 대화 사이의 승인·검토 카드. 자리를 따로 가져 서로 가리지 않는다. */
+export function CompanionNoticeCards({ approvals, onApprovalAnswered, reviews, focus, language, openObjective }: {
+  readonly approvals: readonly ApprovalItem[];
+  readonly onApprovalAnswered: (id: string) => void;
+  readonly reviews: readonly Objective[];
+  readonly focus: CompanionCardFocus | null;
+  readonly language: AdmiralLanguage;
+  readonly openObjective: (objective: Objective) => void;
+}) {
+  const text = TEXT[language === "ko" ? "ko" : "en"];
+  const rows = useCommodoreList();
+  const [folded, setFolded] = useState(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const applied = useRef(0);
+  const count = approvals.length + reviews.length;
+
+  useEffect(() => {
+    if (!focus || focus.nonce === applied.current) return;
+    if (folded) {
+      setFolded(false);
+      return;
+    }
+    const card = [...listRef.current?.children ?? []].find((node) => (node as HTMLElement).dataset.noticeId === focus.id);
+    if (!(card instanceof HTMLElement)) return;
+    applied.current = focus.nonce;
+    card.scrollIntoView?.({ block: "nearest" });
+    card.focus({ preventScroll: true });
+  }, [focus, folded]);
+
+  if (count === 0) return null;
+  return (
+    <section className="companion-notice-cards" aria-label={text.title} data-folded={folded ? "" : undefined}>
+      <button
+        type="button"
+        className="companion-notice-cards-head"
+        aria-expanded={!folded}
+        aria-label={`${text.title} ${count} — ${folded ? text.unfold : text.fold}`}
+        onClick={() => setFolded((value) => !value)}
+      >
+        <span>{text.title}</span>
+        <span className="companion-notice-cards-count">{count}</span>
+        <ChevronGlyph direction={folded ? "down" : "up"} />
+      </button>
+      <div ref={listRef} className="companion-notice-cards-list" hidden={folded}>
+        {approvals.map((item) => (
+          <div key={item.id} data-notice-id={item.id} tabIndex={-1}>
+            <ApprovalCard item={item} onAnswered={() => onApprovalAnswered(item.id)} />
+          </div>
+        ))}
+        {reviews.map((objective) => {
+          const row = rows.find((candidate) => candidate.commodoreId === objective.commodoreId);
+          return (
+            <div key={objective.id} data-notice-id={objective.id} tabIndex={-1}>
+              <ApprovalCardFrame
+                titleId={`companion-review-${objective.id}`}
+                glyph="!"
+                title={objective.title}
+                from={text.from(row?.alias || row?.label || objective.commodoreId.slice(0, 8))}
+                life={<span className="approval-card-life">{text.review}</span>}
+              >
+                {livePersonHolds(objective).map((hold) => (
+                  <div key={hold.target} className="companion-review-hold">
+                    {hold.reason ? <p className="approval-lead">{`${text.reason}: ${hold.reason}`}</p> : null}
+                    {hold.target === "followup"
+                      ? <HandedFollowupCard objectiveId={objective.id} language={language} inline hideReason />
+                      : <HandedInboxDetail objectiveId={objective.id} kind={hold.target} language={language} />}
+                  </div>
+                ))}
+                <p className="companion-review-open">
+                  <button type="button" className="group-chat-link" onClick={() => openObjective(objective)}>{text.open}</button>
+                  <span>{text.openHint}</span>
+                </p>
+              </ApprovalCardFrame>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

@@ -142,6 +142,17 @@ export interface CompanionChatTarget {
   readonly connectionId: string | null;
   readonly openAsk?: boolean;
   readonly openMode?: CompanionChatOpenMode;
+  readonly notice?: CompanionChatNoticeTarget;
+}
+
+/** 바탕화면 목록이나 배지에서 고른 소식. 같은 대상을 다시 알려도 `seq`가 같으면 화면은 한 번만 옮겨 간다. */
+export interface CompanionChatNoticeTarget extends CompanionChatNoticeInput {
+  readonly seq: number;
+}
+
+export interface CompanionChatNoticeInput {
+  readonly kind: "approval" | "ask" | "review";
+  readonly id: string;
 }
 
 export interface CompanionOpenChatInput {
@@ -151,6 +162,7 @@ export interface CompanionOpenChatInput {
   readonly openAsk?: boolean;
   /** 배지나 메뉴로 무엇을 열지 골랐을 때만 온다. 제독의 몸을 누르면 없다. */
   readonly openMode?: CompanionChatOpenMode;
+  readonly notice?: CompanionChatNoticeInput;
 }
 
 /** 메인 창에서 사령관·목표 대신 세울 화면. `section`은 모델 페이지에만 적용한다. */
@@ -236,6 +248,7 @@ export interface CompanionChatBootstrapData {
   readonly connectionId: string | null;
   readonly openAsk?: boolean;
   readonly openMode?: CompanionChatOpenMode;
+  readonly notice?: CompanionChatNoticeTarget;
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -346,6 +359,15 @@ function validateAnchor(raw: unknown): CompanionAnchor | null {
   return { x: Math.round(x), y: Math.round(y), ...(actorSize !== undefined ? { actorSize } : {}) };
 }
 
+const NOTICE_ID = /^[\w:.-]{1,200}$/u;
+
+function validateChatNotice(raw: unknown): CompanionChatNoticeInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const { kind, id } = raw;
+  if (kind !== "approval" && kind !== "ask" && kind !== "review") return null;
+  return typeof id === "string" && NOTICE_ID.test(id) ? { kind, id } : null;
+}
+
 function validateOpenChatArgs(raw: unknown): CompanionOpenChatInput | null {
   if (!isPlainRecord(raw)) return null;
   const { connectionId, openAsk, openMode } = raw;
@@ -354,9 +376,12 @@ function validateOpenChatArgs(raw: unknown): CompanionOpenChatInput | null {
   if (openMode !== undefined && openMode !== "chat" && openMode !== "ask" && openMode !== "plan") return null;
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
   if (anchor === null) return null;
+  const notice = raw.notice === undefined ? undefined : validateChatNotice(raw.notice);
+  if (notice === null) return null;
   return {
     ...(connectionId !== undefined ? { connectionId } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
+    ...(notice !== undefined ? { notice } : {}),
     ...(openAsk !== undefined ? { openAsk } : {}),
     ...(openMode !== undefined ? { openMode } : {}),
   };

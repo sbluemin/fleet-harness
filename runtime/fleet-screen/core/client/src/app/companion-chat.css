@@ -232,3 +232,80 @@
   min-width: 0;
   min-height: 0;
 }
+
+/* 승인·검토 카드는 제독 이름과 대화 사이에 자리를 따로 가진다. 대화가 그만큼 아래에서 시작해 서로 가리지 않는다. */
+.companion-admiral .conversation-body:has(> .companion-notice-cards) {
+  display: flex;
+  flex-direction: column;
+}
+
+.companion-notice-cards {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(var(--conversation-overlay-top, 0px) + 46%);
+  padding: var(--conversation-overlay-top, 0px) var(--space-3) var(--space-1);
+  box-sizing: border-box;
+}
+
+.companion-notice-cards ~ .admiral-conversation-shell {
+  --conversation-overlay-top: 0px;
+  flex: 1 1 0;
+  height: auto;
+}
+
+.companion-notice-cards-head {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 3px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.companion-notice-cards-head:hover { background: var(--wash-hover); color: var(--text-primary); }
+.companion-notice-cards-head:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.companion-notice-cards-count { font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
+
+.companion-notice-cards-list {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.companion-notice-cards-list[hidden] { display: none; }
+
+.companion-notice-cards-list > * {
+  flex: none;
+  outline: none;
+  border-radius: var(--radius-lg);
+}
+
+.companion-notice-cards-list > :focus { box-shadow: inset 0 0 0 1px var(--warn); }
+
+.companion-review-hold { display: grid; gap: var(--space-1); }
+
+.companion-review-open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+}
+
+@media (forced-colors: active) {
+  .companion-notice-cards-list > :focus { outline: 2px solid Highlight; outline-offset: -2px; }
+}

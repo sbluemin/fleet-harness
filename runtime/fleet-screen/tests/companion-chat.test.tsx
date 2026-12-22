@@ -573,6 +573,138 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(picked()).toEqual([false, false]);
   });
 
+  it("gathers approvals and questions from the Admiral and the Commodores, and answers each where it was asked", async () => {
+    const makeAsk = (id: string) => ({
+      id, at: 1, reason: "Review", objectiveId: null,
+      questions: [{ id: "choice", text: `Proceed ${id}?`, multiSelect: true, options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] }],
+    }) as unknown as CommodoreAsk;
+    const answered: Array<readonly [string, unknown]> = [];
+    let delegated = ["shared"];
+    let own = ["shared", "own"];
+    let answerFails = false;
+    let viewGate: Promise<void> = Promise.resolve();
+    let approvals = [{
+      id: "computer", type: "computer.use", status: "pending", createdAt: 1, expiresAt: Date.now() + 200_000, payload: { objectiveId: "obj" },
+    }];
+    const admiralState = () => ({
+      enabled: true, star: { state: "working", activeTasks: 1, attentionCount: delegated.length },
+      run: { phase: "idle", totals: {} }, routines: [], activity: [], commodores: [],
+      tasks: [{
+        id: "task", title: "Review report", emoji: "📋", description: "", status: "active",
+        createdAt: Date.now(), updatedAt: Date.now(), delegationIds: ["branch"], sourceMessageSeqs: [],
+      }],
+      delegations: [{
+        id: "branch", taskId: "task", commodoreId: COMMODORE_B, commodoreAlias: "Beta", request: "Report",
+        status: "working", objectives: [], openAsks: delegated.map(makeAsk),
+      }],
+    });
+    const view = () => makeCommodoreView(COMMODORE_B, "Beta", THEATER_B, own.map(makeAsk));
+    const remote = createFakeServerConnection({
+      id: "lab", kind: "remote", label: "Lab", status: "open", access: "full",
+      onRequest: async (path, init) => {
+        const body = () => JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true, commodore: true } }));
+        if (path === "/api/v1/admiral/state") return jsonResponse(admiralState());
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/approvals/list") return jsonResponse({ requests: approvals });
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [], launch: { available: true } });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [
+          { commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] },
+        ] });
+        if (path === "/api/v1/commodore/state") {
+          await viewGate;
+          return jsonResponse(view());
+        }
+        if (path === "/api/v1/approvals/answer") {
+          answered.push([path, body()]);
+          approvals = [];
+          return jsonResponse({ ok: true });
+        }
+        if (path === "/api/v1/admiral/answer-ask" || path === "/api/v1/commodore/ask/answer") {
+          if (answerFails) return jsonResponse({ error: "server_busy" }, 503);
+          answered.push([path, body()]);
+          const { askId } = body();
+          delegated = delegated.filter((id) => id !== askId);
+          own = own.filter((id) => id !== askId);
+          return jsonResponse(path.includes("admiral") ? admiralState() : view());
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const home = createCompanionFixture({ admiral: true });
+    const { slots } = createFakeScreenSlots({ connections: [home.connection, remote], home: home.connection, preferred: "home" });
+    const onLab = { open: true, connectionId: "lab" } as const;
+    const ownNotice = { ...onLab, notice: { kind: "ask", id: `${COMMODORE_B}:own`, seq: 1 } } as const;
+    act(() => {
+      handle = mountCompanionChat(root, slots, { initialTarget: ownNotice, onClose: vi.fn(), onOpenMainWindow: vi.fn() });
+    });
+    const shownAsk = () => root.querySelector('[data-testid="admiral-decision-card"]')?.getAttribute("data-admiral-ask-id") ?? null;
+    const waitForAsk = (id: string) => vi.waitFor(async () => {
+      await flushUi(20);
+      expect(shownAsk()).toBe(id);
+    });
+    const click = (selector: string) => act(() => { root.querySelector<HTMLElement>(selector)!.click(); });
+    const picked = () => [...root.querySelectorAll(".group-card-choice")].map((row) => row.classList.contains("is-on"));
+    const send = async () => {
+      click(".group-card-send:not(.is-quiet)");
+      await flushUi();
+    };
+
+    // The chosen question opens. The one on both sides is counted once.
+    await waitForAsk("own");
+    expect(root.querySelector(".commodore-decision-nav")?.textContent).toContain("2/2");
+    click(".group-card-choice");
+
+    // Hearing about the same target again does not pull the person back to it.
+    click(".commodore-decision-nav button");
+    await waitForAsk("shared");
+    act(() => handle!.setTarget(ownNotice));
+    await flushUi();
+    expect(shownAsk()).toBe("shared");
+
+    // Reopening before the Commodore's questions arrive keeps the unsent answer.
+    let release = () => {};
+    viewGate = new Promise((resolve) => { release = resolve; });
+    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    await flushUi();
+    act(() => handle!.setTarget({ ...ownNotice, notice: { ...ownNotice.notice, seq: 2 } }));
+    await flushUi();
+    release();
+    await waitForAsk("own");
+    expect(picked()).toEqual([true, false]);
+
+    // So does an answer that could not be sent.
+    answerFails = true;
+    await send();
+    expect(picked()).toEqual([true, false]);
+    answerFails = false;
+    await send();
+    act(() => handle!.setTarget({ ...onLab, notice: { kind: "ask", id: "branch:shared", seq: 3 } }));
+    await waitForAsk("shared");
+    click(".group-card-choice");
+    await send();
+    const answers = [{ questionId: "choice", selectedOptionIds: ["yes"], text: "" }];
+    expect(answered).toEqual([
+      ["/api/v1/commodore/ask/answer", expect.objectContaining({ commodoreId: COMMODORE_B, askId: "own", answers })],
+      ["/api/v1/admiral/answer-ask", { delegationId: "branch", askId: "shared", answers }],
+    ]);
+    expect(home.requestedPaths.some(({ path }) => path.includes("answer"))).toBe(false);
+
+    // The Commodore's own list hears about it later. Until then the question must not come back.
+    expect(root.querySelector('[data-testid="admiral-decision-toggle"]')).toBeNull();
+    act(() => remote.emitEvent("commodore", JSON.stringify({ op: "state", commodoreId: COMMODORE_B, theaterIds: [THEATER_B], change: "asks", state: view().state })));
+    await flushUi();
+
+    // A notice finished elsewhere shows what is still waiting instead of an empty card.
+    act(() => handle!.setTarget({ ...onLab, notice: { kind: "ask", id: "branch:shared", seq: 4 } }));
+    await flushUi();
+    expect((document.activeElement as HTMLElement | null)?.dataset.noticeId).toBe("computer");
+    click(".approval-btn:not(.is-primary)");
+    await flushUi();
+    expect(answered.at(-1)).toEqual(["/api/v1/approvals/answer", { id: "computer", decision: "declined" }]);
+    expect(root.querySelector(".companion-notice-cards")).toBeNull();
+  });
+
   it("binds and releases a write-free ScreenStorage even when slots.shell.storage is null", async () => {
     const fixture = createCompanionFixture();
     const { slots } = createFakeScreenSlots({

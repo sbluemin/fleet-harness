@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { buildAdmiralAvatarHeaderConfig } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
-import { collectAdmiralAskItems } from "../../../../features/admiral/client/admiral-decision-dock.js";
+import { collectAdmiralAskItems, directAskDelegationId } from "../../../../features/admiral/client/admiral-decision-dock.js";
 import {
   AdmiralNavigationContext,
   type AdmiralNavigationOverrides,
@@ -15,6 +15,7 @@ import {
   focusAdmiralAsk,
   loadAdmiralState,
   openAdmiralConversation,
+  openAdmiralDelegationInRail,
   useAdmiralSnapshot,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
@@ -24,6 +25,15 @@ import { ContextRailHost } from "../../../../features/workspace/client/conversat
 import { ConversationAvatarHeader } from "../../../../features/workspace/client/conversation/conversation-avatar-header.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import type { ContextRailScope } from "../../../../features/workspace/shared/context-rail.js";
+import type { ServerStore } from "../runtime/server-store.js";
+import {
+  CompanionNoticeCards,
+  useCompanionApprovals,
+  useCompanionDirectAsks,
+  useCompanionReviews,
+  type CompanionCardFocus,
+  type CompanionChatEvents,
+} from "./companion-notice-cards.js";
 import "../../../../features/admiral/client/admiral.css";
 
 const ADMIRAL_RAIL_SCOPE: ContextRailScope = {
@@ -31,6 +41,15 @@ const ADMIRAL_RAIL_SCOPE: ContextRailScope = {
   surfaceId: ADMIRAL_SURFACE_ID,
   params: {},
 };
+
+/** 소식을 끝내 받지 못하면 더 기다리지 않는다. 늦게 와도 쓰던 글에서 끌고 가지 않게 한다. */
+const NOTICE_WAIT_MS = 8_000;
+
+/** 바탕화면에서 고른 소식. id는 승인 요청·맡기기, `맡은 곳:질문`, 목표나 끝내지 못한 위임을 가리킨다. */
+export interface CompanionChatNotice {
+  readonly kind: "approval" | "ask" | "review";
+  readonly id: string;
+}
 
 export interface CompanionAdmiralChatProps {
   readonly language: AdmiralLanguage;
@@ -40,6 +59,11 @@ export interface CompanionAdmiralChatProps {
   readonly planNonce: number;
   /** 알림이나 배지로 대화를 열 때마다 바뀐다. 입안 무대가 떠 있으면 대화로 돌아온다. */
   readonly leaveStageNonce: number;
+  /** 아직 보여 주지 않은 소식. 보여 주면 `onNoticeShown`으로 비운다. */
+  readonly notice: CompanionChatNotice | null;
+  readonly onNoticeShown: () => void;
+  readonly server: ServerStore;
+  readonly events: CompanionChatEvents;
 }
 
 function CompanionAdmiralStageContent({
@@ -49,6 +73,10 @@ function CompanionAdmiralStageContent({
   askNonce,
   planNonce,
   leaveStageNonce,
+  notice,
+  onNoticeShown,
+  server,
+  events,
 }: CompanionAdmiralChatProps & { readonly enabled: boolean }) {
   const snap = useAdmiralSnapshot();
   const settings = useGlobalSettingsStore();
@@ -72,6 +100,75 @@ function CompanionAdmiralStageContent({
     focusAdmiralAsk(first.delegation.id, first.ask.id);
   }, [askNonce, branches, enabled]);
 
+  const { answered, ...approvals } = useCompanionApprovals(server, events);
+  const directAsks = useCompanionDirectAsks();
+  const reviews = useCompanionReviews();
+  const [cardFocus, setCardFocus] = useState<CompanionCardFocus | null>(null);
+  const showCard = useCallback((id: string) => setCardFocus((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 })), []);
+
+  /** 고른 소식을 보여 줬으면 true. 아직 받지 못했거나 그사이 끝났으면 false. */
+  const show = ({ kind, id }: CompanionChatNotice): boolean => {
+    if (kind === "ask") {
+      const askId = id.slice(id.indexOf(":") + 1);
+      const delegated = collectAdmiralAskItems(branches ?? []).find((item) => item.ask.id === askId);
+      const direct = directAsks.items.find((item) => item.ask.id === askId);
+      if (delegated) focusAdmiralAsk(delegated.delegation.id, askId);
+      else if (direct) focusAdmiralAsk(directAskDelegationId(direct.commodoreId), askId);
+      return Boolean(delegated ?? direct);
+    }
+    if (kind === "approval") {
+      if (approvals.items.some((item) => item.id === id)) {
+        showCard(id);
+        return true;
+      }
+      const launch = document.querySelector<HTMLElement>(`[data-testid="admiral-approval-card-${CSS.escape(id)}"]`);
+      if (!launch) return false;
+      launch.tabIndex = -1;
+      launch.scrollIntoView?.({ block: "nearest" });
+      launch.focus({ preventScroll: true });
+      return true;
+    }
+    if (reviews.items.some((item) => item.id === id)) {
+      showCard(id);
+      return true;
+    }
+    if (!branches?.some((item) => item.id === id)) return false;
+    openAdmiralDelegationInRail(id);
+    return true;
+  };
+  const allLoaded = Boolean(branches) && approvals.loaded && directAsks.loaded && reviews.loaded;
+  useEffect(() => {
+    // 제독 상태를 받기 전에는 질문이 어느 쪽 것인지 정해지지 않는다.
+    if (!enabled || !notice || !branches) return undefined;
+    closeAdmiralRailDrawer();
+    if (show(notice)) {
+      onNoticeShown();
+      return undefined;
+    }
+    if (!allLoaded) {
+      const timer = setTimeout(onNoticeShown, NOTICE_WAIT_MS);
+      return () => clearTimeout(timer);
+    }
+    // 다른 곳에서 끝난 소식이다. 남은 것이 있으면 그다음 것을 보여 준다.
+    const approval = approvals.items[0]?.id ?? snap.state?.approvals?.[0]?.id;
+    const ask = collectAdmiralAskItems(branches)[0]?.ask.id ?? directAsks.items[0]?.ask.id;
+    const review = reviews.items[0]?.id;
+    if (approval) show({ kind: "approval", id: approval });
+    else if (ask) show({ kind: "ask", id: `:${ask}` });
+    else if (review) show({ kind: "review", id: review });
+    onNoticeShown();
+    return undefined;
+  });
+
+  const [planStage, setPlanStage] = useState(false);
+  const stageNavigation = useMemo(() => ({
+    ...navigation,
+    onPlanStage: (shown: boolean) => {
+      setPlanStage(shown);
+      navigation.onPlanStage?.(shown);
+    },
+  }), [navigation]);
+
   const planned = useRef(0);
   const ready = enabled && snap.installed;
   useEffect(() => {
@@ -89,7 +186,7 @@ function CompanionAdmiralStageContent({
   const title = t("admiral.name");
 
   return (
-    <AdmiralNavigationContext.Provider value={navigation}>
+    <AdmiralNavigationContext.Provider value={stageNavigation}>
       <div
         className={`companion-chat-body conversation-column companion-admiral${avatarHeaderConfig ? " has-avatar-header" : ""}${drawerOpen ? " is-drawer-open" : ""}`}
       >
@@ -113,8 +210,20 @@ function CompanionAdmiralStageContent({
         >
           <div className="conversation-body is-surface">
             {enabled && snap.installed ? (
-              // 새로 그리면 출항 연출까지 함께 걷힌다. 쓰던 글과 하던 입안은 이 화면 밖에 있다.
-              <AdmiralConversationBody key={leaveStageNonce} quickAnswersWhenExpanded language={language} />
+              <>
+                {planStage ? null : (
+                  <CompanionNoticeCards
+                    approvals={approvals.items}
+                    onApprovalAnswered={answered}
+                    reviews={reviews.items}
+                    focus={cardFocus}
+                    language={language}
+                    openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
+                  />
+                )}
+                {/* 새로 그리면 출항 연출까지 함께 걷힌다. 쓰던 글과 하던 입안은 이 화면 밖에 있다. */}
+                <AdmiralConversationBody key={leaveStageNonce} quickAnswersWhenExpanded language={language} directAsks={directAsks} />
+              </>
             ) : (
               <p className="companion-chat-empty" role="status">
                 {settings.loadStatus === "pending"

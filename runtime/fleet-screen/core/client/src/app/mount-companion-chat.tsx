@@ -30,7 +30,7 @@ import { installTaskforces } from "../../../../features/commodore/client/taskfor
 import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { installAdmiralState, leaveAdmiralPlanStage, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
-import { CompanionAdmiralChat } from "./companion-admiral.js";
+import { CompanionAdmiralChat, type CompanionChatNotice } from "./companion-admiral.js";
 import { COMMODORE_SURFACE_ID, connectCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
 import { OPEN_MODELS_PAGE_EVENT } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import {
@@ -100,6 +100,7 @@ import {
   openConversationSurface,
   subscribeConversationSurface,
 } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import type { CompanionChatEvents } from "./companion-notice-cards.js";
 import { setDeviceLocale, useConsoleLocale } from "../i18n/index.js";
 import { UnifiedMediaViewerHost } from "../chrome/media-viewer/unified-media-viewer.js";
 import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
@@ -138,6 +139,8 @@ export interface CompanionChatTarget {
   readonly openAsk?: boolean;
   /** `chat`·`ask`는 알림이나 배지가 골라, 입안 무대가 떠 있으면 대화로 돌아온다. `plan`은 작전 입안을 고른 채 연다. */
   readonly openMode?: "chat" | "ask" | "plan";
+  /** 바탕화면에서 고른 소식 하나로 바로 간다. 같은 `seq`는 한 번만 따른다. */
+  readonly notice?: CompanionChatNotice & { readonly seq: number };
 }
 
 export interface CompanionChatOptions {
@@ -161,6 +164,8 @@ interface CompanionUiSnapshot {
   readonly connectionId: string | null;
   readonly openAsk: boolean;
   readonly openPlan: boolean;
+  /** 아직 보여 주지 않은 소식. */
+  readonly notice: CompanionChatNotice | null;
   readonly selectionNonce: number;
   readonly leaveStageNonce: number;
   readonly theme: CompanionChatTheme;
@@ -192,6 +197,7 @@ function createCompanionUiStore(theme: CompanionChatTheme, locale: CompanionChat
     connectionId: null,
     openAsk: false,
     openPlan: false,
+    notice: null,
     selectionNonce: 0,
     leaveStageNonce: 0,
     theme,
@@ -199,6 +205,7 @@ function createCompanionUiStore(theme: CompanionChatTheme, locale: CompanionChat
     connection: "connecting",
   };
   let planning = false;
+  let noticeSeq: number | null = null;
   const listeners = new Set<() => void>();
   const update = (patch: Partial<CompanionUiSnapshot>): void => {
     const next = { ...snapshot, ...patch };
@@ -216,10 +223,15 @@ function createCompanionUiStore(theme: CompanionChatTheme, locale: CompanionChat
     planning: () => planning,
     setPlanning(next) { planning = next; },
     setTarget(next) {
+      const notice = next.open ? next.notice : undefined;
+      // 같은 대상을 다시 알린 것이면 이미 보여 준 소식으로 돌아가지 않는다.
+      const repeated = notice !== undefined && notice.seq === noticeSeq;
+      if (notice) noticeSeq = notice.seq;
       update({
         open: next.open,
         connectionId: next.connectionId,
-        openAsk: next.open && next.openAsk === true,
+        openAsk: next.open && !notice && next.openAsk === true,
+        notice: repeated ? snapshot.notice : notice ? { kind: notice.kind, id: notice.id } : null,
         openPlan: next.open && next.openMode === "plan",
         // 같은 대상을 다시 눌러도 질문으로 다시 옮겨 가도록 여는 횟수를 센다.
         selectionNonce: snapshot.selectionNonce + (next.open ? 1 : 0),
@@ -374,9 +386,6 @@ function createCompanionSseHub(
         const status = store.connection.status.get();
         if (status === "open" || status === "reconnecting") {
           openStreamFor(store);
-          if (status === "open") {
-            void refreshCommodoreList(store).catch(() => undefined);
-          }
         } else {
           if (hasOpenedOnce) needsReconnectNotify = true;
           closeStream();
@@ -584,6 +593,8 @@ function CompanionChatApp({
     return true;
   }, [openExternal]);
 
+  const forgetNotice = useCallback(() => uiStore.update({ notice: null }), [uiStore]);
+
   const isTargetActive = activeServer !== null && (!ui.connectionId || activeServer.id === ui.connectionId);
 
   return (
@@ -607,6 +618,9 @@ function CompanionChatApp({
                 askNonce={ui.openAsk ? ui.selectionNonce : 0}
                 planNonce={ui.openPlan ? ui.selectionNonce : 0}
                 leaveStageNonce={ui.leaveStageNonce}
+                notice={ui.notice}
+                onNoticeShown={forgetNotice}
+                events={sseHub}
                 onPlanning={onPlanning}
                 onOpenMainWindow={onOpenMainWindow}
               />
@@ -633,6 +647,9 @@ function CompanionServerBody({
   askNonce,
   planNonce,
   leaveStageNonce,
+  notice,
+  onNoticeShown,
+  events,
   onPlanning,
   onOpenMainWindow,
 }: {
@@ -641,6 +658,9 @@ function CompanionServerBody({
   readonly askNonce: number;
   readonly planNonce: number;
   readonly leaveStageNonce: number;
+  readonly notice: CompanionChatNotice | null;
+  readonly onNoticeShown: () => void;
+  readonly events: CompanionChatEvents;
   readonly onPlanning: (planning: boolean) => void;
   readonly onOpenMainWindow: OpenMainWindow;
 }) {
@@ -694,7 +714,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} leaveStageNonce={leaveStageNonce} navigation={navigation} />;
+  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} leaveStageNonce={leaveStageNonce} notice={notice} onNoticeShown={onNoticeShown} server={store} events={events} navigation={navigation} />;
 }
 
 /**
@@ -818,6 +838,7 @@ export function mountCompanionChat(
     const onStatus = (): void => {
       if (store.connection.status.get() !== "open") return;
       hydrateObjectiveRecordsForStore(store);
+      void refreshCommodoreList(store).catch(() => undefined);
       void ensureDisplaySettingsLoaded().catch(() => undefined);
       void loadGlobalSettings(undefined, store).catch(() => undefined);
     };

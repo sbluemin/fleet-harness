@@ -386,15 +386,15 @@ export function useAdmiralDecisionDock({
     [delegations, directAsks, loaded],
   );
   const items = useMemo(
-    () => allItems.filter((item) => !answeredKeys.includes(item.key)),
+    // 제독에게 답한 질문이 사령관 쪽 목록에서 늦게 빠지는 동안 직접 시킨 일로 다시 보이지 않게 한다.
+    () => allItems.filter((item) => !answeredKeys.some((key) => key === item.key || (item.answerDirectly && key.endsWith(`:${item.ask.id}`)))),
     [allItems, answeredKeys],
   );
 
   // 서버 상태가 질문 제거를 반영하면 로컬 answeredKeys에서 정리해 재질문 시 누락되지 않게 한다.
   useEffect(() => {
     if (answeredKeys.length === 0) return;
-    const liveKeys = new Set(allItems.map((item) => item.key));
-    const stillPresent = answeredKeys.filter((key) => liveKeys.has(key));
+    const stillPresent = answeredKeys.filter((key) => allItems.some((item) => item.key === key || (item.answerDirectly && key.endsWith(`:${item.ask.id}`))));
     if (stillPresent.length !== answeredKeys.length) {
       setAnsweredKeys(stillPresent);
     }

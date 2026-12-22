@@ -563,6 +563,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatAnchor: CompanionAnchor | null = null;
   let chatOpenAsk = false;
   let chatOpenMode: CompanionOpenChatInput["openMode"];
+  let chatNotice: CompanionChatTarget["notice"];
+  let chatNoticeSeq = 0;
   let chatPlanning = false;
   /** 입안 창이 다른 앱 뒤로 갔다. 일반 대화는 포커스를 잃으면 닫히므로 입안 중에만 참이 된다. */
   let chatBehind = false;
@@ -821,6 +823,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     connectionId: chatConnectionId ?? homeConnectionId,
     ...(chatOpenAsk ? { openAsk: true } : {}),
     ...(chatOpenMode !== undefined ? { openMode: chatOpenMode } : {}),
+    ...(chatNotice !== undefined ? { notice: chatNotice } : {}),
   });
 
   const emitStateChanged = (): void => {
@@ -1129,6 +1132,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatAnchor = null;
     chatOpenAsk = false;
     chatOpenMode = undefined;
+    chatNotice = undefined;
     chatPlanning = false;
     chatBehind = false;
     conversationBounds = null;
@@ -1947,6 +1951,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatConnectionId = targetConnectionId;
       chatOpenAsk = input.openAsk === true || input.openMode === "ask";
       chatOpenMode = input.openMode;
+      chatNotice = input.notice && { ...input.notice, seq: ++chatNoticeSeq };
       if (chatPlanning) {
         // 알림이나 다른 서버를 골랐다. 입안은 서버에 남기고 원래 크기의 대화로 돌아간다.
         chatPlanning = false;
@@ -1971,6 +1976,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         // 이미 보인 소식이다. 남겨 두면 대상을 다시 알릴 때 입안에서 나가게 된다.
         chatOpenAsk = false;
         chatOpenMode = undefined;
+        chatNotice = undefined;
         applyChatLayer();
         setChatBounds(computeCompanionPlanningBounds(workAreaAround(current), current, chatAnchor));
         emitStateChanged();
