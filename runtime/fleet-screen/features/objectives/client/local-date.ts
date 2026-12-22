@@ -20,6 +20,13 @@ export function isDueDateOverdue(
   return !done && !!dueDate && dueDate < today;
 }
 
+/** 짧은 마감일 표기(`M/D`). 플로우·공용 상세·시작 화면이 같은 표기를 공유한다. */
+export function formatShortDueDate(iso: string): string {
+  const parts = iso.split("-");
+  if (parts.length !== 3) return iso;
+  return `${Number(parts[1])}/${Number(parts[2])}`;
+}
+
 /** 다음 로컬 자정까지 남은 밀리초. DST(23시간/25시간 날)에서도 로컬 달력 기준으로 정확히 자정을 가리킨다. */
 export function msUntilNextLocalMidnight(now: Date | number = new Date()): number {
   const current = typeof now === "number" ? new Date(now) : now;

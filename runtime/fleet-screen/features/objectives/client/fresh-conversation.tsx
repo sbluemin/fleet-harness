@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
-import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
+import { openCommandBoard, useCommandBoardReturnTarget } from "../../workspace/client/command-board/command-board-store.js";
+import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { CaptionTipHost, CaptionWorldGlyph } from "../../workspace/client/components/caption-actions.js";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 import type { ObjectivesClientDeps } from "./deps.js";
@@ -11,9 +13,8 @@ import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/
 import type { Objective, ObjectiveCriterionProposal, ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { Translate } from "@fleet-console/i18n";
-import { dueShort } from "./date-picker.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
-import { isDueDateOverdue, useLocalTodayIso } from "./local-date.js";
+import { formatShortDueDate, isDueDateOverdue, useLocalTodayIso } from "./local-date.js";
 import { LaunchedText, launchedWords, pickedLaunch, useLaunchRows } from "./launch-control.js";
 import { LinkText } from "./link-text.js";
 import { MissionDockGraph } from "./mission-dock-graph.js";
@@ -235,6 +236,12 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
   const live = useSyncExternalStore(subscribeObjective, () => commanderLive(objectiveId), () => commanderLive(objectiveId));
   const launchRows = useLaunchRows();
   const today = useLocalTodayIso();
+  const surface = useConversationSurface();
+  const commandBoardReturnTarget = useCommandBoardReturnTarget();
+  const showTopBoardReturn = surface !== null
+    && commandBoardReturnTarget?.kind === "surface"
+    && commandBoardReturnTarget.surfaceId === surface.surfaceId
+    && commandBoardReturnTarget.nonce === surface.nonce;
   const [loadState, setLoadState] = useState({ objectiveId, pending: true, failed: false });
   const [attempt, retry] = useState(0);
   const pending = loadState.objectiveId !== objectiveId || loadState.pending;
@@ -265,10 +272,12 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
     );
   }
   const met = objective.criteria.filter((criterion) => !!criterion.met).length;
-  const dueDate = objective.dueDate;
+  const dueDate = !objective.done ? objective.dueDate : null;
   const overdue = isDueDateOverdue(dueDate, !!objective.done, today);
   const dueLabel = dueDate
-    ? t(overdue ? "objectives.overdueDate" : "objectives.dueDate", { date: dueShort(dueDate, language) })
+    ? (overdue
+      ? getCoreT(language)("commandBoard.card.overdue", { date: formatShortDueDate(dueDate) })
+      : formatShortDueDate(dueDate))
     : null;
   const hasCriteriaSection = objective.criteria.length > 0 || objective.criteriaProposals.length > 0;
   const hasMembersSection = !objective.done || objective.members.length > 0;
@@ -290,14 +299,16 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
                   </span>
                 ) : null}
               </div>
-              <button
-                type="button"
-                className="objectives-fresh-board-link"
-                onClick={() => openCommandBoard()}
-              >
-                <span aria-hidden="true">←</span>
-                <span>{t("objectives.fresh.backToBoard")}</span>
-              </button>
+              {showTopBoardReturn ? null : (
+                <button
+                  type="button"
+                  className="objectives-fresh-board-link"
+                  onClick={() => openCommandBoard()}
+                >
+                  <span aria-hidden="true">←</span>
+                  <span>{t("objectives.fresh.backToBoard")}</span>
+                </button>
+              )}
             </div>
             <h2 className="objectives-fresh-title">{objective.title}</h2>
           </header>

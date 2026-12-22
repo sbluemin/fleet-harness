@@ -831,7 +831,7 @@ export function ObjectiveRecordsSideBar({
               <TheaterSectionHeader
                 theater={theater}
                 active={!stageOverlayOpen && theater.id === owningCommodoreId}
-                selectedOverride={stageOverlayOpen ? false : undefined}
+                selectedOverride={!stageOverlayOpen && theater.id === owningCommodoreId}
                 lastResponse={commodoreSections.find((section) => section.commodoreId === theater.id)?.lastResponse?.text}
                 onReselect={() => reselectActiveCommodore(theater.id)}
                 onMarkSelect={() => selectBrowserSpaceForCommodore(theater.id)}
