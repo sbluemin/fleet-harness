@@ -11,6 +11,8 @@ struct ConversationReferenceMark: View {
     switch reference {
     case .commodore(let id):
       TaskForceMemberAvatar(commodoreId: id, avatarBook: avatarBook, size: size)
+    case .taskforce(let id):
+      TaskForceMemberAvatar(commodoreId: id, avatarBook: avatarBook, size: size)
     case .objective(let id), .peerObjective(let id, _):
       MongleAvatarView(input: ObjectiveAvatarResolver.commanderInput(
         for: ObjectiveItem(id: id, commodoreId: "", title: ""), book: avatarBook, size: size))

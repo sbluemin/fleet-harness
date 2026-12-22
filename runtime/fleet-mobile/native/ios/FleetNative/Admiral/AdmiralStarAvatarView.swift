@@ -475,3 +475,42 @@ struct AdmiralReturnPillHost: View {
     )
   }
 }
+
+/// Renders a stacked `TaskForceAvatarStack` when the target is a TaskForce,
+/// or a single `MongleAvatarView` when the target is a Commodore.
+struct AdmiralTargetAvatarView: View {
+  let commodoreId: String?
+  let taskforceId: String?
+  let taskforces: [AdmiralTaskforceInfo]
+  let avatarBook: [String: MongleLook]
+  var memberIdsFallback: [String] = []
+  var state: String = "idle"
+  var size: CGFloat = 26
+
+  var body: some View {
+    if let taskforceId, !taskforceId.isEmpty {
+      let tf = taskforces.first { $0.taskforceId == taskforceId }
+      let members = (tf?.memberCommodoreIds.isEmpty == false)
+        ? (tf?.memberCommodoreIds ?? [])
+        : memberIdsFallback
+      TaskForceAvatarStack(
+        members: members,
+        avatarBook: avatarBook,
+        judging: [],
+        size: size
+      )
+    } else {
+      MongleAvatarView(
+        input: AdmiralProjections.mongleInput(
+          commodoreId: commodoreId,
+          taskforceId: nil,
+          taskforces: taskforces,
+          avatarBook: avatarBook,
+          state: state,
+          size: size
+        )
+      )
+      .accessibilityHidden(true)
+    }
+  }
+}

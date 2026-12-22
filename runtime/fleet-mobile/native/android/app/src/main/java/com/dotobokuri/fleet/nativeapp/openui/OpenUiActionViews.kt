@@ -181,8 +181,10 @@ internal fun EntityCardView(node: OpenUiNode.EntityCard) {
 private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, subtitle: String?, badge: String?, tone: OpenUiTone?) {
   val block = LocalOpenUiBlock.current
   val labels = LocalOpenUiLabels.current
-  val targetId = raw.substringAfter(':', "").trim()
-  val resolvedCommodore = if (target == OpenUiTarget.Commodore && targetId.isNotEmpty()) {
+  // TaskForces share the commodore preview and avatar ports, addressed by their raw `taskforce:<uuid>` id.
+  val targetId = if (target == OpenUiTarget.TaskForce) raw else raw.substringAfter(':', "").trim()
+  val hasCrewPorts = target == OpenUiTarget.Commodore || target == OpenUiTarget.TaskForce
+  val resolvedCommodore = if (hasCrewPorts && targetId.isNotEmpty()) {
     runCatching { block.ports.resolveCommodore(targetId) }.getOrNull()
   } else null
   val resolvedObjective = if (target == OpenUiTarget.Objective && targetId.isNotEmpty()) {
@@ -196,7 +198,10 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
   val shownSubtitle = subtitle?.takeIf { it.isNotBlank() }
     ?: resolvedCommodore?.subtitle?.takeIf { it.isNotBlank() }
     ?: resolvedObjective?.subtitle?.takeIf { it.isNotBlank() }
-  val shownBadge = badge?.takeIf { it.isNotBlank() } ?: resolvedObjective?.badge?.takeIf { it.isNotBlank() }
+  val shownBadge = badge?.takeIf { it.isNotBlank() }
+    ?: resolvedCommodore?.badge?.takeIf { it.isNotBlank() }
+    ?: resolvedObjective?.badge?.takeIf { it.isNotBlank() }
+  val shownTone = tone ?: resolvedCommodore?.badgeTone?.takeIf { badge.isNullOrBlank() }
   val route = block.gate.route(raw)
   if (route == OpenUiOpenRoute.UNAVAILABLE) {
     Row(
@@ -223,7 +228,7 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
   val defaultSub = labels.targetTitle(target)
   val goLabel = (target as? OpenUiTarget.Https)?.host ?: labels.open
   val enabled = block.final
-  val commodoreAvatarSlot = if (target == OpenUiTarget.Commodore && targetId.isNotEmpty()) block.ports.commodoreAvatar else null
+  val commodoreAvatarSlot = if (hasCrewPorts && targetId.isNotEmpty()) block.ports.commodoreAvatar else null
   Row(
     Modifier
       .fillMaxWidth()
@@ -250,7 +255,7 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         BodyText(shownTitle, weight = FontWeight.Medium)
         shownBadge?.let { b ->
-          val color = if (tone == null) MaterialTheme.colorScheme.onSurfaceVariant else toneColor(tone)
+          val color = if (shownTone == null) MaterialTheme.colorScheme.onSurfaceVariant else toneColor(shownTone)
           Text(
             OpenUiText.withoutUuid(b),
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),

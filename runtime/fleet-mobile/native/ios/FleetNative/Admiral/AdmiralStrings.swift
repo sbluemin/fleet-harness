@@ -1,5 +1,13 @@
 import Foundation
 
+enum AdmiralErrorContext: Equatable, Sendable {
+  case general
+  case approval
+  case advance
+  case recall
+  case command
+}
+
 struct AdmiralStrings: Equatable, Sendable {
   let isKorean: Bool
 
@@ -46,10 +54,10 @@ struct AdmiralStrings: Equatable, Sendable {
           : (isKorean ? "요청 파악 중" : "Understanding request")
       }
       if star.activeTasks == 1 {
-        return isKorean ? "태스크 1건 진행 중" : "1 task in progress"
+        return isKorean ? "작전 1건 진행 중" : "1 operation in progress"
       }
       if star.activeTasks > 1 {
-        return isKorean ? "태스크 \(star.activeTasks)건 진행 중" : "\(star.activeTasks) tasks in progress"
+        return isKorean ? "작전 \(star.activeTasks)건 진행 중" : "\(star.activeTasks) operations in progress"
       }
       return isKorean ? "진행 중" : "Working"
     case .complete:
@@ -100,8 +108,8 @@ struct AdmiralStrings: Equatable, Sendable {
         ),
         ThoughtItem(
           id: 4,
-          thought: "진행 중인 일과 완료 보고를 한눈에 챙겨 드려요",
-          prompt: "지금 진행 중인 위임과 목표 상태를 한눈에 요약해 줘"
+          thought: "진행 중인 작전과 완료 보고를 한눈에 챙겨 드려요",
+          prompt: "지금 진행 중인 작전과 목표 상태를 한눈에 요약해 줘"
         ),
         ThoughtItem(
           id: 5,
@@ -128,8 +136,8 @@ struct AdmiralStrings: Equatable, Sendable {
       ),
       ThoughtItem(
         id: 4,
-        thought: "I track ongoing work and bring back clear summaries",
-        prompt: "Give me a quick overview of everything currently in progress"
+        thought: "I track ongoing operations and bring back clear summaries",
+        prompt: "Give me a quick overview of all operations currently in progress"
       ),
       ThoughtItem(
         id: 5,
@@ -142,11 +150,21 @@ struct AdmiralStrings: Equatable, Sendable {
   // MARK: - Conversation & Composer
 
   var composerPlaceholder: String { isKorean ? "제독에게 요청을 입력하세요…" : "Ask Admiral anything…" }
+  var composerPlaceholderFull: String { isKorean ? "맡길 일을 적으면 바로 움직여요…" : "Describe work and Admiral acts right away…" }
+  func composerPlaceholder(for mode: AdmiralCommandMode) -> String {
+    mode == .full ? composerPlaceholderFull : composerPlaceholder
+  }
+  var composerModeChat: String { isKorean ? "대화" : "Chat" }
+  var composerModeFull: String { isKorean ? "전권 위임" : "Full command" }
+  var composerModeAskHint: String { isKorean ? "맡기기 전에 물어요" : "Asks before delegating" }
+  var composerModeFullHint: String { isKorean ? "묻지 않고 바로 맡겨요" : "Delegates without asking" }
   var composerAria: String { isKorean ? "제독에게 메시지 보내기" : "Message Admiral" }
   var send: String { isKorean ? "보내기" : "Send" }
   var stop: String { isKorean ? "중지" : "Stop" }
   var clear: String { isKorean ? "기록 지우기" : "Clear conversation" }
-  var clearConfirmTitle: String { isKorean ? "제독 대화 기록을 지울까요?" : "Clear Admiral conversation?" }
+  var clearConfirmTitle: String {
+    isKorean ? "제독 대화 기록을 지울까요? 되돌릴 수 없어요." : "Clear Admiral conversation history? This cannot be undone."
+  }
   var clearConfirmDetail: String {
     isKorean
       ? "현재 대화 기록과 라이브 세션 컨텍스트가 초기화돼요."
@@ -166,6 +184,22 @@ struct AdmiralStrings: Equatable, Sendable {
   var reportStreaming: String { isKorean ? "자동 보고 중" : "Reporting update" }
   var returnChip: String { isKorean ? "제독으로 복귀" : "Return to Admiral" }
   var toolsTitle: String { isKorean ? "제독 도구" : "Admiral tools" }
+  var chromeDisconnectedNotice: String {
+    isKorean
+      ? "플릿 크롬 연결이 끊겼어요. 브라우저 확장을 다시 연결한 뒤 이어서 진행해 주세요."
+      : "Fleet Chrome disconnected. Reconnect the browser extension and try again."
+  }
+
+  // Composer `@` / `/` deck strings
+  var deckCommodores: String { isKorean ? "사령관 · 목표" : "Commodores & Objectives" }
+  var deckTaskforces: String { isKorean ? "태스크포스" : "TaskForces" }
+  var deckCommands: String { isKorean ? "명령" : "Commands" }
+  var deckSettings: String { isKorean ? "제독 설정" : "Admiral settings" }
+  var deckActivityDetail: String { isKorean ? "활동 패널 열기" : "Open activity panel" }
+  var deckClearDetail: String { isKorean ? "제독 대화 기록 지우기" : "Clear Admiral conversation" }
+  var deckModelDetail: String { isKorean ? "제독 모델 변경" : "Switch Admiral model" }
+  var deckEffortDetail: String { isKorean ? "추론 강도 변경" : "Switch reasoning effort" }
+  var deckTaken: String { isKorean ? "추가됨" : "Added" }
 
   func delegationLabel(alias: String) -> String {
     isKorean ? "\(alias)에게 위임" : "Delegated to \(alias)"
@@ -182,6 +216,194 @@ struct AdmiralStrings: Equatable, Sendable {
     }
   }
 
+  func delegationDisplayStatusLabel(_ state: AdmiralDelegationDisplayState) -> String {
+    switch state {
+    case .queued: return isKorean ? "대기" : "Queued"
+    case .working: return isKorean ? "진행 중" : "In progress"
+    case .waitingInput: return isKorean ? "확인 대기" : "Needs input"
+    case .completed: return isKorean ? "완료" : "Completed"
+    case .failed: return isKorean ? "실패" : "Failed"
+    case .cancelled: return isKorean ? "취소됨" : "Cancelled"
+    case .excluded: return isKorean ? "범위에서 제외" : "Excluded from scope"
+    case .recovered: return isKorean ? "재시도 성공" : "Retry succeeded"
+    case .superseded: return isKorean ? "대체됨" : "Superseded"
+    }
+  }
+
+  // MARK: - #3737 Approvals, Command Mode, Recall, Planning, Waves, Hold
+
+  var approvalBadge: String { isKorean ? "승인 대기" : "Awaiting approval" }
+  var approvalApprove: String { isKorean ? "승인하고 보내기" : "Approve & send" }
+  var approvalReviewAndApprove: String { isKorean ? "내용 보고 승인" : "Review & approve" }
+  var approvalSheetTitle: String { isKorean ? "승인 요청 확인" : "Review approval" }
+  var approvalReject: String { isKorean ? "거절" : "Reject" }
+  var approvalBusy: String { isKorean ? "처리 중…" : "Processing…" }
+  var approvalChipTitle: String { isKorean ? "승인 대기" : "Approvals" }
+  var askChipTitle: String { isKorean ? "사령관 질문" : "Questions" }
+
+  func pendingApprovalsBanner(count: Int) -> String {
+    isKorean ? "승인 대기 · \(count)건" : "Pending approval · \(count)"
+  }
+
+  var pendingApprovalsBannerHint: String {
+    isKorean ? "탭해서 대화에서 확인" : "Tap to review in chat"
+  }
+
+  var commandSectionTitle: String { isKorean ? "지휘 모드" : "Command mode" }
+  var commandModeAsk: String { isKorean ? "대화 모드 (승인 후 위임)" : "Chat mode (ask first)" }
+  var commandModeFull: String { isKorean ? "전권 위임" : "Full command" }
+  var commandModeAskDetail: String {
+    isKorean
+      ? "새 위임은 먼저 승인을 받고 보내요."
+      : "Admiral asks for your approval before sending new delegations."
+  }
+  var commandModeFullDetail: String {
+    isKorean
+      ? "묻지 않고 바로 맡겨요. 사령관의 질문은 계속 직접 답해요."
+      : "Delegates without asking first. You still answer Commodore questions."
+  }
+  var fullCommandConfirmTitle: String {
+    isKorean ? "전권 위임을 켤까요?" : "Turn on full command?"
+  }
+  var fullCommandConfirmMessage: String {
+    isKorean
+      ? "켜면 제독이 작전을 세우고 사령관에게 일을 묻지 않고 바로 맡깁니다. 사령관의 질문은 계속 직접 답할 수 있어요."
+      : "Admiral will create operations and delegate to Commodores without asking first. You will still answer Commodore questions."
+  }
+  var fullCommandConfirmAction: String { isKorean ? "전권 켜기" : "Turn on" }
+  var fullCommandBanner: String {
+    isKorean ? "전권 위임 켜짐 · 묻지 않고 바로 맡겨요" : "Full command active · delegating without asking first"
+  }
+  var fullCommandSwitchToAsk: String { isKorean ? "대화 모드로" : "Back to chat" }
+
+  var recallButton: String { isKorean ? "거둬들이기" : "Recall" }
+  var recallConfirmTitle: String {
+    isKorean ? "이 작전을 거둬들일까요?" : "Recall this operation?"
+  }
+  var recallConfirmMessage: String {
+    isKorean
+      ? "멈추는 것: 대기 중인 위임 취소, 진행 중인 턴 중지, 남은 다음 진 삭제.\n남는 것: 이미 만들어진 목표와 태스크포스 방에 올라간 말은 되돌릴 수 없어요."
+      : "Stops: cancels queued delegations, stops active turns, and drops upcoming waves.\nRemains: already-created objectives and messages posted in TaskForce rooms cannot be retracted."
+  }
+
+  func recallConfirmMessage(for task: AdmiralTask) -> String {
+    let target = [task.emoji, task.title]
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+      .joined(separator: " ")
+    guard !target.isEmpty else { return recallConfirmMessage }
+    return "\(target)\n\n\(recallConfirmMessage)"
+  }
+
+  func recallSummary(cancelled: Int, stopped: Int) -> String {
+    if isKorean {
+      return "작전을 거둬들였어요 · 취소 \(cancelled)건 · 중지 \(stopped)건"
+    }
+    return "Operation recalled · \(cancelled) cancelled · \(stopped) stopped"
+  }
+
+  func recallPostedLine(names: [String]) -> String {
+    let joined = names.joined(separator: ", ")
+    return isKorean
+      ? "되물리지 못한 태스크포스 방: \(joined)"
+      : "Already posted in TaskForce rooms (cannot retract): \(joined)"
+  }
+
+  var recallRemainingObjectivesTitle: String {
+    isKorean ? "이미 만들어진 목표" : "Existing objectives"
+  }
+
+  var planningBanner: String {
+    isKorean ? "작전 입안 중 · 콘솔에서 이어 가기" : "Operation planning in progress · Continue in Console"
+  }
+
+  var holdTitle: String { isKorean ? "다음 진이 멈춰 있어요" : "Next wave paused" }
+  var holdAdvance: String { isKorean ? "다음 진 보내기" : "Send next wave" }
+  var holdAdvancing: String { isKorean ? "보내는 중…" : "Sending…" }
+
+  func upcomingBadge(count: Int) -> String {
+    isKorean ? "다음 진 \(count)척" : "\(count) next-wave"
+  }
+
+  func waveHeader(_ wave: Int) -> String {
+    isKorean ? "\(wave)진" : "Wave \(wave)"
+  }
+
+  func holdReasonText(_ reason: String) -> String {
+    switch reason.trimmingCharacters(in: .whitespacesAndNewlines) {
+    case "delegation_cancelled": return isKorean ? "앞 진 위임이 취소되었어요" : "An earlier delegation was cancelled"
+    case "commodore_unavailable": return isKorean ? "담당 사령관을 찾을 수 없어요" : "Commodore unavailable"
+    case "taskforce_unavailable": return isKorean ? "태스크포스를 찾을 수 없어요" : "TaskForce unavailable"
+    case "taskforce_chain_paused": return isKorean ? "태스크포스 대화가 일시 중지되었어요" : "TaskForce chain paused"
+    case "taskforce_delivery_failed": return isKorean ? "태스크포스 전달에 실패했어요" : "TaskForce delivery failed"
+    case "commodore_turn_failed", "turn_failed": return isKorean ? "앞 진 실행이 실패했어요" : "An earlier turn failed"
+    case "commodore_undelivered": return isKorean ? "위임 전달에 실패했어요" : "Delegation could not be delivered"
+    case "failed": return isKorean ? "실패" : "Failed"
+    case "stopped": return isKorean ? "중지됨" : "Stopped"
+    default: return reason
+    }
+  }
+
+  // MARK: - Unified Error Mapping (shared-contract-table.md 3.3)
+
+  func errorMessage(
+    code: String?,
+    retriedBy: String? = nil,
+    context: AdmiralErrorContext = .general
+  ) -> String {
+    switch code {
+    case "approval_limit":
+      return isKorean
+        ? "승인 대기가 20건에 찼어요. 먼저 승인하거나 거절해 주세요."
+        : "Pending approvals reached the limit of 20. Approve or reject an existing one first."
+    case "unknown_approval":
+      return isKorean
+        ? "이미 처리된 승인 요청이에요."
+        : "This approval request was already handled."
+    case "unknown_commodore", "commodore_unavailable", "unknown_taskforce", "taskforce_unavailable":
+      return isKorean
+        ? "대상이 사라져 위임을 보내지 못했어요. 카드를 확인해 주세요."
+        : "One of the targets is no longer available, so nothing was sent."
+    case "already_retried":
+      if let retriedBy, !retriedBy.isEmpty {
+        return isKorean
+          ? "이미 다시 맡긴 위임이에요. (새 위임: \(retriedBy))"
+          : "This delegation was already retried. (new: \(retriedBy))"
+      }
+      return isKorean ? "이미 다시 맡긴 위임이에요." : "This delegation was already retried."
+    case "operation_not_held":
+      return isKorean
+        ? "이미 멈춤이 풀렸거나 보낼 다음 진이 없어요."
+        : "This operation is no longer paused."
+    case "admiral_stopping":
+      return isKorean
+        ? "현재 턴을 중지하는 중이에요. 잠시 후 다시 시도해 주세요."
+        : "Admiral is stopping the current turn. Try again in a moment."
+    case "attachment_budget_exceeded":
+      return isKorean
+        ? "첨부 용량 한도를 넘었어요."
+        : "Attachment size limit exceeded."
+    case "monitoring_read_only":
+      return isKorean
+        ? "읽기 전용 연결에서는 이 동작을 실행할 수 없어요."
+        : "This action is unavailable in read-only mode."
+    default:
+      switch context {
+      case .approval:
+        return isKorean ? "승인 요청을 처리하지 못했어요." : "Could not process the approval request."
+      case .advance:
+        return isKorean ? "다음 진을 보내지 못했어요." : "Could not send the next wave."
+      case .recall:
+        return isKorean ? "작전을 거둬들이지 못했어요." : "Could not recall the operation."
+      case .command:
+        return isKorean ? "지휘 모드를 바꾸지 못했어요." : "Could not change command mode."
+      case .general:
+        if let code, !code.isEmpty { return code }
+        return isKorean ? "요청을 처리하지 못했어요." : "Could not process the request."
+      }
+    }
+  }
+
   // MARK: - Decision Dock (Open Asks)
 
   var decisionDockTitle: String { isKorean ? "결정 필요" : "Decision needed" }
@@ -194,11 +416,18 @@ struct AdmiralStrings: Equatable, Sendable {
   var askFailed: String { isKorean ? "답변을 보내지 못했어요." : "Failed to send answer." }
   var multiSelectHint: String { isKorean ? "여러 개 선택 가능" : "Select one or more" }
 
-  // MARK: - Activity Sheet
+  // MARK: - Activity Sheet & Operation Detail (작전 terminology)
 
   var activityTitle: String { isKorean ? "활동" : "Activity" }
+  var allActivityBack: String { isKorean ? "전체 활동" : "All activity" }
+  var operationDetailsTitle: String { isKorean ? "작전 정보" : "Operation details" }
+  var operationDelegationsTitle: String { isKorean ? "위임 현황" : "Delegations" }
+  var operationUpcomingTitle: String { isKorean ? "다음 진 대기" : "Upcoming waves" }
+  var operationReportsTitle: String { isKorean ? "자동 보고" : "Auto reports" }
+  var operationReportsEmpty: String { isKorean ? "연결된 자동 보고가 없어요." : "No linked auto reports yet." }
+  var operationReportsLoading: String { isKorean ? "자동 보고 불러오는 중…" : "Loading auto reports…" }
   var acknowledgeAll: String { isKorean ? "모두 확인" : "Mark all read" }
-  var searchPlaceholder: String { isKorean ? "활동·과거 태스크 검색…" : "Search activity & history…" }
+  var searchPlaceholder: String { isKorean ? "활동·과거 작전 검색…" : "Search activity & operations…" }
   var filterAll: String { isKorean ? "전체" : "All" }
   var filterAttention: String { isKorean ? "확인 필요" : "Attention" }
   var filterActive: String { isKorean ? "진행 중" : "Active" }
@@ -206,16 +435,16 @@ struct AdmiralStrings: Equatable, Sendable {
   var sectionAttention: String { isKorean ? "확인 필요" : "Needs attention" }
   var sectionActive: String { isKorean ? "진행 중" : "In progress" }
   var sectionRecent: String { isKorean ? "최근 완료" : "Recent" }
-  var sectionHistory: String { isKorean ? "과거 · 정리된 태스크" : "Past & archived tasks" }
+  var sectionHistory: String { isKorean ? "과거 · 정리된 작전" : "Past & archived operations" }
   var activityEmpty: String {
     isKorean
-      ? "진행 중인 태스크가 없어요. 제독에게 요청을 보내면 사령관 위임과 목표 진행 상황이 여기에 모여요."
-      : "No active tasks. Ask Admiral and delegated Commodores and objectives will appear here."
+      ? "진행 중인 작전이 없어요. 제독에게 요청을 보내면 사령관 위임과 목표 진행 상황이 여기에 모여요."
+      : "No active operations. Ask Admiral and delegated Commodores and objectives will appear here."
   }
   var activityEmptyFiltered: String {
-    isKorean ? "검색 또는 필터에 맞는 활동이 없어요." : "No activity matches the search or filter."
+    isKorean ? "검색 또는 필터에 맞는 작전이 없어요." : "No operations match the search or filter."
   }
-  var searchingHistory: String { isKorean ? "과거 기록 검색 중…" : "Searching past records…" }
+  var searchingHistory: String { isKorean ? "과거 작전 검색 중…" : "Searching past operations…" }
   var loadMore: String { isKorean ? "더보기" : "Load more" }
   var archivedTag: String { isKorean ? "정리됨" : "Archived" }
   var decideShort: String { isKorean ? "결정" : "Decide" }
@@ -225,8 +454,8 @@ struct AdmiralStrings: Equatable, Sendable {
 
   func olderHint(count: Int) -> String {
     isKorean
-      ? "24시간 지난 기록·정리된 태스크 \(count)건은 위 검색창에서 찾을 수 있어요"
-      : "\(count) older or archived tasks hidden — search above to find them"
+      ? "24시간 지난 기록·정리된 작전 \(count)건은 위 검색창에서 찾을 수 있어요"
+      : "\(count) older or archived operations hidden — search above to find them"
   }
 
   func missionProgress(done: Int, total: Int) -> String {
@@ -284,9 +513,17 @@ struct AdmiralStrings: Equatable, Sendable {
   }
   var routineRunNow: String { isKorean ? "지금 실행" : "Run now" }
   var routineRemove: String { isKorean ? "삭제" : "Remove" }
+  var routineRemoveConfirmTitle: String {
+    isKorean ? "이 루틴을 삭제할까요? 되돌릴 수 없어요." : "Delete this routine? This cannot be undone."
+  }
+  var routineNextRunLabel: String { isKorean ? "다음 실행" : "Next run" }
+  var routinePausedLabel: String { isKorean ? "일시 정지됨" : "Paused" }
 
   var contextTitle: String { isKorean ? "컨텍스트 사용량" : "Context window" }
   var contextEmpty: String { isKorean ? "아직 대화 기록이 없어요." : "No context recorded yet." }
+  var contextPending: String {
+    isKorean ? "대화가 진행되면 컨텍스트 사용량이 표시돼요." : "Context usage will appear once a turn completes."
+  }
 
   // MARK: - Admiral Look Sheet
 

@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
+import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 
 internal class AdmiralNavigation(
@@ -35,7 +37,16 @@ internal class AdmiralNavigation(
   val commodore: (String) -> Unit,
   val taskforce: (String) -> Unit,
   val objective: (String, String) -> Unit,
-)
+  val looks: Map<String, AvatarLook> = emptyMap(),
+  val crew: List<CommodoreItem> = emptyList(),
+) {
+  /** The same destinations, closing the sheet they were opened from first. */
+  fun leaving(close: () -> Unit) = AdmiralNavigation(store, open,
+    { close(); commodore(it) }, { close(); taskforce(it) }, { owner, id -> close(); objective(owner, id) }, looks, crew)
+
+  /** Opens a delegation target, which the ledger names `taskforce:<uuid>` for a room. */
+  fun target(id: String) = if (id.startsWith(TASKFORCE)) taskforce(id.removePrefix(TASKFORCE)) else commodore(id)
+}
 
 internal fun Boolean.word(ko: String, en: String) = if (this) ko else en
 

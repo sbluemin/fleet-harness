@@ -18,8 +18,12 @@ internal data class AdmiralLive(
   val text: String = "",
   val thinking: String = "",
   val reports: List<String> = emptyList(),
+  val planId: String = "",
   val tools: Map<String, JSONObject> = emptyMap(),
 ) {
+  /** Reports live in the operation detail and plan talk stays on the Console stage. */
+  val chatText get() = if (reports.isEmpty() && planId.isEmpty()) text else ""
+
   private fun sameTurn(event: JSONObject) = turn.isEmpty() || event.str("turnId").let { it.isEmpty() || it == turn }
 
   fun delta(event: JSONObject): AdmiralLive {
@@ -29,6 +33,7 @@ internal data class AdmiralLive(
       "text-delta" -> base.copy(
         text = base.text + event.str("text"),
         reports = (base.reports + event.ids("reportDelegationIds")).distinct(),
+        planId = event.str("planId").ifEmpty { base.planId },
       )
       "thinking-delta" -> base.copy(thinking = base.thinking + event.str("text"))
       "tool-start" -> base.copy(tools = base.tools + (key to event))
@@ -93,13 +98,16 @@ internal data class AdmiralState(
   val style: AdmiralStyle = AdmiralStyle.DEFAULT,
   val tasks: List<JSONObject> = emptyList(),
   val delegations: Map<String, JSONObject> = emptyMap(),
-  val activity: List<JSONObject> = emptyList(),
   val historyCount: Int = 0,
   val lastAcknowledgedAt: Long = 0,
+  val command: String = "ask",
+  val approvals: List<JSONObject> = emptyList(),
+  val planning: JSONObject? = null,
   val details: JSONObject = JSONObject(),
 ) {
   val asks by lazy { collectAsks(delegations.values) }
   val tone get() = style.tone
+  val fullCommand get() = command == "full"
   val phase get() = run.str("phase")
   val status get() = star.str("state").ifEmpty { "idle" }
   val activityStep get() = run.str("step").ifBlank { null }
@@ -114,9 +122,11 @@ internal data class AdmiralState(
     style = AdmiralStyle.parse(state.optJSONObject("style"), style),
     tasks = state.rows("tasks"),
     delegations = state.rows("delegations").associateBy { it.str("id") },
-    activity = state.rows("activity"),
     historyCount = state.optInt("historyCount"),
     lastAcknowledgedAt = state.optLong("lastAcknowledgedAt"),
+    command = if (state.str("command") == "full") "full" else "ask",
+    approvals = state.rows("approvals"),
+    planning = state.optJSONObject("planning"),
     details = state,
   )
 
@@ -137,11 +147,9 @@ internal data class AdmiralState(
         val row = event.optJSONObject("delegation") ?: return this
         copy(star = next, delegations = delegations + (row.str("id") to row))
       }
-      "activity" -> {
-        val item = event.optJSONObject("item") ?: return this
-        copy(star = next, activity = (listOf(item) + activity.filterNot { it.str("id") == item.str("id") }).take(200))
-      }
-      "cleared" -> copy(star = next)
+      "approvals" -> copy(star = next, approvals = event.rows("approvals"))
+      "plan" -> copy(planning = event.optJSONObject("plan"))
+      "activity", "cleared" -> copy(star = next)
       else -> this
     }
   }

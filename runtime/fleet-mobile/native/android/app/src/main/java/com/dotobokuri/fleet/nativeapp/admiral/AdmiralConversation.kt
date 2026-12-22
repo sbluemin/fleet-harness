@@ -23,12 +23,11 @@ import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import kotlinx.coroutines.launch
 import com.dotobokuri.fleet.nativeapp.attachments.*
 import com.dotobokuri.fleet.nativeapp.conversation.*
-import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
-import com.dotobokuri.fleet.nativeapp.openui.OpenUiPorts
 import com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
@@ -60,7 +59,6 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
     decision = it
   }
   val close: () -> Unit = { panel = null; decision = null }
-  val strings = ConversationStrings(rememberAppLocale())
   val imageStrings = AttachmentStrings(rememberAppLocale())
 
   LaunchedEffect(store, state.status, state.unread, state.lastAcknowledgedAt) {
@@ -70,44 +68,53 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
     }
   }
 
+  val visible = remember(store.feed.entries) { chatEntries(store.feed.entries) }
+  val feed = store.feed
+  val loadingFirst = !feed.loaded && feed.entries.isEmpty()
+  val welcome = !loadingFirst && visible.isEmpty() && !feed.hasMore && feed.live.chatText.isEmpty() && state.phase != "turn"
+  var deck by remember { mutableStateOf(false) }
+
   BoxWithConstraints(Modifier.fillMaxSize().background(chatPageColor(dark))
     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
     .imePadding(), contentAlignment = Alignment.TopCenter) {
     val compact = maxHeight < 320.dp
     val showHeader = maxHeight >= 180.dp
     val foreground = MaterialTheme.colorScheme.onSurface
-    // Reserve an editable line even with the IME open on a short landscape display.
+    // Reserve the pinned bars and an editable line even with the IME open on a short landscape display.
     val reservedHeight = when {
       !showHeader -> 64.dp
       compact -> 116.dp
-      else -> 156.dp
-    }
-    val extrasHeight = (maxHeight - reservedHeight).coerceIn(0.dp, 296.dp)
+      else -> 200.dp
+    } + (if (state.fullCommand) (if (compact) 60.dp else 92.dp) else 0.dp) + (if (state.planning != null) 42.dp else 0.dp)
+    val extrasHeight = (maxHeight - reservedHeight).coerceIn(0.dp, maxHeight * .6f)
     Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 12.dp)) {
       if (showHeader) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, ko.word("뒤로", "Back"), tint = foreground) }
-        val lookLabel = ko.word("제독 외형 꾸미기", "Customize Admiral look")
-        Box(
-          modifier = Modifier
-            .clip(CircleShape)
-            .clickable(role = Role.Button) { focus.clearFocus(); panel = Panel.LOOK }
-            .semantics { contentDescription = lookLabel }
-            .padding(2.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          AdmiralAvatarView(
-            style = state.style,
-            state = state.status,
-            activity = state.activityStep,
-            attentionTone = state.attentionTone,
-            sizeDp = 38.dp,
-            reducedMotion = reduced,
-          )
-        }
-        Column(Modifier.weight(1f).clickable(onClick = drawer).padding(horizontal = 6.dp)) {
-          Text(ko.word("제독", "Admiral"), color = foreground, fontWeight = FontWeight.Bold, maxLines = 1)
-          Text(state.subtitle(ko), color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        // The first screen already introduces Admiral at full size.
+        if (welcome) Spacer(Modifier.weight(1f)) else {
+          val lookLabel = ko.word("제독 외형 꾸미기", "Customize Admiral look")
+          Box(
+            modifier = Modifier
+              .clip(CircleShape)
+              .clickable(role = Role.Button) { focus.clearFocus(); panel = Panel.LOOK }
+              .semantics { contentDescription = lookLabel }
+              .padding(2.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            AdmiralAvatarView(
+              style = state.style,
+              state = state.status,
+              activity = state.activityStep,
+              attentionTone = state.attentionTone,
+              sizeDp = 38.dp,
+              reducedMotion = reduced,
+            )
+          }
+          Column(Modifier.weight(1f).clickable(onClick = drawer).padding(horizontal = 6.dp)) {
+            Text(ko.word("제독", "Admiral"), color = foreground, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(state.subtitle(ko), color = MaterialTheme.colorScheme.onSurfaceVariant,
+              style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
         }
         IconButton(onClick = { focus.clearFocus(); panel = Panel.ACTIVITY }) {
           BadgedBox(badge = { if (state.status != "idle") StatusDot(state) }) {
@@ -118,58 +125,39 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
           Icon(Icons.Rounded.Tune, ko.word("제독 도구", "Admiral tools"), tint = foreground)
         }
       }
+      if (state.planning != null) PlanningNotice()
+      if (state.fullCommand) FullCommandBar(store, accent, compact)
 
-      val feed = store.feed
       val content = Modifier.weight(1f).fillMaxWidth()
       when {
-        !feed.loaded && feed.entries.isEmpty() -> Box(content, contentAlignment = Alignment.Center) {
+        loadingFirst -> Box(content, contentAlignment = Alignment.Center) {
           if (store.loading) CircularProgressIndicator()
         }
-        feed.entries.isEmpty() && feed.live == AdmiralLive() && state.phase != "turn" ->
-          AdmiralWelcome(store, reduced, content) { focus.clearFocus(); panel = Panel.LOOK }
-        else -> Transcript(nav, content, openDecision)
+        welcome -> AdmiralWelcome(store, reduced, content) { focus.clearFocus(); panel = Panel.LOOK }
+        else -> Transcript(nav, visible, content, openDecision)
       }
-      Column(Modifier.heightIn(max = extrasHeight).verticalScroll(rememberScrollState())) {
-        if (state.phase == "turn") Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(ko.word("제독이 처리 중이에요", "Admiral is working"), Modifier.weight(1f), color = foreground, style = MaterialTheme.typography.labelMedium)
-          TextButton(enabled = store.pending == null, onClick = { store.change(ConsoleRoute.ADMIRAL_STOP) }) {
-            Icon(Icons.Rounded.Stop, null)
-            Text(ko.word("중지", "Stop"))
-          }
+      // The @ and / decks need this room while they are open.
+      if (!deck) Column(Modifier.heightIn(max = extrasHeight)) {
+        val judging = state.approvals.isNotEmpty() || store.asks.isNotEmpty()
+        Column(Modifier.heightIn(max = if (judging) extrasHeight * .4f else extrasHeight).verticalScroll(rememberScrollState())) {
+          if (panel == null && decision == null) ErrorNotice(store)
+          RecallResult(nav)
         }
-        if (panel == null && decision == null) ErrorNotice(store)
-        DecisionDock(store, compact, openDecision)
-        AttachmentDraftStrip(store.attachments, imageStrings)
+        // With the keyboard up and other bars pinned, a whole card would lose its buttons; show one line instead.
+        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        JudgmentDock(nav, accent, compact || extrasHeight < 230.dp, imeVisible, Modifier.weight(1f, fill = false), openDecision) { focus.clearFocus() }
       }
-      Box(Modifier.padding(vertical = 6.dp)) {
-        ComposerCapsule(
-          accent = accent, value = store.draft, onValueChange = { if (it.text.length <= 16000) store.draft = it },
-          enabled = store.pending != ConsoleRoute.ADMIRAL_MESSAGE, isSending = store.pending == ConsoleRoute.ADMIRAL_MESSAGE,
-          canSend = store.pending == null && store.draft.text.isNotBlank() && store.draft.text.length <= 16000,
-          placeholder = ko.word("제독에게 요청하기", "Ask your Admiral"),
-          composerAria = ko.word("제독에게 보낼 메시지", "Message to Admiral"),
-          sendAria = strings.sendAria, sendingAria = strings.sendingAria,
-          attachmentState = store.attachments, attachmentStrings = imageStrings,
-          maxLines = if (compact) 1 else 4,
-          onSend = { store.send() },
-        )
+      AttachmentDraftStrip(store.attachments, imageStrings)
+      Column(Modifier.padding(vertical = 6.dp)) {
+        AdmiralComposer(nav, accent, compact, onDeck = { deck = it },
+          openActivity = { focus.clearFocus(); panel = Panel.ACTIVITY }, clear = { focus.clearFocus(); clear = true })
       }
     }
   }
 
-  if (clear) AlertDialog(
-    onDismissRequest = { clear = false },
-    title = { Text(ko.word("대화 기록을 지울까요?", "Clear conversation?")) },
-    text = { Text(ko.word("제독의 현재 응답을 멈추고 대화와 컨텍스트를 지워요. 되돌릴 수 없어요.",
-      "This stops the current response and clears conversation history and context. This cannot be undone.")) },
-    confirmButton = {
-      TextButton(enabled = store.pending == null, onClick = {
-        clear = false
-        store.change(ConsoleRoute.ADMIRAL_CLEAR)
-      }) { Text(ko.word("지우기", "Clear"), color = MaterialTheme.colorScheme.error) }
-    },
-    dismissButton = { TextButton(onClick = { clear = false }) { Text(ko.word("취소", "Cancel")) } },
-  )
+  if (clear) Confirm(ko.word("대화 기록 지우기", "Clear conversation"),
+    ko.word("제독 대화 기록을 지울까요? 되돌릴 수 없어요.", "Clear Admiral conversation history? This cannot be undone."),
+    ko.word("지우기", "Clear"), danger = true, dismiss = { clear = false }) { store.change(ConsoleRoute.ADMIRAL_CLEAR) }
   decision?.let { DecisionSheet(nav, it, openDecision, close) }
   when (panel) {
     Panel.ACTIVITY -> ActivitySheet(nav, openDecision, close)
@@ -199,53 +187,46 @@ internal fun ErrorNotice(store: AdmiralStore) {
 }
 
 @Composable
-private fun Transcript(nav: AdmiralNavigation, modifier: Modifier, decision: (AskKey) -> Unit) {
+private fun Transcript(nav: AdmiralNavigation, entries: List<JSONObject>, modifier: Modifier, decision: (AskKey) -> Unit) {
   val store = nav.store
   val feed = store.feed
-  val live = feed.live
+  val live = feed.live.chatText
+  val working = live.isEmpty() && store.state.phase == "turn"
   val ko = isAppKorean()
   val strings = ConversationStrings(rememberAppLocale())
   val list = rememberLazyListState()
-  val follow by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 } }
-  LaunchedEffect(feed.entries.lastOrNull()?.optLong("seq"), live, store.draft.text.isEmpty()) {
-    if (follow) list.scrollToItem(0)
+  // Follow the newest row unless the person scrolled away; sending always comes back to it.
+  // Inserting a row moves the list by itself, so only a finished scroll may change this.
+  var pinned by remember(store) { mutableStateOf(true) }
+  LaunchedEffect(list) {
+    snapshotFlow { list.isScrollInProgress }.collect { moving ->
+      if (!moving) pinned = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
+    }
+  }
+  var sends by remember(store) { mutableIntStateOf(store.sends) }
+  LaunchedEffect(store.sends, entries.lastOrNull()?.optLong("seq"), live, working) {
+    val sent = sends != store.sends
+    if (sent) { sends = store.sends; pinned = true }
+    if (sent || (pinned && !list.isScrollInProgress)) list.scrollToItem(0)
   }
   LazyColumn(modifier, state = list, reverseLayout = true, contentPadding = PaddingValues(vertical = 10.dp),
     verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
-    if (live != AdmiralLive()) item(key = "live") {
-      Column {
-        if (live.thinking.isNotEmpty()) Trace(ko.word("생각 중", "Thinking"), live.thinking)
-        live.tools.values.forEach { Trace(it.str("name"), localizeAdmiralText(it.str("detail"), ko)) }
-        if (live.text.isNotEmpty()) {
-          ReportLinks(nav, live.reports, decision)
-          AdmiralBubble(nav, live.text, null)
-        }
+    if (live.isNotEmpty()) item(key = "live") { AdmiralBubble(nav, live, null) }
+    if (working) item(key = "working") {
+      Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(ko.word("제독이 처리 중이에요", "Admiral is working"), style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
-    items(feed.entries.asReversed(), key = { it.optLong("seq") }) { entry ->
+    items(entries.asReversed(), key = { it.optLong("seq") }) { entry ->
       when (entry.str("kind")) {
-        "message", "text" -> Column {
-          ReportLinks(nav, entry.ids("reportDelegationIds"), decision)
-          AdmiralBubble(nav, entry.str("text"), entry)
-        }
-        "delegation" -> DelegationStrip(nav, entry.str("delegationId"), entry, decision)
-        "thinking" -> Trace(ko.word("생각 과정", "Thinking"), entry.str("text"))
-        "tool" -> {
-          val detail = entry.str("detail").takeIf { it.isNotBlank() }?.let { localizeAdmiralText(it, ko) }
-          val err = entry.str("error").takeIf { it.isNotBlank() }?.let { localizeAdmiralError(it, ko) }
-          Trace(entry.str("name") + when (entry.opt("ok")) {
-            true -> " ✓"
-            false -> ko.word(" · 실패", " · Failed")
-            else -> ""
-          }, listOfNotNull(detail, err).joinToString("\n"))
-        }
-        "result" -> if (entry.str("outcome") != "ok") {
-          val rawError = entry.str("detail").ifEmpty { entry.str("error") }
-          Trace(
-            if (entry.str("outcome") == "cancelled") ko.word("중지됨", "Stopped") else ko.word("오류", "Error"),
-            if (rawError.isBlank()) "" else localizeAdmiralError(rawError, ko),
-          )
-        }
+        "delegation" -> DelegationStrip(nav, entry.str("delegationId"), entry, emptyList(), decision)
+        "tool" -> Note(localizeAdmiralError(entry.str("error"), ko), failed = true)
+        "result" -> if (entry.str("outcome") == "cancelled") Note(ko.word("응답을 중지했어요.", "Response stopped."), failed = false)
+          else Note(localizeAdmiralError(entry.str("detail").ifEmpty { entry.str("error") }.ifEmpty { "admiral_turn_error" }, ko), failed = true)
+        else -> AdmiralBubble(nav, entry.str("text"), entry)
       }
     }
     if (feed.hasMore) item(key = "older") {
@@ -257,65 +238,65 @@ private fun Transcript(nav: AdmiralNavigation, modifier: Modifier, decision: (As
 }
 
 @Composable
-private fun Trace(label: String, detail: String) {
-  var expanded by remember { mutableStateOf(false) }
-  Column(Modifier.fillMaxWidth().clickable(enabled = detail.isNotBlank()) { expanded = !expanded }.padding(10.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      if (detail.isNotBlank()) Icon(
-        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-        label, tint = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+private fun Note(text: String, failed: Boolean) {
+  Text(text, Modifier.fillMaxWidth().padding(10.dp), style = MaterialTheme.typography.labelMedium,
+    color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Splits a sent message at its reference marks. Marks without a matching reference are dropped, as the Console does. */
+private fun messageSegments(text: String, references: List<JSONObject>): List<ConversationMessageSegment> {
+  val parts = text.split(REFERENCE_MARK)
+  return buildList {
+    parts.forEachIndexed { index, part ->
+      if (part.isNotEmpty()) add(ConversationMessageSegment.Text(part))
+      val ref = references.getOrNull(index)?.takeIf { index < parts.lastIndex } ?: return@forEachIndexed
+      val peer = ref.str("kind") == "peerObjective"
+      add(ConversationMessageSegment.Reference(
+        id = ref.str("id"), title = ref.str("title"),
+        kind = when (ref.str("kind")) {
+          "peerObjective" -> ConversationReferenceKind.PEER_OBJECTIVE
+          "commodore" -> ConversationReferenceKind.COMMODORE
+          "plugin" -> ConversationReferenceKind.PLUGIN
+          else -> ConversationReferenceKind.UNKNOWN
+        },
+        openableObjectiveId = ref.str("id").takeIf { peer && isValidObjectiveId(it) },
+        commodoreId = ref.str("commodoreId").ifEmpty { null },
+      ))
     }
-    if (expanded) MarkdownBody(detail, MaterialTheme.typography.bodySmall, MaterialTheme.colorScheme.onSurface)
   }
 }
 
 @Composable
-private fun AdmiralBubble(nav: AdmiralNavigation, text: String, entry: JSONObject?) {
+internal fun AdmiralBubble(nav: AdmiralNavigation, text: String, entry: JSONObject?, actions: Boolean = true) {
   val store = nav.store
   val locale = rememberAppLocale()
+  val ko = isAppKorean()
   val human = entry?.str("kind") == "message"
   val images = entry?.optJSONObject("images")
   val dark = LocalFleetDarkTheme.current
-  val roster = store.state.details.rows("commodores")
-  fun owner(id: String) = roster.firstOrNull { c -> c.rows("objectives").any { it.str("objectiveId") == id } }
-  val navigator = CommodoreOpenUiNavigator(
-    ownsObjective = { owner(it) != null },
-    listsCommodore = { id -> roster.any { it.str("commodoreId") == id } },
-    openObjective = { id -> owner(id)?.let { nav.objective(it.str("commodoreId"), id) } },
-    openCommodore = nav.commodore,
-  )
-  val actions = !human && entry != null && store.pending == null
+  val segments = remember(entry, text) {
+    if (human) messageSegments(text, entry?.rows("references").orEmpty()) else emptyList()
+  }
+  val plain = if (!human) text else remember(segments) {
+    segments.joinToString("") { if (it is ConversationMessageSegment.Reference) "@${it.title}" else (it as ConversationMessageSegment.Text).text }
+  }
   BoxWithConstraints(Modifier.fillMaxWidth()) {
     MessageBubbleRow(
       item = ConversationTimelineItem.MessageBubble(
         anchorKey = "admiral", seq = entry?.optLong("seq") ?: Long.MAX_VALUE, at = entry?.optLong("at") ?: 0,
-        isHuman = human, text = text, isStreaming = entry == null,
+        isHuman = human, text = plain, isStreaming = entry == null, segments = segments,
         messageId = images?.takeIf { it.optBoolean("preview") }?.str("messageId"),
         attachments = images?.ids("attachmentIds").orEmpty().map { ConversationMessageAttachment(it) },
       ),
-      commodoreId = "", commodoreName = isAppKorean().word("제독", "Admiral"),
+      commodoreId = "", commodoreName = ko.word("제독", "Admiral"),
       strings = ConversationStrings(locale), attachmentTransport = store.session, attachmentStrings = AttachmentStrings(locale),
       isDarkTheme = dark, maxBubbleWidth = if (human) maxWidth * .88f else maxWidth,
       bubbleBodyStyle = MaterialTheme.typography.bodyLarge,
       accent = conversationAccent(store.state.tone, dark), admiralSessionKey = store.session.sessionKey,
-      openUiPorts = OpenUiPorts(
-        imageLoader = store.session,
-        draft = if (actions) store::fill else null,
-        send = if (actions) ({ store.send(it, fromComposer = false) }) else null,
-        canOpen = { actions && navigator.canOpen(it) }, open = navigator::open,
-      ),
+      onOpenCommodore = nav.commodore, onOpenPeerObjective = nav.objective,
+      openUiPorts = admiralPorts(nav, ko, actions && !human && entry != null && store.pending == null),
     )
   }
-}
-
-@Composable
-private fun ReportLinks(nav: AdmiralNavigation, ids: List<String>, decision: (AskKey) -> Unit) {
-  if (ids.isEmpty()) return
-  Text(isAppKorean().word("자동 보고", "Automatic report"), Modifier.padding(8.dp),
-    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-  ids.forEach { DelegationStrip(nav, it, null, decision) }
 }
 
 @Composable
@@ -323,6 +304,8 @@ internal fun DelegationStrip(
   nav: AdmiralNavigation,
   id: String,
   fallback: JSONObject?,
+  /** Other delegations of the same operation, for retries that are no longer in the live ledger. */
+  peers: List<JSONObject>,
   decision: (AskKey) -> Unit,
 ) {
   val store = nav.store
@@ -347,14 +330,13 @@ internal fun DelegationStrip(
   val cid = row.str("commodoreId")
   val tf = row.str("taskforceId").ifBlank { cid.removePrefix("taskforce:").takeIf { it != cid }.orEmpty() }
   val roster = store.state.details.rows("commodores")
-  fun goalOwner(id: String, explicit: String): String {
-    val known = roster.firstOrNull { owner -> owner.rows("objectives").any { it.str("objectiveId") == id } }
-    return explicit.ifBlank { known?.str("commodoreId") ?: cid.takeUnless { it.startsWith("taskforce:") }.orEmpty() }
+  fun goalOwner(id: String, explicit: String): String = explicit.ifBlank {
+    store.state.objective(id)?.owner?.ifEmpty { null } ?: cid.takeUnless { it.startsWith(TASKFORCE) }.orEmpty()
   }
-  val name = if (tf.isEmpty()) row.str("commodoreAlias") else row.str("taskforceName").ifEmpty {
-    store.state.details.rows("taskforces").firstOrNull { it.str("taskforceId") == tf }?.str("name")
-      ?: ko.word("태스크포스", "TaskForce")
-  }
+  val status = delegationStatus(row) { id -> store.state.delegations[id] ?: peers.firstOrNull { it.str("id") == id } }
+  val target = if (tf.isEmpty()) cid else TASKFORCE + tf
+  val name = nav.crewName(target).ifBlank { if (tf.isEmpty()) row.str("commodoreAlias") else row.str("taskforceName") }
+    .ifBlank { if (tf.isEmpty()) ko.word("사령관", "Commodore") else ko.word("태스크포스", "TaskForce") }
   Surface(
     shape = RoundedCornerShape(18.dp),
     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -362,29 +344,29 @@ internal fun DelegationStrip(
     modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
   ) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) {
-      Row(Modifier.fillMaxWidth().clickable { if (tf.isNotEmpty()) nav.taskforce(tf) else nav.commodore(cid) }
-        .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-        val status = when {
-          row.has("excludedAt") -> "excluded"
-          row.has("recoveredBy") -> "completed"
-          else -> row.str("status")
-        }
+      Row(Modifier.fillMaxWidth().clickable { nav.target(target) }
+        .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CrewAvatar(nav, target, name, 30.dp)
+        Text(name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         delegationStatusLabel(status, ko)?.let { label ->
-          Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+            color = if (status == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       val rawSummary = row.str("summary").ifEmpty { row.str("attentionReason") }.ifEmpty { row.str("latestReply") }.ifEmpty { row.str("request") }
       val summary = localizeAdmiralText(rawSummary, ko)
-      if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+      // What an excluded or replaced delegation last said no longer describes the work.
+      if (summary.isNotEmpty() && status !in listOf("excluded", "recovered", "superseded")) Text(summary, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
       val goals = row.rows("objectives")
       if (tf.isNotEmpty()) {
         val members = row.ids("taskforceMemberIds")
         Row(Modifier.horizontalScroll(rememberScrollState())) {
           roster.filter { it.str("commodoreId") in members }.forEach { member ->
             TextButton(onClick = { nav.commodore(member.str("commodoreId")) }) {
-              Text(member.str("label").ifBlank { member.str("alias") })
+              val alias = member.str("alias").ifBlank { member.str("label") }
+              CrewAvatar(nav, member.str("commodoreId"), alias, 22.dp)
+              Text(alias, Modifier.padding(start = 6.dp), color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
             }
           }
         }

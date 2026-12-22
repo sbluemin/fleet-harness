@@ -1,21 +1,29 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
+import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 
@@ -25,16 +33,27 @@ internal fun AdmiralSheet(
   title: String,
   store: AdmiralStore,
   close: () -> Unit,
+  list: LazyListState = rememberLazyListState(),
+  /** Set while the sheet shows a page inside itself; the system back gesture then returns instead of closing. */
+  back: (() -> Unit)? = null,
+  ownsBack: Boolean = false,
+  action: @Composable () -> Unit = {},
   content: LazyListScope.() -> Unit,
 ) {
   val ko = isAppKorean()
+  val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val scope = rememberCoroutineScope()
   ModalBottomSheet(
     onDismissRequest = close,
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState = sheet,
     sheetMaxWidth = 720.dp,
     contentColor = MaterialTheme.colorScheme.onSurface,
     dragHandle = null,
+    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !ownsBack),
   ) {
+    if (ownsBack) BackHandler {
+      if (back != null) back() else scope.launch { sheet.hide() }.invokeOnCompletion { close() }
+    }
     Column(
       Modifier.fillMaxWidth()
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -43,46 +62,23 @@ internal fun AdmiralSheet(
         .padding(horizontal = 16.dp),
     ) {
       Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (back == null) Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+          maxLines = 1, overflow = TextOverflow.Ellipsis)
+        else Row(Modifier.weight(1f).clickable(role = Role.Button, onClick = back).heightIn(min = 48.dp),
+          verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(20.dp))
+          Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        action()
         IconButton(onClick = close) { Icon(Icons.Rounded.Close, ko.word("닫기", "Close")) }
       }
       if (store.pending != null) LinearProgressIndicator(Modifier.fillMaxWidth())
       ErrorNotice(store)
-      LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false),
+      LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), state = list,
         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
   }
-}
-
-private enum class Section(val ko: String, val en: String) {
-  ATTENTION("확인 필요", "Needs attention"),
-  ACTIVE("진행 중", "In progress"),
-  RECENT("최근 완료", "Recently finished"),
-}
-
-private data class TaskRow(val task: JSONObject, val links: List<JSONObject>) {
-  val id = task.str("id")
-  val section = when {
-    task.str("status") == "attention" || links.any {
-      !it.has("excludedAt") && !it.has("recoveredBy") && (it.optBoolean("needsAttention") ||
-        it.str("status") in listOf("waiting_input", "failed") || it.rows("openAsks").isNotEmpty())
-    } -> Section.ATTENTION
-    task.str("status") == "active" -> Section.ACTIVE
-    else -> Section.RECENT
-  }
-
-  fun matches(text: String): Boolean {
-    fun JSONObject.containsText(vararg fields: String) = fields.any { str(it).contains(text, ignoreCase = true) }
-    return text.isBlank() || task.containsText("title", "description", "emoji") || links.any { row ->
-      row.containsText("commodoreAlias", "taskforceName", "request", "summary", "latestReply", "objectiveTitle") ||
-        row.rows("objectives").any { it.containsText("title") }
-    }
-  }
-}
-
-private fun tasks(rows: List<JSONObject>, links: Map<String, JSONObject>) = rows.distinctBy { it.str("id") }.map {
-  TaskRow(it, it.ids("delegationIds").distinct().mapNotNull(links::get))
 }
 
 @Composable
@@ -93,9 +89,13 @@ internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, clo
   var query by remember { mutableStateOf("") }
   val text = query.trim()
   var filter by remember { mutableStateOf<Section?>(null) }
-  val expanded = remember { mutableStateMapOf<String, Boolean>() }
+  var openId by remember { mutableStateOf<String?>(null) }
+  val prefs = LocalContext.current.let { context -> remember(context) { context.getSharedPreferences("admiral-activity", Context.MODE_PRIVATE) } }
+  val folded = remember(prefs) {
+    mutableStateMapOf<Section, Boolean>().apply { Section.entries.forEach { put(it, prefs.getBoolean(it.name, false)) } }
+  }
   val boundary = store.feed.boundary
-  var history by remember(text, boundary) { mutableStateOf(emptyList<TaskRow>()) }
+  var history by remember(text, boundary) { mutableStateOf(emptyList<Operation>()) }
   var offset by remember(text, boundary) { mutableIntStateOf(0) }
   var next by remember(text, boundary) { mutableStateOf<Int?>(null) }
   var retry by remember { mutableIntStateOf(0) }
@@ -109,7 +109,7 @@ internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, clo
     if (offset == 0) delay(300)
     try {
       val page = store.post(ConsoleRoute.ADMIRAL_TASK_HISTORY, JSONObject().put("query", text).put("offset", offset))
-      val rows = tasks(page.rows("tasks"), page.rows("delegations").associateBy { it.str("id") })
+      val rows = operations(page.rows("tasks"), page.rows("delegations").associateBy { it.str("id") })
       history = (history + rows).distinctBy { it.id }
       next = page.optInt("nextOffset", -1).takeIf { it > offset }
     } catch (e: CancellationException) {
@@ -121,11 +121,14 @@ internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, clo
     }
   }
   var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-  val rows = remember(state.tasks, state.delegations, now) {
-    tasks(state.tasks, state.delegations).filter { row ->
+  val all = remember(state.tasks, state.delegations) {
+    operations(state.tasks, state.delegations).sortedByDescending { it.task.optLong("updatedAt") }
+  }
+  val rows = remember(all, now) {
+    all.filter { row ->
       !row.task.has("archivedAt") && (row.section != Section.RECENT ||
         !row.task.has("completedAt") || row.task.optLong("completedAt") + 86_400_000L > now)
-    }.sortedByDescending { it.task.optLong("updatedAt") }
+    }
   }
   LaunchedEffect(rows) {
     val expiry = rows.filter { it.section == Section.RECENT && it.task.has("completedAt") }
@@ -134,23 +137,44 @@ internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, clo
     now = System.currentTimeMillis()
   }
 
+  val listState = rememberLazyListState()
+  val drill = nav.leaving(close)
+  // Live rows win: a history hit that is still in the ledger keeps updating while it is open.
+  val opened = openId?.let { id -> all.firstOrNull { it.id == id } ?: history.firstOrNull { it.id == id } }
+  val detail = opened?.let { key(it.id) { operationDetail(it, drill, decide) } }
+
   val groups = rows.filter { it.matches(text) }.groupBy { it.section }
   val past = history.filter { old -> rows.none { it.id == old.id } && (filter == null || old.section == filter) }
-  val drill = AdmiralNavigation(store, nav.open,
-    { close(); nav.commodore(it) }, { close(); nav.taskforce(it) }, { cid, oid -> close(); nav.objective(cid, oid) })
+  val shown = Section.entries.filter { (filter == null || filter == it) && !groups[it].isNullOrEmpty() }
 
-  AdmiralSheet(ko.word("제독 활동", "Activity"), store, close) {
-    item {
+  // Both pages share one sheet, so opening an operation does not slide a new sheet up.
+  AdmiralSheet(if (detail == null) ko.word("제독 활동", "Activity") else ko.word("전체 활동", "All activity"), store, close,
+    list = if (detail == null) listState else remember(openId) { LazyListState() },
+    back = if (detail == null) null else ({ openId = null }), ownsBack = true, action = {
+    if (detail == null) TextButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) },
+      enabled = store.pending == null && state.unread) {
+      Text(ko.word("모두 확인", "Mark all read"), maxLines = 1)
+    }
+  }) {
+    if (detail != null) {
+      detail()
+      return@AdmiralSheet
+    }
+    // The header badge counts these too, so say where the number comes from.
+    if (state.approvals.isNotEmpty()) item(key = "approvals") {
+      val accent = conversationAccent(state.tone, LocalFleetDarkTheme.current)
+      Row(Modifier.fillMaxWidth().background(accent.button.copy(alpha = .16f), RoundedCornerShape(16.dp))
+        .clickable(role = Role.Button) { close(); store.focusApproval() }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(ko.word("승인 대기 · ${state.approvals.size}건", "Awaiting approval · ${state.approvals.size}"), Modifier.weight(1f),
+          fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Icon(Icons.Rounded.ChevronRight, ko.word("승인 카드로 가기", "Go to the approval"))
+      }
+    }
+    item(key = "search") {
       Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(state.subtitle(ko), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-          TextButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) },
-            enabled = store.pending == null && (state.status == "complete" || state.unread)) {
-            Text(ko.word("모두 확인", "Mark all read"))
-          }
-        }
         OutlinedTextField(query, { if (it.length <= 200) query = it }, Modifier.fillMaxWidth(),
-          placeholder = { Text(ko.word("과거·정리한 태스크까지 검색", "Search current and past tasks"), maxLines = 1) },
+          placeholder = { Text(ko.word("과거·정리한 작전까지 검색", "Search current and past operations"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
           singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) },
           trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
             Icon(Icons.Rounded.Close, ko.word("검색어 지우기", "Clear search"))
@@ -163,58 +187,55 @@ internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, clo
         }
       }
     }
-    for (section in Section.entries) {
-      if (filter != null && filter != section) continue
+    if (state.phase == "error" && (filter == null || filter == Section.ATTENTION)) item(key = "turn-error") {
+      val rawErr = state.run.str("detail").ifBlank { state.run.str("error") }
+      Text(
+        if (rawErr.isBlank()) ko.word("제독 응답 실패", "Admiral response failed") else localizeAdmiralError(rawErr, ko),
+        color = MaterialTheme.colorScheme.error,
+      )
+    }
+    for (section in shown) {
       val group = groups[section].orEmpty()
-      item {
-        SectionTitle(ko.word(section.ko, section.en) + " · " + group.size)
+      val open = text.isNotEmpty() || folded[section] != true
+      item(key = section.name) {
+        Row(Modifier.fillMaxWidth().clickable(enabled = text.isEmpty(), role = Role.Button) {
+          val value = folded[section] != true
+          folded[section] = value
+          prefs.edit().putBoolean(section.name, value).apply()
+        }.padding(top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+          Text(ko.word(section.ko, section.en) + " · " + group.size, Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+          if (text.isEmpty()) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            if (open) ko.word("접기", "Collapse") else ko.word("펼치기", "Expand"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
       }
-      if (section == Section.ATTENTION && state.phase == "error") item {
-        val rawErr = state.run.str("detail").ifBlank { state.run.str("error") }
-        Text(
-          if (rawErr.isBlank()) ko.word("제독 응답 실패", "Admiral response failed") else localizeAdmiralError(rawErr, ko),
-          color = MaterialTheme.colorScheme.error,
-        )
-      }
-      items(group, key = { it.id }) { row ->
-        TaskCard(row, drill, expanded[row.id] ?: (section == Section.ATTENTION), { expanded[row.id] = it }, decide)
-      }
+      if (open) items(group, key = { it.id }) { row -> OperationRow(row, nav, now) { openId = row.id } }
     }
     if (text.isNotEmpty()) {
-      item { SectionTitle(ko.word("과거·정리한 태스크", "Past and archived tasks")) }
-      items(past, key = { "past-" + it.id }) { row ->
-        TaskCard(row, drill, expanded[row.id] == true, { expanded[row.id] = it }, decide)
+      if (past.isNotEmpty()) {
+        item(key = "past") { SectionTitle(ko.word("과거·정리한 작전", "Past and archived operations")) }
+        items(past, key = { "past-" + it.id }) { row -> OperationRow(row, nav, now) { openId = row.id } }
       }
-      item {
+      item(key = "past-state") {
         when {
           loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
           failed -> TextButton(onClick = { retry++ }) { Text(ko.word("검색 다시 시도", "Retry search")) }
           next != null -> TextButton(onClick = { offset = next ?: offset }) { Text(ko.word("더 보기", "Show more")) }
-          past.isEmpty() -> Text(ko.word("일치하는 과거 태스크가 없어요.", "No matching past tasks."))
+          past.isEmpty() && shown.isEmpty() ->
+            Text(ko.word("검색 또는 필터에 맞는 작전이 없어요.", "No operation matches the current search or filter."))
         }
       }
-    } else if (filter == null) {
-      if (state.historyCount > 0) item {
-        Text(ko.word("검색하면 지난 태스크 ${state.historyCount}건도 찾을 수 있어요.",
-          "Search also covers ${state.historyCount} past tasks."), style = MaterialTheme.typography.bodySmall)
+    } else {
+      if (shown.isEmpty()) item(key = "empty") {
+        Text(if (filter == null) ko.word("진행 중인 작전이 없어요. 제독에게 일을 맡기면 여기에 모여요.",
+          "No active operations. Work you give Admiral gathers here.")
+        else ko.word("필터에 맞는 작전이 없어요.", "No operation matches this filter."),
+          Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
-      if (state.activity.isNotEmpty()) item { SectionTitle(ko.word("최근 소식", "Recent updates")) }
-      items(state.activity.take(8)) { event ->
-        val link = state.delegations[event.str("delegationId")]
-        val room = event.str("taskforceId").ifBlank { link?.str("taskforceId").orEmpty() }
-        val owner = event.str("commodoreId").ifBlank { link?.str("commodoreId").orEmpty() }
-        val goal = event.str("objectiveId")
-        val ask = store.asks.firstOrNull { it.key.delegationId == event.str("delegationId") }
-        Text(localizeActivityTitle(event, ko), Modifier.fillMaxWidth().clickable(
-          enabled = ask != null || room.isNotEmpty() || owner.isNotEmpty(),
-        ) {
-          when {
-            ask != null -> decide(ask.key)
-            goal.isNotEmpty() && owner.isNotEmpty() && !owner.startsWith("taskforce:") -> drill.objective(owner, goal)
-            room.isNotEmpty() -> drill.taskforce(room)
-            else -> drill.commodore(owner)
-          }
-        }.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
+      val hidden = state.historyCount + all.size - rows.size
+      if (filter == null && hidden > 0) item(key = "older") {
+        Text(ko.word("검색하면 지난 작전 ${hidden}건도 찾을 수 있어요.", "Search also covers $hidden past operations."),
+          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
   }
@@ -225,30 +246,193 @@ internal fun SectionTitle(label: String) {
   Text(label, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 }
 
+private fun holdText(hold: JSONObject, ko: Boolean) = localizeAdmiralText(hold.str("reason"), ko)
+
 @Composable
-private fun TaskCard(row: TaskRow, nav: AdmiralNavigation, expanded: Boolean, toggle: (Boolean) -> Unit, decide: (AskKey) -> Unit) {
+private fun OperationRow(row: Operation, nav: AdmiralNavigation, now: Long, open: () -> Unit) {
   val task = row.task
   val ko = isAppKorean()
-  Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
+  Surface(onClick = open, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
     contentColor = MaterialTheme.colorScheme.onSurface) {
-    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Row(Modifier.fillMaxWidth().clickable { toggle(!expanded) }.heightIn(min = 44.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(task.str("emoji"))
-        Text(task.str("title"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-        if (task.str("status") == "completed" && task.optLong("completedAt", task.optLong("updatedAt")) > nav.store.state.lastAcknowledgedAt) {
-          Badge()
+    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Text(task.str("emoji"), style = MaterialTheme.typography.titleMedium)
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(task.str("title"), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+          if (task.str("status") == "completed" && row.at > nav.store.state.lastAcknowledgedAt) Badge()
         }
-        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-          ko.word("상세 보기", "Details"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        val hold = row.hold
+        Text(if (hold != null) ko.word("다음 진이 멈춰 있어요", "Next wave paused") + " · " + holdText(hold, ko) else task.str("description"),
+          style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+          color = if (hold != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        val status = when (task.str("status")) {
+          "cancelled", "closed" -> admiralStatusLabel(task.str("status"), ko)
+          else -> null
+        }
+        Text(listOfNotNull(
+          if (row.upcoming.isNotEmpty()) ko.word("다음 진 ${row.upcoming.size}척", "${row.upcoming.size} upcoming") else null,
+          status, if (task.has("archivedAt")) ko.word("정리됨", "Archived") else null, relativeTime(row.at, now, ko).ifEmpty { null },
+        ).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
       }
-      if (expanded) {
-        Text(task.str("description"), style = MaterialTheme.typography.bodyMedium)
-        for (link in row.links) DelegationStrip(nav, link.str("id"), link, decide)
-      } else {
-        Text(row.links.map { it.str("taskforceName").ifBlank { it.str("commodoreAlias") } }.distinct().joinToString(" · "),
-          style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Icon(Icons.Rounded.ChevronRight, ko.word("작전 상세 보기", "Operation details"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+  }
+}
+
+/** The page behind `< All activity`: one operation with its crew, next waves and reports. */
+@Composable
+private fun operationDetail(row: Operation, nav: AdmiralNavigation, decide: (AskKey) -> Unit): LazyListScope.() -> Unit {
+  val store = nav.store
+  val state = store.state
+  val task = row.task
+  val ko = isAppKorean()
+  val accent = conversationAccent(state.tone, LocalFleetDarkTheme.current)
+  val idle = store.pending == null
+  var confirmRecall by remember { mutableStateOf(false) }
+
+  // Reports leave the chat, so this is where they are read: stored pages plus whatever just arrived.
+  var stored by remember(row.id, store.feed.boundary) { mutableStateOf(emptyList<JSONObject>()) }
+  var more by remember(row.id, store.feed.boundary) { mutableStateOf(false) }
+  var before by remember(row.id, store.feed.boundary) { mutableStateOf<Long?>(null) }
+  var attempt by remember { mutableIntStateOf(0) }
+  var loading by remember { mutableStateOf(true) }
+  var failed by remember { mutableStateOf(false) }
+  LaunchedEffect(row.id, store.feed.boundary, before, attempt) {
+    loading = true
+    failed = false
+    try {
+      val page = store.reports(row.id, before)
+      stored = (stored + page.rows("entries")).distinctBy { it.optLong("seq") }
+      more = page.optBoolean("hasMore")
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      failed = true
+    } finally {
+      loading = false
+    }
+  }
+  val ids = remember(task) { task.ids("delegationIds").toSet() }
+  val reports = remember(stored, store.feed.entries, ids) {
+    (stored + store.feed.entries.filter { entry -> entry.str("kind") == "text" && entry.ids("reportDelegationIds").any { it in ids } })
+      .filter { it.str("text").isNotBlank() }.distinctBy { it.optLong("seq") }.sortedByDescending { it.optLong("seq") }
+  }
+  val live = store.feed.live.takeIf { it.text.isNotEmpty() && it.reports.any(ids::contains) }
+
+  if (confirmRecall) ConfirmRecall(store, task) { confirmRecall = false }
+  return {
+    item(key = "info") {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(listOf(task.str("emoji"), task.str("title")).filter(String::isNotBlank).joinToString(" "),
+          style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        val status = if (row.section == Section.ATTENTION) "attention" else task.str("status").let {
+          if (row.upcoming.isNotEmpty() && it == "completed") "active" else it
+        }
+        Text(listOfNotNull(admiralStatusLabel(status, ko), if (task.has("archivedAt")) ko.word("정리됨", "Archived") else null,
+          relativeTime(row.at, System.currentTimeMillis(), ko).ifEmpty { null }).joinToString(" · "),
+          style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (task.str("description").isNotBlank()) Text(task.str("description"), style = MaterialTheme.typography.bodyMedium)
       }
     }
+    row.hold?.let { hold ->
+      item(key = "hold") {
+        Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.errorContainer,
+          contentColor = MaterialTheme.colorScheme.onErrorContainer) {
+          Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(ko.word("다음 진이 멈춰 있어요", "Next wave paused"), fontWeight = FontWeight.SemiBold)
+            Text(holdText(hold, ko), style = MaterialTheme.typography.bodyMedium)
+            Button(enabled = idle, onClick = { store.advance(row.id) }, colors = accent.buttonColors()) {
+              Text(ko.word("다음 진 보내기", "Send next wave"), maxLines = 1)
+            }
+          }
+        }
+      }
+    }
+    store.advanceErrors[row.id]?.let { code ->
+      item(key = "hold-error") { Text(localizeAdmiralError(code, ko), color = MaterialTheme.colorScheme.error) }
+    }
+    if (row.links.isNotEmpty()) {
+      item(key = "crew-title") { SectionTitle(ko.word("담당 사령관과 목표", "Commodores and objectives")) }
+      items(row.links, key = { "link-" + it.str("id") }) { link -> DelegationStrip(nav, link.str("id"), link, row.links, decide) }
+    }
+    if (row.upcoming.isNotEmpty()) {
+      item(key = "waves-title") { SectionTitle(ko.word("다음 진 대기", "Upcoming waves")) }
+      row.waves.forEach { (wave, ships) ->
+        item(key = "wave-$wave") {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(ko.word("${wave}진", "Wave $wave"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ships.forEach { ShipRow(it, nav) }
+          }
+        }
+      }
+    }
+    if (row.recallable) item(key = "recall") {
+      OutlinedButton(enabled = idle, onClick = { confirmRecall = true }, modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+        Text(ko.word("작전 거둬들이기", "Recall operation"), maxLines = 1)
+      }
+    }
+    if (reports.isNotEmpty() || live != null || failed) item(key = "reports-title") {
+      SectionTitle(ko.word("자동 보고", "Automatic reports"))
+    }
+    if (live != null) item(key = "report-live") {
+      Column {
+        Text(ko.word("자동 보고 중", "Reporting"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AdmiralBubble(nav, live.text, null, actions = false)
+      }
+    }
+    items(reports, key = { "report-" + it.optLong("seq") }) { ReportRow(it, nav) }
+    item(key = "reports-state") {
+      when {
+        loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        failed -> TextButton(onClick = { attempt++ }) { Text(ko.word("보고 다시 불러오기", "Reload reports")) }
+        more -> TextButton(onClick = { before = stored.minOfOrNull { it.optLong("seq") } }) { Text(ko.word("이전 보고 더 보기", "Earlier reports")) }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ShipRow(ship: JSONObject, nav: AdmiralNavigation) {
+  val target = ship.str("commodoreId").ifEmpty { TASKFORCE + ship.str("taskforceId") }
+  val ko = isAppKorean()
+  val name = nav.crewName(target).ifBlank {
+    if (target.startsWith(TASKFORCE)) ko.word("태스크포스", "TaskForce") else ko.word("사령관", "Commodore")
+  }
+  Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor = MaterialTheme.colorScheme.onSurface) {
+    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      CrewAvatar(nav, target, name, 32.dp)
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Text(ship.str("goal"), style = MaterialTheme.typography.bodyMedium)
+        ship.ids("items").forEach { Text("· $it", style = MaterialTheme.typography.bodySmall) }
+        if (ship.str("why").isNotBlank()) Text(ship.str("why"), style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
+  }
+}
+
+@Composable
+private fun ReportRow(entry: JSONObject, nav: AdmiralNavigation) {
+  val ko = isAppKorean()
+  var open by remember { mutableStateOf(false) }
+  val text = entry.str("text")
+  Column {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }.heightIn(min = 48.dp),
+      verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(text.substringBefore("```").trim().ifEmpty { ko.word("자동 보고", "Automatic report") }.replace('\n', ' '), Modifier.weight(1f),
+        style = MaterialTheme.typography.bodyMedium, maxLines = if (open) 1 else 2, overflow = TextOverflow.Ellipsis)
+      Text(relativeTime(entry.optLong("at"), System.currentTimeMillis(), ko), style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+      Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+        if (open) ko.word("보고 접기", "Collapse report") else ko.word("보고 펼치기", "Expand report"),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (open) AdmiralBubble(nav, text, entry, actions = false)
   }
 }

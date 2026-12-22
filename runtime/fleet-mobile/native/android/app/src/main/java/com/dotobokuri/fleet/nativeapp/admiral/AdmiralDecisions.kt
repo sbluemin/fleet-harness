@@ -31,6 +31,7 @@ internal data class AdmiralAsk(
   val objectiveTitle: String?,
 ) {
   val request = AttentionRequest(key.askId, owner, payload)
+  val target get() = if (owner.isBlank() && room.isNotEmpty()) TASKFORCE + room else owner
   val quick get() = payload.questions.singleOrNull()?.takeIf { !it.multiSelect && it.options.size in 2..3 }
 
   fun answerBody(decision: AttentionDecision): JSONObject? {
@@ -72,23 +73,30 @@ internal fun collectAsks(rows: Collection<JSONObject>): List<AdmiralAsk> = build
 }.distinctBy { it.key }
 
 @Composable
-internal fun DecisionDock(store: AdmiralStore, compact: Boolean, open: (AskKey) -> Unit) {
+internal fun DecisionDock(nav: AdmiralNavigation, compact: Boolean, open: (AskKey) -> Unit) {
+  val store = nav.store
   val asks = store.asks
-  val ask = asks.firstOrNull() ?: return
+  if (asks.isEmpty()) return
+  var current by remember(store) { mutableStateOf<AskKey?>(null) }
+  val index = asks.indexOfFirst { it.key == current }.coerceAtLeast(0)
+  val ask = asks[index]
   val ko = isAppKorean()
   Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer,
     contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
     Column(Modifier.padding(horizontal = 12.dp)) {
-      Row(Modifier.fillMaxWidth().clickable { open(ask.key) }.heightIn(min = 48.dp).padding(vertical = 5.dp),
+      Row(Modifier.fillMaxWidth().clickable(onClickLabel = ko.word("결정 열기", "Review decisions")) { open(ask.key) }.heightIn(min = 48.dp).padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Rounded.QuestionAnswer, ko.word("결정 열기", "Review decisions"), Modifier.size(20.dp))
+        CrewAvatar(nav, ask.target, ask.alias, 28.dp)
         Column(Modifier.weight(1f)) {
           if (!compact) Text(ko.word("결정 ${asks.size}건", "Decisions · ${asks.size}") + "  ·  " + ask.alias,
             style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
           Text(ask.payload.questions.first().text, maxLines = if (compact) 1 else 2,
             style = MaterialTheme.typography.bodyMedium, overflow = TextOverflow.Ellipsis)
         }
-        Icon(Icons.Rounded.ExpandLess, null)
+        if (compact) Icon(Icons.Rounded.ExpandLess, null)
+        else if (asks.size > 1) Stepper(index, asks.size, ko.word("이전 결정", "Previous decision"), ko.word("다음 결정", "Next decision")) {
+          current = asks[it].key
+        } else Icon(Icons.Rounded.ExpandLess, null)
       }
       if (!compact) key(ask) { QuickAnswers(store, ask) }
     }
@@ -127,9 +135,10 @@ internal fun DecisionSheet(nav: AdmiralNavigation, selected: AskKey, choose: (As
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
           TextButton(onClick = {
             close()
-            if (ask.owner.startsWith("taskforce:")) nav.taskforce(ask.room) else nav.commodore(ask.owner)
+            if (ask.owner.startsWith(TASKFORCE)) nav.taskforce(ask.room) else nav.commodore(ask.owner)
           }, modifier = Modifier.weight(1f)) {
-            Text(ask.alias, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            CrewAvatar(nav, ask.target, ask.alias, 26.dp)
+            Text(ask.alias, Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
           IconButton(enabled = index > 0, onClick = { choose(asks[index - 1].key) }) {
             Icon(Icons.Rounded.ChevronLeft, ko.word("이전 결정", "Previous decision"))

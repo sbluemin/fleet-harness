@@ -215,6 +215,7 @@ class OpenUiActionsTest {
     assertEquals(OpenUiAction.Open(commodore, OpenUiTarget.Commodore), (card.children[1] as OpenUiNode.Button).action)
     // 화면에 보일 기본 제목에는 UUID가 없다.
     assertEquals("사령관", OpenUiLabels.KO.targetTitle(OpenUiTarget.Commodore))
+    assertEquals(OpenUiTarget.TaskForce, OpenUiText.target("taskforce:2c04c116-11b3-4e10-aec7-35d2f32cf7cd"))
     assertEquals("임무 #2", OpenUiLabels.KO.targetTitle(OpenUiTarget.Mission(2)))
     assertEquals("열 수 없음", OpenUiLabels.KO.targetTitle(null))
   }

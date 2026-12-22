@@ -103,6 +103,10 @@ enum ConsoleRoute: String, Sendable {
   case admiralAcknowledge = "/api/v1/admiral/acknowledge"
   case admiralRoutineToggle = "/api/v1/admiral/routine-toggle"
   case admiralRoutineRemove = "/api/v1/admiral/routine-remove"
+  case admiralCommand = "/api/v1/admiral/command"
+  case admiralApproval = "/api/v1/admiral/approval"
+  case admiralAdvance = "/api/v1/admiral/advance"
+  case admiralRecall = "/api/v1/admiral/recall"
 }
 
 struct ConsoleJSONResponse: Sendable {
