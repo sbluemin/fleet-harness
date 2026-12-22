@@ -833,10 +833,11 @@ describe("Remote stream WS wire transport (4 MiB payload + header/envelope) and 
     const monitoring = await joinRemote("monitoring", "Monitoring Viewer");
     const full = await joinRemote("full", "Full Viewer");
 
-    // 1. Monitoring CAN issue a remote-stream ticket (empty `{}`), but other POSTs remain 403 monitoring_read_only.
+    // 1. Monitoring Desktop CAN issue a remote-stream ticket (empty `{}`), but other POSTs remain 403 monitoring_read_only.
     const monTicketRes = await tlsRequest(remoteHost!, remotePort, "POST", REMOTE_STREAM_VIEWER_TICKET_PATH, {
       Origin: remoteOrigin,
       Cookie: monitoring.cookie,
+      "User-Agent": "FleetDesktop Electron/42",
       "Content-Type": "application/json",
     }, "{}");
     expect(monTicketRes.status).toBe(200);
@@ -929,11 +930,12 @@ describe("Remote stream WS wire transport (4 MiB payload + header/envelope) and 
       });
     });
 
-    // 6. Monitoring opens viewer WS with a fresh ticket: computer-use is rejected (preview_full_only),
+    // 6. Monitoring Desktop opens viewer WS with a fresh ticket: computer-use is rejected (preview_full_only),
     //    browser subscribe passes viewer authorization (only reports browser_unavailable since no managing Desktop attached).
     const monWs = await openTlsWs(`wss://${remoteHost}:${remotePort}${REMOTE_STREAM_VIEWER_WS_PATH}?ticket=${encodeURIComponent(monTicket)}`, {
       Origin: remoteOrigin,
       Cookie: monitoring.cookie,
+      "User-Agent": "FleetDesktop Electron/42",
     });
     cleanupFns.push(() => monWs.close());
 
@@ -953,6 +955,37 @@ describe("Remote stream WS wire transport (4 MiB payload + header/envelope) and 
       expect(controls).toContainEqual(expect.objectContaining({ type: "error", code: "unauthorized", channel: "computer-use", detail: "preview_full_only" }));
       expect(controls).toContainEqual(expect.objectContaining({ type: "error", code: "target_unavailable", channel: "browser", detail: "browser_unavailable" }));
     });
+
+    // 6b. Remote web (full) and remote mobile (full, X-Fleet-Presence: 1/ios) are denied the browser channel.
+    for (const extraHeaders of [{ "User-Agent": "Mozilla/5.0 Chrome/140" }, { "X-Fleet-Presence": "1/ios" }] as readonly Record<string, string>[]) {
+      const nonDesktopTicketRes = await tlsRequest(remoteHost!, remotePort, "POST", REMOTE_STREAM_VIEWER_TICKET_PATH, {
+        Origin: remoteOrigin,
+        Cookie: full.cookie,
+        "Content-Type": "application/json",
+        ...extraHeaders,
+      }, "{}");
+      expect(nonDesktopTicketRes.status).toBe(200);
+      const { ticket: nonDesktopTicket } = JSON.parse(nonDesktopTicketRes.body) as { ticket: string };
+      const nonDesktopWs = await openTlsWs(`wss://${remoteHost}:${remotePort}${REMOTE_STREAM_VIEWER_WS_PATH}?ticket=${encodeURIComponent(nonDesktopTicket)}`, {
+        Origin: remoteOrigin,
+        Cookie: full.cookie,
+        ...extraHeaders,
+      });
+      cleanupFns.push(() => nonDesktopWs.close());
+      const inbox: RemoteStreamPacket[] = [];
+      nonDesktopWs.on("message", (data) => {
+        const decoded = decodeRemoteStreamPacket(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
+        if (decoded.ok) inbox.push(decoded.packet);
+      });
+      nonDesktopWs.send(encodeRemoteStreamPacket({ kind: "control", message: { type: "subscribe", channel: "browser", targetId: "tab-1" } }));
+      await vi.waitFor(() => {
+        const controls = inbox
+          .filter((p): p is Extract<RemoteStreamPacket, { readonly kind: "control" }> => p.kind === "control")
+          .map((p) => p.message);
+        expect(controls).toContainEqual(expect.objectContaining({ type: "error", code: "unauthorized", channel: "browser" }));
+      });
+      nonDesktopWs.close();
+    }
 
     // 7. Revoking monitoring session closes its viewer WS immediately.
     const closed = new Promise<void>((resolve) => monWs.once("close", () => resolve()));
