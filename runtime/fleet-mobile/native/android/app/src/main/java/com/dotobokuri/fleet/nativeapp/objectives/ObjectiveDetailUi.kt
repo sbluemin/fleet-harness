@@ -147,6 +147,7 @@ internal fun ObjectiveDetailScreen(
     !foundObjective.archived &&
     (foundObjective.isDone || !foundObjective.hasSession) &&
     (onArchiveStandalone != null || canMutate)
+  val launchRoster = rememberLaunchRoster(fileTransport?.takeIf { foundObjective != null }, strings)
   var rosterEditor by remember(sessionKey, foundObjective?.id) { mutableStateOf<RosterEditor?>(null) }
   var overflowMenuOpen by remember(sessionKey, foundObjective?.id) { mutableStateOf(false) }
   var actionError by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
@@ -660,7 +661,7 @@ internal fun ObjectiveDetailScreen(
               ) { membersOpen = !membersOpen }
               if (membersOpen) {
                 ObjectiveRosterSection(
-                  objective, sessions, strings, editableRoster, isMutating,
+                  objective, sessions, strings, launchRoster.groups.orEmpty(), editableRoster, isMutating,
                   onEdit = { rosterEditor = it },
                   onCancelNext = { memberId ->
                     runMutation {
@@ -815,7 +816,7 @@ internal fun ObjectiveDetailScreen(
   if (editor != null && canMutate && !foundObjective.isDone) {
     RosterEditorSheet(
       editor = editor,
-      session = session,
+      roster = launchRoster,
       strings = strings,
       sending = isMutating,
       onDismiss = {

@@ -11,6 +11,11 @@ internal data class BoardFilters(
 ) {
   val search = query.trim()
   fun includes(owner: String) = owners.isEmpty() || owner in owners
+
+  fun selectOwner(id: String?) = copy(
+    owners = if (id == null || owners.singleOrNull() == id) emptySet() else setOf(id),
+  )
+  fun toggleOwner(id: String) = copy(owners = if (id in owners) owners - id else owners + id)
 }
 
 internal data class BoardAsk(

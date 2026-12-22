@@ -16,6 +16,9 @@ import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelChip
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelRow
 import com.dotobokuri.fleet.nativeapp.ui.FleetUiState
 import com.dotobokuri.fleet.nativeapp.ui.LoginScopedObjectivesBoardProvider
 import com.dotobokuri.fleet.nativeapp.ui.RosterValidation
@@ -222,6 +225,41 @@ class ObjectivesBrowserTest {
     assertEquals(ObjectiveBoardColumn.DONE, snapshot.findById("done-1")!!.boardColumn)
     assertNull(snapshot.findById("foreign-1"))
     assertNull(snapshot.findById("archived-1"))
+  }
+
+  @Test
+  fun avatarStripAndSheetShareOneOwnerSelectionWithoutResettingFilters() {
+    val base = BoardFilters(query = "draft", onlyDue = true)
+    val single = base.selectOwner("a")
+    assertEquals(setOf("a"), single.owners)
+    assertEquals(base, single.selectOwner("a"))
+    val both = single.toggleOwner("b")
+    assertEquals(setOf("a", "b"), both.owners)
+    assertEquals(single, both.selectOwner("a"))
+    assertEquals(single, both.toggleOwner("b"))
+    assertEquals(base, both.selectOwner(null))
+    assertEquals(base.selectOwner("b"), single.selectOwner("b"))
+  }
+
+  @Test
+  fun launchLabelsUseRosterIdsAndEffortLabelsThenReadableFallbacks() {
+    val row = ProfileModelRow(
+      "shortcut", "Display model", "claude-gateway--vendor--model", null,
+      listOf(ProfileModelChip("chip", "MED", "medium")), false, false,
+    )
+    val groups = listOf(ProfileModelGroup("group", "Models", listOf(row)))
+    fun label(id: String, effort: String? = "high") = ObjectiveLaunch(id, effort).description(true, groups)
+    assertEquals("Display model · MED", label("Vendor/Model", "MEDIUM"))
+    assertEquals("Display model · HIGH", label("CLAUDE-GATEWAY--SHORTCUT"))
+    assertEquals("Display model · 자동", label("shortcut", "auto"))
+    assertEquals("Opus · HIGH", label("opus[1m]"))
+    assertEquals("Opus · 자동", label("claude-gateway--provider/opus[1M]", null))
+    assertEquals("GPT5 GLM4 QWEN3 O3 Mini · LOW", label("host--gpt5_glm4-qwen3_o3-mini", "low"))
+    assertEquals("Default model · Auto", ObjectiveLaunch("default").description(false, emptyList()))
+    assertEquals("구상", ObjectivesStrings.forLocale(java.util.Locale.KOREAN).planAction)
+    assertEquals("구상 요청", ObjectivesStrings.forLocale(java.util.Locale.KOREAN).planDialogTitle)
+    assertEquals("Plan", ObjectivesStrings.forLocale(java.util.Locale.ENGLISH).planAction)
+    assertEquals("Request plan", ObjectivesStrings.forLocale(java.util.Locale.ENGLISH).planDialogTitle)
   }
 
   @Test

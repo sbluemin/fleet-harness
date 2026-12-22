@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
 
 internal sealed interface RosterEditor {
   data class Details(val member: ObjectiveMemberItem?) : RosterEditor
@@ -39,9 +40,6 @@ internal sealed interface RosterEditor {
     val activity: RosterActivity,
   ) : RosterEditor
 }
-
-internal fun ObjectiveLaunch.description(ko: Boolean): String =
-  "$model · ${effort?.uppercase() ?: if (ko) "자동" else "Auto"}"
 
 private fun RosterActivity.label(ko: Boolean, failed: Boolean, count: Int?): String = when {
   this == RosterActivity.WORKING -> if (ko) "작업 중" else "Working"
@@ -59,6 +57,7 @@ internal fun ObjectiveRosterSection(
   objective: ObjectiveItem,
   sessions: Map<String, AgentSessionSnapshot>,
   strings: ObjectivesStrings,
+  groups: List<ProfileModelGroup>,
   editable: Boolean,
   sending: Boolean,
   onEdit: (RosterEditor) -> Unit,
@@ -76,7 +75,7 @@ internal fun ObjectiveRosterSection(
       model = objective.commanderModel?.let { ObjectiveLaunch(it, objective.commanderEffort) },
       next = objective.commanderNext,
       showModel = objective.commanderStarted || objective.hasSession || objective.commanderNext != null,
-      strings = strings, editable = editable, sending = sending, onEdit = onEdit, onCancelNext = onCancelNext,
+      strings = strings, groups = groups, editable = editable, sending = sending, onEdit = onEdit, onCancelNext = onCancelNext,
     )
     objective.members.forEach { member ->
       key(member.id) {
@@ -87,7 +86,7 @@ internal fun ObjectiveRosterSection(
           else member.model?.let { ObjectiveLaunch(it, member.effort) }
         RosterRow(
           member.role, member, activity, member.failed, counts[member.id] ?: 0, current,
-          member.next, true, strings, editable, sending, onEdit, onCancelNext,
+          member.next, true, strings, groups, editable, sending, onEdit, onCancelNext,
         )
       }
     }
@@ -111,6 +110,7 @@ private fun RosterRow(
   next: ObjectiveNextLaunch?,
   showModel: Boolean,
   strings: ObjectivesStrings,
+  groups: List<ProfileModelGroup>,
   editable: Boolean,
   sending: Boolean,
   onEdit: (RosterEditor) -> Unit,
@@ -136,7 +136,7 @@ private fun RosterRow(
     }
     member?.brief?.let { Text(objectiveLinks(it), style = MaterialTheme.typography.bodySmall) }
     if (showModel) {
-      val label = model?.description(ko) ?: when {
+      val label = model?.description(ko, groups) ?: when {
         member != null && activity == RosterActivity.CLOSED -> if (ko) "라우팅" else "Routing"
         else -> if (ko) "기본 모델" else "Default model"
       }
@@ -162,7 +162,7 @@ private fun RosterRow(
             next.failed != null -> if (ko) "모델 전환 실패" else "Model switch failed"
             else -> if (ko) "이번 턴 뒤 변경" else "After this turn"
           }
-          Text("$title · ${next.selection.description(ko)}", style = MaterialTheme.typography.labelLarge)
+          Text("$title · ${next.selection.description(ko, groups)}", style = MaterialTheme.typography.labelLarge)
           if (next.failed != null) {
             Text(strings.describeServerErrorCode(next.failed), style = MaterialTheme.typography.bodySmall)
             next.cause?.let { DiagnosticDetails(if (ko) "전환 실패 원문" else "Switch failure details", it) }

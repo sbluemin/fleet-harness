@@ -1,8 +1,11 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,8 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
@@ -39,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
@@ -109,9 +116,8 @@ internal fun BoardFilterBar(
     Triple(if (ko) "기한 있음" else "Has due date", filters.onlyDue, filters.copy(onlyDue = !filters.onlyDue)),
     Triple(if (ko) "기한 지남" else "Overdue", filters.onlyOverdue, filters.copy(onlyOverdue = !filters.onlyOverdue)),
   )
-  fun toggle(id: String) = filters.copy(owners = if (id in filters.owners) filters.owners - id else filters.owners + id)
   val active = conditions.filter { it.second }.map { it.first to it.third } +
-    owners.filter { it.id in filters.owners }.map { it.name to toggle(it.id) }
+    owners.filter { it.id in filters.owners }.map { it.name to filters.toggleOwner(it.id) }
   Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
       SearchField(
@@ -146,6 +152,7 @@ internal fun BoardFilterBar(
         )
       }
     }
+    CommodoreFilterBar(owners, avatarLooks, counts, filters.owners, strings) { onChange(filters.selectOwner(it)) }
   }
   if (sheet) {
     var nameQuery by rememberSaveable { mutableStateOf("") }
@@ -173,7 +180,7 @@ internal fun BoardFilterBar(
           Text(if (ko) "일치하는 사령관이 없습니다." else "No matching commodores", Modifier.padding(vertical = 20.dp))
         }
         items(matches, key = { it.id }) { owner ->
-          FilterOption(owner.name, owner.id in filters.owners, ko, { onChange(toggle(owner.id)) }, counts[owner.id] ?: 0) {
+          FilterOption(owner.name, owner.id in filters.owners, ko, { onChange(filters.toggleOwner(owner.id)) }, counts[owner.id] ?: 0) {
             MongleAvatarView(
               commodoreId = owner.id, avatarLooks = avatarLooks, runPhase = owner.runPhase,
               runStep = owner.runStep, fallbackInitial = owner.name.take(1), size = 28.dp,
@@ -205,5 +212,73 @@ private fun FilterOption(
     Text(label, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
     if (count != null) Text(count.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     Checkbox(checked = checked, onCheckedChange = null)
+  }
+}
+
+@Composable
+private fun CommodoreFilterBar(
+  owners: List<CommodoreItem>,
+  avatarLooks: Map<String, AvatarLook>,
+  counts: Map<String, Int>,
+  selected: Set<String>,
+  strings: ObjectivesStrings,
+  onSelect: (String?) -> Unit,
+) {
+  val colors = MaterialTheme.colorScheme
+  LazyRow(
+    modifier = Modifier.fillMaxWidth().semantics { contentDescription = strings.commodoreFilterAria },
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    item {
+      val active = selected.isEmpty()
+      CommodoreFilterItem(strings.allCommodoresFilter, active, { onSelect(null) }) {
+        Box(
+          Modifier.size(40.dp).background(if (active) colors.onSurface else colors.surfaceVariant, CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            counts.values.sum().toString(), style = MaterialTheme.typography.labelLarge,
+            color = if (active) colors.surface else colors.onSurfaceVariant,
+          )
+        }
+      }
+    }
+    items(owners, key = { it.id }) { owner ->
+      val active = owner.id in selected
+      CommodoreFilterItem(owner.name, active, { onSelect(owner.id) }) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+          MongleAvatarView(
+            commodoreId = owner.id, avatarLooks = avatarLooks,
+            runPhase = owner.runPhase, runStep = owner.runStep,
+            fallbackInitial = owner.name.take(1), size = 40.dp,
+            modifier = if (active) Modifier.border(2.dp, colors.onSurface, CircleShape) else Modifier,
+          )
+          Text(
+            (counts[owner.id] ?: 0).toString(),
+            modifier = Modifier.align(Alignment.BottomEnd)
+              .background(colors.surface, CircleShape).border(1.dp, colors.outlineVariant, CircleShape)
+              .padding(horizontal = 5.dp, vertical = 1.dp),
+            style = MaterialTheme.typography.labelSmall, color = colors.onSurface,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CommodoreFilterItem(name: String, selected: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
+  Column(
+    modifier = Modifier.widthIn(min = 48.dp, max = 78.dp)
+      .selectable(selected, role = Role.Tab, onClick = onClick).padding(bottom = 6.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { icon() }
+    Text(
+      name, style = MaterialTheme.typography.labelMedium,
+      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+      color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
   }
 }

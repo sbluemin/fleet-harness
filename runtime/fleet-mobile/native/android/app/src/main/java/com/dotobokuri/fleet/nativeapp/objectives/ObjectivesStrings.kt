@@ -187,9 +187,9 @@ data class ObjectivesStrings(
 
   val editObjectiveAction: String get() = if (isKorean) "편집" else "Edit"
   val editObjectiveTitle: String get() = if (isKorean) "목표 편집" else "Edit objective"
-  val planAction: String get() = if (isKorean) "계획 요청" else "Request plan"
+  val planAction: String get() = if (isKorean) "구상" else "Plan"
   val replanAction: String get() = if (isKorean) "다시 구상" else "Replan"
-  val planDialogTitle: String get() = if (isKorean) "계획 요청" else "Request plan"
+  val planDialogTitle: String get() = if (isKorean) "구상 요청" else "Request plan"
   val planContextPlaceholder: String get() = if (isKorean) "지휘관에게 전할 계획 지침 (선택)" else "Planning guidance for the Commander (optional)"
   val commenceAction: String get() = if (isKorean) "개시" else "Commence"
   val resumeAction: String get() = if (isKorean) "재개" else "Resume"

@@ -1,9 +1,42 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelRow
 import org.json.JSONObject
 
 data class ObjectiveLaunch(val model: String, val effort: String? = null)
+
+private fun String.canonicalModelId() = trim().lowercase().replace("/", "--").removePrefix("claude-gateway--")
+
+internal fun List<ProfileModelGroup>.launchRow(model: String?): ProfileModelRow? {
+  val key = model?.canonicalModelId()?.takeUnless { it.isBlank() || it == "default" } ?: return null
+  return asSequence().flatMap { it.rows }.firstOrNull {
+    key == it.modelId.canonicalModelId() || key == it.id.canonicalModelId()
+  }
+}
+
+private fun String.prettyModelName(): String = trim().removePrefix("claude-gateway--")
+  .replace("/", "--").substringAfterLast("--").replace("[1m]", "", ignoreCase = true)
+  .split('-', '_').filter { it.isNotBlank() }.joinToString(" ") { part ->
+    val upper = part.uppercase()
+    if (upper.startsWith("GPT") || upper.startsWith("GLM") || upper.startsWith("QWEN") ||
+      (upper.length == 2 && upper[0] == 'O' && upper[1].isDigit())
+    ) upper else part.replaceFirstChar { it.uppercase() }
+  }
+
+internal fun ObjectiveLaunch.description(ko: Boolean, groups: List<ProfileModelGroup>): String {
+  val row = groups.launchRow(model)
+  val name = row?.label ?: model.prettyModelName().takeUnless { it.isBlank() || it == "Default" }
+    ?: if (ko) "기본 모델" else "Default model"
+  val level = effort?.trim()?.takeUnless { it.isEmpty() || it.equals("auto", ignoreCase = true) }
+  val intensity = if (level == null) {
+    if (ko) "자동" else "Auto"
+  } else {
+    row?.chips?.firstOrNull { it.effort.equals(level, ignoreCase = true) }?.label ?: level.uppercase()
+  }
+  return "$name · $intensity"
+}
 
 data class ObjectiveNextLaunch(
   val selection: ObjectiveLaunch,

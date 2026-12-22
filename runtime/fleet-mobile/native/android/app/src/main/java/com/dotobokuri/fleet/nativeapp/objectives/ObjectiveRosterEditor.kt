@@ -42,11 +42,43 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal class LaunchRoster(
+  val groups: List<ProfileModelGroup>?,
+  val error: String?,
+  val retry: () -> Unit,
+)
+
+// Keep the display labels and editor options on the same session-scoped snapshot.
+@Composable
+internal fun rememberLaunchRoster(session: ConsoleSessionHandle?, strings: ObjectivesStrings): LaunchRoster {
+  var reload by remember(session) { mutableIntStateOf(0) }
+  var groups by remember(session) { mutableStateOf<List<ProfileModelGroup>?>(null) }
+  var loadError by remember(session) { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(session, reload, strings.isKorean) {
+    if (session == null || groups != null) return@LaunchedEffect
+    loadError = null
+    try {
+      val response = session.readModelRoster("launch")
+      if (response.status !in 200..299) throw ObjectiveActionException(httpStatus = response.status)
+      val parsed = withContext(Dispatchers.Default) { ProfileJsonParser.parseModelRoster(response.body) }
+      if (parsed.isEmpty()) loadError = if (strings.isKorean) "선택할 모델이 없습니다." else "No models available."
+      else groups = parsed
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (e: Exception) {
+      loadError = strings.describeActionError(e)
+    }
+  }
+
+  return LaunchRoster(groups, loadError) { reload++ }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RosterEditorSheet(
   editor: RosterEditor,
-  session: ConsoleSessionHandle,
+  roster: LaunchRoster,
   strings: ObjectivesStrings,
   sending: Boolean,
   onDismiss: () -> Unit,
@@ -106,29 +138,10 @@ internal fun RosterEditorSheet(
   var effort by rememberSaveable { mutableStateOf(modelEditor?.initial?.effort) }
   var picked by rememberSaveable { mutableStateOf(false) }
   var showModels by rememberSaveable { mutableStateOf(modelEditor != null) }
-  var reload by remember { mutableIntStateOf(0) }
-  var groups by remember { mutableStateOf<List<ProfileModelGroup>?>(null) }
-  var loadError by remember { mutableStateOf<String?>(null) }
-
-  LaunchedEffect(session, showModels, reload) {
-    if (!showModels || groups != null) return@LaunchedEffect
-    loadError = null
-    try {
-      val response = session.readModelRoster("launch")
-      if (response.status !in 200..299) throw ObjectiveActionException(httpStatus = response.status)
-      val parsed = withContext(Dispatchers.Default) { ProfileJsonParser.parseModelRoster(response.body) }
-      if (parsed.isEmpty()) loadError = if (ko) "선택할 모델이 없습니다." else "No models available."
-      else groups = parsed
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (e: Exception) {
-      loadError = strings.describeActionError(e)
-    }
-  }
-
+  val groups = roster.groups
   // A running session may spell a scoped catalog id as provider/model. Send the roster's launch id.
   val selectedRow = remember(groups, model) {
-    groups.orEmpty().flatMap { it.rows }.firstOrNull { it.modelId.replace("/", "--") == model?.replace("/", "--") }
+    groups.orEmpty().launchRow(model)
   }
   val selection = selectedRow?.let { ObjectiveLaunch(it.modelId, effort) }
   val validChoice = when {
@@ -196,15 +209,14 @@ internal fun RosterEditorSheet(
           }
           if (adding) item {
             OutlinedButton(onClick = { showModels = !showModels }, enabled = enabled) {
-              Text((if (ko) "모델 · " else "Model · ") + (selection?.description(ko) ?: routing))
+              Text((if (ko) "모델 · " else "Model · ") + (selection?.description(ko, groups.orEmpty()) ?: routing))
             }
           }
         } else {
           item {
             Text(modelEditor.role, style = MaterialTheme.typography.titleSmall)
-            val selectedLabel = selectedRow?.label ?: model
-            if (selectedLabel != null) {
-              Text("$selectedLabel · ${effort?.uppercase() ?: auto}", style = MaterialTheme.typography.bodySmall)
+            model?.let {
+              Text(ObjectiveLaunch(it, effort).description(ko, groups.orEmpty()), style = MaterialTheme.typography.bodySmall)
             }
             if (modelEditor.activity == RosterActivity.WORKING || modelEditor.activity == RosterActivity.AWAITING) {
               Text(if (ko) "작업 중에는 이번 턴이 끝난 뒤 변경됩니다." else "Changes apply after the current turn.",
@@ -220,8 +232,8 @@ internal fun RosterEditorSheet(
               picked = true
             }
           }
-          if (loadError != null) item {
-            InlineErrorBanner(loadError.orEmpty(), strings.retry) { reload++ }
+          if (roster.error != null) item {
+            InlineErrorBanner(roster.error, strings.retry, roster.retry)
           } else if (groups == null) item { Text(strings.loading) }
           groups.orEmpty().forEach { group ->
             item { Text(group.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
