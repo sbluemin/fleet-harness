@@ -199,6 +199,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let reportTimer: ReturnType<typeof setTimeout> | null = null;
   let reportDue = false;
   let reportWindow: "normal" | "urgent" | "peers" = "normal";
+  const closingDeadlines = new Map<string, number>();
+  let closingTimer: ReturnType<typeof setTimeout> | null = null;
   const routineScheduler = new ResidentRoutineScheduler();
 
   const emit = (event: AdmiralEvent) => {
@@ -457,8 +459,21 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   const emitTasks = () => emit({ op: "tasks", ...activityTasks(), star: computeStar() });
 
+  const clearClosingTimer = () => {
+    if (closingTimer) clearTimeout(closingTimer);
+    closingTimer = null;
+    closingDeadlines.clear();
+  };
+  let scheduleClosingTimerRef: () => void = () => undefined;
+
   const monitor = createDelegationMonitor({
     ...deps,
+    now,
+    onClosingWait: (delegationId, until) => {
+      if (until === undefined) closingDeadlines.delete(delegationId);
+      else closingDeadlines.set(delegationId, until);
+      scheduleClosingTimerRef();
+    },
     changed: (delegation) => {
       if (delegation.status === "completed") {
         for (const prior of deps.store.listDelegations()) {
@@ -536,7 +551,19 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     try { operations.resume(); }
     catch (error) { deps.recordFailure?.("admiral_resume_failed", error); }
   };
+  const pruneClosingDeadlines = () => {
+    let changed = false;
+    for (const id of [...closingDeadlines.keys()]) {
+      const item = deps.store.getDelegation(id);
+      if (!item || item.status !== "working" || item.excludedAt !== undefined || item.recoveredBy) {
+        closingDeadlines.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) scheduleClosingTimerRef();
+  };
   const tasksChanged = () => {
+    pruneClosingDeadlines();
     emit({ op: "state", state: buildStateView() });
     operations.settleWaves();
   };
@@ -1089,6 +1116,23 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     reportTimer.unref?.();
   }
 
+  const scheduleClosingTimer = () => {
+    if (closingTimer) clearTimeout(closingTimer);
+    closingTimer = null;
+    if (disposed || !deps.isEnabled() || !closingDeadlines.size) return;
+    const earliest = Math.min(...closingDeadlines.values());
+    closingTimer = setTimeout(() => {
+      closingTimer = null;
+      if (disposed || !deps.isEnabled()) return;
+      const dueIds = new Set([...closingDeadlines.entries()].filter(([, until]) => until <= now()).map(([id]) => id));
+      for (const id of dueIds) closingDeadlines.delete(id);
+      if (dueIds.size) reconcile((item) => dueIds.has(item.id));
+      scheduleClosingTimer();
+    }, Math.max(0, earliest - now()));
+    closingTimer.unref?.();
+  };
+  scheduleClosingTimerRef = scheduleClosingTimer;
+
   const reconcile = (match: (item: AdmiralDelegation) => boolean, stateOnly = false) => {
     if (!deps.isEnabled() || disposed) return;
     for (const item of deps.store.listDelegations()) {
@@ -1119,11 +1163,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         reconcile((item) => item.commodoreId === event.commodoreId && item.targetKind !== "taskforce");
       } else if ((entry.kind === "result" || entry.kind === "wake" || (entry.kind === "tool" && entry.action === "add")) && entry.admiralDelegationId) {
         reconcile((item) => item.id === entry.admiralDelegationId && item.commodoreId === event.commodoreId);
+      } else if (entry.kind === "result") {
+        reconcile((item) => item.commodoreId === event.commodoreId && closingDeadlines.has(item.id));
       }
     } else if (event.op === "removed" || (event.op === "state" && event.change === "asks")) {
       reconcile((item) => item.commodoreId === event.commodoreId || (item.targetKind === "taskforce" && (item.taskforceMemberIds?.includes(event.commodoreId) ?? true)), true);
-    } else if (event.op === "run" && (event.run.phase === "idle" || event.run.phase === "error" || event.run.phase === "off")) {
-      reconcile((item) => item.targetKind === "taskforce" && (item.taskforceMemberIds?.includes(event.commodoreId) ?? true));
+    } else if (event.op === "run" && (event.run.phase === "idle" || event.run.phase === "error" || event.run.phase === "off" || event.run.phase === "retrying")) {
+      reconcile((item) => (item.targetKind === "taskforce" && (item.taskforceMemberIds?.includes(event.commodoreId) ?? true))
+        || (item.commodoreId === event.commodoreId && closingDeadlines.has(item.id)));
     }
   });
   // 목표별 마지막으로 본 보관 여부 — 보관·복원 전이에서만 스냅샷을 다시 방송한다.
@@ -1364,6 +1411,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (!enabled) {
         routineScheduler.cancel();
         clearReportTimer();
+        clearClosingTimer();
         archivedSeen.clear();
         await this.stopTurn();
         if (deps.isEnabled() || disposed) return;
@@ -1392,6 +1440,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       disposed = true;
       routineScheduler.cancel();
       clearReportTimer();
+      clearClosingTimer();
       archivedSeen.clear();
       questions?.dispose();
       unsubCommodore();

@@ -97,6 +97,11 @@ export interface AdmiralCommodoreReadResult {
   readonly theaters: readonly { readonly theaterId: string; readonly label: string }[];
 }
 
+export interface AdmiralObjectiveClosingResult {
+  readonly replies: Readonly<Record<string, string>>;
+  readonly settled: readonly string[];
+}
+
 export type { AdmiralQueryInbox };
 
 export interface AdmiralCommodorePort {
@@ -126,6 +131,7 @@ export interface AdmiralCommodorePort {
   recallDelegation?(commodoreId: string, delegationId: string, messageSeq?: number): "queued" | "running" | "none";
   /** 받는 쪽 기록에 이 위임이 올라간 자리. 없으면 null. */
   deliveredSeq?(target: { readonly commodoreId: string } | { readonly taskforceId: string }, delegationId: string): number | null;
+  readObjectiveClosing?(commodoreId: string, objectiveIds: readonly string[], options?: { readonly afterSeq?: number; readonly afterAt?: number; readonly delegationId?: string }): AdmiralObjectiveClosingResult;
   readCommodore(commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly stateOnly?: boolean; readonly delegationId?: string; readonly limit?: number }): AdmiralCommodoreReadResult | null;
   answerCommodoreAsk(
     commodoreId: string,

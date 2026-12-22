@@ -534,6 +534,8 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         if (!store.read(target.commodoreId)) return null;
         return store.delegationEntries(target.commodoreId, delegationId, 0).find((entry) => entry.kind === "message")?.seq ?? null;
       },
+      readObjectiveClosing: (commodoreId: string, objectiveIds: readonly string[], options?: { readonly afterSeq?: number; readonly afterAt?: number; readonly delegationId?: string }) =>
+        store.read(commodoreId) ? store.objectiveClosingReplies(commodoreId, objectiveIds, options) : { replies: {}, settled: [] },
       readCommodore: (commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly stateOnly?: boolean; readonly limit?: number; readonly delegationId?: string }) => {
         const state = store.read(commodoreId);
         if (!state) return null;
