@@ -25,6 +25,8 @@ import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
+import com.dotobokuri.fleet.nativeapp.remote.BROWSER_PREVIEW_REQUEST_TIMEOUT_MS
+import com.dotobokuri.fleet.nativeapp.remote.BrowserPreviewResponse
 import com.dotobokuri.fleet.nativeapp.remote.RemoteFeed
 import com.dotobokuri.fleet.nativeapp.remote.PreviewResponse
 import java.security.cert.CertificateException
@@ -166,12 +168,22 @@ internal class FleetRemoteClient(
   }
 
   internal fun remoteState(
-    target: SavedConsole, cookies: Map<String, String>, feed: RemoteFeed, request: RequestLifetime,
+    target: SavedConsole,
+    cookies: Map<String, String>,
+    feed: RemoteFeed,
+    request: RequestLifetime,
+    includePresence: Boolean = false,
   ): ConsoleJSONResponse {
+    val headers = buildMap {
+      put("Cache-Control", "no-store")
+      if (includePresence) {
+        put(PresenceProtocol.NEGOTIATION_HEADER, PresenceProtocol.ANDROID_NEGOTIATION_VALUE)
+      }
+    }
     val response = executeRaw(
       target, target.origin + feed.path, "GET", null, null, "application/json", cookies,
       includeOrigin = true, maxResponseBytes = MAX_RESPONSE_BODY_BYTES, request = request,
-      extraHeaders = mapOf("Cache-Control" to "no-store"),
+      extraHeaders = headers,
     )
     if (response.code == 401) throw FleetException(response.authError(), 401)
     return ConsoleJSONResponse(response.code, response.body ?: byteArrayOf())
@@ -180,7 +192,7 @@ internal class FleetRemoteClient(
   internal fun previewFrame(
     target: SavedConsole, cookies: Map<String, String>, targetId: String, afterSeq: Long, request: RequestLifetime,
   ): PreviewResponse {
-    val encoded = URLEncoder.encode(targetId, "UTF-8").replace("+", "%20")
+    val encoded = encodeUriComponent(targetId)
     val url = target.origin + "/api/v1/computer-preview/frame?target=$encoded&afterSeq=$afterSeq"
     val response = executeRaw(
       target, url, "GET", null, null, "image/jpeg", cookies,
@@ -189,6 +201,116 @@ internal class FleetRemoteClient(
     )
     if (response.code == 401) throw FleetException(response.authError(), 401)
     return PreviewResponse(response.code, response.body, response.previewSeq, response.previewAgeMs)
+  }
+
+  internal fun browserPreviewFrame(
+    target: SavedConsole,
+    cookies: Map<String, String>,
+    spaceId: String,
+    participantId: String,
+    tabId: String,
+    request: RequestLifetime,
+  ): BrowserPreviewResponse {
+    requireSafeToken(spaceId)
+    requireSafeToken(participantId)
+    requireSafeToken(tabId)
+    val encodedSpace = encodeUriComponent(spaceId)
+    val encodedParticipant = encodeUriComponent(participantId)
+    val encodedTab = encodeUriComponent(tabId)
+    val url = target.origin +
+      "/api/v1/browser/objectives/$encodedSpace/preview-frame?participantId=$encodedParticipant&tabId=$encodedTab"
+    val response = executeRaw(
+      target = target,
+      url = url,
+      method = "GET",
+      body = null,
+      contentType = null,
+      accept = "image/jpeg",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = MAX_BROWSER_PREVIEW_BYTES,
+      extraHeaders = mapOf(
+        "Cache-Control" to "no-store",
+        PresenceProtocol.NEGOTIATION_HEADER to PresenceProtocol.ANDROID_NEGOTIATION_VALUE,
+      ),
+      request = request,
+      readTimeoutMs = BROWSER_PREVIEW_REQUEST_TIMEOUT_MS,
+      connectTimeoutMs = BROWSER_PREVIEW_REQUEST_TIMEOUT_MS,
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    val errorCode = if (response.code != 200) {
+      runCatching {
+        response.bodyUtf8()?.let { JSONObject(it).optString("error").takeIf(String::isNotBlank) }
+      }.getOrNull()
+    } else {
+      null
+    }
+    return BrowserPreviewResponse(
+      status = response.code,
+      bytes = if (response.code == 200) response.body else null,
+      errorCode = errorCode,
+    )
+  }
+
+  internal fun stopComputerOperator(
+    target: SavedConsole,
+    cookies: Map<String, String>,
+    operatorId: String,
+    request: RequestLifetime,
+  ): ConsoleJSONResponse {
+    require(operatorId.isNotBlank()) { "Blank operator id" }
+    val body = JSONObject().put("id", operatorId).toString().encodeToByteArray()
+    val response = executeRaw(
+      target = target,
+      url = target.origin + "/api/v1/computer-use/stop-operator",
+      method = "POST",
+      body = body,
+      contentType = "application/json",
+      accept = "application/json",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = MAX_RESPONSE_BODY_BYTES,
+      extraHeaders = mapOf(
+        PresenceProtocol.NEGOTIATION_HEADER to PresenceProtocol.ANDROID_NEGOTIATION_VALUE,
+      ),
+      request = request,
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
+  }
+
+  internal fun extendBrowserHandoff(
+    target: SavedConsole,
+    cookies: Map<String, String>,
+    spaceId: String,
+    extendMs: Long,
+    request: RequestLifetime,
+  ): ConsoleJSONResponse {
+    require(spaceId.isNotBlank()) { "Blank space id" }
+    require(extendMs > 0L) { "Non-positive extendMs" }
+    val body = JSONObject()
+      .put("spaceId", spaceId)
+      .put("action", "extend")
+      .put("extendMs", extendMs)
+      .toString()
+      .encodeToByteArray()
+    val response = executeRaw(
+      target = target,
+      url = target.origin + "/api/v1/browser/objectives/global/control",
+      method = "POST",
+      body = body,
+      contentType = "application/json",
+      accept = "application/json",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = MAX_RESPONSE_BODY_BYTES,
+      extraHeaders = mapOf(
+        PresenceProtocol.NEGOTIATION_HEADER to PresenceProtocol.ANDROID_NEGOTIATION_VALUE,
+      ),
+      request = request,
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
   }
 
   internal fun consoleRead(target: SavedConsole, cookies: Map<String, String>, route: ConsoleReadRoute, request: RequestLifetime): ConsoleJSONResponse {
@@ -518,6 +640,7 @@ internal class FleetRemoteClient(
     extraHeaders: Map<String, String> = emptyMap(),
     request: RequestLifetime? = null,
     readTimeoutMs: Int? = null,
+    connectTimeoutMs: Int? = null,
   ): RawHttpResult {
     requireExpectedAuthority(target, url)
     val connection = URL(url).openConnection() as? HttpsURLConnection
@@ -525,7 +648,7 @@ internal class FleetRemoteClient(
 
     connection.instanceFollowRedirects = false
     connection.useCaches = false
-    connection.connectTimeout = timeoutMs
+    connection.connectTimeout = connectTimeoutMs ?: timeoutMs
     connection.readTimeout = readTimeoutMs ?: timeoutMs
     connection.requestMethod = method
 
@@ -771,9 +894,24 @@ internal class FleetRemoteClient(
     internal const val MAX_LARGE_JSON_RESPONSE_BYTES = 32 * 1024 * 1024
     internal const val MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
     internal const val MAX_CHAT_FILE_RESPONSE_BYTES = 8 * 1024 * 1024
+    internal const val MAX_BROWSER_PREVIEW_BYTES = 2 * 1024 * 1024
     private val ALLOWED_ATTACHMENT_MIME_TYPES = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
     private const val MAX_AVATAR_ENTRIES = 5000
     private val AVATAR_KEY_REGEX = Regex("^(?:theater|objective):[A-Za-z0-9._:-]{1,160}$")
+
+    private fun requireSafeToken(value: String) {
+      require(value.isNotBlank() && value.length <= 256 && value.none { it.code < 0x20 || it.code == 0x7F }) {
+        "Invalid preview parameter"
+      }
+    }
+
+    internal fun encodeUriComponent(value: String): String = URLEncoder.encode(value, "UTF-8")
+      .replace("+", "%20")
+      .replace("%21", "!")
+      .replace("%27", "'")
+      .replace("%28", "(")
+      .replace("%29", ")")
+      .replace("%7E", "~")
 
     internal fun headersForRoute(route: ConsoleRoute): Map<String, String> = when (route) {
       ConsoleRoute.EVENTS_TICKET -> mapOf(

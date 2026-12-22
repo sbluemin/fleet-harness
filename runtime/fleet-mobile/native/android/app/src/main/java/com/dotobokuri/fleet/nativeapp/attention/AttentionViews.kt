@@ -1,7 +1,12 @@
 package com.dotobokuri.fleet.nativeapp.attention
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.collectAsState
+import com.dotobokuri.fleet.nativeapp.remote.BrowserExtendStatus
 import com.dotobokuri.fleet.nativeapp.remote.ComputerStatus
+import com.dotobokuri.fleet.nativeapp.remote.LocalRemoteActions
+import com.dotobokuri.fleet.nativeapp.remote.browserExtendButtonLabel
+import com.dotobokuri.fleet.nativeapp.remote.browserExtendFailureMessage
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -686,6 +691,14 @@ internal fun BrowserHandoffCard(
   actions: @Composable () -> Unit = {},
 ) {
   val low = row.expiresAt?.let { attentionSecondsLeft(it, now) <= AttentionMotionSpecs.LOW_SECONDS } == true
+  val remoteActions = LocalRemoteActions.current
+  val spaceId = row.browserSpaceId
+  val expiresAt = row.expiresAt
+  val extendStates = remoteActions?.extendStates?.collectAsState()?.value.orEmpty()
+  val extendStatus = spaceId?.let { extendStates[it] }
+  val isExtending = extendStatus == BrowserExtendStatus.EXTENDING
+  val extendFailed = extendStatus == BrowserExtendStatus.FAILED
+
   Surface(shape = RoundedCornerShape(16.dp), color = palette.cardSurface) {
     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -704,6 +717,41 @@ internal fun BrowserHandoffCard(
       }
       Text(if (strings.isKorean) "컴퓨터에서 처리해 주세요" else "Handle on your computer",
         color = palette.mutedText, fontSize = 13.sp)
+      if (remoteActions != null && spaceId != null && expiresAt != null) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          OutlinedButton(
+            onClick = { remoteActions.extendBrowserHandoff(spaceId, expiresAt) },
+            enabled = !isExtending,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+          ) {
+            if (isExtending) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+              )
+              Spacer(Modifier.width(6.dp))
+            }
+            Text(
+              text = browserExtendButtonLabel(strings.isKorean),
+              fontSize = 13.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+          if (extendFailed) {
+            Text(
+              text = browserExtendFailureMessage(strings.isKorean),
+              color = palette.urgentFg,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Medium,
+            )
+          }
+        }
+      }
       actions()
     }
   }

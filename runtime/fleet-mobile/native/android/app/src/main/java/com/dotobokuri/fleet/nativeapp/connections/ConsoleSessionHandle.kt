@@ -23,6 +23,7 @@ import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImagePolicy
 import com.dotobokuri.fleet.nativeapp.settings.SettingsProviderRequest
+import com.dotobokuri.fleet.nativeapp.remote.BrowserPreviewResponse
 import com.dotobokuri.fleet.nativeapp.remote.RemoteFeed
 import com.dotobokuri.fleet.nativeapp.remote.RemoteStateStore
 import com.dotobokuri.fleet.nativeapp.remote.PreviewResponse
@@ -206,7 +207,8 @@ class ConsoleSessionHandle internal constructor(
     lifetime.checkValid()
     if (!feed.allowed(accessGrade)) throw FleetException(FleetErrorCode.ACCESS_DENIED)
     val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
-    return perform { request -> pinned.remoteState(target, credentials, feed, request) }
+    val includePresence = feed == RemoteFeed.USE && accessGrade == ConsoleEntry.ACCESS_FULL
+    return perform { request -> pinned.remoteState(target, credentials, feed, request, includePresence) }
   }
 
   internal suspend fun previewFrame(targetId: String, afterSeq: Long): PreviewResponse {
@@ -214,6 +216,34 @@ class ConsoleSessionHandle internal constructor(
     if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
     val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
     return perform { request -> pinned.previewFrame(target, credentials, targetId, afterSeq, request) }
+  }
+
+  internal suspend fun browserPreviewFrame(
+    spaceId: String,
+    participantId: String,
+    tabId: String,
+  ): BrowserPreviewResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.browserPreviewFrame(target, credentials, spaceId, participantId, tabId, request) }
+  }
+
+  internal suspend fun stopComputerOperator(operatorId: String): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    require(operatorId.isNotBlank()) { "Blank operator id" }
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.stopComputerOperator(target, credentials, operatorId, request) }
+  }
+
+  internal suspend fun extendBrowserHandoff(spaceId: String, extendMs: Long = 120_000L): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    require(spaceId.isNotBlank()) { "Blank space id" }
+    require(extendMs > 0L) { "Non-positive extendMs" }
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.extendBrowserHandoff(target, credentials, spaceId, extendMs, request) }
   }
 
   // Capture credentials only during collection. Cancelling this subscription also
