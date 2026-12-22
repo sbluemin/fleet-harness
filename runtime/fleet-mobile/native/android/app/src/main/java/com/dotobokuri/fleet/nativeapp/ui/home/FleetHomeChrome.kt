@@ -311,9 +311,9 @@ internal fun HomeConsolePill(
   ) {
     Row(
       modifier = Modifier
-        .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        .padding(horizontal = 8.dp, vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
       val badgeSize = homeConsolePillBadgeSize(fontScale)
@@ -342,7 +342,7 @@ internal fun HomeConsolePill(
         color = palette.primaryText,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.widthIn(max = 168.dp),
+        modifier = Modifier.weight(1f),
       )
 
       Box(
@@ -392,50 +392,47 @@ internal fun HomeFloatingTopBar(
       ),
     )
   }
-  Box(
+  Row(
     modifier = modifier
       .fillMaxWidth()
       .background(topFadeBrush)
       .statusBarsPadding()
       .padding(horizontal = 16.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     val isKorean = com.dotobokuri.fleet.nativeapp.settings.isAppKorean()
     HomeFloatingMenuButton(
       onClick = onOpenDrawer,
       contentDescriptionText = if (isKorean) "탐색 서랍 열기" else "Open navigation drawer",
-      modifier = Modifier.align(Alignment.CenterStart),
     )
 
     HomeConsolePill(
       consoleLabel = consoleLabel,
       connectionStatus = connectionStatus,
       onClick = onOpenConsoleManager,
-      modifier = Modifier
-        .align(Alignment.Center)
-        .padding(horizontal = if (onOpenSearch != null && onOpenCreate != null) 104.dp else 54.dp),
+      modifier = Modifier.weight(1f),
     )
 
-    Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      if (onOpenSearch != null) {
-        HomeCircularIconButton(
-          onClick = onOpenSearch,
-          contentDescriptionText = if (isKorean) "전체 검색" else "Search",
-        ) {
-          Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.primaryText, modifier = Modifier.size(21.dp))
-        }
+    if (onOpenSearch != null) {
+      HomeCircularIconButton(
+        onClick = onOpenSearch,
+        contentDescriptionText = if (isKorean) "전체 검색" else "Search",
+      ) {
+        Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.primaryText, modifier = Modifier.size(21.dp))
       }
-      if (onOpenCreate != null) {
-        HomeCircularIconButton(
-          onClick = onOpenCreate,
-          contentDescriptionText = if (isKorean) "새로 만들기" else "Create new",
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Add,
-            contentDescription = null,
-            tint = palette.primaryText,
-            modifier = Modifier.size(21.dp),
-          )
-        }
+    }
+    if (onOpenCreate != null) {
+      HomeCircularIconButton(
+        onClick = onOpenCreate,
+        contentDescriptionText = if (isKorean) "새로 만들기" else "Create new",
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Add,
+          contentDescription = null,
+          tint = palette.primaryText,
+          modifier = Modifier.size(21.dp),
+        )
       }
     }
   }

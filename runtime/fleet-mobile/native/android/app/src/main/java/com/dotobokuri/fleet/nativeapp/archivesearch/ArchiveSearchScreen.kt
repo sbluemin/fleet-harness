@@ -439,7 +439,10 @@ internal fun ArchiveUnifiedSearchScreen(
             kindLabel = if (hit.archived) strings.kindArchived else strings.kindObjective,
             subtitle = listOfNotNull(commodoreNameById[hit.owner], strings.stateDone.takeIf { hit.done }).joinToString(" · "),
             palette = palette,
-            avatar = { avatarSlots.ObjectiveAvatar(hit.id, face, 48.dp) },
+            avatar = {
+              if (hit.archived) avatarSlots.ArchivedAvatar(hit.id, 48.dp)
+              else avatarSlots.ObjectiveAvatar(hit.id, face, 48.dp)
+            },
             onClick = { onOpenObjective(hit.owner, hit.id) },
           )
         }

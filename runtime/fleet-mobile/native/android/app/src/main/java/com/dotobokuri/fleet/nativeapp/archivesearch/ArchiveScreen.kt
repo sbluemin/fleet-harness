@@ -619,9 +619,8 @@ fun ArchivedFinishedSection(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              avatarSlots.ObjectiveAvatar(
-                objectiveId = item.avatarObjectiveId ?: item.objectiveId,
-                face = ObjectiveSearchFace.DONE,
+              avatarSlots.ArchivedAvatar(
+                targetId = item.avatarObjectiveId ?: item.objectiveId,
                 size = 40.dp,
               )
               Column(
