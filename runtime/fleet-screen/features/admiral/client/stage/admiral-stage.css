@@ -507,9 +507,7 @@
 .admiral-stage-say {
   position: absolute;
   width: var(--admiral-stage-bw, 360px);
-  max-height: min(210px, 34vh);
-  overflow-y: auto;
-  scrollbar-width: thin;
+  overflow: visible;
   padding: 10px 16px 12px;
   border: 1px solid var(--admiral-stage-edge);
   border-radius: 5px;
@@ -518,6 +516,14 @@
   box-shadow: var(--admiral-stage-bubble-shadow);
   pointer-events: auto;
   animation: admiral-stage-speak 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* 말풍선 꼬리(::after)가 바깥으로 나가므로 스크롤은 내부 본문 래퍼에만 두어 가로 스크롤 막대가 생기지 않게 한다. */
+.admiral-stage-say-body {
+  max-height: min(176px, 28vh);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
 }
 
 .admiral-stage-mate-stack {
@@ -535,8 +541,8 @@
   padding: 8px 14px 10px;
 }
 
-.admiral-stage-mate-stack.is-two .admiral-stage-say--stacked {
-  max-height: min(140px, 23vh);
+.admiral-stage-mate-stack.is-two .admiral-stage-say--stacked .admiral-stage-say-body {
+  max-height: min(110px, 18vh);
 }
 
 .admiral-stage-consult-list {

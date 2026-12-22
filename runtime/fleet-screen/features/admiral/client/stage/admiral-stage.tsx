@@ -87,6 +87,7 @@ export interface AdmiralStageProps {
   readonly mateSpeeches?: readonly StageSpeechBubble[];
   readonly waiting?: StageWaitingStatus | null;
   readonly lastUserText?: string | null;
+  readonly talkCount?: number;
   readonly errorMessage?: string | null;
   readonly previewShips?: readonly AdmiralPlanShip[] | null;
   readonly heardShipIds?: ReadonlySet<string> | null;
@@ -178,6 +179,12 @@ function shipCrewId(ship: AdmiralPlanShip): string {
   return ship.commodoreId ?? ship.taskforceId ?? ship.id;
 }
 
+/** 시안(`scenario.js` `momentum`)과 동일한 새벽 밝기·눈금 기세 곡선(0..1). 배가 없고 첫 말 전이면 0(푸른 밤). */
+function computeStageMomentum(plan: AdmiralPlan, talkCount: number): number {
+  const fallbacks = plan.ships.filter((s) => Boolean(s.fallback)).length;
+  return 1 - Math.exp(-(plan.ships.length * 0.15 + Math.max(0, talkCount) * 0.13 + fallbacks * 0.07));
+}
+
 function fallbackCrew(id: string): StageCrewInfo {
   return { id, kind: "commodore", name: id, base: 1, tone: "amber", hat: null };
 }
@@ -265,6 +272,7 @@ export function AdmiralStage({
   mateSpeeches,
   waiting,
   lastUserText,
+  talkCount = 0,
   errorMessage,
   previewShips,
   heardShipIds,
@@ -397,13 +405,15 @@ export function AdmiralStage({
   const resolvedMateBubblesRef = useRef(resolvedMateBubbles);
   resolvedMateBubblesRef.current = resolvedMateBubbles;
 
+  const initialDawn = dawnOverride ?? (skipEntry ? computeStageMomentum(plan, talkCount) * 0.84 : 0);
+
   // 시뮬레이션 가변 상태 (rAF 루프가 소유)
   const simRef = useRef({
     ships: new Map<string, ShipRuntime>(),
     leaving: new Set<ShipRuntime>(),
     ghosts: [] as HarborShipDraw[],
     formation: null as ReadonlyMap<string, { x: number; y: number; w: number; far: number }> | null,
-    light: { dawn: 0.25, dawnTo: 0.25, blaze: 0, blazeTo: 0, lift: -70, liftTo: -70, flash: 0, dim: 0, dimTo: 0, rush: 0, rushTo: 0, scroll: 0 },
+    light: { dawn: initialDawn, dawnTo: initialDawn, blaze: 0, blazeTo: 0, lift: -70, liftTo: -70, flash: 0, dim: 0, dimTo: 0, rush: 0, rushTo: 0, scroll: 0 },
     search: 0,
     searchTo: 0,
     quayLift: 0,
@@ -458,8 +468,14 @@ export function AdmiralStage({
 
   // plan 변경 시 함대 런타임 동기화 — 입장 행진 중(entering)에는 배를 먼저 세우지 않고 제독이 자리에 선 뒤(talk) 입항시킨다.
   useEffect(() => {
-    if (phase === "entering") return;
     const sim = simRef.current;
+    if (phase === "entering") {
+      if (!sim.launching) {
+        sim.light.dawnTo = dawnOverride ?? 0;
+        sim.light.blazeTo = 0;
+      }
+      return;
+    }
     const calm = isReducedMotionPreferred();
     const alive = new Set(plan.ships.map((s) => s.id));
     for (const [id, rec] of sim.ships) {
@@ -524,12 +540,12 @@ export function AdmiralStage({
         }
       }
     }
-    const momentum = dawnOverride ?? clamp(0.18 + plan.ships.length * 0.12 + plan.moves.length * 0.08, 0.15, 0.84);
+    const nextDawn = dawnOverride ?? computeStageMomentum(plan, talkCount) * 0.84;
     if (!sim.launching) {
-      sim.light.dawnTo = Math.min(1, momentum);
-      sim.light.blazeTo = momentum > 1 ? 1 : 0;
+      sim.light.dawnTo = Math.min(1, nextDawn);
+      sim.light.blazeTo = nextDawn > 1 ? 1 : 0;
     }
-  }, [crewById, dawnOverride, layout.spots, phase, plan.moves.length, plan.ships, skipEntry]);
+  }, [crewById, dawnOverride, layout.spots, phase, plan, skipEntry, talkCount]);
 
   // 입력·전송 펄스를 계기 링에 전달
   useEffect(() => {
@@ -669,7 +685,8 @@ export function AdmiralStage({
     audioRef.current.play("gun");
   }, []);
 
-  // 입장 연출(최초 입안 시): 밀물이 대화를 덮은 뒤 군항이 열리고, 제독이 등화를 켜며 걸어와 발을 구른 뒤 자리에 선다.
+  // 입장 연출(최초 입안 시): 시안(`app.js` `enter`+`raise(true)`)의 시간표 그대로 진행한다.
+  // 0~0.56s 명령 빛줄기 → 0.56~2.66s 밀물(2.1s) → 0.64s 잠김 → 1.9s 물 빠짐 → 0.7s 뒤 제독 행진 → 0.56s 정지 → 발 구름·표제(2.7s) → 자리 복귀.
   useEffect(() => {
     if (skipEntry) return;
     const sim = simRef.current;
@@ -680,22 +697,47 @@ export function AdmiralStage({
         setPhase("entering");
         setWorldRevealed(false);
         setWorldZoomed(true);
+        sim.light.dawn = sim.light.dawnTo = dawnOverride ?? 0;
+        sim.light.blaze = sim.light.blazeTo = 0;
         sim.star.x = sim.star.tx = -150;
         sim.star.scale = sim.star.tscale = 1.24;
-        // 1. 밀물이 대화 화면 위로 차오름
+        // 0. 입력창에서 제독 머리 쪽으로 명령 빛줄기(0.56s)
+        if (!isReducedMotionPreferred()) {
+          const w0 = sim.geom.width;
+          const h0 = sim.geom.height;
+          for (let i = 0; i < 13; i += 1) {
+            sim.fx.push({
+              kind: "ray",
+              x: w0 * 0.5,
+              y: h0 - 96,
+              x0: w0 * 0.5 + (i / 12 - 0.5) * 260,
+              y0: h0 - 96,
+              x1: w0 * 0.5 + (Math.random() - 0.5) * 26,
+              y1: 60 + (Math.random() - 0.5) * 30,
+              t: -(i % 4) * 0.04,
+              d: 0.62,
+              r: 1.2 + Math.random(),
+            });
+          }
+        }
+        await beat(560);
+        if (cancelled) return;
+        // 1. 밀물이 대화 화면 위로 천천히 차오름(2.1s)
         sim.tide.level = 0;
         sim.tide.to = 0;
         audioRef.current.play("tide");
-        await flood(1, 1.15, 0);
+        await flood(1, 2.1, 0);
         if (cancelled) return;
-        // 2. 밀물 뒤에서 밤의 군항을 열고 물이 빠짐
+        // 2. 밀물 뒤에서 푸른 밤의 군항을 열고 640ms 머문 뒤 물이 빠짐(1.9s)
         setWorldRevealed(true);
-        await beat(260);
+        await beat(640);
+        if (cancelled) return;
         audioRef.current.play("tide");
-        void flood(0, 1.75, 0);
+        void flood(0, 1.9, 0);
         const w = sim.geom.width;
         const mid = w * 0.5;
-        await beat(560);
+        await beat(700);
+        if (cancelled) return;
         const lampTimer = setInterval(() => {
           const lit = LAMP_POSITIONS.filter((f) => sim.star.x > w * f - 30).length;
           setLampsLit((prev) => {
@@ -704,16 +746,16 @@ export function AdmiralStage({
           });
         }, 60);
         try {
-          await walkStar(mid, Math.max(150, w * 0.17));
+          await walkStar(mid, Math.max(140, w * 0.165));
         } finally {
           clearInterval(lampTimer);
         }
         if (cancelled) return;
         sim.star.x = mid;
         setPose("stand", "front");
-        await beat(440);
+        await beat(560);
         sim.star.hop = 0;
-        await beat(280);
+        await beat(330);
         if (!isReducedMotionPreferred()) {
           sim.fx.push({ kind: "ring", x: mid, y: sim.geom.feet - 4, t: 0, d: 1.1 });
         }
@@ -724,9 +766,10 @@ export function AdmiralStage({
         setWorldZoomed(false);
         sim.star.tscale = 1;
         setPose("cheer", "front");
-        await beat(2200);
+        await beat(2700);
         setHeadline(null);
         setPose("stand", "front");
+        await beat(420);
         await walkStar(sim.geom.homeX, 290);
         if (cancelled) return;
         sim.hurry = false;
@@ -738,7 +781,7 @@ export function AdmiralStage({
     return () => {
       cancelled = true;
     };
-  }, [beat, flood, language, setPose, skipEntry, triggerShake, walkStar]);
+  }, [beat, dawnOverride, flood, language, setPose, skipEntry, triggerShake, walkStar]);
 
   // 출항 연출: 서버가 onLaunch()=true 를 돌려준 뒤에만 시작한다.
   const startLaunch = useCallback(async () => {
@@ -1262,7 +1305,24 @@ export function AdmiralStage({
               continue;
             }
             if (b.t < 0) continue;
-            if (b.kind === "ring") {
+            if (b.kind === "ray") {
+              const at = (qRaw: number): readonly [number, number] => {
+                const q = clamp(qRaw, 0, 1);
+                const s = q * q * (3 - 2 * q);
+                return [mix(b.x0 ?? b.x, b.x1 ?? b.x, s * s), mix(b.y0 ?? b.y, b.y1 ?? b.y, s)];
+              };
+              const [rx, ry] = at(b.t);
+              const [ru, rv] = at(b.t - 0.2);
+              const grad = fxCtx.createLinearGradient(ru, rv, rx, ry);
+              grad.addColorStop(0, sim.day ? "rgb(176 104 20 / 0%)" : "rgb(255 200 120 / 0%)");
+              grad.addColorStop(1, `rgb(${sim.day ? "168 96 12" : "255 232 190"} / ${Math.sin(b.t * Math.PI) * 90}%)`);
+              fxCtx.strokeStyle = grad;
+              fxCtx.lineWidth = b.r ?? 1.4;
+              fxCtx.beginPath();
+              fxCtx.moveTo(ru, rv);
+              fxCtx.lineTo(rx, ry);
+              fxCtx.stroke();
+            } else if (b.kind === "ring") {
               const p = 1 - (1 - b.t) ** 3;
               fxCtx.strokeStyle = `rgb(${sim.day ? "255 255 255" : "255 226 176"} / ${(1 - b.t) ** 2 * (sim.day ? 90 : 60)}%)`;
               fxCtx.lineWidth = 1 + 10 * (1 - b.t) ** 2;
@@ -1397,7 +1457,7 @@ export function AdmiralStage({
     ? Math.max(200, geom.width - 122)
     : Math.min(372, Math.max(200, Math.floor((geom.width - starBubbleLeft - mateBubbleRight - bubbleCenterGap) / 2)));
 
-  const ringProgress = clamp(0.18 + plan.ships.length * 0.12 + plan.moves.length * 0.08, 0.15, 0.95);
+  const ringProgress = phase === "entering" ? 0 : computeStageMomentum(plan, talkCount);
   const ringWorking = Boolean(waiting || admiralSpeech?.streaming);
   const ringScanning = waiting?.kind === "consulting";
   const ringReady = plan.ships.length > 0 && phase === "talk";
@@ -1646,6 +1706,7 @@ export function AdmiralStage({
             } as CSSProperties}
           >
             <h2>{stageText(language, "admiralName")}</h2>
+            <div className="admiral-stage-say-body">
             {errorMessage ? (
               <p role="alert">{errorMessage}</p>
             ) : crewList.length === 0 && plan.ships.length === 0 ? (
@@ -1679,6 +1740,7 @@ export function AdmiralStage({
                 {waiting?.detail ? <small>{waiting.detail}</small> : null}
               </>
             ) : null}
+            </div>
           </article>
         ) : null}
 
@@ -1701,6 +1763,7 @@ export function AdmiralStage({
                   style={{ "--admiral-stage-who": toneToCssVar(crew.tone) } as CSSProperties}
                 >
                   <h2>{crew.name}</h2>
+                  <div className="admiral-stage-say-body">
                   {b.lines && b.lines.length > 0 ? (
                     <dl className="admiral-stage-consult-list">
                       {b.lines.map((row) => (
@@ -1713,6 +1776,7 @@ export function AdmiralStage({
                   ) : (
                     <p>{b.text}</p>
                   )}
+                  </div>
                 </article>
               );
             })}
