@@ -22,6 +22,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal const val BROWSER_HANDOFF_EXTEND_MS = 120_000L
 internal const val BROWSER_HANDOFF_EXTEND_CONFIRM_TIMEOUT_MS = 6_000L
 
+internal enum class ComputerStopStatus {
+  STOPPING,
+  FAILED,
+}
+
 internal enum class BrowserExtendStatus {
   EXTENDING,
   FAILED,
@@ -51,8 +56,8 @@ internal class RemoteActionsController(
     postBrowserExtend = session::extendBrowserHandoff,
   )
 
-  private val _stoppingOperatorIds = MutableStateFlow<Set<String>>(emptySet())
-  val stoppingOperatorIds: StateFlow<Set<String>> = _stoppingOperatorIds.asStateFlow()
+  private val _stopStates = MutableStateFlow<Map<String, ComputerStopStatus>>(emptyMap())
+  val stopStates: StateFlow<Map<String, ComputerStopStatus>> = _stopStates.asStateFlow()
 
   private val _extendStates = MutableStateFlow<Map<String, BrowserExtendStatus>>(emptyMap())
   val extendStates: StateFlow<Map<String, BrowserExtendStatus>> = _extendStates.asStateFlow()
@@ -64,10 +69,15 @@ internal class RemoteActionsController(
   private val pruneJob: Job = scope.launch {
     remoteState.collect { snapshot ->
       val activeSpaces = snapshot.handoffs.mapTo(mutableSetOf()) { it.spaceId }
+      val activeOperators = snapshot.use?.operators?.mapTo(mutableSetOf()) { it.id }.orEmpty()
       synchronized(stateLock) {
-        val current = _extendStates.value
-        val pruned = current.filterKeys { it in activeSpaces || it in inFlightExtends }
-        if (pruned.size != current.size) _extendStates.value = pruned
+        val currentExtends = _extendStates.value
+        val prunedExtends = currentExtends.filterKeys { it in activeSpaces || it in inFlightExtends }
+        if (prunedExtends.size != currentExtends.size) _extendStates.value = prunedExtends
+
+        val currentStops = _stopStates.value
+        val prunedStops = currentStops.filterKeys { it in activeOperators || it in inFlightStops }
+        if (prunedStops.size != currentStops.size) _stopStates.value = prunedStops
       }
     }
   }
@@ -75,31 +85,46 @@ internal class RemoteActionsController(
   /**
    * 1-tap immediate individual operator stop.
    * Locks until the call (and any 404 objective-use reconciliation) finishes.
+   * On 403/5xx/other failures/network errors, unlocks and surfaces [ComputerStopStatus.FAILED]
+   * instead of silently reverting.
    */
   fun stopOperator(operatorId: String): Boolean {
     if (operatorId.isBlank() || !isFullSession()) return false
     val job: Job = synchronized(stateLock) {
       if (operatorId in inFlightStops) return false
-      _stoppingOperatorIds.update { it + operatorId }
+      _stopStates.update { it + (operatorId to ComputerStopStatus.STOPPING) }
       val created = scope.launch(start = CoroutineStart.LAZY) {
+        var failed = false
         try {
           val response = postStopOperator(operatorId)
           when (response.status) {
+            in 200..299 -> failed = false
             404 -> {
               // Already ended on host: reconcile via GET /api/v1/objective-use without falling back to global stop.
+              failed = false
               if (isFullSession()) refreshObjectiveUse()
             }
-            403 -> Unit // Read-only / denied: unlock safely without propagating an error.
-            else -> Unit
+            else -> {
+              // 403 / 5xx / other non-2xx failure: unlock and show failure notice.
+              failed = true
+            }
           }
         } catch (cancel: CancellationException) {
           throw cancel
         } catch (_: Exception) {
-          // Network/transport failure: unlock safely.
+          // Network/transport failure: unlock and show failure notice.
+          failed = true
         } finally {
           synchronized(stateLock) {
             inFlightStops.remove(operatorId)
-            _stoppingOperatorIds.update { it - operatorId }
+            val stillPresent = remoteState.value.use?.operators?.any { it.id == operatorId } == true
+            _stopStates.update { current ->
+              if (failed && isFullSession() && stillPresent) {
+                current + (operatorId to ComputerStopStatus.FAILED)
+              } else {
+                current - operatorId
+              }
+            }
           }
         }
       }
@@ -164,7 +189,7 @@ internal class RemoteActionsController(
       inFlightStops.clear()
       inFlightExtends.values.forEach { it.cancel() }
       inFlightExtends.clear()
-      _stoppingOperatorIds.value = emptySet()
+      _stopStates.value = emptyMap()
       _extendStates.value = emptyMap()
     }
     pruneJob.cancel()
@@ -187,6 +212,8 @@ internal fun stopButtonContentDescription(targetName: String?, ko: Boolean): Str
     else -> "Stop Computer Use"
   }
 }
+
+internal fun computerStopFailureMessage(ko: Boolean): String = if (ko) "멈추지 못했어요" else "Couldn't stop"
 
 internal fun browserExtendButtonLabel(ko: Boolean): String = if (ko) "+2분 연장" else "+2m"
 

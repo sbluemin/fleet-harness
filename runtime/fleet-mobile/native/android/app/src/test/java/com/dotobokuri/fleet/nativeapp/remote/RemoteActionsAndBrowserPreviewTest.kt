@@ -17,6 +17,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.security.KeyStore
 import java.security.cert.X509Certificate
@@ -194,6 +195,7 @@ class RemoteActionsAndBrowserPreviewTest {
     val releaseStop = CompletableDeferred<Unit>()
     val stopCalls = CopyOnWriteArrayList<String>()
     var nextStopStatus = 200
+    var throwStopNetworkError = false
 
     val controller = RemoteActionsController(
       isFullSession = { true },
@@ -204,6 +206,7 @@ class RemoteActionsAndBrowserPreviewTest {
           stopEntered.complete(Unit)
           releaseStop.await()
         }
+        if (throwStopNetworkError) throw IOException("network down")
         val body = if (nextStopStatus == 404) """{"error":"operator_not_found"}""" else """{"ok":true}"""
         ConsoleJSONResponse(nextStopStatus, body.encodeToByteArray())
       },
@@ -237,11 +240,11 @@ class RemoteActionsAndBrowserPreviewTest {
       // 1. Locks on first tap, ignores duplicate tap while in flight, and stopping op-1 leaves op-2 intact via objective-use:state.
       assertTrue(controller.stopOperator("op-1"))
       stopEntered.await()
-      assertTrue("op-1" in controller.stoppingOperatorIds.value)
+      assertEquals(ComputerStopStatus.STOPPING, controller.stopStates.value["op-1"])
       assertFalse(controller.stopOperator("op-1"))
       assertEquals(listOf("op-1"), stopCalls)
       releaseStop.complete(Unit)
-      waitUntil { "op-1" !in controller.stoppingOperatorIds.value }
+      waitUntil { controller.stopStates.value["op-1"] == null }
       store.stream(
         RemoteFeed.USE,
         RemoteFeed.USE.decode(
@@ -264,7 +267,7 @@ class RemoteActionsAndBrowserPreviewTest {
       assertEquals("op-2", remainingUsers.single().operatorId)
       assertEquals("Dev · Task Two", remainingUsers.single().name)
 
-      // 2. 404 operator_not_found triggers GET /api/v1/objective-use refresh; a newer WS snapshot wins over stale GET.
+      // 2. 404 operator_not_found triggers GET /api/v1/objective-use refresh without marking failure; a newer WS snapshot wins over stale GET.
       nextStopStatus = 404
       blockNextRefresh.set(true)
       refreshPayload = """{"computer":["stale"],"computerOperators":[{"id":"op-stale","objectiveId":"stale"}]}"""
@@ -280,26 +283,133 @@ class RemoteActionsAndBrowserPreviewTest {
         )!!,
       )
       releaseRefresh.complete(Unit)
-      waitUntil { "op-1" !in controller.stoppingOperatorIds.value }
+      waitUntil { controller.stopStates.value["op-1"] == null }
       assertTrue(refreshCount.get() > refreshBefore)
       assertEquals(listOf("op-fresh"), store.state.value.use!!.operators!!.map { it.id })
 
-      // 3. Subsequent 404 without an intervening WS update applies the refreshed GET snapshot cleanly.
+      // 3. Subsequent 404 without an intervening WS update applies the refreshed GET snapshot cleanly (not marked failed).
       refreshPayload = """{"computer":[],"computerOperators":[]}"""
       assertTrue(controller.stopOperator("op-fresh"))
-      waitUntil { "op-fresh" !in controller.stoppingOperatorIds.value && store.state.value.use!!.operators!!.isEmpty() }
+      waitUntil { controller.stopStates.value["op-fresh"] == null && store.state.value.use!!.operators!!.isEmpty() }
 
-      // 4. 403 unlocks safely without throwing or triggering refresh.
+      // 4. 403 / 500 / network errors unlock and surface FAILED ("멈추지 못했어요" / "Couldn't stop") instead of silently reverting,
+      // and clear on retry, operator removal, or disconnect reset.
+      assertEquals("멈추지 못했어요", computerStopFailureMessage(ko = true))
+      assertEquals("Couldn't stop", computerStopFailureMessage(ko = false))
+      store.stream(
+        RemoteFeed.USE,
+        RemoteFeed.USE.decode(
+          JSONObject(
+            """
+            {
+              "computer": ["obj-a", "obj-b"],
+              "computerOperators": [
+                {"id": "op-fail-1", "objectiveId": "obj-a", "commodoreId": "c-1", "actor": "m1"},
+                {"id": "op-fail-2", "objectiveId": "obj-b", "commodoreId": "c-1", "actor": "m2"}
+              ]
+            }
+            """.trimIndent(),
+          ),
+          streamed = true,
+        )!!,
+      )
+
+      // 4a. 403 -> FAILED (no objective-use refresh).
       nextStopStatus = 403
       val refreshesBefore403 = refreshCount.get()
-      assertTrue(controller.stopOperator("op-403"))
-      waitUntil { "op-403" !in controller.stoppingOperatorIds.value }
+      assertTrue(controller.stopOperator("op-fail-1"))
+      waitUntil { controller.stopStates.value["op-fail-1"] == ComputerStopStatus.FAILED }
       assertEquals(refreshesBefore403, refreshCount.get())
+
+      // 4b. Retry succeeds (200) -> clears FAILED.
+      nextStopStatus = 200
+      assertTrue(controller.stopOperator("op-fail-1"))
+      waitUntil { controller.stopStates.value["op-fail-1"] == null }
+
+      // 4c. 500 -> FAILED, cleared when operator is removed by objective-use:state.
+      nextStopStatus = 500
+      assertTrue(controller.stopOperator("op-fail-1"))
+      waitUntil { controller.stopStates.value["op-fail-1"] == ComputerStopStatus.FAILED }
+      store.stream(
+        RemoteFeed.USE,
+        RemoteFeed.USE.decode(
+          JSONObject(
+            """
+            {
+              "computer": ["obj-b"],
+              "computerOperators": [
+                {"id": "op-fail-2", "objectiveId": "obj-b", "commodoreId": "c-1", "actor": "m2"}
+              ]
+            }
+            """.trimIndent(),
+          ),
+          streamed = true,
+        )!!,
+      )
+      waitUntil { controller.stopStates.value["op-fail-1"] == null }
+
+      // 4d. Network exception -> FAILED, cleared on connection reset.
+      throwStopNetworkError = true
+      assertTrue(controller.stopOperator("op-fail-2"))
+      waitUntil { controller.stopStates.value["op-fail-2"] == ComputerStopStatus.FAILED }
+      store.reset()
+      waitUntil { controller.stopStates.value.isEmpty() }
     } finally {
       controller.dispose()
       store.reset()
       hubScope.cancel()
     }
+  }
+
+  @Test
+  fun sameObjectiveConcurrentOperatorsMatchStrictlyAndExposeUnmatchedSeparately() {
+    val owner = CommodoreItem("c-1", "Admiral Borie", CommodoreStatus.WORKING)
+    val board = HomeActiveObjectiveItem(
+      id = "obj-1",
+      commodoreId = "c-1",
+      commodoreName = "Admiral Borie",
+      title = "Release Check",
+      tone = HomeObjectiveTone.RUNNING,
+      progressLabel = null,
+      activityAt = 1L,
+      memberRoles = mapOf("actor-A" to "Designer", "actor-B" to "Verifier"),
+    )
+    val directory = ComputerDirectory(listOf(owner), listOf(board))
+    val opA = ComputerOperator(id = "op-A", objectiveId = "obj-1", commodoreId = "c-1", actor = "actor-A")
+    val opB = ComputerOperator(id = "op-B", objectiveId = "obj-1", commodoreId = "c-1", actor = "actor-B")
+    val targetA = PreviewTarget(id = "win-A", commodoreId = "c-1", objectiveId = "obj-1", actor = "actor-A", minimized = false, sending = true)
+    val targetDifferentActor = PreviewTarget(id = "win-C", commodoreId = "c-1", objectiveId = "obj-1", actor = "actor-C", minimized = false, sending = true)
+    val targetNullActor = PreviewTarget(id = "win-null", commodoreId = "c-1", objectiveId = "obj-1", actor = null, minimized = false, sending = true)
+    val targetWrongObjective = PreviewTarget(id = "win-other-obj", commodoreId = "c-1", objectiveId = "obj-2", actor = "actor-A", minimized = false, sending = true)
+    val targetDirect = PreviewTarget(id = "win-direct", commodoreId = "c-1", objectiveId = null, actor = "actor-A", minimized = false, sending = true)
+
+    val state = RemoteState(
+      use = ComputerUse(
+        objectives = listOf("obj-1"),
+        commodores = emptyList(),
+        actor = "actor-A",
+        operators = listOf(opA, opB),
+      ),
+      targets = listOf(targetA, targetDifferentActor),
+    )
+
+    // Strict matching: only exact (actor, objectiveId, commodoreId) matches; no firstOrNull/singleOrNull fallback.
+    assertEquals(opA, state.operatorForTarget(targetA, directory))
+    assertNull(state.operatorForTarget(targetDifferentActor, directory))
+    assertNull(state.operatorForTarget(targetNullActor, directory))
+    assertNull(state.operatorForTarget(targetWrongObjective, directory))
+    assertNull(state.operatorForTarget(targetDirect, directory))
+
+    // Unmatched operator op-B remains exposed separately with its resolved name and operatorId for its own Stop button.
+    val unmatchedWithTargetA = state.unmatchedOperatorsFor("c-1", listOf(targetA, targetDifferentActor), directory)
+    assertEquals(1, unmatchedWithTargetA.size)
+    assertEquals("op-B", unmatchedWithTargetA.single().operatorId)
+    assertEquals("Verifier · Release Check", unmatchedWithTargetA.single().name)
+
+    // When no target matches either operator, both op-A and op-B remain exposed separately.
+    val unmatchedWithOnlyOther = state.unmatchedOperatorsFor("c-1", listOf(targetDifferentActor), directory)
+    assertEquals(listOf("op-A", "op-B"), unmatchedWithOnlyOther.map { it.operatorId })
+    assertEquals(listOf("Designer · Release Check", "Verifier · Release Check"), unmatchedWithOnlyOther.map { it.name })
   }
 
   @Test

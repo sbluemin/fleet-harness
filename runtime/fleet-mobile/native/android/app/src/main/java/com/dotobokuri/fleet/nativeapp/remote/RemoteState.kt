@@ -180,18 +180,26 @@ internal data class RemoteState(
   }
 
   fun operatorForTarget(target: PreviewTarget, directory: ComputerDirectory): ComputerOperator? {
+    val targetActor = target.actor ?: return null
     val operators = use?.operators.orEmpty()
     if (operators.isEmpty()) return null
-    val byObjective = target.objectiveId?.let { oid ->
-      val matching = operators.filter { it.objectiveId == oid }
-      target.actor?.let { actor -> matching.find { it.actor == actor } } ?: matching.firstOrNull()
+    val matches = operators.filter { op ->
+      op.actor == targetActor &&
+        op.objectiveId == target.objectiveId &&
+        (op.commodoreId ?: directory.user(op.actor, op.objectiveId, null).commodoreId) == target.commodoreId
     }
-    if (byObjective != null) return byObjective
-    val byOwner = operators.filter { op ->
-      val owner = op.commodoreId ?: directory.user(op.actor, op.objectiveId, null).commodoreId
-      owner == target.commodoreId && (target.objectiveId == null || op.objectiveId == null)
+    return if (matches.size == 1) matches[0] else null
+  }
+
+  fun unmatchedOperatorsFor(
+    owner: String,
+    ownerTargets: List<PreviewTarget>,
+    directory: ComputerDirectory,
+  ): List<ComputerUser> {
+    val matchedIds = ownerTargets.mapNotNull { operatorForTarget(it, directory)?.id }.toSet()
+    return users(directory).filter { user ->
+      user.commodoreId == owner && user.operatorId != null && user.operatorId !in matchedIds
     }
-    return target.actor?.let { actor -> byOwner.find { it.actor == actor } } ?: byOwner.singleOrNull()
   }
 }
 

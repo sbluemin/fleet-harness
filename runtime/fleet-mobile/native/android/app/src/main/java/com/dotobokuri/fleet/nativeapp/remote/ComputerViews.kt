@@ -92,8 +92,8 @@ internal fun ComputerStopButton(
   ko: Boolean,
   modifier: Modifier = Modifier,
 ) {
-  val stoppingIds by actions.stoppingOperatorIds.collectAsState()
-  val stopping = operatorId in stoppingIds
+  val stopStates by actions.stopStates.collectAsState()
+  val stopping = stopStates[operatorId] == ComputerStopStatus.STOPPING
   val label = stopButtonLabel(targetName, multiple, ko)
   val a11y = stopButtonContentDescription(targetName, ko)
   OutlinedButton(
@@ -127,32 +127,45 @@ internal fun ComputerStatus(
   if (users.isEmpty()) return
   val ko = isAppKorean()
   val remoteActions = LocalRemoteActions.current
+  val stopStates = remoteActions?.stopStates?.collectAsState()?.value.orEmpty()
   val stoppableCount = users.count { it.operatorId != null }
   Column(
     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     users.forEach { user ->
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-        Text(
-          using(user.name, ko),
-          Modifier.weight(1f),
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        if (remoteActions != null && user.operatorId != null) {
-          ComputerStopButton(
-            operatorId = user.operatorId,
-            targetName = user.name,
-            multiple = stoppableCount > 1,
-            actions = remoteActions,
-            ko = ko,
+      val stopFailed = remoteActions != null && user.operatorId != null &&
+        stopStates[user.operatorId] == ComputerStopStatus.FAILED
+      Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+          Text(
+            using(user.name, ko),
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (remoteActions != null && user.operatorId != null) {
+            ComputerStopButton(
+              operatorId = user.operatorId,
+              targetName = user.name,
+              multiple = stoppableCount > 1,
+              actions = remoteActions,
+              ko = ko,
+            )
+          }
+          actions(user)
+        }
+        if (stopFailed) {
+          Text(
+            text = computerStopFailureMessage(ko),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(start = 26.dp),
           )
         }
-        actions(user)
       }
     }
   }
@@ -196,20 +209,21 @@ internal fun ConversationComputer(session: ConsoleSessionHandle?, owner: String)
   }
   val state = key(session) { session.remoteState.state.collectAsState().value }
   val directory = LocalComputerDirectory.current
+  val ownerUsers = state.users(directory).filter { it.commodoreId == owner }
   val targets = state.targets.filter { it.commodoreId == owner }
   val browserPreviews = state.activeBrowserPreviewsFor(owner)
 
   if (targets.isEmpty() && browserPreviews.isEmpty()) {
-    ComputerStatus(users)
+    ComputerStatus(ownerUsers)
     return
   }
 
-  val ownerOperatorCount = users.count { it.operatorId != null }
-  val matchedOperatorIds = mutableSetOf<String>()
+  val ownerOperatorCount = ownerUsers.count { it.operatorId != null }
   val computerItems = targets.map { target ->
-    val actor = state.use?.takeIf { target.objectiveId in it.objectives }?.actor ?: target.actor
+    // Prefer target.actor directly to avoid scalar cross-attribution when multiple operators share an objective.
+    val actor = target.actor ?: state.use?.takeIf { it.operators == null && target.objectiveId in it.objectives }?.actor
     val name = directory.user(actor, target.objectiveId, owner).name
-    val operator = state.operatorForTarget(target, directory)?.also { matchedOperatorIds.add(it.id) }
+    val operator = state.operatorForTarget(target, directory)
     ConversationPreviewItem.Computer(
       target = target,
       name = name,
@@ -223,14 +237,13 @@ internal fun ConversationComputer(session: ConsoleSessionHandle?, owner: String)
       actorName = directory.browserActor(preview.actorLabel, preview.ownerId, preview.participantId, owner),
     )
   }
-  // Keep any unmatched computer-use indicator inside the same single floating row so it never pushes chat down.
-  val unmatchedUseItems = users
-    .filter { user -> user.operatorId != null && user.operatorId !in matchedOperatorIds }
+  // Show every unmatched operator separately with its own name and Stop button inside the same compact floating row.
+  val unmatchedUseItems = state.unmatchedOperatorsFor(owner, targets, directory)
     .map { user -> ConversationPreviewItem.ComputerIndicator(user, multipleOperators = ownerOperatorCount > 1) }
 
   val items: List<ConversationPreviewItem> = computerItems + browserItems + unmatchedUseItems
   if (items.isEmpty()) {
-    ComputerStatus(users)
+    ComputerStatus(ownerUsers)
     return
   }
 
@@ -333,6 +346,9 @@ private fun ComputerIndicatorCard(
   remoteActions: RemoteActionsController?,
 ) {
   val ko = isAppKorean()
+  val stopStates = remoteActions?.stopStates?.collectAsState()?.value.orEmpty()
+  val stopFailed = remoteActions != null && user.operatorId != null &&
+    stopStates[user.operatorId] == ComputerStopStatus.FAILED
   val shape = RoundedCornerShape(14.dp)
   Row(
     Modifier
@@ -357,6 +373,15 @@ private fun ComputerIndicatorCard(
           overflow = TextOverflow.Ellipsis,
         )
         if (indexBadge != null) CarouselIndexPill(indexBadge)
+      }
+      if (stopFailed) {
+        Text(
+          text = computerStopFailureMessage(ko),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
     }
     if (remoteActions != null && user.operatorId != null) {
@@ -455,10 +480,14 @@ private fun ComputerPreviewCard(
     }
   }
 
+  val stopStates = remoteActions?.stopStates?.collectAsState()?.value.orEmpty()
+  val stopFailed = remoteActions != null && operator != null &&
+    stopStates[operator.id] == ComputerStopStatus.FAILED
   val title = using(name, ko)
   val stale = staleSeconds != null
   val previewLabel = if (ko) "호스트에서 고른 창 미리보기" else "Preview of the selected window on the host"
   val status = when {
+    stopFailed -> computerStopFailureMessage(ko)
     !target.sending -> if (ko) "호스트 설정에서 원격 미리보기가 꺼져 있어요." else "Remote preview is off in the host settings."
     target.minimized -> if (ko) "창이 최소화되어 있어요. 창을 복원하면 미리보기가 다시 보여요." else "The window is minimized. Restore it to resume the preview."
     staleSeconds != null -> if (ko) "${staleSeconds}초 동안 새 미리보기를 받지 못했어요." else "No new preview in the last ${staleSeconds} seconds."
@@ -504,7 +533,7 @@ private fun ComputerPreviewCard(
         Text(
           status,
           style = MaterialTheme.typography.bodySmall,
-          color = if (stale && enabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+          color = if (stopFailed || (stale && enabled)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
@@ -545,7 +574,11 @@ private fun ComputerPreviewCard(
         if (image != null) ZoomableImage(image, previewLabel, resetKey = target.id)
         else Icon(Icons.Rounded.Computer, null, Modifier.size(48.dp), tint = Color.White)
       }
-      Text(status, Modifier.align(Alignment.CenterHorizontally).padding(16.dp), color = Color.White)
+      Text(
+        text = status,
+        modifier = Modifier.align(Alignment.CenterHorizontally).padding(16.dp),
+        color = if (stopFailed) Color(0xFFFF8A80) else Color.White,
+      )
     }
   }
 }
