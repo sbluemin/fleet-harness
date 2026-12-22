@@ -73,7 +73,9 @@ export async function createClaudeSdk(
     request: ClaudeSessionRequest,
     model: string,
   ): Record<string, unknown> => ({
-    env: { ...env, ...(options.autoMemoryEnabled === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: options.autoMemoryEnabled ? "0" : "1" }) },
+    env: { ...env, ...(options.autoMemoryEnabled === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: options.autoMemoryEnabled ? "0" : "1" }),
+      // 내장 서브에이전트 목록은 호출마다 약 1,000토큰이다(CLI 2.1.355 실측). 기본 종류 하나만 남긴다.
+      ...(mainThreadOnlyServers(request).length ? { CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS: "1" } : {}) },
     model,
     ...(options.executablePath === undefined ? {} : { pathToClaudeCodeExecutable: options.executablePath }),
     ...(request.systemPrompt === undefined
@@ -372,14 +374,20 @@ function vendorServedMcpServers(
 /**
  * 세 갈래 MCP 좌표를 vendor의 한 레코드로 모은다. 이름이 겹치면 한쪽이 조용히 덮이므로 거부한다.
  */
+/** 서브에이전트를 쓰는 세션에서 주 에이전트만 쓸 서버의 도구 접두사. 서브에이전트가 없는 세션이면 비어 있다. */
+function mainThreadOnlyServers(request: ClaudeSessionRequest): readonly string[] {
+  if (request.disallowedTools?.includes("Agent")) return [];
+  return (request.servedMcpServers ?? []).filter((server) => server.mainThreadOnly).map((server) => `mcp__${server.name}`);
+}
+
 /**
  * `mainThreadOnly` 서버를 서브에이전트에게서 거둔다. 서브에이전트가 없는 세션에는 아무것도 싣지 않는다.
  * hook은 이 패키지가 고정한 거절만 하고 문맥을 덧붙이지 않는다 — 호출자가 여는 통로가 아니다. 자식의 MCP 요청은
  * 서브에이전트 여부를 밝히지 않으므로(CLI 2.1.355 실측) 서버가 아니라 여기서 막는다.
  */
 function mainThreadOnlyOptions(request: ClaudeSessionRequest): Record<string, unknown> {
-  const servers = (request.servedMcpServers ?? []).filter((server) => server.mainThreadOnly).map((server) => `mcp__${server.name}`);
-  if (!servers.length || request.disallowedTools?.includes("Agent")) return {};
+  const servers = mainThreadOnlyServers(request);
+  if (!servers.length) return {};
   return {
     hooks: { PreToolUse: [{
       matcher: `(${servers.join("|")})__.*`,
@@ -387,7 +395,7 @@ function mainThreadOnlyOptions(request: ClaudeSessionRequest): Record<string, un
         hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Report to the agent that started you; only it uses this server." },
       }],
     }] },
-    // 내장 정의를 같은 이름으로 덮어 도구 정의가 서브에이전트 문맥을 차지하지 않게 한다.
+    // 내장 정의를 대신한다. 이 서버의 도구 정의가 서브에이전트 문맥을 차지하지 않게 한다.
     agents: { "general-purpose": {
       description: "General-purpose agent for research and multi-step work.",
       prompt: "Complete the task and report the result concisely.",
