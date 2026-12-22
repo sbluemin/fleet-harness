@@ -56,14 +56,25 @@ export function errorResult(error: string, extra: Record<string, unknown> = {}) 
 const ID_LENGTH = 128;
 const MAX_OFFSET = 1_000_000;
 
-/** 모델에게 보일 입력 모양. 검사는 서버의 원래 스키마가 하므로, 고르는 데 쓰지 않는 한도는 싣지 않는다. */
+/**
+ * 모델에게 보일 입력 모양. 검사는 서버의 원래 스키마가 하므로, 고르는 데 쓰지 않는 한도는 싣지 않는다.
+ * 모르는 이름도 막지 않는다. 앞단의 MCP 관문이 먼저 돌려보내면 맞는 이름을 알려 줄 자리가 없다.
+ */
 function modelSchema(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(modelSchema);
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value)
-    .filter(([key, limit]) => !(key === "minLength" || (key === "maxLength" && limit === ID_LENGTH)
+    .filter(([key, limit]) => !(key === "minLength" || (key === "additionalProperties" && limit === false) || (key === "maxLength" && limit === ID_LENGTH)
       || (key === "maximum" && (limit === Number.MAX_SAFE_INTEGER || limit === MAX_OFFSET))))
     .map(([key, child]) => [key, modelSchema(child)]));
+}
+
+/** 틀린 인자에 한 번에 돌려주는 모양. 스키마를 읽지 않고 부르는 모델도 다음 호출에서 맞힌다. */
+function shapeOf(schema: unknown): string {
+  const { properties, items, enum: values } = (schema ?? {}) as { properties?: Record<string, unknown>; items?: unknown; enum?: readonly string[] };
+  if (items) return `[${shapeOf(items)}]`;
+  if (properties) return `{${Object.entries(properties).map(([key, child]) => { const inner = shapeOf(child); return inner ? `${key}:${inner}` : key; }).join(", ")}}`;
+  return values ? values.join("|") : "";
 }
 
 /** 저장과 API는 `taskId`를 그대로 쓴다. 모델이 읽고 쓰는 자리에서만 작전이라 부른다. */
@@ -78,6 +89,7 @@ export function makeTool<S extends z.ZodTypeAny>(
 ): ConsoleMcpTool {
   const rawSchema = modelSchema(z.toJSONSchema(schema, { target: "draft-7" })) as Record<string, unknown>;
   const { $schema: _drop, ...inputSchema } = rawSchema;
+  const expected = shapeOf(inputSchema);
   return {
     name,
     description,
@@ -86,11 +98,13 @@ export function makeTool<S extends z.ZodTypeAny>(
       const parsed = schema.safeParse(args ?? {});
       if (!parsed.success) {
         return errorResult("invalid_arguments", {
-          issues: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })),
+          issues: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })), expected,
         });
       }
       try {
-        return await run(parsed.data);
+        const result = await run(parsed.data);
+        const { error, ...rest } = result.structuredContent;
+        return result.isError && error === "invalid_arguments" ? errorResult(error, { ...rest, expected }) : result;
       } catch (error) {
         return errorResult(operationCode(safeErrorCode(error, "admiral_tool_failed")), error instanceof AdmiralRefusal ? operationKeys(error.details) : {});
       }
@@ -394,7 +408,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Send a request's items under one operation ({title,description,emoji} or {id} + revisions): delegations:[{commodoreId or taskforceId, request}]. Forward images via attachmentIds, not descriptions. {retryOf} alone resends the original. approvalId alone sends a request the person approved; drop:true discards it.",
+    "Send a request's items under one operation ({title,description,emoji} or {id} + revisions) to Commodores/TaskForces. Forward images via attachmentIds, not descriptions. {retryOf} alone resends the original. approvalId alone sends a request the person approved; drop:true discards it.",
     z.object({
       operation: taskInputSchema.optional(),
       excludeIds,

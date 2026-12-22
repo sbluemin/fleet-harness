@@ -203,6 +203,8 @@ describe("Admiral approval gate", () => {
     const request = { operation: task, delegations: [{ commodoreId: "gull", request: "Fix the login bug" }] };
     let approvalId = "";
     await bay.say("Fix login", async () => {
+      // 스키마를 읽지 않는 모델도 오류 한 번으로 맞는 이름을 안다.
+      expect((await call({ operation: task, delegations: [{ commodoreId: "gull", message: "Fix the login bug" }] })).structuredContent.expected).toContain("delegations:[{commodoreId, taskforceId, mentions:[], retryOf, request,");
       approvalId = (await call(request)).structuredContent.approvalId as string;
       expect(await call({ approvalId, drop: true })).toMatchObject({ isError: true, structuredContent: { error: "person_reply_required" } });
     });
