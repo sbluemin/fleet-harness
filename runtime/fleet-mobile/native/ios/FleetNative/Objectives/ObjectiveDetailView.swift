@@ -425,9 +425,11 @@ struct ObjectiveDetailView: View {
               actionBarSection(objective)
             }
 
-            if !objective.livePersonHoldEntries.isEmpty {
+            let reviewHoldTarget = objective.pendingReview.map { reviewHoldTargetName($0.kind) }
+            let remainingPersonHolds = objective.livePersonHoldEntries.filter { $0.target != reviewHoldTarget }
+            if !remainingPersonHolds.isEmpty {
               sectionDivider
-              personHoldSection(objective)
+              personHoldSection(objective, holds: remainingPersonHolds)
             }
 
             if !isReadOnlyArchivedMode, let inlineError = store.inlineError {
@@ -863,10 +865,17 @@ struct ObjectiveDetailView: View {
         .fixedSize(horizontal: false, vertical: true)
 
       HStack(alignment: .center, spacing: 6) {
-        MongleAvatarView(
-          input: ObjectiveAvatarResolver.commanderInput(for: objective, book: avatarBook, size: 20)
-        )
-        .accessibilityHidden(true)
+        if let owner = store.scope?.commodore(for: objective.commodoreId) {
+          MongleAvatarView(
+            input: ObjectiveAvatarResolver.commodoreInput(for: owner, book: avatarBook, size: 20)
+          )
+          .accessibilityHidden(true)
+        } else {
+          MongleAvatarView(
+            input: ObjectiveAvatarResolver.commanderInput(for: objective, book: avatarBook, size: 20)
+          )
+          .accessibilityHidden(true)
+        }
 
         Text(affiliationParts.joined(separator: " · "))
           .fleetFont(.footnote)
@@ -969,17 +978,19 @@ struct ObjectiveDetailView: View {
   // MARK: - Criteria Section
 
   @ViewBuilder
-  private func proposalCards(_ objective: ObjectiveItem) -> some View {
+  private func proposalCards(_ objective: ObjectiveItem, embeddedInReviewCard: Bool = false) -> some View {
     if !objective.criteriaProposals.isEmpty {
       let touchable = canMutateObjective && !objective.isDone
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 8) {
-          Image(systemName: "clock")
-            .foregroundStyle(FleetPalette.secondary)
-            .accessibilityHidden(true)
-          Text(strings.pendingProposalsNotice(objective.criteriaProposals.count))
-            .fleetFont(.caption1, weight: .medium)
-            .foregroundStyle(FleetPalette.secondary)
+      let stack = VStack(alignment: .leading, spacing: 10) {
+        if !embeddedInReviewCard {
+          HStack(spacing: 8) {
+            Image(systemName: "clock")
+              .foregroundStyle(FleetPalette.secondary)
+              .accessibilityHidden(true)
+            Text(strings.pendingProposalsNotice(objective.criteriaProposals.count))
+              .fleetFont(.caption1, weight: .medium)
+              .foregroundStyle(FleetPalette.secondary)
+          }
         }
         ForEach(objective.criteriaProposals) { proposal in
           let targetCriterion = proposal.target.flatMap { targetId in
@@ -1030,10 +1041,16 @@ struct ObjectiveDetailView: View {
           .disabled(store.isMutating)
         }
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 12)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(MobileHomePalette.subtleFill)
+
+      if embeddedInReviewCard {
+        stack
+      } else {
+        stack
+          .padding(.horizontal, 16)
+          .padding(.vertical, 12)
+          .background(MobileHomePalette.subtleFill)
+      }
     }
   }
 
@@ -1469,31 +1486,83 @@ struct ObjectiveDetailView: View {
     .background(MobileHomePalette.subtleFill)
   }
 
+  private func reviewHoldTargetName(_ kind: ObjectiveReview.Kind) -> String {
+    switch kind {
+    case .criteria: return "criteria"
+    case .review: return "review"
+    case .followup: return "followup"
+    }
+  }
+
   private func reviewCard(_ objective: ObjectiveItem, review: ObjectiveReview) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label(review.title(ko: strings.isKorean), systemImage: "checklist")
-        .fleetFont(.subheadline, weight: .semibold)
-        .foregroundStyle(FleetPalette.apex)
-        .accessibilityAddTraits(.isHeader)
+    let holdTarget = reviewHoldTargetName(review.kind)
+    let matchingHold = objective.livePersonHoldEntries.first { $0.target == holdTarget }
+
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Label(review.title(ko: strings.isKorean), systemImage: "checklist")
+          .fleetFont(.subheadline, weight: .semibold)
+          .foregroundStyle(FleetPalette.apex)
+          .accessibilityAddTraits(.isHeader)
+        Spacer(minLength: 4)
+        if let matchingHold, let age = strings.formatTimestamp(matchingHold.at) {
+          Text(age)
+            .fleetFont(.caption2)
+            .foregroundStyle(FleetPalette.secondary)
+        }
+      }
+
       Text(review.summary(ko: strings.isKorean))
         .fleetFont(.footnote)
         .foregroundStyle(FleetPalette.text)
+        .fixedSize(horizontal: false, vertical: true)
+
       switch review.kind {
       case .criteria:
-        proposalCards(objective)
+        proposalCards(objective, embeddedInReviewCard: true)
+        if matchingHold != nil && canMutateObjective {
+          HStack(spacing: 8) {
+            Button(strings.returnToCommodoreAction) {
+              pendingConfirmation = .returnHold(target: holdTarget)
+            }
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
+            .disabled(store.isMutating)
+            .accessibilityIdentifier("objectivePersonHoldReturn_\(holdTarget)")
+          }
+        }
       case .followup:
-        followupsSection(objective)
+        followupsSection(objective, embeddedInReviewCard: true)
+        if matchingHold != nil && canMutateObjective {
+          HStack(spacing: 8) {
+            Button(strings.returnToCommodoreAction) {
+              pendingConfirmation = .returnHold(target: holdTarget)
+            }
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
+            .disabled(store.isMutating)
+            .accessibilityIdentifier("objectivePersonHoldReturn_\(holdTarget)")
+          }
+        }
       case .review:
         if canMutateObjective {
-          Button {
-            activeSheet = .complete(objective)
-          } label: {
-            Label(strings.completeAction, systemImage: "checkmark.circle.fill")
-              .fleetFont(.footnote, weight: .semibold)
+          HStack(spacing: 8) {
+            Button {
+              activeSheet = .complete(objective)
+            } label: {
+              Label(strings.completeAction, systemImage: "checkmark.circle.fill")
+            }
+            .buttonStyle(ObjectiveNeutralProminentButtonStyle())
+            .disabled(store.isMutating || objective.hasPendingEdits)
+            .accessibilityIdentifier("objectiveCompleteButton")
+
+            if matchingHold != nil {
+              Button(strings.returnToCommodoreAction) {
+                pendingConfirmation = .returnHold(target: holdTarget)
+              }
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
+              .disabled(store.isMutating)
+              .accessibilityIdentifier("objectivePersonHoldReturn_\(holdTarget)")
+            }
           }
-          .buttonStyle(ObjectiveNeutralProminentButtonStyle())
-          .disabled(store.isMutating || objective.hasPendingEdits)
-          .accessibilityIdentifier("objectiveCompleteButton")
         }
       }
     }
@@ -1525,7 +1594,6 @@ struct ObjectiveDetailView: View {
                 pendingConfirmation = .commence(isResume: isResume, memberCount: objective.members.count)
               } label: {
                 Label(isResume ? strings.resumeAction : strings.commenceAction, systemImage: "play.fill")
-                  .fleetFont(.footnote, weight: .semibold)
               }
               .buttonStyle(ObjectiveNeutralProminentButtonStyle())
               .disabled(store.isMutating || commenceBlockedReason != nil)
@@ -1537,7 +1605,6 @@ struct ObjectiveDetailView: View {
                 activeSheet = .steer(objective)
               } label: {
                 Label(strings.steerAction, systemImage: "paperplane.fill")
-                  .fleetFont(.footnote, weight: .semibold)
               }
               .buttonStyle(ObjectiveNeutralProminentButtonStyle())
               .disabled(store.isMutating || hasProposals || !launchAvailable)
@@ -1551,11 +1618,8 @@ struct ObjectiveDetailView: View {
                 objective.commander.started ? strings.replanAction : strings.planAction,
                 systemImage: "list.bullet.clipboard"
               )
-              .fleetFont(.footnote, weight: .medium)
             }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.small)
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
             .disabled(store.isMutating || !launchAvailable)
             .accessibilityIdentifier("objectivePlanButton")
 
@@ -1564,11 +1628,8 @@ struct ObjectiveDetailView: View {
                 pendingConfirmation = .handOff
               } label: {
                 Label(strings.handOffAction, systemImage: "arrow.right.circle")
-                  .fleetFont(.footnote, weight: .medium)
               }
-              .buttonStyle(.bordered)
-              .tint(.primary)
-              .controlSize(.small)
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
               .disabled(store.isMutating)
               .accessibilityIdentifier("objectiveHandOffButton")
             }
@@ -1578,10 +1639,8 @@ struct ObjectiveDetailView: View {
                 activeSheet = .complete(objective)
               } label: {
                 Label(strings.completeAction, systemImage: "checkmark.circle.fill")
-                  .fleetFont(.footnote, weight: .semibold)
               }
-              .buttonStyle(.bordered)
-              .tint(FleetPalette.secondary)
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
               .disabled(store.isMutating || completeBlockedReason != nil)
               .accessibilityIdentifier("objectiveCompleteButton")
             }
@@ -1591,13 +1650,8 @@ struct ObjectiveDetailView: View {
                 pendingConfirmation = .stop
               } label: {
                 Label(strings.stopAction, systemImage: "stop.fill")
-                  .fleetFont(.footnote, weight: .medium)
-                  .foregroundStyle(FleetPalette.coral)
-                  .padding(.horizontal, 6)
-                  .frame(minHeight: 36)
               }
-              .buttonStyle(.plain)
-              .controlSize(.small)
+              .buttonStyle(ObjectiveDestructiveActionButtonStyle())
               .disabled(store.isMutating)
               .accessibilityIdentifier("objectiveStopButton")
             }
@@ -1608,11 +1662,8 @@ struct ObjectiveDetailView: View {
               activeSheet = .extend(objective)
             } label: {
               Label(strings.extendAction, systemImage: "plus.magnifyingglass")
-                .fleetFont(.footnote, weight: .medium)
             }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.small)
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
             .disabled(store.isMutating || !launchAvailable)
             .accessibilityIdentifier("objectiveExtendButton")
           }
@@ -1637,7 +1688,7 @@ struct ObjectiveDetailView: View {
     .padding(.vertical, 10)
   }
 
-  private func followupsSection(_ objective: ObjectiveItem) -> some View {
+  private func followupsSection(_ objective: ObjectiveItem, embeddedInReviewCard: Bool = false) -> some View {
     let ko = strings.isKorean
     let openCandidates = objective.followups.filter { $0.state == "open" }
     let discardedCandidates = objective.followups.filter { $0.state == "discarded" }
@@ -1649,7 +1700,7 @@ struct ObjectiveDetailView: View {
     }
     let orderedBatches = objective.followupBatches.sorted { $0.at > $1.at }
 
-    return VStack(alignment: .leading, spacing: 10) {
+    let content = VStack(alignment: .leading, spacing: 10) {
       if !openCandidates.isEmpty {
         ForEach(Array(openCandidates.enumerated()), id: \.offset) { index, candidate in
           let title = (candidate.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
@@ -1667,6 +1718,7 @@ struct ObjectiveDetailView: View {
             isExpanded: expandedFollowupId == expandKey,
             allowDiscard: canActOnFollowups && cid != nil,
             isBusy: store.isMutating,
+            cardBackground: embeddedInReviewCard ? MobileHomePalette.canvas : FleetPalette.panel,
             pairedConsoleOrigin: store.detailSession?.consoleOrigin,
             strings: strings,
             onToggleSelect: {
@@ -1731,9 +1783,7 @@ struct ObjectiveDetailView: View {
               ) {
                 activeSheet = .complete(objective)
               }
-              .buttonStyle(.bordered)
-              .tint(.primary)
-              .controlSize(.small)
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
               .disabled(store.isMutating)
               .accessibilityIdentifier("objectiveFollowupCompleteWithSelectedButton")
             }
@@ -1846,9 +1896,7 @@ struct ObjectiveDetailView: View {
                       )
                     }
                   }
-                  .buttonStyle(.bordered)
-                  .tint(.primary)
-                  .controlSize(.small)
+                  .buttonStyle(ObjectiveSecondaryActionButtonStyle())
                   .disabled(store.isMutating)
                   .accessibilityIdentifier("objectiveFollowupRetry_\(batch.id)_\(item.candidateId)")
                 }
@@ -1856,17 +1904,25 @@ struct ObjectiveDetailView: View {
               .padding(10)
               .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                  .fill(FleetPalette.panel)
+                  .fill(embeddedInReviewCard ? MobileHomePalette.canvas : FleetPalette.panel)
               )
             }
           }
         }
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityIdentifier("objectiveFollowupsSection")
+
+    return Group {
+      if embeddedInReviewCard {
+        content
+      } else {
+        content
+          .padding(.horizontal, 16)
+          .padding(.vertical, 12)
+      }
+    }
   }
 
   /// Maps known server batch error codes to human-friendly copy; never exposes raw codes.
@@ -1884,14 +1940,14 @@ struct ObjectiveDetailView: View {
     }
   }
 
-  private func personHoldSection(_ objective: ObjectiveItem) -> some View {
+  private func personHoldSection(_ objective: ObjectiveItem, holds: [ObjectivePersonHold]) -> some View {
     let pairedOrigin = store.detailSession?.consoleOrigin
     return VStack(alignment: .leading, spacing: 10) {
       Text(strings.personHoldBannerTitle)
         .fleetFont(.caption1, weight: .semibold)
         .foregroundStyle(FleetPalette.apex)
 
-      ForEach(Array(objective.livePersonHoldEntries.enumerated()), id: \.offset) { _, hold in
+      ForEach(Array(holds.enumerated()), id: \.offset) { _, hold in
         VStack(alignment: .leading, spacing: 6) {
           HStack(spacing: 8) {
             Text(strings.personHoldTargetLabel(hold.target))
@@ -1913,9 +1969,7 @@ struct ObjectiveDetailView: View {
               Button(strings.returnToCommodoreAction) {
                 pendingConfirmation = .returnHold(target: hold.target)
               }
-              .buttonStyle(.bordered)
-              .tint(.primary)
-              .controlSize(.small)
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
               .disabled(store.isMutating)
               .accessibilityIdentifier("objectivePersonHoldReturn_\(hold.target)")
             }
@@ -2501,14 +2555,61 @@ struct ObjectiveNeutralProminentButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
+      .fleetFont(compact ? .footnote : .subheadline, weight: .semibold)
       .foregroundStyle(FleetPalette.inverse)
-      .padding(.horizontal, compact ? 11 : 16)
-      .padding(.vertical, compact ? 6 : 10)
+      .padding(.horizontal, compact ? 12 : 16)
+      .frame(minHeight: compact ? 34 : 42)
       .background(
         FleetPalette.text,
-        in: RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous)
+        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
       )
       .opacity(!isEnabled ? 0.38 : (configuration.isPressed ? 0.78 : 1.0))
-      .contentShape(RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous))
+      .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+  }
+}
+
+struct ObjectiveSecondaryActionButtonStyle: ButtonStyle {
+  var compact: Bool = true
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .fleetFont(compact ? .footnote : .subheadline, weight: .medium)
+      .foregroundStyle(FleetPalette.text)
+      .padding(.horizontal, compact ? 12 : 16)
+      .frame(minHeight: compact ? 34 : 42)
+      .background(
+        MobileHomePalette.subtleFill,
+        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+      )
+      .opacity(!isEnabled ? 0.42 : (configuration.isPressed ? 0.72 : 1.0))
+      .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+  }
+}
+
+struct ObjectiveDestructiveActionButtonStyle: ButtonStyle {
+  var compact: Bool = true
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .fleetFont(compact ? .footnote : .subheadline, weight: .medium)
+      .foregroundStyle(FleetPalette.coral)
+      .padding(.horizontal, compact ? 12 : 16)
+      .frame(minHeight: compact ? 34 : 42)
+      .background(
+        FleetPalette.coral.opacity(0.08),
+        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .strokeBorder(FleetPalette.coral.opacity(0.28), lineWidth: 1)
+      )
+      .opacity(!isEnabled ? 0.42 : (configuration.isPressed ? 0.72 : 1.0))
+      .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
   }
 }

@@ -97,7 +97,7 @@ struct ObjectiveTriageListView: View {
   private var startPacketBanner: some View {
     HStack(spacing: 12) {
       VStack(alignment: .leading, spacing: 3) {
-        Text(strings.triageStartContinuousAction)
+        Text(strings.triageBannerTitle(count: snapshot.filteredTotal))
           .fleetFont(.subheadline, weight: .semibold)
           .foregroundStyle(FleetPalette.text)
         Text(strings.triageQueueSummary(asks: snapshot.asks.count, objectives: snapshot.objectives.count))
@@ -110,12 +110,11 @@ struct ObjectiveTriageListView: View {
       } label: {
         HStack(spacing: 5) {
           Text(strings.triageStartContinuousAction)
-            .fleetFont(.footnote, weight: .semibold)
           Image(systemName: "arrow.right")
             .font(.system(size: 11, weight: .bold))
         }
       }
-      .buttonStyle(ObjectiveNeutralProminentButtonStyle(compact: true))
+      .buttonStyle(ObjectiveNeutralProminentButtonStyle())
       .accessibilityIdentifier("objectiveTriageStartPacketButton")
     }
     .padding(14)
@@ -1167,9 +1166,7 @@ struct ObjectiveDecisionPacketView: View {
             Button(strings.returnToCommodoreAction) {
               pendingConfirmation = .returnHold(target: objective.targetKey, stepKey: stepKey, holdTarget: "criteria")
             }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.small)
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
             .disabled(actionsLocked)
           }
           Spacer(minLength: 4)
@@ -1181,7 +1178,7 @@ struct ObjectiveDecisionPacketView: View {
                 count: proposals.count
               )
             }
-            .buttonStyle(ObjectiveNeutralProminentButtonStyle(compact: true))
+            .buttonStyle(ObjectiveNeutralProminentButtonStyle())
             .disabled(actionsLocked)
             .accessibilityIdentifier("objectivePacketApproveAllProposals")
           }
@@ -1233,9 +1230,7 @@ struct ObjectiveDecisionPacketView: View {
             Button(strings.returnToCommodoreAction) {
               pendingConfirmation = .returnHold(target: objective.targetKey, stepKey: stepKey, holdTarget: "review")
             }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.small)
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
             .disabled(actionsLocked)
           }
 
@@ -1251,7 +1246,7 @@ struct ObjectiveDecisionPacketView: View {
               followups: chosenSelections
             )
           }
-          .buttonStyle(ObjectiveNeutralProminentButtonStyle(compact: true))
+          .buttonStyle(ObjectiveNeutralProminentButtonStyle())
           .disabled(actionsLocked || completeBlocked)
           .accessibilityIdentifier("objectivePacketCompleteButton")
         }
@@ -1283,9 +1278,7 @@ struct ObjectiveDecisionPacketView: View {
             Button(strings.returnToCommodoreAction) {
               pendingConfirmation = .returnHold(target: objective.targetKey, stepKey: stepKey, holdTarget: "followup")
             }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.small)
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
             .disabled(actionsLocked)
           }
 
@@ -1312,7 +1305,7 @@ struct ObjectiveDecisionPacketView: View {
               }
             }
           }
-          .buttonStyle(ObjectiveNeutralProminentButtonStyle(compact: true))
+          .buttonStyle(ObjectiveNeutralProminentButtonStyle())
           .disabled(actionsLocked || chosenSelections.isEmpty)
           .accessibilityIdentifier("objectivePacketAdoptFollowupsButton")
         }

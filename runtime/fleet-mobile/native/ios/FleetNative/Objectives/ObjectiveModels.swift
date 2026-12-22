@@ -1691,11 +1691,16 @@ struct ObjectiveSessionScope: Equatable, Sendable {
 // MARK: - Objective Write Wire Contracts
 
 struct ObjectiveRecordCreateRequest: Encodable, Sendable {
+  struct SessionPayload: Encodable, Sendable {
+    let harness: String
+  }
+
   let commodoreId: String
   let theaterId: String
   let title: String
   let dormantBorn: Bool
   let objectiveLanguage: String
+  let session: SessionPayload
 
   init(commodoreId: String, theaterId: String, title: String, language: String) {
     self.commodoreId = commodoreId
@@ -1703,6 +1708,7 @@ struct ObjectiveRecordCreateRequest: Encodable, Sendable {
     self.title = title
     self.dormantBorn = true
     self.objectiveLanguage = language.lowercased().hasPrefix("ko") ? "ko" : "en"
+    self.session = SessionPayload(harness: "claude-code")
   }
 }
 

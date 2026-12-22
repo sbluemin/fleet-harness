@@ -1753,6 +1753,21 @@ final class ObjectiveBrowserTests: XCTestCase {
   // MARK: - 17. Due Date Patch, Retro Refs Resolution, PR Meta & Archived Finished Fail-Closed (Stage 4)
 
   func testStage4DueDatePatchRetroRefsAndArchivedFinishedFailClosed() async throws {
+    // 0) ObjectiveRecordCreateRequest includes session.harness = "claude-code" without model/account overrides.
+    let createReq = ObjectiveRecordCreateRequest(
+      commodoreId: "c1",
+      theaterId: "t1",
+      title: "Launch ready",
+      language: "ko"
+    )
+    let createData = try JSONEncoder().encode(createReq)
+    let createObj = try XCTUnwrap(JSONSerialization.jsonObject(with: createData) as? [String: Any])
+    XCTAssertEqual(createObj["dormantBorn"] as? Bool, true)
+    XCTAssertEqual(createObj["objectiveLanguage"] as? String, "ko")
+    let createSession = try XCTUnwrap(createObj["session"] as? [String: Any])
+    XCTAssertEqual(createSession["harness"] as? String, "claude-code")
+    XCTAssertEqual(createSession.keys.sorted(), ["harness"])
+
     // 1) ObjectivePatchPayload encodes dueDate as explicit null on .clear, string on .set, omitted on .omit.
     let clearData = try JSONEncoder().encode(ObjectivePatchPayload(dueDate: .clear))
     let clearObj = try XCTUnwrap(JSONSerialization.jsonObject(with: clearData) as? [String: Any])

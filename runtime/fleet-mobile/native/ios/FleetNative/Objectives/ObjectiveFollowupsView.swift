@@ -101,6 +101,7 @@ struct ObjectiveFollowupCandidateRow: View {
   let isExpanded: Bool
   let allowDiscard: Bool
   let isBusy: Bool
+  var cardBackground: Color = FleetPalette.panel
   let pairedConsoleOrigin: String?
   let strings: ObjectiveStrings
   let onToggleSelect: () -> Void
@@ -240,7 +241,7 @@ struct ObjectiveFollowupCandidateRow: View {
     }
     .padding(12)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    .background(cardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     .accessibilityIdentifier("objectiveFollowupCard_\(candidate.id ?? "\(fallbackIndex)")")
   }
 }
@@ -493,9 +494,7 @@ struct ObjectiveCriterionProposalCard: View {
       if canAct {
         HStack(spacing: 8) {
           Button(strings.rejectProposal, action: onReject)
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.small)
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
             .disabled(isBusy)
             .accessibilityIdentifier("objectiveProposalReject_\(proposal.id)")
 
@@ -511,11 +510,8 @@ struct ObjectiveCriterionProposalCard: View {
             isAnnotationEditorOpen.toggle()
           } label: {
             Text(proposal.trimmedAnnotation != nil ? strings.annotateProposalEditAction : strings.annotateProposalAction)
-              .fleetFont(.caption1, weight: .medium)
           }
-          .buttonStyle(.bordered)
-          .tint(.primary)
-          .controlSize(.small)
+          .buttonStyle(ObjectiveSecondaryActionButtonStyle())
           .disabled(isBusy)
           .accessibilityIdentifier("objectiveProposalAnnotateToggle_\(proposal.id)")
         }
@@ -553,9 +549,7 @@ struct ObjectiveCriterionProposalCard: View {
               Button(strings.annotateProposalDeleteAction) {
                 onSaveAnnotation("")
               }
-              .fleetFont(.caption1, weight: .medium)
-              .foregroundStyle(FleetPalette.coral)
-              .buttonStyle(.plain)
+              .buttonStyle(ObjectiveDestructiveActionButtonStyle())
               .disabled(isBusy)
               .accessibilityIdentifier("objectiveProposalAnnotationDelete_\(proposal.id)")
             }
@@ -563,7 +557,7 @@ struct ObjectiveCriterionProposalCard: View {
             Button(strings.saveButton) {
               onSaveAnnotation(annotationDraft)
             }
-            .buttonStyle(ObjectiveNeutralProminentButtonStyle(compact: true))
+            .buttonStyle(ObjectiveNeutralProminentButtonStyle())
             .disabled(isBusy)
             .accessibilityIdentifier("objectiveProposalAnnotationSave_\(proposal.id)")
           }

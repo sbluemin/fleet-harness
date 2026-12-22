@@ -81,6 +81,10 @@ struct ObjectiveStrings: Sendable {
   var boardModeBoard: String { isKorean ? "보드" : "Board" }
   var boardModeTriage: String { isKorean ? "검토 대기함" : "Review queue" }
   var triageStartContinuousAction: String { isKorean ? "연속 처리 시작" : "Start review queue" }
+  func triageBannerTitle(count: Int) -> String {
+    if isKorean { return "확인할 일 \(count)건" }
+    return count == 1 ? "1 item to review" : "\(count) items to review"
+  }
   var triageYourTurnSection: String { isKorean ? "내 차례" : "Your turn" }
   var triageNeedsAttentionSection: String { isKorean ? "확인 필요" : "Needs attention" }
   var triageEmptyTitle: String { isKorean ? "검토할 항목이 없습니다" : "Nothing awaiting review" }

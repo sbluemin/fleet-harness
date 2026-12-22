@@ -698,7 +698,9 @@ struct ObjectiveListView: View {
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.objectiveOwnerPort) private var ownerPort
   @AccessibilityFocusState private var focusedRowKey: ObjectiveTargetKey?
+  @FocusState private var isSearchFocused: Bool
   @Namespace private var tabUnderlineNamespace
   @State private var showingCreateSheet = false
   @State private var showingFilterSheet = false
@@ -708,6 +710,17 @@ struct ObjectiveListView: View {
 
   private var creatableCommodores: [CommodoreSummary] {
     store.rosterCommodores.filter { !$0.theaters.isEmpty }
+  }
+
+  /// Falls back to the injected `objectiveOwnerPort` so open asks in Review Queue can jump straight
+  /// into the owning Commodore conversation without requiring caller-side wiring changes.
+  private var resolvedOpenCommodoreChat: ((_ commodoreId: String, _ askId: String?) -> Void)? {
+    if let onOpenCommodoreChat { return onOpenCommodoreChat }
+    guard let ownerPort else { return nil }
+    return { commodoreId, _ in
+      guard ownerPort.canOpen(commodoreId) else { return }
+      ownerPort.open(commodoreId)
+    }
   }
 
   var body: some View {
@@ -801,6 +814,17 @@ struct ObjectiveListView: View {
       if oldKey != newKey {
         packetState.reset()
       }
+    }
+    .onChange(of: screenState.boardMode) { _, _ in
+      isSearchFocused = false
+    }
+    .task(id: "\(screenState.boardMode.rawValue)#\(screenState.activeTab.rawValue)#\(screenState.selectedCommodoreFilterId ?? "")#\(store.scope?.sessionKey ?? "")#\(store.lastUpdatedAt?.timeIntervalSince1970 ?? 0)") {
+      guard screenState.boardMode == .board,
+            screenState.activeTab == .done,
+            let selectedOwner = screenState.selectedCommodoreFilterId else {
+        return
+      }
+      store.loadFinishedObjectives(commodoreId: selectedOwner)
     }
     .sheet(isPresented: $showingCreateSheet) {
       CreateObjectiveSheet(
@@ -1034,11 +1058,14 @@ struct ObjectiveListView: View {
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled(true)
         .submitLabel(.search)
+        .focused($isSearchFocused)
+        .onSubmit { isSearchFocused = false }
         .accessibilityIdentifier("objectiveBoardSearchField")
 
       if !screenState.filter.searchQuery.isEmpty {
         Button {
           screenState.filter.searchQuery = ""
+          isSearchFocused = false
         } label: {
           Image(systemName: "xmark.circle.fill")
             .font(.system(size: 16))
@@ -1324,7 +1351,7 @@ struct ObjectiveListView: View {
             onOpenObjectiveDetail: { item in
               onSelectObjective(item)
             },
-            onOpenCommodoreChat: onOpenCommodoreChat,
+            onOpenCommodoreChat: resolvedOpenCommodoreChat,
             onBackToList: {
               screenState.triagePresentation = .list
             },
@@ -1353,7 +1380,7 @@ struct ObjectiveListView: View {
             onSelectObjectiveDetail: { item in
               onSelectObjective(item)
             },
-            onOpenCommodoreChat: onOpenCommodoreChat,
+            onOpenCommodoreChat: resolvedOpenCommodoreChat,
             onResetFilters: {
               screenState.clearAllFilters()
             }
@@ -1469,9 +1496,6 @@ struct ObjectiveListView: View {
         today: today
       )
       .padding(.top, 12)
-      .task(id: "\(selectedOwner)#\(store.scope?.sessionKey ?? "")#\(store.lastUpdatedAt?.timeIntervalSince1970 ?? 0)") {
-        store.loadFinishedObjectives(commodoreId: selectedOwner)
-      }
     }
   }
 

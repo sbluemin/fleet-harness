@@ -60,9 +60,7 @@ struct ObjectiveMembersSectionView: View {
           Label(strings.addMemberAction, systemImage: "person.badge.plus")
             .fleetFont(.footnote, weight: .semibold)
         }
-        .buttonStyle(.bordered)
-        .tint(.primary)
-        .controlSize(.small)
+        .buttonStyle(ObjectiveSecondaryActionButtonStyle())
         .disabled(isMutating)
         .padding(.top, 2)
         .accessibilityIdentifier("objectiveAddMemberButton")
