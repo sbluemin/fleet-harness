@@ -122,7 +122,9 @@ internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, clo
   }
   var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
   val all = remember(state.tasks, state.delegations) {
-    operations(state.tasks, state.delegations).sortedByDescending { it.task.optLong("updatedAt") }
+    // Creation order, so a new report never moves a row; the id settles ties.
+    operations(state.tasks, state.delegations)
+      .sortedWith(compareByDescending<Operation> { it.task.optLong("createdAt") }.thenBy { it.id })
   }
   val rows = remember(all, now) {
     all.filter { row ->
@@ -148,7 +150,7 @@ internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, clo
   val shown = Section.entries.filter { (filter == null || filter == it) && !groups[it].isNullOrEmpty() }
 
   // Both pages share one sheet, so opening an operation does not slide a new sheet up.
-  AdmiralSheet(if (detail == null) ko.word("제독 활동", "Activity") else ko.word("전체 활동", "All activity"), store, close,
+  AdmiralSheet(if (detail == null) ko.word("제독 작전", "Operations") else ko.word("전체 작전", "All operations"), store, close,
     list = if (detail == null) listState else remember(openId) { LazyListState() },
     back = if (detail == null) null else ({ openId = null }), ownsBack = true, action = {
     if (detail == null) TextButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) },
@@ -281,7 +283,7 @@ private fun OperationRow(row: Operation, nav: AdmiralNavigation, now: Long, open
   }
 }
 
-/** The page behind `< All activity`: one operation with its crew, next waves and reports. */
+/** The page behind `< All operations`: one operation with its crew, next waves and reports. */
 @Composable
 private fun operationDetail(row: Operation, nav: AdmiralNavigation, decide: (AskKey) -> Unit): LazyListScope.() -> Unit {
   val store = nav.store

@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
+  compareTasksNewestFirst,
   isTaskVisibleByDefault,
   type AdmiralCommodoreObjectiveSummary,
   type AdmiralDelegation,
@@ -1032,7 +1033,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const candidateRows = useMemo(
     () => (isSearching
       ? [...taskRows.filter(matchesQuery), ...historySearchRows]
-      : taskRows.filter((row) => row.visibleByDefault || row.task.id === revealedTaskId)),
+      : taskRows.filter((row) => row.visibleByDefault || row.task.id === revealedTaskId)
+    ).sort((a, b) => compareTasksNewestFirst(a.task, b.task)),
     [taskRows, historySearchRows, isSearching, matchesQuery, revealedTaskId],
   );
 
@@ -1608,7 +1610,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
             <div className="commodore-objective-panel-top-row">
               <div className="admiral-navigation">
                 <button type="button" className="admiral-all" ref={backRef} inert={!focused} onClick={leaveTask}>
-                  <RowChevronGlyph />{language === "ko" ? "전체 활동" : "All activity"}
+                  <RowChevronGlyph />{language === "ko" ? "전체 작전" : "All operations"}
                 </button>
                 <div className="commodore-objective-panel-search" inert={focused}>
                   <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>

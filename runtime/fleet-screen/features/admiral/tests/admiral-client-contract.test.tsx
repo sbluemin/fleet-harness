@@ -863,7 +863,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(sheet?.querySelector(".command-board-sheet-mainref-btn")).toBeNull();
 
     // Panel back button returns to list while preserving collapsed accordion & scrollTop
-    const backBtn = sheet!.querySelector<HTMLButtonElement>('button[aria-label="활동 목록으로 돌아가기"]')!;
+    const backBtn = sheet!.querySelector<HTMLButtonElement>('button[aria-label="작전 목록으로 돌아가기"]')!;
     act(() => { backBtn.click(); });
 
     expect(panel.getAttribute("data-panel-mode")).toBe("list");

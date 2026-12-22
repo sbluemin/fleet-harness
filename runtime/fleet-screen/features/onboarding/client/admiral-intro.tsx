@@ -43,7 +43,7 @@ const copyKo: AdmiralIntroCopy = {
   bodyPre: "어느 사령관에게 말해야 할지 고민하지 않아도 돼요. 제독에게 요청하면 ",
   bodyEm1: "알맞은 사령관과 태스크포스에 일을 나누고",
   bodyMid: ", 진행 상황과 확인이 필요한 순간을 ",
-  bodyEm2: "활동 패널과 자동 보고로 한눈에 정리해 드려요",
+  bodyEm2: "작전 패널과 자동 보고로 한눈에 정리해 드려요",
   bodyPost: ". 실험 기능이라 기본으로 꺼져 있어요.",
   linkEnable: "설정에서 켜기",
   linkOpen: "제독 열어보기",

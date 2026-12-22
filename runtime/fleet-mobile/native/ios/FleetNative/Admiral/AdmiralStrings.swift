@@ -203,7 +203,7 @@ struct AdmiralStrings: Equatable, Sendable {
   var deckTaskforces: String { isKorean ? "태스크포스" : "TaskForces" }
   var deckCommands: String { isKorean ? "명령" : "Commands" }
   var deckSettings: String { isKorean ? "제독 설정" : "Admiral settings" }
-  var deckActivityDetail: String { isKorean ? "활동 패널 열기" : "Open activity panel" }
+  var deckActivityDetail: String { isKorean ? "작전 패널 열기" : "Open operations panel" }
   var deckClearDetail: String { isKorean ? "제독 대화 기록 지우기" : "Clear Admiral conversation" }
   var deckModelDetail: String { isKorean ? "제독 모델 변경" : "Switch Admiral model" }
   var deckEffortDetail: String { isKorean ? "추론 강도 변경" : "Switch reasoning effort" }
@@ -619,8 +619,8 @@ struct AdmiralStrings: Equatable, Sendable {
 
   // MARK: - Activity Sheet & Operation Detail (작전 terminology)
 
-  var activityTitle: String { isKorean ? "활동" : "Activity" }
-  var allActivityBack: String { isKorean ? "전체 활동" : "All activity" }
+  var activityTitle: String { isKorean ? "작전" : "Operations" }
+  var allActivityBack: String { isKorean ? "전체 작전" : "All operations" }
   var operationDetailsTitle: String { isKorean ? "작전 정보" : "Operation details" }
   var operationDelegationsTitle: String { isKorean ? "위임 현황" : "Delegations" }
   var operationUpcomingTitle: String { isKorean ? "다음 진 대기" : "Upcoming waves" }
@@ -628,7 +628,7 @@ struct AdmiralStrings: Equatable, Sendable {
   var operationReportsEmpty: String { isKorean ? "연결된 자동 보고가 없어요." : "No linked auto reports yet." }
   var operationReportsLoading: String { isKorean ? "자동 보고 불러오는 중…" : "Loading auto reports…" }
   var acknowledgeAll: String { isKorean ? "모두 확인" : "Mark all read" }
-  var searchPlaceholder: String { isKorean ? "활동·과거 작전 검색…" : "Search activity & operations…" }
+  var searchPlaceholder: String { isKorean ? "과거·정리한 작전까지 검색…" : "Search current & past operations…" }
   var filterAll: String { isKorean ? "전체" : "All" }
   var filterAttention: String { isKorean ? "확인 필요" : "Attention" }
   var filterActive: String { isKorean ? "진행 중" : "Active" }
