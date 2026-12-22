@@ -24,6 +24,7 @@ final class CommodoreMapLayout {
 /// Fit/focus requests travel as monotonic tokens so repeated taps on the same target still act.
 struct CommodoreMapStageCommand: Equatable {
   var fitToken = 0
+  var zoomSteps = 0
   var focusToken = 0
   var focusId: String? = nil
 }
@@ -183,6 +184,17 @@ final class CommodoreMapStageView: UIView, UIGestureRecognizerDelegate {
     if command.fitToken != lastCommand.fitToken {
       cancelTween()
       fit()
+      setNeedsDisplay()
+    }
+    if command.zoomSteps != lastCommand.zoomSteps {
+      cancelTween()
+      let center = availableRect().center
+      let factor = pow(CGFloat(1.25), CGFloat(command.zoomSteps - lastCommand.zoomSteps))
+      let k = min(Self.maxK, max(Self.minK, orbit.k * factor))
+      let ratio = k / orbit.k
+      orbit.tx = center.x + (orbit.tx - center.x) * ratio
+      orbit.ty = center.y + (orbit.ty - center.y) * ratio
+      orbit.k = k
       setNeedsDisplay()
     }
     if command.focusToken != lastCommand.focusToken, let id = command.focusId {

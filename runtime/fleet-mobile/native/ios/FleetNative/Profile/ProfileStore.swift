@@ -1,12 +1,46 @@
 import Foundation
 
+/// Kept by the commodore, independent of which description editor is visible.
+struct CommodoreDescriptionDraft {
+  private(set) var text = ""
+  private(set) var stored = ""
+  private(set) var revision = 0
+  private(set) var conflict = false
+  var dirty: Bool { text != stored }
+
+  mutating func edit(_ value: String) {
+    text = String(value.prefix(ProfileConstants.maxDescriptionLength))
+    if !dirty { conflict = false }
+  }
+
+  mutating func receive(_ value: String, revision next: Int) {
+    guard next != revision || value != stored else { return }
+    let keep = dirty
+    stored = value
+    revision = next
+    if !keep { text = value }
+    conflict = dirty
+  }
+
+  mutating func loadLatest() {
+    text = stored
+    conflict = false
+  }
+}
+
 @MainActor
 final class CommodoreProfileStore: ObservableObject {
   let commodoreId: String
   private let api: ProfileAPI
   private let session: ConsoleSessionHandle
 
-  @Published private(set) var view: ProfileCommodoreView?
+  @Published private(set) var view: ProfileCommodoreView? {
+    didSet {
+      if let state = view?.state {
+        descriptionState.receive(state.descriptionText, revision: state.descriptionRev)
+      }
+    }
+  }
   @Published private(set) var summary: ProfileCommodoreListItem?
   @Published private(set) var agentRoster: [ProfileModelGroup] = []
   @Published private(set) var launchRoster: [ProfileModelGroup] = []
@@ -16,7 +50,14 @@ final class CommodoreProfileStore: ObservableObject {
   @Published private(set) var isLoading = false
   @Published private(set) var isSaving = false
   @Published private(set) var isDeleted = false
-  @Published var descriptionDraft = ""
+  @Published private(set) var descriptionState = CommodoreDescriptionDraft()
+  @Published private(set) var editingDescription = false
+  @Published private(set) var descriptionError: String?
+  private var refreshGeneration = 0
+  var descriptionDraft: String {
+    get { descriptionState.text }
+    set { descriptionState.edit(newValue) }
+  }
   @Published var errorMessage: String?
   @Published var statusNotice: String?
 
@@ -33,11 +74,17 @@ final class CommodoreProfileStore: ObservableObject {
   @Published private(set) var isDeletionBlocked = false
 
   private var loadedOnce = false
+  private var detachInvalidation: (@Sendable () -> Void)?
+
+  deinit { detachInvalidation?() }
 
   init(session: ConsoleSessionHandle, commodoreId: String) {
     self.commodoreId = commodoreId
     self.api = ProfileAPI(session: session)
     self.session = session
+    detachInvalidation = session.onInvalidate { [weak self] in
+      Task { @MainActor [weak self] in self?.closeDescription() }
+    }
   }
 
   /// A read-only connection never shows or sends a change.
@@ -57,9 +104,19 @@ final class CommodoreProfileStore: ObservableObject {
     summary?.theaters ?? []
   }
 
-  var isDescriptionDirty: Bool {
-    guard let view else { return false }
-    return descriptionDraft != view.state.descriptionText
+  var isDescriptionDirty: Bool { descriptionState.dirty }
+
+  func beginDescription() {
+    guard canEdit, view != nil, !isSaving else { return }
+    editingDescription = true
+  }
+
+  func closeDescription() { editingDescription = false }
+
+  func loadLatestDescription() {
+    guard !isSaving else { return }
+    descriptionState.loadLatest()
+    descriptionError = nil
   }
 
   func loadIfNeeded() async {
@@ -69,6 +126,9 @@ final class CommodoreProfileStore: ObservableObject {
   }
 
   func reload() async {
+    guard !isSaving else { return }
+    refreshGeneration &+= 1
+    let generation = refreshGeneration
     isLoading = true
     errorMessage = nil
     defer { isLoading = false }
@@ -85,11 +145,7 @@ final class CommodoreProfileStore: ObservableObject {
       let loadedAgentRoster = await agentRosterTask
       let loadedLaunchRoster = await launchRosterTask
 
-      let previousServerDesc = view?.state.descriptionText
-      view = loadedState
-      if previousServerDesc == nil || descriptionDraft == previousServerDesc {
-        descriptionDraft = loadedState.state.descriptionText
-      }
+      if generation == refreshGeneration { view = loadedState }
       if let list {
         summary = list.first { $0.commodoreId == commodoreId }
       }
@@ -108,10 +164,11 @@ final class CommodoreProfileStore: ObservableObject {
 
   /// Follows a finished turn without the loading state, the rosters or the unsaved description.
   func refreshState() async {
-    guard view != nil, !isSaving, !isLoading else { return }
+    guard canEdit, view != nil, !isSaving, !isLoading else { return }
+    refreshGeneration &+= 1
+    let generation = refreshGeneration
     guard let next = try? await api.loadState(commodoreId: commodoreId, language: strings.languageParam),
-          !isSaving, !isLoading else { return }
-    if descriptionDraft == view?.state.descriptionText { descriptionDraft = next.state.descriptionText }
+          generation == refreshGeneration, !isSaving, !isLoading else { return }
     view = next
   }
 
@@ -166,7 +223,9 @@ final class CommodoreProfileStore: ObservableObject {
   }
 
   func saveDescription() async {
-    let trimmedToMax = String(descriptionDraft.prefix(ProfileConstants.maxDescriptionLength))
+    guard canEdit, !isSaving, view != nil, isDescriptionDirty else { return }
+    refreshGeneration &+= 1
+    descriptionError = nil
     isSaving = true
     errorMessage = nil
     statusNotice = nil
@@ -174,16 +233,18 @@ final class CommodoreProfileStore: ObservableObject {
     do {
       let updated = try await api.updateDescription(
         commodoreId: commodoreId,
-        text: trimmedToMax,
+        text: descriptionDraft,
         language: strings.languageParam
       )
       view = updated
-      descriptionDraft = updated.state.descriptionText
+      descriptionState.loadLatest()
+      editingDescription = false
       statusNotice = strings.savedNotice
     } catch is CancellationError {
       return
     } catch {
-      errorMessage = strings.errorMessage(error)
+      descriptionError = strings.errorMessage(error)
+      errorMessage = descriptionError
     }
   }
 

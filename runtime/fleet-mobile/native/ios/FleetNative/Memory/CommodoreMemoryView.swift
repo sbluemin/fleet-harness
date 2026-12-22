@@ -58,13 +58,7 @@ struct CommodoreMemoryView: View {
             onBack: { store.popTrail() },
             onBackToRoot: { store.clearTrail() },
             onSelectEntry: { store.openEntry($0) },
-            onSelectSource: { source in
-              if let onOpenObjective {
-                onOpenObjective(source.objectiveId)
-              } else {
-                store.selectedSource = source
-              }
-            },
+            onSelectSource: { store.selectedSource = $0 },
             onRequestReview: onRequestReview.map { handler in
               { entry in handler(store.strings.reviewDraft(for: entry)) }
             }
@@ -83,6 +77,12 @@ struct CommodoreMemoryView: View {
         source: source,
         entries: MemoryProjection.entriesForSource(objectiveId: source.objectiveId, in: store.entries),
         strings: store.strings,
+        onOpenObjective: onOpenObjective.map { open in
+          {
+            store.selectedSource = nil
+            open(source.objectiveId)
+          }
+        },
         onSelectEntry: { ref in
           store.selectedSource = nil
           store.openEntry(ref)
@@ -701,12 +701,13 @@ private struct MemoryEntryDetailView: View {
   }
 }
 
-// MARK: - Source Objective Sheet (fallback when host doesn't supply onOpenObjective)
+// MARK: - Source Objective Sheet
 
 private struct MemorySourceSheetView: View {
   let source: MemorySource
   let entries: [MemoryEntry]
   let strings: MemoryStrings
+  let onOpenObjective: (() -> Void)?
   let onSelectEntry: (String) -> Void
   let onClose: () -> Void
 
@@ -717,6 +718,10 @@ private struct MemorySourceSheetView: View {
           Text(strings.sourceLead(entries.count))
             .fleetFont(.subheadline)
             .foregroundStyle(.secondary)
+          if let onOpenObjective {
+            Button(strings.openConversation, action: onOpenObjective)
+              .accessibilityIdentifier("commodoreMemoryOpenObjective")
+          }
         }
         Section(strings.title) {
           ForEach(entries) { entry in

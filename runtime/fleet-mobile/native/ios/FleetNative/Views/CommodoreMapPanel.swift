@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Detail panel under the phone stage — a native port of 6272638ac `commodore-map/map-panel.tsx`
-// as the phone used it (`showPanel`, no editors): the selected node, search results while searching,
+// with an inline description editor: the selected node, search results while searching,
 // or the Commodore summary. Missing values drop out instead of showing "none".
 
 struct CommodoreMapPanelFacts: Equatable {
@@ -25,7 +25,6 @@ struct CommodoreMapPanelContext {
   let facts: CommodoreMapPanelFacts
   let descriptionText: String
   let descriptionRev: Int
-  let descriptionUpdatedAt: Double?
   let entries: [MemoryEntry]
   let graph: CommodoreMapGraph
   let fullGraph: CommodoreMapGraph
@@ -36,10 +35,12 @@ struct CommodoreMapPanelContext {
 }
 
 struct CommodoreMapPanel<Avatar: View>: View {
+  @ObservedObject var profile: CommodoreProfileStore
   let context: CommodoreMapPanelContext
   let node: CommodoreMapNode?
   let avatar: () -> Avatar
   let onSelect: (String) -> Void
+  let onAddDescription: () -> Void
   let onClose: () -> Void
   let onStatusFilter: (MemoryStatusFilter?) -> Void
   let onRequestReview: (MemoryEntry) -> Void
@@ -88,7 +89,7 @@ struct CommodoreMapPanel<Avatar: View>: View {
     }
   }
 
-  // MARK: Summary (`CommanderSummary`, phone: no editors)
+  // MARK: Summary
 
   private var metaLine: String {
     [
@@ -121,6 +122,11 @@ struct CommodoreMapPanel<Avatar: View>: View {
     }
     if !firstLine.isEmpty {
       Text(firstLine).fleetFont(.subheadline).foregroundStyle(.primary)
+    } else if context.descriptionText.isEmpty && profile.canEdit && profile.view != nil {
+      Button(s.addDescription, action: onAddDescription)
+        .buttonStyle(.bordered)
+        .disabled(profile.isSaving)
+        .accessibilityIdentifier("commodoreMapAddDescription")
     }
     let stats: [Stat] = [
       Stat(key: "memory", label: s.statMemory, value: entries.count, filter: nil),
@@ -412,16 +418,7 @@ struct CommodoreMapPanel<Avatar: View>: View {
   @ViewBuilder
   private var descriptionDetail: some View {
     nav([crumbTop, Crumb(label: s.descriptionLabel, target: nil)])
-    Text(s.descriptionLabel).fleetFont(.title3, weight: .bold).accessibilityAddTraits(.isHeader)
-    if !context.descriptionText.isEmpty {
-      Text(s.descriptionRev(context.descriptionRev, MemoryProjection.formatDay(context.descriptionUpdatedAt ?? 0)))
-        .fleetFont(.caption1)
-        .foregroundStyle(.secondary)
-      Text(context.descriptionText).fleetFont(.subheadline).textSelection(.enabled)
-    } else {
-      Text(s.descriptionPlaceholder).fleetFont(.subheadline).foregroundStyle(.secondary)
-    }
-    note(s.descNote)
+    CommodoreDescriptionCard(store: profile, isKorean: s.isKorean)
   }
 
   @ViewBuilder
@@ -429,8 +426,8 @@ struct CommodoreMapPanel<Avatar: View>: View {
     let linked = MemoryProjection.entriesForSource(objectiveId: objectiveId, in: context.entries)
     nav([crumbTop, Crumb(label: s.goals, target: nil), Crumb(label: node.label, target: nil)])
     Text(node.label).fleetFont(.title3, weight: .bold).accessibilityAddTraits(.isHeader)
-    Text(s.objectiveLead(linked.count)).fleetFont(.subheadline).foregroundStyle(.secondary)
-    actionButton(s.openObjective, id: "commodoreMapOpenObjective") { onOpenObjective(objectiveId) }
+    Text(context.memoryStrings.sourceLead(linked.count)).fleetFont(.subheadline).foregroundStyle(.secondary)
+    actionButton(context.memoryStrings.openConversation, id: "commodoreMapOpenObjective") { onOpenObjective(objectiveId) }
     entryRows(linked, sub: { context.memoryStrings.branchLabel($0.branch) })
   }
 

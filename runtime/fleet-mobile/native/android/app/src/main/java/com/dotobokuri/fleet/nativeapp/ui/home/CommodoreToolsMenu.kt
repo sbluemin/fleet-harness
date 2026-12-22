@@ -3,6 +3,8 @@ package com.dotobokuri.fleet.nativeapp.ui.home
 import android.os.Build
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
@@ -53,6 +55,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.MutableState
 import com.dotobokuri.fleet.nativeapp.connections.HomeRosterEvent
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreStreamEvent
+import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
@@ -74,6 +78,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -104,6 +109,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.memory.MemoryStrings
 import com.dotobokuri.fleet.nativeapp.memory.CommodoreMemoryScreen
 import com.dotobokuri.fleet.nativeapp.memory.MemoryJsonParser
 import com.dotobokuri.fleet.nativeapp.profile.CommodoreProfileScreen
@@ -289,10 +295,12 @@ internal fun CommodoreToolsMenu(
   val labels = remember(korean) { CommodoreDetailLabels(korean) }
   key(session.sessionKey, commodore.id) {
     var open by rememberSaveable { mutableStateOf(false) }
+    val description = rememberSaveable(saver = DescriptionEditor.Saver) { DescriptionEditor() }
     var sectionKey by rememberSaveable { mutableStateOf<String?>(null) }
     // Theaters opened from the sessions section return there, as on the web, instead of to the detail.
     var returnSectionKey by rememberSaveable { mutableStateOf<String?>(null) }
     val showSection: (CommodoreDetailSection?) -> Unit = { next ->
+      description.editing = false
       val from = sectionKey
       when {
         next == CommodoreDetailSection.THEATERS && from == CommodoreDetailSection.SESSIONS.key -> {
@@ -311,6 +319,7 @@ internal fun CommodoreToolsMenu(
     }
     var editing by rememberSaveable { mutableStateOf(false) }
     val close = {
+      description.editing = false
       editing = false
       sectionKey = null
       returnSectionKey = null
@@ -337,6 +346,7 @@ internal fun CommodoreToolsMenu(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
       ) {
         CommodoreDetailHost(
+          description = description,
           session = session,
           commodore = commodore,
           labels = labels,
@@ -361,6 +371,7 @@ internal fun CommodoreToolsMenu(
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun CommodoreDetailHost(
+  description: DescriptionEditor,
   session: ConsoleSessionHandle,
   commodore: CommodoreItem,
   labels: CommodoreDetailLabels,
@@ -387,12 +398,29 @@ private fun CommodoreDetailHost(
   }
   val summaryState = rememberCommodoreDetailSummary(session, commodore.id, labels.korean, refresh)
   val summary = summaryState.value
-  val sessionsValue = rememberCommodoreSessionsValue(session, commodore, labels.korean, refresh)
+  val (sessionsLoad, retrySessions) = rememberCommodoreObjectives(session, commodore.id, labels.korean, refresh)
+  val sessionsValue = sessionSummaryValue(sessionsLoad, commodore, labels.korean)
+  val sessionState = rememberSaveableStateHolder()
+  val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
   // A saved alias shows at once; the roster's next read (the alias write reports a change) takes over.
   var savedName by remember { mutableStateOf<String?>(null) }
   LaunchedEffect(commodore.name) { savedName = null }
   val shownName = savedName ?: commodore.name
-  val canEdit = session.accessGrade == ConsoleEntry.ACCESS_FULL
+  val canEdit = session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL
+  val descriptionState = summary.view?.state
+  LaunchedEffect(descriptionState?.descriptionText, descriptionState?.descriptionRev) {
+    if (descriptionState != null) description.receive(descriptionState.descriptionText, descriptionState.descriptionRev)
+  }
+  val saveDescription: () -> Unit = {
+    scope.launch {
+      description.save(session, commodore.id, if (labels.korean) "ko" else "en") { updated ->
+        if (updated.state.descriptionRev >= (summaryState.value.view?.state?.descriptionRev ?: 0)) {
+          summaryState.value = summaryState.value.copy(view = updated)
+        }
+      }
+    }
+  }
+  BackHandler(enabled = section == CommodoreDetailSection.INFO && description.editing) { description.editing = false }
   val lookLabels = remember(labels.korean) { CommodoreLookLabels(labels.korean) }
   val profileStrings = remember(labels.korean) { ProfileStrings(if (labels.korean) "ko" else "en") }
 
@@ -439,7 +467,14 @@ private fun CommodoreDetailHost(
           .heightIn(min = 44.dp),
       ) {
         HomeFloatingBackButton(
-          onClick = { if (section != null) onSection(null) else onClose() },
+          onClick = {
+            when {
+              section == null -> onClose()
+              (section == CommodoreDetailSection.MAP || section == CommodoreDetailSection.INFO) && backDispatcher != null ->
+                backDispatcher.onBackPressed()
+              else -> onSection(null)
+            }
+          },
           contentDescriptionText = when {
             returnsToSessions -> if (labels.korean) "지휘관 세션으로 돌아가기" else "Back to commander sessions"
             section != null -> labels.backToDetail
@@ -502,18 +537,17 @@ private fun CommodoreDetailHost(
                 val look = spec.resolveCommodoreLook(commodore.id, avatarLooks)
                 CommodoreMapScreen(
                   session, commodore, summary.view, labels.korean, onRequest,
+                  editor = description, onSave = saveDescription,
                   coreTone = look.tone ?: spec.preset(look.base).tone,
                   avatar = { commodoreAvatar(commodore) },
                 )
               }
-              CommodoreDetailSection.SESSIONS -> {
+              CommodoreDetailSection.SESSIONS -> sessionState.SaveableStateProvider(commodore.id) {
                 val entries = LocalCommodoreSessionEntries.current
                 CommodoreSessionsScreen(
-                  session, commodore, labels.korean, onRequest,
+                  session, commodore, labels.korean, sessionsLoad, summary.launchRoster, retrySessions, onRequest,
                   onTheaters = { if (session.isValid) onSection(CommodoreDetailSection.THEATERS) },
-                  // The home opens these once the detail has closed; nothing opens beneath the detail.
                   onBoard = { if (entries?.openBoard?.invoke(commodore.id) == true) onRequest(OwnerConversationRequest()) },
-                  onArchive = { if (entries?.openArchive?.invoke(commodore.id) == true) onRequest(OwnerConversationRequest()) },
                   avatarLooks = avatarLooks,
                 )
               }
@@ -544,18 +578,10 @@ private fun CommodoreDetailHost(
                 commodore.id,
                 onOpenObjective = { id -> onRequest(OwnerConversationRequest(objectiveId = id)) },
                 onRequestReview = { draft -> onRequest(OwnerConversationRequest(draft = draft)) },
-                header = summary.view?.let { view ->
-                  {
-                    CommodoreDetailDescription(
-                      session = session,
-                      commodoreId = commodore.id,
-                      view = view,
-                      korean = labels.korean,
-                      canEdit = canEdit,
-                      onSaved = { updated -> summaryState.value = summaryState.value.copy(view = updated) },
-                    )
-                  }
-                },
+                strings = remember(labels.korean) { MemoryStrings(labels.korean) },
+                header = if (summary.view != null || !canEdit) ({
+                  CommodoreDetailDescription(description, descriptionState?.descriptionUpdatedAt, labels.korean, canEdit, saveDescription)
+                }) else null,
               )
             }
           }
@@ -837,20 +863,31 @@ private fun rememberCommodoreDetailSummary(
 ): MutableState<CommodoreDetailSummary> {
   val state = remember(session.sessionKey, commodoreId) { mutableStateOf(CommodoreDetailSummary()) }
   var summary by state
+  var descriptionRevision by remember(session.sessionKey, commodoreId) { mutableIntStateOf(0) }
+  DisposableEffect(session.sessionKey, commodoreId) {
+    val stop = session.conversationEvents?.subscribe(commodoreId) { signal ->
+      if (signal == HubSignal.Ready ||
+        (signal is HubSignal.Event && (signal.event as? CommodoreStreamEvent.StateUpdated)?.change == "description")
+      ) descriptionRevision++
+    }
+    onDispose { stop?.invoke() }
+  }
+  LaunchedEffect(session.sessionKey, commodoreId, refresh, descriptionRevision) {
+    if (!session.isValid) return@LaunchedEffect
+    val body = attempt {
+      val payload = JSONObject().put("commodoreId", commodoreId).put("language", if (korean) "ko" else "en")
+      session.post(ConsoleRoute.COMMODORE_STATE, payload.toString().toByteArray(Charsets.UTF_8))
+        .takeIf { it.status in 200..299 }?.body
+    } ?: return@LaunchedEffect
+    val view = attempt { ProfileJsonParser.parseCommodoreView(body) }?.takeIf {
+      it.commodoreId == commodoreId && it.state.descriptionRev >= (summary.view?.state?.descriptionRev ?: 0)
+    }
+    val routines = attempt { RoutinesWire.decodeSnapshot(body, commodoreId).enabledCount }
+    summary = summary.copy(view = view ?: summary.view, routinesEnabled = routines ?: summary.routinesEnabled)
+  }
   LaunchedEffect(session.sessionKey, commodoreId, refresh) {
     if (!session.isValid) return@LaunchedEffect
     coroutineScope {
-      launch {
-        // One state read feeds the status line, the model and the enabled task count.
-        val body = attempt {
-          val payload = JSONObject().put("commodoreId", commodoreId).put("language", if (korean) "ko" else "en")
-          session.post(ConsoleRoute.COMMODORE_STATE, payload.toString().toByteArray(Charsets.UTF_8))
-            .takeIf { it.status in 200..299 }?.body
-        } ?: return@launch
-        val view = attempt { ProfileJsonParser.parseCommodoreView(body) }
-        val routines = attempt { RoutinesWire.decodeSnapshot(body, commodoreId).enabledCount }
-        summary = summary.copy(view = view ?: summary.view, routinesEnabled = routines ?: summary.routinesEnabled)
-      }
       if (session.accessGrade == ConsoleEntry.ACCESS_FULL) {
         launch {
           val count = attempt {

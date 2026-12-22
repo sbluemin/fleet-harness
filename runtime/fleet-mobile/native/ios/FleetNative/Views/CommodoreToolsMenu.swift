@@ -13,8 +13,7 @@ extension EnvironmentValues {
   @Entry var commodoreAttentionProjection: AttentionProjection? = nil
   @Entry var openCommodoreAttention: (AttentionRow) -> Void = { _ in }
   @Entry var openCommodoreBoard: (String) -> Void = { _ in }
-  /// Opens an owned objective's detail (owner id, objective id).
-  @Entry var openOwnedObjective: (String, String) -> Void = { _, _ in }
+  @Entry var commodoreSessionBoard: ObjectiveBrowserStore? = nil
   @Entry var commodoreArchive: ArchiveSearchHomeAssembler? = nil
 }
 
@@ -153,6 +152,7 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
   @State private var clearedNotice = false
   @Environment(\.commodoreDetailAvatarBook) private var avatarBook
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.scenePhase) private var scenePhase
 
   private static var heroSize: CGFloat { 104 }
 
@@ -558,7 +558,7 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
       case .map:
         CommodoreMapView(
           commodore: commodore,
-          profile: profile.view,
+          profile: profile,
           memory: memory,
           isKorean: isKorean,
           onRequest: onRequest
@@ -599,27 +599,49 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
         CommodoreMemoryView(
           store: memory,
           rootTitle: section.title(isKorean),
-          header: AnyView(CommodoreDescriptionCard(store: profile)),
+          header: AnyView(CommodoreDescriptionCard(store: profile, isKorean: isKorean)),
           onOpenObjective: { id in onRequest(OwnerConversationRequest(objectiveId: id)) },
           onRequestReview: { draft in onRequest(OwnerConversationRequest(draft: draft)) }
         )
         // An open memory entry steps back to the previous entry first (web `memoryTrail`), then to the detail.
-        .navigationBarBackButtonHidden(!memory.trail.isEmpty)
+        .onChange(of: memory.trail) { _, trail in
+          if !trail.isEmpty { profile.closeDescription() }
+        }
+        .navigationBarBackButtonHidden(!memory.trail.isEmpty || profile.editingDescription)
         .toolbar {
-          if !memory.trail.isEmpty {
+          if !memory.trail.isEmpty || profile.editingDescription {
             ToolbarItem(placement: .topBarLeading) {
-              Button { memory.popTrail() } label: {
+              Button {
+                if profile.editingDescription { profile.closeDescription() } else { memory.popTrail() }
+              } label: {
                 Image(systemName: "chevron.left")
                   .font(.system(size: 17, weight: .semibold))
                   .frame(width: 44, height: 44)
                   .contentShape(Rectangle())
               }
-              .accessibilityLabel(isKorean ? "이전 기억으로" : "Back to previous memory")
+              .accessibilityLabel(isKorean ? "뒤로" : "Back")
               .accessibilityIdentifier("commodoreDetailMemoryBackButton")
             }
           }
         }
       }
+    }
+    .task {
+      if section == .info || section == .map {
+        if profile.view == nil {
+          if !profile.isLoading { await profile.reload() }
+        } else {
+          await profile.refreshState()
+        }
+      }
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active && (section == .info || section == .map) {
+        Task { await profile.refreshState() }
+      }
+    }
+    .onDisappear {
+      if section == .info || section == .map { profile.closeDescription() }
     }
     .accessibilityIdentifier("commodoreDetailSection.\(section.rawValue)")
   }
@@ -698,74 +720,113 @@ private struct CommodoreDetailScreen<AvatarView: View>: View {
   }
 }
 
-/// The Info section's description (6272638ac `CommodoreDescription`). The draft lives in the detail's
-/// profile store, so an unsaved edit survives leaving and reopening the section.
-private struct CommodoreDescriptionCard: View {
+/// Both Info and the Network description node edit the same per-commodore draft.
+struct CommodoreDescriptionCard: View {
   @ObservedObject var store: CommodoreProfileStore
-
-  private var strings: ProfileStrings { store.strings }
+  let isKorean: Bool
+  private var strings: CommodoreMapStrings { CommodoreMapStrings(isKorean: isKorean) }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(strings.descriptionSection)
-        .fleetFont(.subheadline, weight: .semibold)
-        .foregroundStyle(.secondary)
+    VStack(alignment: .leading, spacing: 10) {
+      Text(strings.descriptionLabel)
+        .fleetFont(.headline, weight: .semibold)
         .accessibilityAddTraits(.isHeader)
-
-      TextEditor(text: $store.descriptionDraft)
-        .fleetFont(.body)
-        .frame(minHeight: 100)
-        .scrollContentBackground(.hidden)
-        .padding(8)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(alignment: .topLeading) {
-          if store.descriptionDraft.isEmpty {
-            Text(strings.descriptionPlaceholder)
-              .fleetFont(.body)
-              .foregroundStyle(.tertiary)
-              .padding(.top, 16)
-              .padding(.leading, 13)
-              .allowsHitTesting(false)
+      if let state = store.view?.state {
+        if store.canEdit && store.editingDescription {
+          editor
+        } else {
+          let empty = state.descriptionText.isEmpty
+          let bodyText = Text(empty ? strings.descriptionPlaceholder : state.descriptionText)
+            .fleetFont(.body)
+            .foregroundStyle(empty ? Color.secondary : Color.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+          if store.canEdit {
+            Button(action: store.beginDescription) { bodyText }
+              .buttonStyle(.plain)
+          } else {
+            bodyText.textSelection(.enabled)
+          }
+          if !empty {
+            Text(strings.descriptionRev(state.descriptionRev, MemoryProjection.formatDay(state.descriptionUpdatedAt ?? 0)))
+              .fleetFont(.caption1).foregroundStyle(.secondary)
+          }
+          if store.canEdit {
+            Button(empty ? strings.addDescription : (isKorean ? "편집" : "Edit"), action: store.beginDescription)
+              .buttonStyle(.bordered)
+              .disabled(store.isSaving)
+              .accessibilityIdentifier("commodoreDetailDescriptionEdit")
           }
         }
-        .onChange(of: store.descriptionDraft) { _, next in
-          if next.count > ProfileConstants.maxDescriptionLength {
-            store.descriptionDraft = String(next.prefix(ProfileConstants.maxDescriptionLength))
-          }
-        }
-        .disabled(store.view == nil)
-        .accessibilityLabel(strings.descriptionSection)
-        .accessibilityIdentifier("commodoreDetailDescription")
-
-      HStack(alignment: .firstTextBaseline) {
-        Text(strings.descriptionFooter(
-          rev: store.view?.state.descriptionRev ?? 0,
-          count: store.descriptionDraft.count,
-          max: ProfileConstants.maxDescriptionLength
-        ))
-        .fleetFont(.caption1)
-        .foregroundStyle(.secondary)
-        Spacer(minLength: 8)
-        if store.isDescriptionDirty {
-          Button {
-            Task { await store.saveDescription() }
-          } label: {
-            if store.isSaving { ProgressView().controlSize(.small) } else { Text(strings.save) }
-          }
-          .buttonStyle(.borderedProminent)
-          .controlSize(.small)
-          .disabled(store.isSaving)
-          .accessibilityIdentifier("commodoreDetailDescriptionSave")
-        }
-      }
-
-      if let error = store.errorMessage {
-        Label(error, systemImage: "exclamationmark.triangle.fill")
-          .fleetFont(.footnote)
-          .foregroundStyle(.red)
+      } else if !store.canEdit {
+        Text(strings.descriptionPlaceholder).fleetFont(.body).foregroundStyle(.secondary)
+      } else if store.isLoading {
+        ProgressView()
+      } else if let error = store.errorMessage {
+        Text(error).fleetFont(.footnote).foregroundStyle(.secondary)
+        Button(strings.retry) { Task { await store.reload() } }
       }
     }
     .padding(.bottom, 6)
+  }
+
+  @ViewBuilder
+  private var editor: some View {
+    let draft = store.descriptionState
+    if draft.conflict {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(isKorean
+          ? "다른 곳에서 설명이 수정되었어요(개정 \(draft.revision)). 쓰던 내용은 그대로 남아 있어요."
+          : "Description was updated elsewhere (rev \(draft.revision)). Your draft is kept.")
+        Button(isKorean ? "최신 값 불러오기" : "Load latest", action: store.loadLatestDescription)
+          .disabled(store.isSaving)
+      }
+      .fleetFont(.subheadline)
+      .padding(10)
+      .background(FleetPalette.warn.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+    }
+    TextEditor(text: $store.descriptionDraft)
+      .fleetFont(.body)
+      .frame(minHeight: 110, maxHeight: 200)
+      .scrollContentBackground(.hidden)
+      .padding(8)
+      .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+      .overlay(alignment: .topLeading) {
+        if draft.text.isEmpty {
+          Text(strings.descriptionPlaceholder)
+            .fleetFont(.body).foregroundStyle(.tertiary)
+            .padding(.top, 16).padding(.leading, 13)
+            .allowsHitTesting(false)
+        }
+      }
+      .disabled(store.isSaving)
+      .accessibilityLabel(strings.descriptionLabel)
+      .accessibilityIdentifier("commodoreDetailDescription")
+    Text(strings.descriptionRev(draft.revision, "\(draft.text.count)/8,000"))
+      .fleetFont(.caption1).foregroundStyle(.secondary)
+    HStack {
+      Button(isKorean ? "취소" : "Cancel") {
+        store.loadLatestDescription()
+        store.closeDescription()
+      }
+      .buttonStyle(.bordered)
+      .disabled(store.isSaving)
+      Spacer()
+      Button {
+        Task { await store.saveDescription() }
+      } label: {
+        if store.isSaving { ProgressView().controlSize(.small) }
+        else if draft.conflict { Text(isKorean ? "내 내용으로 저장" : "Save my version") }
+        else { Text(isKorean ? "저장" : "Save") }
+      }
+      .buttonStyle(.borderedProminent)
+      .disabled(!draft.dirty || store.isSaving || !store.canEdit)
+      .accessibilityIdentifier("commodoreDetailDescriptionSave")
+    }
+    if let error = store.descriptionError {
+      Label(error, systemImage: "exclamationmark.triangle.fill")
+        .fleetFont(.footnote).foregroundStyle(.red)
+    }
   }
 }
 

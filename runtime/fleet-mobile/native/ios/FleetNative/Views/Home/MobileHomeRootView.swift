@@ -906,9 +906,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       .environment(\.commodoreAttentionProjection, hasLiveAttention ? attentionProjection : nil)
       .environment(\.openCommodoreAttention, handleAttentionRow)
       .environment(\.openCommodoreBoard, { owner in openAllObjectives(for: owner) })
-      .environment(\.openOwnedObjective, { owner, id in
-        openObjectiveFromAttention(ownerId: owner, objectiveId: id)
-      })
+      .environment(\.commodoreSessionBoard, objectiveStore)
       .environment(\.objectiveOwnerPort, objectiveOwnerPort)
       .environment(\.commodoreArchive, isArchiveSearchAuthorized ? archiveSearchAssembler : nil)
       .accessibilityElement(children: hideBothPanes ? .ignore : .contain)

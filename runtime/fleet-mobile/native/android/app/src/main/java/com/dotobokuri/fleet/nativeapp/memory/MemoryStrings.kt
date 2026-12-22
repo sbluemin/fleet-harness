@@ -16,16 +16,16 @@ class MemoryStrings(val isKorean: Boolean) {
   val searchPlaceholder: String get() = if (isKorean) "기억 찾기" else "Search memory"
   val clearSearch: String get() = if (isKorean) "검색 지우기" else "Clear search"
   val refresh: String get() = if (isKorean) "새로고침" else "Refresh"
-  val retry: String get() = if (isKorean) "다시 읽기" else "Try again"
+  val retry: String get() = if (isKorean) "다시 시도" else "Try again"
   val loading: String get() = if (isKorean) "기억을 불러오는 중…" else "Reading the memory…"
   val empty: String
     get() = if (isKorean) {
-      "아직 없어요. 사령관이 일하며 배운 것 중 남겨 둘 만한 것을 여기에 기록해요."
+      "아직 없어요. 사령관이 일하면서 배워 남기고 싶은 내용이 여기에 모입니다."
     } else {
       "Nothing yet. What the Commodore learns through its work and wants to keep collects here."
     }
-  val noMatch: String get() = if (isKorean) "맞는 기억이 없어요." else "No memory matches."
-  val failed: String get() = if (isKorean) "기억을 읽지 못했어요." else "Could not read the memory."
+  val noMatch: String get() = if (isKorean) "일치하는 기억이 없어요." else "No memory matches."
+  val failed: String get() = if (isKorean) "기억을 불러오지 못했어요." else "Could not read the memory."
 
   val filterAll: String get() = if (isKorean) "전체" else "All"
   val filterStale: String get() = if (isKorean) "확인할 때" else "To verify"
@@ -49,11 +49,12 @@ class MemoryStrings(val isKorean: Boolean) {
 
   val requestReviewButton: String
     get() = if (isKorean) "채팅에서 재검증·수정 요청" else "Ask to verify or update in chat"
+  val openObjectiveChat get() = if (isKorean) "목표 대화 열기" else "Open objective chat"
   val openObjectiveLabel: String get() = if (isKorean) "목표 열기" else "Open objective"
   val closeLabel: String get() = if (isKorean) "닫기" else "Close"
   val backLabel: String get() = if (isKorean) "뒤로" else "Back"
 
-  fun sourceLead(count: Int): String = if (count <= 1) {
+  fun sourceLead(count: Int): String = if (count == 1) {
     if (isKorean) "이 목표에서 나온 기억 1개." else "1 memory from this objective."
   } else {
     if (isKorean) "이 목표에서 나온 기억 ${count}개." else "$count memories from this objective."

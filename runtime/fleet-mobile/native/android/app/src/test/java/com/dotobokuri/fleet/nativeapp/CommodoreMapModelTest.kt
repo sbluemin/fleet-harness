@@ -1,11 +1,19 @@
 package com.dotobokuri.fleet.nativeapp
 
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleTransport
+import com.dotobokuri.fleet.nativeapp.connections.RequestLifetime
+import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
+import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import com.dotobokuri.fleet.nativeapp.memory.MemoryBranch
 import com.dotobokuri.fleet.nativeapp.memory.MemoryEntry
 import com.dotobokuri.fleet.nativeapp.memory.MemoryJsonParser
 import com.dotobokuri.fleet.nativeapp.memory.MemoryProjection
 import com.dotobokuri.fleet.nativeapp.memory.MemorySource
 import com.dotobokuri.fleet.nativeapp.memory.MemoryStatusFilter
+import com.dotobokuri.fleet.nativeapp.ui.home.DescriptionEditor
 import com.dotobokuri.fleet.nativeapp.ui.home.MapChipKey
 import com.dotobokuri.fleet.nativeapp.ui.home.MapEdgeKind
 import com.dotobokuri.fleet.nativeapp.ui.home.MapGraphInput
@@ -15,6 +23,7 @@ import com.dotobokuri.fleet.nativeapp.ui.home.matchMapQuery
 import com.dotobokuri.fleet.nativeapp.ui.home.placeOrbitGraph
 import com.dotobokuri.fleet.nativeapp.ui.home.resolveMapDetailNode
 import com.dotobokuri.fleet.nativeapp.ui.home.visibleMapIds
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -66,6 +75,7 @@ class CommodoreMapModelTest {
     assertEquals(0, graph(links = false).edges.count { it.kind == MapEdgeKind.LINK })
     // The single-source objective still opens a detail from a memory's source row.
     assertEquals("Goal g2", resolveMapDetailNode(graph, "obj:g2", memories)?.label)
+    assertEquals(listOf("a", "b"), MemoryProjection.entriesForSource("g1", memories).map { it.ref })
     assertTrue(graph.byId.getValue("mem:b").fresh)
     assertTrue(graph.byId.getValue("mem:c").stale)
     // Every node gets an orbit position.
@@ -126,5 +136,73 @@ class CommodoreMapModelTest {
     )
     val points = placeOrbitGraph(mixedGraph)
     assertTrue(mixedGraph.nodes.all { points[it.id] != null })
+  }
+
+  @Test fun remoteRevisionAndPanelExitKeepDirtyDraftUntilExplicitReset() {
+    val editor = DescriptionEditor()
+    editor.receive("first", 1)
+    editor.editing = true
+    editor.receive("second", 2)
+    assertEquals("second", editor.draft)
+    assertFalse(editor.canSave)
+    editor.change("x".repeat(8001))
+    editor.editing = false
+    editor.receive("second", 3)
+    assertTrue(editor.conflict)
+    editor.editing = true
+    editor.receive("changed", 4)
+    assertEquals("x".repeat(8000), editor.draft)
+    assertTrue(editor.canSave)
+    editor.reset()
+    assertFalse(editor.conflict)
+    assertEquals("changed", editor.draft)
+    assertFalse(editor.canSave)
+  }
+
+  @Test fun descriptionDeniedForMonitoringAndRetryKeepsDraftUntilServerConfirms() = runBlocking {
+    var posts = 0
+    val transport = object : ConsoleTransport by FleetRemoteClient() {
+      override fun post(
+        target: SavedConsole, cookies: Map<String, String>, route: ConsoleRoute, body: ByteArray,
+        clientSendId: java.util.UUID?, request: RequestLifetime,
+      ): ConsoleJSONResponse {
+        if (route == ConsoleRoute.COMMODORE_STATE) {
+          return ConsoleJSONResponse(200,
+            """{"commodoreId":"owner","state":{"description":{"text":"elsewhere","rev":5,"updatedAt":122}}}""".encodeToByteArray())
+        }
+        assertEquals(ConsoleRoute.COMMODORE_DESCRIPTION, route)
+        assertEquals("mine", JSONObject(body.decodeToString()).getString("text"))
+        when (++posts) {
+          1 -> return ConsoleJSONResponse(503, byteArrayOf())
+          2 -> return ConsoleJSONResponse(409, byteArrayOf())
+        }
+        return ConsoleJSONResponse(200,
+          """{"commodoreId":"owner","state":{"description":{"text":"mine","rev":6,"updatedAt":123}}}""".encodeToByteArray())
+      }
+    }
+    fun login(grade: String) = ConsoleSessionHandle(
+      "console", "account", "login", grade, SavedConsole("", "", 0, "Test", ""), transport, emptyMap(), onUnauthorized = {},
+    )
+    val editor = DescriptionEditor("old", 3)
+    editor.editing = true
+    editor.change("mine")
+    editor.receive("other", 4)
+    editor.save(login("monitoring"), "owner", "ko") { error("monitoring write") }
+    assertEquals(0, posts)
+    val full = login("full")
+    editor.save(full, "owner", "ko") { error("failed save") }
+    assertTrue(editor.canSave && editor.failed && editor.conflict)
+    assertEquals("mine", editor.draft)
+    var updated: Long? = null
+    editor.save(full, "owner", "ko") { updated = it.state.descriptionUpdatedAt }
+    assertEquals(122L, updated)
+    assertTrue(editor.canSave && editor.failed && editor.conflict)
+    assertEquals("mine", editor.draft)
+    assertEquals("elsewhere", editor.stored)
+    assertEquals(5, editor.revision)
+    editor.save(full, "owner", "ko") { updated = it.state.descriptionUpdatedAt }
+    assertEquals(123L, updated)
+    assertEquals(6, editor.revision)
+    assertFalse(editor.editing || editor.dirty || editor.conflict || editor.failed)
   }
 }

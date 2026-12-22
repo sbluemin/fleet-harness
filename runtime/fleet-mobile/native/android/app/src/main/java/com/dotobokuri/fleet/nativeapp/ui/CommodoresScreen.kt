@@ -164,9 +164,8 @@ private data class ObjectivesRoute(
  */
 private sealed interface PendingSessionEntry {
   data class Board(val commodoreId: String) : PendingSessionEntry
-  data class Archive(val commodoreId: String) : PendingSessionEntry
   data class Attention(val row: AttentionRow) : PendingSessionEntry
-  // Every commander session opens its objective's details.
+  // A link from a conversation, map or memory opens after the detail window closes.
   data class Session(val key: ObjectiveSelectionKey) : PendingSessionEntry
 }
 
@@ -820,7 +819,7 @@ private fun ConnectedHome(
     }
   }
 
-  // The commodore detail's sessions entries: its flow, its archived completed objectives and its attention
+  // The commodore detail's sessions entries: its flow and attention
   // rows, through the same guarded routes the home already uses once the detail window has closed.
   val windowFocused = windowInfo.isWindowFocused
   LaunchedEffect(pendingSessionEntry, windowFocused) {
@@ -835,13 +834,6 @@ private fun ConnectedHome(
     if (isApprovalPanelOpen || isAttentionFullListOpen) return@LaunchedEffect
     when (pending) {
       is PendingSessionEntry.Board -> open(commodoreFilter = pending.commodoreId)
-      is PendingSessionEntry.Archive -> {
-        val entry = archiveEntry
-        if (entry != null && route == null && verified(pending.commodoreId)) {
-          focusManager.clearFocus(force = true)
-          entry.openArchivedFinishedSection(pending.commodoreId, SearchReturnTarget.HOME)
-        }
-      }
       is PendingSessionEntry.Attention -> openAttentionRow(pending.row)
       is PendingSessionEntry.Session -> open(pending.key)
     }
@@ -898,16 +890,13 @@ private fun ConnectedHome(
     }
     return null
   }
-  val sessionEntries = remember(session, state.sessionId) {
+  val sessionEntries = remember(session, state.sessionId, matchedAssembly, sharedBoardController) {
     CommodoreSessionEntries(
       ownsObjective = ::ownsCommodoreObjective,
       openBoard = { commodoreId -> vm.objectiveBoardFor(liveState) != null && requestAfterFocus(PendingSessionEntry.Board(commodoreId)) },
-      openArchive = { commodoreId -> archiveEntry != null && requestAfterFocus(PendingSessionEntry.Archive(commodoreId)) },
+      archive = matchedAssembly,
+      board = sharedBoardController,
       openAttention = { row -> requestAfterFocus(PendingSessionEntry.Attention(row)) },
-      openSession = { commodoreId, objectiveId ->
-        commodoreId.isNotBlank() && objectiveId.isNotBlank() && vm.objectiveBoardFor(liveState) != null &&
-          requestAfterFocus(PendingSessionEntry.Session(ObjectiveSelectionKey(commodoreId, objectiveId)))
-      },
       resolveObjective = ::resolveCommodoreObjective,
     )
   }

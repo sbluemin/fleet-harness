@@ -564,20 +564,21 @@ struct CommodoreMapStrings: Sendable {
 
   /// `commodore.edge.network` — the detail row and the map screen title.
   var title: String { isKorean ? "신경망" : "Network" }
-  var loading: String { isKorean ? "지도를 불러오는 중…" : "Loading the map…" }
-  var memoryFailed: String { isKorean ? "기억을 읽지 못했어요." : "Could not read the memory." }
+  var loading: String { isKorean ? "신경망을 불러오는 중…" : "Loading the map…" }
+  var memoryFailed: String { isKorean ? "기억을 불러오지 못했어요." : "Could not read the memory." }
   var retry: String { isKorean ? "다시 시도" : "Try again" }
   var search: String { isKorean ? "기억 찾기" : "Search memory" }
   var clearSearch: String { isKorean ? "검색 지우기" : "Clear search" }
   func matches(_ n: Int) -> String { isKorean ? "\(n)개 일치" : "\(n) matches" }
-  var noMatch: String { isKorean ? "맞는 점이 없어요." : "No nodes match." }
+  var noMatch: String { isKorean ? "일치하는 항목이 없어요." : "No nodes match." }
   var fit: String { isKorean ? "맞춤 보기" : "Fit view" }
-  var empty: String { isKorean ? "그릴 것이 아직 없어요." : "Nothing to draw yet." }
+  var empty: String { isKorean ? "아직 그릴 내용이 없어요." : "Nothing to draw yet." }
   var chips: String { isKorean ? "보이는 것 고르기" : "Choose what to show" }
   var chipLink: String { isKorean ? "명시 링크" : "Explicit links" }
   var goals: String { isKorean ? "목표" : "Goals" }
   var closePanel: String { isKorean ? "상세 닫기" : "Close details" }
   var descriptionLabel: String { isKorean ? "설명" : "Description" }
+  var addDescription: String { isKorean ? "+ 설명 추가" : "+ Add description" }
   var descriptionPlaceholder: String {
     isKorean ? "이 사령관이 맡은 일과 먼저 할 일을 적어 주세요" : "What this Commodore is responsible for, and what comes first"
   }
@@ -607,25 +608,15 @@ struct CommodoreMapStrings: Sendable {
   func searchBack(_ n: Int) -> String { isKorean ? "검색 (\(n))" : "Search (\(n))" }
   var byBranch: String { isKorean ? "갈래별 기억" : "Memories by branch" }
   var tour: String { isKorean ? "둘러보기" : "Take the tour" }
-  var tourHover: String { isKorean ? "점에 올리면 이어진 것만 밝아집니다." : "Hover a dot to light up only its connections." }
-  var tourSelect: String { isKorean ? "누르면 여기에 기억 내용이 열립니다." : "Select a dot to read its memory here." }
+  var tourHover: String { isKorean ? "점을 누르면 이어진 것만 밝아집니다." : "Tap a dot to light up only its connections." }
+  var tourSelect: String { isKorean ? "누르면 여기에 기억 내용이 열립니다." : "Tap one to open its memory here." }
   var tourChips: String {
     isKorean
       ? "칩을 고르면 그 갈래·목표·링크만 보입니다. 아무것도 고르지 않으면 전부 보입니다."
-      : "Pick chips to show only those branches, objectives or links. Pick none to see everything."
+      : "Pick chips to show only those branches, objectives, or links. Pick none to show all."
   }
   var detailFresh: String { isKorean ? "최근 갱신" : "Recently updated" }
   var requestReview: String { isKorean ? "채팅에서 재검증·수정 요청" : "Ask to verify or update in chat" }
-  var openObjective: String { isKorean ? "목표 상세 열기" : "Open objective details" }
-  func objectiveLead(_ n: Int) -> String {
-    if n == 1 { return isKorean ? "이 목표에서 나온 기억 1개." : "1 memory from this objective." }
-    return isKorean
-      ? "이 목표에서 나온 기억 \(n)개. 같은 목표를 가리키는 기억끼리 시냅스로 이어집니다."
-      : "\(n) memories from this objective, linked where they share it."
-  }
-  var descNote: String {
-    isKorean ? "설명이 바뀔 때마다 개정이 오르고 이 가지에 빛이 흐릅니다." : "Each edit bumps the revision and lights up this branch."
-  }
   var objectiveMemories: String { isKorean ? "이 목표를 함께 가리키는 기억" : "Memories sharing this objective" }
   var topicEntries: String { isKorean ? "이 주제의 항목" : "Entries in this topic" }
   func sharedMore(_ n: Int) -> String { isKorean ? "나머지 \(n)개 모두 보기" : "Show \(n) more" }
