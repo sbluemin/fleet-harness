@@ -103,6 +103,7 @@ export function createAvatarRouter(deps: {
       return { version: 1, avatars };
     });
     if (applied.wrote && applied.commodoreChanged && typeof res.setHeader === "function") {
+      // 지금 Desktop은 쓰지 않는다. 콘솔이 먼저 업데이트된 이전 Desktop의 컴패니언이 이 신호로 사령관을 새로 그린다.
       res.setHeader(COMPANION_APPEARANCE_INVALIDATED_HEADER, "avatars");
     }
     deps.writeJson(res, 200, { avatars: saved.avatars });

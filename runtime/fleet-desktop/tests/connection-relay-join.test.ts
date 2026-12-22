@@ -4345,7 +4345,7 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       expect(receivedHomeBodies.at(-1)!.byteLength).toBeGreaterThan(128 * 1024);
       expect(JSON.parse(receivedHomeBodies.at(-1)!.body)).toEqual(largePayload);
 
-      // 2. Successful home avatars PUT with matching marker header invalidates "avatars" and strips header.
+      // 2. The Companion shows only the Admiral: a Commodore avatar write redraws nothing, and its marker is still stripped.
       nextHomePlan = { status: 200, marker: "avatars" };
       const avatarsOk = await sendJson(HOME_CONNECTION_ID, "/api/v1/avatars", "PUT", {
         mode: "set",
@@ -4355,7 +4355,7 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       });
       expect(avatarsOk.status).toBe(200);
       expect(avatarsOk.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
-      expect(invalidations).toEqual(["avatarFuzz", "avatars"]);
+      expect(invalidations).toEqual(["avatarFuzz"]);
 
       // 3. Excluded: 2xx home PUT WITHOUT marker header (same value / filtered claim / unrelated settings / non-commodore).
       nextHomePlan = { status: 200 };
@@ -4396,7 +4396,7 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       nextHomePlan = { status: 200, marker: "avatars" };
       expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/avatars", "GET")).status).toBe(200);
 
-      expect(invalidations).toEqual(["avatarFuzz", "avatars"]);
+      expect(invalidations).toEqual(["avatarFuzz"]);
     } finally {
       relay.dispose();
     }

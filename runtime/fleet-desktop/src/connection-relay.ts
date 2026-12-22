@@ -6,9 +6,7 @@ import tls from "node:tls";
 
 import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/desktop";
 import {
-  AVATARS_API_PATH,
   COMPANION_APPEARANCE_INVALIDATED_HEADER,
-  isCompanionAppearanceInvalidationKind,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { normalizeFingerprint } from "@fleet-console/protocol/remote";
@@ -108,7 +106,7 @@ export interface ConnectionRelayDeps {
    */
   readonly onManagedRelayEvent?: (event: ManagedRelayLifecycleEvent) => void;
   /**
-   * 집 서버(`home`)에서 컴패니언이 소비하는 솜결(`avatarFuzz`) 또는 사령관 아바타 쓰기가 2xx로 성공했을 때만 알린다.
+   * 집 서버(`home`)에서 컴패니언이 소비하는 솜결(`avatarFuzz`) 쓰기가 2xx로 성공했을 때만 알린다.
    * 수정된 값이나 전체 설정은 싣지 않고, 열린 오버레이가 해당 원천만 다시 읽게 하는 좁은 무효화 신호다.
    */
   readonly onHomeCompanionAppearanceInvalidated?: (kind: CompanionAppearanceInvalidationKind) => void;
@@ -837,18 +835,10 @@ export function readHomeCompanionAppearanceInvalidation(
   headers: http.IncomingHttpHeaders,
 ): CompanionAppearanceInvalidationKind | null {
   if (method.toUpperCase() !== "PUT" || status < 200 || status >= 300) return null;
-  const expectedKind: CompanionAppearanceInvalidationKind | null =
-    contractPath === GLOBAL_SETTINGS_API_PATH
-      ? "avatarFuzz"
-      : contractPath === AVATARS_API_PATH
-        ? "avatars"
-        : null;
-  if (expectedKind === null) return null;
+  if (contractPath !== GLOBAL_SETTINGS_API_PATH) return null;
   const raw = headers[COMPANION_APPEARANCE_INVALIDATED_HEADER.toLowerCase()];
   const marker = Array.isArray(raw) ? (raw.length === 1 ? raw[0] : null) : raw;
-  if (typeof marker !== "string") return null;
-  const trimmed = marker.trim();
-  return isCompanionAppearanceInvalidationKind(trimmed) && trimmed === expectedKind ? expectedKind : null;
+  return marker?.trim() === "avatarFuzz" ? "avatarFuzz" : null;
 }
 
 export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRelay {

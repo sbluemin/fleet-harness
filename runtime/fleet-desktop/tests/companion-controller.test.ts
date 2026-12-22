@@ -1458,10 +1458,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     // Narrow appearance invalidation reaches ONLY the open overlay and is suppressed once disabled/closed.
     const beforeInvalidate = overlay.webContents.sent.length;
     controller.invalidateAppearance("avatarFuzz");
-    controller.invalidateAppearance("avatars");
     expect(overlay.webContents.sent.slice(beforeInvalidate).map((m) => m.envelope)).toEqual([
       { topic: "companion.appearanceInvalidated", payload: { kind: "avatarFuzz" } },
-      { topic: "companion.appearanceInvalidated", payload: { kind: "avatars" } },
     ]);
 
     controller.setEnabled(false);

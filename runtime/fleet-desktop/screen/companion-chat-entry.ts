@@ -113,8 +113,6 @@ export interface CompanionChatBridgeClient {
   };
 }
 
-export type CompanionChatBridgeApi = CompanionChatBridgeClient;
-
 export interface ResolvedCompanionChatBridge {
   readonly mode: "preload" | "memory-fallback";
   readonly bridge: CompanionChatBridgeClient;
@@ -677,26 +675,6 @@ function createCompanionRelayConnection(
       connection.dispose();
       transportHandle.dispose();
     },
-  };
-}
-
-export function createCompanionHomeRelayConnection(
-  homeConnectionId: string,
-  platform: CompanionChatPlatform,
-  locale: string,
-  options: CompanionHomeRelayOptions = {},
-): { readonly connection: ManagedConnection; readonly dispose: () => void } {
-  const created = createCompanionRelayConnection(
-    {
-      id: homeConnectionId,
-      kind: "home",
-      label: defaultHomeLabel(platform, locale),
-    },
-    options,
-  );
-  return {
-    connection: created.connection,
-    dispose: created.dispose,
   };
 }
 
