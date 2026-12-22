@@ -131,6 +131,8 @@ import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
 import com.dotobokuri.fleet.nativeapp.ui.home.rememberHomePalette
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -376,7 +378,8 @@ internal fun CommanderChatScreen(
       .background(pageColor)
       .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
       .imePadding(),
-  ) {
+  ) { viewportHeight ->
+    val activeAsk = uiState.openAsks.firstOrNull().takeIf { !readOnly }
     // Compact single-line header (safe on 360~393dp)
     Surface(
       color = pageColor,
@@ -537,234 +540,235 @@ internal fun CommanderChatScreen(
         }
       }
 
-      // B-04 Open Ask Card (shown inline above composer, with full scrollable question/plan body)
-      val activeAsk = uiState.openAsks.firstOrNull()
-      if (activeAsk != null && !readOnly) {
+      // B-04 Open Ask Card (replaces composer while open like iOS so plan body stays visible above keyboard)
+      if (activeAsk != null) {
+        val reservedChrome = if (activeAsk.form == "plan") 290.dp else 240.dp
+        val askBodyMaxHeight = (viewportHeight - reservedChrome).coerceIn(96.dp, 300.dp)
         CommanderChatAskCard(
           ask = activeAsk,
           avatarLooks = avatarLooks,
           korean = korean,
           isBusy = uiState.answeringAskId == activeAsk.id,
-          maxBodyHeight = 300.dp,
+          maxBodyHeight = askBodyMaxHeight,
           onAnswer = { answers, approve, message ->
             controller.answerAsk(activeAsk, answers = answers, approve = approve, message = message)
           },
         )
-      }
+      } else {
+        // Working indicator
+        if (workingLabel != null) {
+          CommanderWorkingRow(label = workingLabel, reducedMotion = reducedMotion)
+        }
 
-      // Working indicator
-      if (workingLabel != null) {
-        CommanderWorkingRow(label = workingLabel, reducedMotion = reducedMotion)
-      }
-
-      // Active recipient pill + selected plugin chips
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        RecipientChip(
-          target = uiState.target,
-          objective = objective,
-          commodore = commodore,
-          avatarLooks = avatarLooks,
-          korean = korean,
-          onClick = { if (!readOnly) triggerAtNonce += 1L },
-        )
-        if (selectedPluginIds.isNotEmpty()) {
-          for (pluginId in selectedPluginIds) {
-            Surface(
-              shape = RoundedCornerShape(999.dp),
-              color = palette.subtleSurface,
-              border = BorderStroke(0.5.dp, palette.hairline),
-            ) {
-              Row(
-                modifier = Modifier
-                  .clickable { selectedPluginIds = selectedPluginIds - pluginId }
-                  .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+        // Active recipient pill + selected plugin chips
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          RecipientChip(
+            target = uiState.target,
+            objective = objective,
+            commodore = commodore,
+            avatarLooks = avatarLooks,
+            korean = korean,
+            onClick = { if (!readOnly) triggerAtNonce += 1L },
+          )
+          if (selectedPluginIds.isNotEmpty()) {
+            for (pluginId in selectedPluginIds) {
+              Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = palette.subtleSurface,
+                border = BorderStroke(0.5.dp, palette.hairline),
               ) {
-                Text(
-                  text = "@${pluginDisplayName(pluginId)}",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = palette.primaryText,
-                  maxLines = 1,
-                )
-                Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = palette.mutedText)
+                Row(
+                  modifier = Modifier
+                    .clickable { selectedPluginIds = selectedPluginIds - pluginId }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Text(
+                    text = "@${pluginDisplayName(pluginId)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.primaryText,
+                    maxLines = 1,
+                  )
+                  Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = palette.mutedText)
+                }
               }
             }
           }
         }
-      }
 
-      if (!readOnly) ConversationQuoteTray(quotes, korean, editors, ::setDraftQuotes)
-      if (canAttachToTarget) {
-        AttachmentDraftStrip(state = attachmentState, strings = attachmentStrings,
-          enabled = !preparing && !uiState.isSending, onEdit = { editors.imageId = it })
-      }
+        if (!readOnly) ConversationQuoteTray(quotes, korean, editors, ::setDraftQuotes)
+        if (canAttachToTarget) {
+          AttachmentDraftStrip(state = attachmentState, strings = attachmentStrings,
+            enabled = !preparing && !uiState.isSending, onEdit = { editors.imageId = it })
+        }
 
-      val placeholder = when (val t = uiState.target) {
-        CommanderChatTarget.Commander -> if (korean) "지휘관에게 보내기 · @로 구성원 지정" else "Message the commander · @ to pick a member"
-        is CommanderChatTarget.Member -> if (korean) "${t.role}에게 보내기" else "Message ${t.role}"
-        CommanderChatTarget.Everyone -> if (korean) "모두에게 보내기" else "Message everyone"
-        is CommanderChatTarget.Commodore -> if (korean) "${t.name}에게 보내기 (이 목표 꼬리표)" else "Message ${t.name} (tagged with this objective)"
-      }
+        val placeholder = when (val t = uiState.target) {
+          CommanderChatTarget.Commander -> if (korean) "지휘관에게 보내기 · @로 구성원 지정" else "Message the commander · @ to pick a member"
+          is CommanderChatTarget.Member -> if (korean) "${t.role}에게 보내기" else "Message ${t.role}"
+          CommanderChatTarget.Everyone -> if (korean) "모두에게 보내기" else "Message everyone"
+          is CommanderChatTarget.Commodore -> if (korean) "${t.name}에게 보내기 (이 목표 꼬리표)" else "Message ${t.name} (tagged with this objective)"
+        }
 
-      // Reuse #3736 ReferenceComposer with Mongle avatars in every `@` candidate row!
-      ReferenceComposer(
-        imageInput = attachmentState.takeIf { canAttachToTarget && !preparing && !uiState.isSending },
-        document = document,
-        candidates = emptyList(),
-        onEdit = { document = it },
-        accent = accent,
-        placeholder = if (readOnly) {
-          if (korean) "보기 전용 연결에서는 보낼 수 없어요." else "Read-only connections cannot send messages."
-        } else placeholder,
-        composerLabel = if (korean) "지휘관 대화 입력창" else "Commander chat composer",
-        pickLabel = if (korean) "수신자 선택" else "Pick recipient",
-        canSend = canSend,
-        onSend = doSend,
-        onPickerVisibility = {},
-        enabled = !readOnly,
-        showAtButton = false,
-        triggerAtNonce = triggerAtNonce,
-        onDeckModeChanged = { deckMode = it },
-        atSectionsProvider = { _ ->
-          buildCommanderAtDeckSections(
-            objective = objective,
-            commodoreName = commodoreName,
-            commodore = commodore,
-            sessionsById = uiState.sessionsById,
-            avatarLooks = avatarLooks,
-            currentTarget = uiState.target,
-            installedPlugins = installedPlugins,
-            selectedPluginIds = selectedPluginIds,
-            canAttachImage = canAttachToTarget && !preparing && !uiState.isSending && attachmentState.canAddMore,
-            korean = korean,
-            onSelectTarget = { next ->
-              document = document.clearToken()
-              controller.selectTarget(next)
-            },
-            onAttachImage = {
-              document = document.clearToken()
-              launchImagePicker(ImageSource.Photos)
-            },
-            onTogglePlugin = { pluginId ->
-              document = document.clearToken()
-              selectedPluginIds = if (pluginId in selectedPluginIds) selectedPluginIds - pluginId else selectedPluginIds + pluginId
-            },
-          )
-        },
-        slashSectionsProvider = { _ ->
-          listOf(
-            ComposerDeckSection(
-              id = "commands",
-              title = if (korean) "명령" else "Commands",
-              items = listOf(
-                ComposerDeckAction(
-                  id = "cmd:compact",
-                  label = "/compact",
-                  subtitle = if (canCompact) {
-                    if (korean) "컨텍스트 압축" else "Compact context"
-                  } else {
-                    if (korean) "압축할 세션이 없어요" else "No sessions to compact"
-                  },
-                  searchText = "compact 압축 컨텍스트",
-                  disabled = !canCompact,
-                  icon = { DeckIconBadge(Icons.Outlined.Compress, 24.dp, MaterialTheme.colorScheme.primary) },
-                  onSelect = {
-                    document = document.clearToken()
-                    confirmingCompact = true
-                  },
+        // Reuse #3736 ReferenceComposer with Mongle avatars in every `@` candidate row!
+        ReferenceComposer(
+          imageInput = attachmentState.takeIf { canAttachToTarget && !preparing && !uiState.isSending },
+          document = document,
+          candidates = emptyList(),
+          onEdit = { document = it },
+          accent = accent,
+          placeholder = if (readOnly) {
+            if (korean) "보기 전용 연결에서는 보낼 수 없어요." else "Read-only connections cannot send messages."
+          } else placeholder,
+          composerLabel = if (korean) "지휘관 대화 입력창" else "Commander chat composer",
+          pickLabel = if (korean) "수신자 선택" else "Pick recipient",
+          canSend = canSend,
+          onSend = doSend,
+          onPickerVisibility = {},
+          enabled = !readOnly,
+          showAtButton = false,
+          triggerAtNonce = triggerAtNonce,
+          onDeckModeChanged = { deckMode = it },
+          atSectionsProvider = { _ ->
+            buildCommanderAtDeckSections(
+              objective = objective,
+              commodoreName = commodoreName,
+              commodore = commodore,
+              sessionsById = uiState.sessionsById,
+              avatarLooks = avatarLooks,
+              currentTarget = uiState.target,
+              installedPlugins = installedPlugins,
+              selectedPluginIds = selectedPluginIds,
+              canAttachImage = canAttachToTarget && !preparing && !uiState.isSending && attachmentState.canAddMore,
+              korean = korean,
+              onSelectTarget = { next ->
+                document = document.clearToken()
+                controller.selectTarget(next)
+              },
+              onAttachImage = {
+                document = document.clearToken()
+                launchImagePicker(ImageSource.Photos)
+              },
+              onTogglePlugin = { pluginId ->
+                document = document.clearToken()
+                selectedPluginIds = if (pluginId in selectedPluginIds) selectedPluginIds - pluginId else selectedPluginIds + pluginId
+              },
+            )
+          },
+          slashSectionsProvider = { _ ->
+            listOf(
+              ComposerDeckSection(
+                id = "commands",
+                title = if (korean) "명령" else "Commands",
+                items = listOf(
+                  ComposerDeckAction(
+                    id = "cmd:compact",
+                    label = "/compact",
+                    subtitle = if (canCompact) {
+                      if (korean) "컨텍스트 압축" else "Compact context"
+                    } else {
+                      if (korean) "압축할 세션이 없어요" else "No sessions to compact"
+                    },
+                    searchText = "compact 압축 컨텍스트",
+                    disabled = !canCompact,
+                    icon = { DeckIconBadge(Icons.Outlined.Compress, 24.dp, MaterialTheme.colorScheme.primary) },
+                    onSelect = {
+                      document = document.clearToken()
+                      confirmingCompact = true
+                    },
+                  ),
                 ),
               ),
-            ),
-          )
-        },
-        avatar = { _, _ -> },
-        tray = {},
-        leading = {
-          if (!readOnly) {
-            Box {
-              IconButton(
-                onClick = { moreMenuOpen = true },
-                enabled = !uiState.isSending && !preparing,
-                modifier = Modifier.size(40.dp),
-              ) {
-                Icon(Icons.Outlined.Add, if (korean) "더보기" else "More", Modifier.size(22.dp))
-              }
-              DropdownMenu(
-                expanded = moreMenuOpen,
-                onDismissRequest = { moreMenuOpen = false },
-                properties = PopupProperties(focusable = false),
-              ) {
-                DropdownMenuItem(
-                  text = { Text(if (korean) "수신자 선택 (@)" else "Pick recipient (@)") },
-                  leadingIcon = { Icon(Icons.Outlined.AlternateEmail, null, Modifier.size(18.dp)) },
-                  onClick = {
-                    moreMenuOpen = false
-                    triggerAtNonce += 1L
-                  },
-                )
-                if (canAttachToTarget) {
-                  ImageMenuItems(attachmentState, attachmentStrings, launchImagePicker) { moreMenuOpen = false }
+            )
+          },
+          avatar = { _, _ -> },
+          tray = {},
+          leading = {
+            if (!readOnly) {
+              Box {
+                IconButton(
+                  onClick = { moreMenuOpen = true },
+                  enabled = !uiState.isSending && !preparing,
+                  modifier = Modifier.size(40.dp),
+                ) {
+                  Icon(Icons.Outlined.Add, if (korean) "더보기" else "More", Modifier.size(22.dp))
                 }
-                PasteQuoteItem(korean, ::addQuote) { moreMenuOpen = false }
-                DropdownMenuItem(
-                  text = {
-                    Column {
-                      Text(if (korean) "컨텍스트 압축" else "Compact context")
-                      if (compactCount == 0) {
-                        Text(
-                          text = if (korean) "압축할 세션이 없어요" else "No sessions to compact",
-                          style = MaterialTheme.typography.labelSmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                DropdownMenu(
+                  expanded = moreMenuOpen,
+                  onDismissRequest = { moreMenuOpen = false },
+                  properties = PopupProperties(focusable = false),
+                ) {
+                  DropdownMenuItem(
+                    text = { Text(if (korean) "수신자 선택 (@)" else "Pick recipient (@)") },
+                    leadingIcon = { Icon(Icons.Outlined.AlternateEmail, null, Modifier.size(18.dp)) },
+                    onClick = {
+                      moreMenuOpen = false
+                      triggerAtNonce += 1L
+                    },
+                  )
+                  if (canAttachToTarget) {
+                    ImageMenuItems(attachmentState, attachmentStrings, launchImagePicker) { moreMenuOpen = false }
+                  }
+                  PasteQuoteItem(korean, ::addQuote) { moreMenuOpen = false }
+                  DropdownMenuItem(
+                    text = {
+                      Column {
+                        Text(if (korean) "컨텍스트 압축" else "Compact context")
+                        if (compactCount == 0) {
+                          Text(
+                            text = if (korean) "압축할 세션이 없어요" else "No sessions to compact",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          )
+                        }
                       }
-                    }
-                  },
-                  leadingIcon = { Icon(Icons.Outlined.Compress, null, Modifier.size(18.dp)) },
-                  enabled = canCompact,
-                  onClick = {
-                    moreMenuOpen = false
-                    confirmingCompact = true
-                  },
-                )
+                    },
+                    leadingIcon = { Icon(Icons.Outlined.Compress, null, Modifier.size(18.dp)) },
+                    enabled = canCompact,
+                    onClick = {
+                      moreMenuOpen = false
+                      confirmingCompact = true
+                    },
+                  )
+                }
               }
             }
-          }
-        },
-        trailing = {
-          Spacer(Modifier.width(4.dp))
-          IconButton(
-            onClick = doSend,
-            enabled = canSend,
-            modifier = Modifier.size(44.dp).semantics {
-              contentDescription = if (korean) "보내기" else "Send"
-            },
-          ) {
-            Box(
-              modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(accent.button.copy(alpha = if (canSend || uiState.isSending) 1f else 0.5f)),
-              contentAlignment = Alignment.Center,
+          },
+          trailing = {
+            Spacer(Modifier.width(4.dp))
+            IconButton(
+              onClick = doSend,
+              enabled = canSend,
+              modifier = Modifier.size(44.dp).semantics {
+                contentDescription = if (korean) "보내기" else "Send"
+              },
             ) {
-              if (uiState.isSending || preparing) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.icon)
-              } else {
-                Icon(
-                  Icons.Rounded.ArrowUpward,
-                  null,
-                  Modifier.size(18.dp),
-                  tint = accent.icon.copy(alpha = if (canSend) 1f else 0.5f),
-                )
+              Box(
+                modifier = Modifier
+                  .size(34.dp)
+                  .clip(CircleShape)
+                  .background(accent.button.copy(alpha = if (canSend || uiState.isSending) 1f else 0.5f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (uiState.isSending || preparing) {
+                  CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.icon)
+                } else {
+                  Icon(
+                    Icons.Rounded.ArrowUpward,
+                    null,
+                    Modifier.size(18.dp),
+                    tint = accent.icon.copy(alpha = if (canSend) 1f else 0.5f),
+                  )
+                }
               }
             }
-          }
-        },
-      )
+          },
+        )
+      }
     }
   }
 }
@@ -773,10 +777,11 @@ internal fun CommanderChatScreen(
 private fun CommanderChatLayout(
   modifier: Modifier,
   overlay: @Composable () -> Unit,
-  content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+  content: @Composable androidx.compose.foundation.layout.ColumnScope.(Dp) -> Unit,
 ) {
-  Box(modifier) {
-    Column(Modifier.fillMaxSize(), content = content)
+  BoxWithConstraints(modifier) {
+    val viewportHeight = maxHeight
+    Column(Modifier.fillMaxSize()) { content(viewportHeight) }
     overlay()
   }
 }
@@ -1081,6 +1086,7 @@ private fun CommanderChatTimelineRow(
   val palette = rememberHomePalette()
   val (agentBg, agentFg) = remember(isDark) { chatAgentBubbleColors(isDark) }
   val shape = remember(isDark) { chatBubbleShape(isDark) }
+  val clockText = remember(item.at) { formatCommanderClock(item.at) }
 
   when (item) {
     is CommanderChatTimelineItem.HumanBubble -> {
@@ -1091,19 +1097,38 @@ private fun CommanderChatTimelineRow(
           modifier = Modifier.widthIn(max = maxBubbleWidth),
           verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          val caption = buildString {
-            if (!item.byLabel.isNullOrBlank()) append("${item.byLabel} → ")
-            append("@${item.targetLabel}")
+          val caption = when {
+            !item.byLabel.isNullOrBlank() -> "${item.byLabel} → ${item.targetLabel}"
+            !item.isCommander -> if (korean) "받는 이 ${item.targetLabel}" else "To ${item.targetLabel}"
+            else -> null
           }
-          Text(
-            text = caption,
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.mutedText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+          if (caption != null || clockText.isNotEmpty()) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              if (caption != null) {
+                Text(
+                  text = caption,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = palette.mutedText,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f, fill = false),
+                )
+              }
+              if (clockText.isNotEmpty()) {
+                Text(
+                  text = clockText,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = palette.mutedText,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
           Surface(color = accentBubble, shape = shape, modifier = Modifier.quoteOnHold(
-            body, item.byLabel ?: if (korean) "나" else "You", onQuote)) {
+            body, item.byLabel ?: if (korean) "사람" else "You", onQuote)) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
               if (body.isNotBlank()) Text(body, style = MaterialTheme.typography.bodyMedium, color = accentInk)
               SentQuotes(quotes, korean)
@@ -1139,13 +1164,27 @@ private fun CommanderChatTimelineRow(
           modifier = Modifier.widthIn(max = maxBubbleWidth),
           verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-          Text(
-            text = item.speakerName,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.secondaryText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = item.speakerName,
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = palette.secondaryText,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+            if (clockText.isNotEmpty()) {
+              Text(
+                text = clockText,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.mutedText,
+                maxLines = 1,
+              )
+            }
+          }
           Surface(color = agentBg, shape = shape, modifier = Modifier.quoteOnHold(
             item.text, item.speakerName, onQuote.takeUnless { item.isStreaming })) {
             Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -1194,11 +1233,23 @@ private fun CommanderChatTimelineRow(
         modifier = Modifier.fillMaxWidth().padding(start = 34.dp),
       ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(
-            text = "${item.from} → ${item.speakerName}",
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.secondaryText,
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "${item.from} → ${item.speakerName}",
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = palette.secondaryText,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            if (clockText.isNotEmpty()) {
+              Text(clockText, style = MaterialTheme.typography.labelSmall, color = palette.mutedText, maxLines = 1)
+            }
+          }
           Text(
             text = item.text,
             style = MaterialTheme.typography.bodySmall,
@@ -1231,11 +1282,23 @@ private fun CommanderChatTimelineRow(
         modifier = Modifier.fillMaxWidth().padding(start = 34.dp),
       ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Text(
-            text = "${item.speakerName} · $outcomeLabel",
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.primary,
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "${item.speakerName} · $outcomeLabel",
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            if (clockText.isNotEmpty()) {
+              Text(clockText, style = MaterialTheme.typography.labelSmall, color = palette.mutedText, maxLines = 1)
+            }
+          }
           for (ans in item.ask.answers) {
             val line = listOf(ans.header, ans.value).filter(String::isNotBlank).joinToString(" → ")
             if (line.isNotBlank()) {
@@ -1246,6 +1309,11 @@ private fun CommanderChatTimelineRow(
       }
     }
   }
+}
+
+private fun formatCommanderClock(atMs: Long): String {
+  if (atMs <= 0L) return ""
+  return SimpleDateFormat("HH:mm", Locale.US).format(Date(atMs))
 }
 
 

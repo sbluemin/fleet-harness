@@ -48,19 +48,26 @@ internal data class AgentChatAsk(
   val isCommander: Boolean,
 )
 
+internal sealed interface AgentChatOrigin {
+  data class Human(val targetObjectiveId: String? = null, val isCopy: Boolean = false) : AgentChatOrigin
+  data class Commodore(val targetObjectiveId: String? = null) : AgentChatOrigin
+  data class ObjectiveRecord(val objectiveId: String?, val title: String?, val roster: Boolean = false) : AgentChatOrigin
+  data class Plugin(val pluginId: String, val label: String?) : AgentChatOrigin
+}
+
 internal sealed interface AgentChatEvent {
   data class TextDelta(val text: String) : AgentChatEvent
   data class Text(val text: String) : AgentChatEvent
   data class Dispatch(
     val text: String,
     val at: Long?,
-    val byLabel: String?,
+    val origin: AgentChatOrigin = AgentChatOrigin.Human(),
     val attachmentCount: Int = 0,
   ) : AgentChatEvent
   data class TurnInject(
     val text: String,
     val at: Long?,
-    val byLabel: String?,
+    val origin: AgentChatOrigin = AgentChatOrigin.Human(),
     val attachmentCount: Int = 0,
   ) : AgentChatEvent
   data class Tool(val id: String?, val name: String, val detail: String) : AgentChatEvent
@@ -174,13 +181,13 @@ internal object CommanderChatProtocol {
       "dispatch" -> AgentChatEvent.Dispatch(
         text = eventObj.optString("text", ""),
         at = (eventObj.opt("at") as? Number)?.toLong(),
-        byLabel = parseOriginLabel(eventObj.optJSONObject("by")),
+        origin = parseOrigin(eventObj.optJSONObject("by")),
         attachmentCount = eventObj.optJSONArray("attachments")?.length() ?: 0,
       )
       "turn-inject" -> AgentChatEvent.TurnInject(
         text = eventObj.optString("text", ""),
         at = (eventObj.opt("at") as? Number)?.toLong(),
-        byLabel = parseOriginLabel(eventObj.optJSONObject("by")),
+        origin = parseOrigin(eventObj.optJSONObject("by")),
         attachmentCount = eventObj.optJSONArray("attachments")?.length() ?: 0,
       )
       "tool" -> AgentChatEvent.Tool(
@@ -287,12 +294,34 @@ internal object CommanderChatProtocol {
     }
   }
 
-  private fun parseOriginLabel(by: JSONObject?): String? {
-    if (by == null) return null
+  private fun parseOrigin(by: JSONObject?): AgentChatOrigin {
+    if (by == null) return AgentChatOrigin.Human()
     return when (by.optString("kind")) {
-      "objectiveRecord" -> by.optStringNonBlank("title") ?: by.optStringNonBlank("objectiveId")
-      "plugin" -> by.optStringNonBlank("label") ?: by.optStringNonBlank("pluginId")
-      else -> null
+      "objectiveRecord" -> AgentChatOrigin.ObjectiveRecord(
+        objectiveId = by.optStringNonBlank("objectiveId"),
+        title = by.optStringNonBlank("title"),
+        roster = by.optBoolean("roster", false),
+      )
+      "plugin" -> {
+        val human = by.optJSONObject("humanInput")
+        if (human != null) {
+          val targetId = human.optStringNonBlank("targetObjectiveId")
+          if (human.optStringNonBlank("author") == "commodore") {
+            AgentChatOrigin.Commodore(targetObjectiveId = targetId)
+          } else {
+            AgentChatOrigin.Human(
+              targetObjectiveId = targetId,
+              isCopy = human.optBoolean("copy", false),
+            )
+          }
+        } else {
+          AgentChatOrigin.Plugin(
+            pluginId = by.optString("pluginId", "").trim(),
+            label = by.optStringNonBlank("label"),
+          )
+        }
+      }
+      else -> AgentChatOrigin.Human()
     }
   }
 
