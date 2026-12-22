@@ -312,7 +312,6 @@ export function AdmiralStage({
   const tideCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const composerBoxRef = useRef<HTMLDivElement | null>(null);
-  const dockBoxRef = useRef<HTMLDivElement | null>(null);
   const shipCardRef = useRef<HTMLElement | null>(null);
   const ringRef = useRef<AdmiralComposerRingHandle | null>(null);
   const sailBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -329,7 +328,6 @@ export function AdmiralStage({
   const [closePlanArmed, setClosePlanArmed] = useState(false);
   const [launchRejectedTick, setLaunchRejectedTick] = useState(0);
   const [narrowSpeakerKey, setNarrowSpeakerKey] = useState<string | null>(null);
-  const [dockHeight, setDockHeight] = useState(140);
   const [lampsLit, setLampsLit] = useState(skipEntry ? 5 : 0);
   const [headline, setHeadline] = useState<{ big: string; sub: string; hits?: boolean } | null>(null);
   const [cutIns, setCutIns] = useState<readonly CutInStrip[]>([]);
@@ -451,21 +449,6 @@ export function AdmiralStage({
       shipCardRef.current?.focus({ preventScroll: true });
     }
   }, [selectedShipId]);
-
-  // 하단 독 높이(답 단추·첨부 포함)를 측정해 좁은 폭 말풍선이 독에 가리지 않게 띄운다.
-  useEffect(() => {
-    const el = dockBoxRef.current;
-    if (!el) return;
-    const sync = () => {
-      const h = el.offsetHeight;
-      if (h > 0) setDockHeight(h);
-    };
-    sync();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(sync);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [phase, plan.proposal?.id, plan.ships.length]);
 
   useEffect(() => {
     if (!journalOpen) setClosePlanArmed(false);
@@ -1565,15 +1548,11 @@ export function AdmiralStage({
   const maxWave = Math.max(1, ...plan.ships.map((s) => s.wave));
   const waveCount = layout.berths.size;
 
-  const bubbleBaseBottom = Math.max(14, geom.height - geom.feet + 14);
   const twoMates = resolvedMateBubbles.length > 1;
-  const maxMateStackHeight = Math.max(92, Math.round(geom.feet - geom.qy - 26));
-  const starBubbleLeft = geom.narrow ? 98 : Math.round(geom.homeX + 90 * geom.starK);
-  const mateBubbleRight = geom.narrow ? 82 : twoMates ? 270 : 168;
+  const starBubbleLeft = Math.round(geom.homeX + 90 * geom.starK);
+  const mateBubbleRight = twoMates ? 270 : 168;
   const bubbleCenterGap = twoMates ? 36 : 56;
-  const bubbleWidth = geom.narrow
-    ? Math.max(200, geom.width - 24)
-    : Math.min(372, Math.max(200, Math.floor((geom.width - starBubbleLeft - mateBubbleRight - bubbleCenterGap) / 2)));
+  const bubbleWidth = Math.min(372, Math.floor((geom.width - starBubbleLeft - mateBubbleRight - bubbleCenterGap) / 2));
 
   const ringProgress = phase === "entering" ? 0 : computeStageMomentum(plan, talkCount);
   const ringWorking = Boolean(waiting || admiralSpeech?.streaming);
@@ -1847,19 +1826,14 @@ export function AdmiralStage({
 
       {/* 말풍선 (제독·기다림·사령관 의견) — 제독이 입장 행진을 마치고 자리에 선 뒤(talk)에만 띄운다 */}
       {phase === "talk" ? (
-      <div className={`admiral-stage-talk${geom.narrow ? " is-narrow" : ""}`} aria-live="polite">
+      <div
+        className={`admiral-stage-talk${geom.narrow ? " is-narrow" : ""}`}
+        style={{ "--admiral-stage-quay-y": `${geom.qy}px` } as CSSProperties}
+        aria-live="polite"
+      >
         {geom.narrow ? (
-          narrowSpeakers.length > 0 ? (() => {
-            const narrowTrayBottom = Math.max(dockHeight + 8, 80);
-            const narrowTrayMaxHeight = Math.max(116, Math.round(geom.height - narrowTrayBottom - (geom.feet + 6)));
-            return (
-            <div
-              className="admiral-stage-narrow-tray"
-              style={{
-                bottom: `${narrowTrayBottom}px`,
-                "--admiral-stage-narrow-max-h": `${narrowTrayMaxHeight}px`,
-              } as CSSProperties}
-            >
+          narrowSpeakers.length > 0 ? (
+            <div className="admiral-stage-narrow-tray">
               {narrowSpeakers.length > 1 ? (
                 <div className="admiral-stage-narrow-tabs" role="tablist" aria-label={stageText(language, "stageAria")}>
                   {narrowSpeakers.map((sp) => (
@@ -1945,8 +1919,7 @@ export function AdmiralStage({
                 );
               })()}
             </div>
-            );
-          })() : null
+          ) : null
         ) : (
         <>
         {hasStarCard ? (
@@ -1955,7 +1928,6 @@ export function AdmiralStage({
             style={{
               "--admiral-stage-bw": `${bubbleWidth}px`,
               left: `${starBubbleLeft}px`,
-              bottom: `${bubbleBaseBottom}px`,
             } as CSSProperties}
           >
             <h2>{stageText(language, "admiralName")}</h2>
@@ -2002,9 +1974,7 @@ export function AdmiralStage({
             className={`admiral-stage-mate-stack${twoMates ? " is-two" : ""}`}
             style={{
               "--admiral-stage-bw": `${bubbleWidth}px`,
-              "--admiral-stage-mate-max-h": `${maxMateStackHeight}px`,
               right: `${mateBubbleRight}px`,
-              bottom: `${bubbleBaseBottom}px`,
             } as CSSProperties}
           >
             {resolvedMateBubbles.map((b, idx) => {
@@ -2050,8 +2020,6 @@ export function AdmiralStage({
           aria-label={selectedShip.goal}
           style={{
             left: `${clamp((layout.spots.get(selectedShip.id)?.x ?? geom.width / 2) + ((layout.spots.get(selectedShip.id)?.x ?? 0) > geom.width / 2 ? -466 : 130), 12, Math.max(12, geom.width - 348))}px`,
-            top: `${clamp((layout.spots.get(selectedShip.id)?.y ?? 260) - 180, 64, Math.max(64, geom.floor - 340))}px`,
-            maxHeight: `${Math.max(240, geom.height - 96)}px`,
           }}
         >
           <div className="admiral-stage-card-head">
@@ -2391,7 +2359,7 @@ export function AdmiralStage({
       <canvas ref={fxCanvasRef} className="admiral-stage-fx" aria-hidden="true" />
 
       {/* 하단 독: 방금 한 말 + 빠른 답 + 입력창 슬롯 + 개시 단추 */}
-      <div ref={dockBoxRef} className="admiral-stage-dock">
+      <div className="admiral-stage-dock">
         {lastUserText ? (
           <p className={`admiral-stage-mine${resolvedMateBubbles.length > 0 ? " is-centered" : ""}`}><span>{lastUserText}</span></p>
         ) : null}
