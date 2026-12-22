@@ -8,23 +8,29 @@ import { createServerBucket, getActiveServer, requestServer } from "../runtime/s
 import type { ServerStore } from "../runtime/server-store.js";
 import type { ObjectiveRecord } from "./types.js";
 
+import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
+import { formatAdmiralAttentionReason, getAdmiralT } from "../../../../features/admiral/client/i18n.js";
 import {
   AdmiralNavigationContext,
   type AdmiralNavigationOverrides,
 } from "../../../../features/admiral/client/admiral-nav-context.js";
+import { useAdmiralOpenUIPort } from "../../../../features/admiral/client/openui-ports.js";
 import {
   ADMIRAL_SURFACE_ID,
   acknowledgeAdmiral,
   answerAdmiralAsk,
   focusAdmiralAsk,
   loadAdmiralState,
+  loadAdmiralTranscript,
   openAdmiralConversation,
   readAdmiralSnapshot,
   sendAdmiralMessage,
   useAdmiralExperimentEnabled,
   useAdmiralSnapshot,
+  type AdmiralLiveStream,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionFailureWord, actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
@@ -171,8 +177,9 @@ import {
   type WorldMetricsResponse,
   type WorldTheaterMetrics,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
-import type {
-  WorldActorConversationState,
+import {
+  WORLD_ADMIRAL_ACTOR_ID,
+  type WorldActorConversationState,
   WorldActorSpec,
   WorldAdmiralDelegatedAskSummary,
   WorldAdmiralDelegationBeamSignal,
@@ -791,6 +798,149 @@ export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): 
   return bucket.inFlight;
 }
 
+const RAW_ERROR_CODE_RE = /^[a-z][a-z0-9_-]*$/;
+
+/**
+ * 내부 오류 코드(`agent_signed_out`·`admiral_turn_failed`·#3713 위임 실패 코드 등)를
+ * 콘솔·제독의 기존 안내 문구로 변환한다. 이미 읽을 수 있는 문장은 그대로 둔다.
+ */
+export function formatWorldErrorReason(
+  code: string | null | undefined,
+  detail?: string | null | undefined,
+  localeOverride?: ConsoleLocale,
+): string | null {
+  const locale = localeOverride ?? activeLocale();
+  const ct = getCommodoreT(locale);
+  const rawCode = code?.trim() || undefined;
+  const rawDetail = detail?.trim() || undefined;
+  if (!rawCode && !rawDetail) return null;
+
+  const translateSingle = (token: string): string | null => {
+    const admiralFormatted = formatAdmiralAttentionReason(token, locale);
+    if (admiralFormatted && admiralFormatted !== token) return admiralFormatted;
+    if (!RAW_ERROR_CODE_RE.test(token)) return token;
+    return null;
+  };
+
+  if (rawCode === "admiral_turn_failed" || rawCode === "turn_failed") {
+    if (rawDetail && rawDetail !== rawCode) {
+      const formattedDetail = translateSingle(rawDetail);
+      if (formattedDetail) return formattedDetail;
+    }
+    return formatAdmiralAttentionReason(rawCode, locale) ?? failureWord(ct, rawCode, rawDetail);
+  }
+
+  if (rawCode) {
+    const formattedCode = translateSingle(rawCode);
+    if (formattedCode) return formattedCode;
+  }
+  if (rawDetail) {
+    const formattedDetail = translateSingle(rawDetail);
+    if (formattedDetail) return formattedDetail;
+  }
+  return failureWord(ct, rawCode, rawDetail);
+}
+
+function projectAdmiralEntries(
+  entries: readonly AdmiralTranscriptEntry[],
+  live: AdmiralLiveStream,
+  actorTone: IdentityTone,
+  locale: ConsoleLocale,
+): readonly WorldChatFeedEntry[] {
+  const wt = getWorldT(locale);
+  const at = getAdmiralT(locale);
+  const isEn = locale === "en";
+  const admiralLabel = wt("theWorld.admiral.chipLabel");
+  const baseActor = {
+    actorId: WORLD_ADMIRAL_ACTOR_ID,
+    actorName: admiralLabel,
+    actorRole: "commodore" as const,
+    actorTone,
+  };
+  const openUIOrigin = { kind: "admiral" as const, id: ADMIRAL_SURFACE_ID };
+  const out: WorldChatFeedEntry[] = [];
+
+  for (const entry of entries) {
+    switch (entry.kind) {
+      case "message": {
+        const trimmed = entry.text.trim();
+        if (!trimmed) break;
+        out.push({
+          id: `admiral:seq:${entry.seq}`,
+          at: entry.at,
+          channel: "chat",
+          kind: "player",
+          ...baseActor,
+          targetName: admiralLabel,
+          text: trimmed,
+        });
+        break;
+      }
+      case "text": {
+        if (entry.reportDelegationIds?.length) break;
+        const trimmed = entry.text.trim();
+        if (!trimmed) break;
+        out.push({
+          id: `admiral:seq:${entry.seq}`,
+          at: entry.at,
+          channel: "chat",
+          kind: "speech",
+          openUIOrigin,
+          ...baseActor,
+          text: trimmed,
+        });
+        break;
+      }
+      case "result": {
+        if (entry.outcome === "error") {
+          const text = formatWorldErrorReason(entry.error, entry.detail, locale)
+            ?? at("admiral.conversation.errorPrefix");
+          out.push({
+            id: `admiral:seq:${entry.seq}`,
+            at: entry.at,
+            channel: "chat",
+            kind: "system-error",
+            ...baseActor,
+            badge: isEn ? "Turn Error" : "턴 오류",
+            text,
+            failed: true,
+          });
+        } else if (entry.outcome === "cancelled") {
+          out.push({
+            id: `admiral:seq:${entry.seq}`,
+            at: entry.at,
+            channel: "chat",
+            kind: "system-info",
+            ...baseActor,
+            badge: isEn ? "Stopped" : "중지됨",
+            text: at("admiral.conversation.turnCancelled"),
+          });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  const liveText = !live.reportDelegationIds?.length ? live.text.trim() : "";
+  if (liveText) {
+    const lastAt = entries.at(-1)?.at ?? Date.now();
+    out.push({
+      id: "admiral:live:text",
+      at: Math.max(Date.now(), lastAt + 1),
+      channel: "chat",
+      kind: "speech",
+      openUIOrigin,
+      ...baseActor,
+      text: liveText,
+      streaming: true,
+    });
+  }
+
+  return out;
+}
+
 interface CommodoreFeedCacheEntry {
   readonly actor: WorldActorSpec;
   readonly entries: readonly CommodoreTranscriptEntry[];
@@ -806,10 +956,35 @@ interface GroupFeedCacheEntry {
   readonly projected: readonly WorldChatFeedEntry[];
 }
 
+interface AdmiralFeedCacheEntry {
+  readonly entries: readonly AdmiralTranscriptEntry[];
+  readonly live: AdmiralLiveStream;
+  readonly tone: IdentityTone;
+  readonly locale: ConsoleLocale;
+  readonly projected: readonly WorldChatFeedEntry[];
+}
+
 export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly WorldChatFeedEntry[] {
   const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const commodoreRev = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
+  const admiralEnabled = useAdmiralExperimentEnabled();
+  const admiralSnap = useAdmiralSnapshot();
   const locale = activeLocale();
+
+  const attemptedAdmiralTranscriptEpochRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!admiralEnabled || !admiralSnap.installed) {
+      attemptedAdmiralTranscriptEpochRef.current = null;
+      return;
+    }
+    if (admiralSnap.transcriptLoaded) {
+      attemptedAdmiralTranscriptEpochRef.current = admiralSnap.connectionEpoch;
+      return;
+    }
+    if (attemptedAdmiralTranscriptEpochRef.current === admiralSnap.connectionEpoch) return;
+    attemptedAdmiralTranscriptEpochRef.current = admiralSnap.connectionEpoch;
+    void loadAdmiralTranscript();
+  }, [admiralEnabled, admiralSnap.connectionEpoch, admiralSnap.installed, admiralSnap.transcriptLoaded]);
 
   const rootIds = useMemo(() => {
     const ids = new Set<string>();
@@ -823,10 +998,15 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
   const prevServerKeyRef = useRef(activeServerKey);
   const commodoreCacheRef = useRef<Map<string, CommodoreFeedCacheEntry>>(new Map());
   const groupCacheRef = useRef<Map<string, GroupFeedCacheEntry>>(new Map());
+  const admiralCacheRef = useRef<AdmiralFeedCacheEntry | null>(null);
   const lastFeedRef = useRef<{
     readonly actors: readonly WorldActorSpec[];
     readonly locale: ConsoleLocale;
     readonly groupTimelines: typeof groupTimelines;
+    readonly admiralEnabled: boolean;
+    readonly admiralTranscript: readonly AdmiralTranscriptEntry[];
+    readonly admiralLive: AdmiralLiveStream;
+    readonly admiralTone: IdentityTone;
     readonly signatures: readonly (readonly [string, readonly CommodoreTranscriptEntry[], readonly CommodoreLiveEvent[]])[];
     readonly result: readonly WorldChatFeedEntry[];
   } | null>(null);
@@ -834,6 +1014,7 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
     prevServerKeyRef.current = activeServerKey;
     commodoreCacheRef.current.clear();
     groupCacheRef.current.clear();
+    admiralCacheRef.current = null;
     lastFeedRef.current = null;
   }
 
@@ -846,12 +1027,19 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
       nextSignatures.push([actor.commodoreId, snap.entries, snap.live]);
     }
 
+    const admiralTone = admiralSnap.style.tone;
     const prevFeed = lastFeedRef.current;
     if (
       prevFeed
       && prevFeed.actors === actors
       && prevFeed.locale === locale
       && prevFeed.groupTimelines === groupTimelines
+      && prevFeed.admiralEnabled === admiralEnabled
+      && (!admiralEnabled || (
+        prevFeed.admiralTranscript === admiralSnap.transcript
+        && prevFeed.admiralLive === admiralSnap.live
+        && prevFeed.admiralTone === admiralTone
+      ))
       && prevFeed.signatures.length === nextSignatures.length
       && prevFeed.signatures.every((sig, idx) => {
         const cur = nextSignatures[idx]!;
@@ -930,18 +1118,48 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
       if (!activeRootIds.has(key)) grpCache.delete(key);
     }
 
+    if (admiralEnabled) {
+      const cached = admiralCacheRef.current;
+      if (
+        cached
+        && cached.entries === admiralSnap.transcript
+        && cached.live === admiralSnap.live
+        && cached.tone === admiralTone
+        && cached.locale === locale
+      ) {
+        combined.push(...cached.projected);
+      } else {
+        const recent = admiralSnap.transcript.slice(-45);
+        const projected = projectAdmiralEntries(recent, admiralSnap.live, admiralTone, locale);
+        admiralCacheRef.current = {
+          entries: admiralSnap.transcript,
+          live: admiralSnap.live,
+          tone: admiralTone,
+          locale,
+          projected,
+        };
+        combined.push(...projected);
+      }
+    } else {
+      admiralCacheRef.current = null;
+    }
+
     combined.sort((a, b) => a.at - b.at);
     const result = combined.length > MAX_GLOBAL_FEED ? combined.slice(-MAX_GLOBAL_FEED) : combined;
     lastFeedRef.current = {
       actors,
       locale,
       groupTimelines,
+      admiralEnabled,
+      admiralTranscript: admiralSnap.transcript,
+      admiralLive: admiralSnap.live,
+      admiralTone,
       signatures: nextSignatures,
       result,
     };
     return result;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- commodoreRev가 readCommodore() 스냅샷 변화를 알린다.
-  }, [actors, commodoreRev, groupTimelines, locale]);
+  }, [actors, admiralEnabled, admiralSnap.live, admiralSnap.style.tone, admiralSnap.transcript, commodoreRev, groupTimelines, locale]);
 }
 
 type OriginBoundaryProps = { readonly id: string; readonly language: ConsoleLocale; readonly children: ReactNode };
@@ -970,13 +1188,22 @@ function ObjectiveFeedBoundary({ id, ...props }: OriginBoundaryProps) {
   return <WorldLinkBoundary {...props} port={port} />;
 }
 
+function AdmiralFeedBoundary({ id: _id, language, children }: OriginBoundaryProps) {
+  const port = useAdmiralOpenUIPort(language, null);
+  return <WorldLinkBoundary language={language} port={port}>{children}</WorldLinkBoundary>;
+}
+
 /** 혼합 피드는 읽기 전용이다. 열기 포트는 현재 선택이 아니라 원본 대화에서 얻는다. */
 export function renderChatMarkdown(entry: WorldChatFeedEntry, language: ConsoleLocale): ReactNode {
   const origin = entry.openUIOrigin;
   const body = <StreamedMarkdown text={entry.text} streaming={!!entry.streaming} preserveStreamingDom language={language}
     className="markdown-body the-world-chat-md" siteLinks={entry.kind !== "player"} openui={!!origin} />;
   if (!origin || !/openui/i.test(entry.text)) return body;
-  const Boundary = origin.kind === "commodore" ? CommodoreFeedBoundary : ObjectiveFeedBoundary;
+  const Boundary = origin.kind === "commodore"
+    ? CommodoreFeedBoundary
+    : origin.kind === "admiral"
+      ? AdmiralFeedBoundary
+      : ObjectiveFeedBoundary;
   return <Boundary id={origin.id} language={language}>{body}</Boundary>;
 }
 
@@ -2296,11 +2523,14 @@ export async function sendMessageToAdmiralInWorld(text: string): Promise<{ reado
   const trimmed = text.trim();
   if (!trimmed) return { ok: false, error: "empty" };
   try {
-    const ok = await sendAdmiralMessage(trimmed, activeLocale());
+    const locale = activeLocale();
+    const ok = await sendAdmiralMessage(trimmed, locale);
     if (ok) return { ok: true };
-    return { ok: false, error: readAdmiralSnapshot().error ?? "send_failed" };
+    const rawError = readAdmiralSnapshot().error ?? "send_failed";
+    return { ok: false, error: formatWorldErrorReason(rawError, undefined, locale) ?? rawError };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    const rawError = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: formatWorldErrorReason(rawError) ?? rawError };
   }
 }
 

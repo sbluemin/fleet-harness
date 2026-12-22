@@ -356,6 +356,11 @@ export interface TheWorldBridgeDeps {
   readonly acknowledgeAdmiral?: (() => Promise<void>) | undefined;
   /** 콘솔 기본 제독 탭으로 전환. */
   readonly openAdmiralInConsole?: (() => void) | undefined;
+  /** 내부 오류 코드(`agent_signed_out`·`admiral_turn_failed` 등)를 콘솔 기존 안내 문구로 변환한다. */
+  readonly formatErrorReason?: ((
+    code: string | null | undefined,
+    detail?: string | null | undefined,
+  ) => string | null) | undefined;
 }
 
 export interface TheWorldBootstrapDeps extends TheWorldCoreDeps {

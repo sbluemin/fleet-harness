@@ -607,7 +607,8 @@ export function buildWorldSnapshot(
     const view = snap.view;
     const run = view?.run ?? row.run;
     const delegatedAsksCount = admiralOpenAsksByCommodoreId[row.commodoreId] ?? 0;
-    const openAsksCount = snap.asks.length + delegatedAsksCount;
+    // 제독 위임 질문은 이미 사령관 열린 질문(snap.asks)에 포함되므로 합산 대신 최댓값으로 중복 집계를 막는다.
+    const openAsksCount = Math.max(snap.asks.length, delegatedAsksCount);
     const commodoreAllClusters = allClusters.filter((cluster) => cluster.commodoreId === row.commodoreId);
     const commodoreClusters = commodoreAllClusters.filter((cluster) => cluster.row?.glyph !== "done");
     const trophyRollup = trophyRollups[row.commodoreId];

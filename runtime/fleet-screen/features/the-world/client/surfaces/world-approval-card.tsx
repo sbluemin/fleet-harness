@@ -317,10 +317,12 @@ const WorldAdmiralDelegatedAskBlock = memo(function WorldAdmiralDelegatedAskBloc
   ask,
   deps,
   onOpenAdmiralAsk,
+  headerExtra,
 }: {
   readonly ask: WorldAdmiralDelegatedAskSummary;
   readonly deps: Pick<TheWorldClientDeps, "commodore" | "answerAdmiralDelegatedAsk">;
   readonly onOpenAdmiralAsk?: ((delegationId: string, askId: string) => void) | undefined;
+  readonly headerExtra?: ReactNode;
 }) {
   const t = getWorldT(deps.commodore.language());
   const [busy, setBusy] = useState(false);
@@ -354,18 +356,23 @@ const WorldAdmiralDelegatedAskBlock = memo(function WorldAdmiralDelegatedAskBloc
           </span>
           <span className="the-world-approval-subject">{ask.commodoreName}</span>
         </div>
-        {onOpenAdmiralAsk ? (
-          <button
-            type="button"
-            className="the-world-approval-link-btn"
-            data-testid="world-approval-admiral-open"
-            onClick={() => {
-              playDistrictSelect();
-              onOpenAdmiralAsk(ask.delegationId, ask.askId);
-            }}
-          >
-            <span>{t("theWorld.admiral.askOpenInCommandRoom")}</span>
-          </button>
+        {(onOpenAdmiralAsk || headerExtra) ? (
+          <div className="the-world-approval-card-header-right">
+            {onOpenAdmiralAsk ? (
+              <button
+                type="button"
+                className="the-world-approval-link-btn"
+                data-testid="world-approval-admiral-open"
+                onClick={() => {
+                  playDistrictSelect();
+                  onOpenAdmiralAsk(ask.delegationId, ask.askId);
+                }}
+              >
+                <span>{t("theWorld.admiral.askOpenInCommandRoom")}</span>
+              </button>
+            ) : null}
+            {headerExtra}
+          </div>
         ) : null}
       </div>
       <p className="the-world-approval-lead">{ask.question || ask.title}</p>
@@ -375,7 +382,7 @@ const WorldAdmiralDelegatedAskBlock = memo(function WorldAdmiralDelegatedAskBloc
             <button
               key={`${ask.askId}:${option}`}
               type="button"
-              className={`the-world-approval-btn${idx === 0 ? " is-allow" : " is-deny"}`}
+              className={`the-world-approval-btn${idx === 0 ? " is-allow" : ""}`}
               data-testid={`world-approval-admiral-opt-${idx}`}
               disabled={busy}
               onClick={() => handleQuickOption(option)}
@@ -427,6 +434,23 @@ export const WorldApprovalCard = memo(function WorldApprovalCard({
 
   if (!current && !firstAdmiralAsk) return null;
 
+  const collapseButton = onCollapse ? (
+    <button
+      type="button"
+      className="the-world-approval-collapse-btn"
+      data-testid="world-approval-collapse"
+      aria-label={t("theWorld.approval.collapseAria")}
+      title={t("theWorld.approval.collapseTitle")}
+      onMouseEnter={() => playDistrictHover()}
+      onClick={() => {
+        playDistrictSelect();
+        onCollapse();
+      }}
+    >
+      <span aria-hidden="true">−</span>
+    </button>
+  ) : null;
+
   if (!current && firstAdmiralAsk) {
     return (
       <section
@@ -442,6 +466,7 @@ export const WorldApprovalCard = memo(function WorldApprovalCard({
             ask={firstAdmiralAsk}
             deps={deps}
             onOpenAdmiralAsk={onOpenAdmiralAsk}
+            headerExtra={collapseButton}
           />
         </div>
       </section>
@@ -458,7 +483,7 @@ export const WorldApprovalCard = memo(function WorldApprovalCard({
     if (nextItem) setSelectedId(nextItem.id);
   };
 
-  const headerExtra = (hasMultiple || onCollapse) ? (
+  const headerExtra = (hasMultiple || collapseButton) ? (
     <>
       {hasMultiple ? (
         <>
@@ -502,22 +527,7 @@ export const WorldApprovalCard = memo(function WorldApprovalCard({
           </button>
         </>
       ) : null}
-      {onCollapse ? (
-        <button
-          type="button"
-          className="the-world-approval-collapse-btn"
-          data-testid="world-approval-collapse"
-          aria-label={t("theWorld.approval.collapseAria")}
-          title={t("theWorld.approval.collapseTitle")}
-          onMouseEnter={() => playDistrictHover()}
-          onClick={() => {
-            playDistrictSelect();
-            onCollapse();
-          }}
-        >
-          <span aria-hidden="true">−</span>
-        </button>
-      ) : null}
+      {collapseButton}
     </>
   ) : null;
 

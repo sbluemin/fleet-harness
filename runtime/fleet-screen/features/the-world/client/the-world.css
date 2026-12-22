@@ -18716,8 +18716,18 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: var(--world-hud-ink);
 }
 
+.the-world-root .the-world-chat-notice.is-error .the-world-chat-notice-pill {
+  border-color: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 42%, var(--world-read-border-subtle));
+  background: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 12%, var(--world-read-card));
+  color: var(--world-hud-ink);
+}
+
 .the-world-root .the-world-chat-notice-badge {
   color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-notice.is-error .the-world-chat-notice-badge {
+  color: var(--world-ink-crimson, var(--coral));
 }
 
 .the-world-root .the-world-chat-notice-text,
