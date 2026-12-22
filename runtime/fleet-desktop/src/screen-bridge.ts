@@ -501,9 +501,10 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
           if (target?.windowId === undefined || registration.windowId !== target.windowId) continue;
         }
 
-        const frame = contents.mainFrame;
-        if (!frame || !isAllowedDesktopDocumentUrl(frame.url, registration.role)) continue;
         try {
+          // 화면 프로세스가 죽은 창은 주소를 읽기만 해도 예외를 낸다.
+          const frame = contents.mainFrame;
+          if (!frame || !isAllowedDesktopDocumentUrl(frame.url, registration.role)) continue;
           frame.send(BRIDGE_EVENT_CHANNEL, { topic, payload });
         } catch {
           // 프레임이 닫히는 중이면 무시한다.

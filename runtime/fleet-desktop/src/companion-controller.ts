@@ -1253,6 +1253,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         }
       });
 
+      // 화면이 죽은 창을 숨겨 두면 다음에도 빈 채로 열린다. 없애고 다음에 새로 만든다.
+      created.webContents.on("render-process-gone", () => {
+        if (chatWindow !== created) return;
+        const wasOpen = chatOpen;
+        resetChatSelection();
+        destroyChatWindow();
+        if (!wasOpen || quitting || disposed) return;
+        emitChatTargetChanged();
+        emitStateChanged();
+      });
+
       created.once("closed", () => {
         if (chatWindow === created) {
           chatWindow = null;

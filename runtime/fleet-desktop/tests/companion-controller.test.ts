@@ -1489,6 +1489,15 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.setEnabled(false);
     expect(chats[0]!.win.isDestroyed()).toBe(true);
 
+    // 화면이 죽은 채팅 창은 남기지 않고 다음에 새로 만든다.
+    controller.setEnabled(true);
+    controller.enter();
+    controller.openChat({ connectionId: "home-1" });
+    chats[1]!.webContents.emit("render-process-gone");
+    expect(controller.getState().chatOpen).toBe(false);
+    controller.openChat({ connectionId: "home-1" });
+    expect(chats).toHaveLength(3);
+
     // P3 Korean tray menu labels.
     const koTrayTemplates: unknown[] = [];
     configureTray(
