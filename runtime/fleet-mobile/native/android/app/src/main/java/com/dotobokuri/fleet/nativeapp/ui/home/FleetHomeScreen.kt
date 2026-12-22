@@ -1426,9 +1426,6 @@ private fun HomeConversationPane(
   val pageColor = chatPageColor(LocalFleetDarkTheme.current)
   val density = LocalDensity.current
   var headerHeightPx by remember { mutableIntStateOf(0) }
-  // Clear transcript rows at the same height list rows clear under the Home top bar.
-  val listFadeDepth = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
-    homeFloatingTopBarHeight(density.fontScale)
   Box(modifier = modifier.fillMaxSize().background(pageColor)) {
     val ownerRequest = remember(profileSession, commodore.id) { mutableStateOf<OwnerConversationRequest?>(null) }
     CompositionLocalProvider(
@@ -1453,7 +1450,7 @@ private fun HomeConversationPane(
       modifier = Modifier
         .align(Alignment.TopCenter)
         .onSizeChanged { headerHeightPx = it.height }
-        .listMatchedTopFade(pageColor, listFadeDepth),
+        .chatTopFade(pageColor),
     )
   }
 }
