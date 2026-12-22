@@ -7206,12 +7206,54 @@ export class BrowserService {
         pt = { x: Math.round(vx), y: Math.round(vy) };
       }
       const fire = () => { el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); };
-      if (tag === 'select') { const opt = Array.from(el.options).find(o => o.value === String(v) || o.text === String(v)); if (!opt) return { status: 'option not found', ...pt }; el.value = opt.value; fire(); return { status: 'selected ' + opt.text, ...pt }; }
+      if (tag === 'select') {
+        const options = Array.from(el.options);
+        const opt = options.find(o => o.value === String(v) || o.text === String(v));
+        if (!opt) {
+          const preview = [];
+          let totalChars = 0;
+          for (const o of options.slice(0, 20)) {
+            const label = String(o.text || '').trim().slice(0, 60);
+            const val = String(o.value ?? '').slice(0, 60);
+            const entry = label && val && label !== val ? JSON.stringify(label) + ' (value=' + JSON.stringify(val) + ')' : JSON.stringify(label || val);
+            if (preview.length > 0 && totalChars + entry.length > 400) break;
+            preview.push(entry);
+            totalChars += entry.length;
+          }
+          const omitted = options.length - preview.length;
+          const avail = options.length
+            ? ' Available options: ' + preview.join(', ') + (omitted > 0 ? ', ... (+' + omitted + ' more)' : '') + '.'
+            : ' Select has no options.';
+          return { status: 'option not found: ' + JSON.stringify(String(v)) + '.' + avail, invalid: true, ...pt };
+        }
+        el.value = opt.value; fire(); return { status: 'selected ' + opt.text, ...pt };
+      }
       if (tag === 'input' && el.type === 'file') { return { status: 'file input cannot be set with form_input; use act(action: "upload")', invalid: true, ...pt }; }
       if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) { const next = typeof v === 'boolean' ? v : String(v) === 'true'; if (el.checked !== next) { el.click(); } return { status: (el.checked ? 'checked' : 'unchecked'), ...pt }; }
-      if (tag === 'input' || tag === 'textarea') { const win = (el.ownerDocument && el.ownerDocument.defaultView) || window; const proto = tag === 'input' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype; const setter = Object.getOwnPropertyDescriptor(proto, 'value').set; el.focus(); setter.call(el, String(v)); fire(); return { status: 'set', ...pt }; }
+      if (tag === 'input' || tag === 'textarea') {
+        const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+        const proto = tag === 'input' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+        const wanted = String(v);
+        const inputType = tag === 'input' ? String(el.type || 'text').toLowerCase() : 'textarea';
+        el.focus();
+        setter.call(el, wanted);
+        const afterSet = String(el.value ?? '');
+        const strictTypes = new Set(['date', 'time', 'datetime-local', 'month', 'week', 'number', 'color', 'range']);
+        const normWanted = inputType === 'color' ? wanted.toLowerCase() : wanted;
+        const normAfter = inputType === 'color' ? afterSet.toLowerCase() : afterSet;
+        if ((wanted !== '' && afterSet === '') || (strictTypes.has(inputType) && normAfter !== normWanted)) {
+          return { status: 'value ' + JSON.stringify(wanted) + ' was rejected by <' + tag + (tag === 'input' ? ' type="' + inputType + '"' : '') + '> (actual value: ' + JSON.stringify(afterSet) + ')', invalid: true, ...pt };
+        }
+        fire();
+        const afterFire = String(el.value ?? '');
+        if (wanted !== '' && afterFire === '') {
+          return { status: 'value ' + JSON.stringify(wanted) + ' was cleared after input on <' + tag + (tag === 'input' ? ' type="' + inputType + '"' : '') + '>', invalid: true, ...pt };
+        }
+        return { status: 'set', ...pt };
+      }
       if (el.isContentEditable) { el.focus(); el.textContent = String(v); fire(); return { status: 'set', ...pt }; }
-      return { status: 'element is not a form control', ...pt };
+      return { status: 'element is not a form control', invalid: true, ...pt };
     }` }, tab.sessionId);
     } finally {
       void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
@@ -7886,12 +7928,10 @@ const matchingRowsForCells = (wanted) => {
   return matched;
 };`;
 
-/** ref 클릭 직전 — 가운데 점이 자신(또는 자손)인지, disabled 인지. 동일 출처 iframe 안의 요소는 최상위 뷰포트 좌표로 변환하고 프레임 가림도 함께 검사한다. */
+/** ref 클릭 직전 — getClientRects() 유효 사각형 중심과 연결된 <label>을 순차 탐색해 가려지지 않은 점을 찾는다. 동일 출처 iframe 안의 요소는 최상위 뷰포트 좌표로 변환하고 프레임 가림도 함께 검사한다. */
 const HIT_TEST_FUNCTION = `function () {
   const el = this.nodeType === 3 ? this.parentElement : this;
   if (!el || !el.getBoundingClientRect) return { ok: false, reason: 'not_visible', x: 0, y: 0, disabled: false, hit: null };
-  const r = el.getBoundingClientRect();
-  if (r.width < 1 || r.height < 1) return { ok: false, reason: 'not_visible', x: 0, y: 0, disabled: false, hit: null };
   const desc = (node) => {
     if (!node || !node.tagName) return null;
     const id = node.id || null;
@@ -7902,53 +7942,116 @@ const HIT_TEST_FUNCTION = `function () {
     return { tag: node.tagName.toLowerCase(), id, text, disabled, selector };
   };
   const disabled = !!(el.disabled || el.getAttribute?.('aria-disabled') === 'true' || el.closest?.('[disabled], [aria-disabled="true"]'));
-  const localX = r.left + r.width / 2, localY = r.top + r.height / 2;
-  const doc = el.ownerDocument || document;
-  let top = doc.elementFromPoint(localX, localY);
-  // 바깥 문서의 가림 판정을 보존하며 대상의 shadow root 경로만 따라간다(닫힌 root 포함).
-  const roots = [];
-  for (let root = el.getRootNode(); root && root.host; root = root.host.getRootNode()) roots.unshift(root);
-  for (const root of roots) {
-    if (top !== root.host) break;
-    top = root.elementFromPoint(localX, localY);
-  }
-  let x = localX, y = localY;
-  let curWin = doc.defaultView || window;
-  while (curWin && curWin !== window.top) {
-    let frameEl = null;
-    try { frameEl = curWin.frameElement; } catch { break; }
-    if (!frameEl) break;
-    const fr = frameEl.getBoundingClientRect();
-    x += fr.left + (frameEl.clientLeft || 0);
-    y += fr.top + (frameEl.clientTop || 0);
-    const pDoc = frameEl.ownerDocument;
-    if (pDoc) {
-      let pTop = pDoc.elementFromPoint(x, y);
-      const pRoots = [];
-      for (let root = frameEl.getRootNode(); root && root.host; root = root.host.getRootNode()) pRoots.unshift(root);
-      for (const root of pRoots) { if (pTop !== root.host) break; pTop = root.elementFromPoint(x, y); }
-      if (!pTop || (pTop !== frameEl && !frameEl.contains(pTop))) {
-        const rect = { x: Math.round(x - r.width / 2), y: Math.round(y - r.height / 2), width: Math.round(r.width), height: Math.round(r.height) };
-        return { ok: false, reason: 'occluded', x, y, rect, disabled, hit: desc(pTop) };
+  const tag = el.tagName ? el.tagName.toLowerCase() : '';
+  const associatedLabels = [];
+  if (tag === 'input') {
+    if (el.labels && el.labels.length) {
+      for (const lbl of el.labels) {
+        if (lbl && lbl.isConnected && !associatedLabels.includes(lbl)) associatedLabels.push(lbl);
       }
     }
-    curWin = curWin.parent;
+    const enclosing = el.closest ? el.closest('label') : null;
+    if (enclosing && enclosing.isConnected && !associatedLabels.includes(enclosing) && (!enclosing.control || enclosing.control === el)) {
+      associatedLabels.push(enclosing);
+    }
   }
+  const isAssociatedLabelHit = (node) => {
+    if (!node || !associatedLabels.length) return false;
+    for (const lbl of associatedLabels) {
+      if (lbl === node || lbl.contains(node)) {
+        let cur = node;
+        while (cur && cur !== lbl) {
+          const t = cur.tagName ? cur.tagName.toLowerCase() : '';
+          if (cur !== el && (t === 'a' || t === 'button' || t === 'select' || t === 'textarea' || t === 'input')) return false;
+          cur = cur.parentElement;
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+  const candidates = [];
+  const seenPoints = new Set();
+  const pushRect = (rect) => {
+    if (!rect || rect.width < 1 || rect.height < 1) return;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const key = Math.round(cx * 2) + ',' + Math.round(cy * 2);
+    if (seenPoints.has(key)) return;
+    seenPoints.add(key);
+    candidates.push({ localX: cx, localY: cy, width: rect.width, height: rect.height });
+  };
+  const collectRects = (node) => {
+    if (node.getClientRects) {
+      for (const cr of node.getClientRects()) pushRect(cr);
+    }
+    if (node.getBoundingClientRect) pushRect(node.getBoundingClientRect());
+  };
+  collectRects(el);
+  for (const lbl of associatedLabels) collectRects(lbl);
+  if (!candidates.length) return { ok: false, reason: 'not_visible', x: 0, y: 0, disabled, hit: null };
+  const doc = el.ownerDocument || document;
+  const roots = [];
+  for (let root = el.getRootNode(); root && root.host; root = root.host.getRootNode()) roots.unshift(root);
   const vv = window.visualViewport;
   const vvScale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
   const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
   const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
-  // Chromium Input.dispatchMouseEvent 는 시각 뷰포트 CSS 좌표에 page_scale_factor 를 자체 적용한다.
-  // 여기서 visualViewport.scale 을 다시 곱하면 모바일 자동 축소(<1)와 핀치 줌(>1) 모두 오클릭된다.
-  const vx = x - vvLeft;
-  const vy = y - vvTop;
-  const rect = { x: Math.round(x - r.width / 2 - vvLeft), y: Math.round(y - r.height / 2 - vvTop), width: Math.round(r.width), height: Math.round(r.height) };
-  if (!top) return { ok: false, reason: 'no_hit', x: vx, y: vy, scale: vvScale, rect, disabled, hit: null };
-  const within = el === top || el.contains(top);
-  const hit = desc(top);
-  if (!within) return { ok: false, reason: 'occluded', x: vx, y: vy, scale: vvScale, rect, disabled, hit };
-  if (disabled) return { ok: false, reason: 'disabled', x: vx, y: vy, scale: vvScale, rect, disabled: true, hit };
-  return { ok: true, x: vx, y: vy, scale: vvScale, rect, disabled: false, hit };
+  let firstFailure = null;
+  for (const cand of candidates) {
+    let top = doc.elementFromPoint(cand.localX, cand.localY);
+    // 바깥 문서의 가림 판정을 보존하며 대상의 shadow root 경로만 따라간다(닫힌 root 포함).
+    for (const root of roots) {
+      if (top !== root.host) break;
+      top = root.elementFromPoint(cand.localX, cand.localY);
+    }
+    let x = cand.localX, y = cand.localY;
+    let curWin = doc.defaultView || window;
+    let frameFailure = null;
+    while (curWin && curWin !== window.top) {
+      let frameEl = null;
+      try { frameEl = curWin.frameElement; } catch { break; }
+      if (!frameEl) break;
+      const fr = frameEl.getBoundingClientRect();
+      x += fr.left + (frameEl.clientLeft || 0);
+      y += fr.top + (frameEl.clientTop || 0);
+      const pDoc = frameEl.ownerDocument;
+      if (pDoc) {
+        let pTop = pDoc.elementFromPoint(x, y);
+        const pRoots = [];
+        for (let root = frameEl.getRootNode(); root && root.host; root = root.host.getRootNode()) pRoots.unshift(root);
+        for (const root of pRoots) { if (pTop !== root.host) break; pTop = root.elementFromPoint(x, y); }
+        if (!pTop || (pTop !== frameEl && !frameEl.contains(pTop))) {
+          const rect = { x: Math.round(x - cand.width / 2), y: Math.round(y - cand.height / 2), width: Math.round(cand.width), height: Math.round(cand.height) };
+          frameFailure = { ok: false, reason: 'occluded', x, y, rect, disabled, hit: desc(pTop) };
+          break;
+        }
+      }
+      curWin = curWin.parent;
+    }
+    if (frameFailure) {
+      if (!firstFailure) firstFailure = frameFailure;
+      continue;
+    }
+    // Chromium Input.dispatchMouseEvent 는 시각 뷰포트 CSS 좌표에 page_scale_factor 를 자체 적용한다.
+    // 여기서 visualViewport.scale 을 다시 곱하면 모바일 자동 축소(<1)와 핀치 줌(>1) 모두 오클릭된다.
+    const vx = x - vvLeft;
+    const vy = y - vvTop;
+    const rect = { x: Math.round(x - cand.width / 2 - vvLeft), y: Math.round(y - cand.height / 2 - vvTop), width: Math.round(cand.width), height: Math.round(cand.height) };
+    if (!top) {
+      if (!firstFailure) firstFailure = { ok: false, reason: 'no_hit', x: vx, y: vy, scale: vvScale, rect, disabled, hit: null };
+      continue;
+    }
+    const within = el === top || el.contains(top) || isAssociatedLabelHit(top);
+    const hit = desc(top);
+    if (!within) {
+      if (!firstFailure) firstFailure = { ok: false, reason: 'occluded', x: vx, y: vy, scale: vvScale, rect, disabled, hit };
+      continue;
+    }
+    if (disabled) return { ok: false, reason: 'disabled', x: vx, y: vy, scale: vvScale, rect, disabled: true, hit };
+    return { ok: true, x: vx, y: vy, scale: vvScale, rect, disabled: false, hit };
+  }
+  return firstFailure || { ok: false, reason: 'no_hit', x: 0, y: 0, scale: vvScale, disabled, hit: null };
 }`;
 
 /** ref 호버 스크롤 안정화 직후 — 동일 출처 iframe 과 시각 뷰포트 오프셋을 반영한 CSS 중심점을 다시 읽는다. */

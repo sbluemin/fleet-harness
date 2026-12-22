@@ -1,6 +1,6 @@
 import type { AgentToolCtx, AgentToolSpec } from "@fleet-console/agent-runtime/tools";
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop";
-import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES, type BrowserCaller, type BrowserService, type HandoffObserveSpec } from "./service.js";
+import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES, invalidTargetMessage, type BrowserCaller, type BrowserService, type HandoffObserveSpec } from "./service.js";
 import { PageDialogOpenError, type BrowserPageDialog } from "./desktop-engine.js";
 import { z } from "zod";
 import { actOnBrowser, batchStepConditionFailure, compareActionSnapshots, readActionSnapshot, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
@@ -148,6 +148,50 @@ function summarizeActionLabel(tool: string, args: Record<string, any>): string {
     case "compare_tabs": return `compare_tabs ${String(args.kind ?? "")}`;
     default: return tool;
   }
+}
+
+function stripNullKeys(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (item === null) continue;
+    if (key === "actions" && Array.isArray(item)) {
+      out[key] = item.map((entry) => stripNullKeys(entry));
+      continue;
+    }
+    out[key] = key === "within" || key === "target" || key === "condition" || key === "expect" || key === "observe" || key === "observe_within" || key === "only_if" || key === "input"
+      ? stripNullKeys(item)
+      : item;
+  }
+  return out;
+}
+
+/**
+ * 평탄 스키마(A2·고칠 것 1)에서 엄격 모드 모델이 빈 선택 필드에 `null`을 실거나 `act`/`form_input`의
+ * `value`에 boolean/number를 직접 보낼 때 호출을 깨지 않도록 검증 직전에 정규화한다.
+ */
+export function normalizeBrowserToolArgs(toolId: string, raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const cleaned = stripNullKeys(raw) as Record<string, unknown>;
+  if ((toolId === "act" || toolId === "form_input") && (typeof cleaned.value === "boolean" || typeof cleaned.value === "number")) {
+    cleaned.value = String(cleaned.value);
+  }
+  return cleaned;
+}
+
+/**
+ * 대상의 모든 갈래가 어긋나면 zod 는 그 자리에 「Invalid input」만 남긴다. 모델이 무엇을 섞었는지 알도록
+ * 받은 필드를 담은 문구로 바꾼다. 거부 여부는 그대로다.
+ */
+export function describeArgumentIssue(args: unknown, issue: { code: string; path: PropertyKey[]; message: string }): string {
+  const path = issue.path.map(String);
+  const last = path.at(-1);
+  if ((issue.code === "invalid_union" || issue.code === "unrecognized_keys") && (last === "target" || last === "within" || last === "observe_within")) {
+    let value: unknown = args;
+    for (const key of issue.path) value = typeof value === "object" && value !== null ? (value as Record<PropertyKey, unknown>)[key] : undefined;
+    return `${path.join(".")}: ${invalidTargetMessage(value, last === "within" && path.at(-2) === "target")}`;
+  }
+  return `${path.join(".")}: ${issue.message}`;
 }
 
 export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
@@ -512,7 +556,13 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       case "type": { if (typeof args.text !== "string") throw new BrowserPolicyError("browser_text_required", "text is required for type."); await service.typeText(objectiveId, args.text, tabId); break; }
       case "key": { if (typeof args.text !== "string") throw new BrowserPolicyError("browser_text_required", "text (key chord) is required for key."); await service.keyChord(objectiveId, args.text, tabId); break; }
       case "scroll": {
-        const { x, y } = args.coordinate ? xy(args.coordinate) : (() => { const viewport = service.agentTabs(objectiveId, caller, false).viewport; return { x: viewport.width / 2, y: viewport.height / 2 }; })();
+        const { x, y } = args.coordinate ? xy(args.coordinate) : (() => {
+          const info = service.agentTabs(objectiveId, caller, false);
+          const targetId = tabId ?? info.currentTabId;
+          const targetTab = targetId && Array.isArray(info.tabs) ? info.tabs.find((t) => t.tabId === targetId) : undefined;
+          const viewport = targetTab?.viewportOverride ?? info.viewport;
+          return { x: viewport.width / 2, y: viewport.height / 2 };
+        })();
         const amount = (typeof args.scroll_amount === "number" ? args.scroll_amount : 3) * 100;
         const direction = args.scroll_direction ?? "down";
         await service.mouse(objectiveId, { type: "wheel", x, y, deltaX: direction === "left" ? -amount : direction === "right" ? amount : 0, deltaY: direction === "up" ? -amount : direction === "down" ? amount : 0 }, tabId);
@@ -563,6 +613,9 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   }, "write", async (args, objectiveId, signal, caller) => {
     const baseline = service.captureSideEffectBaseline?.(objectiveId, caller.spaceId, args.tabId ?? null);
     const result = await service.formInput(objectiveId, String(args.ref), args.value, args.tabId ?? null);
+    if (!/^(set|selected |checked$|unchecked$)/.test(result)) {
+      throw new BrowserPolicyError("browser_control_invalid", result, { ref: args.ref });
+    }
     const sideEffects = baseline ? await service.collectSideEffects?.(objectiveId, caller.spaceId, args.tabId ?? null, baseline, signal) : undefined;
     return text({ ref: args.ref, result, ...(sideEffects ? { sideEffects } : {}) });
   });
@@ -725,6 +778,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   const singles = [observe, act, waitFor, capture, navigate, computer, readPage, find, formInput, getPageText, consoleMessages, network, javascript, resizeWindow, tabsContextTool, tabsCreate, tabsClose, tabsSelect, compareTabs];
   // handoff 는 배치에 넣지 않는다 — 제어가 돌아온 뒤 페이지를 다시 읽지 않고 뒤 스텝이 이어지면 안 된다.
   const byName = new Map(singles.map((tool) => [tool.id, tool]));
+  const schemaByName = new Map(singles.map((tool) => [tool.id, z.fromJSONSchema(tool.parameters as Parameters<typeof z.fromJSONSchema>[0])]));
 
   const readBatchTabs = (objectiveId: string, caller: Caller) => {
     if (!objectiveId || typeof service.agentTabs !== "function") return null;
@@ -796,8 +850,24 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       for (const [index, action] of actions.entries()) {
         if (service.interruptSerial(objectiveId, participantId) !== serial) { content.push({ type: "text", text: `Step ${index + 1}: batch stopped — the user interrupted the browser. Do not retry automatically; read the page again if you continue.` }); return { content, isError: true }; }
         const tool = byName.get(action.name);
-        if (!tool || action.name === "browser_batch") { content.push({ type: "text", text: `Step ${index + 1}: unknown tool ${action.name}; batch stopped.` }); return { content, isError: true }; }
-        if (action.require_match === true && action.name !== "wait_for" && action.name !== "compare_tabs" && !(action.name === "act" && action.input?.expect)) {
+        const schema = schemaByName.get(action.name);
+        if (!tool || !schema || action.name === "browser_batch") { content.push({ type: "text", text: `Step ${index + 1}: unknown tool ${action.name}; batch stopped.` }); return { content, isError: true }; }
+        const normalized = normalizeBrowserToolArgs(action.name, action.input ?? {});
+        const parsed = schema.safeParse(normalized);
+        if (!parsed.success) {
+          content.push({
+            type: "text",
+            text: JSON.stringify({
+              error: "browser_arguments_invalid",
+              step: index + 1,
+              tool: action.name,
+              issues: parsed.error.issues.map((issue) => describeArgumentIssue(normalized, issue)),
+            }),
+          });
+          return { content, isError: true };
+        }
+        const stepInput = parsed.data as Record<string, unknown>;
+        if (action.require_match === true && action.name !== "wait_for" && action.name !== "compare_tabs" && !(action.name === "act" && stepInput.expect)) {
           content.push({ type: "text", text: JSON.stringify({ error: "browser_condition_invalid", step: index + 1, message: "require_match needs wait_for, act with expect, or compare_tabs. No action sent for this step." }) });
           return { content, isError: true };
         }
@@ -806,7 +876,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
             condition: action.only_if,
             timeout_ms: 0,
             require_match: true,
-            ...(typeof action.input?.tabId === "string" ? { tabId: action.input.tabId } : {}),
+            ...(typeof stepInput.tabId === "string" ? { tabId: stepInput.tabId } : {}),
           };
           const guard = await waitFor.execute(guardInput, context) as ToolResult;
           if (guard.isError) {
@@ -814,7 +884,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
             return { content, isError: true };
           }
         }
-        const result = await tool.execute(action.input ?? {}, context) as ToolResult;
+        const result = await tool.execute(stepInput, context) as ToolResult;
         const payloadIdx = content.length + 1;
         content.push({ type: "text", text: `— step ${index + 1}: ${action.name}` }, ...result.content);
         if (result.isError) return { content, isError: true };
@@ -827,7 +897,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
             const nextIds = nextTabs ? new Set(nextTabs.tabs.map((t) => t.tabId)) : null;
             const added = nextIds ? [...nextIds].filter((id) => !prevIds.has(id)) : [];
             const removed = nextIds ? [...prevIds].filter((id) => !nextIds.has(id)) : [];
-            const allowAdd = added.length === 1 && (action.name === "tabs_create" || (action.name === "navigate" && typeof action.input?.tabId !== "string" && prevTabs!.currentTabId === null));
+            const allowAdd = added.length === 1 && (action.name === "tabs_create" || (action.name === "navigate" && typeof stepInput.tabId !== "string" && prevTabs!.currentTabId === null));
             if (!nextTabs || nextTabs.tabs.some((t) => t.dialog !== undefined) || removed.length > 0 || (added.length > 0 && !allowAdd)) {
               compactSafe = false;
             } else {

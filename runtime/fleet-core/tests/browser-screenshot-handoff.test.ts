@@ -149,7 +149,7 @@ describe("objectiveRecord browser screenshots", () => {
 
       const badBatch = await fileBatch.execute({ actions: [{ name: "capture", input: { tabId, format: "webp" } }] }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
       expect(badBatch.isError).toBe(true);
-      expect(badBatch.content.map((b) => b.text ?? "").join("\n")).toContain("browser_capture_format_invalid");
+      expect(badBatch.content.map((b) => b.text ?? "").join("\n")).toContain("browser_arguments_invalid");
 
       const cdpShots = desktop.cdpCalls.filter((call) => call.method === "Page.captureScreenshot").map((call) => ({ format: call.params.format, quality: call.params.quality }));
       expect(cdpShots).toEqual([

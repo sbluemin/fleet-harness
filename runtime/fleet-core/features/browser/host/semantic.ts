@@ -688,6 +688,8 @@ export interface BrowserTabComparisonResult {
   readonly equal: boolean;
   readonly matched: boolean;
   readonly differences: readonly string[];
+  readonly reason?: string;
+  readonly warning?: string;
 }
 
 const PAGE_DIMENSIONS_EXPRESSION = `(() => ({
@@ -723,7 +725,7 @@ export function compareTabObservations(
   leftValue: Record<string, unknown>,
   rightValue: Record<string, unknown>,
   options: { readonly fields?: readonly string[]; readonly expect?: BrowserCompareExpect; readonly hasAttributes?: boolean } = {},
-): { readonly fields: readonly string[]; readonly expect: BrowserCompareExpect; readonly equal: boolean; readonly matched: boolean; readonly differences: readonly string[] } {
+): { readonly fields: readonly string[]; readonly expect: BrowserCompareExpect; readonly equal: boolean; readonly matched: boolean; readonly differences: readonly string[]; readonly reason?: string; readonly warning?: string } {
   const allowed: readonly string[] = kind === "element_state" ? ELEMENT_COMPARE_FIELDS : DIMENSION_COMPARE_FIELDS;
   const defaultFields: readonly string[] = kind === "element_state"
     ? (options.hasAttributes ? [...DEFAULT_ELEMENT_COMPARE_FIELDS, "attributes"] : DEFAULT_ELEMENT_COMPARE_FIELDS)
@@ -734,6 +736,17 @@ export function compareTabObservations(
     throw new BrowserPolicyError("browser_compare_invalid", `Unknown or disallowed ${kind} compare field(s): ${unknown.join(", ")}. Allowed: ${allowed.join(", ")}.`);
   }
   const expect: BrowserCompareExpect = options.expect ?? "equal";
+  if (kind === "element_state" && leftValue.present === false && rightValue.present === false) {
+    return {
+      fields,
+      expect,
+      equal: false,
+      matched: false,
+      differences: [],
+      reason: "target_missing_in_both_tabs",
+      warning: "Target element was not found in either tab.",
+    };
+  }
   const differences = fields.filter((field) => !stableEqual(leftValue[field], rightValue[field]));
   const equal = differences.length === 0;
   const matched = expect === "equal" ? equal : !equal;
@@ -824,6 +837,8 @@ export async function compareTabsInBrowser(
     equal: verdict.equal,
     matched: verdict.matched,
     differences: verdict.differences,
+    ...(verdict.reason ? { reason: verdict.reason } : {}),
+    ...(verdict.warning ? { warning: verdict.warning } : {}),
   };
 }
 
