@@ -59,6 +59,8 @@
 		A60000000000000000000001 /* CommodoreConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000001 /* CommodoreConversationView.swift */; };
 		A60000000000000000000002 /* CommodoreConversationViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000002 /* CommodoreConversationViewModel.swift */; };
 		A60000000000000000000003 /* ConversationComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000003 /* ConversationComposerView.swift */; };
+		A5FA00000000000000000001 /* ReferenceComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA00000000000000000001 /* ReferenceComposer.swift */; };
+		A5FA00000000000000000000 /* ComposerDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA00000000000000000000 /* ComposerDocument.swift */; };
 		A60000000000000000000004 /* ConversationLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000004 /* ConversationLocalization.swift */; };
 		A60000000000000000000005 /* ConversationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000005 /* ConversationModels.swift */; };
 		A6CF00000000000000000002 /* ChatFileViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6CF00000000000000000002 /* ChatFileViewer.swift */; };
@@ -103,6 +105,10 @@
 		A99FBBB00000000000000006 /* TaskForceRoomViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000006 /* TaskForceRoomViewModel.swift */; };
 		A99FBBB00000000000000007 /* TaskForceStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000007 /* TaskForceStrings.swift */; };
 		A99FBBB00000000000000008 /* TaskForceWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000008 /* TaskForceWire.swift */; };
+		A5FA00000000000000000005 /* TaskForceComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA00000000000000000005 /* TaskForceComposer.swift */; };
+		A5FA00000000000000000004 /* TaskForceTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA00000000000000000004 /* TaskForceTimeline.swift */; };
+		A5FA00000000000000000003 /* TaskForceRoomStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA00000000000000000003 /* TaskForceRoomStore.swift */; };
+		A5FA00000000000000000002 /* TaskForceDisplayModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA00000000000000000002 /* TaskForceDisplayModel.swift */; };
 		A99FBBB00000000000000009 /* TaskForceDirectoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB00000000000000009 /* TaskForceDirectoryTests.swift */; };
 		A99FBBB0000000000000000A /* TaskForceRoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99FBBB0000000000000000A /* TaskForceRoomTests.swift */; };
 		26E4F95F8D9D0F80DB295BEF /* ArchiveRecordsAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42C8BFDA083B0BDE1B21A7B4 /* ArchiveRecordsAPI.swift */; };
@@ -239,6 +245,8 @@
 		B60000000000000000000001 /* CommodoreConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreConversationView.swift; sourceTree = "<group>"; };
 		B60000000000000000000002 /* CommodoreConversationViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreConversationViewModel.swift; sourceTree = "<group>"; };
 		B60000000000000000000003 /* ConversationComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationComposerView.swift; sourceTree = "<group>"; };
+		B5FA00000000000000000001 /* ReferenceComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReferenceComposer.swift; sourceTree = "<group>"; };
+		B5FA00000000000000000000 /* ComposerDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerDocument.swift; sourceTree = "<group>"; };
 		B60000000000000000000004 /* ConversationLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationLocalization.swift; sourceTree = "<group>"; };
 		B60000000000000000000005 /* ConversationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationModels.swift; sourceTree = "<group>"; };
 		B6CF00000000000000000002 /* ChatFileViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatFileViewer.swift; sourceTree = "<group>"; };
@@ -283,6 +291,10 @@
 		B99FBBB00000000000000006 /* TaskForceRoomViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceRoomViewModel.swift; sourceTree = "<group>"; };
 		B99FBBB00000000000000007 /* TaskForceStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceStrings.swift; sourceTree = "<group>"; };
 		B99FBBB00000000000000008 /* TaskForceWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceWire.swift; sourceTree = "<group>"; };
+		B5FA00000000000000000005 /* TaskForceComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceComposer.swift; sourceTree = "<group>"; };
+		B5FA00000000000000000004 /* TaskForceTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceTimeline.swift; sourceTree = "<group>"; };
+		B5FA00000000000000000003 /* TaskForceRoomStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceRoomStore.swift; sourceTree = "<group>"; };
+		B5FA00000000000000000002 /* TaskForceDisplayModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceDisplayModel.swift; sourceTree = "<group>"; };
 		B99FBBB00000000000000009 /* TaskForceDirectoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceDirectoryTests.swift; sourceTree = "<group>"; };
 		B99FBBB0000000000000000A /* TaskForceRoomTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskForceRoomTests.swift; sourceTree = "<group>"; };
 		42C8BFDA083B0BDE1B21A7B4 /* ArchiveRecordsAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveRecordsAPI.swift; sourceTree = "<group>"; };
@@ -634,6 +646,8 @@
 				B60000000000000000000001 /* CommodoreConversationView.swift */,
 				B60000000000000000000002 /* CommodoreConversationViewModel.swift */,
 				B60000000000000000000003 /* ConversationComposerView.swift */,
+				B5FA00000000000000000001 /* ReferenceComposer.swift */,
+				B5FA00000000000000000000 /* ComposerDocument.swift */,
 				B60000000000000000000004 /* ConversationLocalization.swift */,
 				B60000000000000000000005 /* ConversationModels.swift */,
 				B6CF00000000000000000002 /* ChatFileViewer.swift */,
@@ -672,6 +686,10 @@
 				B99FBBB00000000000000006 /* TaskForceRoomViewModel.swift */,
 				B99FBBB00000000000000007 /* TaskForceStrings.swift */,
 				B99FBBB00000000000000008 /* TaskForceWire.swift */,
+				B5FA00000000000000000005 /* TaskForceComposer.swift */,
+				B5FA00000000000000000004 /* TaskForceTimeline.swift */,
+				B5FA00000000000000000003 /* TaskForceRoomStore.swift */,
+				B5FA00000000000000000002 /* TaskForceDisplayModel.swift */,
 			);
 			path = TaskForce;
 			sourceTree = "<group>";
@@ -881,6 +899,8 @@
 				A60000000000000000000001 /* CommodoreConversationView.swift in Sources */,
 				A60000000000000000000002 /* CommodoreConversationViewModel.swift in Sources */,
 				A60000000000000000000003 /* ConversationComposerView.swift in Sources */,
+				A5FA00000000000000000001 /* ReferenceComposer.swift in Sources */,
+				A5FA00000000000000000000 /* ComposerDocument.swift in Sources */,
 				A60000000000000000000004 /* ConversationLocalization.swift in Sources */,
 				A60000000000000000000005 /* ConversationModels.swift in Sources */,
 				A6CF00000000000000000002 /* ChatFileViewer.swift in Sources */,
@@ -927,6 +947,10 @@
 				A99FBBB00000000000000006 /* TaskForceRoomViewModel.swift in Sources */,
 				A99FBBB00000000000000007 /* TaskForceStrings.swift in Sources */,
 				A99FBBB00000000000000008 /* TaskForceWire.swift in Sources */,
+				A5FA00000000000000000005 /* TaskForceComposer.swift in Sources */,
+				A5FA00000000000000000004 /* TaskForceTimeline.swift in Sources */,
+				A5FA00000000000000000003 /* TaskForceRoomStore.swift in Sources */,
+				A5FA00000000000000000002 /* TaskForceDisplayModel.swift in Sources */,
 				A70000000000000000000001 /* ObjectiveModels.swift in Sources */,
 				A80000000000000000000006 /* AgentSessionReads.swift in Sources */,
 				A8000000000000000000000F /* ObjectiveWaiting.swift in Sources */,

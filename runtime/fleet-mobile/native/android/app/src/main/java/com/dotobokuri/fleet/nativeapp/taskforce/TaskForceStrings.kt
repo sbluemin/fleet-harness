@@ -10,13 +10,9 @@ internal data class TaskForceStrings(
   val overview: String,
   val topic: String,
   val noTopic: String,
-  val recipients: String,
-  val allMembers: String,
   val pickRecipientAria: String,
-  val clearRecipientsAria: String,
   val staleRecipientBlocked: (String) -> String,
   val removeRecipientAria: (String) -> String,
-  val judging: (String) -> String,
   val earlierUtterances: String,
   val loadingEarlier: String,
   val loading: String,
@@ -51,6 +47,41 @@ internal data class TaskForceStrings(
   val systemReopened: String,
   val systemCloseProposed: (String) -> String,
 ) {
+  val replacePrevious get() = if (isKorean) "앞선 요청 대체" else "Replace previous"
+  val cancelReplacement get() = if (isKorean) "대체 취소" else "Cancel replacement"
+  val newReplies get() = if (isKorean) "여기부터 새 답변" else "New replies"
+  val topicChanged get() = if (isKorean) "주제 변경" else "Topic changed"
+  val topicCurrent get() = if (isKorean) "당시 주제" else "Topic at this time"
+  val topicPrevious get() = if (isKorean) "이전 주제" else "Previous topic"
+  val admiral get() = if (isKorean) "제독" else "Admiral"
+
+  fun unread(count: Long) = if (isKorean) "새 답변 $count" else "$count new"
+  fun replacing(excerpt: String) = if (isKorean) "대체 중 · $excerpt" else "Replacing · $excerpt"
+  fun reference(seq: Long, excerpt: String?, replaces: Boolean): String {
+    val text = excerpt?.takeIf { it.isNotBlank() }
+    val source = text ?: "#$seq"
+    return when {
+      replaces && isKorean -> "앞선 요청 대체 · $source"
+      replaces -> if (text == null) "Replaces $source" else "Replaces · $source"
+      isKorean -> "${source}에 답함"
+      else -> if (text == null) "Replying to $source" else "Replying to · $source"
+    }
+  }
+
+  fun fold(count: Int, names: String, expanded: Boolean) = when {
+    expanded && isKorean -> "이전 요청 답변 ${count}건 접기"
+    expanded -> "Hide $count replies to previous request"
+    isKorean -> "이전 요청 답변 ${count}건 · $names"
+    else -> "$count replies to previous request · $names"
+  }
+
+  fun progress(kind: TaskForceProgress) = when (kind) {
+    TaskForceProgress.REVIEWING -> if (isKorean) "검토 중" else "Reviewing"
+    TaskForceProgress.WAITING -> if (isKorean) "전달 대기" else "Waiting to deliver"
+    TaskForceProgress.FAILED -> if (isKorean) "전달 오류" else "Delivery failed"
+    TaskForceProgress.SILENT -> if (isKorean) "답변 없이 종료" else "Ended without reply"
+  }
+
   fun systemMessage(code: String?, subject: String): String = when (code) {
     "created" -> systemCreated(subject)
     "member-added" -> systemMemberAdded(subject)
@@ -75,13 +106,9 @@ internal data class TaskForceStrings(
       overview = "세부 정보",
       topic = "주제",
       noTopic = "등록된 주제가 없어요.",
-      recipients = "수신자",
-      allMembers = "전체",
       pickRecipientAria = "수신자 지정",
-      clearRecipientsAria = "지정 해제",
       staleRecipientBlocked = { "나간 사령관($it)이 수신자로 지정되어 있어요. 제거하거나 다시 고른 뒤 보내세요." },
       removeRecipientAria = { "$it 수신자 제거" },
-      judging = { "$it 판단 중…" },
       earlierUtterances = "이전 발언",
       loadingEarlier = "이전 발언 불러오는 중…",
       loading = "태스크포스를 읽는 중…",
@@ -125,13 +152,9 @@ internal data class TaskForceStrings(
       overview = "Details",
       topic = "Topic",
       noTopic = "No topic set.",
-      recipients = "Recipients",
-      allMembers = "All",
       pickRecipientAria = "Select recipients",
-      clearRecipientsAria = "Clear recipients",
       staleRecipientBlocked = { "Departed recipient ($it) is still selected. Remove or re-select before sending." },
       removeRecipientAria = { "Remove recipient $it" },
-      judging = { "$it thinking…" },
       earlierUtterances = "Earlier utterances",
       loadingEarlier = "Loading earlier utterances…",
       loading = "Loading TaskForce…",

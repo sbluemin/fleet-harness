@@ -20,16 +20,20 @@ internal class TaskForceChannel(
 )
 
 // Confined to the home UI scope. The existing roster lease owns the only event connection.
-internal class TaskForceConnection(private val channel: TaskForceChannel, private val scope: CoroutineScope) {
-  constructor(session: ConsoleSessionHandle, scope: CoroutineScope, isAuthorized: () -> Boolean) :
-    this(session.taskForceChannel(scope, isAuthorized), scope)
+internal class TaskForceConnection(
+  private val channel: TaskForceChannel,
+  private val scope: CoroutineScope,
+  private val memory: TaskForceMemory = TaskForceMemory(),
+) {
+  constructor(session: ConsoleSessionHandle, scope: CoroutineScope, memory: TaskForceMemory, isAuthorized: () -> Boolean) :
+    this(session.taskForceChannel(scope, isAuthorized), scope, memory)
 
   private var active = false
   private val permitted get() = active && scope.isActive && channel.ready()
   private var stop: (() -> Unit)? = null
   private var load: Job? = null
   private var visit: TaskForceVisit? = null
-  private val directory = TaskForceDirectory(api(null)) { permitted }
+  private val directory = TaskForceDirectory(api(null), memory) { permitted }
   val snapshot = directory.snapshot
   private val current = MutableStateFlow<TaskForceRoomStore?>(null)
   val room = current.asStateFlow()
@@ -66,6 +70,7 @@ internal class TaskForceConnection(private val channel: TaskForceChannel, privat
     if (!permitted) return conceal()
     if (event != null) {
       directory.receive(event)
+      if (event is TaskForceEvent.Ledger && current.value?.roomId != event.id) memory.confirmAway(event)
       current.value?.receive(event)
       syncRoom()
     } else if (snapshot.value.phase == TaskForceDirectoryState.Phase.HIDDEN) retry()
@@ -105,7 +110,9 @@ internal class TaskForceConnection(private val channel: TaskForceChannel, privat
     visit = state.visit
     current.value = state.visit?.let { target ->
       TaskForceRoomStore(target.id, api(target), isCurrent = { directory.isCurrent(target) },
-        initialSummary = state.rows.firstOrNull { it.id == target.id })
+        initialSummary = state.rows.firstOrNull { it.id == target.id },
+        draft = memory.draft(target.id), cursors = memory.cursors, onRead = directory::refreshUnread,
+        onPage = directory::acceptPage)
     }
   }
 }

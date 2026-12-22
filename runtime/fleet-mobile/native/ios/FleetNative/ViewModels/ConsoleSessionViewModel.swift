@@ -198,7 +198,10 @@ final class ConsoleSessionViewModel: ObservableObject {
     } else {
       next.records.remove(at: index)
     }
-    if save(next) { connectError = message }
+    if save(next) {
+      if state == nil { TaskForceRoomStore.forget(id) }
+      connectError = message
+    }
   }
 
   func pasteLinkFromClipboard() {

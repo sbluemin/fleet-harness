@@ -9,10 +9,28 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-internal data class TaskForcePreview(val at: Long, val text: String)
+internal data class TaskForceSpeaker(val kind: String, val commodoreId: String? = null, val code: String? = null)
+internal data class TaskForcePreview(
+  val at: Long, val text: String, val seq: Long? = null, val speaker: TaskForceSpeaker? = null,
+)
+internal data class TaskForceCounts(val person: Long = 0, val commodore: Long = 0)
+internal data class TaskForcePause(val seq: Long, val targets: List<String>)
+internal data class TaskForceChain(val count: Long, val limit: Long?, val paused: Boolean, val pause: TaskForcePause?)
+internal data class TaskForceOutcome(val outcome: String, val at: Long)
+internal data class TaskForceJudging(
+  val judging: List<String>,
+  val reviewing: List<String> = judging,
+  val outcomes: Map<String, TaskForceOutcome> = emptyMap(),
+  val at: Long = 0,
+)
 internal data class TaskForceSummary(
   val id: String, val name: String, val topic: String, val members: List<String>,
   val createdAt: Long, val lastSeq: Long, val judging: List<String>, val preview: TaskForcePreview?,
+  val counts: TaskForceCounts = TaskForceCounts(),
+  val chain: TaskForceChain? = null,
+  val chainPaused: Boolean = chain?.paused ?: false,
+  val status: TaskForceJudging = TaskForceJudging(judging),
+  val unread: Long = 0,
 )
 internal data class TaskForcePostImage(
   val name: String,
@@ -31,6 +49,8 @@ internal data class TaskForceEntry(
   val seq: Long, val at: Long, val kind: String, val commodoreId: String?, val code: String?,
   val text: String, val mentions: List<String>, val actions: List<TaskForceAction>,
   val images: List<TaskForceLedgerImage> = emptyList(),
+  val replyTo: Long? = null, val respondingTo: Long? = null, val supersedes: Long? = null,
+  val previousTopic: String? = null, val deferred: Boolean? = null, val admiralDelegationId: String? = null,
 ) {
   val imageNames: List<String> get() = images.map { it.name }
 }
@@ -51,6 +71,7 @@ internal interface TaskForceAPI {
     mentions: List<String>,
     clientSendId: UUID,
     images: List<TaskForcePostImage> = emptyList(),
+    supersedes: Long? = null,
   ): TaskForceReceipt
 }
 
@@ -76,20 +97,58 @@ private fun JSONObject.ids(key: String): List<String> {
 private inline fun <T> JSONArray.objects(parse: (JSONObject) -> T): List<T> = List(length()) { parse(getJSONObject(it)) }
 private inline fun <T> parseJSON(block: () -> T): T = try { block() } catch (_: JSONException) { invalid() }
 
+private fun JSONObject.optionalNumber(key: String) = if (has(key)) number(key) else null
+private fun JSONObject.optionalString(key: String) = if (has(key)) string(key) else null
+private fun JSONObject.boolean(key: String) = opt(key) as? Boolean ?: invalid()
+
+private fun JSONObject.speaker(): TaskForceSpeaker {
+  val kind = string("kind")
+  val owner = optionalString("commodoreId")?.checkedId()
+  val code = optionalString("code")
+  if (kind !in setOf("person", "admiral", "system", "commodore") ||
+    (kind == "commodore") != (owner != null) || (kind == "system") != (code != null)) invalid()
+  return TaskForceSpeaker(kind, owner, code)
+}
+
+private fun JSONObject.status(): TaskForceJudging {
+  val judging = ids("judging")
+  val reviewing = if (isNull("reviewing")) judging else ids("reviewing").filter { it in judging }
+  val outcomes = if (!has("outcomes")) emptyMap() else getJSONObject("outcomes").let { values ->
+    values.keys().asSequence().associate { key ->
+      val value = values.getJSONObject(key)
+      val result = value.string("outcome")
+      if (result !in setOf("spoke", "silent", "failed")) invalid()
+      key.checkedId() to TaskForceOutcome(result, value.number("at"))
+    }
+  }
+  return TaskForceJudging(judging, reviewing, outcomes, number("at"))
+}
+
 private fun JSONObject.room(): TaskForceSummary {
-  // List rows carry an array, while state frames and receipts carry a snapshot.
-  val judging = when (val status = opt("judging")) {
-    null -> emptyList()
-    is JSONArray -> ids("judging")
-    is JSONObject -> status.ids("judging")
+  val status = when (val value = opt("judging")) {
+    null -> TaskForceJudging(emptyList())
+    is JSONArray -> TaskForceJudging(ids("judging"))
+    is JSONObject -> value.status()
     else -> invalid()
   }
   val preview = if (has("preview")) getJSONObject("preview").let {
-    TaskForcePreview(it.number("at"), it.string("text"))
+    TaskForcePreview(it.number("at"), it.string("text"), it.optionalNumber("seq"),
+      if (it.has("speaker")) it.getJSONObject("speaker").speaker() else null)
+  } else null
+  val counts = if (has("counts")) getJSONObject("counts").let {
+    TaskForceCounts(it.number("person"), it.number("commodore"))
+  } else TaskForceCounts()
+  val chain = if (has("chain")) getJSONObject("chain").let { value ->
+    val pause = if (value.has("pause")) value.getJSONObject("pause").let {
+      TaskForcePause(it.number("seq"), it.ids("targets"))
+    } else null
+    TaskForceChain(value.number("count"), if (value.isNull("limit")) null else value.number("limit"),
+      value.boolean("paused"), pause)
   } else null
   return TaskForceSummary(
     string("id").checkedId(), string("name").ifEmpty { invalid() }, string("topic"), ids("members"),
-    number("createdAt"), number("lastSeq"), judging, preview,
+    number("createdAt"), number("lastSeq"), status.judging, preview, counts, chain,
+    if (has("chainPaused")) boolean("chainPaused") else chain?.paused ?: false, status,
   )
 }
 
@@ -118,24 +177,26 @@ private fun JSONObject.ledgerImages(): List<TaskForceLedgerImage> {
 }
 
 private fun JSONObject.entry(): TaskForceEntry {
-  val speaker = getJSONObject("speaker")
-  val kind = speaker.string("kind")
-  val owner = if (speaker.has("commodoreId")) speaker.string("commodoreId").checkedId() else null
-  val code = if (speaker.has("code")) speaker.string("code") else null
-  if (kind !in setOf("person", "system", "commodore") || (kind == "commodore") != (owner != null) ||
-    (kind == "system") != (code != null)) invalid()
+  val (kind, owner, code) = getJSONObject("speaker").speaker()
   return TaskForceEntry(
     number("seq"), number("at"), kind, owner, code, string("text"),
     if (has("mentions")) ids("mentions") else emptyList(),
     if (has("actions")) getJSONArray("actions").objects { TaskForceAction(it.string("objectiveId"), it.string("title")) } else emptyList(),
-    ledgerImages(),
+    ledgerImages(), optionalNumber("replyTo"), optionalNumber("respondingTo"), optionalNumber("supersedes"),
+    optionalString("previousTopic"), if (has("deferred")) boolean("deferred") else null,
+    optionalString("admiralDelegationId"),
   )
 }
 
 internal sealed interface TaskForceEvent {
   data class State(val room: TaskForceSummary) : TaskForceEvent
   data class Ledger(val id: String, val entry: TaskForceEntry, val clientSendId: UUID?) : TaskForceEvent
-  data class Judging(val id: String, val members: List<String>, val at: Long) : TaskForceEvent
+  data class Judging(
+    val id: String, val members: List<String>, val at: Long,
+    val reviewing: List<String> = members, val outcomes: Map<String, TaskForceOutcome> = emptyMap(),
+  ) : TaskForceEvent {
+    val status get() = TaskForceJudging(members, reviewing, outcomes, at)
+  }
   data class Removed(val id: String) : TaskForceEvent
 
   companion object {
@@ -148,7 +209,7 @@ internal sealed interface TaskForceEvent {
           val send = if (data.has("clientSendId")) UUID.fromString(data.string("clientSendId").lowercase().checkedId()) else null
           Ledger(id, data.getJSONObject("entry").entry(), send)
         }
-        "taskforce-judging" -> Judging(id, data.ids("judging"), data.number("at"))
+        "taskforce-judging" -> data.status().let { Judging(id, it.judging, it.at, it.reviewing, it.outcomes) }
         "taskforce-removed" -> Removed(id)
         else -> invalid()
       }
@@ -198,7 +259,8 @@ internal class TaskForceWire(
         row
       }
       if (more && entries.isEmpty()) invalid()
-      TaskForcePage(room.copy(judging = judging.ids("judging")), entries, more, judging.number("at"))
+      val status = judging.status()
+      TaskForcePage(room.copy(judging = status.judging, status = status), entries, more, status.at)
     }
   }
 
@@ -208,6 +270,7 @@ internal class TaskForceWire(
     mentions: List<String>,
     clientSendId: UUID,
     images: List<TaskForcePostImage>,
+    supersedes: Long?,
   ): TaskForceReceipt {
     val body = text.trim()
     if (body.isEmpty() || body.length > 16_000) invalid()
@@ -215,6 +278,7 @@ internal class TaskForceWire(
     val recipients = mentions.toList().checkedIds()
     val message = JSONObject().put("taskforceId", id.checkedId()).put("text", body)
     if (recipients.isNotEmpty()) message.put("mentions", JSONArray(recipients))
+    if (supersedes != null) message.put("supersedes", supersedes.takeIf { it > 0 } ?: invalid())
     if (images.isNotEmpty()) {
       val imageArr = JSONArray()
       for (img in images) {
@@ -232,7 +296,7 @@ internal class TaskForceWire(
       val room = reply.getJSONObject("taskforce").room()
       val entry = reply.getJSONObject("entry").entry()
       if (room.id != id || entry.kind != "person" || entry.text != body || entry.seq != room.lastSeq ||
-        entry.mentions != recipients || !room.members.containsAll(recipients)) invalid()
+        entry.mentions != recipients || entry.supersedes != supersedes || !room.members.containsAll(recipients)) invalid()
       TaskForceReceipt(room, entry)
     }
   }

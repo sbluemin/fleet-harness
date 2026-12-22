@@ -37,9 +37,15 @@ final class TaskForceConnection: ObservableObject {
   private var permitted: Bool { active && channel.isReady() }
   private lazy var directory = TaskForceDirectory(api: api(for: nil)) { [weak self] in self?.permitted == true }
 
-  init(channel: TaskForceChannel) { self.channel = channel }
+  private let store: TaskForceRoomStore
+  private var stopInvalidation: (@Sendable () -> Void)?
 
-  deinit { load?.cancel(); stop?() }
+  init(channel: TaskForceChannel, store: TaskForceRoomStore? = nil) {
+    self.channel = channel
+    self.store = store ?? TaskForceRoomStore()
+  }
+
+  deinit { load?.cancel(); stop?(); stopInvalidation?() }
 
   // Validate again on Main immediately before dispatch. A pending callback from an
   // earlier visit to this same room must not be able to use its replacement's session.
@@ -98,6 +104,7 @@ final class TaskForceConnection: ObservableObject {
   private func receive(_ event: TaskForceEvent?) {
     guard permitted else { conceal(); return }
     if let event {
+      store.receive(event)
       directory.receive(event)
       room?.receive(event)
       publish()
@@ -138,13 +145,22 @@ final class TaskForceConnection: ObservableObject {
   }
 
   private func publish() {
-    let next = directory.snapshot
+    var next = directory.snapshot
+    if next.phase == .ready {
+      if snapshot.generation != next.generation { store.reconcile(next.rows) }
+      for index in next.rows.indices {
+        let row = next.rows[index]
+        store.seedReadCursorIfAbsent(row)
+        next.rows[index].unreadCount = computeTaskforceUnreadCount(row, cursor: store.cursors[row.id])
+      }
+    }
     if visit != next.visit {
       room?.refreshVisibility()
       visit = next.visit
       room = next.visit.map { target in
         TaskForceRoomViewModel(roomId: target.id, initialSummary: next.rows.first { $0.id == target.id },
           api: api(for: target), markdownImageLoader: channel.markdownImageLoader,
+          store: store, onRead: { [weak self] in self?.publish() },
           isCurrent: { [weak self] in self?.directory.isCurrent(target) == true })
       }
     }
@@ -178,6 +194,10 @@ extension TaskForceConnection {
         )
         return preview.data
       },
-      markdownImageLoader: session.markdownImageLoader))
+      markdownImageLoader: session.markdownImageLoader),
+      store: TaskForceRoomStore(consoleId: session.activeConsoleId))
+    stopInvalidation = session.onInvalidate { [weak store] in
+      Task { @MainActor in store?.discardDrafts() }
+    }
   }
 }

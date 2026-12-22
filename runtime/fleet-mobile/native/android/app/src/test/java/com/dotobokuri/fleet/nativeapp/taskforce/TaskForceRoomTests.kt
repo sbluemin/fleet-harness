@@ -1,5 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.taskforce
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import com.dotobokuri.fleet.nativeapp.conversation.ReferenceCandidate
+import com.dotobokuri.fleet.nativeapp.conversation.ReferenceDocument
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -41,7 +45,13 @@ class TaskForceRoomTests {
     images: List<TaskForceLedgerImage> = emptyList(),
   ) = TaskForceEntry(seq, at, kind, commodoreId, code, text, mentions, actions, images)
 
-  private data class PostedCall(val id: String, val text: String, val mentions: List<String>, val clientSendId: UUID)
+  private fun TaskForceRoomStore.mention(id: String, name: String = "Alpha") {
+    edit(state.value.document.startReference().select(ReferenceCandidate(id, name)))
+  }
+
+  private data class PostedCall(
+    val id: String, val text: String, val mentions: List<String>, val clientSendId: UUID, val supersedes: Long?,
+  )
 
   private class SyntheticTaskForceApi(
     var readHandler: suspend (String, Long?) -> TaskForcePage = { id, _ ->
@@ -66,9 +76,9 @@ class TaskForceRoomTests {
       text: String,
       mentions: List<String>,
       clientSendId: UUID,
-      images: List<TaskForcePostImage>,
+      images: List<TaskForcePostImage>, supersedes: Long?,
     ): TaskForceReceipt {
-      posted += PostedCall(id, text, mentions, clientSendId)
+      posted += PostedCall(id, text, mentions, clientSendId, supersedes)
       return postHandler(id, text, mentions, clientSendId)
     }
   }
@@ -105,8 +115,8 @@ class TaskForceRoomTests {
     val labels = disambiguateMemberLabels(room.members) { if (it == cmGamma) "Gamma" else "Alpha" }
     assertTrue(labels[cmAlpha] != labels[cmBeta])
 
-    store.toggleRecipient(cmBeta)
     store.updateDraft("only beta")
+    store.mention(cmBeta)
     store.send()
     assertEquals(2, api.posted.size)
     assertEquals(listOf(cmBeta), api.posted[1].mentions)
@@ -134,8 +144,9 @@ class TaskForceRoomTests {
     )
     val store = TaskForceRoomStore(initialRoom.id, api, isCurrent = { true })
     store.loadInitial()
-    store.toggleRecipient(cmBeta)
     store.updateDraft("ping beta")
+    store.mention(cmBeta)
+    store.mention(cmGamma, "Gamma")
 
     // Start a refresh, then receive a newer State removing cmBeta at the same lastSeq.
     val refreshJob = launch(start = CoroutineStart.UNDISPATCHED) { store.reconnectRefresh() }
@@ -151,10 +162,10 @@ class TaskForceRoomTests {
 
     store.send()
     assertEquals(0, api.posted.size)
-    assertEquals("ping beta", store.state.value.draftText)
-
-    store.removeRecipient(cmBeta)
-    store.toggleRecipient(cmGamma)
+    assertEquals("ping beta @Alpha @Gamma", store.state.value.document.serialize { it.name })
+    store.edit(store.state.value.document.remove(cmBeta))
+    assertTrue(store.state.value.canSend)
+    assertEquals(listOf(cmGamma), store.state.value.selectedRecipientIds)
     store.send()
     assertEquals(1, api.posted.size)
     assertEquals(listOf(cmGamma), api.posted[0].mentions)
@@ -193,10 +204,22 @@ class TaskForceRoomTests {
     assertEquals(listOf(cmBeta), store.state.value.judging)
     assertTrue(store.state.value.hasMore)
 
-    store.loadEarlier()
+    assertTrue(store.loadThrough(7L))
     assertEquals(listOf(null, null, 9L), api.readBeforeArgs)
     assertEquals(listOf(7L, 8L, 9L, 10L, 11L), store.state.value.entries.map { it.seq })
     assertFalse(store.state.value.hasMore)
+
+    val cursors = TaskForceCursors()
+    cursors.markTaskforceRead(roomId, 6L, 0)
+    val later = SyntheticTaskForceApi(readHandler = { _, before ->
+      val seq = if (before == null) 10L else 7L
+      TaskForcePage(room.copy(counts = TaskForceCounts(0, 2)),
+        listOf(entry(seq, kind = "commodore", commodoreId = cmAlpha)), before == null, 100L)
+    })
+    val paged = TaskForceRoomStore(roomId, later, { true }, cursors = cursors)
+    paged.loadInitial()
+    assertEquals(7L, paged.loadFirstUnread())
+    assertEquals(listOf(null, 10L), later.readBeforeArgs)
   }
 
   @Test
@@ -204,7 +227,7 @@ class TaskForceRoomTests {
     val sendId1 = UUID.fromString("f1000001-0001-4001-8001-000000000001")
     val sendId2 = UUID.fromString("f1000002-0002-4002-8002-000000000002")
     val sendId3 = UUID.fromString("f1000003-0003-4003-8003-000000000003")
-    val ids = ArrayDeque(listOf(sendId1, sendId2, sendId3))
+    val ids = mutableListOf(sendId1, sendId2, sendId3)
     val room = summary(lastSeq = 1L)
     val firstPostGate = CompletableDeferred<TaskForceReceipt>()
     val cancelPostGate = CompletableDeferred<TaskForceReceipt>()
@@ -221,7 +244,7 @@ class TaskForceRoomTests {
         }
       },
     )
-    val store = TaskForceRoomStore(room.id, api, isCurrent = { true }, idGenerator = { ids.removeFirst() })
+    val store = TaskForceRoomStore(room.id, api, isCurrent = { true }, idGenerator = { ids.removeAt(0) })
     store.loadInitial()
 
     store.updateDraft("first")
@@ -230,6 +253,7 @@ class TaskForceRoomTests {
     assertEquals(1, api.posted.size)
 
     store.updateDraft("edited while sending")
+    store.mention(cmBeta, "Beta")
     // Non-person echo with matching clientSendId must NOT confirm our send.
     store.receive(TaskForceEvent.Ledger(room.id, entry(seq = 2L, kind = "commodore", commodoreId = cmAlpha, text = "other"), sendId1))
     assertTrue(store.state.value.isSending)
@@ -237,7 +261,8 @@ class TaskForceRoomTests {
     // Person echo confirms send while preserving edited draft.
     store.receive(TaskForceEvent.Ledger(room.id, entry(seq = 2L, kind = "person", text = "first"), sendId1))
     assertEquals(TaskForceSendStatus.Idle, store.state.value.sendStatus)
-    assertEquals("edited while sending", store.state.value.draftText)
+    assertEquals("edited while sending @Beta", store.state.value.document.serialize { it.name })
+    assertEquals(listOf(cmBeta), store.state.value.selectedRecipientIds)
 
     firstPostGate.completeExceptionally(TaskForceException(TaskForceFailure.FAILED))
     sendJob1.join()
@@ -262,7 +287,7 @@ class TaskForceRoomTests {
   fun failedVsUncertainAndLateEchoAfterUncertainPreservesEditedDraft() = runBlocking {
     val sendId1 = UUID.fromString("f1000004-0004-4004-8004-000000000004")
     val sendId2 = UUID.fromString("f1000005-0005-4005-8005-000000000005")
-    val ids = ArrayDeque(listOf(sendId1, sendId2))
+    val ids = mutableListOf(sendId1, sendId2)
     val room = summary()
     var failMode = TaskForceFailure.INVALID
 
@@ -270,7 +295,7 @@ class TaskForceRoomTests {
       readHandler = { _, _ -> TaskForcePage(room, emptyList(), false, 1L) },
       postHandler = { _, _, _, _ -> throw TaskForceException(failMode) },
     )
-    val store = TaskForceRoomStore(room.id, api, isCurrent = { true }, idGenerator = { ids.removeFirst() })
+    val store = TaskForceRoomStore(room.id, api, isCurrent = { true }, idGenerator = { ids.removeAt(0) })
     store.loadInitial()
 
     store.updateDraft("original")
@@ -304,7 +329,7 @@ class TaskForceRoomTests {
         text: String,
         mentions: List<String>,
         clientSendId: UUID,
-        images: List<TaskForcePostImage>,
+        images: List<TaskForcePostImage>, supersedes: Long?,
       ): TaskForceReceipt =
         throw TaskForceException(TaskForceFailure.UNAVAILABLE)
     }
@@ -332,7 +357,7 @@ class TaskForceRoomTests {
     val activeStore = TaskForceRoomStore(room.id, activeApi, isCurrent = { true })
     activeStore.loadInitial()
     activeStore.updateDraft("private draft")
-    activeStore.toggleRecipient(room.members.first())
+    activeStore.mention(room.members.first())
     activeStore.receive(TaskForceEvent.Removed(room.id))
     assertEquals("", activeStore.state.value.draftText)
     assertTrue(activeStore.state.value.selectedRecipientIds.isEmpty())
@@ -377,7 +402,7 @@ class TaskForceRoomTests {
         text: String,
         mentions: List<String>,
         clientSendId: UUID,
-        images: List<TaskForcePostImage>,
+        images: List<TaskForcePostImage>, supersedes: Long?,
       ): TaskForceReceipt {
         receivedImages += images
         val postedEntry = entry(seq = 1L, kind = "person", text = text, mentions = mentions)
@@ -397,7 +422,7 @@ class TaskForceRoomTests {
     assertEquals(listOf(img), receivedImages[0])
     assertTrue(store.state.value.draftImages.isEmpty())
 
-    // Room hide / switch clears draft images so nothing leaks across rooms.
+    // A concealed visit must not retain its visible image state.
     store.setDraftImages(listOf(img))
     assertEquals(1, store.state.value.draftImages.size)
     current = false
@@ -408,10 +433,10 @@ class TaskForceRoomTests {
   @Test
   fun hoistedPickCoordinatorIsolatesSessionRoomRequestAndSnapshotSendClearPreservesNewerImage() = runBlocking {
     val coord = TaskForceAttachmentPickCoordinator()
-    val req1 = coord.beginPick("s1", "c1", "a1", "room-1", "draft", emptyList(), listOf(cmAlpha))
+    val req1 = coord.beginPick("s1", "c1", "a1", "room-1")
     assertTrue(req1 != null && coord.isLaunchInFlight)
     // Overlapping launch must be refused while OS picker is in flight.
-    assertNull(coord.beginPick("s1", "c1", "a1", "room-1", "draft2", emptyList(), listOf(cmBeta)))
+    assertNull(coord.beginPick("s1", "c1", "a1", "room-1"))
 
     // Clear (e.g., room close or session change) abandons in-flight launch so late OS callback is dropped.
     coord.clear()
@@ -420,20 +445,20 @@ class TaskForceRoomTests {
     assertNull(coord.consumeIfMatching("s1", "c1", "a1", "room-1"))
 
     // Mismatched session drops completed snapshot; matching session consumes exactly once.
-    val req2 = coord.beginPick("s1", "c1", "a1", "room-1", "draft2", emptyList(), listOf(cmBeta))
+    val req2 = coord.beginPick("s1", "c1", "a1", "room-1")
     assertTrue(req2 != null)
     coord.onLauncherCallback(emptyList())
     assertNull(coord.consumeIfMatching("s2", "c1", "a1", "room-1"))
     assertNull(coord.consumeIfMatching("s1", "c1", "a1", "room-1"))
 
-    val req3 = coord.beginPick("s1", "c1", "a1", "room-1", "keep text", emptyList(), listOf(cmAlpha))
+    val req3 = coord.beginPick("s1", "c1", "a1", "room-1")
     assertTrue(req3 != null)
     coord.onLauncherCallback(emptyList())
     val matched = coord.consumeIfMatching("s1", "c1", "a1", "room-1")
-    assertEquals("keep text", matched?.savedDraftText)
+    assertEquals(req3, matched?.requestId)
     assertNull(coord.consumeIfMatching("s1", "c1", "a1", "room-1"))
 
-    // Atomic recipient restore preserves departed member in staleRecipientIds & blocks send (no widening to All).
+    // A departed member blocks send until that chip is removed.
     val room = summary(members = listOf(cmAlpha, cmBeta))
     val gate = CompletableDeferred<TaskForceReceipt>()
     var postCalls = 0
@@ -441,7 +466,7 @@ class TaskForceRoomTests {
       override suspend fun list() = listOf(room)
       override suspend fun read(id: String, before: Long?) = TaskForcePage(room, emptyList(), false, 10L)
       override suspend fun post(
-        id: String, text: String, mentions: List<String>, clientSendId: UUID, images: List<TaskForcePostImage>,
+        id: String, text: String, mentions: List<String>, clientSendId: UUID, images: List<TaskForcePostImage>, supersedes: Long?,
       ): TaskForceReceipt {
         postCalls++
         return gate.await()
@@ -450,15 +475,15 @@ class TaskForceRoomTests {
     val store = TaskForceRoomStore(room.id, api, isCurrent = { true }, initialSummary = room)
     store.loadInitial()
     store.updateDraft("hello")
-    store.restoreDraftRecipients(listOf(cmGamma))
+    store.mention(cmGamma)
     assertEquals(listOf(cmGamma), store.state.value.selectedRecipientIds)
     assertEquals(setOf(cmGamma), store.state.value.staleRecipientIds)
     assertFalse(store.state.value.canSend)
     store.send()
     assertEquals(0, postCalls)
 
-    // Clearing stale recipients unblocks send; snapshot-scoped send clear removes only submitted localId.
-    store.clearRecipients()
+    // Removing the stale chip unblocks send; snapshot-scoped send clear removes only submitted localId.
+    store.edit(store.state.value.document.remove(cmGamma))
     val img1 = TaskForcePostImage("a.png", "image/png", "iVBORw0KGgo=", localId = "loc-1")
     val img2 = TaskForcePostImage("b.png", "image/png", "iVBORw0KGgo=", localId = "loc-2")
     store.setDraftImages(listOf(img1))
@@ -468,8 +493,107 @@ class TaskForceRoomTests {
     gate.complete(TaskForceReceipt(room.copy(lastSeq = 1L), entry(seq = 1L, kind = "person", text = "hello")))
     sendJob.join()
     assertEquals(1, postCalls)
-    assertEquals(1L, store.state.value.confirmedSendNonce)
-    assertEquals(listOf("loc-1"), store.state.value.confirmedSentImageIds)
+    assertEquals(TaskForceSendStatus.Idle, store.state.value.sendStatus)
     assertEquals(listOf(img2), store.state.value.draftImages)
+  }
+  @Test fun compositionAndAtomicChipEditsSurviveMiddleInsertions() {
+    val min = ReferenceCandidate(cmAlpha, "민수")
+    val other = ReferenceCandidate(cmBeta, "지연")
+    val candidates = listOf(min, other)
+    fun input(text: String, caret: Int, start: Int? = null) =
+      TextFieldValue(text, TextRange(caret), start?.let { TextRange(it, caret) })
+    var doc = ReferenceDocument(input("hi@x", 4))
+    assertNull(doc.token())
+    doc = doc.edit(input("hi @ㅁ end", 5, 4))
+    assertEquals(TextRange(4, 5), doc.value.composition)
+    doc = doc.edit(input("hi @민 end", 5, 4))
+    assertEquals(input("hi @민 end", 5, 4), doc.value)
+    assertEquals(listOf(min), doc.suggestions(candidates))
+    val picked = doc.select(min)
+    assertEquals("hi @민수  end", picked.serialize { it.name })
+    assertEquals(listOf(other), picked.startReference().suggestions(candidates))
+    val removed = picked.edit(input(picked.value.text.removeRange(4, 5), 4))
+    assertEquals("hi  end", removed.value.text)
+    assertTrue(removed.ids.isEmpty())
+    val adjacent = picked.edit(input(picked.value.text, 4))
+    assertTrue(adjacent.edit(input(adjacent.value.text.removeRange(3, 4), 3)).ids.isEmpty())
+    doc = picked.edit(input(picked.value.text.replaceRange(5, 5, "ㅎ"), 6, 5))
+    doc = doc.edit(input(doc.value.text.replaceRange(5, 6, "한"), 6, 5))
+    assertEquals(TextRange(5, 6), doc.value.composition)
+    assertEquals("hi @민수 한 end", doc.serialize { it.name })
+    val earlier = doc.edit(input(doc.value.text, 0)).startReference().select(other)
+    assertEquals(listOf(cmBeta, cmAlpha), earlier.ids)
+    assertEquals("@지연 hi @민수 한 end", earlier.serialize { it.name })
+  }
+
+  @Test fun draftSurvivesVisitsFailuresAndMemberChangesWithinOneLogin() = runBlocking {
+    val memory = TaskForceMemory()
+    val room = summary()
+    var failure = TaskForceFailure.INVALID
+    val api = SyntheticTaskForceApi(
+      readHandler = { _, _ -> TaskForcePage(room, listOf(entry(2)), false, 1) },
+      postHandler = { _, _, _, _ -> throw TaskForceException(failure) },
+    )
+    fun open() = TaskForceRoomStore(roomId, api, { true }, room, draft = memory.draft(roomId))
+    val first = open()
+    first.loadInitial()
+    first.updateDraft("안녕")
+    first.mention(cmBeta, "민수")
+    first.toggleSupersedes()
+    val images = listOf(TaskForcePostImage("photo.png", "image/png", "AA==", "local"))
+    first.setDraftImages(images)
+    val second = open()
+    second.loadInitial()
+    assertEquals(first.state.value.document, second.state.value.document)
+    assertTrue(memory.draft("another").document.ids.isEmpty())
+    for (reason in listOf(TaskForceFailure.INVALID, TaskForceFailure.FAILED)) {
+      failure = reason
+      second.send(mapOf(cmBeta to "새 이름"))
+      assertEquals("안녕 @새 이름", api.posted.last().text)
+      assertEquals(2L, api.posted.last().supersedes)
+      assertEquals(2L, second.state.value.supersedesSeq)
+      assertEquals(images, second.state.value.draftImages)
+      assertEquals(first.state.value.document, second.state.value.document)
+    }
+    val lateId = api.posted.last().clientSendId
+    assertEquals(TaskForceSendStatus.Uncertain(lateId), open().state.value.sendStatus)
+    second.mention(cmAlpha, "지연")
+    memory.confirmAway(TaskForceEvent.Ledger(roomId, entry(3), lateId))
+    val restored = open().state.value
+    assertEquals(TaskForceSendStatus.Idle, restored.sendStatus)
+    assertEquals(listOf(cmBeta, cmAlpha), restored.selectedRecipientIds)
+    assertTrue(restored.draftImages.isEmpty())
+    assertEquals("안녕 @민수 @지연", restored.document.serialize { it.name })
+    memory.remove(roomId)
+    assertTrue(open().state.value.draftImages.isEmpty())
+    assertTrue(open().state.value.document.ids.isEmpty())
+    assertNull(open().state.value.supersedesSeq)
+  }
+
+  @Test fun foldedRepliesStatusesAndVisibleCountsUseOnlyRelevantRows() {
+    val request = entry(1)
+    val answer = entry(2, kind = "commodore", commodoreId = cmAlpha).copy(replyTo = 1, respondingTo = 8)
+    val replacement = entry(3).copy(supersedes = 1)
+    val followup = entry(4, kind = "commodore", commodoreId = cmBeta).copy(respondingTo = 2)
+    val action = entry(5, kind = "commodore", commodoreId = cmGamma, text = "  ").copy(replyTo = 1)
+    val admiral = entry(6, kind = "admiral")
+    val entries = listOf(request, answer, replacement, followup, action, admiral)
+    val folds = analyzeTaskforceSupersedes(entries)
+    assertEquals(listOf(answer, followup), folds.groupsByTargetSeq[1L]?.replies)
+    assertEquals(listOf(1L, "new-replies", "fold-1", 3L, 5L, 6L),
+      folds.rows(entries, emptySet(), 2L).map { it.key })
+    assertEquals(listOf(1L, "fold-1", 2L, "new-replies", 4L, 3L, 5L, 6L),
+      folds.rows(entries, setOf(1L), 4L).map { it.key })
+    assertEquals(1L, computeReadCommodoreCountAtSeq(entries, 2, 2))
+    assertEquals("긴 문장", extractTaskforceExcerpt("\n  > **긴**  _문장_\n다음", 4))
+    assertEquals("긴 문…", extractTaskforceExcerpt("1. 긴 문장입니다", 4))
+    val status = TaskForceJudging(listOf(cmAlpha, cmBeta), listOf(cmBeta), mapOf(
+      cmAlpha to TaskForceOutcome("failed", 6000), cmGamma to TaskForceOutcome("silent", 5999)))
+    val members = listOf(cmAlpha, cmBeta, cmGamma)
+    assertEquals(mapOf(TaskForceProgress.REVIEWING to listOf(cmBeta), TaskForceProgress.FAILED to listOf(cmAlpha)),
+      computeTaskforceMemberStatuses(members, entries, status, false))
+    assertEquals(mapOf(TaskForceProgress.FAILED to listOf(cmAlpha)), computeTaskforceMemberStatuses(members, entries, status, true))
+    assertEquals(mapOf(TaskForceProgress.WAITING to listOf(cmAlpha), TaskForceProgress.REVIEWING to listOf(cmBeta)),
+      computeTaskforceMemberStatuses(members, entries, status.copy(outcomes = emptyMap()), false))
   }
 }

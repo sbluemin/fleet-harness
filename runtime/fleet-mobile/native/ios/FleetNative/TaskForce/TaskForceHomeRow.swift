@@ -22,7 +22,7 @@ struct TaskForceHomeRow: View {
     Button { onOpen(room.id) } label: {
       HStack(alignment: .top, spacing: 12) {
         TaskForceAvatarStack(
-          members: room.members, avatarBook: avatarBook, judging: Set(room.judging), size: 44
+          members: room.members, avatarBook: avatarBook, judging: room.chainPaused ? [] : Set(room.judging), size: 44
         )
         VStack(alignment: .leading, spacing: 4) {
           HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -31,6 +31,12 @@ struct TaskForceHomeRow: View {
               .foregroundStyle(FleetPalette.text)
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             Spacer(minLength: 8)
+            if room.unreadCount > 0 {
+              Text(room.unreadCount.formatted()).fleetFont(.caption2, weight: .bold)
+                .monospacedDigit().foregroundStyle(FleetPalette.inverse)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(FleetPalette.text, in: Capsule())
+            }
             if !timestampText.isEmpty {
               Text(timestampText)
                 .fleetFont(.caption1)
@@ -57,6 +63,7 @@ struct TaskForceHomeRow: View {
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
     .accessibilityLabel("\(room.name), \(subtitleText)")
+    .accessibilityValue(room.unreadCount > 0 ? strings.unread(room.unreadCount) : "")
     .accessibilityIdentifier("taskforceRow:\(room.id)")
   }
 }

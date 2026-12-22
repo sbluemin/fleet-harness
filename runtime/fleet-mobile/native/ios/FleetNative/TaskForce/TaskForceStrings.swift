@@ -19,9 +19,7 @@ struct TaskForceStrings: Sendable {
   var isKorean: Bool { language == .ko }
   var title: String { isKorean ? "태스크포스" : "TaskForce" }
   var commodoreFallback: String { isKorean ? "사령관" : "Commodore" }
-  var allRecipients: String { isKorean ? "전체" : "All" }
   var members: String { isKorean ? "멤버" : "Members" }
-  var recipients: String { isKorean ? "수신자" : "Recipients" }
   var topic: String { isKorean ? "주제" : "Topic" }
   var noTopic: String { isKorean ? "등록된 주제가 없어요." : "No topic set." }
   var overview: String { isKorean ? "세부 정보" : "Details" }
@@ -50,8 +48,6 @@ struct TaskForceStrings: Sendable {
   var logAccessibilityLabel: String { isKorean ? "태스크포스 대화" : "TaskForce conversation" }
   var composerAccessibilityLabel: String { isKorean ? "태스크포스에 보내기" : "Send to TaskForce" }
   var mentionPickerTitle: String { isKorean ? "수신자 지정" : "Choose recipients" }
-  var mentionPickerHint: String { isKorean ? "지정하지 않으면 방의 모든 사령관에게 전달돼요." : "Leave empty to address everyone in the room." }
-  var clearRecipients: String { isKorean ? "전체로 전환" : "Switch to all" }
   var departedBadge: String { isKorean ? "나감" : "Left" }
 
   func memberCount(_ count: Int) -> String {
@@ -65,18 +61,49 @@ struct TaskForceStrings: Sendable {
   func composerPlaceholder(memberNames: [String]) -> String {
     let clean = memberNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     guard !clean.isEmpty else { return isKorean ? "태스크포스에 말하기" : "Message TaskForce" }
-    let joined = clean.prefix(3).joined(separator: ", ")
-    if clean.count > 3 {
-      return isKorean ? "\(joined) 외 \(clean.count - 3)명에게 말하기" : "Message \(joined) +\(clean.count - 3)"
+    return clean.joined(separator: " · ")
+  }
+
+  var admiral: String { isKorean ? "제독" : "Admiral" }
+  var replace: String { isKorean ? "앞선 요청 대체" : "Replace previous" }
+  var cancelReplacement: String { isKorean ? "대체 취소" : "Cancel replacement" }
+  var boundary: String { isKorean ? "여기부터 새 답변" : "New replies" }
+  var changedTopic: String { isKorean ? "주제 변경" : "Topic changed" }
+  var currentTopic: String { isKorean ? "당시 주제" : "Topic at this time" }
+  var previousTopic: String { isKorean ? "이전 주제" : "Previous topic" }
+  func unread(_ count: Int) -> String { isKorean ? "새 답변 \(count)" : "\(count) new" }
+  func replacing(_ text: String) -> String { isKorean ? "대체 중 · \(text)" : "Replacing · \(text)" }
+
+  func reference(_ seq: Int, text: String?, replaces: Bool) -> (label: String, suffix: String?) {
+    let excerpt = text.map { extractTaskforceExcerpt($0, maxChars: .max) } ?? ""
+    let value = excerpt.isEmpty ? "#\(seq)" : excerpt
+    if isKorean {
+      return replaces ? ("앞선 요청 대체 · \(value)", nil) : (value, "에 답함")
     }
-    return isKorean ? "\(joined)에게 말하기" : "Message \(joined)"
+    let prefix = replaces ? "Replaces" : "Replying to"
+    return (prefix + (excerpt.isEmpty ? " " : " · ") + value, nil)
+  }
+
+  func fold(count: Int, expanded: Bool, authors: String) -> String {
+    let label = isKorean ? "이전 요청 답변 \(count)건" : "\(count) replies to previous request"
+    if expanded { return isKorean ? "\(label) 접기" : "Hide \(label)" }
+    return authors.isEmpty ? label : "\(label) · \(authors)"
+  }
+
+  func status(_ kind: TaskForceMemberStatus) -> String {
+    switch kind {
+    case .reviewing: return isKorean ? "검토 중" : "Reviewing"
+    case .waiting: return isKorean ? "전달 대기" : "Waiting to deliver"
+    case .failed: return isKorean ? "전달 오류" : "Delivery failed"
+    case .silent: return isKorean ? "답변 없이 종료" : "Ended without reply"
+    }
   }
 
   func staleRecipientBlocked(names: [String]) -> String {
     let list = names.joined(separator: ", ")
     return isKorean
-      ? "지정한 수신자(\(list))가 방을 나가 전송할 수 없어요. 수신자를 다시 선택해 주세요."
-      : "Selected recipient (\(list)) left this room. Update recipients before sending."
+      ? "지정한 수신자(\(list))가 방을 나가 전송할 수 없어요. 나간 멤버의 지목을 지워 주세요."
+      : "Selected recipient (\(list)) left this room. Remove their mention before sending."
   }
 
   func judgingLabel(names: [String]) -> String {

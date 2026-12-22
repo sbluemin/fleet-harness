@@ -247,7 +247,7 @@ internal fun FleetHomeScreen(
   taskForceState: TaskForceDirectoryState? = null,
   taskForceRoom: TaskForceRoomStore? = null,
   taskForcePickCoordinator: com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator? = null,
-  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int, draftText: String, draftImages: List<Pair<ByteArray, String?>>, recipientIds: List<String>) -> Boolean)? = null,
+  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int) -> Boolean)? = null,
   onOpenTaskForceById: ((taskForceId: String, generation: UUID) -> Boolean)? = null,
   onCloseTaskForce: ((TaskForceVisit) -> Boolean)? = null,
   onRetryTaskForce: (() -> Unit)? = null,
@@ -1020,6 +1020,7 @@ internal fun FleetHomeScreen(
               key(activeTaskForceVisit.token) {
                 TaskForceRoomScreen(
                   store = taskForceRoom,
+                  admiralState = admiralNav?.store?.state,
                   membersById = tfMembersById,
                   avatarLooks = avatarLooks,
                   isSplitLayout = false,
@@ -1722,7 +1723,7 @@ private fun SplitHomeLayout(
   activeTaskForceVisit: TaskForceVisit?,
   taskForceRoom: TaskForceRoomStore?,
   taskForcePickCoordinator: com.dotobokuri.fleet.nativeapp.taskforce.TaskForceAttachmentPickCoordinator? = null,
-  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int, draftText: String, draftImages: List<Pair<ByteArray, String?>>, recipientIds: List<String>) -> Boolean)? = null,
+  onLaunchTaskForcePicker: ((roomId: String, remainingSlots: Int) -> Boolean)? = null,
   taskForceUnavailable: Boolean,
   taskForceFailed: Boolean,
   avatarLooks: Map<String, AvatarLook>,
@@ -1865,6 +1866,7 @@ private fun SplitHomeLayout(
             key(activeTaskForceVisit.token) {
               TaskForceRoomScreen(
                 store = taskForceRoom,
+                admiralState = admiralNav?.store?.state,
                 membersById = tfMembersById,
                 avatarLooks = avatarLooks,
                 isSplitLayout = true,

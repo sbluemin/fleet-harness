@@ -17,7 +17,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,7 +32,6 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -52,13 +50,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -79,6 +75,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -101,22 +99,23 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
+import com.dotobokuri.fleet.nativeapp.admiral.AdmiralAvatarView
+import com.dotobokuri.fleet.nativeapp.admiral.AdmiralState
+import com.dotobokuri.fleet.nativeapp.admiral.AdmiralStyle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.conversation.CHAT_MAX_BUBBLE_DP
 import com.dotobokuri.fleet.nativeapp.conversation.chatBubbleShape
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreOpenUiNavigator
-import com.dotobokuri.fleet.nativeapp.conversation.ComposerCapsule
+import com.dotobokuri.fleet.nativeapp.conversation.ReferenceCandidate
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationAccent
 import com.dotobokuri.fleet.nativeapp.conversation.chatAgentBubbleColors
 import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
@@ -164,6 +163,7 @@ private val DefaultTimeFormatter: (Long) -> String = { epochMs ->
 @Composable
 internal fun TaskForceRoomScreen(
   store: TaskForceRoomStore,
+  admiralState: AdmiralState?,
   membersById: Map<String, TaskForceMemberInfo>,
   avatarLooks: Map<String, AvatarLook>,
   isSplitLayout: Boolean,
@@ -182,23 +182,14 @@ internal fun TaskForceRoomScreen(
   sessionConsoleId: String = "",
   sessionAccountKey: String = "",
   pickCoordinator: TaskForceAttachmentPickCoordinator? = null,
-  onLaunchHoistedPicker: ((roomId: String, remainingSlots: Int, draftText: String, draftImages: List<Pair<ByteArray, String?>>, recipientIds: List<String>) -> Boolean)? = null,
+  onLaunchHoistedPicker: ((roomId: String, remainingSlots: Int) -> Boolean)? = null,
 ) {
   val state by store.state.collectAsState()
   val scope = rememberCoroutineScope()
   val appLocale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
   val attachmentStrings = remember(appLocale) { com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings(appLocale) }
-  val attachmentComposer = remember(store.roomId, appLocale) {
-    com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState(
-      scope = scope,
-      transport = null,
-      strings = attachmentStrings,
-    )
-  }
+  val attachmentComposer = remember(store) { store.attachments(scope, attachmentStrings) }
   val draftAttachmentItems by attachmentComposer.items.collectAsState()
-  androidx.compose.runtime.DisposableEffect(store.roomId, attachmentComposer) {
-    onDispose { attachmentComposer.discardAll() }
-  }
   LaunchedEffect(draftAttachmentItems, store, state.roomId, state.hidden, state.unavailable) {
     if (store.roomId != state.roomId || state.hidden || state.unavailable) return@LaunchedEffect
     val encoded = draftAttachmentItems.map { item ->
@@ -211,11 +202,6 @@ internal fun TaskForceRoomScreen(
     }
     store.setDraftImages(encoded)
   }
-  LaunchedEffect(state.confirmedSendNonce) {
-    if (state.confirmedSendNonce > 0L && state.confirmedSentImageIds.isNotEmpty()) {
-      attachmentComposer.clearSentLocalItems(state.confirmedSentImageIds)
-    }
-  }
   val context = LocalContext.current
   val pendingPick by (pickCoordinator?.pending?.collectAsState() ?: remember { mutableStateOf<TaskForcePickSnapshot?>(null) })
   LaunchedEffect(pendingPick, store, previewSessionKey, sessionConsoleId, sessionAccountKey, state.roomId, state.hidden, state.unavailable) {
@@ -227,15 +213,6 @@ internal fun TaskForceRoomScreen(
       accountKey = sessionAccountKey,
       roomId = state.roomId,
     ) ?: return@LaunchedEffect
-    if (matched.savedDraftText.isNotEmpty() && store.state.value.draftText.isEmpty()) {
-      store.updateDraft(matched.savedDraftText)
-    }
-    if (matched.savedRecipientIds.isNotEmpty() && store.state.value.selectedRecipientIds.isEmpty()) {
-      store.restoreDraftRecipients(matched.savedRecipientIds)
-    }
-    if (matched.savedDraftImages.isNotEmpty() && attachmentComposer.isEmpty) {
-      attachmentComposer.addRawImages(matched.savedDraftImages)
-    }
     val uris = matched.returnedUris.orEmpty()
     if (uris.isNotEmpty()) {
       attachmentComposer.addContentUris(context, uris)
@@ -246,7 +223,6 @@ internal fun TaskForceRoomScreen(
 
   var containerWidthPx by remember { mutableStateOf(0f) }
   var isLeaving by remember(store.roomId) { mutableStateOf(false) }
-  var recipientPickerOpen by remember(store.roomId) { mutableStateOf(false) }
   var activeCopyMenuSeq by remember(store.roomId) { mutableStateOf<Long?>(null) }
   val transition = remember(store.roomId, enableTransition) { Animatable(if (enableTransition) 0f else 1f) }
 
@@ -265,7 +241,12 @@ internal fun TaskForceRoomScreen(
     transition.animateTo(1f, tween(duration, easing = easing))
   }
 
-  LaunchedEffect(store) { store.loadInitial() }
+  var initialReadReady by remember(store) { mutableStateOf(false) }
+  LaunchedEffect(store) {
+    store.loadInitial()
+    if (store.state.value.unread > 0) store.loadFirstUnread()
+    initialReadReady = true
+  }
 
   val requestCloseRoom: () -> Unit = {
     if (!isLeaving) {
@@ -287,7 +268,7 @@ internal fun TaskForceRoomScreen(
     if (activeCopyMenuSeq != null) {
       activeCopyMenuSeq = null
     } else if (!store.handleBack()) {
-      if (recipientPickerOpen) recipientPickerOpen = false else requestCloseRoom()
+      requestCloseRoom()
     }
   }
   BackHandler(enabled = handlesBack, onBack = handleBack)
@@ -347,7 +328,17 @@ internal fun TaskForceRoomScreen(
     val listState = rememberLazyListState()
     var prevFirstSeq by remember(store.roomId) { mutableStateOf<Long?>(null) }
     var prevLastSeq by remember(store.roomId) { mutableStateOf<Long?>(null) }
-    var prevCount by remember(store.roomId) { mutableStateOf(0) }
+    var expanded by remember(store) { mutableStateOf(emptySet<Long>()) }
+    var boundaryAfter by remember(store) { mutableStateOf<Long?>(null) }
+    var anchored by remember(store) { mutableStateOf(false) }
+    var target by remember(store) { mutableStateOf<Long?>(null) }
+    var highlighted by remember(store) { mutableStateOf<Long?>(null) }
+    val bySeq = remember(state.entries) { state.entries.associateBy { it.seq } }
+    val folds = remember(state.entries) { analyzeTaskforceSupersedes(state.entries) }
+    val firstUnread = remember(state.cursor, state.entries) {
+      state.cursor?.let { cursor -> state.entries.firstOrNull { it.seq > cursor.seq && isCountableTaskforceReply(it) } }
+    }
+    var pickerVisible by remember(store) { mutableStateOf(false) }
     var isNearBottom by remember(store.roomId) { mutableStateOf(true) }
 
     val bottomThresholdPx = with(density) { 32.dp.toPx() }
@@ -372,33 +363,67 @@ internal fun TaskForceRoomScreen(
       }
     }
 
-    LaunchedEffect(state.entries) {
-      val entries = state.entries
-      val firstSeq = entries.firstOrNull()?.seq
-      val lastSeq = entries.lastOrNull()?.seq
-      if (entries.isEmpty()) {
-        prevFirstSeq = null; prevLastSeq = null; prevCount = 0
+    val boundary = boundaryAfter ?: state.cursor?.seq?.takeIf {
+      state.loaded && firstUnread != null && (!anchored || (!isNearBottom && state.unread > 0))
+    }
+    val rows = remember(state.entries, expanded, boundary) {
+      val first = boundary?.let { seq -> state.entries.firstOrNull { it.seq > seq && isCountableTaskforceReply(it) } }
+      folds.rows(state.entries, expanded, first?.seq)
+    }
+    val header = if (state.hasMore) 1 else 0
+    fun reveal(seq: Long) {
+      scope.launch {
+        if (store.loadThrough(seq)) target = seq
+      }
+    }
+    LaunchedEffect(target, rows) {
+      val seq = target ?: return@LaunchedEffect
+      val group = folds.foldedEntryToTarget[seq]
+      if (group != null && group !in expanded) {
+        expanded = expanded + group
         return@LaunchedEffect
       }
-      val pFirst = prevFirstSeq
-      val pLast = prevLastSeq
-      val header = if (state.hasMore) 1 else 0
-      val bottom = entries.lastIndex + header
-      if (prevCount == 0) {
-        listState.scrollToItem(bottom, Int.MAX_VALUE / 2)
-      } else if (firstSeq != null && pFirst != null && firstSeq < pFirst) {
-        // LazyColumn already keeps keyed rows anchored. Only the paging button has no row anchor.
-        if (listState.firstVisibleItemIndex == 0) {
-          val anchor = entries.indexOfFirst { it.seq == pFirst }
-          if (anchor > 0) listState.scrollToItem(anchor + header)
-        }
-      } else if (lastSeq != null && pLast != null && lastSeq > pLast) {
-        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-        if (lastVisible >= (prevCount + header - 2).coerceAtLeast(0)) {
-          if (reducedMotion) listState.scrollToItem(bottom, Int.MAX_VALUE / 2) else listState.animateScrollToItem(bottom)
+      val index = rows.indexOfFirst { it.key == seq }
+      if (index >= 0) {
+        listState.scrollToItem(index + header)
+        highlighted = seq
+      }
+      target = null
+    }
+    LaunchedEffect(highlighted) {
+      if (highlighted != null) {
+        delay(1200)
+        highlighted = null
+      }
+    }
+    LaunchedEffect(store, initialReadReady, state.loaded, state.entries, boundary) {
+      if (!initialReadReady || !state.loaded) return@LaunchedEffect
+      if (boundary != null) boundaryAfter = boundary
+      val first = state.entries.firstOrNull()?.seq
+      val last = state.entries.lastOrNull()?.seq
+      val oldFirst = prevFirstSeq
+      val oldLast = prevLastSeq
+      val bottom = rows.lastIndex + header
+      if (rows.isNotEmpty() && target == null) {
+        when {
+          !anchored -> {
+            val index = rows.indexOf(TaskForceRow.Boundary)
+            if (index >= 0) listState.scrollToItem(index + header)
+            else listState.scrollToItem(bottom, Int.MAX_VALUE / 2)
+          }
+          oldFirst != null && first != null && first < oldFirst && listState.firstVisibleItemIndex == 0 -> {
+            val anchor = rows.indexOfFirst { it.key == oldFirst }
+            if (anchor > 0) listState.scrollToItem(anchor + header)
+          }
+          last != null && (oldLast == null || last > oldLast) && isNearBottom -> {
+            if (reducedMotion) listState.scrollToItem(bottom, Int.MAX_VALUE / 2)
+            else listState.animateScrollToItem(bottom)
+          }
         }
       }
-      prevFirstSeq = firstSeq; prevLastSeq = lastSeq; prevCount = entries.size
+      prevFirstSeq = first
+      prevLastSeq = last
+      anchored = true
     }
 
     val activeTab = state.activeSheetTab
@@ -406,18 +431,33 @@ internal fun TaskForceRoomScreen(
     LaunchedEffect(activeTab != null) {
       if (activeTab != null) {
         focus.clearFocus(force = true)
-        recipientPickerOpen = false
         activeCopyMenuSeq = null
       }
     }
     val underSheet = if (activeTab != null) Modifier.clearAndSetSemantics { hideFromAccessibility() }
       .focusProperties { canFocus = false } else Modifier
-    // The top bar floats over the ledger and up through the status bar; the judging strip and
-    // composer float over its lower edge (6272638ac). The ledger pads its rows clear of both.
+    // The top bar floats over the ledger and up through the status bar; the composer
+    // and tray float over its lower edge (6272638ac). The ledger pads its rows clear of both.
     var topChromePx by remember { mutableIntStateOf(0) }
     var bottomChromePx by remember { mutableIntStateOf(0) }
     val topChrome = with(density) { topChromePx.toDp() }
     val bottomChrome = with(density) { bottomChromePx.toDp() }
+    val readThreshold = with(density) { 24.dp.roundToPx() }
+    LaunchedEffect(store, bySeq, anchored, activeTab, topChromePx, bottomChromePx, isLeaving, handlesBack) {
+      if (!handlesBack || !anchored || activeTab != null || isLeaving || topChromePx == 0 || bottomChromePx == 0) return@LaunchedEffect
+      withFrameNanos { }
+      snapshotFlow {
+        val info = listState.layoutInfo
+        val top = info.viewportStartOffset + info.beforeContentPadding
+        val bottom = info.viewportEndOffset - info.afterContentPadding
+        info.visibleItemsInfo.mapNotNull { item ->
+          val seq = item.key as? Long ?: return@mapNotNull null
+          val overlap = minOf(item.offset + item.size, bottom) - maxOf(item.offset, top)
+          seq.takeIf { overlap > 0 && overlap >= minOf(readThreshold, item.size / 2) &&
+            bySeq[seq]?.let(::isCountableTaskforceReply) == true }
+        }.maxOrNull()
+      }.collect { seq -> if (seq != null) store.markVisible(seq) }
+    }
     KeepLastRowClearOnResize(
       listState = listState,
       enabled = state.entries.isNotEmpty(),
@@ -492,29 +532,49 @@ internal fun TaskForceRoomScreen(
               val activePreviewTransport = attachmentTransport?.takeIf {
                 !state.hidden && !state.unavailable && store.roomId == state.roomId
               }
-              items(state.entries, key = { it.seq }) { entry ->
-                TaskForceLedgerItem(
-                  entry = entry,
-                  roomId = state.roomId,
-                  previewSessionKey = previewSessionKey,
-                  attachmentTransport = activePreviewTransport,
-                  attachmentStrings = attachmentStrings,
-                  roomMembers = state.members,
-                  avatarLooks = avatarLooks,
-                  memberLabel = memberLabel,
-                  formatTime = formatTime,
-                  strings = strings,
-                  accent = accent,
-                  agentFill = agentFill,
-                  agentInk = agentInk,
-                  humanMaxWidth = humanWidth,
-                  agentMaxWidth = agentWidth,
-                  bubbleBodyStyle = bubbleBodyStyle,
-                  menuExpanded = activeCopyMenuSeq == entry.seq,
-                  onOpenMenu = { activeCopyMenuSeq = entry.seq },
-                  onDismissMenu = { if (activeCopyMenuSeq == entry.seq) activeCopyMenuSeq = null },
-                  onOpenObjectiveDetail = onOpenObjectiveDetail,
-                )
+              items(rows, key = { it.key }) { row ->
+                when (row) {
+                  TaskForceRow.Boundary -> NewReplyBoundary(strings.newReplies)
+                  is TaskForceRow.Toggle -> {
+                    val group = row.group
+                    val open = group.target in expanded
+                    val names = group.replies.mapNotNull { it.commodoreId }.distinct().joinToString(", ", transform = memberLabel)
+                    LedgerDisclosure(strings.fold(group.replies.size, names, open), open) {
+                      expanded = if (open) expanded - group.target else expanded + group.target
+                    }
+                  }
+                  is TaskForceRow.Entry -> {
+                    val entry = row.item
+                    val tint = if (highlighted == entry.seq) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent
+                    Box(Modifier.fillMaxWidth().background(tint, RoundedCornerShape(16.dp))) {
+                      TaskForceLedgerItem(
+                        entry = entry,
+                        admiralState = admiralState, reducedMotion = reducedMotion,
+                        bySeq = bySeq, onReveal = ::reveal,
+                        memberName = { id -> membersById[id]?.name ?: memberLabel(id) },
+                        roomId = state.roomId,
+                        previewSessionKey = previewSessionKey,
+                        attachmentTransport = activePreviewTransport,
+                        attachmentStrings = attachmentStrings,
+                        roomMembers = state.members,
+                        avatarLooks = avatarLooks,
+                        memberLabel = memberLabel,
+                        formatTime = formatTime,
+                        strings = strings,
+                        accent = accent,
+                        agentFill = agentFill,
+                        agentInk = agentInk,
+                        humanMaxWidth = humanWidth,
+                        agentMaxWidth = agentWidth,
+                        bubbleBodyStyle = bubbleBodyStyle,
+                        menuExpanded = activeCopyMenuSeq == entry.seq,
+                        onOpenMenu = { activeCopyMenuSeq = entry.seq },
+                        onDismissMenu = { if (activeCopyMenuSeq == entry.seq) activeCopyMenuSeq = null },
+                        onOpenObjectiveDetail = onOpenObjectiveDetail,
+                      )
+                    }
+                  }
+                }
               }
             }
           }
@@ -522,7 +582,7 @@ internal fun TaskForceRoomScreen(
       }
 
       AnimatedVisibility(
-        visible = !isNearBottom && state.entries.isNotEmpty(),
+        visible = !pickerVisible && !isNearBottom && state.entries.isNotEmpty(),
         enter = fadeIn(tween(if (reducedMotion) TaskForceMotionSpecs.REDUCED_FADE_MS else 160)),
         exit = fadeOut(tween(if (reducedMotion) TaskForceMotionSpecs.REDUCED_FADE_MS else 140)),
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomChrome + 10.dp),
@@ -559,7 +619,7 @@ internal fun TaskForceRoomScreen(
         TaskForceTopBar(
           roomName = roomName,
           memberIds = state.members,
-          judgingIds = state.judging.toSet(),
+          judgingIds = if (room?.chainPaused == true) emptySet() else state.judging.toSet(),
           avatarLooks = avatarLooks,
           memberLabel = memberLabel,
           isSplitLayout = isSplitLayout,
@@ -579,30 +639,21 @@ internal fun TaskForceRoomScreen(
           .chatDockFade(pageColor)
           .navigationBarsPadding(),
       ) {
-        if (state.judging.isNotEmpty()) {
-          TaskForceJudgingStrip(state.judging, avatarLooks, memberLabel, strings)
+        val candidates = state.members.map { id ->
+          ReferenceCandidate(id, membersById[id]?.name?.takeIf(String::isNotBlank) ?: memberLabel(id), memberLabel(id))
         }
         TaskForceComposer(
-          state = state,
-          accent = accent,
-          avatarLooks = avatarLooks,
-          memberLabel = memberLabel,
-          strings = strings,
-          pickerOpen = recipientPickerOpen,
-          onTogglePicker = { recipientPickerOpen = !recipientPickerOpen },
-          onDraftChange = store::updateDraft,
-          onToggleRecipient = store::toggleRecipient,
-          onRemoveRecipient = store::removeRecipient,
-          onClearRecipients = store::clearRecipients,
-          onDismissNotice = store::dismissSendNotice,
+          state = state, store = store, accent = accent, avatarLooks = avatarLooks,
+          onPickerVisibility = { pickerVisible = it },
+          candidates = candidates, memberLabel = memberLabel, strings = strings,
+          onJumpUnread = { scope.launch { store.loadFirstUnread()?.let { target = it } } },
           onRetryLoad = { scope.launch { store.loadInitial() } },
-          onSend = { recipientPickerOpen = false; scope.launch { store.send() } },
+          onSend = { scope.launch { store.send(candidates.associate { it.id to it.name }) } },
           attachmentComposer = attachmentComposer,
           attachmentStrings = attachmentStrings,
           onLaunchPicker = onLaunchHoistedPicker?.let { launcher ->
             { remainingSlots ->
-              val currentItems = attachmentComposer.items.value.map { it.bytes to it.fileName }
-              val launched = launcher(state.roomId, remainingSlots, state.draftText, currentItems, state.selectedRecipientIds)
+              val launched = launcher(state.roomId, remainingSlots)
               if (!launched) {
                 attachmentComposer.reportError(attachmentStrings.pickerUnavailableMessage)
               }
@@ -643,7 +694,7 @@ internal fun TaskForceRoomScreen(
           ) {
             TaskForceDetailsSheetContent(
               room = room,
-              judgingIds = state.judging.toSet(),
+              judgingIds = if (room?.chainPaused == true) emptySet() else state.judging.toSet(),
               hasMore = state.hasMore,
               isLoadingEarlier = state.isLoadingEarlier,
               activeTab = activeTab ?: lastTab,
@@ -799,6 +850,11 @@ private fun TaskForceTopBar(
 @Composable
 private fun TaskForceLedgerItem(
   entry: TaskForceEntry,
+  admiralState: AdmiralState?,
+  reducedMotion: Boolean,
+  bySeq: Map<Long, TaskForceEntry>,
+  onReveal: (Long) -> Unit,
+  memberName: (String) -> String,
   roomId: String,
   previewSessionKey: String,
   attachmentTransport: com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport?,
@@ -833,6 +889,10 @@ private fun TaskForceLedgerItem(
   }
   when (entry.kind) {
     "system" -> {
+      if (entry.code == "topic-changed") {
+        TopicChange(entry, strings)
+        return
+      }
       val isWarn = entry.code == "chain-paused"
       Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
         Text(
@@ -857,23 +917,8 @@ private fun TaskForceLedgerItem(
               },
           ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              if (entry.mentions.isNotEmpty()) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  entry.mentions.forEach { targetId ->
-                    Surface(shape = CircleShape, color = accent.ink.copy(alpha = 0.14f)) {
-                      Text(
-                        "@${memberLabel(targetId)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = accent.ink,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                      )
-                    }
-                  }
-                }
-              }
-              if (entry.text.isNotBlank()) {
-                Text(entry.text, style = bubbleBodyStyle, color = accent.ink)
-              }
+              entry.supersedes?.let { LedgerReference(it, bySeq, true, strings, accent.ink, onReveal) }
+              if (entry.text.isNotBlank()) PersonMessage(entry, memberName, avatarLooks, bubbleBodyStyle, accent.ink)
               if (previewTargets.isNotEmpty()) {
                 com.dotobokuri.fleet.nativeapp.attachments.AttachmentMessageStrip(
                   targets = previewTargets,
@@ -909,13 +954,26 @@ private fun TaskForceLedgerItem(
     }
     else -> {
       val speakerId = entry.commodoreId
-      val speakerName = speakerId?.let(memberLabel) ?: strings.commodoreFallback
+      val admiral = entry.kind == "admiral"
+      val amber = if (LocalFleetDarkTheme.current) Color(0xFFFFCD72) else Color(0xFF925500)
+      val speakerName = if (admiral) strings.admiral else speakerId?.let(memberLabel) ?: strings.commodoreFallback
       val initial = speakerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
-      val showRecipients = speakerId != null && shouldShowCommodoreRecipients(speakerId, entry.mentions, roomMembers)
+      val showRecipients = if (admiral) entry.mentions.isNotEmpty() &&
+        (roomMembers.isEmpty() || entry.mentions.size < roomMembers.size)
+      else speakerId != null && shouldShowCommodoreRecipients(speakerId, entry.mentions, roomMembers)
       val maxCommodoreBubbleWidth = if (speakerId != null) (agentMaxWidth - 36.dp).coerceAtLeast(160.dp) else agentMaxWidth
 
       Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
-        if (speakerId != null) {
+        if (admiral) {
+          AdmiralAvatarView(
+            style = admiralState?.style ?: AdmiralStyle.DEFAULT,
+            state = admiralState?.status ?: "idle",
+            activity = admiralState?.activityStep,
+            attentionTone = admiralState?.attentionTone ?: "warn",
+            sizeDp = 28.dp, reducedMotion = reducedMotion,
+          )
+          Spacer(Modifier.width(8.dp))
+        } else if (speakerId != null) {
           MongleAvatarView(speakerId, avatarLooks, null, null, initial, size = 28.dp)
           Spacer(Modifier.width(8.dp))
         }
@@ -924,7 +982,7 @@ private fun TaskForceLedgerItem(
             Text(
               speakerName,
               style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-              color = palette.primaryText,
+              color = if (admiral) amber else palette.primaryText,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -932,7 +990,7 @@ private fun TaskForceLedgerItem(
               Text(ts, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
           }
-          if (entry.text.isNotBlank()) {
+          if (entry.text.isNotBlank() || showRecipients || replySourceSeq(entry) != null) {
             val sessionEntries = LocalCommodoreSessionEntries.current
             val imageLoader = attachmentTransport as? MarkdownImageLoader
             // Desktop taskforce: only a speaker who is a member of this room, resolved against that speaker's own
@@ -977,7 +1035,8 @@ private fun TaskForceLedgerItem(
               ) {
                 CompositionLocalProvider(LocalContentColor provides agentInk) {
                   Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    OpenUiMessageBody(
+                    replySourceSeq(entry)?.let { LedgerReference(it, bySeq, false, strings, agentInk, onReveal) }
+                    if (entry.text.isNotBlank()) OpenUiMessageBody(
                       raw = entry.text,
                       streaming = false,
                       ports = openUiPorts,
@@ -988,6 +1047,7 @@ private fun TaskForceLedgerItem(
                         color = agentInk,
                       )
                     }
+                    if (showRecipients) RecipientFooter(entry.mentions, memberLabel, avatarLooks, agentInk)
                   }
                 }
               }
@@ -1038,16 +1098,7 @@ private fun TaskForceLedgerItem(
               }
             }
           }
-          if (showRecipients) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              Text(strings.recipients, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              entry.mentions.forEach { recipientId ->
-                Surface(shape = CircleShape, color = palette.floatingSurface, border = BorderStroke(1.dp, palette.hairline)) {
-                  Text(memberLabel(recipientId), style = MaterialTheme.typography.labelSmall, color = palette.secondaryText, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
-                }
-              }
-            }
-          }
+
         }
       }
     }
@@ -1055,194 +1106,7 @@ private fun TaskForceLedgerItem(
 }
 
 @Composable
-private fun TaskForceJudgingStrip(
-  judgingIds: List<String>,
-  avatarLooks: Map<String, AvatarLook>,
-  memberLabel: (String) -> String,
-  strings: TaskForceStrings,
-) {
-  val palette = rememberHomePalette()
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Surface(
-      shape = CircleShape,
-      color = palette.floatingSurface.copy(alpha = 0.94f),
-      border = BorderStroke(1.dp, palette.hairline),
-    ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        TaskForceAvatarCluster(judgingIds, avatarLooks, memberLabel, judgingIds.toSet(), size = 20.dp)
-        Text(
-          strings.judging(judgingIds.joinToString(", ", transform = memberLabel)),
-          style = MaterialTheme.typography.labelMedium,
-          color = palette.secondaryText,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun TaskForceComposer(
-  state: TaskForceRoomUiState,
-  accent: ConversationAccent,
-  avatarLooks: Map<String, AvatarLook>,
-  memberLabel: (String) -> String,
-  strings: TaskForceStrings,
-  pickerOpen: Boolean,
-  onTogglePicker: () -> Unit,
-  onDraftChange: (String) -> Unit,
-  onToggleRecipient: (String) -> Unit,
-  onRemoveRecipient: (String) -> Unit,
-  onClearRecipients: () -> Unit,
-  onDismissNotice: () -> Unit,
-  onRetryLoad: () -> Unit,
-  onSend: () -> Unit,
-  attachmentComposer: com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState? = null,
-  attachmentStrings: com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings = com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings(),
-  onLaunchPicker: ((remainingSlots: Int) -> Unit)? = null,
-) {
-  val palette = rememberHomePalette()
-  val placeholder = remember(state.members, memberLabel) { taskForceComposerPlaceholder(state.members, memberLabel) }
-  var textFieldValue by remember(state.roomId) {
-    mutableStateOf(TextFieldValue(state.draftText, TextRange(state.draftText.length)))
-  }
-  LaunchedEffect(state.draftText) {
-    if (textFieldValue.text != state.draftText) {
-      textFieldValue = TextFieldValue(state.draftText, TextRange(state.draftText.length))
-    }
-  }
-
-  Column(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
-    verticalArrangement = Arrangement.spacedBy(6.dp),
-  ) {
-    if (state.loadError != null && state.entries.isNotEmpty()) {
-      ComposerNoticeBanner(strings.loadFailed, strings.retry, onRetryLoad)
-    }
-    when (state.sendStatus) {
-      is TaskForceSendStatus.Failed -> ComposerNoticeBanner(strings.sendFailed, strings.dismiss, onDismissNotice)
-      is TaskForceSendStatus.Uncertain -> ComposerNoticeBanner(strings.sendUncertain, strings.dismiss, onDismissNotice)
-      else -> Unit
-    }
-    if (state.staleRecipientIds.isNotEmpty()) {
-      val staleNames = state.staleRecipientIds.joinToString(", ") { id ->
-        val resolved = memberLabel(id)
-        if (resolved == strings.commodoreFallback) "${strings.departedMember} (${id.take(6)})" else resolved
-      }
-      ComposerNoticeBanner(strings.staleRecipientBlocked(staleNames), strings.clearRecipientsAria, onClearRecipients)
-    }
-
-    if (pickerOpen && state.members.isNotEmpty()) {
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = palette.floatingSurface,
-        border = BorderStroke(1.dp, palette.hairline),
-        shadowElevation = if (palette.isDark) 0.dp else 2.dp,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        LazyColumn(Modifier.heightIn(max = 160.dp).padding(vertical = 4.dp)) {
-          items(state.members, key = { it }) { memberId ->
-            val label = memberLabel(memberId)
-            val initial = label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
-            Row(
-              modifier = Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { onToggleRecipient(memberId) }.padding(horizontal = 12.dp, vertical = 8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              MongleAvatarView(memberId, avatarLooks, null, null, initial, size = 24.dp)
-              Spacer(Modifier.width(8.dp))
-              Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.primaryText, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-              if (memberId in state.selectedRecipientIds) {
-                Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-              }
-            }
-          }
-        }
-      }
-    }
-
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-      Surface(
-        shape = CircleShape,
-        color = if (pickerOpen) palette.selectedRowBg else palette.floatingSurface,
-        border = BorderStroke(1.dp, if (pickerOpen) palette.hairlineStrong else palette.hairline),
-        modifier = Modifier.clickable(role = Role.Button, onClick = onTogglePicker).semantics { contentDescription = strings.pickRecipientAria },
-      ) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-          Icon(Icons.Outlined.AlternateEmail, contentDescription = null, modifier = Modifier.size(14.dp), tint = palette.primaryText)
-          Text(strings.recipients, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), color = palette.primaryText)
-        }
-      }
-      if (state.selectedRecipientIds.isEmpty()) {
-        Surface(
-          shape = CircleShape,
-          color = palette.subtleSurface,
-          border = BorderStroke(1.dp, palette.hairline),
-        ) {
-          Text(strings.allMembers, style = MaterialTheme.typography.labelSmall, color = palette.secondaryText, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
-        }
-      } else {
-        state.selectedRecipientIds.forEach { targetId ->
-          val isStale = targetId in state.staleRecipientIds
-          val chipLabel = memberLabel(targetId)
-          val fg = if (isStale) MaterialTheme.colorScheme.onErrorContainer else palette.primaryText
-          Surface(
-            shape = CircleShape,
-            color = if (isStale) MaterialTheme.colorScheme.errorContainer else palette.floatingSurface,
-            border = BorderStroke(1.dp, if (isStale) MaterialTheme.colorScheme.error.copy(alpha = 0.4f) else palette.hairlineStrong),
-            modifier = Modifier.clickable(role = Role.Button) { onRemoveRecipient(targetId) }.semantics { contentDescription = strings.removeRecipientAria(chipLabel) },
-          ) {
-            Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-              Text("@$chipLabel", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), color = fg)
-              Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(12.dp), tint = fg)
-            }
-          }
-        }
-      }
-    }
-
-    if (attachmentComposer != null) {
-      com.dotobokuri.fleet.nativeapp.attachments.AttachmentDraftStrip(
-        state = attachmentComposer,
-        strings = attachmentStrings,
-      )
-    }
-
-    ComposerCapsule(
-      accent = accent,
-      value = textFieldValue,
-      onValueChange = { next ->
-        textFieldValue = next
-        if (next.text != state.draftText) onDraftChange(next.text)
-      },
-      enabled = !state.hidden && !state.unavailable,
-      isSending = state.isSending,
-      canSend = state.canSend,
-      placeholder = placeholder,
-      composerAria = strings.composerAria,
-      sendAria = strings.sendAria,
-      sendingAria = strings.sendingAria,
-      attachmentState = attachmentComposer,
-      attachmentStrings = attachmentStrings,
-      onLaunchPicker = onLaunchPicker,
-      onSend = onSend,
-    )
-  }
-}
-
-@Composable
-private fun ComposerNoticeBanner(message: String, actionLabel: String, onAction: () -> Unit) {
+internal fun ComposerNoticeBanner(message: String, actionLabel: String, onAction: () -> Unit) {
   Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
     Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(16.dp))
