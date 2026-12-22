@@ -177,6 +177,14 @@ export function supersedeDelegations(delegations: readonly AdmiralDelegation[]):
   return superseded.length ? { delegations: next, superseded } : { delegations, superseded };
 }
 
+/**
+ * 다시 맡겨 새 위임이 대신하는 앞선 위임. 주의·진행·진의 판정은 새 위임만 본다.
+ * 보내지 못한 재시도보다 앞선 위임이 먼저 끝났으면(`recoveredBy`가 그 앞선 위임) 대신한 적이 없다.
+ */
+function replacedIds(owned: readonly AdmiralDelegation[]): ReadonlySet<string> {
+  return new Set(owned.flatMap((item) => item.retryOf && item.recoveredBy !== item.retryOf ? [item.retryOf] : []));
+}
+
 export function isTaskUnresolved(task: Pick<AdmiralTask, "status">): boolean {
   return task.status === "active" || task.status === "attention";
 }
@@ -188,13 +196,13 @@ export interface WaveStanding {
 
 /**
  * 다음 진이 떠날 수 있는지를 위임 원장만 보고 정한다. 따로 저장한 표시가 없으므로 재시작이나 겹친 호출에도 답이 같다.
- * 다시 맡긴 위임이 있으면 앞선 실패는 그 결말을 따른다. `waiting_input`은 답을 기다릴 뿐 막힌 것이 아니다.
+ * 다시 맡긴 위임이 있으면 앞선 위임은 그 결말을 따른다. `waiting_input`은 답을 기다릴 뿐 막힌 것이 아니다.
  */
 export function waveStanding(record: PersistedAdmiralTask, owned: readonly AdmiralDelegation[]): WaveStanding | null {
   if (!record.upcoming?.length) return null;
-  const front = owned.filter((item) => !isDelegationHistory(item) && !record.passed?.includes(item.id));
-  const retried = new Set(front.flatMap((item) => item.retryOf ?? []));
-  const blocked = front.filter((item) => (item.status === "failed" || item.status === "cancelled") && !retried.has(item.id));
+  const replaced = replacedIds(owned);
+  const front = owned.filter((item) => !isDelegationHistory(item) && !replaced.has(item.id) && !record.passed?.includes(item.id));
+  const blocked = front.filter((item) => item.status === "failed" || item.status === "cancelled");
   if (blocked.length) return { state: "held", blocked };
   return { state: front.every((item) => item.status === "completed") ? "ready" : "waiting", blocked };
 }
@@ -224,14 +232,16 @@ export function deriveAdmiralTask(
     status = record.lastStatus ?? "completed";
     completedAt = record.completedAt ?? record.updatedAt;
   } else {
-    const hasAttention = owned.some(delegationNeedsAttention);
-    const hasActive = owned.some(isDelegationActive);
+    const replaced = replacedIds(owned);
+    const current = owned.filter((item) => !replaced.has(item.id));
+    const hasAttention = current.some(delegationNeedsAttention);
+    const hasActive = current.some(isDelegationActive);
     if (hasAttention) {
       status = "attention";
     } else if (hasActive) {
       status = "active";
     } else {
-      const terminal = owned.filter((item) => !isDelegationHistory(item));
+      const terminal = current.filter((item) => !isDelegationHistory(item));
       status = !terminal.length ? "closed" : terminal.some((item) => item.status === "cancelled") ? "cancelled" : "completed";
       completedAt = Math.max(...owned.map((item) => item.excludedAt ?? item.completedAt ?? item.updatedAt));
     }

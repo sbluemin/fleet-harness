@@ -206,6 +206,9 @@ export function createOperations(deps: OperationsDeps) {
             : previous.targetKind !== "taskforce" && previous.commodoreId === target.commodoreId);
           if (!previous || !sameTarget || seenRetries.has(previous.id) || isClearedDelegation(previous, state) || previous.taskId !== taskId
             || previous.status === "completed" || isDelegationHistory(previous) || bundle.excludeIds?.includes(previous.id)) throw new AdmiralRefusal("invalid_retry");
+          // 이미 나간 재시도가 있으면 같은 일이 겹친다. 다시 맡기려면 그 재시도를 짚어야 한다.
+          const retry = all.find((row) => row.retryOf === previous.id && !store.tracking(row.id).delivery);
+          if (retry) throw new AdmiralRefusal("already_retried", { retriedBy: retry.id });
           seenRetries.add(previous.id);
         }
         const objectives = selectedObjectives(target, [...(draft.objectiveIds ?? []), ...(previous ? linkedIds(previous) : [])]);
@@ -259,6 +262,21 @@ export function createOperations(deps: OperationsDeps) {
     monitor.refresh(store.getDelegation(delegation.id)!, true);
   };
 
+  /** 사령관 쪽에 남은 위임을 거둔다. 기록에 올라간 적이 없으면 거둘 것도 없다. */
+  const withdraw = (item: AdmiralDelegation): "queued" | "running" | "none" => {
+    if (item.targetKind === "taskforce" || item.commodoreMessageSeq === undefined) return "none";
+    try { return commodores.recallDelegation?.(item.commodoreId, item.id, item.commodoreMessageSeq) ?? "none"; }
+    catch (error) { deps.recordFailure?.("admiral_recall_failed", error); return "none"; }
+  };
+
+  /** 위임이 받는 쪽 기록에 올라갔다. 다시 맡긴 건이면 앞선 위임을 닫고, 사령관이 예약해 둔 재시도도 거둔다. */
+  const delivered = (delegation: AdmiralDelegation, turnId?: string) => {
+    const replaced = store.replaceRetried(delegation.id);
+    for (const item of replaced) withdraw(item);
+    announce(delegation, turnId);
+    if (replaced.length) deps.onTasksChanged();
+  };
+
   /** 원장에 적어 둔 위임을 보낸다. 한 건이 실패해도 나머지는 나가고, 실패한 것은 원장에 이유와 함께 남는다. */
   const deliver = (rows: readonly AdmiralDelegation[], turnId?: string) => rows.map((row) => {
     let error: string | undefined;
@@ -268,7 +286,7 @@ export function createOperations(deps: OperationsDeps) {
         : { kind: "commodore", commodoreId: row.commodoreId, alias: row.commodoreAlias };
       const sent = send({ target, request: row.request, objectives: row.objectives ?? [], images: forwardImages(store.tracking(row.id).attachmentIds ?? []) }, row.id);
       const confirmed = store.confirmDelivery(row.id, sent);
-      if (confirmed) announce(confirmed, turnId);
+      if (confirmed) delivered(confirmed, turnId);
     } catch (cause) {
       // 이미 받는 쪽 기록에 올라간 뒤의 오류는 전달 실패가 아니다.
       if (store.tracking(row.id).delivery !== "pending") deps.recordFailure?.("admiral_post_dispatch_failed", cause);
@@ -298,7 +316,7 @@ export function createOperations(deps: OperationsDeps) {
         task = { id: delegation.taskId };
         let postDispatchError: string | undefined;
         try {
-          announce(delegation, turn.turnId);
+          delivered(delegation, turn.turnId);
           if (index === 0 && (reopening || exclusion)) deps.onTasksChanged();
         } catch (error) { postDispatchError = safeErrorCode(error, "post_dispatch_failed"); }
         delegated.push({ delegationId: id, ...targetIds(item.target), status: delegation.status, ...(postDispatchError ? { postDispatchError } : {}) });
@@ -494,11 +512,9 @@ export function createOperations(deps: OperationsDeps) {
         for (const row of item.objectives ?? []) if (row.status === "open" && !row.archived) objectives.set(row.objectiveId, row);
         if (before.get(item.id)) continue;
         if (item.targetKind === "taskforce") { posted.add(item.taskforceName ?? item.commodoreAlias); continue; }
-        try {
-          const outcome = commodores.recallDelegation?.(item.commodoreId, item.id, item.commodoreMessageSeq);
-          if (outcome === "queued") cancelled += 1;
-          else if (outcome === "running") stopped += 1;
-        } catch (error) { deps.recordFailure?.("admiral_recall_failed", error); }
+        const outcome = withdraw(item);
+        if (outcome === "queued") cancelled += 1;
+        else if (outcome === "running") stopped += 1;
       }
       deps.onTasksChanged();
       return { cancelled, stopped, posted: [...posted], objectives: [...objectives.values()] };
@@ -518,7 +534,7 @@ export function createOperations(deps: OperationsDeps) {
         const confirmed = store.confirmDelivery(item.id, taskforceId
           ? { taskforceName: taskforceName ?? commodoreAlias, taskforceMemberIds: taskforceMemberIds ?? [], taskforceMessageSeq: seq }
           : { commodoreAlias, commodoreMessageSeq: seq });
-        if (confirmed) announce(confirmed);
+        if (confirmed) delivered(confirmed);
       }
       settleWaves();
     },
