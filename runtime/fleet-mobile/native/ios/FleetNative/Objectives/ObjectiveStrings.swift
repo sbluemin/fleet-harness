@@ -510,9 +510,9 @@ struct ObjectiveStrings: Sendable {
 
   var editObjectiveAction: String { isKorean ? "편집" : "Edit" }
   var editObjectiveTitle: String { isKorean ? "목표 편집" : "Edit objective" }
-  var planAction: String { isKorean ? "계획 요청" : "Request plan" }
+  var planAction: String { isKorean ? "구상" : "Plan" }
   var replanAction: String { isKorean ? "다시 구상" : "Replan" }
-  var planSheetTitle: String { isKorean ? "계획 요청" : "Request plan" }
+  var planSheetTitle: String { isKorean ? "구상 요청" : "Request plan" }
   var planContextPlaceholder: String { isKorean ? "지휘관에게 전할 계획 지침 (선택)" : "Planning guidance for the Commander (optional)" }
   var commenceAction: String { isKorean ? "개시" : "Commence" }
   var resumeAction: String { isKorean ? "재개" : "Resume" }
