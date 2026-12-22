@@ -62,76 +62,41 @@ internal fun ConfirmRecall(store: AdmiralStore, operation: JSONObject, dismiss: 
     ko.word("거둬들이기", "Recall"), danger = true, dismiss = dismiss) { store.recall(operation.str("id")) }
 }
 
-/** Resume banner shown above chat when an operation plan is active but folded back to chat. */
+/** The unfinished plan, right above the message box. Choosing it reopens planning as it was left. */
 @Composable
 internal fun PlanningResumeBanner(
   nav: AdmiralNavigation,
   plan: AdmiralPlan,
   accent: ConversationAccent,
 ) {
-  val store = nav.store
-  val ko = isAppKorean()
-  var confirmClose by remember(plan.id) { mutableStateOf(false) }
-  val titleSuffix = if (plan.name.isNotBlank()) " 〈${plan.name}〉" else ""
-  val label = ko.word("작전 입안 중 · 계속 입안하기", "Operation planning in progress · Resume") + titleSuffix
+  val label = (if (plan.name.isNotBlank()) "〈${plan.name}〉 " else "") + isAppKorean().word("이어서 입안하기", "Resume planning")
 
   Surface(
-    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
     shape = RoundedCornerShape(14.dp),
     color = accent.button.copy(alpha = 0.12f),
     contentColor = MaterialTheme.colorScheme.onSurface,
     border = BorderStroke(1.dp, accent.button.copy(alpha = 0.45f)),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .clickable(role = Role.Button) { nav.store.enterPlanning() }
+        .heightIn(min = 44.dp)
+        .padding(horizontal = 12.dp, vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Row(
-        modifier = Modifier
-          .weight(1f)
-          .clickable(role = Role.Button) { store.enterPlanning() }
-          .heightIn(min = 44.dp)
-          .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Icon(Icons.Rounded.EditNote, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
-        Text(
-          text = label,
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      TextButton(
-        enabled = store.pending == null,
-        onClick = {
-          if (plan.ships.isEmpty()) {
-            store.closePlan(plan.id)
-          } else {
-            confirmClose = true
-          }
-        },
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
-      ) {
-        Text(ko.word("입안 접기", "Close plan"), style = MaterialTheme.typography.labelMedium, maxLines = 1)
-      }
+      Icon(Icons.Rounded.EditNote, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
-  }
-
-  if (confirmClose) {
-    PlanCloseConfirmSheet(
-      nav = nav,
-      plan = plan,
-      onClose = { confirmClose = false },
-      onConfirmClose = {
-        confirmClose = false
-        store.closePlan(plan.id)
-      },
-    )
   }
 }
 

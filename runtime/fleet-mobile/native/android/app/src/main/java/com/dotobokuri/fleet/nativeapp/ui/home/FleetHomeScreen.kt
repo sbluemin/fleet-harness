@@ -688,6 +688,11 @@ internal fun FleetHomeScreen(
         }
       }
 
+      // Panels that open on top keep the plan in view; only moving to another screen returns Admiral to chat.
+      val admiralOnScreen = scopeState.activeTab == HomeTab.CONVERSATION && scopeState.admiralSelected &&
+        activeTaskForceVisit == null && attentionBridge?.isFullListOpen != true
+      LaunchedEffect(admiral, admiralOnScreen) { if (!admiralOnScreen) admiral?.leavePlanStage() }
+
       val admiralNav = if (admiral?.enabled == true) AdmiralNavigation(
         store = admiral,
         open = open@{

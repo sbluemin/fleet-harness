@@ -12,9 +12,9 @@ struct AdmiralPlanView: View {
   let avatarBook: [String: MongleLook]
   let onLeave: () -> Void
 
-  @StateObject private var attachmentStore: AttachmentComposerStore
+  @ObservedObject private var draft: AdmiralDraft
+  @ObservedObject private var attachmentStore: AttachmentComposerStore
   @StateObject private var editorState: ReferenceEditorState
-  @State private var draftDocument: ComposerDocument = ComposerDocument()
   @State private var isGoalExpanded: Bool = false
   @State private var nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
 
@@ -62,13 +62,8 @@ struct AdmiralPlanView: View {
     self.plan = plan
     self.avatarBook = avatarBook
     self.onLeave = onLeave
-    _attachmentStore = StateObject(
-      wrappedValue: AttachmentComposerStore(
-        limits: .default,
-        transport: session,
-        strings: AttachmentStrings()
-      )
-    )
+    self.draft = store.draft
+    self.attachmentStore = store.draft.attachments
     let editor = ReferenceEditorState()
     editor.allowsCommands = false
     _editorState = StateObject(wrappedValue: editor)
@@ -140,12 +135,12 @@ struct AdmiralPlanView: View {
   }
 
   private var hasComposerContent: Bool {
-    let trimmed = draftDocument.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = draft.document.text.trimmingCharacters(in: .whitespacesAndNewlines)
     return !trimmed.isEmpty || !attachmentStore.items.isEmpty
   }
 
   private var canSend: Bool {
-    let trimmed = draftDocument.outgoing().text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = draft.document.outgoing().text.trimmingCharacters(in: .whitespacesAndNewlines)
     return !trimmed.isEmpty
       && !store.sending
       && !attachmentStore.isUploading
@@ -908,7 +903,7 @@ struct AdmiralPlanView: View {
       AdmiralPlanReferenceDeck(
         editor: editorState,
         store: store,
-        document: draftDocument,
+        document: draft.document,
         avatarBook: avatarBook,
         strings: strings
       )
@@ -920,14 +915,14 @@ struct AdmiralPlanView: View {
         AttachmentPickerButton(store: attachmentStore, isEnabled: !store.sending)
 
         ZStack(alignment: .leading) {
-          if draftDocument.text.isEmpty {
+          if draft.document.text.isEmpty {
             Text(strings.composerPlaceholderStage)
               .fleetFont(.body)
               .foregroundStyle(FleetPalette.tertiary)
               .allowsHitTesting(false)
           }
           ReferenceTextView(
-            document: $draftDocument,
+            document: $draft.document,
             state: editorState,
             candidates: referenceCandidates,
             avatar: { candidateId in
@@ -1065,7 +1060,7 @@ struct AdmiralPlanView: View {
   }
 
   private func submitPlanMessage() {
-    let finalized = editorState.finalizeForSend() ?? draftDocument
+    let finalized = editorState.finalizeForSend() ?? draft.document
     let outgoing = finalized.outgoing()
     guard !outgoing.text.isEmpty else { return }
     let attachmentIds = attachmentStore.uploadedIds
@@ -1078,7 +1073,7 @@ struct AdmiralPlanView: View {
         plan: true
       )
       if ok {
-        draftDocument = ComposerDocument()
+        draft.document = ComposerDocument()
         attachmentStore.clearAfterSend()
       }
     }

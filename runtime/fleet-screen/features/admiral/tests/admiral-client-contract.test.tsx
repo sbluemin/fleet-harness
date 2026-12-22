@@ -1156,6 +1156,8 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     // 2. A plan started elsewhere never covers the chat, even after choosing planning or a failed first message
     expect(readAdmiralSnapshot().planStage).toBeNull();
     expect(await sendAdmiralMessage("결제 열어 줘", "ko", { plan: true })).toBe(false);
+    // Without a plan the stage is not there to show the failure, so the chat does
+    expect(readAdmiralSnapshot()).toMatchObject({ composing: "plan", planStageError: null, error: expect.any(String) });
     emit({ op: "plan", plan: { ...basePlan, id: "plan-other" } });
     expect(readAdmiralSnapshot()).toMatchObject({ planStage: null, state: { planning: { id: "plan-other" } } });
     emit({ op: "plan", plan: null });

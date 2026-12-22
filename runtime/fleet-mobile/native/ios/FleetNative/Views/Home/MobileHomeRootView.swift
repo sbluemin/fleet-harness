@@ -1266,6 +1266,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     .onChange(of: isRefreshing) { _, _ in
       reconcileRosterState()
     }
+    // Panels that open on top keep the plan in view; only moving to another screen returns Admiral to chat.
+    .onChange(of: isAdmiralOpen && !store.isAttentionListOpen) { _, onScreen in
+      if !onScreen { admiralStore?.leavePlanStage() }
+    }
     .onChange(of: admiralEnabled) { _, enabled in
       if !enabled {
         isAdmiralOpen = false

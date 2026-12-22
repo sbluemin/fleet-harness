@@ -156,7 +156,7 @@ internal fun AdmiralPlanScreen(
   // System back leaves the planning screen back to chat without closing the server plan.
   BackHandler(enabled = selectedShipId == null && previewTarget == null && !journalOpen && !launchConfirmOpen && !closeConfirmOpen) {
     focus.clearFocus()
-    store.dismissPlanStage()
+    store.leavePlanStage()
   }
 
   val crewList = remember(nav.crew, state.details) { nav.planCrewList() }
@@ -244,7 +244,7 @@ internal fun AdmiralPlanScreen(
         moveCount = plan.moves.size,
         onLeave = {
           focus.clearFocus()
-          store.dismissPlanStage()
+          store.leavePlanStage()
         },
         onOpenJournal = {
           focus.clearFocus()

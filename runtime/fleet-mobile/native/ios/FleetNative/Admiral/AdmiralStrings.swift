@@ -319,7 +319,7 @@ struct AdmiralStrings: Equatable, Sendable {
   }
 
   var planningBanner: String {
-    isKorean ? "작전 입안 중 · 계속 입안하기" : "Operation planning in progress · Resume"
+    isKorean ? "이어서 입안하기" : "Resume planning"
   }
 
   // MARK: - Operation Planning Screen & Sheets

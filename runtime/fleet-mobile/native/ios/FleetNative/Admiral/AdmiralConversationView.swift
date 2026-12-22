@@ -14,15 +14,14 @@ struct AdmiralConversationView: View {
   let onOpenTaskForce: (String) -> Void
   let onOpenObjective: (_ commodoreId: String, _ objectiveId: String) -> Void
 
-  @StateObject private var attachmentStore: AttachmentComposerStore
+  @ObservedObject private var draft: AdmiralDraft
+  @ObservedObject private var attachmentStore: AttachmentComposerStore
   @StateObject private var editorState: ReferenceEditorState
-  @State private var draftDocument: ComposerDocument = ComposerDocument()
   @State private var isActivitySheetPresented = false
   @State private var isToolsSheetPresented = false
   @State private var isLookSheetPresented = false
   @State private var showClearConfirm = false
   @State private var showFullCommandConfirm = false
-  @State private var isPlanCloseConfirmPresented = false
   @State private var bannerError: String?
   @State private var scrollToBottomNonce: Int = 0
   @State private var thoughtIndex: Int = 0
@@ -56,13 +55,8 @@ struct AdmiralConversationView: View {
     self.onOpenCommodore = onOpenCommodore
     self.onOpenTaskForce = onOpenTaskForce
     self.onOpenObjective = onOpenObjective
-    _attachmentStore = StateObject(
-      wrappedValue: AttachmentComposerStore(
-        limits: .default,
-        transport: session,
-        strings: AttachmentStrings()
-      )
-    )
+    self.draft = store.draft
+    self.attachmentStore = store.draft.attachments
     let editor = ReferenceEditorState()
     editor.allowsCommands = true
     _editorState = StateObject(wrappedValue: editor)
@@ -186,14 +180,14 @@ struct AdmiralConversationView: View {
   private func appendToDraft(_ prompt: String) {
     let trimmedIncoming = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedIncoming.isEmpty else { return }
-    let existing = draftDocument.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let existing = draft.document.text.trimmingCharacters(in: .whitespacesAndNewlines)
     if existing.isEmpty {
-      draftDocument = ComposerDocument(trimmedIncoming)
+      draft.document = ComposerDocument(trimmedIncoming)
     } else {
-      var next = draftDocument
+      var next = draft.document
       let endRange = NSRange(location: next.text.utf16.count, length: 0)
       next.replace(endRange, with: "\n" + trimmedIncoming)
-      draftDocument = next
+      draft.document = next
     }
     editorState.focusAtEnd()
   }
@@ -208,7 +202,7 @@ struct AdmiralConversationView: View {
           store: store,
           plan: activePlan,
           avatarBook: avatarBook,
-          onLeave: { store.dismissPlanStage() }
+          onLeave: { store.leavePlanStage() }
         )
         .transition(reduceMotion ? .identity : .opacity)
       } else {
@@ -223,11 +217,6 @@ struct AdmiralConversationView: View {
     .onDisappear {
       store.setConversationVisible(false)
     }
-    .onChange(of: store.planning?.id) { _, newId in
-      if newId == nil {
-        isPlanCloseConfirmPresented = false
-      }
-    }
   }
 
   private func conversationMainBody(accent: Color) -> some View {
@@ -236,9 +225,6 @@ struct AdmiralConversationView: View {
         topHeaderBar
 
         // #3737 Fixed top banners (never scroll away)
-        if let activePlan = store.planning, !store.isPlanStageOpen {
-          planningBanner(plan: activePlan, accent: accent)
-        }
         if let recallResult = store.lastRecallResult {
           recallResultBanner(recallResult, accent: accent)
         }
@@ -291,16 +277,6 @@ struct AdmiralConversationView: View {
     }
     .background(FleetPalette.canvas.ignoresSafeArea())
     .tint(accent)
-    .sheet(isPresented: $isPlanCloseConfirmPresented) {
-      AdmiralPlanCloseConfirmSheet(
-        store: store,
-        style: store.style,
-        avatarBook: avatarBook,
-        onDismiss: { isPlanCloseConfirmPresented = false }
-      )
-      .presentationDetents([.medium, .large])
-      .presentationDragIndicator(.visible)
-    }
     .sheet(isPresented: $isActivitySheetPresented) {
       AdmiralActivitySheetView(
         store: store,
@@ -522,66 +498,34 @@ struct AdmiralConversationView: View {
 
   private func planningBanner(plan: AdmiralPlan, accent: Color) -> some View {
     let trimmedName = plan.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    let bannerTitle = trimmedName.isEmpty
-      ? strings.planningBanner
-      : "\(strings.planningBanner) 〈\(trimmedName)〉"
+    let bannerTitle = trimmedName.isEmpty ? strings.planningBanner : "〈\(trimmedName)〉 \(strings.planningBanner)"
 
-    return HStack(spacing: 8) {
-      Button {
-        editorState.view?.resignFirstResponder()
-        MobileHomeHaptics.selection()
-        enterPlanning()
-      } label: {
-        HStack(spacing: 8) {
-          Image(systemName: "map.fill")
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(accent)
-          Text(bannerTitle)
-            .fleetFont(.caption1, weight: .semibold)
-            .foregroundStyle(FleetPalette.text)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityIdentifier("admiralPlanningResumeButton")
-
-      Button {
-        editorState.view?.resignFirstResponder()
-        bannerError = nil
-        if plan.ships.isEmpty {
-          Task {
-            if let err = await store.closePlan(planId: plan.id) {
-              bannerError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .plan)
-            }
-          }
-        } else {
-          isPlanCloseConfirmPresented = true
-        }
-      } label: {
-        Text(strings.planCloseAction)
-          .fleetFont(.caption2, weight: .semibold)
-          .foregroundStyle(FleetPalette.secondary)
+    return Button {
+      editorState.view?.resignFirstResponder()
+      MobileHomeHaptics.selection()
+      enterPlanning()
+    } label: {
+      HStack(spacing: 8) {
+        Image(systemName: "map.fill")
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(accent)
+        Text(bannerTitle)
+          .fleetFont(.caption1, weight: .semibold)
+          .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
-          .fixedSize(horizontal: true, vertical: false)
-          .padding(.horizontal, 9)
-          .padding(.vertical, 5)
-          .background(FleetPalette.raised, in: Capsule())
+          .truncationMode(.tail)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .buttonStyle(.plain)
-      .disabled(store.closingPlan)
-      .accessibilityIdentifier("admiralPlanningCloseButton")
+      .padding(.horizontal, 14)
+      .frame(minHeight: 44)
+      .contentShape(Rectangle())
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 7)
+    .buttonStyle(.plain)
     .background(FleetPalette.panel)
-    .overlay(alignment: .bottom) {
+    .overlay(alignment: .top) {
       Rectangle().fill(MobileHomePalette.hairline).frame(height: 1)
     }
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("admiralPlanningBanner")
+    .accessibilityIdentifier("admiralPlanningResumeButton")
   }
 
   private func recallResultBanner(_ result: AdmiralRecallResult, accent: Color) -> some View {
@@ -669,7 +613,7 @@ struct AdmiralConversationView: View {
         Spacer(minLength: 24)
 
         Button {
-          draftDocument = ComposerDocument(activeThought.prompt)
+          draft.document = ComposerDocument(activeThought.prompt)
           editorState.focusAtEnd()
           MobileHomeHaptics.selection()
         } label: {
@@ -1129,12 +1073,12 @@ struct AdmiralConversationView: View {
   }
 
   private var hasComposerContent: Bool {
-    let trimmed = draftDocument.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = draft.document.text.trimmingCharacters(in: .whitespacesAndNewlines)
     return !trimmed.isEmpty || !attachmentStore.items.isEmpty
   }
 
   private var canSend: Bool {
-    let trimmed = draftDocument.outgoing().text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = draft.document.outgoing().text.trimmingCharacters(in: .whitespacesAndNewlines)
     return !trimmed.isEmpty
       && !store.sending
       && !store.savingCommandMode
@@ -1159,10 +1103,14 @@ struct AdmiralConversationView: View {
           .padding(.horizontal, 16)
       }
 
+      if let activePlan = store.planning, !store.isPlanStageOpen {
+        planningBanner(plan: activePlan, accent: accent)
+      }
+
       AdmiralComposerDeck(
         editor: editorState,
         store: store,
-        document: draftDocument,
+        document: draft.document,
         avatarBook: avatarBook,
         strings: strings,
         openActivity: { isActivitySheetPresented = true },
@@ -1213,14 +1161,14 @@ struct AdmiralConversationView: View {
         AttachmentPickerButton(store: attachmentStore, isEnabled: !store.sending)
 
         ZStack(alignment: .leading) {
-          if draftDocument.text.isEmpty {
+          if draft.document.text.isEmpty {
             Text(strings.composerPlaceholder(for: store.commandMode, composingPlan: store.composingPlan))
               .fleetFont(.body)
               .foregroundStyle(FleetPalette.tertiary)
               .allowsHitTesting(false)
           }
           ReferenceTextView(
-            document: $draftDocument,
+            document: $draft.document,
             state: editorState,
             candidates: referenceCandidates,
             avatar: { candidateId in
@@ -1430,7 +1378,7 @@ struct AdmiralConversationView: View {
   }
 
   private func submitDraft() {
-    let finalized = editorState.finalizeForSend() ?? draftDocument
+    let finalized = editorState.finalizeForSend() ?? draft.document
     let outgoing = finalized.outgoing()
     guard !outgoing.text.isEmpty else { return }
     let attachmentIds = attachmentStore.uploadedIds
@@ -1447,7 +1395,7 @@ struct AdmiralConversationView: View {
         plan: sendAsPlan
       )
       if ok {
-        draftDocument = ComposerDocument()
+        draft.document = ComposerDocument()
         attachmentStore.clearAfterSend()
         scrollToBottomNonce += 1
       }
