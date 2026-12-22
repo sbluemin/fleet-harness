@@ -78,6 +78,9 @@ internal class ProfileStrings(languageCode: String? = null) {
   val folderBrowserTitle: String get() = if (isKorean) "작전 구역 폴더 선택" else "Choose Theater Folder"
   val folderUp: String get() = if (isKorean) "상위 폴더" else "Parent Folder"
   val folderFilterPlaceholder: String get() = if (isKorean) "폴더 검색" else "Filter folders"
+  val folderEnterPath: String get() = if (isKorean) "경로 입력" else "Enter path"
+  val folderPathPlaceholder: String get() = if (isKorean) "/workspace/project" else "/workspace/project"
+  val folderGo: String get() = if (isKorean) "이동" else "Go"
   val folderUseCurrent: String get() = if (isKorean) "현재 폴더 선택" else "Use Current Folder"
   val folderNoSubfolders: String get() = if (isKorean) "하위 폴더가 없습니다." else "No subfolders."
   val folderInaccessible: String get() = if (isKorean) "접근 불가" else "Inaccessible"
@@ -103,9 +106,10 @@ internal class ProfileStrings(languageCode: String? = null) {
       "Default Commander model for objectives created by this Commodore."
     }
   val defaultTag: String get() = if (isKorean) "기본값" else "Default"
-  val routingLabel: String get() = if (isKorean) "자동 라우팅" else "Automatic routing"
-  val useDefaultModel: String get() = if (isKorean) "기본값 사용" else "Use Default"
-  val useAutoRouting: String get() = if (isKorean) "자동 라우팅 사용" else "Use Auto Routing"
+  val routingLabel: String get() = if (isKorean) "라우팅" else "Routing"
+  val routingHint: String get() = if (isKorean) "라우팅 풀에서 적절한 모델을 골라요" else "Picks a suitable model from the routing pool"
+  val useDefaultModel: String get() = if (isKorean) "기본값 사용" else "Use default"
+  val useAutoRouting: String get() = if (isKorean) "라우팅" else "Routing"
   val effortLabel: String get() = if (isKorean) "추론 강도" else "Effort"
   val speedLabel: String get() = if (isKorean) "속도" else "Speed"
   val speedStandard: String get() = if (isKorean) "일반" else "Standard"
@@ -113,10 +117,61 @@ internal class ProfileStrings(languageCode: String? = null) {
   val speedUltrafast: String get() = "Ultrafast"
   val rosterEmpty: String get() = if (isKorean) "사용 가능한 모델 로스터가 없습니다." else "No models available in roster."
 
+  fun intelRecFrom(effort: String): String =
+    if (isKorean) "${effort}부터 추천" else "$effort+ pick"
+  fun intelRecOnly(effort: String): String =
+    if (isKorean) "$effort 추천" else "$effort pick"
+  fun intelSupportLevels(n: Int): String =
+    if (isKorean) "지원 ${n}단계" else "$n levels"
+  val intelNoEffort: String get() = if (isKorean) "강도 설정 없음" else "No effort"
+  fun intelFromShort(effort: String): String =
+    if (isKorean) "${effort}부터" else "$effort+"
+  fun intelScoreOk(score: Int): String =
+    if (isKorean) "지능 $score · 추천 강도예요" else "Intelligence $score · recommended"
+  fun intelScoreBelow(score: Int, recEffort: String): String =
+    if (isKorean) "지능 $score · ${recEffort}부터 추천해요" else "Intelligence $score · recommended from $recEffort"
+  fun intelScorePlain(score: Int): String =
+    if (isKorean) "지능 $score" else "Intelligence $score"
+  fun intelJudgeSome(recommendedCount: Int, total: Int): String =
+    if (isKorean) "풀 ${total}개 중 추천 모델 $recommendedCount" else "$recommendedCount of $total pool models recommended"
+  fun intelJudgeWaiting(waiting: Int): String =
+    if (isKorean) "대기 중인 모델 $waiting" else "$waiting waiting"
+  fun intelJudgeNone(threshold: Int): String =
+    if (isKorean) "지휘관에는 지능 ${threshold} 이상을 추천해요" else "Intelligence $threshold+ is recommended for commanders"
+  val intelJudgeEmpty: String get() = if (isKorean) "라우팅 풀에 모델을 담아 보세요." else "Add models to the Routing Pool."
+
   val dangerSection: String get() = if (isKorean) "위험 구역" else "Danger Zone"
-  val deleteCommodore: String get() = if (isKorean) "사령관 삭제" else "Delete Commodore"
-  val deleteTitle: String get() = if (isKorean) "사령관 영구 삭제" else "Permanently Delete Commodore"
-  val deletePreviewLoading: String get() = if (isKorean) "삭제 영향 확인 중…" else "Checking deletion impact…"
+  val deleteCommodore: String get() = if (isKorean) "사령관 삭제" else "Delete commodore"
+  val deleteTitle: String get() = if (isKorean) "사령관 삭제" else "Delete Commodore"
+  fun deleteQuestion(name: String): String =
+    if (isKorean) "‘$name’ 사령관을 삭제할까요?" else "Delete the Commodore “$name”?"
+  val deleteLead: String get() = if (isKorean) "이 사령관에 딸린 목표와 기록, 설정을 모두 지워요." else "This deletes every objective, log and setting that belongs to this Commodore."
+  val deleteIrreversible: String get() = if (isKorean) "되돌릴 수 없어요." else "This can't be undone."
+  val deleteDeletesHeading: String get() = if (isKorean) "지워지는 것" else "Deleted"
+  val deleteKeepsHeading: String get() = if (isKorean) "남는 것" else "Kept"
+  val deleteCoreRow: String get() = if (isKorean) "사령관 대화 기록 · 설명 · 설정" else "Commodore log · description · settings"
+  val deleteClaudeLogsRow: String get() = if (isKorean) "목표의 Claude 대화 기록" else "Claude conversation logs of these objectives"
+  fun deleteObjectivesRow(n: Int): String = if (isKorean) "목표 ${n}개" else "Objectives: $n"
+  fun deleteObjectivesActive(n: Int): String = if (isKorean) "진행 중 $n" else "$n in progress"
+  fun deleteObjectivesArchived(n: Int): String = if (isKorean) "보관 $n" else "$n archived"
+  fun deleteMemoryRow(n: Int): String = if (isKorean) "기억 ${n}개" else "Memories: $n"
+  fun deleteRunningSessionsWarning(n: Int): String =
+    if (isKorean) "실행 중인 세션 ${n}개를 멈춰요." else "Running sessions to stop: $n."
+  val deleteKeepLine: String get() = if (isKorean) "작전 구역 폴더와 파일, 목표가 만든 worktree·branch·PR은 그대로 남아요." else "Theater folders and files, and the worktrees, branches and PRs that objectives created, stay as they are."
+  fun deleteKeepTheaters(labels: List<String>): String {
+    val head = labels.take(3).joinToString(", ")
+    return if (labels.size > 3) {
+      if (isKorean) "작전 구역: $head 외 ${labels.size - 3}개" else "Theaters: $head and ${labels.size - 3} more"
+    } else {
+      if (isKorean) "작전 구역: $head" else "Theaters: $head"
+    }
+  }
+  val deleteNext: String get() = if (isKorean) "계속" else "Continue"
+  val deleteBack: String get() = if (isKorean) "뒤로" else "Back"
+  val deleteDeleting: String get() = if (isKorean) "삭제하는 중…" else "Deleting…"
+  val deleteRenamed: String get() = if (isKorean) "사령관 이름이 바뀌었어요. 새 이름을 입력해 주세요." else "The Commodore was renamed. Type the new name."
+  val deleteInProgress: String get() = if (isKorean) "다른 창에서 이 사령관을 삭제하고 있어요." else "This Commodore is being deleted in another window."
+  val deletePreviewLoading: String get() = if (isKorean) "영향을 계산하는 중…" else "Checking what will be deleted…"
   val deletePreservesTheaters: String
     get() = if (isKorean) {
       "연결된 작전 구역 폴더와 파일은 보존됩니다. 사령관 기록·기억·소유 목표는 영구 삭제됩니다."
@@ -124,9 +179,15 @@ internal class ProfileStrings(languageCode: String? = null) {
       "Linked theater folders on disk are preserved. Commodore history, memory, and owned objectives are permanently deleted."
     }
 
-  fun deleteImpactSummary(preview: ProfileDeletePreview): String {
+  fun deleteImpactSize(preview: ProfileDeletePreview): String {
     val size = formatBytes(preview.diskBytes)
-    val sizeLabel = if (preview.diskBytesTruncated) "$size+" else size
+    return if (preview.diskBytesTruncated) {
+      if (isKorean) "$size 이상" else "$size+"
+    } else size
+  }
+
+  fun deleteImpactSummary(preview: ProfileDeletePreview): String {
+    val sizeLabel = deleteImpactSize(preview)
     return if (isKorean) {
       "목표 ${preview.objectivesTotal}개(진행 ${preview.objectivesActive} · 보관 ${preview.objectivesArchived}), 실행 세션 ${preview.runningSessions}개, 기억 ${preview.memoryEntries}개, 데이터 $sizeLabel"
     } else {
@@ -136,21 +197,25 @@ internal class ProfileStrings(languageCode: String? = null) {
 
   val deleteActiveTurnWarning: String
     get() = if (isKorean) {
-      "현재 사령관 턴이 실행 중입니다. 삭제하면 진행 중인 작업이 중단됩니다."
+      "사령관이 지금 하던 턴을 멈춰요."
     } else {
-      "A turn is currently running and will be interrupted."
+      "The Commodore's current turn will stop."
     }
   val deleteLegacyWarning: String
-    get() = if (isKorean) "레거시 데이터 경로가 포함되어 있습니다." else "Includes legacy data paths."
+    get() = if (isKorean) {
+      "옛 목표 원본이 남아 있어 같은 작전 구역을 쓰는 사령관이 다시 가져올 수 있어요."
+    } else {
+      "Old objective sources remain, so a Commodore using the same Theater may bring them back."
+    }
 
   fun deleteConfirmPrompt(alias: String): String =
     if (isKorean) {
-      "계속하려면 사령관 이름 '$alias'을(를) 정확히 입력하세요."
+      "삭제하려면 사령관 이름 ‘$alias’을(를) 그대로 입력해 주세요."
     } else {
-      "Type '$alias' exactly to confirm deletion."
+      "To delete, type the Commodore's name “$alias” exactly."
     }
 
-  val deleteConfirmButton: String get() = if (isKorean) "영구 삭제" else "Delete Permanently"
+  val deleteConfirmButton: String get() = if (isKorean) "사령관 삭제" else "Delete Commodore"
   val deletedBanner: String get() = if (isKorean) "사령관이 삭제되었습니다." else "Commodore has been deleted."
 
   fun errorMessage(error: Throwable): String {

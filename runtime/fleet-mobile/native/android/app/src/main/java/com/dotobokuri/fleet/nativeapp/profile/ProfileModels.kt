@@ -1,12 +1,183 @@
 package com.dotobokuri.fleet.nativeapp.profile
 
+import java.text.Normalizer
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal object ProfileConstants {
   const val MAX_DESCRIPTION_LENGTH = 8_000
   val DEFAULT_EFFORTS = listOf("low", "medium", "high", "xhigh", "max")
+  val EFFORT_BAR_AXIS = listOf("low", "medium", "high", "xhigh", "max")
+  private val CLAUDE_NATIVE_FAMILIES = setOf("fable", "opus", "sonnet", "haiku")
+  private val UPPERCASE_TOKEN_REGEX = Regex("^(gpt|o\\d|glm|qwen)", RegexOption.IGNORE_CASE)
+
+  fun effortWord(effort: String): String = when (effort.lowercase(Locale.US)) {
+    "low" -> "LOW"
+    "medium" -> "MED"
+    "high" -> "HIGH"
+    "xhigh" -> "XHIGH"
+    "max" -> "MAX"
+    "auto" -> "AUTO"
+    else -> effort.uppercase(Locale.US)
+  }
+
+  /**
+   * Mirrors console's `prettyModelId` + canonical Claude native labels (`opus[1m]` -> `Opus`,
+   * `antigravity--gemini-4-neon` -> `Gemini 4 Neon`, `codex--gpt-6.3-astra` -> `GPT 6.3 Astra`).
+   */
+  fun prettyModelId(raw: String): String {
+    var id = raw.trim()
+    if (id.isEmpty()) return ""
+    if (id.startsWith("claude-gateway--")) {
+      val scoped = id.removePrefix("claude-gateway--")
+      if (scoped.contains("--") && !scoped.startsWith("claude--")) {
+        id = scoped.removeSuffix("[1m]")
+      }
+    }
+    if (id.startsWith("claude--")) {
+      val alias = id.removePrefix("claude--")
+      val family = alias.removeSuffix("-1m")
+      if (alias.endsWith("-1m") || family in CLAUDE_NATIVE_FAMILIES) {
+        id = "$family[1m]"
+      }
+    }
+    val bare = if (id.contains("--")) id.substringAfterLast("--") else id
+    val bareNo1m = bare.removeSuffix("[1m]")
+    if (bareNo1m.lowercase(Locale.US) in CLAUDE_NATIVE_FAMILIES) {
+      return bareNo1m.replaceFirstChar { it.titlecase(Locale.US) }
+    }
+    val normalized = bare.replace(Regex("\\[1m]$"), "-1M")
+    return normalized
+      .split(Regex("[-_]+"))
+      .filter { it.isNotEmpty() }
+      .joinToString(" ") { token ->
+        if (UPPERCASE_TOKEN_REGEX.containsMatchIn(token)) token.uppercase(Locale.US)
+        else token.replaceFirstChar { it.titlecase(Locale.US) }
+      }
+  }
+
+  fun resolveModelDisplayName(modelId: String?, groups: List<ProfileModelGroup>): String {
+    val target = modelId?.trim()?.takeIf { it.isNotEmpty() } ?: return ""
+    val found = groups.asSequence()
+      .flatMap { it.rows.asSequence() }
+      .firstOrNull { it.modelId == target || it.id == target }
+    return found?.label?.takeIf { it.isNotBlank() } ?: prettyModelId(target)
+  }
+
+  /** Lowest effort in [efforts] whose intelligence score meets [threshold]. */
+  fun lowestQualifyingEffort(
+    scores: Map<String, Int>,
+    efforts: List<String>,
+    threshold: Int,
+  ): Pair<String, Int>? {
+    for (effort in efforts) {
+      val score = scores[effort] ?: continue
+      if (score >= threshold) return effort to score
+    }
+    return null
+  }
+
+  /** Matches console `commodore-delete-body.tsx`: trimmed + Unicode NFC normalized exact equality. */
+  fun matchesDeleteConfirmationAlias(input: String, expected: String): Boolean {
+    val normInput = Normalizer.normalize(input.trim(), Normalizer.Form.NFC)
+    val normExpected = Normalizer.normalize(expected.trim(), Normalizer.Form.NFC)
+    return normExpected.isNotEmpty() && normInput == normExpected
+  }
+
+  /** Builds clickable breadcrumb segments from Unix (`/a/b/c`) or Windows (`C:\a\b`) paths. */
+  fun buildFolderBreadcrumbs(path: String): List<ProfileFolderBreadcrumb> {
+    val trimmed = path.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    val isWindows = trimmed.length >= 2 && trimmed[0].isLetter() && trimmed[1] == ':'
+    return if (isWindows) {
+      val normalized = trimmed.replace('/', '\\')
+      val drive = normalized.substring(0, 2) + "\\"
+      val rest = normalized.removePrefix(drive).trimEnd('\\')
+      val segments = mutableListOf(ProfileFolderBreadcrumb(label = drive.trimEnd('\\'), path = drive))
+      if (rest.isNotEmpty()) {
+        var acc = drive.trimEnd('\\')
+        rest.split('\\').filter { it.isNotEmpty() }.forEach { part ->
+          acc = "$acc\\$part"
+          segments.add(ProfileFolderBreadcrumb(label = part, path = acc))
+        }
+      }
+      segments
+    } else {
+      val normalized = trimmed.replace('\\', '/')
+      if (!normalized.startsWith("/")) {
+        listOf(ProfileFolderBreadcrumb(label = normalized, path = normalized))
+      } else {
+        val segments = mutableListOf(ProfileFolderBreadcrumb(label = "/", path = "/"))
+        val parts = normalized.trim('/').split('/').filter { it.isNotEmpty() }
+        var acc = ""
+        parts.forEach { part ->
+          acc = "$acc/$part"
+          segments.add(ProfileFolderBreadcrumb(label = part, path = acc))
+        }
+        segments
+      }
+    }
+  }
 }
+
+data class ProfileFolderBreadcrumb(
+  val label: String,
+  val path: String,
+)
+
+data class ProfileContextSlice(
+  val label: String,
+  val tokens: Long,
+)
+
+data class ProfileContextDetail(
+  val total: Long,
+  val max: Long,
+  val reserved: Long? = null,
+  val slices: List<ProfileContextSlice> = emptyList(),
+)
+
+data class ProfileContextUsage(
+  val window: Long,
+  val inputTokens: Long,
+  val compactAt: Long? = null,
+  val detail: ProfileContextDetail? = null,
+) {
+  val usedTokens: Long
+    get() = detail?.total?.takeIf { it > 0L } ?: inputTokens
+  val maxTokens: Long
+    get() = detail?.max?.takeIf { it > 0L } ?: window
+  val ratio: Float
+    get() = if (maxTokens > 0L) (usedTokens.toFloat() / maxTokens.toFloat()).coerceIn(0f, 1f) else 0f
+  val percent: Int
+    get() = kotlin.math.round(ratio * 100f).toInt().coerceIn(0, 100)
+  val compactPercent: Int?
+    get() = compactAt?.takeIf { it > 0L && maxTokens > 0L }
+      ?.let { kotlin.math.round((it.toDouble() / maxTokens.toDouble()) * 100.0).toInt().coerceIn(1, 100) }
+}
+
+data class ProfileRoleThresholds(
+  val lead: Int? = null,
+  val overseer: Int? = null,
+  val admiral: Int? = null,
+)
+
+data class ProfileRoutingRecommendedModel(
+  val modelId: String,
+  val name: String,
+  val fromEffort: String,
+  val score: Int,
+)
+
+data class ProfileRoutingPoolSummary(
+  val totalModels: Int,
+  val readyModels: Int,
+  val recommendedModels: List<ProfileRoutingRecommendedModel>,
+  val waitingCount: Int,
+  val thresholds: ProfileRoleThresholds?,
+  val unavailable: Boolean = false,
+)
 
 data class ProfileCommodoreView(
   val commodoreId: String,
@@ -46,6 +217,7 @@ data class ProfileRunStatus(
   val sessionCount: Int,
   val costUsd: Double,
   val actions: Int,
+  val context: ProfileContextUsage? = null,
 )
 
 data class ProfileTheaterSummary(
@@ -67,6 +239,7 @@ data class ProfileModelChip(
   val id: String,
   val label: String,
   val effort: String,
+  val intelligence: Int? = null,
 )
 
 data class ProfileModelRow(
@@ -77,7 +250,15 @@ data class ProfileModelRow(
   val chips: List<ProfileModelChip>,
   val fastSupported: Boolean,
   val ultrafastSupported: Boolean,
-)
+) {
+  val effortLadder: List<String> get() = chips.map { it.effort }
+  val intelligenceScores: Map<String, Int>
+    get() = buildMap {
+      chips.forEach { chip ->
+        if (chip.intelligence != null) put(chip.effort, chip.intelligence)
+      }
+    }
+}
 
 data class ProfileModelGroup(
   val id: String,
@@ -110,6 +291,7 @@ data class ProfileDeletePreview(
   val diskBytes: Long,
   val diskBytesTruncated: Boolean,
   val legacyWarning: Boolean,
+  val theaterLabels: List<String> = emptyList(),
 )
 
 data class ProfileDeleteResult(
@@ -165,6 +347,7 @@ internal object ProfileJsonParser {
 
     val runObj = root.optJSONObject("run")
     val totalsObj = runObj?.optJSONObject("totals") ?: stateObj.optJSONObject("run")
+    val contextUsage = parseContextUsage(runObj?.optJSONObject("context"))
     val run = ProfileRunStatus(
       phase = nonEmptyString(runObj, "phase") ?: "off",
       step = nonEmptyString(runObj, "step"),
@@ -173,6 +356,7 @@ internal object ProfileJsonParser {
       sessionCount = totalsObj?.optInt("session", 0) ?: 0,
       costUsd = totalsObj?.optDouble("costUsd", 0.0) ?: 0.0,
       actions = totalsObj?.optInt("actions", 0) ?: 0,
+      context = contextUsage,
     )
 
     return ProfileCommodoreView(
@@ -254,7 +438,8 @@ internal object ProfileJsonParser {
             val chipLabel = nonEmptyString(chipObj, "label") ?: chipId
             val chipLaunch = chipObj.optJSONObject("launch")
             val effort = nonEmptyString(chipLaunch, "effort") ?: chipId
-            chips.add(ProfileModelChip(id = chipId, label = chipLabel, effort = effort))
+            val intelligence = (chipObj.opt("intelligence") as? Number)?.toInt()
+            chips.add(ProfileModelChip(id = chipId, label = chipLabel, effort = effort, intelligence = intelligence))
           }
         }
         rows.add(
@@ -320,6 +505,16 @@ internal object ProfileJsonParser {
     val root = JSONObject(bytes.toString(Charsets.UTF_8))
     val confirmationAlias = root.optString("confirmationAlias")
     val objectives = root.optJSONObject("objectives")
+    val theatersArr = root.optJSONObject("commodore")?.optJSONArray("theaters")
+    val theaterLabels = buildList {
+      if (theatersArr != null) {
+        for (i in 0 until theatersArr.length()) {
+          val item = theatersArr.optJSONObject(i) ?: continue
+          val label = nonEmptyString(item, "label") ?: continue
+          add(label)
+        }
+      }
+    }
     return ProfileDeletePreview(
       confirmationAlias = confirmationAlias,
       objectivesTotal = objectives?.optInt("total", 0) ?: 0,
@@ -331,6 +526,142 @@ internal object ProfileJsonParser {
       diskBytes = root.optLong("diskBytes", 0L),
       diskBytesTruncated = root.optBoolean("diskBytesTruncated", false),
       legacyWarning = root.optBoolean("legacyWarning", false),
+      theaterLabels = theaterLabels,
+    )
+  }
+
+  fun parseContextUsage(obj: JSONObject?): ProfileContextUsage? {
+    if (obj == null) return null
+    val window = (obj.opt("window") as? Number)?.toLong() ?: 0L
+    if (window <= 0L) return null
+    val inputTokens = ((obj.opt("inputTokens") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+    val compactAt = (obj.opt("compactAt") as? Number)?.toLong()?.takeIf { it > 0L }
+    val detailObj = obj.optJSONObject("detail")
+    val detail = if (detailObj != null) {
+      val total = ((detailObj.opt("total") as? Number)?.toLong() ?: inputTokens).coerceAtLeast(0L)
+      val max = ((detailObj.opt("max") as? Number)?.toLong() ?: window).coerceAtLeast(0L)
+      val reserved = (detailObj.opt("reserved") as? Number)?.toLong()?.takeIf { it > 0L }
+      val slicesArr = detailObj.optJSONArray("slices")
+      val slices = buildList {
+        if (slicesArr != null) {
+          for (i in 0 until slicesArr.length()) {
+            val s = slicesArr.optJSONObject(i) ?: continue
+            val label = nonEmptyString(s, "label") ?: nonEmptyString(s, "kind") ?: continue
+            val tokens = (s.opt("tokens") as? Number)?.toLong()?.takeIf { it > 0L } ?: continue
+            add(ProfileContextSlice(label = label, tokens = tokens))
+          }
+        }
+      }
+      ProfileContextDetail(total = total, max = max, reserved = reserved, slices = slices)
+    } else null
+    return ProfileContextUsage(
+      window = window,
+      inputTokens = inputTokens,
+      compactAt = compactAt,
+      detail = detail,
+    )
+  }
+
+  fun parseRoutingPoolSummary(bytes: ByteArray, launchRoster: List<ProfileModelGroup> = emptyList()): ProfileRoutingPoolSummary {
+    val root = JSONObject(bytes.toString(Charsets.UTF_8))
+    val catalogObj = root.optJSONObject("modelCatalog")
+    val thresholdsObj = catalogObj?.optJSONObject("roleThresholds")
+    val thresholds = if (thresholdsObj != null) {
+      ProfileRoleThresholds(
+        lead = (thresholdsObj.opt("lead") as? Number)?.toInt(),
+        overseer = (thresholdsObj.opt("overseer") as? Number)?.toInt(),
+        admiral = (thresholdsObj.opt("admiral") as? Number)?.toInt(),
+      )
+    } else null
+
+    val catalogModels = mutableMapOf<String, Triple<String, String, Pair<List<String>, Map<String, Int>>>>()
+    val providersArr = catalogObj?.optJSONArray("providers")
+    if (providersArr != null) {
+      for (i in 0 until providersArr.length()) {
+        val provObj = providersArr.optJSONObject(i) ?: continue
+        val provId = nonEmptyString(provObj, "id") ?: continue
+        val modelsArr = provObj.optJSONArray("models") ?: continue
+        for (j in 0 until modelsArr.length()) {
+          val m = modelsArr.optJSONObject(j) ?: continue
+          val mId = nonEmptyString(m, "id") ?: continue
+          val mName = nonEmptyString(m, "name") ?: ProfileConstants.prettyModelId(mId)
+          val levels = readStringList(m.optJSONObject("effort")?.optJSONArray("levels"))
+          val scores = mutableMapOf<String, Int>()
+          val intelScores = m.optJSONObject("intelligence")?.optJSONObject("scores")
+          if (intelScores != null) {
+            val keys = intelScores.keys()
+            while (keys.hasNext()) {
+              val k = keys.next()
+              val v = (intelScores.opt(k) as? Number)?.toInt()
+              if (v != null) scores[k] = v
+            }
+          }
+          catalogModels[mId] = Triple(provId, mName, levels to scores)
+        }
+      }
+    }
+
+    val login = mutableMapOf<String, String?>()
+    val loginObj = root.optJSONObject("modelLogin")
+    if (loginObj != null) {
+      val keys = loginObj.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        login[k] = nonEmptyString(loginObj, k)
+      }
+    }
+
+    val poolModelsArr = root.optJSONObject("modelPool")?.optJSONArray("models")
+    var total = 0
+    var ready = 0
+    var waiting = 0
+    val recommended = mutableListOf<ProfileRoutingRecommendedModel>()
+    val leadThreshold = thresholds?.lead
+
+    if (poolModelsArr != null) {
+      for (i in 0 until poolModelsArr.length()) {
+        val entry = poolModelsArr.optJSONObject(i) ?: continue
+        val modelId = nonEmptyString(entry, "id") ?: continue
+        total += 1
+        val cat = catalogModels[modelId]
+        val providerId = cat?.first ?: modelId.substringBefore("--", missingDelimiterValue = "")
+        val loginStatus = login[providerId]
+        val isVisible = (providerId == "claude" && loginStatus == "not_connected") ||
+          (loginStatus != "signed_out" && loginStatus != "not_connected")
+        if (!isVisible) {
+          waiting += 1
+          continue
+        }
+        ready += 1
+        if (leadThreshold != null) {
+          val ladder = cat?.third?.first.orEmpty()
+          val entryEfforts = readStringList(entry.optJSONArray("efforts"))
+          val exposed = if (entryEfforts.isNotEmpty()) entryEfforts else ladder
+          val scores = cat?.third?.second.orEmpty()
+          val pick = ProfileConstants.lowestQualifyingEffort(scores, exposed, leadThreshold)
+          if (pick != null) {
+            val displayName = cat?.second
+              ?: ProfileConstants.resolveModelDisplayName(modelId, launchRoster)
+            recommended.add(
+              ProfileRoutingRecommendedModel(
+                modelId = modelId,
+                name = displayName,
+                fromEffort = pick.first,
+                score = pick.second,
+              ),
+            )
+          }
+        }
+      }
+    }
+
+    return ProfileRoutingPoolSummary(
+      totalModels = total,
+      readyModels = ready,
+      recommendedModels = recommended,
+      waitingCount = waiting,
+      thresholds = thresholds,
+      unavailable = false,
     )
   }
 

@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.profile
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -8,18 +9,26 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -27,6 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
@@ -50,25 +60,41 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
 fun CommodoreProfileScreen(
   session: ConsoleSessionHandle,
   commodoreId: String,
+  avatarLooks: Map<String, AvatarLook> = emptyMap(),
+  showsDescription: Boolean = false,
+  focusTheaters: Boolean = false,
+  openFolderBrowserOnStart: Boolean = false,
+  onDeleted: (() -> Unit)? = null,
 ) {
   val holder = remember(session, commodoreId) {
     CommodoreProfileStateHolder(session = session, commodoreId = commodoreId)
@@ -76,11 +102,11 @@ fun CommodoreProfileScreen(
   val uiState by holder.uiState.collectAsState()
   val scope = rememberCoroutineScope()
   val strings = uiState.strings
+  val canEdit = session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL
 
-  var showAliasDialog by remember { mutableStateOf(false) }
   var showCommodoreModelDialog by remember { mutableStateOf(false) }
   var showCommanderModelDialog by remember { mutableStateOf(false) }
-  var showFolderBrowserDialog by remember { mutableStateOf(false) }
+  var showFolderBrowserDialog by remember(openFolderBrowserOnStart) { mutableStateOf(openFolderBrowserOnStart && canEdit) }
   var showDeleteDialog by remember { mutableStateOf(false) }
   var pendingRemovalTheater by remember { mutableStateOf<ProfileTheaterSummary?>(null) }
 
@@ -160,47 +186,38 @@ fun CommodoreProfileScreen(
     else -> {
       ProfileContentBody(
         commodoreId = commodoreId,
+        avatarLooks = avatarLooks,
         uiState = uiState,
+        canEdit = canEdit,
+        showsDescription = showsDescription,
+        focusTheaters = focusTheaters,
         onRefresh = { scope.launch { holder.reload() } },
-        onEditAlias = { showAliasDialog = true },
         onDescriptionChanged = holder::updateDescriptionDraft,
         onSaveDescription = { scope.launch { holder.saveDescription() } },
-        onAddTheater = { showFolderBrowserDialog = true },
-        onRequestRemoveTheater = { pendingRemovalTheater = it },
-        onPickCommodoreModel = { showCommodoreModelDialog = true },
-        onPickCommanderModel = { showCommanderModelDialog = true },
-        onRequestDelete = { showDeleteDialog = true },
+        onAddTheater = { if (canEdit) showFolderBrowserDialog = true },
+        onRequestRemoveTheater = { if (canEdit) pendingRemovalTheater = it },
+        onPickCommodoreModel = { if (canEdit) showCommodoreModelDialog = true },
+        onPickCommanderModel = { if (canEdit) showCommanderModelDialog = true },
+        onRequestDelete = { if (canEdit) showDeleteDialog = true },
       )
     }
   }
 
-  if (showAliasDialog) {
-    ProfileAliasDialog(
-      initialAlias = uiState.view?.state?.alias ?: "",
-      strings = strings,
-      isSaving = uiState.isSaving,
-      onDismiss = { showAliasDialog = false },
-      onSave = { nextAlias ->
-        scope.launch {
-          val ok = holder.saveAlias(nextAlias)
-          if (ok) showAliasDialog = false
-        }
-      },
-    )
-  }
-
   val currentView = uiState.view
-  if (showCommodoreModelDialog && currentView != null) {
+  if (showCommodoreModelDialog && currentView != null && canEdit) {
+    val defaultName = ProfileConstants.resolveModelDisplayName(currentView.defaults.model, uiState.agentRoster)
+    val defaultEffort = ProfileConstants.effortWord(currentView.defaults.effort)
     ProfileModelPickerDialog(
       title = strings.commodoreModelLabel,
       groups = uiState.agentRoster,
       currentModel = currentView.state.model,
       currentEffort = currentView.state.effort,
       currentSpeed = currentView.state.speed,
-      fallbackLabel = "${currentView.defaults.model} · ${currentView.defaults.effort}",
+      fallbackLabel = "$defaultName · $defaultEffort",
       resetTitle = strings.useDefaultModel,
       strings = strings,
       isSaving = uiState.isSaving,
+      roleThreshold = uiState.routingPoolSummary?.thresholds?.overseer,
       onDismiss = { showCommodoreModelDialog = false },
       onApply = { model, effort, speed ->
         scope.launch {
@@ -211,17 +228,19 @@ fun CommodoreProfileScreen(
     )
   }
 
-  if (showCommanderModelDialog && currentView != null) {
+  if (showCommanderModelDialog && currentView != null && canEdit) {
     ProfileModelPickerDialog(
       title = strings.commanderModelLabel,
       groups = uiState.launchRoster,
       currentModel = currentView.state.commanderModel,
       currentEffort = currentView.state.commanderEffort,
       currentSpeed = currentView.state.commanderSpeed,
-      fallbackLabel = strings.routingLabel,
+      fallbackLabel = strings.routingHint,
       resetTitle = strings.useAutoRouting,
       strings = strings,
       isSaving = uiState.isSaving,
+      roleThreshold = uiState.routingPoolSummary?.thresholds?.lead,
+      routingPoolSummary = uiState.routingPoolSummary,
       onDismiss = { showCommanderModelDialog = false },
       onApply = { model, effort, speed ->
         scope.launch {
@@ -232,8 +251,8 @@ fun CommodoreProfileScreen(
     )
   }
 
-  if (showFolderBrowserDialog) {
-    ProfileFolderBrowserDialog(
+  if (showFolderBrowserDialog && canEdit) {
+    ProfileFolderBrowserSheet(
       holder = holder,
       uiState = uiState,
       onDismiss = { showFolderBrowserDialog = false },
@@ -242,7 +261,7 @@ fun CommodoreProfileScreen(
   }
 
   val theaterToRemove = pendingRemovalTheater
-  if (theaterToRemove != null) {
+  if (theaterToRemove != null && canEdit) {
     AlertDialog(
       onDismissRequest = { pendingRemovalTheater = null },
       title = { Text(strings.removeTheaterTitle) },
@@ -267,12 +286,18 @@ fun CommodoreProfileScreen(
     )
   }
 
-  if (showDeleteDialog) {
-    ProfileDeleteDialog(
-      holder = holder,
-      uiState = uiState,
+  if (showDeleteDialog && canEdit) {
+    CommodoreDeleteDialog(
+      session = session,
+      commodoreId = commodoreId,
+      fallbackName = uiState.displayName(commodoreId),
+      avatarLooks = avatarLooks,
+      isKorean = strings.isKorean,
       onDismiss = { showDeleteDialog = false },
-      onDeleted = { showDeleteDialog = false },
+      onDeleted = {
+        showDeleteDialog = false
+        onDeleted?.invoke()
+      },
     )
   }
 }
@@ -280,9 +305,12 @@ fun CommodoreProfileScreen(
 @Composable
 private fun ProfileContentBody(
   commodoreId: String,
+  avatarLooks: Map<String, AvatarLook>,
   uiState: CommodoreProfileUiState,
+  canEdit: Boolean,
+  showsDescription: Boolean,
+  focusTheaters: Boolean,
   onRefresh: () -> Unit,
-  onEditAlias: () -> Unit,
   onDescriptionChanged: (String) -> Unit,
   onSaveDescription: () -> Unit,
   onAddTheater: () -> Unit,
@@ -294,11 +322,21 @@ private fun ProfileContentBody(
   val strings = uiState.strings
   val view = uiState.view
   val displayName = uiState.displayName(commodoreId)
+  val scrollState = rememberScrollState()
+  var theatersOffsetPx by remember { mutableIntStateOf(0) }
+  var scrolledToTheaters by remember(commodoreId, focusTheaters) { mutableStateOf(false) }
+
+  LaunchedEffect(focusTheaters, theatersOffsetPx, uiState.view != null) {
+    if (focusTheaters && !scrolledToTheaters && theatersOffsetPx > 0) {
+      scrolledToTheaters = true
+      scrollState.animateScrollTo(theatersOffsetPx)
+    }
+  }
 
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .verticalScroll(rememberScrollState())
+      .verticalScroll(scrollState)
       .padding(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
@@ -350,7 +388,7 @@ private fun ProfileContentBody(
       }
     }
 
-    // Profile Header Card
+    // Profile Header Card (uses actual avatarLooks; no duplicate "이름 편집" button)
     ProfileCard {
       Box(modifier = Modifier.fillMaxWidth()) {
         IconButton(
@@ -376,7 +414,7 @@ private fun ProfileContentBody(
         ) {
           MongleAvatarView(
             commodoreId = commodoreId,
-            avatarLooks = emptyMap(),
+            avatarLooks = avatarLooks,
             runPhase = view?.run?.phase,
             runStep = view?.run?.step,
             fallbackInitial = displayName.take(1).uppercase(),
@@ -405,133 +443,133 @@ private fun ProfileContentBody(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-
-          OutlinedButton(
-            onClick = onEditAlias,
-            enabled = !uiState.isSaving,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Edit,
-              contentDescription = null,
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(strings.editName)
-          }
         }
       }
     }
 
-    // Description Section
-    SectionCard(
-      title = strings.descriptionSection,
-      footer = strings.descriptionFooter(
-        rev = view?.state?.descriptionRev ?: 0,
-        count = uiState.descriptionDraft.length,
-        max = ProfileConstants.MAX_DESCRIPTION_LENGTH,
-      ),
-    ) {
-      BasicTextField(
-        value = uiState.descriptionDraft,
-        onValueChange = onDescriptionChanged,
-        enabled = !uiState.isSaving,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(
-          color = MaterialTheme.colorScheme.onSurface,
+    // Optional Description Section (off by default — unified in CommodoreDetailInfo)
+    if (showsDescription) {
+      SectionCard(
+        title = strings.descriptionSection,
+        footer = strings.descriptionFooter(
+          rev = view?.state?.descriptionRev ?: 0,
+          count = uiState.descriptionDraft.length,
+          max = ProfileConstants.MAX_DESCRIPTION_LENGTH,
         ),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 110.dp),
-        decorationBox = { innerTextField ->
-          Box(modifier = Modifier.fillMaxWidth()) {
-            if (uiState.descriptionDraft.isEmpty()) {
-              Text(
-                text = strings.descriptionPlaceholder,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            innerTextField()
-          }
-        },
-      )
-      if (uiState.isDescriptionDirty) {
-        HorizontalDivider(
-          modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
-          thickness = 0.5.dp,
-          color = MaterialTheme.colorScheme.outlineVariant,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.End,
-        ) {
-          Button(
-            onClick = onSaveDescription,
-            enabled = !uiState.isSaving,
-          ) {
-            Text(strings.save)
-          }
-        }
-      }
-    }
-
-    // Theaters Section
-    SectionCard(title = strings.theatersSection, footer = strings.theatersHint) {
-      if (uiState.theaters.isEmpty()) {
-        Text(
-          text = strings.theatersEmpty,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      } else {
-        uiState.theaters.forEachIndexed { idx, theater ->
-          if (idx > 0) {
-            HorizontalDivider(
-              modifier = Modifier.padding(vertical = 8.dp),
-              thickness = 0.5.dp,
-              color = MaterialTheme.colorScheme.outlineVariant,
-            )
-          }
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = theater.label,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              if (theater.isMissing) {
+      ) {
+        BasicTextField(
+          value = uiState.descriptionDraft,
+          onValueChange = onDescriptionChanged,
+          enabled = canEdit && !uiState.isSaving,
+          textStyle = MaterialTheme.typography.bodyLarge.copy(
+            color = MaterialTheme.colorScheme.onSurface,
+          ),
+          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 110.dp),
+          decorationBox = { innerTextField ->
+            Box(modifier = Modifier.fillMaxWidth()) {
+              if (uiState.descriptionDraft.isEmpty()) {
                 Text(
-                  text = strings.theaterMissing,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.error,
+                  text = strings.descriptionPlaceholder,
+                  style = MaterialTheme.typography.bodyLarge,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
+              innerTextField()
             }
-            TextButton(
-              onClick = { onRequestRemoveTheater(theater) },
+          },
+        )
+        if (canEdit && uiState.isDescriptionDirty) {
+          HorizontalDivider(
+            modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+          ) {
+            Button(
+              onClick = onSaveDescription,
               enabled = !uiState.isSaving,
-              colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) {
-              Text(strings.removeTheater)
+              Text(strings.save)
             }
           }
         }
       }
-      Spacer(modifier = Modifier.height(8.dp))
-      OutlinedButton(
-        onClick = onAddTheater,
-        enabled = !uiState.isSaving,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(strings.addTheater)
+    }
+
+    // Theaters Section (positioned right below header, directly scrolled to when focusTheaters=true)
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .onGloballyPositioned { coords ->
+          theatersOffsetPx = coords.positionInParent().y.roundToInt().coerceAtLeast(0)
+        },
+    ) {
+      SectionCard(title = strings.theatersSection, footer = strings.theatersHint) {
+        if (uiState.theaters.isEmpty()) {
+          Text(
+            text = strings.theatersEmpty,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        } else {
+          uiState.theaters.forEachIndexed { idx, theater ->
+            if (idx > 0) {
+              HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = theater.label,
+                  style = MaterialTheme.typography.bodyMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                if (theater.isMissing) {
+                  Text(
+                    text = strings.theaterMissing,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                  )
+                }
+              }
+              if (canEdit) {
+                TextButton(
+                  onClick = { onRequestRemoveTheater(theater) },
+                  enabled = !uiState.isSaving,
+                  colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                  Text(strings.removeTheater)
+                }
+              }
+            }
+          }
+        }
+        if (canEdit) {
+          Spacer(modifier = Modifier.height(8.dp))
+          OutlinedButton(
+            onClick = onAddTheater,
+            enabled = !uiState.isSaving,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(strings.addTheater)
+          }
+        }
       }
     }
 
@@ -541,9 +579,9 @@ private fun ProfileContentBody(
         ProfileSettingRow(
           title = strings.commodoreModelLabel,
           subtitle = strings.commodoreModelHint,
-          value = commodoreModelSummary(view),
+          value = commodoreModelSummary(view, uiState.agentRoster, strings),
           badge = if (view.state.model == null) strings.defaultTag else null,
-          enabled = !uiState.isSaving,
+          enabled = canEdit && !uiState.isSaving,
           onClick = onPickCommodoreModel,
         )
         HorizontalDivider(
@@ -554,26 +592,28 @@ private fun ProfileContentBody(
         ProfileSettingRow(
           title = strings.commanderModelLabel,
           subtitle = strings.commanderModelHint,
-          value = commanderModelSummary(view, strings),
+          value = commanderModelSummary(view, uiState.launchRoster, strings),
           badge = null,
-          enabled = !uiState.isSaving,
+          enabled = canEdit && !uiState.isSaving,
           onClick = onPickCommanderModel,
         )
       }
     }
 
-    // Danger Zone Section
-    SectionCard(title = strings.dangerSection) {
-      OutlinedButton(
-        onClick = onRequestDelete,
-        enabled = !uiState.isSaving,
-        modifier = Modifier.fillMaxWidth(),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-      ) {
-        Icon(imageVector = Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(strings.deleteCommodore)
+    // Danger Zone Section (writable only)
+    if (canEdit) {
+      SectionCard(title = strings.dangerSection) {
+        OutlinedButton(
+          onClick = onRequestDelete,
+          enabled = !uiState.isSaving,
+          modifier = Modifier.fillMaxWidth(),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        ) {
+          Icon(imageVector = Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(strings.deleteCommodore)
+        }
       }
     }
 
@@ -685,82 +725,34 @@ private fun statusLabel(view: ProfileCommodoreView, strings: ProfileStrings): St
   }
 }
 
-private fun commodoreModelSummary(view: ProfileCommodoreView): String {
-  val model = view.state.model ?: view.defaults.model
-  val effort = view.state.effort ?: view.defaults.effort
+internal fun commodoreModelSummary(
+  view: ProfileCommodoreView,
+  roster: List<ProfileModelGroup>,
+  strings: ProfileStrings,
+): String {
+  val rawModel = view.state.model ?: view.defaults.model
+  val model = ProfileConstants.resolveModelDisplayName(rawModel, roster)
+  val effort = ProfileConstants.effortWord(view.state.effort ?: view.defaults.effort)
   val parts = mutableListOf(model, effort)
   val speed = view.state.speed
-  if (speed != null && speed != "standard") parts.add(speed)
+  if (speed == "fast") parts.add(strings.speedFast)
+  else if (speed == "ultrafast") parts.add(strings.speedUltrafast)
   return parts.joinToString(" · ")
 }
 
-private fun commanderModelSummary(view: ProfileCommodoreView, strings: ProfileStrings): String {
-  val model = view.state.commanderModel ?: return strings.routingLabel
-  val parts = mutableListOf(model)
-  view.state.commanderEffort?.let(parts::add)
-  val speed = view.state.commanderSpeed
-  if (speed != null && speed != "standard") parts.add(speed)
-  return parts.joinToString(" · ")
-}
-
-// MARK: - Alias Edit Dialog
-
-@Composable
-private fun ProfileAliasDialog(
-  initialAlias: String,
+internal fun commanderModelSummary(
+  view: ProfileCommodoreView,
+  roster: List<ProfileModelGroup>,
   strings: ProfileStrings,
-  isSaving: Boolean,
-  onDismiss: () -> Unit,
-  onSave: (String?) -> Unit,
-) {
-  var draft by remember(initialAlias) { mutableStateOf(initialAlias) }
-
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(strings.editName) },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-          value = draft,
-          onValueChange = { draft = it },
-          singleLine = true,
-          placeholder = { Text(strings.nameFieldPlaceholder) },
-          modifier = Modifier.fillMaxWidth(),
-          enabled = !isSaving,
-        )
-        Text(
-          text = strings.nameEditHint,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (draft.isNotEmpty()) {
-          TextButton(
-            onClick = { onSave(null) },
-            enabled = !isSaving,
-            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-          ) {
-            Text(strings.clearName)
-          }
-        }
-      }
-    },
-    confirmButton = {
-      Button(
-        onClick = {
-          val trimmed = draft.trim()
-          onSave(trimmed.takeIf { it.isNotEmpty() })
-        },
-        enabled = !isSaving,
-      ) {
-        Text(strings.save)
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss, enabled = !isSaving) {
-        Text(strings.cancel)
-      }
-    },
-  )
+): String {
+  val rawModel = view.state.commanderModel ?: return strings.routingLabel
+  val model = ProfileConstants.resolveModelDisplayName(rawModel, roster)
+  val parts = mutableListOf(model)
+  view.state.commanderEffort?.let { parts.add(ProfileConstants.effortWord(it)) }
+  val speed = view.state.commanderSpeed
+  if (speed == "fast") parts.add(strings.speedFast)
+  else if (speed == "ultrafast") parts.add(strings.speedUltrafast)
+  return parts.joinToString(" · ")
 }
 
 // MARK: - Model Picker Dialog
@@ -776,6 +768,8 @@ internal fun ProfileModelPickerDialog(
   resetTitle: String,
   strings: ProfileStrings,
   isSaving: Boolean,
+  roleThreshold: Int? = null,
+  routingPoolSummary: ProfileRoutingPoolSummary? = null,
   onDismiss: () -> Unit,
   onApply: (String?, String?, String?) -> Unit,
 ) {
@@ -800,28 +794,40 @@ internal fun ProfileModelPickerDialog(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(max = 440.dp)
+          .heightIn(max = 460.dp)
           .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         // Default / Routing reset row
-        Row(
+        Column(
           modifier = Modifier
             .fillMaxWidth()
             .clickable { selectedModel = null }
             .padding(vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
+          verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(text = resetTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(
-              text = fallbackLabel,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(text = resetTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+              Text(
+                text = fallbackLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            if (selectedModel == null) {
+              Icon(imageVector = Icons.Filled.Check, contentDescription = null)
+            }
           }
-          if (selectedModel == null) {
-            Icon(imageVector = Icons.Filled.Check, contentDescription = null)
+          if (routingPoolSummary != null && !routingPoolSummary.unavailable) {
+            RoutingPoolSummaryNote(
+              summary = routingPoolSummary,
+              leadThreshold = roleThreshold ?: routingPoolSummary.thresholds?.lead,
+              strings = strings,
+            )
           }
         }
 
@@ -840,7 +846,24 @@ internal fun ProfileModelPickerDialog(
               FilterChip(
                 selected = selectedEffort == effort,
                 onClick = { selectedEffort = effort },
-                label = { Text(effort) },
+                label = { Text(ProfileConstants.effortWord(effort)) },
+              )
+            }
+          }
+          if (selectedRow != null && roleThreshold != null) {
+            val scores = selectedRow.intelligenceScores
+            val score = scores[selectedEffort]
+            val pick = ProfileConstants.lowestQualifyingEffort(scores, selectedRow.effortLadder, roleThreshold)
+            if (score != null) {
+              val readout = when {
+                score >= roleThreshold -> strings.intelScoreOk(score)
+                pick != null -> strings.intelScoreBelow(score, ProfileConstants.effortWord(pick.first))
+                else -> strings.intelScorePlain(score)
+              }
+              Text(
+                text = readout,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
           }
@@ -895,6 +918,22 @@ internal fun ProfileModelPickerDialog(
             )
             group.rows.forEach { row ->
               val isSelected = selectedModel == row.modelId || selectedModel == row.id
+              val displayName = row.label.takeIf { it.isNotBlank() } ?: ProfileConstants.prettyModelId(row.modelId)
+              val ladder = row.effortLadder
+              val scores = row.intelligenceScores
+              val pick = if (roleThreshold != null && scores.isNotEmpty()) {
+                ProfileConstants.lowestQualifyingEffort(scores, ladder, roleThreshold)
+              } else null
+              val onlyTop = pick != null && ladder.indexOf(pick.first) == ladder.lastIndex
+              val badgeText = when {
+                pick != null -> {
+                  val word = ProfileConstants.effortWord(pick.first)
+                  if (onlyTop) strings.intelRecOnly(word) else strings.intelRecFrom(word)
+                }
+                ladder.isNotEmpty() -> strings.intelSupportLevels(ladder.size)
+                else -> strings.intelNoEffort
+              }
+
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
@@ -912,16 +951,37 @@ internal fun ProfileModelPickerDialog(
                       selectedSpeed = "standard"
                     }
                   }
-                  .padding(vertical = 6.dp),
+                  .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(text = row.label, style = MaterialTheme.typography.bodyMedium)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                   Text(
-                    text = row.modelId,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Text(
+                      text = if (pick != null) "◆ $badgeText" else badgeText,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = if (pick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    if (roleThreshold != null && ladder.isNotEmpty()) {
+                      IntelligenceMiniBars(
+                        ladder = ladder,
+                        scores = scores,
+                        threshold = roleThreshold,
+                      )
+                    }
+                  }
                 }
                 if (isSelected) {
                   Icon(imageVector = Icons.Filled.Check, contentDescription = null)
@@ -960,10 +1020,104 @@ internal fun ProfileModelPickerDialog(
   )
 }
 
-// MARK: - Folder Browser Dialog with Explicit Trust Confirmation
+@Composable
+private fun IntelligenceMiniBars(
+  ladder: List<String>,
+  scores: Map<String, Int>,
+  threshold: Int,
+) {
+  val metColor = MaterialTheme.colorScheme.primary
+  val subColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+  val emptyColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+  Row(
+    verticalAlignment = Alignment.Bottom,
+    horizontalArrangement = Arrangement.spacedBy(2.dp),
+    modifier = Modifier.height(14.dp),
+  ) {
+    ProfileConstants.EFFORT_BAR_AXIS.forEach { effort ->
+      if (effort !in ladder) {
+        Box(
+          modifier = Modifier
+            .width(3.dp)
+            .height(2.dp)
+            .clip(RoundedCornerShape(1.dp))
+            .background(emptyColor),
+        )
+      } else {
+        val score = scores[effort]
+        if (score == null) {
+          Box(
+            modifier = Modifier
+              .width(3.dp)
+              .height(4.dp)
+              .clip(RoundedCornerShape(1.dp))
+              .background(emptyColor),
+          )
+        } else {
+          val ratio = ((score.coerceIn(10, 70) - 10) / 60f)
+          val h = (2f + ratio * 12f).dp
+          Box(
+            modifier = Modifier
+              .width(3.dp)
+              .height(h)
+              .clip(RoundedCornerShape(1.dp))
+              .background(if (score >= threshold) metColor else subColor),
+          )
+        }
+      }
+    }
+  }
+}
 
 @Composable
-private fun ProfileFolderBrowserDialog(
+private fun RoutingPoolSummaryNote(
+  summary: ProfileRoutingPoolSummary,
+  leadThreshold: Int?,
+  strings: ProfileStrings,
+) {
+  val text = when {
+    summary.totalModels == 0 -> strings.intelJudgeEmpty
+    summary.recommendedModels.isEmpty() -> buildString {
+      if (leadThreshold != null) append(strings.intelJudgeNone(leadThreshold))
+      else append(strings.intelJudgeSome(0, summary.totalModels))
+      if (summary.waitingCount > 0) {
+        append(" · ")
+        append(strings.intelJudgeWaiting(summary.waitingCount))
+      }
+    }
+    else -> buildString {
+      append("◆ ")
+      append(strings.intelJudgeSome(summary.recommendedModels.size, summary.totalModels))
+      summary.recommendedModels.take(3).forEach { rec ->
+        append(" · ")
+        append(rec.name)
+        append(" ")
+        append(strings.intelFromShort(ProfileConstants.effortWord(rec.fromEffort)))
+      }
+      if (summary.waitingCount > 0) {
+        append(" · ")
+        append(strings.intelJudgeWaiting(summary.waitingCount))
+      }
+    }
+  }
+  Surface(
+    shape = RoundedCornerShape(10.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+    )
+  }
+}
+
+// MARK: - Full-Screen Folder Browser Sheet with Clickable Breadcrumbs & Path Jump (C-P03)
+
+@Composable
+private fun ProfileFolderBrowserSheet(
   holder: CommodoreProfileStateHolder,
   uiState: CommodoreProfileUiState,
   onDismiss: () -> Unit,
@@ -972,175 +1126,343 @@ private fun ProfileFolderBrowserDialog(
   val scope = rememberCoroutineScope()
   val strings = uiState.strings
   var filterText by remember { mutableStateOf("") }
+  var editingPath by remember { mutableStateOf(false) }
+  var jumpPath by remember { mutableStateOf("") }
   var pendingTrustPath by remember { mutableStateOf<String?>(null) }
+  val breadcrumbScroll = rememberScrollState()
 
   LaunchedEffect(Unit) {
     holder.loadFolders(null)
   }
 
   val listing = uiState.folderListing
+  val breadcrumbs = remember(listing?.path) {
+    listing?.path?.let(ProfileConstants::buildFolderBreadcrumbs).orEmpty()
+  }
+  LaunchedEffect(listing?.path) {
+    if (!editingPath) {
+      breadcrumbScroll.scrollTo(breadcrumbScroll.maxValue)
+    }
+  }
   val filteredEntries = remember(listing, filterText) {
     val entries = listing?.entries.orEmpty()
     val needle = filterText.trim().lowercase()
     if (needle.isEmpty()) entries else entries.filter { it.name.lowercase().contains(needle) }
   }
 
-  AlertDialog(
+  Dialog(
     onDismissRequest = onDismiss,
-    title = { Text(strings.folderBrowserTitle) },
-    text = {
+    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+  ) {
+    Surface(
+      modifier = Modifier.fillMaxSize(),
+      color = MaterialTheme.colorScheme.background,
+    ) {
       Column(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+          .fillMaxSize()
+          .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+          .imePadding(),
       ) {
-        if (uiState.folderErrorMessage != null) {
-          Text(
-            text = uiState.folderErrorMessage,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-          )
-        }
-
-        if (uiState.isLoadingFolders && listing == null) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text(strings.loading, style = MaterialTheme.typography.bodySmall)
+        // Top header bar
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          IconButton(onClick = onDismiss) {
+            Icon(imageVector = Icons.Filled.Close, contentDescription = strings.close)
           }
-        } else if (listing != null) {
           Text(
-            text = listing.path,
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            text = strings.folderBrowserTitle,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
           )
-
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (listing.parentPath != null) {
-              OutlinedButton(
-                onClick = {
-                  filterText = ""
-                  scope.launch { holder.loadFolders(listing.parentPath) }
-                },
-                enabled = !uiState.isLoadingFolders,
-              ) {
-                Icon(imageVector = Icons.Filled.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(strings.folderUp)
-              }
-            }
+          if (listing != null) {
             Button(
               onClick = { pendingTrustPath = listing.path },
-              enabled = !uiState.isSaving,
+              enabled = !uiState.isSaving && !uiState.isLoadingFolders,
             ) {
               Text(strings.folderUseCurrent)
             }
           }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-          if (listing.roots.size > 1) {
-            Row(
-              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (uiState.folderErrorMessage != null) {
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = MaterialTheme.colorScheme.errorContainer,
+              modifier = Modifier.fillMaxWidth(),
             ) {
-              listing.roots.forEach { root ->
-                FilterChip(
-                  selected = listing.path == root,
-                  onClick = {
-                    filterText = ""
-                    scope.launch { holder.loadFolders(root) }
-                  },
-                  label = { Text(root) },
-                )
-              }
+              Text(
+                text = uiState.folderErrorMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.padding(10.dp),
+              )
             }
           }
 
-          OutlinedTextField(
-            value = filterText,
-            onValueChange = { filterText = it },
-            singleLine = true,
-            placeholder = { Text(strings.folderFilterPlaceholder) },
-            modifier = Modifier.fillMaxWidth(),
-          )
-
-          if (filteredEntries.isEmpty()) {
-            Text(
-              text = strings.folderNoSubfolders,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          } else {
-            LazyColumn(
-              modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-            ) {
-              items(filteredEntries, key = { it.path }) { entry ->
+          if (uiState.isLoadingFolders && listing == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text(strings.loading, style = MaterialTheme.typography.bodyMedium)
+              }
+            }
+          } else if (listing != null) {
+            // Clickable breadcrumb path bar OR direct path input jump
+            if (editingPath) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                OutlinedTextField(
+                  value = jumpPath,
+                  onValueChange = { jumpPath = it },
+                  singleLine = true,
+                  placeholder = { Text(strings.folderPathPlaceholder) },
+                  keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                  keyboardActions = KeyboardActions(
+                    onGo = {
+                      val target = jumpPath.trim()
+                      if (target.isNotEmpty() && !uiState.isLoadingFolders) {
+                        filterText = ""
+                        editingPath = false
+                        scope.launch { holder.loadFolders(target) }
+                      }
+                    },
+                  ),
+                  modifier = Modifier.weight(1f),
+                )
+                Button(
+                  onClick = {
+                    val target = jumpPath.trim()
+                    if (target.isNotEmpty()) {
+                      filterText = ""
+                      editingPath = false
+                      scope.launch { holder.loadFolders(target) }
+                    }
+                  },
+                  enabled = jumpPath.trim().isNotEmpty() && !uiState.isLoadingFolders,
+                ) {
+                  Text(strings.folderGo)
+                }
+                IconButton(onClick = { editingPath = false }) {
+                  Icon(imageVector = Icons.Filled.Close, contentDescription = strings.cancel)
+                }
+              }
+            } else {
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
                 Row(
                   modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = entry.accessible) {
-                      filterText = ""
-                      scope.launch { holder.loadFolders(entry.path) }
-                    }
-                    .padding(vertical = 8.dp),
+                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Icon(
-                    imageVector = Icons.Filled.Folder,
-                    contentDescription = null,
-                    tint = if (entry.accessible) {
-                      MaterialTheme.colorScheme.onSurface
-                    } else {
-                      MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Spacer(modifier = Modifier.width(8.dp))
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text = entry.name,
-                      style = MaterialTheme.typography.bodyMedium,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!entry.accessible) {
-                      Text(
-                        text = strings.folderInaccessible,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      )
+                  Row(
+                    modifier = Modifier
+                      .weight(1f)
+                      .horizontalScroll(breadcrumbScroll),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    breadcrumbs.forEachIndexed { idx, segment ->
+                      val isLast = idx == breadcrumbs.lastIndex
+                      if (idx > 0) {
+                        Icon(
+                          imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.size(16.dp),
+                        )
+                      }
+                      TextButton(
+                        onClick = {
+                          if (!isLast && !uiState.isLoadingFolders) {
+                            filterText = ""
+                            scope.launch { holder.loadFolders(segment.path) }
+                          }
+                        },
+                        enabled = !isLast && !uiState.isLoadingFolders,
+                      ) {
+                        Text(
+                          text = segment.label,
+                          style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
+                          ),
+                          color = if (isLast) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                          maxLines = 1,
+                        )
+                      }
                     }
                   }
-                  if (entry.accessible) {
-                    IconButton(
-                      onClick = { pendingTrustPath = entry.path },
-                      enabled = !uiState.isSaving,
-                    ) {
-                      Icon(imageVector = Icons.Filled.Add, contentDescription = strings.addTheater)
-                    }
+                  TextButton(
+                    onClick = {
+                      jumpPath = listing.path
+                      editingPath = true
+                    },
+                    enabled = !uiState.isLoadingFolders,
+                  ) {
+                    Icon(imageVector = Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(strings.folderEnterPath)
                   }
                 }
               }
             }
-          }
 
-          if (listing.truncated) {
-            Text(
-              text = strings.folderTruncated,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // Toolbar: filter + Up button
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedTextField(
+                value = filterText,
+                onValueChange = { filterText = it },
+                singleLine = true,
+                placeholder = { Text(strings.folderFilterPlaceholder) },
+                modifier = Modifier.weight(1f),
+              )
+              if (listing.parentPath != null) {
+                OutlinedButton(
+                  onClick = {
+                    filterText = ""
+                    scope.launch { holder.loadFolders(listing.parentPath) }
+                  },
+                  enabled = !uiState.isLoadingFolders,
+                ) {
+                  Icon(imageVector = Icons.Filled.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text(strings.folderUp)
+                }
+              }
+            }
+
+            if (listing.roots.size > 1) {
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                listing.roots.forEach { root ->
+                  FilterChip(
+                    selected = listing.path == root,
+                    onClick = {
+                      filterText = ""
+                      scope.launch { holder.loadFolders(root) }
+                    },
+                    label = { Text(root) },
+                  )
+                }
+              }
+            }
+
+            if (uiState.isLoadingFolders) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(strings.loading, style = MaterialTheme.typography.bodySmall)
+              }
+            }
+
+            if (filteredEntries.isEmpty()) {
+              Text(
+                text = strings.folderNoSubfolders,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 12.dp),
+              )
+            } else {
+              LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+              ) {
+                items(filteredEntries, key = { it.path }) { entry ->
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .clickable(enabled = entry.accessible && !uiState.isLoadingFolders) {
+                        filterText = ""
+                        scope.launch { holder.loadFolders(entry.path) }
+                      }
+                      .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Folder,
+                      contentDescription = null,
+                      tint = if (entry.accessible) {
+                        MaterialTheme.colorScheme.onSurface
+                      } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                      },
+                      modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = entry.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      if (!entry.accessible) {
+                        Text(
+                          text = strings.folderInaccessible,
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
+                    }
+                    if (entry.accessible) {
+                      IconButton(
+                        onClick = { pendingTrustPath = entry.path },
+                        enabled = !uiState.isSaving,
+                      ) {
+                        Icon(imageVector = Icons.Filled.Add, contentDescription = strings.addTheater)
+                      }
+                    }
+                  }
+                  HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                }
+              }
+            }
+
+            if (listing.truncated) {
+              Text(
+                text = strings.folderTruncated,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
           }
         }
       }
-    },
-    confirmButton = {
-      TextButton(onClick = onDismiss) {
-        Text(strings.close)
-      }
-    },
-  )
+    }
+  }
 
   val trustPath = pendingTrustPath
   if (trustPath != null) {
@@ -1172,105 +1494,322 @@ private fun ProfileFolderBrowserDialog(
   }
 }
 
-// MARK: - Delete Commodore Confirmation Dialog
+// MARK: - 2-Step Delete Commodore Confirmation Dialog (C-P02 & A3)
 
 @Composable
-private fun ProfileDeleteDialog(
-  holder: CommodoreProfileStateHolder,
-  uiState: CommodoreProfileUiState,
+internal fun CommodoreDeleteDialog(
+  session: ConsoleSessionHandle,
+  commodoreId: String,
+  fallbackName: String,
+  avatarLooks: Map<String, AvatarLook>,
+  isKorean: Boolean,
   onDismiss: () -> Unit,
   onDeleted: () -> Unit,
 ) {
   val scope = rememberCoroutineScope()
-  val strings = uiState.strings
-  var typedAlias by remember { mutableStateOf("") }
+  val api = remember(session) { ProfileApi(session) }
+  val strings = remember(isKorean) { ProfileStrings(if (isKorean) "ko" else "en") }
 
-  LaunchedEffect(Unit) {
-    holder.loadDeletePreview()
+  var step by remember(commodoreId) { mutableIntStateOf(1) }
+  var preview by remember(commodoreId) { mutableStateOf<ProfileDeletePreview?>(null) }
+  var loading by remember(commodoreId) { mutableStateOf(true) }
+  var loadFailed by remember(commodoreId) { mutableStateOf(false) }
+  var blocked by remember(commodoreId) { mutableStateOf(false) }
+  var busy by remember(commodoreId) { mutableStateOf(false) }
+  var errorText by remember(commodoreId) { mutableStateOf<String?>(null) }
+  var typedAlias by remember(commodoreId) { mutableStateOf("") }
+  var attempt by remember(commodoreId) { mutableIntStateOf(0) }
+
+  LaunchedEffect(commodoreId, attempt) {
+    loading = true
+    loadFailed = false
+    errorText = null
+    try {
+      preview = api.previewDelete(commodoreId, strings.languageParam)
+      blocked = false
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Throwable) {
+      val code = (e as? ProfileApiException)?.serverCode
+      if (code == "unknown_commodore") {
+        onDeleted()
+        return@LaunchedEffect
+      }
+      if (code == "commodore_deleting") {
+        blocked = true
+        errorText = strings.deleteInProgress
+      } else {
+        errorText = strings.errorMessage(e)
+      }
+      loadFailed = true
+    } finally {
+      loading = false
+    }
   }
 
-  val preview = uiState.deletePreview
-  val canConfirm = preview != null && !uiState.isSaving && typedAlias == preview.confirmationAlias
+  val expectedName = preview?.confirmationAlias?.takeIf { it.isNotBlank() } ?: fallbackName
+  val matched = preview != null && !loading && !loadFailed && !blocked &&
+    ProfileConstants.matchesDeleteConfirmationAlias(typedAlias, preview!!.confirmationAlias)
+
+  val submitDelete: () -> Unit = submit@{
+    val current = preview ?: return@submit
+    if (!matched || busy || blocked) return@submit
+    busy = true
+    errorText = null
+    scope.launch {
+      try {
+        api.deleteCommodore(commodoreId, current.confirmationAlias, strings.languageParam)
+        busy = false
+        onDeleted()
+      } catch (e: CancellationException) {
+        busy = false
+        throw e
+      } catch (e: Throwable) {
+        busy = false
+        val code = (e as? ProfileApiException)?.serverCode
+        when (code) {
+          "unknown_commodore" -> onDeleted()
+          "commodore_deleting" -> {
+            blocked = true
+            errorText = strings.deleteInProgress
+          }
+          "confirmation_mismatch" -> {
+            typedAlias = ""
+            errorText = strings.deleteRenamed
+            attempt += 1
+          }
+          else -> errorText = strings.errorMessage(e)
+        }
+      }
+    }
+  }
 
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!busy) onDismiss() },
     title = { Text(strings.deleteTitle) },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-          text = strings.deletePreservesTheaters,
-          style = MaterialTheme.typography.bodySmall,
-        )
-
-        if (uiState.deleteErrorMessage != null) {
-          Text(
-            text = uiState.deleteErrorMessage,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          MongleAvatarView(
+            commodoreId = commodoreId,
+            avatarLooks = avatarLooks,
+            runPhase = null,
+            runStep = null,
+            fallbackInitial = expectedName.take(1).uppercase(),
+            size = 40.dp,
           )
-        }
-
-        if (uiState.isLoadingDeletePreview) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text(strings.deletePreviewLoading, style = MaterialTheme.typography.bodySmall)
-          }
-        } else if (preview != null) {
-          Text(
-            text = strings.deleteImpactSummary(preview),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          if (preview.activeTurn) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-              text = strings.deleteActiveTurnWarning,
+              text = strings.deleteQuestion(expectedName),
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+            if (step == 1) {
+              Text(
+                text = strings.deleteLead,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Text(
+              text = strings.deleteIrreversible,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.error,
             )
           }
-          if (preview.legacyWarning) {
-            Text(
-              text = strings.deleteLegacyWarning,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        }
+
+        if (step == 1) {
+          when {
+            loading -> {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(strings.deletePreviewLoading, style = MaterialTheme.typography.bodySmall)
+              }
+            }
+            loadFailed -> {
+              Text(
+                text = errorText ?: strings.errorMessage(IllegalStateException()),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+              )
+              if (!blocked) {
+                TextButton(onClick = { attempt += 1 }) { Text(strings.retry) }
+              }
+            }
+            preview != null -> {
+              val p = preview!!
+              if (p.activeTurn) {
+                Text(
+                  text = "• ${strings.deleteActiveTurnWarning}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.error,
+                )
+              }
+              if (p.runningSessions > 0) {
+                Text(
+                  text = "• ${strings.deleteRunningSessionsWarning(p.runningSessions)}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.error,
+                )
+              }
+              if (p.legacyWarning) {
+                Text(
+                  text = "• ${strings.deleteLegacyWarning}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.padding(10.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                      text = strings.deleteDeletesHeading,
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                    if (p.diskBytes > 0L) {
+                      Text(
+                        text = strings.deleteImpactSize(p),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                  }
+                  if (p.objectivesTotal > 0) {
+                    val meta = buildList {
+                      if (p.objectivesActive > 0) add(strings.deleteObjectivesActive(p.objectivesActive))
+                      if (p.objectivesArchived > 0) add(strings.deleteObjectivesArchived(p.objectivesArchived))
+                    }.joinToString(" · ")
+                    val line = if (meta.isNotEmpty()) "${strings.deleteObjectivesRow(p.objectivesTotal)} ($meta)" else strings.deleteObjectivesRow(p.objectivesTotal)
+                    Text("• $line", style = MaterialTheme.typography.bodySmall)
+                    Text("• ${strings.deleteClaudeLogsRow}", style = MaterialTheme.typography.bodySmall)
+                  }
+                  Text("• ${strings.deleteCoreRow}", style = MaterialTheme.typography.bodySmall)
+                  if (p.memoryEntries > 0) {
+                    Text("• ${strings.deleteMemoryRow(p.memoryEntries)}", style = MaterialTheme.typography.bodySmall)
+                  }
+                }
+              }
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.padding(10.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Text(
+                    text = strings.deleteKeepsHeading,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  Text(
+                    text = strings.deleteKeepLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  if (p.theaterLabels.isNotEmpty()) {
+                    Text(
+                      text = strings.deleteKeepTheaters(p.theaterLabels),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
+            }
           }
+        } else {
+          // Step 2: Trimmed + Unicode NFC alias confirmation
+          Text(
+            text = strings.deleteConfirmPrompt(expectedName),
+            style = MaterialTheme.typography.bodySmall,
+          )
           OutlinedTextField(
             value = typedAlias,
             onValueChange = { typedAlias = it },
             singleLine = true,
-            placeholder = { Text(preview.confirmationAlias) },
+            placeholder = { Text(expectedName) },
+            enabled = !busy,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submitDelete() }),
             modifier = Modifier.fillMaxWidth(),
-            enabled = !uiState.isSaving,
           )
-          Text(
-            text = strings.deleteConfirmPrompt(preview.confirmationAlias),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          if (errorText != null) {
+            Text(
+              text = errorText.orEmpty(),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+            )
+          }
+          if (loading) {
+            Text(
+              text = strings.deletePreviewLoading,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
         }
       }
     },
     confirmButton = {
-      Button(
-        onClick = {
-          scope.launch {
-            val ok = holder.confirmDelete(typedAlias)
-            if (ok) onDeleted()
-          }
-        },
-        enabled = canConfirm,
-        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-      ) {
-        Text(strings.deleteConfirmButton)
+      if (step == 1) {
+        Button(
+          onClick = {
+            typedAlias = ""
+            errorText = null
+            step = 2
+          },
+          enabled = preview != null && !loading && !loadFailed && !blocked,
+        ) {
+          Text(strings.deleteNext)
+        }
+      } else {
+        Button(
+          onClick = submitDelete,
+          enabled = matched && !busy && !blocked,
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        ) {
+          Text(if (busy) strings.deleteDeleting else strings.deleteConfirmButton)
+        }
       }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss, enabled = !uiState.isSaving) {
-        Text(strings.cancel)
+      if (step == 1) {
+        TextButton(onClick = onDismiss, enabled = !busy) {
+          Text(strings.cancel)
+        }
+      } else {
+        TextButton(
+          onClick = {
+            typedAlias = ""
+            errorText = null
+            step = 1
+          },
+          enabled = !busy,
+        ) {
+          Text(strings.deleteBack)
+        }
       }
     },
   )

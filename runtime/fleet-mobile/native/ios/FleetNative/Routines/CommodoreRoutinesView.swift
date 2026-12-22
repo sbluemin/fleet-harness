@@ -3,16 +3,19 @@ import SwiftUI
 struct CommodoreRoutinesView: View {
   @StateObject private var store: CommodoreRoutinesStore
   @State private var selectedRoutineId: String?
+  private let ownsStore: Bool
 
   init(session: ConsoleSessionHandle, commodoreId: String) {
     _store = StateObject(
       wrappedValue: CommodoreRoutinesStore(session: session, commodoreId: commodoreId)
     )
+    ownsStore = true
   }
 
   /// The Commodore detail screen owns the store so its row shows the enabled count after a toggle here.
   init(store: CommodoreRoutinesStore) {
     _store = StateObject(wrappedValue: store)
+    ownsStore = false
   }
 
   private var selectedRoutine: CommodoreRoutine? {
@@ -32,6 +35,8 @@ struct CommodoreRoutinesView: View {
     }
     .navigationTitle(store.strings.title)
     .navigationBarTitleDisplayMode(.inline)
+    .onAppear { if ownsStore { store.start() } }
+    .onDisappear { if ownsStore { store.stop() } }
     .task {
       if store.snapshot == nil {
         await store.load()

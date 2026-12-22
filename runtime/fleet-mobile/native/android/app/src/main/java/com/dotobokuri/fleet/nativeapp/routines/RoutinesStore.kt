@@ -3,15 +3,21 @@ package com.dotobokuri.fleet.nativeapp.routines
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreStreamEvent
+import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONObject
+import kotlinx.coroutines.launch
 
 internal data class RoutinesUiState(
   val snapshot: CommodoreRoutinesSnapshot? = null,
@@ -40,17 +46,59 @@ internal class CommodoreRoutinesController(
     _state.update { it.copy(errorMessage = null) }
   }
 
-  suspend fun load(isPullRefresh: Boolean = false) {
+  /**
+   * Subscribes to the login's `commodore` WebSocket event hub so routine additions, toggles,
+   * removals, and next-run updates from console or agent turns reflect in real time.
+   */
+  fun observeRealtime(scope: CoroutineScope): () -> Unit {
+    val hub = session.conversationEvents ?: return {}
+    var pendingReload: Job? = null
+    val scheduleReload: () -> Unit = {
+      if (pendingReload?.isActive != true) {
+        pendingReload = scope.launch {
+          delay(150L)
+          if (session.isValid && !_state.value.isBusy) {
+            load(isPullRefresh = false, silent = true)
+          }
+        }
+      }
+    }
+    val unsubscribe = hub.subscribe(commodoreId) { signal ->
+      when (signal) {
+        HubSignal.Ready -> scheduleReload()
+        is HubSignal.Event -> when (signal.event) {
+          is CommodoreStreamEvent.StateUpdated,
+          is CommodoreStreamEvent.RunChanged -> scheduleReload()
+          is CommodoreStreamEvent.Removed -> {
+            pendingReload?.cancel()
+            _state.update { it.copy(snapshot = null, errorMessage = strings.commodoreInactive) }
+          }
+          else -> Unit
+        }
+        HubSignal.Gap, is HubSignal.Objective -> Unit
+      }
+    }
+    return {
+      pendingReload?.cancel()
+      unsubscribe()
+    }
+  }
+
+  suspend fun load(isPullRefresh: Boolean = false, silent: Boolean = false) {
     if (!session.isValid || session.accessGrade != "full") {
-      _state.update { it.copy(isLoading = false, isRefreshing = false, errorMessage = strings.accessDenied) }
+      if (!silent) {
+        _state.update { it.copy(isLoading = false, isRefreshing = false, errorMessage = strings.accessDenied) }
+      }
       return
     }
-    _state.update {
-      it.copy(
-        isLoading = !isPullRefresh && it.snapshot == null,
-        isRefreshing = isPullRefresh,
-        errorMessage = null,
-      )
+    if (!silent) {
+      _state.update {
+        it.copy(
+          isLoading = !isPullRefresh && it.snapshot == null,
+          isRefreshing = isPullRefresh,
+          errorMessage = null,
+        )
+      }
     }
     try {
       val payload = JSONObject().put("commodoreId", commodoreId).toString().encodeToByteArray()
@@ -61,18 +109,20 @@ internal class CommodoreRoutinesController(
           snapshot = snapshot,
           isLoading = false,
           isRefreshing = false,
-          errorMessage = null,
+          errorMessage = if (silent) it.errorMessage else null,
         )
       }
     } catch (ce: CancellationException) {
       throw ce
     } catch (error: Throwable) {
-      _state.update {
-        it.copy(
-          isLoading = false,
-          isRefreshing = false,
-          errorMessage = describe(error),
-        )
+      if (!silent) {
+        _state.update {
+          it.copy(
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = describe(error),
+          )
+        }
       }
     }
   }

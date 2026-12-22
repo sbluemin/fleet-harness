@@ -270,6 +270,7 @@ internal fun FleetHomeScreen(
   morePorts: MoreHomePorts? = null,
   systemReducedMotion: Boolean = rememberReducedMotionEnabled(),
   onBindOpenDrawer: (((() -> Unit)?) -> Unit)? = null,
+  onApplySidebarSnapshot: ((HomeSidebarMutationSnapshot) -> Unit)? = null,
 ) {
   // Isolate transient motion, drawer, search, and transition state per (activeConsoleId, accountKey).
   // Session refreshes with the same scopeKey preserve all state.
@@ -695,6 +696,8 @@ internal fun FleetHomeScreen(
       }
 
       var isCreateSheetOpen by remember { mutableStateOf(false) }
+      var createSheetInitialKind by remember { mutableStateOf(HomeCreateKind.COMMODORE) }
+      var createSheetInitialMembers by remember { mutableStateOf<List<String>>(emptyList()) }
       var isPresenceSheetOpen by remember { mutableStateOf(false) }
       var pendingCreatedCommodoreId by remember { mutableStateOf<String?>(null) }
       var pendingCreatedTaskForceId by remember { mutableStateOf<String?>(null) }
@@ -703,9 +706,40 @@ internal fun FleetHomeScreen(
       val canCreateHomeEntity = session.isValid &&
         session.accessGrade == ConsoleEntry.ACCESS_FULL &&
         model.connectionStatus == HomeConnectionStatus.LIVE
+      val latestModel by rememberUpdatedState(model)
+      val latestKorean by rememberUpdatedState(tfStrings.isKorean)
+      val sidebarController = remember(session, canCreateHomeEntity, onApplySidebarSnapshot) {
+        HomeSidebarInteractionController(
+          canManage = canCreateHomeEntity,
+          session = session,
+          scope = coroutineScope,
+          readSnapshot = {
+            HomeSidebarMutationSnapshot(
+              commodores = latestModel.commodores,
+              order = latestModel.commodores.map { it.id },
+              sidebarLayout = latestModel.sidebarLayout,
+            )
+          },
+          applySnapshot = { snapshot -> onApplySidebarSnapshot?.invoke(snapshot) },
+          onRefreshAfterChange = onRefresh,
+          onOpenCreateTaskForce = { memberId ->
+            clearFocusAndKeyboard()
+            if (drawerController.isVisible) {
+              moreController.cancelPendingDrawerAction()
+              drawerController.close(reducedMotion = reducedMotion)
+            }
+            createSheetInitialKind = HomeCreateKind.TASK_FORCE
+            createSheetInitialMembers = listOf(memberId)
+            isCreateSheetOpen = true
+          },
+          isKorean = { latestKorean },
+        )
+      }
 
       LaunchedEffect(session.sessionKey) {
         isCreateSheetOpen = false
+        createSheetInitialKind = HomeCreateKind.COMMODORE
+        createSheetInitialMembers = emptyList()
         isPresenceSheetOpen = false
         pendingCreatedCommodoreId = null
         pendingCreatedTaskForceId = null
@@ -720,6 +754,10 @@ internal fun FleetHomeScreen(
         val created = model.commodores.firstOrNull { it.id == targetId } ?: return@LaunchedEffect
         pendingCreatedCommodoreId = null
         handleSelectCommodore(created)
+        // A1: When a newly created commodore has no Theaters yet, guide smoothly into Theater setup.
+        if (created.theaters.isEmpty() && (created.theaterCount ?: 0) == 0) {
+          sidebarController.openPostCreateTheaters(created)
+        }
       }
 
       LaunchedEffect(readyTaskForces, tfGeneration, pendingCreatedTaskForceId) {
@@ -738,6 +776,8 @@ internal fun FleetHomeScreen(
             moreController.cancelPendingDrawerAction()
             drawerController.close(reducedMotion = reducedMotion)
           }
+          createSheetInitialKind = HomeCreateKind.COMMODORE
+          createSheetInitialMembers = emptyList()
           isCreateSheetOpen = true
         }
       } else null
@@ -948,6 +988,7 @@ internal fun FleetHomeScreen(
                     clearFocusAndKeyboard()
                     scopeState.leaveConversation()
                   },
+                  sidebarController = sidebarController,
                 )
               }
             } else {
@@ -996,6 +1037,7 @@ internal fun FleetHomeScreen(
                   clearFocusAndKeyboard()
                   scopeState.leaveConversation()
                 },
+                sidebarController = sidebarController,
               )
             }
           }
@@ -1182,6 +1224,11 @@ internal fun FleetHomeScreen(
                 open()
               }
             },
+            sidebarLayout = model.sidebarLayout,
+            canManageSidebar = sidebarController.canManage,
+            onLongPressCommodore = if (sidebarController.canManage) sidebarController::openContextMenu else null,
+            onToggleSectionCollapse = if (sidebarController.canManage) sidebarController::toggleCollapse else null,
+            onManageSection = if (sidebarController.canManage) sidebarController::openSectionActions else null,
           )
         }
       }
@@ -1210,6 +1257,8 @@ internal fun FleetHomeScreen(
           session = session,
           commodores = model.commodores,
           commodoreAvatar = commodoreAvatar,
+          initialKind = createSheetInitialKind,
+          initialMemberIds = createSheetInitialMembers,
           onCreatedCommodore = { createdId ->
             isCreateSheetOpen = false
             pendingCreatedCommodoreId = createdId
@@ -1227,6 +1276,16 @@ internal fun FleetHomeScreen(
           onDismiss = { isCreateSheetOpen = false },
         )
       }
+
+      HomeSidebarInteractionOverlays(
+        controller = sidebarController,
+        session = session,
+        commodores = model.commodores,
+        sidebarLayout = model.sidebarLayout,
+        avatarLooks = avatarLooks,
+        commodoreAvatar = commodoreAvatar,
+        onAfterDelete = onRefresh,
+      )
 
       val activePresence = presenceDevices
       if (isPresenceSheetOpen && activePresence != null && session.isValid) {
@@ -1319,7 +1378,11 @@ private fun LazyListScope.homeCommodoreListItems(
   onSelectTaskForce: ((TaskForceSummary) -> Unit)? = null,
   onRetryTaskForce: (() -> Unit)? = null,
   onDismissTaskForceUnavailable: (() -> Unit)? = null,
+  onCreateCommodore: (() -> Unit)? = null,
+  sidebarController: HomeSidebarInteractionController? = null,
 ) {
+  val sidebarLabels = HomeSidebarLabels(tfStrings.isKorean)
+  val sidebarError = sidebarController?.sidebarError
   when {
     model.isLoading && model.commodores.isEmpty() && taskForces.isEmpty() -> {
       item(key = "__list_loading__") {
@@ -1336,7 +1399,7 @@ private fun LazyListScope.homeCommodoreListItems(
     }
     model.commodores.isEmpty() && taskForces.isEmpty() -> {
       item(key = "__list_empty__") {
-        HomeEmptyState(onRefresh = onRefresh)
+        HomeEmptyState(onRefresh = onRefresh, onCreateCommodore = onCreateCommodore)
       }
     }
     else -> {
@@ -1345,6 +1408,17 @@ private fun LazyListScope.homeCommodoreListItems(
           HomeErrorBanner(
             message = model.errorMessage,
             onRetry = onRetry,
+          )
+        }
+      }
+      if (sidebarError != null) {
+        item(key = "__sidebar_error__") {
+          HomeErrorBanner(
+            message = sidebarError,
+            onRetry = {
+              sidebarController.sidebarError = null
+              onRefresh()
+            },
           )
         }
       }
@@ -1369,19 +1443,43 @@ private fun LazyListScope.homeCommodoreListItems(
         HomeSectionHeader(title = sectionTitle)
       }
 
-      items(
-        items = model.commodores,
-        key = { it.id },
-      ) { commodore ->
-        HomeCommodoreRow(
-          commodore = commodore,
-          isSelected = selectedTaskForceId == null && commodore.id == selectedCommodoreId,
-          commodoreAvatar = commodoreAvatar,
-          onClick = { onSelectCommodore(commodore) },
-          compact = compact,
-          objectiveChips = if (compact) emptyList() else chipsByCommodore[commodore.id].orEmpty(),
-          onOpenObjective = if (compact) null else onOpenObjective,
-        )
+      val buckets = HomeSidebarLayoutLogic.buildBuckets(model.sidebarLayout, model.commodores)
+      val canManage = sidebarController?.canManage == true
+      buckets.forEach { bucket ->
+        if (bucket.showHeader) {
+          val secId = bucket.section?.id
+          item(key = "__sec_header_${secId ?: "__none__"}__") {
+            SidebarSectionHeaderRow(
+              section = bucket.section,
+              itemCount = bucket.items.size,
+              collapsed = bucket.collapsed,
+              compact = compact,
+              canManage = canManage,
+              labels = sidebarLabels,
+              onToggleCollapse = {
+                if (canManage) sidebarController?.toggleCollapse(secId, !bucket.collapsed)
+              },
+              onManageSection = if (canManage) { sec -> sidebarController?.openSectionActions(sec) } else null,
+            )
+          }
+        }
+        if (!bucket.collapsed) {
+          items(
+            items = bucket.items,
+            key = { it.id },
+          ) { commodore ->
+            HomeCommodoreRow(
+              commodore = commodore,
+              isSelected = selectedTaskForceId == null && commodore.id == selectedCommodoreId,
+              commodoreAvatar = commodoreAvatar,
+              onClick = { onSelectCommodore(commodore) },
+              compact = compact,
+              objectiveChips = if (compact) emptyList() else chipsByCommodore[commodore.id].orEmpty(),
+              onOpenObjective = if (compact) null else onOpenObjective,
+              onLongClick = if (canManage) ({ sidebarController?.openContextMenu(commodore) }) else null,
+            )
+          }
+        }
       }
 
       if (taskForces.isNotEmpty() && onSelectTaskForce != null) {
@@ -1498,6 +1596,7 @@ private fun SinglePaneHomeLayout(
   onOpenObjectives: (() -> Unit)?,
   onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)?,
   onReturnToHome: () -> Unit,
+  sidebarController: HomeSidebarInteractionController? = null,
 ) {
   val chipsByCommodore = remember(activeObjectivesState) {
     (activeObjectivesState as? HomeActiveObjectivesState.Ready)
@@ -1626,6 +1725,8 @@ private fun SinglePaneHomeLayout(
                     onSelectTaskForce = onSelectTaskForce,
                     onRetryTaskForce = onRetryTaskForce,
                     onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
+                    onCreateCommodore = onOpenCreate,
+                    sidebarController = sidebarController,
                   )
                 }
               }
@@ -1746,6 +1847,7 @@ private fun SplitHomeLayout(
   onOpenObjectives: (() -> Unit)?,
   onOpenObjective: ((commodoreId: String, objectiveId: String) -> Unit)?,
   onReturnToHome: () -> Unit,
+  sidebarController: HomeSidebarInteractionController? = null,
 ) {
   val palette = rememberHomePalette()
   val attention = LocalAttentionUiBridge.current
@@ -1832,6 +1934,8 @@ private fun SplitHomeLayout(
             onSelectTaskForce = onSelectTaskForce,
             onRetryTaskForce = onRetryTaskForce,
             onDismissTaskForceUnavailable = onDismissTaskForceUnavailable,
+            onCreateCommodore = onOpenCreate,
+            sidebarController = sidebarController,
           )
         }
       }
@@ -1929,6 +2033,7 @@ private fun SplitHomeLayout(
               onRetryObjectives = onRetryObjectives,
               onOpenObjectives = onOpenObjectives,
               onOpenObjective = onOpenObjective,
+              onOpenCreate = onOpenCreate,
               taskForces = taskForces,
               selectedTaskForceId = activeTaskForceVisit?.id,
               avatarLooks = avatarLooks,

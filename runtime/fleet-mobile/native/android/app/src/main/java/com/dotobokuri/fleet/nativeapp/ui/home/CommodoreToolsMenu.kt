@@ -40,12 +40,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.TrackChanges
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.MutableState
+import com.dotobokuri.fleet.nativeapp.connections.HomeRosterEvent
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
@@ -100,13 +107,22 @@ import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.memory.CommodoreMemoryScreen
 import com.dotobokuri.fleet.nativeapp.memory.MemoryJsonParser
 import com.dotobokuri.fleet.nativeapp.profile.CommodoreProfileScreen
+import com.dotobokuri.fleet.nativeapp.profile.ProfileApi
 import com.dotobokuri.fleet.nativeapp.profile.ProfileCommodoreView
+import com.dotobokuri.fleet.nativeapp.profile.ProfileConstants
+import com.dotobokuri.fleet.nativeapp.profile.ProfileContextUsage
 import com.dotobokuri.fleet.nativeapp.profile.ProfileJsonParser
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelPickerDialog
+import com.dotobokuri.fleet.nativeapp.profile.ProfileRoutingPoolSummary
 import com.dotobokuri.fleet.nativeapp.profile.ProfileStrings
+import com.dotobokuri.fleet.nativeapp.profile.commanderModelSummary
+import com.dotobokuri.fleet.nativeapp.profile.commodoreModelSummary
 import com.dotobokuri.fleet.nativeapp.routines.CommodoreRoutinesScreen
 import com.dotobokuri.fleet.nativeapp.routines.RoutinesWire
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -125,8 +141,8 @@ internal enum class CommodoreDetailSection(val key: String) {
   INFO("info"),
   SETTINGS("settings");
 
-  /** The screen a row opens. Theaters live at the top of settings, as on the web. */
-  val destination: CommodoreDetailSection get() = if (this == THEATERS) SETTINGS else this
+  /** Each row opens its own destination so Theaters keeps its title and scrolls directly to Theaters. */
+  val destination: CommodoreDetailSection get() = this
 
   companion object {
     val firstCard = listOf(MAP, SESSIONS, THEATERS, ROUTINES)
@@ -157,10 +173,24 @@ internal class CommodoreDetailLabels(val korean: Boolean) {
     CommodoreDetailSection.MAP -> if (korean) "신경망" else "Network"
     CommodoreDetailSection.SESSIONS -> if (korean) "지휘관 세션" else "Commander sessions"
     CommodoreDetailSection.THEATERS -> if (korean) "작전 구역" else "Theaters"
-    CommodoreDetailSection.ROUTINES -> if (korean) "활동" else "Tasks"
+    CommodoreDetailSection.ROUTINES -> if (korean) "루틴" else "Routines"
     CommodoreDetailSection.INFO -> if (korean) "정보" else "Info"
     CommodoreDetailSection.SETTINGS -> if (korean) "설정" else "Settings"
   }
+
+  val contextUsageTitle: String get() = if (korean) "컨텍스트 사용량" else "Context usage"
+  val contextNoUsage: String get() = if (korean) "아직 컨텍스트 사용 기록이 없어요." else "No context usage recorded yet."
+  fun contextCompactNote(percent: Int): String =
+    if (korean) "대화가 창의 ${percent}%에 닿으면 같은 세션에서 요약을 요청해요." else "Compacts in the same session at $percent% of the window."
+  val quickModelTitle: String get() = if (korean) "모델 · 강도" else "Model & effort"
+  val clearConversation: String get() = if (korean) "대화 기록 지우기" else "Clear conversation"
+  val clearConfirmTitle: String get() = if (korean) "대화 기록을 지울까요?" else "Clear conversation?"
+  val clearConfirmBody: String get() =
+    if (korean) "세션과 대화 기록을 비워요. 사령관 설명, 설정, 루틴은 그대로 남아요."
+    else "Clears the session and deletes its log. Description, settings, and routines stay."
+  val clearAction: String get() = if (korean) "지우기" else "Clear"
+  val clearDone: String get() = if (korean) "대화 기록을 지웠어요." else "Conversation cleared."
+  val clearFailed: String get() = if (korean) "대화 기록을 지우지 못했어요." else "Couldn't clear the conversation."
 
   fun count(n: Int): String = if (korean) "${n}개" else "$n"
   fun enabledCount(n: Int): String = if (korean) "${n}개 켜짐" else "$n enabled"
@@ -180,6 +210,9 @@ internal data class CommodoreDetailSummary(
   val view: ProfileCommodoreView? = null,
   val routinesEnabled: Int? = null,
   val memoryCount: Int? = null,
+  val agentRoster: List<ProfileModelGroup> = emptyList(),
+  val launchRoster: List<ProfileModelGroup> = emptyList(),
+  val routingPoolSummary: ProfileRoutingPoolSummary? = null,
 )
 
 /**
@@ -212,7 +245,9 @@ internal fun commodoreDetailValue(
   CommodoreDetailSection.ROUTINES -> summary.routinesEnabled?.let { CommodoreDetailValue(labels.enabledCount(it)) }
   CommodoreDetailSection.INFO -> summary.memoryCount?.takeIf { it > 0 }?.let { CommodoreDetailValue(labels.count(it)) }
   CommodoreDetailSection.SETTINGS -> summary.view?.let { view ->
-    (view.state.model?.takeIf { it.isNotBlank() } ?: view.defaults.model).takeIf { it.isNotBlank() }?.let(::CommodoreDetailValue)
+    val raw = view.state.model?.takeIf { it.isNotBlank() } ?: view.defaults.model
+    val pretty = ProfileConstants.resolveModelDisplayName(raw, summary.agentRoster)
+    pretty.takeIf { it.isNotBlank() }?.let(::CommodoreDetailValue)
   }
 }
 
@@ -341,6 +376,7 @@ private fun CommodoreDetailHost(
 ) {
   val palette = rememberHomePalette()
   val reducedMotion = rememberReducedMotionEnabled()
+  val scope = rememberCoroutineScope()
   DetailSystemBarAppearance(palette.isDark)
   // Coming back from a section re-reads the values it may have changed (name, model, tasks, memory).
   var refresh by remember { mutableIntStateOf(0) }
@@ -357,6 +393,31 @@ private fun CommodoreDetailHost(
   LaunchedEffect(commodore.name) { savedName = null }
   val shownName = savedName ?: commodore.name
   val canEdit = session.accessGrade == ConsoleEntry.ACCESS_FULL
+  val lookLabels = remember(labels.korean) { CommodoreLookLabels(labels.korean) }
+  val profileStrings = remember(labels.korean) { ProfileStrings(if (labels.korean) "ko" else "en") }
+
+  // C-P01: 8-second Undo banner after applying a look change
+  var undoPreviousLook by remember(commodore.id) { mutableStateOf<AvatarLook?>(null) }
+  var undoBusy by remember(commodore.id) { mutableStateOf(false) }
+  var quickBannerMessage by remember(commodore.id) { mutableStateOf<String?>(null) }
+  LaunchedEffect(undoPreviousLook) {
+    val target = undoPreviousLook ?: return@LaunchedEffect
+    delay(8_000L)
+    if (undoPreviousLook == target && !undoBusy) {
+      undoPreviousLook = null
+    }
+  }
+  LaunchedEffect(quickBannerMessage) {
+    val currentMsg = quickBannerMessage ?: return@LaunchedEffect
+    delay(3_500L)
+    if (quickBannerMessage == currentMsg) quickBannerMessage = null
+  }
+
+  // A8: Direct quick-pickers for Commodore model, Commander model, and Clear Conversation confirmation
+  var showQuickCommodoreModel by remember(commodore.id) { mutableStateOf(false) }
+  var showQuickCommanderModel by remember(commodore.id) { mutableStateOf(false) }
+  var showClearConfirm by remember(commodore.id) { mutableStateOf(false) }
+  var quickBusy by remember(commodore.id) { mutableStateOf(false) }
 
   Box(
     Modifier
@@ -419,8 +480,12 @@ private fun CommodoreDetailHost(
             summary = summary,
             sessionsValue = sessionsValue,
             commodoreAvatar = commodoreAvatar,
+            canEdit = canEdit,
             // The alias is known once the state is read, so Save never clears an alias it has not seen.
             onEdit = if (canEdit && summary.view != null) ({ if (session.isValid) onEditing(true) }) else null,
+            onQuickCommodoreModel = if (canEdit && summary.view != null) ({ showQuickCommodoreModel = true }) else null,
+            onQuickCommanderModel = if (canEdit && summary.view != null) ({ showQuickCommanderModel = true }) else null,
+            onRequestClearConversation = if (canEdit) ({ showClearConfirm = true }) else null,
             onOpen = { if (session.isValid) onSection(it.destination) },
           )
         } else {
@@ -451,10 +516,25 @@ private fun CommodoreDetailHost(
                   onArchive = { if (entries?.openArchive?.invoke(commodore.id) == true) onRequest(OwnerConversationRequest()) },
                 )
               }
-              // Settings is the native profile: theaters, models, name, description and deletion. The
-              // theaters row opens it too, as the web's did.
-              CommodoreDetailSection.THEATERS, CommodoreDetailSection.SETTINGS ->
-                CommodoreProfileScreen(session, commodore.id)
+              // Theaters scrolls straight to Theaters and keeps the "작전 구역" header; Settings shows full settings.
+              CommodoreDetailSection.THEATERS ->
+                CommodoreProfileScreen(
+                  session = session,
+                  commodoreId = commodore.id,
+                  avatarLooks = avatarLooks,
+                  showsDescription = false,
+                  focusTheaters = true,
+                  onDeleted = onClose,
+                )
+              CommodoreDetailSection.SETTINGS ->
+                CommodoreProfileScreen(
+                  session = session,
+                  commodoreId = commodore.id,
+                  avatarLooks = avatarLooks,
+                  showsDescription = false,
+                  focusTheaters = false,
+                  onDeleted = onClose,
+                )
               CommodoreDetailSection.ROUTINES -> CommodoreRoutinesScreen(session, commodore.id)
               // Info: the description, then memory in one scroll (6272638ac). Memory's objective and
               // review actions close the detail and hand the request to the conversation.
@@ -494,13 +574,193 @@ private fun CommodoreDetailHost(
         name = shownName,
         storedAlias = view.state.alias,
         shownLook = shownLook,
-        labels = remember(labels.korean) { CommodoreLookLabels(labels.korean) },
+        labels = lookLabels,
         onSaved = { alias ->
           savedName = alias
           refresh += 1
         },
+        onLookApplied = { previousLook, _ ->
+          undoPreviousLook = previousLook
+          refresh += 1
+        },
         onClose = { onEditing(false) },
       )
+    }
+
+    // A8: Direct model pickers from detail overview
+    if (showQuickCommodoreModel && view != null && canEdit) {
+      val defaultName = ProfileConstants.resolveModelDisplayName(view.defaults.model, summary.agentRoster)
+      val defaultEffort = ProfileConstants.effortWord(view.defaults.effort)
+      ProfileModelPickerDialog(
+        title = profileStrings.commodoreModelLabel,
+        groups = summary.agentRoster,
+        currentModel = view.state.model,
+        currentEffort = view.state.effort,
+        currentSpeed = view.state.speed,
+        fallbackLabel = "$defaultName · $defaultEffort",
+        resetTitle = profileStrings.useDefaultModel,
+        strings = profileStrings,
+        isSaving = quickBusy,
+        roleThreshold = summary.routingPoolSummary?.thresholds?.overseer,
+        onDismiss = { if (!quickBusy) showQuickCommodoreModel = false },
+        onApply = { model, effort, speed ->
+          quickBusy = true
+          scope.launch {
+            try {
+              val updated = ProfileApi(session).updateCoordinates(
+                commodoreId = commodore.id,
+                model = model,
+                effort = effort,
+                speed = speed,
+                language = profileStrings.languageParam,
+              )
+              summaryState.value = summaryState.value.copy(view = updated)
+              showQuickCommodoreModel = false
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Throwable) {
+              quickBannerMessage = profileStrings.errorMessage(e)
+            } finally {
+              quickBusy = false
+            }
+          }
+        },
+      )
+    }
+
+    if (showQuickCommanderModel && view != null && canEdit) {
+      ProfileModelPickerDialog(
+        title = profileStrings.commanderModelLabel,
+        groups = summary.launchRoster,
+        currentModel = view.state.commanderModel,
+        currentEffort = view.state.commanderEffort,
+        currentSpeed = view.state.commanderSpeed,
+        fallbackLabel = profileStrings.routingHint,
+        resetTitle = profileStrings.useAutoRouting,
+        strings = profileStrings,
+        isSaving = quickBusy,
+        roleThreshold = summary.routingPoolSummary?.thresholds?.lead,
+        routingPoolSummary = summary.routingPoolSummary,
+        onDismiss = { if (!quickBusy) showQuickCommanderModel = false },
+        onApply = { model, effort, speed ->
+          quickBusy = true
+          scope.launch {
+            try {
+              val updated = ProfileApi(session).updateCommander(
+                commodoreId = commodore.id,
+                model = model,
+                effort = effort,
+                speed = speed,
+                language = profileStrings.languageParam,
+              )
+              summaryState.value = summaryState.value.copy(view = updated)
+              showQuickCommanderModel = false
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Throwable) {
+              quickBannerMessage = profileStrings.errorMessage(e)
+            } finally {
+              quickBusy = false
+            }
+          }
+        },
+      )
+    }
+
+    if (showClearConfirm && canEdit) {
+      AlertDialog(
+        onDismissRequest = { if (!quickBusy) showClearConfirm = false },
+        title = { Text(labels.clearConfirmTitle) },
+        text = { Text(labels.clearConfirmBody) },
+        confirmButton = {
+          TextButton(
+            enabled = !quickBusy,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            onClick = {
+              quickBusy = true
+              scope.launch {
+                try {
+                  val payload = JSONObject().put("commodoreId", commodore.id).toString().toByteArray(Charsets.UTF_8)
+                  val res = session.post(ConsoleRoute.COMMODORE_CLEAR, payload)
+                  if (res.status in 200..299) {
+                    session.reportRosterEvent(HomeRosterEvent.CLEARED, commodore.id)
+                    showClearConfirm = false
+                    quickBannerMessage = labels.clearDone
+                    refresh += 1
+                  } else {
+                    quickBannerMessage = labels.clearFailed
+                  }
+                } catch (e: CancellationException) {
+                  throw e
+                } catch (_: Throwable) {
+                  quickBannerMessage = labels.clearFailed
+                } finally {
+                  quickBusy = false
+                }
+              }
+            },
+          ) { Text(labels.clearAction) }
+        },
+        dismissButton = {
+          TextButton(enabled = !quickBusy, onClick = { showClearConfirm = false }) {
+            Text(profileStrings.cancel)
+          }
+        },
+      )
+    }
+
+    // C-P01: 8-second Undo banner for look changes, or quick-action notice
+    val undoTarget = undoPreviousLook
+    if (undoTarget != null || quickBannerMessage != null) {
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = palette.floatingSurface,
+        border = BorderStroke(1.dp, palette.hairlineStrong),
+        shadowElevation = 4.dp,
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+          .padding(horizontal = 16.dp, vertical = 14.dp)
+          .fillMaxWidth()
+          .testTag("commodore-detail-undo-banner"),
+      ) {
+        Row(
+          modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = if (undoTarget != null) lookLabels.lookApplied else quickBannerMessage.orEmpty(),
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.primaryText,
+            modifier = Modifier.weight(1f),
+          )
+          if (undoTarget != null) {
+            TextButton(
+              enabled = !undoBusy,
+              onClick = {
+                undoBusy = true
+                scope.launch {
+                  try {
+                    session.setCommodoreLook(commodore.id, undoTarget.base, undoTarget.tone)
+                    undoPreviousLook = null
+                    refresh += 1
+                  } catch (e: CancellationException) {
+                    throw e
+                  } catch (_: Throwable) {
+                    undoPreviousLook = null
+                    quickBannerMessage = lookLabels.undoFailed
+                  } finally {
+                    undoBusy = false
+                  }
+                }
+              },
+            ) {
+              Text(lookLabels.undo, fontWeight = FontWeight.SemiBold)
+            }
+          }
+        }
+      }
     }
   }
 }
@@ -598,6 +858,17 @@ private fun rememberCommodoreDetailSummary(
           }
           if (count != null) summary = summary.copy(memoryCount = count)
         }
+        launch {
+          val api = ProfileApi(session)
+          val agentRoster = attempt { api.loadModelRoster("agent") }
+          val launchRoster = attempt { api.loadModelRoster("launch") }
+          val poolSummary = attempt { api.loadRoutingPoolSummary(launchRoster.orEmpty()) }
+          summary = summary.copy(
+            agentRoster = agentRoster ?: summary.agentRoster,
+            launchRoster = launchRoster ?: summary.launchRoster,
+            routingPoolSummary = poolSummary ?: summary.routingPoolSummary,
+          )
+        }
       }
     }
   }
@@ -620,7 +891,11 @@ private fun CommodoreDetailOverview(
   summary: CommodoreDetailSummary,
   sessionsValue: String?,
   commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  canEdit: Boolean,
   onEdit: (() -> Unit)?,
+  onQuickCommodoreModel: (() -> Unit)?,
+  onQuickCommanderModel: (() -> Unit)?,
+  onRequestClearConversation: (() -> Unit)?,
   onOpen: (CommodoreDetailSection) -> Unit,
 ) {
   val palette = rememberHomePalette()
@@ -659,28 +934,52 @@ private fun CommodoreDetailOverview(
           modifier = Modifier.testTag("commodore-detail-status"),
         )
       }
-      Spacer(Modifier.height(12.dp))
-      // 「Edit」 opens the name and look sheet. It waits for the state read (the stored alias) and a full login.
-      Surface(
-        onClick = { onEdit?.invoke() },
-        enabled = onEdit != null,
-        shape = CircleShape,
-        color = palette.floatingSurface,
-        border = BorderStroke(1.dp, palette.hairline),
-        modifier = Modifier
-          .heightIn(min = 36.dp)
-          .alpha(if (onEdit != null) 1f else 0.5f)
-          .semantics {
-            contentDescription = labels.editDescription(name)
-            role = Role.Button
+      if (canEdit) {
+        Spacer(Modifier.height(12.dp))
+        // 「Edit」 opens the name and look sheet. It waits for the state read (the stored alias) and a full login.
+        Surface(
+          onClick = { onEdit?.invoke() },
+          enabled = onEdit != null,
+          shape = CircleShape,
+          color = palette.floatingSurface,
+          border = BorderStroke(1.dp, palette.hairline),
+          modifier = Modifier
+            .heightIn(min = 36.dp)
+            .alpha(if (onEdit != null) 1f else 0.5f)
+            .semantics {
+              contentDescription = labels.editDescription(name)
+              role = Role.Button
+            }
+            .testTag("commodore-detail-edit"),
+        ) {
+          Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Text(labels.edit, style = MaterialTheme.typography.labelLarge, color = palette.primaryText)
           }
-          .testTag("commodore-detail-edit"),
-      ) {
-        Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-          Text(labels.edit, style = MaterialTheme.typography.labelLarge, color = palette.primaryText)
         }
       }
-      Spacer(Modifier.height(24.dp))
+      // A7: Current session context usage card (window, inputTokens, compactAt, detail)
+      if (view != null) {
+        Spacer(Modifier.height(16.dp))
+        DetailContextUsageCard(
+          context = view.run.context,
+          labels = labels,
+          palette = palette,
+        )
+      }
+      // A8: High-frequency model & effort quick access card
+      if (view != null && canEdit && onQuickCommodoreModel != null && onQuickCommanderModel != null) {
+        Spacer(Modifier.height(12.dp))
+        DetailQuickModelCard(
+          view = view,
+          agentRoster = summary.agentRoster,
+          launchRoster = summary.launchRoster,
+          profileStrings = profileStrings,
+          palette = palette,
+          onPickCommodoreModel = onQuickCommodoreModel,
+          onPickCommanderModel = onQuickCommanderModel,
+        )
+      }
+      Spacer(Modifier.height(16.dp))
       Column(Modifier.semantics { contentDescription = labels.sections }) {
         DetailCard(
           palette = palette,
@@ -702,6 +1001,40 @@ private fun CommodoreDetailOverview(
           onOpen = onOpen,
         )
       }
+      // A8: Clear conversation action (writable only)
+      if (canEdit && onRequestClearConversation != null) {
+        Spacer(Modifier.height(16.dp))
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = if (palette.isDark) palette.floatingSurface else palette.subtleSurface,
+          border = BorderStroke(1.dp, palette.hairline),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            Modifier
+              .fillMaxWidth()
+              .heightIn(min = 52.dp)
+              .clickable(role = Role.Button, onClick = onRequestClearConversation)
+              .testTag("commodore-detail-clear-conversation")
+              .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              Icons.Outlined.DeleteSweep,
+              contentDescription = null,
+              tint = palette.statusError,
+              modifier = Modifier.size(22.dp),
+            )
+            Text(
+              text = labels.clearConversation,
+              style = MaterialTheme.typography.bodyLarge,
+              color = palette.statusError,
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
       if (view != null) {
         Spacer(Modifier.height(16.dp))
         Text(
@@ -716,6 +1049,158 @@ private fun CommodoreDetailOverview(
       // Full-bleed bottom: the page runs under the navigation bar and only the last row clears it.
       Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
     }
+  }
+}
+
+internal fun formatContextTokens(tokens: Long): String = when {
+  tokens >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", tokens / 1_000_000.0)
+  tokens >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", tokens / 1_000.0)
+  else -> tokens.toString()
+}
+
+@Composable
+private fun DetailContextUsageCard(
+  context: ProfileContextUsage?,
+  labels: CommodoreDetailLabels,
+  palette: HomePalette,
+) {
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = if (palette.isDark) palette.floatingSurface else palette.subtleSurface,
+    border = BorderStroke(1.dp, palette.hairline),
+    modifier = Modifier.fillMaxWidth().testTag("commodore-detail-context"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = labels.contextUsageTitle,
+          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+          color = palette.secondaryText,
+        )
+        if (context != null && context.maxTokens > 0L) {
+          val tone = when {
+            context.compactPercent != null && context.percent >= context.compactPercent!! -> palette.statusError
+            context.percent >= 70 -> palette.statusWaiting
+            else -> palette.primaryText
+          }
+          Text(
+            text = "${context.percent}% · ${formatContextTokens(context.usedTokens)} / ${formatContextTokens(context.maxTokens)}",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = tone,
+          )
+        }
+      }
+      if (context == null || context.maxTokens <= 0L) {
+        Text(
+          text = labels.contextNoUsage,
+          style = MaterialTheme.typography.bodySmall,
+          color = palette.mutedText,
+        )
+      } else {
+        LinearProgressIndicator(
+          progress = { context.ratio },
+          modifier = Modifier.fillMaxWidth().height(6.dp),
+        )
+        val compactPercent = context.compactPercent
+        if (compactPercent != null) {
+          Text(
+            text = labels.contextCompactNote(compactPercent),
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.mutedText,
+          )
+        }
+        val slices = context.detail?.slices.orEmpty()
+        if (slices.isNotEmpty()) {
+          val breakdown = slices.take(3).joinToString(" · ") { "${it.label} ${formatContextTokens(it.tokens)}" }
+          Text(
+            text = breakdown,
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.mutedText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DetailQuickModelCard(
+  view: ProfileCommodoreView,
+  agentRoster: List<ProfileModelGroup>,
+  launchRoster: List<ProfileModelGroup>,
+  profileStrings: ProfileStrings,
+  palette: HomePalette,
+  onPickCommodoreModel: () -> Unit,
+  onPickCommanderModel: () -> Unit,
+) {
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = if (palette.isDark) palette.floatingSurface else palette.subtleSurface,
+    border = BorderStroke(1.dp, palette.hairline),
+    modifier = Modifier.fillMaxWidth().testTag("commodore-detail-quick-models"),
+  ) {
+    Column(Modifier.fillMaxWidth()) {
+      QuickModelRow(
+        label = profileStrings.commodoreModelLabel,
+        value = commodoreModelSummary(view, agentRoster, profileStrings),
+        palette = palette,
+        onClick = onPickCommodoreModel,
+      )
+      HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = palette.hairline)
+      QuickModelRow(
+        label = profileStrings.commanderModelLabel,
+        value = commanderModelSummary(view, launchRoster, profileStrings),
+        palette = palette,
+        onClick = onPickCommanderModel,
+      )
+    }
+  }
+}
+
+@Composable
+private fun QuickModelRow(
+  label: String,
+  value: String,
+  palette: HomePalette,
+  onClick: () -> Unit,
+) {
+  Row(
+    Modifier
+      .fillMaxWidth()
+      .heightIn(min = 48.dp)
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+      color = palette.primaryText,
+      modifier = Modifier.weight(1f),
+    )
+    Text(
+      text = value,
+      style = MaterialTheme.typography.bodySmall,
+      color = palette.secondaryText,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Icon(
+      Icons.Rounded.ChevronRight,
+      contentDescription = null,
+      tint = palette.mutedText,
+      modifier = Modifier.size(18.dp),
+    )
   }
 }
 

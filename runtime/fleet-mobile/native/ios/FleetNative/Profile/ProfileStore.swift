@@ -4,11 +4,14 @@ import Foundation
 final class CommodoreProfileStore: ObservableObject {
   let commodoreId: String
   private let api: ProfileAPI
+  private let session: ConsoleSessionHandle
 
   @Published private(set) var view: ProfileCommodoreView?
   @Published private(set) var summary: ProfileCommodoreListItem?
   @Published private(set) var agentRoster: [ProfileModelGroup] = []
   @Published private(set) var launchRoster: [ProfileModelGroup] = []
+  /// Loaded when a model picker opens. Without it the picker works, only without recommendations.
+  @Published private(set) var modelGuide: ProfileModelGuide?
 
   @Published private(set) var isLoading = false
   @Published private(set) var isSaving = false
@@ -26,13 +29,19 @@ final class CommodoreProfileStore: ObservableObject {
   @Published private(set) var deletePreview: ProfileDeletePreview?
   @Published private(set) var isLoadingDeletePreview = false
   @Published var deleteErrorMessage: String?
+  /// Another window is already deleting this Commodore, so this one must not send the write again.
+  @Published private(set) var isDeletionBlocked = false
 
   private var loadedOnce = false
 
   init(session: ConsoleSessionHandle, commodoreId: String) {
     self.commodoreId = commodoreId
     self.api = ProfileAPI(session: session)
+    self.session = session
   }
+
+  /// A read-only connection never shows or sends a change.
+  var canEdit: Bool { session.isValid && session.accessGrade == .full }
 
   var strings: ProfileStrings {
     ProfileStrings(languageCode: view?.state.language)
@@ -95,6 +104,40 @@ final class CommodoreProfileStore: ObservableObject {
     } catch {
       errorMessage = strings.errorMessage(error)
     }
+  }
+
+  /// Follows a finished turn without the loading state, the rosters or the unsaved description.
+  func refreshState() async {
+    guard view != nil, !isSaving, !isLoading else { return }
+    guard let next = try? await api.loadState(commodoreId: commodoreId, language: strings.languageParam),
+          !isSaving, !isLoading else { return }
+    if descriptionDraft == view?.state.descriptionText { descriptionDraft = next.state.descriptionText }
+    view = next
+  }
+
+  func loadModelGuide() async {
+    if let guide = try? await api.loadModelGuide(roster: launchRoster) { modelGuide = guide }
+  }
+
+  func clearTranscript() async -> Bool {
+    guard canEdit, !isSaving else { return false }
+    isSaving = true
+    errorMessage = nil
+    statusNotice = nil
+    defer { isSaving = false }
+    do {
+      view = try await api.clearTranscript(commodoreId: commodoreId)
+      return true
+    } catch is CancellationError {
+      return false
+    } catch {
+      errorMessage = strings.errorMessage(error)
+      return false
+    }
+  }
+
+  func setAvatar(_ look: MongleLook) async throws -> [String: MongleLook] {
+    try await session.setCommodoreAvatar(commodoreId: commodoreId, base: look.base, tone: look.tone)
   }
 
   func saveAlias(_ alias: String?) async -> Bool {
@@ -254,7 +297,6 @@ final class CommodoreProfileStore: ObservableObject {
 
   func loadDeletePreview() async {
     isLoadingDeletePreview = true
-    deleteErrorMessage = nil
     deletePreview = nil
     defer { isLoadingDeletePreview = false }
     do {
@@ -262,21 +304,39 @@ final class CommodoreProfileStore: ObservableObject {
         commodoreId: commodoreId,
         language: strings.languageParam
       )
+      isDeletionBlocked = false
     } catch is CancellationError {
       return
     } catch {
-      deleteErrorMessage = strings.errorMessage(error)
+      handleDeleteFailure(error, fallback: strings.deletePreviewFailed)
+    }
+  }
+
+  private func handleDeleteFailure(_ error: Error, fallback: String) {
+    switch (error as? ProfileAPIError)?.serverCode {
+    case "unknown_commodore":
+      // Already gone elsewhere: the same end the person asked for.
+      api.reportRemoved(commodoreId: commodoreId)
+      isDeleted = true
+    case "commodore_deleting":
+      isDeletionBlocked = true
+      deleteErrorMessage = strings.deleteInProgress
+    default:
+      deleteErrorMessage = fallback
     }
   }
 
   func confirmDelete(typedAlias: String) async -> Bool {
+    guard canEdit, !isSaving, !isDeletionBlocked, let preview = deletePreview, preview.isConfirmed(by: typedAlias) else {
+      return false
+    }
     isSaving = true
     deleteErrorMessage = nil
     defer { isSaving = false }
     do {
       _ = try await api.deleteCommodore(
         commodoreId: commodoreId,
-        alias: typedAlias,
+        alias: preview.confirmationAlias,
         language: strings.languageParam
       )
       isDeleted = true
@@ -284,8 +344,13 @@ final class CommodoreProfileStore: ObservableObject {
     } catch is CancellationError {
       return false
     } catch {
-      deleteErrorMessage = strings.errorMessage(error)
-      return false
+      if (error as? ProfileAPIError)?.serverCode == "confirmation_mismatch" {
+        deleteErrorMessage = strings.deleteRenamed
+        await loadDeletePreview()
+      } else {
+        handleDeleteFailure(error, fallback: strings.deleteFailed)
+      }
+      return isDeleted
     }
   }
 }

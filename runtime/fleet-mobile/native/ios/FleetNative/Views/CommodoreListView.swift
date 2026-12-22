@@ -238,6 +238,14 @@ private struct CommodoreSessionShell: View {
         }
       )
       .environment(\.commodoreDetailAvatarBook, viewModel.loadedAvatarBook)
+      .environment(\.commodoreSidebar, CommodoreSidebarPort(
+        state: viewModel.sidebar,
+        canEdit: viewModel.canWrite,
+        isBusy: viewModel.isSavingSidebar,
+        failure: viewModel.sidebarError,
+        run: { [viewModel] command in viewModel.updateSidebar(command) },
+        clearFailure: { [viewModel] in viewModel.sidebarError = nil }
+      ))
       .environment(\.commodoreAvatarBookSaved, { [viewModel, session] book in
         viewModel.applyAvatarBook(book, from: session)
       })

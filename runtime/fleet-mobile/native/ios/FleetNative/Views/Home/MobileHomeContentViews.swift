@@ -38,6 +38,8 @@ struct MobileHomeFeedView<Avatar: View>: View {
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+  @Environment(\.commodoreSidebar) private var sidebar
+
   private var maxChipsPerCommodore: Int { 3 }
   private var maxSummaryItems: Int { 3 }
 
@@ -86,7 +88,8 @@ struct MobileHomeFeedView<Avatar: View>: View {
               .padding(.bottom, 20)
           }
 
-          if let errorMessage, !errorMessage.isEmpty {
+          // With nothing loaded the list itself says why it is empty.
+          if let errorMessage, !errorMessage.isEmpty, !commodores.isEmpty {
             errorBanner(message: errorMessage)
               .padding(.horizontal, 16)
               .padding(.bottom, 16)
@@ -351,11 +354,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
 
   @ViewBuilder
   private var rosterBody: some View {
-    let faces = TaskForceHomeOrdering.mixedList(
-      commodores: commodores,
-      taskForces: taskForces,
-      order: commodores.map(\.commodoreId)
-    )
+    let faces = sidebar.faces(commodores, taskForces)
     let tfStrings = TaskForceStrings()
     let boundGeneration = taskForceGeneration
     if isLoading && faces.isEmpty {
@@ -368,39 +367,14 @@ struct MobileHomeFeedView<Avatar: View>: View {
       .frame(maxWidth: .infinity)
       .padding(.vertical, 48)
     } else if faces.isEmpty {
-      VStack(spacing: 12) {
-        Image(systemName: "person.2")
-          .font(.system(size: 28, weight: .light))
-          .foregroundStyle(FleetPalette.tertiary)
-
-        Text(FleetAppLanguage.isKorean ? "사령관이 없습니다" : "No Commodores")
-          .fleetFont(.headline)
-          .foregroundStyle(FleetPalette.text)
-
-        Text(FleetAppLanguage.isKorean ? "연결된 콘솔에 등록된 사령관이 아직 없습니다." : "No Commodores are registered on this console yet.")
-          .fleetFont(.subheadline)
-          .foregroundStyle(FleetPalette.secondary)
-          .multilineTextAlignment(.center)
-
-        Button {
-          Task { await onRefresh() }
-        } label: {
-          Text(FleetAppLanguage.isKorean ? "새로고침" : "Refresh")
-            .fleetFont(.subheadline, weight: .semibold)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 9)
-            .background(MobileHomePalette.subtleFill, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 4)
-      }
-      .frame(maxWidth: .infinity)
-      .padding(.horizontal, 28)
-      .padding(.vertical, 48)
+      MobileHomeEmptyRoster(errorMessage: errorMessage, onCreate: onOpenCreate, onRefresh: onRefresh)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 48)
     } else {
       let chipsByOwner = activeObjectivesByCommodore
       LazyVStack(spacing: 2) {
-        ForEach(faces) { face in
+        CommodoreSidebarFailureNotice()
+        CommodoreSidebarRows(faces: faces) { face in
           switch face {
           case .commodore(let commodore):
             VStack(alignment: .leading, spacing: 6) {
@@ -412,6 +386,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
               ) {
                 onSelectCommodore(commodore)
               }
+              .commodoreRowMenu(commodore.commodoreId)
               .accessibilityFocused(accessibilityFocus, equals: .commodoreRow(commodore.commodoreId))
 
               if canBrowseObjectives,
@@ -429,6 +404,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
               strings: tfStrings,
               onOpen: { id in onSelectTaskForce?(id, boundGeneration) }
             )
+            .commodoreRowMenu(room.id, isCommodore: false)
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
             .id(face.id)
@@ -684,6 +660,8 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
   var onOpenAdmiral: (() -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
+  @Environment(\.commodoreSidebar) private var sidebar
+
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 8) {
@@ -750,7 +728,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
             .padding(.bottom, 8)
           }
 
-          if let errorMessage, !errorMessage.isEmpty {
+          if let errorMessage, !errorMessage.isEmpty, !commodores.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
               Text(errorMessage)
                 .fleetFont(.caption1)
@@ -789,11 +767,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
             .padding(.bottom, 6)
           }
 
-          let faces = TaskForceHomeOrdering.mixedList(
-            commodores: commodores,
-            taskForces: taskForces,
-            order: commodores.map(\.commodoreId)
-          )
+          let faces = sidebar.faces(commodores, taskForces)
           let tfStrings = TaskForceStrings()
           let boundGeneration = taskForceGeneration
           if isLoading && faces.isEmpty {
@@ -801,20 +775,13 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
               .frame(maxWidth: .infinity)
               .padding(.vertical, 36)
           } else if faces.isEmpty {
-            VStack(spacing: 8) {
-              Text(FleetAppLanguage.isKorean ? "사령관이 없습니다" : "No Commodores")
-                .fleetFont(.subheadline, weight: .medium)
-                .foregroundStyle(FleetPalette.secondary)
-              Button(FleetAppLanguage.isKorean ? "새로고침" : "Refresh") {
-                Task { await onRefresh() }
-              }
-              .fleetFont(.footnote, weight: .semibold)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 36)
+            MobileHomeEmptyRoster(errorMessage: errorMessage, onCreate: onOpenCreate, onRefresh: onRefresh)
+              .padding(.horizontal, 14)
+              .padding(.vertical, 36)
           } else {
             LazyVStack(spacing: 2) {
-              ForEach(faces) { face in
+              CommodoreSidebarFailureNotice()
+              CommodoreSidebarRows(faces: faces, inset: 16) { face in
                 switch face {
                 case .commodore(let commodore):
                   MobileHomeCommodoreRow(
@@ -825,6 +792,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
                   ) {
                     onSelectCommodore(commodore)
                   }
+                  .commodoreRowMenu(commodore.commodoreId)
                   .id(face.id)
                   .accessibilityFocused(accessibilityFocus, equals: .commodoreRow(commodore.commodoreId))
                 case .taskForce(let room):
@@ -835,6 +803,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
                     strings: tfStrings,
                     onOpen: { id in onSelectTaskForce?(id, boundGeneration) }
                   )
+                  .commodoreRowMenu(room.id, isCommodore: false)
                   .padding(.horizontal, 10)
                   .padding(.vertical, 2)
                   .id(face.id)
@@ -858,6 +827,68 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
       )
     }
     .background(MobileHomePalette.canvas)
+  }
+}
+
+/// Console `SideBarStarter`: a list that could not be read is not an empty one, so it only offers another try.
+private struct MobileHomeEmptyRoster: View {
+  let errorMessage: String?
+  let onCreate: (() -> Void)?
+  let onRefresh: @MainActor () async -> Void
+
+  var body: some View {
+    let ko = FleetAppLanguage.isKorean
+    let failure = errorMessage.flatMap { $0.isEmpty ? nil : $0 }
+    VStack(spacing: 12) {
+      Image(systemName: failure == nil ? "person.2" : "exclamationmark.triangle")
+        .font(.system(size: 28, weight: .light))
+        .foregroundStyle(failure == nil ? FleetPalette.tertiary : FleetPalette.coral)
+        .accessibilityHidden(true)
+
+      Text(failure != nil
+        ? (ko ? "사령관 목록을 불러오지 못했어요" : "Couldn't load the commodore list")
+        : onCreate == nil ? (ko ? "아직 사령관이 없어요" : "No commodores yet")
+        : (ko ? "첫 사령관을 만들어 보세요" : "Create your first commodore"))
+        .fleetFont(.headline)
+        .foregroundStyle(FleetPalette.text)
+        .multilineTextAlignment(.center)
+
+      if let detail = failure ?? (onCreate == nil ? nil : ko
+        ? "사령관이 세션을 묶어 줘요. 만든 뒤에 작전 구역을 추가해 주세요."
+        : "A commodore holds your sessions. After you create one, add Theaters to it.") {
+        Text(detail)
+          .fleetFont(.subheadline)
+          .foregroundStyle(FleetPalette.secondary)
+          .multilineTextAlignment(.center)
+      }
+
+      if failure == nil, let onCreate {
+        Button(action: onCreate) {
+          Text(ko ? "새 사령관" : "New commodore")
+            .fleetFont(.subheadline, weight: .semibold)
+            .foregroundStyle(FleetPalette.inverse)
+            .padding(.horizontal, 20)
+            .frame(minHeight: 44)
+            .background(FleetPalette.text, in: Capsule())
+        }
+        .buttonStyle(MobileHomePressScaleStyle())
+        .padding(.top, 4)
+        .accessibilityIdentifier("mobileHomeEmptyCreateButton")
+      }
+
+      Button {
+        Task { await onRefresh() }
+      } label: {
+        Text(failure == nil ? (ko ? "새로고침" : "Refresh") : (ko ? "다시 시도" : "Retry"))
+          .fleetFont(.subheadline, weight: .semibold)
+          .padding(.horizontal, 18)
+          .frame(minHeight: 44)
+          .background(MobileHomePalette.subtleFill, in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("mobileHomeEmptyRefreshButton")
+    }
+    .frame(maxWidth: .infinity)
   }
 }
 
@@ -893,10 +924,13 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
   var onSelectTaskForce: ((_ id: String, _ generation: UUID) -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
-  private var attentionCommodores: [CommodoreSummary] {
-    commodores.filter { item in
+  /// Whoever needs the person first, then whoever is working. Same rule as Android.
+  private var highlightedCommodores: (attention: [CommodoreSummary], working: [CommodoreSummary]) {
+    let attention = commodores.filter { item in
       item.run.phase == "error" || item.run.phase == "retrying" || attentionProjection?.counts.byOwnerId[item.id] != nil
     }
+    let ids = Set(attention.map(\.id))
+    return (attention, commodores.filter { $0.run.phase == "turn" && !ids.contains($0.id) })
   }
 
   var body: some View {
@@ -941,14 +975,24 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
               onSelect: onSelectAttention, onOpenAll: onOpenAllAttention)
           }
 
+          let highlighted = highlightedCommodores
           overviewSection(
             title: FleetAppLanguage.isKorean ? "확인이 필요한 사령관" : "Commodores needing attention",
-            dotColor: attentionCommodores.isEmpty
+            dotColor: highlighted.attention.isEmpty
               ? .secondary
               : FleetPalette.coral,
-            items: attentionCommodores,
+            items: highlighted.attention,
             emptyMessage: FleetAppLanguage.isKorean ? "확인할 항목이 없습니다." : "Nothing needs attention."
           )
+
+          if !highlighted.working.isEmpty {
+            overviewSection(
+              title: FleetAppLanguage.isKorean ? "작업 중인 사령관" : "Commodores working",
+              dotColor: FleetPalette.aurora,
+              items: highlighted.working,
+              emptyMessage: ""
+            )
+          }
 
           activeObjectivesSection
 
@@ -1165,6 +1209,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
               ) {
                 onSelectCommodore(commodore)
               }
+              .commodoreRowMenu(commodore.commodoreId)
             case .taskForce(let room):
               TaskForceHomeRow(
                 room: room,
@@ -1221,6 +1266,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
             ) {
               onSelectCommodore(commodore)
             }
+            .commodoreRowMenu(commodore.commodoreId)
           }
         }
         .padding(.horizontal, -8)

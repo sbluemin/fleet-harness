@@ -3,7 +3,9 @@ package com.dotobokuri.fleet.nativeapp.connections
 import com.dotobokuri.fleet.nativeapp.data.AccessLink
 import com.dotobokuri.fleet.nativeapp.data.AvatarBookSync
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
+import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreListResult
+import com.dotobokuri.fleet.nativeapp.data.CommodoreSidebarLayout
 import com.dotobokuri.fleet.nativeapp.data.FleetCookiePolicy
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
@@ -295,6 +297,28 @@ internal class ConsoleSessionCoordinator(
     launchForGeneration(request.gen) { loadRoster(request) }
   }
 
+  /**
+   * Optimistically applies or rolls back sidebar section/order changes for the currently active login.
+   * Guarded by session handle identity and full access so stale/read-only updates are ignored.
+   */
+  internal fun applySidebarLayoutUpdate(
+    session: ConsoleSessionHandle,
+    commodores: List<CommodoreItem>? = null,
+    order: List<String>? = null,
+    sidebarLayout: CommodoreSidebarLayout? = null,
+  ) {
+    synchronized(stateLock) {
+      val current = _uiState.value as? FleetUiState.Connected ?: return
+      if (current.session !== session || current.session !== activeSessionHandle ||
+        !session.isValid || current.isReadOnly) return
+      _uiState.value = current.copy(
+        commodores = commodores?.filterNot { it.id in removedIds } ?: current.commodores,
+        commodoreOrder = order ?: current.commodoreOrder,
+        sidebarLayout = sidebarLayout ?: current.sidebarLayout,
+      )
+    }
+  }
+
   private fun handleRosterEvent(gen: Long, event: HomeRosterEvent, id: String?) {
     val request = synchronized(stateLock) {
       val current = _uiState.value as? FleetUiState.Connected ?: return
@@ -561,6 +585,8 @@ internal class ConsoleSessionCoordinator(
         val validation = latest.rosterValidation
         _uiState.value = latest.copy(
           commodores = result.commodores.filterNot { it.id in removedIds },
+          commodoreOrder = result.order,
+          sidebarLayout = result.sidebarLayout,
           rosterValidation = if (validation.phase == VERIFIED) validation.next(VERIFIED)
             else validation.copy(phase = VERIFIED),
           isRefreshing = false,

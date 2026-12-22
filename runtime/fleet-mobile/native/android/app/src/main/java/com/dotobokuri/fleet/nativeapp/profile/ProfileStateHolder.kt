@@ -14,6 +14,7 @@ internal data class CommodoreProfileUiState(
   val summary: ProfileCommodoreListItem? = null,
   val agentRoster: List<ProfileModelGroup> = emptyList(),
   val launchRoster: List<ProfileModelGroup> = emptyList(),
+  val routingPoolSummary: ProfileRoutingPoolSummary? = null,
   val descriptionDraft: String = "",
   val isLoading: Boolean = false,
   val isSaving: Boolean = false,
@@ -63,11 +64,13 @@ internal class CommodoreProfileStateHolder(
         val listDeferred = async { runCatching { api.loadCommodoreList() }.getOrNull() }
         val agentRosterDeferred = async { runCatching { api.loadModelRoster("agent") }.getOrNull() }
         val launchRosterDeferred = async { runCatching { api.loadModelRoster("launch") }.getOrNull() }
+        val routingPoolDeferred = async { runCatching { api.loadRoutingPoolSummary() }.getOrNull() }
 
         val loadedState = stateDeferred.await()
         val list = listDeferred.await()
         val loadedAgentRoster = agentRosterDeferred.await()
         val loadedLaunchRoster = launchRosterDeferred.await()
+        val loadedRoutingPool = routingPoolDeferred.await()
 
         _uiState.update { current ->
           val prevServerDesc = current.view?.state?.descriptionText
@@ -81,6 +84,7 @@ internal class CommodoreProfileStateHolder(
             summary = list?.firstOrNull { it.commodoreId == commodoreId } ?: current.summary,
             agentRoster = loadedAgentRoster ?: current.agentRoster,
             launchRoster = loadedLaunchRoster ?: current.launchRoster,
+            routingPoolSummary = loadedRoutingPool ?: current.routingPoolSummary,
             descriptionDraft = nextDraft,
             isLoading = false,
             errorMessage = null,

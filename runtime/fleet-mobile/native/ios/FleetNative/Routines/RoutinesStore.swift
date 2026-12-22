@@ -12,6 +12,10 @@ final class CommodoreRoutinesStore: ObservableObject {
   private let session: ConsoleSessionHandle
   private let commodoreId: String
   let strings: RoutinesStrings
+  private var unsubscribe: (() -> Void)?
+  private var reloadTask: Task<Void, Never>?
+  /// Bumped by every answer that replaces the list, so a slower read cannot put an older one back.
+  private var revision = 0
 
   init(
     session: ConsoleSessionHandle,
@@ -25,6 +29,58 @@ final class CommodoreRoutinesStore: ObservableObject {
 
   var routines: [CommodoreRoutine] {
     snapshot?.routines ?? []
+  }
+
+  /// Follows the `commodore` events of the login's one socket: a routine added, toggled, removed or rescheduled
+  /// anywhere shows up here. The events carry no routine list for this store, so each burst causes one read.
+  func start() {
+    guard unsubscribe == nil, session.isValid, session.accessGrade == .full else { return }
+    unsubscribe = session.conversationEvents.subscribe(commodoreId) { [weak self] event in
+      switch event {
+      case .opened: self?.scheduleReload()
+      case .data(let wire) where wire.op == "state": self?.scheduleReload()
+      // Steps inside a turn say nothing about routines; its end moves the next run time.
+      case .data(let wire) where wire.op == "run" && wire.run?.phase != "turn": self?.scheduleReload()
+      default: break
+      }
+    }
+  }
+
+  func stop() {
+    unsubscribe?()
+    unsubscribe = nil
+    reloadTask?.cancel()
+    reloadTask = nil
+  }
+
+  private func scheduleReload() {
+    guard reloadTask == nil else { return }
+    reloadTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(250))
+      guard let self, !Task.isCancelled else { return }
+      // Events from here on may be newer than the answer, so they schedule another read.
+      self.reloadTask = nil
+      await self.reloadQuietly()
+    }
+  }
+
+  /// Keeps what is on screen when the read fails; the next event or a pull tries again.
+  private func reloadQuietly() async {
+    guard session.isValid, snapshot != nil else { return }
+    let started = revision
+    guard let body = try? JSONSerialization.data(withJSONObject: ["commodoreId": commodoreId]),
+          let response = try? await session.post(.commodoreState, body: body),
+          let next = try? parseStateResponse(response) else { return }
+    if started != revision || isBusy {
+      scheduleReload()
+    } else {
+      replace(next)
+    }
+  }
+
+  private func replace(_ next: CommodoreRoutinesSnapshot) {
+    revision &+= 1
+    if next != snapshot { snapshot = next }
   }
 
   func load(showLoadingIndicator: Bool = true) async {
@@ -45,7 +101,7 @@ final class CommodoreRoutinesStore: ObservableObject {
     do {
       let body = try JSONSerialization.data(withJSONObject: ["commodoreId": commodoreId])
       let response = try await session.post(.commodoreState, body: body)
-      snapshot = try parseStateResponse(response)
+      replace(try parseStateResponse(response))
     } catch is CancellationError {
       return
     } catch {
@@ -70,7 +126,7 @@ final class CommodoreRoutinesStore: ObservableObject {
         "enabled": enabled,
       ])
       let response = try await session.post(.commodoreRoutineToggle, body: body)
-      snapshot = try parseStateResponse(response)
+      replace(try parseStateResponse(response))
       notice = enabled ? strings.enabled : strings.paused
       return true
     } catch is CancellationError {
@@ -130,7 +186,7 @@ final class CommodoreRoutinesStore: ObservableObject {
         "routineId": routine.id,
       ])
       let response = try await session.post(.commodoreRoutineRemove, body: body)
-      snapshot = try parseStateResponse(response)
+      replace(try parseStateResponse(response))
       notice = strings.removed
       return true
     } catch is CancellationError {

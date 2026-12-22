@@ -79,6 +79,8 @@ enum class ConsoleRoute(internal val path: String) {
   COMMODORE_SKIP_FAILED("/api/v1/commodore/skip-failed"),
   COMMODORE_CLEAR("/api/v1/commodore/clear"),
   COMMODORE_LIST("/api/v1/commodore/list"),
+  COMMODORE_ORDER("/api/v1/commodore/order"),
+  COMMODORE_SIDEBAR("/api/v1/commodore/sidebar"),
   COMMODORE_ALIAS("/api/v1/commodore/alias"),
   COMMODORE_DESCRIPTION("/api/v1/commodore/description"),
   COMMODORE_COORDINATES("/api/v1/commodore/coordinates"),

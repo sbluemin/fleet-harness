@@ -451,7 +451,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @State private var focusCoordinator = MobileHomeFocusCoordinator()
   @State private var searchDismissing = false
   @State private var isArchiveSearchPresented = false
-  @State private var isCreateSheetPresented = false
+  @State private var createRequest: MobileHomeCreateRequest? = nil
+  @State private var isCreateSheetVisible = false
+  @State private var manageRoute: CommodoreManageRoute? = nil
+  @State private var pendingTheaterCommodoreId: String? = nil
   @State private var pendingCreatedCommodoreId: String? = nil
   @State private var pendingCreatedTaskForceId: String? = nil
   @State private var isAdmiralOpen = false
@@ -652,14 +655,24 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     isScopeAligned && session.isValid && session.accessGrade == .full && console.status == .connected
   }
 
-  private func openCreateSheet() {
+  private func openCreateSheet(_ request: MobileHomeCreateRequest = MobileHomeCreateRequest()) {
     guard canCreateHomeEntity else { return }
     if store.isDrawerOpen { store.closeDrawer() }
-    isCreateSheetPresented = true
+    isCreateSheetVisible = true
+    createRequest = request
+  }
+
+  /// A new Commodore has no Theater yet, so its settings follow the conversation (the Console lands there too).
+  /// Waits until the create sheet is gone; a sheet cannot open over one that is closing.
+  private func presentTheaterStepIfReady() {
+    guard let id = pendingTheaterCommodoreId, !isCreateSheetVisible else { return }
+    pendingTheaterCommodoreId = nil
+    guard store.selectedCommodoreId == id, session.isValid, session.accessGrade == .full else { return }
+    manageRoute = .theaters(id)
   }
 
   private func handleCreatedCommodore(_ commodoreId: String) {
-    isCreateSheetPresented = false
+    createRequest = nil
     pendingCreatedCommodoreId = commodoreId
     pendingCreatedTaskForceId = nil
     Task { @MainActor in
@@ -669,7 +682,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   }
 
   private func handleCreatedTaskForce(_ taskForceId: String) {
-    isCreateSheetPresented = false
+    createRequest = nil
     pendingCreatedTaskForceId = taskForceId
     pendingCreatedCommodoreId = nil
     if taskForce.snapshot.phase == .hidden || taskForce.snapshot.phase == .failed {
@@ -685,6 +698,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           let created = commodores.first(where: { $0.commodoreId == targetId }) else { return }
     pendingCreatedCommodoreId = nil
     openCommodoreWithMotion(created)
+    if created.theaters.isEmpty {
+      pendingTheaterCommodoreId = targetId
+      presentTheaterStepIfReady()
+    }
   }
 
   private func tryOpenPendingCreatedTaskForce() {
@@ -1110,7 +1127,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       store.clearFocusedQuestionAskId()
       failedDecision = nil
       resetAttentionBannerState()
-      isCreateSheetPresented = false
+      createRequest = nil
+      pendingTheaterCommodoreId = nil
       pendingCreatedCommodoreId = nil
       pendingCreatedTaskForceId = nil
       if newKey != lastMoreSessionKey {
@@ -1159,7 +1177,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       resetGestureState()
       searchDismissing = false
       objectiveRouter.closeImmediately()
-      isCreateSheetPresented = false
+      createRequest = nil
+      pendingTheaterCommodoreId = nil
       pendingCreatedCommodoreId = nil
       pendingCreatedTaskForceId = nil
       failedDecision = nil
@@ -1196,6 +1215,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       reconcileRosterState()
       armObjectiveOwnerPort()
       objectiveRouter.revalidate(session: session, commodores: commodores, isRosterVerified: isRosterVerified)
+      tryOpenPendingCreatedCommodore()
+    }
+    // The roster may list a new Commodore while its look is still being saved, before anyone waits for it here.
+    .onChange(of: pendingCreatedCommodoreId) { _, _ in
       tryOpenPendingCreatedCommodore()
     }
     .onChange(of: readyTaskForces.map(\.id)) { _, _ in
@@ -1285,13 +1308,26 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         objectivesRetryNonce &+= 1
       }
     }
-    .sheet(isPresented: $isCreateSheetPresented) {
+    .modifier(CommodoreManagement(
+      session: session,
+      commodores: commodores,
+      taskForces: readyTaskForces,
+      avatarBook: avatarBook,
+      avatar: avatar,
+      route: $manageRoute,
+      onCreateTaskForce: { id in openCreateSheet(MobileHomeCreateRequest(kind: .taskForce, memberIds: [id])) }
+    ))
+    .sheet(item: $createRequest, onDismiss: {
+      isCreateSheetVisible = false
+      presentTheaterStepIfReady()
+    }) { request in
       MobileHomeCreateSheetView(
+        request: request,
         session: session,
         commodores: commodores,
         onCreatedCommodore: { id in handleCreatedCommodore(id) },
         onCreatedTaskForce: { id in handleCreatedTaskForce(id) },
-        onClose: { isCreateSheetPresented = false },
+        onClose: { createRequest = nil },
         avatar: avatar
       )
     }

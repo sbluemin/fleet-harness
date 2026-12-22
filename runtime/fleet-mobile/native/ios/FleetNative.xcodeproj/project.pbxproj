@@ -13,6 +13,7 @@
 		A10000010000000000000A99 /* FleetPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000A99 /* FleetPalette.swift */; };
 		A10000020000000000000001 /* AccessTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000020000000000000001 /* AccessTarget.swift */; };
 		A10000030000000000000001 /* CommodoreModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000030000000000000001 /* CommodoreModels.swift */; };
+		03DD209226831B7B36438368 /* CommodoreSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE170D2804E6C17AA531E928 /* CommodoreSidebar.swift */; };
 		A10000040000000000000001 /* AccessLinkParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000040000000000000001 /* AccessLinkParser.swift */; };
 		A10000050000000000000001 /* X509CertificateParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000050000000000000001 /* X509CertificateParser.swift */; };
 		A10000060000000000000001 /* CertificatePinning.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000060000000000000001 /* CertificatePinning.swift */; };
@@ -25,6 +26,7 @@
 		A50000000000000000000002 /* MobileHomeContentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000002 /* MobileHomeContentViews.swift */; };
 		A50000000000000000000003 /* MobileHomeContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000003 /* MobileHomeContracts.swift */; };
 		A50000000000000000000004 /* MobileHomeOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000004 /* MobileHomeOverlays.swift */; };
+		84DD25D8770FDA2682450B66 /* CommodoreSidebarViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD948D80CD20B6D82FD31F0 /* CommodoreSidebarViews.swift */; };
 		EA0000000000000000000002 /* MobileHomePresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB0000000000000000000002 /* MobileHomePresence.swift */; };
 		A50000000000000000000005 /* MobileHomeRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000005 /* MobileHomeRootView.swift */; };
 		A50000000000000000000006 /* MobileHomeStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000006 /* MobileHomeStateStore.swift */; };
@@ -162,6 +164,7 @@
 		477F523BEFE31C13716FF7A4 /* ProfileAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2291C4DEDC0D79B986F267A3 /* ProfileAPI.swift */; };
 		9AD16163C072611A30E79DAD /* ProfileModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BC1CB71F0A408B7D740836E /* ProfileModels.swift */; };
 		110D0CB55D43191998872521 /* ProfileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91030E0899483E90ECFC2B75 /* ProfileStore.swift */; };
+		A688D47B4DAC393F2E5CB01E /* ModelGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED2DF956CC44883A10F96BB8 /* ModelGuide.swift */; };
 		98BB36E0008C637AEF623279 /* ProfileStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBA61C30E319B8346AF91352 /* ProfileStrings.swift */; };
 		8A1D23EE16527A78C873EF81 /* CommodoreRoutinesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F22D710C23A1B979D244939 /* CommodoreRoutinesView.swift */; };
 		1DC252B6F453B8B2B0D8D7AE /* RoutinesModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAF87A6FBC74BE67908E9012 /* RoutinesModels.swift */; };
@@ -207,6 +210,7 @@
 		B10000010000000000000A99 /* FleetPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetPalette.swift; sourceTree = "<group>"; };
 		B10000020000000000000001 /* AccessTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessTarget.swift; sourceTree = "<group>"; };
 		B10000030000000000000001 /* CommodoreModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreModels.swift; sourceTree = "<group>"; };
+		BE170D2804E6C17AA531E928 /* CommodoreSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreSidebar.swift; sourceTree = "<group>"; };
 		B10000040000000000000001 /* AccessLinkParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessLinkParser.swift; sourceTree = "<group>"; };
 		B10000050000000000000001 /* X509CertificateParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = X509CertificateParser.swift; sourceTree = "<group>"; };
 		B10000060000000000000001 /* CertificatePinning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CertificatePinning.swift; sourceTree = "<group>"; };
@@ -219,6 +223,7 @@
 		B50000000000000000000002 /* MobileHomeContentViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeContentViews.swift; sourceTree = "<group>"; };
 		B50000000000000000000003 /* MobileHomeContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeContracts.swift; sourceTree = "<group>"; };
 		B50000000000000000000004 /* MobileHomeOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeOverlays.swift; sourceTree = "<group>"; };
+		5BD948D80CD20B6D82FD31F0 /* CommodoreSidebarViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/CommodoreSidebarViews.swift; sourceTree = "<group>"; };
 		EB0000000000000000000002 /* MobileHomePresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomePresence.swift; sourceTree = "<group>"; };
 		B50000000000000000000005 /* MobileHomeRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeRootView.swift; sourceTree = "<group>"; };
 		B50000000000000000000006 /* MobileHomeStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeStateStore.swift; sourceTree = "<group>"; };
@@ -359,6 +364,7 @@
 		2291C4DEDC0D79B986F267A3 /* ProfileAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Profile/ProfileAPI.swift"; sourceTree = "<group>"; };
 		7BC1CB71F0A408B7D740836E /* ProfileModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Profile/ProfileModels.swift"; sourceTree = "<group>"; };
 		91030E0899483E90ECFC2B75 /* ProfileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Profile/ProfileStore.swift"; sourceTree = "<group>"; };
+		ED2DF956CC44883A10F96BB8 /* ModelGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Profile/ModelGuide.swift"; sourceTree = "<group>"; };
 		CBA61C30E319B8346AF91352 /* ProfileStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Profile/ProfileStrings.swift"; sourceTree = "<group>"; };
 		4F22D710C23A1B979D244939 /* CommodoreRoutinesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Routines/CommodoreRoutinesView.swift"; sourceTree = "<group>"; };
 		FAF87A6FBC74BE67908E9012 /* RoutinesModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Routines/RoutinesModels.swift"; sourceTree = "<group>"; };
@@ -439,6 +445,7 @@
 				2291C4DEDC0D79B986F267A3 /* ProfileAPI.swift */,
 				7BC1CB71F0A408B7D740836E /* ProfileModels.swift */,
 				91030E0899483E90ECFC2B75 /* ProfileStore.swift */,
+				ED2DF956CC44883A10F96BB8 /* ModelGuide.swift */,
 				CBA61C30E319B8346AF91352 /* ProfileStrings.swift */,
 				4F22D710C23A1B979D244939 /* CommodoreRoutinesView.swift */,
 				FAF87A6FBC74BE67908E9012 /* RoutinesModels.swift */,
@@ -480,6 +487,7 @@
 			children = (
 				B10000020000000000000001 /* AccessTarget.swift */,
 				B10000030000000000000001 /* CommodoreModels.swift */,
+				BE170D2804E6C17AA531E928 /* CommodoreSidebar.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -557,6 +565,7 @@
 				B50000000000000000000002 /* MobileHomeContentViews.swift */,
 				B50000000000000000000003 /* MobileHomeContracts.swift */,
 				B50000000000000000000004 /* MobileHomeOverlays.swift */,
+				5BD948D80CD20B6D82FD31F0 /* CommodoreSidebarViews.swift */,
 				EB0000000000000000000002 /* MobileHomePresence.swift */,
 				B50000000000000000000005 /* MobileHomeRootView.swift */,
 				B50000000000000000000006 /* MobileHomeStateStore.swift */,
@@ -899,6 +908,7 @@
 				477F523BEFE31C13716FF7A4 /* ProfileAPI.swift in Sources */,
 				9AD16163C072611A30E79DAD /* ProfileModels.swift in Sources */,
 				110D0CB55D43191998872521 /* ProfileStore.swift in Sources */,
+				A688D47B4DAC393F2E5CB01E /* ModelGuide.swift in Sources */,
 				98BB36E0008C637AEF623279 /* ProfileStrings.swift in Sources */,
 				8A1D23EE16527A78C873EF81 /* CommodoreRoutinesView.swift in Sources */,
 				1DC252B6F453B8B2B0D8D7AE /* RoutinesModels.swift in Sources */,
@@ -916,6 +926,7 @@
 				A10000010000000000000A99 /* FleetPalette.swift in Sources */,
 				A10000020000000000000001 /* AccessTarget.swift in Sources */,
 				A10000030000000000000001 /* CommodoreModels.swift in Sources */,
+				03DD209226831B7B36438368 /* CommodoreSidebar.swift in Sources */,
 				A10000040000000000000001 /* AccessLinkParser.swift in Sources */,
 				A10000050000000000000001 /* X509CertificateParser.swift in Sources */,
 				A10000060000000000000001 /* CertificatePinning.swift in Sources */,
@@ -952,6 +963,7 @@
 				A50000000000000000000002 /* MobileHomeContentViews.swift in Sources */,
 				A50000000000000000000003 /* MobileHomeContracts.swift in Sources */,
 				A50000000000000000000004 /* MobileHomeOverlays.swift in Sources */,
+				84DD25D8770FDA2682450B66 /* CommodoreSidebarViews.swift in Sources */,
 				EA0000000000000000000002 /* MobileHomePresence.swift in Sources */,
 				A50000000000000000000005 /* MobileHomeRootView.swift in Sources */,
 				A50000000000000000000006 /* MobileHomeStateStore.swift in Sources */,
