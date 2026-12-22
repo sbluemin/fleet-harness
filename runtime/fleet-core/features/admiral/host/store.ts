@@ -18,6 +18,7 @@ import {
   MAX_ADMIRAL_TRANSCRIPT_TEXT,
   sanitizeAdmiralStyle,
   type AdmiralActivityItem,
+  type AdmiralCommandMode,
   type AdmiralCoordinates,
   type AdmiralDelegation,
   type AdmiralDelegationEvidence,
@@ -77,6 +78,8 @@ export interface AdmiralPersistedState {
   readonly lastCompletedAt: number;
   readonly lastAcknowledgedAt: number;
   readonly style?: AdmiralStyle;
+  /** 없으면 `ask`. */
+  readonly command?: AdmiralCommandMode;
   readonly updatedAt: number;
 }
 
@@ -250,6 +253,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       lastCompletedAt: typeof raw.lastCompletedAt === "number" && Number.isFinite(raw.lastCompletedAt) ? raw.lastCompletedAt : 0,
       lastAcknowledgedAt: typeof raw.lastAcknowledgedAt === "number" && Number.isFinite(raw.lastAcknowledgedAt) ? raw.lastAcknowledgedAt : 0,
       ...(style ? { style } : {}),
+      ...(raw.command === "full" ? { command: "full" as const } : {}),
       updatedAt: typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now(),
     };
   };
@@ -586,6 +590,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     setCoordinates(coordinates: AdmiralCoordinates | null): AdmiralPersistedState {
       persistState({ ...state, coordinates, updatedAt: now() });
       return state;
+    },
+    setCommand(command: AdmiralCommandMode): void {
+      if ((state.command ?? "ask") !== command) persistState({ ...state, command, updatedAt: now() });
     },
     addRunTotals(delta: Partial<AdmiralRunTotals>): AdmiralPersistedState {
       persistState({

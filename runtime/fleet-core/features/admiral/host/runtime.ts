@@ -9,11 +9,14 @@ import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import type {
   AdmiralActivityItem,
   AdmiralAskAnswer,
+  AdmiralCommandMode,
   AdmiralCommodoreSummary,
   AdmiralCoordinates,
   AdmiralDelegation,
   AdmiralEvent,
   AdmiralMessageImages,
+  AdmiralPlanEdit,
+  AdmiralRecallResult,
   AdmiralReportLevel,
   AdmiralRunPhase,
   AdmiralRunStatus,
@@ -47,6 +50,7 @@ import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-se
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
+import { AdmiralRefusal } from "./refusal.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
 import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
@@ -333,6 +337,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activity: deps.store.listActivity().filter((row) => row.delegationId && visible.has(row.delegationId)),
       commodores: buildCommodoreSummaries(),
       taskforces: buildTaskforceSummaries(),
+      command: persisted.command ?? "ask",
+      approvals: [],
       lastAcknowledgedAt: persisted.lastAcknowledgedAt,
       clearedThrough: persisted.clearedThrough,
       updatedAt: persisted.updatedAt,
@@ -1061,6 +1067,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       language?: "en" | "ko",
       references?: readonly CommodoreMessageReference[],
       attachmentIds: readonly string[] = [],
+      _plan?: true,
     ): { readonly entry: AdmiralTranscriptEntry; readonly star: AdmiralStarStatus; readonly run: AdmiralRunStatus } {
       if (stopping || disposed) throw new Error("admiral_stopping");
       if (language) applyLanguage(language);
@@ -1151,6 +1158,19 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       emit({ op: "state", state });
       return state;
     },
+    setCommand(mode: AdmiralCommandMode): AdmiralStateView {
+      deps.store.setCommand(mode);
+      const state = buildStateView();
+      emit({ op: "state", state });
+      return state;
+    },
+    settleApproval(_id: string, _approve: boolean): AdmiralStateView { throw new AdmiralRefusal("not_implemented"); },
+    editPlan(_input: { readonly planId: string; readonly rev: number; readonly edit: AdmiralPlanEdit }): AdmiralStateView { throw new AdmiralRefusal("not_implemented"); },
+    undoPlan(_input: { readonly planId: string; readonly moveId?: string }): AdmiralStateView { throw new AdmiralRefusal("not_implemented"); },
+    launchPlan(_input: { readonly planId: string; readonly rev: number }): { readonly taskId: string; readonly state: AdmiralStateView } { throw new AdmiralRefusal("not_implemented"); },
+    closePlan(_planId: string): AdmiralStateView { throw new AdmiralRefusal("not_implemented"); },
+    advance(_taskId: string): AdmiralStateView { throw new AdmiralRefusal("not_implemented"); },
+    recall(_taskId: string): AdmiralRecallResult { throw new AdmiralRefusal("not_implemented"); },
     acknowledge(): AdmiralStateView {
       deps.store.markAcknowledged(now());
       const state = buildStateView();
