@@ -940,6 +940,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activeSourceMessageSeq = undefined;
       activePlanId = undefined;
       turnAborted = false;
+      approvals.settleRevision();
       currentStep = null;
       emitRun();
       if (activeSession && resident.session === activeSession && !stopping && !disposed) {

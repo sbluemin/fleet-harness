@@ -471,6 +471,13 @@ export function createOperations(deps: OperationsDeps) {
     const { items, taskId } = prepare(bundle, turn.messageSeq, turn.kind === "person");
     const task = taskId ? store.getTask(taskId)! : normalizeTaskMetadata(bundle.task as Parameters<typeof normalizeTaskMetadata>[0])!;
     const id = `ap_${randomUUID()}`;
+    const { task: into } = bundle;
+    const sameTask = (other: HeldApproval["task"]) => ("id" in other ? other.id : undefined) === (isExistingTaskRef(into) ? into.id : undefined);
+    // 요청 뒤에 온 사람 말로 같은 작전의 같은 상대에게 다시 청하면 그 요청을 고쳐 쓰는 것이다. 한 말에서 나온 요청끼리는 서로 다른 일이다.
+    const replacing = turn.kind === "person" && turn.messageSeq !== undefined
+      ? approvals.all().filter((old) => old.afterSeq < turn.messageSeq! && sameTask(old.task)
+        && old.delegations.some((a) => bundle.delegations.some((b) => sameTarget(a, b)))).map((old) => old.id)
+      : [];
     approvals.add({
       id, at: deps.now(), afterSeq: store.transcriptSeq(),
       ...(turn.kind === "person" && turn.messageSeq !== undefined ? { messageSeq: turn.messageSeq } : {}),
@@ -479,13 +486,13 @@ export function createOperations(deps: OperationsDeps) {
       ...(bundle.excludeIds ? { excludeIds: [...bundle.excludeIds] } : {}),
       delegationIds: items.map(() => randomUUID()),
       shown: { title: task.title, description: task.description, emoji: task.emoji, aliases: items.map((item) => item.target.alias) },
-    });
+    }, replacing);
     return { approvalId: id, status: "awaiting_approval" };
   };
 
   /** 저장한 내용 그대로 한 번만 보낸다. 대상이 사라졌으면 아무것도 보내지 않고 요청을 남긴다. */
   const approve = (approvalId: string, turnId?: string): DelegateResult => {
-    const held = approvals.get(approvalId);
+    const held = approvals.ready(approvalId);
     const sent = claim(held, held.delegationIds, held, true, turnId, () => approvals.remove(approvalId));
     deps.onTasksChanged();
     return sent;

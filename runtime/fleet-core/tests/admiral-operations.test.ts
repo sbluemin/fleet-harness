@@ -240,6 +240,38 @@ describe("Admiral approval gate", () => {
     expect(bay.sent).toEqual([expect.objectContaining({ to: "gull", text: "Fix the login bug" })]);
   });
 
+  it("keeps the older card out of reach while Admiral revises it, and brings it back if Admiral leaves it", async () => {
+    const bay = harbor();
+    await bay.settle();
+    const ask = (request: string, commodoreId: Bird = "gull") => bay.delegate({ task, delegations: [{ commodoreId, request }] });
+    const cards = () => bay.state().approvals!.map((row) => row.items[0]!.request);
+    const ids: string[] = [];
+    const hold = (request: string, commodoreId?: Bird) => { const held = ask(request, commodoreId); ids.push("approvalId" in held ? held.approvalId : ""); };
+    // 한 말에서 나온 두 요청은 같은 상대여도 서로 다른 일이다.
+    await bay.say("Look at the logs and tidy the docs", () => { hold("Read the logs"); hold("Tidy the docs"); });
+    expect(cards()).toEqual(["Read the logs", "Tidy the docs"]);
+    await bay.post("approval", { id: ids.pop(), approve: false });
+
+    await bay.say("Read the alerts too", async () => {
+      hold("Read the logs and the alerts");
+      expect(cards()).toEqual(["Read the logs and the alerts"]);
+      expect(bay.state().star.attentionCount).toBe(1);
+      expect(await bay.post("approval", { id: ids[0], approve: true })).toMatchObject({ status: 409, body: { error: "approval_being_revised" } });
+      expect(code(() => bay.delegate({ approvalId: ids[0]! }))).toBe("approval_being_revised");
+      bay.delegate({ approvalId: ids[0]!, drop: true });
+    });
+    // 두 장이 함께 보인 사건은 하나도 나가지 않았다.
+    expect(bay.published.some((event) => event.op === "approvals" && event.approvals.some((row) => row.id === ids[0]) && event.approvals.some((row) => row.id === ids[1]))).toBe(false);
+    expect(cards()).toEqual(["Read the logs and the alerts"]);
+
+    // 치우지 않고 턴을 마치면 앞 요청도 조용히 사라지지 않는다.
+    await bay.say("And the metrics", () => { hold("Read the logs, alerts and metrics"); expect(cards()).toHaveLength(1); });
+    expect(cards()).toEqual(["Read the logs and the alerts", "Read the logs, alerts and metrics"]);
+    expect(last(bay.published.filter((event) => event.op === "approvals"))).toMatchObject({ approvals: [{ id: ids[1] }, { id: ids[2] }], star: { attentionCount: 2 } });
+    expect((await bay.post("approval", { id: ids[2], approve: true })).status).toBe(200);
+    expect(bay.sent.map((row) => row.text)).toEqual(["Read the logs, alerts and metrics"]);
+  });
+
   it("re-sends a failed delegation verbatim only when the person spoke after it failed", async () => {
     const bay = harbor();
     await bay.settle();
