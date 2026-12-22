@@ -1159,6 +1159,8 @@
 }
 
 .admiral-composer-modebar {
+  container-type: inline-size;
+  container-name: admiral-modebar;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1324,6 +1326,47 @@
 }
 
 .admiral-plan-resume-close:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-plan-resume-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.admiral-plan-resume-confirm-text {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.admiral-plan-resume-confirm-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admiral-plan-resume-close-confirm {
+  flex: none;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--admiral-stage-sail-bottom);
+  color: var(--admiral-stage-sail-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.admiral-plan-resume-close-confirm:hover {
+  background: var(--admiral-stage-sail-top);
+}
+
+.admiral-plan-resume-close-confirm:focus-visible {
   box-shadow: var(--focus-face);
 }
 
@@ -1688,7 +1731,7 @@
   box-shadow: var(--focus-face);
 }
 
-@container group-chat (max-width: 520px) {
+@container admiral-modebar (max-width: 480px) {
   .admiral-composer-mode-note {
     display: none;
   }
@@ -1724,6 +1767,7 @@
   .admiral-composer-mode-btn:focus-visible,
   .admiral-plan-resume-link:focus-visible,
   .admiral-plan-resume-close:focus-visible,
+  .admiral-plan-resume-close-confirm:focus-visible,
   .admiral-approval-btn:focus-visible,
   .admiral-full-command-recall-btn:focus-visible,
   .admiral-full-command-exit-btn:focus-visible,

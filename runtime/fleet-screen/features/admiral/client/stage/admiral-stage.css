@@ -491,7 +491,10 @@
 .admiral-stage-say {
   position: absolute;
   width: var(--admiral-stage-bw, 360px);
-  padding: 11px 18px 13px;
+  max-height: min(210px, 34vh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 10px 16px 12px;
   border: 1px solid var(--admiral-stage-edge);
   border-radius: 5px;
   background: var(--admiral-stage-bubble);
@@ -499,6 +502,53 @@
   box-shadow: var(--admiral-stage-bubble-shadow);
   pointer-events: auto;
   animation: admiral-stage-speak 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.admiral-stage-mate-stack {
+  position: absolute;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+  width: var(--admiral-stage-bw, 360px);
+  pointer-events: none;
+}
+
+.admiral-stage-say--stacked {
+  position: relative;
+  width: 100%;
+  padding: 8px 14px 10px;
+}
+
+.admiral-stage-mate-stack.is-two .admiral-stage-say--stacked {
+  max-height: min(140px, 23vh);
+}
+
+.admiral-stage-consult-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.admiral-stage-consult-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+  font-size: var(--t-sm);
+  line-height: 1.45;
+}
+
+.admiral-stage-consult-row dt {
+  font-weight: var(--weight-bold);
+  color: var(--admiral-stage-accent);
+  white-space: nowrap;
+}
+
+.admiral-stage-consult-row dd {
+  margin: 0;
+  color: var(--admiral-stage-strong);
+  overflow-wrap: anywhere;
 }
 
 .admiral-stage-say h2 {
@@ -797,6 +847,39 @@
   box-shadow: var(--admiral-stage-focus);
 }
 
+.admiral-stage-journal-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  font-size: var(--t-md);
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-stage-journal-confirm-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.admiral-stage-journal-close-confirm {
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 5px;
+  background: var(--admiral-stage-sail-bottom);
+  color: var(--admiral-stage-sail-ink);
+  font-size: var(--t-md);
+  font-weight: var(--weight-bold);
+}
+
+.admiral-stage-journal-close-confirm:hover {
+  background: var(--admiral-stage-sail-top);
+}
+
+.admiral-stage-journal-close-confirm:focus-visible {
+  box-shadow: var(--admiral-stage-focus);
+}
+
 /* ── 표제 · 컷인 · 밀물 · 불꽃 · 건너뛰기 ─────────────── */
 
 .admiral-stage-skip {
@@ -1049,7 +1132,7 @@
 
 .admiral-stage-answers {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 7px;
   width: 100%;
   padding: 8px 8px 2px;
@@ -1059,8 +1142,8 @@
   display: grid;
   align-content: center;
   gap: 1px;
-  min-height: 56px;
-  padding: 8px 15px 9px;
+  min-height: 54px;
+  padding: 8px 14px 9px;
   border: 1px solid var(--admiral-stage-edge);
   border-radius: 14px 14px 5px 5px;
   background: var(--admiral-stage-rung);
@@ -1070,9 +1153,14 @@
   animation: admiral-stage-arrive 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
-.admiral-stage-answer-btn + .admiral-stage-answer-btn {
+.admiral-stage-answer-btn:not(:first-child):not(:last-child) {
+  border-radius: 5px;
+  animation-delay: 0.08s;
+}
+
+.admiral-stage-answer-btn:last-child:not(:first-child) {
   border-radius: 5px 14px 5px 5px;
-  animation-delay: 0.1s;
+  animation-delay: 0.14s;
 }
 
 .admiral-stage-answer-btn:first-child:not(:last-child) {

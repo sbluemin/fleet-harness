@@ -26,6 +26,7 @@ import {
   loadAdmiralState,
   loadAdmiralTranscript,
   openAdmiralConversation,
+  openAdmiralPlanning,
   readAdmiralSnapshot,
   sendAdmiralMessage,
   useAdmiralExperimentEnabled,
@@ -2514,6 +2515,7 @@ function WorldAdmiralConversationHost({
       openCommodore: onOpenCommodore,
       openObjective: onOpenObjective,
       ...(onOpenTaskforce ? { openTaskforce: onOpenTaskforce } : {}),
+      openPlanning: openAdmiralPlanningInConsole,
       activityPanel: {
         open: activityOpen,
         toggle: handleToggleActivity,
@@ -2644,6 +2646,14 @@ export function openAdmiralInConsole(): void {
   closeStageView();
   suspendTheWorld();
   openAdmiralConversation();
+}
+
+export function openAdmiralPlanningInConsole(): void {
+  clearCommandBoardWorldReturn();
+  closeCommandBoard();
+  closeStageView();
+  suspendTheWorld();
+  openAdmiralPlanning();
 }
 
 export function openTaskforceInConsole(taskforceId: string): void {

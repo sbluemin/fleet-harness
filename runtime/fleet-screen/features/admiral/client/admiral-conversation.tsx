@@ -662,6 +662,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const [waitingClock, setWaitingClock] = useState(0);
   const [recallingTaskId, setRecallingTaskId] = useState<string | null>(null);
   const [recallError, setRecallError] = useState<string | null>(null);
+  const [closePlanConfirmId, setClosePlanConfirmId] = useState<string | null>(null);
   const prevDelegationCountRef = useRef(0);
   useConversationDockHeight(dockRef);
 
@@ -1201,9 +1202,13 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const handleStageLaunch = useCallback(async (): Promise<boolean> => {
     if (!activePlan || activePlan.ships.length === 0) return false;
     const planSnapshot = activePlan;
-    const res = await launchAdmiralPlan(planSnapshot.id, planSnapshot.rev);
-    if (!res.ok) return false;
+    // 서버가 응답 전에 op:"plan", plan:null 을 먼저 방송하므로 요청 직전에 편성을 잡아 깜빡임을 막는다.
     setLaunchingPlan(planSnapshot);
+    const res = await launchAdmiralPlan(planSnapshot.id, planSnapshot.rev);
+    if (!res.ok) {
+      setLaunchingPlan(null);
+      return false;
+    }
     return true;
   }, [activePlan]);
 
@@ -1468,6 +1473,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     </Suspense>
   ) : null;
 
+  const closeConfirmActive = serverPlan !== null && closePlanConfirmId === serverPlan.id;
+
   const planningResumeBanner = serverPlan !== null && activePlan === null ? (
     <div className="admiral-plan-resume-bar" data-testid="admiral-plan-resume-bar">
       {nav?.openPlanning ? (
@@ -1480,6 +1487,31 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
           <span>{t("admiral.plan.resumeBannerWorld")}</span>
           {serverPlan.name ? <strong className="admiral-plan-resume-name">〈{serverPlan.name}〉</strong> : null}
         </button>
+      ) : closeConfirmActive ? (
+        <div className="admiral-plan-resume-confirm" role="alert">
+          <span className="admiral-plan-resume-confirm-text">{t("admiral.plan.closeConfirmPrompt")}</span>
+          <div className="admiral-plan-resume-confirm-acts">
+            <button
+              type="button"
+              className="admiral-plan-resume-close-confirm"
+              data-testid="admiral-plan-close-confirm-btn"
+              onClick={() => {
+                setClosePlanConfirmId(null);
+                void closeAdmiralPlan(serverPlan.id);
+              }}
+            >
+              {t("admiral.plan.closeConfirmAction")}
+            </button>
+            <button
+              type="button"
+              className="admiral-plan-resume-close"
+              data-testid="admiral-plan-close-cancel-btn"
+              onClick={() => setClosePlanConfirmId(null)}
+            >
+              {t("admiral.plan.closeCancelAction")}
+            </button>
+          </div>
+        </div>
       ) : (
         <>
           <button
@@ -1495,7 +1527,13 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
             type="button"
             className="admiral-plan-resume-close"
             data-testid="admiral-plan-close-btn"
-            onClick={() => void closeAdmiralPlan(serverPlan.id)}
+            onClick={() => {
+              if (serverPlan.ships.length === 0) {
+                void closeAdmiralPlan(serverPlan.id);
+              } else {
+                setClosePlanConfirmId(serverPlan.id);
+              }
+            }}
           >
             {t("admiral.plan.closeAction")}
           </button>

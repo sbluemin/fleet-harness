@@ -40,6 +40,7 @@ import {
   toggleAdmiralRail,
 } from "../client/admiral-state.js";
 import { AdmiralActivityPanel, buildTaskCommodoreBranches } from "../client/admiral-activity-panel.js";
+import { AdmiralConversationBody } from "../client/admiral-conversation.js";
 import { formatAdmiralAttentionReason, formatAdmiralTurnFailure } from "../client/i18n.js";
 import { AdmiralNavigationContext } from "../client/admiral-nav-context.js";
 import { applyObjectiveResponse } from "../../objectives/client/objectives-state.js";
@@ -1338,5 +1339,70 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     });
     expect(advanceCalls).toEqual(["task-held"]);
     expect(readAdmiralSnapshot().state?.tasks[0]?.hold).toBeUndefined();
+  });
+
+  it("hands planning over via nav.openPlanning in hosted surfaces (The World) instead of opening the stage inline, and shows the World resume banner", () => {
+    const openPlanningSpy = vi.fn();
+    const activePlan = {
+      id: "plan-world-1",
+      rev: 1,
+      name: "항로 정비",
+      aim: "지휘실에서 이어 가기",
+      ships: [{
+        id: "s1",
+        commodoreId: "comm-1",
+        goal: "정비",
+        items: ["확인"],
+        why: "담당",
+        wave: 1,
+      }],
+      aside: [],
+      moves: [],
+      consults: [],
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const { emit } = setupHarness(async (path) => {
+      if (path === "/admiral/transcript") {
+        return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      }
+      return Response.json(makeState({ planning: activePlan }));
+    });
+    emit({ op: "state", state: makeState({ planning: activePlan }) });
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+
+    act(() => {
+      root.render(
+        createElement(
+          AdmiralNavigationContext.Provider,
+          { value: { openPlanning: openPlanningSpy } },
+          createElement(AdmiralConversationBody, { language: "ko" }),
+        ),
+      );
+    });
+
+    // Stage must NOT mount inline inside hosted surface
+    expect(host.querySelector('[data-testid="admiral-stage"]')).toBeNull();
+
+    // Single-line World resume banner appears and delegates to openPlanning
+    const resumeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-plan-resume-world-btn"]');
+    expect(resumeBtn).not.toBeNull();
+    expect(resumeBtn?.textContent).toContain("작전 입안 중 · 콘솔에서 이어 가기");
+    act(() => { resumeBtn!.click(); });
+    expect(openPlanningSpy).toHaveBeenCalledTimes(1);
+
+    // Selecting "작전 입안" mode in composer also delegates to openPlanning
+    const planModeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-mode-plan"]');
+    expect(planModeBtn).not.toBeNull();
+    act(() => { planModeBtn!.click(); });
+    expect(openPlanningSpy).toHaveBeenCalledTimes(2);
   });
 });
