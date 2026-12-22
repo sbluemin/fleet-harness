@@ -462,7 +462,12 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       });
     });
     const go = async (connectionId: string) => {
-      act(() => handle!.setTarget({ open: true, connectionId }));
+      const chip = () => root.querySelector<HTMLElement>(`[data-companion-server="${connectionId}"]`);
+      await vi.waitFor(async () => {
+        await flushUi(20);
+        expect(chip()).toBeTruthy();
+      });
+      act(() => { chip()!.click(); });
       await vi.waitFor(async () => {
         await flushUi(20);
         expect(root.querySelector('[data-testid="admiral-mode-plan"]')).toBeTruthy();

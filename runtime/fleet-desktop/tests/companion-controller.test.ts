@@ -900,6 +900,20 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(onTop()).toBe(true);
     expect(vi.mocked(chat.win.setVisibleOnAllWorkspaces!).mock.lastCall).toMatchObject([true, { visibleOnFullScreen: true }]);
 
+    // Switching servers inside the chat leaves a moved, resized window alone, also when it was planning.
+    const moved = { x: 40, y: 50, width: 520, height: 560 };
+    chat.win.setBounds(moved);
+    controller.openChat({ connectionId: "lab" });
+    expect(chat.getBounds()).toEqual(moved);
+    expect(controller.getState().chatConnectionId).toBe("lab");
+    controller.openChat({ connectionId: "gone" });
+    expect(controller.getState().chatConnectionId).toBe("lab");
+    plan();
+    controller.openChat({ connectionId: "home" });
+    expect(state()).toEqual(TALKING);
+    expect(chat.getBounds()).toEqual(moved);
+    chat.win.setBounds(original);
+
     // Another app sends it behind. The Admiral's body and the shortcut bring it back in place.
     plan();
     const inPlace = chat.getBounds();
@@ -1227,6 +1241,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
       "closeChat",
       "getState",
+      "openChat",
       "openExternal",
       "openMainWindow",
       "setChatPlanning",
@@ -1323,8 +1338,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       .resolves.toEqual({ ok: true });
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.closeChat.name, {}))
       .resolves.toEqual({ ok: true });
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openChat.name, {}))
-      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openChat.name, { connectionId: "lab" }))
+      .resolves.toEqual({ ok: true });
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "https://github.com/sbluemin/fleet-harness" }))
       .resolves.toEqual({ ok: true });
 

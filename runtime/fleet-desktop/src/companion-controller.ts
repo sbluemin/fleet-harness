@@ -1345,10 +1345,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     presentChat(chatBehind ? captureFrontmostBeforeActivate() : null);
   };
 
-  const ensureAndShowChatWindow = (waitForFrontmostCapture: Promise<void> | null = null): void => {
+  const ensureAndShowChatWindow = (waitForFrontmostCapture: Promise<void> | null = null, keepBounds: CompanionBounds | null = null): void => {
     if (!sessionActive || quitting || disposed || !chatOpen) return;
     workArea = resolveActiveWorkArea(false);
-    const bounds = computeCompanionChatBounds(workArea, chatAnchor, preferredSize);
+    const bounds = keepBounds ?? computeCompanionChatBounds(workArea, chatAnchor, preferredSize);
 
     if (!chatWindow || chatWindow.isDestroyed()) {
       const created = deps.createChatWindow(bounds, theme);
@@ -1952,6 +1952,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatOpenAsk = input.openAsk === true || input.openMode === "ask";
       chatOpenMode = input.openMode;
       chatNotice = input.notice && { ...input.notice, seq: ++chatNoticeSeq };
+      // 채팅 안에서 서버만 바꿨다. 사람이 옮기거나 키운 창을 제독 옆으로 되돌리지 않는다.
+      const keepBounds = hadOpenChat && !input.anchor && chatWindow
+        ? conversationBounds ? fitCompanionBounds(workAreaAround(conversationBounds), conversationBounds) : chatWindow.getBounds()
+        : null;
       if (chatPlanning) {
         // 알림이나 다른 서버를 골랐다. 입안은 서버에 남기고 원래 크기의 대화로 돌아간다.
         chatPlanning = false;
@@ -1961,7 +1965,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       if (input.anchor) chatAnchor = { ...input.anchor };
       else if (!hadOpenChat) chatAnchor = null;
-      ensureAndShowChatWindow(captureWait);
+      ensureAndShowChatWindow(captureWait, keepBounds);
       return { ok: true };
     },
 

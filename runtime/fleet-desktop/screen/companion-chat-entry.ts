@@ -88,6 +88,7 @@ export interface CompanionChatBridgeClient {
   readonly bootstrap: CompanionChatBootstrapData;
   readonly companion: {
     closeChat(): Promise<{ readonly ok: true }>;
+    readonly openChat?: (args: { readonly connectionId: string }) => Promise<unknown>;
     readonly setChatPlanning?: (args: { readonly planning: boolean }) => Promise<unknown>;
     readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
@@ -961,6 +962,9 @@ export function mountDesktopCompanionChat(
     },
     onPlanning: (planning) => {
       void bridge.companion.setChatPlanning?.({ planning }).catch(() => undefined);
+    },
+    onSelectServer: (connectionId) => {
+      if (slotsHandle.isAllowedConnectionId(connectionId)) void bridge.companion.openChat?.({ connectionId }).catch(() => undefined);
     },
     onOpenMainWindow: ({ screen, ...target }) => {
       if (!slotsHandle.isAllowedConnectionId(target.connectionId)) return;

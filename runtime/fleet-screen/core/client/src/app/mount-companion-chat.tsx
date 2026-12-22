@@ -151,6 +151,8 @@ export interface CompanionChatOptions {
   /** 입안 무대가 떴거나 걷혔다. 창을 넓히고 되돌릴 때다. */
   readonly onPlanning?: (planning: boolean) => void;
   readonly onOpenMainWindow: OpenMainWindow;
+  /** 다른 서버의 제독으로 옮겨 달라고 했다. 받은 쪽이 `setTarget`으로 바꾼다. 없으면 이 창이 바로 바꾼다. */
+  readonly onSelectServer?: (connectionId: string) => void;
 }
 
 export interface CompanionChatHandle extends ScreenHandle {
@@ -491,6 +493,7 @@ function CompanionChatApp({
   onClose,
   onPlanning,
   onOpenMainWindow,
+  onSelectServer,
 }: {
   readonly uiStore: CompanionUiStore;
   readonly sseHub: CompanionSseHub;
@@ -498,6 +501,7 @@ function CompanionChatApp({
   readonly onClose: () => void;
   readonly onPlanning: (planning: boolean) => void;
   readonly onOpenMainWindow: OpenMainWindow;
+  readonly onSelectServer: (connectionId: string) => void;
 }) {
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
   const displaySettings = useDeviceDisplaySettingsStore();
@@ -628,6 +632,7 @@ function CompanionChatApp({
                 events={sseHub}
                 onPlanning={onPlanning}
                 onOpenMainWindow={onOpenMainWindow}
+                onSelectServer={onSelectServer}
               />
             ) : (
               <section className="companion-chat-empty" data-companion-chat-state="no-connection">
@@ -658,6 +663,7 @@ function CompanionServerBody({
   events,
   onPlanning,
   onOpenMainWindow,
+  onSelectServer,
 }: {
   readonly store: ServerStore;
   readonly locale: CompanionChatLocale;
@@ -670,6 +676,7 @@ function CompanionServerBody({
   readonly events: CompanionChatEvents;
   readonly onPlanning: (planning: boolean) => void;
   readonly onOpenMainWindow: OpenMainWindow;
+  readonly onSelectServer: (connectionId: string) => void;
 }) {
   const status = useSlotValue(store.connection.status);
   const strings = companionStrings(locale);
@@ -721,7 +728,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} composerNonce={composerNonce} leaveStageNonce={leaveStageNonce} notice={notice} onNoticeShown={onNoticeShown} server={store} events={events} navigation={navigation} />;
+  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} composerNonce={composerNonce} leaveStageNonce={leaveStageNonce} notice={notice} onNoticeShown={onNoticeShown} server={store} events={events} onSelectServer={onSelectServer} navigation={navigation} />;
 }
 
 /**
@@ -1102,6 +1109,15 @@ export function mountCompanionChat(
     options.onPlanning?.(planning);
   };
 
+  let unmounted = false;
+  const setTarget = (next: CompanionChatTarget): void => {
+    if (unmounted) return;
+    if (next.open) syncActiveServerForConnection(next.connectionId);
+    // 새로 그린 화면이 무대를 한 번 더 띄우지 않도록 먼저 나온다.
+    if (leavesStage(next) && uiStore.planning()) leaveAdmiralPlanStage();
+    uiStore.setTarget(next);
+  };
+
   const reactRoot: Root = createRoot(root);
   reactRoot.render(
     <StrictMode>
@@ -1115,6 +1131,7 @@ export function mountCompanionChat(
               onClose={options.onClose}
               onPlanning={onPlanning}
               onOpenMainWindow={options.onOpenMainWindow}
+              onSelectServer={options.onSelectServer ?? ((connectionId) => setTarget({ open: true, connectionId }))}
             />
           </ScreenPopupLayerProvider>
         </GroupClusterProvider>
@@ -1122,15 +1139,8 @@ export function mountCompanionChat(
     </StrictMode>,
   );
 
-  let unmounted = false;
   return {
-    setTarget(next: CompanionChatTarget): void {
-      if (unmounted) return;
-      if (next.open) syncActiveServerForConnection(next.connectionId);
-      // 새로 그린 화면이 무대를 한 번 더 띄우지 않도록 먼저 나온다.
-      if (leavesStage(next) && uiStore.planning()) leaveAdmiralPlanStage();
-      uiStore.setTarget(next);
-    },
+    setTarget,
     setTheme(theme: CompanionChatTheme): void {
       if (unmounted) return;
       uiStore.update({ theme });

@@ -35,6 +35,7 @@ import {
   type CompanionChatEvents,
   type CompanionNoticeFocus,
 } from "./companion-notice-cards.js";
+import { CompanionServerSwitch } from "./companion-server-switch.js";
 import "../../../../features/admiral/client/admiral.css";
 
 const ADMIRAL_RAIL_SCOPE: ContextRailScope = {
@@ -67,6 +68,7 @@ export interface CompanionAdmiralChatProps {
   readonly onNoticeShown: () => void;
   readonly server: ServerStore;
   readonly events: CompanionChatEvents;
+  readonly onSelectServer: (connectionId: string) => void;
 }
 
 function CompanionAdmiralStageContent({
@@ -81,6 +83,7 @@ function CompanionAdmiralStageContent({
   onNoticeShown,
   server,
   events,
+  onSelectServer,
 }: CompanionAdmiralChatProps & { readonly enabled: boolean }) {
   const snap = useAdmiralSnapshot();
   const settings = useGlobalSettingsStore();
@@ -178,6 +181,7 @@ function CompanionAdmiralStageContent({
     },
   }), [navigation]);
 
+  const [hasServers, setHasServers] = useState(false);
   const planned = useRef(0);
   const ready = enabled && snap.installed;
   useEffect(() => {
@@ -222,21 +226,23 @@ function CompanionAdmiralStageContent({
   return (
     <AdmiralNavigationContext.Provider value={stageNavigation}>
       <div
-        className={`companion-chat-body conversation-column companion-admiral${avatarHeaderConfig ? " has-avatar-header" : ""}${drawerOpen ? " is-drawer-open" : ""}`}
+        className={`companion-chat-body conversation-column companion-admiral${avatarHeaderConfig ? " has-avatar-header" : ""}${drawerOpen ? " is-drawer-open" : ""}${hasServers ? " has-server-switch" : ""}`}
       >
-        {avatarHeaderConfig ? (
-          <div
-            className="conversation-pill-row companion-chat-pill-row"
-            inert={drawerOpen || undefined}
-            aria-hidden={drawerOpen || undefined}
-          >
+        <div
+          className="conversation-pill-row companion-chat-pill-row"
+          inert={drawerOpen || undefined}
+          aria-hidden={drawerOpen || undefined}
+        >
+          {avatarHeaderConfig ? (
             <ConversationAvatarHeader
               config={avatarHeaderConfig}
               title={title}
               takeover={null}
             />
-          </div>
-        ) : null}
+          ) : null}
+          {/* 제독을 쓸 수 없는 서버에서도 다른 서버로 돌아갈 수 있어야 한다. */}
+          <CompanionServerSwitch active={server} language={language} onSelect={onSelectServer} onShown={setHasServers} />
+        </div>
         <ContextRailHost
           scope={ADMIRAL_RAIL_SCOPE}
           headerSessionId={avatarHeaderConfig?.context?.id}

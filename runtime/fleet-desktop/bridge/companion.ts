@@ -585,7 +585,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.openChat",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
-    allowedRoles: ["companion-overlay"],
+    allowedRoles: ["companion-overlay", "companion-chat"],
     validate: validateOpenChatArgs,
   }),
   /** 채팅이 입안 무대를 보이기 시작했거나 끝냈다. 창의 크기와 자리는 메인 프로세스가 정한다. */
