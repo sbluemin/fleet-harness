@@ -8,6 +8,7 @@
  *   서버 출처·호스트·포트·쿠키·토큰은 절대 이 DTO에 싣지 않는다.
  */
 
+import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import {
   isCompanionAppearanceInvalidationKind,
   type CompanionAppearanceInvalidationKind,
@@ -139,7 +140,7 @@ export interface CompanionOpenChatInput {
 }
 
 /** 메인 창에서 사령관·목표 대신 세울 화면. `section`은 모델 페이지에만 적용한다. */
-export type CompanionMainWindowSurface = "models" | "admiral";
+export type CompanionMainWindowSurface = "models" | "admiral" | "taskforce";
 export type CompanionModelsSection = "pool" | "providers";
 
 export interface CompanionOpenMainWindowInput {
@@ -151,6 +152,8 @@ export interface CompanionOpenMainWindowInput {
   readonly surface?: CompanionMainWindowSurface;
   /** 모델 페이지의 탭. */
   readonly section?: CompanionModelsSection;
+  /** `surface`가 `taskforce`일 때 열 태스크포스. */
+  readonly taskforceId?: string;
 }
 
 /** `companion.focusCommodore` 페이로드 — 메인 창이 열면서 고를 서버·사령관·목표, 또는 세울 화면. */
@@ -161,6 +164,7 @@ export interface CompanionFocusTarget {
   readonly askId?: string;
   readonly surface?: CompanionMainWindowSurface;
   readonly section?: CompanionModelsSection;
+  readonly taskforceId?: string;
 }
 
 /** 투명 오버레이 문서(`fleet-desktop://app/companion-overlay.html`) 전용 최소 부트스트랩. */
@@ -418,6 +422,7 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
   let askId: string | undefined;
   let surface: CompanionMainWindowSurface | undefined;
   let section: CompanionModelsSection | undefined;
+  let taskforceId: string | undefined;
   for (const key of keys) {
     if (key === "connectionId") {
       if (raw.connectionId === undefined) continue;
@@ -436,18 +441,23 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
       askId = raw.askId;
     } else if (key === "surface") {
       if (raw.surface === undefined) continue;
-      if (raw.surface !== "models" && raw.surface !== "admiral") return null;
+      if (raw.surface !== "models" && raw.surface !== "admiral" && raw.surface !== "taskforce") return null;
       surface = raw.surface;
     } else if (key === "section") {
       if (raw.section === undefined) continue;
       if (raw.section !== "pool" && raw.section !== "providers") return null;
       section = raw.section;
+    } else if (key === "taskforceId") {
+      if (raw.taskforceId === undefined) continue;
+      if (typeof raw.taskforceId !== "string" || !TASKFORCE_ID.test(raw.taskforceId)) return null;
+      taskforceId = raw.taskforceId;
     } else {
       return null;
     }
   }
   if (section !== undefined && surface !== "models") return null;
-  if (surface === "admiral" && (commodoreId || objectiveId)) return null;
+  if ((surface === "taskforce") !== (taskforceId !== undefined)) return null;
+  if ((surface === "admiral" || surface === "taskforce") && (commodoreId || objectiveId)) return null;
   if (askId && (!connectionId || !commodoreId || objectiveId || surface)) return null;
   return {
     ...(askId ? { askId } : {}),
@@ -456,6 +466,7 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
     ...(objectiveId !== undefined ? { objectiveId } : {}),
     ...(surface !== undefined ? { surface } : {}),
     ...(section !== undefined ? { section } : {}),
+    ...(taskforceId !== undefined ? { taskforceId } : {}),
   };
 }
 

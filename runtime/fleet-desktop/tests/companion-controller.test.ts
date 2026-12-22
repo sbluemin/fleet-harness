@@ -1475,6 +1475,20 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.openChat({ connectionId: "home-1" });
     expect(chats).toHaveLength(1);
 
+    // 질문 없이 돌아가거나(태스크포스·Dock) 채팅을 먼저 닫아도 쓰던 글이 든 창은 남고, 컴패니언을 끌 때만 없어진다.
+    const taskforceId = "f2878677-5f2f-4c08-859f-06731367fe32";
+    await controller.openMainWindow({ connectionId: "home-1", surface: "taskforce", taskforceId });
+    expect(showMain).toHaveBeenLastCalledWith(undefined, undefined, "home-1", { surface: "taskforce", taskforceId });
+    controller.setMainWindowVisible(true);
+    controller.enter();
+    controller.openChat({ connectionId: "home-1" });
+    controller.closeChat();
+    controller.setMainWindowVisible(true);
+    expect(chats).toHaveLength(1);
+    expect(chats[0]!.win.isDestroyed()).toBe(false);
+    controller.setEnabled(false);
+    expect(chats[0]!.win.isDestroyed()).toBe(true);
+
     // P3 Korean tray menu labels.
     const koTrayTemplates: unknown[] = [];
     configureTray(
@@ -2120,6 +2134,15 @@ describe("companion.openMainWindow argument validation", () => {
     expect(validate({ connectionId: "home", surface: "admiral" })).toEqual({ connectionId: "home", surface: "admiral" });
     expect(validate({ surface: "admiral", section: "pool" })).toBeNull();
     expect(validate({ commodoreId: "comm-1", objectiveId: "obj-42" })).toEqual({ commodoreId: "comm-1", objectiveId: "obj-42" });
+  });
+
+  it("opens a TaskForce only with its own well-formed id", () => {
+    const taskforceId = "f2878677-5f2f-4c08-859f-06731367fe32";
+    expect(validate({ connectionId: "home", surface: "taskforce", taskforceId })).toEqual({ connectionId: "home", surface: "taskforce", taskforceId });
+    expect(validate({ surface: "taskforce" })).toBeNull();
+    expect(validate({ surface: "taskforce", taskforceId: "../x" })).toBeNull();
+    expect(validate({ surface: "admiral", taskforceId })).toBeNull();
+    expect(validate({ surface: "taskforce", taskforceId, commodoreId: "comm-1" })).toBeNull();
   });
 
   it("rejects unknown screens, unknown tabs, and a tab without a screen", () => {

@@ -45,7 +45,7 @@ import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } fr
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
 import { openAdmiralConversation } from "../../../../features/admiral/client/admiral-state.js";
 import { markCompanionEntryGuideSeen } from "../runtime/companion-entry-guide.js";
-import { syncSelectedCommodoreInConsole, syncSelectedObjectiveInConsole } from "../integration/world-bridge.js";
+import { openTaskforceInConsole, syncSelectedCommodoreInConsole, syncSelectedObjectiveInConsole } from "../integration/world-bridge.js";
 import { suspendTheWorld, unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
 import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
@@ -871,20 +871,25 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       if (targetConnectionId && serverRegistry.activeId.get() !== targetConnectionId) {
         serverRegistry.select(targetConnectionId);
       }
-      // 컴패니언 지휘관 모델 칩의 「라우팅 풀 열기」 — 컴패니언 창에는 모델 페이지가 없어 메인 창이 그 서버의 모델 페이지를 연다.
-      if (screen?.surface === "admiral") {
+      if (screen?.surface === "admiral" || screen?.surface === "taskforce") {
         if (serverRegistry.getActive()?.id !== targetConnectionId) return;
         closeSettingsModal();
         closeObjectiveSearch();
         suspendTheWorld();
         closeCommandBoard();
         closeStageView();
-        openAdmiralConversation();
+        if (screen.surface === "taskforce") openTaskforceInConsole(screen.taskforceId);
+        else openAdmiralConversation();
         return;
       }
+      // 컴패니언 채팅 모델 칩의 「라우팅 풀 열기」 — 컴패니언 창에는 모델 페이지가 없어 메인 창이 그 서버의 모델 페이지를 연다.
       if (screen?.surface === "models") {
         openModelsPage(screen.section);
         return;
+      }
+      if (objectiveId || commodoreId) {
+        closeSettingsModal();
+        closeObjectiveSearch();
       }
       if (objectiveId) {
         syncSelectedObjectiveInConsole(commodoreId, objectiveId);

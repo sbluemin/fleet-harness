@@ -253,7 +253,8 @@ export interface DesktopCompanionShortcutState {
 /** 컴패니언에서 메인 창을 열 때 사령관·목표 대신 세울 화면. */
 export type DesktopCompanionMainWindowScreen =
   | { readonly surface: "models"; readonly section?: "pool" | "providers" }
-  | { readonly surface: "admiral" };
+  | { readonly surface: "admiral" }
+  | { readonly surface: "taskforce"; readonly taskforceId: string };
 
 export interface DesktopCompanionControls {
   /** Whether Desktop Companion entry is allowed (enables the hover entry chip on The World row without launching immediately). */
@@ -267,7 +268,7 @@ export interface DesktopCompanionControls {
   summonChat?(): void;
   /**
    * Subscribe to commodore/objective focus requests sent when opening the main window from Desktop Companion.
-   * `screen`, when present, asks the main window to open that screen (the Models page) instead of a conversation.
+   * `screen`, when present, asks the main window to open that screen (the Models page, the Admiral, or a TaskForce) instead of a conversation.
    */
   readonly onFocusCommodore?: ((listener: (commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen | null, askId?: string) => void) => () => void) | null;
   /** Subscribe to Desktop Companion entry transitions (window close, global shortcut, tray) so the hidden main window can unload heavy 3D resources. */

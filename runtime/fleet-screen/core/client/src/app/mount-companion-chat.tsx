@@ -640,6 +640,9 @@ function CompanionServerBody({
     openObjective: (objectiveId: string, commodoreId?: string | null) => {
       onOpenMainWindow({ connectionId, objectiveId, ...(commodoreId ? { commodoreId } : {}) });
     },
+    openTaskforce: (taskforceId: string) => {
+      onOpenMainWindow({ connectionId, screen: { surface: "taskforce", taskforceId } });
+    },
   }), [onOpenMainWindow, connectionId]);
 
   if (status === "closed" || status === "unauthorized" || status === "incompatible") {

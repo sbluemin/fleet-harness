@@ -158,7 +158,7 @@ export interface CompanionControllerDeps {
     commodoreId?: string,
     objectiveId?: string,
     connectionId?: string,
-    screen?: { readonly surface: CompanionMainWindowSurface; readonly section?: CompanionModelsSection },
+    screen?: { readonly surface: CompanionMainWindowSurface; readonly section?: CompanionModelsSection; readonly taskforceId?: string },
     askId?: string,
   ) => void | Promise<unknown>;
   readonly getMainWindowBounds?: () => CompanionBounds | null;
@@ -495,8 +495,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let lastCursorMovedAtMs = 0;
 
   let chatWindow: CompanionChatWindowLike | null = null;
-  // 이 창의 메모리가 미전송 초안의 원본이다. 콘솔 복귀 때 숨기고 비활성화·종료 때만 해제한다.
-  let retainDraftWindow = false;
+  // 이 창의 메모리가 미전송 초안의 원본이다. 한 번이라도 연 창은 콘솔 복귀 때 숨기기만 하고 비활성화·종료 때 해제한다.
+  let chatMayHoldDraft = false;
   let chatContents: BridgeWebContents | null = null;
   let detachChatBridge: (() => void) | null = null;
   let chatLoaded = false;
@@ -954,7 +954,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const destroyChatWindow = (): void => {
-    retainDraftWindow = false;
+    chatMayHoldDraft = false;
     const target = chatWindow;
     const contents = chatContents;
     chatWindow = null;
@@ -1453,6 +1453,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!sessionActive || quitting || disposed || chatOpen) return;
       pendingSummonOnOverlayLoad = false;
       chatOpen = true;
+      chatMayHoldDraft = true;
       chatConnectionId = resolveAllowedConnectionId();
       ensureAndShowChatWindow(captureFrontmostBeforeActivate());
     }, SUMMON_FALLBACK_TIMEOUT_MS);
@@ -1770,6 +1771,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const captureWait = !hadOpenChat && platform === "darwin" ? captureFrontmostBeforeActivate() : null;
       // 창 생성/로드 전에 권위 상태를 먼저 갱신해 첫 선택·재선택 부트스트랩 경합을 제거한다.
       chatOpen = true;
+      chatMayHoldDraft = true;
       chatConnectionId = targetConnectionId;
       chatOpenAsk = input.openAsk === true || input.openMode === "ask";
       chatOpenMode = input.openMode;
@@ -1822,12 +1824,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         ? {
             surface: input.surface,
             ...(input.section !== undefined ? { section: input.section } : {}),
+            ...(input.taskforceId !== undefined ? { taskforceId: input.taskforceId } : {}),
           }
         : undefined;
       if (input?.askId) {
         if (!targetConnectionId || targetConnectionId !== chatConnectionId || !chatOpen) return { ok: true };
-        // 콘솔에서 질문을 열고 편집 내역을 받을 때까지 원본 채널이 살아 있어야 한다.
-        retainDraftWindow = true;
       }
       const showCall = input?.askId && targetConnectionId
         ? deps.showMainWindow(input.commodoreId, undefined, targetConnectionId, undefined, input.askId)
@@ -1853,7 +1854,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (next && sessionActive) {
         mainWindowVisible = true;
         sessionActive = false;
-        teardownWindowsForDisableOrQuit(true, retainDraftWindow);
+        teardownWindowsForDisableOrQuit(true, chatMayHoldDraft);
         return;
       }
       if (mainWindowVisible === next) return;
