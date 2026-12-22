@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   ADMIRAL_API_PATHS,
   ADMIRAL_DEFAULT_COORDINATES,
+  type AdmiralApproval,
   type AdmiralCommandMode,
   type AdmiralDelegation,
   type AdmiralDelegationStatus,
@@ -10,6 +11,7 @@ import {
   type AdmiralPlanEdit,
   type AdmiralPlanOption,
   type AdmiralPlanShip,
+  type AdmiralTask,
   type AdmiralTaskforceSummary,
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -62,10 +64,12 @@ import { LazyAdmiralComposerRing, LazyAdmiralSeaBackdrop, LazyAdmiralStage } fro
 import type { AdmiralComposerRingHandle, StageCrewInfo, StageSpeechBubble, StageWaitingStatus } from "./stage/index.js";
 import {
   useAdmiralDraft,
+  clearAdmiralLastRecall,
   clearAdmiralPendingDraft,
   clearAdmiralPlanStageError,
   clearAdmiralTranscript,
   closeAdmiralPlan,
+  decideAdmiralApproval,
   dismissAdmiralPlanStage,
   editAdmiralPlan,
   fillAdmiralComposerDraft,
@@ -77,6 +81,7 @@ import {
   loadAdmiralTranscript,
   loadOlderAdmiralTranscript,
   openAdmiralDelegationInRail,
+  recallAdmiralOperation,
   reopenAdmiralPlanStage,
   sendAdmiralMessage,
   setAdmiralCommandMode,
@@ -87,6 +92,7 @@ import {
   stopAdmiralTurn,
   undoAdmiralPlan,
   useAdmiralSnapshot,
+  type AdmiralRecallNotice,
 } from "./admiral-state.js";
 import { formatAdmiralAttentionReason, formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort, type NormalizedDelegationObjective } from "./openui-ports.js";
@@ -392,6 +398,184 @@ export function AdmiralAutoReportHeader({
   );
 }
 
+function formatApprovalError(code: string, language: AdmiralLanguage): string {
+  const t = getAdmiralT(language);
+  if (code === "approval_limit") return t("admiral.approval.error.approval_limit");
+  if (code === "unknown_approval") return t("admiral.approval.error.settled");
+  if (
+    code === "unknown_commodore"
+    || code === "commodore_unavailable"
+    || code === "unknown_taskforce"
+    || code === "taskforce_unavailable"
+  ) {
+    return t("admiral.approval.error.target_missing");
+  }
+  return t("admiral.approval.error.failed");
+}
+
+function AdmiralApprovalDeck({
+  approvals,
+  language,
+}: {
+  readonly approvals: readonly AdmiralApproval[];
+  readonly language: AdmiralLanguage;
+}) {
+  const t = getAdmiralT(language);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [errorsById, setErrorsById] = useState<Readonly<Record<string, string>>>({});
+
+  if (approvals.length === 0) return null;
+
+  const handleDecision = async (id: string, approve: boolean) => {
+    if (busyId) return;
+    setBusyId(id);
+    setErrorsById((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    try {
+      const res = await decideAdmiralApproval(id, approve);
+      if (!res.ok) {
+        setErrorsById((prev) => ({ ...prev, [id]: formatApprovalError(res.error, language) }));
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div
+      className="admiral-approval-deck"
+      role="region"
+      aria-label={t("admiral.approval.regionAria")}
+      data-testid="admiral-approval-deck"
+    >
+      {approvals.map((approval) => {
+        const busy = busyId === approval.id;
+        const err = errorsById[approval.id];
+        return (
+          <article
+            key={approval.id}
+            className="admiral-approval-card"
+            data-testid={`admiral-approval-card-${approval.id}`}
+          >
+            <header className="admiral-approval-head">
+              {approval.emoji ? <span className="admiral-approval-emoji" aria-hidden="true">{approval.emoji}</span> : null}
+              <div className="admiral-approval-titles">
+                <strong>{approval.title}</strong>
+                {approval.description ? <p>{approval.description}</p> : null}
+              </div>
+              <span className="admiral-approval-badge">{t("admiral.approval.badge")}</span>
+            </header>
+            <ul className="admiral-approval-items">
+              {approval.items.map((item, idx) => (
+                <li key={`${approval.id}-${idx}`} className="admiral-approval-item">
+                  <span className="admiral-approval-target">{item.alias}</span>
+                  <span className="admiral-approval-request">{item.request}</span>
+                </li>
+              ))}
+            </ul>
+            {err ? <p className="admiral-approval-error" role="alert">{err}</p> : null}
+            <div className="admiral-approval-actions">
+              <button
+                type="button"
+                className="admiral-approval-btn is-primary"
+                data-testid={`admiral-approval-approve-${approval.id}`}
+                disabled={busy}
+                aria-busy={busy || undefined}
+                onClick={() => void handleDecision(approval.id, true)}
+              >
+                {t("admiral.approval.approve")}
+              </button>
+              <button
+                type="button"
+                className="admiral-approval-btn"
+                data-testid={`admiral-approval-reject-${approval.id}`}
+                disabled={busy}
+                aria-busy={busy || undefined}
+                onClick={() => void handleDecision(approval.id, false)}
+              >
+                {t("admiral.approval.reject")}
+              </button>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function AdmiralFullCommandSeal({ language }: { readonly language: AdmiralLanguage }) {
+  const t = getAdmiralT(language);
+  return (
+    <svg className="admiral-full-command-seal" viewBox="0 0 40 40" role="img" aria-label={t("admiral.fullCommand.sealAria")}>
+      <rect className="admiral-full-command-seal-bg" x="2" y="2" width="36" height="36" rx="2.5" />
+      <rect className="admiral-full-command-seal-in" x="5" y="5" width="30" height="30" rx="1" />
+      <text x="20" y="18.5">{t("admiral.fullCommand.sealTop")}</text>
+      <text x="20" y="32.5">{t("admiral.fullCommand.sealBottom")}</text>
+    </svg>
+  );
+}
+
+function AdmiralRecallResultBanner({
+  notice,
+  language,
+  onOpenObjective,
+}: {
+  readonly notice: AdmiralRecallNotice;
+  readonly language: AdmiralLanguage;
+  readonly onOpenObjective: (objectiveId: string, commodoreId?: string) => void;
+}) {
+  const t = getAdmiralT(language);
+  const { cancelled, stopped, posted, objectives } = notice.result;
+  const summaryText = cancelled > 0 && stopped > 0
+    ? t("admiral.recall.summaryBoth", { cancelled, stopped })
+    : cancelled > 0
+      ? t("admiral.recall.summaryCancelled", { cancelled })
+      : stopped > 0
+        ? t("admiral.recall.summaryStopped", { stopped })
+        : t("admiral.recall.summaryNone");
+
+  return (
+    <div className="admiral-recall-banner" role="status" data-testid="admiral-recall-result">
+      <div className="admiral-recall-banner-head">
+        <strong>{t("admiral.recall.title")}</strong>
+        <button
+          type="button"
+          className="admiral-recall-dismiss"
+          aria-label={t("admiral.recall.dismissAria")}
+          onClick={() => clearAdmiralLastRecall()}
+        >
+          ×
+        </button>
+      </div>
+      <p className="admiral-recall-summary">{summaryText}</p>
+      {posted.length > 0 ? (
+        <p className="admiral-recall-posted">{t("admiral.recall.posted", { names: posted.join(", ") })}</p>
+      ) : null}
+      {objectives.length > 0 ? (
+        <div className="admiral-recall-objectives">
+          <span className="admiral-recall-objectives-label">{t("admiral.recall.objectivesHeading")}</span>
+          <div className="admiral-recall-objective-links">
+            {objectives.map((obj) => (
+              <button
+                key={obj.objectiveId}
+                type="button"
+                className="admiral-recall-objective-link"
+                onClick={() => onOpenObjective(obj.objectiveId, obj.commodoreId)}
+              >
+                {obj.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function AdmiralClearButton({
   language,
   disabled,
@@ -476,6 +660,9 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const [ringPulseKey, setRingPulseKey] = useState(0);
   const [ringPulseSend, setRingPulseSend] = useState(0);
   const [waitingClock, setWaitingClock] = useState(0);
+  const [recallingTaskId, setRecallingTaskId] = useState<string | null>(null);
+  const [recallError, setRecallError] = useState<string | null>(null);
+  const prevDelegationCountRef = useRef(0);
   useConversationDockHeight(dockRef);
 
   useEffect(() => {
@@ -1114,14 +1301,72 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
 
   const showChatRing = canOpenInlineStage && activePlan === null && (uiMode === "full" || uiMode === "plan");
 
+  // 전권 위임 중 새 위임이 나가면 입력창 금줄에 도장 파동을 보낸다.
+  useEffect(() => {
+    const count = delegations.length;
+    const prev = prevDelegationCountRef.current;
+    prevDelegationCountRef.current = count;
+    if (prev > 0 && count > prev && state?.command === "full") {
+      chatRingRef.current?.pulseDeed();
+    }
+  }, [delegations.length, state?.command]);
+
+  const recallableTasks = useMemo<readonly AdmiralTask[]>(
+    () => (state?.tasks ?? []).filter(
+      (task) => task.archivedAt === undefined && (task.status === "active" || task.status === "attention" || Boolean(task.upcoming?.length)),
+    ),
+    [state?.tasks],
+  );
+
+  const handleRecallOperation = useCallback(async (taskId: string) => {
+    if (recallingTaskId) return;
+    setRecallingTaskId(taskId);
+    setRecallError(null);
+    try {
+      const res = await recallAdmiralOperation(taskId);
+      if (!res.ok) {
+        setRecallError(t("admiral.recall.failed"));
+      }
+    } finally {
+      setRecallingTaskId(null);
+    }
+  }, [recallingTaskId, t]);
+
+  const handleOpenRecallObjective = useCallback((objectiveId: string, commodoreId?: string) => {
+    if (nav?.openObjective) {
+      nav.openObjective(objectiveId, commodoreId ?? null);
+    } else {
+      openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) });
+    }
+  }, [nav]);
+
+  const pendingApprovals = state?.approvals ?? [];
+
   const composerNode = activePlan !== null ? null : (
     <footer ref={dockRef} className="objectives-commodore-foot">
       {snap.error ? (
         <p className="objectives-commodore-failure" role="alert">
-          {snap.error === "attachment_budget_exceeded" ? compT("composer.attach.commodoreBudget") : `${t("admiral.conversation.errorPrefix")} ${snap.error}`}
+          {snap.error === "attachment_budget_exceeded"
+            ? compT("composer.attach.commodoreBudget")
+            : snap.error === "approval_limit"
+              ? t("admiral.approval.error.approval_limit")
+              : `${t("admiral.conversation.errorPrefix")} ${snap.error}`}
         </p>
       ) : null}
+      {recallError ? (
+        <p className="objectives-commodore-failure" role="alert">{recallError}</p>
+      ) : null}
       {notice ? <ComposerNotice tone="warn" text={notice} dismissLabel={compT("composer.notice.dismiss")} onDismiss={() => draft.attachments.clearNotice()} /> : null}
+      {snap.lastRecall ? (
+        <AdmiralRecallResultBanner
+          notice={snap.lastRecall}
+          language={language}
+          onOpenObjective={handleOpenRecallObjective}
+        />
+      ) : null}
+      {pendingApprovals.length > 0 ? (
+        <AdmiralApprovalDeck approvals={pendingApprovals} language={language} />
+      ) : null}
       {decisionShell && decisionDock ? (
         <div
           className="commodore-decision-shell"
@@ -1259,6 +1504,39 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     </div>
   ) : null;
 
+  const fullCommandBanner = activePlan === null && state?.command === "full" ? (
+    <div className="admiral-full-command-bar" data-testid="admiral-full-command-bar">
+      <div className="admiral-full-command-lead">
+        <AdmiralFullCommandSeal language={language} />
+        <span className="admiral-full-command-copy">{t("admiral.fullCommand.banner")}</span>
+      </div>
+      <div className="admiral-full-command-actions">
+        {recallableTasks.map((task) => (
+          <button
+            key={task.id}
+            type="button"
+            className="admiral-full-command-recall-btn"
+            data-testid={`admiral-recall-btn-${task.id}`}
+            disabled={recallingTaskId !== null}
+            aria-busy={recallingTaskId === task.id || undefined}
+            onClick={() => void handleRecallOperation(task.id)}
+          >
+            {recallableTasks.length > 1
+              ? t("admiral.recall.actionWithTitle", { title: task.title })
+              : t("admiral.recall.action")}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="admiral-full-command-exit-btn"
+          onClick={() => handleSelectMode("ask")}
+        >
+          {t("admiral.fullCommand.switchToAsk")}
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div
       className={`objectives-commodore-conversation admiral-conversation-shell${fullCommandBackdrop ? " is-admiral-at-sea" : ""}`}
@@ -1274,6 +1552,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
           {planningResumeBanner}
+          {fullCommandBanner}
           <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
             <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>
             {Conversation ? (

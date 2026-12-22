@@ -19,7 +19,9 @@ import {
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import {
   answerAdmiralAsk,
+  clearAdmiralLastRecall,
   closeAdmiralRailDrawer,
+  decideAdmiralApproval,
   dismissAdmiralPlanStage,
   editAdmiralPlan,
   hasVisibleAdmiralTranscript,
@@ -30,6 +32,7 @@ import {
   openAdmiralDelegationInRail,
   readAdmiralSnapshot,
   readAdmiralStyle,
+  recallAdmiralOperation,
   reopenAdmiralPlanStage,
   sendAdmiralMessage,
   setAdmiralCommandMode,
@@ -1165,5 +1168,69 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(okRes).toEqual({ ok: true, taskId: "task_plan-1" });
     expect(readAdmiralSnapshot().state?.planning).toBeUndefined();
     expect(readAdmiralSnapshot().composing).toBe("chat");
+  });
+
+  it("handles approvals events, approval decisions/limits, recall results (including 0/0), and delegation_recalled copy", async () => {
+    const approvalItem = {
+      id: "apr-1",
+      at: 2000,
+      title: "결제 점검",
+      description: "소금에게 맡기기",
+      emoji: "⚓",
+      items: [{ commodoreId: "comm-1", alias: "소금", request: "결제 로그 확인" }],
+    };
+    let approveFail: string | null = "approval_limit";
+
+    const { emit } = setupHarness(async (path, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      if (path === "/admiral/transcript") {
+        return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      }
+      if (path === "/admiral/approval") {
+        if (approveFail) return Response.json({ error: approveFail }, { status: 409 });
+        return Response.json(makeState({ approvals: [] }));
+      }
+      if (path === "/admiral/recall") {
+        expect(body).toEqual({ taskId: "task-1" });
+        return Response.json({
+          cancelled: 0,
+          stopped: 0,
+          posted: ["결제TF"],
+          objectives: [{ objectiveId: "obj-1", title: "결제 정비", status: "open", missionsDone: 0, missionsTotal: 2, updatedAt: 3000 }],
+        });
+      }
+      return Response.json(makeState({ approvals: [approvalItem] }));
+    });
+
+    // 1. op:"approvals" updates pending approvals and attention star
+    emit({
+      op: "approvals",
+      approvals: [approvalItem],
+      star: { state: "attention", reason: "task_attention", activeTasks: 0, attentionCount: 1, updatedAt: 2000 },
+    });
+    expect(readAdmiralSnapshot().state?.approvals).toHaveLength(1);
+    expect(readAdmiralSnapshot().state?.star.state).toBe("attention");
+
+    // 2. Approval error preserves code (e.g. approval_limit); approval success clears card
+    expect(await decideAdmiralApproval("apr-1", true)).toEqual({ ok: false, error: "approval_limit" });
+    approveFail = null;
+    expect(await decideAdmiralApproval("apr-1", true)).toEqual({ ok: true });
+    expect(readAdmiralSnapshot().state?.approvals).toEqual([]);
+
+    // 3. Recall succeeds even when cancelled === 0 and stopped === 0, preserving posted rooms and open objectives
+    const recallRes = await recallAdmiralOperation("task-1");
+    expect(recallRes.ok).toBe(true);
+    expect(readAdmiralSnapshot().lastRecall?.result).toEqual({
+      cancelled: 0,
+      stopped: 0,
+      posted: ["결제TF"],
+      objectives: [{ objectiveId: "obj-1", title: "결제 정비", status: "open", missionsDone: 0, missionsTotal: 2, updatedAt: 3000 }],
+    });
+    clearAdmiralLastRecall();
+    expect(readAdmiralSnapshot().lastRecall).toBeNull();
+
+    // 4. commodore.errorCode.delegation_recalled resolves in both KO and EN
+    expect(formatAdmiralAttentionReason("delegation_recalled", "ko")).toBe("제독의 위임이 거둬들여졌어요");
+    expect(formatAdmiralAttentionReason("delegation_recalled", "en")).toBe("The Admiral delegation was recalled");
   });
 });
