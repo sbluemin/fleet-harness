@@ -595,7 +595,11 @@ private fun AllObjectivesListScreen(
         },
         title = {
           Text(
-            text = if (inbox) strings.inboxTitle else strings.flowTitle,
+            text = when {
+              !inbox -> strings.flowTitle
+              !canRefresh || !questions.loaded -> strings.inboxTitle
+              else -> strings.reviewCountTitle(projection.reviews.size)
+            },
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

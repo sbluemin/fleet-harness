@@ -126,9 +126,13 @@ internal fun BoardFilterBar(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       FilterChip(
-        selected = inbox,
+        selected = false,
         onClick = onInbox,
-        label = { Text("${strings.inboxTitle} $reviewCount") },
+        label = { Text(when {
+          !inbox -> "${strings.inboxTitle} $reviewCount"
+          strings.isKorean -> "보드로 돌아가기"
+          else -> "Back to board"
+        }) },
       )
       if (active.isNotEmpty() || filters.search.isNotEmpty()) {
         TextButton(onClick = { onChange(BoardFilters()) }) { Text(reset) }

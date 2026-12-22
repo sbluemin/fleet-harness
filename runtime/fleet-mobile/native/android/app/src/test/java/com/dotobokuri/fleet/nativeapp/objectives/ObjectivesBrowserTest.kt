@@ -1058,6 +1058,17 @@ class ObjectivesBrowserTest {
   }
 
   @Test
+  fun newObjectivesHaveALaunchableDormantSessionWithoutAModelOverride() {
+    val body = JSONObject(ObjectivesResponseParser.buildCreateRecordBody("c1", "t1", "Winter", "ko").decodeToString())
+    assertTrue(body.getBoolean("dormantBorn"))
+    assertEquals("ko", body.getString("objectiveLanguage"))
+    val session = body.getJSONObject("session")
+    assertEquals("claude-code", session.getString("harness"))
+    assertFalse(session.has("model"))
+    assertFalse(session.has("effort"))
+  }
+
+  @Test
   fun retryAfterPartialCreationReusesIdAndSkipsConfirmedSteps() = runBlocking {
     val calls = mutableListOf<ConsoleRoute>()
     val transport = object : ConsoleTransport by FleetRemoteClient() {

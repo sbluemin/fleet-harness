@@ -485,7 +485,11 @@ internal fun ObjectiveDetailScreen(
         val editableRoster = canMutate && !objective.isDone
         val missionStates = remember(objective, sessions) { objective.missionStates(sessions) }
         val numbered = remember(objective.missions) { objective.missions.withIndex().associateBy { it.value.id } }
-        val hasHold = objective.livePersonHoldTargets.isNotEmpty()
+        val hasReviewActions = canMutate || "review" in objective.livePersonHoldTargets
+        val returnHold: (String) -> Unit = { target ->
+          pendingReturnHoldTarget = target
+          pendingConfirm = DetailConfirmKind.RETURN_HOLD
+        }
         val hasProposals = objective.criteriaProposals.isNotEmpty()
         val showFeedback = (actionError != null && pendingConfirm == null && editingNote == null) || actionNotice != null
         val focused = objective.missions.indexOfFirst { it.id == focusMissionId }
@@ -503,7 +507,7 @@ internal fun ObjectiveDetailScreen(
           if (focused < 0) return@LaunchedEffect
           missionsOpen = true
           val preceding = listOf(
-            showFeedback, hasHold, hasProposals, canMutate, hasBrief, objective.criteria.isNotEmpty(),
+            showFeedback, hasProposals, hasReviewActions, hasBrief, objective.criteria.isNotEmpty(),
           ).count { it }
           val retroCount = if (retroSources.isEmpty()) 0 else 1 + if (retroRefsOpen) retroSources.size else 0
           // Hero, roster and missions header are always present for a focused mission.
@@ -561,22 +565,6 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (hasHold) {
-              item(key = "person_hold_banner") {
-                DetailPersonHoldSection(
-                  targets = objective.livePersonHoldTargets,
-                  canMutate = canMutate,
-                  reasons = objective.livePersonHoldReasons,
-                  isMutating = isMutating,
-                  strings = strings,
-                  onReturn = { holdTarget ->
-                    pendingReturnHoldTarget = holdTarget
-                    pendingConfirm = DetailConfirmKind.RETURN_HOLD
-                  },
-                )
-              }
-            }
-
             if (hasProposals) {
               item(key = "proposals_section") {
                 DetailProposalsSection(
@@ -584,6 +572,7 @@ internal fun ObjectiveDetailScreen(
                   strings = strings,
                   canMutate = canMutate && !objective.isDone,
                   isMutating = isMutating,
+                  onReturn = returnHold,
                   onNote = { proposal ->
                     actionError = null
                     editingNote = proposal
@@ -605,9 +594,10 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (canMutate) {
+            if (hasReviewActions) {
               item(key = "action_bar") {
-                DetailActionBar(
+                DetailHoldAction(objective, "review", canMutate, isMutating, strings, returnHold)
+                if (canMutate) DetailActionBar(
                   objective = objective,
                   launchAvailable = boardController.isLaunchAvailable(objective.commodoreId),
                   isMutating = isMutating,
@@ -783,6 +773,7 @@ internal fun ObjectiveDetailScreen(
                     canMutate = canMutate,
                     isMutating = isMutating,
                     strings = strings,
+                    onReturn = returnHold,
                     picks = picks,
                     onPicks = { picks = it },
                     onAdopt = {
@@ -1315,6 +1306,7 @@ private fun DetailProposalsSection(
   strings: ObjectivesStrings,
   canMutate: Boolean = false,
   isMutating: Boolean = false,
+  onReturn: (String) -> Unit,
   onNote: (ObjectiveProposalItem) -> Unit,
   onApprove: ((String) -> Unit)? = null,
   onReject: ((String) -> Unit)? = null,
@@ -1330,6 +1322,7 @@ private fun DetailProposalsSection(
       title = strings.sectionCriteriaProposals(objective.criteriaProposals.size),
       trailing = null,
     )
+    DetailHoldAction(objective, "criteria", canMutate, isMutating, strings, onReturn)
     objective.criteriaProposals.forEachIndexed { index, proposal ->
       if (index > 0) {
         HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
@@ -1387,24 +1380,13 @@ private fun DetailProposalsSection(
             modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            TextButton(onClick = { onNote(proposal) }, enabled = !isMutating) {
-              Text(when {
-                proposal.annotation == null -> if (strings.isKorean) "메모" else "Add note"
-                else -> if (strings.isKorean) "메모 수정" else "Edit note"
-              })
+            val noteLabel = when {
+              proposal.annotation == null -> if (strings.isKorean) "메모" else "Add note"
+              else -> if (strings.isKorean) "메모 수정" else "Edit note"
             }
-            OutlinedButton(
-              onClick = { onReject(proposal.id) },
-              enabled = !isMutating,
-            ) {
-              Text(strings.rejectProposal)
-            }
-            Button(
-              onClick = { onApprove(proposal.id) },
-              enabled = !isMutating,
-            ) {
-              Text(strings.approveProposal)
-            }
+            DetailActionButton(noteLabel, !isMutating) { onNote(proposal) }
+            DetailActionButton(strings.rejectProposal, !isMutating) { onReject(proposal.id) }
+            DetailActionButton(strings.approveProposal, !isMutating, primary = true) { onApprove(proposal.id) }
           }
         }
       }
@@ -1727,152 +1709,88 @@ private fun DetailActionBar(
 ) {
   val hasProposals = objective.criteriaProposals.isNotEmpty()
   val isResume = objective.commanderStarted && !objective.planning
-  val commenceBlockedReason = when {
-    hasProposals -> strings.criteriaPendingReason
-    !launchAvailable -> strings.launchUnavailableReason
-    else -> null
-  }
-  val completeBlockedReason = when {
-    hasProposals -> strings.criteriaPendingReason
-    objective.hasPendingEdits -> strings.steerRequiredReason
-    else -> null
-  }
-
-  Column(
-    modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
+  val ready = !isMutating && !busy
+  val canLaunch = ready && launchAvailable
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .horizontalScroll(rememberScrollState()),
+      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       if (!objective.isDone) {
         if (!objective.awaitingReview) {
-          Button(
-            onClick = onCommence,
-            enabled = !isMutating && !busy && commenceBlockedReason == null,
-          ) {
-            Text(if (isResume) strings.resumeAction else strings.commenceAction)
-          }
+          DetailActionButton(
+            if (isResume) strings.resumeAction else strings.commenceAction,
+            canLaunch && !hasProposals, primary = !objective.hasPendingEdits, onClick = onCommence,
+          )
         }
         if (objective.hasPendingEdits) {
-          Button(
-            onClick = onSteer,
-            enabled = !isMutating && !hasProposals && launchAvailable,
-          ) {
-            Text(strings.steerAction)
-          }
+          DetailActionButton(
+            strings.steerAction, !isMutating && !hasProposals && launchAvailable, primary = true, onClick = onSteer,
+          )
         }
-        OutlinedButton(
-          onClick = onPlan,
-          enabled = !isMutating && !busy && launchAvailable,
-        ) {
-          Text(if (objective.commanderStarted) strings.replanAction else strings.planAction)
-        }
-        if (objective.awaitingHandoff) {
-          OutlinedButton(
-            onClick = onHandOff,
-            enabled = !isMutating && !busy,
-          ) {
-            Text(strings.handOffAction)
-          }
-        }
+        DetailActionButton(if (objective.commanderStarted) strings.replanAction else strings.planAction, canLaunch, onClick = onPlan)
+        if (objective.awaitingHandoff) DetailActionButton(strings.handOffAction, ready, onClick = onHandOff)
         if (objective.awaitingReview) {
-          Button(
-            onClick = onComplete,
-            enabled = !isMutating && !busy && completeBlockedReason == null,
-          ) {
-            Text(strings.completeAction)
-          }
+          DetailActionButton(
+            strings.completeAction, ready && !hasProposals && !objective.hasPendingEdits,
+            primary = !objective.hasPendingEdits, onClick = onComplete,
+          )
         }
-        if (objective.commanderStarted) {
-          TextButton(
-            onClick = onStop,
-            enabled = !isMutating,
-          ) {
-            Text(
-              strings.stopAction,
-              color = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current.coral,
-            )
-          }
-        }
+        if (objective.commanderStarted) DetailActionButton(strings.stopAction, !isMutating, danger = true, onClick = onStop)
       }
       if (objective.awaitingReview || objective.isDone) {
-        OutlinedButton(
-          onClick = onExtend,
-          enabled = !isMutating && !busy && launchAvailable,
-        ) {
-          Text(strings.extendAction)
-        }
+        DetailActionButton(strings.extendAction, canLaunch, onClick = onExtend)
       }
     }
-
-    if (!objective.isDone) {
-      val reason = if (objective.awaitingReview) completeBlockedReason else commenceBlockedReason
-      if (reason != null) {
-        Text(
-          text = reason,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
+    val reason = when {
+      objective.isDone || hasProposals -> null
+      objective.awaitingReview -> strings.steerRequiredReason.takeIf { objective.hasPendingEdits }
+      !launchAvailable -> strings.launchUnavailableReason
+      else -> null
     }
+    if (reason != null) Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }
 
 @Composable
-private fun DetailPersonHoldSection(
-  targets: List<String>,
+private fun DetailActionButton(
+  label: String,
+  enabled: Boolean,
+  primary: Boolean = false,
+  danger: Boolean = false,
+  onClick: () -> Unit,
+) {
+  val padding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+  val content: @Composable () -> Unit = {
+    Text(
+      label, style = MaterialTheme.typography.labelLarge,
+      color = if (danger && enabled) MaterialTheme.colorScheme.error else androidx.compose.material3.LocalContentColor.current,
+    )
+  }
+  if (primary) {
+    Button(onClick, enabled = enabled, shape = CircleShape, contentPadding = padding) { content() }
+  } else {
+    OutlinedButton(onClick, enabled = enabled, shape = CircleShape, contentPadding = padding) { content() }
+  }
+}
+
+@Composable
+internal fun DetailHoldAction(
+  objective: ObjectiveItem,
+  target: String,
   canMutate: Boolean,
-  reasons: Map<String, String>,
   isMutating: Boolean,
   strings: ObjectivesStrings,
   onReturn: (String) -> Unit,
 ) {
-  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
-  Surface(
-    color = tokens.apexGlow,
-    shape = RoundedCornerShape(12.dp),
-    border = androidx.compose.foundation.BorderStroke(1.dp, tokens.apex.copy(alpha = 0.35f)),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Text(
-        text = strings.personHoldBannerTitle,
-        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = tokens.apexInk,
-      )
-      targets.forEach { target ->
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(
-            text = strings.personHoldTargetLabel(target),
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-            color = tokens.textPrimary,
-          )
-          reasons[target]?.takeIf { it.isNotBlank() }?.let { reason ->
-            Text(
-              text = objectiveLinks(reason),
-              style = MaterialTheme.typography.bodySmall,
-              color = tokens.textSecondary,
-            )
-          }
-          if (canMutate) OutlinedButton(
-            onClick = { onReturn(target) },
-            enabled = !isMutating,
-            modifier = Modifier.align(Alignment.End),
-          ) {
-            Text(strings.returnToCommodoreAction)
-          }
-        }
-      }
+  if (target !in objective.livePersonHoldTargets) return
+  val reason = objective.livePersonHoldReasons[target]?.trim()?.takeIf { it.isNotEmpty() }
+  val repeated = target == "criteria" && objective.criteriaProposals.any { it.reason?.trim() == reason }
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (reason != null && !repeated) {
+      Text(objectiveLinks(reason), style = MaterialTheme.typography.bodyMedium)
     }
+    if (canMutate) DetailActionButton(strings.returnToCommodoreAction, !isMutating) { onReturn(target) }
   }
 }
 

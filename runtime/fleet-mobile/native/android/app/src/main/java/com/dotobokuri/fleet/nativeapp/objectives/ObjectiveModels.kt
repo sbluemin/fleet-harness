@@ -1053,6 +1053,8 @@ object ObjectivesResponseParser {
       .put("commodoreId", commodoreId)
       .put("theaterId", theaterId)
       .put("title", title)
+      // The host needs a dormant agent session to plan or start, even when the user registers first.
+      .put("session", JSONObject().put("harness", "claude-code"))
       .put("dormantBorn", true)
       .put("objectiveLanguage", normalizedLanguage)
       .toString()

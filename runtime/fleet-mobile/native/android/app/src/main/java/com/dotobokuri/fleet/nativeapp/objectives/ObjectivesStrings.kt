@@ -80,6 +80,11 @@ data class ObjectivesStrings(
   val affiliationSeparator: String,
   val membersCount: (Int) -> String,
 ) {
+  fun reviewCountTitle(count: Int) = when {
+    isKorean -> "확인할 일 ${count}건"
+    count == 1 -> "1 item to review"
+    else -> "$count items to review"
+  }
   val inboxTitle get() = if (isKorean) "검토 대기함" else "Review inbox"
   val askLoadError get() = if (isKorean) "일부 질문을 불러오지 못했습니다." else "Some questions couldn’t be loaded."
   val noMatches get() = if (isKorean) "조건에 맞는 목표가 없습니다." else "No matching objectives."
@@ -204,7 +209,6 @@ data class ObjectivesStrings(
   val rejectProposal: String get() = if (isKorean) "거절" else "Reject"
   val approveAllProposals: String get() = if (isKorean) "모두 승인" else "Approve all"
   val returnToCommodoreAction: String get() = if (isKorean) "사령관에게 돌려주기" else "Return to Commodore"
-  val personHoldBannerTitle: String get() = if (isKorean) "사령관이 확인을 넘겼습니다" else "Handed over by Commodore"
   val actionCompletedNotice: String get() = if (isKorean) "요청을 반영했어요." else "Action completed."
 
   val launchUnavailableReason: String

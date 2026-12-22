@@ -1,6 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -105,12 +108,14 @@ internal fun FollowupChoice(
       RelatedLink(candidate.title, onOpen)
     } else Row(
       Modifier.fillMaxWidth().then(
-        if (onToggle != null) Modifier.clickable(enabled = enabled, onClick = onToggle) else Modifier,
+        if (onToggle != null) Modifier.heightIn(min = 48.dp)
+          .toggleable(checked, enabled, Role.Checkbox) { onToggle() } else Modifier,
       ),
       verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       if (onToggle != null) {
-        Checkbox(checked = checked, enabled = enabled, onCheckedChange = { onToggle() })
+        Checkbox(checked = checked, enabled = enabled, onCheckedChange = null)
       }
       Text(candidate.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
       if (candidate.state == "discarded") Text(strings.followupStateLabel(candidate.state), style = MaterialTheme.typography.labelSmall)
@@ -157,6 +162,7 @@ internal fun DetailFollowupsSection(
   canMutate: Boolean,
   isMutating: Boolean,
   strings: ObjectivesStrings,
+  onReturn: (String) -> Unit,
   picks: FollowupPicks,
   onPicks: (FollowupPicks) -> Unit,
   onAdopt: () -> Unit,
@@ -172,6 +178,7 @@ internal fun DetailFollowupsSection(
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     if (rows.isNotEmpty()) {
       Text(strings.followupsSectionTitle, style = MaterialTheme.typography.titleSmall)
+      DetailHoldAction(objective, "followup", canMutate, isMutating, strings, onReturn)
       rows.forEach { candidate ->
         key(candidate.id) {
           HorizontalDivider()
