@@ -1023,6 +1023,909 @@ final class ObjectiveBrowserTests: XCTestCase {
 
     store.teardown()
   }
+
+  // MARK: - 13. Board Search, Quick Filters & Multi-Commodore Filter (B-10)
+
+  func testBoardSearchQuickConditionsMultiCommodoreAndQuickBarRetapToggle() async throws {
+    let today = "2026-12-22"
+    let overdueActive = ObjectiveItem(
+      id: "o-overdue", commodoreId: "c1", title: "Ship release notes",
+      commenced: true, note: "Prepare changelog for iOS parity",
+      commander: ObjectiveCommanderInfo(started: true),
+      dueDate: "2026-12-20"
+    )
+    let futureDue = ObjectiveItem(
+      id: "o-due", commodoreId: "c2", title: "Audit accessibility",
+      commenced: true, note: "Dynamic Type review",
+      commander: ObjectiveCommanderInfo(started: true),
+      dueDate: "2026-12-30"
+    )
+    let reviewNoDue = ObjectiveItem(
+      id: "o-review", commodoreId: "c2", title: "Approve criteria",
+      commenced: true, note: "Criteria hold note",
+      commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true
+    )
+    let donePastDue = ObjectiveItem(
+      id: "o-done", commodoreId: "c3", title: "Completed past due",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      done: ObjectiveCompletion(at: 100), dueDate: "2026-12-01"
+    )
+
+    let c1 = Self.makeCommodore(id: "c1", label: "Alpha")
+    let c2 = Self.makeCommodore(id: "c2", label: "Beta")
+    let c3 = Self.makeCommodore(id: "c3", label: "Gamma")
+    let scope = Self.makeScope(sessionKey: "s-filter", commodores: [c1, c2, c3])
+    let fixture = ObjectiveFetchFixture()
+    fixture.setBoard("c1", [overdueActive])
+    fixture.setBoard("c2", [futureDue, reviewNoDue])
+    fixture.setBoard("c3", [donePastDue])
+
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), coalesceDelayNanoseconds: 0)
+    store.rebind(scope: scope, fetcher: fixture.makeFetcher())
+    await Self.waitUntil { store.phase == .loaded }
+
+    // 1) Quick conditions match console semantics (done items do not count as due/overdue).
+    var filter = ObjectiveBoardFilter()
+    filter.onlyAttention = true
+    XCTAssertEqual(Set(store.filteredObjectives(filter: filter, today: today).map(\.id)), ["o-overdue", "o-review"])
+
+    filter = ObjectiveBoardFilter()
+    filter.onlyDue = true
+    XCTAssertEqual(Set(store.filteredObjectives(filter: filter, today: today).map(\.id)), ["o-overdue", "o-due"])
+
+    filter = ObjectiveBoardFilter()
+    filter.onlyOverdue = true
+    XCTAssertEqual(store.filteredObjectives(filter: filter, today: today).map(\.id), ["o-overdue"])
+
+    // 2) Multi-commodore selection + search matching across title, brief, and commodore name.
+    filter = ObjectiveBoardFilter()
+    filter.selectedCommodoreIds = ["c1", "c2"]
+    XCTAssertEqual(Set(store.filteredObjectives(filter: filter, today: today).map(\.id)), ["o-overdue", "o-due", "o-review"])
+
+    // Per-commodore counts ignore commodore filter while respecting search/conditions.
+    filter.searchQuery = "changelog"
+    XCTAssertEqual(store.filteredObjectives(filter: filter, today: today).map(\.id), ["o-overdue"])
+    XCTAssertEqual(store.commodoreObjectiveCounts(filter: filter, today: today), ["c1": 1])
+
+    // Search match excerpt returns brief context only when title/owner did not match directly.
+    let briefExcerpt = ObjectiveSearchMatch.cardContextExcerpt(
+      title: overdueActive.title,
+      note: overdueActive.trimmedNote,
+      owner: "Alpha",
+      query: "changelog",
+      briefLabel: "브리핑",
+      contextLabel: "맥락"
+    )
+    XCTAssertEqual(briefExcerpt?.label, "브리핑")
+    XCTAssertTrue(briefExcerpt?.text.contains("changelog") == true)
+    XCTAssertNil(
+      ObjectiveSearchMatch.cardContextExcerpt(
+        title: overdueActive.title,
+        note: overdueActive.trimmedNote,
+        owner: "Alpha",
+        query: "release",
+        briefLabel: "브리핑",
+        contextLabel: "맥락"
+      )
+    )
+
+    // 3) Quick commodore bar re-tap clears selection even with a single-commodore roster.
+    let screenState = ObjectiveBrowserScreenState()
+    screenState.tapQuickCommodore("c1", roster: [c1])
+    XCTAssertEqual(screenState.filter.selectedCommodoreIds, ["c1"])
+    screenState.tapQuickCommodore("c1", roster: [c1])
+    XCTAssertTrue(screenState.filter.selectedCommodoreIds.isEmpty)
+
+    // Multi-select toggle + clearAll + roster reconciliation.
+    screenState.toggleCommodoreFilter("c1", roster: [c1, c2, c3])
+    screenState.toggleCommodoreFilter("c2", roster: [c1, c2, c3])
+    XCTAssertEqual(screenState.filter.selectedCommodoreIds, ["c1", "c2"])
+    screenState.reconcileRoster([c1])
+    XCTAssertEqual(screenState.filter.selectedCommodoreIds, ["c1"])
+    screenState.filter.onlyOverdue = true
+    screenState.filter.searchQuery = "ship"
+    XCTAssertEqual(screenState.filter.activeFilterCount, 3)
+    screenState.clearAllFilters()
+    XCTAssertFalse(screenState.filter.isActive)
+
+    store.teardown()
+  }
+
+  // MARK: - 14. Board Review Queue Ordering, Filter Parity & Decision Packet State (B-13)
+
+  func testTriageQueueOrderingFilterParityAndLiveAskFeedIsolation() async throws {
+    let today = "2026-12-22"
+
+    // Open asks: sorted by `at` ascending, tie-broken by `id` ascending.
+    let askLater = ObjectiveOpenAsk(
+      id: "ask-b", commodoreId: "c1", at: 200, reason: "Scope check", objectiveId: "o-review",
+      questions: [ObjectiveOpenAskQuestion(id: "q1", text: "Include iOS parity?")]
+    )
+    let askTieB = ObjectiveOpenAsk(
+      id: "ask-2", commodoreId: "c2", at: 100, reason: "Confirm rollout", objectiveId: nil,
+      questions: [ObjectiveOpenAskQuestion(id: "q1", text: "Roll out today?")]
+    )
+    let askTieA = ObjectiveOpenAsk(
+      id: "ask-1", commodoreId: "c1", at: 100, reason: "Release window", objectiveId: nil,
+      questions: [ObjectiveOpenAskQuestion(id: "q1", text: "Pick window")]
+    )
+
+    // Triage objectives: personHolds first -> overdue first -> dueDate asc -> no dueDate -> updatedAt desc.
+    let objHoldOverdue = ObjectiveItem(
+      id: "o-hold-overdue", commodoreId: "c1", title: "Hold overdue",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true, dueDate: "2026-12-19", boardUpdatedAt: 10,
+      personHolds: [ObjectivePersonHold(target: "review", requestId: nil, reason: "Decide now", at: 10, settled: nil)]
+    )
+    let objHoldNoDue = ObjectiveItem(
+      id: "o-hold-nodue", commodoreId: "c2", title: "Hold no due",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      boardUpdatedAt: 500,
+      criteriaProposals: [ObjectiveCriterionProposal(id: "p1", kind: "add", target: nil, text: "New criterion", reason: nil)],
+      personHolds: [ObjectivePersonHold(target: "criteria", requestId: nil, reason: "Approve criteria", at: 500, settled: nil)]
+    )
+    let objOverdueEarly = ObjectiveItem(
+      id: "o-overdue-early", commodoreId: "c1", title: "Overdue 12/18",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      dueDate: "2026-12-18", boardUpdatedAt: 20
+    )
+    let objOverdueLate = ObjectiveItem(
+      id: "o-overdue-late", commodoreId: "c2", title: "Overdue 12/20",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      dueDate: "2026-12-20", boardUpdatedAt: 999
+    )
+    let objReviewDue = ObjectiveItem(
+      id: "o-review-due", commodoreId: "c1", title: "Review future due",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true, dueDate: "2026-12-28", boardUpdatedAt: 30
+    )
+    let objReviewNoDueNew = ObjectiveItem(
+      id: "o-review-new", commodoreId: "c1", title: "Review no due new",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true, boardUpdatedAt: 400
+    )
+    let objReviewNoDueOld = ObjectiveItem(
+      id: "o-review-old", commodoreId: "c2", title: "Review no due old",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true, boardUpdatedAt: 100
+    )
+    let objDoneNotTriage = ObjectiveItem(
+      id: "o-done", commodoreId: "c1", title: "Finished",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      done: ObjectiveCompletion(at: 500), dueDate: "2026-12-01"
+    )
+
+    let c1 = Self.makeCommodore(id: "c1", label: "Alpha")
+    let c2 = Self.makeCommodore(id: "c2", label: "Beta")
+    let scope = Self.makeScope(sessionKey: "s-triage", commodores: [c1, c2])
+    let fixture = ObjectiveFetchFixture()
+    fixture.setBoard("c1", [objReviewNoDueNew, objOverdueEarly, objReviewDue, objHoldOverdue, objDoneNotTriage])
+    fixture.setBoard("c2", [objReviewNoDueOld, objOverdueLate, objHoldNoDue])
+
+    let feed = FakeObjectiveFeed(isReady: true)
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), coalesceDelayNanoseconds: 0)
+    store.rebind(
+      scope: scope,
+      fetcher: fixture.makeFetcher(),
+      eventFeed: feed.asEventFeed(),
+      asksFetcher: { cid in
+        cid == "c1" ? [askLater, askTieA] : [askTieB]
+      }
+    )
+    await Self.waitUntil { store.phase == .loaded && store.allOpenAsks.count == 3 }
+
+    // 1) Exact ordering: asks (at asc, id asc) -> personHolds -> overdue -> dueDate asc -> updatedAt desc.
+    let unfiltered = store.triageSnapshot(filter: ObjectiveBoardFilter(), today: today)
+    XCTAssertEqual(unfiltered.unfilteredTotal, 10)
+    XCTAssertEqual(unfiltered.filteredTotal, 10)
+    XCTAssertEqual(unfiltered.steps.map(\.key), [
+      "ask:c1:ask-1",
+      "ask:c2:ask-2",
+      "ask:c1:ask-b",
+      "objective:c1:o-hold-overdue",
+      "objective:c2:o-hold-nodue",
+      "objective:c1:o-overdue-early",
+      "objective:c2:o-overdue-late",
+      "objective:c1:o-review-due",
+      "objective:c1:o-review-new",
+      "objective:c2:o-review-old",
+    ])
+
+    // 2) `onlyDue` / `onlyOverdue` MUST exclude open asks so badge & list totals match.
+    var dueFilter = ObjectiveBoardFilter()
+    dueFilter.onlyDue = true
+    let dueSnap = store.triageSnapshot(filter: dueFilter, today: today)
+    XCTAssertTrue(dueSnap.asks.isEmpty)
+    XCTAssertEqual(dueSnap.filteredTotal, 4)
+    XCTAssertEqual(dueSnap.unfilteredTotal, 10)
+
+    var overdueFilter = ObjectiveBoardFilter()
+    overdueFilter.onlyOverdue = true
+    let overdueSnap = store.triageSnapshot(filter: overdueFilter, today: today)
+    XCTAssertTrue(overdueSnap.asks.isEmpty)
+    XCTAssertEqual(overdueSnap.objectives.map(\.id), ["o-hold-overdue", "o-overdue-early", "o-overdue-late"])
+
+    // 3) Commodore + search filter applies consistently to asks & objectives, and countsByCommodore ignores commodore filter.
+    var searchFilter = ObjectiveBoardFilter()
+    searchFilter.selectedCommodoreIds = ["c2"]
+    searchFilter.searchQuery = "rollout"
+    let searchSnap = store.triageSnapshot(filter: searchFilter, today: today)
+    XCTAssertEqual(searchSnap.asks.map(\.ask.id), ["ask-2"])
+    XCTAssertTrue(searchSnap.objectives.isEmpty)
+    XCTAssertEqual(searchSnap.countsByCommodore, ["c2": 1])
+
+    // 4) Live `.attention(.commodoreState)` feed updates asks and rejects mismatched commodoreId.
+    let updatedAskJSON = """
+    {"commodoreId":"c1","state":{"asks":[{"id":"ask-live","at":300,"reason":"Live check","objectiveId":null,"questions":[{"id":"q1","text":"Approve?"}]}]}}
+    """
+    feed.emit(.attention(.commodoreState(commodoreId: "c1", change: "asks", data: Data(updatedAskJSON.utf8))), to: "c1")
+    XCTAssertEqual(store.openAsksByCommodore["c1"]?.map(\.id), ["ask-live"])
+
+    let spoofedJSON = """
+    {"commodoreId":"c2","state":{"asks":[{"id":"spoof","at":1,"reason":"Bad","questions":[{"id":"q1","text":"X"}]}]}}
+    """
+    feed.emit(.attention(.commodoreState(commodoreId: "c1", change: "asks", data: Data(spoofedJSON.utf8))), to: "c1")
+    XCTAssertEqual(store.openAsksByCommodore["c1"]?.map(\.id), ["ask-live"])
+
+    store.teardown()
+  }
+
+  func testDecisionPacketAutoAdvanceResumeWrapGuardAndSubmittingLock() async throws {
+    let stepA = ObjectiveTriageStep.objective(ObjectiveItem(
+      id: "o-a", commodoreId: "c1", title: "First",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true, dueDate: "2026-12-18",
+      personHolds: [ObjectivePersonHold(target: "review", requestId: nil, reason: "Review A", at: 1, settled: nil)]
+    ))
+    let stepB = ObjectiveTriageStep.objective(ObjectiveItem(
+      id: "o-b", commodoreId: "c1", title: "Second",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true
+    ))
+    let stepC = ObjectiveTriageStep.objective(ObjectiveItem(
+      id: "o-c", commodoreId: "c1", title: "Third",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      awaitingReview: true
+    ))
+
+    // Verify default transition guard is at least 500ms.
+    XCTAssertGreaterThanOrEqual(ObjectiveDecisionPacketState.defaultTransitionGuardNanoseconds, 500_000_000)
+
+    // Use a fast guard (40ms) to deterministically assert lock-on-transition and automatic release.
+    let packet = ObjectiveDecisionPacketState(
+      transitionGuardNanoseconds: 40_000_000,
+      advancedNoticeNanoseconds: 500_000_000
+    )
+
+    packet.start(steps: [stepA, stepB, stepC], focusStepKey: stepB.key, filterSignature: "f1")
+    XCTAssertEqual(packet.activeStepKey, stepB.key)
+    XCTAssertTrue(packet.isTransitionGuardActive)
+    await Self.waitUntil { !packet.isTransitionGuardActive }
+
+    // While submitting, sync MUST NOT auto-advance even if the snapshot drops the current item.
+    packet.isSubmitting = true
+    packet.sync(steps: [stepA, stepC], filterSignature: "f1")
+    XCTAssertEqual(packet.activeStepKey, stepB.key)
+    XCTAssertEqual(packet.resolvedCount, 0)
+
+    // Once submission finishes, sync advances to the surviving item at the same index (`stepC`) and re-arms guard.
+    packet.isSubmitting = false
+    packet.sync(steps: [stepA, stepC], filterSignature: "f1")
+    XCTAssertEqual(packet.activeStepKey, stepC.key)
+    XCTAssertEqual(packet.resolvedCount, 1)
+    XCTAssertTrue(packet.advancedNotice)
+    XCTAssertTrue(packet.isTransitionGuardActive)
+    await Self.waitUntil { !packet.isTransitionGuardActive }
+
+    // When the last item (`stepC`) is resolved/disappears remotely, wrap around to index 0 (`stepA`).
+    packet.sync(steps: [stepA], filterSignature: "f1")
+    XCTAssertEqual(packet.activeStepKey, stepA.key)
+    XCTAssertEqual(packet.resolvedCount, 2)
+    XCTAssertTrue(packet.isTransitionGuardActive)
+    await Self.waitUntil { !packet.isTransitionGuardActive }
+
+    // Filter switch removing the active item reconciles WITHOUT incrementing resolvedCount or showing advancedNotice.
+    packet.sync(steps: [stepB], filterSignature: "f2")
+    XCTAssertEqual(packet.activeStepKey, stepB.key)
+    XCTAssertEqual(packet.resolvedCount, 2)
+    XCTAssertFalse(packet.advancedNotice)
+
+    // Already-resolved error classification distinguishes 404/unknown_* from objective_busy/transient failures.
+    XCTAssertTrue(ObjectiveTriageQueue.isAlreadyResolvedError(.serverCode("unknown_proposal")))
+    XCTAssertTrue(ObjectiveTriageQueue.isAlreadyResolvedError(.serverCode("objective_done")))
+    XCTAssertTrue(ObjectiveTriageQueue.isAlreadyResolvedError(.load(.httpStatus(404))))
+    XCTAssertFalse(ObjectiveTriageQueue.isAlreadyResolvedError(.serverCode("objective_busy")))
+    XCTAssertFalse(ObjectiveTriageQueue.isAlreadyResolvedError(.serverCode("followup_changed")))
+    XCTAssertFalse(ObjectiveTriageQueue.isAlreadyResolvedError(.load(.client(.unreachable))))
+
+    // Stale skip advances quietly to nil when the final item is skipped.
+    packet.skipStaleStep(in: [stepB], filterSignature: "f2")
+    XCTAssertNil(packet.activeStepKey)
+    XCTAssertEqual(packet.resolvedCount, 3)
+
+    // Direct resumeReviewKey wrap-around verification.
+    XCTAssertEqual(
+      ObjectiveTriageQueue.resumeReviewKey(keys: ["k0", "k1", "k2"], index: 2, available: ["k0", "k1"]),
+      "k0"
+    )
+    XCTAssertNil(ObjectiveTriageQueue.resumeReviewKey(keys: ["k0", "k1"], index: 0, available: []))
+  }
+
+  // MARK: - 15. B-22 Followups/Origin, B-20 Annotations/Source/Links & Detail Folding
+
+  func testFollowupEvidenceOriginCriterionSourceLinksAndDetailFolding() throws {
+    let json = """
+    {
+      "objectives": [
+        {
+          "id": "obj-child",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Child follow-up",
+          "createdAt": 1000,
+          "commenced": true,
+          "planning": false,
+          "note": "Brief body",
+          "commander": { "sessionName": "cmd", "started": true },
+          "done": null,
+          "awaitingHandoff": false,
+          "awaitingReview": true,
+          "handoff": null,
+          "today": false,
+          "origin": {
+            "objectiveId": "obj-parent",
+            "title": "Parent objective",
+            "candidateId": "cand-0",
+            "userImpact": "Users keep draft state across retries"
+          },
+          "criteria": [
+            { "id": "cr-add", "text": "Verify https://example.com/spec passes", "by": "commander" },
+            { "id": "cr-rev", "text": "Keep retry batch id", "by": "commander", "met": "Checked in test" }
+          ],
+          "criteriaProposals": [
+            {
+              "id": "p1",
+              "kind": "add",
+              "text": "New check",
+              "reason": "Needed for safety",
+              "annotation": "Keep threshold strict",
+              "annotationBy": "human"
+            }
+          ],
+          "actions": [
+            {
+              "id": "act-1",
+              "at": 1100,
+              "by": { "kind": "commodore", "commodoreId": "c1" },
+              "kind": "criteria-approved",
+              "proposal": { "id": "old-p1", "kind": "add", "text": "Verify https://example.com/spec passes" }
+            },
+            {
+              "id": "act-2",
+              "at": 1200,
+              "by": "human",
+              "kind": "criteria-approved",
+              "proposal": { "id": "old-p2", "kind": "revise", "target": "cr-rev", "text": "Keep retry batch id" }
+            }
+          ],
+          "personHolds": [
+            { "target": "criteria", "reason": "Threshold is human call", "at": 1300, "settled": null },
+            { "target": "review", "reason": "Verify user impact", "at": 1350, "settled": null },
+            { "target": "followup", "reason": "Pick next priority", "at": 1400, "settled": null }
+          ],
+          "followups": [
+            {
+              "id": "f1",
+              "state": "open",
+              "title": "Harden upload resume",
+              "summary": "Keep chunk offset",
+              "rev": 2,
+              "userImpact": "No lost uploads on reconnect",
+              "brief": "Preserve chunk cursor across reconnects.",
+              "evidence": [
+                { "kind": "file", "path": "src/upload.swift", "line": 42, "note": "Retry loop" },
+                { "kind": "command", "text": "xcodebuild test", "note": "Repro command" },
+                { "kind": "file", "path": "/etc/passwd", "note": "Unsafe absolute" },
+                { "kind": "file", "path": "../escape.txt", "note": "Unsafe traversal" },
+                { "kind": "artifact", "path": "~/home.log", "note": "Unsafe home" }
+              ]
+            },
+            {
+              "id": "f2",
+              "state": "discarded",
+              "title": "Old idea",
+              "summary": "Dropped",
+              "userImpact": "Should be stripped",
+              "brief": "Should be stripped",
+              "evidence": [{ "kind": "command", "text": "echo hi" }]
+            }
+          ],
+          "followupBatches": [
+            {
+              "id": "b-old",
+              "at": 100,
+              "items": [{ "candidateId": "c-old", "title": "Older", "state": "created", "objectiveId": "obj-next-1" }]
+            },
+            {
+              "id": "b-new",
+              "at": 200,
+              "items": [{ "candidateId": "c-new", "title": "Newer", "state": "failed", "error": "request_timeout" }]
+            }
+          ],
+          "members": [],
+          "missions": [],
+          "decisions": [],
+          "results": [],
+          "removed": null
+        }
+      ],
+      "launch": { "available": true }
+    }
+    """
+
+    let decoded = try ObjectiveStateTransport.decode(ConsoleJSONResponse(status: 200, body: Data(json.utf8)))
+    let item = try XCTUnwrap(decoded.objectives.first)
+
+    // B-22: origin + sanitized follow-up evidence + stripped discarded details.
+    XCTAssertEqual(item.origin?.objectiveId, "obj-parent")
+    XCTAssertEqual(item.origin?.trimmedTitle, "Parent objective")
+    XCTAssertEqual(item.origin?.trimmedUserImpact, "Users keep draft state across retries")
+
+    let openFollowup = try XCTUnwrap(item.followups.first { $0.id == "f1" })
+    XCTAssertEqual(openFollowup.evidence.count, 2)
+    XCTAssertEqual(openFollowup.evidence[0].displayCode, "src/upload.swift:42")
+    XCTAssertEqual(openFollowup.evidence[1].displayCode, "xcodebuild test")
+
+    let discardedFollowup = try XCTUnwrap(item.followups.first { $0.id == "f2" })
+    XCTAssertNil(discardedFollowup.trimmedBrief)
+    XCTAssertNil(discardedFollowup.trimmedUserImpact)
+    XCTAssertTrue(discardedFollowup.evidence.isEmpty)
+
+    // B-22: order-independent batch key for idempotent retry on multi-select.
+    let target = ObjectiveTargetKey(commodoreId: "c1", objectiveId: "obj-child")
+    let key1 = ObjectiveCompleteConfirmationSheet.batchKey(
+      target: target,
+      selections: [ObjectiveFollowupSelection(id: "f2", rev: 1), ObjectiveFollowupSelection(id: "f1", rev: 2)]
+    )
+    let key2 = ObjectiveCompleteConfirmationSheet.batchKey(
+      target: target,
+      selections: [ObjectiveFollowupSelection(id: "f1", rev: 2), ObjectiveFollowupSelection(id: "f2", rev: 1)]
+    )
+    XCTAssertEqual(key1, key2)
+
+    // B-20: criterion proposal annotation decoding + 300-char cap + empty-string delete payload.
+    XCTAssertEqual(item.criteriaProposals.first?.trimmedAnnotation, "Keep threshold strict")
+    let longAnnotation = String(repeating: "a", count: 350)
+    let cappedReq = ObjectiveCriterionAnnotateRequest(
+      objectiveId: "obj-child",
+      proposalId: "p1",
+      annotation: longAnnotation,
+      language: "ko"
+    )
+    XCTAssertEqual(cappedReq.annotation.count, 300)
+    let deleteReq = ObjectiveCriterionAnnotateRequest(
+      objectiveId: "obj-child",
+      proposalId: "p1",
+      annotation: "   ",
+      language: "en"
+    )
+    XCTAssertEqual(deleteReq.annotation, "")
+
+    // B-20: criterion source & approver attribution + livePersonHoldEntries preserving every target's reason.
+    let koStrings = ObjectiveStrings(isKorean: true)
+    let enStrings = ObjectiveStrings(isKorean: false)
+    let crAdd = item.criteria[0]
+    let crRev = item.criteria[1]
+    XCTAssertEqual(
+      koStrings.criterionSourceLabel(by: crAdd.by, approver: item.criterionApprover(for: crAdd)),
+      "지휘관 제안 · 사령관이 승인함"
+    )
+    XCTAssertEqual(
+      enStrings.criterionSourceLabel(by: crAdd.by, approver: item.criterionApprover(for: crAdd)),
+      "Proposed by Commander · Approved by Commodore"
+    )
+    XCTAssertEqual(
+      koStrings.criterionSourceLabel(by: crRev.by, approver: item.criterionApprover(for: crRev)),
+      "지휘관 제안"
+    )
+    XCTAssertEqual(item.livePersonHoldEntries.map(\.target), ["criteria", "review", "followup"])
+    XCTAssertEqual(item.livePersonHoldEntries.map(\.reason), [
+      "Threshold is human call",
+      "Verify user impact",
+      "Pick next priority",
+    ])
+
+    // B-20: safe external linkification rejects paired console origin and non-http schemes.
+    let linked = ObjectiveLinkText.attributed(
+      "Docs https://example.com/spec and console https://console.local:47470/secret",
+      pairedConsoleOrigin: "https://console.local:47470"
+    )
+    let extractedLinks = linked.runs.compactMap(\.link).map(\.absoluteString)
+    XCTAssertEqual(extractedLinks, ["https://example.com/spec"])
+
+    // Detail folding defaults match command-board-detail-fold.ts + auto-expand on criteria proposals/holds.
+    let freshObj = ObjectiveItem(id: "o1", commodoreId: "c1", title: "Fresh")
+    let activeObj = ObjectiveItem(id: "o2", commodoreId: "c1", title: "Active", commenced: true, commander: ObjectiveCommanderInfo(started: true))
+    let activeWithProposal = ObjectiveItem(
+      id: "o3", commodoreId: "c1", title: "Active + Proposal",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      criteriaProposals: [ObjectiveCriterionProposal(id: "p1", kind: "add", text: "Check")]
+    )
+    let doneObj = ObjectiveItem(id: "o4", commodoreId: "c1", title: "Done", commenced: true, commander: ObjectiveCommanderInfo(started: true), done: ObjectiveCompletion(at: 10))
+
+    var fold = ObjectiveDetailFoldState()
+    XCTAssertTrue(fold.isOpen(.brief, for: freshObj))
+    XCTAssertFalse(fold.isOpen(.evidence, for: freshObj))
+    XCTAssertFalse(fold.isOpen(.brief, for: activeObj))
+    XCTAssertFalse(fold.isOpen(.criteria, for: activeObj))
+    XCTAssertTrue(fold.isOpen(.missions, for: activeObj))
+    XCTAssertTrue(fold.isOpen(.criteria, for: activeWithProposal))
+    XCTAssertFalse(fold.isOpen(.missions, for: doneObj))
+    XCTAssertTrue(fold.isOpen(.evidence, for: doneObj))
+
+    // Toggling back to default clears the override so column transitions keep following defaults.
+    fold.toggle(.brief, for: activeObj)
+    XCTAssertTrue(fold.isOpen(.brief, for: activeObj))
+    XCTAssertEqual(fold.overrides[.brief], true)
+    fold.toggle(.brief, for: activeObj)
+    XCTAssertNil(fold.overrides[.brief])
+  }
+
+  // MARK: - 16. B-19 Mission States & B-18 Member Roster / Launch Wire Contracts
+
+  func testMissionStatesParityAndMemberRosterLaunchContracts() throws {
+    let m1Done = ObjectiveMission(id: "ms1", title: "Setup", text: "Done", done: true)
+    let m2ReadyFirst = ObjectiveMission(id: "ms2", title: "Implement", text: "First ready for worker", done: false, prerequisites: ["ms1"], member: "mem-1")
+    let m3ReadySecond = ObjectiveMission(id: "ms3", title: "Polish", text: "Second ready for same worker", done: false, prerequisites: ["ms1"], member: "mem-1")
+    let m4Blocked = ObjectiveMission(id: "ms4", title: "Ship", text: "Waiting on ms2", done: false, prerequisites: ["ms2"], member: "mem-1")
+    let m5Unplaced = ObjectiveMission(id: "ms5", title: "Unplaced", text: "No prereqs yet", done: false, member: "mem-1", unplaced: true)
+    let m6FailedOwner = ObjectiveMission(id: "ms6", title: "Audit", text: "Ready but owner failed", done: false, prerequisites: ["ms1"], member: "mem-fail")
+
+    let worker = ObjectiveMember(id: "mem-1", role: "Worker", sessionName: "s-1", model: "opus", effort: "high")
+    let failedWorker = ObjectiveMember(
+      id: "mem-fail",
+      role: "Auditor",
+      sessionName: "s-2",
+      outcome: "failed",
+      failure: ObjectiveMemberFailure(error: "turn_error", errorDetails: "OOM", consecutiveFailures: 2),
+      noReportTool: true
+    )
+
+    let obj = ObjectiveItem(
+      id: "obj-1",
+      commodoreId: "c1",
+      title: "Parity test",
+      commenced: true,
+      commander: ObjectiveCommanderInfo(sessionName: "cmd", model: "opus", effort: "high", started: true),
+      members: [worker, failedWorker],
+      missions: [m1Done, m2ReadyFirst, m3ReadySecond, m4Blocked, m5Unplaced, m6FailedOwner]
+    )
+
+    // 1) `resolveDockStates`: only the FIRST ready mission for a running/background owner gets `.running`,
+    //    second ready mission stays `.ready`, blocked stays `.blocked`, unplaced stays `.unplaced`,
+    //    and a ready mission whose owner has `outcome == "failed"` promotes to `.error`.
+    let states = ObjectiveMissionStates.resolveDockStates(for: obj) { ownerId in
+      if ownerId == "mem-1" { return "background" }
+      return "idle"
+    }
+    XCTAssertEqual(states["ms1"], .done)
+    XCTAssertEqual(states["ms2"], .running)
+    XCTAssertEqual(states["ms3"], .ready)
+    XCTAssertEqual(states["ms4"], .blocked)
+    XCTAssertEqual(states["ms5"], .unplaced)
+    XCTAssertEqual(states["ms6"], .error)
+
+    // Awaiting activity maps to `.awaiting` on the first ready mission only.
+    let awaitingStates = ObjectiveMissionStates.resolveDockStates(for: obj) { ownerId in
+      ownerId == "mem-1" ? "awaiting" : "idle"
+    }
+    XCTAssertEqual(awaitingStates["ms2"], .awaiting)
+    XCTAssertEqual(awaitingStates["ms3"], .ready)
+
+    // 2) `ObjectiveMemberPatchRequest` encodes explicit JSON `null` for `.clear` (routing / clear brief) and omits `.omit`.
+    let clearLaunchData = try JSONEncoder().encode(
+      ObjectiveMemberPatchRequest(objectiveId: "obj-1", memberId: "mem-1", launch: .clear, language: "ko")
+    )
+    let clearLaunchObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: clearLaunchData) as? [String: Any])
+    let clearPatch = try XCTUnwrap(clearLaunchObj["patch"] as? [String: Any])
+    XCTAssertTrue(clearPatch["launch"] is NSNull)
+    XCTAssertNil(clearPatch["role"])
+    XCTAssertNil(clearPatch["brief"])
+
+    let setLaunchData = try JSONEncoder().encode(
+      ObjectiveMemberPatchRequest(
+        objectiveId: "obj-1",
+        memberId: "mem-1",
+        brief: .clear,
+        launch: .set(ObjectiveMemberLaunch(model: "sonnet", effort: "medium")),
+        language: "en"
+      )
+    )
+    let setLaunchObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: setLaunchData) as? [String: Any])
+    let setPatch = try XCTUnwrap(setLaunchObj["patch"] as? [String: Any])
+    XCTAssertTrue(setPatch["brief"] is NSNull)
+    let launchDict = try XCTUnwrap(setPatch["launch"] as? [String: Any])
+    XCTAssertEqual(launchDict["mode"] as? String, "model")
+    XCTAssertEqual(launchDict["model"] as? String, "sonnet")
+    XCTAssertEqual(launchDict["effort"] as? String, "medium")
+
+    // 3) Launch model roster parsing & display label formatting.
+    let rosterJSON = """
+    {
+      "roster": [
+        {
+          "id": "anthropic",
+          "label": "Claude",
+          "rows": [
+            {
+              "id": "claude-opus",
+              "label": "Opus",
+              "launch": { "model": "opus", "effort": "high" },
+              "chips": [
+                { "id": "low", "label": "LOW", "launch": { "effort": "low" } },
+                { "id": "high", "label": "HIGH", "launch": { "effort": "high" } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+    """
+    let roster = try ObjectiveLaunchRosterParser.parse(from: Data(rosterJSON.utf8))
+    XCTAssertEqual(roster.count, 1)
+    XCTAssertEqual(
+      ObjectiveLaunchRosterParser.displayLabel(
+        model: "claude-gateway--opus",
+        effort: "high",
+        roster: roster,
+        defaultModelLabel: "기본",
+        autoEffortLabel: "자동"
+      ),
+      "Opus · HIGH"
+    )
+    XCTAssertEqual(
+      ObjectiveLaunchRosterParser.displayLabel(
+        model: nil,
+        effort: nil,
+        roster: roster,
+        defaultModelLabel: "기본",
+        autoEffortLabel: "자동"
+      ),
+      "기본 · 자동"
+    )
+
+    // 4) Member diagnostics & next switch failure cause decoding.
+    let memberJSON = """
+    {
+      "objectives": [
+        {
+          "id": "obj-diag",
+          "commodoreId": "c1",
+          "title": "Diag",
+          "commander": {
+            "sessionName": "cmd",
+            "model": "opus",
+            "effort": "high",
+            "started": true,
+            "next": {
+              "model": "sonnet",
+              "effort": "medium",
+              "failed": "coordinates_apply_failed",
+              "cause": { "message": "context window exceeded", "errorClass": "control_request_failed", "exitCode": 1 }
+            }
+          },
+          "members": [
+            {
+              "id": "m-err",
+              "role": "Verifier",
+              "brief": "Check edge cases",
+              "sessionName": "s-err",
+              "model": "opus",
+              "effort": "high",
+              "outcome": "failed",
+              "launch": { "mode": "model", "model": "opus", "effort": "high" },
+              "failure": {
+                "error": "rate_limit",
+                "error_details": "429 too many requests",
+                "last_assistant_message": "Retrying...",
+                "consecutiveFailures": 3
+              },
+              "noReportTool": true
+            }
+          ]
+        }
+      ]
+    }
+    """
+    let diagDecoded = try ObjectiveStateTransport.decode(ConsoleJSONResponse(status: 200, body: Data(memberJSON.utf8)))
+    let diagObj = try XCTUnwrap(diagDecoded.objectives.first)
+    XCTAssertEqual(diagObj.commander.next?.isFailed, true)
+    XCTAssertEqual(diagObj.commander.next?.cause?.message, "context window exceeded")
+    XCTAssertEqual(diagObj.commander.next?.cause?.metadataSummary, "control_request_failed · exit 1")
+    let diagMember = try XCTUnwrap(diagObj.members.first)
+    XCTAssertTrue(diagMember.hasDiagnosticWarning)
+    XCTAssertEqual(diagMember.failure?.consecutiveFailures, 3)
+    XCTAssertTrue(diagMember.failure?.rawDiagnosticText.contains("429 too many requests") == true)
+    XCTAssertEqual(diagMember.noReportTool, true)
+  }
+
+  // MARK: - 17. Due Date Patch, Retro Refs Resolution, PR Meta & Archived Finished Fail-Closed (Stage 4)
+
+  func testStage4DueDatePatchRetroRefsAndArchivedFinishedFailClosed() async throws {
+    // 0) ObjectiveRecordCreateRequest includes session.harness = "claude-code" without model/account overrides.
+    let createReq = ObjectiveRecordCreateRequest(
+      commodoreId: "c1",
+      theaterId: "t1",
+      title: "Launch ready",
+      language: "ko"
+    )
+    let createData = try JSONEncoder().encode(createReq)
+    let createObj = try XCTUnwrap(JSONSerialization.jsonObject(with: createData) as? [String: Any])
+    XCTAssertEqual(createObj["dormantBorn"] as? Bool, true)
+    XCTAssertEqual(createObj["objectiveLanguage"] as? String, "ko")
+    let createSession = try XCTUnwrap(createObj["session"] as? [String: Any])
+    XCTAssertEqual(createSession["harness"] as? String, "claude-code")
+    XCTAssertEqual(createSession.keys.sorted(), ["harness"])
+
+    // 1) ObjectivePatchPayload encodes dueDate as explicit null on .clear, string on .set, omitted on .omit.
+    let clearData = try JSONEncoder().encode(ObjectivePatchPayload(dueDate: .clear))
+    let clearObj = try XCTUnwrap(JSONSerialization.jsonObject(with: clearData) as? [String: Any])
+    XCTAssertTrue(clearObj.keys.contains("dueDate"))
+    XCTAssertTrue(clearObj["dueDate"] is NSNull)
+
+    let setData = try JSONEncoder().encode(ObjectivePatchPayload(dueDate: .set("2026-12-31")))
+    let setObj = try XCTUnwrap(JSONSerialization.jsonObject(with: setData) as? [String: Any])
+    XCTAssertEqual(setObj["dueDate"] as? String, "2026-12-31")
+
+    let omitData = try JSONEncoder().encode(ObjectivePatchPayload(title: "Keep due"))
+    let omitObj = try XCTUnwrap(JSONSerialization.jsonObject(with: omitData) as? [String: Any])
+    XCTAssertFalse(omitObj.keys.contains("dueDate"))
+
+    // 2) Decoding attachments, retrospectiveRefs, extensions, handoff.by, and PR observation error/stale/mission link.
+    let wireJSON = """
+    {
+      "objectives": [
+        {
+          "id": "obj-cur",
+          "commodoreId": "c1",
+          "theaterId": "t1",
+          "title": "Current Objective",
+          "commenced": false,
+          "note": "## Scope\\n- Item A",
+          "attachments": [
+            { "id": "att-1", "n": 1, "name": "wire.png", "type": "image/png", "bytes": 4096, "width": 800, "height": 600, "at": 100 }
+          ],
+          "retrospectiveRefs": [
+            { "sourceObjectiveId": "obj-src", "handoffAt": 1000, "index": 0 },
+            { "sourceObjectiveId": "obj-src", "handoffAt": 2000, "index": 0 },
+            { "sourceObjectiveId": "obj-src", "handoffAt": 2000, "index": 9 }
+          ],
+          "missions": [
+            { "id": "m1", "title": "First done", "text": "body", "done": true },
+            { "id": "m2", "title": "Second done", "text": "body", "done": true }
+          ],
+          "results": [
+            {
+              "id": "r-pr",
+              "kind": "pr",
+              "sourceMissionId": "m2",
+              "url": "https://github.com/org/repo/pull/42",
+              "owner": "org",
+              "repo": "repo",
+              "number": 42,
+              "observation": {
+                "state": "error",
+                "checkedAt": 500,
+                "stale": true,
+                "error": { "code": "rate_limited" },
+                "lastSuccess": { "state": "open", "checkedAt": 400 }
+              }
+            }
+          ],
+          "handoff": { "at": 3000, "by": "human" }
+        },
+        {
+          "id": "obj-src",
+          "commodoreId": "c1",
+          "title": "Source Objective",
+          "archived": true,
+          "done": { "at": 2500 },
+          "handoff": {
+            "at": 2000,
+            "by": "commander",
+            "retrospective": {
+              "wentWell": [],
+              "fellShort": [
+                { "point": "Missed empty state", "ifOnly": "Check zero items first" }
+              ]
+            }
+          },
+          "extensions": [
+            {
+              "n": 1,
+              "at": 1500,
+              "previousHandoff": {
+                "at": 1000,
+                "retrospective": {
+                  "wentWell": [],
+                  "fellShort": [
+                    { "point": "Late verification", "ifOnly": "Run simulator earlier" }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+    """
+    let decoded = try ObjectiveStateTransport.decode(ConsoleJSONResponse(status: 200, body: Data(wireJSON.utf8)))
+    let current = try XCTUnwrap(decoded.objectives.first { $0.id == "obj-cur" })
+    let source = try XCTUnwrap(decoded.objectives.first { $0.id == "obj-src" })
+
+    XCTAssertEqual(current.attachments.count, 1)
+    XCTAssertEqual(current.attachments.first?.n, 1)
+    XCTAssertEqual(current.latestCompletedMissionTitle, "Second done")
+    XCTAssertTrue(current.shouldShowRetroRefsBadge)
+    XCTAssertEqual(current.missionNumber(for: "m2"), 2)
+    XCTAssertEqual(current.handoff?.isByCommander, false)
+    XCTAssertEqual(current.results.first?.observation?.stale, true)
+    XCTAssertEqual(current.results.first?.observation?.errorCode, "rate_limited")
+    XCTAssertEqual(current.results.first?.observation?.lastSuccess?.state, "open")
+    XCTAssertTrue(ObjectiveDetailFoldState.defaultOpen(for: .retroRefs, objective: current))
+
+    // 3) Retro refs resolution across current handoff & extensions.previousHandoff + missing index accounting.
+    let groups = ObjectiveRetroRefsResolver.groupBySource(current.retrospectiveRefs)
+    XCTAssertEqual(groups.count, 1)
+    XCTAssertTrue(ObjectiveRetroRefsResolver.isValidSource(source, for: current))
+    XCTAssertFalse(ObjectiveRetroRefsResolver.isValidSource(current, for: current))
+    let resolved = ObjectiveRetroRefsResolver.resolveSourcePairs(source: source, refs: groups[0].refs)
+    XCTAssertEqual(resolved.pairs.map(\.point), ["Late verification", "Missed empty state"])
+    XCTAssertEqual(resolved.missingCount, 1)
+
+    // 4) Archived completed objectives load, filter active/foreign rows, and clear fail-closed on gap.
+    let c1 = Self.makeCommodore(id: "c1", label: "Alpha")
+    let scope = Self.makeScope(sessionKey: "s-finished", commodores: [c1])
+    let activeDone = ObjectiveItem(
+      id: "o-active-done", commodoreId: "c1", title: "Active Done",
+      commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      done: ObjectiveCompletion(at: 100)
+    )
+    let archivedDone = ObjectiveItem(
+      id: "o-arch-done", commodoreId: "c1", title: "Archived Done",
+      archived: true, commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      done: ObjectiveCompletion(at: 200)
+    )
+    let foreignDone = ObjectiveItem(
+      id: "o-foreign-done", commodoreId: "c2", title: "Foreign Done",
+      archived: true, commenced: true, commander: ObjectiveCommanderInfo(started: true),
+      done: ObjectiveCompletion(at: 300)
+    )
+
+    let fixture = ObjectiveFetchFixture()
+    fixture.setBoard("c1", [activeDone])
+    let feed = FakeObjectiveFeed(isReady: true)
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), coalesceDelayNanoseconds: 0)
+    store.rebind(
+      scope: scope,
+      fetcher: fixture.makeFetcher(),
+      eventFeed: feed.asEventFeed(),
+      finishedFetcher: { _, _ in [activeDone, archivedDone, foreignDone] }
+    )
+    await Self.waitUntil { store.phase == .loaded }
+
+    store.loadFinishedObjectives(commodoreId: "c1")
+    await Self.waitUntil { store.archivedFinishedObjectives(for: "c1").map(\.id) == ["o-arch-done"] }
+    XCTAssertEqual(store.archivedFinishedObjectives(for: "c1").map(\.id), ["o-arch-done"])
+
+    feed.broadcast(.gap)
+    await Self.waitUntil { store.phase == .reconnecting }
+    XCTAssertTrue(store.archivedFinishedObjectives(for: "c1").isEmpty)
+    XCTAssertTrue(store.finishedArchivedByCommodore.isEmpty)
+
+    store.teardown()
+  }
 }
 
 // MARK: - Concurrency-Safe Test Doubles

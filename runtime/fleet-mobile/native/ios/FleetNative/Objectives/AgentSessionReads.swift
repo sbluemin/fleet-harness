@@ -26,7 +26,21 @@ extension ConsoleSessionHandle {
 
 struct AgentSessionInfo: Decodable, Sendable {
   let sessionId: String
+  let status: String?
+  let modelActivity: String?
   let attentionPending: Bool?
+  let backgroundPending: Bool?
   private let chatActive: Bool?
   var isChatActive: Bool { chatActive == true }
+
+  /// Maps raw session observability fields to Console's `objectiveRecordState` vocabulary.
+  var resolvedActivity: String {
+    if status == "archived" { return "archived" }
+    if status == "dormant" || status == "ended" { return "ended" }
+    if attentionPending == true { return "awaiting" }
+    if modelActivity == "running" || modelActivity == "busy" || backgroundPending == true {
+      return "running"
+    }
+    return "idle"
+  }
 }

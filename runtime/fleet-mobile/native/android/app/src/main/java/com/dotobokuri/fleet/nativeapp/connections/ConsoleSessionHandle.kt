@@ -63,6 +63,8 @@ enum class ConsoleRoute(internal val path: String) {
   TASK_FORCE_POST("/api/v1/taskforce/post"),
   EVENTS_TICKET("/api/v1/events/ticket"),
   OBJECTIVES_STATE("/api/v1/objectives/state"),
+  OBJECTIVES_FINISHED("/api/v1/objectives/finished"),
+  OBJECTIVE_ATTACHMENT_REMOVE("/api/v1/objectives/attachment/remove"),
   COMMANDER_STOP("/api/v1/objectives/commander/stop"),
   APPROVALS_LIST("/api/v1/approvals/list"),
   APPROVALS_ANSWER("/api/v1/approvals/answer"),
@@ -92,6 +94,11 @@ enum class ConsoleRoute(internal val path: String) {
   OBJECTIVE_PATCH("/api/v1/objectives/objective/patch"),
   OBJECTIVE_PLAN_REQUEST("/api/v1/objectives/plan/request"),
   COMMANDER_START("/api/v1/objectives/commander/start"),
+  COMMANDER_NEXT_CANCEL("/api/v1/objectives/commander/next-cancel"),
+  MEMBER_ADD("/api/v1/objectives/member/add"),
+  MEMBER_PATCH("/api/v1/objectives/member/patch"),
+  MEMBER_REMOVE("/api/v1/objectives/member/remove"),
+  MEMBER_NEXT_CANCEL("/api/v1/objectives/member/next-cancel"),
   COMMANDER_STEER("/api/v1/objectives/commander/steer"),
   OBJECTIVE_COMPLETE("/api/v1/objectives/objective/complete"),
   OBJECTIVE_HAND_OFF("/api/v1/objectives/objective/hand-off"),
@@ -99,6 +106,7 @@ enum class ConsoleRoute(internal val path: String) {
   OBJECTIVE_ARCHIVE("/api/v1/objectives/objective/archive"),
   CRITERION_APPROVE("/api/v1/objectives/criterion/approve"),
   CRITERION_APPROVE_ALL("/api/v1/objectives/criterion/approve-all"),
+  CRITERION_ANNOTATE("/api/v1/objectives/criterion/annotate"),
   CRITERION_REJECT("/api/v1/objectives/criterion/reject"),
   PERSON_HOLD_RETURN("/api/v1/objectives/person-hold/return"),
   FOLLOWUP_ADOPT("/api/v1/objectives/followup/adopt"),
@@ -359,6 +367,11 @@ class ConsoleSessionHandle internal constructor(
     } finally {
       unregister()
     }
+  }
+
+  internal suspend fun uploadObjectiveImage(objectiveId: String, name: String, bytes: ByteArray): ConsoleJSONResponse {
+    val format = requireNotNull(AttachmentWire.sniffImageFormat(bytes))
+    return attachmentRequest(AttachmentEndpoint.ObjectiveUpload(objectiveId, name), body = bytes, contentType = format.mimeType)
   }
 
   override suspend fun uploadAttachment(bytes: ByteArray, mimeType: String): String {

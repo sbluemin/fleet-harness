@@ -1,0 +1,221 @@
+package com.dotobokuri.fleet.nativeapp.objectives
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
+
+internal sealed interface RosterEditor {
+  data class Details(val member: ObjectiveMemberItem?) : RosterEditor
+  data class Remove(val member: ObjectiveMemberItem) : RosterEditor
+  data class Model(
+    val id: String?,
+    val role: String,
+    val initial: ObjectiveLaunch?,
+    val activity: RosterActivity,
+  ) : RosterEditor
+}
+
+private fun RosterActivity.label(ko: Boolean, failed: Boolean, count: Int?): String = when {
+  this == RosterActivity.WORKING -> if (ko) "작업 중" else "Working"
+  this == RosterActivity.AWAITING -> if (ko) "입력 대기" else "Awaiting input"
+  failed -> if (ko) "실패" else "Failed"
+  this == RosterActivity.ARCHIVED -> if (ko) "보관됨" else "Archived"
+  this == RosterActivity.DORMANT -> if (ko) "휴면" else "Dormant"
+  this == RosterActivity.IDLE -> if (ko) "대기" else "Idle"
+  count != null -> if (ko) "임무 ${count}개" else "$count missions"
+  else -> if (ko) "시작 전" else "Not started"
+}
+
+@Composable
+internal fun ObjectiveRosterSection(
+  objective: ObjectiveItem,
+  sessions: Map<String, AgentSessionSnapshot>,
+  strings: ObjectivesStrings,
+  groups: List<ProfileModelGroup>,
+  editable: Boolean,
+  sending: Boolean,
+  onEdit: (RosterEditor) -> Unit,
+  onCancelNext: (String?) -> Unit,
+) {
+  val ko = strings.isKorean
+  val counts = objective.missions.groupingBy { it.memberId }.eachCount()
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    RosterRow(
+      role = strings.commanderRole,
+      member = null,
+      activity = sessions[objective.id].rosterActivity(objective.archived),
+      failed = objective.commanderFailed,
+      count = null,
+      model = objective.commanderModel?.let { ObjectiveLaunch(it, objective.commanderEffort) },
+      next = objective.commanderNext,
+      showModel = objective.commanderStarted || objective.hasSession || objective.commanderNext != null,
+      strings = strings, groups = groups, editable = editable, sending = sending, onEdit = onEdit, onCancelNext = onCancelNext,
+    )
+    objective.members.forEach { member ->
+      key(member.id) {
+        HorizontalDivider()
+        val session = sessions[member.id]?.takeIf { member.sessionName != null }
+        val activity = session.rosterActivity(objective.archived)
+        val current = if (activity == RosterActivity.CLOSED) member.launch
+          else member.model?.let { ObjectiveLaunch(it, member.effort) }
+        RosterRow(
+          member.role, member, activity, member.failed, counts[member.id] ?: 0, current,
+          member.next, true, strings, groups, editable, sending, onEdit, onCancelNext,
+        )
+      }
+    }
+    if (editable && objective.members.size < MAX_OBJECTIVE_MEMBERS) {
+      OutlinedButton(onClick = { onEdit(RosterEditor.Details(null)) }, enabled = !sending) {
+        Icon(Icons.Outlined.Add, contentDescription = null)
+        Text(if (ko) "구성원 추가" else "Add member")
+      }
+    }
+  }
+}
+
+@Composable
+private fun RosterRow(
+  role: String,
+  member: ObjectiveMemberItem?,
+  activity: RosterActivity,
+  failed: Boolean,
+  count: Int?,
+  model: ObjectiveLaunch?,
+  next: ObjectiveNextLaunch?,
+  showModel: Boolean,
+  strings: ObjectivesStrings,
+  groups: List<ProfileModelGroup>,
+  editable: Boolean,
+  sending: Boolean,
+  onEdit: (RosterEditor) -> Unit,
+  onCancelNext: (String?) -> Unit,
+) {
+  val ko = strings.isKorean
+  val colors = MaterialTheme.colorScheme
+  val active = activity == RosterActivity.WORKING || activity == RosterActivity.AWAITING
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Text(role, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+      Text(
+        activity.label(ko, failed, count), style = MaterialTheme.typography.labelMedium,
+        color = when {
+          active -> colors.primary
+          failed -> colors.error
+          else -> colors.onSurfaceVariant
+        },
+      )
+    }
+    member?.sessionName?.takeUnless { it == role }?.let {
+      Text(it, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+    }
+    member?.brief?.let { Text(objectiveLinks(it), style = MaterialTheme.typography.bodySmall) }
+    if (showModel) {
+      val label = model?.description(ko, groups) ?: when {
+        member != null && activity == RosterActivity.CLOSED -> if (ko) "라우팅" else "Routing"
+        else -> if (ko) "기본 모델" else "Default model"
+      }
+      if (editable) {
+        OutlinedButton(
+          enabled = !sending,
+          onClick = {
+            val selected = next?.takeIf { it.failed == null }?.selection ?: model
+            onEdit(RosterEditor.Model(member?.id, role, selected, activity))
+          },
+        ) { Text((if (ko) "모델 · " else "Model · ") + label) }
+      } else {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+      }
+    }
+    if (next != null) {
+      Surface(
+        Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+        color = if (next.failed != null) colors.errorContainer else colors.secondaryContainer,
+      ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          val title = when {
+            next.failed != null -> if (ko) "모델 전환 실패" else "Model switch failed"
+            else -> if (ko) "이번 턴 뒤 변경" else "After this turn"
+          }
+          Text("$title · ${next.selection.description(ko, groups)}", style = MaterialTheme.typography.labelLarge)
+          if (next.failed != null) {
+            Text(strings.describeServerErrorCode(next.failed), style = MaterialTheme.typography.bodySmall)
+            next.cause?.let { DiagnosticDetails(if (ko) "전환 실패 원문" else "Switch failure details", it) }
+          }
+          if (editable) TextButton(enabled = !sending, onClick = { onCancelNext(member?.id) }) {
+            Text(if (next.failed != null) strings.fileViewerCloseAria else if (ko) "예약 취소" else "Cancel switch")
+          }
+        }
+      }
+    }
+    member?.failure?.let { failure ->
+      val reason = when {
+        failure.apiError == "usage_limit_reached" -> if (ko) "공급자 한도 소진" else "Provider usage limit reached"
+        failure.error == "rate_limit" -> if (ko) "공급자 요청 제한" else "Provider rate limit"
+        else -> null
+      }
+      val title = if (ko) "연속 실패 ${failure.count}회" else "Consecutive failures · ${failure.count}"
+      Surface(Modifier.fillMaxWidth(), color = colors.errorContainer, shape = MaterialTheme.shapes.medium) {
+        Column(Modifier.padding(12.dp)) {
+          DiagnosticDetails(listOfNotNull(title, reason).joinToString(" · "), failure.details)
+        }
+      }
+    }
+    if (member?.noReportTool == true) {
+      Text(
+        if (ko) "보고할 수 없습니다. 이 세션에 역할별 message 도구가 없습니다."
+        else "This session cannot report because its role’s message tool is unavailable.",
+        style = MaterialTheme.typography.bodySmall, color = colors.error,
+      )
+    }
+    if (editable && member != null) {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(enabled = !sending, onClick = { onEdit(RosterEditor.Details(member)) }) {
+          Text(if (ko) "역할 · 브리프 편집" else "Edit role and brief")
+        }
+        TextButton(enabled = !sending, onClick = { onEdit(RosterEditor.Remove(member)) }) {
+          Text(if (ko) "삭제" else "Remove", color = colors.error)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DiagnosticDetails(title: String, raw: String) {
+  var expanded by rememberSaveable { mutableStateOf(false) }
+  Row(
+    modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = raw.isNotEmpty()) { expanded = !expanded }
+      .padding(vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    if (raw.isNotEmpty()) Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null)
+  }
+  if (expanded) Text(raw, style = MaterialTheme.typography.bodySmall)
+}

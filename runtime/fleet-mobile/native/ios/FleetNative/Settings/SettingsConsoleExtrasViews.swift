@@ -1382,6 +1382,12 @@ struct SettingsExperimentsDetailView: View {
   var body: some View {
     let capturedEpoch = displayStore.ownerEpoch
     VStack(alignment: .leading, spacing: 14) {
+      Text(strings.experimentsIntro)
+        .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+        .foregroundStyle(FleetPalette.secondary)
+        .padding(.horizontal, 6)
+        .fixedSize(horizontal: false, vertical: true)
+
       ExtrasCardGroup {
         VStack(alignment: .leading, spacing: 10) {
           HStack(alignment: .center, spacing: 12) {
@@ -1442,12 +1448,6 @@ struct SettingsExperimentsDetailView: View {
         }
         .padding(16)
       }
-
-      Text(strings.experimentsAdmiralFootnote)
-        .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
-        .foregroundStyle(FleetPalette.secondary)
-        .padding(.horizontal, 6)
-        .fixedSize(horizontal: false, vertical: true)
     }
     .task(id: displayStore.ownerEpoch) {
       await displayStore.loadIfNeeded()

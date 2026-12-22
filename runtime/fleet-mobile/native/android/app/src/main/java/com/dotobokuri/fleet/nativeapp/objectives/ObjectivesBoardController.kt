@@ -267,6 +267,18 @@ class ObjectivesBoardController(
   private var blockedReason: ObjectivesBlockReason? = null
   private var awaitingHubReady: Boolean = false
   private var validationCovered = false
+  // Talking to a commodore dismisses the board route. Keep only a one-shot, login-scoped return position.
+  private var reviewReturn: ReviewReturn? = null
+
+  internal fun rememberReview(sessionKey: String, position: ReviewReturn) = synchronized(lock) {
+    if (activeBinding?.sessionKey == sessionKey && !validationCovered && blockedReason == null) {
+      reviewReturn = position
+    }
+  }
+
+  internal fun takeReview(sessionKey: String): ReviewReturn? = synchronized(lock) {
+    if (activeBinding?.sessionKey != sessionKey) null else reviewReturn.also { reviewReturn = null }
+  }
 
   // The old search assembly may still hold this reference during a composition change.
   // Erase snapshots and invalidate outstanding reads before hiding the provider.
@@ -274,6 +286,7 @@ class ObjectivesBoardController(
     synchronized(lock) {
       val binding = activeBinding ?: return
       if (blockedReason != null || validationCovered) return
+      reviewReturn = null
       validationCovered = true
       cancelAllJobsLocked()
       pendingCoalescedCommodores.clear()
@@ -1170,6 +1183,7 @@ class ObjectivesBoardController(
     pendingCoalescedCommodores.clear()
     hubSubscriptions.values.forEach { it() }
     hubSubscriptions.clear()
+    reviewReturn = null
     blockedReason = reason
     _isMutating.value = false
     _state.value = ObjectivesBoardUiState.Blocked(
@@ -1179,6 +1193,7 @@ class ObjectivesBoardController(
   }
 
   private fun teardownLocked() {
+    reviewReturn = null
     validationCovered = false
     cancelAllJobsLocked()
     pendingCoalescedCommodores.clear()
@@ -1197,48 +1212,41 @@ class ObjectivesBoardController(
 
   // ── Objective Write Actions ─────────────────────────────────────────────
 
-  suspend fun createObjective(
+  /** Publish the record id before any subsequent request so a retry can't create another record. */
+  internal suspend fun createObjective(
     session: ConsoleSessionHandle,
-    commodoreId: String,
-    theaterId: String,
-    title: String,
-    note: String = "",
-    existingObjectiveId: String? = null,
-  ): ObjectiveSelectionKey {
-    val cleanCommodoreId = commodoreId.trim()
-    val cleanTheaterId = theaterId.trim()
-    val cleanTitle = title.trim()
-    if (cleanCommodoreId.isEmpty() || cleanTheaterId.isEmpty() || cleanTitle.isEmpty()) {
-      throw ObjectiveActionException(serverCode = "invalid_request")
-    }
+    draft: ObjectiveCreation,
+    saved: CreationProgress?,
+    onProgress: (CreationProgress) -> Unit,
+  ): List<String> {
+    val owner = draft.commodoreId
     val language = synchronized(lock) { activeLanguage }
-    val objectiveId = existingObjectiveId ?: run {
-      val createBody = ObjectivesResponseParser.buildCreateRecordBody(
-        commodoreId = cleanCommodoreId,
-        theaterId = cleanTheaterId,
-        title = cleanTitle,
-        language = language,
-      )
-      val createdRaw = performWrite(
-        session = session,
-        route = ConsoleRoute.OBJECTIVE_CREATE,
-        body = createBody,
-        commodoreId = cleanCommodoreId,
-        refreshAfter = false,
-      )
+    val current = saved ?: run {
+      val body = ObjectivesResponseParser.buildCreateRecordBody(owner, draft.theaterId, draft.title, language)
+      val response = performWrite(session, ConsoleRoute.OBJECTIVE_CREATE, body, owner, refreshAfter = false)
+      CreationProgress(ObjectivesResponseParser.parseCreatedRecordId(response), draft.title, null, null).also(onProgress)
+    }
+    val target = ObjectiveSelectionKey(owner, current.id)
+    if (draft.title != current.title || draft.note != current.note || draft.dueDate != current.dueDate) {
       try {
-        ObjectivesResponseParser.parseCreatedRecordId(createdRaw)
-      } catch (e: FleetException) {
-        throw ObjectiveActionException(cause = e)
+        patchObjective(
+          session, target,
+          title = draft.title.takeIf { it != current.title },
+          note = draft.note.takeIf { it != current.note },
+          dueDate = DueDateChange(draft.dueDate).takeIf { draft.dueDate != current.dueDate },
+        )
+        onProgress(CreationProgress(current.id, draft.title, draft.note, draft.dueDate))
+      } catch (e: ObjectiveActionException) {
+        refresh()
+        throw e
       }
     }
-    val target = ObjectiveSelectionKey(cleanCommodoreId, objectiveId)
-    try {
-      patchObjective(session, target, title = existingObjectiveId?.let { cleanTitle }, note = note.trim())
-    } catch (error: ObjectiveActionException) {
-      throw PartialObjectiveCreate(objectiveId, error)
+    when (draft.mode) {
+      ObjectiveStartMode.REGISTER -> Unit
+      ObjectiveStartMode.PLAN -> requestPlan(session, target)
+      ObjectiveStartMode.START -> return commenceObjective(session, target)
     }
-    return target
+    return emptyList()
   }
 
   suspend fun patchObjective(
@@ -1247,6 +1255,7 @@ class ObjectivesBoardController(
     title: String? = null,
     note: String? = null,
     today: Boolean? = null,
+    dueDate: DueDateChange? = null,
   ) {
     val cleanTitle = title?.trim()
     if (cleanTitle != null && cleanTitle.isEmpty()) {
@@ -1259,6 +1268,7 @@ class ObjectivesBoardController(
       title = cleanTitle,
       note = note,
       today = today,
+      dueDate = dueDate,
     )
     performWrite(session, ConsoleRoute.OBJECTIVE_PATCH, body, target.commodoreId)
   }
@@ -1347,6 +1357,23 @@ class ObjectivesBoardController(
     performWrite(session, ConsoleRoute.OBJECTIVE_ARCHIVE, body, target.commodoreId)
   }
 
+  internal suspend fun changeRoster(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    change: RosterChange,
+  ) {
+    val language = synchronized(lock) {
+      val objective = (_state.value as? ObjectivesBoardUiState.Content)?.aggregate?.find(target)
+        ?: throw ObjectiveActionException(serverCode = "unknown_objective")
+      if (objective.archived || objective.isDone) throw ObjectiveActionException(serverCode = "objective_done")
+      if (change.memberId != null && objective.members.none { it.id == change.memberId }) {
+        throw ObjectiveActionException(serverCode = "unknown_member")
+      }
+      activeLanguage
+    }
+    performWrite(session, change.route, change.body(target.objectiveId, language), target.commodoreId)
+  }
+
   suspend fun approveCriterionProposal(
     session: ConsoleSessionHandle,
     target: ObjectiveSelectionKey,
@@ -1374,6 +1401,23 @@ class ObjectivesBoardController(
     val language = synchronized(lock) { activeLanguage }
     val body = ObjectivesResponseParser.buildProposalBody(target.objectiveId, proposalId, language)
     performWrite(session, ConsoleRoute.CRITERION_REJECT, body, target.commodoreId)
+  }
+
+  suspend fun annotateCriterionProposal(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    proposalId: String,
+    annotation: String,
+  ) {
+    val language = synchronized(lock) {
+      val current = (_state.value as? ObjectivesBoardUiState.Content)?.aggregate?.find(target)
+      if (current == null || current.archived || current.isDone || current.criteriaProposals.none { it.id == proposalId }) {
+        throw ObjectiveActionException(serverCode = "unknown_proposal")
+      }
+      activeLanguage
+    }
+    val body = ObjectivesResponseParser.buildAnnotationBody(target.objectiveId, proposalId, annotation, language)
+    performWrite(session, ConsoleRoute.CRITERION_ANNOTATE, body, target.commodoreId)
   }
 
   suspend fun returnPersonHold(
@@ -1433,12 +1477,52 @@ class ObjectivesBoardController(
     performWrite(session, ConsoleRoute.FOLLOWUP_RETRY, body, target.commodoreId)
   }
 
+  internal suspend fun uploadBriefImage(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    name: String,
+    bytes: ByteArray,
+  ) {
+    requireEditableBrief(target, adding = true)
+    require(bytes.size in 1..ObjectiveFilesContract.MAX_FILE_BYTES)
+    performMutation(session, target.commodoreId, true) {
+      session.uploadObjectiveImage(target.objectiveId, name, bytes)
+    }
+  }
+
+  internal suspend fun removeBriefImage(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    attachmentId: String,
+  ) {
+    val objective = requireEditableBrief(target, adding = false)
+    if (objective.attachments.none { it.id == attachmentId }) throw ObjectiveActionException("unknown_attachment")
+    val body = JSONObject().put("objectiveId", target.objectiveId).put("attachmentId", attachmentId)
+      .put("language", synchronized(lock) { activeLanguage }).toString().encodeToByteArray()
+    performWrite(session, ConsoleRoute.OBJECTIVE_ATTACHMENT_REMOVE, body, target.commodoreId)
+  }
+
+  private fun requireEditableBrief(target: ObjectiveSelectionKey, adding: Boolean): ObjectiveItem {
+    val item = (_state.value as? ObjectivesBoardUiState.Content)?.aggregate?.find(target)
+      ?: throw ObjectiveActionException("unknown_objective")
+    if (item.isDone || item.archived) throw ObjectiveActionException("objective_done")
+    if (adding && item.attachments.size >= MAX_BRIEF_IMAGES) throw ObjectiveActionException("too_many_attachments")
+    return item
+  }
+
   private suspend fun performWrite(
     session: ConsoleSessionHandle,
     route: ConsoleRoute,
     body: ByteArray,
     commodoreId: String,
     refreshAfter: Boolean = true,
+  ): ByteArray = performMutation(session, commodoreId, refreshAfter) { session.post(route, body) }
+
+  private suspend fun performMutation(
+    session: ConsoleSessionHandle,
+    commodoreId: String,
+    refreshAfter: Boolean,
+    send: suspend () -> ConsoleJSONResponse,
   ): ByteArray {
     val (expectedGen, binding) = synchronized(lock) {
       val currentBinding = activeBinding
@@ -1466,7 +1550,7 @@ class ObjectivesBoardController(
 
     try {
       val response = try {
-        session.post(route, body)
+        send()
       } catch (e: CancellationException) {
         throw e
       } catch (e: FleetException) {

@@ -101,7 +101,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
     switch route {
     // Base64 for a 4 MiB image or a JSON-escaped 1 MiB text file.
     case .chatFilePreview: return 6 * 1024 * 1024 + 1024
-    case .objectivesState, .objectiveGet, .transcript, .commodoreMemory, .taskForceRead,
+    case .objectivesState, .objectiveGet, .objectivesFinished, .transcript, .commodoreMemory, .taskForceRead,
          .admiralState, .admiralTranscript, .admiralTaskHistory:
       return maxLargeJSONBodyBytes
     default:
@@ -243,6 +243,42 @@ final class PinnedHTTPClient: @unchecked Sendable {
       body: nil,
       accept: route.acceptHeader,
       maxBodyBytes: route.maxBodyBytes,
+      timeoutSeconds: Self.attachmentTimeoutSeconds,
+      request: request
+    )
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
+  func uploadObjectiveAttachment(
+    endpoint: ConsoleEndpoint,
+    objectiveId: String,
+    name: String,
+    data: Data,
+    mimeType: String,
+    request: RequestLifetime
+  ) async throws -> ConsoleJSONResponse {
+    guard let safePath = ObjectiveFileRoute.attachmentAddPath(objectiveId: objectiveId, name: name),
+          safePath.hasPrefix("/api/v1/objectives/attachment/add?") else {
+      throw ConsoleClientError.invalidRequest
+    }
+    guard !data.isEmpty else { throw AttachmentValidationError.emptyData }
+    guard data.count <= Self.maxAttachmentBytes else {
+      throw AttachmentValidationError.byteBudgetExceeded(maxBytes: Self.maxAttachmentBytes)
+    }
+    guard let sniffed = AttachmentWire.sniffImageFormat(data) else {
+      throw AttachmentValidationError.unsupportedFormat
+    }
+    let contentType = Self.resolveAttachmentContentType(declared: mimeType, sniffed: sniffed)
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: "POST",
+      path: safePath,
+      includeOrigin: true,
+      body: data,
+      contentType: contentType,
+      accept: "application/json",
+      maxBodyBytes: Self.maxBodyBytes,
       timeoutSeconds: Self.attachmentTimeoutSeconds,
       request: request
     )

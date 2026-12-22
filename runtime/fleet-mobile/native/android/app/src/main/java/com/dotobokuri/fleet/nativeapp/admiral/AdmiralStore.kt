@@ -60,10 +60,6 @@ internal class AdmiralStore(
   var draft by mutableStateOf(TextFieldValue())
   var enabled by mutableStateOf<Boolean?>(null)
     private set
-  var saving by mutableStateOf(false)
-    private set
-  var settingError by mutableStateOf(false)
-    private set
   var state by mutableStateOf(AdmiralState())
     private set
   var feed by mutableStateOf(AdmiralFeed())
@@ -99,33 +95,13 @@ internal class AdmiralStore(
       } catch (e: CancellationException) {
         throw e
       } catch (_: Exception) {
-        if (start == settingsRevision) settingError = true
-      }
-    }
-  }
-
-  fun toggle(value: Boolean) {
-    if (saving || !session.isValid) return
-    saving = true
-    settingError = false
-    val start = ++settingsRevision
-    scope.launch {
-      try {
-        val result = session.setAdmiralEnabled(value).json().getJSONObject("state").getJSONObject("experiments")
-        if (start == settingsRevision) experiment(result.getBoolean("admiral"))
-      } catch (e: CancellationException) {
-        throw e
-      } catch (_: Exception) {
-        settingError = true
-      } finally {
-        saving = false
+        // Keep the last known Admiral state until the next settings refresh or socket reconnect.
       }
     }
   }
 
   fun experiment(value: Boolean, reconnect: Boolean = false) {
     settingsRevision++
-    settingError = false
     if (enabled == value && !reconnect) return
     enabled = value
     if (value) {

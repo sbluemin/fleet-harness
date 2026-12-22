@@ -1,8 +1,12 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import androidx.compose.runtime.saveable.SaverScope
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleTransport
+import com.dotobokuri.fleet.nativeapp.connections.RequestLifetime
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreRunPhase
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreStreamEvent
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
@@ -12,6 +16,9 @@ import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelChip
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
+import com.dotobokuri.fleet.nativeapp.profile.ProfileModelRow
 import com.dotobokuri.fleet.nativeapp.ui.FleetUiState
 import com.dotobokuri.fleet.nativeapp.ui.LoginScopedObjectivesBoardProvider
 import com.dotobokuri.fleet.nativeapp.ui.RosterValidation
@@ -218,6 +225,92 @@ class ObjectivesBrowserTest {
     assertEquals(ObjectiveBoardColumn.DONE, snapshot.findById("done-1")!!.boardColumn)
     assertNull(snapshot.findById("foreign-1"))
     assertNull(snapshot.findById("archived-1"))
+  }
+
+  @Test
+  fun avatarStripAndSheetShareOneOwnerSelectionWithoutResettingFilters() {
+    val base = BoardFilters(query = "draft", onlyDue = true)
+    val single = base.selectOwner("a")
+    assertEquals(setOf("a"), single.owners)
+    assertEquals(base, single.selectOwner("a"))
+    val both = single.toggleOwner("b")
+    assertEquals(setOf("a", "b"), both.owners)
+    assertEquals(single, both.selectOwner("a"))
+    assertEquals(single, both.toggleOwner("b"))
+    assertEquals(base, both.selectOwner(null))
+    assertEquals(base.selectOwner("b"), single.selectOwner("b"))
+  }
+
+  @Test
+  fun launchLabelsUseRosterIdsAndEffortLabelsThenReadableFallbacks() {
+    val row = ProfileModelRow(
+      "shortcut", "Display model", "claude-gateway--vendor--model", null,
+      listOf(ProfileModelChip("chip", "MED", "medium")), false, false,
+    )
+    val groups = listOf(ProfileModelGroup("group", "Models", listOf(row)))
+    fun label(id: String, effort: String? = "high") = ObjectiveLaunch(id, effort).description(true, groups)
+    assertEquals("Display model · MED", label("Vendor/Model", "MEDIUM"))
+    assertEquals("Display model · HIGH", label("CLAUDE-GATEWAY--SHORTCUT"))
+    assertEquals("Display model · 자동", label("shortcut", "auto"))
+    assertEquals("Opus · HIGH", label("opus[1m]"))
+    assertEquals("Opus · 자동", label("claude-gateway--provider/opus[1M]", null))
+    assertEquals("GPT5 GLM4 QWEN3 O3 Mini · LOW", label("host--gpt5_glm4-qwen3_o3-mini", "low"))
+    assertEquals("Default model · Auto", ObjectiveLaunch("default").description(false, emptyList()))
+    assertEquals("구상", ObjectivesStrings.forLocale(java.util.Locale.KOREAN).planAction)
+    assertEquals("구상 요청", ObjectivesStrings.forLocale(java.util.Locale.KOREAN).planDialogTitle)
+    assertEquals("Plan", ObjectivesStrings.forLocale(java.util.Locale.ENGLISH).planAction)
+    assertEquals("Request plan", ObjectivesStrings.forLocale(java.util.Locale.ENGLISH).planDialogTitle)
+  }
+
+  @Test
+  fun reviewInboxSharesFilterCountsAndResumesAfterConcurrentDecisions() {
+    val first = ObjectivesResponseParser.parseStateResponse(stateResponse(
+      objectiveJson("late").put("dueDate", "2026-04-01"),
+      objectiveJson("held", awaitingReview = true, personHoldTarget = "review"),
+      objectiveJson("review", awaitingReview = true).put("dueDate", "2026-04-04"),
+      objectiveJson("waiting"),
+      objectiveJson("done", doneAt = 99L).put("dueDate", "2026-04-01"),
+    ).body, "c1").objectives
+    val second = ObjectivesResponseParser.parseStateResponse(stateResponse(
+      objectiveJson("other", commodoreId = "c2", awaitingReview = true).put("dueDate", "2026-03-30"),
+    ).body, "c2").objectives
+    val asks = parseBoardAsks(
+      """
+        {"commodoreId":"c1","asks":{"objectives":{"hidden":{"title":"Archive title"}}},"state":{"asks":[
+          {"id":"b","at":2,"questions":[{"text":"Where?"},{"text":"Publish?"}]},
+          {"id":"a","at":2,"objectiveId":"review","questions":[{"text":"When?"}]},
+          {"id":"old","at":1,"objectiveId":"hidden","questions":[{"text":"What?"}]},
+          {"id":"settled","at":0,"settled":{}}
+        ]}}
+      """.trimIndent(), "c1",
+    )
+    fun board(filters: BoardFilters) = projectBoard(
+      first + second + first.first(), asks, mapOf("c1" to "Sky", "c2" to "Moon"),
+      filters, "2026-04-04", setOf("waiting"),
+    )
+    val all = board(BoardFilters(onlyAttention = true))
+    val keys = all.reviews.map { it.key }
+    assertEquals(listOf(
+      "ask:c1:old", "ask:c1:a", "ask:c1:b", "objective:held", "objective:other", "objective:late", "objective:review",
+    ), keys)
+    assertEquals(mapOf("c1" to 6, "c2" to 1), all.reviewCounts)
+    assertTrue(all.columns.values.flatten().any { it.id == "waiting" })
+    assertEquals("ask:c1:b", board(BoardFilters(query = " PUBLISH ")).reviews.single().key)
+    assertEquals("ask:c1:old", board(BoardFilters(query = "archive")).reviews.single().key)
+    assertEquals("ask:c1:a", board(BoardFilters(query = "objective review")).reviews.first().key)
+    val due = board(BoardFilters(owners = setOf("c1"), onlyDue = true))
+    assertEquals(listOf("objective:late", "objective:review"), due.reviews.map { it.key })
+    assertEquals(1, due.ownerCounts["c2"])
+    assertEquals(listOf("objective:other", "objective:late"), board(BoardFilters(onlyOverdue = true)).reviews.map { it.key })
+
+    val position = ReviewCursor(keys, keys.lastIndex)
+    assertEquals(keys.last(), position.resume(keys.toSet()))
+    assertEquals("ask:c1:b", position.resume(setOf("objective:late", "ask:c1:b")))
+    assertNull(position.resume(setOf(keys.last()), skipCurrent = true))
+    assertTrue(ObjectiveActionException("not_held", 409).reviewGone())
+    assertFalse(ObjectiveActionException("objective_busy", 409).reviewGone())
+    assertFalse(ObjectiveActionException("followup_changed", 409).reviewGone())
+    assertTrue(first[1].reviewClearedBy(first[1].copy(hasLivePersonHold = false)))
   }
 
   @Test
@@ -929,10 +1022,16 @@ class ObjectivesBrowserTest {
   @Test
   fun followupCandidatesAndBatchItemsParseExactStatesAndBuildAdoptCompleteBodies() {
     val objJson = objectiveJson("obj-fu", commodoreId = "c1", awaitingReview = true)
+      .put("origin", JSONObject("""{"objectiveId":"parent","title":null,"userImpact":"Resume work"}"""))
       .put(
         "followups",
         JSONArray()
-          .put(JSONObject().put("id", "cand-1").put("rev", 3).put("state", "open").put("title", "Resume upload").put("summary", "Retry failed step"))
+          .put(JSONObject("""
+            {"id":"cand-1","rev":3,"state":"open","title":"Resume upload","summary":"Retry failed step",
+             "userImpact":"No lost uploads","brief":"Resume a partial file",
+             "evidence":[{"kind":"file","path":"src/main.kt","line":9},{"kind":"command","text":"check"},
+               {"kind":"artifact","path":"../outside"},{"kind":"file","path":"/etc/private"}]}
+          """.trimIndent()))
           .put(JSONObject().put("id", "cand-2").put("rev", 1).put("state", "selected").put("title", "Already picked"))
           .put(JSONObject().put("id", "cand-3").put("state", "discarded").put("title", "Dropped")),
       )
@@ -954,6 +1053,12 @@ class ObjectivesBrowserTest {
     val item = parsed.objectives.single()
     assertEquals(listOf("open", "selected", "discarded"), item.followups.map { it.state })
     assertEquals(3, item.followups[0].rev)
+    assertEquals(ObjectiveFollowupOrigin("parent", null, "Resume work"), item.followupOrigin)
+    val candidate = item.followups.first()
+    assertEquals("No lost uploads", candidate.userImpact)
+    assertEquals("Resume a partial file", candidate.brief)
+    assertEquals(listOf("src/main.kt", "check"), candidate.evidence.map { it.value })
+    assertEquals(9, candidate.evidence.first().line)
     assertEquals(2, item.followupBatchItems.size)
     assertEquals("failed", item.followupBatchItems[0].state)
     // Missing/unknown batch item state must NOT default to "confirming".
@@ -974,6 +1079,229 @@ class ObjectivesBrowserTest {
     )
     assertEquals("batch-10", completeJson.getString("batchId"))
     assertEquals(1, completeJson.getJSONArray("followups").length())
+
+    val second = candidate.copy(id = "another", rev = 4)
+    val picks = FollowupPicks().toggle(candidate).toggle(second)
+    val scope = object : SaverScope {
+      override fun canBeSaved(value: Any) = value is String
+    }
+    val restored = with(FollowupPicks.Saver) { restore(scope.save(picks)!!)!! }
+    assertEquals(picks.completeBatch, restored.completeBatch)
+    assertEquals(picks.adoptBatch, restored.adoptBatch)
+    assertTrue(restored.adoptBatch != restored.completeBatch)
+    assertEquals(listOf("cand-1" to 3, "another" to 4), restored.selected.toList())
+    assertFalse(restored.stale(listOf(second, candidate)))
+    assertTrue(restored.stale(listOf(second, candidate.copy(rev = 5))))
+    assertTrue(restored.toggle(second).adoptBatch != restored.adoptBatch)
+  }
+
+  @Test
+  fun newObjectivesHaveALaunchableDormantSessionWithoutAModelOverride() {
+    val body = JSONObject(ObjectivesResponseParser.buildCreateRecordBody("c1", "t1", "Winter", "ko").decodeToString())
+    assertTrue(body.getBoolean("dormantBorn"))
+    assertEquals("ko", body.getString("objectiveLanguage"))
+    val session = body.getJSONObject("session")
+    assertEquals("claude-code", session.getString("harness"))
+    assertFalse(session.has("model"))
+    assertFalse(session.has("effort"))
+  }
+
+  @Test
+  fun retryAfterPartialCreationReusesIdAndSkipsConfirmedSteps() = runBlocking {
+    val calls = mutableListOf<ConsoleRoute>()
+    val transport = object : ConsoleTransport by FleetRemoteClient() {
+      override fun post(
+        target: SavedConsole,
+        cookies: Map<String, String>,
+        route: ConsoleRoute,
+        body: ByteArray,
+        clientSendId: java.util.UUID?,
+        request: RequestLifetime,
+      ): ConsoleJSONResponse {
+        calls.add(route)
+        val json = JSONObject(body.decodeToString())
+        if (route == ConsoleRoute.OBJECTIVE_CREATE) {
+          return ConsoleJSONResponse(200, """{"objectiveRecord":{"id":"created"}}""".encodeToByteArray())
+        }
+        assertEquals("created", json.getString("objectiveId"))
+        if (route == ConsoleRoute.OBJECTIVE_PATCH) {
+          assertEquals("2027-01-03", json.getJSONObject("patch").getString("dueDate"))
+        }
+        if (calls.count { it == route } == 1) return ConsoleJSONResponse(503, byteArrayOf())
+        return ConsoleJSONResponse(200, "{}".encodeToByteArray())
+      }
+    }
+    val session = ConsoleSessionHandle(
+      "console-1", "acc-1", "sess-1", ConsoleEntry.ACCESS_FULL, SavedConsole("", "", 0, "Test", ""),
+      transport, emptyMap(), onUnauthorized = {},
+    )
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val board = ObjectivesBoardController(scope)
+    try {
+      board.bindForTest(FakeSessionBinding(), listOf("c1"), "ko", ObjectivesBoardFetcher { _, _ -> stateResponse() })
+      var progress: CreationProgress? = null
+      val draft = ObjectiveCreation("c1", "t1", "New", "Brief", "2027-01-03", ObjectiveStartMode.PLAN)
+      suspend fun attempt() = board.createObjective(session, draft, progress) { progress = it }
+      assertTrue(runCatching { attempt() }.exceptionOrNull() is ObjectiveActionException)
+      assertEquals("created", progress?.id)
+      assertTrue(runCatching { attempt() }.exceptionOrNull() is ObjectiveActionException)
+      assertEquals("2027-01-03", progress?.dueDate)
+      attempt()
+      assertEquals(listOf(
+        ConsoleRoute.OBJECTIVE_CREATE, ConsoleRoute.OBJECTIVE_PATCH, ConsoleRoute.OBJECTIVE_PATCH,
+        ConsoleRoute.OBJECTIVE_PLAN_REQUEST, ConsoleRoute.OBJECTIVE_PLAN_REQUEST,
+      ), calls)
+      val cleared = JSONObject(ObjectivesResponseParser.buildPatchBody(
+        "created", "ko", today = false, dueDate = DueDateChange(null),
+      ).decodeToString()).getJSONObject("patch")
+      assertTrue(cleared.has("dueDate") && cleared.isNull("dueDate"))
+      assertFalse(cleared.getBoolean("today"))
+      val textOnly = JSONObject(ObjectivesResponseParser.buildPatchBody("created", "ko", note = "updated").decodeToString())
+      assertFalse(textOnly.getJSONObject("patch").has("dueDate"))
+    } finally {
+      board.clear()
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun archivedRowsAndHistoricalRetrospectivesStayBoundToOwnerAndHandoff() {
+    val archived = objectiveJson("source", archived = true, doneAt = 99L)
+      .put("attachments", JSONArray("""[{"id":"img1","n":7,"type":"image/png","name":"seven.png"}]"""))
+      .put("extensions", JSONArray("""
+        [{"previousHandoff":{"by":"commander","at":10,"retrospective":{"fellShort":[{"point":"Earlier","ifOnly":"Fix"}]}}}]
+      """.trimIndent()))
+      .put("actions", JSONArray("""
+        [{"kind":"hand-off","handoff":{"by":"commander","at":20,"retrospective":{"fellShort":[{"point":"Later"}]}}}]
+      """.trimIndent()))
+    val rows = ObjectivesResponseParser.parseFinished(
+      stateResponse(archived, archived, objectiveJson("foreign", commodoreId = "c2", archived = true, doneAt = 1L),
+        objectiveJson("active", doneAt = 1L), objectiveJson("unfinished", archived = true)).body, "c1",
+    )
+    assertEquals("source", rows.single().id)
+    assertEquals(7, rows.single().attachments.single().number)
+    val target = ObjectiveSelectionKey("c1", "child")
+    val refs = listOf(RetrospectiveRef("source", 10, 0), RetrospectiveRef("source", 10, 1), RetrospectiveRef("source", 20, 0))
+    val source = resolveRetroSource(target, refs, archived) as RetroSource.Found
+    assertTrue(source.archived)
+    assertEquals(listOf("Earlier", "Later"), source.pairs.map { it.point })
+    assertEquals(1, source.missing)
+    assertEquals(RetroSource.Missing, resolveRetroSource(target.copy(commodoreId = "c2"), refs, archived))
+    assertEquals(RetroSource.Missing, resolveRetroSource(target.copy(objectiveId = "source"), refs, archived))
+  }
+
+  @Test
+  fun liveMissionProgressBelongsOnlyToTheFirstReadyMissionOfEachOwner() {
+    val raw = objectiveJson("goal", commanderStarted = true)
+      .put("members", JSONArray("""
+        [{"id":"one","role":"Design","outcome":"failed","sessionName":"Design"},
+         {"id":"two","role":"Review","failure":{"error":"rate_limit","consecutiveFailures":1}}]
+      """.trimIndent()))
+      .put("missions", JSONArray("""
+        [{"id":"m1","done":true,"unplaced":true},
+         {"id":"m2","member":"one","prerequisites":["m4"],"why":{"m4":"Need the draft"}},
+         {"id":"m3","member":"one","unplaced":true},
+         {"id":"m4","member":"one","prerequisites":["m1","removed"]},
+         {"id":"m5","member":"one"},
+         {"id":"m6","records":[{"id":"r1","at":11,"lines":["First","https://example.org"]},
+           {"id":"r2","at":22,"kind":"redone","lines":["Latest"]}]},
+         {"id":"m7"},{"id":"m8","member":"two"}]
+      """.trimIndent()))
+    val goal = ObjectivesResponseParser.parseStateResponse(stateResponse(raw).body, "c1").objectives.single()
+    val activity = mapOf(
+      "one" to AgentSessionSnapshot("one", "active", "ended", true, backgroundPending = true),
+      "goal" to AgentSessionSnapshot("goal", "active", "running", true, attentionPending = true),
+    )
+    assertEquals(listOf(
+      MissionStatus.DONE, MissionStatus.BLOCKED, MissionStatus.UNPLACED, MissionStatus.RUNNING,
+      MissionStatus.ERROR, MissionStatus.AWAITING, MissionStatus.READY, MissionStatus.READY,
+    ), goal.missionStates(activity).values.toList())
+    assertEquals("Need the draft", goal.missions[1].why["m4"])
+    val history = goal.missions[5].records
+    assertEquals(listOf(11L, 22L), history.map { it.at })
+    assertEquals(listOf("First", "https://example.org"), history.first().lines)
+    assertEquals("redone", history.last().kind)
+    assertEquals(MissionStatus.ERROR, goal.copy(commanderFailed = true).missionStates(emptyMap())["m6"])
+    assertEquals(RosterActivity.DORMANT, AgentSessionSnapshot("one", "dormant", "none", false).rosterActivity())
+    assertEquals(RosterActivity.ARCHIVED, activity["goal"].rosterActivity(archived = true))
+  }
+
+  @Test
+  fun rosterSeparatesRunningAndReservedModelsAndPreservesRoutingAndFailureDetails() {
+    val raw = objectiveJson("goal")
+      .put("commander", JSONObject("""{"started":true,"model":"old","next":{"model":"reserved","effort":"high"}}"""))
+      .put("members", JSONArray("""
+        [{"id":"member","role":"Writer","brief":"Previous","sessionName":"Writer","model":"current",
+          "launch":{"mode":"model","model":"preferred"},"noReportTool":true,
+          "failure":{"consecutiveFailures":3,"error":"rate_limit","api_error":"usage_limit_reached",
+                     "error_details":"Original detail","last_assistant_message":"Last words"},
+          "next":{"model":"replacement","failed":"coordinates_apply_failed",
+                  "cause":{"message":"Original refusal","errorClass":"process_exited_nonzero","exitCode":9}}}]
+      """.trimIndent()))
+    val goal = ObjectivesResponseParser.parseStateResponse(stateResponse(raw).body, "c1").objectives.single()
+    val member = goal.members.single()
+    assertTrue(goal.hasRosterWarning && member.noReportTool)
+    assertEquals(3, member.failure?.count)
+    assertTrue(member.failure!!.details.contains("Original detail\nLast words"))
+    assertEquals("preferred", member.launch?.model)
+    assertEquals("current", member.model)
+    assertEquals("Original refusal\nprocess_exited_nonzero · exit 9", member.next?.cause)
+    assertEquals(ObjectiveLaunch("reserved", "high"), goal.commanderNext?.selection)
+
+    fun wire(change: RosterChange) = JSONObject(change.body(goal.id, "ko").decodeToString())
+    val choice = ObjectiveLaunch("new", "high")
+    val add = wire(RosterChange.Add("Writer", "", choice)).getJSONObject("member")
+    assertFalse(add.has("brief"))
+    assertEquals("model", add.getJSONObject("launch").getString("mode"))
+    val edit = wire(RosterChange.Edit(member, member.role, "")).getJSONObject("patch")
+    assertTrue(edit.has("brief") && edit.isNull("brief"))
+    assertFalse(edit.has("launch") || edit.has("role"))
+    val routing = wire(RosterChange.SwitchModel(member.id, null)).getJSONObject("patch")
+    assertTrue(routing.has("launch") && routing.isNull("launch"))
+    val launch = wire(RosterChange.SwitchModel(member.id, choice)).getJSONObject("patch")
+    assertEquals(1, launch.length())
+    assertEquals("high", launch.getJSONObject("launch").getString("effort"))
+    assertEquals("model", launch.getJSONObject("launch").getString("mode"))
+    val commander = RosterChange.SwitchModel(null, choice)
+    assertEquals(ConsoleRoute.OBJECTIVE_PATCH, commander.route)
+    assertFalse(wire(commander).getJSONObject("patch").getJSONObject("launch").has("mode"))
+    assertEquals(ConsoleRoute.COMMANDER_NEXT_CANCEL, RosterChange.CancelNext(null).route)
+    assertFalse(wire(RosterChange.CancelNext(null)).has("memberId"))
+    assertEquals(ConsoleRoute.MEMBER_NEXT_CANCEL, RosterChange.CancelNext(member.id).route)
+    assertEquals(member.id, wire(RosterChange.Remove(member.id)).getString("memberId"))
+    assertFalse(ObjectiveActionException("unknown_member", 404).reviewGone())
+  }
+
+  @Test
+  fun criterionNotesAndApprovalHistoryStayWithTheirProposals() {
+    val obj = objectiveJson("goal", personHoldTarget = "criteria")
+      .put("criteria", JSONArray("""
+        [{"id":"a","text":"One","by":"commander"},{"id":"b","text":"Revised","by":"commander","met":"https://example.org"}]
+      """.trimIndent()))
+      .put("actions", JSONArray("""
+        [{"id":"1","at":1,"kind":"criteria-approved","by":"human","proposal":{"kind":"add","text":"One"}},
+         {"id":"2","at":2,"kind":"criteria-approved","by":{"kind":"commodore"},"proposal":{"kind":"revise","target":"b"}},
+         {"id":"3","at":3,"kind":"criteria-approved","by":{"kind":"objectiveRecord","title":"Planning"},"proposal":{"kind":"revise","target":"a"}},
+         {"id":"4","at":4,"kind":"criteria-rejected","by":"human","proposal":{"kind":"revise","target":"a"}}]
+      """.trimIndent()))
+      .put("criteriaProposals", JSONArray("""[{"id":"proposal","kind":"add","text":"Three","annotation":"Keep this"}]"""))
+    val goal = ObjectivesResponseParser.parseStateResponse(stateResponse(obj).body, "c1").objectives.single()
+    assertEquals("commander", goal.criteria.first().by.kind)
+    assertEquals(ObjectiveActor("objectiveRecord", "Planning"), goal.criteria.first().approvedBy)
+    assertEquals(ObjectiveActor("commodore"), goal.criteria.last().approvedBy)
+    assertEquals("Keep this", goal.criteriaProposals.single().annotation)
+    val note = "가".repeat(300)
+    fun body(text: String) = JSONObject(ObjectivesResponseParser.buildAnnotationBody("goal", "proposal", text, "ko").decodeToString())
+    assertEquals(note, body(note).getString("annotation"))
+    assertTrue(runCatching { body(note + "x") }.isFailure)
+    val deletion = body("")
+    assertEquals("", deletion.getString("annotation"))
+    assertEquals("goal", deletion.getString("objectiveId"))
+    assertEquals("proposal", deletion.getString("proposalId"))
+    assertEquals("ko", deletion.getString("language"))
+    val target = goal.livePersonHoldTargets.single()
+    val returned = JSONObject(ObjectivesResponseParser.buildPersonHoldReturnBody(goal.id, target, "ko").decodeToString())
+    assertEquals("criteria", returned.getString("target"))
   }
 
   @Test

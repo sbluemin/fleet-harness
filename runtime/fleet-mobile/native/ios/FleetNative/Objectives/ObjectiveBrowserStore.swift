@@ -45,6 +45,12 @@ typealias ObjectiveStateFetcher = @Sendable (
   _ language: String
 ) async throws -> ObjectiveBoardResponse
 
+/// Session-bound lookup for `POST /api/v1/objectives/finished`.
+typealias ObjectiveFinishedFetcher = @Sendable (
+  _ commodoreId: String,
+  _ language: String
+) async throws -> [ObjectiveItem]
+
 /// Event feed bridge wrapping `session.conversationEvents`.
 /// Allows production to bind directly to `CommodoreEventHub` without opening any extra socket.
 @MainActor
@@ -86,6 +92,49 @@ enum ObjectiveStateTransport {
 
       try Task.checkCancellation()
       return try decode(response)
+    }
+  }
+
+  static func makeFinishedFetcher(session: ConsoleSessionHandle) -> ObjectiveFinishedFetcher {
+    { commodoreId, language in
+      try Task.checkCancellation()
+      let isValid = await MainActor.run { session.isValid }
+      guard isValid else { throw CancellationError() }
+      let accessGrade = await MainActor.run { session.accessGrade }
+      guard accessGrade == .full else { throw ObjectiveLoadError.forbidden }
+
+      let payload = ObjectiveFinishedRequest(commodoreId: commodoreId, language: language)
+      let requestBody = try JSONEncoder().encode(payload)
+      let response: ConsoleJSONResponse
+      do {
+        response = try await session.post(.objectivesFinished, body: requestBody)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch let clientError as ConsoleClientError {
+        throw mapClientError(clientError)
+      } catch {
+        throw ObjectiveLoadError.client(.unreachable)
+      }
+
+      try Task.checkCancellation()
+      switch response.status {
+      case 200...299:
+        do {
+          return try JSONDecoder().decode(ObjectiveFinishedResponse.self, from: response.body).objectives
+        } catch {
+          throw ObjectiveLoadError.invalidResponse
+        }
+      case 401:
+        throw ObjectiveLoadError.unauthorized
+      case 403:
+        throw ObjectiveLoadError.forbidden
+      case 429:
+        throw ObjectiveLoadError.client(.rateLimited(retryAfterSeconds: nil))
+      case 503:
+        throw ObjectiveLoadError.client(.serverBusy(retryAfterSeconds: nil))
+      default:
+        throw ObjectiveLoadError.httpStatus(response.status)
+      }
     }
   }
 
@@ -242,6 +291,10 @@ final class ObjectiveBrowserStore: ObservableObject {
 
   @Published private(set) var phase: Phase = .idle
   @Published private(set) var objectivesByCommodore: [String: [ObjectiveItem]] = [:]
+  @Published private(set) var openAsksByCommodore: [String: [ObjectiveOpenAsk]] = [:]
+  @Published private(set) var finishedArchivedByCommodore: [String: [ObjectiveItem]] = [:]
+  @Published private(set) var finishedLoadErrorByCommodore: [String: String] = [:]
+  @Published private(set) var loadingFinishedCommodoreIds: Set<String> = []
   @Published private(set) var launchAvailableByCommodore: [String: Bool] = [:]
   @Published private(set) var failedCommodoreIds: Set<String> = []
   @Published private(set) var partialError: String?
@@ -261,6 +314,8 @@ final class ObjectiveBrowserStore: ObservableObject {
 
   @Published private(set) var scope: ObjectiveSessionScope?
   private var fetcher: ObjectiveStateFetcher?
+  private var asksFetcher: ObjectiveAsksFetcher?
+  private var finishedFetcher: ObjectiveFinishedFetcher?
   private var eventFeed: ObjectiveEventFeed?
   private var boundSession: ConsoleSessionHandle?
   private var feedSubscriptions: [String: () -> Void] = [:]
@@ -273,7 +328,10 @@ final class ObjectiveBrowserStore: ObservableObject {
   private var isFeedConnected = false
   private var isDisplaySuppressed = false
   private var boardFetchTask: Task<Void, Never>?
+  private var asksFetchTask: Task<Void, Never>?
   private var ownerFetchTasks: [String: Task<Void, Never>] = [:]
+  private var ownerAsksFetchTasks: [String: Task<Void, Never>] = [:]
+  private var ownerFinishedFetchTasks: [String: Task<Void, Never>] = [:]
   private var ownerCoalesceTasks: [String: Task<Void, Never>] = [:]
   private let maxConcurrency: Int
   private let coalesceDelayNanoseconds: UInt64
@@ -298,7 +356,10 @@ final class ObjectiveBrowserStore: ObservableObject {
 
   deinit {
     boardFetchTask?.cancel()
+    asksFetchTask?.cancel()
     ownerFetchTasks.values.forEach { $0.cancel() }
+    ownerAsksFetchTasks.values.forEach { $0.cancel() }
+    ownerFinishedFetchTasks.values.forEach { $0.cancel() }
     ownerCoalesceTasks.values.forEach { $0.cancel() }
     unsubscribeInvalidation?()
   }
@@ -334,11 +395,109 @@ final class ObjectiveBrowserStore: ObservableObject {
     return combined
   }
 
+  /// All unsettled commodore asks across the current roster, hidden when content is suppressed/blocked.
+  var allOpenAsks: [ObjectiveOpenAsk] {
+    guard !isContentHidden, let scope else { return [] }
+    let allowedIds = Set(targetCommodoreIds(for: scope))
+    var combined: [ObjectiveOpenAsk] = []
+    for cid in targetCommodoreIds(for: scope) where allowedIds.contains(cid) {
+      if let rows = openAsksByCommodore[cid] {
+        combined.append(contentsOf: rows)
+      }
+    }
+    return combined
+  }
+
+  /// Single-pass triage snapshot (asks + triage objectives + counts + per-commodore counts).
+  func triageSnapshot(
+    filter: ObjectiveBoardFilter,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> ObjectiveTriageSnapshot {
+    ObjectiveTriageQueue.buildSnapshot(
+      allObjectives: allObjectives,
+      allAsks: allOpenAsks,
+      filter: filter,
+      commodoreName: { [weak self] cid in
+        self?.scope?.commodoreName(for: cid) ?? cid
+      },
+      today: today
+    )
+  }
+
   /// Objectives after applying an explicit per-screen commodore filter (`nil` = all commodores).
   func filteredObjectives(commodoreFilterId: String?) -> [ObjectiveItem] {
     let base = allObjectives
     guard let filterId = commodoreFilterId else { return base }
     return base.filter { $0.commodoreId == filterId }
+  }
+
+  func filteredObjectives(
+    filter: ObjectiveBoardFilter,
+    ignoreCommodoreFilter: Bool = false,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> [ObjectiveItem] {
+    let base = allObjectives
+    guard filter.isActive else { return base }
+    return base.filter { item in
+      let ownerName = scope?.commodoreName(for: item.commodoreId) ?? item.commodoreId
+      return filter.matches(
+        objective: item,
+        commodoreName: ownerName,
+        today: today,
+        ignoreCommodoreFilter: ignoreCommodoreFilter
+      )
+    }
+  }
+
+  func objectives(
+    in column: ObjectiveFlowColumn,
+    filter: ObjectiveBoardFilter,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> [ObjectiveItem] {
+    filteredObjectives(filter: filter, today: today)
+      .filter { $0.flowColumn == column }
+      .sorted(by: ObjectiveItem.flowSortOrder)
+  }
+
+  func count(
+    in column: ObjectiveFlowColumn,
+    filter: ObjectiveBoardFilter,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> Int {
+    filteredObjectives(filter: filter, today: today)
+      .reduce(0) { $0 + ($1.flowColumn == column ? 1 : 0) }
+  }
+
+  /// Single-pass objective counts per commodore (respecting quick conditions & search, ignoring commodore selection).
+  func commodoreObjectiveCounts(
+    filter: ObjectiveBoardFilter,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> [String: Int] {
+    var counts: [String: Int] = [:]
+    for item in filteredObjectives(filter: filter, ignoreCommodoreFilter: true, today: today) {
+      counts[item.commodoreId, default: 0] += 1
+    }
+    return counts
+  }
+
+  /// Single-pass counts for the 3 quick conditions within the current commodore + search scope.
+  func quickConditionCounts(
+    filter: ObjectiveBoardFilter,
+    today: String = ObjectiveDueDate.localTodayIso()
+  ) -> (attention: Int, due: Int, overdue: Int) {
+    var baseFilter = filter
+    baseFilter.onlyAttention = false
+    baseFilter.onlyDue = false
+    baseFilter.onlyOverdue = false
+    var attention = 0
+    var due = 0
+    var overdue = 0
+    for item in filteredObjectives(filter: baseFilter, today: today) {
+      if item.needsAttention(today: today) { attention += 1 }
+      if item.hasDueDate { due += 1 }
+      if item.isOverdue(today: today) { overdue += 1 }
+    }
+    return (attention, due, overdue)
   }
 
   func objectives(in column: ObjectiveFlowColumn, commodoreFilterId: String?) -> [ObjectiveItem] {
@@ -428,6 +587,8 @@ final class ObjectiveBrowserStore: ObservableObject {
       scope: nextScope,
       fetcher: ObjectiveStateTransport.makeFetcher(session: session),
       eventFeed: .live(session: session),
+      asksFetcher: ObjectiveAsksTransport.makeFetcher(session: session),
+      finishedFetcher: ObjectiveStateTransport.makeFinishedFetcher(session: session),
       registerInvalidation: { handler in
         session.onInvalidate(handler)
       }
@@ -439,11 +600,15 @@ final class ObjectiveBrowserStore: ObservableObject {
     scope nextScope: ObjectiveSessionScope?,
     fetcher nextFetcher: ObjectiveStateFetcher?,
     eventFeed nextFeed: ObjectiveEventFeed? = nil,
+    asksFetcher nextAsksFetcher: ObjectiveAsksFetcher? = nil,
+    finishedFetcher nextFinishedFetcher: ObjectiveFinishedFetcher? = nil,
     registerInvalidation: ((@escaping @Sendable () -> Void) -> @Sendable () -> Void)? = nil
   ) {
     let hadPrevious = (scope != nil)
     if let current = scope, let nextScope, current.isSameSessionBoundary(as: nextScope) {
       if let nextFetcher { fetcher = nextFetcher }
+      if let nextAsksFetcher { asksFetcher = nextAsksFetcher }
+      if let nextFinishedFetcher { finishedFetcher = nextFinishedFetcher }
       updateRosterWithinSameSession(nextScope)
       return
     }
@@ -457,6 +622,10 @@ final class ObjectiveBrowserStore: ObservableObject {
     isFeedConnected = false
     isDisplaySuppressed = false
     objectivesByCommodore = [:]
+    openAsksByCommodore = [:]
+    finishedArchivedByCommodore = [:]
+    finishedLoadErrorByCommodore = [:]
+    loadingFinishedCommodoreIds = []
     launchAvailableByCommodore = [:]
     failedCommodoreIds = []
     partialError = nil
@@ -479,6 +648,8 @@ final class ObjectiveBrowserStore: ObservableObject {
     guard let nextScope, let nextFetcher else {
       scope = nil
       fetcher = nil
+      asksFetcher = nil
+      finishedFetcher = nil
       eventFeed = nil
       boundSession = nil
       phase = hadPrevious ? .blocked(.sessionReplaced) : .idle
@@ -487,6 +658,8 @@ final class ObjectiveBrowserStore: ObservableObject {
 
     scope = nextScope
     fetcher = nextFetcher
+    asksFetcher = nextAsksFetcher
+    finishedFetcher = nextFinishedFetcher
     eventFeed = nextFeed
 
     guard nextScope.accessGrade == .full else {
@@ -656,7 +829,18 @@ final class ObjectiveBrowserStore: ObservableObject {
       guard wire.op == "removed" || wire.op == "removing" else { return }
       handleCommodoreRemoved(wire.commodoreId)
 
-    case .agentChanged, .attention, .taskForce: break
+    case .agentChanged, .taskForce: break
+    case .attention(let attentionEvent):
+      guard !isDisplaySuppressed else { return }
+      if case .commodoreState(let commodoreId, let change, let data) = attentionEvent {
+        let allowed = Set(targetCommodoreIds(for: scope))
+        guard allowed.contains(commodoreId),
+              change == "asks" || ObjectiveAsksTransport.hasAsksField(in: data),
+              let decoded = ObjectiveAsksTransport.decodeOpenAsks(from: data, expectedCommodoreId: commodoreId) else {
+          return
+        }
+        openAsksByCommodore[commodoreId] = decoded
+      }
     case .objective(let commodoreId, let objectiveId, let hidden):
       let allowed = Set(targetCommodoreIds(for: scope))
       guard allowed.contains(commodoreId) else { return }
@@ -748,9 +932,15 @@ final class ObjectiveBrowserStore: ObservableObject {
 
   private func removeCommodoreState(_ commodoreId: String) {
     cancelInFlight(for: commodoreId)
+    ownerAsksFetchTasks.removeValue(forKey: commodoreId)?.cancel()
+    ownerFinishedFetchTasks.removeValue(forKey: commodoreId)?.cancel()
     ownerCoalesceTasks.removeValue(forKey: commodoreId)?.cancel()
     feedSubscriptions.removeValue(forKey: commodoreId)?()
     objectivesByCommodore.removeValue(forKey: commodoreId)
+    openAsksByCommodore.removeValue(forKey: commodoreId)
+    finishedArchivedByCommodore.removeValue(forKey: commodoreId)
+    finishedLoadErrorByCommodore.removeValue(forKey: commodoreId)
+    loadingFinishedCommodoreIds.remove(commodoreId)
     launchAvailableByCommodore.removeValue(forKey: commodoreId)
     failedCommodoreIds.remove(commodoreId)
     updatePartialErrorBanner()
@@ -767,14 +957,24 @@ final class ObjectiveBrowserStore: ObservableObject {
   private func enterGapState() {
     boardFetchTask?.cancel()
     boardFetchTask = nil
+    asksFetchTask?.cancel()
+    asksFetchTask = nil
     ownerFetchTasks.values.forEach { $0.cancel() }
     ownerFetchTasks.removeAll()
+    ownerAsksFetchTasks.values.forEach { $0.cancel() }
+    ownerAsksFetchTasks.removeAll()
+    ownerFinishedFetchTasks.values.forEach { $0.cancel() }
+    ownerFinishedFetchTasks.removeAll()
     ownerCoalesceTasks.values.forEach { $0.cancel() }
     ownerCoalesceTasks.removeAll()
     boardFetchGeneration = UUID()
     ownerFetchGenerations.removeAll()
     // Clear cached board data so a partial failure after reconnect can never expose stale pre-gap items.
     objectivesByCommodore = [:]
+    openAsksByCommodore = [:]
+    finishedArchivedByCommodore = [:]
+    finishedLoadErrorByCommodore = [:]
+    loadingFinishedCommodoreIds = []
     launchAvailableByCommodore = [:]
     failedCommodoreIds = []
     partialError = nil
@@ -818,8 +1018,12 @@ final class ObjectiveBrowserStore: ObservableObject {
 
     let ownerIds = targetCommodoreIds(for: currentScope)
     boardFetchTask?.cancel()
+    asksFetchTask?.cancel()
+    asksFetchTask = nil
     ownerFetchTasks.values.forEach { $0.cancel() }
     ownerFetchTasks.removeAll()
+    ownerAsksFetchTasks.values.forEach { $0.cancel() }
+    ownerAsksFetchTasks.removeAll()
     ownerCoalesceTasks.values.forEach { $0.cancel() }
     ownerCoalesceTasks.removeAll()
 
@@ -837,12 +1041,22 @@ final class ObjectiveBrowserStore: ObservableObject {
 
     if ownerIds.isEmpty {
       objectivesByCommodore = [:]
+      openAsksByCommodore = [:]
       failedCommodoreIds = []
       isRefreshing = false
       lastUpdatedAt = Date()
       phase = .loaded
       refreshDetailAvailability()
       return
+    }
+
+    if let currentAsksFetcher = asksFetcher {
+      startFullAsksFetch(
+        ownerIds: ownerIds,
+        expectedSession: expectedSession,
+        attempt: attempt,
+        fetcher: currentAsksFetcher
+      )
     }
 
     if objectivesByCommodore.isEmpty || phase == .reconnecting || phase == .idle {
@@ -993,6 +1207,14 @@ final class ObjectiveBrowserStore: ObservableObject {
     ownerFetchGenerations[commodoreId] = attempt
     isRefreshing = true
 
+    if let currentAsksFetcher = asksFetcher {
+      startOwnerAsksFetch(
+        commodoreId: commodoreId,
+        expectedSession: expectedSession,
+        fetcher: currentAsksFetcher
+      )
+    }
+
     let language = strings.languageCode
 
     ownerFetchTasks[commodoreId] = Task { [weak self] in
@@ -1093,12 +1315,92 @@ final class ObjectiveBrowserStore: ObservableObject {
     detailUnavailableReason = objective(for: selectedTarget) == nil ? .objectiveRemoved : nil
   }
 
+  private func startFullAsksFetch(
+    ownerIds: [String],
+    expectedSession: UUID,
+    attempt: UUID,
+    fetcher: @escaping ObjectiveAsksFetcher
+  ) {
+    let concurrency = maxConcurrency
+    asksFetchTask = Task { [weak self] in
+      var iterator = ownerIds.makeIterator()
+      var results: [String: [ObjectiveOpenAsk]] = [:]
+
+      await withTaskGroup(of: (String, [ObjectiveOpenAsk]?).self) { group in
+        for _ in 0..<min(concurrency, ownerIds.count) {
+          guard let cid = iterator.next() else { break }
+          group.addTask {
+            let asks = try? await fetcher(cid)
+            return (cid, asks)
+          }
+        }
+
+        for await (cid, asks) in group {
+          guard !Task.isCancelled else {
+            group.cancelAll()
+            return
+          }
+          if let asks {
+            results[cid] = asks.filter { $0.commodoreId == cid }
+          }
+          if let nextCid = iterator.next() {
+            group.addTask {
+              let nextAsks = try? await fetcher(nextCid)
+              return (nextCid, nextAsks)
+            }
+          }
+        }
+      }
+
+      guard !Task.isCancelled,
+            let self,
+            !self.isDisplaySuppressed,
+            self.sessionGeneration == expectedSession,
+            self.boardFetchGeneration == attempt else {
+        return
+      }
+      self.asksFetchTask = nil
+      let allowed = Set(ownerIds).subtracting(self.removedCommodoreIds)
+      var merged = self.openAsksByCommodore.filter { allowed.contains($0.key) }
+      for (cid, asks) in results where allowed.contains(cid) {
+        merged[cid] = asks
+      }
+      self.openAsksByCommodore = merged
+    }
+  }
+
+  private func startOwnerAsksFetch(
+    commodoreId: String,
+    expectedSession: UUID,
+    fetcher: @escaping ObjectiveAsksFetcher
+  ) {
+    ownerAsksFetchTasks[commodoreId]?.cancel()
+    ownerAsksFetchTasks[commodoreId] = Task { [weak self] in
+      let asks = try? await fetcher(commodoreId)
+      guard !Task.isCancelled,
+            let self,
+            !self.isDisplaySuppressed,
+            self.sessionGeneration == expectedSession,
+            !self.removedCommodoreIds.contains(commodoreId) else {
+        return
+      }
+      self.ownerAsksFetchTasks.removeValue(forKey: commodoreId)
+      if let asks {
+        self.openAsksByCommodore[commodoreId] = asks.filter { $0.commodoreId == commodoreId }
+      }
+    }
+  }
+
   private func blockImmediately(_ reason: ObjectiveBlockReason) {
     tearDownSubscriptionsAndTasks()
     sessionGeneration = UUID()
     boardFetchGeneration = UUID()
     ownerFetchGenerations.removeAll()
     objectivesByCommodore = [:]
+    openAsksByCommodore = [:]
+    finishedArchivedByCommodore = [:]
+    finishedLoadErrorByCommodore = [:]
+    loadingFinishedCommodoreIds = []
     launchAvailableByCommodore = [:]
     failedCommodoreIds = []
     partialError = nil
@@ -1120,8 +1422,14 @@ final class ObjectiveBrowserStore: ObservableObject {
   private func tearDownSubscriptionsAndTasks() {
     boardFetchTask?.cancel()
     boardFetchTask = nil
+    asksFetchTask?.cancel()
+    asksFetchTask = nil
     ownerFetchTasks.values.forEach { $0.cancel() }
     ownerFetchTasks.removeAll()
+    ownerAsksFetchTasks.values.forEach { $0.cancel() }
+    ownerAsksFetchTasks.removeAll()
+    ownerFinishedFetchTasks.values.forEach { $0.cancel() }
+    ownerFinishedFetchTasks.removeAll()
     ownerCoalesceTasks.values.forEach { $0.cancel() }
     ownerCoalesceTasks.removeAll()
     let subscriptions = feedSubscriptions
@@ -1132,6 +1440,94 @@ final class ObjectiveBrowserStore: ObservableObject {
     unsubInvalid?()
   }
 
+  // MARK: - Archived Completed Objectives (POST /api/v1/objectives/finished, B-12)
+
+  /// Archived completed objectives for one commodore, excluding any currently active-listed board rows.
+  func archivedFinishedObjectives(for commodoreId: String) -> [ObjectiveItem] {
+    guard !isContentHidden, !removedCommodoreIds.contains(commodoreId) else { return [] }
+    let activeIds = Set((objectivesByCommodore[commodoreId] ?? []).map(\.id))
+    return (finishedArchivedByCommodore[commodoreId] ?? []).filter { item in
+      item.commodoreId == commodoreId
+        && item.isDone
+        && item.isArchived
+        && item.removed == nil
+        && !activeIds.contains(item.id)
+    }
+  }
+
+  func loadFinishedObjectives(commodoreId: String, force: Bool = false) {
+    guard !isDisplaySuppressed,
+          let currentScope = scope,
+          currentScope.accessGrade == .full,
+          let currentFetcher = finishedFetcher,
+          !removedCommodoreIds.contains(commodoreId),
+          currentScope.commodores.contains(where: { $0.commodoreId == commodoreId }) else {
+      return
+    }
+    if case .blocked = phase { return }
+    if !force && finishedArchivedByCommodore[commodoreId] != nil && finishedLoadErrorByCommodore[commodoreId] == nil {
+      return
+    }
+    ownerFinishedFetchTasks[commodoreId]?.cancel()
+    loadingFinishedCommodoreIds.insert(commodoreId)
+    finishedLoadErrorByCommodore.removeValue(forKey: commodoreId)
+    let expectedSession = sessionGeneration
+    let language = strings.languageCode
+
+    ownerFinishedFetchTasks[commodoreId] = Task { [weak self] in
+      do {
+        let items = try await currentFetcher(commodoreId, language)
+        guard !Task.isCancelled,
+              let self,
+              !self.isDisplaySuppressed,
+              self.sessionGeneration == expectedSession,
+              !self.removedCommodoreIds.contains(commodoreId) else {
+          return
+        }
+        self.ownerFinishedFetchTasks.removeValue(forKey: commodoreId)
+        self.loadingFinishedCommodoreIds.remove(commodoreId)
+        var seen = Set<String>()
+        let filtered = items
+          .filter { item in
+            item.commodoreId == commodoreId
+              && item.isDone
+              && item.isArchived
+              && item.removed == nil
+              && seen.insert(item.id).inserted
+          }
+          .sorted(by: ObjectiveItem.flowSortOrder)
+        self.finishedArchivedByCommodore[commodoreId] = filtered
+        self.finishedLoadErrorByCommodore.removeValue(forKey: commodoreId)
+      } catch is CancellationError {
+        return
+      } catch let loadError as ObjectiveLoadError {
+        guard !Task.isCancelled,
+              let self,
+              self.sessionGeneration == expectedSession else {
+          return
+        }
+        self.ownerFinishedFetchTasks.removeValue(forKey: commodoreId)
+        self.loadingFinishedCommodoreIds.remove(commodoreId)
+        if loadError == .unauthorized {
+          self.blockImmediately(.unauthorized)
+        } else if loadError == .forbidden {
+          self.blockImmediately(.forbidden)
+        } else {
+          self.finishedLoadErrorByCommodore[commodoreId] = self.strings.describeTransientError(loadError)
+        }
+      } catch {
+        guard !Task.isCancelled,
+              let self,
+              self.sessionGeneration == expectedSession else {
+          return
+        }
+        self.ownerFinishedFetchTasks.removeValue(forKey: commodoreId)
+        self.loadingFinishedCommodoreIds.remove(commodoreId)
+        self.finishedLoadErrorByCommodore[commodoreId] = self.strings.describeTransientError(.client(.unreachable))
+      }
+    }
+  }
+
   // MARK: - Objective Write Actions
 
   func createObjective(
@@ -1139,6 +1535,8 @@ final class ObjectiveBrowserStore: ObservableObject {
     theaterId: String,
     title: String,
     note: String = "",
+    dueDate: String? = nil,
+    launchMode: ObjectiveCreateLaunchMode = .registerOnly,
     existingObjectiveId: String? = nil
   ) async throws -> ObjectiveTargetKey {
     let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1172,32 +1570,77 @@ final class ObjectiveBrowserStore: ObservableObject {
       objectiveId = created.objectiveRecord.id
     }
     let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-    let patchPayload = ObjectivePatchRequest(
-      objectiveId: objectiveId,
-      patch: ObjectivePatchPayload(title: existingObjectiveId != nil ? cleanTitle : nil, note: cleanNote),
-      language: strings.languageCode
-    )
-    do {
-      _ = try await performWrite(
-        route: .objectivePatch,
-        body: patchPayload,
-        commodoreId: cleanCommodoreId,
-        refreshAfter: true
-      )
-    } catch let actionError as ObjectiveActionError {
-      throw ObjectiveActionError.partialCreate(
-        objectiveId: objectiveId,
-        message: strings.describeActionError(actionError)
-      )
+    let cleanDue = dueDate?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let duePatch: ObjectiveNullablePatch<String>
+    if let cleanDue, !cleanDue.isEmpty {
+      duePatch = .set(cleanDue)
+    } else if existingObjectiveId != nil {
+      duePatch = .clear
+    } else {
+      duePatch = .omit
     }
-    return ObjectiveTargetKey(commodoreId: cleanCommodoreId, objectiveId: objectiveId)
+    let shouldPatch = existingObjectiveId != nil || !cleanNote.isEmpty || (cleanDue?.isEmpty == false)
+    if shouldPatch {
+      let patchPayload = ObjectivePatchRequest(
+        objectiveId: objectiveId,
+        patch: ObjectivePatchPayload(
+          title: existingObjectiveId != nil ? cleanTitle : nil,
+          note: cleanNote,
+          dueDate: duePatch
+        ),
+        language: strings.languageCode
+      )
+      do {
+        _ = try await performWrite(
+          route: .objectivePatch,
+          body: patchPayload,
+          commodoreId: cleanCommodoreId,
+          refreshAfter: launchMode == .registerOnly
+        )
+      } catch let actionError as ObjectiveActionError {
+        throw ObjectiveActionError.partialCreate(
+          objectiveId: objectiveId,
+          message: strings.describeActionError(actionError)
+        )
+      }
+    }
+
+    let targetKey = ObjectiveTargetKey(commodoreId: cleanCommodoreId, objectiveId: objectiveId)
+    switch launchMode {
+    case .registerOnly:
+      if !shouldPatch {
+        startOwnerFetch(commodoreId: cleanCommodoreId, reason: .manual)
+      }
+    case .plan:
+      do {
+        try await requestPlan(target: targetKey, context: nil)
+      } catch let actionError as ObjectiveActionError {
+        startOwnerFetch(commodoreId: cleanCommodoreId, reason: .manual)
+        throw ObjectiveActionError.partialCreate(
+          objectiveId: objectiveId,
+          message: strings.describeActionError(actionError)
+        )
+      }
+    case .commence:
+      do {
+        _ = try await commenceObjective(target: targetKey, context: nil)
+      } catch let actionError as ObjectiveActionError {
+        startOwnerFetch(commodoreId: cleanCommodoreId, reason: .manual)
+        throw ObjectiveActionError.partialCreate(
+          objectiveId: objectiveId,
+          message: strings.describeActionError(actionError)
+        )
+      }
+    }
+    return targetKey
   }
 
   func patchObjective(
     target: ObjectiveTargetKey,
     title: String? = nil,
     note: String? = nil,
-    today: Bool? = nil
+    today: Bool? = nil,
+    dueDate: ObjectiveNullablePatch<String> = .omit
   ) async throws {
     let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
     if let trimmedTitle, trimmedTitle.isEmpty {
@@ -1205,10 +1648,117 @@ final class ObjectiveBrowserStore: ObservableObject {
     }
     let payload = ObjectivePatchRequest(
       objectiveId: target.objectiveId,
-      patch: ObjectivePatchPayload(title: trimmedTitle, note: note, today: today),
+      patch: ObjectivePatchPayload(title: trimmedTitle, note: note, today: today, dueDate: dueDate),
       language: strings.languageCode
     )
     _ = try await performWrite(route: .objectivePatch, body: payload, commodoreId: target.commodoreId)
+  }
+
+  // MARK: - Brief Image Attachments (B-23)
+
+  func uploadObjectiveAttachment(
+    target: ObjectiveTargetKey,
+    name: String,
+    data: Data,
+    mimeType: String
+  ) async throws {
+    guard !isMutating else {
+      throw ObjectiveActionError.serverCode("objective_busy")
+    }
+    guard !isDisplaySuppressed, let currentScope = scope, let session = boundSession else {
+      throw ObjectiveActionError.load(.unauthorized)
+    }
+    if case .blocked(let reason) = phase {
+      throw ObjectiveActionError.load(reason == .forbidden ? .forbidden : .unauthorized)
+    }
+    guard session.isValid, session.sessionKey == currentScope.sessionKey else {
+      invalidateSession()
+      throw ObjectiveActionError.load(.unauthorized)
+    }
+    guard session.accessGrade == .full else {
+      blockImmediately(.forbidden)
+      throw ObjectiveActionError.load(.forbidden)
+    }
+    guard !removedCommodoreIds.contains(target.commodoreId),
+          currentScope.commodores.contains(where: { $0.commodoreId == target.commodoreId }) else {
+      throw ObjectiveActionError.load(.commodoreMismatch)
+    }
+
+    let expectedGeneration = sessionGeneration
+    isMutating = true
+    defer {
+      if sessionGeneration == expectedGeneration {
+        isMutating = false
+      }
+    }
+
+    let response: ConsoleJSONResponse
+    do {
+      response = try await session.uploadObjectiveAttachment(
+        objectiveId: target.objectiveId,
+        name: name,
+        data: data,
+        mimeType: mimeType
+      )
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch let validationError as AttachmentValidationError {
+      switch validationError {
+      case .byteBudgetExceeded:
+        throw ObjectiveActionError.serverCode("attachment_too_large")
+      case .unsupportedFormat, .emptyData:
+        throw ObjectiveActionError.serverCode("attachment_unsupported")
+      default:
+        throw ObjectiveActionError.load(.client(.unreachable))
+      }
+    } catch let clientError as ConsoleClientError {
+      let mapped = ObjectiveStateTransport.mapClientError(clientError)
+      if mapped == .unauthorized {
+        blockImmediately(.unauthorized)
+      } else if mapped == .forbidden {
+        blockImmediately(.forbidden)
+      }
+      throw ObjectiveActionError.load(mapped)
+    } catch {
+      throw ObjectiveActionError.load(.client(.unreachable))
+    }
+
+    guard sessionGeneration == expectedGeneration, session.isValid else {
+      throw CancellationError()
+    }
+
+    switch response.status {
+    case 200...299:
+      startOwnerFetch(commodoreId: target.commodoreId, reason: .manual)
+    case 401:
+      blockImmediately(.unauthorized)
+      throw ObjectiveActionError.load(.unauthorized)
+    case 403:
+      blockImmediately(.forbidden)
+      throw ObjectiveActionError.load(.forbidden)
+    case 413:
+      throw ObjectiveActionError.serverCode("attachment_too_large")
+    case 429:
+      throw ObjectiveActionError.load(.client(.rateLimited(retryAfterSeconds: nil)))
+    case 503:
+      throw ObjectiveActionError.load(.client(.serverBusy(retryAfterSeconds: nil)))
+    default:
+      if let errorBody = try? JSONDecoder().decode(ObjectiveServerErrorBody.self, from: response.body),
+         let code = errorBody.error?.trimmingCharacters(in: .whitespacesAndNewlines),
+         !code.isEmpty {
+        throw ObjectiveActionError.serverCode(code)
+      }
+      throw ObjectiveActionError.load(.httpStatus(response.status))
+    }
+  }
+
+  func removeObjectiveAttachment(target: ObjectiveTargetKey, attachmentId: String) async throws {
+    let payload = ObjectiveAttachmentRemoveRequest(
+      objectiveId: target.objectiveId,
+      attachmentId: attachmentId,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .attachmentRemove, body: payload, commodoreId: target.commodoreId)
   }
 
   func requestPlan(target: ObjectiveTargetKey, context: String? = nil) async throws {
@@ -1314,6 +1864,20 @@ final class ObjectiveBrowserStore: ObservableObject {
     _ = try await performWrite(route: .criterionReject, body: payload, commodoreId: target.commodoreId)
   }
 
+  func annotateCriterionProposal(
+    target: ObjectiveTargetKey,
+    proposalId: String,
+    annotation: String
+  ) async throws {
+    let payload = ObjectiveCriterionAnnotateRequest(
+      objectiveId: target.objectiveId,
+      proposalId: proposalId,
+      annotation: annotation,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .criterionAnnotate, body: payload, commodoreId: target.commodoreId)
+  }
+
   func returnPersonHold(target: ObjectiveTargetKey, holdTarget: String) async throws {
     let payload = ObjectivePersonHoldReturnRequest(
       objectiveId: target.objectiveId,
@@ -1378,6 +1942,114 @@ final class ObjectiveBrowserStore: ObservableObject {
       }
       throw error
     }
+  }
+
+  // MARK: - Member Roster & Model Launch Actions (B-18)
+
+  func fetchLaunchModelRoster() async throws -> [ObjectiveLaunchModelGroup] {
+    guard let session = detailSession else {
+      throw ObjectiveActionError.load(.unauthorized)
+    }
+    let response: ConsoleJSONResponse
+    do {
+      response = try await session.readModelRoster(target: "launch")
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch let clientError as ConsoleClientError {
+      throw ObjectiveActionError.load(ObjectiveStateTransport.mapClientError(clientError))
+    } catch {
+      throw ObjectiveActionError.load(.client(.unreachable))
+    }
+    guard (200...299).contains(response.status) else {
+      if response.status == 401 { throw ObjectiveActionError.load(.unauthorized) }
+      if response.status == 403 { throw ObjectiveActionError.load(.forbidden) }
+      throw ObjectiveActionError.load(.httpStatus(response.status))
+    }
+    do {
+      return try ObjectiveLaunchRosterParser.parse(from: response.body)
+    } catch let loadError as ObjectiveLoadError {
+      throw ObjectiveActionError.load(loadError)
+    } catch {
+      throw ObjectiveActionError.load(.invalidResponse)
+    }
+  }
+
+  func patchCommanderLaunch(
+    target: ObjectiveTargetKey,
+    model: String?,
+    effort: String?
+  ) async throws {
+    let payload = ObjectivePatchRequest(
+      objectiveId: target.objectiveId,
+      patch: ObjectivePatchPayload(launch: ObjectiveCommanderLaunch(model: model, effort: effort)),
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .objectivePatch, body: payload, commodoreId: target.commodoreId)
+  }
+
+  func cancelCommanderNext(target: ObjectiveTargetKey) async throws {
+    let payload = ObjectiveRefRequest(objectiveId: target.objectiveId, language: strings.languageCode)
+    _ = try await performWrite(route: .commanderNextCancel, body: payload, commodoreId: target.commodoreId)
+  }
+
+  func addMember(
+    target: ObjectiveTargetKey,
+    role: String,
+    brief: String?,
+    launch: ObjectiveMemberLaunch? = nil
+  ) async throws {
+    let cleanRole = role.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanRole.isEmpty else {
+      throw ObjectiveActionError.invalidInput(strings.describeServerErrorCode("invalid_request"))
+    }
+    let payload = ObjectiveMemberAddRequest(
+      objectiveId: target.objectiveId,
+      role: cleanRole,
+      brief: brief,
+      launch: launch,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .memberAdd, body: payload, commodoreId: target.commodoreId)
+  }
+
+  func patchMember(
+    target: ObjectiveTargetKey,
+    memberId: String,
+    role: String? = nil,
+    brief: ObjectiveNullablePatch<String> = .omit,
+    launch: ObjectiveNullablePatch<ObjectiveMemberLaunch> = .omit
+  ) async throws {
+    let cleanRole = role?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let cleanRole, cleanRole.isEmpty {
+      throw ObjectiveActionError.invalidInput(strings.describeServerErrorCode("invalid_request"))
+    }
+    let payload = ObjectiveMemberPatchRequest(
+      objectiveId: target.objectiveId,
+      memberId: memberId,
+      role: cleanRole,
+      brief: brief,
+      launch: launch,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .memberPatch, body: payload, commodoreId: target.commodoreId)
+  }
+
+  func cancelMemberNext(target: ObjectiveTargetKey, memberId: String) async throws {
+    let payload = ObjectiveMemberRefRequest(
+      objectiveId: target.objectiveId,
+      memberId: memberId,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .memberNextCancel, body: payload, commodoreId: target.commodoreId)
+  }
+
+  func removeMember(target: ObjectiveTargetKey, memberId: String) async throws {
+    let payload = ObjectiveMemberRefRequest(
+      objectiveId: target.objectiveId,
+      memberId: memberId,
+      language: strings.languageCode
+    )
+    _ = try await performWrite(route: .memberRemove, body: payload, commodoreId: target.commodoreId)
   }
 
   private func performWrite<Body: Encodable>(

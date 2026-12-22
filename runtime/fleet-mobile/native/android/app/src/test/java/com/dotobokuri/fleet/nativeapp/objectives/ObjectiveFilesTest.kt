@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentEndpoint
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import java.util.Base64
@@ -15,6 +16,15 @@ class ObjectiveFilesTest {
 
   @Test
   fun routesValidateIdentifiersAndRejectPathTraversal() {
+    val upload = AttachmentEndpoint.ObjectiveUpload("obj-1", "a & b.png")
+    assertEquals("/api/v1/objectives/attachment/add?objectiveId=obj-1&name=a%20%26%20b.png", upload.pathAndQuery)
+    val image = ObjectiveFileRoute.BriefImage("obj-1", "img-7")
+    assertEquals("/api/v1/objectives/attachment/file?objectiveId=obj-1&attachmentId=img-7", image.pathAndQuery)
+    assertTrue(runCatching { ObjectiveFileRoute.BriefImage("../other", "img-7") }.isFailure)
+    assertTrue(runCatching { readBriefImage("not an image".byteInputStream()) }.isFailure)
+    val oversized = ByteArray(ObjectiveFilesContract.MAX_FILE_BYTES + 1)
+    val rejected = runCatching { readBriefImage(oversized.inputStream()) }.exceptionOrNull()
+    assertEquals("attachment_too_large", (rejected as ObjectiveActionException).serverCode)
     val resultRoute = ObjectiveFileRoute.ResultFile("obj-1", "res-1", "ev-1")
     assertEquals(
       "/api/v1/objectives/result/file?objectiveId=obj-1&resultId=res-1&v=ev-1",
@@ -101,6 +111,15 @@ class ObjectiveFilesTest {
     val imgEntry = list.entries.first { it.path == "captures/screen.png" }
     assertFalse(ObjectiveFilesContract.isPreviewable(zipEntry))
     assertTrue(ObjectiveFilesContract.isPreviewable(imgEntry))
+  }
+
+  @Test
+  fun largeTextPreservesEveryCharacterAcrossUnicodeAndLongLineBoundaries() {
+    val text = "line\r\n".repeat(512) + ("x".repeat(8191) + "😀").repeat(25) + "\nend"
+    val chunks = ObjectiveFilesContract.textChunks(text)
+    assertEquals(text, chunks.joinToString(""))
+    assertTrue(chunks.size > 1)
+    assertTrue(chunks.all { it.length <= 8192 && !it.last().isHighSurrogate() })
   }
 
   @Test

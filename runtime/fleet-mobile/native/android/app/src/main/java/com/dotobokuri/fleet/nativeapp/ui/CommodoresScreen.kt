@@ -793,11 +793,9 @@ private fun ConnectedHome(
 
   val latestArchiveSearchMounted by rememberUpdatedState(archiveSearchMounted)
   val latestObjectivesMounted by rememberUpdatedState(mounted)
-  val latestReadOnly by rememberUpdatedState(state.isReadOnly)
   val settingsOverlayVisible = settingsState.isPhoneOpen &&
     settingsState.registry.rootEnabled &&
-    session.isValid &&
-    !state.isReadOnly
+    session.isValid
   LaunchedEffect(settingsOverlayVisible) {
     if (settingsOverlayVisible) focusManager.clearFocus(force = true)
   }
@@ -815,7 +813,7 @@ private fun ConnectedHome(
         accountKey = session.accountKey,
         sessionGeneration = session.sessionKey,
         isStillValid = {
-          session.isValid && !latestReadOnly && when (originId) {
+          session.isValid && when (originId) {
             "archive-search" -> latestArchiveSearchMounted
             "objectives" -> latestObjectivesMounted
             else -> true

@@ -322,14 +322,13 @@ final class MoreTests: XCTestCase {
   }
 
   func testSessionPermissionAndContextBoundaries() {
-    // Empty account / zero generation / monitoring hides full-access data & badges
+    // Invalid or disconnected scopes hide everything
     for invalidScope in [
       fullScope(consoleId: ""),
       fullScope(accountKey: "   "),
       fullScope(sessionGeneration: 0),
       fullScope(accessGrade: nil),
       fullScope(isConnected: false),
-      fullScope(accessGrade: .monitoring),
     ] {
       let projected = MoreProjection.projectMore(from: fullInput(scope: invalidScope), includeSearch: true)
       XCTAssertTrue(projected.cards.isEmpty, "Expected empty cards for \(invalidScope)")
@@ -337,6 +336,14 @@ final class MoreTests: XCTestCase {
       XCTAssertFalse(projected.canOpenSearch)
       XCTAssertFalse(projected.canOpenSettings)
     }
+
+    // Monitoring hides full-access data & badges but can still open Settings
+    let monitoring = MoreProjection.projectMore(
+      from: fullInput(scope: fullScope(accessGrade: .monitoring)), includeSearch: true)
+    XCTAssertTrue(monitoring.cards.isEmpty)
+    XCTAssertEqual(monitoring.attentionCount, 0)
+    XCTAssertFalse(monitoring.canOpenSearch)
+    XCTAssertTrue(monitoring.canOpenSettings)
 
     // Active session -> theater / commodore / session change discards selection, return, tool, detail
     // WITHOUT invoking old onCloseTool callback on the new context
