@@ -410,7 +410,6 @@ export const pagesEn = {
   "objectiveRecords.mutation.retry": "Try again",
   "palette.archiveObjective": "Archive · {title}",
   "palette.renameObjective": "Rename objective",
-  "palette.assignGroup": "Assign group",
   "palette.openPanel": "Open panel: {title}",
 
   "objectiveRecords.addTheaterFailed": "Couldn't add the Theater",
@@ -872,7 +871,6 @@ export const pagesKo: Record<keyof typeof pagesEn, string> = {
   "objectiveRecords.mutation.retry": "다시 시도",
   "palette.archiveObjective": "보관 · {title}",
   "palette.renameObjective": "목표 이름 변경",
-  "palette.assignGroup": "그룹 지정",
   "palette.openPanel": "패널 열기: {title}",
 
   "objectiveRecords.addTheaterFailed": "작전 구역을 추가하지 못했어요",

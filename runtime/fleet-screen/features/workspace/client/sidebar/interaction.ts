@@ -1,36 +1,27 @@
-export type SideBarObjectiveAction =
-  | "rename"
-  | "assign-group";
+export type SideBarObjectiveAction = "rename";
 
-interface PendingObjectiveAction {
+interface SideBarObjectiveActionRequest {
   readonly objectiveId: string;
   readonly action: SideBarObjectiveAction;
 }
 
-type ObjectiveActionListener = (request: PendingObjectiveAction) => boolean;
+type ObjectiveActionListener = (request: SideBarObjectiveActionRequest) => boolean;
 
-let pendingRequest: PendingObjectiveAction | null = null;
 const listeners = new Set<ObjectiveActionListener>();
 
-export function requestSideBarObjectiveAction(objectiveId: string, action: SideBarObjectiveAction): void {
-  pendingRequest = { objectiveId, action };
-  notifyListeners();
+/**
+ * 현재 마운트된 사이드바·목표 패널 행에 즉시 동작을 전달한다.
+ * 받을 행이 없으면 요청을 보관하지 않는다 — 뒤늦게 마운트된 다른 화면의 행이 엉뚱하게 포커스를 가져가지 않게 한다.
+ */
+export function requestSideBarObjectiveAction(objectiveId: string, action: SideBarObjectiveAction): boolean {
+  const request: SideBarObjectiveActionRequest = { objectiveId, action };
+  for (const listener of listeners) {
+    if (listener(request)) return true;
+  }
+  return false;
 }
 
 export function subscribeSideBarObjectiveAction(listener: ObjectiveActionListener): () => void {
   listeners.add(listener);
-  notifyListener(listener);
   return () => listeners.delete(listener);
-}
-
-function notifyListeners(): void {
-  for (const listener of listeners) {
-    if (notifyListener(listener)) return;
-  }
-}
-
-function notifyListener(listener: ObjectiveActionListener): boolean {
-  if (pendingRequest === null || !listener(pendingRequest)) return false;
-  pendingRequest = null;
-  return true;
 }

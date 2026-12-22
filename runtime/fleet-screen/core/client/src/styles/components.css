@@ -6629,6 +6629,16 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   display: grid;
 }
 
+.objective-search-result.is-renaming {
+  cursor: default;
+}
+
+.objective-search-result.is-renaming > .objective-search-result-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .objective-search-row-arrow {
   flex: none;
   /* 상태 열의 오른쪽 끝을 맞추는 기준 — 지휘관 행의 ▸/◂와 사령관·구성원 행의 빈자리가 같은 폭이다. */
