@@ -329,6 +329,7 @@ struct RemoteControlDock: View {
   let isActive: Bool
 
   @Environment(\.mobileHomeAccessibilityOccluded) private var occluded
+  @Environment(\.remoteControlContext) private var remoteControlContext
   @Environment(\.remoteControlCovered) private var covered
   @Environment(\.scenePhase) private var scenePhase
   @ScaledMetric(relativeTo: .footnote) private var scaledHeight: CGFloat = 92
@@ -337,7 +338,11 @@ struct RemoteControlDock: View {
   @State private var enlargedScreenShare: ScreenShareTarget?
   @State private var enlargedBrowserPreview: BrowserPreview?
 
-  private var resolver: RemoteControlNames { names ?? RemoteControlNames(commodores: [], boards: []) }
+  private var resolver: RemoteControlNames {
+    (remoteControlContext?.store === store ? remoteControlContext?.names : nil)
+      ?? names
+      ?? RemoteControlNames(commodores: [], boards: [])
+  }
   private var isDockVisible: Bool { isActive && onScreen && !occluded && !covered && scenePhase == .active }
   private var targets: [ScreenShareTarget] { isActive && store.canControl ? store.screenShare.targets(for: commodoreId) : [] }
   private var previews: [BrowserPreview] { isActive && store.canControl ? store.browserPreviews(for: commodoreId) : [] }
