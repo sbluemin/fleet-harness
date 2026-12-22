@@ -11,6 +11,7 @@ private final class ReferenceAttachment: NSTextAttachment {
 @MainActor
 final class ReferenceEditorState: ObservableObject {
   @Published fileprivate(set) var token: ComposerDocument.Token?
+  @Published fileprivate(set) var isFocused = false
   fileprivate(set) weak var view: UITextView?
   fileprivate var apply: ((ComposerDocument, Int) -> Void)?
   fileprivate var snapshot: (() -> ComposerDocument)?
@@ -428,7 +429,14 @@ struct ReferenceTextView: UIViewRepresentable {
       parent.onOpen?(chip)
     }
 
-    func textViewDidEndEditing(_ view: UITextView) { parent.state?.dismiss() }
+    func textViewDidBeginEditing(_ view: UITextView) {
+      parent.state?.isFocused = true
+    }
+
+    func textViewDidEndEditing(_ view: UITextView) {
+      parent.state?.isFocused = false
+      parent.state?.dismiss()
+    }
   }
 }
 

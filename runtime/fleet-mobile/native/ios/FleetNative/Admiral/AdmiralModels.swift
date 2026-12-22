@@ -101,7 +101,12 @@ struct AdmiralStyle: Equatable, Sendable {
   static let `default` = AdmiralStyle(tone: .amber, hat: .admiral, cape: .starlight, trail: .stardust)
 }
 
-// MARK: - Star, Run, Report Level, Coordinates
+// MARK: - Star, Run, Report Level, Coordinates, Command Mode
+
+enum AdmiralCommandMode: String, Equatable, Hashable, Sendable {
+  case ask
+  case full
+}
 
 enum AdmiralStarState: String, Equatable, Hashable, Sendable {
   case idle
@@ -203,7 +208,76 @@ struct AdmiralCoordinates: Equatable, Sendable {
   static let defaultFallback = AdmiralCoordinates(model: "opus[1m]", effort: "high", speed: nil)
 }
 
-// MARK: - Tasks, Delegations, Open Asks, Activity
+// MARK: - #3737 Operations, Approvals, Waves, Hold, Planning, Recall
+
+struct AdmiralPlanShip: Identifiable, Equatable, Hashable, Sendable {
+  let id: String
+  let commodoreId: String?
+  let taskforceId: String?
+  let theaterId: String?
+  let goal: String
+  let items: [String]
+  let why: String
+  let wave: Int
+  let fallback: String?
+
+  var isTaskForce: Bool { taskforceId?.isEmpty == false }
+}
+
+struct AdmiralTaskHold: Equatable, Hashable, Sendable {
+  let reason: String
+  let at: Int64
+}
+
+struct AdmiralPlanSummary: Equatable, Sendable {
+  let id: String
+  let rev: Int
+  let name: String
+  let aim: String
+  let ships: [AdmiralPlanShip]
+  let updatedAt: Int64
+}
+
+struct AdmiralApprovalItem: Identifiable, Equatable, Hashable, Sendable {
+  let index: Int
+  let commodoreId: String?
+  let taskforceId: String?
+  let alias: String
+  let request: String
+
+  var id: String { "\(index):\(commodoreId ?? taskforceId ?? alias)" }
+  var isTaskForce: Bool { taskforceId?.isEmpty == false }
+}
+
+struct AdmiralApproval: Identifiable, Equatable, Hashable, Sendable {
+  let id: String
+  let at: Int64
+  let title: String
+  let description: String
+  let emoji: String
+  let taskId: String?
+  let items: [AdmiralApprovalItem]
+}
+
+struct AdmiralRecallResult: Equatable, Sendable {
+  let taskTitle: String
+  let cancelled: Int
+  let stopped: Int
+  let posted: [String]
+  let objectives: [AdmiralObjectiveSummary]
+}
+
+struct AdmiralErrorPayload: Error, Equatable, Sendable {
+  let code: String
+  let retriedBy: String?
+
+  init(code: String, retriedBy: String? = nil) {
+    self.code = code
+    self.retriedBy = retriedBy
+  }
+}
+
+// MARK: - Tasks (Operations), Delegations, Open Asks, Activity
 
 enum AdmiralDelegationStatus: String, Equatable, Hashable, Sendable {
   case queued
@@ -212,6 +286,23 @@ enum AdmiralDelegationStatus: String, Equatable, Hashable, Sendable {
   case completed
   case failed
   case cancelled
+}
+
+enum AdmiralDelegationRecovery: Equatable, Hashable, Sendable {
+  case recovered
+  case superseded
+}
+
+enum AdmiralDelegationDisplayState: Equatable, Hashable, Sendable {
+  case queued
+  case working
+  case waitingInput
+  case completed
+  case failed
+  case cancelled
+  case excluded
+  case recovered
+  case superseded
 }
 
 struct AdmiralObjectiveSummary: Identifiable, Equatable, Hashable, Sendable {
@@ -311,6 +402,7 @@ struct AdmiralDelegation: Identifiable, Equatable, Hashable, Sendable {
   let completedAt: Int64?
 
   var isTaskForce: Bool { targetKind == "taskforce" || (taskforceId?.isEmpty == false) }
+  var isExcluded: Bool { excludedAt != nil }
 
   var displayTargetName: String {
     if isTaskForce, let name = taskforceName, !name.isEmpty { return name }
@@ -357,10 +449,51 @@ struct AdmiralTask: Identifiable, Equatable, Hashable, Sendable {
   let updatedAt: Int64
   let completedAt: Int64?
   let archivedAt: Int64?
+  let upcoming: [AdmiralPlanShip]
+  let hold: AdmiralTaskHold?
+
+  init(
+    id: String,
+    title: String,
+    description: String,
+    emoji: String,
+    delegationIds: [String],
+    status: AdmiralTaskStatus,
+    createdAt: Int64,
+    updatedAt: Int64,
+    completedAt: Int64?,
+    archivedAt: Int64?,
+    upcoming: [AdmiralPlanShip] = [],
+    hold: AdmiralTaskHold? = nil
+  ) {
+    self.id = id
+    self.title = title
+    self.description = description
+    self.emoji = emoji
+    self.delegationIds = delegationIds
+    self.status = status
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+    self.completedAt = completedAt
+    self.archivedAt = archivedAt
+    self.upcoming = upcoming
+    self.hold = hold
+  }
+
+  /// Never treat an operation as completed while upcoming waves remain.
+  var effectiveStatus: AdmiralTaskStatus {
+    if hold != nil { return .attention }
+    if !upcoming.isEmpty && status == .completed { return .active }
+    return status
+  }
+
+  var isRecallable: Bool {
+    archivedAt == nil && (effectiveStatus == .active || effectiveStatus == .attention || !upcoming.isEmpty)
+  }
 
   func isVisibleByDefault(nowMs: Int64) -> Bool {
     if archivedAt != nil { return false }
-    if status == .active || status == .attention { return true }
+    if effectiveStatus == .active || effectiveStatus == .attention || !upcoming.isEmpty || hold != nil { return true }
     guard let completedAt else { return true }
     return nowMs < completedAt + Self.recentWindowMs
   }
@@ -374,8 +507,36 @@ struct AdmiralCommodoreInfo: Identifiable, Equatable, Sendable {
   let openAsks: Int
   let activeDelegationCount: Int
   let needsAttention: Bool
+  let theaters: [String]
+  let objectives: [AdmiralObjectiveSummary]
+
+  init(
+    commodoreId: String,
+    label: String,
+    alias: String?,
+    phase: String,
+    openAsks: Int,
+    activeDelegationCount: Int,
+    needsAttention: Bool,
+    theaters: [String] = [],
+    objectives: [AdmiralObjectiveSummary] = []
+  ) {
+    self.commodoreId = commodoreId
+    self.label = label
+    self.alias = alias
+    self.phase = phase
+    self.openAsks = openAsks
+    self.activeDelegationCount = activeDelegationCount
+    self.needsAttention = needsAttention
+    self.theaters = theaters
+    self.objectives = objectives
+  }
 
   var id: String { commodoreId }
+  var displayName: String {
+    if let alias, !alias.isEmpty { return alias }
+    return label.isEmpty ? commodoreId : label
+  }
 }
 
 struct AdmiralTaskforceInfo: Identifiable, Equatable, Sendable {
@@ -384,6 +545,23 @@ struct AdmiralTaskforceInfo: Identifiable, Equatable, Sendable {
   let topic: String
   let openAsks: Int
   let activeDelegationCount: Int
+  let memberCommodoreIds: [String]
+
+  init(
+    taskforceId: String,
+    name: String,
+    topic: String,
+    openAsks: Int,
+    activeDelegationCount: Int,
+    memberCommodoreIds: [String] = []
+  ) {
+    self.taskforceId = taskforceId
+    self.name = name
+    self.topic = topic
+    self.openAsks = openAsks
+    self.activeDelegationCount = activeDelegationCount
+    self.memberCommodoreIds = memberCommodoreIds
+  }
 
   var id: String { taskforceId }
 }
@@ -418,7 +596,16 @@ struct AdmiralTranscriptEntry: Identifiable, Equatable, Sendable {
   let seq: Int
   let at: Int64
   let turnId: String?
+  let planId: String?
   let kind: AdmiralTranscriptEntryKind
+
+  init(seq: Int, at: Int64, turnId: String?, planId: String? = nil, kind: AdmiralTranscriptEntryKind) {
+    self.seq = seq
+    self.at = at
+    self.turnId = turnId
+    self.planId = planId
+    self.kind = kind
+  }
 
   var id: Int { seq }
 }
@@ -458,11 +645,14 @@ struct AdmiralStateView: Equatable, Sendable {
   var delegations: [AdmiralDelegation]
   var commodores: [AdmiralCommodoreInfo]
   var taskforces: [AdmiralTaskforceInfo]
+  var command: AdmiralCommandMode
+  var planning: AdmiralPlanSummary?
+  var approvals: [AdmiralApproval]
   var clearedThrough: Int
   var updatedAt: Int64
 }
 
-// MARK: - Activity Filtering & Ask Collection
+// MARK: - Activity Filtering, Recovery & Ask Projections
 
 enum AdmiralActivityFilter: String, CaseIterable, Equatable, Hashable, Sendable {
   case all
@@ -471,7 +661,34 @@ enum AdmiralActivityFilter: String, CaseIterable, Equatable, Hashable, Sendable 
   case recent
 }
 
+enum AdmiralActivitySectionKey: String, CaseIterable, Hashable, Sendable {
+  case attention
+  case active
+  case recent
+}
+
+enum AdmiralDecisionFocus: Equatable, Sendable {
+  case approvals
+  case asks
+}
+
 enum AdmiralProjections {
+  static let chromeDisconnectedCode = "chrome_disconnected"
+
+  static let endedAskCodes: Set<String> = [
+    "ask_withdrawn",
+    "ask_already_answered",
+    "unknown_ask",
+    "unknown_delegation",
+  ]
+
+  static let targetUnavailableCodes: Set<String> = [
+    "unknown_commodore",
+    "commodore_unavailable",
+    "unknown_taskforce",
+    "taskforce_unavailable",
+  ]
+
   static func collectOpenAsks(from delegations: [AdmiralDelegation]) -> [AdmiralAskItem] {
     var result: [AdmiralAskItem] = []
     var seen = Set<String>()
@@ -498,12 +715,198 @@ enum AdmiralProjections {
     return result
   }
 
-  static let endedAskCodes: Set<String> = [
-    "ask_withdrawn",
-    "ask_already_answered",
-    "unknown_ask",
-    "unknown_delegation",
-  ]
+  /// Mirrors `delegationRecoveryStatus` from Console: walks `retryOf` chain from `recoveredBy`.
+  static func recoveryStatus(
+    for delegation: AdmiralDelegation,
+    lookup: (String) -> AdmiralDelegation?
+  ) -> AdmiralDelegationRecovery? {
+    guard let recoveredBy = delegation.recoveredBy, !recoveredBy.isEmpty else { return nil }
+    var seen = Set<String>([recoveredBy])
+    var cursor = lookup(recoveredBy)?.retryOf
+    while let next = cursor, !next.isEmpty {
+      if next == delegation.id { return .recovered }
+      guard seen.insert(next).inserted else { break }
+      cursor = lookup(next)?.retryOf
+    }
+    return .superseded
+  }
+
+  static func displayState(
+    for delegation: AdmiralDelegation,
+    lookup: (String) -> AdmiralDelegation?
+  ) -> AdmiralDelegationDisplayState {
+    if delegation.excludedAt != nil { return .excluded }
+    if let recovery = recoveryStatus(for: delegation, lookup: lookup) {
+      return recovery == .recovered ? .recovered : .superseded
+    }
+    switch delegation.status {
+    case .queued: return .queued
+    case .working: return .working
+    case .waitingInput: return .waitingInput
+    case .completed: return .completed
+    case .failed: return .failed
+    case .cancelled: return .cancelled
+    }
+  }
+
+  /// True when an operation belongs in the Attention section (status, hold, or any active branch needs attention / openAsks).
+  static func isTaskAttention(
+    _ task: AdmiralTask,
+    delegationsById: [String: AdmiralDelegation]
+  ) -> Bool {
+    if task.effectiveStatus == .attention || task.hold != nil { return true }
+    for id in task.delegationIds {
+      guard let del = delegationsById[id] else { continue }
+      if del.isExcluded || del.recoveredBy != nil { continue }
+      if del.needsAttention || !del.openAsks.isEmpty || del.status == .failed {
+        return true
+      }
+    }
+    return false
+  }
+
+  static func classifyTaskSection(
+    _ task: AdmiralTask,
+    delegationsById: [String: AdmiralDelegation]
+  ) -> AdmiralActivitySectionKey {
+    if isTaskAttention(task, delegationsById: delegationsById) {
+      return .attention
+    }
+    if task.effectiveStatus == .active || !task.upcoming.isEmpty {
+      return .active
+    }
+    return .recent
+  }
+
+  static func matchesFilter(
+    _ task: AdmiralTask,
+    filter: AdmiralActivityFilter,
+    delegationsById: [String: AdmiralDelegation]
+  ) -> Bool {
+    switch filter {
+    case .all: return true
+    case .attention: return classifyTaskSection(task, delegationsById: delegationsById) == .attention
+    case .active: return classifyTaskSection(task, delegationsById: delegationsById) == .active
+    case .recent: return classifyTaskSection(task, delegationsById: delegationsById) == .recent
+    }
+  }
+
+  /// Mirrors Console `hasUnacknowledgedTasks`: completed operations settled after `lastAcknowledgedAt`.
+  static func hasUnacknowledgedTasks(_ state: AdmiralStateView) -> Bool {
+    state.tasks.contains { task in
+      task.effectiveStatus == .completed
+        && (task.completedAt ?? task.updatedAt) > state.lastAcknowledgedAt
+    }
+  }
+
+  /// C-A01: Hide regular thinking, regular tool, auto-report (`reportDelegationIds`), and planning (`planId`) entries
+  /// from the main chat transcript. Keep Fleet Chrome disconnect recovery note at most once per turn.
+  static func visibleChatEntries(
+    from entries: [AdmiralTranscriptEntry],
+    clearedThrough: Int
+  ) -> [AdmiralTranscriptEntry] {
+    var result: [AdmiralTranscriptEntry] = []
+    var chromeNoteTurns = Set<String>()
+    for entry in entries {
+      guard entry.seq > clearedThrough else { continue }
+      if let planId = entry.planId, !planId.isEmpty { continue }
+      switch entry.kind {
+      case .clear, .thinking:
+        continue
+      case .text(_, let reportIds):
+        if !reportIds.isEmpty { continue }
+        result.append(entry)
+      case .tool(_, _, let ok, let error, _):
+        if ok == false && error == chromeDisconnectedCode {
+          let key = entry.turnId ?? "seq:\(entry.seq)"
+          if chromeNoteTurns.insert(key).inserted {
+            result.append(entry)
+          }
+        }
+      case .message, .delegation, .result:
+        result.append(entry)
+      }
+    }
+    return result
+  }
+
+  /// C-A07: Resolve objective owner across `commodores` + `delegations` union.
+  static func resolveObjectiveOwner(_ objectiveId: String, state: AdmiralStateView?) -> String? {
+    guard let state, !objectiveId.isEmpty else { return nil }
+    for commodore in state.commodores {
+      if commodore.objectives.contains(where: { $0.objectiveId == objectiveId }) {
+        return commodore.commodoreId
+      }
+    }
+    for delegation in state.delegations {
+      if let obj = delegation.allObjectives.first(where: { $0.objectiveId == objectiveId }) {
+        return obj.commodoreId ?? (delegation.commodoreId.isEmpty ? nil : delegation.commodoreId)
+      }
+    }
+    return nil
+  }
+
+  static func resolveObjectiveSummary(_ objectiveId: String, state: AdmiralStateView?) -> AdmiralObjectiveSummary? {
+    guard let state, !objectiveId.isEmpty else { return nil }
+    for commodore in state.commodores {
+      if let match = commodore.objectives.first(where: { $0.objectiveId == objectiveId }) {
+        return match
+      }
+    }
+    for delegation in state.delegations {
+      if let match = delegation.allObjectives.first(where: { $0.objectiveId == objectiveId }) {
+        return match
+      }
+    }
+    return nil
+  }
+
+  /// Resolves a deterministic Mongle avatar key for a Commodore or TaskForce (never falls back to gray person icon).
+  static func avatarSubjectId(
+    commodoreId: String?,
+    taskforceId: String?,
+    taskforces: [AdmiralTaskforceInfo]
+  ) -> String {
+    if let cid = commodoreId, !cid.isEmpty { return cid }
+    if let tfId = taskforceId, !tfId.isEmpty {
+      if let tf = taskforces.first(where: { $0.taskforceId == tfId }),
+         let firstMember = tf.memberCommodoreIds.first, !firstMember.isEmpty {
+        return firstMember
+      }
+      return tfId
+    }
+    return "admiral-fleet"
+  }
+
+  static func mongleInput(
+    commodoreId: String?,
+    taskforceId: String?,
+    taskforces: [AdmiralTaskforceInfo],
+    avatarBook: [String: MongleLook],
+    state: String = "idle",
+    size: CGFloat = 28
+  ) -> MongleAvatarInput {
+    let key = avatarSubjectId(commodoreId: commodoreId, taskforceId: taskforceId, taskforces: taskforces)
+    let look = MongleSpec.shared?.resolveLook(forCommodoreId: key, in: avatarBook)
+    return MongleAvatarInput(
+      baseId: look?.base ?? 1,
+      tone: look?.tone,
+      role: "commodore",
+      state: state,
+      activity: nil,
+      size: size
+    )
+  }
+
+  static func groupUpcomingWaves(_ ships: [AdmiralPlanShip]) -> [(wave: Int, ships: [AdmiralPlanShip])] {
+    var grouped: [Int: [AdmiralPlanShip]] = [:]
+    for ship in ships {
+      grouped[ship.wave, default: []].append(ship)
+    }
+    return grouped.keys.sorted().map { wave in
+      (wave: wave, ships: grouped[wave] ?? [])
+    }
+  }
 }
 
 // MARK: - Strict Wire Decoders
@@ -514,10 +917,15 @@ enum AdmiralWireError: Error, Equatable, Sendable {
 }
 
 enum AdmiralWire {
-  static func decodeErrorCode(from data: Data) -> String? {
+  static func decodeErrorPayload(from data: Data) -> AdmiralErrorPayload? {
     guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let code = obj["error"] as? String, !code.isEmpty else { return nil }
-    return code
+    let retriedBy = obj["retriedBy"] as? String
+    return AdmiralErrorPayload(code: code, retriedBy: retriedBy)
+  }
+
+  static func decodeErrorCode(from data: Data) -> String? {
+    decodeErrorPayload(from: data)?.code
   }
 
   static func decodeStyleResponse(from data: Data) throws -> AdmiralStyle {
@@ -562,6 +970,9 @@ enum AdmiralWire {
     let delegations = ((obj["delegations"] as? [[String: Any]]) ?? []).compactMap(decodeDelegation)
     let commodores = ((obj["commodores"] as? [[String: Any]]) ?? []).compactMap(decodeCommodoreInfo)
     let taskforces = ((obj["taskforces"] as? [[String: Any]]) ?? []).compactMap(decodeTaskforceInfo)
+    let command = (obj["command"] as? String).flatMap(AdmiralCommandMode.init(rawValue:)) ?? .ask
+    let planning = (obj["planning"] as? [String: Any]).flatMap(decodePlanSummary)
+    let approvals = ((obj["approvals"] as? [[String: Any]]) ?? []).compactMap(decodeApproval)
     let clearedThrough = intVal(obj["clearedThrough"]) ?? 0
     let updatedAt = int64(obj["updatedAt"]) ?? 0
     return AdmiralStateView(
@@ -580,6 +991,9 @@ enum AdmiralWire {
       delegations: delegations,
       commodores: commodores,
       taskforces: taskforces,
+      command: command,
+      planning: planning,
+      approvals: approvals,
       clearedThrough: clearedThrough,
       updatedAt: updatedAt
     )
@@ -604,6 +1018,23 @@ enum AdmiralWire {
     let delegations = ((obj["delegations"] as? [[String: Any]]) ?? []).compactMap(decodeDelegation)
     let nextOffset = intVal(obj["nextOffset"])
     return AdmiralTaskHistoryPage(tasks: tasks, delegations: delegations, nextOffset: nextOffset)
+  }
+
+  static func decodeRecallResult(from data: Data, taskTitle: String) throws -> AdmiralRecallResult {
+    guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      throw AdmiralWireError.invalidPayload
+    }
+    let cancelled = intVal(obj["cancelled"]) ?? 0
+    let stopped = intVal(obj["stopped"]) ?? 0
+    let posted = (obj["posted"] as? [String]) ?? []
+    let objectives = ((obj["objectives"] as? [[String: Any]]) ?? []).compactMap(decodeObjectiveSummary)
+    return AdmiralRecallResult(
+      taskTitle: taskTitle,
+      cancelled: cancelled,
+      stopped: stopped,
+      posted: posted,
+      objectives: objectives
+    )
   }
 
   static func decodeStarStatus(_ obj: [String: Any]?) -> AdmiralStarStatus {
@@ -670,6 +1101,65 @@ enum AdmiralWire {
     return AdmiralCoordinates(model: model, effort: effort, speed: speed)
   }
 
+  static func decodePlanShip(_ obj: [String: Any]) -> AdmiralPlanShip? {
+    guard let id = obj["id"] as? String, !id.isEmpty else { return nil }
+    return AdmiralPlanShip(
+      id: id,
+      commodoreId: obj["commodoreId"] as? String,
+      taskforceId: obj["taskforceId"] as? String,
+      theaterId: obj["theaterId"] as? String,
+      goal: (obj["goal"] as? String) ?? "",
+      items: (obj["items"] as? [String]) ?? [],
+      why: (obj["why"] as? String) ?? "",
+      wave: intVal(obj["wave"]) ?? 1,
+      fallback: obj["fallback"] as? String
+    )
+  }
+
+  static func decodeTaskHold(_ obj: [String: Any]?) -> AdmiralTaskHold? {
+    guard let obj, let reason = obj["reason"] as? String, !reason.isEmpty else { return nil }
+    return AdmiralTaskHold(reason: reason, at: int64(obj["at"]) ?? 0)
+  }
+
+  static func decodePlanSummary(_ obj: [String: Any]) -> AdmiralPlanSummary? {
+    guard let id = obj["id"] as? String, !id.isEmpty else { return nil }
+    let ships = ((obj["ships"] as? [[String: Any]]) ?? []).compactMap(decodePlanShip)
+    return AdmiralPlanSummary(
+      id: id,
+      rev: intVal(obj["rev"]) ?? 0,
+      name: (obj["name"] as? String) ?? "",
+      aim: (obj["aim"] as? String) ?? "",
+      ships: ships,
+      updatedAt: int64(obj["updatedAt"]) ?? 0
+    )
+  }
+
+  static func decodeApproval(_ obj: [String: Any]) -> AdmiralApproval? {
+    guard let id = obj["id"] as? String, !id.isEmpty else { return nil }
+    let rawItems = (obj["items"] as? [[String: Any]]) ?? []
+    let items: [AdmiralApprovalItem] = rawItems.enumerated().compactMap { idx, item in
+      let alias = (item["alias"] as? String) ?? ""
+      let request = (item["request"] as? String) ?? ""
+      guard !alias.isEmpty || !request.isEmpty else { return nil }
+      return AdmiralApprovalItem(
+        index: idx,
+        commodoreId: item["commodoreId"] as? String,
+        taskforceId: item["taskforceId"] as? String,
+        alias: alias,
+        request: request
+      )
+    }
+    return AdmiralApproval(
+      id: id,
+      at: int64(obj["at"]) ?? 0,
+      title: (obj["title"] as? String) ?? "",
+      description: (obj["description"] as? String) ?? "",
+      emoji: (obj["emoji"] as? String) ?? "",
+      taskId: obj["taskId"] as? String,
+      items: items
+    )
+  }
+
   static func decodeTask(_ obj: [String: Any]) -> AdmiralTask? {
     guard let id = obj["id"] as? String, !id.isEmpty else { return nil }
     let title = (obj["title"] as? String) ?? ""
@@ -677,6 +1167,8 @@ enum AdmiralWire {
     let emoji = (obj["emoji"] as? String) ?? "✦"
     let delegationIds = (obj["delegationIds"] as? [String]) ?? []
     let status = (obj["status"] as? String).flatMap(AdmiralTaskStatus.init(rawValue:)) ?? .active
+    let upcoming = ((obj["upcoming"] as? [[String: Any]]) ?? []).compactMap(decodePlanShip)
+    let hold = decodeTaskHold(obj["hold"] as? [String: Any])
     return AdmiralTask(
       id: id,
       title: title,
@@ -687,7 +1179,9 @@ enum AdmiralWire {
       createdAt: int64(obj["createdAt"]) ?? 0,
       updatedAt: int64(obj["updatedAt"]) ?? 0,
       completedAt: int64(obj["completedAt"]),
-      archivedAt: int64(obj["archivedAt"])
+      archivedAt: int64(obj["archivedAt"]),
+      upcoming: upcoming,
+      hold: hold
     )
   }
 
@@ -775,14 +1269,37 @@ enum AdmiralWire {
     )
   }
 
+  /// Substitutes inline `U+FFFC` reference marks in decoded human messages with readable `@title` labels.
+  /// Unmatched marks are dropped, matching Console and Android transcript rendering.
+  static func resolveMessageReferences(_ text: String, rawReferences: [[String: Any]]?) -> String {
+    let mark = "\u{FFFC}"
+    guard text.contains(mark) else { return text }
+    let titles = (rawReferences ?? []).map { ref -> String in
+      let title = (ref["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      if !title.isEmpty { return title }
+      return (ref["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+    let parts = text.components(separatedBy: mark)
+    var out = ""
+    for (index, part) in parts.enumerated() {
+      out += part
+      if index < parts.count - 1, index < titles.count, !titles[index].isEmpty {
+        out += "@\(titles[index])"
+      }
+    }
+    return out
+  }
+
   static func decodeTranscriptEntry(_ obj: [String: Any]) -> AdmiralTranscriptEntry? {
     guard let seq = intVal(obj["seq"]),
           let kind = obj["kind"] as? String else { return nil }
     let at = int64(obj["at"]) ?? 0
     let turnId = obj["turnId"] as? String
+    let planId = obj["planId"] as? String
     switch kind {
     case "message":
-      let text = (obj["text"] as? String) ?? ""
+      let rawText = (obj["text"] as? String) ?? ""
+      let text = resolveMessageReferences(rawText, rawReferences: obj["references"] as? [[String: Any]])
       var images: AdmiralMessageImages? = nil
       if let imgObj = obj["images"] as? [String: Any],
          let messageId = imgObj["messageId"] as? String, !messageId.isEmpty,
@@ -793,20 +1310,21 @@ enum AdmiralWire {
           preview: boolVal(imgObj["preview"]) ?? true
         )
       }
-      return AdmiralTranscriptEntry(seq: seq, at: at, turnId: turnId, kind: .message(text: text, images: images))
+      return AdmiralTranscriptEntry(seq: seq, at: at, turnId: turnId, planId: planId, kind: .message(text: text, images: images))
     case "text":
       let text = (obj["text"] as? String) ?? ""
       let reportIds = (obj["reportDelegationIds"] as? [String]) ?? []
-      return AdmiralTranscriptEntry(seq: seq, at: at, turnId: turnId, kind: .text(text: text, reportDelegationIds: reportIds))
+      return AdmiralTranscriptEntry(seq: seq, at: at, turnId: turnId, planId: planId, kind: .text(text: text, reportDelegationIds: reportIds))
     case "thinking":
       let text = (obj["text"] as? String) ?? ""
-      return AdmiralTranscriptEntry(seq: seq, at: at, turnId: turnId, kind: .thinking(text: text))
+      return AdmiralTranscriptEntry(seq: seq, at: at, turnId: turnId, planId: planId, kind: .thinking(text: text))
     case "tool":
       let name = (obj["name"] as? String) ?? "tool"
       return AdmiralTranscriptEntry(
         seq: seq,
         at: at,
         turnId: turnId,
+        planId: planId,
         kind: .tool(
           name: name,
           detail: obj["detail"] as? String,
@@ -825,6 +1343,7 @@ enum AdmiralWire {
         seq: seq,
         at: at,
         turnId: turnId,
+        planId: planId,
         kind: .delegation(
           delegationId: delegationId,
           commodoreId: commodoreId,
@@ -841,10 +1360,11 @@ enum AdmiralWire {
         seq: seq,
         at: at,
         turnId: turnId,
+        planId: planId,
         kind: .result(outcome: outcome, error: obj["error"] as? String, detail: obj["detail"] as? String)
       )
     case "clear":
-      return AdmiralTranscriptEntry(seq: seq, at: at, turnId: turnId, kind: .clear)
+      return AdmiralTranscriptEntry(seq: seq, at: at, turnId: turnId, planId: planId, kind: .clear)
     default:
       return nil
     }
@@ -852,6 +1372,8 @@ enum AdmiralWire {
 
   private static func decodeCommodoreInfo(_ obj: [String: Any]) -> AdmiralCommodoreInfo? {
     guard let id = obj["commodoreId"] as? String, !id.isEmpty else { return nil }
+    let theaters = ((obj["theaters"] as? [[String: Any]]) ?? []).compactMap { $0["label"] as? String }
+    let objectives = ((obj["objectives"] as? [[String: Any]]) ?? []).compactMap(decodeObjectiveSummary)
     return AdmiralCommodoreInfo(
       commodoreId: id,
       label: (obj["label"] as? String) ?? id,
@@ -859,18 +1381,22 @@ enum AdmiralWire {
       phase: (obj["phase"] as? String) ?? "idle",
       openAsks: intVal(obj["openAsks"]) ?? 0,
       activeDelegationCount: intVal(obj["activeDelegationCount"]) ?? 0,
-      needsAttention: boolVal(obj["needsAttention"]) ?? false
+      needsAttention: boolVal(obj["needsAttention"]) ?? false,
+      theaters: theaters,
+      objectives: objectives
     )
   }
 
   private static func decodeTaskforceInfo(_ obj: [String: Any]) -> AdmiralTaskforceInfo? {
     guard let id = obj["taskforceId"] as? String, !id.isEmpty else { return nil }
+    let members = ((obj["members"] as? [[String: Any]]) ?? []).compactMap { $0["commodoreId"] as? String }
     return AdmiralTaskforceInfo(
       taskforceId: id,
       name: (obj["name"] as? String) ?? id,
       topic: (obj["topic"] as? String) ?? "",
       openAsks: intVal(obj["openAsks"]) ?? 0,
-      activeDelegationCount: intVal(obj["activeDelegationCount"]) ?? 0
+      activeDelegationCount: intVal(obj["activeDelegationCount"]) ?? 0,
+      memberCommodoreIds: members
     )
   }
 

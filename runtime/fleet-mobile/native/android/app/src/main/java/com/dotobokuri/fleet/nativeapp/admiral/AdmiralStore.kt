@@ -9,6 +9,10 @@ import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreOutgoingReference
+import com.dotobokuri.fleet.nativeapp.conversation.REFERENCE_MARK
+import com.dotobokuri.fleet.nativeapp.conversation.ReferenceDocument
+import com.dotobokuri.fleet.nativeapp.conversation.putCommodoreReferences
 import com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -43,11 +47,32 @@ internal fun rememberAdmiral(
 
 internal class AdmiralFailure(val code: String) : Exception()
 
+/** A refusal can carry the delegation that already replaced this one; keep it next to the code. */
+internal fun refusalCode(body: JSONObject): String {
+  val next = body.str("retriedBy")
+  return body.str("error").let { if (it == ALREADY_RETRIED && next.isNotEmpty()) "$it:$next" else it }
+}
+
 internal suspend fun ConsoleJSONResponse.json(): JSONObject = withContext(Dispatchers.Default) {
   if (status !in 200..299) {
-    throw AdmiralFailure(runCatching { JSONObject(body.decodeToString()).str("error") }.getOrDefault(""))
+    throw AdmiralFailure(runCatching { refusalCode(JSONObject(body.decodeToString())) }.getOrDefault(""))
   }
   JSONObject(body.decodeToString())
+}
+
+internal const val MAX_MESSAGE = 16_000
+
+/** The composer carries a TaskForce as a crew chip; only the wire needs its own kind. */
+internal fun admiralReferences(references: List<CommodoreOutgoingReference>): JSONArray {
+  val rows = JSONObject().putCommodoreReferences(references).getJSONArray("references")
+  for (index in 0 until rows.length()) {
+    val row = rows.optJSONObject(index) ?: continue
+    val id = row.str("id")
+    if (row.str("kind") == "commodore" && id.startsWith(TASKFORCE)) {
+      row.put("kind", "taskforce").put("id", id.removePrefix(TASKFORCE))
+    }
+  }
+  return rows
 }
 
 internal class AdmiralStore(
@@ -57,7 +82,18 @@ internal class AdmiralStore(
 ) {
   var ko = false
   val attachments = AttachmentComposerState(scope, transport = session, strings = strings)
-  var draft by mutableStateOf(TextFieldValue())
+  var draft by mutableStateOf(ReferenceDocument())
+  /** Bumps on every send so the transcript returns to the newest row even when scrolled up. */
+  var sends by mutableIntStateOf(0)
+    private set
+  /** Bumps when Activity points at the approval card. */
+  var approvalFocus by mutableIntStateOf(0)
+    private set
+  var approvalErrors by mutableStateOf(emptyMap<String, String>())
+    private set
+  var advanceErrors by mutableStateOf(emptyMap<String, String>())
+    private set
+  var recalled by mutableStateOf<JSONObject?>(null)
   var enabled by mutableStateOf<Boolean?>(null)
     private set
   var state by mutableStateOf(AdmiralState())
@@ -82,7 +118,20 @@ internal class AdmiralStore(
   private val language get() = if (ko) "ko" else "en"
 
   fun fill(text: String) {
-    draft = TextFieldValue(text, TextRange(text.length))
+    draft = ReferenceDocument.fromPlainText(text.replace(REFERENCE_MARK.toString(), ""))
+  }
+
+  /** An OpenUI draft joins what the person already wrote. Chips keep their offsets because text only grows. */
+  fun appendDraft(text: String) {
+    val clean = text.replace(REFERENCE_MARK.toString(), "")
+    val current = draft.value.text
+    if (current.isBlank()) return fill(clean)
+    val next = "$current\n$clean"
+    if (next.length <= MAX_MESSAGE) draft = draft.copy(value = TextFieldValue(next, TextRange(next.length)))
+  }
+
+  fun focusApproval() {
+    approvalFocus++
   }
 
   fun refresh() {
@@ -114,7 +163,10 @@ internal class AdmiralStore(
       pageJob?.cancel()
       replay = null
       attachments.discardAll()
-      draft = TextFieldValue()
+      draft = ReferenceDocument()
+      approvalErrors = emptyMap()
+      advanceErrors = emptyMap()
+      recalled = null
       state = AdmiralState()
       feed = AdmiralFeed()
       pending = null
@@ -217,14 +269,20 @@ internal class AdmiralStore(
     if (code == "admiral_disabled") experiment(false) else error = code ?: "request_failed"
   }
 
-  fun send(text: String = draft.text, fromComposer: Boolean = true) {
-    val message = text.trim()
-    if (message.isEmpty() || message.length > 16000) return
+  fun send() = send(draft.serializeCommodoreMessage(), fromComposer = true)
+
+  fun send(text: String) = send(text.replace(REFERENCE_MARK.toString(), "").trim() to emptyList(), fromComposer = false)
+
+  private fun send(outgoing: Pair<String, List<CommodoreOutgoingReference>>, fromComposer: Boolean) {
+    val (message, references) = outgoing
+    if (message.isEmpty() || message.length > MAX_MESSAGE || pending != null) return
     val original = draft
+    sends++
     execute(ConsoleRoute.ADMIRAL_MESSAGE) {
       val ids = if (fromComposer) attachments.prepareAttachmentIdsForSend() else emptyList()
       val body = JSONObject().put("text", message).put("language", language)
       if (ids.isNotEmpty()) body.put("attachmentIds", JSONArray(ids))
+      if (references.isNotEmpty()) body.put("references", admiralReferences(references))
       if (fromComposer && attachments.items.value.map { it.uploadedId } != ids) throw AdmiralFailure("attachment_changed")
       val version = revision
       val receipt = post(ConsoleRoute.ADMIRAL_MESSAGE, body)
@@ -234,7 +292,7 @@ internal class AdmiralStore(
       )
       receipt.optJSONObject("entry")?.let { feed = feed.append(it) }
       if (fromComposer) {
-        if (draft.text == original.text) fill("")
+        if (draft.value.text == original.value.text && draft.keys == original.keys) draft = ReferenceDocument()
         attachments.clearSentAttachments(ids)
       }
     }
@@ -261,11 +319,72 @@ internal class AdmiralStore(
       val version = revision
       val result = post(route, body)
       if (route == ConsoleRoute.ADMIRAL_CLEAR) feed = feed.clearThrough(result.optLong("clearedThrough"))
-      val snapshot = result.optJSONObject("state") ?: result
-      if (revision == version) accept(snapshot)
-      else if (snapshot.optLong("updatedAt") > state.details.optLong("updatedAt")) reload()
+      settle(result.optJSONObject("state") ?: result, version)
     }
   }
+
+  /** Events that arrived during the request are newer than its snapshot; re-read instead of going back. */
+  private fun settle(snapshot: JSONObject, version: Long) {
+    if (revision == version) accept(snapshot)
+    else if (snapshot.optLong("updatedAt") > state.details.optLong("updatedAt")) reload()
+  }
+
+  fun command(mode: String) = change(ConsoleRoute.ADMIRAL_COMMAND, JSONObject().put("mode", mode))
+
+  /** A refused approval stays on screen with its reason, exactly like the card the server keeps. */
+  fun decide(approvalId: String, approve: Boolean) {
+    if (state.approvals.none { it.str("id") == approvalId }) return
+    execute(ConsoleRoute.ADMIRAL_APPROVAL) {
+      approvalErrors = approvalErrors - approvalId
+      val version = revision
+      try {
+        settle(post(ConsoleRoute.ADMIRAL_APPROVAL, JSONObject().put("id", approvalId).put("approve", approve)), version)
+      } catch (e: AdmiralFailure) {
+        if (e.code == "admiral_disabled") throw e
+        val code = operationErrorCode(e.code, "approval_failed")
+        if (code == "unknown_approval") {
+          reload()
+          error = code
+        } else approvalErrors = approvalErrors + (approvalId to code)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        approvalErrors = approvalErrors + (approvalId to "approval_failed")
+      }
+    }
+  }
+
+  fun advance(operationId: String) = execute(ConsoleRoute.ADMIRAL_ADVANCE) {
+    advanceErrors = advanceErrors - operationId
+    val version = revision
+    try {
+      settle(post(ConsoleRoute.ADMIRAL_ADVANCE, JSONObject().put("taskId", operationId)), version)
+    } catch (e: AdmiralFailure) {
+      if (e.code == "admiral_disabled") throw e
+      if (e.code in listOf("operation_not_held", "unknown_task")) reload()
+      advanceErrors = advanceErrors + (operationId to operationErrorCode(e.code, "advance_failed"))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      advanceErrors = advanceErrors + (operationId to "advance_failed")
+    }
+  }
+
+  fun recall(operationId: String) = execute(ConsoleRoute.ADMIRAL_RECALL) {
+    try {
+      recalled = post(ConsoleRoute.ADMIRAL_RECALL, JSONObject().put("taskId", operationId))
+      reload()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      val code = (e as? AdmiralFailure)?.code.orEmpty()
+      throw AdmiralFailure(if (code == "admiral_disabled") code else operationErrorCode(code, "recall_failed"))
+    }
+  }
+
+  /** Reports for one operation, older than [before] when paging. */
+  suspend fun reports(operationId: String, before: Long?): JSONObject = post(ConsoleRoute.ADMIRAL_TRANSCRIPT,
+    JSONObject().put("reportsOnly", true).put("taskId", operationId).put("limit", 30).apply { before?.let { put("before", it) } })
 
   fun answer(ask: AdmiralAsk, decision: AttentionDecision) {
     if (ask !in asks) return

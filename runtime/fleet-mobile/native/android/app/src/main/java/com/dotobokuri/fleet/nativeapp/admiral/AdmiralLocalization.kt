@@ -1,6 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
-import org.json.JSONObject
+internal const val ALREADY_RETRIED = "already_retried"
 
 private val RAW_CODE_PATTERN = Regex("^[a-z0-9]+([_-][a-z0-9]+)+$")
 
@@ -11,7 +11,9 @@ internal fun delegationStatusLabel(status: String, ko: Boolean): String? = when 
   "completed" -> ko.word("완료", "Completed")
   "failed" -> ko.word("실패", "Failed")
   "cancelled", "canceled" -> ko.word("취소됨", "Cancelled")
-  "excluded" -> ko.word("범위 제외", "Excluded")
+  "recovered" -> ko.word("재시도 성공", "Retry succeeded")
+  "superseded" -> ko.word("대체됨", "Superseded")
+  "excluded" -> ko.word("범위에서 제외", "Excluded from scope")
   else -> null
 }
 
@@ -40,7 +42,29 @@ internal fun admiralStatusLabel(status: String, ko: Boolean): String? =
 internal fun localizeKnownCode(raw: String, ko: Boolean): String? {
   val code = raw.trim().lowercase()
   if (code.isEmpty()) return null
+  if (code.startsWith(ALREADY_RETRIED)) {
+    val next = code.removePrefix(ALREADY_RETRIED).removePrefix(":")
+    return ko.word("이미 다시 맡긴 위임이에요.", "This delegation was already retried.") +
+      if (next.isEmpty()) "" else ko.word(" (새 위임: $next)", " (new: $next)")
+  }
   return when (code) {
+    "approval_limit" -> ko.word("승인 대기가 20건에 찼어요. 먼저 승인하거나 거절해 주세요.",
+      "Pending approvals reached the limit of 20. Approve or reject an existing one first.")
+    "unknown_approval" -> ko.word("이미 처리된 승인 요청이에요.", "This approval request was already handled.")
+    "approval_target_missing" -> ko.word("대상이 사라져 위임을 보내지 못했어요. 카드를 확인해 주세요.",
+      "One of the targets is no longer available, so nothing was sent.")
+    "approval_failed" -> ko.word("승인 요청을 처리하지 못했어요.", "Could not process the approval request.")
+    "operation_not_held" -> ko.word("이미 멈춤이 풀렸거나 보낼 다음 진이 없어요.", "This operation is no longer paused.")
+    "advance_failed" -> ko.word("다음 진을 보내지 못했어요.", "Could not send the next wave.")
+    "recall_failed" -> ko.word("작전을 거둬들이지 못했어요.", "Could not recall the operation.")
+    "admiral_stopping" -> ko.word("현재 턴을 중지하는 중이에요. 잠시 후 다시 시도해 주세요.",
+      "Admiral is stopping the current turn. Try again in a moment.")
+    "attachment_budget_exceeded" -> ko.word("첨부 용량 한도를 넘었어요.", "Attachment size limit exceeded.")
+    "monitoring_read_only" -> ko.word("읽기 전용 연결에서는 이 동작을 실행할 수 없어요.",
+      "This action is unavailable in read-only mode.")
+    "delegation_cancelled" -> ko.word("앞 진 위임이 취소됨", "Previous wave was cancelled")
+    CHROME_DISCONNECTED -> ko.word("플릿 크롬 연결이 끊겼어요. 다시 연결하면 이어서 작업할 수 있어요.",
+      "Fleet Chrome disconnected. Reconnect it to keep working.")
     "authentication-required", "authentication_required", "unauthorized", "agent_signed_out" ->
       ko.word("로그인이 필요해요. 콘솔에서 에이전트 로그인 상태를 확인해 주세요.", "Sign-in required. Check agent authentication in Console.")
     "agent_cli_unavailable" ->
@@ -102,7 +126,7 @@ internal fun localizeKnownCode(raw: String, ko: Boolean): String? {
     "cancelled", "canceled" ->
       ko.word("요청이 취소되었어요.", "The request was cancelled.")
     "task_attention" ->
-      ko.word("확인이 필요한 작업이 있어요.", "A task needs your attention.")
+      ko.word("확인이 필요한 작전이 있어요.", "An operation needs your attention.")
     "admiral_turn" ->
       ko.word("제독이 처리 중이에요.", "Admiral is working.")
     "task_in_progress" ->
@@ -135,6 +159,26 @@ internal fun localizeAdmiralError(raw: String, ko: Boolean): String {
   return trimmed
 }
 
+/** One known cause keeps its own words; anything else falls back to what the person was trying to do. */
+internal fun operationErrorCode(code: String, fallback: String): String = when (code) {
+  "unknown_commodore", "commodore_unavailable", "unknown_taskforce", "taskforce_unavailable" ->
+    if (fallback == "approval_failed") "approval_target_missing" else fallback
+  "approval_limit", "unknown_approval", "operation_not_held", "admiral_stopping", "monitoring_read_only" -> code
+  else -> fallback
+}
+
+/** "방금 전", "3분 전" — the same steps as the Console activity panel. */
+internal fun relativeTime(at: Long, now: Long, ko: Boolean): String {
+  val seconds = ((now - at) / 1000).coerceAtLeast(0)
+  return when {
+    at <= 0L -> ""
+    seconds < 45 -> ko.word("방금 전", "Just now")
+    seconds < 3600 -> (seconds / 60).coerceAtLeast(1).let { ko.word("${it}분 전", "${it}m ago") }
+    seconds < 86_400 -> ko.word("${seconds / 3600}시간 전", "${seconds / 3600}h ago")
+    else -> ko.word("${seconds / 86_400}일 전", "${seconds / 86_400}d ago")
+  }
+}
+
 /**
  * Localizes a summary, reason, or inline label if it is a known raw status or error code,
  * otherwise preserves the original text.
@@ -145,43 +189,4 @@ internal fun localizeAdmiralText(raw: String, ko: Boolean): String {
   localizeKnownCode(trimmed, ko)?.let { return it }
   admiralStatusLabel(trimmed, ko)?.let { return it }
   return raw
-}
-
-internal fun localizeActivityTitle(event: JSONObject, ko: Boolean): String {
-  val title = event.str("title")
-  val alias = event.str("commodoreAlias")
-  val objectiveTitle = event.str("objectiveTitle")
-  val suffix = title.substringAfterLast(" · ", "")
-  val status = event.str("status").ifBlank { suffix }
-  val statusLabel = admiralStatusLabel(status, ko) ?: localizeKnownCode(suffix, ko)
-
-  if (statusLabel != null && suffix.isNotEmpty() && suffix.equals(status, ignoreCase = true)) {
-    val name = title.substringBeforeLast(" · ", alias.ifBlank { objectiveTitle })
-    return if (name.isBlank()) statusLabel else "$name · $statusLabel"
-  }
-  if (suffix.isNotEmpty()) {
-    val localizedSuffix = admiralStatusLabel(suffix, ko) ?: localizeKnownCode(suffix, ko)
-    if (localizedSuffix != null) {
-      val prefix = title.substringBeforeLast(" · ", "")
-      return if (prefix.isBlank()) localizedSuffix else "$prefix · $localizedSuffix"
-    }
-  }
-  return when (event.str("kind")) {
-    "turn_started" -> ko.word("제독이 처리를 시작했어요", "Admiral started processing")
-    "turn_completed" -> ko.word("제독의 응답이 도착했어요", "Admiral response ready")
-    "turn_error" -> ko.word("제독이 응답하지 못했어요", "Admiral response failed")
-    "delegation_created" -> if (alias.isBlank()) localizeAdmiralText(title, ko) else ko.word("$alias · 위임 시작", "Delegated to $alias")
-    "delegation_updated", "delegation_completed", "delegation_attention", "commodore_ask" ->
-      if (alias.isNotBlank() && statusLabel != null) "$alias · $statusLabel" else localizeAdmiralText(title, ko)
-    "objective_update" -> {
-      val name = objectiveTitle.ifBlank { title.substringBeforeLast(" · ", title) }
-      when {
-        statusLabel != null && name.isNotBlank() -> "$name · $statusLabel"
-        name.isNotBlank() -> localizeAdmiralText(name, ko)
-        else -> ko.word("목표가 업데이트되었어요", "Objective updated")
-      }
-    }
-    "commodore_reply" -> if (alias.isNotBlank()) ko.word("$alias · 새 응답", "$alias · New reply") else localizeAdmiralText(title, ko)
-    else -> localizeAdmiralText(title, ko)
-  }
 }

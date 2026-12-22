@@ -33,7 +33,7 @@ struct AdmiralLookDraft: Equatable, Sendable {
 }
 
 /// Native sheet for customizing the 3D Starlight Fairy Admiral's tone, headwear, cape, and trail.
-/// Modeled after `CommodoreLookSheet` with real-time 3D preview and KO/EN parity.
+/// C-A06: Re-fetches latest style on appear and enables Save only when dirty.
 struct AdmiralLookSheetView: View {
   @ObservedObject var store: AdmiralStore
   let onDismiss: () -> Void
@@ -68,7 +68,7 @@ struct AdmiralLookSheetView: View {
               .accessibilityIdentifier("admiralLookError")
           }
 
-          toneSection
+          toneSection(accent: accent)
           hatSection(accent: accent)
           capeSection(accent: accent)
           trailSection(accent: accent)
@@ -85,22 +85,34 @@ struct AdmiralLookSheetView: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button(strings.cancel, action: onDismiss)
+            .foregroundStyle(FleetPalette.text)
             .disabled(isSaving)
             .accessibilityIdentifier("admiralLookCancel")
         }
         ToolbarItem(placement: .confirmationAction) {
           if isSaving {
             ProgressView()
+              .tint(accent)
           } else {
             Button(strings.lookSave) {
               Task { await save() }
             }
             .fontWeight(.semibold)
+            .foregroundStyle(draft.isDirty ? accent : FleetPalette.tertiary)
+            .disabled(!draft.isDirty)
             .accessibilityIdentifier("admiralLookSave")
           }
         }
       }
+      .task {
+        // C-A06: Re-fetch latest style when opening Look sheet; sync draft if untouched
+        let latest = await store.refreshStyle()
+        if !draft.isDirty {
+          draft = AdmiralLookDraft(style: latest)
+        }
+      }
     }
+    .tint(accent)
     .interactiveDismissDisabled(isSaving)
     .accessibilityIdentifier("admiralLookSheet")
   }
@@ -138,6 +150,7 @@ struct AdmiralLookSheetView: View {
         }
       }
       .pickerStyle(.segmented)
+      .tint(accent)
       .accessibilityLabel(strings.lookPreviewLabel)
       .accessibilityIdentifier("admiralLookPreview")
 
@@ -149,7 +162,7 @@ struct AdmiralLookSheetView: View {
     .frame(maxWidth: .infinity)
   }
 
-  private var toneSection: some View {
+  private func toneSection(accent: Color) -> some View {
     let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 8)
     return VStack(alignment: .leading, spacing: 10) {
       sectionTitle(strings.lookToneSection)
@@ -180,7 +193,7 @@ struct AdmiralLookSheetView: View {
             .frame(width: 38, height: 38)
             .overlay(
               Circle()
-                .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2.2)
+                .strokeBorder(selected ? accent : .clear, lineWidth: 2.2)
             )
             .contentShape(Circle())
           }

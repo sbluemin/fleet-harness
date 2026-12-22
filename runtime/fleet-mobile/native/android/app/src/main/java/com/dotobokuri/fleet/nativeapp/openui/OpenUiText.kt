@@ -10,7 +10,7 @@ internal object OpenUiText {
   private val CONTROL_OR_SEPARATOR = Regex("[\\u0000-\\u001f\\u007f\\u2028\\u2029]")
   private val MULTILINE_FORBIDDEN = Regex("[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f\\u2028\\u2029]")
   private val TARGET_FORBIDDEN = Regex("[\\s\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff\\\\]")
-  private val INTERNAL_TARGET = Regex("^(objective|commodore):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
+  private val INTERNAL_TARGET = Regex("^(objective|commodore|taskforce):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
   private val MISSION_TARGET = Regex("^mission:([1-9]\\d{0,2})$")
   private val TRAILING_MENTION = Regex("(?:^|\\s)@\\S*$")
   private val HOST = Regex("^[a-z0-9.-]+$")
@@ -52,7 +52,11 @@ internal object OpenUiText {
   fun target(raw: String): OpenUiTarget? {
     if (raw.isEmpty() || raw.length > 8192 || TARGET_FORBIDDEN.containsMatchIn(raw)) return null
     INTERNAL_TARGET.matchEntire(raw)?.let {
-      return if (it.groupValues[1] == "objective") OpenUiTarget.Objective else OpenUiTarget.Commodore
+      return when (it.groupValues[1]) {
+        "objective" -> OpenUiTarget.Objective
+        "taskforce" -> OpenUiTarget.TaskForce
+        else -> OpenUiTarget.Commodore
+      }
     }
     MISSION_TARGET.matchEntire(raw)?.let { return OpenUiTarget.Mission(it.groupValues[1].toInt()) }
     return canonicalHttps(raw)?.let { OpenUiTarget.Https(it) }
@@ -96,6 +100,7 @@ internal object OpenUiText {
 sealed interface OpenUiTarget {
   data object Objective : OpenUiTarget
   data object Commodore : OpenUiTarget
+  data object TaskForce : OpenUiTarget
   data class Mission(val number: Int) : OpenUiTarget
   data class Https(val host: String) : OpenUiTarget
 }

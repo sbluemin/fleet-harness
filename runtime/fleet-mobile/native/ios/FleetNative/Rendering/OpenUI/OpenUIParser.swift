@@ -163,6 +163,7 @@ struct OpenUISegmentPart: Equatable, Sendable { let label: String; let value: Do
 /// 대상은 화면에 원문 ID를 드러내지 않도록 종류만 남긴다.
 enum OpenUITargetKind: Equatable, Sendable {
   case commodore
+  case taskforce
   case objective
   case mission(Int)
   case link(host: String)
@@ -171,7 +172,7 @@ enum OpenUITargetKind: Equatable, Sendable {
   /// 호출부 포트(canOpen/open)가 맡는 내부 대상.
   var isInternal: Bool {
     switch self {
-    case .commodore, .objective, .mission: return true
+    case .commodore, .taskforce, .objective, .mission: return true
     case .link, .unknown: return false
     }
   }
@@ -1036,6 +1037,7 @@ enum OpenUIText {
   static func target(_ raw: String) -> OpenUITargetKind {
     let uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     if raw.range(of: "^commodore:\(uuid)$", options: .regularExpression) != nil { return .commodore }
+    if raw.range(of: "^taskforce:\(uuid)$", options: .regularExpression) != nil { return .taskforce }
     if raw.range(of: "^objective:\(uuid)$", options: .regularExpression) != nil { return .objective }
     if raw.range(of: "^mission:[1-9][0-9]{0,2}$", options: .regularExpression) != nil, let n = Int(raw.dropFirst(8)) { return .mission(n) }
     if let host = canonicalHTTPSHost(raw) { return .link(host: host) }
@@ -1190,6 +1192,7 @@ struct OpenUILabels: Equatable, Sendable {
   func targetLabel(_ target: OpenUITargetKind) -> String {
     switch target {
     case .commodore: return korean ? "사령관" : "Commodore"
+    case .taskforce: return korean ? "태스크포스" : "TaskForce"
     case .objective: return korean ? "목표" : "Objective"
     case .mission(let n): return korean ? "임무 \(n)" : "Mission \(n)"
     case .link(let host): return host
@@ -1215,6 +1218,22 @@ struct OpenUICommodorePreview {
   let title: String
   let subtitle: String
   let avatar: MongleAvatarInput
+  let taskforceMemberIds: [String]?
+  let avatarBook: [String: MongleLook]?
+
+  init(
+    title: String,
+    subtitle: String,
+    avatar: MongleAvatarInput,
+    taskforceMemberIds: [String]? = nil,
+    avatarBook: [String: MongleLook]? = nil
+  ) {
+    self.title = title
+    self.subtitle = subtitle
+    self.avatar = avatar
+    self.taskforceMemberIds = taskforceMemberIds
+    self.avatarBook = avatarBook
+  }
 }
 
 struct OpenUIPorts {
@@ -1225,6 +1244,7 @@ struct OpenUIPorts {
   /// 선택적 목표 미리보기 해석기(목표 UUID -> 제목·부제·배지).
   var resolveObjective: ((String) -> ObjectiveLinkPreview?)?
   var resolveCommodore: ((String) -> OpenUICommodorePreview?)?
+  var resolveTaskforce: ((String) -> OpenUICommodorePreview?)?
   /// 페어링된 콘솔 출처 이미지 로더(외부 제3자 호스트에는 사용하지 않는다).
   var imageLoader: MarkdownImageLoader?
   var openFile: ((MarkdownFileRef) -> Void)?
@@ -1236,6 +1256,7 @@ struct OpenUIPorts {
     open: @escaping (String) -> Void = { _ in },
     resolveObjective: ((String) -> ObjectiveLinkPreview?)? = nil,
     resolveCommodore: ((String) -> OpenUICommodorePreview?)? = nil,
+    resolveTaskforce: ((String) -> OpenUICommodorePreview?)? = nil,
     imageLoader: MarkdownImageLoader? = nil,
     openFile: ((MarkdownFileRef) -> Void)? = nil
   ) {
@@ -1245,6 +1266,7 @@ struct OpenUIPorts {
     self.open = open
     self.resolveObjective = resolveObjective
     self.resolveCommodore = resolveCommodore
+    self.resolveTaskforce = resolveTaskforce
     self.imageLoader = imageLoader
     self.openFile = openFile
   }

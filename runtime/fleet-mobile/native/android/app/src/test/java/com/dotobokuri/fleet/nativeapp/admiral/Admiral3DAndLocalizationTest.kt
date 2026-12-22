@@ -1,7 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import com.dotobokuri.fleet.nativeapp.conversation.CommodoreOutgoingReference
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -97,17 +99,64 @@ class Admiral3DAndLocalizationTest {
     assertTrue(turnErrKo.contains("오류"))
     assertEquals("Sign-in required. Check agent authentication in Console.", localizeAdmiralError("agent_signed_out", ko = false))
 
-    // Activity title with raw objective status suffix
-    val objEvent = JSONObject()
-      .put("kind", "objective_update")
-      .put("title", "릴리스 준비 · done")
-      .put("objectiveTitle", "릴리스 준비")
-    assertEquals("릴리스 준비 · 완료", localizeActivityTitle(objEvent, ko = true))
-    assertEquals("릴리스 준비 · Done", localizeActivityTitle(objEvent, ko = false))
-
     // Normal prose is never mangled.
     val prose = "모든 사령관에게 배포 점검을 맡겼어요."
     assertEquals(prose, localizeAdmiralText(prose, ko = true))
     assertEquals(prose, localizeAdmiralError(prose, ko = true))
+  }
+
+  @Test
+  fun keepsReportsAndPlanTalkOutOfChatAndFollowsCommandEvents() {
+    val entries = JSONObject("""{"entries":[
+      {"seq":1,"kind":"message","text":"hi"},{"seq":2,"kind":"message","planId":"p","text":"plan"},
+      {"seq":3,"kind":"thinking","text":"..."},{"seq":4,"kind":"tool","name":"x","ok":false,"error":"invalid_request"},
+      {"seq":5,"kind":"tool","name":"x","ok":false,"error":"chrome_disconnected","turnId":"t"},
+      {"seq":6,"kind":"tool","name":"y","ok":false,"error":"chrome_disconnected","turnId":"t"},
+      {"seq":7,"kind":"text","text":"report","reportDelegationIds":["d"]},{"seq":8,"kind":"text","planId":"p","text":"plan"},
+      {"seq":9,"kind":"text","text":"answer"},{"seq":10,"kind":"result","outcome":"ok"}]}""").rows("entries")
+    assertEquals(listOf(1L, 5L, 9L), chatEntries(entries).map { it.optLong("seq") })
+    val delta = JSONObject("""{"kind":"text-delta","text":"a","turnId":"t"}""")
+    assertEquals("a", AdmiralLive().delta(delta).chatText)
+    assertEquals("", AdmiralLive().delta(JSONObject(delta.toString()).put("planId", "p")).chatText)
+
+    // An older server sends none of these; full command must never be assumed.
+    val old = AdmiralState().snapshot(JSONObject("{}"))
+    assertFalse(old.fullCommand)
+    assertTrue(old.approvals.isEmpty() && old.planning == null)
+    val held = old.apply(JSONObject("""{"op":"approvals","approvals":[{"id":"a"}],"star":{"state":"attention"}}"""))
+      .apply(JSONObject("""{"op":"plan","plan":{"id":"p"}}"""))
+    assertEquals("a", held.approvals.single().str("id"))
+    assertEquals("p", held.planning?.str("id"))
+    assertEquals(null, held.apply(JSONObject("""{"op":"plan","plan":null}""")).planning)
+  }
+
+  @Test
+  fun operationsWithWavesLeftAreNeverFinishedAndRetriesFollowTheirReplacement() {
+    fun operation(task: String, vararg links: String) = Operation(JSONObject(task), links.map(::JSONObject))
+    val waves = """"upcoming":[{"id":"s","goal":"g","why":"w","wave":2}]"""
+    assertEquals(Section.ACTIVE, operation("""{"id":"o","status":"completed",$waves}""").section)
+    val held = operation("""{"id":"o","status":"active",$waves,"hold":{"reason":"delegation_cancelled","at":1}}""")
+    assertEquals(Section.ATTENTION, held.section)
+    assertTrue(held.recallable)
+
+    val first = """{"id":"a","status":"failed"}"""
+    assertEquals(Section.ATTENTION, operation("""{"id":"o","status":"active"}""", first).section)
+    assertEquals(Section.ACTIVE, operation("""{"id":"o","status":"active"}""", first, """{"id":"b","status":"working","retryOf":"a"}""").section)
+
+    val rows = listOf("""{"id":"a","recoveredBy":"c"}""", """{"id":"b","retryOf":"a"}""", """{"id":"c","retryOf":"b"}""",
+      """{"id":"d","recoveredBy":"e"}""", """{"id":"e"}""", """{"id":"f","excludedAt":1,"recoveredBy":"e"}""")
+      .map(::JSONObject).associateBy { it.str("id") }
+    fun status(id: String) = delegationStatus(rows.getValue(id), rows::get)
+    assertEquals(listOf("recovered", "superseded", "excluded"), listOf("a", "d", "f").map(::status))
+  }
+
+  @Test
+  fun taskForceChipsReachTheServerAsTaskForces() {
+    val rows = admiralReferences(listOf(CommodoreOutgoingReference.Commodore("c1"), CommodoreOutgoingReference.Commodore("taskforce:t1"),
+      CommodoreOutgoingReference.PeerObjective("o1", "c1")))
+    assertEquals(listOf("commodore:c1", "taskforce:t1", "peerObjective:o1"),
+      (0 until rows.length()).map { rows.getJSONObject(it).run { str("kind") + ":" + str("id") } })
+    assertEquals("already_retried:d2", refusalCode(JSONObject("""{"error":"already_retried","retriedBy":"d2"}""")))
+    assertEquals("이미 다시 맡긴 위임이에요. (새 위임: d2)", localizeAdmiralError("already_retried:d2", ko = true))
   }
 }

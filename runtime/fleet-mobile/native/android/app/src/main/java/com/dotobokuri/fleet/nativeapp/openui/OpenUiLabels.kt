@@ -26,7 +26,9 @@ data class OpenUiLabels(
   val showSource: String,
   val hideSource: String,
 ) {
-  data class EntityKinds(val commodore: String, val objective: String, val mission: String, val link: String)
+  data class EntityKinds(
+    val commodore: String, val objective: String, val mission: String, val link: String, val taskforce: String,
+  )
 
   companion object {
     val KO = OpenUiLabels(
@@ -48,7 +50,7 @@ data class OpenUiLabels(
       selectedCount = { "${it}개 선택" },
       selectOneHint = "항목을 하나 이상 선택하세요",
       actionUnsupported = "앱에서 지원하지 않는 동작",
-      entityKinds = EntityKinds("사령관", "목표", "임무", "링크"),
+      entityKinds = EntityKinds("사령관", "목표", "임무", "링크", "태스크포스"),
       fallbackTitle = "화면 블록을 표시할 수 없습니다",
       fallbackReasons = mapOf(
         OpenUiFallbackReason.EMPTY to "블록이 비어 있습니다.",
@@ -80,7 +82,7 @@ data class OpenUiLabels(
       selectedCount = { "$it selected" },
       selectOneHint = "Select at least one item",
       actionUnsupported = "Action not supported in the app",
-      entityKinds = EntityKinds("Commodore", "Objective", "Mission", "Link"),
+      entityKinds = EntityKinds("Commodore", "Objective", "Mission", "Link", "TaskForce"),
       fallbackTitle = "This visual block can't be shown",
       fallbackReasons = mapOf(
         OpenUiFallbackReason.EMPTY to "The block is empty.",
@@ -101,6 +103,7 @@ data class OpenUiLabels(
 internal fun OpenUiLabels.targetTitle(target: OpenUiTarget?): String = when (target) {
   OpenUiTarget.Commodore -> entityKinds.commodore
   OpenUiTarget.Objective -> entityKinds.objective
+  OpenUiTarget.TaskForce -> entityKinds.taskforce
   is OpenUiTarget.Mission -> "${entityKinds.mission} #${target.number}"
   is OpenUiTarget.Https -> target.host
   null -> unavailable

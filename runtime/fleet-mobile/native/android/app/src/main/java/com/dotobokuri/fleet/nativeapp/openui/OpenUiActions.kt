@@ -24,6 +24,8 @@ data class CommodoreLinkPreview(
   val id: String,
   val title: String,
   val subtitle: String? = null,
+  val badge: String? = null,
+  val badgeTone: OpenUiTone? = null,
 )
 
 /** 페어링된 콘솔 출처 이미지를 고정 HTTPS 클라이언트로 불러오는 포트. */
@@ -45,9 +47,9 @@ class OpenUiPorts(
   val open: (String) -> Unit = {},
   /** 목표 ID(UUID)의 제목·부제·배지 메타데이터를 메모리에서 해석한다(부작용·네트워크 없음). */
   val resolveObjective: (String) -> ObjectiveLinkPreview? = { null },
-  /** 사령관 ID의 이름·부제(작전 구역 등) 메타데이터를 메모리에서 해석한다(B16). */
+  /** 사령관 ID의 이름·부제(작전 구역 등) 메타데이터를 메모리에서 해석한다(B16). 태스크포스는 `taskforce:<uuid>` 원문으로 부른다. */
   val resolveCommodore: (String) -> CommodoreLinkPreview? = { null },
-  /** 사령관 EntityCard에 실제 몽글 아바타를 그리는 슬롯(B16). */
+  /** 사령관 EntityCard에 실제 몽글 아바타를 그리는 슬롯(B16). 태스크포스는 `taskforce:<uuid>` 원문으로 부른다. */
   val commodoreAvatar: (@Composable (commodoreId: String, fallbackInitial: String, size: Dp) -> Unit)? = null,
   /** 페어링된 콘솔 출처 이미지 로더. null이면 콘솔 상대 이미지는 불러오지 않는다. */
   val imageLoader: MarkdownImageLoader? = null,

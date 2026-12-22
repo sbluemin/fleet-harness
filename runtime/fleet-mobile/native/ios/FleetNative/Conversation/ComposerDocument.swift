@@ -4,6 +4,7 @@ import Foundation
 enum ComposerReference: Hashable, Sendable {
   case objective(String)
   case commodore(String)
+  case taskforce(String)
   case peerObjective(id: String, commodoreId: String)
   case plugin(String)
 
@@ -20,6 +21,7 @@ enum ComposerReference: Hashable, Sendable {
     switch self {
     case .objective(let id): return "objective:\(id)"
     case .commodore(let id): return "commodore:\(id)"
+    case .taskforce(let id): return "taskforce:\(id)"
     case .peerObjective(let id, let owner): return "peerObjective:\(owner):\(id)"
     case .plugin(let id): return "plugin:\(id)"
     }
@@ -29,6 +31,7 @@ enum ComposerReference: Hashable, Sendable {
     switch self {
     case .objective(let id): return id
     case .commodore(let id): return ["kind": "commodore", "id": id]
+    case .taskforce(let id): return ["kind": "taskforce", "id": id]
     case .peerObjective(let id, let owner): return ["kind": "peerObjective", "id": id, "commodoreId": owner]
     case .plugin(let id): return ["kind": "plugin", "id": id]
     }

@@ -1,10 +1,13 @@
 import SwiftUI
 
-// MARK: - Activity Sheet (3 sections, filter, task-history search + load more, acknowledge, drilldowns)
+// MARK: - Activity Sheet (Operations list, Approvals banner, Persisted collapsible sections, Operation Detail drilldown)
 
 struct AdmiralActivitySheetView: View {
   @ObservedObject var store: AdmiralStore
   let style: AdmiralStyle
+  let avatarBook: [String: MongleLook]
+  let openUIPorts: OpenUIPorts
+  let onFocusApprovals: () -> Void
   let onDecideAsk: (_ delegationId: String, _ askId: String) -> Void
   let onOpenCommodore: (String) -> Void
   let onOpenTaskForce: (String) -> Void
@@ -14,6 +17,7 @@ struct AdmiralActivitySheetView: View {
   @Environment(\.colorScheme) private var colorScheme
   @State private var filter: AdmiralActivityFilter = .all
   @State private var searchQuery: String = ""
+  @State private var selectedTaskId: String?
 
   private var strings: AdmiralStrings { AdmiralStrings() }
 
@@ -37,12 +41,45 @@ struct AdmiralActivitySheetView: View {
     return false
   }
 
+  private func resolveTask(byId id: String) -> AdmiralTask? {
+    store.state?.tasks.first(where: { $0.id == id })
+      ?? store.historyTasks.first(where: { $0.id == id })
+  }
+
   var body: some View {
     let accent = style.tone.color(for: colorScheme)
+
+    NavigationStack {
+      Group {
+        if let selectedTaskId, let selectedTask = resolveTask(byId: selectedTaskId) {
+          AdmiralOperationDetailView(
+            task: selectedTask,
+            store: store,
+            style: style,
+            avatarBook: avatarBook,
+            openUIPorts: openUIPorts,
+            onBack: { self.selectedTaskId = nil },
+            onDecideAsk: onDecideAsk,
+            onOpenCommodore: onOpenCommodore,
+            onOpenTaskForce: onOpenTaskForce,
+            onOpenObjective: onOpenObjective,
+            onRecalled: onDismiss
+          )
+        } else {
+          activityListBody(accent: accent)
+        }
+      }
+      .background(FleetPalette.canvas)
+    }
+    .tint(accent)
+  }
+
+  private func activityListBody(accent: Color) -> some View {
+    let byId = store.delegationsById
     let queried = visibleTasks.filter(matchesQuery)
-    let attentionTasks = queried.filter { $0.status == .attention }
-    let activeTasks = queried.filter { $0.status == .active }
-    let recentTasks = queried.filter { $0.status == .completed || $0.status == .cancelled || $0.status == .closed }
+    let attentionTasks = queried.filter { AdmiralProjections.classifyTaskSection($0, delegationsById: byId) == .attention }
+    let activeTasks = queried.filter { AdmiralProjections.classifyTaskSection($0, delegationsById: byId) == .active }
+    let recentTasks = queried.filter { AdmiralProjections.classifyTaskSection($0, delegationsById: byId) == .recent }
 
     let showAttention = (filter == .all || filter == .attention) && !attentionTasks.isEmpty
     let showActive = (filter == .all || filter == .active) && !activeTasks.isEmpty
@@ -50,157 +87,202 @@ struct AdmiralActivitySheetView: View {
     let isSearching = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     let historyCount = store.state?.historyCount ?? 0
 
-    NavigationStack {
-      VStack(spacing: 0) {
-        // Search + Filter controls
-        VStack(spacing: 10) {
-          HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-              .font(.system(size: 14, weight: .medium))
-              .foregroundStyle(FleetPalette.secondary)
-            TextField(strings.searchPlaceholder, text: $searchQuery)
-              .fleetFont(.subheadline)
-              .textInputAutocapitalization(.never)
-              .autocorrectionDisabled()
-              .accessibilityIdentifier("admiralActivitySearchField")
-            if !searchQuery.isEmpty {
-              Button {
-                searchQuery = ""
-              } label: {
-                Image(systemName: "xmark.circle.fill")
-                  .foregroundStyle(FleetPalette.tertiary)
-              }
-              .buttonStyle(.plain)
-            }
-          }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 9)
-          .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-          .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-              .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-          )
+    // C-A03: Apply current filter to past search results too
+    let filteredHistoryTasks = store.historyTasks.filter {
+      AdmiralProjections.matchesFilter($0, filter: filter, delegationsById: byId)
+    }
+    let canAcknowledge = store.hasUnacknowledgedTasks || store.star.state == .complete
 
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-              filterChip(.all, label: strings.filterAll, count: queried.count, accent: accent)
-              filterChip(.attention, label: strings.filterAttention, count: attentionTasks.count, accent: FleetPalette.warn)
-              filterChip(.active, label: strings.filterActive, count: activeTasks.count, accent: FleetPalette.aurora)
-              filterChip(.recent, label: strings.filterRecent, count: recentTasks.count, accent: FleetPalette.positive)
+    return VStack(spacing: 0) {
+      // Search + Filter controls
+      VStack(spacing: 10) {
+        HStack(spacing: 8) {
+          Image(systemName: "magnifyingglass")
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(FleetPalette.secondary)
+          TextField(strings.searchPlaceholder, text: $searchQuery)
+            .fleetFont(.subheadline)
+            .foregroundStyle(FleetPalette.text)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .accessibilityIdentifier("admiralActivitySearchField")
+          if !searchQuery.isEmpty {
+            Button {
+              searchQuery = ""
+            } label: {
+              Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(FleetPalette.tertiary)
             }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+        )
+
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            filterChip(.all, label: strings.filterAll, count: queried.count, accent: accent)
+            filterChip(.attention, label: strings.filterAttention, count: attentionTasks.count, accent: FleetPalette.warn)
+            filterChip(.active, label: strings.filterActive, count: activeTasks.count, accent: FleetPalette.aurora)
+            filterChip(.recent, label: strings.filterRecent, count: recentTasks.count, accent: FleetPalette.positive)
+          }
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.top, 8)
+      .padding(.bottom, 10)
+
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 14) {
+          // Pending approvals shortcut banner connecting header badge count to chat approval card
+          if !store.approvals.isEmpty {
+            Button(action: onFocusApprovals) {
+              HStack(spacing: 10) {
+                Circle()
+                  .fill(accent)
+                  .frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 1) {
+                  Text(strings.pendingApprovalsBanner(count: store.approvals.count))
+                    .fleetFont(.subheadline, weight: .bold)
+                    .foregroundStyle(FleetPalette.text)
+                    .lineLimit(1)
+                  Text(strings.pendingApprovalsBannerHint)
+                    .fleetFont(.caption2)
+                    .foregroundStyle(FleetPalette.secondary)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                  .font(.system(size: 12, weight: .semibold))
+                  .foregroundStyle(accent)
+              }
+              .padding(.horizontal, 14)
+              .padding(.vertical, 11)
+              .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                  .strokeBorder(accent.opacity(0.35), lineWidth: 1)
+              )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("admiralActivityApprovalsBanner")
+          }
+
+          if showAttention {
+            collapsibleSection(
+              key: .attention,
+              title: strings.sectionAttention,
+              tint: FleetPalette.warn,
+              tasks: attentionTasks,
+              accent: accent
+            )
+          }
+          if showActive {
+            collapsibleSection(
+              key: .active,
+              title: strings.sectionActive,
+              tint: FleetPalette.aurora,
+              tasks: activeTasks,
+              accent: accent
+            )
+          }
+          if showRecent {
+            collapsibleSection(
+              key: .recent,
+              title: strings.sectionRecent,
+              tint: FleetPalette.positive,
+              tasks: recentTasks,
+              accent: accent
+            )
+          }
+
+          if isSearching {
+            if store.historyLoading {
+              HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(strings.searchingHistory)
+                  .fleetFont(.caption1)
+                  .foregroundStyle(FleetPalette.secondary)
+              }
+              .padding(.vertical, 8)
+            } else if !filteredHistoryTasks.isEmpty {
+              VStack(alignment: .leading, spacing: 10) {
+                Text(strings.sectionHistory)
+                  .fleetFont(.footnote, weight: .bold)
+                  .foregroundStyle(FleetPalette.secondary)
+                ForEach(filteredHistoryTasks) { task in
+                  operationSummaryRow(task: task, isArchivedOrHistory: true, accent: accent)
+                }
+                if store.historyNextOffset != nil {
+                  Button {
+                    store.searchTaskHistory(query: searchQuery, append: true)
+                  } label: {
+                    HStack(spacing: 6) {
+                      if store.historyLoadingMore { ProgressView().controlSize(.small) }
+                      Text(strings.loadMore)
+                        .fleetFont(.caption1, weight: .semibold)
+                        .foregroundStyle(accent)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                  }
+                  .buttonStyle(.plain)
+                  .disabled(store.historyLoadingMore)
+                  .accessibilityIdentifier("admiralHistoryLoadMoreButton")
+                }
+              }
+            }
+          } else if historyCount > 0 {
+            Text(strings.olderHint(count: historyCount))
+              .fleetFont(.caption1)
+              .foregroundStyle(FleetPalette.tertiary)
+              .frame(maxWidth: .infinity, alignment: .center)
+              .padding(.vertical, 8)
+          }
+
+          if !showAttention && !showActive && !showRecent && (!isSearching || (filteredHistoryTasks.isEmpty && !store.historyLoading)) {
+            VStack(spacing: 10) {
+              Image(systemName: "sparkles")
+                .font(.system(size: 28))
+                .foregroundStyle(FleetPalette.tertiary)
+              Text(isSearching || filter != .all ? strings.activityEmptyFiltered : strings.activityEmpty)
+                .fleetFont(.subheadline)
+                .foregroundStyle(FleetPalette.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 40)
           }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 18) {
-            if showAttention {
-              taskSection(
-                title: strings.sectionAttention,
-                tint: FleetPalette.warn,
-                tasks: attentionTasks
-              )
-            }
-            if showActive {
-              taskSection(
-                title: strings.sectionActive,
-                tint: FleetPalette.aurora,
-                tasks: activeTasks
-              )
-            }
-            if showRecent {
-              taskSection(
-                title: strings.sectionRecent,
-                tint: FleetPalette.positive,
-                tasks: recentTasks
-              )
-            }
-
-            // Past / archived task history results when searching
-            if isSearching {
-              VStack(alignment: .leading, spacing: 10) {
-                Text(strings.sectionHistory)
-                  .fleetFont(.footnote, weight: .semibold)
-                  .foregroundStyle(FleetPalette.secondary)
-
-                if store.historyLoading {
-                  HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(strings.searchingHistory)
-                      .fleetFont(.footnote)
-                      .foregroundStyle(FleetPalette.secondary)
-                  }
-                  .padding(.vertical, 8)
-                } else if !store.historyTasks.isEmpty {
-                  ForEach(store.historyTasks) { task in
-                    taskCard(task: task, isArchivedOrHistory: true)
-                  }
-                  if store.historyNextOffset != nil {
-                    Button {
-                      store.searchTaskHistory(query: searchQuery, append: true)
-                    } label: {
-                      HStack(spacing: 6) {
-                        if store.historyLoadingMore { ProgressView().controlSize(.small) }
-                        Text(store.historyLoadingMore ? strings.loadingOlder : strings.loadMore)
-                          .fleetFont(.subheadline, weight: .semibold)
-                      }
-                      .frame(maxWidth: .infinity)
-                      .padding(.vertical, 10)
-                      .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.historyLoadingMore)
-                    .accessibilityIdentifier("admiralHistoryLoadMoreButton")
-                  }
-                }
-              }
-            } else if historyCount > 0 {
-              Text(strings.olderHint(count: historyCount))
-                .fleetFont(.caption1)
-                .foregroundStyle(FleetPalette.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 6)
-            }
-
-            if !showAttention && !showActive && !showRecent && (!isSearching || (!store.historyLoading && store.historyTasks.isEmpty)) {
-              VStack(spacing: 10) {
-                Image(systemName: "tray")
-                  .font(.system(size: 28, weight: .light))
-                  .foregroundStyle(FleetPalette.tertiary)
-                Text(isSearching || filter != .all ? strings.activityEmptyFiltered : strings.activityEmpty)
-                  .fleetFont(.subheadline)
-                  .foregroundStyle(FleetPalette.secondary)
-                  .multilineTextAlignment(.center)
-                  .padding(.horizontal, 20)
-              }
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 40)
-            }
-          }
-          .padding(.horizontal, 16)
-          .padding(.vertical, 8)
-        }
+        .padding(.vertical, 8)
       }
-      .background(FleetPalette.canvas)
-      .navigationTitle(strings.activityTitle)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button(strings.close, action: onDismiss)
-        }
-        ToolbarItem(placement: .primaryAction) {
-          Button(strings.acknowledgeAll) {
-            Task { await store.acknowledge() }
-          }
-          .disabled(store.star.state != .complete)
-          .accessibilityIdentifier("admiralAcknowledgeAllButton")
-        }
+    }
+    .navigationTitle(strings.activityTitle)
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .cancellationAction) {
+        Button(strings.close, action: onDismiss)
+          .foregroundStyle(FleetPalette.text)
       }
-      .onChange(of: searchQuery) { _, next in
-        store.searchTaskHistory(query: next, append: false)
+      ToolbarItem(placement: .primaryAction) {
+        Button(strings.acknowledgeAll) {
+          Task { await store.acknowledge() }
+        }
+        .foregroundStyle(canAcknowledge ? accent : FleetPalette.tertiary)
+        .disabled(!canAcknowledge)
+        .accessibilityIdentifier("admiralAcknowledgeAllButton")
       }
+    }
+    .onChange(of: searchQuery) { _, next in
+      store.searchTaskHistory(query: next, append: false)
     }
   }
 
@@ -237,107 +319,523 @@ struct AdmiralActivitySheetView: View {
     .accessibilityIdentifier("admiralActivityFilter_\(value.rawValue)")
   }
 
-  private func taskSection(title: String, tint: Color, tasks: [AdmiralTask]) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 6) {
-        Circle().fill(tint).frame(width: 7, height: 7)
-        Text(title)
-          .fleetFont(.footnote, weight: .bold)
-          .foregroundStyle(FleetPalette.secondary)
-        Text("\(tasks.count)")
-          .fleetFont(.caption2, weight: .semibold)
-          .foregroundStyle(FleetPalette.tertiary)
+  private func collapsibleSection(
+    key: AdmiralActivitySectionKey,
+    title: String,
+    tint: Color,
+    tasks: [AdmiralTask],
+    accent: Color
+  ) -> some View {
+    let isCollapsed = store.collapsedActivitySections.contains(key)
+    return VStack(alignment: .leading, spacing: 10) {
+      Button {
+        store.toggleActivitySectionCollapsed(key)
+        MobileHomeHaptics.selection()
+      } label: {
+        HStack(spacing: 6) {
+          Circle().fill(tint).frame(width: 7, height: 7)
+          Text(title)
+            .fleetFont(.footnote, weight: .bold)
+            .foregroundStyle(FleetPalette.secondary)
+          Text("\(tasks.count)")
+            .fleetFont(.caption2, weight: .semibold)
+            .foregroundStyle(FleetPalette.tertiary)
+          Spacer(minLength: 4)
+          Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(FleetPalette.tertiary)
+        }
+        .contentShape(Rectangle())
       }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("admiralActivitySection_\(key.rawValue)")
 
-      ForEach(tasks) { task in
-        taskCard(task: task, isArchivedOrHistory: false)
+      if !isCollapsed {
+        ForEach(tasks) { task in
+          operationSummaryRow(task: task, isArchivedOrHistory: false, accent: accent)
+        }
       }
     }
   }
 
-  private func taskCard(task: AdmiralTask, isArchivedOrHistory: Bool) -> some View {
-    let delegations = task.delegationIds.compactMap { store.delegation(byId: $0) }
-    return VStack(alignment: .leading, spacing: 10) {
-      HStack(alignment: .top, spacing: 8) {
-        Text(task.emoji.isEmpty ? "✦" : task.emoji)
-          .font(.system(size: 18))
-        VStack(alignment: .leading, spacing: 2) {
-          HStack(spacing: 6) {
-            Text(task.title.isEmpty ? strings.admiralName : task.title)
-              .fleetFont(.subheadline, weight: .bold)
-              .foregroundStyle(FleetPalette.text)
-              .lineLimit(2)
-            if isArchivedOrHistory || task.archivedAt != nil {
-              Text(strings.archivedTag)
-                .fleetFont(.caption2, weight: .semibold)
+  /// Compact operation row — tapping drills into Operation Detail (`< 전체 활동`).
+  private func operationSummaryRow(task: AdmiralTask, isArchivedOrHistory: Bool, accent: Color) -> some View {
+    let byId = store.delegationsById
+    let isAttention = AdmiralProjections.isTaskAttention(task, delegationsById: byId)
+    let delegations = task.delegationIds.compactMap { byId[$0] }
+    let taskforces = store.state?.taskforces ?? []
+
+    return Button {
+      selectedTaskId = task.id
+      MobileHomeHaptics.selection()
+    } label: {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
+          Text(task.emoji.isEmpty ? "✦" : task.emoji)
+            .font(.system(size: 18))
+          VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+              Text(task.title.isEmpty ? strings.admiralName : task.title)
+                .fleetFont(.subheadline, weight: .bold)
+                .foregroundStyle(FleetPalette.text)
+                .lineLimit(1)
+              if isArchivedOrHistory || task.archivedAt != nil {
+                Text(strings.archivedTag)
+                  .fleetFont(.caption2, weight: .semibold)
+                  .foregroundStyle(FleetPalette.secondary)
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 2)
+                  .background(FleetPalette.raised, in: Capsule())
+              }
+            }
+
+            if let hold = task.hold {
+              Text("\(strings.holdTitle) · \(strings.holdReasonText(hold.reason))")
+                .fleetFont(.caption1, weight: .semibold)
+                .foregroundStyle(FleetPalette.warn)
+                .lineLimit(2)
+            } else if !task.description.isEmpty {
+              Text(task.description)
+                .fleetFont(.caption1)
                 .foregroundStyle(FleetPalette.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(FleetPalette.raised, in: Capsule())
+                .lineLimit(2)
             }
           }
-          if !task.description.isEmpty {
-            Text(task.description)
-              .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.secondary)
-              .lineLimit(2)
-          }
-        }
-        Spacer(minLength: 4)
-        Text(strings.relativeTime(ms: task.updatedAt))
-          .fleetFont(.caption2)
-          .foregroundStyle(FleetPalette.tertiary)
-      }
+          .frame(maxWidth: .infinity, alignment: .leading)
 
-      if !delegations.isEmpty {
-        VStack(alignment: .leading, spacing: 8) {
-          ForEach(delegations) { del in
-            delegationBranchRow(del)
+          VStack(alignment: .trailing, spacing: 4) {
+            Text(strings.relativeTime(ms: task.updatedAt))
+              .fleetFont(.caption2)
+              .foregroundStyle(FleetPalette.tertiary)
+            Image(systemName: "chevron.right")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(FleetPalette.tertiary)
           }
         }
+
+        // Compact footer pills: target Mongle avatars + upcoming wave badge
+        HStack(spacing: 6) {
+          ForEach(delegations.prefix(4)) { del in
+            let state = AdmiralProjections.displayState(for: del) { byId[$0] }
+            HStack(spacing: 4) {
+              AdmiralTargetAvatarView(
+                commodoreId: del.isTaskForce ? nil : del.commodoreId,
+                taskforceId: del.taskforceId,
+                taskforces: taskforces,
+                avatarBook: avatarBook,
+                size: 18
+              )
+              Text(del.displayTargetName)
+                .fleetFont(.caption2, weight: .semibold)
+                .foregroundStyle(FleetPalette.text)
+                .lineLimit(1)
+              Text(strings.delegationDisplayStatusLabel(state))
+                .fleetFont(.caption2, weight: .medium)
+                .foregroundStyle(displayStatusColor(state))
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(FleetPalette.raised.opacity(0.75), in: Capsule())
+          }
+
+          if !task.upcoming.isEmpty {
+            Text(strings.upcomingBadge(count: task.upcoming.count))
+              .fleetFont(.caption2, weight: .bold)
+              .foregroundStyle(accent)
+              .lineLimit(1)
+              .padding(.horizontal, 8)
+              .padding(.vertical, 4)
+              .background(accent.opacity(0.14), in: Capsule())
+          }
+          Spacer(minLength: 0)
+        }
       }
+      .padding(14)
+      .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+          .strokeBorder(
+            isAttention ? FleetPalette.warn.opacity(0.45) : MobileHomePalette.hairline,
+            lineWidth: 1
+          )
+      )
+      .contentShape(Rectangle())
     }
-    .padding(14)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .strokeBorder(
-          task.status == .attention ? FleetPalette.warn.opacity(0.42) : MobileHomePalette.hairline,
-          lineWidth: 1
-        )
-    )
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("admiralOperationRow_\(task.id)")
   }
 
-  private func delegationBranchRow(_ del: AdmiralDelegation) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
+  private func displayStatusColor(_ state: AdmiralDelegationDisplayState) -> Color {
+    switch state {
+    case .waitingInput: return FleetPalette.warn
+    case .working, .queued: return FleetPalette.aurora
+    case .completed, .recovered: return FleetPalette.positive
+    case .failed: return FleetPalette.coral
+    case .cancelled, .excluded, .superseded: return FleetPalette.secondary
+    }
+  }
+}
+
+// MARK: - C-A03 / #3737 Operation Detail Drilldown (`< 전체 활동`)
+
+private struct AdmiralOperationDetailView: View {
+  let task: AdmiralTask
+  @ObservedObject var store: AdmiralStore
+  let style: AdmiralStyle
+  let avatarBook: [String: MongleLook]
+  let openUIPorts: OpenUIPorts
+  let onBack: () -> Void
+  let onDecideAsk: (_ delegationId: String, _ askId: String) -> Void
+  let onOpenCommodore: (String) -> Void
+  let onOpenTaskForce: (String) -> Void
+  let onOpenObjective: (_ commodoreId: String, _ objectiveId: String) -> Void
+  let onRecalled: () -> Void
+
+  @Environment(\.colorScheme) private var colorScheme
+  @State private var advanceError: String?
+  @State private var recallError: String?
+  @State private var showRecallConfirm = false
+
+  private var strings: AdmiralStrings { AdmiralStrings() }
+
+  var body: some View {
+    let accent = style.tone.color(for: colorScheme)
+    let byId = store.delegationsById
+    let delegations = task.delegationIds.compactMap { byId[$0] }
+    let upcomingWaves = AdmiralProjections.groupUpcomingWaves(task.upcoming)
+    let reports = store.reports(for: task)
+    let isLoadingReports = store.loadingTaskReportIds.contains(task.id)
+    let isAdvancing = store.advancingTaskIds.contains(task.id)
+    let isRecalling = store.recallingTaskIds.contains(task.id)
+    let taskforces = store.state?.taskforces ?? []
+
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        // Operation Info card
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(alignment: .top, spacing: 8) {
+            Text(task.emoji.isEmpty ? "✦" : task.emoji)
+              .font(.system(size: 22))
+            VStack(alignment: .leading, spacing: 3) {
+              Text(task.title.isEmpty ? strings.admiralName : task.title)
+                .fleetFont(.headline, weight: .bold)
+                .foregroundStyle(FleetPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+              Text(strings.relativeTime(ms: task.updatedAt))
+                .fleetFont(.caption2)
+                .foregroundStyle(FleetPalette.tertiary)
+            }
+            Spacer(minLength: 4)
+            if !task.upcoming.isEmpty {
+              Text(strings.upcomingBadge(count: task.upcoming.count))
+                .fleetFont(.caption2, weight: .bold)
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(accent.opacity(0.14), in: Capsule())
+            }
+          }
+
+          if !task.description.isEmpty {
+            Text(task.description)
+              .fleetFont(.subheadline)
+              .foregroundStyle(FleetPalette.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+        .padding(14)
+        .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+        )
+
+        // #3737 Hold banner with "Send next wave" button
+        if let hold = task.hold {
+          VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 8) {
+              Image(systemName: "pause.circle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(FleetPalette.warn)
+                .padding(.top, 1)
+              VStack(alignment: .leading, spacing: 3) {
+                Text(strings.holdTitle)
+                  .fleetFont(.subheadline, weight: .bold)
+                  .foregroundStyle(FleetPalette.text)
+                Text(strings.holdReasonText(hold.reason))
+                  .fleetFont(.caption1)
+                  .foregroundStyle(FleetPalette.secondary)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+              Spacer(minLength: 0)
+            }
+
+            if let advanceError, !advanceError.isEmpty {
+              Text(advanceError)
+                .fleetFont(.caption1, weight: .medium)
+                .foregroundStyle(FleetPalette.coral)
+            }
+
+            Button {
+              advanceError = nil
+              Task {
+                if let err = await store.advanceTask(taskId: task.id) {
+                  advanceError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .advance)
+                }
+              }
+            } label: {
+              HStack(spacing: 6) {
+                if isAdvancing {
+                  ProgressView().controlSize(.small).tint(FleetPalette.inverse)
+                }
+                Text(isAdvancing ? strings.holdAdvancing : strings.holdAdvance)
+                  .fleetFont(.footnote, weight: .bold)
+              }
+              .foregroundStyle(FleetPalette.inverse)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 10)
+              .background(accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isAdvancing)
+            .accessibilityIdentifier("admiralOperationAdvanceButton")
+          }
+          .padding(14)
+          .background(FleetPalette.warn.opacity(0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+              .strokeBorder(FleetPalette.warn.opacity(0.38), lineWidth: 1)
+          )
+          .accessibilityElement(children: .contain)
+          .accessibilityIdentifier("admiralOperationHoldBanner")
+        }
+
+        // Delegations section (with Mongle avatars, C-A04 recovery/excluded state, and ALL objectives)
+        if !delegations.isEmpty {
+          VStack(alignment: .leading, spacing: 10) {
+            Text(strings.operationDelegationsTitle)
+              .fleetFont(.footnote, weight: .bold)
+              .foregroundStyle(FleetPalette.secondary)
+              .padding(.horizontal, 4)
+
+            ForEach(delegations) { del in
+              delegationDetailRow(del, byId: byId, taskforces: taskforces)
+            }
+          }
+        }
+
+        // #3737 Upcoming waves section (`{wave}진`)
+        if !upcomingWaves.isEmpty {
+          VStack(alignment: .leading, spacing: 10) {
+            Text(strings.operationUpcomingTitle)
+              .fleetFont(.footnote, weight: .bold)
+              .foregroundStyle(FleetPalette.secondary)
+              .padding(.horizontal, 4)
+
+            ForEach(upcomingWaves, id: \.wave) { group in
+              VStack(alignment: .leading, spacing: 8) {
+                Text(strings.waveHeader(group.wave))
+                  .fleetFont(.caption1, weight: .bold)
+                  .foregroundStyle(accent)
+                  .padding(.horizontal, 8)
+                  .padding(.vertical, 3)
+                  .background(accent.opacity(0.14), in: Capsule())
+
+                ForEach(group.ships) { ship in
+                  upcomingShipRow(ship, taskforces: taskforces)
+                }
+              }
+            }
+          }
+          .accessibilityElement(children: .contain)
+          .accessibilityIdentifier("admiralOperationUpcomingSection")
+        }
+
+        // C-A01 / C-A03 Linked Auto Reports section
+        VStack(alignment: .leading, spacing: 10) {
+          Text(strings.operationReportsTitle)
+            .fleetFont(.footnote, weight: .bold)
+            .foregroundStyle(FleetPalette.secondary)
+            .padding(.horizontal, 4)
+
+          if isLoadingReports && reports.isEmpty {
+            HStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text(strings.operationReportsLoading)
+                .fleetFont(.caption1)
+                .foregroundStyle(FleetPalette.secondary)
+            }
+            .padding(12)
+          } else if reports.isEmpty {
+            Text(strings.operationReportsEmpty)
+              .fleetFont(.caption1)
+              .foregroundStyle(FleetPalette.tertiary)
+              .padding(.horizontal, 4)
+          } else {
+            ForEach(reports) { entry in
+              if case .text(let text, _) = entry.kind {
+                VStack(alignment: .leading, spacing: 6) {
+                  HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                      .font(.system(size: 11, weight: .semibold))
+                      .foregroundStyle(accent)
+                    Text(strings.reportBadge)
+                      .fleetFont(.caption2, weight: .bold)
+                      .foregroundStyle(accent)
+                    Spacer()
+                    if entry.at > 0 {
+                      Text(strings.relativeTime(ms: entry.at))
+                        .fleetFont(.caption2)
+                        .foregroundStyle(FleetPalette.tertiary)
+                    }
+                  }
+                  FleetMessageBodyView(
+                    raw: text,
+                    isStreaming: false,
+                    openui: true,
+                    isKorean: strings.isKorean,
+                    fontSize: 14,
+                    foreground: FleetPalette.text,
+                    ports: openUIPorts
+                  )
+                }
+                .padding(12)
+                .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                  RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+                )
+              }
+            }
+          }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("admiralOperationReportsSection")
+
+        // #3737 Recall action (with explicit confirmation dialog)
+        if task.isRecallable {
+          VStack(alignment: .leading, spacing: 6) {
+            if let recallError, !recallError.isEmpty {
+              Text(recallError)
+                .fleetFont(.caption1, weight: .medium)
+                .foregroundStyle(FleetPalette.coral)
+            }
+
+            Button(role: .destructive) {
+              recallError = nil
+              showRecallConfirm = true
+            } label: {
+              HStack(spacing: 8) {
+                if isRecalling { ProgressView().controlSize(.small).tint(FleetPalette.coral) }
+                Image(systemName: "arrow.uturn.backward")
+                Text(strings.recallButton)
+                  .fleetFont(.subheadline, weight: .semibold)
+              }
+              .foregroundStyle(FleetPalette.coral)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 12)
+              .background(FleetPalette.coral.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isRecalling)
+            .accessibilityIdentifier("admiralOperationRecallButton")
+          }
+        }
+      }
+      .padding(16)
+    }
+    .navigationTitle(task.title.isEmpty ? strings.operationDetailsTitle : task.title)
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .cancellationAction) {
+        Button(action: onBack) {
+          HStack(spacing: 4) {
+            Image(systemName: "chevron.backward")
+              .font(.system(size: 13, weight: .semibold))
+            Text(strings.allActivityBack)
+              .lineLimit(1)
+          }
+          .foregroundStyle(FleetPalette.text)
+        }
+        .accessibilityIdentifier("admiralOperationBackButton")
+      }
+    }
+    .task(id: task.id) {
+      await store.loadTaskReports(taskId: task.id)
+    }
+    .alert(strings.recallConfirmTitle, isPresented: $showRecallConfirm) {
+      Button(strings.recallButton, role: .destructive) {
+        Task {
+          let result = await store.recallTask(task)
+          switch result {
+          case .success:
+            onRecalled()
+          case .failure(let err):
+            recallError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .recall)
+          }
+        }
+      }
+      .accessibilityIdentifier("admiralRecallConfirmButton")
+      Button(strings.cancel, role: .cancel) {}
+    } message: {
+      Text(strings.recallConfirmMessage(for: task))
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("admiralOperationDetailView")
+  }
+
+  private func delegationDetailRow(
+    _ del: AdmiralDelegation,
+    byId: [String: AdmiralDelegation],
+    taskforces: [AdmiralTaskforceInfo]
+  ) -> some View {
+    let displayState = AdmiralProjections.displayState(for: del) { byId[$0] }
+    let color = displayStatusColor(displayState)
+
+    return VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
-        Image(systemName: del.isTaskForce ? "person.3.fill" : "person.fill")
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(FleetPalette.secondary)
+        AdmiralTargetAvatarView(
+          commodoreId: del.isTaskForce ? nil : del.commodoreId,
+          taskforceId: del.taskforceId,
+          taskforces: taskforces,
+          avatarBook: avatarBook,
+          state: displayState == .working ? "running" : "idle",
+          size: 24
+        )
+
         Text(del.displayTargetName)
           .fleetFont(.footnote, weight: .semibold)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
+
         Spacer(minLength: 6)
-        Text(strings.delegationStatusLabel(del.status))
+
+        Text(strings.delegationDisplayStatusLabel(displayState))
           .fleetFont(.caption2, weight: .semibold)
-          .foregroundStyle(statusColor(del.status))
+          .foregroundStyle(color)
           .lineLimit(1)
           .fixedSize(horizontal: true, vertical: false)
           .padding(.horizontal, 8)
           .padding(.vertical, 3)
-          .background(statusColor(del.status).opacity(0.14), in: Capsule())
+          .background(color.opacity(0.14), in: Capsule())
       }
 
       if let summary = del.summary, !summary.isEmpty {
         Text(summary)
           .fleetFont(.caption1)
           .foregroundStyle(FleetPalette.secondary)
-          .lineLimit(2)
+          .fixedSize(horizontal: false, vertical: true)
+      } else if !del.request.isEmpty {
+        Text(del.request)
+          .fleetFont(.caption1)
+          .foregroundStyle(FleetPalette.secondary)
+          .lineLimit(3)
       }
 
       HStack(spacing: 8) {
-        if let firstAsk = del.openAsks.first {
+        if !del.isExcluded, let firstAsk = del.openAsks.first {
           Button {
             onDecideAsk(del.id, firstAsk.id)
           } label: {
@@ -352,6 +850,7 @@ struct AdmiralActivitySheetView: View {
           }
           .buttonStyle(.plain)
         }
+
         Button {
           if del.isTaskForce, let tfId = del.taskforceId {
             onOpenTaskForce(tfId)
@@ -372,7 +871,7 @@ struct AdmiralActivitySheetView: View {
         Spacer(minLength: 0)
       }
 
-      // Objective progress rows with drilldown
+      // C-A04: All linked objectives (multi-objective accessible)
       ForEach(del.allObjectives) { obj in
         Button {
           let cid = obj.commodoreId ?? del.commodoreId
@@ -419,22 +918,85 @@ struct AdmiralActivitySheetView: View {
         .buttonStyle(.plain)
       }
     }
-    .padding(10)
-    .background(FleetPalette.canvas.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .padding(12)
+    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+    )
+    .opacity(del.isExcluded ? 0.65 : 1)
   }
 
-  private func statusColor(_ status: AdmiralDelegationStatus) -> Color {
-    switch status {
+  private func upcomingShipRow(_ ship: AdmiralPlanShip, taskforces: [AdmiralTaskforceInfo]) -> some View {
+    let targetName: String = {
+      if let tfId = ship.taskforceId, !tfId.isEmpty {
+        return taskforces.first(where: { $0.taskforceId == tfId })?.name ?? strings.openTaskforce
+      }
+      if let cid = ship.commodoreId, !cid.isEmpty {
+        return store.state?.commodores.first(where: { $0.commodoreId == cid })?.displayName
+          ?? store.state?.delegations.first(where: { $0.commodoreId == cid })?.commodoreAlias
+          ?? strings.openCommodore
+      }
+      return strings.admiralName
+    }()
+
+    return HStack(alignment: .top, spacing: 10) {
+      AdmiralTargetAvatarView(
+        commodoreId: ship.commodoreId,
+        taskforceId: ship.taskforceId,
+        taskforces: taskforces,
+        avatarBook: avatarBook,
+        size: 26
+      )
+
+      VStack(alignment: .leading, spacing: 4) {
+        Text(targetName)
+          .fleetFont(.footnote, weight: .bold)
+          .foregroundStyle(FleetPalette.text)
+          .lineLimit(1)
+        if !ship.goal.isEmpty {
+          Text(ship.goal)
+            .fleetFont(.caption1, weight: .semibold)
+            .foregroundStyle(FleetPalette.text)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        if !ship.items.isEmpty {
+          ForEach(Array(ship.items.enumerated()), id: \.offset) { _, line in
+            Text("· \(line)")
+              .fleetFont(.caption2)
+              .foregroundStyle(FleetPalette.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+        if !ship.why.isEmpty {
+          Text(ship.why)
+            .fleetFont(.caption2)
+            .foregroundStyle(FleetPalette.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(12)
+    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+    )
+  }
+
+  private func displayStatusColor(_ state: AdmiralDelegationDisplayState) -> Color {
+    switch state {
     case .waitingInput: return FleetPalette.warn
     case .working, .queued: return FleetPalette.aurora
-    case .completed: return FleetPalette.positive
+    case .completed, .recovered: return FleetPalette.positive
     case .failed: return FleetPalette.coral
-    case .cancelled: return FleetPalette.secondary
+    case .cancelled, .excluded, .superseded: return FleetPalette.secondary
     }
   }
 }
 
-// MARK: - Admiral Tools Sheet (Report level, Coordinates, Routines, Context Gauge, Clear)
+// MARK: - Admiral Tools Sheet (Command mode, Look, Context, Report level, Coordinates, Routines, Clear)
 
 struct AdmiralToolsSheetView: View {
   @ObservedObject var store: AdmiralStore
@@ -443,7 +1005,10 @@ struct AdmiralToolsSheetView: View {
 
   @Environment(\.colorScheme) private var colorScheme
   @State private var reportLevelError = false
+  @State private var commandError: String?
+  @State private var showFullCommandConfirm = false
   @State private var showClearConfirm = false
+  @State private var routinePendingDelete: CommodoreRoutine?
   @State private var isLookSheetPresented = false
 
   private var strings: AdmiralStrings { AdmiralStrings() }
@@ -453,6 +1018,7 @@ struct AdmiralToolsSheetView: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
+          commandModeSection(accent: accent)
           appearanceSection(accent: accent)
           contextSection(accent: accent)
           reportLevelSection(accent: accent)
@@ -468,6 +1034,7 @@ struct AdmiralToolsSheetView: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button(strings.close, action: onDismiss)
+            .foregroundStyle(FleetPalette.text)
         }
       }
       .task {
@@ -480,6 +1047,39 @@ struct AdmiralToolsSheetView: View {
         )
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+      }
+      // #3737 Explicit confirmation required before switching ask -> full
+      .alert(strings.fullCommandConfirmTitle, isPresented: $showFullCommandConfirm) {
+        Button(strings.fullCommandConfirmAction) {
+          commandError = nil
+          Task {
+            if let err = await store.setCommandMode(.full) {
+              commandError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .command)
+            }
+          }
+        }
+        .accessibilityIdentifier("admiralFullCommandConfirmButton")
+        Button(strings.cancel, role: .cancel) {}
+      } message: {
+        Text(strings.fullCommandConfirmMessage)
+      }
+      // C-A08 Explicit confirmation required before deleting a routine
+      .confirmationDialog(
+        strings.routineRemoveConfirmTitle,
+        isPresented: Binding(
+          get: { routinePendingDelete != nil },
+          set: { if !$0 { routinePendingDelete = nil } }
+        ),
+        titleVisibility: .visible,
+        presenting: routinePendingDelete
+      ) { routine in
+        Button(strings.routineRemove, role: .destructive) {
+          routinePendingDelete = nil
+          Task { await store.removeRoutine(routineId: routine.id) }
+        }
+        Button(strings.cancel, role: .cancel) {
+          routinePendingDelete = nil
+        }
       }
       .confirmationDialog(
         strings.clearConfirmTitle,
@@ -498,6 +1098,7 @@ struct AdmiralToolsSheetView: View {
         Text(strings.clearConfirmDetail)
       }
     }
+    .tint(accent)
   }
 
   private func sectionCard<Content: View>(title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) -> some View {
@@ -524,6 +1125,64 @@ struct AdmiralToolsSheetView: View {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
           .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
       )
+    }
+  }
+
+  // MARK: - #3737 Command Mode Section (ask -> full requires explicit confirmation; full -> ask is 1-tap)
+
+  private func commandModeSection(accent: Color) -> some View {
+    let isFull = store.commandMode == .full
+    return sectionCard(title: strings.commandSectionTitle) {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 12) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(isFull ? strings.commandModeFull : strings.commandModeAsk)
+              .fleetFont(.subheadline, weight: .bold)
+              .foregroundStyle(FleetPalette.text)
+            Text(isFull ? strings.commandModeFullDetail : strings.commandModeAskDetail)
+              .fleetFont(.caption1)
+              .foregroundStyle(FleetPalette.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+
+          Button {
+            commandError = nil
+            if isFull {
+              // full -> ask: immediate 1-tap switch without confirmation
+              Task {
+                if let err = await store.setCommandMode(.ask) {
+                  commandError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .command)
+                }
+              }
+            } else {
+              // ask -> full: explicit confirmation required
+              showFullCommandConfirm = true
+            }
+          } label: {
+            Text(isFull ? strings.fullCommandSwitchToAsk : strings.fullCommandConfirmAction)
+              .fleetFont(.caption1, weight: .bold)
+              .foregroundStyle(isFull ? FleetPalette.text : FleetPalette.inverse)
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
+              .padding(.horizontal, 12)
+              .padding(.vertical, 8)
+              .background(
+                isFull ? FleetPalette.raised : accent,
+                in: Capsule()
+              )
+          }
+          .buttonStyle(.plain)
+          .disabled(store.savingCommandMode)
+          .accessibilityIdentifier("admiralCommandToggleButton")
+        }
+
+        if let commandError, !commandError.isEmpty {
+          Text(commandError)
+            .fleetFont(.caption1, weight: .medium)
+            .foregroundStyle(FleetPalette.coral)
+        }
+      }
     }
   }
 
@@ -595,7 +1254,8 @@ struct AdmiralToolsSheetView: View {
           }
         }
       } else {
-        Text(strings.contextEmpty)
+        // C-A08: Do not show "No conversation history" when conversation already exists
+        Text(store.hasAnyConversationHistory ? strings.contextPending : strings.contextEmpty)
           .fleetFont(.subheadline)
           .foregroundStyle(FleetPalette.secondary)
       }
@@ -726,7 +1386,6 @@ struct AdmiralToolsSheetView: View {
           }
         }
 
-        // Effort chips
         VStack(alignment: .leading, spacing: 6) {
           Text(strings.effortLabel)
             .fleetFont(.caption1, weight: .semibold)
@@ -754,7 +1413,6 @@ struct AdmiralToolsSheetView: View {
           }
         }
 
-        // Speed chips
         VStack(alignment: .leading, spacing: 6) {
           Text(strings.speedLabel)
             .fleetFont(.caption1, weight: .semibold)
@@ -791,6 +1449,8 @@ struct AdmiralToolsSheetView: View {
 
   private func routinesSection(accent: Color) -> some View {
     let routines = store.state?.routines ?? []
+    let routinesStrings = RoutinesStrings(isKorean: strings.isKorean)
+    let tz = store.run.routineTimeZone
     return sectionCard(title: strings.routinesTitle) {
       if routines.isEmpty {
         VStack(alignment: .leading, spacing: 6) {
@@ -805,15 +1465,25 @@ struct AdmiralToolsSheetView: View {
         VStack(spacing: 10) {
           ForEach(routines) { routine in
             let busy = store.busyRoutineIds.contains(routine.id)
+            let nextRunMs = store.run.routineNextRuns[routine.id]
             VStack(alignment: .leading, spacing: 8) {
               HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(routine.name)
                     .fleetFont(.subheadline, weight: .semibold)
                     .foregroundStyle(FleetPalette.text)
-                  Text(formatSchedule(routine.schedule))
+                  Text(RoutinesFormatter.scheduleWord(routine, strings: routinesStrings, timeZoneIdentifier: tz))
                     .fleetFont(.caption1)
                     .foregroundStyle(FleetPalette.secondary)
+                  if routine.enabled, let nextRunMs {
+                    Text("\(strings.routineNextRunLabel): \(RoutinesFormatter.timeWord(nextRunMs, strings: routinesStrings, timeZoneIdentifier: tz))")
+                      .fleetFont(.caption2)
+                      .foregroundStyle(FleetPalette.tertiary)
+                  } else if !routine.enabled {
+                    Text(strings.routinePausedLabel)
+                      .fleetFont(.caption2)
+                      .foregroundStyle(FleetPalette.tertiary)
+                  }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -846,18 +1516,22 @@ struct AdmiralToolsSheetView: View {
                 } label: {
                   Label(strings.routineRunNow, systemImage: "play.fill")
                     .fleetFont(.caption1, weight: .semibold)
-                    .foregroundStyle(accent)
+                    .foregroundStyle(routine.enabled ? accent : FleetPalette.tertiary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(accent.opacity(0.14), in: Capsule())
+                    .background(
+                      (routine.enabled ? accent.opacity(0.14) : FleetPalette.raised),
+                      in: Capsule()
+                    )
                 }
                 .buttonStyle(.plain)
-                .disabled(busy)
+                // C-A08: Disable "Run now" for paused routines
+                .disabled(busy || !routine.enabled)
 
                 Spacer()
 
                 Button(role: .destructive) {
-                  Task { await store.removeRoutine(routineId: routine.id) }
+                  routinePendingDelete = routine
                 } label: {
                   Label(strings.routineRemove, systemImage: "trash")
                     .fleetFont(.caption1, weight: .medium)
@@ -908,23 +1582,5 @@ struct AdmiralToolsSheetView: View {
     if count >= 1_000_000 { return String(format: "%.1fM", Double(count) / 1_000_000.0) }
     if count >= 1_000 { return String(format: "%.1fk", Double(count) / 1_000.0) }
     return "\(count)"
-  }
-
-  private func formatSchedule(_ schedule: CommodoreRoutineSchedule) -> String {
-    switch schedule {
-    case .daily(let time, let days):
-      if days.isEmpty || days.count == 7 {
-        return strings.isKorean ? "매일 \(time)" : "Daily at \(time)"
-      }
-      return strings.isKorean ? "지정 요일 \(time)" : "Scheduled \(time)"
-    case .every(let minutes):
-      return strings.isKorean ? "\(minutes)분마다" : "Every \(minutes)m"
-    case .once(let atMs):
-      let date = Date(timeIntervalSince1970: Double(atMs) / 1000.0)
-      let f = DateFormatter()
-      f.dateStyle = .short
-      f.timeStyle = .short
-      return f.string(from: date)
-    }
   }
 }

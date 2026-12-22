@@ -257,6 +257,7 @@ enum OpenUIStyle {
   static func symbol(_ target: OpenUITargetKind) -> String {
     switch target {
     case .commodore: return "person.crop.circle"
+    case .taskforce: return "person.3.fill"
     case .objective: return "target"
     case .mission: return "flag"
     case .link: return "globe"
@@ -699,17 +700,24 @@ private struct OpenUIEntityRow: View {
 
   private var small: CGFloat { fontSize * 0.82 }
 
-  /// 모델이 이름을 적지 않은 사령관 카드도 명부의 이름·소속·몽글로 그린다.
-  private var commodore: OpenUICommodorePreview? {
-    guard entity.target == .commodore, let id = entity.raw.split(separator: ":").last else { return nil }
-    return interaction.ports.resolveCommodore?(String(id))
+  /// 모델이 이름을 적지 않은 사령관·태스크포스 카드도 명부의 이름·부제·몽글로 그린다.
+  private var entityPreview: OpenUICommodorePreview? {
+    guard let id = entity.raw.split(separator: ":").last else { return nil }
+    switch entity.target {
+    case .commodore:
+      return interaction.ports.resolveCommodore?(String(id))
+    case .taskforce:
+      return interaction.ports.resolveTaskforce?(String(id))
+    default:
+      return nil
+    }
   }
 
   var body: some View {
     let kind = labels.targetLabel(entity.target)
-    let commodore = commodore
-    let title = entity.title ?? commodore?.title ?? kind
-    let subtitle = entity.subtitle ?? commodore.flatMap { $0.subtitle.isEmpty ? nil : $0.subtitle }
+    let preview = entityPreview
+    let title = entity.title ?? preview?.title ?? kind
+    let subtitle = entity.subtitle ?? preview.flatMap { $0.subtitle.isEmpty ? nil : $0.subtitle }
     if !OpenUIBlockController.canOpen(entity.raw, ports: interaction.ports) {
       OpenUIInertLabel(title: title, subtitle: subtitle, labels: labels, fontSize: fontSize)
     } else {
@@ -717,8 +725,17 @@ private struct OpenUIEntityRow: View {
         controller.activate(.open(entity.raw), key: key, isFinal: interaction.isFinal, ports: interaction.ports) { openURL($0) }
       } label: {
         HStack(spacing: 8) {
-          if let commodore {
-            MongleAvatarView(input: commodore.avatar).accessibilityHidden(true)
+          if let preview {
+            if let members = preview.taskforceMemberIds, let book = preview.avatarBook {
+              TaskForceAvatarStack(
+                members: members,
+                avatarBook: book,
+                judging: [],
+                size: preview.avatar.size
+              )
+            } else {
+              MongleAvatarView(input: preview.avatar).accessibilityHidden(true)
+            }
           } else {
             Image(systemName: OpenUIStyle.symbol(entity.target)).foregroundStyle(.secondary)
           }

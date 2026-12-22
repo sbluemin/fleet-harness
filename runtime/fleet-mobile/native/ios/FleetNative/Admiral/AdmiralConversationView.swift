@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Full-bleed native Admiral 1:1 conversation screen with welcome hero, live streaming transcript,
-/// Markdown/OpenUI/tool/thinking blocks, image attachments, docked Decision Dock, and Activity/Tools sheets.
+/// Full-bleed native Admiral 1:1 conversation screen with welcome hero, C-A01 filtered transcript,
+/// OpenUI Commodore/TaskForce Mongle resolution, `#3737` fixed full-command & planning & recall banners,
+/// single-decision Approval/Ask dock, `@`/`/` reference composer, and Activity/Tools/Look sheets.
 struct AdmiralConversationView: View {
   let session: ConsoleSessionHandle
   @ObservedObject var store: AdmiralStore
@@ -14,20 +15,26 @@ struct AdmiralConversationView: View {
   let onOpenObjective: (_ commodoreId: String, _ objectiveId: String) -> Void
 
   @StateObject private var attachmentStore: AttachmentComposerStore
-  @State private var draftText: String = ""
+  @StateObject private var editorState: ReferenceEditorState
+  @State private var draftDocument: ComposerDocument = ComposerDocument()
   @State private var isActivitySheetPresented = false
   @State private var isToolsSheetPresented = false
   @State private var isLookSheetPresented = false
+  @State private var showClearConfirm = false
+  @State private var showFullCommandConfirm = false
+  @State private var recallTargetTask: AdmiralTask?
+  @State private var showRecallPicker = false
+  @State private var bannerError: String?
+  @State private var scrollToBottomNonce: Int = 0
   @State private var thoughtIndex: Int = 0
-  @State private var expandedThinkingSeqs: Set<Int> = []
-  @FocusState private var composerFocused: Bool
 
+  @Environment(\.commodoreDetailAvatarBook) private var loadedAvatarBook
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.fleetAppLightMotion) private var appLightMotion
   @Environment(\.fleetFontScale) private var fontScale
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+  private var avatarBook: [String: MongleLook] { loadedAvatarBook ?? [:] }
   private var reduceMotion: Bool { systemReduceMotion || appLightMotion }
   private var strings: AdmiralStrings { AdmiralStrings() }
   private var scaledMessageSize: CGFloat { fontScale.scaledSize(16) }
@@ -57,6 +64,9 @@ struct AdmiralConversationView: View {
         strings: AttachmentStrings()
       )
     )
+    let editor = ReferenceEditorState()
+    editor.allowsCommands = true
+    _editorState = StateObject(wrappedValue: editor)
   }
 
   private var attentionIsError: Bool {
@@ -67,14 +77,23 @@ struct AdmiralConversationView: View {
     !store.hasVisibleTranscript && !store.loading
   }
 
+  /// C-A07: OpenUIPorts with live Commodore & TaskForce Mongle avatar resolution,
+  /// `commodores + delegations` objective owner union, and newline-appending draft action.
   private var openUIPorts: OpenUIPorts {
-    OpenUIPorts(
+    let state = store.state
+    let book = avatarBook
+    let taskforces = state?.taskforces ?? []
+    let isKorean = strings.isKorean
+
+    return OpenUIPorts(
       send: { prompt in
-        Task { _ = await store.sendMessage(text: prompt) }
+        Task {
+          let ok = await store.sendMessage(text: prompt)
+          if ok { scrollToBottomNonce += 1 }
+        }
       },
       draft: { prompt in
-        draftText = prompt
-        composerFocused = true
+        appendToDraft(prompt)
       },
       canOpen: { raw in
         if raw.hasPrefix("taskforce:") {
@@ -83,7 +102,7 @@ struct AdmiralConversationView: View {
         }
         switch ConversationOpenUITarget.parse(raw) {
         case .commodore: return true
-        case .objective(let id): return resolveOwnerForObjective(id) != nil
+        case .objective(let id): return AdmiralProjections.resolveObjectiveOwner(id, state: state) != nil
         case .mission, nil: return false
         }
       },
@@ -97,50 +116,155 @@ struct AdmiralConversationView: View {
         case .commodore(let id):
           onOpenCommodore(id)
         case .objective(let id):
-          if let ownerId = resolveOwnerForObjective(id) {
+          if let ownerId = AdmiralProjections.resolveObjectiveOwner(id, state: state) {
             onOpenObjective(ownerId, id)
           }
         case .mission, nil:
           break
         }
+      },
+      resolveObjective: { id in
+        guard let summary = AdmiralProjections.resolveObjectiveSummary(id, state: state) else { return nil }
+        let badge: String? = summary.missionsTotal > 0
+          ? strings.missionProgress(done: summary.missionsDone, total: summary.missionsTotal)
+          : nil
+        return ObjectiveLinkPreview(title: summary.title, subtitle: nil, badge: badge)
+      },
+      resolveCommodore: { id in
+        let info = state?.commodores.first { $0.commodoreId == id }
+        let fallbackAlias = state?.delegations.first { $0.commodoreId == id }?.commodoreAlias
+        let title = info?.displayName ?? (fallbackAlias?.isEmpty == false ? fallbackAlias! : (isKorean ? "사령관" : "Commodore"))
+        let subtitle: String = {
+          if let info {
+            if info.needsAttention || info.openAsks > 0 {
+              return isKorean ? "확인 필요" : "Needs attention"
+            }
+            if info.phase == "turn" || info.activeDelegationCount > 0 {
+              return isKorean ? "진행 중" : "Working"
+            }
+            if let theater = info.theaters.first, !theater.isEmpty {
+              return theater
+            }
+          }
+          return ""
+        }()
+        let avatarState = (info?.phase == "turn") ? "running" : (info?.phase == "error" ? "error" : "idle")
+        return OpenUICommodorePreview(
+          title: title,
+          subtitle: subtitle,
+          avatar: AdmiralProjections.mongleInput(
+            commodoreId: id,
+            taskforceId: nil,
+            taskforces: taskforces,
+            avatarBook: book,
+            state: avatarState,
+            size: 32
+          )
+        )
+      },
+      resolveTaskforce: { id in
+        let tf = taskforces.first { $0.taskforceId == id }
+        let title = tf?.name ?? (isKorean ? "태스크포스" : "TaskForce")
+        let subtitle = tf?.topic ?? ""
+        return OpenUICommodorePreview(
+          title: title,
+          subtitle: subtitle,
+          avatar: AdmiralProjections.mongleInput(
+            commodoreId: nil,
+            taskforceId: id,
+            taskforces: taskforces,
+            avatarBook: book,
+            state: (tf?.activeDelegationCount ?? 0) > 0 ? "running" : "idle",
+            size: 32
+          ),
+          taskforceMemberIds: tf?.memberCommodoreIds ?? [],
+          avatarBook: book
+        )
       }
     )
   }
 
-  private func resolveOwnerForObjective(_ objectiveId: String) -> String? {
-    for d in store.state?.delegations ?? [] {
-      if let obj = d.allObjectives.first(where: { $0.objectiveId == objectiveId }) {
-        return obj.commodoreId ?? (d.commodoreId.isEmpty ? nil : d.commodoreId)
-      }
+  private func appendToDraft(_ prompt: String) {
+    let trimmedIncoming = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedIncoming.isEmpty else { return }
+    let existing = draftDocument.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if existing.isEmpty {
+      draftDocument = ComposerDocument(trimmedIncoming)
+    } else {
+      var next = draftDocument
+      let endRange = NSRange(location: next.text.utf16.count, length: 0)
+      next.replace(endRange, with: "\n" + trimmedIncoming)
+      draftDocument = next
     }
-    return nil
+    editorState.focusAtEnd()
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      topHeaderBar
+    let accent = store.style.tone.color(for: colorScheme)
 
-      ZStack {
-        if isShowingWelcomeHero {
-          welcomeHeroView
-        } else {
-          transcriptScrollView
+    GeometryReader { proxy in
+      VStack(spacing: 0) {
+        topHeaderBar
+
+        // #3737 Fixed top banners (never scroll away)
+        if store.commandMode == .full {
+          fullCommandBanner(accent: accent)
         }
+        if store.planning != nil {
+          planningBanner(accent: accent)
+        }
+        if let recallResult = store.lastRecallResult {
+          recallResultBanner(recallResult, accent: accent)
+        }
+        if let bannerError, !bannerError.isEmpty {
+          HStack(spacing: 8) {
+            Text(bannerError)
+              .fleetFont(.caption1, weight: .medium)
+              .foregroundStyle(FleetPalette.coral)
+              .lineLimit(2)
+            Spacer(minLength: 4)
+            Button {
+              self.bannerError = nil
+            } label: {
+              Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(FleetPalette.coral)
+            }
+            .buttonStyle(.plain)
+          }
+          .padding(.horizontal, 14)
+          .padding(.vertical, 8)
+          .background(FleetPalette.coral.opacity(0.12))
+        }
+
+        ZStack {
+          if isShowingWelcomeHero {
+            welcomeHeroView
+          } else {
+            transcriptScrollView
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        // Single-decision docked Approvals / Open Asks above composer
+        AdmiralDecisionDockView(
+          store: store,
+          style: store.style,
+          avatarBook: avatarBook,
+          availableHeight: proxy.size.height,
+          isComposerFocused: editorState.isFocused,
+          onOpenCommodore: onOpenCommodore,
+          onOpenTaskForce: onOpenTaskForce,
+          onOpenObjective: onOpenObjective
+        )
+        .layoutPriority(1)
+
+        composerDock
       }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-      // Docked Open Asks above composer
-      AdmiralDecisionDockView(
-        store: store,
-        style: store.style,
-        onOpenCommodore: onOpenCommodore,
-        onOpenTaskForce: onOpenTaskForce,
-        onOpenObjective: onOpenObjective
-      )
-
-      composerDock
+      .frame(width: proxy.size.width, height: proxy.size.height)
     }
     .background(FleetPalette.canvas.ignoresSafeArea())
+    .tint(accent)
     .onAppear {
       store.setConversationVisible(true)
     }
@@ -151,8 +275,15 @@ struct AdmiralConversationView: View {
       AdmiralActivitySheetView(
         store: store,
         style: store.style,
+        avatarBook: avatarBook,
+        openUIPorts: openUIPorts,
+        onFocusApprovals: {
+          isActivitySheetPresented = false
+          store.preferredDecisionFocus = .approvals
+        },
         onDecideAsk: { delId, askId in
           isActivitySheetPresented = false
+          store.preferredDecisionFocus = .asks
           store.focusedAskKey = "\(delId):\(askId)"
         },
         onOpenCommodore: { cid in
@@ -189,6 +320,68 @@ struct AdmiralConversationView: View {
       .presentationDetents([.large])
       .presentationDragIndicator(.visible)
     }
+    .confirmationDialog(
+      strings.clearConfirmTitle,
+      isPresented: $showClearConfirm,
+      titleVisibility: .visible
+    ) {
+      Button(strings.clearConfirmAction, role: .destructive) {
+        Task { _ = await store.clearConversation() }
+      }
+      Button(strings.cancel, role: .cancel) {}
+    } message: {
+      Text(strings.clearConfirmDetail)
+    }
+    .confirmationDialog(
+      strings.recallButton,
+      isPresented: $showRecallPicker,
+      titleVisibility: .visible
+    ) {
+      ForEach(store.recallableTasks) { task in
+        Button("\(task.emoji) \(task.title)") {
+          recallTargetTask = task
+        }
+      }
+      Button(strings.cancel, role: .cancel) {}
+    }
+    .alert(
+      strings.recallConfirmTitle,
+      isPresented: Binding(
+        get: { recallTargetTask != nil },
+        set: { if !$0 { recallTargetTask = nil } }
+      ),
+      presenting: recallTargetTask
+    ) { task in
+      Button(strings.recallButton, role: .destructive) {
+        recallTargetTask = nil
+        Task {
+          let result = await store.recallTask(task)
+          if case .failure(let err) = result {
+            bannerError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .recall)
+          }
+        }
+      }
+      .accessibilityIdentifier("admiralRecallConfirmButton")
+      Button(strings.cancel, role: .cancel) {
+        recallTargetTask = nil
+      }
+    } message: { task in
+      Text(strings.recallConfirmMessage(for: task))
+    }
+    .alert(strings.fullCommandConfirmTitle, isPresented: $showFullCommandConfirm) {
+      Button(strings.fullCommandConfirmAction, role: .destructive) {
+        bannerError = nil
+        Task {
+          if let err = await store.setCommandMode(.full) {
+            bannerError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .command)
+          }
+        }
+      }
+      .accessibilityIdentifier("admiralFullCommandConfirmButton")
+      Button(strings.cancel, role: .cancel) {}
+    } message: {
+      Text(strings.fullCommandConfirmMessage)
+    }
     .task(id: reduceMotion || store.hasVisibleTranscript) {
       guard !reduceMotion, !store.hasVisibleTranscript else { return }
       while !Task.isCancelled {
@@ -201,14 +394,14 @@ struct AdmiralConversationView: View {
     }
   }
 
-  // MARK: - Floating Top Bar
+  // MARK: - Floating Top Bar (narrow-width 1-line safe)
 
   private var topHeaderBar: some View {
-    let attentionCount = max(store.star.attentionCount, store.openAskItems.count)
+    let attentionCount = max(store.star.attentionCount, store.openAskItems.count + store.approvals.count)
     let hasActivityDot = attentionCount == 0
       && (store.star.activeTasks > 0 || store.star.state == .working || store.star.state == .complete)
 
-    return HStack(spacing: 10) {
+    return HStack(spacing: 8) {
       if isSplit, let onOpenDrawer {
         MobileHomeFloatingCircleButton(
           accessibilityLabel: strings.isKorean ? "메뉴 열기" : "Open menu",
@@ -233,16 +426,16 @@ struct AdmiralConversationView: View {
         Spacer(minLength: 0)
       } else {
         Button {
-          composerFocused = false
+          editorState.view?.resignFirstResponder()
           isLookSheetPresented = true
         } label: {
-          HStack(spacing: 10) {
+          HStack(spacing: 8) {
             AdmiralStarAvatarView(
               style: store.style,
               starState: store.star.state,
               activity: store.run.step,
               attentionIsError: attentionIsError,
-              size: 36
+              size: 34
             )
             VStack(alignment: .leading, spacing: 1) {
               Text(strings.admiralName)
@@ -257,6 +450,7 @@ struct AdmiralConversationView: View {
                     : FleetPalette.secondary
                 )
                 .lineLimit(1)
+                .minimumScaleFactor(0.85)
             }
           }
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -271,20 +465,21 @@ struct AdmiralConversationView: View {
 
       // Activity button with badge/dot
       Button {
-        composerFocused = false
+        editorState.view?.resignFirstResponder()
         isActivitySheetPresented = true
       } label: {
         ZStack(alignment: .topTrailing) {
-          HStack(spacing: 5) {
+          HStack(spacing: 4) {
             Image(systemName: "waveform.path.ecg")
               .font(.system(size: 13, weight: .semibold))
             Text(strings.activityTitle)
               .fleetFont(.caption1, weight: .semibold)
               .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
           }
           .foregroundStyle(FleetPalette.text)
-          .padding(.horizontal, 12)
-          .frame(minHeight: 38)
+          .padding(.horizontal, 11)
+          .frame(minHeight: 36)
           .background(FleetPalette.capsule, in: Capsule())
           .overlay(Capsule().strokeBorder(MobileHomePalette.strongHairline, lineWidth: 1))
 
@@ -313,7 +508,7 @@ struct AdmiralConversationView: View {
         accessibilityLabel: strings.toolsTitle,
         accessibilityIdentifier: "admiralToolsButton",
         action: {
-          composerFocused = false
+          editorState.view?.resignFirstResponder()
           isToolsSheetPresented = true
         }
       ) {
@@ -329,6 +524,168 @@ struct AdmiralConversationView: View {
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isShowingWelcomeHero)
   }
 
+  // MARK: - #3737 Fixed Top Banners
+
+  private func fullCommandBanner(accent: Color) -> some View {
+    let recallable = store.recallableTasks
+    return HStack(spacing: 8) {
+      Image(systemName: "bolt.shield.fill")
+        .font(.system(size: 13, weight: .bold))
+        .foregroundStyle(accent)
+
+      Text(strings.fullCommandBanner)
+        .fleetFont(.caption1, weight: .semibold)
+        .foregroundStyle(FleetPalette.text)
+        .lineLimit(1)
+        .minimumScaleFactor(0.82)
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+      if !recallable.isEmpty {
+        Button {
+          bannerError = nil
+          if recallable.count == 1, let only = recallable.first {
+            recallTargetTask = only
+          } else {
+            showRecallPicker = true
+          }
+        } label: {
+          Text(strings.recallButton)
+            .fleetFont(.caption2, weight: .bold)
+            .foregroundStyle(FleetPalette.coral)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(FleetPalette.coral.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("admiralFullCommandRecallButton")
+      }
+
+      Button {
+        bannerError = nil
+        Task {
+          if let err = await store.setCommandMode(.ask) {
+            bannerError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .command)
+          }
+        }
+      } label: {
+        Text(strings.fullCommandSwitchToAsk)
+          .fleetFont(.caption2, weight: .bold)
+          .foregroundStyle(FleetPalette.inverse)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+          .padding(.horizontal, 9)
+          .padding(.vertical, 5)
+          .background(accent, in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .disabled(store.savingCommandMode)
+      .accessibilityIdentifier("admiralFullCommandExitButton")
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 8)
+    .background(accent.opacity(0.14))
+    .overlay(alignment: .bottom) {
+      Rectangle().fill(accent.opacity(0.28)).frame(height: 1)
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("admiralFullCommandBanner")
+  }
+
+  private func planningBanner(accent: Color) -> some View {
+    HStack(spacing: 8) {
+      Image(systemName: "map.fill")
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(accent)
+      Text(strings.planningBanner)
+        .fleetFont(.caption1, weight: .semibold)
+        .foregroundStyle(FleetPalette.text)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 7)
+    .background(FleetPalette.panel)
+    .overlay(alignment: .bottom) {
+      Rectangle().fill(MobileHomePalette.hairline).frame(height: 1)
+    }
+    .accessibilityIdentifier("admiralPlanningBanner")
+  }
+
+  private func recallResultBanner(_ result: AdmiralRecallResult, accent: Color) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(alignment: .top, spacing: 8) {
+        Image(systemName: "arrow.uturn.backward.circle.fill")
+          .font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(accent)
+          .padding(.top, 1)
+
+        VStack(alignment: .leading, spacing: 3) {
+          Text(strings.recallSummary(cancelled: result.cancelled, stopped: result.stopped))
+            .fleetFont(.caption1, weight: .bold)
+            .foregroundStyle(FleetPalette.text)
+            .fixedSize(horizontal: false, vertical: true)
+
+          if !result.posted.isEmpty {
+            Text(strings.recallPostedLine(names: result.posted))
+              .fleetFont(.caption2)
+              .foregroundStyle(FleetPalette.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+
+          if !result.objectives.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 6) {
+                ForEach(result.objectives) { obj in
+                  let ownerId = obj.commodoreId
+                    ?? AdmiralProjections.resolveObjectiveOwner(obj.objectiveId, state: store.state)
+                  Button {
+                    if let ownerId, !ownerId.isEmpty {
+                      onOpenObjective(ownerId, obj.objectiveId)
+                    }
+                  } label: {
+                    Label(obj.title, systemImage: "flag")
+                      .fleetFont(.caption2, weight: .semibold)
+                      .foregroundStyle(FleetPalette.text)
+                      .lineLimit(1)
+                      .padding(.horizontal, 9)
+                      .padding(.vertical, 4)
+                      .background(FleetPalette.raised, in: Capsule())
+                  }
+                  .buttonStyle(.plain)
+                  .disabled(ownerId == nil)
+                }
+              }
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        Button {
+          store.lastRecallResult = nil
+        } label: {
+          Image(systemName: "xmark")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(FleetPalette.secondary)
+            .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(strings.close)
+        .accessibilityIdentifier("admiralRecallResultDismissButton")
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 9)
+    .background(FleetPalette.panel)
+    .overlay(alignment: .bottom) {
+      Rectangle().fill(MobileHomePalette.hairline).frame(height: 1)
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("admiralRecallResultBanner")
+  }
+
   // MARK: - Welcome Hero (5 rotating thought bubbles)
 
   private var welcomeHeroView: some View {
@@ -341,10 +698,9 @@ struct AdmiralConversationView: View {
       VStack(spacing: 18) {
         Spacer(minLength: 24)
 
-        // Rotating thought bubble button
         Button {
-          draftText = activeThought.prompt
-          composerFocused = true
+          draftDocument = ComposerDocument(activeThought.prompt)
+          editorState.focusAtEnd()
           MobileHomeHaptics.selection()
         } label: {
           VStack(spacing: 4) {
@@ -372,7 +728,7 @@ struct AdmiralConversationView: View {
         .accessibilityIdentifier("admiralWelcomeThoughtBubble")
 
         Button {
-          composerFocused = false
+          editorState.view?.resignFirstResponder()
           isLookSheetPresented = true
         } label: {
           AdmiralStarAvatarView(
@@ -403,7 +759,6 @@ struct AdmiralConversationView: View {
         }
         .padding(.horizontal, 24)
 
-        // Quick pill dots showing all 5 thoughts can be tapped/cycled
         HStack(spacing: 6) {
           ForEach(Array(thoughts.enumerated()), id: \.element.id) { idx, _ in
             Button {
@@ -430,7 +785,7 @@ struct AdmiralConversationView: View {
     .accessibilityIdentifier("admiralWelcomeHero")
   }
 
-  // MARK: - Transcript Stream
+  // MARK: - Transcript Stream (C-A01 filtered, auto-scroll on send)
 
   private var transcriptScrollView: some View {
     ScrollViewReader { proxy in
@@ -463,21 +818,11 @@ struct AdmiralConversationView: View {
               .id(entry.seq)
           }
 
-          // Live streaming blocks
-          if !store.liveThinking.isEmpty {
-            thinkingRow(seq: -1, text: store.liveThinking, isStreaming: true)
-          }
-          ForEach(store.liveTools) { tool in
-            toolRow(name: tool.name, detail: tool.detail, ok: tool.ok, error: nil)
-          }
-          if !store.liveText.isEmpty {
-            assistantBubble(
-              text: store.liveText,
-              reportDelegationIds: store.liveReportDelegationIds,
-              isStreaming: true
-            )
-            .id("admiralLiveTail")
-          } else if store.run.phase == .turn {
+          // Live streaming regular chat text only (C-A01 hides thinking/tool/auto-report/planId streams)
+          if store.hasVisibleLiveText {
+            assistantBubble(text: store.liveText, isStreaming: true)
+              .id("admiralLiveTail")
+          } else if store.run.phase == .turn && (store.livePlanId?.isEmpty ?? true) {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
               Text(strings.localizedStep(store.run.step) ?? strings.thinking)
@@ -499,13 +844,20 @@ struct AdmiralConversationView: View {
       .onAppear {
         proxy.scrollTo("admiralBottomAnchor", anchor: .bottom)
       }
+      .onChange(of: scrollToBottomNonce) { _, _ in
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+          proxy.scrollTo("admiralBottomAnchor", anchor: .bottom)
+        }
+      }
       .onChange(of: store.visibleTranscript.last?.seq, initial: true) { _, _ in
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
           proxy.scrollTo("admiralBottomAnchor", anchor: .bottom)
         }
       }
       .onChange(of: store.liveText.count) { _, _ in
-        proxy.scrollTo("admiralBottomAnchor", anchor: .bottom)
+        if store.hasVisibleLiveText {
+          proxy.scrollTo("admiralBottomAnchor", anchor: .bottom)
+        }
       }
     }
   }
@@ -541,14 +893,30 @@ struct AdmiralConversationView: View {
         }
       }
 
-    case .text(let text, let reportDelegationIds):
-      assistantBubble(text: text, reportDelegationIds: reportDelegationIds, isStreaming: false)
+    case .text(let text, _):
+      assistantBubble(text: text, isStreaming: false)
 
-    case .thinking(let text):
-      thinkingRow(seq: entry.seq, text: text, isStreaming: false)
-
-    case .tool(let name, let detail, let ok, let error, _):
-      toolRow(name: name, detail: detail, ok: ok, error: error)
+    case .tool(_, _, let ok, let error, _):
+      // C-A01: Only Fleet Chrome disconnect recovery note survives into visibleTranscript
+      if ok == false && error == AdmiralProjections.chromeDisconnectedCode {
+        HStack(alignment: .top, spacing: 8) {
+          Image(systemName: "exclamationmark.triangle.fill")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(FleetPalette.warn)
+            .padding(.top, 1)
+          Text(strings.chromeDisconnectedNotice)
+            .fleetFont(.caption1, weight: .medium)
+            .foregroundStyle(FleetPalette.text)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(FleetPalette.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(FleetPalette.warn.opacity(0.32), lineWidth: 1)
+        )
+      }
 
     case .delegation(let delegationId, let commodoreId, let alias, let taskforceId, let status, let summary, let objectiveId):
       delegationStrip(
@@ -569,7 +937,7 @@ struct AdmiralConversationView: View {
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.vertical, 4)
       } else if outcome == "error" {
-        Text(error ?? detail ?? (strings.isKorean ? "오류가 발생했어요." : "An error occurred."))
+        Text(strings.errorMessage(code: error ?? detail, context: .general))
           .fleetFont(.caption1, weight: .medium)
           .foregroundStyle(FleetPalette.coral)
           .padding(.horizontal, 12)
@@ -577,32 +945,14 @@ struct AdmiralConversationView: View {
           .background(FleetPalette.coral.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
       }
 
-    case .clear:
+    case .thinking, .clear:
       EmptyView()
     }
   }
 
-  private func assistantBubble(
-    text: String,
-    reportDelegationIds: [String],
-    isStreaming: Bool
-  ) -> some View {
-    let toneColor = store.style.tone.color(for: colorScheme)
-    let linkedDelegations = reportDelegationIds.compactMap { store.delegation(byId: $0) }
-
-    return HStack {
+  private func assistantBubble(text: String, isStreaming: Bool) -> some View {
+    HStack {
       VStack(alignment: .leading, spacing: 8) {
-        if !reportDelegationIds.isEmpty {
-          HStack(spacing: 6) {
-            Image(systemName: "sparkles")
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundStyle(toneColor)
-            Text(isStreaming ? strings.reportStreaming : strings.reportBadge)
-              .fleetFont(.caption2, weight: .bold)
-              .foregroundStyle(toneColor)
-          }
-        }
-
         if !text.isEmpty {
           FleetMessageBodyView(
             raw: text,
@@ -613,15 +963,6 @@ struct AdmiralConversationView: View {
             foreground: FleetPalette.text,
             ports: openUIPorts
           )
-        }
-
-        if !linkedDelegations.isEmpty && !isStreaming {
-          VStack(alignment: .leading, spacing: 6) {
-            ForEach(linkedDelegations) { del in
-              linkedDelegationPill(del)
-            }
-          }
-          .padding(.top, 2)
         }
 
         if isStreaming {
@@ -641,47 +982,6 @@ struct AdmiralConversationView: View {
     }
   }
 
-  private func linkedDelegationPill(_ del: AdmiralDelegation) -> some View {
-    HStack(spacing: 6) {
-      Button {
-        if let firstObj = del.allObjectives.first {
-          onOpenObjective(firstObj.commodoreId ?? del.commodoreId, firstObj.objectiveId)
-        } else if del.isTaskForce, let tfId = del.taskforceId {
-          onOpenTaskForce(tfId)
-        } else if !del.commodoreId.isEmpty {
-          onOpenCommodore(del.commodoreId)
-        }
-      } label: {
-        HStack(spacing: 5) {
-          Image(systemName: del.isTaskForce ? "person.3" : "arrow.up.right.square")
-            .font(.system(size: 11, weight: .semibold))
-          Text(del.allObjectives.first?.title ?? del.displayTargetName)
-            .fleetFont(.caption1, weight: .semibold)
-            .lineLimit(1)
-        }
-        .foregroundStyle(FleetPalette.text)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(FleetPalette.raised, in: Capsule())
-      }
-      .buttonStyle(.plain)
-
-      if let ask = del.openAsks.first {
-        Button {
-          store.focusedAskKey = "\(del.id):\(ask.id)"
-        } label: {
-          Text(strings.decideShort)
-            .fleetFont(.caption2, weight: .bold)
-            .foregroundStyle(FleetPalette.inverse)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(FleetPalette.warn, in: Capsule())
-        }
-        .buttonStyle(.plain)
-      }
-    }
-  }
-
   private func delegationStrip(
     delegationId: String,
     commodoreId: String,
@@ -692,25 +992,63 @@ struct AdmiralConversationView: View {
     objectiveId: String?
   ) -> some View {
     let live = store.delegation(byId: delegationId)
-    let resolvedStatus = live?.status ?? status
-    let firstAsk = live?.openAsks.first
-    let resolvedObjId = live?.allObjectives.first?.objectiveId ?? objectiveId
+    let byId = store.delegationsById
+    let displayState: AdmiralDelegationDisplayState = {
+      if let live {
+        return AdmiralProjections.displayState(for: live) { byId[$0] }
+      }
+      switch status {
+      case .queued: return .queued
+      case .working: return .working
+      case .waitingInput: return .waitingInput
+      case .completed: return .completed
+      case .failed: return .failed
+      case .cancelled: return .cancelled
+      }
+    }()
+    let firstAsk = (live?.isExcluded == true) ? nil : live?.openAsks.first
+    let objectives: [AdmiralObjectiveSummary] = {
+      if let live, !live.allObjectives.isEmpty { return live.allObjectives }
+      guard let objectiveId, !objectiveId.isEmpty else { return [] }
+      return [
+        AdmiralObjectiveSummary(
+          objectiveId: objectiveId,
+          commodoreId: commodoreId,
+          title: strings.openObjective,
+          status: "open",
+          archived: false,
+          commenced: false,
+          missionsDone: 0,
+          missionsTotal: 0,
+          updatedAt: 0
+        ),
+      ]
+    }()
+    let taskforces = store.state?.taskforces ?? []
 
     return VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
-        Image(systemName: taskforceId != nil ? "person.3.fill" : "arrow.triangle.branch")
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(FleetPalette.aurora)
+        AdmiralTargetAvatarView(
+          commodoreId: (taskforceId?.isEmpty == false) ? nil : commodoreId,
+          taskforceId: taskforceId,
+          taskforces: taskforces,
+          avatarBook: avatarBook,
+          state: displayState == .working ? "running" : "idle",
+          size: 24
+        )
+
         Text(strings.delegationLabel(alias: live?.displayTargetName ?? alias))
           .fleetFont(.caption1, weight: .bold)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
-        Text(strings.delegationStatusLabel(resolvedStatus))
+        Text(strings.delegationDisplayStatusLabel(displayState))
           .fleetFont(.caption2, weight: .semibold)
-          .foregroundStyle(FleetPalette.secondary)
+          .foregroundStyle(displayStatusColor(displayState))
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
           .padding(.horizontal, 7)
           .padding(.vertical, 2)
-          .background(FleetPalette.raised, in: Capsule())
+          .background(displayStatusColor(displayState).opacity(0.14), in: Capsule())
         Spacer(minLength: 4)
       }
 
@@ -721,57 +1059,67 @@ struct AdmiralConversationView: View {
           .lineLimit(2)
       }
 
-      HStack(spacing: 8) {
-        if let firstAsk {
-          Button {
-            store.focusedAskKey = "\(delegationId):\(firstAsk.id)"
-          } label: {
-            Text(strings.decideShort)
-              .fleetFont(.caption2, weight: .bold)
-              .foregroundStyle(FleetPalette.inverse)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 5)
-              .background(FleetPalette.warn, in: Capsule())
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 6) {
+          if let firstAsk {
+            Button {
+              store.preferredDecisionFocus = .asks
+              store.focusedAskKey = "\(delegationId):\(firstAsk.id)"
+            } label: {
+              Text(strings.decideShort)
+                .fleetFont(.caption2, weight: .bold)
+                .foregroundStyle(FleetPalette.inverse)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(FleetPalette.warn, in: Capsule())
+            }
+            .buttonStyle(.plain)
           }
-          .buttonStyle(.plain)
-        }
-        if let oid = resolvedObjId, !oid.isEmpty, !commodoreId.isEmpty {
-          Button {
-            onOpenObjective(commodoreId, oid)
-          } label: {
-            Label(strings.openObjective, systemImage: "flag")
-              .fleetFont(.caption2, weight: .semibold)
-              .foregroundStyle(FleetPalette.text)
-              .padding(.horizontal, 9)
-              .padding(.vertical, 5)
-              .background(FleetPalette.raised, in: Capsule())
+
+          // C-A04: Show ALL linked objectives when objectives.count > 1
+          ForEach(objectives) { obj in
+            let ownerId = obj.commodoreId ?? (commodoreId.isEmpty ? nil : commodoreId)
+            if let ownerId, !ownerId.isEmpty {
+              Button {
+                onOpenObjective(ownerId, obj.objectiveId)
+              } label: {
+                Label(obj.title.isEmpty ? strings.openObjective : obj.title, systemImage: "flag")
+                  .fleetFont(.caption2, weight: .semibold)
+                  .foregroundStyle(FleetPalette.text)
+                  .lineLimit(1)
+                  .padding(.horizontal, 9)
+                  .padding(.vertical, 5)
+                  .background(FleetPalette.raised, in: Capsule())
+              }
+              .buttonStyle(.plain)
+            }
           }
-          .buttonStyle(.plain)
-        }
-        if let tfId = taskforceId, !tfId.isEmpty {
-          Button {
-            onOpenTaskForce(tfId)
-          } label: {
-            Label(strings.openTaskforce, systemImage: "person.3")
-              .fleetFont(.caption2, weight: .semibold)
-              .foregroundStyle(FleetPalette.text)
-              .padding(.horizontal, 9)
-              .padding(.vertical, 5)
-              .background(FleetPalette.raised, in: Capsule())
+
+          if let tfId = taskforceId, !tfId.isEmpty {
+            Button {
+              onOpenTaskForce(tfId)
+            } label: {
+              Text(strings.openTaskforce)
+                .fleetFont(.caption2, weight: .semibold)
+                .foregroundStyle(FleetPalette.text)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(FleetPalette.raised, in: Capsule())
+            }
+            .buttonStyle(.plain)
+          } else if !commodoreId.isEmpty {
+            Button {
+              onOpenCommodore(commodoreId)
+            } label: {
+              Label(strings.openCommodore, systemImage: "bubble.left")
+                .fleetFont(.caption2, weight: .semibold)
+                .foregroundStyle(FleetPalette.text)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(FleetPalette.raised, in: Capsule())
+            }
+            .buttonStyle(.plain)
           }
-          .buttonStyle(.plain)
-        } else if !commodoreId.isEmpty {
-          Button {
-            onOpenCommodore(commodoreId)
-          } label: {
-            Label(strings.openCommodore, systemImage: "bubble.left")
-              .fleetFont(.caption2, weight: .semibold)
-              .foregroundStyle(FleetPalette.text)
-              .padding(.horizontal, 9)
-              .padding(.vertical, 5)
-              .background(FleetPalette.raised, in: Capsule())
-          }
-          .buttonStyle(.plain)
         }
       }
     }
@@ -781,85 +1129,56 @@ struct AdmiralConversationView: View {
       RoundedRectangle(cornerRadius: 14, style: .continuous)
         .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
     )
+    .opacity(displayState == .excluded ? 0.65 : 1)
   }
 
-  private func thinkingRow(seq: Int, text: String, isStreaming: Bool) -> some View {
-    let expanded = isStreaming || expandedThinkingSeqs.contains(seq)
-    return VStack(alignment: .leading, spacing: 6) {
-      Button {
-        guard !isStreaming else { return }
-        if expandedThinkingSeqs.contains(seq) {
-          expandedThinkingSeqs.remove(seq)
-        } else {
-          expandedThinkingSeqs.insert(seq)
-        }
-      } label: {
-        HStack(spacing: 6) {
-          Image(systemName: "brain")
-            .font(.system(size: 11, weight: .semibold))
-          Text(isStreaming ? strings.thinking : strings.thinkingLabel)
-            .fleetFont(.caption1, weight: .semibold)
-          Spacer(minLength: 0)
-          if !isStreaming {
-            Image(systemName: expanded ? "chevron.up" : "chevron.down")
-              .font(.system(size: 10, weight: .semibold))
-          }
-        }
-        .foregroundStyle(FleetPalette.secondary)
-      }
-      .buttonStyle(.plain)
+  private func displayStatusColor(_ state: AdmiralDelegationDisplayState) -> Color {
+    switch state {
+    case .waitingInput: return FleetPalette.warn
+    case .working, .queued: return FleetPalette.aurora
+    case .completed, .recovered: return FleetPalette.positive
+    case .failed: return FleetPalette.coral
+    case .cancelled, .excluded, .superseded: return FleetPalette.secondary
+    }
+  }
 
-      if expanded {
-        Text(verbatim: text)
-          .fleetFont(.caption1)
-          .foregroundStyle(FleetPalette.secondary)
-          .fixedSize(horizontal: false, vertical: true)
+  // MARK: - Composer Dock (C-A02: @ references, / command deck, stopMode only when empty)
+
+  private var referenceCandidates: [ComposerCandidate] {
+    var list: [ComposerCandidate] = []
+    for c in store.state?.commodores ?? [] {
+      list.append(ComposerCandidate(.commodore(c.commodoreId), title: c.displayName))
+      for obj in c.objectives where !obj.isArchived {
+        list.append(ComposerCandidate(.peerObjective(id: obj.objectiveId, commodoreId: c.commodoreId), title: obj.title))
       }
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 9)
-    .background(FleetPalette.raised.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-  }
-
-  private func toolRow(name: String, detail: String?, ok: Bool?, error: String?) -> some View {
-    HStack(spacing: 8) {
-      if ok == nil {
-        ProgressView().controlSize(.mini)
-      } else {
-        Image(systemName: ok == true ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-          .font(.system(size: 12))
-          .foregroundStyle(ok == true ? FleetPalette.positive : FleetPalette.coral)
-      }
-      Text(name)
-        .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(FleetPalette.text)
-        .lineLimit(1)
-      if let detail = error ?? detail, !detail.isEmpty {
-        Text(detail)
-          .fleetFont(.caption2)
-          .foregroundStyle(error != nil ? FleetPalette.coral : FleetPalette.secondary)
-          .lineLimit(1)
-      }
-      Spacer(minLength: 0)
+    for tf in store.state?.taskforces ?? [] {
+      list.append(ComposerCandidate(.taskforce(tf.taskforceId), title: tf.name))
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 7)
-    .background(FleetPalette.raised.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    return list
   }
 
-  // MARK: - Composer Dock
+  private var hasComposerContent: Bool {
+    let trimmed = draftDocument.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !trimmed.isEmpty || !attachmentStore.items.isEmpty
+  }
 
   private var canSend: Bool {
-    let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = draftDocument.outgoing().text.trimmingCharacters(in: .whitespacesAndNewlines)
     return !trimmed.isEmpty
       && !store.sending
       && !attachmentStore.isUploading
       && !attachmentStore.hasFailedUploads
   }
 
+  /// C-A02: Match Console `stopMode` — stop button shows only when turning AND input text & attachments are empty.
+  private var showStopButton: Bool {
+    store.run.phase == .turn && !hasComposerContent
+  }
+
   private var composerDock: some View {
-    let isRunning = store.run.phase == .turn
     let accent = store.style.tone.color(for: colorScheme)
+    let taskforces = store.state?.taskforces ?? []
 
     return VStack(alignment: .leading, spacing: 6) {
       if let err = store.error, !err.isEmpty {
@@ -869,20 +1188,53 @@ struct AdmiralConversationView: View {
           .padding(.horizontal, 16)
       }
 
+      AdmiralComposerDeck(
+        editor: editorState,
+        store: store,
+        document: draftDocument,
+        avatarBook: avatarBook,
+        strings: strings,
+        openActivity: { isActivitySheetPresented = true },
+        requestClear: { showClearConfirm = true }
+      )
+      .padding(.horizontal, 12)
+
       AttachmentDraftStripView(store: attachmentStore)
+
+      if !editorState.isFocused {
+        composerModeBar(accent: accent)
+      }
 
       HStack(alignment: .bottom, spacing: 8) {
         AttachmentPickerButton(store: attachmentStore, isEnabled: !store.sending)
 
-        TextField(strings.composerPlaceholder, text: $draftText, axis: .vertical)
-          .lineLimit(1...5)
-          .fleetFont(.body)
-          .focused($composerFocused)
-          .padding(.vertical, 10)
-          .accessibilityLabel(strings.composerAria)
-          .accessibilityIdentifier("admiralComposerInput")
+        ZStack(alignment: .leading) {
+          if draftDocument.text.isEmpty {
+            Text(strings.composerPlaceholder(for: store.commandMode))
+              .fleetFont(.body)
+              .foregroundStyle(FleetPalette.tertiary)
+              .allowsHitTesting(false)
+          }
+          ReferenceTextView(
+            document: $draftDocument,
+            state: editorState,
+            candidates: referenceCandidates,
+            avatar: { candidateId in
+              let ref = referenceCandidates.first(where: { $0.id == candidateId })?.reference
+              return AnyView(admiralReferenceAvatar(ref, taskforces: taskforces, size: 16))
+            },
+            fontSize: fontScale.scaledSize(16),
+            foreground: UIColor(FleetPalette.text),
+            identifier: "admiralComposerInput",
+            label: strings.composerAria,
+            onSend: {
+              if canSend { submitDraft() }
+            }
+          )
+        }
+        .frame(minHeight: 36)
 
-        if isRunning {
+        if showStopButton {
           Button {
             Task { await store.stopTurn() }
           } label: {
@@ -907,7 +1259,7 @@ struct AdmiralConversationView: View {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(canSend ? FleetPalette.inverse : FleetPalette.tertiary)
                 .frame(width: 36, height: 36)
-                .background(canSend ? FleetPalette.text : FleetPalette.raised, in: Circle())
+                .background(canSend ? accent : FleetPalette.raised, in: Circle())
             }
           }
           .buttonStyle(MobileHomePressScaleStyle())
@@ -930,16 +1282,408 @@ struct AdmiralConversationView: View {
     .background(FleetPalette.canvas)
   }
 
-  private func submitDraft() {
-    guard canSend else { return }
-    let text = draftText
-    let attachmentIds = attachmentStore.uploadedIds
-    Task {
-      let ok = await store.sendMessage(text: text, attachmentIds: attachmentIds)
-      if ok {
-        draftText = ""
-        attachmentStore.clearAfterSend()
+  private func composerModeBar(accent: Color) -> some View {
+    let isFull = store.commandMode == .full
+    let hint = isFull ? strings.composerModeFullHint : strings.composerModeAskHint
+
+    return HStack(spacing: 8) {
+      HStack(spacing: 3) {
+        composerModePill(
+          title: strings.composerModeChat,
+          selected: !isFull,
+          accent: accent,
+          identifier: "admiralComposerModeAsk"
+        ) {
+          guard isFull else { return }
+          bannerError = nil
+          MobileHomeHaptics.selection()
+          Task {
+            if let err = await store.setCommandMode(.ask) {
+              bannerError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .command)
+            }
+          }
+        }
+
+        composerModePill(
+          title: strings.composerModeFull,
+          selected: isFull,
+          accent: accent,
+          identifier: "admiralComposerModeFull"
+        ) {
+          guard !isFull else { return }
+          MobileHomeHaptics.selection()
+          showFullCommandConfirm = true
+        }
       }
+      .padding(2)
+      .background(FleetPalette.raised.opacity(0.8), in: Capsule())
+
+      Text(hint)
+        .fleetFont(.caption2)
+        .foregroundStyle(FleetPalette.secondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+        .truncationMode(.tail)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, 14)
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("admiralComposerModeBar")
+  }
+
+  private func composerModePill(
+    title: String,
+    selected: Bool,
+    accent: Color,
+    identifier: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Text(title)
+        .fleetFont(.caption2, weight: selected ? .bold : .medium)
+        .foregroundStyle(selected ? FleetPalette.text : FleetPalette.secondary)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+          selected ? accent.opacity(0.22) : Color.clear,
+          in: Capsule()
+        )
+    }
+    .buttonStyle(.plain)
+    .disabled(store.savingCommandMode)
+    .accessibilityAddTraits(selected ? [.isSelected] : [])
+    .accessibilityIdentifier(identifier)
+  }
+
+  @ViewBuilder
+  private func admiralReferenceAvatar(
+    _ reference: ComposerReference?,
+    taskforces: [AdmiralTaskforceInfo],
+    size: CGFloat
+  ) -> some View {
+    switch reference {
+    case .commodore(let id):
+      AdmiralTargetAvatarView(
+        commodoreId: id,
+        taskforceId: nil,
+        taskforces: taskforces,
+        avatarBook: avatarBook,
+        size: size
+      )
+    case .taskforce(let id):
+      AdmiralTargetAvatarView(
+        commodoreId: nil,
+        taskforceId: id,
+        taskforces: taskforces,
+        avatarBook: avatarBook,
+        size: size
+      )
+    case .objective(let id), .peerObjective(let id, _):
+      MongleAvatarView(
+        input: ObjectiveAvatarResolver.commanderInput(
+          for: ObjectiveItem(id: id, commodoreId: "", title: ""),
+          book: avatarBook,
+          size: size
+        )
+      )
+    case .plugin, nil:
+      Image(systemName: "sparkles")
+        .font(.system(size: size * 0.78, weight: .medium))
+        .foregroundStyle(FleetPalette.secondary)
+        .frame(width: size, height: size)
+    }
+  }
+
+  private func submitDraft() {
+    let finalized = editorState.finalizeForSend() ?? draftDocument
+    let outgoing = finalized.outgoing()
+    guard !outgoing.text.isEmpty else { return }
+    let attachmentIds = attachmentStore.uploadedIds
+    scrollToBottomNonce += 1
+    Task {
+      let ok = await store.sendMessage(
+        text: outgoing.text,
+        references: outgoing.references,
+        attachmentIds: attachmentIds
+      )
+      if ok {
+        draftDocument = ComposerDocument()
+        attachmentStore.clearAfterSend()
+        scrollToBottomNonce += 1
+      }
+    }
+  }
+}
+
+// MARK: - C-A02 Admiral `@` Reference & `/` Command Deck
+
+private struct AdmiralComposerDeck: View {
+  @ObservedObject var editor: ReferenceEditorState
+  @ObservedObject var store: AdmiralStore
+  let document: ComposerDocument
+  let avatarBook: [String: MongleLook]
+  let strings: AdmiralStrings
+  let openActivity: () -> Void
+  let requestClear: () -> Void
+
+  private enum Page { case commands, model, effort }
+  @State private var page: Page = .commands
+
+  var body: some View {
+    if let token = editor.token {
+      let sections = (token.isCommand ? commandSections(token.query) : referenceSections(token.query))
+        .filter { !$0.items.isEmpty }
+      Group {
+        if !sections.isEmpty {
+          ComposerDeckView(sections: sections, maxHeight: 200)
+            .accessibilityIdentifier(token.isCommand ? "admiralCommandDeck" : "admiralReferenceDeck")
+        }
+      }
+      .onAppear {
+        if token.isCommand {
+          Task { await store.loadAgentModelsIfNeeded() }
+        }
+      }
+      .onChange(of: token.isCommand) { _, isCmd in
+        page = .commands
+        if isCmd {
+          Task { await store.loadAgentModelsIfNeeded() }
+        }
+      }
+      .onDisappear { page = .commands }
+    }
+  }
+
+  private func symbol(_ name: String) -> AnyView {
+    AnyView(
+      Image(systemName: name)
+        .font(.system(size: 14, weight: .medium))
+        .foregroundStyle(FleetPalette.secondary)
+        .frame(width: 26, height: 26)
+    )
+  }
+
+  private func referenceSections(_ query: String) -> [ComposerDeckSection] {
+    let taken = Set(document.ids)
+    let taskforces = store.state?.taskforces ?? []
+
+    func matches(_ values: String...) -> Bool {
+      query.isEmpty || values.contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    var commodoreItems: [ComposerDeckItem] = []
+    for c in store.state?.commodores ?? [] {
+      let cMatched = matches(c.displayName, c.label, c.theaters.joined(separator: " "))
+      let matchingObjectives = c.objectives.filter { !$0.isArchived && matches($0.title) }
+      guard cMatched || !matchingObjectives.isEmpty else { continue }
+
+      let cRef = ComposerReference.commodore(c.commodoreId)
+      commodoreItems.append(
+        ComposerDeckItem(
+          id: "admiralRef:\(cRef.key)",
+          label: c.displayName,
+          detail: c.theaters.first,
+          value: taken.contains(cRef.key) ? strings.deckTaken : nil,
+          enabled: document.canInsert(cRef),
+          icon: AnyView(
+            MongleAvatarView(
+              input: AdmiralProjections.mongleInput(
+                commodoreId: c.commodoreId,
+                taskforceId: nil,
+                taskforces: taskforces,
+                avatarBook: avatarBook,
+                size: 26
+              )
+            )
+          )
+        ) {
+          editor.select(ComposerCandidate(cRef, title: c.displayName))
+        }
+      )
+
+      for obj in (cMatched ? c.objectives.filter { !$0.isArchived }.prefix(2) : matchingObjectives.prefix(3)) {
+        let oRef = ComposerReference.peerObjective(id: obj.objectiveId, commodoreId: c.commodoreId)
+        commodoreItems.append(
+          ComposerDeckItem(
+            id: "admiralRef:\(oRef.key)",
+            label: obj.title,
+            detail: obj.missionsTotal > 0 ? strings.missionProgress(done: obj.missionsDone, total: obj.missionsTotal) : nil,
+            value: taken.contains(oRef.key) ? strings.deckTaken : nil,
+            indented: true,
+            enabled: document.canInsert(oRef),
+            icon: AnyView(
+              MongleAvatarView(
+                input: ObjectiveAvatarResolver.commanderInput(
+                  for: ObjectiveItem(id: obj.objectiveId, commodoreId: c.commodoreId, title: obj.title),
+                  book: avatarBook,
+                  size: 24
+                )
+              )
+            )
+          ) {
+            editor.select(ComposerCandidate(oRef, title: obj.title))
+          }
+        )
+      }
+    }
+
+    let tfItems: [ComposerDeckItem] = taskforces
+      .filter { matches($0.name, $0.topic) }
+      .map { tf in
+        let ref = ComposerReference.taskforce(tf.taskforceId)
+        return ComposerDeckItem(
+          id: "admiralRef:\(ref.key)",
+          label: tf.name,
+          detail: tf.topic.isEmpty ? nil : tf.topic,
+          value: taken.contains(ref.key) ? strings.deckTaken : nil,
+          enabled: document.canInsert(ref),
+          icon: AnyView(
+            AdmiralTargetAvatarView(
+              commodoreId: nil,
+              taskforceId: tf.taskforceId,
+              taskforces: taskforces,
+              avatarBook: avatarBook,
+              size: 26
+            )
+          )
+        ) {
+          editor.select(ComposerCandidate(ref, title: tf.name))
+        }
+      }
+
+    return [
+      ComposerDeckSection(id: "commodores", title: strings.deckCommodores, items: commodoreItems),
+      ComposerDeckSection(id: "taskforces", title: strings.deckTaskforces, items: tfItems),
+    ]
+  }
+
+  private func commandSections(_ query: String) -> [ComposerDeckSection] {
+    let coords = store.effectiveCoordinates
+    let allModels = store.agentModels.flatMap(\.rows)
+    let matchedRow = allModels.first { $0.id == coords.model || $0.launchModel == coords.model }
+    let efforts = (matchedRow?.efforts.isEmpty == false ? matchedRow!.efforts : ["low", "medium", "high"])
+
+    switch page {
+    case .commands:
+      func matches(_ name: String) -> Bool {
+        query.isEmpty || name.hasPrefix(query.lowercased())
+      }
+      var commands: [ComposerDeckItem] = []
+      if matches("activity") {
+        commands.append(
+          ComposerDeckItem(
+            id: "admiralCmd:activity",
+            label: "/activity",
+            detail: strings.deckActivityDetail,
+            icon: symbol("waveform.path.ecg")
+          ) {
+            editor.consumeToken()
+            openActivity()
+          }
+        )
+      }
+      if matches("clear") {
+        commands.append(
+          ComposerDeckItem(
+            id: "admiralCmd:clear",
+            label: "/clear",
+            detail: strings.deckClearDetail,
+            icon: symbol("eraser")
+          ) {
+            editor.consumeToken()
+            requestClear()
+          }
+        )
+      }
+      var settings: [ComposerDeckItem] = []
+      if matches("model") {
+        settings.append(
+          ComposerDeckItem(
+            id: "admiralCmd:model",
+            label: "/model",
+            detail: strings.deckModelDetail,
+            value: matchedRow?.label ?? coords.model,
+            enabled: !store.savingCoordinates,
+            opensMore: true,
+            icon: symbol("slider.horizontal.3")
+          ) {
+            page = .model
+            Task { await store.loadAgentModelsIfNeeded() }
+          }
+        )
+      }
+      if matches("effort") {
+        settings.append(
+          ComposerDeckItem(
+            id: "admiralCmd:effort",
+            label: "/effort",
+            detail: strings.deckEffortDetail,
+            value: coords.effort,
+            enabled: !store.savingCoordinates,
+            opensMore: true,
+            icon: symbol("gauge.with.dots.needle.67percent")
+          ) {
+            page = .effort
+          }
+        )
+      }
+      return [
+        ComposerDeckSection(id: "commands", title: strings.deckCommands, items: commands),
+        ComposerDeckSection(id: "settings", title: strings.deckSettings, items: settings),
+      ]
+
+    case .model:
+      return store.agentModels.map { group in
+        ComposerDeckSection(
+          id: "admiralModel:\(group.id)",
+          title: group.label,
+          items: group.rows.map { row in
+            let targetId = row.launchModel ?? row.id
+            let selected = coords.model == row.id || coords.model == targetId
+            return ComposerDeckItem(
+              id: "admiralModelRow:\(row.id)",
+              label: row.label,
+              checked: selected,
+              icon: symbol("sparkle")
+            ) {
+              let nextEffort = row.efforts.contains(coords.effort)
+                ? coords.effort
+                : (row.efforts.first ?? coords.effort)
+              editor.consumeToken()
+              Task {
+                _ = await store.setCoordinates(
+                  AdmiralCoordinates(model: targetId, effort: nextEffort, speed: coords.speed)
+                )
+              }
+            }
+          }
+        )
+      }
+
+    case .effort:
+      return [
+        ComposerDeckSection(
+          id: "admiralEffort",
+          title: "/effort",
+          items: efforts.map { level in
+            ComposerDeckItem(
+              id: "admiralEffortRow:\(level)",
+              label: level,
+              checked: coords.effort == level,
+              icon: symbol("gauge.with.dots.needle.67percent")
+            ) {
+              editor.consumeToken()
+              Task {
+                _ = await store.setCoordinates(
+                  AdmiralCoordinates(model: coords.model, effort: level, speed: coords.speed)
+                )
+              }
+            }
+          }
+        ),
+      ]
     }
   }
 }

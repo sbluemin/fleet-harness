@@ -705,6 +705,8 @@ internal fun FleetHomeScreen(
           clearFocusAndKeyboard()
           if (onOpenObjective?.invoke(cid, oid) != true) admiral.error = "unavailable"
         },
+        looks = avatarLooks,
+        crew = model.commodores,
       ) else null
 
       val handleOpenCommodoreFromTaskForce: (TaskForceVisit, String) -> Unit = { visit, commodoreId ->
