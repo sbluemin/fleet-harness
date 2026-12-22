@@ -1147,7 +1147,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     }
 
     return {
-      lastUserText: lastMsg?.text ?? null,
+      // 시안처럼 제독·사령관 응답이 나오면 방금 한 말 칩은 내려 사령관 말풍선을 가리지 않는다.
+      lastUserText: waiting ? (lastMsg?.text ?? null) : null,
       admiralSpeech,
       errorMessage,
       waiting,
@@ -1575,6 +1576,13 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     </div>
   ) : null;
 
+  const topBanners = (planningResumeBanner || fullCommandBanner) ? (
+    <div className={`admiral-chat-top-banners${nav?.openPlanning ? " is-hosted" : ""}`}>
+      {planningResumeBanner}
+      {fullCommandBanner}
+    </div>
+  ) : null;
+
   return (
     <div
       className={`objectives-commodore-conversation admiral-conversation-shell${fullCommandBackdrop ? " is-admiral-at-sea" : ""}`}
@@ -1589,8 +1597,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       ) : null}
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
-          {planningResumeBanner}
-          {fullCommandBanner}
+          {topBanners}
           <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
             <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>
             {Conversation ? (

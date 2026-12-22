@@ -1263,6 +1263,33 @@
   flex-basis: 100%;
 }
 
+/* 콘솔 본 창에서는 상단 중앙의 제독 아바타 머리 칩 아래에 띄워 겹침을 막고, 호스트(더 월드 지휘실)에서는 맨 위에 밀착한다. */
+.admiral-chat-top-banners {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(100% - 32px, 760px);
+  margin: 98px auto 0;
+  flex-shrink: 0;
+  z-index: 2;
+}
+
+.admiral-chat-top-banners:not(.is-hosted) .admiral-plan-resume-bar,
+.admiral-chat-top-banners:not(.is-hosted) .admiral-full-command-bar {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+}
+
+.admiral-chat-top-banners:not(.is-hosted) .admiral-full-command-bar {
+  border-color: var(--admiral-stage-deck-auto-rim);
+}
+
+.admiral-chat-top-banners.is-hosted {
+  width: 100%;
+  margin: 0;
+  gap: 0;
+}
+
 .admiral-plan-resume-bar {
   display: flex;
   align-items: center;

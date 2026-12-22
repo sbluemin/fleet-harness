@@ -303,6 +303,7 @@ export function AdmiralStage({
 
   const [noGl, setNoGl] = useState(false);
   const [phase, setPhase] = useState<AdmiralStagePhase>(skipEntry ? "talk" : "entering");
+  const [worldRevealed, setWorldRevealed] = useState(skipEntry);
   const [worldZoomed, setWorldZoomed] = useState(!skipEntry);
   const [soundOn, setSoundOn] = useState(false);
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
@@ -455,8 +456,9 @@ export function AdmiralStage({
   simRef.current.heardIds = heardShipIds ?? null;
   simRef.current.lampsTarget = lampsLit;
 
-  // plan 변경 시 함대 런타임 동기화
+  // plan 변경 시 함대 런타임 동기화 — 입장 행진 중(entering)에는 배를 먼저 세우지 않고 제독이 자리에 선 뒤(talk) 입항시킨다.
   useEffect(() => {
+    if (phase === "entering") return;
     const sim = simRef.current;
     const calm = isReducedMotionPreferred();
     const alive = new Set(plan.ships.map((s) => s.id));
@@ -469,6 +471,7 @@ export function AdmiralStage({
         sim.leaving.add(rec);
       }
     }
+    let newlyAdded = 0;
     for (const ship of plan.ships) {
       const spot = layout.spots.get(ship.id);
       if (!spot) continue;
@@ -477,10 +480,12 @@ export function AdmiralStage({
       const hue = toneToLinearRgb(crew.tone);
       let rec = sim.ships.get(ship.id);
       if (!rec) {
+        const startOffset = newlyAdded * 110;
+        newlyAdded += 1;
         rec = {
           id: ship.id,
           data: ship,
-          x: skipEntry || calm ? spot.x : -spot.w * 0.7,
+          x: skipEntry || calm ? spot.x : -spot.w * 0.7 - startOffset,
           y: spot.y,
           w: spot.w,
           tx: spot.x,
@@ -524,7 +529,7 @@ export function AdmiralStage({
       sim.light.dawnTo = Math.min(1, momentum);
       sim.light.blazeTo = momentum > 1 ? 1 : 0;
     }
-  }, [crewById, dawnOverride, layout.spots, plan.moves.length, plan.ships, skipEntry]);
+  }, [crewById, dawnOverride, layout.spots, phase, plan.moves.length, plan.ships, skipEntry]);
 
   // 입력·전송 펄스를 계기 링에 전달
   useEffect(() => {
@@ -664,7 +669,7 @@ export function AdmiralStage({
     audioRef.current.play("gun");
   }, []);
 
-  // 입장 연출(최초 입안 시)
+  // 입장 연출(최초 입안 시): 밀물이 대화를 덮은 뒤 군항이 열리고, 제독이 등화를 켜며 걸어와 발을 구른 뒤 자리에 선다.
   useEffect(() => {
     if (skipEntry) return;
     const sim = simRef.current;
@@ -673,17 +678,24 @@ export function AdmiralStage({
     (async () => {
       try {
         setPhase("entering");
+        setWorldRevealed(false);
         setWorldZoomed(true);
-        sim.tide.level = 1;
-        sim.tide.to = 1;
-        await beat(180);
+        sim.star.x = sim.star.tx = -150;
+        sim.star.scale = sim.star.tscale = 1.24;
+        // 1. 밀물이 대화 화면 위로 차오름
+        sim.tide.level = 0;
+        sim.tide.to = 0;
         audioRef.current.play("tide");
-        void flood(0, 1.7, 0);
+        await flood(1, 1.15, 0);
+        if (cancelled) return;
+        // 2. 밀물 뒤에서 밤의 군항을 열고 물이 빠짐
+        setWorldRevealed(true);
+        await beat(260);
+        audioRef.current.play("tide");
+        void flood(0, 1.75, 0);
         const w = sim.geom.width;
         const mid = w * 0.5;
-        sim.star.x = -150;
-        sim.star.scale = sim.star.tscale = 1.24;
-        await beat(600);
+        await beat(560);
         const lampTimer = setInterval(() => {
           const lit = LAMP_POSITIONS.filter((f) => sim.star.x > w * f - 30).length;
           setLampsLit((prev) => {
@@ -699,7 +711,7 @@ export function AdmiralStage({
         if (cancelled) return;
         sim.star.x = mid;
         setPose("stand", "front");
-        await beat(420);
+        await beat(440);
         sim.star.hop = 0;
         await beat(280);
         if (!isReducedMotionPreferred()) {
@@ -712,7 +724,7 @@ export function AdmiralStage({
         setWorldZoomed(false);
         sim.star.tscale = 1;
         setPose("cheer", "front");
-        await beat(2100);
+        await beat(2200);
         setHeadline(null);
         setPose("stand", "front");
         await walkStar(sim.geom.homeX, 290);
@@ -1359,6 +1371,7 @@ export function AdmiralStage({
   const handleSkip = () => {
     const sim = simRef.current;
     sim.hurry = true;
+    setWorldRevealed(true);
     sim.tide.level = sim.tide.to;
     sim.star.x = sim.star.tx;
     for (const wake of [...sim.wakers]) wake();
@@ -1406,14 +1419,14 @@ export function AdmiralStage({
   return (
     <section
       ref={rootRef}
-      className={`admiral-stage-root${noGl ? " is-no-gl" : ""}${layout.compact ? " is-compact-fleet" : ""}`}
+      className={`admiral-stage-root${noGl ? " is-no-gl" : ""}${layout.compact ? " is-compact-fleet" : ""}${worldRevealed ? " is-revealed" : ""}`}
       data-phase={phase}
       data-testid="admiral-stage"
       aria-label={stageText(language, "stageAria")}
     >
       <div
         ref={worldRef}
-        className={`admiral-stage-world${worldZoomed ? " is-zoomed" : ""}`}
+        className={`admiral-stage-world${worldZoomed ? " is-zoomed" : ""}${worldRevealed ? "" : " is-veiled"}`}
         style={{ "--admiral-stage-pw": `${layout.plateWidth}px` } as CSSProperties}
         onClick={(e) => {
           if (!(e.target as HTMLElement).closest(".admiral-stage-ship")) setSelectedShipId(null);
@@ -1620,7 +1633,8 @@ export function AdmiralStage({
         </div>
       </header>
 
-      {/* 말풍선 (제독·기다림·사령관 의견) */}
+      {/* 말풍선 (제독·기다림·사령관 의견) — 제독이 입장 행진을 마치고 자리에 선 뒤(talk)에만 띄운다 */}
+      {phase === "talk" ? (
       <div className="admiral-stage-talk" aria-live="polite">
         {(admiralSpeech?.text || waitingText || errorMessage || (crewList.length === 0 && plan.ships.length === 0)) ? (
           <article
@@ -1705,6 +1719,7 @@ export function AdmiralStage({
           </div>
         ) : null}
       </div>
+      ) : null}
 
       {/* 배 상세 카드 */}
       {selectedShip && selectedCrew ? (

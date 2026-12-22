@@ -10,10 +10,14 @@
   z-index: 45;
   overflow: hidden;
   isolation: isolate;
-  background: var(--admiral-stage-void);
+  background: transparent;
   color: var(--admiral-stage-frost);
   font-family: var(--font-ui);
   word-break: keep-all;
+}
+
+.admiral-stage-root.is-revealed {
+  background: var(--admiral-stage-void);
 }
 
 /* 좌측 사이드바와 맞닿는 경계가 뚝 끊겨 보이지 않도록 10px 폭의 은은한 이음새를 둔다. */
@@ -25,6 +29,12 @@
   width: 12px;
   pointer-events: none;
   background: var(--admiral-stage-side-seam);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+.admiral-stage-root.is-revealed::before {
+  opacity: 1;
 }
 
 .admiral-stage-root.is-no-gl .admiral-stage-world {
@@ -34,8 +44,14 @@
 .admiral-stage-world {
   position: absolute;
   inset: 0;
+  background: var(--admiral-stage-void);
   transform-origin: 50% 46%;
   transition: transform 3.4s cubic-bezier(0.25, 0, 0.1, 1);
+}
+
+.admiral-stage-world.is-veiled {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .admiral-stage-world.is-zoomed {
@@ -935,6 +951,11 @@
   color: transparent;
   text-shadow: none;
   filter: var(--admiral-stage-headline-filter);
+  animation: admiral-stage-headline-reveal 1.7s cubic-bezier(0.16, 0.7, 0.2, 1) both;
+}
+
+.admiral-stage-headline-big span + span {
+  animation-delay: 0.24s;
 }
 
 .admiral-stage-headline.is-hits .admiral-stage-headline-big span {
@@ -942,6 +963,11 @@
   -webkit-background-clip: text;
   background-clip: text;
   filter: var(--admiral-stage-headline-hit-filter);
+  animation: admiral-stage-headline-hit 0.62s cubic-bezier(0.5, 0, 0.2, 1) both;
+}
+
+.admiral-stage-headline.is-hits .admiral-stage-headline-big span + span {
+  animation-delay: 0.72s;
 }
 
 .admiral-stage-headline-sub {
@@ -1076,7 +1102,7 @@
   pointer-events: none;
 }
 
-.admiral-stage-root[data-phase="entering"] .admiral-stage-helm,
+.admiral-stage-root[data-phase="entering"] :is(.admiral-stage-helm, .admiral-stage-talk, .admiral-stage-ghosts, .admiral-stage-ship, .admiral-stage-mate, .admiral-stage-berth),
 .admiral-stage-root[data-phase="launching"] :is(.admiral-stage-helm, .admiral-stage-talk, .admiral-stage-ghosts) {
   opacity: 0;
   pointer-events: none;
@@ -1385,6 +1411,31 @@
   from {
     opacity: 0;
     transform: translateY(8px);
+  }
+}
+
+@keyframes admiral-stage-headline-reveal {
+  from {
+    opacity: 0;
+    letter-spacing: 0.42em;
+    filter: blur(8px);
+  }
+}
+
+@keyframes admiral-stage-headline-hit {
+  0% {
+    transform: scale(1.85);
+    opacity: 0;
+    filter: blur(12px);
+  }
+  58% {
+    transform: scale(0.985);
+    opacity: 1;
+    filter: none;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
   }
 }
 
