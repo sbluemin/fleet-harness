@@ -4,6 +4,7 @@ import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { createDelegationMonitor, linkedIds } from "./delegations.js";
 import { fallbackReport, maskSensitiveText, reportPrompt, type ReportBatch } from "./reports.js";
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { admiralMessagePrompt } from "./references.js";
 import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import type {
@@ -1216,7 +1217,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       let entry: AdmiralTranscriptEntry;
       let planId: string | undefined;
       const stage = () => {
-        if (plan) planId = plans.begin(text).id;
+        // 목표는 무대의 표제와 위임 글에도 쓰인다. 참조 자리는 이름으로 풀어 둔다.
+        if (plan) planId = plans.begin(referencePlainText(text, references?.map(({ id, title }) => ({ id, label: title })))).id;
         return planId ? { planId } : {};
       };
       if (attachmentIds.length) {
