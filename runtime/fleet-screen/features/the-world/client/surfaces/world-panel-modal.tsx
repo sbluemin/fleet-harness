@@ -582,7 +582,6 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         : admiralStarState === "complete"
           ? t("theWorld.admiral.state.complete")
           : t("theWorld.admiral.state.idle");
-  const admiralActivityBadgeCount = (admiralLive?.openAsksCount ?? 0) + (admiralLive?.activeTasks ?? 0);
   const statusLabel = isAdmiralMode
     ? admiralStatusLabel
     : activeActorHasPendingApproval
@@ -831,27 +830,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         </div>
 
         <div className="the-world-drawer-controls">
-          {isAdmiralMode ? (
-            <button
-              type="button"
-              className={`the-world-btn the-world-drawer-admiral-activity-btn${store.admiralActivityOpen ? " is-active" : ""}${(admiralLive?.openAsksCount ?? 0) > 0 ? " is-attention" : ""}`}
-              data-testid="world-drawer-admiral-activity-toggle"
-              aria-pressed={store.admiralActivityOpen}
-              aria-label={t("theWorld.admiral.activityAria")}
-              onClick={() => {
-                playDistrictHover();
-                toggleAdmiralActivityOpen();
-              }}
-            >
-              <WorldIcon name="questBoard" size={13} tone={store.admiralActivityOpen ? "brass" : "amber"} />
-              <span>{t("theWorld.admiral.activityLabel")}</span>
-              {admiralActivityBadgeCount > 0 ? (
-                <span className="the-world-hud-badge" data-testid="world-drawer-admiral-activity-count">
-                  {admiralActivityBadgeCount}
-                </span>
-              ) : null}
-            </button>
-          ) : isCommodore ? (
+          {!isAdmiralMode && isCommodore ? (
             <button
               type="button"
               className={`the-world-btn${isCompanion ? " is-active" : ""}`}
@@ -1287,6 +1266,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
           deps.renderAdmiralConversation?.({
             activityOpen: store.admiralActivityOpen,
             onToggleActivity: toggleAdmiralActivityOpen,
+            onSetActivityOpen: setAdmiralActivityOpen,
             onCloseActivity: () => setAdmiralActivityOpen(false),
             onOpenCommodore: handleDrilldownCommodoreFromAdmiral,
             onOpenObjective: handleOpenObjectiveFromAdmiral,

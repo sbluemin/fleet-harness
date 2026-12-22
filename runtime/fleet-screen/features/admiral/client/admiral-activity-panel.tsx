@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   isTaskVisibleByDefault,
   type AdmiralCommodoreObjectiveSummary,
@@ -636,6 +637,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   }, [isDrawerViewport]);
 
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const embeddedSurfaceRef = useRef<HTMLDivElement | null>(null);
   const sectionIdBase = useId();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ActivityFilter>("all");
@@ -1112,6 +1114,37 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setAdmiralRailOpen(false, isDrawerViewport);
   }, [expandedObjectiveId, focused, leaveTask, isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
+  usePopupDismiss({
+    open: isEmbedded && railVisible,
+    surfaceRef: embeddedSurfaceRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason !== "escape") return;
+      const surface = embeddedSurfaceRef.current;
+      const blocking = document.querySelectorAll(
+        "[role='menu'], [role='dialog'], [role='listbox'], [aria-modal='true'], [data-popup-mode='modal'], [data-rail-overlay='true'], .context-rail-fly",
+      );
+      for (const el of blocking) {
+        if (surface && !el.contains(surface)) return;
+      }
+      if (event instanceof KeyboardEvent) {
+        handleEscape(event);
+        return;
+      }
+      if (expandedObjectiveId !== null) {
+        setExpandedObjectiveId(null);
+        return;
+      }
+      if (focused) {
+        leaveTask();
+        return;
+      }
+      onEmbeddedClose?.();
+    },
+  });
+
   const isSectionOpen = useCallback((section: ActivitySectionKey): boolean => (
     isSearching
       ? !(searchSectionOverrides[section] ?? false)
@@ -1425,7 +1458,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       returnFocusSelector='[data-edge-chip="activity"]'
       testId="admiral-activity-panel"
       renderBody={() => (
-        <div className="commodore-objective-panel-stage admiral-activity-stage">
+        <div ref={embeddedSurfaceRef} className="commodore-objective-panel-stage admiral-activity-stage">
           <div className="commodore-objective-panel-search-wrap admiral-activity-search" inert={detailOpen}>
             <div className="commodore-objective-panel-top-row">
               <div className="admiral-navigation">

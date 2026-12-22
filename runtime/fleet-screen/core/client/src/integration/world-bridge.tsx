@@ -2186,6 +2186,7 @@ export function useWorldAdmiralLive(): WorldAdmiralLiveState {
 function WorldAdmiralConversationHost({
   activityOpen,
   onToggleActivity,
+  onSetActivityOpen,
   onCloseActivity,
   onOpenCommodore,
   onOpenObjective,
@@ -2193,6 +2194,7 @@ function WorldAdmiralConversationHost({
 }: {
   readonly activityOpen: boolean;
   readonly onToggleActivity: () => void;
+  readonly onSetActivityOpen?: ((open: boolean) => void) | undefined;
   readonly onCloseActivity: () => void;
   readonly onOpenCommodore: (
     commodoreId: string,
@@ -2203,6 +2205,49 @@ function WorldAdmiralConversationHost({
 }) {
   const locale = activeLocale();
   const snap = useAdmiralSnapshot();
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const slideRef = useRef<HTMLDivElement | null>(null);
+
+  const releaseSlideFocus = useCallback((returnToChip: boolean) => {
+    const slide = slideRef.current;
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    if (!slide || !(active instanceof HTMLElement) || !slide.contains(active)) return;
+    if (returnToChip) {
+      const chip = hostRef.current
+        ?.closest(".the-world-real-chat-host")
+        ?.querySelector<HTMLElement>('[data-edge-chip="activity"]');
+      if (chip) {
+        chip.focus({ preventScroll: true });
+        return;
+      }
+    }
+    active.blur();
+  }, []);
+
+  const handleCloseActivity = useCallback(() => {
+    releaseSlideFocus(true);
+    onCloseActivity();
+  }, [onCloseActivity, releaseSlideFocus]);
+
+  const handleToggleActivity = useCallback(() => {
+    if (activityOpen) {
+      releaseSlideFocus(true);
+    }
+    onToggleActivity();
+  }, [activityOpen, onToggleActivity, releaseSlideFocus]);
+
+  const handleSetActivityOpen = useCallback((open: boolean) => {
+    if (!open) {
+      releaseSlideFocus(true);
+    }
+    if (onSetActivityOpen) {
+      onSetActivityOpen(open);
+      return;
+    }
+    if (open !== activityOpen) {
+      onToggleActivity();
+    }
+  }, [activityOpen, onSetActivityOpen, onToggleActivity, releaseSlideFocus]);
 
   useEffect(() => {
     setContextFlyout(null);
@@ -2211,15 +2256,22 @@ function WorldAdmiralConversationHost({
     };
   }, []);
 
+  // 외부 상태 변경으로 슬라이드가 닫힐 때도 숨겨진 패널 안 초점이 남지 않도록 정리한다.
+  useEffect(() => {
+    if (!activityOpen) {
+      releaseSlideFocus(false);
+    }
+  }, [activityOpen, releaseSlideFocus]);
+
   // 대화 본문 내 위임 스트립·자동 보고에서 활동 패널 열기를 요청하면 닫혀 있던 활동 슬라이드를 연다.
   const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
   useEffect(() => {
     if (snap.railOpenRequestNonce === prevRailOpenNonceRef.current) return;
     prevRailOpenNonceRef.current = snap.railOpenRequestNonce;
     if (!activityOpen) {
-      onToggleActivity();
+      handleSetActivityOpen(true);
     }
-  }, [activityOpen, onToggleActivity, snap.railOpenRequestNonce]);
+  }, [activityOpen, handleSetActivityOpen, snap.railOpenRequestNonce]);
 
   const railScope = useMemo<ContextRailScope>(
     () => ({
@@ -2235,42 +2287,49 @@ function WorldAdmiralConversationHost({
       openCommodore: onOpenCommodore,
       openObjective: onOpenObjective,
       ...(onOpenTaskforce ? { openTaskforce: onOpenTaskforce } : {}),
+      activityPanel: {
+        open: activityOpen,
+        toggle: handleToggleActivity,
+        setOpen: handleSetActivityOpen,
+      },
     }),
-    [onOpenCommodore, onOpenObjective, onOpenTaskforce],
+    [activityOpen, handleSetActivityOpen, handleToggleActivity, onOpenCommodore, onOpenObjective, onOpenTaskforce],
   );
 
   return (
-    <WorldRealChatHost role="admiral" railScope={railScope}>
-      <AdmiralNavigationContext.Provider value={navOverrides}>
-        <div className="the-world-admiral-host" data-activity-open={activityOpen ? "true" : "false"}>
+    <AdmiralNavigationContext.Provider value={navOverrides}>
+      <WorldRealChatHost role="admiral" railScope={railScope}>
+        <div ref={hostRef} className="the-world-admiral-host" data-activity-open={activityOpen ? "true" : "false"}>
           <AdmiralConversationBody language={locale} />
           {activityOpen ? (
             <div
               className="the-world-admiral-activity-backdrop"
-              onClick={onCloseActivity}
+              onClick={handleCloseActivity}
               aria-hidden="true"
             />
           ) : null}
           <div
+            ref={slideRef}
             className="the-world-admiral-activity-slide"
             data-open={activityOpen ? "true" : "false"}
-            aria-hidden={!activityOpen}
+            inert={!activityOpen}
           >
             <AdmiralActivityPanel
               language={locale}
               embeddedOpen={activityOpen}
-              onEmbeddedClose={onCloseActivity}
+              onEmbeddedClose={handleCloseActivity}
             />
           </div>
         </div>
-      </AdmiralNavigationContext.Provider>
-    </WorldRealChatHost>
+      </WorldRealChatHost>
+    </AdmiralNavigationContext.Provider>
   );
 }
 
 export function renderAdmiralConversation(props: {
   readonly activityOpen: boolean;
   readonly onToggleActivity: () => void;
+  readonly onSetActivityOpen?: ((open: boolean) => void) | undefined;
   readonly onCloseActivity: () => void;
   readonly onOpenCommodore: (
     commodoreId: string,
@@ -2284,6 +2343,7 @@ export function renderAdmiralConversation(props: {
     <WorldAdmiralConversationHost
       activityOpen={props.activityOpen}
       onToggleActivity={props.onToggleActivity}
+      onSetActivityOpen={props.onSetActivityOpen}
       onCloseActivity={props.onCloseActivity}
       onOpenCommodore={props.onOpenCommodore}
       onOpenObjective={props.onOpenObjective}
