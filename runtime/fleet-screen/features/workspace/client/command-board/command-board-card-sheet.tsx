@@ -48,7 +48,7 @@ import {
   type DetailFoldSection,
 } from "./command-board-detail-fold.js";
 import { ObjectiveFlowStrip } from "./command-board-flow-strip.js";
-import { cardDraftKey, getQuickDraft, type ConversationOpenRequest } from "./command-board-store.js";
+import { cardDraftKey, enterConversationFromCommandBoard, getQuickDraft, type ConversationOpenRequest } from "./command-board-store.js";
 import { AppliedRetrospectivesList } from "./command-board-retro-refs.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { prefersReducedMotion } from "../../../commodore/client/motion.js";
@@ -100,12 +100,6 @@ import {
   type CommandBoardCommodore,
 } from "./command-board-data.js";
 import "./command-board-card-sheet.css";
-
-const CloseGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-    <path d="M4 4l8 8M12 4l-8 8" />
-  </svg>
-);
 
 const ExternalGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -605,13 +599,16 @@ export function CommandBoardSheetFrame({
   );
 }
 
-function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: number }) {
+function BriefRequestLink({ taskforceId, seq, fromBoard }: { taskforceId: string; seq: number; fromBoard: boolean }) {
   const t = useT();
   const [status, setStatus] = useState<"idle" | "loading" | "failed">("idle");
   const open = async (event: ReactMouseEvent<HTMLButtonElement>) => {
     const button = event.currentTarget;
     setStatus("loading");
-    const opened = await openTaskforceRequest(taskforceId, seq, () => button.isConnected && !button.closest("[inert]"));
+    const opened = await openTaskforceRequest(
+      taskforceId, seq, () => button.isConnected && !button.closest("[inert]"),
+      fromBoard ? enterConversationFromCommandBoard : undefined,
+    );
     setStatus(opened ? "idle" : "failed");
   };
   return (
@@ -761,6 +758,11 @@ function ObjectiveDetailBody({
   const [forcedFolds, setForcedFolds] = useState(() => ({ key: deepLinkKey, keys: deepLinkFoldKeys(section, focusMissionId, decisionTarget) }));
   // 결정에서 방문한 임무는 대화로 돌아갈 때까지만 펼친다. 직접 접고 펼친 키만 저장한다.
   const { drawer } = getQuickDraft(cardDraftKey(commodoreId, objective.id), sheetServer);
+  // 본문으로 점프할 때만 저장된 대화를 접어 스크롤·포커스 전에 본문의 inert를 푼다.
+  useLayoutEffect(() => {
+    if ((decisionTarget || section || focusMissionId) && drawer.read().open) drawer.setOpen(false);
+  }, [drawer, decisionTarget, section, focusMissionId, focusNonce]);
+
   const [missionVisit, setMissionVisit] = useState<{
     drawer: typeof drawer; missionId: string; returnToDecision: () => void; keys: ReadonlySet<string>;
   } | null>(null);
@@ -1793,7 +1795,7 @@ function ObjectiveDetailBody({
   const requestLink = source?.kind === "taskforce" && source.taskforceId && source.seq !== undefined
     && Number.isSafeInteger(source.seq) && source.seq > 0
     && !theWorldActive && conversationSurfaces.some((surface) => surface.id === TASKFORCE_SURFACE_ID)
-    ? <BriefRequestLink key={objective.id} taskforceId={source.taskforceId} seq={source.seq} /> : null;
+    ? <BriefRequestLink key={objective.id} taskforceId={source.taskforceId} seq={source.seq} fromBoard={!!item} /> : null;
   const briefOpen = sectionOpen("brief");
   const briefEmpty = !noteText && attachments.length === 0 && !followupOrigin;
 
@@ -2286,7 +2288,6 @@ function ObjectiveDetailBody({
             </button>
           )}
           {headerAction}
-          {item ? <button type="button" className="command-board-icon-btn" aria-label={t("commandBoard.inspector.closeAria")} onClick={onClose}><CloseGlyph /></button> : null}
         </>
       )}
     >
