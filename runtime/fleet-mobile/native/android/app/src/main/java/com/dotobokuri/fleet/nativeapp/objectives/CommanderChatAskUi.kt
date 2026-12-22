@@ -38,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,6 +100,50 @@ internal fun CommanderChatAskCard(
   }
 }
 
+/**
+ * Pure draft state for multi-question `AgentChatAsk`, matching Console (`chat-view.tsx` `values`/`complete`)
+ * and iOS (`CommanderAskDraft`):
+ * - Trimmed typed text wins over selected choices (never concatenated with "—").
+ * - Multiple choices join with `", "`.
+ * - Every question must have a non-empty answer before sending.
+ */
+internal data class CommanderQuestionAskDraft(
+  val picks: Map<Int, List<String>> = emptyMap(),
+  val typed: Map<Int, String> = emptyMap(),
+) {
+  fun values(questions: List<AgentChatQuestion>): List<String> =
+    questions.indices.map { index ->
+      val own = typed[index].orEmpty().trim()
+      if (own.isNotEmpty()) own else picks[index].orEmpty().joinToString(", ")
+    }
+
+  fun isComplete(questions: List<AgentChatQuestion>): Boolean =
+    questions.isNotEmpty() && values(questions).all { it.isNotEmpty() }
+
+  fun unansweredIndices(questions: List<AgentChatQuestion>): List<Int> {
+    val resolved = values(questions)
+    return questions.indices.filter { resolved[it].isEmpty() }
+  }
+
+  fun isOverruledByTyped(index: Int): Boolean =
+    typed[index].orEmpty().trim().isNotEmpty()
+
+  fun toggle(label: String, index: Int, multiSelect: Boolean): CommanderQuestionAskDraft {
+    val current = picks[index].orEmpty()
+    val next = if (label in current) {
+      current.filterNot { it == label }
+    } else if (multiSelect) {
+      current + label
+    } else {
+      listOf(label)
+    }
+    return copy(picks = picks + (index to next))
+  }
+
+  fun setTyped(text: String, index: Int): CommanderQuestionAskDraft =
+    copy(typed = typed + (index to text))
+}
+
 @Composable
 private fun QuestionAskCard(
   ask: AgentChatAsk,
@@ -114,8 +157,7 @@ private fun QuestionAskCard(
   val scope = rememberCoroutineScope()
   val total = ask.questions.size.coerceAtLeast(1)
   var currentIndex by remember(ask.id) { mutableIntStateOf(0) }
-  val selectedByIndex = remember(ask.id) { mutableStateMapOf<Int, Set<String>>() }
-  val customByIndex = remember(ask.id) { mutableStateMapOf<Int, String>() }
+  var draft by remember(ask.id) { mutableStateOf(CommanderQuestionAskDraft()) }
   var submitError by remember(ask.id) { mutableStateOf<String?>(null) }
   var confirmingSkip by remember(ask.id) { mutableStateOf(false) }
 
@@ -124,15 +166,13 @@ private fun QuestionAskCard(
   }
 
   val question = ask.questions.getOrNull(currentIndex)
-  val picked = selectedByIndex[currentIndex].orEmpty()
-  val customText = customByIndex[currentIndex].orEmpty()
-
-  val builtAnswers: List<String> = ask.questions.mapIndexed { idx, _ ->
-    val p = selectedByIndex[idx].orEmpty().toList()
-    val c = customByIndex[idx].orEmpty().trim()
-    listOf(p.joinToString(", "), c).filter(String::isNotEmpty).joinToString(" — ")
-  }
-  val hasAnyAnswer = builtAnswers.any { it.isNotBlank() }
+  val picked = draft.picks[currentIndex].orEmpty()
+  val customText = draft.typed[currentIndex].orEmpty()
+  val isOverruled = draft.isOverruledByTyped(currentIndex)
+  val builtAnswers = draft.values(ask.questions)
+  val isComplete = draft.isComplete(ask.questions)
+  val unansweredIndices = draft.unansweredIndices(ask.questions)
+  val unansweredCount = unansweredIndices.size
 
   if (confirmingSkip) {
     AlertDialog(
@@ -268,22 +308,20 @@ private fun QuestionAskCard(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
               for (opt in question.options) {
                 val isSelected = opt.label in picked
+                // Typed words override choices; do not highlight a choice as the active answer while typed text is non-blank.
+                val showSelected = isSelected && !isOverruled
                 Surface(
                   shape = RoundedCornerShape(12.dp),
-                  color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else palette.subtleSurface,
+                  color = if (showSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else palette.subtleSurface,
                   border = BorderStroke(
                     1.dp,
-                    if (isSelected) MaterialTheme.colorScheme.primary else palette.hairline,
+                    if (showSelected) MaterialTheme.colorScheme.primary else palette.hairline,
                   ),
                   modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(enabled = !isBusy, role = Role.Button) {
-                      selectedByIndex[currentIndex] = if (question.multiSelect) {
-                        if (isSelected) picked - opt.label else picked + opt.label
-                      } else {
-                        if (isSelected) emptySet() else setOf(opt.label)
-                      }
+                      draft = draft.toggle(opt.label, currentIndex, question.multiSelect)
                       submitError = null
                     },
                 ) {
@@ -296,13 +334,13 @@ private fun QuestionAskCard(
                   ) {
                     if (question.multiSelect) {
                       Checkbox(
-                        checked = isSelected,
+                        checked = showSelected,
                         onCheckedChange = null,
                         modifier = Modifier.padding(top = 1.dp).size(20.dp),
                       )
                     } else {
                       RadioButton(
-                        selected = isSelected,
+                        selected = showSelected,
                         onClick = null,
                         modifier = Modifier.padding(top = 1.dp).size(20.dp),
                       )
@@ -332,7 +370,7 @@ private fun QuestionAskCard(
           OutlinedTextField(
             value = customText,
             onValueChange = {
-              customByIndex[currentIndex] = it
+              draft = draft.setTyped(it, currentIndex)
               submitError = null
             },
             enabled = !isBusy,
@@ -356,34 +394,70 @@ private fun QuestionAskCard(
       HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
 
       // Fixed bottom action bar (always visible above keyboard)
-      Row(
+      Column(
         modifier = Modifier
           .fillMaxWidth()
           .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        OutlinedButton(
-          onClick = { confirmingSkip = true },
-          enabled = !isBusy,
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-          Text(if (korean) "답하지 않기" else "Skip", fontSize = 13.sp)
-        }
-        Button(
-          onClick = {
-            submitError = null
-            scope.launch {
-              submitError = onAnswer(builtAnswers, false, null)
+        if (total > 1 && unansweredCount > 0) {
+          val firstMissing = unansweredIndices.firstOrNull()
+          val missingNumbers = unansweredIndices.joinToString(", ") { "${it + 1}" }
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(8.dp))
+              .clickable(enabled = firstMissing != null && firstMissing != currentIndex) {
+                if (firstMissing != null) currentIndex = firstMissing
+              }
+              .padding(horizontal = 2.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = if (korean) "아직 답하지 않은 질문 ${unansweredCount}개 (${missingNumbers}번)가 남았어요."
+              else "$unansweredCount unanswered question(s) remaining (#$missingNumbers).",
+              style = MaterialTheme.typography.labelSmall,
+              color = palette.statusWarn,
+              modifier = Modifier.weight(1f),
+            )
+            if (firstMissing != null && firstMissing != currentIndex) {
+              Text(
+                text = if (korean) "이동" else "Go",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 8.dp),
+              )
             }
-          },
-          enabled = !isBusy && hasAnyAnswer,
-          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          if (isBusy) {
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-          } else {
-            Text(if (korean) "답 보내기" else "Send answer", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+          OutlinedButton(
+            onClick = { confirmingSkip = true },
+            enabled = !isBusy,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+          ) {
+            Text(if (korean) "답하지 않기" else "Skip", fontSize = 13.sp)
+          }
+          Button(
+            onClick = {
+              submitError = null
+              scope.launch {
+                submitError = onAnswer(builtAnswers, false, null)
+              }
+            },
+            enabled = !isBusy && isComplete,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+          ) {
+            if (isBusy) {
+              CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            } else {
+              Text(if (korean) "답 보내기" else "Send answer", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
           }
         }
       }

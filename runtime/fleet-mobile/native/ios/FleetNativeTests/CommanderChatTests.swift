@@ -53,6 +53,10 @@ final class CommanderChatTests: XCTestCase {
     draft.typed[1] = " 직접 "
     XCTAssertEqual(draft.values(for: questions), ["A, B", "직접"])
     XCTAssertTrue(draft.isComplete(for: questions))
+    // Whitespace-only typed text falls back to the selected choices.
+    draft.typed[1] = "   "
+    XCTAssertEqual(draft.values(for: questions), ["A, B", "B"])
+    XCTAssertTrue(draft.isComplete(for: questions))
   }
 
   func testStreamedTextSettlesOnceAndTheOriginalWinsOverTheCommandersCopy() throws {

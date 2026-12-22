@@ -154,6 +154,40 @@ class CommanderChatContractTest {
   }
 
   @Test
+  fun everyQuestionNeedsAnAnswerAndTypedWordsWin() {
+    val options = listOf(
+      AgentChatQuestionOption(label = "A", description = "하나"),
+      AgentChatQuestionOption(label = "B", description = ""),
+    )
+    val questions = listOf(
+      AgentChatQuestion(header = "h", question = "q1", multiSelect = true, options = options),
+      AgentChatQuestion(header = "h", question = "q2", multiSelect = false, options = options),
+    )
+    var draft = CommanderQuestionAskDraft()
+    draft = draft.toggle("A", index = 0, multiSelect = true)
+    draft = draft.toggle("B", index = 0, multiSelect = true)
+    assertFalse(draft.isComplete(questions))
+    assertEquals(listOf(1), draft.unansweredIndices(questions))
+
+    draft = draft.toggle("A", index = 1, multiSelect = false)
+    draft = draft.toggle("B", index = 1, multiSelect = false)
+    assertEquals(listOf("A, B", "B"), draft.values(questions))
+    assertTrue(draft.isComplete(questions))
+    assertFalse(draft.isOverruledByTyped(1))
+
+    // Typed words replace choices rather than concatenating; choices do not appear active.
+    draft = draft.setTyped(" 직접 ", index = 1)
+    assertEquals(listOf("A, B", "직접"), draft.values(questions))
+    assertTrue(draft.isComplete(questions))
+    assertTrue(draft.isOverruledByTyped(1))
+
+    // Whitespace-only typed text falls back to selected choices.
+    draft = draft.setTyped("   ", index = 1)
+    assertEquals(listOf("A, B", "B"), draft.values(questions))
+    assertFalse(draft.isOverruledByTyped(1))
+  }
+
+  @Test
   fun objectiveConversationProjectionMatchesChronologicalFilterRules() {
     val goalId = "11111111-1111-4111-8111-111111111111"
     val otherGoalId = "22222222-2222-4222-8222-222222222222"
