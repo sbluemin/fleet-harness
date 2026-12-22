@@ -47,6 +47,146 @@ struct ConversationStrings: Sendable {
   var sendFailedPreserved: String {
     ko ? "보내지 못했어요. 쓴 말은 그대로 남아 있어요." : "Couldn't send. Your message is still here."
   }
+  var staleReference: String {
+    ko ? "지목한 대상을 더는 찾을 수 없어요. 칩을 지우고 다시 보내 주세요."
+       : "A mentioned target is no longer available. Remove its chip and send again."
+  }
+  var discardAndSend: String { ko ? "원문 버리고 지금 글 보내기" : "Discard it and send this" }
+  var composerMenuLabel: String { ko ? "추가" : "Add" }
+  var attachImage: String { ko ? "이미지 첨부" : "Attach image" }
+  var attachImageDetail: String { ko ? "사진 보관함에서 고르기" : "Choose from Photos" }
+  var attachQuote: String { ko ? "인용 붙이기" : "Attach quote" }
+  var attachQuoteDetail: String { ko ? "복사한 글을 인용으로 첨부" : "Use copied text as a quote" }
+  var nothingCopied: String { ko ? "복사한 글이 없어요. 글을 복사한 뒤 다시 골라 주세요." : "No copied text. Copy some text and try again." }
+  var clipboardLabel: String { ko ? "클립보드" : "Clipboard" }
+  var mention: String { ko ? "사령관·지휘관 멘션" : "Mention a Commodore or Commander" }
+  var clearHistoryAction: String { ko ? "대화 기록 지우기" : "Clear conversation" }
+  var deckAdd: String { ko ? "추가" : "Add" }
+  var deckPlugins: String { ko ? "플러그인" : "Plugins" }
+  var deckCommodores: String { ko ? "사령관" : "Commodores" }
+  var deckSearchHint: String { ko ? "입력하면 전체 검색" : "Type to search all" }
+  var deckCurrent: String { ko ? "현재" : "Current" }
+  var deckTaken: String { ko ? "추가됨" : "Added" }
+  var deckLimit: String { ko ? "사령관·목표는 3개까지" : "Up to 3 Commodores and objectives" }
+  var deckCommands: String { ko ? "명령" : "Commands" }
+  var deckSettings: String { ko ? "설정" : "Settings" }
+  var clearCommandDetail: String { ko ? "세션과 대화 기록 비우기" : "Clear the session and log" }
+  var modelCommandDetail: String { ko ? "이 사령관의 모델" : "This Commodore’s model" }
+  var effortCommandDetail: String { ko ? "추론 강도" : "Reasoning effort" }
+  var settingFailed: String { ko ? "설정을 바꾸지 못했어요." : "Couldn’t change the setting." }
+
+  func objectiveStatus(_ column: ObjectiveFlowColumn) -> String {
+    switch column {
+    case .fresh: return ko ? "대기" : "Not started"
+    case .active: return ko ? "진행" : "Active"
+    case .review: return ko ? "검토" : "Review"
+    case .done: return ko ? "완료" : "Done"
+    }
+  }
+
+  func effortName(_ effort: String) -> String { effort == "xhigh" ? "XHigh" : effort.capitalized }
+
+  // Same words as the Console's COMMODORE_STEP_LABELS.
+  func stepLabel(_ step: String?) -> String? {
+    switch step {
+    case "think": return ko ? "구상 중" : "Thinking"
+    case "read": return ko ? "코드 탐색 중" : "Reading"
+    case "edit": return ko ? "코드 수정 중" : "Editing"
+    case "run": return ko ? "명령 실행 중" : "Running"
+    case "fetch": return ko ? "자료 조회 중" : "Fetching"
+    case "delegate": return ko ? "위임 지시 중" : "Delegating"
+    case "text": return ko ? "답변 작성 중" : "Writing"
+    case "compact": return ko ? "기억 정리 중" : "Compacting"
+    default: return nil
+    }
+  }
+
+  func followUpLabel(_ state: ConversationFollowUp.State) -> String {
+    switch state {
+    case .sending: return ko ? "보내는 중" : "Sending"
+    case .waiting: return ko ? "보냄 · 반영 대기" : "Sent · waiting"
+    case .delivered: return ko ? "보냄 · 답변에 반영 중" : "Sent · in this reply"
+    }
+  }
+
+  func relayTitle(_ relay: ConversationRelay) -> String {
+    switch relay.peer {
+    case .commodore(_, let name):
+      if relay.incoming { return ko ? "\(name)에게서 받음" : "From \(name)" }
+      return ko ? "\(name)에게 보냄" : "To \(name)"
+    case .commander(_, let title):
+      let name = ko ? "\(title) 지휘관" : "\(title) Commander"
+      if relay.incoming { return ko ? "\(name)의 자문 요청" : "\(name) asked for advice" }
+      return ko ? "\(name)에게 자문 답변" : "Advice to \(name)"
+    }
+  }
+  var consultWithoutAdvice: String { ko ? "의견 없이 마쳤어요." : "Closed without advice." }
+  var relayFailed: String { ko ? "전하지 못했어요" : "Couldn’t be delivered" }
+  func readMediaTitle(_ items: [ConversationReadMedia]) -> String {
+    let clips = items.filter(\.recording).count, images = items.count - clips
+    let parts = [
+      images > 0 ? (ko ? "이미지 \(images)개" : "\(images) image\(images == 1 ? "" : "s")") : nil,
+      clips > 0 ? (ko ? "녹화 \(clips)개" : "\(clips) recording\(clips == 1 ? "" : "s")") : nil,
+    ].compactMap { $0 }.joined(separator: " · ")
+    return ko ? "읽은 미디어 · \(parts)" : "Media read · \(parts)"
+  }
+  var openLabel: String { ko ? "열기" : "Open" }
+  var questionTitle: String { ko ? "사람에게 물음" : "Asked you" }
+  var answerTitle: String { ko ? "사람이 답함" : "You answered" }
+  var multiSelectHint: String { ko ? "여러 개 고르기" : "choose any" }
+  func askState(_ state: String?) -> String? {
+    switch state {
+    case "open": return ko ? "답을 기다림" : "Waiting for you"
+    case "answered": return ko ? "답함" : "Answered"
+    case "withdrawn": return ko ? "거둠" : "Withdrawn"
+    default: return nil
+    }
+  }
+
+  /// `fallback:<cause>:<model>` — the chosen model was not available for this session.
+  func modelFallback(reason: String?) -> String? {
+    guard let parts = reason?.split(separator: ":", maxSplits: 2).map(String.init), parts.count == 3,
+          parts[0] == "fallback" else { return nil }
+    switch parts[1] {
+    case "model_off":
+      return ko ? "\(parts[2])로 실행 — 고른 모델이 모델 설정에서 꺼져 있음"
+                : "Running \(parts[2]) — the chosen model is off in Models"
+    case "roster_empty":
+      return ko ? "\(parts[2])로 실행 — 모델 설정에 켜진 모델이 없음"
+                : "Running \(parts[2]) — no models are on in Models"
+    default: return nil
+    }
+  }
+
+  func cliTitle(_ problem: ConversationCliProblem, failed: Bool) -> String {
+    if case .signedOut = problem {
+      return failed ? (ko ? "공급자 로그인이 필요해 이 메시지를 처리하지 못했어요" : "Couldn’t process this message because provider sign-in is required")
+                    : (ko ? "공급자 로그인이 필요해요" : "Provider sign-in required")
+    }
+    let name = problem.cliName
+    return failed ? (ko ? "\(name) CLI를 찾지 못해 이 메시지를 처리하지 못했어요" : "Couldn’t process this message because the \(name) CLI is missing")
+                  : (ko ? "\(name) CLI를 찾지 못했어요" : "Couldn’t find the \(name) CLI")
+  }
+
+  func cliBody(_ problem: ConversationCliProblem, failed: Bool) -> String {
+    if case .signedOut = problem {
+      return ko ? "콘솔의 모델 › 공급자 연결에서 로그인하면 사령관이 답할 수 있어요."
+                : "Sign in under Models › Provider connections on the Console, and the Commodore can answer."
+    }
+    let command = problem.command
+    if failed {
+      return ko ? "콘솔을 실행하는 컴퓨터에 \(command)를 설치한 뒤 다시 보내 주세요. 찾을 때까지 자동으로 다시 시도하지 않아요."
+                : "Install \(command) on the computer running the Console, then send it again. It won’t retry automatically until it is found."
+    }
+    return ko ? "콘솔을 실행하는 컴퓨터에 \(command)를 설치한 뒤 다시 확인하세요."
+              : "Install \(command) on the computer running the Console, then check again."
+  }
+  var cliInstallGuide: String { ko ? "설치 방법" : "How to install" }
+  var cliRecheck: String { ko ? "다시 확인" : "Check again" }
+  var cliPlaceholder: String {
+    ko ? "초안을 써 둘 수 있어요. CLI가 준비되면 보낼 수 있어요." : "You can keep a draft. It can be sent once the CLI is ready."
+  }
+
   var unconfirmedSend: String { ko ? "이전 메시지의 전송을 확인하지 못했어요." : "Couldn’t confirm the previous message was sent." }
   var retryQuestion: String { ko ? "이미 전송됐을 수 있어요. 다시 보낼까요?" : "This message may already have been sent. Send it again?" }
   var sendAgain: String { ko ? "다시 보내기" : "Send again" }

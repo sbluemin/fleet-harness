@@ -545,7 +545,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
       guard Self.isSafeAttachmentIdentifier(attachmentId) else {
         throw ConsoleClientError.invalidRequest
       }
-    case .commodore(let commodoreId, let messageId, let attachmentId):
+    case .commodore(let commodoreId, let messageId, let attachmentId, _):
       guard Self.isSafeAttachmentIdentifier(commodoreId),
             Self.isSafeAttachmentIdentifier(messageId),
             Self.isSafeAttachmentIdentifier(attachmentId) else {

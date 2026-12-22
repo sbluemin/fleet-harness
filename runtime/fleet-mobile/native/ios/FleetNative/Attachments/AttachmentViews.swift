@@ -8,16 +8,11 @@ struct AttachmentPickerButton: View {
   var isEnabled: Bool = true
   var strings: AttachmentStrings = AttachmentStrings()
 
-  @State private var selectedItems: [PhotosPickerItem] = []
+  @State private var isPresented = false
 
   var body: some View {
     let active = isEnabled && store.canAddMore
-    PhotosPicker(
-      selection: $selectedItems,
-      maxSelectionCount: max(1, store.remainingSlots),
-      matching: .images,
-      photoLibrary: .shared()
-    ) {
+    Button { isPresented = true } label: {
       Image(systemName: "photo.badge.plus")
         .font(.system(size: 18, weight: .medium))
         .foregroundStyle(active ? Color.primary : Color.secondary.opacity(0.5))
@@ -27,25 +22,40 @@ struct AttachmentPickerButton: View {
     .disabled(!active)
     .accessibilityLabel(strings.addImageLabel)
     .accessibilityIdentifier("conversationAttachmentPickerButton")
-    .onChange(of: selectedItems) { _, newSelection in
-      guard !newSelection.isEmpty else { return }
-      let remaining = store.remainingSlots
-      let picked = Array(newSelection.prefix(max(0, remaining)))
-      selectedItems = []
-      guard !picked.isEmpty else { return }
-      Task {
-        var loaded: [(data: Data, fileName: String?)] = []
-        loaded.reserveCapacity(picked.count)
-        for item in picked {
-          if let data = try? await item.loadTransferable(type: Data.self) {
-            loaded.append((data: data, fileName: item.itemIdentifier))
+    .modifier(AttachmentPhotoPicker(isPresented: $isPresented, store: store))
+  }
+}
+
+/// A picker for actions that cannot host `PhotosPicker` themselves, such as a menu or deck row.
+struct AttachmentPhotoPicker: ViewModifier {
+  @Binding var isPresented: Bool
+  @ObservedObject var store: AttachmentComposerStore
+
+  @State private var selectedItems: [PhotosPickerItem] = []
+
+  func body(content: Content) -> some View {
+    content
+      .photosPicker(isPresented: $isPresented, selection: $selectedItems,
+                    maxSelectionCount: max(1, store.remainingSlots), matching: .images, photoLibrary: .shared())
+      .onChange(of: selectedItems) { _, newSelection in
+        guard !newSelection.isEmpty else { return }
+        let remaining = store.remainingSlots
+        let picked = Array(newSelection.prefix(max(0, remaining)))
+        selectedItems = []
+        guard !picked.isEmpty else { return }
+        Task {
+          var loaded: [(data: Data, fileName: String?)] = []
+          loaded.reserveCapacity(picked.count)
+          for item in picked {
+            if let data = try? await item.loadTransferable(type: Data.self) {
+              loaded.append((data: data, fileName: item.itemIdentifier))
+            }
+          }
+          if !loaded.isEmpty {
+            store.addRawImages(loaded)
           }
         }
-        if !loaded.isEmpty {
-          store.addRawImages(loaded)
-        }
       }
-    }
   }
 }
 

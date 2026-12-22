@@ -14,6 +14,15 @@ struct ConversationScrollTarget: Equatable, Sendable {
   let isInitialBottom: Bool
 }
 
+/// The last thing the person said into a running turn. The reply keeps growing below its bubble,
+/// so the bubble leaves the screen while this stays by the composer.
+struct ConversationFollowUp: Equatable, Sendable {
+  enum State: Equatable, Sendable { case sending, waiting, delivered }
+  let rowId: String?
+  let text: String
+  let state: State
+}
+
 private enum ConversationValidationError: Error {
   case mismatchedCommodore
   case invalidReceiptKind
@@ -38,17 +47,12 @@ final class CommodoreConversationViewModel: ObservableObject {
   @Published private(set) var isClearingHistory: Bool = false
   @Published var isConfirmingClearHistory: Bool = false
   @Published private(set) var turnActionError: String? = nil
-  @Published private(set) var quotes: [ConversationQuote] = []
   var sendError: String? { eventHub.outbox.pending(scopeKey)?.error }
-
-  private static let cliErrorCodes: Set<String> = [
-    "cli_missing", "claude_cli_missing", "agy_cli_missing", "cli_signed_out", "claude_signed_out",
-  ]
 
   var showRetryBand: Bool {
     guard canSend, !revoked, !isTurning, let phase = effectiveRunPhase,
           phase == "retrying" || phase == "error" else { return false }
-    if let reason = effectiveRunReason, Self.cliErrorCodes.contains(reason) { return false }
+    if let reason = effectiveRunReason, ConversationCliCause(code: reason) != nil { return false }
     return true
   }
 
@@ -101,12 +105,18 @@ final class CommodoreConversationViewModel: ObservableObject {
   }
 
   var canSendWithCurrentInput: Bool {
-    canSubmit && (!draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !quotes.isEmpty)
+    canSubmit && hasSendableContent
   }
 
+  var hasSendableContent: Bool {
+    !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !quotes.isEmpty
+  }
+
+  // The server refused a rejected message before recording it. Editing simply replaces that one;
+  // only a message that may have arrived has to be set aside first.
   private var separateSubmission: ConversationOutbox.Submission? {
     guard let send = eventHub.outbox.pending(scopeKey), send.error != nil,
-          send.revision != draftRevision else { return nil }
+          send.unconfirmed || send.detached, send.revision != draftRevision else { return nil }
     return send
   }
 
@@ -142,8 +152,16 @@ final class CommodoreConversationViewModel: ObservableObject {
   func discardFailedOriginal(_ id: UUID) {
     guard let original = failedOriginal, original.id == id else { return }
     eventHub.outbox.remove(scopeKey.commodoreId)
-    // An OpenUI reply never carried the composer's attachments.
-    if !original.detached { onAttachmentsDiscarded?() }
+    // The images are still in the composer. The original may have claimed their upload IDs;
+    // an OpenUI reply never carried any.
+    if !original.detached { attachments?.restartUploads() }
+  }
+
+  /// One step out of an unconfirmed send: set the original aside and send what is written now.
+  func discardFailedOriginalAndSend(_ id: UUID) {
+    guard failedOriginal?.id == id, hasSendableContent else { return }
+    discardFailedOriginal(id)
+    sendCurrentDraft()
   }
 
   // MARK: - OpenUI ports (web commodore-chat-pane sendOpenUI / draftOpenUI)
@@ -174,8 +192,24 @@ final class CommodoreConversationViewModel: ObservableObject {
   /// Fills the composer like the web draft button: the text replaces the draft and is
   /// not sent. Quotes and attachments stay.
   func fillOpenUIDraft(_ text: String) {
-    guard canFillOpenUIDraft, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-    draftText = text
+    guard canFillOpenUIDraft else { return }
+    fillDraft(text, preservingExisting: false)
+  }
+
+  /// The one way another surface writes into the composer (web fillCommodoreComposerDraft).
+  /// The caret always follows to the end of the filled text.
+  func fillDraft(_ text: String, preservingExisting: Bool) {
+    guard canSend, !revoked, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    if preservingExisting, !document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      if !document.text.contains(text) {
+        var next = document
+        next.replace(NSRange(location: next.text.utf16.count, length: 0), with: "\n\n" + text)
+        document = next
+      }
+    } else {
+      document = ComposerDocument(text)
+    }
+    composerFocus &+= 1
   }
 
   func addQuote(_ quote: ConversationQuote) {
@@ -188,12 +222,58 @@ final class CommodoreConversationViewModel: ObservableObject {
     quotes.removeAll { $0.id == id }
   }
 
-  func clearQuotes() {
-    if !quotes.isEmpty { quotes.removeAll() }
-  }
-
   func dismissTurnActionError() {
     turnActionError = nil
+  }
+
+  func reportActionError(_ message: String) {
+    turnActionError = message
+  }
+
+  // MARK: - Host context
+
+  private var timelineContext = ConversationTimelineContext()
+
+  /// Board and state facts shown between transcript lines.
+  func applyTimelineContext(_ context: ConversationTimelineContext) {
+    guard context != timelineContext else { return }
+    timelineContext = context
+    rebuildRows()
+  }
+
+  /// The run read with the state, for a conversation opened in the middle of a turn.
+  /// Socket events are newer and win.
+  func seedRunStatus(phase: String, step: String?) {
+    guard isActive, !revoked, runStatus == nil else { return }
+    applyRunStatus(ConversationWireRunStatus(phase: phase, step: step))
+  }
+
+  var cliFailure: ConversationCliCause? {
+    guard canSend, !revoked, !isTurning else { return nil }
+    return ConversationCliCause(code: runStatus?.phase == "error" ? runStatus?.reason : nil)
+      ?? ConversationProjector.cliFailure(entries: entries)
+  }
+
+  var followUp: ConversationFollowUp? {
+    guard isTurning else { return nil }
+    if let sending = eventHub.outbox.pending(scopeKey), sending.error == nil {
+      return ConversationFollowUp(rowId: nil, text: sending.original, state: .sending)
+    }
+    // A message that started this turn precedes its wake.
+    let wake = entries.last { $0.kind == "wake" }?.seq ?? .max
+    for row in rows.reversed() {
+      guard case .humanMessage(let id, let seq, _, let text, let quotes, _, let state, _, _, let attachments, _) = row.item else { continue }
+      guard seq > wake, state == .pending || state == .delivered else { return nil }
+      let shown = !text.isEmpty ? text : quotes.first?.excerpt ?? strings.attachmentsCount(attachments.count)
+      return ConversationFollowUp(rowId: id, text: shown, state: state == .pending ? .waiting : .delivered)
+    }
+    return nil
+  }
+
+  func reveal(rowId: String) {
+    guard rows.contains(where: { $0.id == rowId }) else { return }
+    isFollowingBottom = false
+    emitScrollTarget(.item(id: rowId, offsetPt: 0, animated: true))
   }
 
   func requestClearHistory() {
@@ -225,8 +305,6 @@ final class CommodoreConversationViewModel: ObservableObject {
         if shouldClearSlashDraft {
           self.draftText = ""
         }
-        self.clearQuotes()
-        self.onAttachmentsDiscarded?()
         if let decoded = try? JSONDecoder().decode(ConversationActionStateResponse.self, from: data) {
           if let run = decoded.run { self.applyRunStatus(run) }
           if let boundary = decoded.state?.transcriptClearedThrough, boundary > self.clearedThrough {
@@ -315,14 +393,27 @@ final class CommodoreConversationViewModel: ObservableObject {
   @Published private(set) var canSend: Bool = true
   @Published private(set) var strings: ConversationStrings
 
-  @Published var draftText: String = "" {
+  @Published var document = ComposerDocument() {
     didSet {
-      guard !suppressDraftSave, !draftText.utf8.elementsEqual(oldValue.utf8) else { return }
+      guard !suppressDraftSave, !document.isIdentical(to: oldValue) else { return }
       if retryPrompt != nil { retryPrompt = nil }
-      store.setDraft(draftText, for: scopeKey)
+      store.setDocument(document, for: scopeKey)
       draftRevision = store.revision(for: scopeKey)
     }
   }
+
+  /// Plain text of the draft. Assigning it drops any chips.
+  var draftText: String {
+    get { document.text }
+    set { document = ComposerDocument(newValue) }
+  }
+
+  @Published private(set) var quotes: [ConversationQuote] = [] {
+    didSet { if !suppressDraftSave { store.setQuotes(quotes, for: scopeKey) } }
+  }
+
+  /// Changes when text was filled in and the editor should take focus.
+  @Published private(set) var composerFocus: UInt64 = 0
 
   // Pinned per-instance to one (consoleKey, accountKey, commodoreId) & sessionKey generation.
   let scopeKey: ConversationScopeKey
@@ -330,9 +421,7 @@ final class CommodoreConversationViewModel: ObservableObject {
   private let transcriptFetcher: ConversationTranscriptFetcher
   private let messageSender: ConversationMessageSender
   private let richMessageSender: ConversationRichMessageSender?
-  private let prepareAttachments: (@MainActor () async throws -> [String])?
-  private let onAttachmentsSent: (@MainActor () -> Void)?
-  private let onAttachmentsDiscarded: (@MainActor () -> Void)?
+  private let attachments: AttachmentComposerStore?
   private let stopTurnAction: ConversationTurnAction?
   private let retryTurnAction: ConversationTurnAction?
   private let retryNewSessionAction: ConversationTurnAction?
@@ -397,9 +486,7 @@ final class CommodoreConversationViewModel: ObservableObject {
     transcript: @escaping ConversationTranscriptFetcher,
     sendMessage: @escaping ConversationMessageSender,
     sendRichMessage: ConversationRichMessageSender? = nil,
-    prepareAttachments: (@MainActor () async throws -> [String])? = nil,
-    onAttachmentsSent: (@MainActor () -> Void)? = nil,
-    onAttachmentsDiscarded: (@MainActor () -> Void)? = nil,
+    attachments: AttachmentComposerStore? = nil,
     stopTurn: ConversationTurnAction? = nil,
     retryTurn: ConversationTurnAction? = nil,
     retryNewSession: ConversationTurnAction? = nil,
@@ -419,9 +506,7 @@ final class CommodoreConversationViewModel: ObservableObject {
     self.transcriptFetcher = transcript
     self.messageSender = sendMessage
     self.richMessageSender = sendRichMessage
-    self.prepareAttachments = prepareAttachments
-    self.onAttachmentsSent = onAttachmentsSent
-    self.onAttachmentsDiscarded = onAttachmentsDiscarded
+    self.attachments = attachments
     self.stopTurnAction = stopTurn
     self.retryTurnAction = retryTurn
     self.retryNewSessionAction = retryNewSession
@@ -434,16 +519,9 @@ final class CommodoreConversationViewModel: ObservableObject {
     submissionChanges = eventHub.outbox.changes.sink { [weak self] change in
       guard let self, change.owner == self.scopeKey.commodoreId else { return }
       if self.retryPrompt != nil { self.retryPrompt = nil }
-      if let revision = change.clearedRevision, revision == self.draftRevision {
-        self.suppressDraftSave = true
-        self.draftText = ""
-        self.draftRevision = nil
-        self.suppressDraftSave = false
-        self.clearQuotes()
-        self.onAttachmentsSent?()
-      } else {
-        self.objectWillChange.send()
-      }
+      // The receipt settled the stored draft. Only the parts it carried are gone.
+      self.syncDraft()
+      self.objectWillChange.send()
     }
     detach = access?.observeInvalidation { [weak self] in
       Task { @MainActor in self?.revoke() }
@@ -495,8 +573,6 @@ final class CommodoreConversationViewModel: ObservableObject {
     hasMore = false; isInitialLoading = false; isLoadingOlder = false
     canSend = false; isTurning = false
     isStoppingTurn = false; isRetryingTurn = false; isClearingHistory = false; isConfirmingClearHistory = false
-    clearQuotes()
-    onAttachmentsDiscarded?()
     eventHub.outbox.remove(scopeKey.commodoreId)
     loadError = strings.composerReadOnlyHint
   }
@@ -610,12 +686,8 @@ final class CommodoreConversationViewModel: ObservableObject {
     }
   }
 
-  func sendCurrentDraft(overrideText: String? = nil) {
+  func sendCurrentDraft() {
     guard isActive, !revoked, canSubmit, access?.valid() != false else { return }
-    if let overrideText, !overrideText.utf8.elementsEqual(draftText.utf8) {
-      draftText = overrideText
-    }
-    guard canSubmit else { return }
     let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed == "/clear", quotes.isEmpty, clearHistoryAction != nil {
       requestClearHistory()
@@ -630,27 +702,28 @@ final class CommodoreConversationViewModel: ObservableObject {
   }
 
   private func submit(retry: RetryPrompt?) {
-    let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-    let composed = ConversationQuoteCodec.compose(text: trimmed, quotes: quotes)
+    let outgoing = document.outgoing()
+    let composed = ConversationQuoteCodec.compose(text: outgoing.text, quotes: quotes)
       .trimmingCharacters(in: .whitespacesAndNewlines)
     guard !composed.isEmpty else { return }
-    if draftRevision == nil {
-      // Quote-only message: ensure store has a revision for the outbox boundary.
-      store.setDraft(composed, for: scopeKey)
-      draftRevision = store.revision(for: scopeKey)
+    let revision = store.ensureRevision(for: scopeKey)
+    draftRevision = revision
+    if let refused = eventHub.outbox.pending(scopeKey), refused.error != nil, !refused.unconfirmed, !refused.detached,
+       refused.revision != revision || refused.composedText != composed || refused.references != outgoing.references {
+      eventHub.outbox.remove(scopeKey.commodoreId)
     }
-    let existingAttachmentIds = eventHub.outbox.pending(scopeKey)?.attachmentIds ?? []
     guard let sendId = eventHub.outbox.begin(
       scopeKey,
       store: store,
-      revision: draftRevision,
-      text: draftText.isEmpty ? composed : draftText,
+      revision: revision,
+      text: document.text.isEmpty ? composed : document.chips.isEmpty ? document.text : document.serialized(names: [:]),
       composedText: composed,
-      attachmentIds: existingAttachmentIds
-    ) else { return }
-    let targetScope = scopeKey
-    let payloadText = eventHub.outbox.pending(targetScope)?.composedText ?? composed
-    startSend(sendId: sendId, targetScope: targetScope, payloadText: payloadText, retry: retry, detached: false)
+      references: outgoing.references,
+      quoteIds: Set(quotes.map(\.id)),
+      attachmentIds: eventHub.outbox.pending(scopeKey)?.attachmentIds ?? []
+    ), let submission = eventHub.outbox.pending(scopeKey) else { return }
+    startSend(sendId: sendId, targetScope: scopeKey, payloadText: submission.composedText,
+              references: submission.references, retry: retry, detached: false)
   }
 
   /// The one send pipeline for the composer and OpenUI replies. A detached reply skips
@@ -659,12 +732,13 @@ final class CommodoreConversationViewModel: ObservableObject {
     sendId: UUID,
     targetScope: ConversationScopeKey,
     payloadText: String,
+    references: [ComposerReference] = [],
     retry: RetryPrompt?,
     detached: Bool
   ) {
     let sender = messageSender
     let richSender = richMessageSender
-    let prepare = detached ? nil : prepareAttachments
+    let attachments = detached ? nil : attachments
 
     sendTask?.cancel()
     // The explicit send belongs to this login even if SwiftUI releases the screen
@@ -680,8 +754,8 @@ final class CommodoreConversationViewModel: ObservableObject {
         let attachmentIds: [String]
         if let savedIds = eventHub.outbox.pending(targetScope)?.attachmentIds, !savedIds.isEmpty {
           attachmentIds = savedIds
-        } else if let prepare {
-          let prepared = try await prepare()
+        } else if let attachments {
+          let prepared = try await attachments.prepareAttachmentIdsForSend()
           guard !Task.isCancelled, self.access?.valid() != false,
                 self.eventHub.outbox.pending(targetScope)?.id == sendId else { return }
           self.eventHub.outbox.setAttachmentIds(prepared, for: sendId, owner: targetScope.commodoreId)
@@ -691,7 +765,7 @@ final class CommodoreConversationViewModel: ObservableObject {
         }
         let data: Data
         if let richSender {
-          data = try await richSender(payloadText, attachmentIds, sendId)
+          data = try await richSender(payloadText, references, attachmentIds, sendId)
         } else {
           data = try await sender(payloadText, sendId)
         }
@@ -705,10 +779,6 @@ final class CommodoreConversationViewModel: ObservableObject {
           throw ConversationValidationError.invalidReceiptKind
         }
         guard self.eventHub.outbox.confirm(sendId, owner: targetScope.commodoreId) else { return }
-        if !detached {
-          self.clearQuotes()
-          self.onAttachmentsSent?()
-        }
         self.eventHub.confirmed(decoded.entry, for: targetScope.commodoreId)
         self.applyConfirmedEntry(decoded.entry, isOwnSend: true)
       } catch {
@@ -716,8 +786,9 @@ final class CommodoreConversationViewModel: ObservableObject {
         let rejected = error is ConversationSendRejected
           || error is AttachmentValidationError
           || (error as? ConsoleClientError) == .invalidRequest
+        let stale = (error as? ConversationSendRejected)?.staleReference == true
         self.eventHub.outbox.fail(sendId, owner: targetScope.commodoreId,
-                                  rejection: rejected ? self.strings.sendFailedPreserved : nil,
+                                  rejection: rejected ? (stale ? self.strings.staleReference : self.strings.sendFailedPreserved) : nil,
                                   unconfirmed: self.strings.unconfirmedSend)
       }
     }
@@ -866,6 +937,7 @@ final class CommodoreConversationViewModel: ObservableObject {
         }
 
       case "removing", "removed":
+        store.discardDraft(for: scopeKey)
         revoke()
 
       default:
@@ -1253,7 +1325,10 @@ final class CommodoreConversationViewModel: ObservableObject {
 
   private func rebuildRows() {
     guard historyVerified, isActive, !revoked else { return }
-    let next = ConversationProjector.project(entries: entries, live: liveEvents, strings: strings)
+    let next = ConversationProjector.project(
+      entries: entries, live: liveEvents, strings: strings,
+      ownerId: scopeKey.commodoreId, context: timelineContext, hasMore: hasMore
+    )
     if next != rows { rows = next }
   }
 
@@ -1264,13 +1339,20 @@ final class CommodoreConversationViewModel: ObservableObject {
   }
 
   private func loadPersistedScopeState(for scope: ConversationScopeKey) {
-    suppressDraftSave = true
-    draftText = store.draft(for: scope)
-    draftRevision = store.revision(for: scope)
-    suppressDraftSave = false
+    syncDraft()
     let saved = store.readingAnchor(for: scope)
     pendingRestoreAnchor = saved
     isFollowingBottom = saved?.isAtBottom ?? true
+  }
+
+  private func syncDraft() {
+    suppressDraftSave = true
+    defer { suppressDraftSave = false }
+    let saved = store.document(for: scopeKey)
+    if !saved.isIdentical(to: document) { document = saved }
+    let savedQuotes = store.quotes(for: scopeKey)
+    if savedQuotes != quotes { quotes = savedQuotes }
+    draftRevision = store.revision(for: scopeKey)
   }
 
   private func persistAnchor(_ anchor: ConversationReadingAnchor) {

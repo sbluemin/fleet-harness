@@ -59,6 +59,9 @@
 		A60000000000000000000001 /* CommodoreConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000001 /* CommodoreConversationView.swift */; };
 		A60000000000000000000002 /* CommodoreConversationViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000002 /* CommodoreConversationViewModel.swift */; };
 		A60000000000000000000003 /* ConversationComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000003 /* ConversationComposerView.swift */; };
+		A5FB00000000000000000000 /* ConversationComposerDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FB00000000000000000000 /* ConversationComposerDeck.swift */; };
+		A5FB00000000000000000001 /* ConversationHostContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FB00000000000000000001 /* ConversationHostContext.swift */; };
+		A5FB00000000000000000002 /* ConversationHistoryCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FB00000000000000000002 /* ConversationHistoryCards.swift */; };
 		A5FA00000000000000000001 /* ReferenceComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA00000000000000000001 /* ReferenceComposer.swift */; };
 		A5FA00000000000000000000 /* ComposerDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FA00000000000000000000 /* ComposerDocument.swift */; };
 		A60000000000000000000004 /* ConversationLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000004 /* ConversationLocalization.swift */; };
@@ -252,6 +255,9 @@
 		B60000000000000000000001 /* CommodoreConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreConversationView.swift; sourceTree = "<group>"; };
 		B60000000000000000000002 /* CommodoreConversationViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreConversationViewModel.swift; sourceTree = "<group>"; };
 		B60000000000000000000003 /* ConversationComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationComposerView.swift; sourceTree = "<group>"; };
+		B5FB00000000000000000000 /* ConversationComposerDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationComposerDeck.swift; sourceTree = "<group>"; };
+		B5FB00000000000000000001 /* ConversationHostContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationHostContext.swift; sourceTree = "<group>"; };
+		B5FB00000000000000000002 /* ConversationHistoryCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationHistoryCards.swift; sourceTree = "<group>"; };
 		B5FA00000000000000000001 /* ReferenceComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReferenceComposer.swift; sourceTree = "<group>"; };
 		B5FA00000000000000000000 /* ComposerDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerDocument.swift; sourceTree = "<group>"; };
 		B60000000000000000000004 /* ConversationLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationLocalization.swift; sourceTree = "<group>"; };
@@ -667,6 +673,9 @@
 				B60000000000000000000001 /* CommodoreConversationView.swift */,
 				B60000000000000000000002 /* CommodoreConversationViewModel.swift */,
 				B60000000000000000000003 /* ConversationComposerView.swift */,
+				B5FB00000000000000000000 /* ConversationComposerDeck.swift */,
+				B5FB00000000000000000001 /* ConversationHostContext.swift */,
+				B5FB00000000000000000002 /* ConversationHistoryCards.swift */,
 				B5FA00000000000000000001 /* ReferenceComposer.swift */,
 				B5FA00000000000000000000 /* ComposerDocument.swift */,
 				B60000000000000000000004 /* ConversationLocalization.swift */,
@@ -920,6 +929,9 @@
 				A60000000000000000000001 /* CommodoreConversationView.swift in Sources */,
 				A60000000000000000000002 /* CommodoreConversationViewModel.swift in Sources */,
 				A60000000000000000000003 /* ConversationComposerView.swift in Sources */,
+				A5FB00000000000000000000 /* ConversationComposerDeck.swift in Sources */,
+				A5FB00000000000000000001 /* ConversationHostContext.swift in Sources */,
+				A5FB00000000000000000002 /* ConversationHistoryCards.swift in Sources */,
 				A5FA00000000000000000001 /* ReferenceComposer.swift in Sources */,
 				A5FA00000000000000000000 /* ComposerDocument.swift in Sources */,
 				A60000000000000000000004 /* ConversationLocalization.swift in Sources */,

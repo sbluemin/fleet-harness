@@ -129,6 +129,91 @@ final class ConversationEventHubTests: XCTestCase {
     }
   }
 
+  private struct StubTransport: AttachmentTransport {
+    func uploadAttachment(data: Data, mimeType: String) async throws -> String { "image-\(data.count)" }
+    func discardAttachment(id: String) async throws {}
+    func fetchAttachmentPreview(_ target: AttachmentPreviewTarget) async throws -> AttachmentPreviewData { throw URLError(.badURL) }
+  }
+
+  func testWholeDraftSurvivesLeavingAndReceiptSettlesOnlyWhatItCarried() async throws {
+    let d = Driver(), box = Outbox(), store = ConversationMemoryStore()
+    let release = d.hub.acquireForeground(); defer { release() }
+    try await waitFor { d.callbacks.count == 1 }
+    d.callbacks[0](.opened)
+    let scope = ConversationScopeKey(consoleKey: "test", accountKey: "account", commodoreId: "a")
+    let attachments = store.attachments(for: scope, sessionKey: "login", transport: StubTransport())
+    let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+    var sent: (text: String, references: [ComposerReference], attachments: [String])?
+    func open() async throws -> CommodoreConversationViewModel {
+      let vm = CommodoreConversationViewModel(
+        scopeKey: scope, sessionKey: "login", commodoreName: "a", canSend: true, isActive: false,
+        transcript: { _, _ in Data(#"{"commodoreId":"a","entries":[],"clearedThrough":0,"hasMore":false}"#.utf8) },
+        sendMessage: { _, _ in throw URLError(.badURL) },
+        sendRichMessage: { @MainActor text, references, ids, id in
+          sent = (text, references, ids)
+          return try await box.send(text, id)
+        },
+        attachments: attachments, eventHub: d.hub,
+        access: ConversationAccess(valid: { true }, observeInvalidation: { _ in {} }), store: store)
+      vm.setActive(true)
+      try await waitFor { !vm.isInitialLoading }
+      return vm
+    }
+
+    let first = try await open()
+    var draft = ComposerDocument("@ 확인 부탁")
+    let peer = ComposerReference.peerObjective(id: "o1", commodoreId: "b")
+    _ = draft.insert(ComposerCandidate(id: peer.key, name: "점검", label: "점검", reference: peer),
+                     replacing: .init(range: NSRange(location: 0, length: 1), query: ""))
+    first.document = draft
+    first.addQuote(ConversationQuote(excerpt: "인용", sourceLabel: "a"))
+    store.setSelection(NSRange(location: 3, length: 2), for: scope)
+    attachments.addRawImages([(png, nil)])
+    try await waitFor { !attachments.uploadedIds.isEmpty }
+    first.setActive(false)
+
+    let second = try await open()
+    XCTAssertEqual(second.document, draft)
+    XCTAssertEqual(second.quotes.map(\.excerpt), ["인용"])
+    XCTAssertEqual(store.selection(for: scope), NSRange(location: 3, length: 2))
+    XCTAssertTrue(store.attachments(for: scope, sessionKey: "login", transport: StubTransport()) === attachments)
+    XCTAssertEqual(attachments.count, 1)
+
+    second.sendCurrentDraft()
+    try await waitFor { box.pending != nil }
+    XCTAssertEqual(sent?.text.filter { $0 == "\u{fffc}" }.count, 1)
+    XCTAssertEqual(sent?.references, [peer])
+    XCTAssertEqual(sent?.attachments, ["image-\(png.count)"])
+    second.addQuote(ConversationQuote(excerpt: "나중 인용", sourceLabel: "a"))
+    second.setActive(false)
+    box.finish(3)
+    try await waitFor { d.hub.outbox.pending(scope) == nil }
+    XCTAssertEqual(store.document(for: scope), ComposerDocument())
+    XCTAssertEqual(store.quotes(for: scope).map(\.excerpt), ["나중 인용"])
+    XCTAssertTrue(attachments.isEmpty)
+  }
+
+  /// The server refuses the whole message for one mark too many, so no draft may produce it.
+  func testReferencesNeverExceedWhatTheServerAccepts() {
+    var draft = ComposerDocument()
+    func append(_ reference: ComposerReference) {
+      let end = NSRange(location: draft.text.utf16.count, length: 0)
+      draft.replace(end, with: "\u{fffc}", chip: ComposerCandidate(reference, title: reference.key))
+    }
+    append(.objective("1")); append(.objective("1"))
+    append(.commodore("2")); append(.peerObjective(id: "3", commodoreId: "2")); append(.commodore("4"))
+    append(.plugin("p@m"))
+    draft.replace(NSRange(location: draft.text.utf16.count, length: 0), with: " 붙여넣은 \u{fffc}글")
+    XCTAssertFalse(draft.canInsert(.commodore("5")))
+    XCTAssertTrue(draft.canInsert(.plugin("q@m")))
+
+    let outgoing = draft.outgoing()
+    XCTAssertEqual(outgoing.references, [.objective("1"), .commodore("2"), .peerObjective(id: "3", commodoreId: "2"), .plugin("p@m")])
+    XCTAssertEqual(outgoing.text.filter { $0 == "\u{fffc}" }.count, outgoing.references.count)
+    XCTAssertTrue(outgoing.text.contains("@commodore:4"))
+    XCTAssertTrue(outgoing.text.hasSuffix("붙여넣은 글"))
+  }
+
   func testOpenUIReplyUsesOutboxButLeavesDraftAndQuotes() async throws {
     let d = Driver(), box = Outbox(), store = ConversationMemoryStore()
     let release = d.hub.acquireForeground(); defer { release() }
@@ -342,18 +427,24 @@ final class ConversationEventHubTests: XCTestCase {
       let old = box.ids[0]
       replacement.discardFailedOriginal(UUID())
       XCTAssertFalse(replacement.canSubmit)
-      replacement.discardFailedOriginal(old)
-      XCTAssertEqual(replacement.draftText, next)
-      XCTAssertTrue(replacement.canSubmit)
-      XCTAssertNil(replacement.failedOriginal)
-      XCTAssertEqual(box.ids.count, 1)
-      replacement.draftText = "new"
-      replacement.sendCurrentDraft()
+      if next.isEmpty {
+        // Nothing to send instead: the original stays until it is discarded on purpose.
+        replacement.discardFailedOriginalAndSend(old)
+        XCTAssertNotNil(replacement.failedOriginal)
+        replacement.discardFailedOriginal(old)
+        XCTAssertTrue(replacement.canSubmit)
+        XCTAssertNil(replacement.failedOriginal)
+        XCTAssertEqual(box.ids.count, 1)
+        replacement.draftText = "new"
+        replacement.sendCurrentDraft()
+      } else {
+        replacement.discardFailedOriginalAndSend(old)
+      }
       try await waitFor { box.pending != nil }
       XCTAssertNotEqual(box.ids.last, old)
       try echo(d, old)
       XCTAssertTrue(replacement.isSending)
-      XCTAssertEqual(replacement.draftText, "new")
+      XCTAssertEqual(box.texts.last, next.isEmpty ? "new" : next.trimmingCharacters(in: .whitespacesAndNewlines))
       box.finish(); try await waitFor { !replacement.isSending }
       XCTAssertNotNil(replacement.sendError)
       XCTAssertNil(replacement.failedOriginal)
@@ -1044,6 +1135,50 @@ final class ConversationObjectiveReferenceTests: XCTestCase {
 
   private func decodeEntry(_ json: String) throws -> ConversationTranscriptEntry {
     try JSONDecoder().decode(ConversationTranscriptEntry.self, from: Data(json.utf8))
+  }
+
+  /// Lines from the board or another agent join the log without disturbing its order.
+  func testExchangesQuestionsMediaAndConsultsJoinTheTimeline() throws {
+    let page = try JSONDecoder().decode(ConversationTranscriptPage.self, from: Data(#"""
+    {"commodoreId":"a","clearedThrough":0,"hasMore":false,"entries":[
+      {"seq":1,"at":1000,"kind":"session","event":"opened","reason":"fallback:model_off:Opus"},
+      {"seq":2,"at":2000,"kind":"sent","messageId":"m1","to":{"id":"b","alias":"나래"},"text":"확인","ok":false,"error":"commodore_unavailable","attachments":[{"id":"i1"}]},
+      {"seq":3,"at":3000,"kind":"received","messageId":"m2","from":{"id":"b","alias":"나래"},"text":"답","attachments":[{"id":"i2"}]},
+      {"seq":4,"at":4000,"kind":"read-media","id":"r1"},
+      {"seq":5,"at":5000,"kind":"read-media","id":"r2","recording":true},
+      {"seq":6,"at":6000,"kind":"ask","askId":"q1","reason":"범위","questions":[{"text":"넣을까요?","options":["예","아니요"],"multiSelect":false}]},
+      {"seq":7,"at":7000,"kind":"ask","askId":"q2","reason":"","questions":[]},
+      {"seq":8,"at":8000,"kind":"ask-answered","askId":"q1","answers":[{"question":"넣을까요?","selected":["예"],"text":"지금"}]},
+      {"seq":9,"at":9000,"kind":"message","text":"실패할 말"},
+      {"seq":10,"at":9100,"kind":"undelivered","seqs":[9]},
+      {"seq":11,"at":9200,"kind":"error","code":"agent_cli_unavailable"}]}
+    """#.utf8))
+    let consult = ConversationConsult(objectiveId: "o", objectiveTitle: "점검", id: "c", at: 3500, question: "기준은?",
+                                      repliedAt: 3600, reply: nil)
+    func rows(hasMore: Bool = false, clearedAt: Double? = nil) -> [ConversationItem] {
+      ConversationProjector.project(
+        entries: page.entries, strings: ConversationStrings(language: .ko), ownerId: "a",
+        context: .init(consults: [consult], askStates: ["q2": "open"], clearedAt: clearedAt), hasMore: hasMore
+      ).map(\.item)
+    }
+    let items = rows()
+    XCTAssertEqual(items.map(\.id), ["c1", "c2", "c3", "consult:o:c:ask", "consult:o:c:reply", "c4", "c6", "c7", "c9"])
+    guard case .relay(_, _, _, let sent) = items[1], case .relay(_, _, _, let received) = items[2],
+          case .media(_, _, _, let media) = items[5], case .question(_, _, _, let answered) = items[6],
+          case .question(_, _, _, let open) = items[7],
+          case .humanMessage(_, _, _, _, _, _, let state, _, _, _, _) = items[8] else { return XCTFail("\(items)") }
+    XCTAssertTrue(sent.failed)
+    XCTAssertEqual(sent.attachments, [.commodore(commodoreId: "b", messageId: "m1", attachmentId: "i1")])
+    XCTAssertEqual(received.attachments, [.commodore(commodoreId: "a", messageId: "m2", attachmentId: "i2")])
+    XCTAssertEqual(media.map(\.recording), [false, true])
+    XCTAssertEqual(answered.answers.first?.summary, "예, 지금")
+    XCTAssertEqual(answered.state, "answered")
+    XCTAssertEqual(open.state, "open")
+    XCTAssertEqual(state, .cliBlocked)
+    XCTAssertEqual(ConversationProjector.cliFailure(entries: page.entries), .missing)
+    XCTAssertNil(ConversationProjector.cliFailure(entries: Array(page.entries.dropLast(2))))
+    // A cleared conversation does not get old consultations back.
+    XCTAssertFalse(rows(clearedAt: 5000).contains { $0.id.hasPrefix("consult") })
   }
 
   func testLeadObjectiveAndMixedInlineReferencesPreserveKindOrderAndText() throws {

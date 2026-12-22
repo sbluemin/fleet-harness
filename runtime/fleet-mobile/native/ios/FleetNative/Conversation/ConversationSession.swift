@@ -8,8 +8,10 @@ extension ConsoleSessionHandle {
     return try await post(.transcript, body: JSONSerialization.data(withJSONObject: payload)).checkedBody()
   }
 
-  func sendMessage(commodoreId: String, text: String, attachmentIds: [String] = [], clientSendId: UUID) async throws -> Data {
+  func sendMessage(commodoreId: String, text: String, references: [ComposerReference] = [],
+                   attachmentIds: [String] = [], clientSendId: UUID) async throws -> Data {
     var bodyObject: [String: Any] = ["commodoreId": commodoreId, "text": text]
+    if !references.isEmpty { bodyObject["references"] = references.map(\.wire) }
     AttachmentPayload.applyingAttachmentIds(attachmentIds, to: &bodyObject)
     let payload = try JSONSerialization.data(withJSONObject: bodyObject)
     return try await post(.message, body: payload, clientSendId: clientSendId).checkedMessageBody()
@@ -211,18 +213,25 @@ struct CommodoreEnvelope: Decodable {
   }
 }
 
-struct ConversationSendRejected: Error {}
+struct ConversationSendRejected: Error {
+  /// A chip names something that was removed, renamed away or switched off.
+  var staleReference = false
+}
 
 extension ConsoleJSONResponse {
   // Only errors returned before transcriptAppend establish a definite rejection.
   // Neither arbitrary HTTP errors nor message text can establish non-delivery.
   func checkedMessageBody() throws -> Data {
     struct Rejection: Decodable { let error: String }
-    if (status == 400 || status == 409 || status == 413),
+    if [400, 404, 409, 413].contains(status),
        let reason = try? JSONDecoder().decode(Rejection.self, from: body).error {
       switch (status, reason) {
       case (400, "invalid_request"), (409, "commodore_disabled"), (409, "commodore_inactive"):
         throw ConversationSendRejected()
+      case (404, "unknown_commodore"), (409, "unknown_objective"), (409, "objective_owner_mismatch"),
+           (409, "commodore_unavailable"), (409, "self_target"), (409, "plugin_not_found"),
+           (409, "invalid_context_reference"):
+        throw ConversationSendRejected(staleReference: true)
       case (400, let code) where code.hasPrefix("attachment_"),
            (409, let code) where code.hasPrefix("attachment_"),
            (413, let code) where code.hasPrefix("attachment_"):

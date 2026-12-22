@@ -19,7 +19,9 @@ enum ConversationEvent: Sendable {
 
 typealias ConversationTranscriptFetcher = @Sendable (_ before: Int?, _ limit: Int) async throws -> Data
 typealias ConversationMessageSender = @Sendable (_ text: String, _ clientSendId: UUID) async throws -> Data
-typealias ConversationRichMessageSender = @Sendable (_ text: String, _ attachmentIds: [String], _ clientSendId: UUID) async throws -> Data
+typealias ConversationRichMessageSender = @Sendable (
+  _ text: String, _ references: [ComposerReference], _ attachmentIds: [String], _ clientSendId: UUID
+) async throws -> Data
 typealias ConversationTurnAction = @Sendable () async throws -> Data
 
 struct ConversationScopeKey: Hashable, Sendable {
@@ -70,14 +72,18 @@ struct ConversationWireRunStatus: Decodable, Equatable, Sendable {
   let reason: String?
   let nextWakeAt: Double?
   let failedMessage: ConversationWireFailedMessage?
+  /// What the running turn is doing now (`CommodoreRunStep`).
+  let step: String?
 
   init(
     phase: String,
     reason: String? = nil,
     nextWakeAt: Double? = nil,
-    failedMessage: ConversationWireFailedMessage? = nil
+    failedMessage: ConversationWireFailedMessage? = nil,
+    step: String? = nil
   ) {
     self.phase = phase
+    self.step = step
     self.reason = reason
     self.nextWakeAt = nextWakeAt
     self.failedMessage = failedMessage
@@ -92,6 +98,19 @@ struct ConversationWireStateSnapshot: Decodable, Equatable, Sendable {
 struct ConversationActionStateResponse: Decodable, Sendable {
   let state: ConversationWireStateSnapshot?
   let run: ConversationWireRunStatus?
+}
+
+/// Failures the conversation cannot recover from on its own (web `commodoreCliCause`).
+enum ConversationCliCause: Equatable, Sendable {
+  case missing, signedOut
+
+  init?(code: String?) {
+    switch code {
+    case "agent_cli_unavailable": self = .missing
+    case "agent_signed_out": self = .signedOut
+    default: return nil
+    }
+  }
 }
 
 struct ConversationWireEvent: Decodable, Sendable {
@@ -249,6 +268,7 @@ enum ConversationQuoteCodec {
 enum ConversationReferenceKind: Equatable, Sendable {
   case objective
   case commodore
+  case peerObjective
   case plugin
   case file
   case unknown(String)
@@ -257,6 +277,7 @@ enum ConversationReferenceKind: Equatable, Sendable {
     switch rawKind {
     case nil: self = .objective
     case "commodore": self = .commodore
+    case "peerObjective": self = .peerObjective
     case "plugin": self = .plugin
     case "file": self = .file
     case let other?: self = .unknown(other)
@@ -272,6 +293,16 @@ struct ConversationStructuredReference: Equatable, Sendable, Identifiable {
   let isLeadObjective: Bool
 
   var id: String { slotId }
+
+  var composerReference: ComposerReference? {
+    switch kind {
+    case .objective: return .objective(targetId)
+    case .commodore: return .commodore(targetId)
+    case .plugin: return .plugin(targetId)
+    case .peerObjective: return .peerObjective(id: targetId, commodoreId: "")
+    case .file, .unknown: return nil
+    }
+  }
 
   var openableObjectiveId: String? {
     guard kind == .objective,
@@ -367,6 +398,13 @@ struct ConversationTranscriptEntry: Decodable, Equatable, Sendable, Identifiable
   }
   let title: String?
   let alias: String?
+  let to: ConversationPeerRef?
+  let from: ConversationPeerRef?
+  let mediaId: String?
+  let recording: Bool?
+  let askId: String?
+  let questions: [ConversationAskQuestion]?
+  let answers: [ConversationAskAnswer]?
   let seqs: [Int]?
   let messageSeq: Int?
   let unrelayed: [ConversationPeerRef]?
@@ -377,6 +415,79 @@ struct ConversationTranscriptEntry: Decodable, Equatable, Sendable, Identifiable
   let report: ConversationReportBlock?
 
   var id: Int { seq }
+
+  private enum CodingKeys: String, CodingKey {
+    case seq, at, kind, text, outcome, error, detail, code, retryAt, reason, model, name
+    case ok, action, archived, deletedCount, title, alias, to, from, recording, askId, questions, answers
+    case seqs, messageSeq, unrelayed, messageId, objective, references, attachments, report
+    // `read-media` names its stored image `id`; the row identity stays `seq`.
+    case mediaId = "id"
+  }
+}
+
+struct ConversationAskQuestion: Decodable, Equatable, Sendable {
+  let text: String
+  let options: [String]
+  let multiSelect: Bool
+}
+
+struct ConversationAskAnswer: Decodable, Equatable, Sendable {
+  let question: String
+  let selected: [String]
+  let text: String
+
+  var summary: String {
+    (selected + [text.trimmingCharacters(in: .whitespacesAndNewlines)]).filter { !$0.isEmpty }.joined(separator: ", ")
+  }
+}
+
+/// A Commander's question to this Commodore. It lives on the board, not in the transcript.
+struct ConversationConsult: Equatable, Sendable {
+  let objectiveId: String
+  let objectiveTitle: String
+  let id: String
+  let at: Double
+  let question: String
+  let repliedAt: Double?
+  /// `nil` with `repliedAt` set means the Commodore closed it without advice.
+  let reply: String?
+}
+
+/// Facts the timeline shows but the transcript does not carry.
+struct ConversationTimelineContext: Equatable, Sendable {
+  var consults: [ConversationConsult] = []
+  /// Ask ID → `open`, `answered` or `withdrawn`.
+  var askStates: [String: String] = [:]
+  var clearedAt: Double? = nil
+}
+
+/// One line exchanged with another agent.
+struct ConversationRelay: Equatable, Sendable {
+  enum Peer: Equatable, Sendable {
+    case commodore(id: String, name: String)
+    case commander(objectiveId: String, title: String)
+  }
+
+  let peer: Peer
+  let incoming: Bool
+  let isConsult: Bool
+  let text: String
+  var failed = false
+  var attachments: [AttachmentPreviewTarget] = []
+}
+
+struct ConversationQuestionRecord: Equatable, Sendable {
+  let reason: String?
+  let objectiveId: String?
+  let objectiveTitle: String?
+  let questions: [ConversationAskQuestion]
+  let answers: [ConversationAskAnswer]
+  let state: String?
+}
+
+struct ConversationReadMedia: Equatable, Sendable {
+  let id: String
+  let recording: Bool
 }
 
 enum ConversationDeliveryState: Equatable, Sendable {
@@ -406,12 +517,18 @@ enum ConversationItem: Equatable, Sendable, Identifiable {
     isStreaming: Bool
   )
   case note(id: String, seq: Int, at: Double, text: String, isWarning: Bool)
+  case relay(id: String, seq: Int, at: Double, relay: ConversationRelay)
+  case question(id: String, seq: Int, at: Double, record: ConversationQuestionRecord)
+  case media(id: String, seq: Int, at: Double, items: [ConversationReadMedia])
 
   var id: String {
     switch self {
     case .humanMessage(let id, _, _, _, _, _, _, _, _, _, _),
          .commodoreMessage(let id, _, _, _, _, _),
-         .note(let id, _, _, _, _):
+         .note(let id, _, _, _, _),
+         .relay(let id, _, _, _),
+         .question(let id, _, _, _),
+         .media(let id, _, _, _):
       return id
     }
   }
@@ -420,7 +537,10 @@ enum ConversationItem: Equatable, Sendable, Identifiable {
     switch self {
     case .humanMessage(_, let seq, _, _, _, _, _, _, _, _, _),
          .commodoreMessage(_, let seq, _, _, _, _),
-         .note(_, let seq, _, _, _):
+         .note(_, let seq, _, _, _),
+         .relay(_, let seq, _, _),
+         .question(_, let seq, _, _),
+         .media(_, let seq, _, _):
       return seq
     }
   }
@@ -429,7 +549,10 @@ enum ConversationItem: Equatable, Sendable, Identifiable {
     switch self {
     case .humanMessage(_, _, let at, _, _, _, _, _, _, _, _),
          .commodoreMessage(_, _, let at, _, _, _),
-         .note(_, _, let at, _, _):
+         .note(_, _, let at, _, _),
+         .relay(_, _, let at, _),
+         .question(_, _, let at, _),
+         .media(_, _, let at, _):
       return at
     }
   }
@@ -451,10 +574,6 @@ struct ConversationTimelineRow: Equatable, Sendable, Identifiable {
 enum ConversationProjector {
   private static let timeGapMs: Double = 5 * 60 * 1000
   private static let referenceMark = "\u{FFFC}"
-  private static let cliErrorCodes: Set<String> = [
-    "cli_missing", "claude_cli_missing", "agy_cli_missing", "cli_signed_out", "claude_signed_out",
-  ]
-
   static func isValidObjectiveId(_ id: String) -> Bool {
     id.utf8.count == 36 && UUID(uuidString: id) != nil
   }
@@ -470,10 +589,25 @@ enum ConversationProjector {
     return false
   }
 
+  /// The cause of the latest event, if that event is a CLI failure. Anything newer retires it.
+  static func cliFailure(entries: [ConversationTranscriptEntry]) -> ConversationCliCause? {
+    for entry in entries.reversed() {
+      switch entry.kind {
+      case "error": return ConversationCliCause(code: entry.code)
+      case "result", "wake", "message", "text", "tool", "session", "ask", "ask-answered", "skipped", "compacted": return nil
+      default: continue
+      }
+    }
+    return nil
+  }
+
   static func project(
     entries: [ConversationTranscriptEntry],
     live: [ConversationLiveEvent] = [],
     strings: ConversationStrings,
+    ownerId: String = "",
+    context: ConversationTimelineContext = .init(),
+    hasMore: Bool = false,
     now: Date = Date()
   ) -> [ConversationTimelineRow] {
     var undeliveredMap: [Int: Bool] = [:]
@@ -518,6 +652,10 @@ enum ConversationProjector {
     var items: [ConversationItem] = []
     var pendingFailureDetail: String? = nil
     var pendingArchives: [ConversationTranscriptEntry] = []
+    let answered = Dictionary(entries.compactMap { entry in
+      entry.kind == "ask-answered" ? entry.askId.map { ($0, entry.answers ?? []) } : nil
+    }, uniquingKeysWith: { _, last in last })
+    let asked = Set(entries.compactMap { $0.kind == "ask" ? $0.askId : nil })
 
     for (index, entry) in entries.enumerated() {
       // Don't infer an association across a missing turn boundary during backfill.
@@ -602,7 +740,8 @@ enum ConversationProjector {
         let detail = pendingFailureDetail ?? entry.detail
         pendingFailureDetail = nil
         let code = entry.code ?? "error"
-        guard !cliErrorCodes.contains(code) else { continue }
+        // The CLI card above the composer explains these and offers the way out.
+        guard ConversationCliCause(code: code) == nil else { continue }
         let summary = strings.failureSummary(code: code, detail: detail)
         let text = entry.retryAt.map { strings.errorRetryNote(code: summary, time: strings.clockTime(ms: $0)) }
           ?? strings.errorNote(code: summary)
@@ -612,10 +751,63 @@ enum ConversationProjector {
         let reason = strings.failureSummary(code: entry.code, detail: entry.detail)
         items.append(.note(id: "c\(entry.seq)", seq: entry.seq, at: entry.at, text: strings.skippedNote(reason: reason), isWarning: true))
 
+      case "sent", "received":
+        let incoming = entry.kind == "received"
+        guard let peer = incoming ? entry.from : entry.to else { continue }
+        // The copy of an attachment is kept only by the recipient.
+        let keeper = incoming ? ownerId : peer.id
+        items.append(.relay(id: "c\(entry.seq)", seq: entry.seq, at: entry.at, relay: ConversationRelay(
+          peer: .commodore(id: peer.id, name: peer.alias),
+          incoming: incoming,
+          isConsult: false,
+          text: entry.text ?? "",
+          failed: !incoming && entry.error != nil,
+          attachments: entry.messageId.map { messageId in
+            (entry.attachments ?? []).map { .commodore(commodoreId: keeper, messageId: messageId, attachmentId: $0.id) }
+          } ?? []
+        )))
+
+      case "read-media":
+        guard let mediaId = entry.mediaId else { continue }
+        let media = ConversationReadMedia(id: mediaId, recording: entry.recording == true)
+        if case .media(let id, let seq, let at, let shown)? = items.last {
+          items[items.count - 1] = .media(id: id, seq: seq, at: at, items: shown + [media])
+        } else {
+          items.append(.media(id: "c\(entry.seq)", seq: entry.seq, at: entry.at, items: [media]))
+        }
+
+      case "ask":
+        let reply = entry.askId.flatMap { answered[$0] }
+        items.append(.question(id: "c\(entry.seq)", seq: entry.seq, at: entry.at, record: ConversationQuestionRecord(
+          reason: entry.reason,
+          objectiveId: entry.objective?.id,
+          objectiveTitle: entry.objective?.title,
+          questions: entry.questions ?? [],
+          answers: reply ?? [],
+          state: reply != nil ? "answered" : entry.askId.flatMap { context.askStates[$0] }
+        )))
+
+      case "ask-answered":
+        // Normally shown on the question itself. Alone only while the question is on an older page.
+        guard let askId = entry.askId, !asked.contains(askId) else { continue }
+        items.append(.question(id: "c\(entry.seq)", seq: entry.seq, at: entry.at, record: ConversationQuestionRecord(
+          reason: nil, objectiveId: nil, objectiveTitle: nil, questions: [],
+          answers: entry.answers ?? [], state: "answered"
+        )))
+
+      case "session":
+        if let note = strings.modelFallback(reason: entry.reason) {
+          items.append(.note(id: "c\(entry.seq)", seq: entry.seq, at: entry.at, text: note, isWarning: false))
+        }
+
       default:
         break
       }
     }
+
+    // Consultations follow the loaded page: an older one waits until its part of the log is loaded.
+    let floor = max(context.clearedAt ?? 0, hasMore ? (entries.first?.at ?? .infinity) - 1 : 0)
+    items = merging(context.consults, after: floor, into: items)
 
     let baseSeq = entries.last?.seq ?? 0
     let nowMs = now.timeIntervalSince1970 * 1000.0
@@ -651,6 +843,36 @@ enum ConversationProjector {
     }
   }
 
+  private static func merging(
+    _ consults: [ConversationConsult], after floor: Double, into items: [ConversationItem]
+  ) -> [ConversationItem] {
+    var lines: [(at: Double, id: String, relay: ConversationRelay)] = []
+    for consult in consults {
+      let peer = ConversationRelay.Peer.commander(objectiveId: consult.objectiveId, title: consult.objectiveTitle)
+      let id = "consult:\(consult.objectiveId):\(consult.id)"
+      if consult.at > floor {
+        lines.append((consult.at, id + ":ask", ConversationRelay(
+          peer: peer, incoming: true, isConsult: true, text: consult.question)))
+      }
+      if let at = consult.repliedAt, at > floor {
+        lines.append((at, id + ":reply", ConversationRelay(
+          peer: peer, incoming: false, isConsult: true, text: consult.reply ?? "")))
+      }
+    }
+    guard !lines.isEmpty else { return items }
+    var pending = lines.sorted { $0.at < $1.at }[...]
+    var merged: [ConversationItem] = []
+    for item in items {
+      while let next = pending.first, next.at < item.at {
+        merged.append(.relay(id: next.id, seq: merged.last?.seq ?? item.seq, at: next.at, relay: next.relay))
+        pending.removeFirst()
+      }
+      merged.append(item)
+    }
+    for next in pending { merged.append(.relay(id: next.id, seq: merged.last?.seq ?? 0, at: next.at, relay: next.relay)) }
+    return merged
+  }
+
   private static func cliBlockedMessageSeqs(_ entries: [ConversationTranscriptEntry]) -> Set<Int> {
     var blocked: Set<Int> = []
     for (at, entry) in entries.enumerated() {
@@ -662,7 +884,7 @@ enum ConversationProjector {
       for next in (at + 1)..<entries.count {
         let candidate = entries[next]
         if candidate.kind == "error" {
-          if let code = candidate.code, cliErrorCodes.contains(code) {
+          if ConversationCliCause(code: candidate.code) != nil {
             for seq in seqs { blocked.insert(seq) }
           }
           break

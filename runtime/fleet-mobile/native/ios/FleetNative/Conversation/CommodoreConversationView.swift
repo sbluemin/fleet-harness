@@ -248,6 +248,8 @@ struct CommodoreConversationView: View {
   var ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil
   /// Optional metadata resolver for `objective:<id>` link destination previews.
   var resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)? = nil
+  /// Every owner's board, read when `@` lists objectives.
+  var objectivesByOwner: (@MainActor () -> [String: [ObjectiveItem]])? = nil
 
   var body: some View {
     if session.isValid && session.activeConsoleId == consoleId {
@@ -263,7 +265,8 @@ struct CommodoreConversationView: View {
         focusedAskId: focusedAskId,
         ownerRequest: ownerRequest,
         ownerObjectiveIds: ownerObjectiveIds,
-        resolveObjective: resolveObjective
+        resolveObjective: resolveObjective,
+        objectivesByOwner: objectivesByOwner
       )
       .id([consoleId, session.accountKey, commodoreId, session.sessionKey])
     }
@@ -283,6 +286,8 @@ private struct ConversationBody: View {
   let ownerRequest: Binding<OwnerConversationRequest?>
   let ownerObjectiveIds: (@MainActor () -> Set<String>)?
   let resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)?
+  let objectivesByOwner: (@MainActor () -> [String: [ObjectiveItem]])?
+  @Environment(\.commodoreDetailAvatarBook) private var loadedAvatarBook
   @Environment(\.locale) private var locale
   @State private var chatFile: ChatFileSelection?
   @Environment(\.chatFiles) private var chatFiles
@@ -292,6 +297,9 @@ private struct ConversationBody: View {
 
   @StateObject private var viewModel: CommodoreConversationViewModel
   @StateObject private var attachmentStore: AttachmentComposerStore
+  @StateObject private var host: ConversationHostContext
+  // Held without observing it: only the composer and the jump button follow the caret.
+  @State private var editor: ReferenceEditorState
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.conversationActivation) private var activation
   @Environment(\.colorScheme) private var colorScheme
@@ -321,7 +329,8 @@ private struct ConversationBody: View {
     focusedAskId: String? = nil,
     ownerRequest: Binding<OwnerConversationRequest?> = .constant(nil),
     ownerObjectiveIds: (@MainActor () -> Set<String>)? = nil,
-    resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)? = nil
+    resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)? = nil,
+    objectivesByOwner: (@MainActor () -> [String: [ObjectiveItem]])? = nil
   ) {
     self.session = session
     self.consoleId = consoleId
@@ -335,32 +344,37 @@ private struct ConversationBody: View {
     self.ownerRequest = ownerRequest
     self.ownerObjectiveIds = ownerObjectiveIds
     self.resolveObjective = resolveObjective
+    self.objectivesByOwner = objectivesByOwner
     _attentionItems = State(initialValue: attentionStore?.items ?? [])
     _attentionAccess = State(initialValue: attentionStore?.access)
     let scope = ConversationScopeKey(consoleKey: session.activeConsoleId, accountKey: session.accountKey,
                                     commodoreId: commodoreId)
-    let attachments = AttachmentComposerStore(
-      limits: .default,
-      transport: session,
-      strings: AttachmentStrings()
-    )
+    let drafts = ConversationMemoryStore.shared
+    let attachments = drafts.attachments(for: scope, sessionKey: session.sessionKey, transport: session)
+    _host = StateObject(wrappedValue: ConversationHostContext(session: session, commodoreId: commodoreId))
+    _editor = State(wrappedValue: {
+      let editor = ReferenceEditorState()
+      editor.allowsCommands = true
+      editor.selection = drafts.selection(for: scope)
+      editor.onSelectionChange = { drafts.setSelection($0, for: scope) }
+      return editor
+    }())
     _attachmentStore = StateObject(wrappedValue: attachments)
     _viewModel = StateObject(wrappedValue: CommodoreConversationViewModel(
       scopeKey: scope, sessionKey: session.sessionKey, commodoreName: commodoreName,
       canSend: session.accessGrade == .full, isActive: false,
       transcript: { try await session.transcript(commodoreId: commodoreId, before: $0, limit: $1) },
       sendMessage: { try await session.sendMessage(commodoreId: commodoreId, text: $0, clientSendId: $1) },
-      sendRichMessage: { text, attachmentIds, clientSendId in
+      sendRichMessage: { text, references, attachmentIds, clientSendId in
         try await session.sendMessage(
           commodoreId: commodoreId,
           text: text,
+          references: references,
           attachmentIds: attachmentIds,
           clientSendId: clientSendId
         )
       },
-      prepareAttachments: { try await attachments.prepareAttachmentIdsForSend() },
-      onAttachmentsSent: { attachments.clearAfterSend() },
-      onAttachmentsDiscarded: { attachments.discardAll() },
+      attachments: attachments,
       stopTurn: { try await session.stopCommodoreTurn(commodoreId: commodoreId) },
       retryTurn: { try await session.retryCommodore(commodoreId: commodoreId) },
       retryNewSession: { try await session.retryCommodoreNewSession(commodoreId: commodoreId) },
@@ -409,11 +423,24 @@ private struct ConversationBody: View {
         }
       },
       resolveObjective: resolveObj.map { resolver in { id in resolver(id) } },
+      resolveCommodore: { [roster, avatarBook] id in
+        guard let owner = roster.first(where: { $0.commodoreId == id }) else { return nil }
+        return OpenUICommodorePreview(
+          title: owner.displayName, subtitle: owner.theaters.map(\.label).joined(separator: " · "),
+          avatar: ObjectiveAvatarResolver.commodoreInput(for: owner, book: avatarBook, size: 32))
+      },
       imageLoader: imageLoader,
       openFile: showHistory && canSend && chatFiles?.session === session
         ? chatFiles?.opener(for: vm.scopeKey.commodoreId, members: { [vm.scopeKey.commodoreId] }, selection: $chatFile)
         : nil
     )
+  }
+
+  private var avatarBook: [String: MongleLook] { loadedAvatarBook ?? [:] }
+  private var roster: [CommodoreSummary] { chatFiles?.session === session ? chatFiles?.roster ?? [] : [] }
+  private var referenceCatalog: ConversationReferenceCatalog {
+    ConversationReferenceCatalog(ownerId: viewModel.scopeKey.commodoreId, roster: roster,
+                                 objectives: objectivesByOwner?() ?? [:])
   }
 
   private var openObjectiveAction: (@MainActor (String) -> Void)? {
@@ -534,8 +561,10 @@ private struct ConversationBody: View {
                       commodoreName: viewModel.commodoreName,
                       attachmentTransport: session,
                       attachmentStrings: attachmentStrings,
+                      avatarBook: avatarBook,
                       isRecentlySent: viewModel.recentlySentSeq == row.seq && row.item.isHumanBubble,
                       onOpenObjective: openObjectiveAction,
+                      onOpenCommodore: openCommodoreAction,
                       onQuote: viewModel.canSend ? { quote in viewModel.addQuote(quote) } : nil,
                       openUIPorts: openUIPorts
                     )
@@ -622,14 +651,13 @@ private struct ConversationBody: View {
         }
 
         if showHistory && !viewModel.isFollowingBottom && !viewModel.rows.isEmpty {
-          jumpToBottomButton
+          DeckHidden(editor: editor) { jumpToBottomButton }
             .padding(.trailing, 16)
             .padding(.bottom, 12)
             .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
         }
       }
-      .background(canvasBackground.ignoresSafeArea())
-      .mobileHomeFloatingDock(veil: canvasBackground) {
+      .safeAreaInset(edge: .bottom, spacing: 0) {
         VStack(spacing: 0) {
           if showHistory, let actionError = viewModel.turnActionError {
             HStack(spacing: 8) {
@@ -675,38 +703,34 @@ private struct ConversationBody: View {
             .padding(.bottom, 2)
           }
 
+          if showHistory { cliCard }
+
           if showHistory && viewModel.isTurning {
-            HStack(spacing: 8) {
-              ConversationWorkingCapsule(
-                label: viewModel.strings.workingLabel(name: viewModel.commodoreName),
-                canStop: viewModel.canSend,
-                isStopping: viewModel.isStoppingTurn,
-                strings: viewModel.strings,
-                onStop: { viewModel.stopTurn() }
-              )
-              Spacer(minLength: 0)
+            DeckHidden(editor: editor) {
+              VStack(spacing: 6) {
+                if let followUp = viewModel.followUp {
+                  ConversationFollowUpBubble(followUp: followUp, accent: accent, strings: viewModel.strings) {
+                    if let id = followUp.rowId { viewModel.reveal(rowId: id) }
+                  }
+                }
+                ConversationWorkingCapsule(
+                  name: viewModel.commodoreName, step: viewModel.strings.stepLabel(viewModel.runStatus?.step),
+                  strings: viewModel.strings
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              .frame(maxWidth: columnMaxWidth)
+              .padding(.horizontal, 16)
+              .padding(.top, 6)
+              .padding(.bottom, 2)
             }
-            .frame(maxWidth: columnMaxWidth)
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
           }
 
           ConversationComposerView(
-            text: $viewModel.draftText,
-            canSend: viewModel.canSend,
-            isSending: viewModel.isSending,
-            accent: accent,
-            placeholder: viewModel.strings.composerPlaceholder,
-            accessibilityLabel: viewModel.strings.composerAccessibilityLabel,
-            sendLabel: viewModel.strings.sendButtonLabel,
-            readOnlyHint: viewModel.strings.composerReadOnlyHint,
-            sendError: showHistory ? viewModel.sendError : nil,
-            canSubmit: viewModel.canSubmit,
-            failedOriginal: showHistory ? viewModel.failedOriginal : nil,
-            strings: viewModel.strings,
-            retryPrompt: showHistory ? viewModel.retryPrompt : nil,
+            viewModel: viewModel, host: host, attachments: attachmentStore, editor: editor,
+            accent: accent, showHistory: showHistory, catalog: referenceCatalog, avatarBook: avatarBook,
+            attachmentStrings: attachmentStrings,
             onRetryChoice: { prompt, accepted in
               if accepted && showHistory && canSend && session.isValid && session.accessGrade == .full
                   && viewModel.sessionKey == session.sessionKey && viewModel.scopeKey.accountKey == session.accountKey
@@ -715,21 +739,20 @@ private struct ConversationBody: View {
               } else {
                 viewModel.cancelRetry(prompt)
               }
-            },
-            onDiscard: { id in
-              guard showHistory else { return }
-              viewModel.discardFailedOriginal(id)
-            },
-            onSend: { viewModel.sendCurrentDraft(overrideText: $0) },
-            quotes: showHistory ? viewModel.quotes : [],
-            onRemoveQuote: { viewModel.removeQuote(id: $0) },
-            attachmentStore: viewModel.canSend ? attachmentStore : nil,
-            attachmentStrings: attachmentStrings
+            }
           )
           .frame(maxWidth: columnMaxWidth)
           .frame(maxWidth: .infinity)
         }
+        .background {
+          // Finish the fade above the translucent composer, not inside it.
+          MobileHomeBottomVeil(color: canvasBackground)
+            .padding(.top, -MobileHomeBottomVeil.fadeHeight)
+        }
       }
+      // Rows may not show between the composer and the keyboard, nor around the title floating above them.
+      .mask { ConversationViewportMask() }
+      .background(canvasBackground.ignoresSafeArea())
       .alert(
         viewModel.strings.clearHistoryConfirmTitle,
         isPresented: $viewModel.isConfirmingClearHistory
@@ -755,6 +778,11 @@ private struct ConversationBody: View {
       }
     }
     .modifier(ChatFilePresentation(selection: $chatFile, members: [viewModel.scopeKey.commodoreId]))
+    .onChange(of: host.timeline, initial: true) { _, context in viewModel.applyTimelineContext(context) }
+    .onChange(of: host.view?.run) { _, run in
+      if let run { viewModel.seedRunStatus(phase: run.phase, step: run.step) }
+    }
+    .onChange(of: viewModel.composerFocus) { _, _ in editor.focusAtEnd() }
     .onAppear {
       isVisible = true
       if let attentionStore {
@@ -772,14 +800,14 @@ private struct ConversationBody: View {
     .onDisappear {
       isVisible = false
       viewModel.setActive(false)
+      host.setActive(false)
     }
     .onChange(of: hostSignature) { _, _ in syncHostState() }
     .onChange(of: ownerRequest.wrappedValue, initial: true) { _, request in
       guard let request else { return }
       if let incoming = request.draft?.trimmingCharacters(in: .whitespacesAndNewlines),
          !incoming.isEmpty, viewModel.canSend {
-        let existing = viewModel.draftText
-        viewModel.draftText = existing.isEmpty ? incoming : "\(existing)\n\(incoming)"
+        viewModel.fillDraft(incoming, preservingExisting: true)
       }
       if let objectiveId = request.objectiveId,
          ConversationProjector.isValidObjectiveId(objectiveId),
@@ -822,6 +850,30 @@ private struct ConversationBody: View {
       window: activation,
       language: resolvedLanguage
     )
+    host.setActive(effectiveActive)
+  }
+
+  /// One card explains a CLI the Commodore cannot run on, before or after a message failed for it.
+  @ViewBuilder
+  private var cliCard: some View {
+    let failure = viewModel.cliFailure.map { ConversationCliProblem(cause: $0, model: host.model) }
+    if let problem = failure ?? host.cliProblem {
+      ConversationCliCard(
+        problem: problem, failed: failure != nil, isChecking: host.isCheckingCli,
+        isRetrying: viewModel.isRetryingTurn, strings: viewModel.strings,
+        recheck: host.cliProblem == nil ? nil : { host.recheckCli() },
+        resend: failure == nil ? nil : { viewModel.retryTurnNow() }
+      )
+      .frame(maxWidth: columnMaxWidth)
+      .padding(.horizontal, 16)
+      .padding(.top, 6)
+      .padding(.bottom, 2)
+    }
+  }
+
+  private var openCommodoreAction: (@MainActor (String) -> Void)? {
+    guard showHistory, canSend, let opener = commodoreOpener else { return nil }
+    return { id in if opener.canOpen(id) { opener.open(id) } }
   }
 
   private func handleScroll(_ visibleRowFrames: [String: CGRect], proxy: ScrollViewProxy) {
@@ -989,8 +1041,10 @@ private struct ConversationRowView: View {
   let commodoreName: String
   let attachmentTransport: (any AttachmentTransport)?
   let attachmentStrings: AttachmentStrings
+  let avatarBook: [String: MongleLook]
   let isRecentlySent: Bool
   let onOpenObjective: (@MainActor (String) -> Void)?
+  let onOpenCommodore: (@MainActor (String) -> Void)?
   let onQuote: ((ConversationQuote) -> Void)?
   var openUIPorts = OpenUIPorts()
 
@@ -1013,9 +1067,7 @@ private struct ConversationRowView: View {
       case .humanMessage(_, _, let at, let text, let quotes, let references, let state, let note, let messageId, let attachmentsList, let attachments):
         let lead = references.first(where: \.isLeadObjective)
         let leadTitle = lead?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let inlineOpenable = references.filter { !$0.isLeadObjective && $0.openableObjectiveId != nil }
-        let hasInteractiveObjectives = onOpenObjective != nil
-          && (lead?.openableObjectiveId != nil || !inlineOpenable.isEmpty)
+        let hasInteractiveObjectives = onOpenObjective != nil && lead?.openableObjectiveId != nil
         let previewTargets: [AttachmentPreviewTarget] = {
           guard let messageId, !messageId.isEmpty, !attachmentsList.isEmpty else { return [] }
           return attachmentsList.map {
@@ -1084,32 +1136,7 @@ private struct ConversationRowView: View {
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 }
               }
-              if !text.isEmpty {
-                Text(verbatim: text).font(.system(size: scaledMessageSize)).lineSpacing(scaledMessageSize * 0.25)
-                  .foregroundStyle(accent.ink).textSelection(.enabled)
-              }
-              if let open = onOpenObjective, !inlineOpenable.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                  ForEach(inlineOpenable) { ref in
-                    if let objId = ref.openableObjectiveId {
-                      Button { open(objId) } label: {
-                        HStack(spacing: 4) {
-                          Text(verbatim: "@\(ref.title)")
-                            .fleetFont(.caption1, weight: .semibold)
-                            .underline()
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                          Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .accessibilityHidden(true)
-                        }
-                        .foregroundStyle(accent.ink)
-                      }
-                      .buttonStyle(.plain)
-                      .accessibilityIdentifier("conversationObjectiveRef:\(objId)")
-                    }
-                  }
-                }
-              }
+              if !text.isEmpty { personText(text, references: references) }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -1145,6 +1172,11 @@ private struct ConversationRowView: View {
         }
         .accessibilityElement(children: hasInteractiveObjectives ? .contain : .combine)
         .accessibilityLabel("\(strings.youName), \(strings.clockTime(ms: at)), \(text)")
+        .accessibilityActions {
+          ForEach(references.filter { !$0.isLeadObjective && canOpen($0) }) { reference in
+            Button("\(strings.openLabel) \(reference.title)") { open(reference) }
+          }
+        }
 
       case .commodoreMessage(_, _, let at, let text, let report, let isStreaming):
         let objectives = report?.objectives.filter { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? []
@@ -1234,6 +1266,19 @@ private struct ConversationRowView: View {
           .padding(.horizontal, 12)
           .padding(.vertical, 4)
           .frame(maxWidth: .infinity, alignment: .center)
+
+      case .relay(_, _, let at, let relay):
+        ConversationRelayCard(relay: relay, time: strings.clockTime(ms: at), avatarBook: avatarBook, strings: strings,
+                              transport: attachmentTransport, attachmentStrings: attachmentStrings,
+                              onOpenCommodore: onOpenCommodore, onOpenObjective: onOpenObjective)
+
+      case .question(_, _, let at, let record):
+        ConversationQuestionCard(record: record, time: strings.clockTime(ms: at), strings: strings,
+                                 onOpenObjective: onOpenObjective)
+
+      case .media(_, _, _, let items):
+        ConversationMediaCard(commodoreId: commodoreId, items: items, strings: strings, transport: attachmentTransport,
+                              attachmentStrings: attachmentStrings)
       }
     }
     .onChange(of: isRecentlySent, initial: true) { _, sent in
@@ -1243,6 +1288,43 @@ private struct ConversationRowView: View {
         withAnimation(anim) { arrived = true }
       }
     }
+  }
+
+  @ViewBuilder
+  private func personText(_ text: String, references: [ConversationStructuredReference]) -> some View {
+    let candidates = references.filter { !$0.isLeadObjective }.map { reference in
+      ComposerCandidate(id: reference.slotId, name: reference.title, label: reference.title,
+                        reference: reference.composerReference)
+    }
+    let document = ComposerDocument.message(text, ordered: candidates)
+    if document.chips.isEmpty {
+      Text(verbatim: text).font(.system(size: scaledMessageSize)).lineSpacing(scaledMessageSize * 0.25)
+        .foregroundStyle(accent.ink).textSelection(.enabled)
+    } else {
+      ReferenceTextView(
+        document: .constant(document), candidates: candidates,
+        avatar: { slot in
+          AnyView(ConversationReferenceMark(reference: candidates.first { $0.id == slot }?.reference,
+                                            avatarBook: avatarBook, size: 16))
+        },
+        fontSize: scaledMessageSize, foreground: UIColor(accent.ink),
+        onOpen: { chip in if let reference = references.first(where: { $0.slotId == chip.id }) { open(reference) } }
+      )
+    }
+  }
+
+  private func canOpen(_ reference: ConversationStructuredReference) -> Bool {
+    switch reference.kind {
+    case .objective: return onOpenObjective != nil && reference.openableObjectiveId != nil
+    case .commodore: return onOpenCommodore != nil
+    default: return false
+    }
+  }
+
+  private func open(_ reference: ConversationStructuredReference) {
+    guard canOpen(reference) else { return }
+    if reference.kind == .commodore { onOpenCommodore?(reference.targetId) }
+    else if let id = reference.openableObjectiveId { onOpenObjective?(id) }
   }
 
   private func reportLine(_ goal: ConversationReportObjective) -> AttributedString {
@@ -1342,12 +1424,11 @@ private struct ConversationRetryBandView: View {
   }
 }
 
+/// What the running turn is doing. Stopping it is the composer's button.
 private struct ConversationWorkingCapsule: View {
-  let label: String
-  let canStop: Bool
-  let isStopping: Bool
+  let name: String
+  let step: String?
   let strings: ConversationStrings
-  let onStop: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var pulse: Bool = false
 
@@ -1366,34 +1447,41 @@ private struct ConversationWorkingCapsule: View {
         }
       }
       .accessibilityHidden(true)
-      Text(label).fleetFont(.caption1, weight: .medium).foregroundStyle(FleetPalette.secondary)
-      if canStop {
-        Button(action: onStop) {
-          HStack(spacing: 4) {
-            if isStopping {
-              ProgressView().controlSize(.mini)
-            } else {
-              Image(systemName: "stop.fill")
-                .font(.system(size: 9, weight: .semibold))
-            }
-            Text(isStopping ? strings.stoppingTurnLabel : strings.stopTurnLabel)
-              .fleetFont(.caption2, weight: .semibold)
-          }
-          .foregroundStyle(FleetPalette.coral)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-          .background(FleetPalette.coral.opacity(0.12), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(isStopping)
-        .accessibilityIdentifier("conversationStopTurnButton")
+      if let step {
+        Text(name).lineLimit(1)
+        Text(step).foregroundStyle(FleetPalette.text).lineLimit(1).layoutPriority(1)
+      } else {
+        Text(strings.workingLabel(name: name)).lineLimit(1)
       }
     }
+    .fleetFont(.caption1, weight: .medium)
+    .foregroundStyle(FleetPalette.secondary)
     .padding(.horizontal, 12)
     .padding(.vertical, 5)
     .background(.ultraThinMaterial, in: Capsule())
     .onAppear { pulse = true }
+    .accessibilityElement(children: .combine)
     .accessibilityIdentifier("conversationWorkingCapsule")
+  }
+}
+
+/// Hides what would sit on top of, or crowd out, an open `@` or `/` deck.
+private struct DeckHidden<Content: View>: View {
+  @ObservedObject var editor: ReferenceEditorState
+  @ViewBuilder let content: () -> Content
+
+  var body: some View { if editor.token == nil { content() } }
+}
+
+/// The visible band of the history: from below the floating title down to the keyboard, with a
+/// short fade so a bubble does not end in a hard line under the title.
+private struct ConversationViewportMask: View {
+  var body: some View {
+    VStack(spacing: 0) {
+      LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
+      Rectangle()
+    }
+    .ignoresSafeArea(.container, edges: .bottom)
   }
 }
 

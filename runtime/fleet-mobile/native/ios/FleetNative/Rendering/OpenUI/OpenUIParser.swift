@@ -1210,6 +1210,13 @@ struct OpenUILabels: Equatable, Sendable {
 
 /// 화면 담당이 연결하는 포트. 내부 대상(`commodore:`·`objective:`·`mission:` 원문)만 canOpen/open으로 받는다.
 /// 정식 HTTPS 링크는 렌더러가 직접 판정해 외부로 연다.
+/// 사령관 카드가 보여 줄 이름·소속·몽글(호출부가 자기 명부에서 찾는다).
+struct OpenUICommodorePreview {
+  let title: String
+  let subtitle: String
+  let avatar: MongleAvatarInput
+}
+
 struct OpenUIPorts {
   var send: ((String) -> Void)?
   var draft: ((String) -> Void)?
@@ -1217,6 +1224,7 @@ struct OpenUIPorts {
   var open: (String) -> Void
   /// 선택적 목표 미리보기 해석기(목표 UUID -> 제목·부제·배지).
   var resolveObjective: ((String) -> ObjectiveLinkPreview?)?
+  var resolveCommodore: ((String) -> OpenUICommodorePreview?)?
   /// 페어링된 콘솔 출처 이미지 로더(외부 제3자 호스트에는 사용하지 않는다).
   var imageLoader: MarkdownImageLoader?
   var openFile: ((MarkdownFileRef) -> Void)?
@@ -1227,6 +1235,7 @@ struct OpenUIPorts {
     canOpen: @escaping (String) -> Bool = { _ in false },
     open: @escaping (String) -> Void = { _ in },
     resolveObjective: ((String) -> ObjectiveLinkPreview?)? = nil,
+    resolveCommodore: ((String) -> OpenUICommodorePreview?)? = nil,
     imageLoader: MarkdownImageLoader? = nil,
     openFile: ((MarkdownFileRef) -> Void)? = nil
   ) {
@@ -1235,6 +1244,7 @@ struct OpenUIPorts {
     self.canOpen = canOpen
     self.open = open
     self.resolveObjective = resolveObjective
+    self.resolveCommodore = resolveCommodore
     self.imageLoader = imageLoader
     self.openFile = openFile
   }
