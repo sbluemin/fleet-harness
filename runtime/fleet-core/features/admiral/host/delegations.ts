@@ -346,7 +346,7 @@ export function createDelegationMonitor(deps: {
     // 같은 동기화 순회에서 앞선 재시도 성공이 이전 실패의 주의를 해제할 수 있다.
     item = store.getDelegation(item.id) ?? item;
     const saved = store.tracking(item.id);
-    if (item.excludedAt !== undefined || item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
+    if (saved.delivery || item.excludedAt !== undefined || item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
       return { delegation: item, commodorePhase: "idle", openAsks: [], replies: [], objectives: details(item) };
     }
     if (item.targetKind === "taskforce" && item.taskforceId) {
@@ -504,7 +504,9 @@ export function createDelegationMonitor(deps: {
         || JSON.stringify(item.openAsks ?? []) !== JSON.stringify(openAsks);
     const terminal = (status === "completed" || status === "cancelled") && item.status !== status;
     const recovered = item.needsAttention && !needsAttention;
-    const trigger: AdmiralReportLevel | undefined = needsAttention && attentionChanged ? "attention_only"
+    // 취소로 다음 진이 멈추면 사람이 정해야 하는 일이다. 결과 보고를 끈 수준에서도 알린다.
+    const holdsWave = terminal && status === "cancelled" && !!store.waves(item.taskId);
+    const trigger: AdmiralReportLevel | undefined = (needsAttention && attentionChanged) || holdsWave ? "attention_only"
       : terminal || newlyDone ? "outcomes"
       : settledAsk ? undefined
       : replyChanged || milestoneChanged || recovered ? "milestones"
@@ -568,7 +570,16 @@ export function createDelegationMonitor(deps: {
     }
     return changedItems;
   };
-  return { refresh, details, answer, syncArchived };
+  /** 원장에 먼저 적었지만 받는 쪽에 닿지 못한 위임. 사람이 볼 실패로 남기고 보고를 건다. */
+  const undelivered = (id: string, code: string): AdmiralDelegation | null => {
+    const next = store.updateDelegation(id, {
+      status: "failed", needsAttention: true, attentionReason: maskAttentionReason(code), summary: maskAttentionReason(code),
+      tracking: { delivery: "failed", outcome: "failed", issue: code, pendingLevel: "attention_only", pending: randomUUID() },
+    });
+    if (next) deps.changed(next);
+    return next;
+  };
+  return { refresh, details, answer, syncArchived, undelivered };
 }
 
 export type DelegationMonitor = ReturnType<typeof createDelegationMonitor>;

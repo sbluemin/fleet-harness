@@ -253,7 +253,8 @@ export interface DesktopCompanionShortcutState {
 /** 컴패니언에서 메인 창을 열 때 사령관·목표 대신 세울 화면. */
 export type DesktopCompanionMainWindowScreen =
   | { readonly surface: "models"; readonly section?: "pool" | "providers" }
-  | { readonly surface: "admiral" };
+  /** With `planning`, open operation planning and take the draft the companion chat offers under that id. */
+  | { readonly surface: "admiral"; readonly planning?: string };
 
 export interface DesktopCompanionControls {
   /** Whether Desktop Companion entry is allowed (enables the hover entry chip on The World row without launching immediately). */

@@ -7,6 +7,8 @@ const MAX_TRAIL = 40;
 export interface AdmiralQuery {
   readonly queryId: string;
   readonly question: string;
+  /** 입안 중의 질문. 답은 방법, 막히면, 확인 시점 세 줄이다. */
+  readonly plan?: true;
 }
 
 export interface AdmiralQueryRequest {
@@ -27,6 +29,14 @@ export interface AdmiralQueryInbox {
 }
 
 export function admiralQueryPrompt(query: AdmiralQuery): string {
+  if (query.plan) {
+    return [
+      "[Admiral question · read-only · planning live with the person, who is watching and waits for you] Answer from context and memory; open at most a few Theater files. Do not change anything or create Objectives. Write no chat text.",
+      `Reply once, soon, via commodores {"action":"message","to":"admiral","replyTo":"${query.queryId}","text":…}. text = exactly three lines in the question's language, each one short spoken sentence under 60 characters, no labels or bullets: 1) how you would do it 2) what you would do if that gets stuck 3) when or by what sign you will know it works. Say only the one thing that matters most in each.`,
+      "Start with the action, never with what is unknown, unconfirmed or impossible. Do not state a guess as fact; line 3 is where you settle it.",
+      `> ${query.question.replaceAll("\n", "\n> ")}`,
+    ].join("\n");
+  }
   return [
     "[Admiral question · read-only] Use your context, memory and Theater files. Do not change anything or create Objectives. Write no chat text.",
     `Reply once via commodores {"action":"message","to":"admiral","replyTo":"${query.queryId}","text":…}. Give the conclusion and file:line evidence in under ${MAX_ADMIRAL_QUERY_REPLY} characters. State any uncertainty.`,
@@ -40,6 +50,7 @@ export function createAdmiralMailbox(deps: {
   readonly acceptsMessage: (commodoreId: string) => boolean;
   readonly assertWritable: (commodoreId: string) => void;
   readonly enqueue: (commodoreId: string, request: AdmiralQueryRequest) => void;
+  readonly cancel: (commodoreId: string, queryId: string) => void;
 }) {
   let inbox: AdmiralQueryInbox | null = null;
   const pending = new Map<string, { readonly commodoreId: string; replied: boolean; readonly trail: AdmiralQueryToolTrail[] }>();
@@ -80,6 +91,12 @@ export function createAdmiralMailbox(deps: {
         throw error;
       }
       return { commodoreId, commodoreAlias: state.alias ?? "Commodore" };
+    },
+    /** 제독 쪽 원장은 이미 닫혔다. 뒤늦은 답은 `unknown_query`로 거절한다. */
+    cancel(commodoreId: string, queryId: string): void {
+      if (pending.get(queryId)?.commodoreId !== commodoreId) return;
+      pending.delete(queryId);
+      deps.cancel(commodoreId, queryId);
     },
     reply(from: string, input: Pick<CommodoreMessageInput, "text" | "replyTo" | "attachmentIds">) {
       const queryId = input.replyTo;

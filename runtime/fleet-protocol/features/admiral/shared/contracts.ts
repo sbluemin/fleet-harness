@@ -130,6 +130,14 @@ export const ADMIRAL_API_PATHS = {
   acknowledge: "/api/v1/admiral/acknowledge",
   routineToggle: "/api/v1/admiral/routine-toggle",
   routineRemove: "/api/v1/admiral/routine-remove",
+  command: "/api/v1/admiral/command",
+  approval: "/api/v1/admiral/approval",
+  planEdit: "/api/v1/admiral/plan-edit",
+  planUndo: "/api/v1/admiral/plan-undo",
+  planLaunch: "/api/v1/admiral/plan-launch",
+  planClose: "/api/v1/admiral/plan-close",
+  advance: "/api/v1/admiral/advance",
+  recall: "/api/v1/admiral/recall",
 } as const;
 
 export const MAX_ADMIRAL_TRANSCRIPT_TEXT = 16_000;
@@ -252,6 +260,107 @@ export interface AdmiralTaskMetadata {
   readonly emoji: string;
 }
 
+/**
+ * `ask`: 평소 대화. 새 위임은 사람이 승인한 뒤에 나간다.
+ * `full`: 전권 위임. 묻지 않고 나간다. 사령관의 질문은 두 모드 모두 사람에게 간다.
+ */
+export type AdmiralCommandMode = "ask" | "full";
+
+/** 작전의 배 한 척. 목표 하나를 맡을 사령관 또는 태스크포스 하나를 싣는다. */
+export interface AdmiralPlanShip {
+  readonly id: string;
+  /** `commodoreId` 와 `taskforceId` 중 하나만 있다. */
+  readonly commodoreId?: string;
+  readonly taskforceId?: string;
+  readonly theaterId?: string;
+  readonly goal: string;
+  readonly items: readonly string[];
+  /** 이 사령관을 부른 이유. 비울 수 없다. */
+  readonly why: string;
+  /** 1부터 센다. 앞 진이 모두 끝나야 다음 진이 떠난다. */
+  readonly wave: number;
+  readonly fallback?: string;
+}
+
+export interface AdmiralPlanMove {
+  readonly id: string;
+  readonly at: number;
+  readonly by: "person" | "admiral";
+  readonly text: string;
+}
+
+export interface AdmiralPlanOption {
+  readonly id: string;
+  readonly label: string;
+  readonly detail?: string;
+  /** 이 답을 고르면 될 편성. 화면이 고르기 전에 미리 보여 준다. */
+  readonly ships?: readonly AdmiralPlanShip[];
+}
+
+/** 입안 중 담당 사령관에게 물은 것. 답은 세 줄이 모두 있어야 받는다. */
+export interface AdmiralPlanConsult {
+  readonly id: string;
+  readonly commodoreId: string;
+  readonly question: string;
+  readonly status: "pending" | "answered" | "failed";
+  readonly at: number;
+  readonly approach?: string;
+  readonly fallback?: string;
+  readonly check?: string;
+}
+
+/** 입안 중인 작전. 한 번에 하나이며, 사람이 개시하기 전에는 위임이 아니다. */
+export interface AdmiralPlan {
+  readonly id: string;
+  /** 편성이 바뀔 때마다 오른다. 개시는 사람이 본 `rev` 로만 받는다. */
+  readonly rev: number;
+  readonly name: string;
+  readonly aim: string;
+  readonly due?: string;
+  readonly win?: string;
+  readonly ships: readonly AdmiralPlanShip[];
+  /** 보류하거나 내린 배. 다시 부르면 그대로 돌아온다. */
+  readonly aside: readonly AdmiralPlanShip[];
+  readonly moves: readonly AdmiralPlanMove[];
+  readonly proposal?: { readonly id: string; readonly options: readonly AdmiralPlanOption[] };
+  readonly consults: readonly AdmiralPlanConsult[];
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export type AdmiralPlanEdit =
+  | { readonly op: "drop"; readonly shipId: string }
+  | { readonly op: "hold"; readonly shipId: string }
+  | { readonly op: "recall"; readonly shipId: string }
+  | { readonly op: "wave"; readonly shipId: string; readonly wave: number }
+  | { readonly op: "assign"; readonly shipId: string; readonly commodoreId?: string; readonly taskforceId?: string }
+  | { readonly op: "option"; readonly proposalId: string; readonly optionId: string };
+
+/** 사람의 승인을 기다리는 위임 묶음. 승인하면 저장된 내용 그대로 나간다. 그 전에는 위임 원장에 없다. */
+export interface AdmiralApproval extends AdmiralTaskMetadata {
+  readonly id: string;
+  readonly at: number;
+  /** 이미 있는 작전에 더하는 위임이면 그 작전. */
+  readonly taskId?: string;
+  readonly items: readonly {
+    readonly commodoreId?: string;
+    readonly taskforceId?: string;
+    readonly alias: string;
+    readonly request: string;
+  }[];
+}
+
+export interface AdmiralRecallResult {
+  /** 전달 전에 취소한 위임 수. */
+  readonly cancelled: number;
+  /** 일하던 턴을 멈춘 위임 수. */
+  readonly stopped: number;
+  /** 방에 이미 올라가 되물릴 수 없는 태스크포스 이름. */
+  readonly posted: readonly string[];
+  /** 이미 만들어져 그대로 남는 목표. */
+  readonly objectives: readonly AdmiralCommodoreObjectiveSummary[];
+}
+
 /** 실제 위임 원장에서 계산한다. 정리는 작업 취소와 독립적이다. */
 export interface AdmiralTask extends AdmiralTaskMetadata {
   readonly id: string;
@@ -262,6 +371,10 @@ export interface AdmiralTask extends AdmiralTaskMetadata {
   readonly updatedAt: number;
   readonly completedAt?: number;
   readonly archivedAt?: number;
+  /** 개시했지만 아직 떠나지 않은 다음 진. 남아 있으면 앞 진이 끝나도 `completed` 가 아니다. */
+  readonly upcoming?: readonly AdmiralPlanShip[];
+  /** 앞 진이 막혀 다음 진을 멈춘 이유. 상태는 `attention` 이다. */
+  readonly hold?: { readonly reason: string; readonly at: number };
 }
 
 /** 보관한 태스크는 상태와 관계없이 기본 목록에서 내려간다. 실행은 계속된다. */
@@ -389,8 +502,8 @@ export interface AdmiralMessageImages {
 }
 
 export type AdmiralTranscriptEntry =
-  | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
-  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
@@ -398,8 +511,8 @@ export type AdmiralTranscriptEntry =
   | { readonly seq: number; readonly at: number; readonly kind: "clear" };
 
 export type AdmiralTranscriptInput =
-  | { readonly kind: "message"; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
-  | { readonly kind: "text"; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | { readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
+  | { readonly kind: "text"; readonly planId?: string; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
@@ -413,7 +526,7 @@ export interface AdmiralTranscriptPage {
 }
 
 export type AdmiralLiveEvent =
-  | { readonly kind: "text-delta"; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | { readonly kind: "text-delta"; readonly planId?: string; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking-delta"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool-start"; readonly name: string; readonly toolUseId?: string; readonly detail?: string; readonly turnId?: string }
   | { readonly kind: "tool-end"; readonly name: string; readonly ok: boolean; readonly toolUseId?: string; readonly turnId?: string };
@@ -442,6 +555,10 @@ export interface AdmiralStateView {
   readonly activity: readonly AdmiralActivityItem[];
   readonly commodores: readonly AdmiralCommodoreSummary[];
   readonly taskforces?: readonly AdmiralTaskforceSummary[];
+  /** 없으면 `ask`. */
+  readonly command?: AdmiralCommandMode;
+  readonly planning?: AdmiralPlan;
+  readonly approvals?: readonly AdmiralApproval[];
   readonly clearedThrough: number;
   readonly updatedAt: number;
 }
@@ -455,18 +572,23 @@ export type AdmiralEvent =
   | { readonly op: "run"; readonly run: AdmiralRunStatus; readonly star: AdmiralStarStatus }
   | { readonly op: "delegation"; readonly delegation: AdmiralDelegation; readonly star: AdmiralStarStatus }
   | { readonly op: "activity"; readonly item: AdmiralActivityItem; readonly star: AdmiralStarStatus }
+  | { readonly op: "plan"; readonly plan: AdmiralPlan | null }
+  /** 새 사건을 모르는 화면도 바뀐 `star` 를 받도록 같은 때에 `tasks` 도 보낸다. */
+  | { readonly op: "approvals"; readonly approvals: readonly AdmiralApproval[]; readonly star: AdmiralStarStatus }
   | { readonly op: "cleared"; readonly clearedThrough: number; readonly star: AdmiralStarStatus };
 
 /** 여러 사령관에게 맡긴 요청도 활동 목록과 같은 단위로 한 번만 센다. */
 export function deriveAdmiralStarState(input: {
   readonly runPhase: AdmiralRunPhase;
   readonly tasks: readonly AdmiralTask[];
+  /** 사람의 승인을 기다리는 위임 묶음 수. */
+  readonly approvals?: number;
   readonly lastCompletedAt: number;
   readonly lastAcknowledgedAt: number;
   readonly now: number;
 }): AdmiralStarStatus {
   const failed = input.runPhase === "error";
-  let attentionCount = failed ? 1 : 0;
+  let attentionCount = (failed ? 1 : 0) + (input.approvals ?? 0);
   let activeTasks = 0;
   let latestComplete = input.lastCompletedAt;
   for (const task of input.tasks) {

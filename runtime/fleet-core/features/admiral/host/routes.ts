@@ -25,6 +25,7 @@ import { z } from "zod";
 import { decisionAnswersSchema } from "../../commodore/host/schemas/questions.js";
 import { isClearedTask } from "./memory-search.js";
 import { searchAdmiralTasks } from "./tasks.js";
+import { AdmiralRefusal } from "./refusal.js";
 import type { AdmiralRuntime } from "./runtime.js";
 import type { AdmiralStore } from "./store.js";
 
@@ -58,7 +59,19 @@ const messageSchema = z.object({
   attachmentIds: z.array(z.uuid()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(),
   text: z.string().trim().min(1).max(MAX_ADMIRAL_TRANSCRIPT_TEXT),
   language: languageSchema,
+  plan: z.literal(true).optional(),
 }).strict();
+const idSchema = z.string().min(1).max(128);
+const taskIdSchema = z.object({ taskId: idSchema }).strict();
+const planEditSchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("drop"), shipId: idSchema }).strict(),
+  z.object({ op: z.literal("hold"), shipId: idSchema }).strict(),
+  z.object({ op: z.literal("recall"), shipId: idSchema }).strict(),
+  z.object({ op: z.literal("wave"), shipId: idSchema, wave: z.number().int().min(1).max(99) }).strict(),
+  z.object({ op: z.literal("assign"), shipId: idSchema, commodoreId: idSchema.optional(), taskforceId: idSchema.optional() }).strict(),
+  z.object({ op: z.literal("option"), proposalId: idSchema, optionId: idSchema }).strict(),
+]);
+const revSchema = z.number().int().nonnegative();
 const coordinatesSchema = z.object({
   model: z.string().refine(isExperimentModelId).nullable(),
   effort: z.enum(AGENT_EFFORTS).nullable(),
@@ -84,13 +97,14 @@ const styleUpdateSchema = z.object({
 const emptySchema = z.object({}).strict();
 
 function routeErrorStatus(code: string): number {
-  if (["invalid_request", "invalid_routine", "invalid_answers", "invalid_context_reference", "objective_owner_mismatch"].includes(code)) return 400;
+  if (["one_target_required", "invalid_arguments", "ship_set_aside", "plan_text_too_long", "invalid_request", "invalid_routine", "invalid_answers", "invalid_context_reference", "objective_owner_mismatch"].includes(code)) return 400;
   if (code === "attachment_not_found") return 404;
   if (code === "attachment_limit" || code === "attachment_budget_exceeded") return 413;
   if (code === "attachments_unavailable" || code === "admiral_stopping") return 409;
   if (code === "admiral_disabled") return 403;
-  if (["unknown_routine", "unknown_delegation", "unknown_ask", "unknown_commodore", "unknown_taskforce", "unknown_objective", "plugin_not_found"].includes(code)) return 404;
-  if (["commodore_unavailable", "taskforce_empty", "taskforce_unavailable", "ask_withdrawn", "ask_already_answered", "routine_paused_by_person", "routine_limit", "routine_name_taken"].includes(code)) return 409;
+  if (["unknown_plan", "unknown_ship", "unknown_move", "unknown_approval", "unknown_task", "unknown_theater", "unknown_routine", "unknown_delegation", "unknown_ask", "unknown_commodore", "unknown_taskforce", "unknown_objective", "plugin_not_found"].includes(code)) return 404;
+  if (["plan_changed", "proposal_expired", "plan_empty", "nothing_to_undo", "operation_not_held", "invalid_retry", "already_retried", "invalid_scope_change", "delegation_limit",
+    "attachment_not_available", "commodore_unavailable", "taskforce_empty", "taskforce_unavailable", "ask_withdrawn", "ask_already_answered", "routine_paused_by_person", "routine_limit", "routine_name_taken"].includes(code)) return 409;
   return 500;
 }
 
@@ -127,7 +141,8 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       } catch (error) {
         const code = error instanceof Error ? error.message : "admiral_failed";
         const status = routeErrorStatus(code);
-        deps.http.writeJson(res, status, { error: status === 500 ? "admiral_failed" : code });
+        deps.http.writeJson(res, status, status === 500 ? { error: "admiral_failed" }
+          : { ...(error instanceof AdmiralRefusal ? error.details : {}), error: code });
       }
       return true;
     };
@@ -259,13 +274,13 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       ADMIRAL_API_PATHS.message,
       "Send the person's message to Admiral with optional images and inline references to Commodores, their Objectives, installed plugins, tools or default-space tabs.",
       messageSchema,
-      async ({ text, language, references = [], attachmentIds }, req) => {
+      async ({ text, language, references = [], attachmentIds, plan }, req) => {
         if (references.some((ref) => typeof ref !== "string" && ref.kind === "tool" && ref.id === "computer")) {
           if (!await computerReferenceAllowed(deps.composerTools, req)) throw new Error("invalid_context_reference");
           if (!deps.isEnabled()) throw new Error("admiral_disabled");
         }
         const message = resolveAdmiralMessage(deps, text, references);
-        return deps.runtime.sendMessage(message.text, language, message.references, attachmentIds);
+        return deps.runtime.sendMessage(message.text, language, message.references, attachmentIds, plan);
       },
     ),
     post(
@@ -326,6 +341,54 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       "Remove an Admiral routine as the person.",
       routineRemoveSchema,
       ({ routineId }) => deps.runtime.removeRoutine(routineId),
+    ),
+    post(
+      ADMIRAL_API_PATHS.command,
+      "Switch between asking before new delegations and full command.",
+      z.object({ mode: z.enum(["ask", "full"]) }).strict(),
+      ({ mode }) => deps.runtime.setCommand(mode),
+    ),
+    post(
+      ADMIRAL_API_PATHS.approval,
+      "Send a held delegation exactly as stored, or discard it.",
+      z.object({ id: idSchema, approve: z.boolean() }).strict(),
+      ({ id, approve }) => deps.runtime.settleApproval(id, approve),
+    ),
+    post(
+      ADMIRAL_API_PATHS.planEdit,
+      "Edit the operation being planned, or take one of the proposed options.",
+      z.object({ planId: idSchema, rev: revSchema, edit: planEditSchema }).strict(),
+      (input) => deps.runtime.editPlan(input),
+    ),
+    post(
+      ADMIRAL_API_PATHS.planUndo,
+      "Return the plan to before its last or a chosen move.",
+      z.object({ planId: idSchema, moveId: idSchema.optional() }).strict(),
+      (input) => deps.runtime.undoPlan(input),
+    ),
+    post(
+      ADMIRAL_API_PATHS.planLaunch,
+      "Launch the planned operation as the person. Refused when the plan changed since the given rev.",
+      z.object({ planId: idSchema, rev: revSchema }).strict(),
+      (input) => deps.runtime.launchPlan(input),
+    ),
+    post(
+      ADMIRAL_API_PATHS.planClose,
+      "Fold the operation being planned without launching it.",
+      z.object({ planId: idSchema }).strict(),
+      ({ planId }) => deps.runtime.closePlan(planId),
+    ),
+    post(
+      ADMIRAL_API_PATHS.advance,
+      "Send the next wave of an operation held by an earlier failure.",
+      taskIdSchema,
+      ({ taskId }) => deps.runtime.advance(taskId),
+    ),
+    post(
+      ADMIRAL_API_PATHS.recall,
+      "Recall an operation: cancel undelivered work, stop only its own turns and drop later waves.",
+      taskIdSchema,
+      ({ taskId }) => deps.runtime.recall(taskId),
     ),
   ];
 }

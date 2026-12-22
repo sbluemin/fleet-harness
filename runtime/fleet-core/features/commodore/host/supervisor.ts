@@ -146,6 +146,13 @@ export interface CommodoreSupervisor {
   /** 수동 메모리 정리를 요청한다 — 유휴면 즉시 시작, 바쁘면 다음 유휴 기회에 실행, 후보 없거나 미지원이면 모델 호출 없이 종료. */
   consolidateMemory(commodoreId: string): MemoryConsolidationRequestResult;
   enqueueAdmiralQuery(commodoreId: string, request: AdmiralQueryRequest): void;
+  /** 답을 더는 기다리지 않는 제독 질문을 끊는다. 기다리던 다른 일은 바로 잇는다. */
+  cancelAdmiralQuery(commodoreId: string, queryId: string): void;
+  /**
+   * 제독 위임 하나만 거둔다 — 줄에 있으면 빼고, 그 위임으로 도는 턴이면 멈춘다. 남은 질문과 답도 닫아 다시 깨우지 않게 한다.
+   * `stopTurn`과 달리 줄 서 있던 다른 말·연락·목표 깨움은 멈추지 않고 바로 잇는다.
+   */
+  recallDelegation(commodoreId: string, delegationId: string, messageSeq?: number): "queued" | "running" | "none";
   dispose(): Promise<void>;
 }
 
@@ -158,6 +165,8 @@ type Phase = CommodoreRunStatus["phase"];
 export type WakeCode = "settled" | "routine" | "description" | "description-proposal" | "message" | "mail" | "taskforce" | "status" | "decision" | "review" | "criteria" | "pending" | "planned" | "followup" | "followup-failed" | "member-failed" | "stalled" | "empty" | "restart" | "started" | "retry" | "rotated" | "answered" | "returned" | "resume-failed" | "consultation";
 
 const STATUS_DETAILS = 8;
+/** 제독이 거둔 위임의 `skipped` 사유. */
+const RECALLED = "delegation_recalled";
 
 interface RoutineAttempt { readonly id: string; readonly name: string; readonly task: string; readonly once: boolean }
 
@@ -251,6 +260,9 @@ interface Runner extends ResidentContext {
   queryWakePending: boolean;
   /** 제독 읽기 전용 질문이 지금 돌고 있다 — phase는 일반 턴과 같지만 steer·첨부·1:1 귀속은 받지 않는다. */
   queryActive: boolean;
+  activeQuery: { readonly id: string; cancelled: boolean } | null;
+  /** 지금 차례가 맡은 제독 위임. 고른 때부터 정산이 끝날 때까지 둔다. 그 사이에 거둔 위임은 줄로 돌아가지 않는다. */
+  turnDelegation: { readonly id: string; recalled: boolean } | null;
   /** 막 연 세션의 첫 실제 턴에만 TF 이력을 보탠다. 빈 깨움은 이 표시를 소비하지 않는다. */
   sessionFirstTurn: boolean;
   phase: Phase;
@@ -1271,6 +1283,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         const expiresAt = request.start();
         if (expiresAt === null) return;
         runner.queryActive = true;
+        const asked = runner.activeQuery = { id: query.queryId, cancelled: false };
         runner.currentTurn = { turnId: `q_${query.queryId}`, source: "wake" };
         setPhase(runner, "turn");
         const session = resident.session;
@@ -1282,7 +1295,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           await openSession(runner, event, true);
         }
         const active = resident.session;
-        if (!active || runner.stopping || runner.turnStopRequested || disposed || !canRun(commodoreId) || coordinatesChanged(runner) || expiresAt <= now()) return;
+        if (!active || asked.cancelled || runner.stopping || runner.turnStopRequested || disposed || !canRun(commodoreId) || coordinatesChanged(runner) || expiresAt <= now()) return;
         timer = setTimeout(() => active.cancel(), expiresAt - now());
         timer.unref?.();
         await active.query(admiralQueryPrompt(query), request.onTool);
@@ -1293,6 +1306,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       } finally {
         if (timer) clearTimeout(timer);
         runner.queryActive = false;
+        runner.activeQuery = null;
         runner.turnStopRequested = false;
         runner.postStopMessageArrived = false;
         if (!runner.stopping && !disposed && runner.phase === "turn") setPhase(runner, "idle");
@@ -1309,7 +1323,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner.stopping || disposed) return;
     if (!canRun(runner.commodoreId)) return;
     if (runner.resident.inflight) { runner.queryWakePending = true; return runner.resident.inflight; }
-    if (!runner.pending.size) return;
+    if (!runner.pending.size) {
+      // 재시도를 기다리던 위임을 거둬 할 일이 없어졌다.
+      if (runner.phase === "retrying") { setPhase(runner, "idle"); scheduleRoutines(runner); scheduleIdleReclaim(runner); }
+      return;
+    }
     tfWaits.delete(runner.commodoreId);
     // 읽지 않은 판단 항목 없는 taskforce 깨움은 턴을 세우지 않는다 — 이유를 걷고 판단 중에서도
     // 뺀다(빈 깨움 턴의 1:1 기록·유료 호출을 아낀다). 남은 이유가 없으면 쉰다.
@@ -1335,6 +1353,14 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       // 이미 수락한 말은 순서를 지키며 나눈다. 초과분은 다음 턴에 남고 빠지지 않는다.
       const answer = runner.admiralAnswers.entries().next().value;
       const admiralDelegationId = answer?.[1] ?? runner.messages[0]?.admiralDelegationId;
+      const delegation: Runner["turnDelegation"] = admiralDelegationId ? { id: admiralDelegationId, recalled: false } : null;
+      runner.turnDelegation = delegation;
+      const isRecalled = () => delegation?.recalled === true;
+      /** 세션을 여는 동안 이 차례의 위임을 거뒀다. 건네지 않고 남은 일을 다시 고른다. */
+      const passOver = () => {
+        runner.immediateNext = true;
+        setPhase(runner, "idle");
+      };
       let batchBytes = 0;
       let batchBase64Bytes = 0;
       let batchChars = 0;
@@ -1426,11 +1452,12 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
             setPhase(runner, "idle");
             return;
           }
-          if (event === "replaced" && !silentIdle) wake(runner, "rotated");
+          if (event === "replaced" && !silentIdle && !isRecalled()) wake(runner, "rotated");
         }
         activeSession = session;
       } catch (error) {
         if (runner.stopping) return;
+        if (isRecalled()) { passOver(); return; }
         for (const [tfId, seqs] of taskforceInput?.tfJudgedSeqs ?? []) {
           if (seqs.length) recordTfOutcome(tfId, runner.commodoreId, "failed", seqs.at(-1));
         }
@@ -1444,6 +1471,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       }
       // 여는 동안 꺼졌다 — 막 연 세션은 stop() 이 거둔다. 턴도 상태 방송도 하지 않는다.
       if (runner.stopping) return;
+      if (isRecalled()) { passOver(); return; }
       const { tfImages, tfWatermark, tfTakeSeqs, tfJudgedSeqs, tfContextSeqs } = taskforceInput;
       const tfPrompt = taskforceInput.formatPrompt(runner.sessionFirstTurn, session.taskforceRefs);
       // 이유는 세션이 열린 뒤에 거둔다 — 열지 못하면 그대로 남아 재시도 턴에 실린다. 보드 대기 상태의 수는 지금 보드에서 다시 센다
@@ -1634,6 +1662,13 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         runner.resident.rotateNext ??= "replaced";
       }
       refreshContextDetail(runner);
+      // 턴은 끝났지만 정산 전에 거둔 위임 — 줄로 돌려놓지 않고 닫는다.
+      const recalled = outcome.outcome !== "ok" && !stoppedByPerson && isRecalled();
+      if (recalled && messages.length) {
+        releaseMessages(runner, messages);
+        for (const { seq } of messages) runner.cliUndelivered.delete(seq);
+        record(runner, { kind: "skipped", seqs: messages.map((message) => message.seq), code: RECALLED });
+      }
       /** 실패·취소된 TF 턴의 항목은 다시 줄을 선다 — 말한 성원은 말할 때 이미 spoke로 남았다. */
       const markTurnTfFailed = () => {
         if (!deps.taskforce) return;
@@ -1645,7 +1680,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (runner.stopping) {
         // 종료로 끊긴 말은 stop()이 미배달로 남긴다. 단, 사람이 명시적으로 멈춘 턴에 건넨 말은 종료가 겹쳐도 다시 싣지 않는다.
         if (outcome.outcome !== "ok") {
-          if (!stoppedByPerson) runner.messages.unshift(...messages);
+          if (!stoppedByPerson && !recalled) runner.messages.unshift(...messages);
           keepUnheard(runner, pending);
           markTurnTfFailed();
         }
@@ -1655,7 +1690,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         markTurnTfFailed();
         for (const [code, reason] of pending) {
           if (answer && code === "answered") continue;
-          if (stoppedByPerson && code === "message" && !runner.messages.length) continue;
+          if ((stoppedByPerson || recalled) && code === "message" && !runner.messages.length) continue;
           const existing = runner.pending.get(code);
           if (!existing) runner.pending.set(code, reason);
           else if (reason.ids) {
@@ -1672,9 +1707,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
             existing.routines = [...new Map([...(reason.routines ?? []), ...(existing.routines ?? [])].map((attempt) => [attempt.id, attempt])).values()];
           }
         }
-        if (!stoppedByPerson) runner.messages.unshift(...messages);
+        if (!stoppedByPerson && !recalled) runner.messages.unshift(...messages);
         const code = outcome.error ?? "turn_failed";
-        if (runner.turnStopRequested) {
+        if (runner.turnStopRequested || recalled) {
           // 중지는 실패 재시도가 아니다. 건넨 사람 입력은 소비하고, 미배달 입력·mail·깨움만 다음 새 사건에 함께 싣는다.
           // 단, 중지 중 런타임 세션이 이미 종료됐거나 오류로 끝난 경우 다음 턴이 죽은 세션을 재사용하지 않게 교체한다.
           if (outcome.outcome === "error" || !session.isAlive()) {
@@ -1716,6 +1751,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       const postStopMessage = runner.postStopMessageArrived;
       runner.turnStopRequested = false;
       runner.postStopMessageArrived = false;
+      if (runner.turnDelegation?.recalled) dropLifecycleOnly(runner);
+      runner.turnDelegation = null;
       if (activeSession && !activeSession.isAlive()) {
         if (runner.resident.session === activeSession) void runner.resident.close();
         runner.resident.rotateNext ??= "replaced";
@@ -1809,7 +1846,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     if (reason === "restart") runner.resident.rotateNext = "restarted";
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
@@ -2060,6 +2097,26 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     }
   };
 
+  /** 위임을 거둬 세션 수명주기 표식만 남았다. 단독으로는 깨울 이유가 아니므로 빈 턴을 열지 않게 걷는다. */
+  const dropLifecycleOnly = (runner: Runner) => {
+    if ([...runner.pending.keys()].every((code) => SESSION_LIFECYCLE_CODES.has(code))) runner.pending.clear();
+  };
+  /** 거두고 남은 일이 있으면 잇고, 없으면 쉰다. 재시도를 기다리는 다른 일은 그 간격을 지킨다. */
+  const settleRecall = (runner: Runner) => {
+    if (runner.stopping || runner.resident.inflight) return;
+    dropLifecycleOnly(runner);
+    if (!runner.pending.size) {
+      if (runner.phase === "retrying") { runner.resident.resetRetry(); runner.nextWakeAt = undefined; setPhase(runner, "idle"); scheduleRoutines(runner); }
+      scheduleIdleReclaim(runner);
+    } else if (runner.phase === "idle" && !runner.coalesce) scheduleTurn(runner);
+  };
+  /** 지난 종료가 「전달되지 않음」으로 남긴 위임 — 닫지 않으면 다음 기동이 다시 싣는다. */
+  const closeUndelivered = (commodoreId: string, delegationId: string, messageSeq?: number): "queued" | "none" => {
+    if (messageSeq === undefined || !undeliveredMessageSeqs(deps.store.delegationEntries(commodoreId, delegationId, messageSeq)).has(messageSeq)) return "none";
+    deps.store.transcriptAppend(commodoreId, { kind: "skipped", seqs: [messageSeq], code: RECALLED });
+    return "queued";
+  };
+
   if (deps.subscribeExperiments) cleanups.push(deps.subscribeExperiments(() => sync("started")));
 
   return {
@@ -2077,6 +2134,57 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       runner.queries.push(request);
       // 제독이 접수한 질문을 원장에 기록한 뒤 비동기로 깨운다.
       queueMicrotask(() => runQueries(runner));
+    },
+    cancelAdmiralQuery(commodoreId, queryId) {
+      const runner = runners.get(commodoreId);
+      const waiting = runner?.queries.findIndex(({ query }) => query.queryId === queryId) ?? -1;
+      if (!runner) return;
+      if (waiting >= 0) { for (const request of runner.queries.splice(waiting, 1)) request.finish("query_cancelled"); return; }
+      if (runner.activeQuery?.id !== queryId) return;
+      runner.activeQuery.cancelled = true;
+      runner.resident.session?.cancel();
+    },
+    recallDelegation(commodoreId, delegationId, messageSeq) {
+      const runner = runners.get(commodoreId);
+      for (const ask of deps.store.read(commodoreId)?.asks ?? []) {
+        // TaskForce 방에서 한 질문은 방의 것이다.
+        if (ask.admiralDelegationId !== delegationId || ask.taskforceId) continue;
+        if (!ask.settled) deps.store.askWithdraw(commodoreId, ask.id);
+        else if (ask.settled.outcome === "answered" && ask.readAt === undefined) deps.store.askRead(commodoreId, [ask.id]);
+        runner?.admiralAnswers.delete(ask.id);
+      }
+      if (!runner) return closeUndelivered(commodoreId, delegationId, messageSeq);
+      if (!runner.admiralAnswers.size && !runner.pending.get("answered")?.count) runner.pending.delete("answered");
+      if (runner.turnDelegation?.id === delegationId) {
+        runner.turnDelegation.recalled = true;
+        if (runner.phase === "turn") {
+          // 사람이 이미 멈춘 턴이면 그 뜻(남은 일도 쉬기)을 바꾸지 않는다.
+          if (!runner.turnStopRequested) {
+            runner.turnStopRequested = true;
+            runner.postStopMessageArrived = true;
+            runner.resident.cancel();
+          }
+          return "running";
+        }
+      }
+      const at = runner.messages.findIndex((message) => message.admiralDelegationId === delegationId);
+      const message = runner.messages[at];
+      if (!message) {
+        settleRecall(runner);
+        return closeUndelivered(commodoreId, delegationId, messageSeq);
+      }
+      // 이 위임의 실패로 재시도를 기다리던 중이면 그 대기도 함께 걷는다.
+      if (at === 0 && !runner.resident.inflight && !runner.stopping && (runner.phase === "retrying" || runner.phase === "error")) isolateMessage(runner, message, RECALLED);
+      else {
+        runner.messages.splice(at, 1);
+        releaseMessages(runner, [message]);
+        runner.cliUndelivered.delete(message.seq);
+        if (message.messageId) { try { deps.store.images.trim(commodoreId); } catch { /* 다음 정리가 다시 거둔다. */ } }
+        record(runner, { kind: "skipped", seqs: [message.seq], code: RECALLED });
+        if (!runner.messages.length) runner.pending.delete("message");
+      }
+      settleRecall(runner);
+      return "queued";
     },
     status(commodoreId) {
       const runner = runners.get(commodoreId);

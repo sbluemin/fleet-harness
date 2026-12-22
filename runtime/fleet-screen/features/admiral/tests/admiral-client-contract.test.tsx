@@ -19,19 +19,30 @@ import {
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import {
   answerAdmiralAsk,
+  clearAdmiralLastRecall,
   closeAdmiralRailDrawer,
+  decideAdmiralApproval,
+  dismissAdmiralPlanStage,
+  editAdmiralPlan,
+  hasVisibleAdmiralTranscript,
   installAdmiralState,
   isAdmiralRailVisible,
+  launchAdmiralPlan,
   loadAdmiralStyle,
   openAdmiralDelegationInRail,
   readAdmiralSnapshot,
   readAdmiralStyle,
+  recallAdmiralOperation,
+  reopenAdmiralPlanStage,
   sendAdmiralMessage,
+  setAdmiralCommandMode,
   setAdmiralRailOpen,
   toggleAdmiralRail,
 } from "../client/admiral-state.js";
 import { AdmiralActivityPanel, buildTaskCommodoreBranches } from "../client/admiral-activity-panel.js";
+import { AdmiralConversationBody } from "../client/admiral-conversation.js";
 import { formatAdmiralAttentionReason, formatAdmiralTurnFailure } from "../client/i18n.js";
+import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
 import { AdmiralNavigationContext } from "../client/admiral-nav-context.js";
 import { applyObjectiveResponse } from "../../objectives/client/objectives-state.js";
 import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
@@ -1069,5 +1080,352 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(formatAdmiralAttentionReason("admiral_turn_failed", "en")).toBe("Admiral ran into an error while responding.");
     expect(formatAdmiralAttentionReason("authentication-required", "ko")).toBe("Claude에 로그인되지 않았어요");
     expect(formatAdmiralAttentionReason("authentication-required", "en")).toBe("Not signed in to Claude");
+  });
+
+  it("handles operation planning events, planId live stream isolation, option edits, 409 plan_changed launch guard, and stage dismiss/reopen", async () => {
+    const calls: { path: string; body: Record<string, unknown> }[] = [];
+    const basePlan = {
+      id: "plan-1",
+      rev: 2,
+      name: "새벽 항로",
+      aim: "결제 흐름 정리",
+      ships: [{
+        id: "s1",
+        commodoreId: "comm-1",
+        goal: "결제 완성",
+        items: ["체크아웃 정리"],
+        why: "결제 담당",
+        wave: 1,
+      }],
+      aside: [],
+      moves: [],
+      consults: [],
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    let launchConflict = true;
+
+    const { emit } = setupHarness(async (path, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      calls.push({ path, body });
+      if (path === "/admiral/transcript") {
+        return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      }
+      if (path === "/admiral/command") {
+        return Response.json(makeState({ command: body.mode as "ask" | "full" }));
+      }
+      if (path === "/admiral/message") {
+        return Response.json({ ok: true });
+      }
+      if (path === "/admiral/plan-edit") {
+        return Response.json({ error: "proposal_expired" }, { status: 409 });
+      }
+      if (path === "/admiral/plan-launch") {
+        if (launchConflict) {
+          return Response.json({ error: "plan_changed" }, { status: 409 });
+        }
+        return Response.json({ taskId: "task_plan-1", state: makeState() });
+      }
+      return Response.json(makeState({ planning: basePlan }));
+    });
+
+    // 1. Start from an empty transcript and switch command mode via POST /admiral/command
+    emit({ op: "cleared", clearedThrough: 0, star: makeState().star });
+    expect(await setAdmiralCommandMode("full")).toBe(true);
+    expect(readAdmiralSnapshot().state?.command).toBe("full");
+
+    // 2. Sending a planning message sends plan: true and marks fresh entry
+    expect(await sendAdmiralMessage("결제 열어 줘", "ko", { plan: true })).toBe(true);
+    const msgCall = calls.find((c) => c.path === "/admiral/message");
+    expect(msgCall?.body).toEqual({ text: "결제 열어 줘", language: "ko", plan: true });
+    expect(readAdmiralSnapshot().planEntryMode).toBe("fresh");
+
+    // 3. op:"plan" hydrates state.planning; live delta with planId stays isolated from normal chat visibility
+    emit({ op: "plan", plan: basePlan });
+    expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-1");
+    emit({ op: "live", event: { kind: "text-delta", turnId: "t-plan", planId: "plan-1", text: "함대를 편성했어요" } });
+    expect(readAdmiralSnapshot().live.planId).toBe("plan-1");
+    expect(hasVisibleAdmiralTranscript(readAdmiralSnapshot())).toBe(false);
+
+    // 4. Dismissing stage preserves server planning and reopening resumes without fresh entry
+    dismissAdmiralPlanStage();
+    expect(readAdmiralSnapshot().planStageDismissedId).toBe("plan-1");
+    expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-1");
+    reopenAdmiralPlanStage();
+    expect(readAdmiralSnapshot().planStageDismissedId).toBeNull();
+    expect(readAdmiralSnapshot().planEntryMode).toBe("resume");
+
+    // 5. Option edit sends single plan-edit call and records 409 proposal_expired cleanly
+    const editRes = await editAdmiralPlan("plan-1", 2, { op: "option", proposalId: "p1", optionId: "o1" });
+    expect(editRes).toEqual({ ok: false, error: "proposal_expired" });
+    expect(readAdmiralSnapshot().planStageError).toBe("proposal_expired");
+
+    // 6. Launch rejects 409 plan_changed without clearing planning, then succeeds on matching rev
+    const conflictRes = await launchAdmiralPlan("plan-1", 1);
+    expect(conflictRes).toEqual({ ok: false, error: "plan_changed" });
+    expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-1");
+
+    launchConflict = false;
+    const okRes = await launchAdmiralPlan("plan-1", 2);
+    expect(okRes).toEqual({ ok: true, taskId: "task_plan-1" });
+    expect(readAdmiralSnapshot().state?.planning).toBeUndefined();
+    expect(readAdmiralSnapshot().composing).toBe("chat");
+  });
+
+  it("handles approvals events, approval decisions/limits, recall results (including 0/0), and delegation_recalled copy", async () => {
+    const approvalItem = {
+      id: "apr-1",
+      at: 2000,
+      title: "결제 점검",
+      description: "소금에게 맡기기",
+      emoji: "⚓",
+      items: [{ commodoreId: "comm-1", alias: "소금", request: "결제 로그 확인" }],
+    };
+    let approveFail: string | null = "approval_limit";
+    let beforeReply = () => {};
+
+    const { emit } = setupHarness(async (path, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      if (path === "/admiral/transcript") {
+        return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      }
+      if (path === "/admiral/approval") {
+        beforeReply();
+        if (approveFail) return Response.json({ error: approveFail }, { status: 409 });
+        return Response.json(makeState({ approvals: [] }));
+      }
+      if (path === "/admiral/recall") {
+        expect(body).toEqual({ taskId: "task-1" });
+        return Response.json({
+          cancelled: 0,
+          stopped: 0,
+          posted: ["결제TF"],
+          objectives: [{ objectiveId: "obj-1", title: "결제 정비", status: "open", missionsDone: 0, missionsTotal: 2, updatedAt: 3000 }],
+        });
+      }
+      return Response.json(makeState({ approvals: [approvalItem] }));
+    });
+
+    // 1. op:"approvals" updates pending approvals and attention star
+    emit({
+      op: "approvals",
+      approvals: [approvalItem],
+      star: { state: "attention", reason: "task_attention", activeTasks: 0, attentionCount: 1, updatedAt: 2000 },
+    });
+    expect(readAdmiralSnapshot().state?.approvals).toHaveLength(1);
+    expect(readAdmiralSnapshot().state?.star.state).toBe("attention");
+
+    // 2. Approval error preserves code (e.g. approval_limit); approval success clears card
+    expect(await decideAdmiralApproval("apr-1", true)).toEqual({ ok: false, error: "approval_limit" });
+    approveFail = null;
+    expect(await decideAdmiralApproval("apr-1", true)).toEqual({ ok: true });
+    expect(readAdmiralSnapshot().state?.approvals).toEqual([]);
+
+    // 3. Recall succeeds even when cancelled === 0 and stopped === 0, preserving posted rooms and open objectives
+    const recallRes = await recallAdmiralOperation("task-1");
+    expect(recallRes.ok).toBe(true);
+    expect(readAdmiralSnapshot().lastRecall?.result).toEqual({
+      cancelled: 0,
+      stopped: 0,
+      posted: ["결제TF"],
+      objectives: [{ objectiveId: "obj-1", title: "결제 정비", status: "open", missionsDone: 0, missionsTotal: 2, updatedAt: 3000 }],
+    });
+    clearAdmiralLastRecall();
+    expect(readAdmiralSnapshot().lastRecall).toBeNull();
+
+    // A reply that lands after switching Consoles never shows the previous Console's operations here.
+    beforeReply = resetUnmigratedStoresForConnectionSwitch;
+    for (const failure of [null, "unknown_approval"]) {
+      approveFail = failure;
+      expect(await decideAdmiralApproval("apr-1", true)).toEqual({ ok: false, error: "admiral_connection_changed" });
+      expect(readAdmiralSnapshot()).toMatchObject({ state: null, error: null });
+    }
+
+    // 4. commodore.errorCode.delegation_recalled resolves in both KO and EN
+    expect(formatAdmiralAttentionReason("delegation_recalled", "ko")).toBe("제독의 위임이 거둬들여졌어요");
+    expect(formatAdmiralAttentionReason("delegation_recalled", "en")).toBe("The Admiral delegation was recalled");
+  });
+
+  it("renders held operation reason, upcoming waves, advance action, and Operation copy in AdmiralActivityPanel", async () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => { testStorage.unbind(); });
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1480 });
+    cleanups.push(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: originalWidth });
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    const advanceCalls: string[] = [];
+    const heldTask: AdmiralTask = {
+      id: "task-held",
+      title: "결제 개편 작전",
+      description: "2진이 앞 진 완료를 기다려요",
+      emoji: "⚓",
+      delegationIds: [],
+      sourceMessageSeqs: [],
+      status: "attention",
+      createdAt: 1000,
+      updatedAt: 2000,
+      hold: { reason: "delegation_cancelled", at: 2000 },
+      upcoming: [{
+        id: "s2",
+        commodoreId: "comm-2",
+        goal: "요금 안내 화면",
+        items: ["표 정리"],
+        why: "프론트 담당",
+        wave: 2,
+      }],
+    };
+    const { emit } = setupHarness(async (path, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      if (path === "/admiral/transcript") {
+        return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      }
+      if (path === "/admiral/advance") {
+        advanceCalls.push(String(body.taskId ?? ""));
+        return Response.json(makeState({ tasks: [{ ...heldTask, status: "active", hold: undefined }] }));
+      }
+      return Response.json(makeState({
+        tasks: [heldTask],
+        commodores: [{
+          commodoreId: "comm-2",
+          alias: "물결",
+          label: "물결",
+          phase: "idle",
+          openAsks: 0,
+          activeDelegationCount: 0,
+          needsAttention: false,
+          theaters: [],
+          objectives: [],
+        }],
+      }));
+    });
+
+    emit({
+      op: "state",
+      state: makeState({
+        tasks: [heldTask],
+        commodores: [{
+          commodoreId: "comm-2",
+          alias: "물결",
+          label: "물결",
+          phase: "idle",
+          openAsks: 0,
+          activeDelegationCount: 0,
+          needsAttention: false,
+          theaters: [],
+          objectives: [],
+        }],
+      }),
+    });
+    setAdmiralRailOpen(true, false);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+
+    act(() => {
+      root.render(createElement(AdmiralActivityPanel, { language: "ko" }));
+    });
+
+    const rowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-held"] [data-testid="admiral-task-row"]')!;
+    expect(rowBtn.textContent).toContain("앞 진 위임이 취소됨");
+    act(() => { rowBtn.click(); });
+
+    const detail = host.querySelector('[data-hidden="false"] [data-admiral-task-item="task-held"]')!;
+    expect(detail.textContent).toContain("작전 정보");
+    expect(detail.textContent).toContain("다음 진 대기");
+    expect(detail.textContent).toContain("물결");
+    expect(detail.textContent).toContain("요금 안내 화면");
+
+    const advanceBtn = detail.querySelector<HTMLButtonElement>('[data-testid="admiral-advance-btn-task-held"]')!;
+    await act(async () => {
+      advanceBtn.click();
+      await Promise.resolve();
+    });
+    expect(advanceCalls).toEqual(["task-held"]);
+    expect(readAdmiralSnapshot().state?.tasks[0]?.hold).toBeUndefined();
+  });
+
+  it("hands planning over via nav.openPlanning in hosted surfaces (The World) instead of opening the stage inline, and shows the World resume banner", () => {
+    const openPlanningSpy = vi.fn();
+    const activePlan = {
+      id: "plan-world-1",
+      rev: 1,
+      name: "항로 정비",
+      aim: "지휘실에서 이어 가기",
+      ships: [{
+        id: "s1",
+        commodoreId: "comm-1",
+        goal: "정비",
+        items: ["확인"],
+        why: "담당",
+        wave: 1,
+      }],
+      aside: [],
+      moves: [],
+      consults: [],
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const paths: string[] = [];
+    const { emit } = setupHarness(async (path) => {
+      paths.push(path);
+      if (path === "/admiral/transcript") {
+        return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      }
+      return Response.json(makeState({ planning: activePlan }));
+    });
+    emit({ op: "state", state: makeState({ planning: activePlan }) });
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+
+    act(() => {
+      root.render(
+        createElement(
+          AdmiralNavigationContext.Provider,
+          { value: { openPlanning: openPlanningSpy } },
+          createElement(AdmiralConversationBody, { language: "ko" }),
+        ),
+      );
+    });
+
+    // Stage must NOT mount inline inside hosted surface
+    expect(host.querySelector('[data-testid="admiral-stage"]')).toBeNull();
+
+    // Single-line World resume banner appears and delegates to openPlanning
+    const resumeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-plan-resume-world-btn"]');
+    expect(resumeBtn).not.toBeNull();
+    expect(resumeBtn?.textContent).toContain("작전 입안 중 · 콘솔에서 이어 가기");
+    act(() => { resumeBtn!.click(); });
+    expect(openPlanningSpy).toHaveBeenCalledTimes(1);
+
+    // Selecting "작전 입안" mode in composer also delegates to openPlanning
+    const planModeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-mode-plan"]');
+    expect(planModeBtn).not.toBeNull();
+    act(() => { planModeBtn!.click(); });
+    expect(openPlanningSpy).toHaveBeenCalledTimes(2);
+
+    // Arrow keys only move focus: passing over full command must never grant it.
+    const askModeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-mode-ask"]')!;
+    askModeBtn.focus();
+    for (const mode of ["full", "plan"]) {
+      act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+      expect(document.activeElement?.getAttribute("data-testid")).toBe(`admiral-mode-${mode}`);
+    }
+    expect(paths.some((path) => path.endsWith("/command"))).toBe(false);
+    expect(openPlanningSpy).toHaveBeenCalledTimes(2);
   });
 });

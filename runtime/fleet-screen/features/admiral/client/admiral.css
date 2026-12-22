@@ -878,6 +878,142 @@
   overflow-wrap: anywhere;
 }
 
+.admiral-operation-hold {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--warn-glow);
+}
+
+.admiral-operation-hold-copy strong {
+  display: block;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--warn-ink);
+}
+
+.admiral-operation-hold-copy p {
+  margin-top: 2px;
+  font-size: var(--t-xs);
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.admiral-operation-hold-error {
+  color: var(--coral-ink);
+}
+
+.admiral-operation-advance-btn {
+  align-self: flex-start;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.admiral-operation-advance-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.admiral-operation-advance-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-operation-advance-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.admiral-operation-upcoming {
+  margin-top: 10px;
+}
+
+.admiral-operation-upcoming-wave {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.admiral-operation-upcoming-label {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--conversation-accent);
+}
+
+.admiral-operation-upcoming-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admiral-operation-upcoming-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-md);
+  background: var(--wash-hover);
+  font-size: var(--t-xs);
+  line-height: 1.4;
+}
+
+.admiral-operation-upcoming-item strong {
+  flex: none;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.admiral-operation-upcoming-item span {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.admiral-operation-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.admiral-operation-recall-btn {
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--wash-hover);
+  color: var(--coral-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.admiral-operation-recall-btn:hover:not(:disabled) {
+  background: var(--coral-glow);
+}
+
+.admiral-operation-recall-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-operation-recall-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .admiral-task-report {
   margin: 2px 0;
   border-radius: 8px;
@@ -979,4 +1115,753 @@
 @media (prefers-reduced-motion: no-preference) {
   .admiral-more-action > span { transition: opacity 210ms ease, visibility 210ms; }
   .admiral-pane button { transition: background 160ms ease, color 160ms ease; }
+}
+
+/* ── 5. 입력창 명령 방식 고르기 (대화 · 전권 위임 · 작전 입안) 및 입안 이어 가기 줄 ── */
+
+.admiral-composer-with-modes {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  overflow: visible;
+  transition: border-color 400ms ease, background-color 400ms ease, box-shadow 400ms ease;
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan,
+.admiral-composer-with-modes.is-admiral-mode-full {
+  border-color: var(--admiral-stage-deck-rim);
+  background: var(--admiral-stage-deck-bg);
+  color: var(--admiral-stage-strong);
+  box-shadow: var(--admiral-stage-deck-shadow);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-full {
+  background: var(--admiral-stage-deck-auto-bg);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .fc-composer-input,
+.admiral-composer-with-modes.is-admiral-mode-full .fc-composer-input {
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .fc-composer-input:empty::before,
+.admiral-composer-with-modes.is-admiral-mode-full .fc-composer-input:empty::before {
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .fc-composer-send:not(.is-idle):not(.is-stop),
+.admiral-composer-with-modes.is-admiral-mode-full .fc-composer-send:not(.is-idle):not(.is-stop) {
+  background: var(--admiral-stage-send-gold);
+  color: var(--admiral-stage-gold-ink);
+}
+
+.admiral-composer-modebar {
+  container-type: inline-size;
+  container-name: admiral-modebar;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 5px 10px 4px 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-modebar {
+  border-bottom-color: var(--admiral-stage-deck-inner-rim);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-full .admiral-composer-modebar {
+  border-bottom-color: var(--admiral-stage-deck-auto-rim);
+}
+
+.admiral-composer-modes {
+  display: flex;
+  gap: 2px;
+  flex: none;
+  max-width: 100%;
+}
+
+.admiral-composer-mode-btn {
+  min-height: 28px;
+  padding: 3px 11px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.admiral-composer-mode-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.admiral-composer-mode-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-composer-mode-btn[aria-checked="true"] {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-mode-btn,
+.admiral-composer-with-modes.is-admiral-mode-full .admiral-composer-mode-btn {
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-mode-btn:hover,
+.admiral-composer-with-modes.is-admiral-mode-full .admiral-composer-mode-btn:hover {
+  background: var(--admiral-stage-deck-wash);
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-full .admiral-composer-mode-btn[aria-checked="true"] {
+  background: linear-gradient(var(--admiral-stage-gold-top), var(--admiral-stage-gold-bottom));
+  color: var(--admiral-stage-gold-ink);
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-mode-btn[aria-checked="true"] {
+  background: var(--admiral-stage-plan-chip-bg);
+  color: var(--admiral-stage-plan-chip-ink);
+}
+
+.admiral-composer-mode-note {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-mode-note,
+.admiral-composer-with-modes.is-admiral-mode-full .admiral-composer-mode-note {
+  color: var(--admiral-stage-mid);
+}
+
+.admiral-composer-input-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px 6px 10px;
+  min-width: 0;
+}
+
+.admiral-composer-input-row .fc-attachment-tray {
+  flex-basis: 100%;
+}
+
+/* 콘솔 본 창에서는 상단 중앙의 제독 아바타 머리 칩 아래에 띄워 겹침을 막고, 호스트(더 월드 지휘실)에서는 맨 위에 밀착한다. */
+.admiral-chat-top-banners {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(100% - 32px, 760px);
+  margin: 98px auto 0;
+  flex-shrink: 0;
+  z-index: 2;
+}
+
+.admiral-chat-top-banners:not(.is-hosted) .admiral-plan-resume-bar,
+.admiral-chat-top-banners:not(.is-hosted) .admiral-full-command-bar {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+}
+
+.admiral-chat-top-banners:not(.is-hosted) .admiral-full-command-bar {
+  border-color: var(--admiral-stage-deck-auto-rim);
+}
+
+.admiral-chat-top-banners.is-hosted {
+  width: 100%;
+  margin: 0;
+  gap: 0;
+}
+
+.admiral-plan-resume-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  flex-shrink: 0;
+  z-index: 2;
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-bar {
+  background: var(--admiral-stage-sea-panel);
+  border-color: var(--admiral-stage-edge);
+  color: var(--admiral-stage-sea-ink);
+  text-shadow: none;
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-link {
+  color: var(--admiral-stage-sea-ink);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-name {
+  color: var(--admiral-stage-lamp);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-close {
+  color: var(--admiral-stage-sea-ink-secondary);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-close:hover {
+  color: var(--admiral-stage-sea-ink);
+}
+
+.admiral-plan-resume-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.admiral-plan-resume-link:hover {
+  background: var(--wash-hover);
+}
+
+.admiral-plan-resume-link:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-plan-resume-name {
+  color: var(--conversation-accent);
+  font-weight: var(--weight-bold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admiral-plan-resume-close {
+  flex: none;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.admiral-plan-resume-close:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.admiral-plan-resume-close:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-plan-resume-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.admiral-plan-resume-confirm-text {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.admiral-plan-resume-confirm-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admiral-plan-resume-close-confirm {
+  flex: none;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--admiral-stage-sail-bottom);
+  color: var(--admiral-stage-sail-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.admiral-plan-resume-close-confirm:hover {
+  background: var(--admiral-stage-sail-top);
+}
+
+.admiral-plan-resume-close-confirm:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-conversation-stage {
+  position: relative;
+  z-index: 1;
+}
+
+/* 전권 위임 바다 배경 위 대화 가독성 — theme.css 의 --admiral-stage-sea-* 토큰 사용 */
+.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-conversation-log {
+  color: var(--admiral-stage-sea-ink);
+  text-shadow: var(--admiral-stage-sea-shadow);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .group-chat-bubble {
+  text-shadow: none;
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-entry--delegation {
+  padding: 5px 10px;
+  border-radius: var(--radius-md);
+  background: var(--admiral-stage-sea-deed);
+  text-shadow: none;
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-delegation-drill-btn:not(.is-decide),
+.admiral-conversation-shell.is-admiral-at-sea .admiral-delegation-drill-btn:not(.is-decide):hover {
+  color: var(--admiral-stage-sea-ink);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-delegation-strip-summary {
+  color: var(--admiral-stage-sea-ink-secondary);
+}
+
+.admiral-conversation-shell.is-admiral-at-sea .admiral-approval-card,
+.admiral-conversation-shell.is-admiral-at-sea .admiral-recall-banner {
+  background: var(--admiral-stage-sea-panel);
+  border-color: var(--admiral-stage-edge);
+  text-shadow: none;
+}
+
+/* 전권 위임 금줄(외곽 16.4px)과 작전 입안 눈금 링이 바로 위 질문 줄·승인 카드·거둬들이기 결과 아래쪽을
+   덮지 않도록 링이 있는 입력창 바로 위에 형제가 있을 때만 위쪽 여유를 둔다. 평소 대화(금줄 없음)의 간격과 합체 모양은 그대로 둔다. */
+.admiral-conversation-shell .objectives-commodore-foot > :not(.admiral-composer-with-modes):not(.commodore-decision-shell) + .admiral-composer-with-modes:has(> .admiral-stage-ring),
+.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-foot > :not(.admiral-composer-with-modes):not(.commodore-decision-shell) + .admiral-composer-with-modes.is-admiral-mode-full {
+  margin-top: 12px;
+}
+
+.admiral-conversation-shell .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-stage-ring),
+.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes.is-admiral-mode-full {
+  margin-top: 20px;
+  border-top-left-radius: 22px;
+  border-top-right-radius: 22px;
+  border-top-color: var(--admiral-stage-deck-rim);
+}
+
+.admiral-conversation-shell .objectives-commodore-foot:has(> .admiral-composer-with-modes > .admiral-stage-ring) > .commodore-decision-shell,
+.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-foot > .commodore-decision-shell {
+  border-bottom: 1px solid var(--surface-capsule-rim);
+  border-radius: var(--radius-xl);
+  text-shadow: none;
+}
+
+/* ── 6. 승인 대기 카드 · 전권 위임 도장 줄 · 거둬들이기 결과 배너 ─────────────── */
+
+.admiral-approval-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.admiral-approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+}
+
+.admiral-approval-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.admiral-approval-emoji {
+  font-size: var(--t-lg);
+  line-height: 1.2;
+  flex: none;
+}
+
+.admiral-approval-titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.admiral-approval-titles strong {
+  display: block;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.admiral-approval-titles p {
+  margin: 2px 0 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.admiral-approval-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-glow);
+  color: var(--warn-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.admiral-approval-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.admiral-approval-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: var(--radius-md);
+  background: var(--wash-hover);
+  font-size: var(--t-sm);
+  line-height: 1.45;
+}
+
+.admiral-approval-target {
+  flex: none;
+  font-weight: var(--weight-bold);
+  color: var(--conversation-accent);
+  white-space: nowrap;
+}
+
+.admiral-approval-request {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.admiral-approval-error {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--coral-ink);
+}
+
+.admiral-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.admiral-approval-btn {
+  min-height: 32px;
+  padding: 5px 13px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--wash-hover);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.admiral-approval-btn:hover:not(:disabled) {
+  background: var(--wash-selected);
+}
+
+.admiral-approval-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-approval-btn.is-primary {
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-weight: var(--weight-bold);
+}
+
+.admiral-approval-btn.is-primary:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.admiral-approval-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.admiral-full-command-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--admiral-stage-deck-auto-rim);
+  background: var(--admiral-stage-deck-auto-bg);
+  color: var(--admiral-stage-strong);
+  flex-shrink: 0;
+  z-index: 2;
+}
+
+.admiral-full-command-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.admiral-full-command-seal {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
+.admiral-full-command-seal-bg {
+  fill: var(--admiral-stage-seal-bg);
+}
+
+.admiral-full-command-seal-in {
+  fill: none;
+  stroke: var(--admiral-stage-seal-rim);
+  stroke-width: 1.3;
+}
+
+.admiral-full-command-seal text {
+  fill: var(--admiral-stage-seal-ink);
+  font-weight: var(--weight-bold);
+  font-size: var(--t-base);
+  text-anchor: middle;
+}
+
+.admiral-full-command-copy {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-full-command-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admiral-full-command-recall-btn,
+.admiral-full-command-exit-btn {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.admiral-full-command-recall-btn {
+  background: var(--admiral-stage-sail-bottom);
+  color: var(--admiral-stage-sail-ink);
+  font-weight: var(--weight-bold);
+}
+
+.admiral-full-command-recall-btn:hover:not(:disabled) {
+  background: var(--admiral-stage-sail-top);
+}
+
+.admiral-full-command-exit-btn {
+  background: var(--admiral-stage-deck-wash);
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-full-command-exit-btn:hover {
+  background: var(--admiral-stage-deck-wash-hover);
+}
+
+.admiral-full-command-recall-btn:focus-visible,
+.admiral-full-command-exit-btn:focus-visible {
+  box-shadow: var(--admiral-stage-focus);
+}
+
+.admiral-recall-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+}
+
+.admiral-recall-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admiral-recall-banner-head strong {
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.admiral-recall-dismiss {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-md);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.admiral-recall-dismiss:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.admiral-recall-dismiss:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-recall-summary,
+.admiral-recall-posted {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.admiral-recall-posted {
+  color: var(--warn-ink);
+}
+
+.admiral-recall-objectives {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.admiral-recall-objectives-label {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.admiral-recall-objective-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.admiral-recall-objective-link {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--wash-hover);
+  color: var(--conversation-accent);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.admiral-recall-objective-link:hover {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+}
+
+.admiral-recall-objective-link:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+@container admiral-modebar (max-width: 480px) {
+  .admiral-composer-mode-note {
+    display: none;
+  }
+
+  .admiral-composer-modes {
+    width: 100%;
+  }
+
+  .admiral-composer-mode-btn {
+    flex: 1;
+    padding-inline: 6px;
+    font-size: var(--t-xs);
+  }
+}
+
+@media (max-width: 760px) {
+  .admiral-composer-mode-note {
+    display: none;
+  }
+
+  .admiral-composer-modes {
+    width: 100%;
+  }
+
+  .admiral-composer-mode-btn {
+    flex: 1;
+    padding-inline: 6px;
+    font-size: var(--t-xs);
+  }
+}
+
+@media (forced-colors: active) {
+  .admiral-composer-mode-btn:focus-visible,
+  .admiral-plan-resume-link:focus-visible,
+  .admiral-plan-resume-close:focus-visible,
+  .admiral-plan-resume-close-confirm:focus-visible,
+  .admiral-approval-btn:focus-visible,
+  .admiral-full-command-recall-btn:focus-visible,
+  .admiral-full-command-exit-btn:focus-visible,
+  .admiral-recall-dismiss:focus-visible,
+  .admiral-recall-objective-link:focus-visible,
+  .admiral-operation-advance-btn:focus-visible,
+  .admiral-operation-recall-btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }

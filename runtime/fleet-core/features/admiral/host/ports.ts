@@ -118,6 +118,14 @@ export interface AdmiralCommodorePort {
     readonly commodoreAlias: string;
   };
   connectQueryInbox?(inbox: AdmiralQueryInbox): () => void;
+  /** 답을 더는 기다리지 않는 질문을 끊는다. 줄에 있으면 빼고, 답하는 중이면 그 턴만 멈춘다. */
+  cancelAsk?(commodoreId: string, queryId: string): void;
+  /**
+   * 위임 하나를 거둔다. 줄에 있으면 빼고(`queued`), 그 위임으로 도는 턴이면 멈춘다(`running`). 같은 사령관의 다른 일은 그대로 잇는다.
+   */
+  recallDelegation?(commodoreId: string, delegationId: string, messageSeq?: number): "queued" | "running" | "none";
+  /** 받는 쪽 기록에 이 위임이 올라간 자리. 없으면 null. */
+  deliveredSeq?(target: { readonly commodoreId: string } | { readonly taskforceId: string }, delegationId: string): number | null;
   readCommodore(commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly stateOnly?: boolean; readonly delegationId?: string; readonly limit?: number }): AdmiralCommodoreReadResult | null;
   answerCommodoreAsk(
     commodoreId: string,

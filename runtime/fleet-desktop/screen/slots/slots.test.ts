@@ -596,10 +596,12 @@ describe("ShellSlot companion focus", () => {
     try {
       await fake.bridge.companion.openMainWindow({ connectionId: "home", surface: "models", section: "pool" });
       await fake.bridge.companion.openMainWindow({ connectionId: "lab", surface: "admiral" });
+      await fake.bridge.companion.openMainWindow({ connectionId: "lab", surface: "admiral", planning: "1-2-3-4" });
       await fake.bridge.companion.openMainWindow({ commodoreId: "comm-1", objectiveId: "obj-42" });
       expect(seen).toEqual([
         [null, null, "home", { surface: "models", section: "pool" }],
         [null, null, "lab", { surface: "admiral" }],
+        [null, null, "lab", { surface: "admiral", planning: "1-2-3-4" }],
         ["comm-1", "obj-42", null, null],
       ]);
     } finally {

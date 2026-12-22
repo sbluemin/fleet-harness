@@ -1485,6 +1485,22 @@
   min-height: 0;
 }
 
+/* 채팅 창에도 제독의 머리 칩이 떠 있고, 그 줄은 창을 끄는 영역이라 겹친 단추는 눌리지 않는다. 배너를 그 줄 아래에 둔다. */
+.companion-admiral.has-avatar-header .admiral-chat-top-banners.is-hosted {
+  width: calc(100% - 32px);
+  margin: 98px auto 0;
+  gap: 6px;
+}
+
+.companion-admiral.has-avatar-header .admiral-chat-top-banners.is-hosted > * {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+}
+
+.companion-admiral.has-avatar-header .objectives-commodore-conversation-chat:has(> .admiral-chat-top-banners) > .objectives-commodore-conversation-log {
+  --conversation-overlay-top: 0px;
+}
+
 .companion-chat-identity .companion-chat-switcher-menu {
   pointer-events: auto;
 }

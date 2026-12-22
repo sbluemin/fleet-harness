@@ -1,5 +1,6 @@
 import type {
   AdmiralDelegation,
+  AdmiralPlanShip,
   AdmiralTask,
   AdmiralTaskMetadata,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -7,6 +8,7 @@ import type {
 export const MAX_ADMIRAL_TASK_TITLE = 80;
 export const MAX_ADMIRAL_TASK_DESCRIPTION = 240;
 export const MAX_ADMIRAL_TASK_EMOJI = 16;
+export const MAX_ADMIRAL_DELEGATION_REQUEST = 4_000;
 
 type ExistingTaskRef = { readonly id: string } & Partial<AdmiralTaskMetadata>;
 export type AdmiralDelegationTaskInput = AdmiralTaskMetadata | ExistingTaskRef;
@@ -24,6 +26,11 @@ export interface PersistedAdmiralTask extends AdmiralTaskMetadata {
   readonly archivedAt?: number;
   readonly lastStatus?: AdmiralTask["status"];
   readonly completedAt?: number;
+  /** 개시한 작전의 기한. 다음 진의 위임 글에도 싣는다. */
+  readonly due?: string;
+  readonly upcoming?: readonly AdmiralPlanShip[];
+  /** 사람이 막힌 채로 다음 진을 보낸 위임. 뒤의 진은 이 위임을 기다리지 않는다. */
+  readonly passed?: readonly string[];
 }
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter("en", { granularity: "grapheme" });
@@ -138,6 +145,7 @@ const delegationTarget = (item: AdmiralDelegation) =>
 /**
  * 같은 태스크·같은 대상에 나중에 맡긴 위임이 완료되면, 그보다 먼저 맡겨 열린 질문 없이 멈춘 위임을
  * 그 완료 위임으로 대체됨(recoveredBy) 처리한다. 상태·근거·답변 이력은 그대로 둔다.
+ * 한 묶음으로 함께 맡긴 일(같은 `sourceTurnId`)은 서로 다른 일이므로 대체하지 않는다.
  * 순수·멱등 함수이며 바뀐 것이 없으면 입력 배열을 그대로 돌려준다.
  */
 export function supersedeDelegations(delegations: readonly AdmiralDelegation[]): {
@@ -153,7 +161,8 @@ export function supersedeDelegations(delegations: readonly AdmiralDelegation[]):
     if (!isDelegationStalled(item)) return;
     const target = delegationTarget(item);
     const successor = order.slice(position + 1).find(({ item: later }) =>
-      later.status === "completed" && later.taskId === item.taskId && delegationTarget(later) === target)?.item;
+      later.status === "completed" && later.taskId === item.taskId && delegationTarget(later) === target
+      && (!later.sourceTurnId || later.sourceTurnId !== item.sourceTurnId))?.item;
     if (!successor) return;
     const { attentionReason: _reason, ...history } = item;
     const updated: AdmiralDelegation = {
@@ -168,8 +177,34 @@ export function supersedeDelegations(delegations: readonly AdmiralDelegation[]):
   return superseded.length ? { delegations: next, superseded } : { delegations, superseded };
 }
 
+/**
+ * 다시 맡겨 새 위임이 대신하는 앞선 위임. 주의·진행·진의 판정은 새 위임만 본다.
+ * 보내지 못한 재시도보다 앞선 위임이 먼저 끝났으면(`recoveredBy`가 그 앞선 위임) 대신한 적이 없다.
+ */
+function replacedIds(owned: readonly AdmiralDelegation[]): ReadonlySet<string> {
+  return new Set(owned.flatMap((item) => item.retryOf && item.recoveredBy !== item.retryOf ? [item.retryOf] : []));
+}
+
 export function isTaskUnresolved(task: Pick<AdmiralTask, "status">): boolean {
   return task.status === "active" || task.status === "attention";
+}
+
+export interface WaveStanding {
+  readonly state: "ready" | "waiting" | "held";
+  readonly blocked: readonly AdmiralDelegation[];
+}
+
+/**
+ * 다음 진이 떠날 수 있는지를 위임 원장만 보고 정한다. 따로 저장한 표시가 없으므로 재시작이나 겹친 호출에도 답이 같다.
+ * 다시 맡긴 위임이 있으면 앞선 위임은 그 결말을 따른다. `waiting_input`은 답을 기다릴 뿐 막힌 것이 아니다.
+ */
+export function waveStanding(record: PersistedAdmiralTask, owned: readonly AdmiralDelegation[]): WaveStanding | null {
+  if (!record.upcoming?.length) return null;
+  const replaced = replacedIds(owned);
+  const front = owned.filter((item) => !isDelegationHistory(item) && !replaced.has(item.id) && !record.passed?.includes(item.id));
+  const blocked = front.filter((item) => item.status === "failed" || item.status === "cancelled");
+  if (blocked.length) return { state: "held", blocked };
+  return { state: front.every((item) => item.status === "completed") ? "ready" : "waiting", blocked };
 }
 
 /**
@@ -197,18 +232,29 @@ export function deriveAdmiralTask(
     status = record.lastStatus ?? "completed";
     completedAt = record.completedAt ?? record.updatedAt;
   } else {
-    const hasAttention = owned.some(delegationNeedsAttention);
-    const hasActive = owned.some(isDelegationActive);
+    const replaced = replacedIds(owned);
+    const current = owned.filter((item) => !replaced.has(item.id));
+    const hasAttention = current.some(delegationNeedsAttention);
+    const hasActive = current.some(isDelegationActive);
     if (hasAttention) {
       status = "attention";
     } else if (hasActive) {
       status = "active";
     } else {
-      const terminal = owned.filter((item) => !isDelegationHistory(item));
+      const terminal = current.filter((item) => !isDelegationHistory(item));
       status = !terminal.length ? "closed" : terminal.some((item) => item.status === "cancelled") ? "cancelled" : "completed";
       completedAt = Math.max(...owned.map((item) => item.excludedAt ?? item.completedAt ?? item.updatedAt));
     }
   }
+
+  // 다음 진이 남았으면 앞 진이 끝나도 완료가 아니고, 앞 진이 막히면 사람을 기다린다.
+  const standing = waveStanding(record, owned);
+  const stopped = standing?.blocked[0];
+  if (standing && status !== "attention") {
+    status = stopped ? "attention" : "active";
+    completedAt = undefined;
+  }
+  const hold = stopped ? { reason: stopped.attentionReason ?? "delegation_cancelled", at: stopped.updatedAt } : undefined;
 
   const updatedAt = Math.max(record.updatedAt, ...owned.map((item) => item.updatedAt));
 
@@ -224,6 +270,8 @@ export function deriveAdmiralTask(
     updatedAt,
     ...(completedAt !== undefined ? { completedAt } : {}),
     ...(record.archivedAt !== undefined ? { archivedAt: record.archivedAt } : {}),
+    ...(record.upcoming?.length ? { upcoming: record.upcoming } : {}),
+    ...(hold ? { hold } : {}),
   };
 }
 

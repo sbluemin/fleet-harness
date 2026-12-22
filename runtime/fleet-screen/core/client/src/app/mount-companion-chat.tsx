@@ -51,6 +51,7 @@ import { ADMIRAL_CHANNEL, type AdmiralStarState, type AdmiralStyle } from "@flee
 import { AdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
 import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
+import { offerAdmiralDraft } from "../../../../features/admiral/client/admiral-planning-handoff.js";
 import { installAdmiralState, readAdmiralSnapshot, subscribeAdmiral, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { CompanionAdmiralChat, createAdmiralRoster } from "./companion-admiral.js";
 import { CompanionRoomChat } from "./companion-room-chat.js";
@@ -3809,6 +3810,9 @@ function CompanionServerBody({
           }).catch(() => undefined);
         }}
         onOpenTaskforce={(taskforceId) => onOpenTaskforce(taskforceId, store.id)}
+        onOpenPlanning={onOpenMainWindow
+          ? () => onOpenMainWindow(null, null, store.id, { surface: "admiral", planning: offerAdmiralDraft(store.id) })
+          : undefined}
         switcher={<CompanionCommodoreSwitcher
           connectionId={store.id}
           connectionMeta={resolveConnectionMeta(store, ui.connectionMetaById)}

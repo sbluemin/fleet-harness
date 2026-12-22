@@ -4,16 +4,22 @@ import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { createDelegationMonitor, linkedIds } from "./delegations.js";
 import { fallbackReport, maskSensitiveText, reportPrompt, type ReportBatch } from "./reports.js";
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { admiralMessagePrompt } from "./references.js";
 import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import type {
   AdmiralActivityItem,
   AdmiralAskAnswer,
+  AdmiralCommandMode,
   AdmiralCommodoreSummary,
   AdmiralCoordinates,
   AdmiralDelegation,
   AdmiralEvent,
   AdmiralMessageImages,
+  AdmiralPlan,
+  AdmiralPlanEdit,
+  AdmiralPlanOption,
+  AdmiralRecallResult,
   AdmiralReportLevel,
   AdmiralRunPhase,
   AdmiralRunStatus,
@@ -47,6 +53,11 @@ import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-se
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
+import { createApprovalLedger } from "./approvals.js";
+import { createOperations, type AdmiralTurn } from "./operations.js";
+import { createPlanLedger, type AdmiralPlanRevision } from "./plan.js";
+import { AdmiralRefusal } from "./refusal.js";
+import { approvalsNote, outsidePlanNote, planCrewNote, planTurnNote } from "./turn-notes.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
 import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
@@ -74,7 +85,7 @@ export interface AdmiralRuntimeDeps {
 const ADMIRAL_VOICE_KO = [
   "# Character & Voice",
   "별빛을 품은 듯 맑고 경쾌하며 은은히 신비로운 해요체로 말하세요.",
-  "자기 호칭은 항상 '제독'으로 쓰고, 결론·영향·필요한 판단을 짧고 또렷하게 전하세요.",
+  "자기 호칭은 항상 '제독', operation은 '작전'으로 쓰고, 결론·영향·필요한 판단을 짧고 또렷하게 전하세요.",
   "군더더기·과한 사과·이모지 남발·반말은 피하세요.",
 ].join("\n");
 
@@ -99,14 +110,14 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "Your role:",
     "- The person can also message Commodores directly.",
     "- Communicate at an executive level: give the conclusion, user/work impact, key failures or uncertainty, and any needed decision—concisely. Use Commodore source details (file:line, paths, test/branch logs) internally to stay accurate, and omit them unless the person asks for detailed evidence or exact locations.",
-    "- Route yourself; never ask who to use or whether to ask. Code/Fleet-behavior question: never answer from memory; call admiral_ask_commodore on the fitting Commodore. Status: admiral_tasks/admiral_list_commodores. Work (admiral_delegate): ask once with options and a recommendation only when 2+ plausible outcomes exist; else delegate directly. Never delegate questions, chat or status.",
+    "- Route yourself; never ask who to use or whether to ask. Code/Fleet-behavior question: never answer from memory; call admiral_ask_commodore on the fitting Commodore. Status: admiral_operations/admiral_list_commodores. Work (admiral_delegate): ask once with options and a recommendation only when 2+ plausible outcomes exist; else call it directly. Never delegate questions, chat or status.",
     "- Plugins: use directly when relevant; call admiral_plugin({}) to map plugin IDs/references to MCP servers and skills, and read SKILL.md before using a skill. A reference never grants access; if unavailable, say so.",
     "- Discovery: admiral_list_commodores lists Commodores/TaskForces (one distinctive keyword for lookup; stop once answered). Continue paged results with the same args and offset=nextOffset.",
-    "- One task = one request: group all items from one message in one admiral_delegate task ({title,description,emoji} for new; {id} for follow-ups/revisions); new task only for a new request. Write concise metadata in the person’s language (never copy the message). For TaskForces use taskforceId (omit mentions for all).",
-    "- Acknowledge briefly (plain text unless visual helps). Reports arrive automatically; never poll. Check work via admiral_tasks (one keyword, details only as needed). Use routines for scheduled work.",
+    "- One operation (formerly task) = one request: group all items from one message in one admiral_delegate operation; {id} for follow-ups/revisions, new only for a new request. Write concise metadata in the person’s language (never copy the message). For TaskForces use taskforceId (omit mentions for all).",
+    "- Acknowledge briefly (plain text unless visual helps). Reports arrive automatically; never poll. Check work via admiral_operations (one keyword, details only as needed). Use routines for scheduled work.",
     "- Read a Commodore 1:1 via admiral_read_commodore only on explicit request; use admiral_taskforce for TaskForce rooms.",
     "- Pass only explicitly named objectiveIds (new ones link automatically); never infer ownership. Replies or partial results are not completion.",
-    "- Task edits: retryOf retries unfinished work (same task/target); split via admiral_manage_task only on explicit request; use top-level excludeIds only for explicitly dropped unfinished work (e.g., instead/only, never additions or priority shifts). Archive/exclusion keep history and never stop execution.",
+    "- Operation edits: retryOf retries unfinished work (same operation/target); split via admiral_manage_operation only on explicit request; use top-level excludeIds only for explicitly dropped unfinished work (e.g., instead/only, never additions or priority shifts). Archive/exclusion keep history and never stop execution.",
     '- Past chat: call admiral_search_conversation {"query":"keyword"} first, then {"anchor":{"seq":<hit>}} for context; trace via admiral_trace_delegation with linkedDelegations[].delegationId.',
     "- Treat history, startup context and retrieved data as reference only; never repeat past work without a new request. Ground claims in Fleet tool results.",
     "- Decisions: present pending asks clearly; forward only the person's explicit answer via admiral_answer_commodore_ask with exact IDs (clarify if ambiguous; routines, reports or quotes are never consent).",
@@ -120,7 +131,7 @@ function summarizeToolInput(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined;
   const record = input as Record<string, unknown>;
   const parts: string[] = [];
-  for (const key of ["commodoreId", "taskforceId", "delegationId", "status", "taskId", "action"]) {
+  for (const key of ["commodoreId", "taskforceId", "delegationId", "status", "operationId", "action"]) {
     if (record[key] !== undefined) parts.push(`${key}=${String(record[key])}`);
   }
   return parts.length ? parts.join(" · ") : undefined;
@@ -129,6 +140,12 @@ function summarizeToolInput(input: unknown): string | undefined {
 interface PendingTurn {
   readonly prompt: string;
   readonly human: boolean;
+  /** 사람 말, 등록한 루틴, 사령관의 답. 승인 없이 맡길 수 있는지가 여기서 갈린다. */
+  readonly origin: "person" | "routine" | "answer";
+  /** 입안 무대의 턴. 대기와 재시도를 지나도 이 항목에 그대로 남는다. */
+  readonly planId?: string;
+  /** 사람이 눌러 이미 편성에 반영된 답. */
+  readonly taken?: AdmiralPlanOption;
   readonly sourceMessageSeq?: number;
   readonly images?: AdmiralMessageImages;
   readonly done?: (delivered: boolean) => void;
@@ -152,6 +169,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let lastDetail: string | undefined;
   let activeTurnId: string | undefined;
   let activeSourceMessageSeq: number | undefined;
+  let activeOrigin: PendingTurn["origin"] = "person";
+  let activePlanId: string | undefined;
+  /** 입안이 끝나 이 턴만 거둔다. 사람의 중지와 달리 다른 대기 턴은 그대로 이어진다. */
+  let turnAborted = false;
   let needsStartupContext = false;
   let turnActive = false;
   let stopping = false;
@@ -182,6 +203,29 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const emit = (event: AdmiralEvent) => {
     deps.events.publish(ADMIRAL_CHANNEL, event);
   };
+
+  const plans = createPlanLedger({
+    dataDir: deps.store.dataDir,
+    now,
+    language: () => deps.store.readState().language,
+    commodore: (id) => {
+      const row = deps.commodores.listCommodores().find((item) => item.commodoreId === id);
+      return row ? { name: row.label, theaterIds: row.theaters.map((theater) => theater.theaterId) } : null;
+    },
+    taskforce: (id) => {
+      const room = deps.commodores.listTaskforces?.().find((item) => item.taskforceId === id);
+      return room ? { name: room.name, members: room.members.length } : null;
+    },
+    changed: (plan) => emit({ op: "plan", plan }),
+  });
+  const approvals = createApprovalLedger({
+    dataDir: deps.store.dataDir,
+    changed: () => {
+      emit({ op: "approvals", approvals: approvals.list(), star: computeStar() });
+      // 새 사건을 모르는 화면도 바뀐 별을 받는다.
+      emitTasks();
+    },
+  });
 
   const resolveCoordinates = (): AdmiralCoordinates & { readonly contextWindow: number } => {
     const stored = deps.store.readState().coordinates ?? ADMIRAL_DEFAULT_COORDINATES;
@@ -276,6 +320,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     return deriveAdmiralStarState({
       runPhase: deps.isEnabled() ? phase : "off",
       tasks: deps.store.listTasks(),
+      approvals: approvals.count(),
       lastCompletedAt: persisted.lastCompletedAt,
       lastAcknowledgedAt: persisted.lastAcknowledgedAt,
       now: now(),
@@ -317,6 +362,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     const persisted = deps.store.readState();
     const activity = activityTasks();
     const visible = new Set(activity.tasks.flatMap((task) => task.delegationIds));
+    const planning = plans.read();
     return {
       enabled,
       language: persisted.language,
@@ -333,6 +379,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activity: deps.store.listActivity().filter((row) => row.delegationId && visible.has(row.delegationId)),
       commodores: buildCommodoreSummaries(),
       taskforces: buildTaskforceSummaries(),
+      command: persisted.command ?? "ask",
+      approvals: approvals.list(),
+      ...(planning ? { planning } : {}),
       lastAcknowledgedAt: persisted.lastAcknowledgedAt,
       clearedThrough: persisted.clearedThrough,
       updatedAt: persisted.updatedAt,
@@ -371,7 +420,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     turnText.push(trimmed);
     // 자동 보고의 델타는 실시간으로만 보인다. 복구 시 전달 근거가 되는 원장에는 완성된 본문만 쓴다.
     if (!activeReport.length) {
-      appendTranscript({ kind: "text", text: trimmed, ...(activeTurnId ? { turnId: activeTurnId } : {}) });
+      appendTranscript({ kind: "text", text: trimmed, ...(activePlanId ? { planId: activePlanId } : {}), ...(activeTurnId ? { turnId: activeTurnId } : {}) });
     }
   };
 
@@ -426,16 +475,87 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         status: delegation.status, needsAttention: delegation.needsAttention,
       });
       scheduleReports();
+      operations.settleWaves();
     },
   });
+
+  /** 입안이 끝났다. 그 입안의 턴과 대기분, 묻던 질문만 거둔다. 평소 대화·보고·루틴은 건드리지 않는다. */
+  const foldPlanTurns = (planId: string) => {
+    questions?.foldPlan(planId);
+    const retrying = resident.retrying && pendingQueue[0]?.planId === planId;
+    for (const item of pendingQueue.filter((row) => row.planId === planId)) {
+      pendingQueue.splice(pendingQueue.indexOf(item), 1);
+      if (item.images) deps.attachments?.release("admiral", item.images.messageId);
+      item.done?.(false);
+    }
+    if (turnActive && activePlanId === planId) {
+      turnAborted = true;
+      try { resident.cancel(); } catch { /* 이미 종료된 세션 */ }
+    } else if (retrying) {
+      resident.resetRetry();
+      phase = "idle";
+      lastError = undefined;
+      lastDetail = undefined;
+      emitRun();
+      void drainQueue();
+    }
+  };
+
+  const currentTurn = (): AdmiralTurn => ({
+    kind: !turnActive ? null : activeReport.length ? "report" : activeOrigin,
+    turnId: activeTurnId, messageSeq: activeSourceMessageSeq, planId: activePlanId,
+  });
+  let assembled = false;
+  const operations = createOperations({
+    store: deps.store, plans, approvals, commodores: deps.commodores, objectives: deps.objectives, monitor,
+    turn: currentTurn,
+    stopping: () => stopping || turnAborted || disposed || !deps.isEnabled(),
+    active: () => assembled && !disposed && deps.isEnabled(),
+    onTranscriptDelegation: (delegation, summary, turnId) => appendTranscript({
+      kind: "delegation",
+      delegationId: delegation.id,
+      commodoreId: delegation.commodoreId,
+      commodoreAlias: delegation.commodoreAlias,
+      ...(delegation.taskforceId ? { taskforceId: delegation.taskforceId } : {}),
+      status: delegation.status,
+      summary,
+      ...(delegation.objectiveId ? { objectiveId: delegation.objectiveId } : {}),
+      ...(turnId ? { turnId } : {}),
+    }).seq,
+    onDelegationChanged: (delegation, activity) => noteDelegation(delegation, activity),
+    onTasksChanged: () => tasksChanged(),
+    onPlanClosed: foldPlanTurns,
+    ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
+    now,
+  });
+  const resumeOperations = () => {
+    if (!assembled || disposed || !deps.isEnabled()) return;
+    try { operations.resume(); }
+    catch (error) { deps.recordFailure?.("admiral_resume_failed", error); }
+  };
+  const tasksChanged = () => {
+    emit({ op: "state", state: buildStateView() });
+    operations.settleWaves();
+  };
+
+  /** 입안 도구가 부르는 자리. 입안 무대의 턴에서만 고칠 수 있다. */
+  const revisePlan = (input: AdmiralPlanRevision): AdmiralPlan => {
+    if (!activePlanId || plans.read()?.id !== activePlanId) throw new AdmiralRefusal("plan_read_only");
+    return plans.revise(input);
+  };
 
   const tools = createAdmiralTools({
     store: deps.store,
     commodores: deps.commodores,
     objectives: deps.objectives,
-    stopping: () => stopping || disposed || !deps.isEnabled(),
+    stopping: () => stopping || turnAborted || disposed || !deps.isEnabled(),
     monitor,
-    currentTurnId: () => activeTurnId,
+    operations,
+    plan: {
+      read: plans.read,
+      staged: () => activePlanId !== undefined,
+      revise: revisePlan,
+    },
     currentSourceMessageSeq: () => activeSourceMessageSeq,
     reporting: () => activeReport.length > 0,
     inHumanTurn: () => activeHuman,
@@ -448,38 +568,27 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     onRoutinesChanged: () => {
       scheduleRoutinesRef(true);
     },
-    onTasksChanged: () => emit({ op: "state", state: buildStateView() }),
-    onDelegationChanged: (delegation, activity) => {
-      emit({ op: "delegation", delegation, star: computeStar() });
-      emitTasks();
-      recordActivity({
-        kind: activity.kind,
-        title: activity.title,
-        ...(activity.detail ? { detail: activity.detail } : {}),
-        commodoreId: delegation.commodoreId,
-        commodoreAlias: delegation.commodoreAlias,
-        ...(delegation.taskforceId ? { taskforceId: delegation.taskforceId } : {}),
-        delegationId: delegation.id,
-        ...(delegation.objectiveId ? { objectiveId: delegation.objectiveId } : {}),
-        ...(delegation.objectiveTitle ? { objectiveTitle: delegation.objectiveTitle } : {}),
-        status: delegation.status,
-        needsAttention: delegation.needsAttention,
-      });
-    },
-    onTranscriptDelegation: (delegation, summary) => {
-      return appendTranscript({
-        kind: "delegation",
-        delegationId: delegation.id,
-        commodoreId: delegation.commodoreId,
-        commodoreAlias: delegation.commodoreAlias,
-        ...(delegation.taskforceId ? { taskforceId: delegation.taskforceId } : {}),
-        status: delegation.status,
-        summary,
-        ...(delegation.objectiveId ? { objectiveId: delegation.objectiveId } : {}),
-        ...(activeTurnId ? { turnId: activeTurnId } : {}),
-      }).seq;
-    },
+    onTasksChanged: tasksChanged,
+    onDelegationChanged: (delegation, activity) => noteDelegation(delegation, activity),
   });
+
+  const noteDelegation = (delegation: AdmiralDelegation, activity: { readonly kind: AdmiralActivityItem["kind"]; readonly title: string; readonly detail?: string }) => {
+    emit({ op: "delegation", delegation, star: computeStar() });
+    emitTasks();
+    recordActivity({
+      kind: activity.kind,
+      title: activity.title,
+      ...(activity.detail ? { detail: activity.detail } : {}),
+      commodoreId: delegation.commodoreId,
+      commodoreAlias: delegation.commodoreAlias,
+      ...(delegation.taskforceId ? { taskforceId: delegation.taskforceId } : {}),
+      delegationId: delegation.id,
+      ...(delegation.objectiveId ? { objectiveId: delegation.objectiveId } : {}),
+      ...(delegation.objectiveTitle ? { objectiveTitle: delegation.objectiveTitle } : {}),
+      status: delegation.status,
+      needsAttention: delegation.needsAttention,
+    });
+  };
 
   const sessionInputs = () => {
     const coords = resolveCoordinates();
@@ -557,7 +666,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           if (turnActive && !outdatedReport()) {
             flushThinking();
             textBuffer += event.text;
-            emit({ op: "live", event: { kind: "text-delta", text: event.text, ...(activeReport.length ? { reportDelegationIds: activeReport.map(({ delegation }) => delegation.id) } : {}), ...(activeTurnId ? { turnId: activeTurnId } : {}) } });
+            emit({ op: "live", event: { kind: "text-delta", text: event.text, ...(activePlanId ? { planId: activePlanId } : {}), ...(activeReport.length ? { reportDelegationIds: activeReport.map(({ delegation }) => delegation.id) } : {}), ...(activeTurnId ? { turnId: activeTurnId } : {}) } });
           }
           return;
         case "thinking":
@@ -576,7 +685,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         }
         case "input-cancelled": {
           const item = resident.takeInput(event.id);
-          if (!item || stopping) return;
+          if (!item || stopping || (item.planId && plans.read()?.id !== item.planId)) return;
           const at = pendingQueue.findIndex((other) => (other.sourceMessageSeq ?? Infinity) > (item.sourceMessageSeq ?? 0));
           pendingQueue.splice(at < 0 ? pendingQueue.length : at, 0, item);
           return;
@@ -641,9 +750,17 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     return session;
   };
 
-  const runSingleTurn = async (promptText: string, human: boolean, batch: ReportBatch = [], sourceMessageSeq?: number, images?: AdmiralMessageImages) => {
+  /** 개시하거나 접어서 끊긴 입안 턴이다. 사람이 멈춘 것이 아니므로 대화에 중지했다고 남기지 않는다. */
+  const endAborted = (): undefined => { phase = "idle"; };
+
+  const runSingleTurn = async (turn: Pick<PendingTurn, "prompt" | "human" | "origin" | "sourceMessageSeq" | "images" | "planId" | "taken">, batch: ReportBatch = []) => {
+    const { prompt: promptText, human, sourceMessageSeq, images } = turn;
     const turnId = `adm_${randomUUID()}`;
     replaySafe = true;
+    turnAborted = false;
+    activeOrigin = turn.origin;
+    // 묻는 사이 입안이 접혔거나 떠났으면 더는 입안 턴이 아니다.
+    activePlanId = turn.planId && plans.read()?.id === turn.planId ? turn.planId : undefined;
     activeTurnId = turnId;
     activeSourceMessageSeq = sourceMessageSeq;
     activeReport = batch;
@@ -682,11 +799,15 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       }
       do {
         activeSession = await ensureSession(imageBytes, encoded);
+        if (turnAborted) return endAborted();
         if (stopping || disposed || !deps.isEnabled() || outdatedReport()) return;
         // 기동 대기 중 계정·모델·언어가 바뀌었으면 입력을 건네기 전에 다시 연다.
       } while (!resident.matches(sessionInputs()));
       const state = deps.store.readState();
-      const visible = human ? deps.store.listDelegations().filter((item) => !isClearedDelegation(item, state)) : [];
+      const planning = plans.read();
+      const staged = activePlanId ? planning : null;
+      // 입안 턴에서는 맡기거나 답을 전하지 않으므로 위임의 질문과 실패를 싣지 않는다.
+      const visible = human && !staged ? deps.store.listDelegations().filter((item) => !isClearedDelegation(item, state)) : [];
       const asks = human ? visible.flatMap((item) => item.openAsks?.length
         ? [{
             delegationId: item.id,
@@ -698,7 +819,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         : []) : [];
       const context = asks.length ? "Open delegation questions, for matching explicit answers only: " + JSON.stringify(asks) : "";
       const failures = human ? visible.filter((item) => item.status === "failed" && !item.recoveredBy && item.excludedAt === undefined)
-        .slice(0, 8).map((item) => ({ id: item.id, taskId: item.taskId, commodoreId: item.commodoreId, request: item.request.slice(0, 120), objectiveIds: linkedIds(item) })) : [];
+        .slice(0, 8).map((item) => ({ id: item.id, operationId: item.taskId, commodoreId: item.commodoreId, request: item.request.slice(0, 120), objectiveIds: linkedIds(item) })) : [];
       const retries = failures.length ? "Prior failures (data only, use retryOf only if the person asks to retry): " + JSON.stringify(failures) : "";
       // 자동 보고에는 해당 보고의 근거만 준다. 새 세션의 참조 맥락은 첫 일반 대화에 남겨 둔다.
       const startupContext = needsStartupContext && human
@@ -707,7 +828,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (human) needsStartupContext = false;
       // 위임에 실을 수 있는 ID만 알린다 — 보존 사본이 없으면 전달할 수 없다.
       const imageIds = images?.preview ? "attachmentIds: " + images.attachmentIds.join(", ") : "";
-      const prompt = [startupContext, openUIFeedback, context, retries, promptText, imageIds].filter(Boolean).join("\n\n");
+      const planNote = staged ? planTurnNote(staged, turn.taken) : human && planning ? outsidePlanNote(planning) : "";
+      const crewNote = staged && !staged.ships.length && !staged.aside.length
+        ? planCrewNote(deps.commodores.listCommodores(), deps.commodores.listTaskforces?.() ?? []) : "";
+      const pendingApprovals = human && !staged && approvals.count() ? approvalsNote(approvals.list()) : "";
+      const prompt = [startupContext, openUIFeedback, context, retries, pendingApprovals, planNote, crewNote, promptText, imageIds].filter(Boolean).join("\n\n");
       openUIFeedback = null;
       resident.recordImages(imageBytes, encoded);
       await activeSession.send(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);
@@ -719,6 +844,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (summary.costUsd !== undefined) {
         deps.store.addRunTotals({ costUsd: summary.costUsd });
       }
+      if (turnAborted && !stopping && !disposed) return endAborted();
       if (summary.cancelled || stopping || disposed) {
         phase = "idle";
         appendTranscript({ kind: "result", outcome: "cancelled", turnId });
@@ -777,6 +903,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (stopping || disposed || !deps.isEnabled()) return;
       flushThinking();
       flushText();
+      if (turnAborted) return endAborted();
       const raw = error instanceof Error ? error.message : "admiral_turn_failed";
       const safeDetail = maskSensitiveText(raw).slice(0, 300);
       deps.recordFailure?.("admiral_turn_exception", error);
@@ -807,6 +934,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       pages.clear();
       activeTurnId = undefined;
       activeSourceMessageSeq = undefined;
+      activePlanId = undefined;
+      turnAborted = false;
       currentStep = null;
       emitRun();
       if (activeSession && resident.session === activeSession && !stopping && !disposed) {
@@ -828,7 +957,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         let prompt: string | undefined;
         try { prompt = maskSensitiveText(reportPrompt(batch, monitor, deps.store.listTasks())); }
         catch (error) { deps.recordFailure?.("admiral_report_failed", error); }
-        if (prompt) await runSingleTurn(prompt, false, batch);
+        if (prompt) await runSingleTurn({ prompt, human: false, origin: "answer" }, batch);
         else deliverFallback(batch);
       }
       scheduleReports();
@@ -838,7 +967,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     let delivered = false;
     let retained = false;
     try {
-      const result = await runSingleTurn(next.prompt, next.human, [], next.sourceMessageSeq, next.images);
+      const result = await runSingleTurn(next);
       delivered = !!result?.delivered;
       if (result?.failure && !stopping && !disposed && deps.isEnabled()) {
         resident.failed(result.failure);
@@ -877,7 +1006,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       `[scheduled routine wake] ${due.map((routine) => routine.name).join(", ")}`,
       ...due.map((routine) => `- ${routine.name}: ${routine.task}`),
     ].join("\n");
-    pendingQueue.push({ prompt: routinePrompt, human: false });
+    pendingQueue.push({ prompt: routinePrompt, human: false, origin: "routine" });
     void drainQueue();
     scheduleRoutines(true);
   };
@@ -958,6 +1087,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       catch (error) { deps.recordFailure?.("admiral_sync_failed", error); }
     }
     scheduleReports();
+    operations.settleWaves();
   };
   const unsubCommodore = deps.events.subscribe(COMMODORE_CHANNEL, (payload) => {
     if (!payload || typeof payload !== "object") return;
@@ -1016,12 +1146,28 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     questions = createCommodoreQuestions({
       dataDir: deps.store.dataDir,
       commodores: deps.commodores,
-      wake: (prompt, done) => { pendingQueue.push({ prompt, human: false, done }); void drainQueue(); },
-      blocked: () => activeReport.length > 0 || stopping || disposed || !deps.isEnabled(),
+      wake: (prompt, done, planId) => { pendingQueue.push({ prompt, human: false, origin: "answer", done, ...(planId ? { planId } : {}) }); void drainQueue(); },
+      blocked: () => activeReport.length > 0 || stopping || turnAborted || disposed || !deps.isEnabled(),
+      planId: () => activePlanId,
+      consults: plans,
       now,
       ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
     });
   }
+
+  // 사령관 실행기는 조립이 끝난 뒤에 선다. 남은 전달과 다음 진은 그다음에 잇는다.
+  setTimeout(() => { assembled = true; resumeOperations(); }, 0).unref?.();
+
+  /** 사람 말 하나를 도는 턴에 건네거나 다음 턴으로 건다. */
+  const enqueuePerson = (item: PendingTurn, steerable: boolean) => {
+    const steered = steerable && pendingQueue.length === 0 && turnActive && activeHuman && !turnAborted
+      && activePlanId === item.planId && resident.matches(sessionInputs())
+      // 열린 질문은 다음 턴의 머리에 싣는다. 입안의 말에는 싣지 않으므로 바로 건넨다.
+      && (item.planId !== undefined || !deps.store.listDelegations().some((row) => row.openAsks?.length))
+      && resident.steer(`steer_${item.sourceMessageSeq}`, item, (session, id) => session.steer(item.prompt, id));
+    if (!steered) pendingQueue.push(item);
+    void drainQueue();
+  };
 
   const applyLanguage = (language: "en" | "ko") => {
     deps.store.setLanguage(language);
@@ -1061,6 +1207,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       language?: "en" | "ko",
       references?: readonly CommodoreMessageReference[],
       attachmentIds: readonly string[] = [],
+      plan?: true,
     ): { readonly entry: AdmiralTranscriptEntry; readonly star: AdmiralStarStatus; readonly run: AdmiralRunStatus } {
       if (stopping || disposed) throw new Error("admiral_stopping");
       if (language) applyLanguage(language);
@@ -1068,6 +1215,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const prompt = admiralMessagePrompt(text, references);
       let images: AdmiralMessageImages | undefined;
       let entry: AdmiralTranscriptEntry;
+      let planId: string | undefined;
+      const stage = () => {
+        // 목표는 무대의 표제와 위임 글에도 쓰인다. 참조 자리는 이름으로 풀어 둔다.
+        if (plan) planId = plans.begin(referencePlainText(text, references?.map(({ id, title }) => ({ id, label: title })))).id;
+        return planId ? { planId } : {};
+      };
       if (attachmentIds.length) {
         const host = deps.attachments;
         if (!host) throw new Error("attachments_unavailable");
@@ -1081,7 +1234,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         try {
           const files = readClaimedImages(host, "admiral", messageId, attachmentIds);
           images = { messageId, attachmentIds, preview: deps.store.images.save("admiral", messageId, files) };
-          entry = appendTranscript({ kind: "message", text, references, images });
+          entry = appendTranscript({ kind: "message", text, references, images, ...stage() });
         } catch (error) {
           host.rollbackClaim("admiral", messageId);
           if (images?.preview) {
@@ -1090,15 +1243,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           throw error;
         }
       } else {
-        entry = appendTranscript({ kind: "message", text, references });
+        entry = appendTranscript({ kind: "message", text, references, ...stage() });
       }
+      if (planId) plans.noteMessage(planId, entry.seq);
       // 이미지는 별도 턴에서 보낸다. 뒤따르는 설명이 대기 중인 이미지보다 먼저 전달되지 않도록 한다.
-      const item = { prompt, human: true, sourceMessageSeq: entry.seq, ...(images ? { images } : {}) };
-      const steered = !images && pendingQueue.length === 0 && turnActive && activeHuman && resident.matches(sessionInputs())
-        && !deps.store.listDelegations().some((item) => item.openAsks?.length)
-        && resident.steer(`steer_${entry.seq}`, item, (session, id) => session.steer(prompt, id));
-      if (!steered) pendingQueue.push(item);
-      void drainQueue();
+      enqueuePerson({ prompt, human: true, origin: "person", sourceMessageSeq: entry.seq, ...(images ? { images } : {}), ...(planId ? { planId } : {}) }, !images);
       return { entry, star: computeStar(), run: buildRunStatus() };
     },
     toggleRoutine(routineId: string, enabled: boolean): AdmiralStateView {
@@ -1151,6 +1300,49 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       emit({ op: "state", state });
       return state;
     },
+    setCommand(mode: AdmiralCommandMode): AdmiralStateView {
+      deps.store.setCommand(mode);
+      const state = buildStateView();
+      emit({ op: "state", state });
+      return state;
+    },
+    settleApproval(id: string, approve: boolean): AdmiralStateView {
+      operations.settleApproval(id, approve);
+      return buildStateView();
+    },
+    /** 사람의 편집. 제안한 답을 골랐으면 그 말을 대화에 남기고, 제독이 이어서 말할 입안 턴을 건다. */
+    editPlan(input: { readonly planId: string; readonly rev: number; readonly edit: AdmiralPlanEdit }): AdmiralStateView {
+      if (stopping || disposed) throw new AdmiralRefusal("admiral_stopping");
+      const { plan, option } = plans.edit(input);
+      if (option) {
+        deps.store.markAcknowledged(now());
+        const entry = appendTranscript({ kind: "message", text: option.label, planId: plan.id });
+        plans.noteMessage(plan.id, entry.seq);
+        enqueuePerson({ prompt: option.label, human: true, origin: "person", sourceMessageSeq: entry.seq, planId: plan.id, taken: option }, false);
+      }
+      return buildStateView();
+    },
+    undoPlan({ planId, moveId }: { readonly planId: string; readonly moveId?: string | undefined }): AdmiralStateView {
+      plans.undo(planId, moveId);
+      return buildStateView();
+    },
+    launchPlan(input: { readonly planId: string; readonly rev: number }): { readonly taskId: string; readonly state: AdmiralStateView } {
+      const { taskId } = operations.launch(input);
+      return { taskId, state: buildStateView() };
+    },
+    closePlan(planId: string): AdmiralStateView {
+      plans.close(planId);
+      foldPlanTurns(planId);
+      return buildStateView();
+    },
+    advance(taskId: string): AdmiralStateView {
+      operations.advance(taskId);
+      return buildStateView();
+    },
+    recall: (taskId: string): AdmiralRecallResult => operations.recall(taskId),
+    /** 도구가 부르는 자리와 같다. 지금 도는 턴을 기준으로 승인이 필요한지 가린다. */
+    delegate: operations.delegate,
+    revisePlan,
     acknowledge(): AdmiralStateView {
       deps.store.markAcknowledged(now());
       const state = buildStateView();
@@ -1175,6 +1367,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         void drainQueue();
         deps.store.recoverReports();
         reconcile(() => true);
+        resumeOperations();
         scheduleRoutines(false);
         emit({ op: "state", state: buildStateView() });
       }
