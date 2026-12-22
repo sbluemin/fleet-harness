@@ -284,9 +284,10 @@ final class PinnedHTTPClient: @unchecked Sendable {
   }
 
   func remoteControlRead(endpoint: ConsoleEndpoint, route: RemoteControlReadRoute,
+                         includePresence: Bool = false,
                          request: RequestLifetime) async throws -> ConsoleJSONResponse {
     let response = try await performRequest(endpoint: endpoint, method: "GET", path: route.rawValue,
-      includeOrigin: true, body: nil, request: request)
+      includeOrigin: true, body: nil, includePresence: includePresence, request: request)
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }

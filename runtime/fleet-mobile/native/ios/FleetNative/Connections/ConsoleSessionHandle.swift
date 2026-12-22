@@ -460,8 +460,11 @@ extension ConsoleSessionHandle: RemoteControlTransport {
     guard isValid, !Task.isCancelled else { throw CancellationError() }
     guard accessGrade == .full || route.monitoringCanRead else { throw ConsoleClientError.monitoringAccessDenied }
     guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    let includePresence = PinnedHTTPClient.remoteControlReadIncludesPresence(route: route, accessGrade: accessGrade)
     return try await perform { request in
-      try await pinned.remoteControlRead(endpoint: endpoint, route: route, request: request)
+      try await pinned.remoteControlRead(
+        endpoint: endpoint, route: route, includePresence: includePresence, request: request
+      )
     }
   }
 

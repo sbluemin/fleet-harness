@@ -74,6 +74,26 @@ final class RemoteControlTests: XCTestCase {
   func testNewRemoteActionWireHeadersPartialMergeAndURLRedaction() throws {
     let endpoint = ConsoleEndpoint(origin: "https://console.test:44321", hostname: "console.test", port: 44321,
                                    label: "Test", fingerprint: "")
+    // GET /api/v1/objective-use sends X-Fleet-Presence: 1/ios on full sessions only, never on monitoring.
+    XCTAssertTrue(PinnedHTTPClient.remoteControlReadIncludesPresence(route: .computerUse, accessGrade: .full))
+    XCTAssertFalse(PinnedHTTPClient.remoteControlReadIncludesPresence(route: .computerUse, accessGrade: .monitoring))
+    XCTAssertFalse(PinnedHTTPClient.remoteControlReadIncludesPresence(route: .browser, accessGrade: .full))
+    let objectiveUseFullWire = String(decoding: PinnedHTTPClient.encodeRequest(
+      endpoint: endpoint, method: "GET", path: RemoteControlReadRoute.computerUse.rawValue, includeOrigin: true,
+      body: nil, contentType: "application/json", accept: "application/json",
+      cookieStore: FleetCookieStore(), clientSendId: nil,
+      includePresence: PinnedHTTPClient.remoteControlReadIncludesPresence(route: .computerUse, accessGrade: .full)
+    ), as: UTF8.self)
+    XCTAssertTrue(objectiveUseFullWire.contains("\r\nOrigin: https://console.test:44321\r\n"))
+    XCTAssertTrue(objectiveUseFullWire.contains("\r\nX-Fleet-Presence: 1/ios\r\n"))
+    let objectiveUseMonitoringWire = String(decoding: PinnedHTTPClient.encodeRequest(
+      endpoint: endpoint, method: "GET", path: RemoteControlReadRoute.computerUse.rawValue, includeOrigin: true,
+      body: nil, contentType: "application/json", accept: "application/json",
+      cookieStore: FleetCookieStore(), clientSendId: nil,
+      includePresence: PinnedHTTPClient.remoteControlReadIncludesPresence(route: .computerUse, accessGrade: .monitoring)
+    ), as: UTF8.self)
+    XCTAssertFalse(objectiveUseMonitoringWire.contains("X-Fleet-Presence"))
+
     let stopBody = try PinnedHTTPClient.stopOperatorBody(id: "op-1")
     let stopWire = String(decoding: PinnedHTTPClient.encodeRequest(
       endpoint: endpoint, method: "POST", path: "/api/v1/computer-use/stop-operator", includeOrigin: true,
@@ -130,7 +150,7 @@ final class RemoteControlTests: XCTestCase {
     let names = RemoteControlNames(commodores: [owner], boards: [])
     XCTAssertEqual(names.browserPreviewActor(for: preview), "Harbor")
 
-    // Missing browserPreviews still parses computerOperators.
+    // Missing browserPreviews still parses computerOperators; empty computerOperators [] vs absent nil stays distinct.
     let operatorsOnlyBytes = try JSONSerialization.data(withJSONObject: [
       "computerCommodores": ["cmd-1"],
       "computerOperators": [["id": "op-1", "commodoreId": "cmd-1", "actor": "cmd-1", "apps": ["Safari"]]],
@@ -138,6 +158,25 @@ final class RemoteControlTests: XCTestCase {
     let operatorsOnly = try XCTUnwrap(RemoteControlWire.objectiveUse(operatorsOnlyBytes))
     XCTAssertEqual(operatorsOnly.computerUse.operators?.map(\.id), ["op-1"])
     XCTAssertTrue(operatorsOnly.browserPreviews.isEmpty)
+
+    let emptyOperatorsBytes = try JSONSerialization.data(withJSONObject: [
+      "computer": [],
+      "computerCommodores": [],
+      "computerOperators": [],
+    ] as [String: Any])
+    let emptyOperators = try XCTUnwrap(RemoteControlWire.objectiveUse(emptyOperatorsBytes))
+    XCTAssertEqual(emptyOperators.computerUse.operators, [])
+    XCTAssertFalse(emptyOperators.computerUse.isActive)
+    XCTAssertTrue(names.operators(of: emptyOperators.computerUse).isEmpty)
+
+    let omittedOperatorsBytes = try JSONSerialization.data(withJSONObject: [
+      "computerCommodores": ["cmd-1"],
+    ] as [String: Any])
+    let omittedOperators = try XCTUnwrap(RemoteControlWire.objectiveUse(omittedOperatorsBytes))
+    XCTAssertNil(omittedOperators.computerUse.operators)
+    XCTAssertTrue(omittedOperators.computerUse.isActive)
+    XCTAssertTrue(names.operators(of: omittedOperators.computerUse).isEmpty)
+    XCTAssertEqual(names.users(of: omittedOperators.computerUse), ["Harbor"])
 
     // Wire response parsing for 404 codes & 403.
     let opNotFound = HTTPResponseData(statusCode: 404, headers: [], body: Data("{\"error\":\"operator_not_found\"}".utf8))
@@ -262,52 +301,73 @@ final class RemoteControlTests: XCTestCase {
   }
 
   func testIndividualStopLocksInFlightRequeriesOn404WithGenerationGuardAndHandles403Safely() async throws {
+    let secondOwner = CommodoreSummary(commodoreId: "cmd-2", alias: nil, label: "Beacon", theaters: [], active: true,
+      run: CommodoreRunStatus(phase: "idle", step: nil, reason: nil, nextWakeAt: nil), last: nil)
+    let names = RemoteControlNames(commodores: [owner, secondOwner], boards: [])
     let transport = FakeRemoteControl()
     let store = RemoteControlStore(transport: transport)
-    store.receive(try event("objective-use:state", [
-      "computerCommodores": ["cmd-1"],
-      "computerOperators": [["id": "op-1", "commodoreId": "cmd-1", "actor": "cmd-1"]],
-    ]))
 
-    // Duplicate tap while in flight is ignored; 404 triggers GET /api/v1/objective-use (not global stop).
-    transport.bodies[.computerUse] = ["computerCommodores": [], "computerOperators": []]
-    let firstStop = Task { await store.stopComputerOperator("op-1") }
+    // Two concurrent operators: stopping only op-1 leaves op-2 untouched and reflected by objective-use:state.
+    store.receive(try event("objective-use:state", [
+      "computerCommodores": ["cmd-1", "cmd-2"],
+      "computerOperators": [
+        ["id": "op-1", "commodoreId": "cmd-1", "actor": "cmd-1"],
+        ["id": "op-2", "commodoreId": "cmd-2", "actor": "cmd-2"],
+      ],
+    ]))
+    XCTAssertEqual(names.operators(of: store.computerUse).compactMap(\.name), ["Harbor", "Beacon"])
+    let stopFirstOfTwo = Task { await store.stopComputerOperator("op-1") }
     await settle { transport.stopWaiting == 1 }
     XCTAssertTrue(store.isStoppingOperator("op-1"))
+    XCTAssertFalse(store.isStoppingOperator("op-2"))
     await store.stopComputerOperator("op-1")
     XCTAssertEqual(transport.stopCalls, ["op-1"])
-
-    transport.answerStop(.notFound)
-    await firstStop.value
+    transport.answerStop(.stopped)
+    await stopFirstOfTwo.value
+    store.receive(try event("objective-use:state", [
+      "computerCommodores": ["cmd-2"],
+      "computerOperators": [["id": "op-2", "commodoreId": "cmd-2", "actor": "cmd-2"]],
+    ]))
     XCTAssertFalse(store.isStoppingOperator("op-1"))
+    XCTAssertEqual(store.computerUse.operators?.map(\.id), ["op-2"])
+    XCTAssertEqual(names.operators(of: store.computerUse).compactMap(\.name), ["Beacon"])
+
+    // 404 operator_not_found triggers GET /api/v1/objective-use (not global stop) to reconcile stale list.
+    transport.bodies[.computerUse] = ["computerCommodores": [], "computerOperators": []]
+    let notFoundStop = Task { await store.stopComputerOperator("op-2") }
+    await settle { transport.stopWaiting == 1 }
+    transport.answerStop(.notFound)
+    await notFoundStop.value
+    XCTAssertFalse(store.isStoppingOperator("op-2"))
     XCTAssertEqual(transport.reads, [.computerUse])
-    XCTAssertTrue(store.computerUse.operators?.isEmpty ?? false)
+    XCTAssertEqual(store.computerUse.operators, [])
+    XCTAssertFalse(store.computerUse.isActive)
 
     // Generation guard: a newer WS objective-use:state outranks a slow 404 re-fetch.
     store.receive(try event("objective-use:state", [
       "computerCommodores": ["cmd-1"],
-      "computerOperators": [["id": "op-2", "commodoreId": "cmd-1", "actor": "cmd-1"]],
+      "computerOperators": [["id": "op-3", "commodoreId": "cmd-1", "actor": "cmd-1"]],
     ]))
     transport.holdReads = true
     transport.bodies[.computerUse] = ["computerCommodores": [], "computerOperators": []]
-    let guardedStop = Task { await store.stopComputerOperator("op-2") }
+    let guardedStop = Task { await store.stopComputerOperator("op-3") }
     await settle { transport.stopWaiting == 1 }
     transport.answerStop(.notFound)
     await settle { transport.reads.count == 2 }
     store.receive(try event("objective-use:state", [
       "computerCommodores": ["cmd-2"],
-      "computerOperators": [["id": "op-3", "commodoreId": "cmd-2", "actor": "cmd-2"]],
+      "computerOperators": [["id": "op-4", "commodoreId": "cmd-2", "actor": "cmd-2"]],
     ]))
     transport.holdReads = false
     await guardedStop.value
-    XCTAssertEqual(store.computerUse.operators?.map(\.id), ["op-3"])
+    XCTAssertEqual(store.computerUse.operators?.map(\.id), ["op-4"])
 
     // 403 safely unlocks without propagating error.
-    let forbiddenStop = Task { await store.stopComputerOperator("op-3") }
+    let forbiddenStop = Task { await store.stopComputerOperator("op-4") }
     await settle { transport.stopWaiting == 1 }
     transport.answerStop(.forbidden)
     await forbiddenStop.value
-    XCTAssertFalse(store.isStoppingOperator("op-3"))
+    XCTAssertFalse(store.isStoppingOperator("op-4"))
   }
 
   func testBrowserPreviewPollsSequentiallyBacksOffAndDismissesOn404UntilStateChanges() async throws {

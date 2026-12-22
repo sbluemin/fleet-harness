@@ -74,6 +74,15 @@ extension PinnedHTTPClient {
     return value.addingPercentEncoding(withAllowedCharacters: uriComponentAllowed)
   }
 
+  /// `GET /api/v1/objective-use` requires `X-Fleet-Presence: 1/ios` on full sessions so the host returns
+  /// `computerOperators` (and future `browserPreviews`). Monitoring reads never send presence.
+  static func remoteControlReadIncludesPresence(
+    route: RemoteControlReadRoute,
+    accessGrade: ConsoleAccessGrade
+  ) -> Bool {
+    accessGrade == .full && route == .computerUse
+  }
+
   /// The same rule the server applies to a target id, so nothing else can reach the query.
   static func screenSharePath(target: String, afterSeq: Int) -> String? {
     guard target.range(of: #"\A[A-Za-z0-9-]{1,64}\z"#, options: .regularExpression) != nil, afterSeq >= 0 else { return nil }
