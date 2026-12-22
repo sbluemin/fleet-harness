@@ -131,14 +131,11 @@ struct MobileHomeFeedView<Avatar: View>: View {
   }
 
   private var topFloatingBar: some View {
-    ViewThatFits(in: .horizontal) {
-      if !dynamicTypeSize.isAccessibilitySize {
-        navigationActions(separateConsole: false)
-      }
-      VStack(spacing: 6) {
+    VStack(spacing: 6) {
+      if dynamicTypeSize.isAccessibilitySize {
         MobileHomeConsolePill(console: console, action: openConsoleManager)
-        navigationActions(separateConsole: true)
       }
+      navigationActions(separateConsole: dynamicTypeSize.isAccessibilitySize)
     }
     .padding(.horizontal, 16)
     .padding(.top, 8)
@@ -161,7 +158,8 @@ struct MobileHomeFeedView<Avatar: View>: View {
   }
 
   private func navigationActions(separateConsole: Bool) -> some View {
-    HStack(spacing: onOpenSearch == nil ? 10 : 4) {
+    let openFlow = canBrowseObjectives ? onOpenObjectives : nil
+    return HStack(spacing: onOpenSearch == nil ? 10 : 6) {
       MobileHomeFloatingCircleButton(
         accessibilityLabel: FleetAppLanguage.isKorean ? "메뉴 열기" : "Open menu",
         accessibilityIdentifier: "mobileHomeMenuButton",
@@ -171,62 +169,20 @@ struct MobileHomeFeedView<Avatar: View>: View {
         MobileHomeMenuGlyph()
       }
 
-      Spacer(minLength: 4)
-
-      if !separateConsole {
-        MobileHomeConsolePill(console: console, compact: onOpenSearch != nil, action: openConsoleManager)
-          .frame(maxWidth: onOpenSearch == nil ? nil : 116)
+      if separateConsole {
         Spacer(minLength: 4)
+      } else {
+        MobileHomeConsolePill(console: console, compact: onOpenSearch != nil, action: openConsoleManager)
+          .frame(maxWidth: .infinity)
       }
 
-      if canBrowseObjectives, let onOpenObjectives {
-        let objStrings = ObjectiveStrings.current
-        HStack(spacing: 8) {
-          Button(action: onOpenObjectives) {
-            HStack(spacing: 5) {
-              Image(systemName: "square.stack")
-                .font(.system(size: 13, weight: .semibold))
-                .accessibilityHidden(true)
-              Text(objStrings.isKorean ? "플로우" : "Flow")
-                .fleetFont(.caption1, weight: .semibold)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            }
-            .foregroundStyle(FleetPalette.text)
-            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 10 : 12)
-            .padding(.vertical, 8)
-            .frame(minHeight: 44)
-            .background(FleetPalette.capsule, in: Capsule())
-            .overlay(
-              Capsule()
-                .strokeBorder(MobileHomePalette.strongHairline, lineWidth: 1)
-            )
-            .shadow(color: MobileHomePalette.floatingShadow, radius: 10, x: 0, y: 2)
-          }
-          .buttonStyle(MobileHomePressScaleStyle())
-          .accessibilityLabel(objStrings.isKorean ? "전체 목표" : "All objectives")
-          .accessibilityIdentifier("mobileHomeFlowButton")
-          .accessibilityFocused(accessibilityFocus, equals: .flowButton)
-
-          searchButton
-          if let onOpenCreate {
-            MobileHomeFloatingCircleButton(
-              accessibilityLabel: objStrings.isKorean ? "새로 만들기" : "New",
-              accessibilityIdentifier: "mobileHomeCreateButton",
-              action: onOpenCreate
-            ) {
-              Image(systemName: "plus")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(FleetPalette.text)
-            }
-          }
-        }
-      } else if let onOpenCreate {
-        searchButton
-        let isKorean = ArchiveSearchStrings.current.isKorean
+      if let openFlow {
+        flowButton(expanded: separateConsole, action: openFlow)
+      }
+      searchButton
+      if let onOpenCreate {
         MobileHomeFloatingCircleButton(
-          accessibilityLabel: isKorean ? "새로 만들기" : "New",
+          accessibilityLabel: FleetAppLanguage.isKorean ? "새로 만들기" : "New",
           accessibilityIdentifier: "mobileHomeCreateButton",
           action: onOpenCreate
         ) {
@@ -234,13 +190,51 @@ struct MobileHomeFeedView<Avatar: View>: View {
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(FleetPalette.text)
         }
-      } else if onOpenSearch != nil {
-        searchButton
-      } else {
+      } else if onOpenSearch == nil && openFlow == nil {
         // Balances the floating header without exposing non-existent actions.
         Color.clear
           .frame(width: 44, height: 44)
           .accessibilityHidden(true)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func flowButton(expanded: Bool, action: @escaping () -> Void) -> some View {
+    let isKorean = ObjectiveStrings.current.isKorean
+    let label = isKorean ? "전체 목표" : "All objectives"
+    let focus = MobileHomeChromeFocus(binding: accessibilityFocus, target: .flowButton)
+    if expanded {
+      MobileHomeChromeButton(action: action, identifier: "mobileHomeFlowButton", name: label, focus: focus) {
+        HStack(spacing: 5) {
+          Image(systemName: "square.stack")
+            .font(.system(size: 13, weight: .semibold))
+            .accessibilityHidden(true)
+          Text(isKorean ? "플로우" : "Flow")
+            .fleetFont(.caption1, weight: .semibold)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .foregroundStyle(FleetPalette.text)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
+        .background(FleetPalette.capsule, in: Capsule())
+        .overlay(Capsule().strokeBorder(MobileHomePalette.strongHairline, lineWidth: 1))
+        .shadow(color: MobileHomePalette.floatingShadow, radius: 10, x: 0, y: 2)
+      }
+      .buttonStyle(MobileHomePressScaleStyle())
+    } else {
+      MobileHomeFloatingCircleButton(
+        accessibilityLabel: label,
+        accessibilityIdentifier: "mobileHomeFlowButton",
+        focus: focus,
+        action: action
+      ) {
+        Image(systemName: "square.stack")
+          .font(.system(size: 17, weight: .semibold))
+          .foregroundStyle(FleetPalette.text)
       }
     }
   }
