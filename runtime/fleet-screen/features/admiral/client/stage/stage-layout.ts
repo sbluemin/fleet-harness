@@ -45,7 +45,8 @@ export function computeStageGeometry(width: number, height: number, backdropOnly
   const hz = backdropOnly ? Math.round(height * 0.33) : Math.round(floor * (narrow ? 0.29 : 0.325));
   const y1 = hz + (qy - hz) * (narrow ? 0.24 : 0.19);
   const y2 = qy - (narrow ? 68 : 69);
-  const feet = floor + (narrow ? 8 : 14);
+  // 좁은 폭에서는 제독을 부두 위쪽(표지 바로 아래)에 세워 하단 말풍선 전환 줄이 제독 얼굴을 가리지 않게 한다.
+  const feet = narrow ? Math.min(floor + 8, qy + 120) : floor + 14;
   // 제독 모자 상단이 부두의 "1진" 표지(qy ~ qy + 22)를 가리지 않도록 부두 앞치마 높이에 맞춰 축척을 제한한다.
   const starK = narrow ? 0.6 : clamp((feet - (qy + 22)) / 162, 0.66, 0.94);
   const homeX = narrow ? 48 : 104;

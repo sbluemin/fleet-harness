@@ -584,6 +584,7 @@
   position: absolute;
   left: 12px;
   right: 12px;
+  max-height: var(--admiral-stage-narrow-max-h, 240px);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -591,6 +592,7 @@
 }
 
 .admiral-stage-narrow-tabs {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -621,7 +623,14 @@
 .admiral-stage-say--narrow {
   position: relative;
   width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   padding: 8px 13px 10px;
+}
+
+.admiral-stage-say--narrow h2 {
+  flex: none;
 }
 
 .admiral-stage-say--narrow::after {
@@ -629,6 +638,8 @@
 }
 
 .admiral-stage-say--narrow .admiral-stage-say-body {
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: min(140px, 24vh);
 }
 
@@ -1638,6 +1649,50 @@
     padding: 0 12px;
     font-size: var(--t-base);
     letter-spacing: 0;
+  }
+
+  .admiral-stage-dock {
+    padding: 0 12px 12px;
+    gap: 6px;
+  }
+
+  .admiral-stage-answers {
+    padding: 6px 6px 2px;
+    gap: 5px;
+  }
+
+  .admiral-stage-answer-btn {
+    min-height: 40px;
+    padding: 6px 10px;
+  }
+
+  .admiral-stage-line {
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .admiral-stage-line .fc-composer-input {
+    min-width: 0;
+  }
+
+  /* 좁은 폭에서는 입력창 안내 글이 두 줄로 꺾여 둘째 줄이 잘리지 않도록 한 줄 말줄임으로 고정한다. */
+  .admiral-stage-line .objectives-commodore-ref-input.is-empty {
+    position: relative;
+    min-height: 24px;
+    line-height: 24px;
+    overflow: hidden;
+  }
+
+  .admiral-stage-line .objectives-commodore-ref-input.is-empty::before {
+    position: absolute;
+    inset: 0;
+    float: none;
+    height: auto;
+    line-height: 24px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--admiral-stage-mid);
   }
 }
 

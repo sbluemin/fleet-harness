@@ -17,7 +17,3 @@ export const LazyAdmiralSeaBackdrop = lazy(() =>
 export const LazyAdmiralComposerRing = lazy(() =>
   import("./stage/index.js").then((mod) => ({ default: mod.AdmiralComposerRing })),
 );
-
-export const LazyAdmiralStageLaunchButton = lazy(() =>
-  import("./stage/index.js").then((mod) => ({ default: mod.AdmiralStageLaunchButton })),
-);
