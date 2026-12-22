@@ -21,6 +21,7 @@ import {
 import {
   COMPANION_CHAT_ANCHOR_CLEARANCE_X,
   computeCompanionChatBounds,
+  computeCompanionPlanningBounds,
   createCompanionController,
   createElectronCompanionDisplaySource,
   type CompanionBounds,
@@ -704,6 +705,157 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(small.y + small.height);
   });
 
+  it("widens only while planning, never closes a plan by accident, and always returns to the original chat", async () => {
+    const near = { x: 1400, y: 500 };
+    // The side next to the Admiral stays put and the window never leaves the work area.
+    const wide: CompanionWorkArea = { x: 0, y: 0, width: 1920, height: 1040, scaleFactor: 1 };
+    const chatAt = computeCompanionChatBounds(wide, near);
+    const widened = computeCompanionPlanningBounds(wide, chatAt, near);
+    expect(widened).toMatchObject({ width: 960, height: 720 });
+    expect(widened.x + widened.width).toBe(chatAt.x + chatAt.width);
+    for (const [width, height, w, h] of [[1366, 680, 880, 656], [1280, 672, 880, 648], [1024, 720, 880, 660], [600, 400, 576, 376]]) {
+      for (const [x, y] of [[0, 0], [width!, 0], [0, height!], [width!, height!]]) {
+        const area = { x: 100, y: 30, width: width!, height: height!, scaleFactor: 1 };
+        const bounds = computeCompanionPlanningBounds(area, computeCompanionChatBounds(area, { x: x!, y: y! }), { x: x!, y: y! });
+        expect(bounds).toMatchObject({ width: w, height: h });
+        expect(bounds.x).toBeGreaterThanOrEqual(area.x + 12);
+        expect(bounds.y).toBeGreaterThanOrEqual(area.y + 12);
+        expect(bounds.x + w!).toBeLessThanOrEqual(area.x + area.width - 12);
+        expect(bounds.y + h!).toBeLessThanOrEqual(area.y + area.height - 12);
+      }
+    }
+
+    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const displays = createFakeDisplays(wide);
+    const restoreFrontmostApp = vi.fn();
+    let saved: CompanionPrefs = { enabled: true };
+    const targets: unknown[] = [];
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: { load: () => saved, save: (next) => { saved = next; } },
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      initialConnections: [
+        { id: "home", kind: "home", label: "Home" },
+        { id: "lab", kind: "remote", label: "Lab" },
+      ],
+      displays: displays.source,
+      captureFrontmostApp: () => 777,
+      restoreFrontmostApp,
+      createOverlayWindow: (area) => createFakeOverlayWindow(area).win,
+      createChatWindow: (bounds) => {
+        const fake = createFakeChatWindow(bounds);
+        // The real window reports focus only when it changes.
+        fake.focusCalls.mockImplementation(() => fake.emit("focus"));
+        chats.push(fake);
+        return fake.win;
+      },
+      hideMainWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      getBridge: () => ({
+        attach: () => () => undefined,
+        emit: (topic: string, payload: unknown) => { if (topic === "companion.chatTargetChanged") targets.push(payload); },
+      }) as unknown as ScreenBridge,
+    });
+    const state = () => {
+      const { chatOpen, chatPlanning, chatInFront } = controller.getState();
+      return [chatOpen, chatPlanning, chatInFront];
+    };
+    const onTop = () => vi.mocked(chats.at(-1)!.win.setAlwaysOnTop).mock.lastCall![0];
+    const TALKING = [true, false, true];
+    const PLANNING = [true, true, true];
+    const BEHIND = [true, true, false];
+    const CLOSED = [false, false, false];
+
+    controller.setChatPlanning(true);
+    expect(state()).toEqual(CLOSED);
+    controller.enter();
+    controller.openChat({ connectionId: "home", anchor: near });
+    const chat = chats[0]!;
+    const original = chat.getBounds();
+    const plan = () => {
+      controller.setChatPlanning(true);
+      expect(state()).toEqual(PLANNING);
+      expect(onTop()).toBe(false);
+      expect(chat.getBounds()).toMatchObject({ width: 960, height: 720 });
+    };
+
+    // Resizing while planning is not remembered, and leaving the stage restores the chat exactly.
+    plan();
+    chat.emit("will-resize");
+    chat.win.setBounds({ ...chat.getBounds(), width: 1100 });
+    chat.emit("resized");
+    controller.setChatPlanning(false);
+    expect(chat.getBounds()).toEqual(original);
+    expect(saved.chatSize ?? original).toMatchObject({ width: original.width, height: original.height });
+    expect(state()).toEqual(TALKING);
+    expect(onTop()).toBe(true);
+
+    // Another app sends it behind. The Admiral's body and the shortcut bring it back in place.
+    plan();
+    const inPlace = chat.getBounds();
+    for (const back of [() => controller.openChat({ connectionId: "home", anchor: { x: 10, y: 10 }, openAsk: true }), () => controller.summonChat()]) {
+      chat.emit("blur");
+      expect(state()).toEqual(BEHIND);
+      expect(chat.win.isVisible()).toBe(true);
+      const sent = targets.length;
+      back();
+      expect(state()).toEqual(PLANNING);
+      expect(chat.getBounds()).toEqual(inPlace);
+      expect(targets.length).toBe(sent);
+    }
+    await controller.withNativeDialogFocusGuard(async () => { chat.emit("blur"); });
+    expect(state()).toEqual(PLANNING);
+    expect(onTop()).toBe(false);
+
+    // A badge, or another server, returns to the chat it names.
+    for (const input of [{ connectionId: "home", openMode: "ask" }, { connectionId: "lab" }] as const) {
+      controller.openChat({ ...input, anchor: near });
+      expect(state()).toEqual(TALKING);
+      expect(onTop()).toBe(true);
+      expect(chat.getBounds()).toEqual(original);
+      expect(targets.at(-1)).toMatchObject({ open: true, ...input });
+      plan();
+    }
+
+    // In front, the shortcut closes it. Reopening shows the chat first.
+    controller.summonChat();
+    expect(state()).toEqual(CLOSED);
+    expect(onTop()).toBe(true);
+    controller.openChat({ connectionId: "home", anchor: near });
+    expect(chat.getBounds()).toEqual(original);
+
+    // A plan that ends behind another app does not come up over it or take its focus.
+    plan();
+    chat.emit("blur");
+    restoreFrontmostApp.mockClear();
+    controller.setChatPlanning(false);
+    expect(state()).toEqual(CLOSED);
+    expect(chat.win.isVisible()).toBe(false);
+    expect(restoreFrontmostApp).not.toHaveBeenCalled();
+
+    // A smaller display keeps the whole window reachable, now and after planning.
+    controller.openChat({ connectionId: "home", anchor: near });
+    plan();
+    displays.setWorkArea({ x: 0, y: 0, width: 1280, height: 672, scaleFactor: 1 });
+    expect(chat.getBounds()).toMatchObject({ width: 960, height: 648, y: 12 });
+    expect(chat.getBounds().x).toBeLessThanOrEqual(1280 - 12 - 960);
+    controller.setChatPlanning(false);
+    expect(chat.getBounds().x + chat.getBounds().width).toBeLessThanOrEqual(1280 - 12);
+
+    // A crash while planning leaves nothing behind.
+    controller.setChatPlanning(true);
+    chat.webContents.emit("render-process-gone");
+    expect(state()).toEqual(CLOSED);
+    controller.openChat({ connectionId: "home" });
+    expect(chats).toHaveLength(2);
+    expect(state()).toEqual(TALKING);
+    expect(onTop()).toBe(true);
+    expect(chats[1]!.getBounds()).toMatchObject({ width: original.width, height: original.height });
+    controller.dispose();
+  });
+
   it("unlocks clicks only over the Admiral on inactive macOS overlays without OS pointermove events, restores click-through elsewhere, and stops polling on close", async () => {
     vi.useFakeTimers();
     try {
@@ -945,6 +1097,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "getState",
       "openExternal",
       "openMainWindow",
+      "setChatPlanning",
     ]);
     expect("setPointerPassthrough" in chatApi.companion!).toBe(false);
     expect("savePosition" in chatApi.companion!).toBe(false);

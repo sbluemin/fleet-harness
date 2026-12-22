@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   ADMIRAL_API_PATHS,
@@ -891,6 +891,13 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const canOpenInlineStage = !nav?.openPlanning;
   const serverPlan = state?.planning ?? null;
   const activePlan = canOpenInlineStage ? (launchingPlan ?? (snap.planStage !== null ? serverPlan : null)) : null;
+
+  const planStageShown = activePlan !== null;
+  const onPlanStage = nav?.onPlanStage;
+  useLayoutEffect(() => {
+    onPlanStage?.(planStageShown);
+    return () => { if (planStageShown) onPlanStage?.(false); };
+  }, [onPlanStage, planStageShown]);
 
   // 제독 화면을 떠나면 무대에서도 나온다. 돌아왔을 때 대화부터 보인다. 더 월드는 이 화면을 내리지 않고 덮으므로 따로 본다.
   const theWorld = useProvidedFeatureRegistry()?.theWorld;

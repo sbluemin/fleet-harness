@@ -35,6 +35,8 @@ export interface CompanionAdmiralChatProps {
   /** 사령관·목표·태스크포스를 콘솔 본 창에서 연다. 빠뜨리면 콘솔용 기본 이동으로 떨어진다. */
   readonly navigation: AdmiralNavigationOverrides;
   readonly askNonce: number;
+  /** 알림이나 배지로 대화를 열 때마다 바뀐다. 입안 무대가 떠 있으면 대화로 돌아온다. */
+  readonly leaveStageNonce: number;
 }
 
 function CompanionAdmiralStageContent({
@@ -42,6 +44,7 @@ function CompanionAdmiralStageContent({
   enabled,
   navigation,
   askNonce,
+  leaveStageNonce,
 }: CompanionAdmiralChatProps & { readonly enabled: boolean }) {
   const snap = useAdmiralSnapshot();
   const settings = useGlobalSettingsStore();
@@ -97,7 +100,8 @@ function CompanionAdmiralStageContent({
         >
           <div className="conversation-body is-surface">
             {enabled && snap.installed ? (
-              <AdmiralConversationBody quickAnswersWhenExpanded language={language} />
+              // 새로 그리면 출항 연출까지 함께 걷힌다. 쓰던 글과 하던 입안은 이 화면 밖에 있다.
+              <AdmiralConversationBody key={leaveStageNonce} quickAnswersWhenExpanded language={language} />
             ) : (
               <p className="companion-chat-empty" role="status">
                 {settings.loadStatus === "pending"

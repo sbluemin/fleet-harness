@@ -212,6 +212,20 @@
   display: block;
 }
 
+.companion-admiral-stage > .admiral-stage {
+  -webkit-app-region: no-drag;
+}
+
+/* The planning stage covers the chat header, so its own title bar moves the window. */
+.companion-admiral-stage .admiral-stage-helm {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.companion-admiral-stage .admiral-stage-helm button {
+  -webkit-app-region: no-drag;
+}
+
 .companion-admiral-stage {
   position: relative;
   top: auto;

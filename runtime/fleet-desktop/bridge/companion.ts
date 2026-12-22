@@ -299,6 +299,11 @@ function validateSetPointerPassthroughArgs(raw: unknown): { readonly passthrough
   return { passthrough: raw.passthrough };
 }
 
+function validateSetChatPlanningArgs(raw: unknown): { readonly planning: boolean } | null {
+  if (!isPlainRecord(raw) || typeof raw.planning !== "boolean") return null;
+  return { planning: raw.planning };
+}
+
 function validateAnchor(raw: unknown): CompanionAnchor | null {
   if (!isPlainRecord(raw)) return null;
   const { x, y } = raw;
@@ -523,6 +528,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-overlay"],
     validate: validateOpenChatArgs,
   }),
+  /** 채팅이 입안 무대를 보이기 시작했거나 끝냈다. 창의 크기와 자리는 메인 프로세스가 정한다. */
+  setChatPlanning: defineCompanionAction<"companion.setChatPlanning", { readonly planning: boolean }, { readonly ok: true }>({
+    name: "companion.setChatPlanning",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateSetChatPlanningArgs,
+  }),
   closeChat: defineCompanionAction<"companion.closeChat", Record<string, never>, { readonly ok: true }>({
     name: "companion.closeChat",
     budget: { capacity: 20, refillPerSecond: 5 },
@@ -741,6 +754,7 @@ export interface CompanionChatPreloadApi {
   readonly bootstrap: CompanionChatBootstrapData;
   readonly companion: {
     getState(): Promise<CompanionStateSnapshot>;
+    setChatPlanning(args: { readonly planning: boolean }): Promise<{ readonly ok: true }>;
     closeChat(): Promise<{ readonly ok: true }>;
     openMainWindow(args?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
     openExternal(args: { readonly url: string }): Promise<BridgeOpenExternalResult>;

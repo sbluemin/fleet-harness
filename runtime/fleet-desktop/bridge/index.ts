@@ -281,6 +281,7 @@ type NonMainActionName =
   | "companion.openExternal"
   | "companion.openChat"
   | "companion.savePosition"
+  | "companion.setChatPlanning"
   | "companion.setSnoozed"
   | "companion.resetPosition"
   | "companion.setPreferences"

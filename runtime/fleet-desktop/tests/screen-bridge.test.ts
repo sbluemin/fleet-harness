@@ -223,6 +223,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     }),
     "companion.setPointerPassthrough": () => ({ ok: true }),
     "companion.openChat": () => ({ ok: true }),
+    "companion.setChatPlanning": () => ({ ok: true }),
     "companion.closeChat": () => ({ ok: true }),
     "companion.openMainWindow": () => ({ ok: true }),
     "companion.openExternal": () => ({ ok: true }),

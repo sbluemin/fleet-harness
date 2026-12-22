@@ -269,6 +269,72 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(home.requestedPaths.some(({ path }) => path.startsWith("/api/v1/admiral/"))).toBe(false);
   });
 
+  it("keeps a plan open against Escape and returns to the chat when a notice is opened", async () => {
+    const planning = {
+      id: "plan-1", rev: 1, name: "항로 정비", aim: "", aside: [], moves: [], consults: [], createdAt: 1, updatedAt: 1,
+      ships: [{ id: "s1", commodoreId: COMMODORE_B, goal: "정비", items: [], why: "", wave: 1 }],
+    };
+    const home = createFakeServerConnection({
+      id: "home", kind: "home", label: "Home", status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
+            tasks: [], routines: [], delegations: [], activity: [], commodores: [], planning,
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+    const onClose = vi.fn();
+    const planningCalls: boolean[] = [];
+    const target = { open: true, connectionId: "home" };
+    act(() => {
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: target, onClose, onPlanning: (next) => planningCalls.push(next), onOpenMainWindow: vi.fn(),
+      });
+    });
+    const resume = () => vi.waitFor(async () => {
+      await flushUi(20);
+      const button = root.querySelector<HTMLElement>('[data-testid="admiral-plan-resume-btn"]');
+      expect(button).toBeTruthy();
+      act(() => { button!.click(); });
+    });
+    const shown = () => planningCalls.at(-1);
+    const escape = () => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
+    await resume();
+    await vi.waitFor(async () => { await flushUi(20); expect(shown()).toBe(true); });
+    act(() => { readAdmiralDraft().set({ text: "입안하며 쓰던 글", references: [] }); });
+    escape();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Same Admiral, chosen by a notice. The stage goes without being announced again.
+    planningCalls.length = 0;
+    act(() => handle!.setTarget({ ...target, openMode: "chat" }));
+    await flushUi();
+    expect(planningCalls).not.toContain(true);
+    expect(shown()).toBe(false);
+    expect(root.querySelector(".companion-admiral")?.textContent).toContain("입안하며 쓰던 글");
+    expect(root.querySelector('[data-testid="admiral-plan-resume-btn"]')).toBeTruthy();
+    escape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Closing during planning also comes back to the chat first.
+    await resume();
+    await vi.waitFor(async () => { await flushUi(20); expect(shown()).toBe(true); });
+    act(() => handle!.setTarget({ ...target, open: false }));
+    await flushUi();
+    expect(shown()).toBe(false);
+    act(() => handle!.setTarget(target));
+    await flushUi();
+    expect(shown()).toBe(false);
+    expect(root.querySelector('[data-testid="admiral-plan-resume-btn"]')).toBeTruthy();
+  });
+
   it("never loses an unsent answer to an Admiral question, and never carries it into another question", async () => {
     const makeAsk = (id: string) => ({
       id, reason: "Review",

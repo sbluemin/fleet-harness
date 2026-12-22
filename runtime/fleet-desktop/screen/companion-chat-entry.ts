@@ -67,12 +67,14 @@ export interface CompanionChatBootstrapData {
   readonly open: boolean;
   readonly connectionId: string | null;
   readonly openAsk?: boolean;
+  readonly openMode?: "chat" | "ask";
 }
 
 export interface CompanionChatTargetChangedEvent {
   readonly open: boolean;
   readonly connectionId: string | null;
   readonly openAsk?: boolean;
+  readonly openMode?: "chat" | "ask";
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -84,6 +86,7 @@ export interface CompanionChatBridgeClient {
   readonly bootstrap: CompanionChatBootstrapData;
   readonly companion: {
     closeChat(): Promise<{ readonly ok: true }>;
+    readonly setChatPlanning?: (args: { readonly planning: boolean }) => Promise<unknown>;
     readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
   };
@@ -240,6 +243,7 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     open: rec.open === true,
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
     ...(rec.openAsk === true ? { openAsk: true } : {}),
+    ...(rec.openMode === "chat" || rec.openMode === "ask" ? { openMode: rec.openMode } : {}),
   };
 }
 
@@ -397,6 +401,10 @@ export function resolveCompanionChatBridge(
     ? rawCompanion.openMainWindow as CompanionChatBridgeClient["companion"]["openMainWindow"]
     : undefined;
 
+  const setChatPlanningFn = typeof rawCompanion.setChatPlanning === "function"
+    ? rawCompanion.setChatPlanning as CompanionChatBridgeClient["companion"]["setChatPlanning"]
+    : undefined;
+
   const openExternalFn = typeof rawCompanion.openExternal === "function"
     ? (rawCompanion.openExternal as (args: { readonly url: string }) => Promise<unknown>)
     : undefined;
@@ -449,6 +457,7 @@ export function resolveCompanionChatBridge(
       closeChat: closeChatFn
         ? () => closeChatFn()
         : () => Promise.reject(bridgeRejectionError("unknown_action")),
+      ...(setChatPlanningFn ? { setChatPlanning: (args) => setChatPlanningFn(args) } : {}),
       ...(openMainWindowFn ? { openMainWindow: (args) => openMainWindowFn(args) } : {}),
       ...(openExternalFn ? { openExternal: (args) => openExternalFn(args) } : {}),
     },
@@ -926,10 +935,11 @@ export function mountDesktopCompanionChat(
   const mountFn = options.mountCompanionChat ?? defaultMountCompanionChat;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
-  const toTarget = ({ open, connectionId, openAsk }: CompanionChatTargetChangedEvent) => ({
+  const toTarget = ({ open, connectionId, openAsk, openMode }: CompanionChatTargetChangedEvent) => ({
     open,
     connectionId: slotsHandle.isAllowedConnectionId(connectionId) ? connectionId : currentHomeConnectionId,
     ...(openAsk ? { openAsk } : {}),
+    ...(openMode ? { openMode } : {}),
   });
 
   const handle = mountFn(rootEl, slotsHandle.slots, {
@@ -938,6 +948,9 @@ export function mountDesktopCompanionChat(
     initialLocale: bootstrap.locale,
     onClose: () => {
       void bridge.companion.closeChat().catch(() => undefined);
+    },
+    onPlanning: (planning) => {
+      void bridge.companion.setChatPlanning?.({ planning }).catch(() => undefined);
     },
     onOpenMainWindow: ({ screen, ...target }) => {
       if (!slotsHandle.isAllowedConnectionId(target.connectionId)) return;
