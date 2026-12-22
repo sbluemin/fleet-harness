@@ -20,6 +20,8 @@ export interface SecureWindowOptions {
   readonly screenPreloadPath?: string;
   /** 앱 스킴과 요청 관문이 걸린 화면 전용 세션. */
   readonly screenSession?: Session;
+  /** 숨은 동안 렌더러의 애니메이션과 타이머를 쉬게 할지. 기본은 쉬지 않음이다. */
+  readonly backgroundThrottling?: boolean;
 }
 
 const DESKTOP_WINDOW_TITLE = "Fleet Console";
@@ -144,7 +146,7 @@ export function createSecureShellWindow(
   const consoleView = new WebContentsViewCtor({
     webPreferences: {
       ...SECURE_RENDERER_PREFERENCES,
-      backgroundThrottling: false,
+      backgroundThrottling: options.backgroundThrottling ?? false,
       ...(options.screenPreloadPath ? { preload: options.screenPreloadPath } : {}),
       ...(options.screenSession ? { session: options.screenSession } : {}),
     },

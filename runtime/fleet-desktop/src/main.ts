@@ -2552,6 +2552,9 @@ async function boot(): Promise<void> {
           ...(chromeBand !== undefined ? { chromeBand } : {}),
           screenPreloadPath: desktopResources.screenPreloadPath,
           screenSession: ownScreenSession,
+          // 숨기기·띄우기마다 setBackgroundThrottling 을 바꾸지 않는다. macOS 에서 숨은 동안 다시 불러온 문서는
+          // 띄울 때 false 로 바꾸면 보임 상태를 전달받지 못해, 창 크기를 바꿀 때까지 빈 화면에 멈춘다.
+          backgroundThrottling: true,
         });
         window = createdWindow;
         ownScreenController.resetSignalReady();
@@ -2566,17 +2569,11 @@ async function boot(): Promise<void> {
           })
           : null;
         createdWindow.base.on("show", () => {
-          if (typeof createdWindow.consoleContents.setBackgroundThrottling === "function") {
-            createdWindow.consoleContents.setBackgroundThrottling(false);
-          }
           companionController.setMainWindowVisible(true);
           browserHost.places();
           hiddenBrowserParkingHost.hide();
         });
         createdWindow.base.on("hide", () => {
-          if (typeof createdWindow.consoleContents.setBackgroundThrottling === "function") {
-            createdWindow.consoleContents.setBackgroundThrottling(true);
-          }
           companionController.setMainWindowVisible(false);
           browserHost.places();
         });
