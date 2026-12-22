@@ -38,6 +38,8 @@ test('a fresh run works without session metadata and keeps inherited stores, sec
   assert.equal(launch('--check', ...settings).status, 1);
   symlinkSync(path.join(session, 'new'), path.join(run, 'output'));
   assert.equal(launch('--check', '--set', 'FILE=output').status, 1);
+  symlinkSync(session, path.join(run, 'alias'));
+  assert.equal(launch('--check', '--set', `FILE=${run}/alias/../new`).status, 1);
   writeFileSync(path.join(slot, 'console.lock'), JSON.stringify({ pid: process.pid, port: 47470, token: 'fake-secret' }));
   assert.throws(() => isolatedLock(slot), /47470/);
   const stopped = launch('--check');

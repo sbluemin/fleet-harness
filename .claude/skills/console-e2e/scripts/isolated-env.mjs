@@ -50,7 +50,7 @@ function resolveReal(target, label) {
     if (parent === existing) break;
     existing = parent;
   }
-  return path.join(realpathSync(existing), ...rest);
+  return path.join(realpathSync.native(existing), ...rest);
 }
 
 function inside(child, parent) {
@@ -155,6 +155,14 @@ function main() {
   if (inside(realHome, runDir)) fail('--run-dir must not be the real home or one of its ancestors');
   const caller = realpathSync(process.cwd());
   const cwd = protectedStore(caller) ? runDir : caller;
+  const checkSegment = (label, base, segment) => {
+    const absolute = path.isAbsolute(segment) ? segment : `${base}${path.sep}${segment}`;
+    const normalized = path.resolve(absolute);
+    // A child may normalize first or pass the value straight to open(2).
+    // In the latter case the OS follows a symlink before processing "..".
+    checkPath(label, normalized);
+    if (absolute !== normalized && absolute.split(path.sep).includes('..')) checkPath(label, absolute);
+  };
   const checkSetValue = (name, value) => {
     for (const segment of value.split(path.delimiter)) {
       if (!segment) continue;
@@ -163,9 +171,9 @@ function main() {
       // like "config" can only open a namesake (including a link) in the child's cwd.
       const relativePath = segment === '.' || segment === '..' || segment !== path.basename(segment);
       if (cwd !== caller && !path.isAbsolute(segment) && relativePath) {
-        checkPath(`--set ${name} relative to the protected current directory`, path.resolve(caller, segment));
+        checkSegment(`--set ${name} relative to the protected current directory`, caller, segment);
       }
-      checkPath(`--set ${name}`, path.resolve(cwd, segment));
+      checkSegment(`--set ${name}`, cwd, segment);
     }
   };
 
