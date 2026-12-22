@@ -42,6 +42,7 @@ export function createAdmiralMailbox(deps: {
   readonly acceptsMessage: (commodoreId: string) => boolean;
   readonly assertWritable: (commodoreId: string) => void;
   readonly enqueue: (commodoreId: string, request: AdmiralQueryRequest) => void;
+  readonly cancel: (commodoreId: string, queryId: string) => void;
 }) {
   let inbox: AdmiralQueryInbox | null = null;
   const pending = new Map<string, { readonly commodoreId: string; replied: boolean; readonly trail: AdmiralQueryToolTrail[] }>();
@@ -82,6 +83,12 @@ export function createAdmiralMailbox(deps: {
         throw error;
       }
       return { commodoreId, commodoreAlias: state.alias ?? "Commodore" };
+    },
+    /** 제독 쪽 원장은 이미 닫혔다. 뒤늦은 답은 `unknown_query`로 거절한다. */
+    cancel(commodoreId: string, queryId: string): void {
+      if (pending.get(queryId)?.commodoreId !== commodoreId) return;
+      pending.delete(queryId);
+      deps.cancel(commodoreId, queryId);
     },
     reply(from: string, input: Pick<CommodoreMessageInput, "text" | "replyTo" | "attachmentIds">) {
       const queryId = input.replyTo;

@@ -262,6 +262,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   const admiralMailbox = createAdmiralMailbox({
     store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id),
     enqueue: (id, request) => supervisor.enqueueAdmiralQuery(id, request),
+    cancel: (id, queryId) => supervisor.cancelAdmiralQuery(id, queryId),
   });
   const host: CommodoreBoardHost = {
     registerBoard(adapter) {
@@ -522,6 +523,17 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       /** 제독의 읽기 전용 질문 — 사령관 본체가 1:1 기록을 남기지 않는 별도 턴에서 답한다. */
       askCommodore: (commodoreId: string, query: AdmiralQuery) => admiralMailbox.ask(commodoreId, query),
       connectQueryInbox: (inbox: AdmiralQueryInbox) => admiralMailbox.connect(inbox),
+      cancelAsk: (commodoreId: string, queryId: string) => admiralMailbox.cancel(commodoreId, queryId),
+      recallDelegation: (commodoreId: string, delegationId: string, messageSeq?: number) =>
+        store.read(commodoreId) ? supervisor.recallDelegation(commodoreId, delegationId, messageSeq) : "none" as const,
+      deliveredSeq: (target: { readonly commodoreId: string } | { readonly taskforceId: string }, delegationId: string): number | null => {
+        if ("taskforceId" in target) {
+          if (!taskforce.store.read(target.taskforceId)) return null;
+          return taskforce.store.readLedger(target.taskforceId, { limit: 200 }).entries.find((entry) => entry.admiralDelegationId === delegationId)?.seq ?? null;
+        }
+        if (!store.read(target.commodoreId)) return null;
+        return store.delegationEntries(target.commodoreId, delegationId, 0).find((entry) => entry.kind === "message")?.seq ?? null;
+      },
       readCommodore: (commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly stateOnly?: boolean; readonly limit?: number; readonly delegationId?: string }) => {
         const state = store.read(commodoreId);
         if (!state) return null;

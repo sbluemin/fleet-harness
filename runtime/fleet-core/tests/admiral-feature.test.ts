@@ -2298,6 +2298,7 @@ describe("experimental Admiral feature contract", () => {
     const mailbox = createAdmiralMailbox({
       store: commodoreStore, assertWritable: () => undefined, acceptsMessage: (id) => supervisor.acceptsMessage(id),
       enqueue: (id, request) => supervisor.enqueueAdmiralQuery(id, request),
+      cancel: (id, queryId) => supervisor.cancelAdmiralQuery(id, queryId),
     });
 
     const admiralPrompts: string[] = [];
