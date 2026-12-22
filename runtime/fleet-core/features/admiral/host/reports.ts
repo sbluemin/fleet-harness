@@ -1,6 +1,7 @@
 import type { AdmiralDelegation, AdmiralTask } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { DelegationMonitor } from "./delegations.js";
 import type { AdmiralStore } from "./store.js";
+import { strandedRow } from "./turn-notes.js";
 
 /** 자격 증명만 가린다. 같은 기기의 사령관끼리 주고받는 글에는 파일 경로가 필요하다. */
 export function maskSecrets(text: string): string {
@@ -65,8 +66,12 @@ function formatFallbackReason(reason: string | undefined, language: "ko" | "en")
 
 export type ReportBatch = ReturnType<AdmiralStore["pendingReports"]>;
 
-export function reportPrompt(batch: ReportBatch, monitor: DelegationMonitor, tasks: readonly AdmiralTask[]): string {
+export function reportPrompt(batch: ReportBatch, monitor: DelegationMonitor, store: Pick<AdmiralStore, "listTasks" | "strandedShips">): string {
+  const tasks: readonly AdmiralTask[] = store.listTasks();
   const included = new Set(batch.map(({ delegation }) => delegation.taskId));
+  const reported = new Set(batch.map(({ delegation }) => delegation.id));
+  const stranded = [...included].flatMap((id) => store.strandedShips(id))
+    .filter(({ ship, results }) => reported.has(ship.id) || results.some((row) => reported.has(row.id)));
   const groups = tasks.filter((task) => included.has(task.id)).map(({ id, title, status, hold, upcoming }) =>
     ({ id, title, status, ...(hold ? { hold: hold.reason } : {}), ...(upcoming ? { upcoming: upcoming.map(({ goal, wave }) => ({ goal, wave })) } : {}) }));
   const facts = batch.map(({ delegation: item }) => ({
@@ -97,7 +102,8 @@ export function reportPrompt(batch: ReportBatch, monitor: DelegationMonitor, tas
     "Lead with needed decisions (exact questions/options), then concise outcome, impact, failures/uncertainty/recovery, remaining work, and key links. Omit source paths, file:line, test counts, branch cleanup, internal IDs, tool names, and delivery mechanics.",
     "Format: 1-2 plain-text lead sentences (no Markdown emphasis) followed by one compact openui-lang Card with EntityCard links (objective:<uuid>, taskforce:<uuid>, commodore:<uuid>, HTTPS URLs). Put details in the card once; add nothing after the card.",
     ...(groups.some((group) => group.hold) ? ["hold = later waves are stopped for that reason: say so, and that the person can send the next wave anyway or have the failed part retried."] : []),
-    JSON.stringify({ operations: groups, changes: facts }),
+    ...(stranded.length ? ["stranded (in scope) = ships that left before an earlier wave reported and stopped without its result. They do not resume by themselves, so this needs a decision: name the ship and the result that has now arrived, and ask whether to pass it on."] : []),
+    JSON.stringify({ operations: groups, changes: facts, ...(stranded.length ? { stranded: stranded.map(strandedRow) } : {}) }),
   ].join("\n");
 }
 

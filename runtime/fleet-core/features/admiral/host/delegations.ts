@@ -67,6 +67,10 @@ export function createDelegationMonitor(deps: {
       row.objectiveId === id && (item.targetKind === "taskforce" || row.commodoreId === item.commodoreId)));
   };
 
+  /** 이 위임의 결과 없이 먼저 떠난 배가 멈춰 있다. 저절로 이어지지 않으므로 사람이 정해야 한다. */
+  const freesStranded = (item: AdmiralDelegation) =>
+    store.strandedShips(item.taskId, item.id).some(({ results }) => results.some((row) => row.id === item.id));
+
   const refreshTaskforce = (item: AdmiralDelegation) => {
     const saved = store.tracking(item.id);
     const tfId = item.taskforceId!;
@@ -287,7 +291,7 @@ export function createDelegationMonitor(deps: {
         || JSON.stringify(item.openAsks ?? []) !== JSON.stringify(openAsks);
     const terminal = status === "completed" && item.status !== status;
     const recovered = item.needsAttention && !needsAttention;
-    const trigger: AdmiralReportLevel | undefined = needsAttention && attentionChanged ? "attention_only"
+    const trigger: AdmiralReportLevel | undefined = (needsAttention && attentionChanged) || (terminal && freesStranded(item)) ? "attention_only"
       : terminal || newlyDone ? "outcomes"
       : settledAsk ? undefined
       : replyChanged || milestoneChanged || recovered ? "milestones"
@@ -508,9 +512,9 @@ export function createDelegationMonitor(deps: {
         || JSON.stringify(item.openAsks ?? []) !== JSON.stringify(openAsks);
     const terminal = (status === "completed" || status === "cancelled") && item.status !== status;
     const recovered = item.needsAttention && !needsAttention;
-    // 취소로 다음 진이 멈추면 사람이 정해야 하는 일이다. 결과 보고를 끈 수준에서도 알린다.
-    const holdsWave = terminal && status === "cancelled" && !!store.waves(item.taskId);
-    const trigger: AdmiralReportLevel | undefined = (needsAttention && attentionChanged) || holdsWave ? "attention_only"
+    // 취소로 다음 진이 멈추거나, 멈춘 배가 기다리던 결과가 나오면 사람이 정해야 하는 일이다. 결과 보고를 끈 수준에서도 알린다.
+    const needsPerson = terminal && (status === "cancelled" ? !!store.waves(item.taskId) : freesStranded(item));
+    const trigger: AdmiralReportLevel | undefined = (needsAttention && attentionChanged) || needsPerson ? "attention_only"
       : terminal || newlyDone ? "outcomes"
       : settledAsk ? undefined
       : replyChanged || milestoneChanged || recovered ? "milestones"

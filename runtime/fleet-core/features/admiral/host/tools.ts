@@ -220,7 +220,10 @@ const MANAGE_USAGE = [
   '{action:"split", operationId, delegationIds:[], title, description, emoji}',
   '{action:"archive"|"restore", operationId} hides or shows it; work keeps running',
 ].join("; ");
-const RECALL_NEXT = "Report exactly this: cancelled = never started, stopped = cut off mid-work, posted = TaskForce rooms where the message stays, objectives = still open on their own boards.";
+/** 거둔 결과를 읽는 법. 있는 것만 싣는다. 0이나 빈 목록을 보여 주면 모델이 그것까지 읊는다. */
+const RECALL_MEANING = {
+  cancelled: "never started", stopped: "cut off mid-work", posted: "TaskForce rooms where the message stays", objectives: "still open on their own boards",
+} as const;
 
 const offset = z.number().int().min(0).max(MAX_OFFSET).optional();
 
@@ -641,10 +644,12 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         const task = chosen((row) => (row.archivedAt === undefined && isTaskUnresolved(row)) || unfinished(row).some(isDelegationActive), "nothing_to_recall");
         const recalled = unfinished(task).map((item) => item.commodoreAlias);
         if (!recalled.length && !task.upcoming) return errorResult("nothing_to_recall", { operationId: task.id, title: task.title, status: task.status });
-        const { objectives, ...outcome } = deps.operations.recall(task.id);
+        const outcome = deps.operations.recall(task.id);
+        const left = Object.entries({ ...outcome, objectives: outcome.objectives.map(({ objectiveId, title }) => ({ objectiveId, title })) })
+          .filter(([, value]) => typeof value === "number" ? value > 0 : value.length > 0);
         return okResult({
-          operationId: task.id, title: task.title, status: deps.store.getTask(task.id)?.status, recalled: [...new Set(recalled)],
-          ...outcome, objectives: objectives.map(({ objectiveId, title }) => ({ objectiveId, title })), next: RECALL_NEXT,
+          operationId: task.id, title: task.title, status: deps.store.getTask(task.id)?.status, recalled: [...new Set(recalled)], ...Object.fromEntries(left),
+          next: ["Say in a short sentence that it was called back, and mention only what is listed.", ...left.map(([key]) => `${key} = ${RECALL_MEANING[key as keyof typeof RECALL_MEANING]}.`)].join(" "),
         });
       }
 

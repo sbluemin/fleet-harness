@@ -109,7 +109,7 @@ export interface DelegationTracking {
   readonly delivery?: "pending" | "failed";
   /** 함께 보낸 사람 이미지. 그대로 다시 맡길 때 쓴다. */
   readonly attachmentIds?: readonly string[];
-  /** 실패하거나 취소된 때의 마지막 대화 번호. 그 뒤에 온 사람 말인지 가린다. */
+  /** 실패하거나 취소되거나 답을 기다리며 멈춘 때의 마지막 대화 번호. 그 뒤에 온 사람 말인지 가린다. */
   readonly stoppedSeq?: number;
 }
 
@@ -162,6 +162,11 @@ export interface ClaimDelegationsInput {
     | { readonly launch: AdmiralTaskMetadata & { readonly id: string; readonly due?: string | undefined; readonly sourceMessageSeqs: readonly number[]; readonly ships: readonly AdmiralPlanShip[] } }
     /** 다음 진. 보관은 풀지 않는다. */
     | { readonly wave: string };
+}
+
+export interface StrandedShip {
+  readonly ship: AdmiralDelegation;
+  readonly results: readonly AdmiralDelegation[];
 }
 
 /** 받는 쪽 기록에 남은 자리. */
@@ -691,6 +696,13 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     return delegation;
   };
 
+  /** 막혔다고 보고하고 턴을 마친 1:1 위임. 열린 질문도 도는 턴도 없어, 누가 다시 부를 때까지 스스로 이어지지 않는다. */
+  const isResting = (item: AdmiralDelegation): boolean => {
+    const saved = tracking.get(item.id);
+    return item.status === "waiting_input" && item.targetKind !== "taskforce" && !isDelegationHistory(item)
+      && !item.openAsks?.length && saved?.outcome === "blocked" && !saved.pendingTurn;
+  };
+
   const persistDelegations = (count: number, at: number) => {
     persistLedger();
     persistState({
@@ -1169,6 +1181,21 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         && (record!.sailed![row.id] ?? (row.createdAt < item.createdAt ? 0 : wave)) < wave);
     },
     /**
+     * 앞 진의 결과가 나오기 전에 떠나 그 결과 없이 멈춘 배와, 떠난 뒤에 끝난 앞 진.
+     * `finishing`은 지금 막 끝나 아직 원장에 적기 전인 위임이다.
+     */
+    strandedShips(taskId: string, finishing?: string): readonly StrandedShip[] {
+      return delegations.filter((item) => item.taskId === taskId && isResting(item)).flatMap((ship) => {
+        const results = this.earlierWaves(ship.id).filter((row) => row.id === finishing || (row.status === "completed" && (row.completedAt ?? 0) > ship.createdAt));
+        return results.length ? [{ ship, results }] : [];
+      });
+    },
+    /** 멈춘 채여서 같은 글을 다시 보내도 일이 겹치지 않는가. 열린 목표가 있으면 그 목표가 아직 일하는 중일 수 있어 아니다. */
+    safeToResend(id: string): boolean {
+      const item = delegations.find((row) => row.id === id);
+      return !!item && isResting(item) && !item.objectives?.some((row) => row.status === "open" && !row.archived);
+    },
+    /**
      * 작전을 거둬들인다. 남은 진과 끝나지 않은 위임을 한 번의 쓰기로 닫고, 추적을 비워 감시가 되살리지 못하게 한다.
      * 태스크포스 방에 올라간 말은 되물릴 수 없어 범위에서만 뺀다. 거둔 위임의 앞 모습을 돌려준다.
      */
@@ -1240,10 +1267,12 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       } else {
         delegations[index] = next;
       }
-      const stopped = nextStatus === "failed" || nextStatus === "cancelled";
+      const stopped = nextStatus === "failed" || nextStatus === "cancelled" || nextStatus === "waiting_input";
       if (patch.tracking || (stopped && nextStatus !== current.status)) {
         const saved = tracking.get(id);
-        const stoppedSeq = !stopped ? undefined : nextStatus !== current.status ? lastSeq : saved?.stoppedSeq;
+        // 답을 기다리다 새 턴에서 또 막혔으면 그때가 멈춘 때다. 그 전에 온 사람 말은 새 사정을 모르고 한 말이다.
+        const again = nextStatus === "waiting_input" && !!patch.tracking && patch.tracking.resultSeq !== saved?.resultSeq;
+        const stoppedSeq = !stopped ? undefined : nextStatus !== current.status || again ? lastSeq : saved?.stoppedSeq;
         tracking.set(id, {
           ...(patch.tracking ?? saved),
           ...(saved?.attachmentIds ? { attachmentIds: saved.attachmentIds } : {}),

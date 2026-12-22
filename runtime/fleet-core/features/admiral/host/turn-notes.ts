@@ -1,5 +1,6 @@
 import type { AdmiralApproval, AdmiralPlan, AdmiralPlanOption, AdmiralPlanShip, AdmiralTask } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AdmiralCommodoreRecord, AdmiralTaskforceRecord } from "./ports.js";
+import type { StrandedShip } from "./store.js";
 import { preview } from "./tool-pages.js";
 
 /** 한 턴에만 싣는 참고 글. 해당하지 않는 턴의 토큰은 늘지 않는다. */
@@ -60,6 +61,17 @@ export function wavesNote(tasks: readonly AdmiralTask[], nameOf: (ship: AdmiralP
     operationId: id, title, ships: (upcoming ?? []).map((ship) => ({ shipId: ship.id, to: nameOf(ship), goal: ship.goal, wave: ship.wave })),
   })))
     + '\nEach sails by itself once the wave before it is done. If the person asks to send one now, even while earlier work is unfinished: the whole next wave = admiral_manage_operation {"action":"advance","operationId"}; one ship = admiral_delegate {"operation":{"id"},"delegations":[{"shipId"}]}, adding request only when they change the work. The earlier work stays open unless they drop it. Other work for the same Commodore needs separate:true.';
+}
+
+export const strandedRow = ({ ship, results }: StrandedShip) => ({
+  delegationId: ship.id, to: ship.commodoreAlias, work: preview(ship.request.split("\n", 1)[0], 120), stoppedFor: ship.attentionReason,
+  reportedSince: results.map((row) => row.commodoreAlias),
+});
+
+/** 앞 진의 결과 없이 떠나 멈춘 배. 결과가 나온 뒤에만 싣는다. */
+export function strandedNote(ships: readonly StrandedShip[]): string {
+  return "Ships that stopped for lack of an earlier result which has since arrived: " + JSON.stringify(ships.slice(0, 8).map(strandedRow))
+    + '\nThey do not resume by themselves. Only if the person agrees to pass the result on, call admiral_delegate {"delegations":[{"retryOf":"<delegationId>"}]} and nothing more: the same orders go out again with the result attached.';
 }
 
 /** 사람의 승인을 기다리는 위임. */

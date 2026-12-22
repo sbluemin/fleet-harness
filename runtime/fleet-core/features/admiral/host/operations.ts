@@ -463,12 +463,12 @@ export function createOperations(deps: OperationsDeps) {
     };
   };
 
-  /** 실패하거나 취소된 뒤에 온 사람 말로 그대로 다시 맡기는 건이면 이미 받은 승인을 그대로 쓴다. */
+  /** 실패하거나 취소되거나 막힌 채 멈춘 뒤에 온 사람 말로 그대로 다시 맡기는 건이면 이미 받은 승인을 그대로 쓴다. */
   const alreadyApproved = (draft: DelegationDraft, turn: AdmiralTurn): boolean => {
     if (draft.request !== undefined || turn.kind !== "person") return false;
     const previous = store.getDelegation(draft.retryOf!);
     const message = store.personMessage(turn.messageSeq);
-    if (!previous || !message || (previous.status !== "failed" && previous.status !== "cancelled")) return false;
+    if (!previous || !message || !(previous.status === "failed" || previous.status === "cancelled" || store.safeToResend(previous.id))) return false;
     const { stoppedSeq } = store.tracking(previous.id);
     return stoppedSeq !== undefined ? message.seq > stoppedSeq : message.at > previous.updatedAt;
   };
