@@ -60,6 +60,7 @@ export interface AdmiralTaskforceReadResult {
     readonly label: string;
     readonly inRoom: boolean;
     readonly phase: "off" | "idle" | "turn" | "retrying" | "error";
+    readonly phaseReason?: string;
     readonly acceptsMessage: boolean;
     readonly readSeq: number;
     readonly openAsks: readonly AdmiralCommodoreOpenAsk[];
@@ -82,7 +83,7 @@ export interface AdmiralTaskforceReadResult {
 }
 
 export type AdmiralCommodoreTranscriptSnippet = Extract<CommodoreTranscriptEntry,
-  { kind: "message" | "text" | "result" | "tool" | "skipped" | "undelivered" | "requeued" | "wake" }>;
+  { kind: "message" | "text" | "result" | "tool" | "skipped" | "undelivered" | "requeued" | "wake" | "error" }>;
 
 export interface AdmiralCommodoreReadResult {
   readonly commodoreId: string;

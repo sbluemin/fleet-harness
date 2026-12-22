@@ -4,8 +4,10 @@ import {
   type AdmiralAskAnswer, type AdmiralCommodoreObjectiveSummary, type AdmiralDelegation, type AdmiralDelegationEvidence,
   type AdmiralDelegationStatus, type AdmiralOpenAsk, type AdmiralReportLevel,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
+import { pairedCliFailureError } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPort } from "./ports.js";
-import { maskSensitiveText } from "./reports.js";
+import { maskAttentionReason, maskSensitiveText } from "./reports.js";
 import type { AdmiralStore, DelegationTracking } from "./store.js";
 import { isDelegationHistory } from "./tasks.js";
 
@@ -200,6 +202,13 @@ export function createDelegationMonitor(deps: {
       : ids.size > 0 ? (allDone ? "completed" : "working")
       : "completed";
 
+    const taskforceCliCause = (() => {
+      if (!allTargetsFailed || !targeted.length) return null;
+      const codes = new Set(
+        targeted.map((member) => (member.phase === "error" && member.phaseReason && commodoreCliCause(member.phaseReason) ? member.phaseReason : null)),
+      );
+      return codes.size === 1 ? [...codes][0] : null;
+    })();
     const needsAttention = status === "failed" || status === "waiting_input";
     const attentionReason = !needsAttention ? null
       : asking?.reason
@@ -208,7 +217,7 @@ export function createDelegationMonitor(deps: {
           : failedObj ? failedObj.title + " · " + failedObj.attention
           : reviewObj ? reviewObj.latestRecord?.[0] ?? reviewObj.title
           : read.chain.paused ? "taskforce_chain_paused"
-          : "taskforce_delivery_failed");
+          : taskforceCliCause ?? "taskforce_delivery_failed");
 
     const objectiveRows = [...ids].flatMap((id) => {
       const row = allObjectives.get(id);
@@ -228,7 +237,7 @@ export function createDelegationMonitor(deps: {
     } else if (latestReply) {
       summary = latestReply;
     } else if (attentionReason) {
-      summary = attentionReason;
+      summary = maskAttentionReason(attentionReason);
     }
 
     const evidence: AdmiralDelegationEvidence[] = [
@@ -315,7 +324,7 @@ export function createDelegationMonitor(deps: {
       tracking,
       status,
       needsAttention,
-      attentionReason: attentionReason ? maskSensitiveText(attentionReason) : null,
+      attentionReason: attentionReason ? maskAttentionReason(attentionReason) : null,
       openAsks,
       latestReply,
       latestReplyAt,
@@ -349,6 +358,7 @@ export function createDelegationMonitor(deps: {
     const entries = (read?.entries ?? []).filter((entry) => entry.seq > (item.commodoreMessageSeq ?? 0) && (
       ("admiralDelegationId" in entry && entry.admiralDelegationId === item.id)
       || ((entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued") && entry.seqs.includes(item.commodoreMessageSeq ?? -1))
+      || entry.kind === "error"
     )).sort((a, b) => a.seq - b.seq);
     const replies = entries.flatMap((entry) => entry.kind === "text" ? [{ seq: entry.seq, at: entry.at, text: entry.text }] : []);
     const owned = new Map(deps.objectives.listObjectives(item.commodoreId)
@@ -360,7 +370,10 @@ export function createDelegationMonitor(deps: {
     let latestReply = item.latestReply;
     let latestReplyAt = item.latestReplyAt;
     let summary = item.summary;
-    for (const entry of entries) {
+    let lastUndeliveredIndex = -1;
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index]!;
+      if (entry.kind === "undelivered") lastUndeliveredIndex = index;
       if (entry.kind === "tool" && entry.action === "add" && entry.ok === true && entry.objectiveId && owned.has(entry.objectiveId)) {
         ids.add(entry.objectiveId);
       }
@@ -381,19 +394,38 @@ export function createDelegationMonitor(deps: {
           latestReply = message;
           latestReplyAt = entry.at;
         }
-        issue = outcome === "failed" || outcome === "blocked" ? report?.summary ?? entry.error ?? "commodore_turn_failed" : undefined;
+        const errorReason = entry.error && entry.error !== "turn_failed" ? entry.error : undefined;
+        issue = outcome === "failed" || outcome === "blocked" ? maskAttentionReason(report?.summary ?? errorReason ?? "commodore_turn_failed") : undefined;
         summary = issue ?? latestReply ?? summary;
         resultSeq = entry.seq;
       } else if (entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued") {
         pendingTurn = false;
         outcome = entry.kind === "requeued" ? "working" : "failed";
-        issue = entry.kind === "requeued" ? undefined : entry.kind === "skipped" ? entry.code : "commodore_undelivered";
+        if (entry.kind === "requeued") {
+          issue = undefined;
+          resultSeq = entry.seq;
+        } else if (entry.kind === "skipped") {
+          issue = entry.code;
+          resultSeq = entry.seq;
+        } else {
+          const cliError = pairedCliFailureError(entries, index);
+          issue = cliError ? cliError.code : "commodore_undelivered";
+          resultSeq = cliError ? Math.max(entry.seq, cliError.seq) : entry.seq;
+        }
+      } else if (
+        entry.kind === "error"
+        && outcome === "failed"
+        && issue === "commodore_undelivered"
+        && lastUndeliveredIndex >= 0
+        && pairedCliFailureError(entries, lastUndeliveredIndex)?.seq === entry.seq
+      ) {
+        issue = entry.code;
         resultSeq = entry.seq;
       }
     }
 
     if (latestReply) latestReply = maskSensitiveText(latestReply).slice(0, 2000);
-    if (issue) issue = maskSensitiveText(issue);
+    if (issue) issue = maskAttentionReason(issue);
     const objectives = [...ids].flatMap((id) => owned.get(id) ?? []);
     const openAsks = (read?.openAsks ?? []).filter((ask) => ask.admiralDelegationId
       ? ask.admiralDelegationId === item.id
@@ -493,7 +525,7 @@ export function createDelegationMonitor(deps: {
     if (!important && !changed && lastCheckedSeq === item.lastCheckedSeq
       && !objectivesChanged && resultSeq === saved.resultSeq) return snapshot(item);
     const next = store.updateDelegation(item.id, {
-      tracking, status, needsAttention, attentionReason: attentionReason ? maskSensitiveText(attentionReason) : null,
+      tracking, status, needsAttention, attentionReason: attentionReason ? maskAttentionReason(attentionReason) : null,
       openAsks, latestReply, latestReplyAt, lastCheckedSeq, objectives: objectiveRows,
       objectiveId: objectiveRows[0]?.objectiveId, objectiveTitle: objectiveRows[0]?.title, evidence, summary: summary && maskSensitiveText(summary),
     })!;

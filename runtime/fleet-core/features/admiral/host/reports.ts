@@ -6,8 +6,56 @@ export function maskSensitiveText(text: string): string {
   return text
     .replace(/\b(?:sk|pk|ghp|gho|xox[baprs]|AIza)[A-Za-z0-9_\-]{12,}\b/gu, "[redacted]")
     .replace(/\bBearer\s+[A-Za-z0-9._\-+/=]{12,}/giu, "Bearer [redacted]")
+    .replace(/\b(api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|oauth[_-]?token|client[_-]?secret|authorization|password|secret)\b(["']?\s*[=:]\s*["']?)[^\s"',;}]{4,}/giu, "$1$2[redacted]")
     .replace(/(?:\/private)?\/var\/folders\/[^\s"'\x60]+/gu, "[path]")
     .replace(/(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s"'`]+/gu, "[path]");
+}
+
+/** 실패·주의 사유 표시에서 계정(이메일)·홈 경로 같은 민감정보를 추가로 가린다. */
+export function maskAttentionReason(text: string): string {
+  return maskSensitiveText(text)
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gu, "[account]")
+    .replace(/(^|[\s"'`(])~\/[^\s"'`)]+/gu, "$1[path]");
+}
+
+const FALLBACK_REASON_KO: Readonly<Record<string, string>> = {
+  commodore_unavailable: "사령관 연결 불가",
+  taskforce_unavailable: "태스크포스를 찾을 수 없음",
+  taskforce_chain_paused: "태스크포스 논의 턴 상한 도달",
+  taskforce_delivery_failed: "태스크포스 전달 실패",
+  objective_unavailable: "목표를 찾을 수 없음",
+  objective_archived: "보관된 목표",
+  commodore_turn_failed: "사령관 작업 실패",
+  commodore_undelivered: "위임 메시지 미전달",
+  agent_cli_unavailable: "선택한 모델의 에이전트 CLI를 쓸 수 없어요",
+  agent_signed_out: "Claude에 로그인되지 않았어요",
+};
+
+const FALLBACK_REASON_EN: Readonly<Record<string, string>> = {
+  commodore_unavailable: "Commodore unavailable",
+  taskforce_unavailable: "TaskForce unavailable",
+  taskforce_chain_paused: "Discussion turn limit reached",
+  taskforce_delivery_failed: "TaskForce delivery failed",
+  objective_unavailable: "Objective unavailable",
+  objective_archived: "Objective archived",
+  commodore_turn_failed: "Commodore could not finish",
+  commodore_undelivered: "Message undelivered",
+  agent_cli_unavailable: "The agent CLI for the selected model is unavailable",
+  agent_signed_out: "Not signed in to Claude",
+};
+
+function formatFallbackReason(reason: string | undefined, language: "ko" | "en"): string | undefined {
+  const trimmed = reason?.trim();
+  if (!trimmed) return undefined;
+  const table = language === "ko" ? FALLBACK_REASON_KO : FALLBACK_REASON_EN;
+  if (Object.hasOwn(table, trimmed)) return table[trimmed];
+  if (trimmed.endsWith(" · failed")) {
+    return `${trimmed.slice(0, -" · failed".length)} · ${language === "ko" ? "실패" : "Failed"}`;
+  }
+  if (trimmed.endsWith(" · stopped")) {
+    return `${trimmed.slice(0, -" · stopped".length)} · ${language === "ko" ? "중단됨" : "Stopped"}`;
+  }
+  return trimmed;
 }
 
 export type ReportBatch = ReturnType<AdmiralStore["pendingReports"]>;
@@ -56,8 +104,8 @@ export function fallbackReport(items: readonly AdmiralDelegation[], language: "k
     ]) ?? [];
     const lines = [
       [item.commodoreAlias, language === "ko" ? labels[item.status] : item.status].join(" · "),
-      item.attentionReason, ...questions,
-      ...(questions.length ? [] : [item.summary ?? item.latestReply]),
+      formatFallbackReason(item.attentionReason, language), ...questions,
+      ...(questions.length ? [] : [formatFallbackReason(item.summary, language) ?? item.latestReply]),
       ...(item.evidence ?? []).filter((row) => row.kind === "objective").map((row) => [row.label, row.detail].join(" · ")),
     ];
     return [...new Set(lines.filter(Boolean))].join("\n\n").replaceAll("```", "'''").replaceAll("~~~", "---");

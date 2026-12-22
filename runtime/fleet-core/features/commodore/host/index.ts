@@ -529,7 +529,10 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         const entries = options?.stateOnly ? [] : options?.delegationId
           ? store.delegationEntries(commodoreId, options.delegationId, afterSeq)
             .filter((entry) => entry.kind === "text" || entry.kind === "result" || entry.kind === "tool" || entry.kind === "wake"
-              || entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued")
+              || entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued" || entry.kind === "error")
+            .map((entry) => entry.kind === "error"
+              ? { kind: "error" as const, seq: entry.seq, at: entry.at, code: entry.code }
+              : entry)
           : (options?.requestSeq !== undefined
             ? store.transcriptRequest(commodoreId, options.requestSeq)
             : store.transcriptRead(commodoreId, { limit: Math.min(Math.max(options?.limit ?? 40, 1), 100) }).entries)
@@ -687,6 +690,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
             label: labelOf(commodoreId),
             inRoom: state.members.includes(commodoreId),
             phase: run?.phase ?? (board !== null ? "idle" : "off"),
+            ...(run?.reason ? { phaseReason: run.reason } : {}),
             acceptsMessage: supervisor.acceptsMessage(commodoreId),
             readSeq: state.readSeq[commodoreId] ?? 0,
             openAsks,
