@@ -7240,9 +7240,36 @@ export class BrowserService {
         setter.call(el, wanted);
         const afterSet = String(el.value ?? '');
         const strictTypes = new Set(['date', 'time', 'datetime-local', 'month', 'week', 'number', 'color', 'range']);
-        const normWanted = inputType === 'color' ? wanted.toLowerCase() : wanted;
-        const normAfter = inputType === 'color' ? afterSet.toLowerCase() : afterSet;
-        if ((wanted !== '' && afterSet === '') || (strictTypes.has(inputType) && normAfter !== normWanted)) {
+        const normalizeTimePart = (t) => {
+          const m = /^(\\d{2}:\\d{2})(?::(\\d{2})(?:\\.(\\d{1,3}))?)?$/.exec(t);
+          if (!m) return t;
+          const hm = m[1];
+          const sec = m[2] ?? '00';
+          const ms = (m[3] ?? '').replace(/0+$/, '');
+          if (ms) return hm + ':' + sec + '.' + ms;
+          return sec === '00' ? hm : hm + ':' + sec;
+        };
+        const matchesStrictValue = (type, rawWanted, rawAfter) => {
+          if (rawAfter === rawWanted) return true;
+          if (type === 'color') return rawAfter.toLowerCase() === rawWanted.toLowerCase();
+          if (type === 'time') return normalizeTimePart(rawAfter) === normalizeTimePart(rawWanted);
+          if (type === 'datetime-local') {
+            const normDt = (s) => {
+              const m = /^(\\d{4,}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,3})?)?)$/.exec(s);
+              return m ? m[1] + 'T' + normalizeTimePart(m[2]) : s;
+            };
+            return normDt(rawAfter) === normDt(rawWanted);
+          }
+          if (type === 'number' || type === 'range') {
+            const w = rawWanted.trim();
+            if (!w || !rawAfter) return false;
+            const nw = Number(w);
+            const na = Number(rawAfter);
+            return Number.isFinite(nw) && Number.isFinite(na) && nw === na;
+          }
+          return false;
+        };
+        if ((wanted !== '' && afterSet === '') || (strictTypes.has(inputType) && !matchesStrictValue(inputType, wanted, afterSet))) {
           return { status: 'value ' + JSON.stringify(wanted) + ' was rejected by <' + tag + (tag === 'input' ? ' type="' + inputType + '"' : '') + '> (actual value: ' + JSON.stringify(afterSet) + ')', invalid: true, ...pt };
         }
         fire();

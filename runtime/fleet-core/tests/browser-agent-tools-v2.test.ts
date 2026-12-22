@@ -3468,6 +3468,18 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     const elements: Record<string, MockElement> = {
       obj_select: makeEl({ tag: "select", options: [{ value: "free", text: "Free" }, { value: "pro", text: "Pro" }], initial: "free" }),
       obj_date: makeEl({ tag: "input", type: "date", accept: (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) || v === "" ? v : "") }),
+      obj_dt: makeEl({
+        tag: "input",
+        type: "datetime-local",
+        accept: (v) => {
+          if (v === "") return "";
+          const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(v);
+          if (!m) return "";
+          const sec = m[3] ?? "00";
+          const ms = (m[4] ?? "").replace(/0+$/, "");
+          return `${m[1]}T${m[2]}${ms ? `:${sec}.${ms}` : sec === "00" ? "" : `:${sec}`}`;
+        },
+      }),
       obj_num: makeEl({ tag: "input", type: "number", accept: (v) => (/^-?\d+(\.\d+)?$/.test(v) || v === "" ? v : "") }),
       obj_div: makeEl({ tag: "div" }),
     };
@@ -3478,6 +3490,7 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       ref_date: { backendNodeId: 2, objectId: "obj_date" },
       ref_num: { backendNodeId: 3, objectId: "obj_num" },
       ref_div: { backendNodeId: 4, objectId: "obj_div" },
+      ref_dt: { backendNodeId: 5, objectId: "obj_dt" },
     };
     const desktop = Object.assign(createV3StubDesktop((method, params) => {
       if (method === "DOM.resolveNode") {
@@ -3539,11 +3552,18 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(badNum.isError).toBe(true);
       expect(parseJson(badNum).error).toBe("browser_control_invalid");
 
-      // Valid date + intentional empty-string clear both succeed
+      // Valid date + intentional empty-string clear + browser-normalized datetime-local all succeed
       const okDate = await formTool.execute({ ref: "ref_date", value: "2026-12-22", tabId: tab.id }, ctx) as { isError: boolean };
       expect(okDate.isError).toBe(false);
       const okClear = await formTool.execute({ ref: "ref_date", value: "", tabId: tab.id }, ctx) as { isError: boolean };
       expect(okClear.isError).toBe(false);
+      const okDt = await formTool.execute({ ref: "ref_dt", value: "2026-12-22T12:30:00", tabId: tab.id }, ctx) as { isError: boolean };
+      expect(okDt.isError).toBe(false);
+      expect(elements.obj_dt!.value).toBe("2026-12-22T12:30");
+      expect(elements.obj_dt!.events).toEqual(["input", "change"]);
+      const badDt = await formTool.execute({ ref: "ref_dt", value: "12/22/2026 12:30", tabId: tab.id }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(badDt.isError).toBe(true);
+      expect(parseJson(badDt).error).toBe("browser_control_invalid");
 
       // Non-form control returns isError: true
       const badDiv = await formTool.execute({ ref: "ref_div", value: "x", tabId: tab.id }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
