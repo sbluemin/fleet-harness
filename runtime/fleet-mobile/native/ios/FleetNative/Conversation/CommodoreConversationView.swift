@@ -477,6 +477,8 @@ private struct ConversationBody: View {
 
               if !effectiveActive {
                 initialLoadingView
+              } else if !viewModel.canSend, viewModel.rows.isEmpty {
+                readOnlyStateView
               } else if let loadError = viewModel.loadError, viewModel.rows.isEmpty {
                 loadErrorView(loadError)
               } else if !showHistory {
@@ -659,22 +661,24 @@ private struct ConversationBody: View {
             .frame(maxWidth: columnMaxWidth)
           }
 
-          ConversationComposerView(
-            viewModel: viewModel, host: host, attachments: attachmentStore, editor: editor,
-            accent: accent, showHistory: showHistory, catalog: referenceCatalog, avatarBook: avatarBook,
-            deckSpace: viewportHeight, attachmentStrings: attachmentStrings,
-            onRetryChoice: { prompt, accepted in
-              if accepted && showHistory && canSend && session.isValid && session.accessGrade == .full
-                  && viewModel.sessionKey == session.sessionKey && viewModel.scopeKey.accountKey == session.accountKey
-                  && viewModel.scopeKey.consoleKey == session.activeConsoleId {
-                viewModel.confirmRetry(prompt)
-              } else {
-                viewModel.cancelRetry(prompt)
+          if viewModel.canSend || !viewModel.rows.isEmpty {
+            ConversationComposerView(
+              viewModel: viewModel, host: host, attachments: attachmentStore, editor: editor,
+              accent: accent, showHistory: showHistory, catalog: referenceCatalog, avatarBook: avatarBook,
+              deckSpace: viewportHeight, attachmentStrings: attachmentStrings,
+              onRetryChoice: { prompt, accepted in
+                if accepted && showHistory && canSend && session.isValid && session.accessGrade == .full
+                    && viewModel.sessionKey == session.sessionKey && viewModel.scopeKey.accountKey == session.accountKey
+                    && viewModel.scopeKey.consoleKey == session.activeConsoleId {
+                  viewModel.confirmRetry(prompt)
+                } else {
+                  viewModel.cancelRetry(prompt)
+                }
               }
-            }
-          )
-          .frame(maxWidth: columnMaxWidth)
-          .frame(maxWidth: .infinity)
+            )
+            .frame(maxWidth: columnMaxWidth)
+            .frame(maxWidth: .infinity)
+          }
         }
         .background {
           // Finish the fade above the translucent composer, not inside it.
@@ -896,6 +900,16 @@ private struct ConversationBody: View {
       .padding(.horizontal, 24)
       .padding(.vertical, 48)
       .accessibilityIdentifier("conversationEmptyView")
+  }
+
+  private var readOnlyStateView: some View {
+    Text(viewModel.strings.composerReadOnlyHint)
+      .fleetFont(.footnote)
+      .foregroundStyle(FleetPalette.secondary)
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, 24)
+      .padding(.vertical, 48)
+      .accessibilityIdentifier("conversationReadOnlyView")
   }
 
   private func loadErrorView(_ message: String) -> some View {
