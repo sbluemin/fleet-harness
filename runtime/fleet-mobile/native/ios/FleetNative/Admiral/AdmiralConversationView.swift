@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Full-bleed native Admiral 1:1 conversation screen with welcome hero, C-A01 filtered transcript,
-/// OpenUI Commodore/TaskForce Mongle resolution, `#3737` fixed full-command & planning & recall banners,
+/// OpenUI Commodore/TaskForce Mongle resolution, `#3737` fixed planning & recall banners,
 /// single-decision Approval/Ask dock, `@`/`/` reference composer, and Activity/Tools/Look sheets.
 struct AdmiralConversationView: View {
   let session: ConsoleSessionHandle
@@ -23,8 +23,6 @@ struct AdmiralConversationView: View {
   @State private var showClearConfirm = false
   @State private var showFullCommandConfirm = false
   @State private var isPlanCloseConfirmPresented = false
-  @State private var recallTargetTask: AdmiralTask?
-  @State private var showRecallPicker = false
   @State private var bannerError: String?
   @State private var scrollToBottomNonce: Int = 0
   @State private var thoughtIndex: Int = 0
@@ -238,9 +236,6 @@ struct AdmiralConversationView: View {
         topHeaderBar
 
         // #3737 Fixed top banners (never scroll away)
-        if store.commandMode == .full {
-          fullCommandBanner(accent: accent)
-        }
         if let activePlan = store.planning, !store.isPlanStageOpen {
           planningBanner(plan: activePlan, accent: accent)
         }
@@ -366,42 +361,6 @@ struct AdmiralConversationView: View {
       Button(strings.cancel, role: .cancel) {}
     } message: {
       Text(strings.clearConfirmDetail)
-    }
-    .confirmationDialog(
-      strings.recallButton,
-      isPresented: $showRecallPicker,
-      titleVisibility: .visible
-    ) {
-      ForEach(store.recallableTasks) { task in
-        Button("\(task.emoji) \(task.title)") {
-          recallTargetTask = task
-        }
-      }
-      Button(strings.cancel, role: .cancel) {}
-    }
-    .alert(
-      strings.recallConfirmTitle,
-      isPresented: Binding(
-        get: { recallTargetTask != nil },
-        set: { if !$0 { recallTargetTask = nil } }
-      ),
-      presenting: recallTargetTask
-    ) { task in
-      Button(strings.recallButton, role: .destructive) {
-        recallTargetTask = nil
-        Task {
-          let result = await store.recallTask(task)
-          if case .failure(let err) = result {
-            bannerError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .recall)
-          }
-        }
-      }
-      .accessibilityIdentifier("admiralRecallConfirmButton")
-      Button(strings.cancel, role: .cancel) {
-        recallTargetTask = nil
-      }
-    } message: { task in
-      Text(strings.recallConfirmMessage(for: task))
     }
     .alert(strings.fullCommandConfirmTitle, isPresented: $showFullCommandConfirm) {
       Button(strings.fullCommandConfirmAction, role: .destructive) {
@@ -560,73 +519,6 @@ struct AdmiralConversationView: View {
   }
 
   // MARK: - #3737 Fixed Top Banners
-
-  private func fullCommandBanner(accent: Color) -> some View {
-    let recallable = store.recallableTasks
-    return HStack(spacing: 8) {
-      Image(systemName: "bolt.shield.fill")
-        .font(.system(size: 13, weight: .bold))
-        .foregroundStyle(accent)
-
-      Text(strings.fullCommandBanner)
-        .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(FleetPalette.text)
-        .lineLimit(1)
-        .minimumScaleFactor(0.82)
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-      if !recallable.isEmpty {
-        Button {
-          bannerError = nil
-          if recallable.count == 1, let only = recallable.first {
-            recallTargetTask = only
-          } else {
-            showRecallPicker = true
-          }
-        } label: {
-          Text(strings.recallButton)
-            .fleetFont(.caption2, weight: .bold)
-            .foregroundStyle(FleetPalette.coral)
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(FleetPalette.coral.opacity(0.14), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("admiralFullCommandRecallButton")
-      }
-
-      Button {
-        bannerError = nil
-        Task {
-          if let err = await store.setCommandMode(.ask) {
-            bannerError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .command)
-          }
-        }
-      } label: {
-        Text(strings.fullCommandSwitchToAsk)
-          .fleetFont(.caption2, weight: .bold)
-          .foregroundStyle(FleetPalette.inverse)
-          .lineLimit(1)
-          .fixedSize(horizontal: true, vertical: false)
-          .padding(.horizontal, 9)
-          .padding(.vertical, 5)
-          .background(accent, in: Capsule())
-      }
-      .buttonStyle(.plain)
-      .disabled(store.savingCommandMode)
-      .accessibilityIdentifier("admiralFullCommandExitButton")
-    }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 8)
-    .background(accent.opacity(0.14))
-    .overlay(alignment: .bottom) {
-      Rectangle().fill(accent.opacity(0.28)).frame(height: 1)
-    }
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("admiralFullCommandBanner")
-  }
 
   private func planningBanner(plan: AdmiralPlan, accent: Color) -> some View {
     let trimmedName = plan.name.trimmingCharacters(in: .whitespacesAndNewlines)

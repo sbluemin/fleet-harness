@@ -985,8 +985,16 @@
 
 .admiral-operation-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 10px;
   margin-top: 12px;
+}
+
+.admiral-operation-recall-error {
+  margin: 0;
+  color: var(--coral-ink);
+  font-size: var(--t-xs);
 }
 
 .admiral-operation-recall-btn {
@@ -1289,14 +1297,9 @@
   z-index: 2;
 }
 
-.admiral-chat-top-banners:not(.is-hosted) .admiral-plan-resume-bar,
-.admiral-chat-top-banners:not(.is-hosted) .admiral-full-command-bar {
+.admiral-chat-top-banners:not(.is-hosted) .admiral-plan-resume-bar {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
-}
-
-.admiral-chat-top-banners:not(.is-hosted) .admiral-full-command-bar {
-  border-color: var(--admiral-stage-deck-auto-rim);
 }
 
 .admiral-chat-top-banners.is-hosted {
@@ -1316,29 +1319,6 @@
   color: var(--text-primary);
   flex-shrink: 0;
   z-index: 2;
-}
-
-.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-bar {
-  background: var(--admiral-stage-sea-panel);
-  border-color: var(--admiral-stage-edge);
-  color: var(--admiral-stage-sea-ink);
-  text-shadow: none;
-}
-
-.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-link {
-  color: var(--admiral-stage-sea-ink);
-}
-
-.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-name {
-  color: var(--admiral-stage-lamp);
-}
-
-.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-close {
-  color: var(--admiral-stage-sea-ink-secondary);
-}
-
-.admiral-conversation-shell.is-admiral-at-sea .admiral-plan-resume-close:hover {
-  color: var(--admiral-stage-sea-ink);
 }
 
 .admiral-plan-resume-link {
@@ -1436,67 +1416,26 @@
   box-shadow: var(--focus-face);
 }
 
-.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-conversation-stage {
-  position: relative;
-  z-index: 1;
-}
-
-/* 전권 위임 바다 배경 위 대화 가독성 — theme.css 의 --admiral-stage-sea-* 토큰 사용 */
-.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-conversation-log {
-  color: var(--admiral-stage-sea-ink);
-  text-shadow: var(--admiral-stage-sea-shadow);
-}
-
-.admiral-conversation-shell.is-admiral-at-sea .group-chat-bubble {
-  text-shadow: none;
-}
-
-.admiral-conversation-shell.is-admiral-at-sea .admiral-entry--delegation {
-  padding: 5px 10px;
-  border-radius: var(--radius-md);
-  background: var(--admiral-stage-sea-deed);
-  text-shadow: none;
-}
-
-.admiral-conversation-shell.is-admiral-at-sea .admiral-delegation-drill-btn:not(.is-decide),
-.admiral-conversation-shell.is-admiral-at-sea .admiral-delegation-drill-btn:not(.is-decide):hover {
-  color: var(--admiral-stage-sea-ink);
-}
-
-.admiral-conversation-shell.is-admiral-at-sea .admiral-delegation-strip-summary {
-  color: var(--admiral-stage-sea-ink-secondary);
-}
-
-.admiral-conversation-shell.is-admiral-at-sea .admiral-approval-card,
-.admiral-conversation-shell.is-admiral-at-sea .admiral-recall-banner {
-  background: var(--admiral-stage-sea-panel);
-  border-color: var(--admiral-stage-edge);
-  text-shadow: none;
-}
-
 /* 전권 위임 금줄(외곽 16.4px)과 작전 입안 눈금 링이 바로 위 질문 줄·승인 카드·거둬들이기 결과 아래쪽을
    덮지 않도록 링이 있는 입력창 바로 위에 형제가 있을 때만 위쪽 여유를 둔다. 평소 대화(금줄 없음)의 간격과 합체 모양은 그대로 둔다. */
-.admiral-conversation-shell .objectives-commodore-foot > :not(.admiral-composer-with-modes):not(.commodore-decision-shell) + .admiral-composer-with-modes:has(> .admiral-stage-ring),
-.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-foot > :not(.admiral-composer-with-modes):not(.commodore-decision-shell) + .admiral-composer-with-modes.is-admiral-mode-full {
+.admiral-conversation-shell .objectives-commodore-foot > :not(.admiral-composer-with-modes):not(.commodore-decision-shell) + .admiral-composer-with-modes:has(> .admiral-stage-ring) {
   margin-top: 12px;
 }
 
-.admiral-conversation-shell .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-stage-ring),
-.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes.is-admiral-mode-full {
+.admiral-conversation-shell .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-stage-ring) {
   margin-top: 20px;
   border-top-left-radius: 22px;
   border-top-right-radius: 22px;
   border-top-color: var(--admiral-stage-deck-rim);
 }
 
-.admiral-conversation-shell .objectives-commodore-foot:has(> .admiral-composer-with-modes > .admiral-stage-ring) > .commodore-decision-shell,
-.admiral-conversation-shell.is-admiral-at-sea .objectives-commodore-foot > .commodore-decision-shell {
+.admiral-conversation-shell .objectives-commodore-foot:has(> .admiral-composer-with-modes > .admiral-stage-ring) > .commodore-decision-shell {
   border-bottom: 1px solid var(--surface-capsule-rim);
   border-radius: var(--radius-xl);
   text-shadow: none;
 }
 
-/* ── 6. 승인 대기 카드 · 전권 위임 도장 줄 · 거둬들이기 결과 배너 ─────────────── */
+/* ── 6. 승인 대기 카드 · 거둬들이기 결과 배너 ─────────────── */
 
 .admiral-approval-deck {
   display: flex;
@@ -1643,98 +1582,6 @@
   cursor: default;
 }
 
-.admiral-full-command-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 7px 14px;
-  border-bottom: 1px solid var(--admiral-stage-deck-auto-rim);
-  background: var(--admiral-stage-deck-auto-bg);
-  color: var(--admiral-stage-strong);
-  flex-shrink: 0;
-  z-index: 2;
-}
-
-.admiral-full-command-lead {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.admiral-full-command-seal {
-  flex: none;
-  width: 26px;
-  height: 26px;
-}
-
-.admiral-full-command-seal-bg {
-  fill: var(--admiral-stage-seal-bg);
-}
-
-.admiral-full-command-seal-in {
-  fill: none;
-  stroke: var(--admiral-stage-seal-rim);
-  stroke-width: 1.3;
-}
-
-.admiral-full-command-seal text {
-  fill: var(--admiral-stage-seal-ink);
-  font-weight: var(--weight-bold);
-  font-size: var(--t-base);
-  text-anchor: middle;
-}
-
-.admiral-full-command-copy {
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  color: var(--admiral-stage-strong);
-}
-
-.admiral-full-command-actions {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.admiral-full-command-recall-btn,
-.admiral-full-command-exit-btn {
-  min-height: 28px;
-  padding: 3px 10px;
-  border: 0;
-  border-radius: var(--radius-md);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-
-.admiral-full-command-recall-btn {
-  background: var(--admiral-stage-sail-bottom);
-  color: var(--admiral-stage-sail-ink);
-  font-weight: var(--weight-bold);
-}
-
-.admiral-full-command-recall-btn:hover:not(:disabled) {
-  background: var(--admiral-stage-sail-top);
-}
-
-.admiral-full-command-exit-btn {
-  background: var(--admiral-stage-deck-wash);
-  color: var(--admiral-stage-strong);
-}
-
-.admiral-full-command-exit-btn:hover {
-  background: var(--admiral-stage-deck-wash-hover);
-}
-
-.admiral-full-command-recall-btn:focus-visible,
-.admiral-full-command-exit-btn:focus-visible {
-  box-shadow: var(--admiral-stage-focus);
-}
-
 .admiral-recall-banner {
   display: flex;
   flex-direction: column;
@@ -1870,8 +1717,6 @@
   .admiral-plan-resume-close:focus-visible,
   .admiral-plan-resume-close-confirm:focus-visible,
   .admiral-approval-btn:focus-visible,
-  .admiral-full-command-recall-btn:focus-visible,
-  .admiral-full-command-exit-btn:focus-visible,
   .admiral-recall-dismiss:focus-visible,
   .admiral-recall-objective-link:focus-visible,
   .admiral-operation-advance-btn:focus-visible,

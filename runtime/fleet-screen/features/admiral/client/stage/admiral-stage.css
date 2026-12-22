@@ -1,6 +1,6 @@
 @import "./fonts/display-font.css";
 
-/* 제독 작전 입안 무대 · 전권 위임 바다 배경 · 입력창 계기 눈금/금줄.
+/* 제독 작전 입안 무대 · 입력창 계기 눈금/금줄.
    유채색은 모두 theme.css 의 --admiral-stage-* 토큰만 소비하며, 모든 선택자는 .admiral-stage* 또는 .admiral-sea* 로 스코핑한다. */
 
 .admiral-stage-root {
@@ -1405,59 +1405,6 @@
   color: var(--admiral-stage-sail-hot-ink);
 }
 
-/* ── 전권 위임 바다 배경 및 도장 ───────────────────── */
-
-.admiral-sea-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: var(--admiral-stage-void);
-  overflow: hidden;
-  transition: opacity 1.4s;
-}
-
-.admiral-sea-backdrop canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-.admiral-sea-backdrop::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--admiral-stage-back-scrim);
-}
-
-.admiral-stage-seal {
-  flex: none;
-  width: 38px;
-  height: 38px;
-  margin: -5px 2px;
-  animation: admiral-stage-stamp 0.5s cubic-bezier(0.3, 0, 0.2, 1) both;
-}
-
-.admiral-stage-seal-bg {
-  fill: var(--admiral-stage-seal-bg);
-}
-
-.admiral-stage-seal-in {
-  fill: none;
-  stroke: var(--admiral-stage-seal-rim);
-  stroke-width: 1.3;
-}
-
-.admiral-stage-seal text {
-  fill: var(--admiral-stage-seal-ink);
-  font-family: var(--admiral-stage-disp);
-  font-weight: var(--weight-bold);
-  font-size: var(--t-base);
-  text-anchor: middle;
-}
-
 .admiral-stage-line {
   display: flex;
   align-items: center;
@@ -1579,22 +1526,6 @@
   100% {
     transform: none;
     opacity: 1;
-  }
-}
-
-@keyframes admiral-stage-stamp {
-  0% {
-    transform: scale(2.1) rotate(-2deg);
-    opacity: 0;
-    filter: blur(3px);
-  }
-  60% {
-    transform: scale(0.965) rotate(-3deg);
-    opacity: 1;
-    filter: none;
-  }
-  100% {
-    transform: rotate(-3deg);
   }
 }
 

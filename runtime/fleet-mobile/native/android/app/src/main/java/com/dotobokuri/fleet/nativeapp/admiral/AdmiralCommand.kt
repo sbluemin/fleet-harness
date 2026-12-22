@@ -135,43 +135,6 @@ internal fun PlanningResumeBanner(
   }
 }
 
-/** Pinned above the transcript for as long as Admiral may delegate without asking. */
-@Composable
-internal fun FullCommandBar(store: AdmiralStore, accent: ConversationAccent, compact: Boolean) {
-  val ko = isAppKorean()
-  val state = store.state
-  val recallable = remember(state.tasks, state.delegations) { operations(state.tasks, state.delegations).filter { it.recallable } }
-  var choosing by remember { mutableStateOf(false) }
-  var recall by remember { mutableStateOf<JSONObject?>(null) }
-  Surface(Modifier.fillMaxWidth().padding(bottom = 6.dp), shape = RoundedCornerShape(16.dp),
-    color = accent.button.copy(alpha = .16f), contentColor = MaterialTheme.colorScheme.onSurface,
-    border = BorderStroke(1.dp, accent.button.copy(alpha = .55f))) {
-    Column(Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp)) {
-      if (!compact) Text(ko.word("전권 위임 켜짐 · 묻지 않고 바로 맡겨요", "Full command active · delegating without asking first"),
-        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 2)
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-        if (compact) Text(ko.word("전권 위임 켜짐", "Full command active"), Modifier.weight(1f),
-          style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (recallable.isNotEmpty()) Box {
-          TextButton(enabled = store.pending == null, onClick = {
-            if (recallable.size == 1) recall = recallable.single().task else choosing = true
-          }) { Text(ko.word("거둬들이기", "Recall"), color = MaterialTheme.colorScheme.error, maxLines = 1) }
-          DropdownMenu(choosing, onDismissRequest = { choosing = false }) {
-            recallable.forEach { operation ->
-              DropdownMenuItem(text = { Text(operation.task.str("emoji") + " " + operation.task.str("title")) },
-                onClick = { choosing = false; recall = operation.task })
-            }
-          }
-        }
-        TextButton(enabled = store.pending == null, onClick = { store.command("ask") }) {
-          Text(ko.word("대화 모드로", "Back to chat"), color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-        }
-      }
-    }
-  }
-  recall?.let { ConfirmRecall(store, it) { recall = null } }
-}
-
 @Composable
 internal fun RecallResult(nav: AdmiralNavigation) {
   val store = nav.store

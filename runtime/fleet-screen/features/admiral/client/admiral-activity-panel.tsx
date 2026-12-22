@@ -56,6 +56,7 @@ import { ObjectiveStatusSection } from "../../commodore/client/objective-status-
 import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
+  ADMIRAL_CONNECTION_CHANGED,
   acknowledgeAdmiral,
   advanceAdmiralOperation,
   closeAdmiralRailDrawer,
@@ -680,6 +681,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const [advancingTaskId, setAdvancingTaskId] = useState<string | null>(null);
   const [advanceErrorByTask, setAdvanceErrorByTask] = useState<Readonly<Record<string, string>>>({});
   const [recallingTaskId, setRecallingTaskId] = useState<string | null>(null);
+  const [recallFailedTaskId, setRecallFailedTaskId] = useState<string | null>(null);
   const listScrollTopRef = useRef(0);
   const lastObjectiveRowRef = useRef<string | null>(null);
 
@@ -855,8 +857,10 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const handleRecallFromPanel = useCallback(async (taskId: string) => {
     if (recallingTaskId) return;
     setRecallingTaskId(taskId);
+    setRecallFailedTaskId(null);
     try {
-      await recallAdmiralOperation(taskId);
+      const res = await recallAdmiralOperation(taskId);
+      if (!res.ok && res.error !== ADMIRAL_CONNECTION_CHANGED) setRecallFailedTaskId(taskId);
     } finally {
       setRecallingTaskId(null);
     }
@@ -1520,6 +1524,9 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
             ) : null}
             {canRecall ? (
               <div className="admiral-operation-actions">
+                {recallFailedTaskId === task.id ? (
+                  <p className="admiral-operation-recall-error" role="alert">{t("admiral.recall.failed")}</p>
+                ) : null}
                 <button
                   type="button"
                   className="admiral-operation-recall-btn"
