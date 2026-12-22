@@ -270,6 +270,30 @@ describe("fleet-chrome MCP host", () => {
     await host.dispose();
   });
 
+  it("refuses conditions Chrome would skip and report as matched, before any page action", async () => {
+    const { host, calls } = makeFixture();
+    const p = host.connectPlugin({ pluginId: "task", scopeId: "s-condition", enabled: () => true });
+    const run = async (name: string, args: unknown) => {
+      const res = await execTool(p.tools.find((t) => t.name === name)!, args);
+      return res.isError ? JSON.parse(String(res.content[0]?.text)) as { error: string; message: string } : null;
+    };
+    const click = { action: "click", target: { selector: "#save" } };
+    const untargeted = { text_contains: "Saved" };
+
+    expect(await run("wait_for", { condition: untargeted })).toMatchObject({ error: "chrome_condition_invalid", message: expect.stringContaining("requires target") });
+    expect(await run("wait_for", { condition: { ...untargeted, url_contains: "/done" } })).toMatchObject({ error: "chrome_condition_invalid" });
+    expect(await run("wait_for", { condition: {} })).toMatchObject({ error: "chrome_condition_invalid" });
+    expect(await run("act", { ...click, expect: untargeted })).toMatchObject({ error: "chrome_condition_invalid" });
+    expect(await run("browser_batch", { actions: [{ name: "act", input: click }, { name: "wait_for", input: { condition: untargeted } }] }))
+      .toMatchObject({ error: "chrome_condition_invalid", message: expect.stringContaining("Step 2 (wait_for)") });
+    expect(calls).toHaveLength(0);
+
+    expect(await run("act", { ...click, expect: { ...untargeted, target: { selector: "#status" }, url_contains: "/done" } })).toBeNull();
+    expect(await run("wait_for", { condition: { network_idle_ms: 500 } })).toBeNull();
+    expect(calls).toHaveLength(2);
+    await host.dispose();
+  });
+
   it("rejects responses larger than the 8 MiB protocol limit", async () => {
     const huge = "x".repeat(FLEET_CHROME_LIMIT + 10);
     const { host } = makeFixture({ runImpl: async () => ({ value: huge }) });

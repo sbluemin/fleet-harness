@@ -24,6 +24,7 @@ import {
   type BrowserPluginOptions,
 } from "./mcp.js";
 import type { ChromePreviewContext } from "./chrome-preview.js";
+import type { BrowserCondition } from "./semantic.js";
 
 export const FLEET_CHROME_MCP_SERVER = "fleet-chrome";
 export const SESSION_CHROME_OWNER_PREFIX = "plugin-chrome:";
@@ -171,7 +172,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "wait_for",
-    description: "Same as fleet-browser wait_for on Chrome tab.",
+    description: "Same as fleet-browser wait_for on Chrome tab. Element checks require target.",
     parameters: {
       type: "object",
       properties: {
@@ -508,6 +509,32 @@ const SINGLE_CHROME_SCHEMAS = new Map<string, z.ZodType>(
     .map((spec) => [spec.id, z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0])]),
 );
 
+/**
+ * The extension skips condition fields it cannot apply and then reports a match,
+ * so an incomplete condition is refused here before any page action runs.
+ */
+function assertChromeCondition(toolId: string, input: Record<string, unknown>): void {
+  const condition = (toolId === "wait_for" ? input.condition : toolId === "act" ? input.expect : undefined) as BrowserCondition | undefined;
+  if (condition === undefined) return;
+  const refuseCondition = (message: string): never => {
+    throw new BrowserPolicyError("chrome_condition_invalid", `${message} No action was sent.`);
+  };
+  if ((condition.attribute !== undefined) !== (condition.equals !== undefined) || condition.attribute === "") {
+    refuseCondition("attribute and equals must be supplied together, with a non-empty attribute name.");
+  }
+  if ((condition.status_min !== undefined || condition.status_max !== undefined) && condition.network_url_contains === undefined) {
+    refuseCondition("status_min and status_max require network_url_contains.");
+  }
+  if (condition.target) return;
+  const elementFields = (["state", "attribute", "value", "text", "text_contains"] as const).filter((field) => condition[field] !== undefined);
+  if (elementFields.length > 0) {
+    refuseCondition(`${elementFields.join(", ")} requires target, the element to check.`);
+  }
+  if (Object.values(condition).every((value) => value === undefined)) {
+    refuseCondition("The condition is empty. Supply a URL, element or network condition.");
+  }
+}
+
 async function sanitizeUploadInput(
   deps: ChromeMcpDeps,
   caller: ChromeCaller,
@@ -536,6 +563,7 @@ async function sanitizeChromeInput(
   rawInput: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const input = stripCallerFields(rawInput);
+  assertChromeCondition(toolId, input);
   if (toolId === "act" && input.action === "upload") {
     return sanitizeUploadInput(deps, caller, input);
   }
@@ -556,6 +584,12 @@ async function sanitizeChromeInput(
         throw new BrowserPolicyError("chrome_arguments_invalid", `Step ${i + 1} (${name}): ${issues.join("; ")}`);
       }
       let nestedInput = stripCallerFields(parsed.data as Record<string, unknown>);
+      try {
+        assertChromeCondition(name, nestedInput);
+      } catch (error) {
+        if (error instanceof BrowserPolicyError) throw new BrowserPolicyError(error.code, `Step ${i + 1} (${name}): ${error.message}`);
+        throw error;
+      }
       if (name === "act" && nestedInput.action === "upload") {
         nestedInput = await sanitizeUploadInput(deps, caller, nestedInput);
       }
