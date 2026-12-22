@@ -19,7 +19,7 @@ import { commodoreAvatarKey, mongleBase } from "@fleet-console/protocol/features
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
 import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { CONVERSATION_REFERENCE_MARK, referencePlainText, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AgentChatReferenceHost, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
@@ -74,6 +74,7 @@ import {
   editAdmiralPlan,
   fillAdmiralComposerDraft,
   focusAdmiralAsk,
+  focusAdmiralComposer,
   getAdmiralEntryReceivedAt,
   isAdmiralRailVisible,
   launchAdmiralPlan,
@@ -1143,15 +1144,24 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
         };
       } else if (
         !liveForPlan
-        && (isTurning || snap.sending || snap.planWaitingSince !== null || (activePlan.ships.length === 0 && !admiralSpeech && stageCrew.list.length > 0))
+        && (isTurning || snap.sending || snap.planWaitingSince !== null)
       ) {
         waiting = { kind: slow ? "slow" : "thinking" };
       }
     }
 
+    // 턴이 끝났는데 말도 배도 없으면 무한 기다림 대신 다시 이어 갈 안내를 띄운다.
+    if (!admiralSpeech && !waiting && !errorMessage && activePlan.ships.length === 0 && stageCrew.list.length > 0) {
+      admiralSpeech = { text: t("admiral.plan.emptyTurnRetry"), streaming: false };
+    }
+
+    const formattedLastMsg = lastMsg
+      ? referencePlainText(lastMsg.text, toConversationReferences(lastMsg.references))
+      : null;
+
     return {
       // 시안처럼 제독·사령관 응답이 나오면 방금 한 말 칩은 내려 사령관 말풍선을 가리지 않는다.
-      lastUserText: waiting ? (lastMsg?.text ?? null) : null,
+      lastUserText: waiting ? formattedLastMsg : null,
       talkCount: Math.max(0, planMsgCount - 1),
       admiralSpeech,
       errorMessage,
@@ -1190,6 +1200,11 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       proposalId,
       optionId: option.id,
     });
+    // 키보드로 답 단추를 고른 뒤 제안이 사라져 초점이 body로 빠지지 않도록 입력창으로 옮긴다.
+    inputRef.current?.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true });
+    });
   }, [activePlan]);
 
   const handleStageEdit = useCallback((edit: AdmiralPlanEdit) => {
@@ -1220,6 +1235,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const handleStageLaunchComplete = useCallback(() => {
     setLaunchingPlan(null);
     setPreviewShips(null);
+    focusAdmiralComposer();
   }, []);
 
   const handleStageClosePlan = useCallback(() => {
