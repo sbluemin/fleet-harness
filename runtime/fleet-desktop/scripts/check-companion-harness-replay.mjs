@@ -29,7 +29,7 @@ const isClear = `${perf}?.admiral?.hovered === false && ${perf}.pointerPassthrou
 
 function pointAt(admiral) {
   const point = evaluate(`(() => {
-    const c = document.querySelector('.companion-overlay-canvas'), r = c.getBoundingClientRect();
+    const c = document.querySelector('.companion-overlay-surface'), r = c.getBoundingClientRect();
     const a = ${perf}.admiral;
     const w = c.clientWidth, h = c.clientHeight;
     const local = ${admiral ? "[a.hitX, a.hitY]" : "[[24,24],[w-24,24],[24,h-24],[w-24,h-24]].find(([x,y]) => Math.hypot(a.hitX-x,a.hitY-y) > a.hitRadius+20)"};
@@ -88,7 +88,7 @@ try {
   round();
   browser("select", selector("monitor-select"), "2560x1440");
   assert.ok(evaluate(`(() => {
-    const c = document.querySelector('.companion-overlay-canvas'), r = c.getBoundingClientRect();
+    const c = document.querySelector('.companion-overlay-surface'), r = c.getBoundingClientRect();
     return c.clientWidth === 2560 && r.width < c.clientWidth &&
       [r.left+8, r.right-8].every(x => [r.top+8, r.bottom-8].every(y => document.elementFromPoint(x,y) === c));
   })()`), "all four corners of the scaled monitor must be visible");

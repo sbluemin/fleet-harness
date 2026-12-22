@@ -12,12 +12,18 @@
   -webkit-user-select: none;
 }
 
-.companion-overlay-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: transparent;
+.companion-overlay-surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
   touch-action: none;
+}
+
+.companion-overlay-canvas {
+  position: absolute;
+  display: block;
+  background: transparent;
+  pointer-events: none;
 }
 
 /* 창은 그대로 두고 제독만 내릴 때 마지막 모습이 남지 않게 한다. */
@@ -25,11 +31,11 @@
   visibility: hidden;
 }
 
-.companion-overlay-stage[data-companion-hover="true"] .companion-overlay-canvas {
+.companion-overlay-stage[data-companion-hover="true"] .companion-overlay-surface {
   cursor: grab;
 }
 
-.companion-overlay-stage[data-companion-dragging="true"] .companion-overlay-canvas {
+.companion-overlay-stage[data-companion-dragging="true"] .companion-overlay-surface {
   cursor: grabbing;
 }
 

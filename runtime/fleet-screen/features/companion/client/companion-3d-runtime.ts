@@ -77,8 +77,8 @@ const IDLE_FRAME_GATE_TOLERANCE_MS = 2.0;
 const THROTTLED_WAKE_MIN_RATIO = 0.50;
 const THROTTLED_WAKE_ADVANCE_RATIO = 0.68;
 const CALM_UNTHROTTLED_GATE_RATIO = 0.72;
-const CALM_MAX_DPR = 1.25;
-const IDLE_DPR_DOWNSCALE_DELAY_MS = 1_500;
+/** 제독을 담는 캔버스의 폭과 높이(제독 키 대비). 리그의 입체 상자, 뛰어오른 몸과 바닥 그림자가 모두 들어간다. */
+const ACTOR_FRAME = { width: 2.6, above: 1.3, below: 2 } as const;
 
 /** 키가 `actorSizePx`인 제독을 그리는 3D 몽글 리그 배율. */
 export function resolveCompanionActorScale(height: number, actorSizePx: number): number {
@@ -227,6 +227,8 @@ function createThreeCompanionRendererAdapter(
   camera.lookAt(0, 0, 0);
   camera.updateMatrixWorld();
   camera.updateProjectionMatrix();
+  /** 작업 영역 전체를 보는 `camera`에서 제독 둘레만 잘라 그리는 카메라. */
+  const frameCamera = camera.clone();
 
   const ambientLight = new AmbientLight(0xffffff, 0.95);
   scene.add(ambientLight);
@@ -259,6 +261,7 @@ function createThreeCompanionRendererAdapter(
 
   let viewportW = Math.max(120, Math.round(initialArea.width));
   let viewportH = Math.max(120, Math.round(initialArea.height));
+  let displayDpr = 1;
   let adapterDisposed = false;
   let compileAsyncStarted = false;
   let compileAsyncDone = false;
@@ -308,12 +311,33 @@ function createThreeCompanionRendererAdapter(
   const applySize = (width: number, height: number, dpr: number): void => {
     viewportW = Math.max(120, Math.round(width));
     viewportH = Math.max(120, Math.round(height));
-    const safeDpr = Math.max(1, Math.min(MAX_DPR, Number.isFinite(dpr) && dpr > 0 ? dpr : 1));
-    renderer.setPixelRatio(safeDpr);
-    renderer.setSize(viewportW, viewportH, false);
+    displayDpr = Math.max(1, Math.min(MAX_DPR, Number.isFinite(dpr) && dpr > 0 ? dpr : 1));
+    // 리그는 셰이더 안에서 윤곽을 그려 MSAA가 듣지 않는다. 배율이 낮은 화면에서는 두 배로 그려 줄인다.
+    renderer.setPixelRatio(displayDpr < 2 ? displayDpr * 2 : displayDpr);
     camera.aspect = viewportW / viewportH;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
+    frameCamera.aspect = camera.aspect;
+  };
+
+  /**
+   * 캔버스를 제독 둘레로 옮긴다. 화면 전체를 그리지 않으므로 쉬는 동안에도 배율을 낮출 필요가 없다.
+   * 물리 픽셀에 맞춰 놓아야 1.5배 화면에서도 번지지 않는다.
+   */
+  const frameActor = (centerX: number, centerY: number, actorSizePx: number): void => {
+    const snap = (value: number): number => Math.round(value * displayDpr) / displayDpr;
+    const width = snap(actorSizePx * ACTOR_FRAME.width);
+    const height = snap(actorSizePx * (ACTOR_FRAME.above + ACTOR_FRAME.below));
+    const left = snap(centerX - width / 2);
+    const top = snap(centerY - actorSizePx * ACTOR_FRAME.above);
+    const pixelW = Math.floor(width * renderer.getPixelRatio());
+    const pixelH = Math.floor(height * renderer.getPixelRatio());
+    if (canvas.width !== pixelW || canvas.height !== pixelH) renderer.setSize(width, height, false);
+    frameCamera.setViewOffset(viewportW, viewportH, left, top, width, height);
+    canvas.style.left = `${(left / viewportW) * 100}%`;
+    canvas.style.top = `${(top / viewportH) * 100}%`;
+    canvas.style.width = `${(width / viewportW) * 100}%`;
+    canvas.style.height = `${(height / viewportH) * 100}%`;
   };
 
   applySize(initialArea.width, initialArea.height, initialArea.scaleFactor);
@@ -349,7 +373,7 @@ function createThreeCompanionRendererAdapter(
       const safeW = Math.max(120, Math.round(width));
       const safeH = Math.max(120, Math.round(height));
       if (safeW !== viewportW || safeH !== viewportH) {
-        applySize(safeW, safeH, renderer.getPixelRatio());
+        applySize(safeW, safeH, displayDpr);
       }
       syncRig(pose, resolveCompanionActorScale(safeH, pose.actorSizePx));
       camera.updateMatrixWorld();
@@ -362,7 +386,7 @@ function createThreeCompanionRendererAdapter(
       renderer.setRenderTarget(null);
       let task: Promise<unknown>;
       try {
-        task = Promise.resolve(compileFn.call(renderer, scene, camera));
+        task = Promise.resolve(compileFn.call(renderer, scene, frameCamera));
       } catch {
         renderer.setRenderTarget(prevTarget);
         compileAsyncDone = true;
@@ -388,7 +412,7 @@ function createThreeCompanionRendererAdapter(
       const width = Math.max(120, Math.round(context.width));
       const height = Math.max(120, Math.round(context.height));
       if (width !== viewportW || height !== viewportH) {
-        applySize(width, height, renderer.getPixelRatio());
+        applySize(width, height, displayDpr);
       }
 
       camera.updateMatrixWorld();
@@ -460,6 +484,7 @@ function createThreeCompanionRendererAdapter(
           hitRadius: pose.hitRadius,
           topY,
         };
+        frameActor(projection.hitX, projection.hitY, pose.actorSizePx);
 
         if (pose.isSelected) {
           const pulse = 1 + Math.sin(context.elapsedSec * 3.2) * 0.045;
@@ -471,7 +496,7 @@ function createThreeCompanionRendererAdapter(
       }
 
       renderer.info.reset();
-      renderer.render(scene, camera);
+      renderer.render(scene, frameCamera);
       releaseOutgoing();
 
       return {
@@ -558,7 +583,6 @@ export function createCompanion3dRuntime(
   let lastWakeIntervalMs = 0;
   let wokeFromThrottledTimer = false;
   let idleThrottled = false;
-  let idleSinceMs = 0;
   let lastHasActiveTransition = false;
   const resolveBaseDpr = (scaleFactor: number): number => {
     const raw = Number.isFinite(scaleFactor) && scaleFactor > 0
@@ -567,7 +591,6 @@ export function createCompanion3dRuntime(
     return Math.max(1, Math.min(MAX_DPR, raw));
   };
   let baseDpr = resolveBaseDpr(simulation.workArea.scaleFactor);
-  let appliedDpr = baseDpr;
   let interactionLocked = false;
   let badgeHovering = false;
   let renderState: CompanionRenderState = hostVisible && !documentHidden && !paused ? "empty-stopped" : "hidden-stopped";
@@ -653,7 +676,6 @@ export function createCompanion3dRuntime(
     nextWakeDeadlineMs = 0;
     lastWakeIntervalMs = 0;
     wokeFromThrottledTimer = false;
-    idleSinceMs = 0;
   };
 
   const setPassthrough = (next: boolean): void => {
@@ -662,13 +684,6 @@ export function createCompanion3dRuntime(
     if (pointerPassthrough === effective) return;
     pointerPassthrough = effective;
     options.callbacks?.onPointerPassthroughChange?.(effective);
-  };
-
-  const applyEffectiveDpr = (targetDpr: number): void => {
-    const safeDpr = Math.max(1, Math.min(MAX_DPR, targetDpr));
-    if (Math.abs(appliedDpr - safeDpr) < 0.01) return;
-    appliedDpr = safeDpr;
-    rendererAdapter.resize(simulation.workArea.width, simulation.workArea.height, safeDpr);
   };
 
   const resolveHit = (pose: CompanionActorPoseState): CompanionActorProjection => projectedHit ?? {
@@ -889,7 +904,6 @@ export function createCompanion3dRuntime(
       clearIdleWakeTimer();
       clearRoamTimer();
       idleThrottled = false;
-      idleSinceMs = 0;
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
       renderState = "hidden-stopped";
@@ -906,7 +920,6 @@ export function createCompanion3dRuntime(
       dirty = false;
       lastTickMs = 0;
       idleThrottled = false;
-      idleSinceMs = 0;
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
       lastHasActiveTransition = false;
@@ -948,7 +961,6 @@ export function createCompanion3dRuntime(
         : COMPANION_CALM_FRAME_INTERVAL_MS * CALM_UNTHROTTLED_GATE_RATIO;
       if (sinceLastRenderMs >= 0 && sinceLastRenderMs < minGateMs) {
         idleThrottled = false;
-        idleSinceMs = 0;
         renderState = "calm-motion";
         clearRoamTimer();
         scheduleThrottledWake(COMPANION_CALM_FRAME_INTERVAL_MS, sampleMs, false);
@@ -962,7 +974,6 @@ export function createCompanion3dRuntime(
       const sinceLastRenderMs = sampleMs - lastRenderAt;
       if (sinceLastRenderMs >= 0 && sinceLastRenderMs < COMPANION_ACTIVE_FRAME_INTERVAL_MS - ACTIVE_FRAME_GATE_TOLERANCE_MS) {
         idleThrottled = false;
-        idleSinceMs = 0;
         nextWakeDeadlineMs = 0;
         lastWakeIntervalMs = 0;
         ensureFrameScheduled();
@@ -970,30 +981,10 @@ export function createCompanion3dRuntime(
       }
     }
 
-    // P1: Retina 고해상도 DPR 절전 정책:
-    // - 호버/드래그/활성 반응(isHighRateDprTier): 원래 고선명 baseDpr 유지
-    // - 산책·유휴 동작(hasCalmMotion): Retina(>=2x)에서 1.25x 상한으로 GPU 필레이트 절감
-    // - 순수 유휴(idleNow): 1.5초 후 1x로 다운스케일
     if (activeHighRateNow) {
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
     }
-    const isHighRateDprTier =
-      simulation.hasHighRateMotion()
-      || activeGesture !== null
-      || interactionLocked
-      || simulation.isHovered()
-      || lastHasActiveTransition;
-    if (isHighRateDprTier) {
-      idleSinceMs = 0;
-      applyEffectiveDpr(baseDpr);
-    } else if (simulation.hasCalmMotion()) {
-      idleSinceMs = 0;
-      applyEffectiveDpr(baseDpr >= 2 ? Math.min(baseDpr, CALM_MAX_DPR) : baseDpr);
-    } else if (baseDpr > 1 && idleSinceMs > 0 && sampleMs - idleSinceMs >= IDLE_DPR_DOWNSCALE_DELAY_MS) {
-      applyEffectiveDpr(1);
-    }
-
     const dtSec = lastTickMs > 0 ? Math.max(0, Math.min(0.1, (sampleMs - lastTickMs) / 1000)) : 0;
     lastTickMs = sampleMs;
     elapsedSec += dtSec;
@@ -1007,7 +998,6 @@ export function createCompanion3dRuntime(
     }
     if (simulation.hasHighRateMotion()) {
       idleThrottled = false;
-      idleSinceMs = 0;
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
       renderState = "transition";
@@ -1015,7 +1005,6 @@ export function createCompanion3dRuntime(
       ensureFrameScheduled();
     } else if (lastHasActiveTransition) {
       idleThrottled = false;
-      idleSinceMs = 0;
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
       renderState = "transition";
@@ -1028,22 +1017,16 @@ export function createCompanion3dRuntime(
       && !simulation.isHovered()
     ) {
       idleThrottled = false;
-      idleSinceMs = 0;
       renderState = "calm-motion";
       clearRoamTimer();
       scheduleThrottledWake(COMPANION_CALM_FRAME_INTERVAL_MS, sampleMs);
     } else if (canThrottleIdle()) {
-      // 고칠 것 1 (aeac3e05): idleThrottled=true 상태에서 setWorkArea 등으로 idleSinceMs가 리셋돼도 반드시 재무장한다.
-      if (!idleThrottled || idleSinceMs <= 0) {
-        idleSinceMs = sampleMs;
-      }
       idleThrottled = true;
       renderState = "idle-animating";
       ensureIdleRoamTimerScheduled();
       scheduleThrottledWake(COMPANION_IDLE_FRAME_INTERVAL_MS, sampleMs);
     } else {
       idleThrottled = false;
-      idleSinceMs = 0;
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
       renderState = "idle-animating";
@@ -1118,28 +1101,6 @@ export function createCompanion3dRuntime(
     syncVisibilityState();
   };
 
-  let canvasResizeObserver: ResizeObserver | null = null;
-  if (typeof ResizeObserver !== "undefined" && typeof Element !== "undefined" && options.canvas instanceof Element) {
-    canvasResizeObserver = new ResizeObserver((entries) => {
-      if (disposed) return;
-      const entry = entries[entries.length - 1];
-      if (!entry) return;
-      const nextWidth = Math.round(entry.contentRect.width);
-      const nextHeight = Math.round(entry.contentRect.height);
-      if (nextWidth <= 0 || nextHeight <= 0) return;
-      if (nextWidth === simulation.workArea.width && nextHeight === simulation.workArea.height) return;
-      simulation.setWorkArea({
-        ...simulation.workArea,
-        width: nextWidth,
-        height: nextHeight,
-      });
-      rendererAdapter.resize(simulation.workArea.width, simulation.workArea.height, appliedDpr);
-      dirty = true;
-      ensureFrameScheduled();
-    });
-    canvasResizeObserver.observe(options.canvas);
-  }
-
   let reducedMotionQuery: MediaQueryList | null = null;
   const onReducedMotionChange = (event: MediaQueryListEvent): void => {
     if (disposed) return;
@@ -1210,7 +1171,7 @@ export function createCompanion3dRuntime(
       renderState,
       idleThrottled,
       targetFps,
-      effectiveDpr: appliedDpr,
+      effectiveDpr: baseDpr,
       visible: hostVisible && !documentHidden,
       paused,
       pointerPassthrough,
@@ -1256,18 +1217,11 @@ export function createCompanion3dRuntime(
     setWorkArea(area) {
       if (disposed) return;
       const changed = simulation.setWorkArea(area);
-      const nextBaseDpr = resolveBaseDpr(area.scaleFactor);
-      const prevAppliedDpr = appliedDpr;
-      baseDpr = nextBaseDpr;
-      appliedDpr = nextBaseDpr;
-      // 고칠 것 1 (aeac3e05): 이미 idleThrottled=true인 상태에서 동적 setWorkArea가 호출돼도
-      // idleThrottled/idleSinceMs를 함께 재무장해 1.5s 유휴 후 effectiveDpr=1x 다운스케일을 보장한다.
-      idleThrottled = false;
-      idleSinceMs = 0;
-      nextWakeDeadlineMs = 0;
-      lastWakeIntervalMs = 0;
-      rendererAdapter.resize(simulation.workArea.width, simulation.workArea.height, nextBaseDpr);
-      if (changed || Math.abs(prevAppliedDpr - nextBaseDpr) >= 0.01) {
+      const nextDpr = resolveBaseDpr(area.scaleFactor);
+      const rescaled = nextDpr !== baseDpr;
+      baseDpr = nextDpr;
+      rendererAdapter.resize(simulation.workArea.width, simulation.workArea.height, nextDpr);
+      if (changed || rescaled) {
         dirty = true;
         ensureFrameScheduled();
       }
@@ -1542,10 +1496,6 @@ export function createCompanion3dRuntime(
       if (reducedMotionQuery !== null && typeof reducedMotionQuery.removeEventListener === "function") {
         reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
         reducedMotionQuery = null;
-      }
-      if (canvasResizeObserver !== null) {
-        canvasResizeObserver.disconnect();
-        canvasResizeObserver = null;
       }
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityChange);

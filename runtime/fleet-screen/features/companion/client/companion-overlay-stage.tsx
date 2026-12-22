@@ -237,6 +237,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   } = props;
   const t = getCompanionT(locale);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  /** 포인터를 받는 면. 캔버스는 이 안에서 제독을 따라다닌다. */
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const submenuRef = useRef<HTMLDivElement | null>(null);
   const displayTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -255,7 +257,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const savedPreferences = behaviorPreferences ?? localPreferences;
   /** 슬라이더를 끄는 동안의 크기. 바로 보여 주고, 손을 뗄 때 한 번만 저장한다. */
   const [sizeDraft, setSizeDraft] = useState<number | null>(null);
-  useEffect(() => setSizeDraft(null), [savedPreferences]);
+  useEffect(() => setSizeDraft(null), [savedPreferences.actorSize]);
   const preferences = useMemo(
     () => sizeDraft === null ? savedPreferences : { ...savedPreferences, actorSize: sizeDraft },
     [savedPreferences, sizeDraft],
@@ -293,8 +295,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   };
 
   const stageSize = (): { readonly width: number; readonly height: number } => ({
-    width: Math.max(1, canvasRef.current?.clientWidth || workArea.width),
-    height: Math.max(1, canvasRef.current?.clientHeight || workArea.height),
+    width: Math.max(1, surfaceRef.current?.clientWidth || workArea.width),
+    height: Math.max(1, surfaceRef.current?.clientHeight || workArea.height),
   });
 
   const computeDisplaysPos = (menu: OverlayContextMenuState): { readonly leftPx: number; readonly topPx: number } => {
@@ -405,7 +407,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return undefined;
+    const surface = surfaceRef.current;
+    if (!canvas || !surface) return undefined;
 
     const initial = initialPropsRef.current;
     const runtime = createCompanion3dRuntime({
@@ -457,10 +460,10 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       if (capturedPointerId === pointerId) {
         capturedPointerId = null;
       }
-      if (typeof canvas.releasePointerCapture === "function") {
+      if (typeof surface.releasePointerCapture === "function") {
         try {
-          if (typeof canvas.hasPointerCapture !== "function" || canvas.hasPointerCapture(pointerId)) {
-            canvas.releasePointerCapture(pointerId);
+          if (typeof surface.hasPointerCapture !== "function" || surface.hasPointerCapture(pointerId)) {
+            surface.releasePointerCapture(pointerId);
           }
         } catch {
           // 합성 이벤트나 이미 해제된 포인터 캡처 예외는 무시한다.
@@ -469,7 +472,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     };
 
     const localPoint = (event: MouseEvent): [number, number] => {
-      const rect = canvas.getBoundingClientRect();
+      const rect = surface.getBoundingClientRect();
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
       // 줌 배율이나 축소 미리보기로 캔버스 CSS 크기가 달라도 히트·제스처·앵커는 항상 작업 영역 OS DIP 좌표로 통일한다.
@@ -494,9 +497,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     const onCanvasPointerDown = (event: PointerEvent): void => {
       if (event.button !== 0) return;
       const hit = runtime.handlePointerDown(...localPoint(event), event.pointerId);
-      if (hit && typeof canvas.setPointerCapture === "function") {
+      if (hit && typeof surface.setPointerCapture === "function") {
         try {
-          canvas.setPointerCapture(event.pointerId);
+          surface.setPointerCapture(event.pointerId);
           capturedPointerId = event.pointerId;
         } catch {
           // 합성 포인터 이벤트 등 캡처 불가 환경은 window 리스너로 처리한다.
@@ -523,9 +526,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         return;
       }
       const area = latestPropsRef.current.workArea;
-      const rect = canvas.getBoundingClientRect();
-      const stageW = Math.max(1, canvas.clientWidth || area.width);
-      const stageH = Math.max(1, canvas.clientHeight || area.height);
+      const rect = surface.getBoundingClientRect();
+      const stageW = Math.max(1, surface.clientWidth || area.width);
+      const stageH = Math.max(1, surface.clientHeight || area.height);
       const at = {
         clickX: (event.clientX - rect.left) * stageW / (rect.width || stageW),
         clickY: (event.clientY - rect.top) * stageH / (rect.height || stageH),
@@ -550,8 +553,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     window.addEventListener("pointercancel", onWindowPointerCancel);
     window.addEventListener("blur", onWindowBlur);
     document.documentElement.addEventListener("mouseleave", onDocumentLeave);
-    canvas.addEventListener("pointerdown", onCanvasPointerDown);
-    canvas.addEventListener("contextmenu", onCanvasContextMenu);
+    surface.addEventListener("pointerdown", onCanvasPointerDown);
+    surface.addEventListener("contextmenu", onCanvasContextMenu);
 
     return () => {
       window.removeEventListener("pointermove", onWindowPointerMove);
@@ -559,8 +562,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       window.removeEventListener("pointercancel", onWindowPointerCancel);
       window.removeEventListener("blur", onWindowBlur);
       document.documentElement.removeEventListener("mouseleave", onDocumentLeave);
-      canvas.removeEventListener("pointerdown", onCanvasPointerDown);
-      canvas.removeEventListener("contextmenu", onCanvasContextMenu);
+      surface.removeEventListener("pointerdown", onCanvasPointerDown);
+      surface.removeEventListener("contextmenu", onCanvasContextMenu);
       releasePointerCaptureSafe(capturedPointerId);
       setIsDraggingActor(false);
       setMarker(null);
@@ -673,11 +676,13 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       data-companion-visible={visible ? "true" : "false"}
       data-companion-theme={theme}
     >
-      <canvas
-        ref={canvasRef}
-        className="companion-overlay-canvas"
-        aria-label={t("companion.overlay.canvasAria")}
-      />
+      <div ref={surfaceRef} className="companion-overlay-surface">
+        <canvas
+          ref={canvasRef}
+          className="companion-overlay-canvas"
+          aria-label={t("companion.overlay.canvasAria")}
+        />
+      </div>
       {visible && marker && markerLayout && (
         <div className="companion-overlay-markers">
           <div
@@ -905,10 +910,10 @@ export function mountCompanionOverlay(
 
   /** macOS 외부 포인터 폴링에서도 배지 위에서는 클릭 통과를 푼다. */
   const isOverBadge = (pointer: { readonly x: number; readonly y: number } | null): boolean => {
-    const canvas = container.querySelector(".companion-overlay-canvas")?.getBoundingClientRect();
-    if (pointer === null || !canvas?.width || !canvas.height) return false;
-    const x = canvas.left + (pointer.x * canvas.width) / state.workArea.width;
-    const y = canvas.top + (pointer.y * canvas.height) / state.workArea.height;
+    const surface = container.querySelector(".companion-overlay-surface")?.getBoundingClientRect();
+    if (pointer === null || !surface?.width || !surface.height) return false;
+    const x = surface.left + (pointer.x * surface.width) / state.workArea.width;
+    const y = surface.top + (pointer.y * surface.height) / state.workArea.height;
     return [...container.querySelectorAll("[data-companion-badge-button]")].some((badge) => {
       const r = badge.getBoundingClientRect();
       return x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3;

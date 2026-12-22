@@ -162,7 +162,7 @@ export function HarnessApp() {
       const admiral = handle.mount.getPerfStats()?.admiral;
       if (!admiral) return;
 
-      const targetEl = hostEl.querySelector<HTMLElement>("canvas.companion-overlay-canvas") ?? hostEl;
+      const targetEl = hostEl.querySelector<HTMLElement>(".companion-overlay-surface") ?? hostEl;
       const replayResult = replayPointerExit({
         target: targetEl,
         emitPointerChanged: bridge.emitPointerChanged,

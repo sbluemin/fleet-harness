@@ -807,7 +807,8 @@ describe("desktop companion Admiral", () => {
         );
       });
 
-      const canvas = container.querySelector<HTMLCanvasElement>("canvas.companion-overlay-canvas");
+      const canvas = container.querySelector<HTMLElement>(".companion-overlay-surface");
+      const drawing = container.querySelector("canvas")!;
       expect(canvas).not.toBeNull();
       expect(runtimeHandle).not.toBeNull();
 
@@ -831,8 +832,10 @@ describe("desktop companion Admiral", () => {
       runtimeHandle!.syncAdmiral(makeAdmiral());
       flushFrame(16);
       const initialActor = runtimeHandle!.getPerfStats().admiral!;
-      expect(canvas!.width).toBe(5120);
-      expect(canvas!.height).toBe(2568);
+      // Only the Admiral's surroundings are drawn, at the display's full resolution.
+      const drawn = [drawing.width, drawing.height];
+      expect(drawn[0]).toBe(Math.round(45 * 2.6 * 2));
+      expect(drawn[1]).toBeLessThan(400);
 
       // 1) +1 zoom (120%): external DIP pointer enters hover (passthrough=false), then DOM pointermove
       //    at the SAME physical point expressed in zoomed CSS (~hit/1.2) must NOT flip passthrough false -> true.
@@ -895,8 +898,7 @@ describe("desktop companion Admiral", () => {
       applyZoomViewport(1 / 1.2);
       window.dispatchEvent(new Event("resize"));
       flushFrame(16);
-      expect(canvas!.width).toBe(5120);
-      expect(canvas!.height).toBe(2568);
+      expect([drawing.width, drawing.height]).toEqual(drawn);
 
       const actorAtMinusOne = runtimeHandle!.getPerfStats().admiral!;
       act(() => {
