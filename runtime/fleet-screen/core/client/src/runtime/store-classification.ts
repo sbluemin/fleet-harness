@@ -133,6 +133,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
 
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 B 소유, M3·M4 이관 예정) ──
   { path: "features/admiral/client/admiral-decision-dock.tsx", category: "per-server", owner: "feature-b", retainKey: "admiral:ask-drafts", note: "제독 질문에 아직 보내지 않은 답" },
+  { path: "features/admiral/client/admiral-draft.ts", category: "per-server", owner: "feature-b", retainKey: "admiral:draft", note: "제독 입력창에 쓰던 글·참조·첨부" },
   { path: "features/admiral/client/admiral-state.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('admiral:state') 등록" },
   { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },
   { path: "features/browser/client/fleet-chrome-card.tsx", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:fleet-chrome') 등록" },

@@ -14,6 +14,7 @@ import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
 import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { ADMIRAL_API_PATHS } from "@fleet-console/protocol/features/admiral/shared/contracts";
 
 import "../styles/theme.css";
 import "../styles/layout.css";
@@ -877,6 +878,8 @@ export function mountCompanionChat(
         async fetch(path, init) {
           if (activeServerController.active() !== store || epoch !== readAdmiralSnapshot().connectionEpoch) throw new Error("admiral_disabled");
           const response = await baseCaps.api.fetch(path, init);
+          // A message that arrived must be reported as sent even after a switch, or its text would be sent again.
+          if (`/api/v1${path}` === ADMIRAL_API_PATHS.message) return response;
           // The relay can deliver headers before the body. Check the epoch after both arrive.
           const body = response.body && await response.arrayBuffer();
           if (epoch !== readAdmiralSnapshot().connectionEpoch) throw new Error("admiral_disabled");

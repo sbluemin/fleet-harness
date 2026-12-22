@@ -40,9 +40,7 @@ import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } fro
 import { openConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { isCurrentObjectivePanelDrawerLayout } from "../../commodore/client/commodore-objective-panel-store.js";
 import { toWireCommodoreReferences, type CommodoreOutgoingReference } from "../../commodore/client/commodore-state.js";
-import type { CommodoreReferenceInputProps, CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
-import { createComposerAttachments } from "../../execution/client/composer-primitives/attachment-store.js";
-import { discardComposerAttachment, uploadComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
+import { readAdmiralDraft } from "./admiral-draft.js";
 import {
   getOptionalScreenStorage,
   subscribeScreenRuntimeHost,
@@ -51,6 +49,7 @@ import {
   ADMIRAL_ACTIVITY_SECTIONS_KEY,
   type SubscribableKeyValueStore,
 } from "../../../core/client/src/runtime/screen-storage.js";
+import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 
@@ -313,47 +312,8 @@ function update(patch: Partial<AdmiralClientSnapshot>): void {
   if (snapshot.composing === "plan" && previous && previous.command !== "full" && snapshot.state?.command === "full") {
     snapshot = { ...snapshot, composing: "chat" };
   }
+  readAdmiralDraft().composing = snapshot.composing;
   emit();
-}
-
-// 화면을 닫아도 초안은 연결에 남는다. 타이핑할 때 대화 전체의 구독자를 깨우지 않는다.
-function createAdmiralDraft() {
-  let value: CommodoreReferenceValue = { text: "", references: [] };
-  const selectionMemory: NonNullable<CommodoreReferenceInputProps["selectionMemory"]> = { current: null };
-  const subscribers = new Set<() => void>();
-  const request = (path: string, init: RequestInit) => {
-    if (!deps) throw new Error("admiral_not_installed");
-    return deps.api.fetch(path, init);
-  };
-  return {
-    selectionMemory,
-    attachments: createComposerAttachments({
-      upload: (file) => uploadComposerAttachment(file, request),
-      discard: (id) => discardComposerAttachment(id, request),
-    }),
-    read: () => value,
-    subscribe(listener: () => void) {
-      subscribers.add(listener);
-      return () => { subscribers.delete(listener); };
-    },
-    set(next: CommodoreReferenceValue) {
-      value = next;
-      selectionMemory.current = null;
-      for (const listener of subscribers) listener();
-    },
-  };
-}
-
-let draft = createAdmiralDraft();
-
-/** 지금 연결의 초안. 서버를 바꾸면 다른 객체가 된다. 창 사이로 넘길 때만 직접 읽는다. */
-export function readAdmiralDraft() {
-  return draft;
-}
-
-export function useAdmiralDraft() {
-  const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
-  return { draft, value };
 }
 
 function clearAutoSettle(): void {
@@ -1194,6 +1154,7 @@ export async function loadOlderAdmiralTranscript(limit = 50): Promise<void> {
   }
 }
 
+/** 서버가 말을 받았으면 참이다. 그사이 다른 서버로 바꿨어도 보낸 초안은 비워야 하므로 참을 돌려준다. */
 export async function sendAdmiralMessage(
   rawText: string,
   language?: "en" | "ko",
@@ -1204,13 +1165,15 @@ export async function sendAdmiralMessage(
   },
 ): Promise<boolean> {
   const trimmed = rawText.trim();
-  if (!trimmed || snapshot.sending || !deps || !isAdmiralExperimentEnabled()) return false;
+  const draft = readAdmiralDraft();
+  if (!trimmed || snapshot.sending || draft.read().sending || !deps || !isAdmiralExperimentEnabled()) return false;
   const epoch = snapshot.connectionEpoch;
   const wireReferences = toWireCommodoreReferences(options?.references)
     ?.filter((item): item is Exclude<CommodoreMessageReferenceInput, string> => typeof item !== "string");
   clearAutoSettle();
   const isPlanMessage = options?.plan === true;
   const startingFreshPlan = isPlanMessage && !snapshot.state?.planning;
+  draft.setSending(true);
   update({
     sending: true,
     error: null,
@@ -1230,15 +1193,15 @@ export async function sendAdmiralMessage(
       ...(wireReferences && wireReferences.length > 0 ? { references: wireReferences } : {}),
       ...(isPlanMessage ? { plan: true } : {}),
     });
-    if (epoch !== snapshot.connectionEpoch) return false;
-    update({ sending: false });
+    if (epoch === snapshot.connectionEpoch) update({ sending: false });
     return true;
   } catch (err) {
+    const expired = Boolean(options?.attachmentIds?.length) && draft.attachments.noteSendFailure(err, options!.attachmentIds!) === "expired";
     if (epoch !== snapshot.connectionEpoch) return false;
     // 열리지 않은 입안의 무대를 기다리지 않는다. 남겨 두면 다른 창에서 시작한 입안이 대화를 덮는다.
     const planUnopened = startingFreshPlan && !snapshot.state?.planning;
     const unopened = planUnopened ? { planStage: null } : {};
-    if (options?.attachmentIds?.length && draft.attachments.noteSendFailure(err, options.attachmentIds) === "expired") {
+    if (expired) {
       update({ sending: false, ...(isPlanMessage ? { planWaitingSince: null } : {}), ...unopened });
       return false;
     }
@@ -1251,6 +1214,8 @@ export async function sendAdmiralMessage(
       ...unopened,
     });
     return false;
+  } finally {
+    draft.setSending(false);
   }
 }
 
@@ -1652,10 +1617,13 @@ export function getFallbackAdmiralRun() {
   return { phase: "idle" as const, totals: EMPTY_ADMIRAL_RUN_TOTALS };
 }
 
+// 글과 함께 남긴 '작전 입안' 선택을 되살린다.
+subscribeActiveServer((_server, reason) => {
+  if (reason === "switch" && snapshot.composing !== readAdmiralDraft().composing) update({ composing: readAdmiralDraft().composing });
+}, { immediate: false });
+
 registerConnectionSwitchReset("admiral:state", () => {
   transcriptRevision += 1;
-  draft.attachments.dispose({ remoteDiscard: false });
-  draft = createAdmiralDraft();
   clearAutoSettle();
   liveEntryReceivedAt.clear();
   liveReportTurnReceivedAt.clear();

@@ -1,0 +1,63 @@
+import { useSyncExternalStore } from "react";
+import { createServerBucket, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import type { CommodoreReferenceInputProps, CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
+import { createComposerAttachments } from "../../execution/client/composer-primitives/attachment-store.js";
+import { discardComposerAttachment, uploadComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
+
+interface AdmiralDraftValue extends CommodoreReferenceValue {
+  /** 이 초안의 서버로 말을 보내는 중이다. 다른 서버에 다녀와도 같은 말을 또 보내지 않게 한다. */
+  readonly sending: boolean;
+}
+
+// 타이핑할 때 대화 전체의 구독자를 깨우지 않도록 제독 상태와 따로 둔다.
+function createAdmiralDraft(server: ServerStore | null) {
+  let value: AdmiralDraftValue = { text: "", references: [], sending: false };
+  const selectionMemory: NonNullable<CommodoreReferenceInputProps["selectionMemory"]> = { current: null };
+  const subscribers = new Set<() => void>();
+  const update = (next: AdmiralDraftValue): void => {
+    value = next;
+    for (const listener of [...subscribers]) listener();
+  };
+  // 올리는 사이 다른 서버로 바꿔도 첨부는 이 초안의 서버에 남는다.
+  const request = (path: string, init: RequestInit) => requestServer(`/api/v1${path}`, init, server);
+  return {
+    selectionMemory,
+    attachments: createComposerAttachments({
+      upload: (file) => uploadComposerAttachment(file, request),
+      discard: (id) => discardComposerAttachment(id, request),
+    }),
+    /** 이 서버에서 마지막으로 고른 입력창의 쓰임. 입안하려고 쓴 글이 돌아온 뒤 보통 말로 나가지 않게 한다. */
+    composing: "chat" as "chat" | "plan",
+    read: () => value,
+    subscribe(listener: () => void) {
+      subscribers.add(listener);
+      return () => { subscribers.delete(listener); };
+    },
+    set({ text, references }: CommodoreReferenceValue) {
+      selectionMemory.current = null;
+      update({ text, references, sending: value.sending });
+    },
+    setSending(sending: boolean) {
+      if (value.sending !== sending) update({ ...value, sending });
+    },
+  };
+}
+
+/** 쓰던 글과 첨부는 화면을 닫거나 다른 서버로 가도 그 서버에 남는다. 서버를 목록에서 빼면 함께 사라진다. */
+const drafts = createServerBucket({
+  key: "admiral:draft",
+  create: createAdmiralDraft,
+  dispose: (draft) => draft.attachments.dispose({ remoteDiscard: false }),
+});
+
+/** 지금 서버의 초안. */
+export function readAdmiralDraft() {
+  return drafts.current();
+}
+
+export function useAdmiralDraft() {
+  const draft = drafts.useActive();
+  const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  return { draft, value };
+}

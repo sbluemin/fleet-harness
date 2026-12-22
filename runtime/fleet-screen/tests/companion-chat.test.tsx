@@ -12,7 +12,7 @@ import {
   type ConsoleExperimentSettings,
 } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
-import { readAdmiralDraft } from "../features/admiral/client/admiral-state.js";
+import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import {
   mountCompanionChat,
@@ -333,6 +333,123 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await flushUi();
     expect(shown()).toBe(false);
     expect(root.querySelector('[data-testid="admiral-plan-resume-btn"]')).toBeTruthy();
+  });
+
+  it("neither loses nor repeats what was typed when the server changes, even while it is being sent", async () => {
+    const revoked: string[] = [];
+    let previews = 0;
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, {
+      createObjectURL: () => `blob:${previews += 1}`,
+      revokeObjectURL: (url: string) => { revoked.push(url); },
+    }));
+    const uploads: string[] = [];
+    const messages: Array<{ readonly server: string; readonly body: Record<string, unknown> }> = [];
+    let upload: Promise<void> = Promise.resolve();
+    let delivery: Promise<number> = Promise.resolve(200);
+    const hold = <T,>() => {
+      let release!: (value: T) => void;
+      const promise = new Promise<T>((resolve) => { release = resolve; });
+      return { promise, release };
+    };
+    const server = (id: "home" | "lab") => createFakeServerConnection({
+      id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
+      onRequest: async (path, init) => {
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
+            tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/agent/attachments") {
+          uploads.push(id);
+          await upload;
+          return jsonResponse({ id: `${id}-image` });
+        }
+        if (path === "/api/v1/admiral/message") {
+          messages.push({ server: id, body: JSON.parse(String(init?.body)) });
+          const status = await delivery;
+          return jsonResponse(status === 200 ? { ok: true } : { error: "admiral_stopping" }, status);
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const home = server("home");
+    const lab = server("lab");
+    const bundle = createFakeScreenSlots({ connections: [home, lab], home, preferred: "home" });
+    act(() => {
+      handle = mountCompanionChat(root, bundle.slots, {
+        initialTarget: { open: true, connectionId: "lab" }, onClose: vi.fn(), onOpenMainWindow: vi.fn(),
+      });
+    });
+    const go = async (connectionId: string) => {
+      act(() => handle!.setTarget({ open: true, connectionId }));
+      await vi.waitFor(async () => {
+        await flushUi(20);
+        expect(root.querySelector('[data-testid="admiral-mode-plan"]')).toBeTruthy();
+      });
+    };
+    const type = (text: string) => act(() => { readAdmiralDraft().set({ text, references: [{ id: "obj", title: "Ref", kind: "objective" }] as never }); });
+    const button = () => root.querySelector<HTMLButtonElement>('[data-testid="admiral-send-button"]');
+    const send = () => act(() => { button()!.click(); });
+
+    // Text, references, the image still uploading, and the planning choice wait on their own server.
+    await go("lab");
+    act(() => { root.querySelector<HTMLElement>('[data-testid="admiral-mode-plan"]')!.click(); });
+    await flushUi();
+    type("lab text");
+    const slowUpload = hold<void>();
+    upload = slowUpload.promise;
+    act(() => { readAdmiralDraft().attachments.add([new File(["x"], "a.png", { type: "image/png" })]); });
+    await go("home");
+    expect(readAdmiralDraft().read()).toMatchObject({ text: "", references: [] });
+    expect(readAdmiralDraft().attachments.read().items).toEqual([]);
+    expect(root.querySelector('[data-testid="admiral-mode-plan"]')?.getAttribute("aria-checked")).toBe("false");
+    type("home text");
+    await act(async () => { slowUpload.release(); await slowUpload.promise; });
+    await go("lab");
+    expect(readAdmiralDraft().read()).toMatchObject({ text: "lab text", references: [{ id: "obj" }] });
+    expect(readAdmiralDraft().attachments.read()).toMatchObject({ uploading: false, items: [{ id: "lab-image" }] });
+    expect(uploads).toEqual(["lab"]);
+    expect(revoked).toEqual([]);
+    expect(root.querySelector('[data-testid="admiral-mode-plan"]')?.getAttribute("aria-checked")).toBe("true");
+
+    // A failed delivery keeps everything, whichever server is on screen when it fails.
+    const failing = hold<number>();
+    delivery = failing.promise;
+    send();
+    await go("home");
+    await act(async () => { failing.release(503); await failing.promise; });
+    await go("lab");
+    expect(readAdmiralDraft().read().text).toBe("lab text");
+    expect(readAdmiralDraft().attachments.ids()).toEqual(["lab-image"]);
+
+    // Coming back before the answer cannot send it twice. Delivery clears only the server it was sent from.
+    const arriving = hold<number>();
+    delivery = arriving.promise;
+    send();
+    await go("home");
+    await go("lab");
+    expect(button()?.disabled).toBe(true);
+    send();
+    await go("home");
+    await act(async () => { arriving.release(200); await arriving.promise; });
+    await flushUi();
+    expect(readAdmiralDraft().read().text).toBe("home text");
+    await go("lab");
+    expect(readAdmiralDraft().read()).toMatchObject({ text: "", references: [], sending: false });
+    expect(messages.map((message) => message.server)).toEqual(["lab", "lab"]);
+    expect(messages.at(-1)!.body).toMatchObject({ text: "lab text", attachmentIds: ["lab-image"], plan: true });
+    expect(revoked).toEqual(["blob:1"]);
+
+    // Forgetting a server frees its previews.
+    act(() => { readAdmiralDraft().attachments.add([new File(["x"], "b.png", { type: "image/png" })]); });
+    await flushUi();
+    act(() => { bundle.connections.all.set([home]); });
+    await flushUi();
+    expect(revoked).toEqual(["blob:1", "blob:2"]);
   });
 
   it("never loses an unsent answer to an Admiral question, and never carries it into another question", async () => {

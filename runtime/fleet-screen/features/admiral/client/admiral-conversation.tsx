@@ -45,6 +45,7 @@ import {
   outgoingReference,
   ReferenceMark,
   type CommodoreReferenceInputHandle,
+  type CommodoreReferenceValue,
   type SlashCommandOverrides,
 } from "../../commodore/client/commodore-reference-input.js";
 import { commodoreConversationRenderer } from "../../commodore/client/commodore-state.js";
@@ -59,13 +60,13 @@ import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.
 import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
+import { useAdmiralDraft } from "./admiral-draft.js";
 import { useAdmiralDecisionDock } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
 import { LazyAdmiralComposerRing, LazyAdmiralStage } from "./admiral-stage-lazy.js";
 import type { AdmiralComposerRingHandle, StageCrewInfo, StageSpeechBubble, StageWaitingStatus } from "./stage/index.js";
 import {
   ADMIRAL_CONNECTION_CHANGED,
-  useAdmiralDraft,
   clearAdmiralLastRecall,
   clearAdmiralPendingDraft,
   clearAdmiralPlanStageError,
@@ -643,11 +644,12 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const chatWidth = useCommodoreChatWidth();
   const Conversation = commodoreConversationRenderer();
   const { draft, value: draftValue } = useAdmiralDraft();
+  const sending = snap.sending || draftValue.sending;
   const attachments = useComposerAttachmentSnapshot(draft.attachments);
   const notice = composerAttachmentNoticeText(attachments.notice, compT);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const addFiles = (files: readonly File[]) => {
-    if (!snap.sending) draft.attachments.add(files, (file) => file.name.trim() ? file.name : compT("composer.attach.pasted"));
+    if (!sending) draft.attachments.add(files, (file) => file.name.trim() ? file.name : compT("composer.attach.pasted"));
   };
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
   const composingRef = useRef(false);
@@ -690,7 +692,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
 
   useRegisterStageComposer({
     focus: () => {
-      if (snap.sending) return false;
+      if (sending) return false;
       return focusComposerDomElement(inputRef.current?.getElement() ?? null);
     },
     isFocused: () => {
@@ -947,8 +949,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const handleSend = useCallback(async () => {
     const text = draftValue.text.trim();
     const sent = draft.attachments.read();
-    if (!text || snap.sending || sent.uploading) return;
-    const sendAsPlan = canOpenInlineStage && (activePlan !== null || snap.composing === "plan");
+    if (!text || sending || sent.uploading) return;
+    const sendAsPlan = uiMode === "plan";
     if (sendAsPlan) {
       setRingPulseSend((n) => n + 1);
       setPreviewShips(null);
@@ -962,10 +964,11 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     });
     if (ok) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
-      if (draft.read() === draftValue) draft.set(EMPTY_REFERENCE_VALUE);
+      const rest = draft.read();
+      if (rest.text === draftValue.text && rest.references === draftValue.references) draft.set(EMPTY_REFERENCE_VALUE);
     }
     inputRef.current?.focus({ preventScroll: true });
-  }, [activePlan, canOpenInlineStage, draft, draftValue, language, snap.composing, snap.sending]);
+  }, [draft, draftValue, language, sending, uiMode]);
 
   const referenceHost = useMemo<AgentChatReferenceHost>(() => ({
     open: (id: string) => {
@@ -1042,18 +1045,18 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   }, []);
 
   const handleSelectWelcomePrompt = useCallback((prompt: string) => {
-    if (snap.sending) return;
+    if (sending) return;
     const safeText = prompt.replaceAll(CONVERSATION_REFERENCE_MARK, "");
     draft.set({ text: safeText, references: [] });
     if (attachments.notice) draft.attachments.clearNotice();
     inputRef.current?.focus({ preventScroll: true });
-  }, [attachments.notice, draft, snap.sending]);
+  }, [attachments.notice, draft, sending]);
 
   const starState = state?.star.state ?? "idle";
   const starAttentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
 
-  const armed = draftValue.text.trim().length > 0 && !snap.sending && !attachments.uploading;
-  const stopMode = isTurning && !draftValue.text.trim() && !attachments.items.length && !snap.sending;
+  const armed = draftValue.text.trim().length > 0 && !sending && !attachments.uploading;
+  const stopMode = isTurning && !draftValue.text.trim() && !attachments.items.length && !sending;
 
   // 입안 무대의 응답 대기 경과 시간(1분 넘게 늦어지면 안내 문구를 바꾼다).
   const activePlanId = activePlan?.id ?? null;
@@ -1112,7 +1115,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     let admiralSpeech: StageSpeechBubble | null = null;
     if (liveForPlan) {
       admiralSpeech = { text: snap.live.text, streaming: true };
-    } else if (lastText && (!lastMsg || lastText.seq > lastMsg.seq || (!isTurning && !snap.sending && snap.planWaitingSince === null))) {
+    } else if (lastText && (!lastMsg || lastText.seq > lastMsg.seq || (!isTurning && !sending && snap.planWaitingSince === null))) {
       admiralSpeech = { text: lastText.text, streaming: false };
     }
 
@@ -1152,7 +1155,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
         };
       } else if (
         !liveForPlan
-        && (isTurning || snap.sending || snap.planWaitingSince !== null)
+        && (isTurning || sending || snap.planWaitingSince !== null)
       ) {
         waiting = { kind: slow ? "slow" : "thinking" };
       }
@@ -1186,7 +1189,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     snap.live.text,
     snap.planStageError,
     snap.planWaitingSince,
-    snap.sending,
+    sending,
     snap.transcript,
     stageCrew.byId,
     stageCrew.list.length,
@@ -1252,7 +1255,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     void closeAdmiralPlan(activePlan.id);
   }, [activePlan]);
 
-  const handleDraftChange = useCallback((next: typeof draftValue) => {
+  const handleDraftChange = useCallback((next: CommodoreReferenceValue) => {
     draft.set(next);
     if (attachments.notice) draft.attachments.clearNotice();
     if (snap.planStageError) clearAdmiralPlanStageError();
@@ -1276,8 +1279,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
 
   const composerCoreControls = (inStage: boolean) => (
     <>
-      <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={snap.sending} />
-      <ComposerAttachmentMenu t={ct} ct={compT} disabled={snap.sending} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
+      <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={sending} />
+      <ComposerAttachmentMenu t={ct} ct={compT} disabled={sending} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
       <CommodoreReferenceInput
         ref={inputRef}
         selectionMemory={draft.selectionMemory}
@@ -1290,7 +1293,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
         slashOverrides={slashOverrides}
         className="fc-composer-input objectives-commodore-composer-input"
         value={draftValue}
-        disabled={snap.sending}
+        disabled={sending}
         placeholder={sharedInputPlaceholder}
         ariaLabel={t("admiral.composer.aria")}
         testId="admiral-composer-input"
@@ -1303,7 +1306,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
         <div className="objectives-commodore-composer-actions">
           <AdmiralClearButton
             language={language}
-            disabled={snap.transcript.length === 0 || snap.sending}
+            disabled={snap.transcript.length === 0 || sending}
             onClear={clearAdmiralTranscript}
           />
           <CommodoreChatWidthButton t={ct} variant="composer" />
@@ -1322,7 +1325,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       ) : (
         <ComposerSendButton
           className={armed ? undefined : "is-idle"}
-          aria-busy={snap.sending || undefined}
+          aria-busy={sending || undefined}
           aria-label={t("admiral.composer.send")}
           title={t("admiral.composer.send")}
           disabled={!armed}
@@ -1419,7 +1422,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
             <LazyAdmiralComposerRing
               hostRef={chatCapsuleRef}
               mode={uiMode === "full" ? "auto" : "plan"}
-              working={isTurning || snap.sending}
+              working={isTurning || sending}
               ringRef={chatRingRef}
             />
           </Suspense>
