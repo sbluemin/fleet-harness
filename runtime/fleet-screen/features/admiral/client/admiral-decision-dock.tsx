@@ -11,6 +11,7 @@ import { commodoreDecisionCardRenderer } from "../../commodore/client/commodore-
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
   answerAdmiralAsk,
@@ -30,6 +31,13 @@ export const ADMIRAL_ENDED_ASK_CODES: ReadonlySet<string> = new Set([
   "unknown_ask",
   "unknown_delegation",
 ]);
+
+/** 아직 보내지 않은 답은 화면이 닫혀도 서버별로 남는다. 서버를 목록에서 빼면 함께 사라진다. */
+const askDrafts = createServerBucket<Map<string, DecisionDraft>>({
+  key: "admiral:ask-drafts",
+  create: () => new Map(),
+  dispose: (drafts) => drafts.clear(),
+});
 
 export interface AdmiralAskItem {
   readonly key: string;
@@ -299,12 +307,15 @@ function AdmiralQuickAnswer({
  */
 export function useAdmiralDecisionDock({
   delegations,
+  loaded,
   language,
   requestedAsk = null,
   quickAnswersWhenExpanded = false,
   onEnded,
 }: {
   readonly delegations: readonly AdmiralDelegation[];
+  /** 서버 상태를 받았는가. 받기 전의 빈 목록은 "질문이 없다"가 아니라 "아직 모른다"이다. */
+  readonly loaded: boolean;
   readonly language: AdmiralLanguage;
   readonly requestedAsk?: AdmiralAskFocusRequest | null;
   readonly quickAnswersWhenExpanded?: boolean;
@@ -313,7 +324,7 @@ export function useAdmiralDecisionDock({
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const nav = useAdmiralNavigation();
-  const draftsRef = useRef(new Map<string, DecisionDraft>());
+  const drafts = askDrafts.useActive();
   const [answeredKeys, setAnsweredKeys] = useState<readonly string[]>([]);
   const [focus, setFocus] = useState<{ readonly key: string | null; readonly index: number }>({ key: null, index: 0 });
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -336,13 +347,14 @@ export function useAdmiralDecisionDock({
     }
   }, [allItems, answeredKeys]);
 
-  // 사라진 질문의 초안 정리.
+  // 사라진 질문의 초안 정리. 상태를 받기 전에 지우면 다시 연 화면에서 쓰던 답을 잃는다.
   useEffect(() => {
+    if (!loaded) return;
     const liveKeys = new Set(allItems.map((item) => item.key));
-    for (const key of draftsRef.current.keys()) {
-      if (!liveKeys.has(key)) draftsRef.current.delete(key);
+    for (const key of drafts.keys()) {
+      if (!liveKeys.has(key)) drafts.delete(key);
     }
-  }, [allItems]);
+  }, [allItems, drafts, loaded]);
 
   const requestedKey = requestedAsk ? `${requestedAsk.delegationId}:${requestedAsk.askId}` : null;
   const requestedIndex = requestedKey !== null ? items.findIndex((item) => item.key === requestedKey) : -1;
@@ -403,16 +415,17 @@ export function useAdmiralDecisionDock({
   }, [t]);
 
   const markAnswered = useCallback((key: string) => {
+    drafts.delete(key);
     setAnsweredKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
-  }, []);
+  }, [drafts]);
 
   if (!current) return null;
 
   const draft = (() => {
-    const existing = draftsRef.current.get(current.key);
+    const existing = drafts.get(current.key);
     if (existing) return existing;
     const created = createDecisionDraft();
-    draftsRef.current.set(current.key, created);
+    drafts.set(current.key, created);
     return created;
   })();
 

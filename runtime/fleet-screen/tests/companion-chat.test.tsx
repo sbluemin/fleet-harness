@@ -269,6 +269,106 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(home.requestedPaths.some(({ path }) => path.startsWith("/api/v1/admiral/"))).toBe(false);
   });
 
+  it("never loses an unsent answer to an Admiral question, and never carries it into another question", async () => {
+    const makeAsk = (id: string) => ({
+      id, reason: "Review",
+      questions: [{ id: "choice", text: `Proceed ${id}?`, multiSelect: true, options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] }],
+    });
+    const task = {
+      id: "task", title: "Review report", emoji: "📋", description: "", status: "active",
+      createdAt: Date.now(), updatedAt: Date.now(), delegationIds: ["branch"], sourceMessageSeqs: [],
+    };
+    const state = (...askIds: string[]) => ({
+      enabled: true, star: { state: "working", activeTasks: 1, attentionCount: askIds.length },
+      run: { phase: "idle", totals: {} }, tasks: [task], routines: [],
+      delegations: [{
+        id: "branch", taskId: "task", commodoreId: COMMODORE_B, commodoreAlias: "Beta", request: "Report",
+        status: "working", objectives: [], openAsks: askIds.map(makeAsk),
+      }],
+      activity: [], commodores: [],
+    });
+    let admiralState = state("first");
+    let stateGate: Promise<void> = Promise.resolve();
+    const remote = createFakeServerConnection({
+      id: "lab", kind: "remote", label: "Lab", status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") {
+          await stateGate;
+          return jsonResponse(admiralState);
+        }
+        if (path === "/api/v1/admiral/answer-ask") {
+          admiralState = state();
+          return jsonResponse(admiralState);
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const home = createCompanionFixture({ admiral: true });
+    const { slots } = createFakeScreenSlots({ connections: [home.connection, remote], home: home.connection, preferred: "home" });
+    act(() => {
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: { open: true, connectionId: "lab", openAsk: true }, onClose: vi.fn(), onOpenMainWindow: vi.fn(),
+      });
+    });
+    const expandCard = () => vi.waitFor(async () => {
+      await flushUi(20);
+      const toggle = root.querySelector<HTMLElement>('[data-testid="admiral-decision-toggle"]');
+      expect(toggle).toBeTruthy();
+      if (toggle!.getAttribute("aria-expanded") !== "true") act(() => { toggle!.click(); });
+      expect(root.querySelector(".group-card-choice")).toBeTruthy();
+    });
+    const picked = () => [...root.querySelectorAll(".group-card-choice")].map((row) => row.classList.contains("is-on"));
+    const pickFirst = () => act(() => { root.querySelector<HTMLElement>(".group-card-choice")!.click(); });
+    const push = async (...askIds: string[]) => {
+      admiralState = state(...askIds);
+      act(() => remote.emitEvent("admiral", JSON.stringify({ op: "state", state: admiralState })));
+      await flushUi();
+    };
+
+    await expandCard();
+    pickFirst();
+    expect(picked()).toEqual([true, false]);
+
+    // Closing and reopening the chat keeps it.
+    act(() => handle!.setTarget({ open: false, connectionId: "lab" }));
+    await flushUi();
+    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    await expandCard();
+    expect(picked()).toEqual([true, false]);
+
+    // Another server does not see it, and an empty screen drawn before the state arrives does not erase it.
+    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    await flushUi();
+    let release = () => {};
+    stateGate = new Promise((resolve) => { release = resolve; });
+    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    await flushUi();
+    expect(root.querySelector('[data-testid="admiral-decision-toggle"]')).toBeNull();
+    release();
+    await expandCard();
+    expect(picked()).toEqual([true, false]);
+
+    // Answered elsewhere: the next question starts empty, and so does the same question when it is asked again.
+    await push("second");
+    await expandCard();
+    expect(picked()).toEqual([false, false]);
+    await push("first");
+    await expandCard();
+    expect(picked()).toEqual([false, false]);
+
+    // Answered here: asking again starts empty too.
+    pickFirst();
+    act(() => { root.querySelector<HTMLElement>(".group-card-send:not(.is-quiet)")!.click(); });
+    await flushUi();
+    expect(root.querySelector(".group-card-choice")).toBeNull();
+    await push("first");
+    await expandCard();
+    expect(picked()).toEqual([false, false]);
+  });
+
   it("binds and releases a write-free ScreenStorage even when slots.shell.storage is null", async () => {
     const fixture = createCompanionFixture();
     const { slots } = createFakeScreenSlots({

@@ -748,6 +748,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const openUIOpen = useAdmiralOpenUIPort(language, nav);
   const decisionDock = useAdmiralDecisionDock({
     delegations,
+    loaded: snap.loaded,
     language,
     requestedAsk: snap.requestedAsk,
     quickAnswersWhenExpanded,
