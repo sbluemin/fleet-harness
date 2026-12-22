@@ -18,6 +18,7 @@ internal enum class AttentionReturnOrigin {
 @Immutable
 internal data class AttentionUiBridge(
   val rows: List<AttentionRow>,
+  val counts: AttentionCountsSnapshot,
   val panelEntries: List<AttentionCardEntry>,
   val questions: List<AttentionCardEntry>,
   val readOnly: Boolean,
@@ -27,6 +28,8 @@ internal data class AttentionUiBridge(
   val openFullList: (AttentionReturnOrigin) -> Unit,
   val closeFullList: () -> AttentionReturnOrigin,
   val openRow: (AttentionRow) -> Unit,
+  val openListRow: (AttentionRow) -> Unit,
+  val responses: AttentionResponses,
   val openApprovalPanel: () -> Unit,
   val submitDecision: (AttentionSelection, AttentionDecision) -> Unit,
   val clearFocusedAsk: () -> Unit,

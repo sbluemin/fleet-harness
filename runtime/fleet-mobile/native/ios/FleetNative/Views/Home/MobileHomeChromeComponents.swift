@@ -161,7 +161,18 @@ struct MobileHomeConsolePill: View {
 
 // MARK: - Bottom 3-Icon Tab Bar
 
+extension EnvironmentValues {
+  @Entry var attentionCounts = AttentionCountsSnapshot()
+}
+
+extension String {
+  func withAttentionCount(_ count: Int) -> String {
+    count > 0 ? self + ", " + AttentionStrings.current.attentionCountAccessibility(count) : self
+  }
+}
+
 struct MobileHomeBottomTabBar: View {
+  @Environment(\.attentionCounts) private var counts
   let activeTab: MobileHomeTab
   let accessibilityFocus: AccessibilityFocusState<MobileHomeAccessibilityTarget?>.Binding
   let onSelect: (MobileHomeTab) -> Void
@@ -171,9 +182,10 @@ struct MobileHomeBottomTabBar: View {
     HStack(spacing: 0) {
       ForEach(MobileHomeTab.allCases) { tab in
         let isSelected = activeTab == tab
+        let badge = tab == .more ? counts.moreTab(summaryVisible: activeTab == .home) : 0
         MobileHomeChromeButton(
           action: { onSelect(tab) }, identifier: "mobileHomeTab_\(tab.rawValue)",
-          name: tab.koreanTitle, selected: isSelected,
+          name: tab.koreanTitle.withAttentionCount(badge), selected: isSelected,
           focus: .init(binding: accessibilityFocus, target: .tab(tab))
         ) {
           ZStack {
@@ -193,6 +205,7 @@ struct MobileHomeBottomTabBar: View {
               .font(.system(size: 19, weight: .semibold))
               .foregroundStyle(FleetPalette.text)
               .opacity(isSelected ? 1 : 0)
+            AttentionCountBadge(count: badge).offset(x: 18, y: -10)
           }
           .frame(maxWidth: .infinity)
           .frame(height: 44)
@@ -221,6 +234,7 @@ struct MobileHomeBottomTabBar: View {
 // MARK: - Commodore Row (44pt Shared Mongle Avatar)
 
 struct MobileHomeCommodoreRow<Avatar: View>: View {
+  @Environment(\.attentionCounts) private var counts
   let commodore: CommodoreSummary
   let isSelected: Bool
   let style: RowStyle
@@ -235,6 +249,7 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   var body: some View {
+    let count = counts.byOwnerId[commodore.id, default: 0]
     let status = commodore.statusDisplay
     let preview = MobileHomeFormatting.previewText(for: commodore)
     let showStatusBadge = status.tone == .working || status.tone == .warning || status.tone == .error
@@ -259,6 +274,7 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
                 .foregroundStyle(FleetPalette.text)
                 .lineLimit(expanded ? 2 : 1)
 
+              AttentionCountBadge(count: count)
               if isSelected && style == .splitPane {
                 Circle()
                   .fill(Color.primary)
@@ -304,7 +320,7 @@ struct MobileHomeCommodoreRow<Avatar: View>: View {
     .buttonStyle(MobileHomeRowPressStyle())
     .padding(.horizontal, outerHorizontalPadding)
     .accessibilityElement(children: .combine)
-    .accessibilityLabel(rowAccessibilityLabel(status: status.text, preview: preview))
+    .accessibilityLabel(rowAccessibilityLabel(status: status.text, preview: preview).withAttentionCount(count))
     .accessibilityHint(FleetAppLanguage.isKorean ? "대화를 엽니다" : "Opens conversation")
     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     .accessibilityIdentifier("mobileHomeCommodoreRow_\(commodore.commodoreId)")

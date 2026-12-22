@@ -29,7 +29,9 @@ internal data class AttentionQuestion(
   val text: String,
   val options: List<Option>,
   val multiSelect: Boolean,
+  val evidence: Evidence? = null,
 ) {
+  data class Evidence(val selected: List<String>, val at: Long, val reason: String)
   data class Option(val id: String, val label: String, val description: String?)
 }
 
@@ -58,6 +60,7 @@ internal data class AttentionRequest(val id: String, val ownerId: String, val pa
       val reason: String,
       val questions: List<AttentionQuestion>,
       val objectiveId: String? = null,
+      val at: Long = 0L,
     ) : Payload
   }
 

@@ -61,6 +61,21 @@ final class PhoneObjectiveHandoffTests: XCTestCase {
     }
   }
 
+  func testHandoffSuppressesComputerBannerWithoutRestartingItsSixSeconds() throws {
+    let session = makeSession { _, _ in XCTFail("Unexpected request"); return Self.response() }
+    let store = session.conversationEvents.handoffs
+    let request = AttentionRequest(id: "request", ownerId: "owner-b",
+      payload: .computer(objectiveId: "obj", tools: ["click"], requestedBy: ["obj"], expiresAt: 50_000))
+    var banner = AttentionBannerState()
+    banner.update([], viewing: nil, now: 0)
+    banner.update([request], viewing: nil, now: 1_000)
+    store.receive(try decode())
+    XCTAssertNil(banner.visibleRequest(handoffVisible: store.banner != nil, now: 2_000))
+    store.dismiss()
+    XCTAssertEqual(banner.visibleRequest(handoffVisible: store.banner != nil, now: 4_000), request)
+    XCTAssertNil(banner.visibleRequest(handoffVisible: false, now: 7_000))
+  }
+
   func testFailedLookupKeepsBannerAndDoesNotNavigate() async throws {
     let failures: [ConsoleJSONResponse?] = [
       Self.response(owner: "owner-a"), Self.response(id: "other"), Self.response(removed: true),

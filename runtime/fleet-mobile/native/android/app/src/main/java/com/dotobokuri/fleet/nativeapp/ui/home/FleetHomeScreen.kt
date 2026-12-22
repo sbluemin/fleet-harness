@@ -94,7 +94,6 @@ import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionPorts
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.objectives.ConsoleAgentSessions
-import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
@@ -206,7 +205,7 @@ private fun homeObjectives(
   if (display !is HomeActiveObjectivesState.Ready || !session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL) return display
   val boards = display.items.filterNot { (it.commodoreId to it.id) in hidden }
   val ids = remember(boards) { boards.flatMap { it.memberRoles.keys + it.id }.toSet() }
-  var waiting by remember(loader, ids) { mutableStateOf(emptySet<String>()) }
+  var waiting by remember(loader, ids) { mutableStateOf<Set<String>?>(null) }
   var activityRevision by remember(loader, ids) { mutableIntStateOf(0) }
   DisposableEffect(hub, loader, ids) {
     val release = hub.watchAgents(ids) { activityRevision++ }
@@ -220,13 +219,18 @@ private fun homeObjectives(
       ConsoleAgentSessions(session).getSessions()
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
       throw cancelled
-    } catch (_: Exception) { emptyList() }
+    } catch (_: Exception) { return@LaunchedEffect }
     if (session.isValid && hub.isReady && session.accessGrade == ConsoleEntry.ACCESS_FULL &&
       kotlinx.coroutines.currentCoroutineContext()[Job]?.isActive == true) {
       waiting = sessions.filter { it.chatActive && it.attentionPending && it.sessionId in ids }.map { it.sessionId }.toSet()
     }
   }
-  return display.copy(items = boards.map { it.withWaitingSessions(waiting) })
+  return remember(display, boards, waiting) {
+    display.copy(
+      items = HomeActiveObjectivesCodec.sort(boards.map { it.withWaitingSessions(waiting.orEmpty()) }),
+      sessionsReady = waiting != null || ids.isEmpty(),
+    )
+  }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -254,10 +258,9 @@ internal fun FleetHomeScreen(
   onDismissTaskForceUnavailable: (() -> Unit)? = null,
   onOpenObjectives: (() -> Unit)? = null,
   onOpenObjective: ((commodoreId: String, objectiveId: String) -> Boolean)? = null,
-  onActiveObjectivesChanged: ((List<HomeActiveObjectiveItem>) -> Unit)? = null,
+  onActiveObjectivesChanged: ((HomeActiveObjectivesState.Ready?) -> Unit)? = null,
   pendingOpenCommodoreId: String? = null,
   onConsumedPendingCommodore: (() -> Unit)? = null,
-  handoffTarget: ObjectiveSelectionKey? = null,
   isCoveredByOverlay: Boolean = false,
   isOverlaySettled: Boolean = isCoveredByOverlay,
   onDismissOverlay: (() -> Unit)? = null,
@@ -291,6 +294,7 @@ internal fun FleetHomeScreen(
       val bridge = attentionBridge ?: return@remember null
       AttentionPorts(
         rows = bridge.rows,
+        counts = bridge.counts,
         openList = { bridge.openFullList(AttentionReturnOrigin.MORE) },
         openRow = { row ->
           if (row in bridge.rows) bridge.openRow(row)
@@ -307,7 +311,7 @@ internal fun FleetHomeScreen(
     val boundAttention = remember(currentAttentionPorts) {
       currentAttentionPorts?.let { ports ->
         MoreAttentionEntry(
-          count = ports.rows.size,
+          count = ports.counts.total,
           openList = ports.openList,
           badgeContent = { count -> AttentionCountBadge(count = count) },
           splitContent = { open -> HomeSplitAttentionRightPane(onOpenDrawer = open) },
@@ -366,14 +370,6 @@ internal fun FleetHomeScreen(
     }
 
     val searchVisibility = remember { Animatable(if (scopeState.isSearchOpen) 1f else 0f) }
-    // These two home layers draw above the objective pane. Keep them intact until verification succeeds.
-    LaunchedEffect(handoffTarget) {
-      if (handoffTarget == null) return@LaunchedEffect
-      moreController.cancelPendingDrawerAction()
-      if (drawerController.isVisible) drawerController.close(reducedMotion)
-      scopeState.closeSearch()
-      searchVisibility.snapTo(0f)
-    }
     val conversationBackAnimatable = remember { Animatable(0f) }
     var skipNextConversationPopAnim by remember { mutableStateOf(false) }
     var showDrawerConversationHint by remember { mutableStateOf(false) }
@@ -781,14 +777,14 @@ internal fun FleetHomeScreen(
 
       var objectivesRefreshNonce by remember(session) { mutableIntStateOf(0) }
       // Keep activeObjectivesState alive across Home, More, and Full attention list for AttentionProjection.
-      val activeObjectivesState = homeObjectives(session, model, objectivesRefreshNonce)
-      LaunchedEffect(activeObjectivesState) {
-        val ready = activeObjectivesState as? HomeActiveObjectivesState.Ready
-        if (ready != null) {
-          onActiveObjectivesChanged?.invoke(ready.items)
-        } else {
-          onActiveObjectivesChanged?.invoke(emptyList())
-        }
+      val allObjectives = homeObjectives(session, model, objectivesRefreshNonce)
+      val activeObjectivesState = remember(allObjectives) {
+        if (allObjectives is HomeActiveObjectivesState.Ready)
+          allObjectives.copy(items = allObjectives.items.filterNot { it.flowOnly })
+        else allObjectives
+      }
+      LaunchedEffect(allObjectives) {
+        onActiveObjectivesChanged?.invoke(allObjectives as? HomeActiveObjectivesState.Ready)
       }
 
       LaunchedEffect(pendingOpenCommodoreId) {
@@ -874,17 +870,13 @@ internal fun FleetHomeScreen(
                     MoreHomeHeader(model, moreStrings, handleOpenConsoleManager, openUnifiedOrRosterSearch, onRefresh)
                   },
                   railFooter = {
-                    val splitAttentionRows = attentionBridge?.rows.orEmpty()
-                    val splitAttentionUrgent = remember(splitAttentionRows) {
-                      splitAttentionRows.any { it.expiresAt != null }
-                    }
                     HomeBottomTabBar(
                       activeTab = scopeState.activeTab,
                       reducedMotion = reducedMotion,
                       onSelectTab = handleSelectTab,
                       applyNavigationBarPadding = true,
-                      moreBadgeCount = splitAttentionRows.size,
-                      moreBadgeUrgent = splitAttentionUrgent,
+                      moreBadgeCount = attentionBridge?.counts?.moreTab(attentionBridge.isFullListOpen) ?: 0,
+                      moreBadgeUrgent = attentionBridge?.counts?.hasUrgent == true,
                     )
                   },
                   rightPaneModifier = Modifier.coveredByObjectives(isCoveredByOverlay),
@@ -1183,8 +1175,13 @@ internal fun FleetHomeScreen(
                 isPresenceSheetOpen = true
               }
             } else null,
-            moreBadgeCount = attentionBridge?.rows?.size ?: 0,
-            moreBadgeUrgent = attentionBridge?.rows?.any { it.expiresAt != null } == true,
+            onOpenFlow = handleOpenObjectivesFromHome?.let { open ->
+              {
+                moreController.cancelPendingDrawerAction()
+                if (drawerOverArchive) onDismissOverlay?.invoke()
+                open()
+              }
+            },
           )
         }
       }
@@ -1287,8 +1284,9 @@ private fun HomeSplitAttentionRightPane(
   val attention = LocalAttentionUiBridge.current ?: return
   AttentionFullScreen(
     rows = attention.rows,
+    counts = attention.counts,
     embedded = true,
-    onOpenRow = attention.openRow,
+    onOpenRow = attention.openListRow,
     onBack = { attention.closeFullList() },
     onOpenMenu = onOpenDrawer,
     clock = attention.clock,
@@ -1508,17 +1506,19 @@ private fun SinglePaneHomeLayout(
     (activeObjectivesState as? HomeActiveObjectivesState.Ready)
       ?.items
       ?.groupBy { it.commodoreId }
+      ?.mapValues { (_, chips) -> prioritizeHomeObjectiveChips(chips) }
       .orEmpty()
   }
   val attention = LocalAttentionUiBridge.current
   val attentionRows = attention?.rows.orEmpty()
-  val hasUrgentAttention = remember(attentionRows) { attentionRows.any { it.expiresAt != null } }
+  val counts = attention?.counts
 
   if (attention?.isFullListOpen == true) {
     AttentionFullScreen(
       rows = attentionRows,
+      counts = attention.counts,
       embedded = false,
-      onOpenRow = attention.openRow,
+      onOpenRow = attention.openListRow,
       onBack = {
         val origin = attention.closeFullList()
         onSelectTab(if (origin == AttentionReturnOrigin.MORE) HomeTab.MORE else HomeTab.HOME)
@@ -1577,6 +1577,7 @@ private fun SinglePaneHomeLayout(
                     item(key = "__home_attention_summary__") {
                       AttentionPhoneSummarySection(
                         rows = attentionRows,
+                        counts = attention.counts,
                         onOpenRow = attention.openRow,
                         onSeeAll = { attention.openFullList(AttentionReturnOrigin.HOME) },
                         clock = attention.clock,
@@ -1692,8 +1693,8 @@ private fun SinglePaneHomeLayout(
       reducedMotion = reducedMotion,
       onSelectTab = onSelectTab,
       applyNavigationBarPadding = true,
-      moreBadgeCount = attentionRows.size,
-      moreBadgeUrgent = hasUrgentAttention,
+      moreBadgeCount = counts?.moreTab(summaryVisible = scopeState.activeTab == HomeTab.HOME) ?: 0,
+      moreBadgeUrgent = counts?.hasUrgent == true,
       containerColor = if (underConversation) chatPageColor(LocalFleetDarkTheme.current) else null,
       showTopHairline = !underConversation,
     )
@@ -1751,8 +1752,7 @@ private fun SplitHomeLayout(
 ) {
   val palette = rememberHomePalette()
   val attention = LocalAttentionUiBridge.current
-  val attentionRows = attention?.rows.orEmpty()
-  val hasUrgentAttention = remember(attentionRows) { attentionRows.any { it.expiresAt != null } }
+  val counts = attention?.counts
 
   Row(
     modifier = Modifier.fillMaxSize(),
@@ -1844,8 +1844,9 @@ private fun SplitHomeLayout(
         reducedMotion = reducedMotion,
         onSelectTab = onSelectTab,
         applyNavigationBarPadding = true,
-        moreBadgeCount = attentionRows.size,
-        moreBadgeUrgent = hasUrgentAttention,
+        moreBadgeCount = counts?.moreTab(summaryVisible = attention.isFullListOpen ||
+          (scopeState.activeTab == HomeTab.HOME && activeTaskForceVisit == null)) ?: 0,
+        moreBadgeUrgent = counts?.hasUrgent == true,
       )
     }
 

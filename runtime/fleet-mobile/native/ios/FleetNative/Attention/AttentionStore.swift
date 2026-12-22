@@ -663,18 +663,29 @@ final class AttentionStore: ObservableObject {
       return .unauthorized
 
     case let .conflictOrNotFound(status, serverOutcome):
-      terminalOutcomes[key] = serverOutcome
-      if selection.request.kind == .ask {
-        // Prevent any resend of a terminated/missing question in this session.
+      let isTerminal = Self.isTerminalConflict(
+        kind: selection.request.kind,
+        status: status,
+        outcome: serverOutcome
+      )
+      if isTerminal {
+        terminalOutcomes[key] = serverOutcome
+        // A terminal answer response supersedes both snapshots, including late usage events.
         sessionTombstones.insert(lockKey)
-      }
-      if var entry = entries[key] {
-        entry.phase = serverOutcome == .unknown ? .reconciling : .resolved(serverOutcome)
+        removeCompletedEntry(key: key, ownerId: selection.request.ownerId)
+      } else if var entry = entries[key] {
+        // Recoverable approval conflicts (such as 409 experiment_disabled) leave the request
+        // pending so reconciliation restores a fresh revision for declining or retrying.
+        entry.phase = .reconciling
         entry.revision = mintRevision()
         entries[key] = entry
       }
       publishItems()
-      triggerPostFailureReconcile(for: selection, generation: startedGeneration, terminatedAsk: true)
+      triggerPostFailureReconcile(
+        for: selection,
+        generation: startedGeneration,
+        terminatedAsk: isTerminal && selection.request.kind == .ask
+      )
       return .conflictOrNotFound(status: status, outcome: serverOutcome)
 
     case let .uncertain(reason):
@@ -688,6 +699,16 @@ final class AttentionStore: ObservableObject {
       triggerPostFailureReconcile(for: selection, generation: startedGeneration, terminatedAsk: false)
       return .uncertain(reason: reason)
     }
+  }
+
+  /// Only missing/settled conflicts retire a request; an approval 409 without a terminal outcome
+  /// (such as `experiment_disabled`) leaves the request pending on the server.
+  nonisolated static func isTerminalConflict(
+    kind: AttentionRequest.Kind,
+    status: Int,
+    outcome: AttentionResolutionOutcome
+  ) -> Bool {
+    status == 404 || status == 200 || kind == .ask || outcome != .unknown
   }
 
   // MARK: - Internal Validation & Ledger Reconciliation

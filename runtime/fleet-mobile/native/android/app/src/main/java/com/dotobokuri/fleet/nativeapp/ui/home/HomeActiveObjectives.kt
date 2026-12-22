@@ -51,7 +51,16 @@ data class HomeActiveObjectiveItem(
   val needsReview: Boolean = false,
   val reviewKind: String? = null,
   val reviewReason: String? = null,
+  val hasPersonHold: Boolean = false,
+  val dueDate: String? = null,
+  val flowOnly: Boolean = false,
 ) {
+  val waitsForPerson get() = tone == HomeObjectiveTone.AWAITING || needsReview || waitingParticipant != null
+  internal val progress = progressLabel?.let { label ->
+    val total = label.substringAfter('/', "").toIntOrNull()?.takeIf { it > 0 } ?: return@let null
+    label.substringBefore('/').toDoubleOrNull()?.div(total)
+  }
+
   fun withWaitingSessions(ids: Set<String>) = copy(
     waitingParticipant = if (id in ids) id else memberRoles.keys.filter { it in ids }.minOrNull(),
   )
@@ -63,6 +72,7 @@ sealed interface HomeActiveObjectivesState {
   data class Ready(
     val items: List<HomeActiveObjectiveItem>,
     val hasPartialFailure: Boolean = false,
+    val sessionsReady: Boolean = true,
   ) : HomeActiveObjectivesState
   data class Error(val reason: HomeActiveObjectivesErrorReason) : HomeActiveObjectivesState
 }
@@ -79,8 +89,8 @@ internal object HomeActiveObjectivesCodec {
 
   /**
    * Matches `mobile-home.tsx` `allActiveChips` + `clusters.ts` `objectiveSidebarRow` +
-   * `commander-sort.ts` `isNotStartedRow`: excludes removed, archived, done, and
-   * not-started (`fresh` without live person hold), while retaining objectives whose
+   * `commander-sort.ts` `isNotStartedRow`: excludes removed, archived, settled done, and
+   * unstarted items except for due dates needed by Flow, while retaining objectives whose
    * commander session started even if the commodore is currently idle.
    */
   fun decode(
@@ -105,25 +115,30 @@ internal object HomeActiveObjectivesCodec {
         throw FleetException(FleetErrorCode.INVALID_RESPONSE)
       }
       if (!obj.isNull("commodoreId") && obj.optString("commodoreId") != commodoreId) continue
-      if (!obj.isNull("removed") || obj.optBoolean("archived", false) || !obj.isNull("done") ||
+      if (!obj.isNull("removed") || obj.optBoolean("archived", false) ||
         !obj.optBoolean("recorded", true)) continue
 
-      val awaitingReview = obj.optBoolean("awaitingReview", false)
+      val done = !obj.isNull("done")
+      val awaitingReview = !done && obj.optBoolean("awaitingReview", false)
       val commander = obj.optJSONObject("commander")
       val commanderStarted = commander?.optBoolean("started", false) == true
       val commenced = obj.optBoolean("commenced", false)
       val planning = obj.optBoolean("planning", false)
       val criteriaHeld = hasPendingCriteria(obj)
-      if (!awaitingReview && !criteriaHeld && !commanderStarted && !commenced && !planning) continue
+      val (reviewKind, reviewReason, hasPersonHold) = resolvePendingReview(obj, awaitingReview, criteriaHeld, done)
+      if (done && !hasPersonHold) continue
+      val dueDate = (obj.opt("dueDate") as? String)?.takeIf { !done && it.isNotBlank() }
+      // Unstarted objectives can be overdue on Flow, but do not belong in active chips.
+      val flowOnly = !awaitingReview && !hasPersonHold && !commanderStarted && !commenced && !planning
+      if (flowOnly && dueDate == null) continue
 
-      val (reviewKind, reviewReason) = resolvePendingReview(obj, awaitingReview, criteriaHeld)
       val missions = obj.optJSONArray("missions")
       val progressLabel = resolveProgressLabel(missions)
       val awaitingHandoff = obj.optBoolean("awaitingHandoff", false)
       val stopped = !obj.isNull("stoppedAt")
 
       val tone = when {
-        criteriaHeld || awaitingReview -> HomeObjectiveTone.AWAITING
+        hasPersonHold || awaitingReview -> HomeObjectiveTone.AWAITING
         !stopped && ((commenced && !awaitingHandoff) || planning) -> HomeObjectiveTone.RUNNING
         else -> HomeObjectiveTone.IDLE
       }
@@ -144,9 +159,12 @@ internal object HomeActiveObjectivesCodec {
           progressLabel = progressLabel,
           activityAt = activityAt,
           memberRoles = participantRoles(obj.optJSONArray("members")),
-          needsReview = awaitingReview || criteriaHeld,
+          needsReview = awaitingReview || hasPersonHold,
           reviewKind = reviewKind,
           reviewReason = reviewReason,
+          hasPersonHold = hasPersonHold,
+          dueDate = dueDate,
+          flowOnly = flowOnly,
         ),
       )
     }
@@ -155,7 +173,9 @@ internal object HomeActiveObjectivesCodec {
 
   fun sort(items: List<HomeActiveObjectiveItem>): List<HomeActiveObjectiveItem> =
     items.sortedWith(
-      compareBy<HomeActiveObjectiveItem> { it.tone.rank }.thenByDescending { it.activityAt }.thenBy { it.id },
+      compareByDescending<HomeActiveObjectiveItem> { it.waitsForPerson }
+        .thenByDescending { it.progress }
+        .thenByDescending { it.activityAt },
     )
 
   private fun participantRoles(members: JSONArray?): Map<String, String> {
@@ -194,8 +214,9 @@ internal object HomeActiveObjectivesCodec {
     obj: JSONObject,
     awaitingReview: Boolean,
     criteriaHeld: Boolean,
-  ): Pair<String?, String?> {
-    if (!awaitingReview && !criteriaHeld) return null to null
+    done: Boolean,
+  ): Triple<String?, String?, Boolean> {
+    if (!awaitingReview && !criteriaHeld && !done) return Triple(null, null, false)
     val holds = obj.optJSONArray("personHolds")
     val followups = obj.optJSONArray("followups")
     var hasOpenFollowup = false
@@ -218,7 +239,7 @@ internal object HomeActiveObjectivesCodec {
         val stands = when (target) {
           "criteria" -> criteriaHeld
           "review" -> awaitingReview
-          "followup" -> awaitingReview && hasOpenFollowup
+          "followup" -> (awaitingReview || done) && hasOpenFollowup
           else -> false
         }
         if (!stands) continue
@@ -230,6 +251,7 @@ internal object HomeActiveObjectivesCodec {
         }
       }
     }
+    val hasPersonHold = bestKind != null
     if (bestKind == null) {
       bestKind = when {
         criteriaHeld -> "criteria"
@@ -237,7 +259,7 @@ internal object HomeActiveObjectivesCodec {
         else -> "review"
       }
     }
-    return bestKind to bestReason
+    return Triple(bestKind, bestReason, hasPersonHold)
   }
 }
 
