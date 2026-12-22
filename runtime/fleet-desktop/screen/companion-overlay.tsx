@@ -56,6 +56,7 @@ export interface CompanionOverlayBootstrapData {
   readonly position?: CompanionSavedPosition | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
+  readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
 }
 
 export interface CompanionStateChangedPayload {
@@ -70,6 +71,7 @@ export interface CompanionStateChangedPayload {
   readonly chatOpen: boolean;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
+  readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
 }
 
 export interface CompanionDisplayChangedPayload {
@@ -114,7 +116,7 @@ export interface CompanionOverlayBridgeApi {
     readonly companionLocaleChanged?: ((listener: (payload: { readonly locale: string } | string) => void) => () => void) | undefined;
     readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void) => () => void) | undefined;
     readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
-    readonly companionSummonRequested?: ((listener: () => void) => () => void) | undefined;
+    readonly companionSummonRequested?: ((listener: (request?: { readonly openMode?: "plan" }) => void) => () => void) | undefined;
     readonly companionPositionReset?: ((listener: () => void) => () => void) | undefined;
     readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }) => void) => () => void) | undefined;
     readonly companionPowerPaused?: ((listener: (payload: { readonly paused: boolean }) => void) => () => void) | undefined;
@@ -242,6 +244,11 @@ export interface MountCompanionOverlayDocumentOptions {
   readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
 }
 
+/** 다른 앱이 쓰고 있거나 꺼 둔 단축키는 메뉴에 적지 않는다. */
+function usableShortcut(shortcut: CompanionOverlayBootstrapData["shortcut"]): string | null {
+  return shortcut?.status === "registered" ? shortcut.accelerator : null;
+}
+
 export function mountCompanionOverlayDocument(
   rootEl: HTMLElement,
   bridge: CompanionOverlayBridgeApi,
@@ -262,12 +269,12 @@ export function mountCompanionOverlayDocument(
   let runtimeRef: Companion3dRuntimeHandle | null = null;
   let summonRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const openChatAtAdmiral = (waitMs = SUMMON_WAIT_MS): void => {
+  const openChatAtAdmiral = (openMode?: "plan", waitMs = SUMMON_WAIT_MS): void => {
     if (summonRetryTimer !== null) clearTimeout(summonRetryTimer);
     summonRetryTimer = null;
     const source = mount.getSource();
     if (waitMs > 0 && source?.isSettled() !== true) {
-      summonRetryTimer = setTimeout(() => openChatAtAdmiral(waitMs - SUMMON_POLL_MS), SUMMON_POLL_MS);
+      summonRetryTimer = setTimeout(() => openChatAtAdmiral(openMode, waitMs - SUMMON_POLL_MS), SUMMON_POLL_MS);
       return;
     }
     const admiral = source?.getAdmiral();
@@ -282,7 +289,8 @@ export function mountCompanionOverlayDocument(
         y: Math.round(drawn?.hitY ?? spot.y),
         actorSize: drawn?.actorSizePx ?? bounds.actorSizePx,
       },
-      openAsk: admiral.askCount > 0,
+      openAsk: !openMode && admiral.askCount > 0,
+      ...(openMode ? { openMode } : {}),
     }).catch(() => {});
   };
 
@@ -303,6 +311,7 @@ export function mountCompanionOverlayDocument(
       initialPosition: bootstrap.position,
       behaviorPreferences: bootstrap.preferences,
       batteryStillActive: bootstrap.batteryStillActive === true,
+      chatShortcut: usableShortcut(bootstrap.shortcut),
     },
     {
       transport,
@@ -355,6 +364,7 @@ export function mountCompanionOverlayDocument(
           chatOpen: payload.chatOpen,
           ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
           ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
+          ...(payload.shortcut !== undefined ? { chatShortcut: usableShortcut(payload.shortcut) } : {}),
         });
       }),
     );
@@ -442,7 +452,7 @@ export function mountCompanionOverlayDocument(
   }
 
   if (typeof bridge.on.companionSummonRequested === "function") {
-    cleanups.push(bridge.on.companionSummonRequested(() => openChatAtAdmiral()));
+    cleanups.push(bridge.on.companionSummonRequested((request) => openChatAtAdmiral(request?.openMode)));
   }
 
   if (typeof bridge.on.companionPositionReset === "function") {

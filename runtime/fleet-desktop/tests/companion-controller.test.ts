@@ -400,7 +400,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
 
     const overlay = overlays[0]!;
     expect(overlay.loadedUrls).toEqual([DESKTOP_COMPANION_OVERLAY_URL]);
-    expect(overlay.workspacesCalls).toEqual([{ visible: true, options: { visibleOnFullScreen: true, skipTransformProcessType: true } }]);
+    expect(overlay.workspacesCalls).toEqual([{ visible: true, options: { visibleOnFullScreen: false, skipTransformProcessType: true } }]);
     expect(overlay.ignoreCalls).toEqual([{ ignore: true, forward: true }]);
 
     // Initial bootstrap read BEFORE did-finish-load already reports overlayVisible: true (no race).
@@ -1610,6 +1610,15 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(chats[0]!.win.isVisible()).toBe(false);
     expect(overlays[0]!.win.isVisible()).toBe(true);
 
+    // Planning from the tray opens the chat beside the Admiral in planning mode, and never toggles it closed.
+    emitted.length = 0;
+    controller.openPlanning();
+    expect(emitted).toContainEqual({ topic: "companion.summonRequested", payload: { openMode: "plan" } });
+    controller.openChat({ anchor: { x: 60, y: 540 }, openMode: "plan" });
+    controller.openPlanning();
+    expect(controller.getState().chatOpen).toBe(true);
+    controller.closeChat();
+
     // Conflict reporting + D1 objectiveId forwarding.
     const conflictSnap = controller.setShortcut({ accelerator: "CommandOrControl+Shift+Space" });
     expect(conflictSnap.shortcut?.status).toBe("conflict");
@@ -1813,7 +1822,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
       // Phase 4: setPreferences persists & emits preferencesChanged.
       const prefSnap = controller.setPreferences({ motionMode: "lively" });
-      expect(prefSnap.preferences).toEqual({ actorSize: "auto", motionMode: "lively", hideOnFullScreen: false, stillOnBattery: false });
+      expect(prefSnap.preferences).toEqual({ actorSize: "auto", motionMode: "lively", hideOnFullScreen: true, stillOnBattery: false });
       expect(saved.preferences).toEqual(prefSnap.preferences);
       expect(emitted.some((e) => e.topic === "companion.preferencesChanged")).toBe(true);
 
@@ -1948,9 +1957,9 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 
       // P1: hideOnFullScreen dynamically updates setVisibleOnAllWorkspaces on the open overlay.
-      controller.setPreferences({ hideOnFullScreen: true });
+      controller.setPreferences({ hideOnFullScreen: false });
       expect(overlays[0]!.workspacesCalls.at(-1)?.options).toEqual({
-        visibleOnFullScreen: false,
+        visibleOnFullScreen: true,
         skipTransformProcessType: true,
       });
       // The setting is about the Admiral. The chat a person opened still shows over a full-screen app.

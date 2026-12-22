@@ -69,7 +69,7 @@ describe("desktop state", () => {
     const migrated = {
       enabled: true,
       position: { xRatio: 0.8, yRatio: 0.4 },
-      preferences: { actorSize: "auto", motionMode: "lively", hideOnFullScreen: false, stillOnBattery: true },
+      preferences: { actorSize: "auto", motionMode: "lively", hideOnFullScreen: true, stillOnBattery: true },
     };
     expect(state.companion.load()).toEqual(migrated);
     // The previous version still finds the place after any later save, including one for another field.

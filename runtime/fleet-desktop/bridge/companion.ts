@@ -71,7 +71,7 @@ export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPrefere
 export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreferences = {
   actorSize: "auto",
   motionMode: "calm",
-  hideOnFullScreen: false,
+  hideOnFullScreen: true,
   stillOnBattery: false,
 };
 
@@ -206,6 +206,7 @@ export interface CompanionOverlayBootstrapData {
   readonly preferences?: CompanionBehaviorPreferences;
   /** 배터리 절전(`stillOnBattery`)으로 현재 가만히 모드가 강제 중인지 여부. */
   readonly batteryStillActive?: boolean;
+  readonly shortcut?: CompanionShortcutState;
 }
 
 /** 별도 컴패니언 대화 창 문서(`fleet-desktop://app/companion-chat.html`) 전용 최소 부트스트랩. */
@@ -714,7 +715,7 @@ export const COMPANION_BRIDGE_EVENTS = {
   } as BridgeEventSpec<
     "companion.summonRequested",
     "companionSummonRequested",
-    Record<string, never>
+    { readonly openMode?: "plan" }
   >,
   "companion.positionReset": {
     topic: "companion.positionReset",

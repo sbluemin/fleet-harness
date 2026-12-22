@@ -12,6 +12,7 @@ import {
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import { setGlobalSettingsField } from "./global-settings-store.js";
+import { formatCompanionShortcutLabel } from "../../companion/shared/shortcut-label.js";
 import { Select } from "./select.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
@@ -64,16 +65,6 @@ const COMPANION_SHORTCUT_PRESETS: readonly string[] = [
   "CommandOrControl+Shift+M",
   "CommandOrControl+Shift+Space",
 ];
-
-function formatCompanionShortcutLabel(accelerator: string): string {
-  if (!usesAppleCommandKey()) return accelerator.replace(/CommandOrControl/g, "Ctrl");
-  return accelerator
-    .replace(/CommandOrControl/g, "⌘")
-    .replace(/Command/g, "⌘")
-    .replace(/Alt/g, "⌥")
-    .replace(/Shift/g, "⇧")
-    .replace(/Control/g, "⌃");
-}
 
 function DesktopCompanionRow({
   companion,
@@ -184,7 +175,7 @@ function DesktopCompanionRow({
               disabled={saving || !shortcut.enabled}
               options={presetOptions.map((accel) => ({
                 value: accel,
-                label: formatCompanionShortcutLabel(accel),
+                label: formatCompanionShortcutLabel(accel, usesAppleCommandKey()),
               }))}
               onChange={(nextAccelerator) => {
                 companion.setShortcut?.({ accelerator: nextAccelerator });

@@ -60,11 +60,12 @@ export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPrefere
 export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreferences = {
   actorSize: "auto",
   motionMode: "calm",
-  hideOnFullScreen: false,
+  hideOnFullScreen: true,
   stillOnBattery: false,
 };
 
-export type CompanionChatOpenMode = "chat" | "ask";
+/** `plan`은 작전 입안을 고른 채 연다. */
+export type CompanionChatOpenMode = "chat" | "ask" | "plan";
 
 /** 제독을 눌러 그 서버의 제독 채팅을 여는 요청. */
 export interface CompanionChatRequest {

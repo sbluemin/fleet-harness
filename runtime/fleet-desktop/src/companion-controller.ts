@@ -202,6 +202,8 @@ export interface CompanionController {
   resetPosition(): { readonly ok: true };
   setShortcut(input: CompanionSetShortcutInput): CompanionStateSnapshot;
   summonChat(): { readonly ok: true };
+  /** 제독 채팅을 작전 입안을 고른 채 연다. */
+  openPlanning(): { readonly ok: true };
   enter(): { readonly ok: true };
   setPointerPassthrough(passthrough: boolean): { readonly ok: true };
   openChat(input: CompanionOpenChatInput): { readonly ok: true };
@@ -560,7 +562,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let conversationBounds: CompanionBounds | null = null;
   let previousFrontAppPid: number | null = null;
   let chatShowGeneration = 0;
-  let pendingSummonOnOverlayLoad = false;
+  let pendingSummonOnOverlayLoad: { readonly openMode?: "plan" } | null = null;
   let summonFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   let unsubscribeDisplays: (() => void) | null = null;
@@ -835,7 +837,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const clearPendingSelection = (): void => {
-    pendingSummonOnOverlayLoad = false;
+    pendingSummonOnOverlayLoad = null;
     if (summonFallbackTimer !== null) {
       clearTimeout(summonFallbackTimer);
       summonFallbackTimer = null;
@@ -1159,8 +1161,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       startOverlayPointerSync();
       if (pendingSummonOnOverlayLoad) {
-        pendingSummonOnOverlayLoad = false;
-        deps.getBridge()?.emit("companion.summonRequested", {});
+        const request = pendingSummonOnOverlayLoad;
+        pendingSummonOnOverlayLoad = null;
+        deps.getBridge()?.emit("companion.summonRequested", request);
       }
     });
 
@@ -1535,11 +1538,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     registeredShortcutAccelerator = null;
   };
 
-  const summonChatInternal = (): { readonly ok: true } => {
+  const summonChatInternal = (openMode?: "plan"): { readonly ok: true } => {
     if (!enabled || quitting || disposed) return { ok: true };
-    if (chatOpen && chatWindow && !chatWindow.isDestroyed() && chatWindow.isVisible()) {
+    if (openMode === undefined && chatOpen && chatWindow && !chatWindow.isDestroyed() && chatWindow.isVisible()) {
       if (chatBehind) bringPlanningToFront();
       else closeChatInternal(true);
+      return { ok: true };
+    }
+    if (openMode === "plan" && chatPlanning && chatOpen) {
+      bringPlanningToFront();
       return { ok: true };
     }
     if (platform === "darwin") {
@@ -1566,15 +1573,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       emitStateChanged();
     }
     clearPendingSelection();
-    if (overlayLoaded) deps.getBridge()?.emit("companion.summonRequested", {});
-    else pendingSummonOnOverlayLoad = true;
+    const request = openMode ? { openMode } : {};
+    if (overlayLoaded) deps.getBridge()?.emit("companion.summonRequested", request);
+    else pendingSummonOnOverlayLoad = request;
     // 오버레이가 제독의 자리를 알려 주지 못해도 단축키는 홈 제독 채팅을 연다.
     summonFallbackTimer = setTimeout(() => {
       summonFallbackTimer = null;
       if (!sessionActive || quitting || disposed || chatOpen) return;
-      pendingSummonOnOverlayLoad = false;
+      pendingSummonOnOverlayLoad = null;
       chatOpen = true;
       chatMayHoldDraft = true;
+      chatOpenMode = openMode;
       chatConnectionId = resolveAllowedConnectionId();
       ensureAndShowChatWindow(captureFrontmostBeforeActivate());
     }, SUMMON_FALLBACK_TIMEOUT_MS);
@@ -1701,6 +1710,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         ...(position ? { position } : {}),
         preferences: effectivePreferences(),
         batteryStillActive: isBatteryStillActive(),
+        shortcut: currentShortcutState(),
       };
     },
 
@@ -1840,6 +1850,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     summonChat(): { readonly ok: true } {
       return summonChatInternal();
+    },
+
+    openPlanning(): { readonly ok: true } {
+      return summonChatInternal("plan");
     },
 
     enter() {

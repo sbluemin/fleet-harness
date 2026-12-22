@@ -1,8 +1,12 @@
 import type { Menu, MenuItemConstructorOptions } from "electron";
 
-import type {
-  CompanionBehaviorPreferences,
-  CompanionBehaviorPreferencesPatch,
+import {
+  COMPANION_MAX_ACTOR_SIZE,
+  COMPANION_MIN_ACTOR_SIZE,
+  type CompanionActorSize,
+  type CompanionBehaviorPreferences,
+  type CompanionBehaviorPreferencesPatch,
+  type CompanionMotionMode,
 } from "../bridge/companion.js";
 import type { NativeUpdateActions } from "./update-controller.js";
 
@@ -15,6 +19,7 @@ export interface NativeCompanionMenuActions {
   readonly toggleSnoozed?: () => void;
   readonly resetPosition?: () => void;
   readonly summonChat?: () => void;
+  readonly openPlanning?: () => void;
   readonly getPreferences?: () => CompanionBehaviorPreferences;
   readonly setPreferences?: (patch: CompanionBehaviorPreferencesPatch) => void;
   readonly getShortcutAccelerator?: () => string | null;
@@ -46,6 +51,12 @@ export interface NativeMenuLabels {
   readonly snoozeCompanion: string;
   readonly resetCompanionPosition: string;
   readonly summonCompanionChat: string;
+  readonly companionPlan: string;
+  readonly companionSize: string;
+  readonly companionSizeAuto: string;
+  readonly companionSizeSmall: string;
+  readonly companionSizeMedium: string;
+  readonly companionSizeLarge: string;
   readonly companionMotion: string;
   readonly companionMotionCalm: string;
   readonly companionMotionLively: string;
@@ -88,9 +99,15 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       desktopCompanion: "데스크톱 컴패니언",
       returnToConsole: "Fleet Console로 돌아가기",
       enterCompanion: "데스크톱 컴패니언으로 전환",
-      snoozeCompanion: "잠시 숨기기 (방해 금지)",
+      snoozeCompanion: "잠시 숨기기",
       resetCompanionPosition: "위치 초기화",
       summonCompanionChat: "제독 채팅 열기/닫기",
+      companionPlan: "작전 입안",
+      companionSize: "크기",
+      companionSizeAuto: "자동",
+      companionSizeSmall: "작게",
+      companionSizeMedium: "보통",
+      companionSizeLarge: "크게",
       companionMotion: "움직임",
       companionMotionCalm: "차분하게",
       companionMotionLively: "활발하게",
@@ -127,9 +144,15 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     desktopCompanion: "Desktop Companion",
     returnToConsole: "Return to Fleet Console",
     enterCompanion: "Enter Desktop Companion",
-    snoozeCompanion: "Snooze Overlay (Do Not Disturb)",
+    snoozeCompanion: "Hide for Now",
     resetCompanionPosition: "Reset Position",
     summonCompanionChat: "Toggle Admiral Chat",
+    companionPlan: "Plan an Operation",
+    companionSize: "Size",
+    companionSizeAuto: "Auto",
+    companionSizeSmall: "Small",
+    companionSizeMedium: "Medium",
+    companionSizeLarge: "Large",
     companionMotion: "Motion",
     companionMotionCalm: "Calm",
     companionMotionLively: "Lively",
@@ -177,84 +200,86 @@ export function buildCompanionMenuItems(
       click: companion.toggleEnabled,
     },
   ];
-  if (enabled) {
-    const snoozed = companion.isSnoozed?.() === true;
+  if (!enabled) return items;
+  const separator = { type: "separator" as const };
+  const snoozed = companion.isSnoozed?.() === true;
+  const active = overlayVisible || snoozed;
+  if (companion.summonChat) {
+    const accelerator = companion.getShortcutAccelerator?.();
     items.push({
-      label: (overlayVisible || snoozed) ? labels.returnToConsole : labels.enterCompanion,
-      click: companion.toggleSession,
+      label: labels.summonCompanionChat,
+      ...(accelerator ? { accelerator } : {}),
+      click: companion.summonChat,
     });
-    if ((overlayVisible || snoozed) && companion.toggleSnoozed) {
-      items.push({
-        label: labels.snoozeCompanion,
-        type: "checkbox",
-        checked: snoozed,
-        click: companion.toggleSnoozed,
-      });
-    }
-    if (companion.resetPosition) {
-      items.push({
-        label: labels.resetCompanionPosition,
-        click: companion.resetPosition,
-      });
-    }
-    if (companion.summonChat) {
-      const accelerator = companion.getShortcutAccelerator?.();
-      items.push({
-        label: labels.summonCompanionChat,
-        ...(accelerator ? { accelerator } : {}),
-        click: companion.summonChat,
-      });
-    }
-    if (companion.getPreferences && companion.setPreferences) {
-      const prefs = companion.getPreferences();
-      items.push({
+  }
+  if (companion.openPlanning) items.push({ label: labels.companionPlan, click: companion.openPlanning });
+  items.push({ label: active ? labels.returnToConsole : labels.enterCompanion, click: companion.toggleSession });
+  const { setPreferences } = companion;
+  const prefs = setPreferences && companion.getPreferences?.();
+  if (setPreferences && prefs) {
+    const sizes: readonly (readonly [CompanionActorSize, string])[] = [
+      ["auto", labels.companionSizeAuto],
+      [COMPANION_MIN_ACTOR_SIZE, labels.companionSizeSmall],
+      [45, labels.companionSizeMedium],
+      [COMPANION_MAX_ACTOR_SIZE, labels.companionSizeLarge],
+    ];
+    const motions: readonly (readonly [CompanionMotionMode, string])[] = [
+      ["still", labels.companionMotionStill],
+      ["calm", labels.companionMotionCalm],
+      ["lively", labels.companionMotionLively],
+    ];
+    const custom = !sizes.some(([size]) => size === prefs.actorSize);
+    items.push(
+      separator,
+      {
+        // 바탕화면 메뉴의 슬라이더로 고른 크기는 네 칸 중 어느 것도 아니므로 값을 적어 준다.
+        label: custom ? `${labels.companionSize} (${prefs.actorSize})` : labels.companionSize,
+        submenu: sizes.map(([size, label]) => ({
+          label,
+          type: custom ? "normal" as const : "radio" as const,
+          ...(custom ? {} : { checked: prefs.actorSize === size }),
+          click: () => setPreferences({ actorSize: size }),
+        })),
+      },
+      {
         label: labels.companionMotion,
-        submenu: [
-          {
-            label: labels.companionMotionStill,
-            type: "radio",
-            checked: prefs.motionMode === "still",
-            click: () => companion.setPreferences?.({ motionMode: "still" }),
-          },
-          {
-            label: labels.companionMotionCalm,
-            type: "radio",
-            checked: prefs.motionMode === "calm",
-            click: () => companion.setPreferences?.({ motionMode: "calm" }),
-          },
-          {
-            label: labels.companionMotionLively,
-            type: "radio",
-            checked: prefs.motionMode === "lively",
-            click: () => companion.setPreferences?.({ motionMode: "lively" }),
-          },
-        ],
-      });
-      items.push({
-        label: labels.companionHideOnFullScreen,
-        type: "checkbox",
-        checked: prefs.hideOnFullScreen,
-        click: () => companion.setPreferences?.({ hideOnFullScreen: !prefs.hideOnFullScreen }),
-      });
-      items.push({
+        submenu: motions.map(([motionMode, label]) => ({
+          label,
+          type: "radio" as const,
+          checked: prefs.motionMode === motionMode,
+          click: () => setPreferences({ motionMode }),
+        })),
+      },
+      separator,
+      {
         label: labels.companionStillOnBattery,
         type: "checkbox",
         checked: prefs.stillOnBattery,
-        click: () => companion.setPreferences?.({ stillOnBattery: !prefs.stillOnBattery }),
-      });
-    }
-    const displays = companion.listDisplays?.() ?? [];
-    if (displays.length > 1 && companion.selectDisplay) {
-      items.push({
-        label: labels.companionDisplay,
-        submenu: displays.map((display) => ({
-          label: display.label,
-          type: "radio" as const,
-          checked: display.active,
-          click: () => companion.selectDisplay?.(display.id),
-        })),
-      });
-    }
+        click: () => setPreferences({ stillOnBattery: !prefs.stillOnBattery }),
+      },
+      {
+        label: labels.companionHideOnFullScreen,
+        type: "checkbox",
+        checked: prefs.hideOnFullScreen,
+        click: () => setPreferences({ hideOnFullScreen: !prefs.hideOnFullScreen }),
+      },
+    );
+  }
+  const displays = companion.listDisplays?.() ?? [];
+  if (displays.length > 1 && companion.selectDisplay) {
+    items.push({
+      label: labels.companionDisplay,
+      submenu: displays.map((display) => ({
+        label: display.label,
+        type: "radio" as const,
+        checked: display.active,
+        click: () => companion.selectDisplay?.(display.id),
+      })),
+    });
+  }
+  if (companion.resetPosition) items.push({ label: labels.resetCompanionPosition, click: companion.resetPosition });
+  if (active && companion.toggleSnoozed) {
+    items.push(separator, { label: labels.snoozeCompanion, type: "checkbox", checked: snoozed, click: companion.toggleSnoozed });
   }
   return items;
 }

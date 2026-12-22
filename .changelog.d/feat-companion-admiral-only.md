@@ -14,6 +14,10 @@ branch: feat/companion-admiral-only
   ko: 컴패니언 채팅에서 누른 사령관·목표·태스크포스는 Fleet Console에서 열립니다. 보내지 않은 글은 컴패니언으로 돌아왔을 때 그대로 남아 있습니다.
 - Turning on Desktop Companion also turns on Admiral. If you already use Desktop Companion, Admiral turns on once after this update. If you turn Admiral off later, Desktop Companion turns off too.
   ko: 데스크톱 컴패니언을 켜면 제독도 함께 켜집니다. 이미 컴패니언을 쓰고 있었다면 업데이트 뒤 제독이 한 번 켜집니다. 그 뒤에 제독을 끄면 컴패니언도 함께 꺼집니다.
+- Set Admiral's size on your desktop from the right-click menu or the tray. Automatic sizing stays the default.
+  ko: 바탕화면 제독의 크기를 우클릭 메뉴나 트레이에서 고를 수 있습니다. 기본은 그대로 자동입니다.
+- Admiral walks around the middle of the screen instead of across it. For new Companion users, Admiral also stays out of full-screen apps by default.
+  ko: 제독이 화면 가운데를 가로지르지 않고 돌아서 걷습니다. 컴패니언을 새로 쓰는 사람은 전체 화면 앱에서 제독이 보이지 않는 것이 기본입니다.
 
 ### fleet-console
 #### Fixed

@@ -30,6 +30,8 @@ import {
   type CompanionRoamConfig,
 } from "./companion-roam-simulation.js";
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
+import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
+import { formatCompanionShortcutLabel } from "../shared/shortcut-label.js";
 import { getCompanionT } from "./i18n.js";
 
 const OVERLAY_MARKER_EDGE_MARGIN_PX = 8;
@@ -204,6 +206,8 @@ export interface CompanionOverlayMountState {
   readonly initialPosition?: CompanionSavedPosition | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
+  /** 메뉴에 보여 줄 채팅 단축키. 쓸 수 없으면 null. */
+  readonly chatShortcut?: string | null | undefined;
 }
 
 export interface CompanionOverlayStageProps extends CompanionOverlayMountState {
@@ -228,6 +232,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     chatOpen,
     behaviorPreferences,
     batteryStillActive = false,
+    chatShortcut = null,
     callbacks,
   } = props;
   const t = getCompanionT(locale);
@@ -629,7 +634,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const saveSizeDraft = (): void => {
     if (sizeDraft !== null && sizeDraft !== savedPreferences.actorSize) applyPreferencesPatch({ actorSize: sizeDraft });
   };
-  const menuItem = (action: string, label: string, run: () => void) => (
+  const menuItem = (action: string, label: string, run: () => void, hint?: string) => (
     <button
       type="button"
       role="menuitem"
@@ -640,7 +645,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         run();
       }}
     >
-      {label}
+      <span>{label}</span>
+      {hint && <span className="companion-overlay-menu-chevron" aria-hidden="true">{hint}</span>}
     </button>
   );
   const menuToggle = (key: "stillOnBattery" | "hideOnFullScreen", label: string) => (
@@ -724,7 +730,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             style={{ left: `${contextMenu.leftPx}px`, top: `${contextMenu.topPx}px` }}
           >
             <div className="companion-overlay-menu-header">{t("companion.admiral")}</div>
-            {menuItem("open-chat", t("companion.menu.openChat"), () => runtimeRef.current?.openChat("chat"))}
+            {menuItem("open-chat", t("companion.menu.openChat"), () => runtimeRef.current?.openChat("chat"),
+              chatShortcut ? formatCompanionShortcutLabel(chatShortcut, usesAppleCommandKey()) : undefined)}
+            {menuItem("open-plan", t("companion.menu.openPlan"), () => runtimeRef.current?.openChat("plan"))}
             {callbacks?.onOpenConsole && menuItem("open-console", t("companion.menu.openConsole"), () => {
               const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
               if (connectionId) callbacks.onOpenConsole?.(connectionId);
@@ -794,9 +802,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
                 ))}
               </div>
             </div>
+            <div className="companion-overlay-menu-sep" role="separator" />
             {menuToggle("stillOnBattery", t("companion.menu.stillOnBattery"))}
             {menuToggle("hideOnFullScreen", t("companion.menu.hideOnFullScreen"))}
-            <div className="companion-overlay-menu-sep" role="separator" />
             {displays && displays.length > 1 && callbacks?.onSelectDisplay && (
               <button
                 ref={displayTriggerRef}
@@ -816,7 +824,12 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
               if (callbacks?.onResetPosition) callbacks.onResetPosition();
               else runtimeRef.current?.resetPosition();
             })}
-            {callbacks?.onSnooze && menuItem("snooze", t("companion.menu.snooze"), callbacks.onSnooze)}
+            {callbacks?.onSnooze && (
+              <>
+                <div className="companion-overlay-menu-sep" role="separator" />
+                {menuItem("snooze", t("companion.menu.snooze"), callbacks.onSnooze)}
+              </>
+            )}
           </div>
           {displaysOpen && submenuPos && (
             <div

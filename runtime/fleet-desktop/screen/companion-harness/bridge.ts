@@ -65,7 +65,7 @@ export function createHarnessBridge(options: {
   const themeChanged = createTopic<{ readonly theme: "dark" | "light" } | "dark" | "light">();
   const localeChanged = createTopic<{ readonly locale: string } | string>();
   const pointerChanged = createTopic<CompanionPointerChangedPayload>();
-  const summonRequested = createTopic<void>();
+  const summonRequested = createTopic<{ readonly openMode?: "plan" } | undefined>();
   const positionReset = createTopic<void>();
   const preferencesChanged = createTopic<{ readonly preferences: CompanionBehaviorPreferences }>();
   const powerPaused = createTopic<{ readonly paused: boolean }>();
@@ -154,7 +154,7 @@ export function createHarnessBridge(options: {
       },
     },
     emitPointerChanged: pointerChanged.emit,
-    summon: () => summonRequested.emit(),
+    summon: () => summonRequested.emit(undefined),
     resetPosition,
     closeChat() {
       update({ chatOpen: false });

@@ -263,6 +263,13 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await flushUi();
     expect(root.querySelector(".companion-admiral")?.textContent).toContain("아직 보내지 않은 글");
 
+    // The desktop menu can open the chat ready to plan, without losing that text.
+    click('[data-testid="admiral-mode-ask"]');
+    act(() => handle!.setTarget({ open: true, connectionId: "lab", openMode: "plan" }));
+    await flushUi();
+    expect(root.querySelector('[data-testid="admiral-mode-plan"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(root.querySelector(".companion-admiral")?.textContent).toContain("아직 보내지 않은 글");
+
     act(() => handle!.setTarget({ open: true, connectionId: "home" }));
     await flushUi();
     expect(root.textContent).not.toContain("Remote report");

@@ -2962,6 +2962,9 @@ async function boot(): Promise<void> {
       summonChat: () => {
         companionControllerRef?.summonChat();
       },
+      openPlanning: () => {
+        companionControllerRef?.openPlanning();
+      },
       getPreferences: () =>
         companionControllerRef?.getPreferences()
         ?? desktopState.companion.load().preferences
