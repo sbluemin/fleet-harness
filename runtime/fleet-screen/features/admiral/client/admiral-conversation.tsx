@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   ADMIRAL_API_PATHS,
   ADMIRAL_DEFAULT_COORDINATES,
@@ -7,7 +8,7 @@ import {
   type AdmiralTaskforceSummary,
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey, mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
 import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -23,8 +24,9 @@ import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../.
 import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
-import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
+import { ConversationDockHost, useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
+import { resolveMongleLook, useAvatarBook } from "../../workspace/client/avatar-events.js";
 import { ChatInlineHeaderItem, ChatInlineHeaderRow, type ChatInlineHeaderStateTone } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
@@ -50,6 +52,8 @@ import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { useAdmiralDecisionDock } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
+import { LazyAdmiralSeaBackdrop, LazyAdmiralStage } from "./admiral-stage-lazy.js";
+import type { StageCrewInfo } from "./stage/index.js";
 import {
   useAdmiralDraft,
   clearAdmiralPendingDraft,
@@ -505,6 +509,34 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     [linkOpen.choose],
   );
   const nav = useAdmiralNavigation();
+  const stageHost = useContext(ConversationDockHost);
+  const avatarBook = useAvatarBook();
+  const stageCrew = useMemo(() => {
+    const list: StageCrewInfo[] = [];
+    for (const c of state?.commodores ?? []) {
+      const look = resolveMongleLook(avatarBook, commodoreAvatarKey(c.commodoreId));
+      list.push({
+        id: c.commodoreId,
+        kind: "commodore",
+        name: c.alias || c.label,
+        base: look.base,
+        tone: look.tone ?? mongleBase(look.base).tone,
+      });
+    }
+    for (const tf of state?.taskforces ?? []) {
+      const leadId = tf.members[0]?.commodoreId;
+      const key = leadId ? commodoreAvatarKey(leadId) : `theater:taskforce:${tf.taskforceId}`;
+      const look = resolveMongleLook(avatarBook, key);
+      list.push({
+        id: tf.taskforceId,
+        kind: "taskforce",
+        name: tf.name,
+        base: look.base,
+        tone: look.tone ?? mongleBase(look.base).tone,
+      });
+    }
+    return { list, byId: new Map(list.map((c) => [c.id, c] as const)) };
+  }, [avatarBook, state?.commodores, state?.taskforces]);
   const openUIOpen = useAdmiralOpenUIPort(language, nav);
   const decisionDock = useAdmiralDecisionDock({
     delegations,
@@ -831,6 +863,20 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     </footer>
   );
 
+  const stagePlan = nav === null ? (state?.planning ?? null) : null;
+  const fullCommandBackdrop = nav === null && state?.command === "full" && !stagePlan;
+  const stageOverlayNode = stagePlan ? (
+    <Suspense fallback={null}>
+      <LazyAdmiralStage
+        plan={stagePlan}
+        language={language}
+        crewById={stageCrew.byId}
+        crewList={stageCrew.list}
+        skipEntry
+      />
+    </Suspense>
+  ) : null;
+
   return (
     <div
       className="objectives-commodore-conversation admiral-conversation-shell"
@@ -838,6 +884,11 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       data-chat-width={chatWidth}
       data-testid="admiral-shell"
     >
+      {fullCommandBackdrop ? (
+        <Suspense fallback={null}>
+          <LazyAdmiralSeaBackdrop active />
+        </Suspense>
+      ) : null}
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
           <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
@@ -891,6 +942,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
           {linkOpen.card}
         </div>
       </div>
+      {stageOverlayNode ? (stageHost ? createPortal(stageOverlayNode, stageHost) : stageOverlayNode) : null}
     </div>
   );
 }
