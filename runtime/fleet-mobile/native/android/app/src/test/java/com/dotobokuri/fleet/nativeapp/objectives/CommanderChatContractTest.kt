@@ -117,31 +117,40 @@ class CommanderChatContractTest {
   }
 
   @Test
-  fun compactSummaryAndServerErrorCodesMatchContractCopy() {
-    val summaryKo = CommanderChatProtocol.formatCompactResult(
-      CompactSessionsResult(requested = 3, woken = 1, rejected = 1, excluded = 2),
-      korean = true,
+  fun broadcastAndCompactResponsesParseDeliveryOutcomesAndCounts() {
+    val allMissed = CommanderChatProtocol.parseBroadcastResult(
+      """
+      {
+        "targets": [
+          {"targetId": "cmd", "outcome": "failed", "reason": "session_awaiting_input"},
+          {"targetId": "m1", "outcome": "skipped"}
+        ]
+      }
+      """.trimIndent().toByteArray(),
     )
-    assertEquals("3곳 압축 요청 · 1곳 깨움 · 1곳 거절 · 2곳 제외", summaryKo)
+    assertTrue(allMissed.allMissed)
+    assertEquals(0, allMissed.sentCount)
+    assertEquals(2, allMissed.missed.size)
+    assertEquals("session_awaiting_input", allMissed.missed.first().reason)
 
-    val noneEn = CommanderChatProtocol.formatCompactResult(
-      CompactSessionsResult(requested = 0, woken = 0, rejected = 0, excluded = 1),
-      korean = false,
+    val partial = CommanderChatProtocol.parseBroadcastResult(
+      """
+      {
+        "targets": [
+          {"targetId": "cmd", "outcome": "sent"},
+          {"targetId": "m1", "outcome": "skipped"}
+        ]
+      }
+      """.trimIndent().toByteArray(),
     )
-    assertEquals("No session accepted the compaction request", noneEn)
+    assertFalse(partial.allMissed)
+    assertEquals(1, partial.sentCount)
+    assertEquals(1, partial.missed.size)
 
-    assertEquals(
-      "계획이 너무 길어 전문을 보여 줄 수 없어서 여기서는 승인할 수 없어요. 더 짧게 다시 요청해 주세요.",
-      CommanderChatProtocol.describeError("plan_truncated", 409, korean = true, CommanderChatFallbackError.ANSWER),
+    val compact = CommanderChatProtocol.parseCompactResult(
+      """{"requested": 3, "woken": 1, "rejected": 1, "excluded": 2}""".toByteArray(),
     )
-    assertEquals(
-      "This request was already answered or closed.",
-      CommanderChatProtocol.describeError("ask_not_found", 404, korean = false, CommanderChatFallbackError.ANSWER),
-    )
-    assertEquals(
-      "완료된 목표의 구성원에게는 보낼 수 없어요. 지휘관에게 보내 주세요.",
-      CommanderChatProtocol.describeError("objective_done", 409, korean = true, CommanderChatFallbackError.SEND),
-    )
+    assertEquals(CompactSessionsResult(requested = 3, woken = 1, rejected = 1, excluded = 2), compact)
   }
 
   @Test

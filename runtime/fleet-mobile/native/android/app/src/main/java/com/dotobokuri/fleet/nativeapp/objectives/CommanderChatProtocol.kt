@@ -110,6 +110,20 @@ internal data class CompactSessionsResult(
   val excluded: Int,
 )
 
+internal data class BroadcastTargetOutcome(
+  val targetId: String,
+  val outcome: String,
+  val reason: String? = null,
+)
+
+internal data class BroadcastDeliveryResult(
+  val targets: List<BroadcastTargetOutcome>,
+) {
+  val sentCount: Int get() = targets.count { it.outcome == "sent" }
+  val missed: List<BroadcastTargetOutcome> get() = targets.filter { it.outcome != "sent" }
+  val allMissed: Boolean get() = targets.isNotEmpty() && sentCount == 0
+}
+
 internal sealed interface AgentChatTicketResult {
   data class Ready(val ticket: String) : AgentChatTicketResult
   data object NotActive : AgentChatTicketResult
@@ -292,6 +306,20 @@ internal object CommanderChatProtocol {
     )
   }
 
+  fun parseBroadcastResult(rawBody: ByteArray): BroadcastDeliveryResult {
+    val arr = runCatching { JSONObject(rawBody.decodeToString()).optJSONArray("targets") }.getOrNull()
+      ?: return BroadcastDeliveryResult(emptyList())
+    val targets = buildList {
+      for (i in 0 until arr.length()) {
+        val item = arr.optJSONObject(i) ?: continue
+        val targetId = item.optStringNonBlank("targetId") ?: continue
+        val outcome = item.optStringNonBlank("outcome") ?: continue
+        add(BroadcastTargetOutcome(targetId = targetId, outcome = outcome, reason = item.optStringNonBlank("reason")))
+      }
+    }
+    return BroadcastDeliveryResult(targets)
+  }
+
   /** Formats `objectives.compact.*` verbatim per contract table. */
   fun formatCompactResult(result: CompactSessionsResult, korean: Boolean): String {
     if (result.requested == 0) {
@@ -436,7 +464,7 @@ internal object CommanderChatApi {
     pluginIds: List<String>,
     language: String,
     clientSendId: UUID = UUID.randomUUID(),
-  ) {
+  ): BroadcastDeliveryResult {
     val payload = JSONObject()
       .put("objectiveId", objectiveId)
       .put("text", text)
@@ -446,6 +474,7 @@ internal object CommanderChatApi {
     }
     val res = session.post(ConsoleRoute.OBJECTIVE_BROADCAST, payload.toString().toByteArray(Charsets.UTF_8), clientSendId)
     requireOk(res)
+    return CommanderChatProtocol.parseBroadcastResult(res.body)
   }
 
   suspend fun sendCommodoreTagged(

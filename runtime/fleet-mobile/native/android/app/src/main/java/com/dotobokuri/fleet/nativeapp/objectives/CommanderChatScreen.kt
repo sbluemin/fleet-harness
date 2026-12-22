@@ -333,7 +333,8 @@ internal fun CommanderChatScreen(
 
   val doSend: () -> Unit = {
     if (canSend) {
-      val draftText = document.value.text
+      val submittedDocument = document
+      val draftText = submittedDocument.value.text
       val plugins = selectedPluginIds
       scope.launch {
         val attachmentIds = if (canAttachToTarget && attachmentItems.isNotEmpty()) {
@@ -341,9 +342,15 @@ internal fun CommanderChatScreen(
         } else emptyList()
         val ok = controller.sendMessage(draftText, attachmentIds, plugins)
         if (ok) {
-          document = ReferenceDocument()
-          selectedPluginIds = emptyList()
-          attachmentState.clearAfterSend()
+          if (document.value.text == submittedDocument.value.text && document.chips == submittedDocument.chips) {
+            document = ReferenceDocument()
+          }
+          if (selectedPluginIds == plugins) {
+            selectedPluginIds = emptyList()
+          }
+          if (attachmentIds.isNotEmpty()) {
+            attachmentState.clearSentAttachments(attachmentIds)
+          }
         }
       }
     }

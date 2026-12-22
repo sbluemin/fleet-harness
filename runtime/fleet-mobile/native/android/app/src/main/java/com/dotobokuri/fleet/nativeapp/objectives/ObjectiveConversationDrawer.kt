@@ -199,7 +199,8 @@ internal fun ObjectiveDetailBottomConversationDock(
 
   val doSend: () -> Unit = {
     if (canSend) {
-      val (text, refs) = document.serializeCommodoreMessage()
+      val submittedDocument = document
+      val (text, refs) = submittedDocument.serializeCommodoreMessage()
       if (text.isNotEmpty() || refs.isNotEmpty()) {
         isSending = true
         sendError = null
@@ -214,7 +215,9 @@ internal fun ObjectiveDetailBottomConversationDock(
               threadObjectiveId = objective.id,
               language = if (korean) "ko" else "en",
             )
-            document = ReferenceDocument()
+            if (document.value.text == submittedDocument.value.text && document.chips == submittedDocument.chips) {
+              document = ReferenceDocument()
+            }
             drawerOpen = true
             reloadTick += 1
           } catch (e: CancellationException) {

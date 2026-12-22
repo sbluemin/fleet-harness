@@ -7,6 +7,7 @@ import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import okhttp3.ConnectionSpec
@@ -137,7 +138,7 @@ internal fun pinnedAgentChatSocket(
       activeSocket.compareAndSet(socket, null)
       socket.cancel()
     }
-  }.flowOn(Dispatchers.IO)
+  }.buffer(4096).flowOn(Dispatchers.IO)
   return PinnedAgentChatSocket(
     frames = frames,
     sendBlock = { text -> activeSocket.get()?.send(text) == true },

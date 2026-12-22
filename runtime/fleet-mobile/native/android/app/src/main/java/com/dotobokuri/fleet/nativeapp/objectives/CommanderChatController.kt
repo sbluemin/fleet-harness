@@ -773,13 +773,22 @@ internal class CommanderChatController(
           }
         }
         CommanderChatTarget.Everyone -> {
-          CommanderChatApi.sendBroadcast(
+          val result = CommanderChatApi.sendBroadcast(
             session = session,
             objectiveId = objective.id,
             text = trimmed,
             pluginIds = pluginIds,
             language = lang,
           )
+          if (result.allMissed) {
+            val notice = formatBroadcastMissedNotice(result.missed)
+              ?: CommanderChatProtocol.describeError(null, null, korean, CommanderChatFallbackError.SEND)
+            _state.update { it.copy(bannerNotice = notice, bannerIsError = true) }
+            return false
+          }
+          formatBroadcastMissedNotice(result.missed)?.let { partialNotice ->
+            _state.update { it.copy(bannerNotice = partialNotice, bannerIsError = false) }
+          }
           refreshSessionsAndSockets()
         }
         is CommanderChatTarget.Commodore -> {
@@ -814,6 +823,28 @@ internal class CommanderChatController(
     } finally {
       _state.update { it.copy(isSending = false) }
     }
+  }
+
+  private fun formatBroadcastMissedNotice(missed: List<BroadcastTargetOutcome>): String? {
+    if (missed.isEmpty()) return null
+    fun nameOf(targetId: String): String = when {
+      targetId == objective.id -> if (korean) "지휘관" else "Commander"
+      else -> objective.members.firstOrNull { it.id == targetId }?.role
+        ?: if (korean) "참여자" else "Participant"
+    }
+    val skipped = missed.filter { it.outcome == "skipped" }.map { nameOf(it.targetId) }
+    val failed = missed.filter { it.outcome != "skipped" }.map { nameOf(it.targetId) }
+    val parts = buildList {
+      if (skipped.isNotEmpty()) {
+        val names = skipped.joinToString(", ")
+        add(if (korean) "${names}에게는 보내지 않았어요. 실행 중이 아니에요." else "Not sent to $names — not running.")
+      }
+      if (failed.isNotEmpty()) {
+        val names = failed.joinToString(", ")
+        add(if (korean) "${names}에게 보내지 못했어요." else "Couldn't reach $names.")
+      }
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
   }
 
   fun stopActiveTurns(singleSessionId: String? = null) {
