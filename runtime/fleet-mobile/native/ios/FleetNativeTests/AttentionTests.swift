@@ -565,6 +565,22 @@ final class AttentionTests: XCTestCase {
     XCTAssertEqual(vanishedTap2, .blocked(.requestNotFound))
     XCTAssertEqual(transport.submitCalls.count, 2)
     XCTAssertEqual(transport.fetchOwnerQuestionsCalls.count, beforeVanishedFetch + 1)
+
+    // Recoverable approval 409 (e.g. experiment_disabled) leaves the request pending across reconciliation.
+    let recoverable = Self.makeComputerRequest(id: "req-409", expiresAt: 5_000)
+    store.receive(.approvalSnapshot(scope: scope, requests: [recoverable]))
+    let recoverableSel = try XCTUnwrap(store.selection(kind: .computer, id: "req-409"))
+    transport.nextSubmitOutcome = .conflictOrNotFound(status: 409, outcome: .unknown)
+    transport.nextApprovalsFetchOutcome = .loaded([recoverable])
+    let conflict409 = await store.submit(recoverableSel, decision: .always)
+    await store.waitForReconciliations()
+    XCTAssertEqual(conflict409, .conflictOrNotFound(status: 409, outcome: .unknown))
+    let reconciledSel = try XCTUnwrap(store.selection(kind: .computer, id: "req-409"))
+    XCTAssertNotEqual(reconciledSel.revision, recoverableSel.revision)
+    transport.nextSubmitOutcome = .accepted(.declined)
+    let declinedAfter409 = await store.submit(reconciledSel, decision: .declined)
+    XCTAssertEqual(declinedAfter409, .accepted(.declined))
+    XCTAssertNil(store.selection(kind: .computer, id: "req-409"))
   }
 
   // MARK: - Test Fixtures

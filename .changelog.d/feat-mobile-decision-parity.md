@@ -5,8 +5,8 @@ branch: feat/mobile-decision-parity
 ### fleet-mobile
 
 #### Changed
-- Match Console's decision workflow on iOS and Android with consistent attention counts across home, Flow, and the drawer, waiting-first objective sorting, previous-answer fill on question cards, word-level approval diffs, direct Flow access in the Android drawer, and continuous decision handling that moves to the next pending item while letting you return to the list or previous modal anytime.
-  ko: iOS와 Android의 결정 응답 흐름을 콘솔에 맞춰 홈·플로우·서랍 건수 통일, 대기 목표 우선 정렬, 질문 카드의 이전 답 근거와 채우기, 승인 패널 변경 비교·남은 시간, Android 서랍의 플로우 바로 진입을 제공하고, 응답 뒤 다음 대기 항목으로 이어서 처리하면서 언제든 목록이나 직전 화면으로 돌아갈 수 있게 했습니다.
+- Align iOS and Android decision responses with Console so pending items show consistent counts everywhere, surface waiting work first, and move through decisions one after another while keeping your place when you return.
+  ko: iOS와 Android의 결정 응답 흐름을 콘솔에 맞춰 대기 중인 일을 어디서나 같은 숫자로 확인하고, 사람 확인이 필요한 항목부터 차례로 처리한 뒤 원래 화면이나 목록으로 자연스럽게 돌아올 수 있게 했습니다.
 
 #### Fixed
 - Show each computer-use approval request once on iOS and Android and open the approval panel directly instead of routing through objective details.

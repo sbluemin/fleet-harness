@@ -50,8 +50,16 @@ struct AttentionQueue {
     if let result = result ?? pendingResult {
       pendingResult = nil
       submitting = false
+      let currentKind: AttentionRequest.Kind = {
+        if let kind = selection?.request.kind { return kind }
+        if case .question = row.destination { return .ask }
+        return .computer
+      }()
       switch result {
-      case .accepted, .conflictOrNotFound, .blocked(.alreadyResolved), .blocked(.requestNotFound), .blocked(.expired):
+      case .accepted, .blocked(.alreadyResolved), .blocked(.requestNotFound), .blocked(.expired):
+        break
+      case let .conflictOrNotFound(status, outcome)
+        where AttentionStore.isTerminalConflict(kind: currentKind, status: status, outcome: outcome):
         break
       default:
         failed = true

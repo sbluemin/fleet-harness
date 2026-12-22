@@ -689,10 +689,12 @@ internal class AttentionStore(
         }
         is AttentionRespondResult.ConflictOrMissing -> {
           val tracked = items[key]
-          if (response.statusCode == 404 || response.statusCode == 409) {
+          if (isTerminalAttentionConflict(selection.request.kind, response.statusCode, response.reason)) {
             // The server retired this request. A failed follow-up read must not resurrect it.
             retire(response.reason ?: AttentionTerminalReason.UNKNOWN)
           } else if (tracked != null) {
+            // Recoverable approval conflicts (such as 409 experiment_disabled) keep the request
+            // pending so reconciliation restores a fresh revision for declining or retrying.
             tracked.status = AttentionItemStatus.RECONCILING
             if (response.reason != null) tracked.terminalHint = response.reason
             tracked.revision = ++nextRevision

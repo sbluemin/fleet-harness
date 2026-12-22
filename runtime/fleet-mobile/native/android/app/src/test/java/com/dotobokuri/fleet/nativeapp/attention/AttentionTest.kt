@@ -181,9 +181,16 @@ class AttentionTest {
 
     val description = descriptionReq()
     store.applyApprovalSnapshot(scopeA, listOf(description))
+    // Recoverable approval 409 (e.g. experiment_disabled) reconciles without retiring the request.
+    transport.onFetchApprovals = { AttentionFetchResult.Success(listOf(description)) }
+    transport.onRespond = { _, _ -> AttentionRespondResult.ConflictOrMissing(409) }
+    val firstApproval = store.state.value.entries.single().selection
+    store.submit(firstApproval, AttentionDecision.Approve)
+    val reconciledApproval = store.state.value.entries.single().selection
+    assertTrue(reconciledApproval.revision != firstApproval.revision)
     transport.onFetchApprovals = { AttentionFetchResult.Failure() }
     transport.onRespond = { _, _ -> AttentionRespondResult.ConflictOrMissing(404) }
-    store.submit(store.state.value.entries.single().selection, AttentionDecision.Approve)
+    store.submit(reconciledApproval, AttentionDecision.Reject)
     store.applyApprovalSnapshot(scopeA, listOf(description))
     assertTrue(store.state.value.entries.isEmpty())
   }

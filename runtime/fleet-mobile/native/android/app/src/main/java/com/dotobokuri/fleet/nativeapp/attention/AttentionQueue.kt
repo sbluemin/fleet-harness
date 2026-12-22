@@ -37,6 +37,12 @@ internal class AttentionQueue private constructor(
   }
 }
 
+internal fun isTerminalAttentionConflict(
+  kind: AttentionRequest.Kind,
+  statusCode: Int,
+  reason: AttentionTerminalReason?,
+): Boolean = statusCode == 404 || kind == AttentionRequest.Kind.ASK || reason != null
+
 internal val AttentionRequest.rowId: String get() = when (kind) {
   AttentionRequest.Kind.ASK -> "plugin:commodore:$ownerId:$id"
   else -> "approval:$id"
@@ -71,7 +77,8 @@ internal class AttentionResponses {
     endSubmission(selection)
     when {
       outcome is AttentionSubmitOutcome.Resolved ||
-        (outcome is AttentionSubmitOutcome.Reconciling && (outcome.statusCode == 404 || outcome.statusCode == 409)) ->
+        (outcome is AttentionSubmitOutcome.Reconciling &&
+          isTerminalAttentionConflict(request.kind, outcome.statusCode, outcome.reason)) ->
         drafts.remove(request)
       outcome is AttentionSubmitOutcome.Uncertain || outcome is AttentionSubmitOutcome.Reconciling ->
         failed[key] = request
