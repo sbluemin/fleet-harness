@@ -1912,7 +1912,15 @@ async function boot(): Promise<void> {
       ?? (storedThemeHint === "light" || storedThemeHint === "whites" || storedThemeHint === "daywatch" || storedThemeHint === "drydock"
         ? "light"
         : "dark");
+    // 화면이 듣기 시작했다고 알릴 때까지 들고 있는다. 숨은 본 창이 다시 불러오는 중에 바로 보낸 신호는 사라진다.
     let pendingCompanionFocusTarget: CompanionFocusTarget | null = null;
+    let companionFocusReady = false;
+    const deliverCompanionFocus = (): void => {
+      if (!companionFocusReady || !pendingCompanionFocusTarget) return;
+      const target = pendingCompanionFocusTarget;
+      pendingCompanionFocusTarget = null;
+      screenBridge?.emit("companion.focusCommodore", target);
+    };
     // P1: 호버 진입 시 메인 스레드를 멈추지 않으면서 클릭 시 app.focus({ steal: true }) 전에
     // 직전 전면 외부 앱 PID·번들 정보를 확정한다. 캐시가 신선하면 동기 반환하고,
     // 만료/미스 시에만 짧은 타임아웃 가드된 비동기 조회를 완료한다.
@@ -2225,10 +2233,7 @@ async function boot(): Promise<void> {
           if (pendingCompanionFocusTarget === payload) pendingCompanionFocusTarget = null;
           throw error;
         }
-        if (payload && pendingCompanionFocusTarget === payload && consoleShown) {
-          pendingCompanionFocusTarget = null;
-          screenBridge?.emit("companion.focusCommodore", payload);
-        }
+        deliverCompanionFocus();
       },
       getMainWindowBounds: () => (window && !window.isDestroyed() ? window.base.getBounds() : null),
       getBridge: () => screenBridge,
@@ -2361,6 +2366,8 @@ async function boot(): Promise<void> {
         if (consoleShown) {
           ownScreenExternalAdd.markDocumentReady();
           ownScreenBrowserOpenHandoff.markDocumentReady();
+          companionFocusReady = true;
+          deliverCompanionFocus();
         }
       },
       onLocaleChanged: (nextLocale) => {
@@ -2460,6 +2467,7 @@ async function boot(): Promise<void> {
       ownScreenExternalAdd.markDocumentNotReady();
       ownScreenExternalAddHook = null;
       ownScreenBrowserOpenHandoff.markDocumentNotReady();
+      companionFocusReady = false;
       ownScreenBrowserOpenHandoffHook = null;
       ownScreenResolveManagedConnectionIdHook = null;
       ownScreenManagedLifecycle.dispose();
@@ -2576,6 +2584,7 @@ async function boot(): Promise<void> {
           companionController.setMainWindowVisible(false);
           ownScreenExternalAdd.markDocumentNotReady();
           ownScreenBrowserOpenHandoff.markDocumentNotReady();
+          companionFocusReady = false;
           ownScreenRelay.cancelAll();
           ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
           detachOwnScreenCapture?.();
@@ -2650,6 +2659,7 @@ async function boot(): Promise<void> {
           markDocumentNotReady: () => {
             ownScreenExternalAdd.markDocumentNotReady();
             ownScreenBrowserOpenHandoff.markDocumentNotReady();
+            companionFocusReady = false;
           },
           cancelAllRelays: () => { ownScreenRelay.cancelAll(); },
           closeSenderSockets: () => { ownScreenSocketRelay.closeForSender(createdWindow.consoleContents); },
@@ -2658,6 +2668,7 @@ async function boot(): Promise<void> {
           ownScreenComputerCapture.clear();
           ownScreenExternalAdd.markDocumentNotReady();
           ownScreenBrowserOpenHandoff.markDocumentNotReady();
+          companionFocusReady = false;
           ownScreenRelay.cancelAll();
           ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
         });
@@ -2685,11 +2696,6 @@ async function boot(): Promise<void> {
         createdWindow.consoleContents.on("did-finish-load", () => {
           refreshNativeChrome();
           ownScreenController.notifyCutoutsChanged();
-          if (pendingCompanionFocusTarget) {
-            const target = pendingCompanionFocusTarget;
-            pendingCompanionFocusTarget = null;
-            screenBridge?.emit("companion.focusCommodore", target);
-          }
           if (ownScreenChrome) {
             detachMainChromeTarget?.();
             detachMainChromeTarget = ownScreenChrome.attachMainWindow(ownScreenMainWindowId, (_topic, snapshot) => {
@@ -2720,6 +2726,8 @@ async function boot(): Promise<void> {
           logger.info(`own-screen signalReady ${signaled ? "received" : "timed out; continuing dismiss"}`);
           ownScreenExternalAdd.markDocumentReady();
           ownScreenBrowserOpenHandoff.markDocumentReady();
+          companionFocusReady = true;
+          deliverCompanionFocus();
         } finally {
           if (window && !window.isDestroyed()) startupEntry?.webContents.focus();
         }
@@ -2754,11 +2762,8 @@ async function boot(): Promise<void> {
         ownScreenController.notifyCutoutsChanged();
         ownScreenExternalAdd.markDocumentReady();
         ownScreenBrowserOpenHandoff.markDocumentReady();
-        if (pendingCompanionFocusTarget) {
-          const target = pendingCompanionFocusTarget;
-          pendingCompanionFocusTarget = null;
-          screenBridge?.emit("companion.focusCommodore", target);
-        }
+        companionFocusReady = true;
+        deliverCompanionFocus();
       },
       onFirstRunFailure: async () => showFirstRunFailure(),
       onWindowReady: (push) => { pushRuntimeProgress = push; },
