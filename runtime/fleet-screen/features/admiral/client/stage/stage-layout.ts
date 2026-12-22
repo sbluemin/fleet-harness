@@ -38,6 +38,17 @@ export interface FleetLayout {
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
+/** 명판은 배의 수면선에서 이만큼 아래에 걸린다. */
+export const PLATE_DROP = 9;
+/** 부두 등불 머리(9px)와 그 위 여백. 명판 아랫변은 이 위에서 끝난다. */
+const QUAY_CLEARANCE = 14;
+
+/** 제목 두 줄까지 담은 명판의 높이. `textScale` 은 사용자의 UI 글자 크기 배율이다. 좁은 화면의 명판에는 사령관 줄이 없다. */
+function maxPlateHeight(compact: boolean, narrow: boolean, textScale: number): number {
+  if (!compact) return Math.ceil(Math.max(52, 11 + 52.5 * textScale));
+  return Math.ceil(Math.max(36, narrow ? 8 + 26.9 * textScale : 9 + 38.9 * textScale));
+}
+
 export function computeStageGeometry(width: number, height: number, backdropOnly = false): StageGeometry {
   const narrow = width < 760;
   const floor = height - (narrow ? 252 : 176);
@@ -56,6 +67,9 @@ export function computeStageGeometry(width: number, height: number, backdropOnly
 export function computeFleetLayout(
   ships: readonly AdmiralPlanShip[],
   g: StageGeometry,
+  textScale = 1,
+  /** 화면에서 잰 가장 높은 명판. 아직 재지 못했으면 제목 두 줄 높이로 본다. */
+  measuredPlateHeight?: number,
 ): FleetLayout {
   const spots = new Map<string, ShipSpot>();
   const berths = new Map<number, number[]>();
@@ -65,34 +79,59 @@ export function computeFleetLayout(
 
   // 진별 그룹화(1부터 순서대로)
   const waveNumbers = [...new Set(ships.map((s) => Math.max(1, s.wave)))].sort((a, b) => a - b);
-  const perCol = ships.length > 12 ? 4 : ships.length > 6 ? 3 : 2;
-  const cols: { wave: number; list: AdmiralPlanShip[] }[] = [];
-  for (const w of waveNumbers) {
-    const group = ships.filter((s) => Math.max(1, s.wave) === w);
-    for (let i = 0; i < group.length; i += perCol) {
-      cols.push({ wave: w, list: group.slice(i, i + perCol) });
-    }
-  }
-
   const pad = g.narrow ? 4 : Math.min(28, g.width * 0.024);
-  const step = (g.width - pad * 2) / Math.max(1, cols.length);
+  const minPlateGap = g.narrow ? 6 : 14;
+  const minPlateWidth = g.narrow ? 88 : 112;
+  // 좁은 화면의 명판은 사령관 창이 윗변 밖으로 14px 솟는다. 콤팩트 명판에서는 그 자리가 앞 명판의 빈 왼쪽 여백이라 조금 겹쳐도 글자를 가리지 않는다.
+  const rowGapOf = (compact: boolean) => (g.narrow ? (compact ? 8 : 20) : 6);
+  const minRowY = g.hz + 4;
+  const rowsFit = (rows: number, compact: boolean) =>
+    rows * maxPlateHeight(compact, g.narrow, textScale) + (rows - 1) * rowGapOf(compact)
+      <= g.qy - QUAY_CLEARANCE - PLATE_DROP - minRowY;
+
+  const arrange = (perCol: number) => {
+    const cols: { wave: number; list: AdmiralPlanShip[] }[] = [];
+    for (const w of waveNumbers) {
+      const group = ships.filter((s) => Math.max(1, s.wave) === w);
+      for (let i = 0; i < group.length; i += perCol) {
+        cols.push({ wave: w, list: group.slice(i, i + perCol) });
+      }
+    }
+    const rows = Math.max(...cols.map((col) => col.list.length));
+    const step = (g.width - pad * 2) / cols.length;
+    const plateWidth = clamp(Math.floor(step - minPlateGap), minPlateWidth, 236);
+    const compact = ships.length > 8 || plateWidth < 168 || !rowsFit(rows, false);
+    const fits = step >= minPlateWidth + minPlateGap && rowsFit(rows, compact);
+    return { perCol, cols, step, plateWidth, compact, fits };
+  };
+  // 기본 줄 수로 명판이 서로 겹칠 때만, 폭이 모자라면 줄을 늘리고 높이가 모자라면 줄을 줄인다.
+  const basePerCol = ships.length > 12 ? 4 : ships.length > 6 ? 3 : 2;
+  const base = arrange(basePerCol);
+  const { perCol, cols, step, plateWidth, compact } = base.fits
+    ? base
+    : [3, 4, 2, 1].filter((n) => n !== basePerCol).map(arrange).find((a) => a.fits) ?? base;
+  const rowGap = rowGapOf(compact);
+  const plateHeight = measuredPlateHeight ?? maxPlateHeight(compact, g.narrow, textScale);
+
   const densityScale = perCol > 2 ? (perCol === 4 ? 0.72 : 0.84) : 1;
   const nearWidth = Math.min(g.narrow ? step * 1.6 : step * 1.22, 560) * densityScale;
-  const minPlateGap = g.narrow ? 6 : 14;
-  const plateWidth = clamp(Math.floor(step - minPlateGap), g.narrow ? 88 : 112, 236);
-  const compact = ships.length > 8 || plateWidth < 168;
+  // 가장 가까운 줄은 명판이 등불·난간·진 표지 위에서 끝나는 자리까지만 내려온다.
+  const nearY = (preferred: number) => Math.min(preferred, g.qy - QUAY_CLEARANCE - PLATE_DROP - plateHeight);
+  const farY = (preferred: number, near: number, rowsAhead: number) =>
+    Math.max(Math.min(preferred, near - rowsAhead * (plateHeight + rowGap)), Math.min(preferred, minRowY));
 
   // 행별 수면 y·크기 배율·원근 계수(far)
   const rowMetrics = (rowCount: number, idx: number): { y: number; scale: number; far: number } => {
-    if (rowCount === 1) return { y: g.y2, scale: 1, far: 0 };
+    const y2 = nearY(g.y2);
+    if (rowCount === 1) return { y: y2, scale: 1, far: 0 };
     if (rowCount === 2) {
       return idx === 0
-        ? { y: g.y1, scale: 0.7, far: 0.5 }
-        : { y: g.y2, scale: 1, far: 0 };
+        ? { y: farY(g.y1, y2, 1), scale: 0.7, far: 0.5 }
+        : { y: y2, scale: 1, far: 0 };
     }
     const t = idx / (rowCount - 1); // 0=가장 먼 줄, 1=부두 앞 가장 가까운 줄
-    const yMin = g.hz + (g.qy - g.hz) * (rowCount >= 4 ? 0.05 : 0.11);
-    const yMax = g.qy - (compact ? (g.narrow ? 48 : 50) : (g.narrow ? 60 : 62));
+    const yMax = nearY(g.qy - (compact ? (g.narrow ? 48 : 50) : (g.narrow ? 60 : 62)));
+    const yMin = farY(g.hz + (g.qy - g.hz) * (rowCount >= 4 ? 0.05 : 0.11), yMax, rowCount - 1);
     return {
       y: yMin + (yMax - yMin) * t,
       scale: 0.52 + 0.48 * t,

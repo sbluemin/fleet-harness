@@ -8,6 +8,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -40,7 +41,7 @@ import {
   type StageAdmiralFacing,
   type StageAdmiralPoseName,
 } from "./stage-hero-admiral.js";
-import { computeFleetLayout, computeSailFormation, computeStageGeometry, type StageGeometry } from "./stage-layout.js";
+import { computeFleetLayout, computeSailFormation, computeStageGeometry, PLATE_DROP, type StageGeometry } from "./stage-layout.js";
 import {
   isLightThemeDocument,
   isReducedMotionPreferred,
@@ -169,6 +170,13 @@ interface CutInStrip {
   readonly heightPct: number;
   readonly clipPath: string;
 }
+
+/** 컷인이 뜨는 간격·모두 뜬 뒤 머무는 시간·사라지는 시간(ms). 사라지는 시간은 `.is-leaving` 의 CSS 와 같다. */
+const CUTIN_GAP_MS = { few: 700, many: 500 } as const;
+const CUTIN_HOLD_MS = 2200;
+const CUTIN_FADE_MS = 500;
+/** 컷인 뒤에서 출항 대형이 자리를 잡는 시간. */
+const CUTIN_FORM_MS = 850;
 
 const LAMP_POSITIONS = [0.06, 0.28, 0.5, 0.72, 0.94] as const;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
@@ -325,15 +333,41 @@ export function AdmiralStage({
   const [lampsLit, setLampsLit] = useState(skipEntry ? 5 : 0);
   const [headline, setHeadline] = useState<{ big: string; sub: string; hits?: boolean } | null>(null);
   const [cutIns, setCutIns] = useState<readonly CutInStrip[]>([]);
+  const [cutInsLeaving, setCutInsLeaving] = useState(false);
   const [sailLabel, setSailLabel] = useState<string | null>(null);
   const [sailHot, setSailHot] = useState(false);
   const [geom, setGeom] = useState<StageGeometry>(() => computeStageGeometry(1024, 720));
 
-  const layout = useMemo(() => computeFleetLayout(plan.ships, geom), [plan.ships, geom]);
-  const previewLayout = useMemo(
-    () => (previewShips ? computeFleetLayout(previewShips, geom) : null),
-    [previewShips, geom],
+  const [plateText, setPlateText] = useState<{ readonly scale: number; readonly height?: number }>({ scale: 1 });
+
+  const layout = useMemo(
+    () => computeFleetLayout(plan.ships, geom, plateText.scale, plateText.height),
+    [plan.ships, geom, plateText],
   );
+  const previewLayout = useMemo(
+    () => (previewShips ? computeFleetLayout(previewShips, geom, plateText.scale, plateText.height) : null),
+    [previewShips, geom, plateText],
+  );
+
+  // 명판 높이는 제목 줄 수와 사용자의 글자 크기를 따라 달라진다. 잰 높이만큼 배를 부두에서 띄운다.
+  useLayoutEffect(() => {
+    const plates = [...shipDomMapRef.current.values()].flatMap((el) => {
+      const plate = el.querySelector<HTMLElement>(".admiral-stage-ship-plate");
+      return plate ? [plate] : [];
+    });
+    if (plates.length === 0) return;
+    const sync = () => {
+      const height = Math.max(...plates.map((plate) => plate.offsetHeight));
+      if (height <= 0) return;
+      const scale = parseFloat(getComputedStyle(plates[0]!).getPropertyValue("--font-ui-scale")) || 1;
+      setPlateText((prev) => (prev.height === height && prev.scale === scale ? prev : { scale, height }));
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    for (const plate of plates) ro.observe(plate);
+    return () => ro.disconnect();
+  }, [plan.ships]);
 
   // Ghost 라벨 및 고스트 셰이더 데이터 계산
   const previewDiff = useMemo(() => {
@@ -662,8 +696,8 @@ export function AdmiralStage({
     sim.star.tyaw = STAGE_ADMIRAL_FACING_YAW.front;
   }, [admiralSpeech?.streaming, phase, plan.ships, typing, waiting]);
 
-  // 박자 도우미
-  const beat = useCallback((ms: number) => {
+  // 박자 도우미. 읽을 거리가 떠 있는 박자는 `reading` 으로 움직임 줄이기에서도 제 길이를 지킨다.
+  const beat = useCallback((ms: number, reading = false) => {
     const sim = simRef.current;
     const ep = sim.epoch;
     return new Promise<void>((resolve, reject) => {
@@ -674,7 +708,7 @@ export function AdmiralStage({
         if (ep === sim.epoch) resolve();
         else reject(new Error("aborted"));
       };
-      const delay = sim.hurry ? 0 : isReducedMotionPreferred() ? Math.min(ms, 240) : ms;
+      const delay = sim.hurry ? 0 : isReducedMotionPreferred() && !reading ? Math.min(ms, 240) : ms;
       const id = setTimeout(done, delay);
       sim.timers.add(id);
       sim.wakers.add(done);
@@ -927,12 +961,14 @@ export function AdmiralStage({
           clipPath: `polygon(0 ${i ? tilt : 0}%,100% 0,100% ${i === uniqueCrewIds.length - 1 ? 100 : 100 - tilt}%,0 100%)`,
         };
       });
+      setCutInsLeaving(false);
       for (let i = 0; i < strips.length; i += 1) {
+        if (i > 0) await beat(strips.length > 4 ? CUTIN_GAP_MS.many : CUTIN_GAP_MS.few, true);
         setCutIns(strips.slice(0, i + 1));
         audioRef.current.play("drum");
         triggerShake(3.5, 380);
-        await beat(strips.length > 4 ? 360 : 450);
       }
+      await beat(CUTIN_HOLD_MS - CUTIN_FORM_MS, true);
 
       // 3. 외해 출항 대형 + 제독 선두함 승선 + 3연발 예포
       sim.quayTo = 1;
@@ -959,11 +995,13 @@ export function AdmiralStage({
       sim.light.rushTo = 1;
       sim.light.rush = 0.7;
       sim.light.scroll += 900;
-      await beat(850);
+      await beat(CUTIN_FORM_MS, true);
 
       audioRef.current.play("horn");
+      setCutInsLeaving(true);
+      await beat(CUTIN_FADE_MS, true);
       setCutIns([]);
-      await beat(450);
+      await beat(200);
 
       setHeadline({ big: stageText(language, "headlineLaunch"), sub: `〈${plan.name}〉`, hits: true });
       await beat(330);
@@ -1204,7 +1242,7 @@ export function AdmiralStage({
         if (btn) {
           const pw = parseFloat(worldRef.current?.style.getPropertyValue("--admiral-stage-pw") || "220");
           btn.style.left = `${r.x - pw / 2}px`;
-          btn.style.top = `${r.y + 9}px`;
+          btn.style.top = `${r.y + PLATE_DROP}px`;
           btn.style.setProperty("--admiral-stage-sw", `${r.w * 0.82}px`);
           btn.style.setProperty("--admiral-stage-sh", `${r.w * 0.17}px`);
           btn.style.opacity = String(clamp((r.shade - 0.25) * 1.5, 0, 1));
@@ -1630,7 +1668,7 @@ export function AdmiralStage({
               data-ship-id={ship.id}
               style={{
                 left: spot ? `${spot.x - layout.plateWidth / 2}px` : "50%",
-                top: spot ? `${spot.y + 9}px` : "50%",
+                top: spot ? `${spot.y + PLATE_DROP}px` : "50%",
                 "--admiral-stage-hue": toneToCssVar(crew.tone),
               } as CSSProperties}
               aria-label={aria}
@@ -2283,7 +2321,7 @@ export function AdmiralStage({
 
       {/* 출항 사령관 응답 컷인 */}
       {cutIns.length > 0 ? (
-        <div className={`admiral-stage-cut${geom.narrow ? " is-narrow" : ""}`} aria-hidden="true">
+        <div className={`admiral-stage-cut${geom.narrow ? " is-narrow" : ""}${cutInsLeaving ? " is-leaving" : ""}`} aria-hidden="true">
           {cutIns.map((strip, idx) => {
             const stripPx = (geom.height * strip.heightPct) / 100;
             const avatarSize = Math.round(
