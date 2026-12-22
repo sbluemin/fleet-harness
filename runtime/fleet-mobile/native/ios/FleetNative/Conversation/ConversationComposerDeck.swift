@@ -107,6 +107,9 @@ struct ConversationComposerDeck: View {
         if !sections.isEmpty {
           ComposerDeckView(sections: sections, maxHeight: maxHeight)
             .accessibilityIdentifier(token.isCommand ? "conversationCommandDeck" : "conversationReferenceDeck")
+            .padding(.bottom, 6)
+            // The veil is still fading in this gap; cover the rows from the deck's rounded corners down.
+            .background(alignment: .bottom) { ConversationCanvas.color.frame(height: 24) }
         }
       }
       .onAppear { host.loadCatalog() }

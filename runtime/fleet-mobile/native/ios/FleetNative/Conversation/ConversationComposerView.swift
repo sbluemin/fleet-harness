@@ -137,7 +137,7 @@ struct ConversationComposerView: View {
           capsule
         }
         // Floating, so opening a deck does not resize the history behind it.
-        .overlay(alignment: .top) { deck.alignmentGuide(.top) { $0[.bottom] + 6 } }
+        .overlay(alignment: .top) { deck.alignmentGuide(.top) { $0[.bottom] } }
       }
     }
     .padding(.horizontal, 16)

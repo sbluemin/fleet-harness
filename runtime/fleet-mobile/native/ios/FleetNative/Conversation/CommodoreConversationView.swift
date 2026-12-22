@@ -1392,7 +1392,8 @@ private struct ConversationViewportMask: View {
   var body: some View {
     VStack(spacing: 0) {
       LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
-      Rectangle()
+      // The veil ends on the same fractional pixel; stop short of it so no row shows through that line.
+      Rectangle().padding(.bottom, 1)
     }
   }
 }
