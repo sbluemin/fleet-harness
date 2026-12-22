@@ -12,6 +12,8 @@ const id = z.string().min(1);
 const draftSchema = z.object({
   commodoreId: id.optional(), taskforceId: id.optional(), mentions: z.array(id).optional(), retryOf: id.optional(), request: z.string().min(1),
   theaterId: id.optional(), objectiveIds: z.array(id).optional(), attachmentIds: z.array(id).optional(),
+  /** 이 위임이 대신하는 배. 승인하면 기다리는 진에서 빠진다. */
+  shipId: id.optional(),
 });
 const approvalSchema = z.object({
   id, at: z.number(),

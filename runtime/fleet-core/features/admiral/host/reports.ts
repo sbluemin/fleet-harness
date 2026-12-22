@@ -2,11 +2,16 @@ import type { AdmiralDelegation, AdmiralTask } from "@fleet-console/protocol/fea
 import type { DelegationMonitor } from "./delegations.js";
 import type { AdmiralStore } from "./store.js";
 
-export function maskSensitiveText(text: string): string {
+/** 자격 증명만 가린다. 같은 기기의 사령관끼리 주고받는 글에는 파일 경로가 필요하다. */
+export function maskSecrets(text: string): string {
   return text
     .replace(/\b(?:sk|pk|ghp|gho|xox[baprs]|AIza)[A-Za-z0-9_\-]{12,}\b/gu, "[redacted]")
     .replace(/\bBearer\s+[A-Za-z0-9._\-+/=]{12,}/giu, "Bearer [redacted]")
-    .replace(/\b(api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|oauth[_-]?token|client[_-]?secret|authorization|password|secret)\b(["']?\s*[=:]\s*["']?)[^\s"',;}]{4,}/giu, "$1$2[redacted]")
+    .replace(/\b(api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|oauth[_-]?token|client[_-]?secret|authorization|password|secret)\b(["']?\s*[=:]\s*["']?)[^\s"',;}]{4,}/giu, "$1$2[redacted]");
+}
+
+export function maskSensitiveText(text: string): string {
+  return maskSecrets(text)
     .replace(/(?:\/private)?\/var\/folders\/[^\s"'\x60]+/gu, "[path]")
     .replace(/(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s"'`]+/gu, "[path]");
 }

@@ -52,6 +52,7 @@ import {
   normalizeTaskMetadata,
   normalizeTaskMetadataPatch,
   normalizeTaskTitleKey,
+  replacedIds,
   supersedeDelegations,
   waveStanding,
   type AdmiralDelegationTaskInput,
@@ -151,15 +152,16 @@ export interface CreateAdmiralDelegationInput {
 
 /** 보내기 전에 원장에 먼저 적는 위임 묶음. */
 export interface ClaimDelegationsInput {
-  readonly rows: readonly (Omit<CreateAdmiralDelegationInput, "task" | "exclusion"> & { readonly id: string })[];
+  /** `shipId`가 있으면 그 배가 떠나는 위임이다. 기다리는 배에서 빠지는 일과 위임 줄이 한 번의 쓰기다. */
+  readonly rows: readonly (Omit<CreateAdmiralDelegationInput, "task" | "exclusion"> & { readonly id: string; readonly shipId?: string | undefined })[];
   readonly exclusion?: ScopeExclusion | undefined;
   readonly target:
     /** 사람이 고른 태스크. 새로 만들거나 보관한 것을 다시 연다. */
     | { readonly task: AdmiralDelegationTaskInput }
-    /** 개시한 입안. 태스크 번호는 입안에서 나온다. */
-    | { readonly launch: AdmiralTaskMetadata & { readonly id: string; readonly due?: string | undefined; readonly sourceMessageSeqs: readonly number[]; readonly upcoming: readonly AdmiralPlanShip[] } }
-    /** 다음 진. 서버가 보내므로 보관은 풀지 않는다. */
-    | { readonly wave: { readonly taskId: string; readonly upcoming: readonly AdmiralPlanShip[]; readonly passed: readonly string[] } };
+    /** 개시한 입안. 태스크 번호는 입안에서 나온다. `ships`는 1진을 포함한 편성 전체다. */
+    | { readonly launch: AdmiralTaskMetadata & { readonly id: string; readonly due?: string | undefined; readonly sourceMessageSeqs: readonly number[]; readonly ships: readonly AdmiralPlanShip[] } }
+    /** 다음 진. 보관은 풀지 않는다. */
+    | { readonly wave: string };
 }
 
 /** 받는 쪽 기록에 남은 자리. */
@@ -361,6 +363,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(typeof candidate.due === "string" ? { due: candidate.due } : {}),
         ...(upcoming.success && upcoming.data.length ? { upcoming: upcoming.data } : {}),
         ...(Array.isArray(candidate.passed) ? { passed: candidate.passed.filter((id) => typeof id === "string") } : {}),
+        ...(candidate.sailed && typeof candidate.sailed === "object"
+          ? { sailed: Object.fromEntries(Object.entries(candidate.sailed).filter(([, wave]) => Number.isInteger(wave))) } : {}),
       });
     }
     const loadedDelegations: AdmiralDelegation[] = [];
@@ -567,8 +571,28 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     return closing;
   };
 
+  /**
+   * 배를 떠나보낸다(배 번호 → 위임 번호). 기다리는 배가 아니면 거절하므로, 저절로든 단추든 말이든 같은 배는 한 번만 나간다.
+   * 다음 진이 모두 떠났으면 멈춰 있는 앞 진은 뒤의 진도 기다리지 않는다. 그 위임의 상태와 질문은 그대로 둔다.
+   */
+  const sail = (record: PersistedAdmiralTask, boarding: ReadonlyMap<string, string>): PersistedAdmiralTask => {
+    const { upcoming: waiting = [], ...rest } = record;
+    const leaving = waiting.filter((ship) => boarding.has(ship.id));
+    if (leaving.length !== boarding.size) throw new AdmiralRefusal("ship_not_waiting");
+    const upcoming = waiting.filter((ship) => !boarding.has(ship.id));
+    const next = Math.min(...waiting.map((ship) => ship.wave));
+    const passing = upcoming.some((ship) => ship.wave === next) ? []
+      : waveStanding(record, delegations.filter((item) => item.taskId === record.id))!.stuck.map((item) => item.id);
+    return {
+      ...rest, ...(upcoming.length ? { upcoming } : {}),
+      ...(passing.length ? { passed: [...new Set([...(record.passed ?? []), ...passing])] } : {}),
+      sailed: { ...record.sailed, ...Object.fromEntries(leaving.map((ship) => [boarding.get(ship.id)!, ship.wave])) },
+    };
+  };
+
   const insertDelegation = (input: CreateAdmiralDelegationInput, at: number, keepArchived = false): AdmiralDelegation => {
-    if (input.id && delegations.some((item) => item.id === input.id)) {
+    const id = input.id ?? randomUUID();
+    if (delegations.some((item) => item.id === id)) {
       throw new Error("duplicate_delegation");
     }
     const priorRetry = input.retryOf ? delegations.find((item) => item.id === input.retryOf) : undefined;
@@ -585,8 +609,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       if (input.exclusion) excludeDelegations(refId, input.exclusion, at);
       const existing = tasks[existingIndex]!;
       const { archivedAt, lastStatus: _dropStatus, completedAt: _dropCompleted, ...rest } = existing;
+      // 다시 맡긴 배는 같은 진에 남는다.
+      const wave = priorRetry && existing.sailed?.[priorRetry.id];
       tasks[existingIndex] = {
         ...rest,
+        ...(wave !== undefined ? { sailed: { ...existing.sailed, [id]: wave } } : {}),
         ...(keepArchived && archivedAt !== undefined ? { archivedAt } : {}),
         ...normalizeTaskMetadataPatch(input.task),
         sourceMessageSeqs: normalizeSourceMessageSeqs([...existing.sourceMessageSeqs, input.sourceMessageSeq]),
@@ -626,7 +653,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     }
 
     const delegation: AdmiralDelegation = {
-      id: input.id ?? randomUUID(),
+      id,
       taskId,
       ...(input.targetKind ? { targetKind: input.targetKind } : {}),
       ...(input.taskforceId ? { taskforceId: input.taskforceId } : {}),
@@ -1072,24 +1099,23 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       try {
         let task: AdmiralDelegationTaskInput;
         if ("launch" in target) {
-          const { id, title, description, emoji, due, sourceMessageSeqs, upcoming } = target.launch;
+          const { id, title, description, emoji, due, sourceMessageSeqs, ships } = target.launch;
           const meta = normalizeTaskMetadata({ title, description, emoji });
           if (!meta || tasks.some((item) => item.id === id)) throw new Error("invalid_task");
           tasks.push({
             id, ...meta, sourceMessageSeqs: normalizeSourceMessageSeqs(sourceMessageSeqs), createdAt: at, updatedAt: at,
-            ...(due ? { due } : {}), ...(upcoming.length ? { upcoming } : {}),
+            ...(due ? { due } : {}), upcoming: ships,
           });
           task = { id };
-        } else if ("wave" in target) {
-          const { taskId, upcoming, passed } = target.wave;
-          tasks = tasks.map((item) => {
-            if (item.id !== taskId) return item;
-            const { upcoming: _sent, ...rest } = item;
-            return { ...rest, ...(upcoming.length ? { upcoming } : {}), passed, updatedAt: at };
-          });
-          task = { id: taskId };
-        } else task = target.task;
-        const claimed = rows.map((row, index) => {
+        } else task = "wave" in target ? { id: target.wave } : target.task;
+        const aboard = rows.filter((row) => row.shipId !== undefined);
+        if (aboard.length) {
+          const boarding = new Map(aboard.map((row) => [row.shipId!, row.id]));
+          const record = isExistingTaskRef(task) ? tasks.findIndex((item) => item.id === (task as { id: string }).id) : -1;
+          if (record < 0 || boarding.size !== aboard.length) throw new AdmiralRefusal("ship_not_waiting");
+          tasks[record] = sail(tasks[record]!, boarding);
+        }
+        const claimed = rows.map(({ shipId: _shipId, ...row }, index) => {
           const delegation = insertDelegation({ ...row, task, ...(index === 0 && exclusion ? { exclusion } : {}) }, at, "wave" in target);
           task = { id: delegation.taskId };
           tracking.set(delegation.id, { ...tracking.get(delegation.id), delivery: "pending" });
@@ -1120,10 +1146,27 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       return next;
     },
     /** 남은 진과, 다음 진이 떠날 수 있는지. 남은 진이 없으면 null. */
-    waves(taskId: string): (WaveStanding & { readonly upcoming: readonly AdmiralPlanShip[]; readonly passed: readonly string[]; readonly due?: string | undefined }) | null {
+    waves(taskId: string): (WaveStanding & { readonly upcoming: readonly AdmiralPlanShip[]; /** 가장 먼저 떠날 진. */ readonly next: readonly AdmiralPlanShip[]; readonly due?: string | undefined }) | null {
       const record = tasks.find((item) => item.id === taskId);
       const standing = record && waveStanding(record, delegations.filter((item) => item.taskId === taskId));
-      return standing ? { ...standing, upcoming: record.upcoming!, passed: record.passed ?? [], due: record.due } : null;
+      if (!standing) return null;
+      const upcoming = record.upcoming!;
+      const first = Math.min(...upcoming.map((ship) => ship.wave));
+      return { ...standing, upcoming, next: upcoming.filter((ship) => ship.wave === first), due: record.due };
+    },
+    /**
+     * 이 배보다 앞선 진에 맡긴 일을 맡긴 순서대로. 배로 떠난 위임이 아니면 비어 있다. 다시 맡긴 일은 마지막 위임만 든다.
+     * 진을 적기 전의 원장에서 떠난 위임과 말로 더한 위임은 이 배보다 먼저 맡겼으면 앞선 일로 본다.
+     */
+    earlierWaves(id: string): readonly AdmiralDelegation[] {
+      const item = delegations.find((row) => row.id === id);
+      const record = item && tasks.find((row) => row.id === item.taskId);
+      const wave = record?.sailed?.[id];
+      if (!item || wave === undefined) return [];
+      const owned = delegations.filter((row) => row.taskId === item.taskId);
+      const replaced = replacedIds(owned);
+      return owned.filter((row) => row.id !== id && !row.recoveredBy && !replaced.has(row.id)
+        && (record!.sailed![row.id] ?? (row.createdAt < item.createdAt ? 0 : wave)) < wave);
     },
     /**
      * 작전을 거둬들인다. 남은 진과 끝나지 않은 위임을 한 번의 쓰기로 닫고, 추적을 비워 감시가 되살리지 못하게 한다.

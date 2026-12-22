@@ -57,7 +57,7 @@ import { createApprovalLedger } from "./approvals.js";
 import { createOperations, type AdmiralTurn } from "./operations.js";
 import { createPlanLedger, type AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
-import { approvalsNote, outsidePlanNote, planCrewNote, planTurnNote } from "./turn-notes.js";
+import { approvalsNote, outsidePlanNote, planCrewNote, planTurnNote, wavesNote } from "./turn-notes.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
 import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
@@ -832,7 +832,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const crewNote = staged && !staged.ships.length && !staged.aside.length
         ? planCrewNote(deps.commodores.listCommodores(), deps.commodores.listTaskforces?.() ?? []) : "";
       const pendingApprovals = human && !staged && approvals.count() ? approvalsNote(approvals.list()) : "";
-      const prompt = [startupContext, openUIFeedback, context, retries, pendingApprovals, planNote, crewNote, promptText, imageIds].filter(Boolean).join("\n\n");
+      const waiting = human && !staged ? activityTasks().tasks.filter((task) => task.upcoming) : [];
+      const pendingWaves = waiting.length ? wavesNote(waiting, (ship) => ship.commodoreId
+        ? deps.commodores.listCommodores().find((row) => row.commodoreId === ship.commodoreId)?.label
+        : deps.commodores.listTaskforces?.().find((row) => row.taskforceId === ship.taskforceId)?.name) : "";
+      const prompt = [startupContext, openUIFeedback, context, retries, pendingWaves, pendingApprovals, planNote, crewNote, promptText, imageIds].filter(Boolean).join("\n\n");
       openUIFeedback = null;
       resident.recordImages(imageBytes, encoded);
       await activeSession.send(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);

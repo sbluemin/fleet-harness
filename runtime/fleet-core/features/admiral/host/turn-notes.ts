@@ -1,4 +1,4 @@
-import type { AdmiralApproval, AdmiralPlan, AdmiralPlanOption, AdmiralPlanShip } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AdmiralApproval, AdmiralPlan, AdmiralPlanOption, AdmiralPlanShip, AdmiralTask } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AdmiralCommodoreRecord, AdmiralTaskforceRecord } from "./ports.js";
 import { preview } from "./tool-pages.js";
 
@@ -52,6 +52,14 @@ export function planTurnNote(plan: AdmiralPlan, taken?: AdmiralPlanOption): stri
 /** 입안 중이지만 무대 밖에서 온 말. */
 export function outsidePlanNote(plan: AdmiralPlan): string {
   return `An operation${plan.name ? ` "${plan.name}"` : ""} is being planned on the Console stage; admiral_plan({}) only reads it here. If this message seems meant for it, ask the person to continue there.`;
+}
+
+/** 개시했지만 아직 떠나지 않은 진. 말로 보내 달라고 할 때 새 위임으로 되풀이하지 않게 길을 함께 준다. */
+export function wavesNote(tasks: readonly AdmiralTask[], nameOf: (ship: AdmiralPlanShip) => string | undefined): string {
+  return "Waiting waves, already approved: " + JSON.stringify(tasks.slice(0, 8).map(({ id, title, upcoming }) => ({
+    operationId: id, title, ships: (upcoming ?? []).map((ship) => ({ shipId: ship.id, to: nameOf(ship), goal: ship.goal, wave: ship.wave })),
+  })))
+    + '\nEach sails by itself once the wave before it is done. If the person asks to send one now, even while earlier work is unfinished: the whole next wave = admiral_manage_operation {"action":"advance","operationId"}; one ship = admiral_delegate {"operation":{"id"},"delegations":[{"shipId"}]}, adding request only when they change the work. The earlier work stays open unless they drop it. Other work for the same Commodore needs separate:true.';
 }
 
 /** 사람의 승인을 기다리는 위임. */

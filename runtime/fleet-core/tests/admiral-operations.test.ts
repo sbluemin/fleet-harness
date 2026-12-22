@@ -126,14 +126,16 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
     },
     delegate: (input: DelegateInput): DelegateResult => host.runtime.delegate(input),
     tool: async (name: string, input: unknown) => await tools.find((tool) => tool.name === name)!.execute(input, { cwd: dir }) as { isError?: boolean; structuredContent: Record<string, unknown> },
-    /** 사령관이 그 위임을 끝냈다고 알린다. */
-    report(id: string, outcome: "completed" | "failed" | "cancelled") {
+    /** 사령관이 그 위임을 끝냈다고 알린다. `text`는 그 턴에 쓴 글이다. */
+    report(id: string, outcome: "completed" | "blocked" | "failed" | "cancelled", { summary = "Done", text = "" } = {}) {
+      const turnId = `turn-${++seq}`;
       const entry = {
-        kind: "result", seq: ++seq + 1_000, at: Date.now(), admiralDelegationId: id,
-        ...(outcome === "completed" ? { outcome: "ok", delegationReport: { status: "completed", summary: "Done" } }
+        kind: "result", seq: ++seq + 1_000, at: Date.now(), admiralDelegationId: id, turnId,
+        ...(outcome === "completed" || outcome === "blocked" ? { outcome: "ok", delegationReport: { status: outcome, summary } }
           : outcome === "failed" ? { outcome: "error", error: "build broke" } : { outcome: "cancelled" }),
       } as CommodoreTranscriptEntry;
-      logs.set(id, [...(logs.get(id) ?? []), entry]);
+      const said = text ? [{ kind: "text", seq: entry.seq - 1, at: Date.now(), admiralDelegationId: id, turnId, text } as CommodoreTranscriptEntry] : [];
+      logs.set(id, [...(logs.get(id) ?? []), ...said, entry]);
       const commodoreId = host.store.getDelegation(id)!.commodoreId;
       events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId, entry });
     },
@@ -339,11 +341,9 @@ describe("Admiral operation planning", () => {
 });
 
 describe("Admiral operation waves", () => {
-  const launch = async (bay: Harbor) => {
+  const launch = async (bay: Harbor, ships = [ship("gull", "One"), ship("gull", "Uno"), ship("tern", "Two", 2), ship("heron", "Three", 3)]) => {
     await bay.settle();
-    await bay.say("Three waves", () => {
-      bay.host.runtime.revisePlan({ name: "Tide", edits: [ship("gull", "One"), ship("gull", "Uno"), ship("tern", "Two", 2), ship("heron", "Three", 3)] });
-    }, true);
+    await bay.say("Three waves", () => { bay.host.runtime.revisePlan({ name: "Tide", edits: ships }); }, true);
     const plan = bay.state().planning!;
     return (await bay.post<{ taskId: string }>("planLaunch", { planId: plan.id, rev: plan.rev })).body.taskId;
   };
@@ -372,6 +372,94 @@ describe("Admiral operation waves", () => {
     await bay.restart(() => bay.report(two, "completed"));
     expect(bay.sent.map((row) => row.to)).toEqual(["gull", "gull", "tern", "heron"]);
     expect(bay.host.store.getTask(taskId)?.upcoming).toBeUndefined();
+  });
+
+  it("carries what earlier waves actually reported into the next orders, and says so when there is nothing", async () => {
+    const bay = harbor();
+    const taskId = await launch(bay, [ship("gull", "Find the cause"), ship("heron", "Check alerts"), ship("tern", "Write the notice", 2), ship("gull", "Post it", 3)]);
+    const analysis = `The session store ran out of connections. See /Users/me/report.md. ${"detail ".repeat(3_000)}`;
+    bay.report(byGoal(bay, "Find the cause").id, "completed", { summary: "Cause found", text: analysis });
+    bay.report(byGoal(bay, "Check alerts").id, "failed");
+    expect((await bay.post("advance", { taskId })).status).toBe(200);
+    const notice = last(bay.sent).text;
+    expect(notice.startsWith("Write the notice")).toBe(true);
+    expect(notice).toContain("[Gull · Find the cause] completed\nCause found");
+    expect(notice).toContain("The session store ran out of connections. See /Users/me/report.md.");
+    expect(notice).toContain("cut here for length");
+    expect(notice).toContain("[Heron · Check alerts] failed — build broke\nNo result was reported.");
+    expect(notice.length).toBeLessThan(13_000);
+    // 원장과 화면의 요약에는 위임 글만 남는다.
+    const { id, request } = byGoal(bay, "Write the notice");
+    expect(request).not.toContain("session store");
+    expect(bay.host.store.transcriptRead().entries.findLast((entry) => entry.kind === "delegation" && entry.delegationId === id)).toMatchObject({ summary: request.slice(0, 200) });
+
+    // 저절로 떠나는 진과, 그대로 다시 맡기는 배에도 그때의 보고가 실린다.
+    bay.report(id, "completed", { summary: "Three sentences" });
+    expect(last(bay.sent)).toMatchObject({ to: "gull", text: expect.stringContaining("[Tern · Write the notice] completed\nThree sentences") });
+    const post = last(bay.sent).id;
+    bay.report(post, "failed");
+    await bay.say("Try that again", () => { bay.delegate({ delegations: [{ retryOf: post }] }); });
+    expect(bay.sent).toHaveLength(5);
+    expect(last(bay.sent).text).toContain("[Tern · Write the notice] completed\nThree sentences");
+  });
+
+  it("sends a waiting ship once when the person asks for it in words while the first wave is unfinished", async () => {
+    const bay = harbor();
+    const ships = [ship("gull", "Find the cause"), ship("tern", "Write the notice", 2)];
+    // 모델이 글을 바꿔 새 위임처럼 맡겨도 그 배의 일이다. 내용이 바뀌었으니 승인을 받는다.
+    const first = await launch(bay, ships);
+    const lead = byGoal(bay, "Find the cause").id;
+    bay.report(lead, "blocked", { summary: "Which day?" });
+    await bay.say("That is enough, send the next wave", async (prompt) => {
+      expect(prompt).toContain('"shipId":"s2","to":"Tern"');
+      expect(await bay.tool("admiral_delegate", { operation: { id: first }, delegations: [{ commodoreId: "tern", request: "Please draft a short notice" }] }))
+        .toMatchObject({ isError: false, structuredContent: { status: "awaiting_approval", ships: [{ shipId: "s2" }] } });
+    });
+    // 고친 요청이 승인을 기다리는 동안 앞 진이 끝나도 옛 편성으로 먼저 떠나지 않는다.
+    bay.report(lead, "completed");
+    expect(bay.sent).toHaveLength(1);
+    expect((await bay.post("approval", { id: bay.state().approvals![0]!.id, approve: true })).status).toBe(200);
+    expect(bay.host.store.getTask(first)?.upcoming).toBeUndefined();
+    await bay.restart();
+    expect(bay.sent.map((row) => row.to)).toEqual(["gull", "tern"]);
+    bay.report(last(bay.sent).id, "completed");
+    expect(bay.host.store.getTask(first)?.status).toBe("completed");
+
+    // 편성 그대로면 승인 없이 떠나고, 앞 진은 답을 기다리는 채로 남는다.
+    const second = await launch(bay, ships);
+    const waiting = last(bay.sent).id;
+    bay.report(waiting, "blocked", { summary: "Which day?" });
+    await bay.say("Good enough, send the next one", async () => {
+      expect(await bay.tool("admiral_manage_operation", { action: "advance" })).toMatchObject({ isError: false, structuredContent: { operationId: second, ships: [{ shipId: "s2" }] } });
+      expect(await bay.tool("admiral_manage_operation", { action: "advance" })).toMatchObject({ isError: true, structuredContent: { error: "no_waiting_wave" } });
+      expect(await bay.tool("admiral_delegate", { operation: { id: second }, delegations: [{ shipId: "s2" }] })).toMatchObject({ isError: true, structuredContent: { error: "ship_not_waiting" } });
+    });
+    expect(bay.state().approvals).toEqual([]);
+    expect(last(bay.sent).text).toContain("waiting for an answer — Which day?");
+    expect(bay.host.store.getDelegation(waiting)).toMatchObject({ status: "waiting_input", needsAttention: true });
+    bay.report(waiting, "completed");
+    expect(bay.sent.map((row) => row.to)).toEqual(["gull", "tern", "gull", "tern"]);
+  });
+
+  it("lets one ship leave early and keeps the rest of its wave, later waves and unrelated work in order", async () => {
+    const bay = harbor();
+    const taskId = await launch(bay, [ship("gull", "One"), ship("tern", "Two", 2), ship("heron", "Dos", 2), ship("gull", "Three", 3)]);
+    const other = { ...task, title: "Unrelated" };
+    await bay.say("Send Tern now, and have Heron look at something else", async () => {
+      expect(await bay.tool("admiral_delegate", { delegations: [{ shipId: "s2" }] })).toMatchObject({ isError: false, structuredContent: { delegations: [{ commodoreId: "tern" }] } });
+      // 다른 작전으로 맡기면 기다리는 배의 일인지 밝히게 한다. 다른 일이라고 하면 배는 그대로 기다린다.
+      expect(await bay.tool("admiral_delegate", { operation: other, delegations: [{ commodoreId: "heron", request: "Something else" }] }))
+        .toMatchObject({ isError: true, structuredContent: { error: "ship_waiting", waiting: [{ operationId: taskId, shipId: "s3" }] } });
+      expect(bay.delegate({ task: other, delegations: [{ commodoreId: "heron", request: "Something else", separate: true }] })).toMatchObject({ status: "awaiting_approval" });
+    });
+    expect(bay.host.store.getTask(taskId)?.upcoming?.map((row) => row.goal)).toEqual(["Dos", "Three"]);
+    // 먼저 떠난 같은 진의 배를 기다리지 않고, 3진은 2진 둘을 모두 기다린다.
+    bay.report(byGoal(bay, "One").id, "completed");
+    expect(bay.sent.map((row) => row.to)).toEqual(["gull", "tern", "heron"]);
+    bay.report(byGoal(bay, "Dos").id, "completed");
+    expect(bay.sent).toHaveLength(3);
+    bay.report(byGoal(bay, "Two").id, "completed");
+    expect(bay.sent.map((row) => row.to)).toEqual(["gull", "tern", "heron", "gull"]);
   });
 
   it("finishes a launch interrupted between the ledger and delivery without sending anything twice", async () => {
