@@ -314,6 +314,9 @@ export function formatAdmiralAttentionReason(
     case "objective_archived": return t("admiral.rail.objectiveArchived");
     case "commodore_turn_failed":
     case "turn_failed": return t("admiral.rail.turnFailed");
+    case "admiral_turn_failed": return ct("commodore.errorCode.turn_failed");
+    case "authentication-required":
+    case "authentication_required": return ct("commodore.errorCode.agent_signed_out");
     case "commodore_undelivered": return t("admiral.rail.undelivered");
     case "failed": return t("admiral.status.failed");
     case "stopped": return ct("commodore.status.stopped");

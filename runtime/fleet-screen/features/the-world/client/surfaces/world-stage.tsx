@@ -727,11 +727,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     readApprovalsOpen,
     readApprovalsClosed,
   );
-  const [approvalCardManualCollapsed, setApprovalCardManualCollapsed] = useState(true);
+  const [approvalCardManualCollapsed, setApprovalCardManualCollapsed] = useState(
+    () => questBoardData.pendingApprovalsCount > 0,
+  );
   const [approvalCardAutoCollapsed, setApprovalCardAutoCollapsed] = useState(false);
   const prevMinimapModeRef = useRef(store.minimapMode);
   const prevOverviewModeRef = useRef(store.overviewMode);
-  const prevPendingApprovalsCountRef = useRef(0);
+  const prevFloatingApprovalItemsCountRef = useRef(0);
   const approvalCardCollapsed = approvalCardManualCollapsed || approvalCardAutoCollapsed;
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
@@ -2846,12 +2848,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [approachActorAndArrive]);
 
   const handleFocusActorFromChatLog = useCallback((actorId: string) => {
+    if (actorId === WORLD_ADMIRAL_ACTOR_ID && admiralLive.enabled) {
+      closeAllWorldModals();
+      setPondViewOpen(false);
+      setControlsGuideOpen(false);
+      deps.closeApprovals?.();
+      openAdmiralCommandRoom();
+      return;
+    }
     approachActorAndArrive(actorId, {
       openMode: "chat",
       greet: "emote",
       impactSound: "select",
     });
-  }, [approachActorAndArrive]);
+  }, [admiralLive.enabled, approachActorAndArrive, deps]);
 
   const handleFocusNextUrgentActor = useCallback(() => {
     const tNow = getWorldT(deps.commodore.language());
@@ -3205,27 +3215,31 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     return total;
   }, [memoryCommodoreIds, worldMemoryByCommodore]);
 
+  const admiralOpenAsksCount = admiralLive.enabled ? admiralLive.openAsks.length : 0;
+  const floatingApprovalItemsCount = questBoardData.pendingApprovalsCount + admiralOpenAsksCount;
+
   useEffect(() => {
-    if (questBoardData.pendingApprovalsCount === 0 && (approvalCardManualCollapsed || approvalCardAutoCollapsed)) {
+    if (floatingApprovalItemsCount === 0 && (approvalCardManualCollapsed || approvalCardAutoCollapsed)) {
       setApprovalCardManualCollapsed(false);
       setApprovalCardAutoCollapsed(false);
     }
-  }, [approvalCardAutoCollapsed, approvalCardManualCollapsed, questBoardData.pendingApprovalsCount]);
+  }, [approvalCardAutoCollapsed, approvalCardManualCollapsed, floatingApprovalItemsCount]);
 
-  // U2: 확장 전술 지도(M)를 펼치면 플로팅 승인 카드를 자동 일시 접힘하고, 콤팩트/접힘으로 돌아갈 때 수동 접힘이 아니면 복원한다.
+  // U2·B3: 확장 전술 지도(M)·별빛 비행(F)에 들어가면 플로팅 승인·제독 위임 질문 카드를 자동 일시 접힘하고,
+  // 콤팩트/접힘·착지로 돌아갈 때 수동 접힘이 아니면 복원한다.
   useEffect(() => {
     const prevMode = prevMinimapModeRef.current;
     const prevOverview = prevOverviewModeRef.current;
-    const prevCount = prevPendingApprovalsCountRef.current;
+    const prevCount = prevFloatingApprovalItemsCountRef.current;
     prevMinimapModeRef.current = store.minimapMode;
     prevOverviewModeRef.current = store.overviewMode;
-    prevPendingApprovalsCountRef.current = questBoardData.pendingApprovalsCount;
+    prevFloatingApprovalItemsCountRef.current = floatingApprovalItemsCount;
     const expandedNow = store.minimapMode === "expanded";
     const expandedBefore = prevMode === "expanded";
     const flyingNow = store.overviewMode;
     const flyingBefore = prevOverview;
     if (
-      questBoardData.pendingApprovalsCount > 0
+      floatingApprovalItemsCount > 0
       && (
         (expandedNow && (!expandedBefore || prevCount === 0))
         || (flyingNow && (!flyingBefore || prevCount === 0))
@@ -3235,7 +3249,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     } else if (!expandedNow && !flyingNow && (expandedBefore || flyingBefore)) {
       setApprovalCardAutoCollapsed(false);
     }
-  }, [questBoardData.pendingApprovalsCount, store.minimapMode, store.overviewMode]);
+  }, [floatingApprovalItemsCount, store.minimapMode, store.overviewMode]);
 
   const handleCollapseApprovalCard = useCallback(() => {
     setApprovalCardManualCollapsed(true);
@@ -6919,7 +6933,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 </div>
               );
             })() : null}
-          {recapItems.length > 0 && questBoardData.pendingApprovals.length === 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && panelMode === null && !approvalsOpen && !roundtableMeetingOpen && selectedDistrict === null ? (
+          {recapItems.length > 0 && floatingApprovalItemsCount === 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && panelMode === null && !approvalsOpen && !roundtableMeetingOpen && selectedDistrict === null ? (
             <WorldRecapCard
               items={recapItems}
               locale={locale}

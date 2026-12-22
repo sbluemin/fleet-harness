@@ -404,6 +404,7 @@ export const WorldSpeechSync = memo(function WorldSpeechSync({
         && !entry.streaming
         && entry.kind === "speech"
         && entry.actorRole === "commodore"
+        && entry.actorId !== WORLD_ADMIRAL_ACTOR_ID
         && entry.text.trim().length > 0
         && isExplicitMailboxReport(entry.text)
       ) {
@@ -1718,7 +1719,22 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
         } else {
           const opt = pendingByRecipient.get(WORLD_ADMIRAL_ACTOR_ID);
           if (opt) failedIds.add(opt.id);
-          failed.push(`${admiralLabel} (${result.error ?? "unknown"})`);
+          const errorText = deps.formatErrorReason?.(result.error) ?? result.error ?? "unknown";
+          failed.push(`${admiralLabel} (${errorText})`);
+          optimisticSeqRef.current += 1;
+          onAddOptimistic([{
+            id: `optimistic-admiral-error-${Date.now()}-${optimisticSeqRef.current}`,
+            channel: "chat",
+            kind: "system-error",
+            actorId: WORLD_ADMIRAL_ACTOR_ID,
+            actorName: admiralLabel,
+            actorRole: "commodore",
+            actorTone: "amber",
+            badge: locale === "en" ? "Send Failed" : "전송 실패",
+            text: errorText,
+            failed: true,
+            at: Date.now(),
+          }]);
         }
       }
       for (const recipient of recipients) {
@@ -2640,13 +2656,15 @@ export const WorldChatLog = memo(function WorldChatLog({
     if (optimisticEntries.length === 0) return;
     const now = Date.now();
     const isMatched = (opt: WorldChatFeedEntry) =>
-      now - opt.at > 45_000 ||
-      feed.some(
-        (entry) =>
-          entry.kind === "player" &&
-          entry.text.trim() === opt.text.trim() &&
-          (entry.targetName ?? "") === (opt.targetName ?? "") &&
-          entry.at >= opt.at - 5_000,
+      opt.kind === "player" && (
+        now - opt.at > 45_000 ||
+        feed.some(
+          (entry) =>
+            entry.kind === "player" &&
+            entry.text.trim() === opt.text.trim() &&
+            (entry.targetName ?? "") === (opt.targetName ?? "") &&
+            entry.at >= opt.at - 5_000,
+        )
       );
     if (optimisticEntries.some(isMatched)) {
       setOptimisticEntries((prev) => prev.filter((opt) => !isMatched(opt)));
@@ -2671,7 +2689,15 @@ export const WorldChatLog = memo(function WorldChatLog({
 
   const activeFilters = prefs.filters[channel];
   const filtered = useMemo(
-    () => mergedFeed.filter((entry) => activeFilters[classifyFilterKey(entry)]),
+    () => mergedFeed.filter((entry) => {
+      const key = classifyFilterKey(entry);
+      if (activeFilters[key]) return true;
+      // 제독 채팅 턴 오류·중지는 별도 시스템 탭으로 숨기지 않고 대화 탭(일반·대화)에서도 같은 채팅 흐름에 표시한다.
+      if (entry.channel === "chat" && (entry.kind === "system-error" || entry.kind === "system-info")) {
+        return activeFilters.commodoreSpeech;
+      }
+      return false;
+    }),
     [activeFilters, mergedFeed],
   );
   const normalizedSearch = searchOpen ? searchQuery.trim().toLowerCase() : "";

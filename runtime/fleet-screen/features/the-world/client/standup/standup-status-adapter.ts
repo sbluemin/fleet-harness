@@ -479,10 +479,8 @@ export function buildStandupEntries(params: {
     // 개별 안건 카드(승인·질문·검토)가 이미 표시하는 내용은 중복하지 않고 오류·정체 등 독립 막힘만 유지
     let blocker: string | null = null;
     if (view?.run.phase === "error" || view?.run.phase === "retrying" || view?.run.failedMessage) {
-      blocker =
-        trimNonEmpty(view.run.reason)
-        ?? trimNonEmpty(view.run.failedMessage?.code)
-        ?? statusLabel;
+      const rawCode = trimNonEmpty(view.run.reason) ?? trimNonEmpty(view.run.failedMessage?.code);
+      blocker = (rawCode ? trimNonEmpty(deps.formatErrorReason?.(rawCode) ?? rawCode) : null) ?? statusLabel;
     } else if (statusInfo.status === "error") {
       blocker = statusLabel;
     } else if (stalledIds.length > 0) {

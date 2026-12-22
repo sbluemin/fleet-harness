@@ -242,6 +242,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         focusAdmiralDelegatedAsk: bridge.focusAdmiralDelegatedAskInWorld,
         acknowledgeAdmiral: bridge.acknowledgeAdmiralInWorld,
         openAdmiralInConsole: bridge.openAdmiralInConsole,
+        formatErrorReason: bridge.formatWorldErrorReason,
       };
     },
   });
