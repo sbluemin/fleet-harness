@@ -24,6 +24,7 @@ import {
   decideAdmiralApproval,
   dismissAdmiralPlanStage,
   editAdmiralPlan,
+  enterAdmiralPlanning,
   hasVisibleAdmiralTranscript,
   installAdmiralState,
   isAdmiralRailVisible,
@@ -33,7 +34,6 @@ import {
   readAdmiralSnapshot,
   readAdmiralStyle,
   recallAdmiralOperation,
-  reopenAdmiralPlanStage,
   sendAdmiralMessage,
   setAdmiralCommandMode,
   setAdmiralRailOpen,
@@ -1113,6 +1113,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       updatedAt: 1000,
     };
     let launchConflict = true;
+    let commandFails = true;
 
     const { emit } = setupHarness(async (path, init) => {
       const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
@@ -1121,6 +1122,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
         return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
       }
       if (path === "/admiral/command") {
+        if (body.mode === "ask" && commandFails) return Response.json({ error: "admiral_stopping" }, { status: 503 });
         return Response.json(makeState({ command: body.mode as "ask" | "full" }));
       }
       if (path === "/admiral/message") {
@@ -1143,6 +1145,13 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(await setAdmiralCommandMode("full")).toBe(true);
     expect(readAdmiralSnapshot().state?.command).toBe("full");
 
+    // Choosing planning turns full command off; if that fails, planning is not entered while authority is still full
+    expect(await enterAdmiralPlanning()).toBe(false);
+    expect(readAdmiralSnapshot()).toMatchObject({ composing: "chat", error: "admiral_stopping", state: { command: "full" } });
+    commandFails = false;
+    expect(await enterAdmiralPlanning()).toBe(true);
+    expect(readAdmiralSnapshot()).toMatchObject({ composing: "plan", state: { command: "ask" } });
+
     // 2. Sending a planning message sends plan: true and marks fresh entry
     expect(await sendAdmiralMessage("결제 열어 줘", "ko", { plan: true })).toBe(true);
     const msgCall = calls.find((c) => c.path === "/admiral/message");
@@ -1160,7 +1169,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     dismissAdmiralPlanStage();
     expect(readAdmiralSnapshot().planStageDismissedId).toBe("plan-1");
     expect(readAdmiralSnapshot().state?.planning?.id).toBe("plan-1");
-    reopenAdmiralPlanStage();
+    expect(await enterAdmiralPlanning()).toBe(true);
     expect(readAdmiralSnapshot().planStageDismissedId).toBeNull();
     expect(readAdmiralSnapshot().planEntryMode).toBe("resume");
 

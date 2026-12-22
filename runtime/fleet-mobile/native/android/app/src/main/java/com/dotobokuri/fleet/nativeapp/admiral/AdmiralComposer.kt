@@ -98,8 +98,9 @@ internal fun AdmiralComposer(
   }
 
   val uiMode = when {
-    inPlanStage || store.composingPlan -> "plan"
+    inPlanStage -> "plan"
     state.fullCommand -> "full"
+    store.composingPlan -> "plan"
     else -> "ask"
   }
   val sendAsPlan = inPlanStage || store.composingPlan
@@ -162,7 +163,7 @@ internal fun AdmiralComposer(
           enabled = store.pending == null,
           choose = { nextMode ->
             when (nextMode) {
-              "plan" -> store.enterPlanCompose()
+              "plan" -> store.enterPlanning()
               "full" -> confirmFull = true
               else -> {
                 store.exitPlanCompose()

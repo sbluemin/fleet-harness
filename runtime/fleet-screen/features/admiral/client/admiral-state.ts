@@ -304,7 +304,12 @@ function emit(): void {
 }
 
 function update(patch: Partial<AdmiralClientSnapshot>): void {
+  const previous = snapshot.state;
   snapshot = { ...snapshot, ...patch };
+  // 입안을 고른 사이 다른 기기가 전권 위임을 켜면 나중에 고른 쪽을 따른다.
+  if (snapshot.composing === "plan" && previous && previous.command !== "full" && snapshot.state?.command === "full") {
+    snapshot = { ...snapshot, composing: "chat" };
+  }
   emit();
 }
 
@@ -1386,14 +1391,26 @@ export function dismissAdmiralPlanStage(): void {
   });
 }
 
-/** 대화 화면에서 입안 중인 무대를 다시 연다. */
-export function reopenAdmiralPlanStage(): void {
+/**
+ * 작전 입안을 고른다. 입안 중이면 그 무대를 다시 연다.
+ * 전권 위임은 여기서 꺼지고, 입안이 끝나도 저절로 다시 켜지지 않는다. 끄지 못하면 전권 위임에 그대로 머문다.
+ */
+export async function enterAdmiralPlanning(): Promise<boolean> {
+  update({ composing: "plan" });
+  const state = snapshot.state ?? await loadAdmiralState();
+  const allowed = state !== null && (state.command !== "full" || await setAdmiralCommandMode("ask"));
+  // 기다리는 사이 다른 모드를 골랐으면 그 선택을 따른다.
+  if (snapshot.composing !== "plan") return false;
+  if (!allowed) {
+    update({ composing: "chat" });
+    return false;
+  }
   update({
     planStageDismissedId: null,
     planEntryMode: "resume",
-    composing: "plan",
     focusComposerNonce: snapshot.focusComposerNonce + 1,
   });
+  return true;
 }
 
 export function clearAdmiralPlanStageError(): void {
@@ -1632,11 +1649,7 @@ export function openAdmiralConversation(options?: { readonly focusComposer?: boo
 
 /** 콘솔 본 창에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드와 컴패니언도 이 길로 온다. */
 export function openAdmiralPlanning(): boolean {
-  update({
-    composing: "plan",
-    planStageDismissedId: null,
-    planEntryMode: "resume",
-  });
+  void enterAdmiralPlanning();
   return openAdmiralConversation({ focusComposer: true });
 }
 

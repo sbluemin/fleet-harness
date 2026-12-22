@@ -73,6 +73,7 @@ import {
   decideAdmiralApproval,
   dismissAdmiralPlanStage,
   editAdmiralPlan,
+  enterAdmiralPlanning,
   fillAdmiralComposerDraft,
   focusAdmiralAsk,
   focusAdmiralComposer,
@@ -84,7 +85,6 @@ import {
   loadOlderAdmiralTranscript,
   openAdmiralDelegationInRail,
   recallAdmiralOperation,
-  reopenAdmiralPlanStage,
   sendAdmiralMessage,
   setAdmiralCommandMode,
   setAdmiralComposing,
@@ -897,10 +897,11 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const isStageDismissed = serverPlan !== null && snap.planStageDismissedId === serverPlan.id;
   const activePlan = canOpenInlineStage ? (launchingPlan ?? (!isStageDismissed ? serverPlan : null)) : null;
 
+  // 입력창과 상단, 배경이 모두 이 값을 본다. 전권 위임이 켜져 있는 동안에는 입안을 골랐어도 전권 위임으로 보인다.
   const uiMode: "ask" | "full" | "plan" = useMemo(() => {
-    if (canOpenInlineStage && (activePlan !== null || snap.composing === "plan")) return "plan";
+    if (activePlan !== null) return "plan";
     if (state?.command === "full") return "full";
-    return "ask";
+    return canOpenInlineStage && snap.composing === "plan" ? "plan" : "ask";
   }, [activePlan, canOpenInlineStage, snap.composing, state?.command]);
 
   const handleSelectMode = useCallback((nextMode: "ask" | "full" | "plan") => {
@@ -909,12 +910,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
         nav.openPlanning();
         return;
       }
-      if (serverPlan) {
-        reopenAdmiralPlanStage();
-      } else {
-        setAdmiralComposing("plan");
-        inputRef.current?.focus({ preventScroll: true });
-      }
+      void enterAdmiralPlanning();
+      if (!serverPlan) inputRef.current?.focus({ preventScroll: true });
       return;
     }
     setAdmiralComposing("chat");
@@ -1447,6 +1444,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
                   tabIndex={checked ? 0 : -1}
                   className="admiral-composer-mode-btn"
                   data-mode={modeKey}
+                  data-label={label}
                   data-testid={`admiral-mode-${modeKey}`}
                   onClick={() => handleSelectMode(modeKey)}
                 >
@@ -1464,7 +1462,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     </footer>
   );
 
-  const fullCommandBackdrop = canOpenInlineStage && state?.command === "full" && !activePlan;
+  const fullCommandBackdrop = canOpenInlineStage && uiMode === "full";
   const stageOverlayNode = activePlan ? (
     <Suspense fallback={null}>
       <LazyAdmiralStage
@@ -1541,7 +1539,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
             type="button"
             className="admiral-plan-resume-link"
             data-testid="admiral-plan-resume-btn"
-            onClick={() => reopenAdmiralPlanStage()}
+            onClick={() => void enterAdmiralPlanning()}
           >
             <span>{t("admiral.plan.resumeBanner")}</span>
             {serverPlan.name ? <strong className="admiral-plan-resume-name">〈{serverPlan.name}〉</strong> : null}
@@ -1565,7 +1563,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     </div>
   ) : null;
 
-  const fullCommandBanner = activePlan === null && state?.command === "full" ? (
+  const fullCommandBanner = uiMode === "full" ? (
     <div className="admiral-full-command-bar" data-testid="admiral-full-command-bar">
       <div className="admiral-full-command-lead">
         <AdmiralFullCommandSeal language={language} />
