@@ -865,8 +865,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const focus = visual || needsFocus(entry);
     if (entry.sleeping) {
       entry.sleeping = false;
-      contents.setBackgroundThrottling(false);
+      // 뷰를 먼저 보이게 한 뒤 제한을 푼다. Windows 에서 숨은 뷰의 제한을 먼저 풀면 다시 보여도 페이지 자리가 어둡게 남는다.
       entry.view.setVisible(true);
+      contents.setBackgroundThrottling(false);
       if (!focus) contents.invalidate();
     }
     if (!focus || entry.focusEmulated || entry.repaint) return;
