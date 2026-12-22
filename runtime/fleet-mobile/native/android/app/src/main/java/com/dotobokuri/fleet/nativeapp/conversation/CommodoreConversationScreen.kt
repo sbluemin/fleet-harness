@@ -304,6 +304,8 @@ fun CommodoreConversationScreen(
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
   onOpenPeerObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
   consultations: List<ConversationConsultation> = emptyList(),
+  onApproveCriteria: (suspend (objectiveId: String) -> Unit)? = null,
+  onCompleteObjective: (suspend (objectiveId: String) -> Unit)? = null,
 ) {
   if (!session.isValid || consoleId != session.activeConsoleId) return
   val scope = ConversationScopeKey(consoleId, session.accountKey, commodoreId)
@@ -313,6 +315,7 @@ fun CommodoreConversationScreen(
       scope, session, modifier, commodoreName, isActive, tone, onOpenObjective, ownerRequest,
       canOpenObjective, resolveObjective, canOpenCommodore, onOpenCommodore,
       commodores, activeObjectives, avatarLooks, onOpenPeerObjective, consultations,
+      onApproveCriteria, onCompleteObjective,
     )
   }
 }
@@ -336,6 +339,8 @@ private fun CommodoreConversationBody(
   avatarLooks: Map<String, AvatarLook>,
   onOpenPeerObjective: ((commodoreId: String, objectiveId: String) -> Unit)?,
   consultations: List<ConversationConsultation>,
+  onApproveCriteria: (suspend (objectiveId: String) -> Unit)?,
+  onCompleteObjective: (suspend (objectiveId: String) -> Unit)?,
 ) {
   val readOnly = session.accessGrade != "full"
   val chatFileLinks = LocalChatFileLinks.current
@@ -391,10 +396,8 @@ private fun CommodoreConversationBody(
   }
 
   val attention = LocalAttentionUiBridge.current
-  val ownerQuestions = remember(attention?.questions, scopeKey.commodoreId, attention?.focusedAskId) {
-    attention?.questions
-      ?.filter { it.selection.request.ownerId == scopeKey.commodoreId }
-      .orEmpty()
+  val hasOwnerDecisions = remember(attention?.rows, scopeKey.commodoreId) {
+    attention?.rows?.any { it.ownerId == scopeKey.commodoreId } == true
   }
 
   val controller = remember {
@@ -512,17 +515,6 @@ private fun CommodoreConversationBody(
     }
   }
 
-  // Direct asks are a one-shot focus request. Preserve the ordinary draft and history owner.
-  LaunchedEffect(attention?.focusedAskId, showHistory, anchorRestored, ownerQuestions) {
-    val requested = attention?.focusedAskId ?: return@LaunchedEffect
-    if (!showHistory || uiState.isRemoved || uiState.isInitialLoading || uiState.loadError != null ||
-      (!anchorRestored && totalTimelineItems != 0)) return@LaunchedEffect
-    val index = ownerQuestions.indexOfFirst { it.selection.request.id == requested }
-    if (index < 0 || !session.isValid || !resumed) return@LaunchedEffect
-    listState.scrollToItem(totalTimelineItems + index + if (uiState.hasMore) 1 else 0)
-    attention.clearFocusedAsk()
-  }
-
   LaunchedEffect(baseTimeline) {
     val (anchorKey, offsetPx) = pendingPrependAnchor ?: return@LaunchedEffect
     val idx = baseTimeline.indexOfFirst { it.anchorKey == anchorKey }
@@ -627,6 +619,7 @@ private fun CommodoreConversationBody(
 
   // Composer @ / / deck data (lazily loaded only when a deck opens).
   var deckVisible by remember { mutableStateOf(false) }
+  var decisionExpanded by remember { mutableStateOf(false) }
   var deckMode by remember { mutableStateOf<String?>(null) }
   var triggerAtNonce by remember { mutableStateOf(0L) }
   var moreMenuOpen by remember { mutableStateOf(false) }
@@ -732,7 +725,7 @@ private fun CommodoreConversationBody(
             }
           }
         }
-        totalTimelineItems == 0 && ownerQuestions.isEmpty() -> {
+        totalTimelineItems == 0 && !hasOwnerDecisions -> {
           Box(
             Modifier.fillMaxSize().padding(top = chromeTop, bottom = dockHeight).padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center,
@@ -974,37 +967,12 @@ private fun CommodoreConversationBody(
                 )
               }
             }
-            if (ownerQuestions.isNotEmpty() && !uiState.isRemoved && session.isValid && attention != null) {
-              items(
-                items = ownerQuestions,
-                key = { entry ->
-                  "ask:${entry.selection.scope.sessionKey}:${entry.selection.request.id}:${entry.selection.revision}"
-                },
-                contentType = { "attention_question" },
-              ) { entry ->
-                AttentionQuestionCard(
-                  selection = entry.selection,
-                  onDecide = { selection, decision ->
-                    attention.submitDecision(selection, decision)
-                    if (attention.focusedAskId == selection.request.id) {
-                      attention.clearFocusedAsk()
-                    }
-                  },
-                  status = entry.status,
-                  readOnly = attention.readOnly,
-                  errorMessage = entry.errorMessage,
-                  objectiveTitle = entry.objectiveTitle,
-                  clock = attention.clock,
-                  modifier = Modifier.padding(top = 6.dp),
-                )
-              }
-            }
           }
         }
       }
 
       androidx.compose.animation.AnimatedVisibility(
-        visible = !deckVisible && !isNearBottom && totalTimelineItems > 0,
+        visible = !deckVisible && !decisionExpanded && !isNearBottom && totalTimelineItems > 0,
         enter = fadeIn(tween(if (reducedMotion) REDUCED_FADE_MS else 160)),
         exit = fadeOut(tween(if (reducedMotion) REDUCED_FADE_MS else 140)),
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = dockHeight + 10.dp),
@@ -1187,6 +1155,19 @@ private fun CommodoreConversationBody(
             },
           )
         }
+      }
+
+      if (showHistory && !uiState.isRemoved && session.isValid && attention != null) {
+        CommodoreDecisionDock(
+          scopeKey = scopeKey,
+          attention = attention,
+          activeObjectives = activeObjectives,
+          isKorean = strings.isKo,
+          onOpenObjective = onOpenObjective?.takeIf { session.isValid },
+          onApproveCriteria = onApproveCriteria?.takeIf { !readOnly && session.isValid },
+          onCompleteObjective = onCompleteObjective?.takeIf { !readOnly && session.isValid },
+          onExpandedChanged = { decisionExpanded = it },
+        )
       }
 
       if (showHistory && uiState.canCompose && uiState.quotes.isNotEmpty()) {

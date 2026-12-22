@@ -1142,6 +1142,22 @@ private fun ConnectedHome(
                     )
                   }
                 }.orEmpty(),
+              onApproveCriteria = if (state.isReadOnly || sharedBoardController == null) null else ({ objectiveId ->
+                if (verified(commodoreId)) {
+                  sharedBoardController.approveAllCriterionProposals(
+                    session = session,
+                    target = ObjectiveSelectionKey(commodoreId, objectiveId),
+                  )
+                }
+              }),
+              onCompleteObjective = if (state.isReadOnly || sharedBoardController == null) null else ({ objectiveId ->
+                if (verified(commodoreId)) {
+                  sharedBoardController.completeObjective(
+                    session = session,
+                    target = ObjectiveSelectionKey(commodoreId, objectiveId),
+                  )
+                }
+              }),
             )
           }
         },
