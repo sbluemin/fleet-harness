@@ -1442,6 +1442,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
                   role="radio"
                   aria-checked={checked}
                   tabIndex={checked ? 0 : -1}
+                  disabled={snap.commandPending}
                   className="admiral-composer-mode-btn"
                   data-mode={modeKey}
                   data-label={label}

@@ -142,6 +142,8 @@ export interface AdmiralClientSnapshot {
   readonly focusComposerNonce: number;
   /** 입력창이 쓰는 자리. `plan`이면 작전 입안을 여는 첫 말이거나 입안 무대의 말이다. */
   readonly composing: "chat" | "plan";
+  /** 명령 방식을 바꾸는 요청이 도는 중이다. 뒤에 고른 방식이 앞 요청의 응답에 묻히지 않게 그동안 고르지 못한다. */
+  readonly commandPending: boolean;
   /** 입안 중 무대를 잠시 접고 대화로 나갔을 때 그 입안 ID. 서버 입안은 유지된다. */
   readonly planStageDismissedId: string | null;
   /** 무대 입장 연출 방식 — 첫 입안은 밀물·등장 연출(`fresh`), 복귀·새로 고침은 즉시(`resume`). */
@@ -186,6 +188,7 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   requestedAsk: null,
   focusComposerNonce: 0,
   composing: "chat",
+  commandPending: false,
   planStageDismissedId: null,
   planEntryMode: "resume",
   planWaitingSince: null,
@@ -1278,9 +1281,12 @@ async function mutateAdmiral<T>(
 }
 
 export async function setAdmiralCommandMode(mode: AdmiralCommandMode): Promise<boolean> {
+  update({ commandPending: true });
   const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.command, { mode });
-  if (res.ok) update({ state: res.data, error: null });
-  else if (res.error !== ADMIRAL_CONNECTION_CHANGED && res.error !== "admiral_disabled") update({ error: res.error });
+  if (res.ok) update({ state: res.data, error: null, commandPending: false });
+  else if (res.error !== ADMIRAL_CONNECTION_CHANGED) {
+    update({ commandPending: false, ...(res.error === "admiral_disabled" ? {} : { error: res.error }) });
+  }
   return res.ok;
 }
 
