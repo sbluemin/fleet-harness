@@ -10,10 +10,13 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 |---|---|
 | First run, one Theater, several owners | `empty`, `basic`, `multi` (3 × 2) |
 | Boards vs real activity | `objectives` creates two boards without member launches. `activity` commences the first; `details` adds criteria, results and files. |
-| Unread work or a taskforce | `inbox` includes a question, proposed criteria, review and follow-up. `taskforce` makes two Commodores without Theaters. |
+| Your turn · Criteria approval (내 차례 · 기준 승인) or unread work | [`inbox`](../scripts/seed/inbox.mjs) includes proposed criteria, a question, review and follow-up. On **Inbox criteria**, select **Your turn** in Flow or **Go to action** in Objective details to see **Approve**. |
+| A taskforce | `taskforce` makes two Commodores without Theaters. |
 | Admiral task, delegation and pending question | [`admiral --offline`](#restore-an-admiral-question) links a Commodore, an OpenUI card and one unanswered ask. |
 | Related goals on Commodore and taskforce replies | `replies --offline` restores both JSONL histories and two pending goals on the speaker's board. No count overrides or live turns. For one in-progress card see the [offline variant](#show-a-commenced-objective-offline). |
 | Restored group conversations | `ledger` sends synthetic turns to the fake children and Console records them in Fleet journals. Replay isn't a live model session. |
+
+Proposing criteria alone leaves the decision with the Commodore. **Your turn** also requires an open handoff to the person (`hand_to_person` with target `criteria`).
 
 `--commodores`, `--theaters`, `--objectives` vary counts where supported; ledger and taskforce have fixed shapes. For a different roster or custom goals see [custom taskforces](#custom-taskforces) or [offline boards](#customize-an-offline-seed). The fake directory argument points at controls; it doesn't select the running host's executable. For tours use [seed-onboarding](../scripts/seed-onboarding.mts) on the running slot.
 

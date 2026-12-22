@@ -16,8 +16,8 @@ Otherwise observe the automatic review from `chatgpt-codex-connector[bot]` (some
 
 | Signal | What it tells you |
 |---|---|
-| Eyes or running summary | Started, not finished. A setup message isn't a review. |
-| Completed summary or submitted review | Match the reviewed SHA or `commit_id` to the pushed head. `codex-pull-request-review-summary` can be edited in place; inspect `updated_at`. Inline anchors can move. |
+| Eyes or running summary | Started only. Read the JSON in the summary body's `codex-review-state:v1` HTML comment. `code_review.status` can be `running` even with a matching SHA. A setup message isn't a review. |
+| Completed summary or submitted review | Match `code_review.commit_sha` (status `completed`) or the submitted review's `commit_id` to the pushed head. Check `code_review.has_unresolved_findings` separately. `codex-pull-request-review-summary` can be edited in place, so inspect `updated_at`. Inline anchors can move. |
 | Fresh bot +1 after the push | Completion signal, not a reviewed SHA. An old reaction doesn't cover a new push. |
 | Usage limit or timeout | Record `codex_usage_limit`, `codex_activation_timeout` (no start) or `codex_review_timeout` (started). A limit doesn't cancel a separately running pass. Check the uncovered diff locally, all of it if the SHA is unknown. |
 
