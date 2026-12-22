@@ -32,8 +32,8 @@ import {
   useCompanionApprovals,
   useCompanionDirectAsks,
   useCompanionReviews,
-  type CompanionCardFocus,
   type CompanionChatEvents,
+  type CompanionNoticeFocus,
 } from "./companion-notice-cards.js";
 import "../../../../features/admiral/client/admiral.css";
 
@@ -107,8 +107,11 @@ function CompanionAdmiralStageContent({
   const { answered, ...approvals } = useCompanionApprovals(server, events);
   const directAsks = useCompanionDirectAsks();
   const reviews = useCompanionReviews();
-  const [cardFocus, setCardFocus] = useState<CompanionCardFocus | null>(null);
-  const showCard = useCallback((id: string | null) => setCardFocus((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 })), []);
+  const launches = snap.state?.approvals ?? [];
+  const [noticeFocus, setNoticeFocus] = useState<CompanionNoticeFocus | null>(null);
+  const unfold = useCallback((section: CompanionNoticeFocus["section"], id: string) => {
+    setNoticeFocus((current) => ({ section, id, nonce: (current?.nonce ?? 0) + 1 }));
+  }, []);
 
   /** 고른 소식을 보여 줬으면 true. 아직 받지 못했거나 그사이 끝났으면 false. */
   const show = ({ kind, id }: CompanionChatNotice): boolean => {
@@ -119,24 +122,20 @@ function CompanionAdmiralStageContent({
       if (delegated) focusAdmiralAsk(delegated.delegation.id, askId);
       else if (direct) focusAdmiralAsk(directAskDelegationId(direct.commodoreId), askId);
       if (!delegated && !direct) return false;
-      showCard(null);
+      unfold("ask", askId);
       return true;
     }
     if (kind === "approval") {
       if (approvals.items.some((item) => item.id === id)) {
-        showCard(id);
+        unfold("cards", id);
         return true;
       }
-      const launch = document.querySelector<HTMLElement>(`[data-testid="admiral-approval-card-${CSS.escape(id)}"]`);
-      if (!launch) return false;
-      showCard(null);
-      launch.tabIndex = -1;
-      launch.scrollIntoView?.({ block: "nearest" });
-      launch.focus({ preventScroll: true });
+      if (!launches.some((item) => item.id === id)) return false;
+      unfold("launch", id);
       return true;
     }
     if (reviews.items.some((item) => item.id === id)) {
-      showCard(id);
+      unfold("cards", id);
       return true;
     }
     if (!branches?.some((item) => item.id === id)) return false;
@@ -157,7 +156,7 @@ function CompanionAdmiralStageContent({
       return () => clearTimeout(timer);
     }
     // 다른 곳에서 끝난 소식이다. 남은 것이 있으면 그다음 것을 보여 준다.
-    const approval = approvals.items[0]?.id ?? snap.state?.approvals?.[0]?.id;
+    const approval = approvals.items[0]?.id ?? launches[0]?.id;
     const ask = collectAdmiralAskItems(branches)[0]?.ask.id ?? directAsks.items[0]?.ask.id;
     const review = reviews.items[0]?.id;
     if (approval) show({ kind: "approval", id: approval });
@@ -247,8 +246,9 @@ function CompanionAdmiralStageContent({
                   <CompanionNoticeCards
                     approvals={approvals.items}
                     onApprovalAnswered={answered}
+                    launches={launches.length}
                     reviews={reviews.items}
-                    focus={cardFocus}
+                    focus={noticeFocus}
                     language={language}
                     openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
                   />

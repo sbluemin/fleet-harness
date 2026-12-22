@@ -240,12 +240,16 @@
 }
 
 .companion-notice-cards {
+  --companion-notice-face: color-mix(in oklch, var(--text-primary) 3.5%, var(--canvas-abyss));
   flex: 0 1 auto;
   display: flex;
   flex-direction: column;
-  /* 아래 입력창·질문·맡기기가 먼저다. 그 자리가 커지면 카드 목록이 줄고, 접은 줄은 늘 남는다. */
+  /* 아래 입력창이 먼저다. 접은 줄은 늘 남고, 넓은 창에서는 대화도 함께 보인다. */
   min-height: calc(var(--conversation-overlay-top, 0px) + 28px);
-  max-height: min(calc(var(--conversation-overlay-top, 0px) + 46%), calc(100% - var(--companion-dock-height, 0px) - 28px));
+  max-height: min(
+    calc(var(--conversation-overlay-top, 0px) + max(46%, 360px)),
+    calc(100% - var(--companion-dock-height, 0px) - 28px)
+  );
   padding: var(--conversation-overlay-top, 0px) 20px var(--space-1);
   box-sizing: border-box;
 }
@@ -256,19 +260,17 @@
   height: auto;
 }
 
-/* 접은 줄이 차지한 만큼 질문 카드를 줄여, 기본 크기에서도 입력창이 잘리지 않는다. */
-.companion-notice-cards ~ .admiral-conversation-shell .commodore-decision-card:has(.group-card-questions) {
-  max-height: max(96px, calc(var(--decision-cap, 40vh) - 28px));
-}
+/* 카드·맡기기·질문 중 고른 하나만 편다. 질문은 답하는 자리가 스스로 접는다. */
+.companion-notice-cards:not([data-open="launch"]) ~ .admiral-conversation-shell .admiral-approval-deck { display: none; }
 
-/* 낮은 창에서는 카드와 맡기기를 함께 펴 둘 자리가 없다. 카드를 접으면 맡기기가 나온다. */
-@media (max-height: 560px) {
-  .companion-notice-cards:not([data-folded]) ~ .admiral-conversation-shell .admiral-approval-deck { display: none; }
+.companion-notice-cards-heads {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .companion-notice-cards-head {
-  flex: none;
-  align-self: center;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -279,12 +281,13 @@
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
-.companion-notice-cards-head:hover { background: var(--wash-hover); color: var(--text-primary); }
+.companion-notice-cards-head:is(:hover, [aria-expanded="true"]) { color: var(--text-primary); }
+.companion-notice-cards-head:hover { background: var(--wash-hover); }
 .companion-notice-cards-head:focus-visible { outline: none; box-shadow: var(--focus-face); }
-.companion-notice-cards-count { font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
 
 .companion-notice-cards-list {
   min-height: 0;
@@ -304,8 +307,32 @@
 }
 
 .companion-notice-cards-list > :focus { box-shadow: inset 0 0 0 1px var(--warn); }
+.companion-notice-cards-list .approval-card { background: var(--companion-notice-face); }
+
+/* 내용이 길면 내용만 흐르고 답하는 단추는 보이는 자리에 남는다. */
+.companion-notice-cards-list :is(.approval-actions, .group-card-foot) {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-block: var(--space-1);
+  background: var(--companion-notice-face);
+}
+
+.companion-notice-cards-list .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
+.companion-notice-cards-list .group-card-route { flex: 1 1 140px; }
 
 .companion-review-hold { display: grid; gap: var(--space-1); }
+.companion-review-hold .commodore-person-inbox-proposal > :is(p, del) { margin: 0; }
+
+/* 맡길 일이 길거나 많아도 승인 단추와 입력창은 남는다. */
+.companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-deck {
+  max-height: calc(100vh - 306px);
+  overflow-y: auto;
+}
+.companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-items {
+  max-height: max(56px, calc(100vh - 420px));
+  overflow-y: auto;
+}
 
 .companion-review-open {
   display: flex;
@@ -315,6 +342,33 @@
   margin: 0;
   color: var(--text-tertiary);
   font-size: var(--t-xs);
+}
+
+/* 질문을 고르면 선택지가 바로 보이게 대화 몫까지 쓴다. 뺀 값은 제독 이름, 접은 줄, 입력창의 키다. */
+.companion-chat-shell .commodore-decision-card:has(.group-card-questions) {
+  max-height: max(var(--decision-cap, 40vh), calc(100vh - 306px));
+}
+
+@media (max-height: 560px) {
+  .companion-admiral.conversation-column.has-avatar-header { --conversation-avatar-overlay-top: 86px; }
+  .companion-notice-cards { max-height: calc(100% - var(--companion-dock-height, 0px)); }
+  .companion-chat-shell .commodore-decision-card:has(.group-card-questions) {
+    max-height: max(96px, calc(100vh - 252px));
+  }
+
+  /* 낮은 창에서는 고를 것과 단추를 먼저 보이고, 덧붙인 말은 뒤로 미룬다. */
+  .companion-review-hold > .approval-lead { order: 1; }
+  .companion-notice-cards-list .group-card-route,
+  .companion-chat-shell .commodore-decision-card-head,
+  .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-titles p { display: none; }
+  .companion-notice-cards-list .approval-card { gap: 4px; padding: 6px 12px; }
+  .companion-notice-cards-list :is(.commodore-person-inbox-detail, .objectives-handed-followup) { gap: 4px; padding: 0; }
+  .companion-notice-cards-list :is(.approval-btn, .group-card-send) { min-height: 0; padding: 3px 10px; font-size: var(--t-xs); }
+  .companion-notice-cards-list :is(.approval-actions, .group-card-foot) { padding-block: 2px; }
+  /* 제안마다 단추가 있으면 돌려주기보다 그 단추가 먼저다. */
+  .companion-notice-cards-list .commodore-person-inbox-detail:has(.commodore-person-inbox-acts) .group-card-foot { position: static; }
+  .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-deck { max-height: calc(100vh - 252px); }
+  .companion-notice-cards ~ .admiral-conversation-shell .admiral-approval-items { max-height: max(56px, calc(100vh - 340px)); }
 }
 
 @media (forced-colors: active) {

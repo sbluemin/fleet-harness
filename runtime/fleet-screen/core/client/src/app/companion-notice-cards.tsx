@@ -145,60 +145,72 @@ export function useCompanionReviews(): Loaded<Objective> {
 }
 
 const TEXT = {
-  ko: { title: "확인할 일", fold: "접기", unfold: "펼치기", review: "검토 대기", from: (name: string) => `사령관 ${name}`, reason: "넘긴 이유", open: "콘솔에서 자세히", openHint: "콘솔이 열리면 컴패니언은 닫혀요." },
-  en: { title: "Waiting for you", fold: "Collapse", unfold: "Expand", review: "Review", from: (name: string) => `Commodore ${name}`, reason: "Why it's yours", open: "See details in Console", openHint: "Opening Console closes the companion." },
+  ko: { title: "확인할 일", approval: "승인", launch: "맡기기", review: "검토", waiting: "검토 대기", from: (name: string) => `사령관 ${name}`, reason: "넘긴 이유", open: "콘솔에서 자세히", openHint: "콘솔이 열리면 컴패니언은 닫혀요." },
+  en: { title: "Waiting for you", approval: "Approval", launch: "Hand-off", review: "Review", waiting: "Review", from: (name: string) => `Commodore ${name}`, reason: "Why it's yours", open: "See details in Console", openHint: "Opening Console closes the companion." },
 } as const;
 
-export interface CompanionCardFocus {
-  /** 승인 요청 id나 목표 id. null이면 아래쪽 질문·맡기기를 보도록 카드를 접는다. */
-  readonly id: string | null;
+/** 한 번에 하나만 편다. 나머지는 종류와 건수가 적힌 한 줄로 접힌다. */
+type NoticeSection = "cards" | "launch" | "ask";
+
+export interface CompanionNoticeFocus {
+  readonly section: NoticeSection;
+  /** 승인 요청이나 목표, 맡기기의 id. 질문은 답하는 자리가 스스로 찾아간다. */
+  readonly id: string;
   readonly nonce: number;
 }
 
-/** 펼친 질문 카드. 카드 목록과 함께 펴 두면 둘 다 읽을 수 없다. */
 const openQuestion = (root: HTMLElement | null): HTMLElement | null =>
   root?.parentElement?.querySelector<HTMLElement>('[data-testid="admiral-decision-toggle"][aria-expanded="true"]') ?? null;
 
-/** 제독 이름과 대화 사이의 승인·검토 카드. 자리를 따로 가져 서로 가리지 않는다. */
-export function CompanionNoticeCards({ approvals, onApprovalAnswered, reviews, focus, language, openObjective }: {
+/**
+ * 제독 이름과 대화 사이의 승인·검토 카드. 자리를 따로 가져 서로 가리지 않는다.
+ * 맡기기와 질문은 입력창 위의 제자리에 서고, 여기서는 무엇을 펼지만 정한다.
+ */
+export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, reviews, focus, language, openObjective }: {
   readonly approvals: readonly ApprovalItem[];
   readonly onApprovalAnswered: (id: string) => void;
+  readonly launches: number;
   readonly reviews: readonly Objective[];
-  readonly focus: CompanionCardFocus | null;
+  readonly focus: CompanionNoticeFocus | null;
   readonly language: AdmiralLanguage;
   readonly openObjective: (objective: Objective) => void;
 }) {
   const text = TEXT[language === "ko" ? "ko" : "en"];
   const rows = useCommodoreList();
-  const [folded, setFolded] = useState(false);
+  /** undefined면 아직 고르지 않아 급한 것부터 펴고, null이면 모두 접는다. */
+  const [chosen, setChosen] = useState<NoticeSection | null | undefined>(undefined);
   const rootRef = useRef<HTMLElement | null>(null);
-  const unfold = (): void => {
-    openQuestion(rootRef.current)?.click();
-    setFolded(false);
-  };
-  const listRef = useRef<HTMLDivElement | null>(null);
   const applied = useRef(0);
-  const count = approvals.length + reviews.length;
+  const cards = approvals.length + reviews.length;
+  const has = { cards: cards > 0, launch: launches > 0, ask: true };
+  const open = chosen !== undefined && (chosen === null || has[chosen]) ? chosen : has.cards ? "cards" : has.launch ? "launch" : null;
+
+  const choose = (next: NoticeSection | null): void => {
+    if (next !== "ask") openQuestion(rootRef.current)?.click();
+    setChosen(next);
+  };
 
   useEffect(() => {
     if (!focus || focus.nonce === applied.current) return;
-    if (focus.id === null) {
+    if (chosen !== focus.section || (focus.section !== "ask" && openQuestion(rootRef.current))) {
+      choose(focus.section);
+      return;
+    }
+    if (focus.section === "ask") {
       applied.current = focus.nonce;
-      setFolded(true);
       return;
     }
-    if (folded || openQuestion(rootRef.current)) {
-      unfold();
-      return;
-    }
-    const card = [...listRef.current?.children ?? []].find((node) => (node as HTMLElement).dataset.noticeId === focus.id);
-    if (!(card instanceof HTMLElement)) return;
+    const target = focus.section === "launch"
+      ? rootRef.current?.parentElement?.querySelector<HTMLElement>(`[data-testid="admiral-approval-card-${CSS.escape(focus.id)}"]`)
+      : [...rootRef.current?.querySelectorAll<HTMLElement>("[data-notice-id]") ?? []].find((node) => node.dataset.noticeId === focus.id);
+    if (!target) return;
     applied.current = focus.nonce;
-    card.scrollIntoView?.({ block: "nearest" });
-    card.focus({ preventScroll: true });
-  }, [focus, folded]);
+    target.tabIndex = -1;
+    target.scrollIntoView?.({ block: focus.section === "launch" ? "nearest" : "start" });
+    target.focus({ preventScroll: true });
+  });
 
-  const shown = count > 0;
+  const shown = has.cards || has.launch;
   // 셸이 재는 독 높이는 독이 아래로 밀리면 작아진다. 카드가 비켜 줄 몫은 독 자체의 키다.
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -206,27 +218,35 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, reviews, f
     if (!shown || !root || !dock || typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(() => {
       root.style.setProperty("--companion-dock-height", `${dock.offsetHeight}px`);
-      if (openQuestion(root)) setFolded(true);
+      if (openQuestion(root)) setChosen("ask");
     });
     observer.observe(dock);
     return () => observer.disconnect();
   }, [shown]);
 
   if (!shown) return null;
+  const toggle = (section: "cards" | "launch", label: string) => (
+    <button
+      type="button"
+      className="companion-notice-cards-head"
+      aria-expanded={open === section}
+      onClick={() => choose(open === section ? null : section)}
+    >
+      <span>{label}</span>
+      <ChevronGlyph direction={open === section ? "up" : "down"} />
+    </button>
+  );
+  const counts = [
+    ...(approvals.length > 0 ? [`${text.approval} ${approvals.length}`] : []),
+    ...(reviews.length > 0 ? [`${text.review} ${reviews.length}`] : []),
+  ].join(" · ");
   return (
-    <section ref={rootRef} className="companion-notice-cards" aria-label={text.title} data-folded={folded ? "" : undefined}>
-      <button
-        type="button"
-        className="companion-notice-cards-head"
-        aria-expanded={!folded}
-        aria-label={`${text.title} ${count} — ${folded ? text.unfold : text.fold}`}
-        onClick={() => { if (folded) unfold(); else setFolded(true); }}
-      >
-        <span>{text.title}</span>
-        <span className="companion-notice-cards-count">{count}</span>
-        <ChevronGlyph direction={folded ? "down" : "up"} />
-      </button>
-      <div ref={listRef} className="companion-notice-cards-list" hidden={folded}>
+    <section ref={rootRef} className="companion-notice-cards" aria-label={text.title} data-open={open ?? undefined}>
+      <div className="companion-notice-cards-heads">
+        {has.cards ? toggle("cards", counts) : null}
+        {has.launch ? toggle("launch", `${text.launch} ${launches}`) : null}
+      </div>
+      <div className="companion-notice-cards-list" hidden={open !== "cards"}>
         {approvals.map((item) => (
           <div key={item.id} data-notice-id={item.id} tabIndex={-1}>
             <ApprovalCard item={item} onAnswered={() => onApprovalAnswered(item.id)} />
@@ -241,7 +261,7 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, reviews, f
                 glyph="!"
                 title={objective.title}
                 from={text.from(row?.alias || row?.label || objective.commodoreId.slice(0, 8))}
-                life={<span className="approval-card-life">{text.review}</span>}
+                life={<span className="approval-card-life">{text.waiting}</span>}
               >
                 {livePersonHolds(objective).map((hold) => (
                   <div key={hold.target} className="companion-review-hold">
