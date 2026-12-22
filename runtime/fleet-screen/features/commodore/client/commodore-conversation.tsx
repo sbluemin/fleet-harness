@@ -35,7 +35,7 @@ import { openCommanderConversation } from "../../workspace/client/commander-tab/
 import { useCommandBoardAsk } from "../../workspace/client/command-board/command-board-store.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useTheaterInboxState } from "../../workspace/client/theater-inbox/store.js";
-import { readCommodoreList, readCommodoreSidebarLayout, setZoneCommodore, subscribeCommodoreList, useCommodoreSidebarLayout, useZoneCommodore } from "./commodore-list.js";
+import { readCommodoreSidebarLayout, setZoneCommodore, subscribeCommodoreList, useZoneCommodore } from "./commodore-list.js";
 import { commodoreSectionName } from "./sidebar-sections.js";
 import {
   COMMODORE_SURFACE_ID,
@@ -605,16 +605,10 @@ export function CommodoreConversationBody({
 export function buildCommodoreAvatarHeaderConfig(
   commodoreId: string,
   language: "en" | "ko",
-  displayLabel?: string | null,
 ): ConversationAvatarHeaderConfig {
   const t = getT(language);
   const { view } = readCommodore(commodoreId);
-  const hasAuthoritative = Boolean(
-    view?.state.alias
-    || readCommodoreList().find((row) => row.commodoreId === commodoreId)?.alias,
-  );
-  const resolved = commodoreName(commodoreId, t);
-  const label = hasAuthoritative ? resolved : (displayLabel ?? resolved);
+  const label = commodoreName(commodoreId, t);
   const section = commodoreSectionName(readCommodoreSidebarLayout(), commodoreId);
   return {
     context: commodoreContextSession(commodoreId, label, view?.run?.context, t),
@@ -629,22 +623,9 @@ export function buildCommodoreAvatarHeaderConfig(
   };
 }
 
-/** 콘솔 `commodoreConversationSurface.avatarHeader`와 같은 저장소 구독으로 중앙 아바타 헤더 구성을 읽는다. */
-export function useCommodoreAvatarHeaderConfig(
-  commodoreId: string,
-  language: "en" | "ko",
-  displayLabel?: string | null,
-): { readonly config: ConversationAvatarHeaderConfig; readonly title: string } {
-  useCommodore(commodoreId);
-  useObjectiveTheater(commodoreId);
-  useCommodoreSidebarLayout();
-  const config = buildCommodoreAvatarHeaderConfig(commodoreId, language, displayLabel);
-  return { config, title: config.lead?.label ?? commodoreName(commodoreId, getT(language)) };
-}
-
 /* ── 상단 pill 프로필 팝오버 하단 — 설명 미리보기와 신경망 바로가기 ─────── */
 
-export function CommodoreProfileFooter({ commodoreId, language, onClose }: { readonly commodoreId: string; readonly language: "en" | "ko"; readonly onClose: () => void }) {
+function CommodoreProfileFooter({ commodoreId, language, onClose }: { readonly commodoreId: string; readonly language: "en" | "ko"; readonly onClose: () => void }) {
   const t = getT(language);
   const { view } = useCommodore(commodoreId);
   const memory = useCommodoreMemory(commodoreId);
