@@ -1855,8 +1855,9 @@ export function AdmiralStage({
                   ))}
                 </div>
               ) : null}
+              {/* 화자를 바꾸면 앞 화자의 스크롤 위치를 이어받지 않고 처음부터 보인다. */}
               {activeNarrowKey === "star" ? (
-                <article className="admiral-stage-say admiral-stage-say--narrow">
+                <article key={activeNarrowKey} className="admiral-stage-say admiral-stage-say--narrow">
                   <h2>{stageText(language, "admiralName")}</h2>
                   <div className="admiral-stage-say-body">
                     {errorMessage ? (
@@ -1901,6 +1902,7 @@ export function AdmiralStage({
                 if (!b || !crew) return null;
                 return (
                   <article
+                    key={activeNarrowKey}
                     className="admiral-stage-say admiral-stage-say--narrow"
                     style={{ "--admiral-stage-who": toneToCssVar(crew.tone) } as CSSProperties}
                   >
