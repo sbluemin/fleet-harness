@@ -1,7 +1,7 @@
 import { createSettingsDocumentApi } from "../../../../features/settings/client/document-api.js";
 import { createObjectivesClient, objectivesCommodoreBoard } from "../../../../features/objectives/client/index.js";
 import { createCommodoreClient } from "../../../../features/commodore/client/index.js";
-import { createAdmiralClient } from "../../../../features/admiral/client/index.js";
+import { ADMIRAL_SURFACE_ID, createAdmiralClient } from "../../../../features/admiral/client/index.js";
 import { consoleExecution, installConsoleExecution } from "./execution.js";
 import { useMemo } from "react";
 import type { ExpandedSurfaceDescriptor } from "../../../../features/workspace/shared/expanded-surface.js";
@@ -32,11 +32,12 @@ import { createTheWorldClient } from "../../../../features/the-world/client/inde
 import { onWorldExitToConsole, unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
 import {
   clearCommandBoardWorldReturn,
+  isCommandBoardOpen,
   restoreCommandBoardFromWorld,
   suspendCommandBoardForWorld,
 } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+import { closeStageView, getActiveStageViewId } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
 import {
@@ -89,11 +90,22 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
     subscribeObjectiveRecords: subscribe,
     getViewedCommodoreId,
     getActiveObjectiveId: () => getState().activeObjectiveId,
+    getViewedObjectiveId: () => {
+      const surface = getConversationSurface();
+      if (surface !== null) {
+        return typeof surface.params.objectiveId === "string" ? surface.params.objectiveId : null;
+      }
+      return getState().activeObjectiveId;
+    },
     getActiveTaskforceId: () => {
       const surface = getConversationSurface();
       return surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof surface.params.taskforceId === "string"
         ? surface.params.taskforceId
         : null;
+    },
+    isAdmiralSelectedInConsole: () => {
+      const surface = getConversationSurface();
+      return !isCommandBoardOpen() && getActiveStageViewId() === null && surface?.surfaceId === ADMIRAL_SURFACE_ID;
     },
     // 더 월드는 GPU를 적극 쓰는 3D 모드이므로 콘솔의 '가벼운 모션(lightMotion)' 절전 설정 영향을 받지 않는다.
     // 대신 OS 접근성 설정(prefers-reduced-motion)만 반영해 카메라 공전·추격·워프 등 모든 소비자에서 접근성을 일관 보존한다.
@@ -202,6 +214,8 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         openCreateTaskforce: bridge.openCreateTaskforce,
         syncSelectedCommodoreInConsole: bridge.syncSelectedCommodoreInConsole,
         syncSelectedTaskforceInConsole: bridge.syncSelectedTaskforceInConsole,
+        syncSelectedAdmiralInConsole: bridge.syncSelectedAdmiralInConsole,
+        syncSelectedObjectiveInWorld: bridge.syncSelectedObjectiveInWorld,
         useWorldCommandBoardCounts: bridge.useWorldCommandBoardCounts,
         openCommandBoardInConsole: bridge.openCommandBoardInConsole,
         openObjectiveDetailInConsole: bridge.openObjectiveDetailInConsole,

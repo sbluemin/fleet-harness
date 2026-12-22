@@ -2681,6 +2681,19 @@ export function syncSelectedTaskforceInConsole(taskforceId: string): void {
   openTaskforce(taskforceId, { focusComposer: false });
 }
 
+export function syncSelectedAdmiralInConsole(): void {
+  clearCommandBoardWorldReturn();
+  closeCommandBoard();
+  closeStageView();
+  openAdmiralConversation({ focusComposer: false });
+}
+
+export function syncSelectedObjectiveInWorld(commodoreId: string, objectiveId: string): void {
+  if (!objectiveId) return;
+  if (commodoreId) setZoneCommodore(commodoreId);
+  openCommanderConversation(commodoreId, objectiveId);
+}
+
 export function syncSelectedObjectiveInConsole(commodoreId: string | null, objectiveId: string): void {
   if (!objectiveId) return;
   const existing = findAnyObjective(objectiveId) ?? findFinishedObjective(objectiveId);

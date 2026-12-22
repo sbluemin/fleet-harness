@@ -20,6 +20,7 @@ import {
   reportWorldEntryProgress,
   requestSidebarFocusCommodore,
   requestSidebarFocusObjective,
+  requestSidebarOpenAdmiral,
   requestSidebarOpenTaskforce,
   resolveWorldForegroundContext,
   subscribeWorldStore,
@@ -278,6 +279,7 @@ export interface TheWorldClient {
   readonly enterObjectiveQuest: (commodoreId: string, objectiveId: string) => void;
   readonly openTaskforce: (taskforceId: string) => void;
   readonly enterTaskforceRoundtable: (taskforceId: string) => void;
+  readonly openAdmiral: () => void;
   readonly toggleShortcut: () => boolean;
 }
 
@@ -505,6 +507,11 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     requestSidebarOpenTaskforce(taskforceId);
   }
 
+  function openAdmiral(): void {
+    if (!isActive()) return;
+    requestSidebarOpenAdmiral();
+  }
+
   function enterTaskforceRoundtable(taskforceId: string): void {
     if (!deps.isEnabled() || !taskforceId) return;
     if (!isActive()) {
@@ -550,6 +557,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     enterObjectiveQuest,
     openTaskforce,
     enterTaskforceRoundtable,
+    openAdmiral,
     toggleShortcut,
   };
 }

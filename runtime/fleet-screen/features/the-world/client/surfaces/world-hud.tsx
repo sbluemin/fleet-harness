@@ -31,6 +31,7 @@ import {
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   applyAmbiancePreset,
+  closeActorInteraction,
   closeAllHudPopovers,
   cycleGraphicsQuality,
   hasOpenWorldModal,
@@ -678,9 +679,11 @@ export const WorldHud = memo(function WorldHud({
               const admiralOpen = store.selectedActorId === WORLD_ADMIRAL_ACTOR_ID && store.interactionMode !== "closed";
               const admiralStarState = admiralLive.starState;
               const admiralAsks = admiralLive.openAsksCount;
-              const admiralAria = admiralAsks > 0
-                ? t("theWorld.admiral.hudAriaWithAsks", { count: admiralAsks })
-                : t("theWorld.admiral.hudAria");
+              const admiralAria = admiralOpen
+                ? t("theWorld.admiral.hudCloseAria")
+                : admiralAsks > 0
+                  ? t("theWorld.admiral.hudAriaWithAsks", { count: admiralAsks })
+                  : t("theWorld.admiral.hudAria");
               return (
                 <button
                   type="button"
@@ -693,9 +696,13 @@ export const WorldHud = memo(function WorldHud({
                   title={admiralAria}
                   onClick={(e) => {
                     blurIfPointerClick(e);
-                    if (!admiralOpen && !guardDrawerDraftBeforeSwitch()) return;
+                    if (!guardDrawerDraftBeforeSwitch()) return;
                     closeAllPopovers();
                     playDistrictSelect();
+                    if (admiralOpen) {
+                      closeActorInteraction();
+                      return;
+                    }
                     if (onOpenAdmiralCommandRoom) onOpenAdmiralCommandRoom();
                     else openAdmiralCommandRoom();
                   }}

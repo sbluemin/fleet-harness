@@ -60,7 +60,7 @@ import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/
 import { COMPACT_STATUS_CHIP_KEY } from "../../../../../features/objectives/client/objective-status-chip.js";
 import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/client/sidebar/side-bar-row-style.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
-import { closeCommandBoard, openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
+import { clearCommandBoardWorldReturn, closeCommandBoard, openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
 import { closeStageView } from "../../../../../features/workspace/client/conversation/stage-view-store.js";
 import { AdmiralAvatar, openAdmiralConversation, useAdmiralExperimentEnabled } from "../../../../../features/admiral/client/index.js";
 import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
@@ -560,6 +560,19 @@ export function ObjectiveSearch({
       openTaskforce(taskforceId, { focusComposer: false });
       if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
     },
+    openAdmiralInConsole: () => {
+      closeCommandBoard();
+      closeStageView();
+      openAdmiralConversation({ focusComposer: true });
+      if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
+    },
+    syncAdmiralInWorld: () => {
+      clearCommandBoardWorldReturn();
+      closeCommandBoard();
+      closeStageView();
+      openAdmiralConversation({ focusComposer: false });
+      if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
+    },
     closeStageView: () => {},
   });
 
@@ -752,12 +765,7 @@ export function ObjectiveSearch({
 
   const selectAdmiral = () => {
     previousFocusRef.current = null;
-    contextNav.openConsoleSurface(() => {
-      closeCommandBoard();
-      closeStageView();
-      openAdmiralConversation({ focusComposer: true });
-      if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
-    });
+    contextNav.openAdmiral();
     closeObjectiveSearch();
   };
 
