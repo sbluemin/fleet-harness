@@ -4,6 +4,7 @@ import { openCommandBoard } from "../../workspace/client/command-board/command-b
 import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
 import { ObjectiveStatusSection } from "./objective-status-section.js";
 import { prefersReducedMotion } from "./motion.js";
+import { movePanelTitle, PanelFadeSwitch, panelSheetTitle, usePanelListBody } from "./panel-fade.js";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
 import { useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
@@ -114,13 +115,6 @@ function isBrowserPanelMotion(): boolean {
   return typeof document !== "undefined" && document.documentElement.dataset.browserPanelMotion === "true";
 }
 
-function isStageMotionDisabled(): boolean {
-  if (prefersReducedMotion()) return true;
-  if (typeof document === "undefined") return false;
-  const motion = document.documentElement.dataset.stateMotion;
-  return motion === "stepped" || motion === "inactive";
-}
-
 function findObjectiveListRowFocusTarget(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
   if (!listEl) return null;
   for (const item of listEl.querySelectorAll<HTMLElement>("[data-objective-panel-item]")) {
@@ -129,6 +123,10 @@ function findObjectiveListRowFocusTarget(listEl: HTMLElement | null, objectiveId
     }
   }
   return null;
+}
+
+function objectiveListRowTitle(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
+  return findObjectiveListRowFocusTarget(listEl, objectiveId)?.querySelector<HTMLElement>(".side-bar-cluster-row-head") ?? null;
 }
 const GoalsTabGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
@@ -1022,37 +1020,13 @@ export function CommodoreObjectivePanel({
   }, [commodoreId, panelState.expandedObjectiveId]);
 
   const hasAnyRows = totalCount > 0;
-  // 닫힐 때만 이전 상세 DOM을 슬라이드가 끝날 때까지 보존한다. 다른 목표로 갈 때는 목록을 거치지 않는다.
-  const [leavingId, setLeavingId] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    if (expandedId || !visible || prefersReducedMotion()) {
-      setLeavingId(expandedId);
-      return;
-    }
-    const timer = window.setTimeout(() => setLeavingId(null), 350);
-    return () => window.clearTimeout(timer);
-  }, [expandedId, visible]);
-  const shownId = expandedId ?? leavingId;
-  // 상세 진입 슬라이드가 끝난 뒤에는 inert 목록 본문과 아바타 마운트를 내려 반복 렌더를 줄이고,
+  // 상세 진입 페이드가 끝난 뒤에는 inert 목록 본문과 아바타 마운트를 내려 반복 렌더를 줄이고,
   // 목록 복귀 시에는 같은 커밋에서 즉시 마운트해 최신 상태·스크롤·포커스를 복원한다.
   const detailOpen = expandedId !== null;
-  const [listOwner, setListOwner] = useState(detailOpen ? null : commodoreId);
-  const showList = !detailOpen || listOwner === commodoreId;
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const showList = usePanelListBody(commodoreId, detailOpen, listRef);
   const listScroll = useRef({ commodoreId, top: 0 });
-
-  useLayoutEffect(() => {
-    if (!detailOpen) {
-      setListOwner(commodoreId);
-      return;
-    }
-    if (!showList || !visible || isStageMotionDisabled()) {
-      setListOwner(null);
-      return;
-    }
-    const timer = window.setTimeout(() => setListOwner(null), 350);
-    return () => window.clearTimeout(timer);
-  }, [commodoreId, detailOpen, showList, visible]);
 
   // 마운트·사령관 전환 시 이미 펼쳐진 목표 상세를 복원할 때는 사령관 입력창 포커스를 빼앗지 않는다.
   // 같은 사령관 화면에서 패널이 보인 채 사용자가 목표 상세로 새로 진입할 때만 뒤로 버튼으로 초점을 옮긴다.
@@ -1082,10 +1056,12 @@ export function CommodoreObjectivePanel({
     if (expandedId) {
       if (lastRowRef.current !== expandedId) lastRowRef.current = null;
       if (list?.firstElementChild) listScroll.current.top = list.scrollTop;
+      if (lastRowRef.current) movePanelTitle(objectiveListRowTitle(list, expandedId), panelSheetTitle(stageRef.current, false));
       return;
     }
     if (list) list.scrollTop = listScroll.current.top;
     if (lastRowRef.current) {
+      movePanelTitle(panelSheetTitle(stageRef.current, true), objectiveListRowTitle(list, lastRowRef.current));
       findObjectiveListRowFocusTarget(list, lastRowRef.current)?.focus({ preventScroll: true });
       lastRowRef.current = null;
     }
@@ -1238,14 +1214,12 @@ export function CommodoreObjectivePanel({
               </div>
             ) : null}
           </div>
-          <div className="commodore-objective-panel-stage">
+          <div key={commodoreId} ref={stageRef} className="commodore-objective-panel-stage">
             <div
               ref={listRef}
-              className="commodore-objective-panel-list"
+              className="commodore-objective-panel-list panel-fade"
               inert={detailOpen}
-              onTransitionEnd={(event) => {
-                if (detailOpen && event.target === event.currentTarget && event.propertyName === "transform") setListOwner(null);
-              }}
+              data-hidden={detailOpen}
             >
               {showList ? (
                 <div className="commodore-objective-panel-list-content">
@@ -1299,13 +1273,13 @@ export function CommodoreObjectivePanel({
                 </div>
               ) : null}
             </div>
-            <div className="commodore-objective-panel-detail" inert={!detailOpen}>
-              {shownId ? <CommandBoardCardSheet
-                key={shownId}
-                objectiveId={shownId}
-                closing={!visible || !detailOpen}
+            <PanelFadeSwitch className="commodore-objective-panel-detail">
+              {expandedId ? <CommandBoardCardSheet
+                key={expandedId}
+                objectiveId={expandedId}
+                closing={!visible}
                 language={language}
-                timeline={split.byObjective.get(shownId)}
+                timeline={split.byObjective.get(expandedId)}
                 focusMissionId={panelState.detailFocus?.missionId}
                 section={panelState.detailFocus?.section}
                 decisionTarget={panelState.detailFocus?.decisionTarget}
@@ -1313,7 +1287,7 @@ export function CommodoreObjectivePanel({
                 autoFocusClose={detailAutoFocus.active || panelState.detailFocus?.autoFocus === true}
                 onClose={() => {
                   setExpandedObjective(commodoreId, null);
-                  if (consumeObjectiveDetailReturn(shownId)) {
+                  if (consumeObjectiveDetailReturn(expandedId)) {
                     lastRowRef.current = null;
                   }
                 }}
@@ -1321,9 +1295,9 @@ export function CommodoreObjectivePanel({
                   clearObjectiveDetailReturn();
                   if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
                 }}
-                onOpenObjective={() => handleOpenObjective(shownId)}
+                onOpenObjective={() => handleOpenObjective(expandedId)}
               /> : null}
-            </div>
+            </PanelFadeSwitch>
           </div>
         </>
       )}

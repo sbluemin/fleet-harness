@@ -564,22 +564,6 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   display: flex;
   flex-direction: column;
 }
-.commodore-objective-panel-detail {
-  transform: translateX(100%);
-  background: var(--surface-panel);
-}
-.commodore-objective-panel[data-panel-mode="detail"] .commodore-objective-panel-detail {
-  transform: translateX(0);
-}
-.commodore-objective-panel[data-panel-mode="detail"] .commodore-objective-panel-list {
-  transform: translateX(-32%);
-  opacity: 0;
-}
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .commodore-objective-panel-stage > * {
-    transition: transform 320ms cubic-bezier(.22, 1, .36, 1), opacity 240ms var(--ease-glide);
-  }
-}
 .commodore-objective-panel-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -741,8 +725,7 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
   .commodore-objective-panel-filter-chip,
   .commodore-objective-panel-active-filter-chip,
   .commodore-objective-panel-item,
-  .commodore-objective-panel-chevron,
-  .commodore-objective-panel-stage > * {
+  .commodore-objective-panel-chevron {
     animation: none;
     transition: none;
   }

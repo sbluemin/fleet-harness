@@ -620,7 +620,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(host.querySelector('[data-admiral-task-item="task-active"]')).toBeNull();
     act(() => { openAdmiralDelegationInRail("del-b", false); });
     act(() => { vi.advanceTimersByTime(32); });
-    const focusedTask = host.querySelector('[data-hidden="false"] [data-admiral-task-item="task-active"]');
+    const focusedTask = host.querySelector('.admiral-pane[data-hidden="false"] [data-admiral-task-item="task-active"]');
     expect(focusedTask?.querySelector('[data-testid="admiral-task-row"]')?.getAttribute("aria-expanded")).toBe("true");
     expect(focusedTask?.querySelector('[data-admiral-branch-commodore]')).not.toBeNull();
     act(() => { host.querySelector<HTMLButtonElement>(".admiral-all")!.click(); });
@@ -1370,7 +1370,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(rowBtn.textContent).toContain("앞 진 위임이 취소됨");
     act(() => { rowBtn.click(); });
 
-    const detail = host.querySelector('[data-hidden="false"] [data-admiral-task-item="task-held"]')!;
+    const detail = host.querySelector('.admiral-pane[data-hidden="false"] [data-admiral-task-item="task-held"]')!;
     expect(detail.textContent).toContain("작전 정보");
     expect(detail.textContent).toContain("다음 진 대기");
     expect(detail.textContent).toContain("물결");

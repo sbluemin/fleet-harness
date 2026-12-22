@@ -23,6 +23,7 @@ import { CommodoreReferenceInput, type CommodoreReferenceInputHandle, type Commo
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { ObjectiveStatusSection } from "../../../commodore/client/objective-status-section.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
+import { PanelFadeSwitch } from "../../../commodore/client/panel-fade.js";
 import { openCommodoreConversation, revealCommodoreTurn } from "../../../commodore/client/commodore-conversation.js";
 import { messageCommodore, type CommodoreMessageReceipt } from "../../../commodore/client/commodore-state.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -2559,57 +2560,59 @@ export function CommandBoardStage() {
         <div ref={desktopSheet.panelRef} onAnimationEnd={desktopSheet.handlePanelAnimationEnd} className="command-board-dock-track">
           <ColumnSplitDivider label={t("commandBoard.sheet.resize")} split={detailWidth} className="command-board-dock-divider" />
           <div className="command-board-dock-panel">
-            <CommandBoardCardSheet
-              closing={desktopSheet.closing}
-              key={desktopSheet.presented.card.id}
-              item={desktopSheet.presented.card}
-              decisionTarget={typeof cardTarget === "string" ? cardTarget : undefined}
-              conversationRequest={conversationRequest}
-              section={sheetSection}
-              focusNonce={sheetFocusNonce}
-              objectiveId={desktopSheet.presented.card.id}
-              language={language}
-              autoFocusClose={!conversationRequest}
-              onClose={() => {
-                setCommandBoardSelectedCardId(null);
-              }}
-              onOpenObjective={() => handleOpenObjectiveChat(desktopSheet.presented!.card.commodoreId, desktopSheet.presented!.card.id)}
-              onOpenCommodore={() => handleOpenCommodoreChat(desktopSheet.presented!.card.commodoreId)}
-              onSelectObjective={(nextId) => {
-                if (!itemMap.has(nextId)) return false;
-                setCardTarget(undefined);
-                setSheetSection(undefined);
-                setCommandBoardSelectedCardId(nextId);
-                return true;
-              }}
-              onDispatch={(value) => handleDispatchCard(desktopSheet.presented!.card, value)}
-              headerAction={(
-                <>
-                  {triageItemIdSet.has(desktopSheet.presented.card.id) ? (
-                    <button
-                      type="button"
-                      className="command-board-col-btn"
-                      onClick={() => openDecisionPacketFor(desktopSheet.presented!.card.id)}
-                    >
-                      {t("commandBoard.sheet.openPacket")}
-                    </button>
-                  ) : null}
-                  {dispatchFor(desktopSheet.presented.card)?.acceptedAt === null ? null : (
-                    <MoveStatusMenu
-                      from={desktopSheet.presented.card.column}
-                      open={sheetMoveMenuOpen}
-                      onOpenChange={setSheetMoveMenuOpen}
-                      onSelect={(to) => {
-                        setSheetMoveMenuOpen(false);
-                        setCommandBoardSelectedCardId(null);
-                        triggerMoveIntent(desktopSheet.presented!.card.id, to);
-                      }}
-                      variant="inspector"
-                    />
-                  )}
-                </>
-              )}
-            />
+            <PanelFadeSwitch>
+              <CommandBoardCardSheet
+                closing={desktopSheet.closing}
+                key={desktopSheet.presented.card.id}
+                item={desktopSheet.presented.card}
+                decisionTarget={typeof cardTarget === "string" ? cardTarget : undefined}
+                conversationRequest={conversationRequest}
+                section={sheetSection}
+                focusNonce={sheetFocusNonce}
+                objectiveId={desktopSheet.presented.card.id}
+                language={language}
+                autoFocusClose={!conversationRequest}
+                onClose={() => {
+                  setCommandBoardSelectedCardId(null);
+                }}
+                onOpenObjective={() => handleOpenObjectiveChat(desktopSheet.presented!.card.commodoreId, desktopSheet.presented!.card.id)}
+                onOpenCommodore={() => handleOpenCommodoreChat(desktopSheet.presented!.card.commodoreId)}
+                onSelectObjective={(nextId) => {
+                  if (!itemMap.has(nextId)) return false;
+                  setCardTarget(undefined);
+                  setSheetSection(undefined);
+                  setCommandBoardSelectedCardId(nextId);
+                  return true;
+                }}
+                onDispatch={(value) => handleDispatchCard(desktopSheet.presented!.card, value)}
+                headerAction={(
+                  <>
+                    {triageItemIdSet.has(desktopSheet.presented.card.id) ? (
+                      <button
+                        type="button"
+                        className="command-board-col-btn"
+                        onClick={() => openDecisionPacketFor(desktopSheet.presented!.card.id)}
+                      >
+                        {t("commandBoard.sheet.openPacket")}
+                      </button>
+                    ) : null}
+                    {dispatchFor(desktopSheet.presented.card)?.acceptedAt === null ? null : (
+                      <MoveStatusMenu
+                        from={desktopSheet.presented.card.column}
+                        open={sheetMoveMenuOpen}
+                        onOpenChange={setSheetMoveMenuOpen}
+                        onSelect={(to) => {
+                          setSheetMoveMenuOpen(false);
+                          setCommandBoardSelectedCardId(null);
+                          triggerMoveIntent(desktopSheet.presented!.card.id, to);
+                        }}
+                        variant="inspector"
+                      />
+                    )}
+                  </>
+                )}
+              />
+            </PanelFadeSwitch>
           </div>
         </div>
       </div>
