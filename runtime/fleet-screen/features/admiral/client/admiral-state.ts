@@ -130,6 +130,8 @@ export interface AdmiralClientSnapshot {
   readonly taskFoldOverrides: ReadonlyMap<string, boolean>;
   readonly requestedAsk: AdmiralAskFocusRequest | null;
   readonly focusComposerNonce: number;
+  /** 입력창이 쓰는 자리. `plan`이면 작전 입안을 여는 첫 말이거나 입안 무대의 말이다. */
+  readonly composing: "chat" | "plan";
   readonly pendingDraft: { readonly text: string; readonly nonce: number } | null;
 }
 
@@ -163,6 +165,7 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   taskFoldOverrides: new Map<string, boolean>(),
   requestedAsk: null,
   focusComposerNonce: 0,
+  composing: "chat",
   pendingDraft: null,
 });
 
@@ -1372,6 +1375,12 @@ export function openAdmiralConversation(options?: { readonly focusComposer?: boo
     update({ focusComposerNonce: snapshot.focusComposerNonce + 1 });
   }
   return opened;
+}
+
+/** 콘솔 본 창에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드와 컴패니언도 이 길로 온다. */
+export function openAdmiralPlanning(): boolean {
+  update({ composing: "plan" });
+  return openAdmiralConversation({ focusComposer: true });
 }
 
 export function getFallbackAdmiralRun() {
