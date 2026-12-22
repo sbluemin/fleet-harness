@@ -62,6 +62,22 @@ internal fun localizeKnownCode(raw: String, ko: Boolean): String? {
     "attachment_budget_exceeded" -> ko.word("첨부 용량 한도를 넘었어요.", "Attachment size limit exceeded.")
     "monitoring_read_only" -> ko.word("읽기 전용 연결에서는 이 동작을 실행할 수 없어요.",
       "This action is unavailable in read-only mode.")
+    "plan_changed" -> ko.word("방금 편성이 바뀌었어요. 바뀐 함대를 확인한 뒤 다시 개시해 주세요.",
+      "The fleet just changed. Review the updated ships, then launch again.")
+    "proposal_expired" -> ko.word("지난 제안이에요. 최신 제안을 확인하거나 직접 말씀해 주세요.",
+      "That proposal is no longer active. Check the latest options or type a reply.")
+    "plan_empty" -> ko.word("떠날 배가 한 척도 없어요. 먼저 사령관을 편성해 주세요.",
+      "There are no ships assigned yet. Add at least one Commodore before launching.")
+    "nothing_to_undo" -> ko.word("되돌릴 수 있는 변경이 없어요.", "There are no changes to undo.")
+    "unknown_plan" -> ko.word("이미 끝나거나 접힌 입안이에요.", "This plan has already been launched or closed.")
+    "unknown_ship", "ship_set_aside" -> ko.word("편성에서 변경된 배예요. 최신 편성을 확인해 주세요.",
+      "That ship is no longer in the active lineup. Check the latest fleet.")
+    "unknown_move" -> ko.word("이미 되돌렸거나 없는 일지 항목이에요.", "That log entry is no longer available.")
+    "plan_text_too_long" -> ko.word("입력 내용이 너무 길어요. 조금 줄여서 다시 시도해 주세요.",
+      "The text is too long. Shorten it and try again.")
+    "taskforce_empty" -> ko.word("구성원이 없는 태스크포스에는 맡길 수 없어요.", "Cannot assign to an empty TaskForce.")
+    "unknown_commodore", "unknown_taskforce" -> ko.word("대상을 찾을 수 없어요. 최신 함대 목록을 확인해 주세요.",
+      "Target is unavailable. Check the latest fleet roster.")
     "delegation_cancelled" -> ko.word("앞 진 위임이 취소됨", "Previous wave was cancelled")
     CHROME_DISCONNECTED -> ko.word("플릿 크롬 연결이 끊겼어요. 다시 연결하면 이어서 작업할 수 있어요.",
       "Fleet Chrome disconnected. Reconnect it to keep working.")
@@ -157,6 +173,13 @@ internal fun localizeAdmiralError(raw: String, ko: Boolean): String {
     return ko.word("요청을 처리하지 못했어요.", "Couldn’t complete the request.")
   }
   return trimmed
+}
+
+/** Localizes planning-specific errors so unavailable target codes share the roster message. */
+internal fun localizePlanError(raw: String, ko: Boolean): String = when (raw.trim().lowercase()) {
+  "unknown_commodore", "commodore_unavailable", "unknown_taskforce", "taskforce_unavailable" ->
+    ko.word("대상을 찾을 수 없어요. 최신 함대 목록을 확인해 주세요.", "Target is unavailable. Check the latest fleet roster.")
+  else -> localizeAdmiralError(raw, ko)
 }
 
 /** One known cause keeps its own words; anything else falls back to what the person was trying to do. */

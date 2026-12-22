@@ -21,8 +21,12 @@ internal data class AdmiralLive(
   val planId: String = "",
   val tools: Map<String, JSONObject> = emptyMap(),
 ) {
-  /** Reports live in the operation detail and plan talk stays on the Console stage. */
+  /** Reports live in the operation detail and plan talk stays on the planning screen. */
   val chatText get() = if (reports.isEmpty() && planId.isEmpty()) text else ""
+
+  /** Live text belonging to the active operation plan only. */
+  fun planText(targetPlanId: String) =
+    if (reports.isEmpty() && targetPlanId.isNotEmpty() && planId == targetPlanId) text else ""
 
   private fun sameTurn(event: JSONObject) = turn.isEmpty() || event.str("turnId").let { it.isEmpty() || it == turn }
 
@@ -106,6 +110,7 @@ internal data class AdmiralState(
   val details: JSONObject = JSONObject(),
 ) {
   val asks by lazy { collectAsks(delegations.values) }
+  val plan: AdmiralPlan? by lazy { AdmiralPlan.parse(planning) }
   val tone get() = style.tone
   val fullCommand get() = command == "full"
   val phase get() = run.str("phase")

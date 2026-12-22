@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -158,5 +159,125 @@ class Admiral3DAndLocalizationTest {
       (0 until rows.length()).map { rows.getJSONObject(it).run { str("kind") + ":" + str("id") } })
     assertEquals("already_retried:d2", refusalCode(JSONObject("""{"error":"already_retried","retriedBy":"d2"}""")))
     assertEquals("이미 다시 맡긴 위임이에요. (새 위임: d2)", localizeAdmiralError("already_retried:d2", ko = true))
+  }
+
+  @Test
+  fun parsesFullPlanComputesFourKindProposalDiffAndEnforcesShipEditRules() {
+    val raw = JSONObject(
+      """{
+        "id":"plan_1","rev":3,"name":"배포 점검","aim":"릴리스 전 최종 검증","due":"오늘 18시","win":"전체 테스트 통과",
+        "ships":[
+          {"id":"s1","commodoreId":"c1","goal":"API 점검","items":["회귀 테스트"],"why":"백엔드 담당","wave":1,"fallback":"롤백"},
+          {"id":"s2","commodoreId":"c2","goal":"UI 점검","items":["모바일 확인"],"why":"프론트 담당","wave":1},
+          {"id":"s3","taskforceId":"tf1","goal":"릴리스 조율","items":["공지 초안"],"why":"합동 대응","wave":2}
+        ],
+        "aside":[{"id":"s4","commodoreId":"c3","goal":"문서 정리","items":[],"why":"보류","wave":2}],
+        "moves":[{"id":"m1","at":1000,"by":"person","text":""}],
+        "proposal":{"id":"p1","options":[{"id":"o1","label":"2진 조정","detail":"순서 조정","ships":[
+          {"id":"s1","commodoreId":"c1","goal":"API 점검","items":["회귀 테스트","부하 점검"],"why":"백엔드 담당","wave":1},
+          {"id":"s3","taskforceId":"tf1","goal":"릴리스 조율","items":["공지 초안"],"why":"합동 대응","wave":1},
+          {"id":"s5","commodoreId":"c4","goal":"보안 점검","items":["권한 확인"],"why":"보안 담당","wave":2}
+        ]}]},
+        "consults":[{"id":"q1","commodoreId":"c1","question":"범위?","status":"answered","at":1000,"approach":"A","fallback":"B","check":"C"}],
+        "createdAt":100,"updatedAt":200
+      }""",
+    )
+    val plan = AdmiralPlan.parse(raw)!!
+    assertEquals("plan_1", plan.id)
+    assertEquals(3, plan.rev)
+    assertEquals("오늘 18시", plan.due)
+    assertEquals("전체 테스트 통과", plan.win)
+    assertEquals(3, plan.ships.size)
+    assertEquals(1, plan.aside.size)
+    assertEquals("taskforce:tf1", plan.ships[2].targetId)
+    assertEquals("answered", plan.consults.single().status)
+
+    val optionShips = plan.proposal!!.options.single().ships!!
+    val diffs = computeOptionDiff(plan.ships, optionShips)
+    assertEquals(
+      listOf(PlanShipDiffKind.CHANGED, PlanShipDiffKind.DROPPED, PlanShipDiffKind.MOVED, PlanShipDiffKind.JOINED),
+      diffs.map { it.kind },
+    )
+    assertEquals("임무가 바뀌어요", diffBadgeLabel(diffs[0], "민수", ko = true))
+    assertEquals("이번에는 빠져요", diffBadgeLabel(diffs[1], "서연", ko = true))
+    assertEquals("합동TF, 1진으로", diffBadgeLabel(diffs[2], "합동TF", ko = true))
+    assertEquals("지훈 합류", diffBadgeLabel(diffs[3], "지훈", ko = true))
+
+    // Ship edit enablement rules matching Console
+    assertFalse(canSendShipEarlier(plan.ships[0]))
+    assertTrue(canSendShipEarlier(plan.ships[2]))
+    assertTrue(canSendShipLater(plan.ships[0], plan.ships))
+    assertFalse(canSendShipLater(plan.ships[2], plan.ships))
+    assertTrue(canDropShip(plan.ships))
+    assertFalse(canDropShip(plan.ships.take(1)))
+  }
+
+  @Test
+  fun enforcesLaunchRevConflictGuardObscurationGateAndWaitingStages() {
+    val open = PlanLaunchGuard.open(rev = 2)
+    assertTrue(open.canConfirmLaunch(shipsCount = 2, isPending = false, nowMs = 1000L))
+    assertFalse(open.canConfirmLaunch(shipsCount = 0, isPending = false, nowMs = 1000L))
+
+    // Live SSE rev drift updates seenRev, warns, and locks for 500ms without auto-relaunch.
+    val drifted = open.onRevisionChanged(latestRev = 3, nowMs = 1000L)
+    assertEquals(3, drifted.seenRev)
+    assertTrue(drifted.changedWarning)
+    assertFalse(drifted.canConfirmLaunch(shipsCount = 2, isPending = false, nowMs = 1499L))
+    assertTrue(drifted.canConfirmLaunch(shipsCount = 2, isPending = false, nowMs = 1500L))
+
+    // 409 plan_changed conflict updates seenRev and re-applies 500ms lock.
+    val conflicted = drifted.onConflict(latestRev = 4, nowMs = 2000L)
+    assertEquals(4, conflicted.seenRev)
+    assertTrue(conflicted.changedWarning)
+    assertFalse(conflicted.canConfirmLaunch(shipsCount = 2, isPending = false, nowMs = 2499L))
+    assertTrue(conflicted.canConfirmLaunch(shipsCount = 2, isPending = false, nowMs = 2500L))
+
+    // Inline pinned launch is hidden when keyboard is open or height < 440dp; scroll-end launch opens confirm sheet only in short landscape with IME closed.
+    assertFalse(PlanLaunchGuard.canTriggerInlineLaunch(shipsCount = 2, isPending = false, imeVisible = true, availableHeightDp = 700f))
+    assertFalse(PlanLaunchGuard.canTriggerInlineLaunch(shipsCount = 2, isPending = false, imeVisible = false, availableHeightDp = 400f))
+    assertTrue(PlanLaunchGuard.canTriggerInlineLaunch(shipsCount = 2, isPending = false, imeVisible = false, availableHeightDp = 440f))
+    assertTrue(PlanLaunchGuard.canShowScrollEndLaunch(shipsCount = 2, isPending = false, imeVisible = false, availableHeightDp = 400f))
+    assertFalse(PlanLaunchGuard.canShowScrollEndLaunch(shipsCount = 2, isPending = false, imeVisible = true, availableHeightDp = 400f))
+    assertFalse(PlanLaunchGuard.canShowScrollEndLaunch(shipsCount = 2, isPending = false, imeVisible = false, availableHeightDp = 440f))
+
+    // 4-stage waiting projection including 60s waitingSlow
+    val emptyPlan = AdmiralPlan(id = "p1", rev = 0)
+    val thinking = computePlanDialogState(emptyPlan, AdmiralFeed(), isTurning = true, sending = false,
+      planWaitingSince = 1000L, fallbackWaitStart = null, nowMs = 5000L, planError = null, crewCount = 1, ko = true)
+    assertEquals(PlanWaitKind.THINKING, thinking.waiting?.kind)
+
+    val shipPlan = emptyPlan.copy(ships = listOf(AdmiralPlanShip(id = "s1", commodoreId = "c1", goal = "g")))
+    val briefing = computePlanDialogState(shipPlan, AdmiralFeed(), isTurning = true, sending = false,
+      planWaitingSince = 1000L, fallbackWaitStart = null, nowMs = 5000L, planError = null, crewCount = 1, ko = true)
+    assertEquals(PlanWaitKind.BRIEFING, briefing.waiting?.kind)
+
+    val consultingPlan = shipPlan.copy(consults = listOf(AdmiralPlanConsult(id = "q1", commodoreId = "c1", status = "pending")))
+    val consulting = computePlanDialogState(consultingPlan, AdmiralFeed(), isTurning = true, sending = false,
+      planWaitingSince = 1000L, fallbackWaitStart = null, nowMs = 5000L, planError = null, crewCount = 1, ko = true)
+    assertEquals(PlanWaitKind.CONSULTING, consulting.waiting?.kind)
+
+    val slow = computePlanDialogState(shipPlan, AdmiralFeed(), isTurning = true, sending = false,
+      planWaitingSince = 1000L, fallbackWaitStart = null, nowMs = 61_000L, planError = null, crewCount = 1, ko = true)
+    assertEquals(PlanWaitKind.SLOW, slow.waiting?.kind)
+  }
+
+  @Test
+  fun localizesPlanErrorsAndGuardsMonitoringReadOnlyWrites() {
+    assertEquals("monitoring_read_only", checkPlanWriteAccess("monitoring"))
+    assertNull(checkPlanWriteAccess("full"))
+
+    assertEquals("방금 편성이 바뀌었어요. 바뀐 함대를 확인한 뒤 다시 개시해 주세요.", localizePlanError("plan_changed", ko = true))
+    assertEquals("The fleet just changed. Review the updated ships, then launch again.", localizePlanError("plan_changed", ko = false))
+    assertEquals("지난 제안이에요. 최신 제안을 확인하거나 직접 말씀해 주세요.", localizePlanError("proposal_expired", ko = true))
+    assertEquals("떠날 배가 한 척도 없어요. 먼저 사령관을 편성해 주세요.", localizePlanError("plan_empty", ko = true))
+    assertEquals("되돌릴 수 있는 변경이 없어요.", localizePlanError("nothing_to_undo", ko = true))
+    assertEquals("이미 끝나거나 접힌 입안이에요.", localizePlanError("unknown_plan", ko = true))
+    assertEquals("편성에서 변경된 배예요. 최신 편성을 확인해 주세요.", localizePlanError("ship_set_aside", ko = true))
+    assertEquals("이미 되돌렸거나 없는 일지 항목이에요.", localizePlanError("unknown_move", ko = true))
+    assertEquals("입력 내용이 너무 길어요. 조금 줄여서 다시 시도해 주세요.", localizePlanError("plan_text_too_long", ko = true))
+    assertEquals("구성원이 없는 태스크포스에는 맡길 수 없어요.", localizePlanError("taskforce_empty", ko = true))
+    assertEquals("대상을 찾을 수 없어요. 최신 함대 목록을 확인해 주세요.", localizePlanError("commodore_unavailable", ko = true))
+    assertEquals("Target is unavailable. Check the latest fleet roster.", localizePlanError("unknown_taskforce", ko = false))
+    assertEquals("읽기 전용 연결에서는 이 동작을 실행할 수 없어요.", localizePlanError("monitoring_read_only", ko = true))
   }
 }

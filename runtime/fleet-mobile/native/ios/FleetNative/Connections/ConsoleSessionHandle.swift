@@ -109,6 +109,10 @@ enum ConsoleRoute: String, Sendable {
   case admiralRoutineRemove = "/api/v1/admiral/routine-remove"
   case admiralCommand = "/api/v1/admiral/command"
   case admiralApproval = "/api/v1/admiral/approval"
+  case admiralPlanEdit = "/api/v1/admiral/plan-edit"
+  case admiralPlanUndo = "/api/v1/admiral/plan-undo"
+  case admiralPlanLaunch = "/api/v1/admiral/plan-launch"
+  case admiralPlanClose = "/api/v1/admiral/plan-close"
   case admiralAdvance = "/api/v1/admiral/advance"
   case admiralRecall = "/api/v1/admiral/recall"
 }

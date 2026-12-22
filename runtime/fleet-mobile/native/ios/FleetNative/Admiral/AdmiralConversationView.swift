@@ -22,6 +22,7 @@ struct AdmiralConversationView: View {
   @State private var isLookSheetPresented = false
   @State private var showClearConfirm = false
   @State private var showFullCommandConfirm = false
+  @State private var isPlanCloseConfirmPresented = false
   @State private var recallTargetTask: AdmiralTask?
   @State private var showRecallPicker = false
   @State private var bannerError: String?
@@ -202,6 +203,36 @@ struct AdmiralConversationView: View {
   var body: some View {
     let accent = store.style.tone.color(for: colorScheme)
 
+    Group {
+      if store.isPlanStageOpen, let activePlan = store.planning {
+        AdmiralPlanView(
+          session: session,
+          store: store,
+          plan: activePlan,
+          avatarBook: avatarBook,
+          onLeave: { store.dismissPlanStage() }
+        )
+        .transition(reduceMotion ? .identity : .opacity)
+      } else {
+        conversationMainBody(accent: accent)
+          .transition(reduceMotion ? .identity : .opacity)
+      }
+    }
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.isPlanStageOpen)
+    .onAppear {
+      store.setConversationVisible(true)
+    }
+    .onDisappear {
+      store.setConversationVisible(false)
+    }
+    .onChange(of: store.planning?.id) { _, newId in
+      if newId == nil {
+        isPlanCloseConfirmPresented = false
+      }
+    }
+  }
+
+  private func conversationMainBody(accent: Color) -> some View {
     GeometryReader { proxy in
       VStack(spacing: 0) {
         topHeaderBar
@@ -210,8 +241,8 @@ struct AdmiralConversationView: View {
         if store.commandMode == .full {
           fullCommandBanner(accent: accent)
         }
-        if store.planning != nil {
-          planningBanner(accent: accent)
+        if let activePlan = store.planning, !store.isPlanStageOpen {
+          planningBanner(plan: activePlan, accent: accent)
         }
         if let recallResult = store.lastRecallResult {
           recallResultBanner(recallResult, accent: accent)
@@ -265,11 +296,15 @@ struct AdmiralConversationView: View {
     }
     .background(FleetPalette.canvas.ignoresSafeArea())
     .tint(accent)
-    .onAppear {
-      store.setConversationVisible(true)
-    }
-    .onDisappear {
-      store.setConversationVisible(false)
+    .sheet(isPresented: $isPlanCloseConfirmPresented) {
+      AdmiralPlanCloseConfirmSheet(
+        store: store,
+        style: store.style,
+        avatarBook: avatarBook,
+        onDismiss: { isPlanCloseConfirmPresented = false }
+      )
+      .presentationDetents([.medium, .large])
+      .presentationDragIndicator(.visible)
     }
     .sheet(isPresented: $isActivitySheetPresented) {
       AdmiralActivitySheetView(
@@ -593,17 +628,59 @@ struct AdmiralConversationView: View {
     .accessibilityIdentifier("admiralFullCommandBanner")
   }
 
-  private func planningBanner(accent: Color) -> some View {
-    HStack(spacing: 8) {
-      Image(systemName: "map.fill")
-        .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(accent)
-      Text(strings.planningBanner)
-        .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(FleetPalette.text)
-        .lineLimit(1)
-        .minimumScaleFactor(0.85)
-      Spacer(minLength: 0)
+  private func planningBanner(plan: AdmiralPlan, accent: Color) -> some View {
+    let trimmedName = plan.name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let bannerTitle = trimmedName.isEmpty
+      ? strings.planningBanner
+      : "\(strings.planningBanner) 〈\(trimmedName)〉"
+
+    return HStack(spacing: 8) {
+      Button {
+        editorState.view?.resignFirstResponder()
+        MobileHomeHaptics.selection()
+        store.reopenPlanStage()
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "map.fill")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(accent)
+          Text(bannerTitle)
+            .fleetFont(.caption1, weight: .semibold)
+            .foregroundStyle(FleetPalette.text)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("admiralPlanningResumeButton")
+
+      Button {
+        editorState.view?.resignFirstResponder()
+        bannerError = nil
+        if plan.ships.isEmpty {
+          Task {
+            if let err = await store.closePlan(planId: plan.id) {
+              bannerError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .plan)
+            }
+          }
+        } else {
+          isPlanCloseConfirmPresented = true
+        }
+      } label: {
+        Text(strings.planCloseAction)
+          .fleetFont(.caption2, weight: .semibold)
+          .foregroundStyle(FleetPalette.secondary)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+          .padding(.horizontal, 9)
+          .padding(.vertical, 5)
+          .background(FleetPalette.raised, in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .disabled(store.closingPlan)
+      .accessibilityIdentifier("admiralPlanningCloseButton")
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 7)
@@ -611,6 +688,7 @@ struct AdmiralConversationView: View {
     .overlay(alignment: .bottom) {
       Rectangle().fill(MobileHomePalette.hairline).frame(height: 1)
     }
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("admiralPlanningBanner")
   }
 
@@ -1203,6 +1281,39 @@ struct AdmiralConversationView: View {
 
       if !editorState.isFocused {
         composerModeBar(accent: accent)
+      } else if store.composingPlan {
+        HStack(spacing: 8) {
+          HStack(spacing: 5) {
+            Image(systemName: "map.fill")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(accent)
+            Text(strings.composerModePlan)
+              .fleetFont(.caption2, weight: .bold)
+              .foregroundStyle(FleetPalette.text)
+          }
+          .padding(.horizontal, 9)
+          .padding(.vertical, 4)
+          .background(accent.opacity(0.18), in: Capsule())
+
+          Text(strings.composerModePlanHint)
+            .fleetFont(.caption2)
+            .foregroundStyle(FleetPalette.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+          Button {
+            store.setComposingPlan(false)
+          } label: {
+            Image(systemName: "xmark")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(FleetPalette.secondary)
+              .frame(width: 24, height: 24)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(strings.cancel)
+        }
+        .padding(.horizontal, 14)
       }
 
       HStack(alignment: .bottom, spacing: 8) {
@@ -1210,7 +1321,7 @@ struct AdmiralConversationView: View {
 
         ZStack(alignment: .leading) {
           if draftDocument.text.isEmpty {
-            Text(strings.composerPlaceholder(for: store.commandMode))
+            Text(strings.composerPlaceholder(for: store.commandMode, composingPlan: store.composingPlan))
               .fleetFont(.body)
               .foregroundStyle(FleetPalette.tertiary)
               .allowsHitTesting(false)
@@ -1283,20 +1394,25 @@ struct AdmiralConversationView: View {
   }
 
   private func composerModeBar(accent: Color) -> some View {
-    let isFull = store.commandMode == .full
-    let hint = isFull ? strings.composerModeFullHint : strings.composerModeAskHint
+    let isPlan = store.composingPlan
+    let isFull = !isPlan && store.commandMode == .full
+    let isAsk = !isPlan && store.commandMode == .ask
+    let hint = isPlan
+      ? strings.composerModePlanHint
+      : (isFull ? strings.composerModeFullHint : strings.composerModeAskHint)
 
-    return HStack(spacing: 8) {
+    return VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 3) {
         composerModePill(
           title: strings.composerModeChat,
-          selected: !isFull,
+          selected: isAsk,
           accent: accent,
           identifier: "admiralComposerModeAsk"
         ) {
-          guard isFull else { return }
           bannerError = nil
           MobileHomeHaptics.selection()
+          store.setComposingPlan(false)
+          guard store.commandMode == .full else { return }
           Task {
             if let err = await store.setCommandMode(.ask) {
               bannerError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .command)
@@ -1310,9 +1426,26 @@ struct AdmiralConversationView: View {
           accent: accent,
           identifier: "admiralComposerModeFull"
         ) {
-          guard !isFull else { return }
           MobileHomeHaptics.selection()
+          store.setComposingPlan(false)
+          guard store.commandMode != .full else { return }
           showFullCommandConfirm = true
+        }
+
+        composerModePill(
+          title: strings.composerModePlan,
+          selected: isPlan,
+          accent: accent,
+          identifier: "admiralComposerModePlan"
+        ) {
+          bannerError = nil
+          MobileHomeHaptics.selection()
+          if store.planning != nil {
+            store.reopenPlanStage()
+          } else {
+            store.setComposingPlan(true)
+            editorState.focusAtEnd()
+          }
         }
       }
       .padding(2)
@@ -1325,6 +1458,7 @@ struct AdmiralConversationView: View {
         .minimumScaleFactor(0.85)
         .truncationMode(.tail)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
     }
     .padding(.horizontal, 14)
     .accessibilityElement(children: .contain)
@@ -1401,12 +1535,17 @@ struct AdmiralConversationView: View {
     let outgoing = finalized.outgoing()
     guard !outgoing.text.isEmpty else { return }
     let attachmentIds = attachmentStore.uploadedIds
+    let sendAsPlan = store.composingPlan
+    if sendAsPlan {
+      editorState.view?.resignFirstResponder()
+    }
     scrollToBottomNonce += 1
     Task {
       let ok = await store.sendMessage(
         text: outgoing.text,
         references: outgoing.references,
-        attachmentIds: attachmentIds
+        attachmentIds: attachmentIds,
+        plan: sendAsPlan
       )
       if ok {
         draftDocument = ComposerDocument()

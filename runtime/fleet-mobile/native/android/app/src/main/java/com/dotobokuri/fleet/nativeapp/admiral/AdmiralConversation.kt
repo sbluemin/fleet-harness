@@ -1,5 +1,10 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -38,7 +43,34 @@ private enum class Panel { ACTIVITY, TOOLS, LOOK }
 internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back: () -> Unit, drawer: () -> Unit) {
   // The chat canvas is a background, so it does not supply a Material foreground like Surface does.
   CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-    AdmiralConversationContent(nav, reduced, back, drawer)
+    val dark = LocalFleetDarkTheme.current
+    val accent = conversationAccent(nav.store.state.tone, dark)
+    val inPlanning = nav.store.activePlan != null
+    if (reduced) {
+      val plan = nav.store.activePlan
+      if (plan != null) {
+        AdmiralPlanScreen(nav, plan, accent, reduced = true)
+      } else {
+        AdmiralConversationContent(nav, reduced = true, back = back, drawer = drawer)
+      }
+    } else {
+      AnimatedContent(
+        targetState = inPlanning,
+        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+        label = "admiral-plan-surface",
+      ) { planning ->
+        if (planning) {
+          val plan = nav.store.activePlan
+          if (plan != null) {
+            AdmiralPlanScreen(nav, plan, accent, reduced = false)
+          } else {
+            Box(Modifier.fillMaxSize().background(chatPageColor(dark)))
+          }
+        } else {
+          AdmiralConversationContent(nav, reduced = false, back = back, drawer = drawer)
+        }
+      }
+    }
   }
 }
 
@@ -85,7 +117,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
       !showHeader -> 64.dp
       compact -> 116.dp
       else -> 200.dp
-    } + (if (state.fullCommand) (if (compact) 60.dp else 92.dp) else 0.dp) + (if (state.planning != null) 42.dp else 0.dp)
+    } + (if (state.fullCommand) (if (compact) 60.dp else 92.dp) else 0.dp) + (if (state.plan != null) 48.dp else 0.dp)
     val extrasHeight = (maxHeight - reservedHeight).coerceIn(0.dp, maxHeight * .6f)
     Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 12.dp)) {
       if (showHeader) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -125,7 +157,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
           Icon(Icons.Rounded.Tune, ko.word("제독 도구", "Admiral tools"), tint = foreground)
         }
       }
-      if (state.planning != null) PlanningNotice()
+      state.plan?.let { PlanningResumeBanner(nav, it, accent) }
       if (state.fullCommand) FullCommandBar(store, accent, compact)
 
       val content = Modifier.weight(1f).fillMaxWidth()

@@ -19,9 +19,19 @@ final class AdmiralStore: ObservableObject {
   // Live streaming turn state
   @Published private(set) var liveText: String = ""
   @Published private(set) var liveThinking: String = ""
+  @Published private(set) var liveTurnId: String?
   @Published private(set) var livePlanId: String?
   @Published private(set) var liveReportDelegationIds: [String] = []
   @Published private(set) var liveTools: [AdmiralLiveTool] = []
+
+  // Operation planning stage state
+  @Published var composingPlan: Bool = false
+  @Published private(set) var planStageDismissedId: String?
+  @Published private(set) var planWaitingSinceMs: Int64?
+  @Published var planError: String?
+  @Published private(set) var savingPlanEdit: Bool = false
+  @Published private(set) var launchingPlan: Bool = false
+  @Published private(set) var closingPlan: Bool = false
 
   // Past/archived operation history search state
   @Published private(set) var historyTasks: [AdmiralTask] = []
@@ -82,7 +92,11 @@ final class AdmiralStore: ObservableObject {
   var run: AdmiralRunStatus { state?.run ?? .initial }
   var reportLevel: AdmiralReportLevel { state?.reportLevel ?? .milestones }
   var commandMode: AdmiralCommandMode { state?.command ?? .ask }
-  var planning: AdmiralPlanSummary? { state?.planning }
+  var planning: AdmiralPlan? { state?.planning }
+  var isPlanStageOpen: Bool {
+    guard let plan = planning else { return false }
+    return planStageDismissedId != plan.id
+  }
   var approvals: [AdmiralApproval] { state?.approvals ?? [] }
   var effectiveCoordinates: AdmiralCoordinates {
     state?.coordinates ?? state?.defaults ?? .defaultFallback
@@ -141,6 +155,21 @@ final class AdmiralStore: ObservableObject {
   }
 
   func clearError() { error = nil }
+  func clearPlanError() { planError = nil }
+
+  func dismissPlanStage() {
+    planStageDismissedId = planning?.id
+    composingPlan = false
+  }
+
+  func reopenPlanStage() {
+    planStageDismissedId = nil
+    planError = nil
+  }
+
+  func setComposingPlan(_ active: Bool) {
+    composingPlan = active
+  }
 
   func setEnabled(_ enabled: Bool) {
     guard isEnabled != enabled else { return }
@@ -155,6 +184,10 @@ final class AdmiralStore: ObservableObject {
       hasMoreTranscript = false
       taskReportsById = [:]
       lastRecallResult = nil
+      composingPlan = false
+      planStageDismissedId = nil
+      planWaitingSinceMs = nil
+      planError = nil
       clearLiveStream()
       error = nil
     }
@@ -269,18 +302,25 @@ final class AdmiralStore: ObservableObject {
   func sendMessage(
     text: String,
     references: [ComposerReference] = [],
-    attachmentIds: [String] = []
+    attachmentIds: [String] = [],
+    plan: Bool = false
   ) async -> Bool {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, let session, session.isValid else {
       return false
     }
     if session.accessGrade != .full {
-      error = AdmiralStrings().errorMessage(code: "monitoring_read_only", context: .general)
+      let msg = AdmiralStrings().errorMessage(code: "monitoring_read_only", context: plan ? .plan : .general)
+      if plan { planError = msg } else { error = msg }
       return false
     }
     sending = true
     error = nil
+    if plan {
+      planStageDismissedId = nil
+      planError = nil
+      planWaitingSinceMs = Self.nowMs()
+    }
     defer { sending = false }
     do {
       var payload: [String: Any] = [
@@ -293,20 +333,40 @@ final class AdmiralStore: ObservableObject {
       if !attachmentIds.isEmpty {
         payload["attachmentIds"] = attachmentIds
       }
+      if plan {
+        payload["plan"] = true
+      }
       let body = try JSONSerialization.data(withJSONObject: payload)
       let response = try await session.post(.admiralMessage, body: body)
       guard (200..<300).contains(response.status) else {
         let errPayload = AdmiralWire.decodeErrorPayload(from: response.body)
-        error = AdmiralStrings().errorMessage(
-          code: errPayload?.code ?? "HTTP \(response.status)",
+        let msg = AdmiralStrings().errorMessage(
+          code: errPayload?.code ?? (plan ? "request_failed" : "HTTP \(response.status)"),
           retriedBy: errPayload?.retriedBy,
-          context: .general
+          context: plan ? .plan : .general
         )
+        if plan {
+          planWaitingSinceMs = nil
+          planError = msg
+        } else {
+          error = msg
+        }
         return false
+      }
+      if plan {
+        composingPlan = false
+        if state?.planning == nil {
+          await loadState(session: session)
+        }
       }
       return true
     } catch {
-      self.error = error.localizedDescription
+      if plan {
+        planWaitingSinceMs = nil
+        planError = AdmiralStrings().errorMessage(code: "request_failed", context: .plan)
+      } else {
+        self.error = error.localizedDescription
+      }
       return false
     }
   }
@@ -374,6 +434,196 @@ final class AdmiralStore: ObservableObject {
       }
     } catch {
       // Ignore transient acknowledge failures.
+    }
+  }
+
+  // MARK: - Operation Planning Actions (`plan-edit`, `plan-undo`, `plan-launch`, `plan-close`)
+
+  func editPlan(planId: String, rev: Int, edit: AdmiralPlanEdit) async -> AdmiralErrorPayload? {
+    guard !savingPlanEdit, let session, session.isValid else { return nil }
+    guard session.accessGrade == .full else {
+      let err = AdmiralErrorPayload(code: "monitoring_read_only")
+      planError = AdmiralStrings().errorMessage(code: err.code, context: .plan)
+      return err
+    }
+    let isOption: Bool = {
+      if case .option = edit { return true }
+      return false
+    }()
+    savingPlanEdit = true
+    planError = nil
+    if isOption {
+      planWaitingSinceMs = Self.nowMs()
+    }
+    defer { savingPlanEdit = false }
+    do {
+      let body = try JSONSerialization.data(withJSONObject: [
+        "planId": planId,
+        "rev": rev,
+        "edit": edit.wirePayload,
+      ])
+      let response = try await session.post(.admiralPlanEdit, body: body)
+      if (200..<300).contains(response.status) {
+        if let decoded = try? AdmiralWire.decodeStateView(from: response.body) {
+          applyStateView(decoded)
+        } else {
+          await loadState(session: session)
+        }
+        planError = nil
+        return nil
+      }
+      if isOption { planWaitingSinceMs = nil }
+      let err = AdmiralWire.decodeErrorPayload(from: response.body)
+        ?? AdmiralErrorPayload(code: "request_failed")
+      if ["proposal_expired", "plan_changed", "unknown_plan", "unknown_ship", "ship_set_aside"].contains(err.code) {
+        await loadState(session: session)
+      }
+      if err.code == "unknown_plan" {
+        resetLocalPlanStage()
+      } else {
+        planError = AdmiralStrings().errorMessage(code: err.code, retriedBy: err.retriedBy, context: .plan)
+      }
+      return err
+    } catch {
+      if isOption { planWaitingSinceMs = nil }
+      let err = AdmiralErrorPayload(code: "request_failed")
+      planError = AdmiralStrings().errorMessage(code: err.code, context: .plan)
+      return err
+    }
+  }
+
+  func undoPlan(planId: String, moveId: String? = nil) async -> AdmiralErrorPayload? {
+    guard !savingPlanEdit, let session, session.isValid else { return nil }
+    guard session.accessGrade == .full else {
+      let err = AdmiralErrorPayload(code: "monitoring_read_only")
+      planError = AdmiralStrings().errorMessage(code: err.code, context: .plan)
+      return err
+    }
+    savingPlanEdit = true
+    planError = nil
+    defer { savingPlanEdit = false }
+    do {
+      var payload: [String: Any] = ["planId": planId]
+      if let moveId, !moveId.isEmpty {
+        payload["moveId"] = moveId
+      }
+      let body = try JSONSerialization.data(withJSONObject: payload)
+      let response = try await session.post(.admiralPlanUndo, body: body)
+      if (200..<300).contains(response.status) {
+        if let decoded = try? AdmiralWire.decodeStateView(from: response.body) {
+          applyStateView(decoded)
+        } else {
+          await loadState(session: session)
+        }
+        planError = nil
+        return nil
+      }
+      let err = AdmiralWire.decodeErrorPayload(from: response.body)
+        ?? AdmiralErrorPayload(code: "request_failed")
+      if ["unknown_plan", "unknown_move", "plan_changed"].contains(err.code) {
+        await loadState(session: session)
+      }
+      if err.code == "unknown_plan" {
+        resetLocalPlanStage()
+      } else {
+        planError = AdmiralStrings().errorMessage(code: err.code, retriedBy: err.retriedBy, context: .plan)
+      }
+      return err
+    } catch {
+      let err = AdmiralErrorPayload(code: "request_failed")
+      planError = AdmiralStrings().errorMessage(code: err.code, context: .plan)
+      return err
+    }
+  }
+
+  /// Launches the operation strictly with the person-reviewed `rev`.
+  /// Never auto-retries on `409 plan_changed` — reloads latest state and returns the error to the confirmation UI.
+  func launchPlan(planId: String, rev: Int) async -> Result<String, AdmiralErrorPayload> {
+    guard !launchingPlan, let session, session.isValid else {
+      return .failure(AdmiralErrorPayload(code: "busy"))
+    }
+    guard session.accessGrade == .full else {
+      let err = AdmiralErrorPayload(code: "monitoring_read_only")
+      planError = AdmiralStrings().errorMessage(code: err.code, context: .plan)
+      return .failure(err)
+    }
+    launchingPlan = true
+    planError = nil
+    defer { launchingPlan = false }
+    do {
+      let body = try JSONSerialization.data(withJSONObject: [
+        "planId": planId,
+        "rev": rev,
+      ])
+      let response = try await session.post(.admiralPlanLaunch, body: body)
+      if (200..<300).contains(response.status) {
+        let launch = try AdmiralWire.decodePlanLaunchResponse(from: response.body)
+        if let nextState = launch.state {
+          applyStateView(nextState)
+        } else {
+          if var current = state {
+            current.planning = nil
+            state = current
+          }
+          await loadState(session: session)
+        }
+        resetLocalPlanStage()
+        return .success(launch.taskId)
+      }
+      let err = AdmiralWire.decodeErrorPayload(from: response.body)
+        ?? AdmiralErrorPayload(code: "request_failed")
+      if ["plan_changed", "plan_empty", "unknown_plan"].contains(err.code) {
+        await loadState(session: session)
+      }
+      if err.code == "unknown_plan" {
+        resetLocalPlanStage()
+      } else {
+        planError = AdmiralStrings().errorMessage(code: err.code, retriedBy: err.retriedBy, context: .plan)
+      }
+      return .failure(err)
+    } catch {
+      let err = AdmiralErrorPayload(code: "request_failed")
+      planError = AdmiralStrings().errorMessage(code: err.code, context: .plan)
+      return .failure(err)
+    }
+  }
+
+  func closePlan(planId: String) async -> AdmiralErrorPayload? {
+    guard !closingPlan, let session, session.isValid else { return nil }
+    guard session.accessGrade == .full else {
+      let err = AdmiralErrorPayload(code: "monitoring_read_only")
+      planError = AdmiralStrings().errorMessage(code: err.code, context: .plan)
+      return err
+    }
+    closingPlan = true
+    planError = nil
+    defer { closingPlan = false }
+    do {
+      let body = try JSONSerialization.data(withJSONObject: ["planId": planId])
+      let response = try await session.post(.admiralPlanClose, body: body)
+      if (200..<300).contains(response.status) {
+        if let decoded = try? AdmiralWire.decodeStateView(from: response.body) {
+          applyStateView(decoded)
+        } else if var current = state {
+          current.planning = nil
+          state = current
+        }
+        resetLocalPlanStage()
+        return nil
+      }
+      let err = AdmiralWire.decodeErrorPayload(from: response.body)
+        ?? AdmiralErrorPayload(code: "request_failed")
+      if err.code == "unknown_plan" {
+        await loadState(session: session)
+        resetLocalPlanStage()
+        return nil
+      }
+      planError = AdmiralStrings().errorMessage(code: err.code, retriedBy: err.retriedBy, context: .plan)
+      return err
+    } catch {
+      let err = AdmiralErrorPayload(code: "request_failed")
+      planError = AdmiralStrings().errorMessage(code: err.code, context: .plan)
+      return err
     }
   }
 
@@ -709,8 +959,7 @@ final class AdmiralStore: ObservableObject {
       let response = try await session.post(.admiralState, body: body)
       guard (200..<300).contains(response.status) else { return }
       let decoded = try AdmiralWire.decodeStateView(from: response.body)
-      state = decoded
-      style = decoded.style
+      applyStateView(decoded)
     } catch {
       // Non-fatal; retry on next reconnect/refresh.
     }
@@ -763,8 +1012,7 @@ final class AdmiralStore: ObservableObject {
     case "state":
       if let stateObj = obj["state"] as? [String: Any] {
         let decoded = AdmiralWire.decodeStateViewObject(stateObj)
-        state = decoded
-        style = decoded.style
+        applyStateView(decoded)
         acknowledgeIfComplete()
       }
     case "style":
@@ -801,10 +1049,19 @@ final class AdmiralStore: ObservableObject {
       }
     case "plan":
       if var current = state {
-        if let planObj = obj["plan"] as? [String: Any] {
-          current.planning = AdmiralWire.decodePlanSummary(planObj)
+        if let planObj = obj["plan"] as? [String: Any],
+           let decoded = AdmiralWire.decodePlan(planObj) {
+          if let dismissed = planStageDismissedId, dismissed != decoded.id {
+            planStageDismissedId = nil
+            planError = nil
+          }
+          current.planning = decoded
+          if decoded.consults.contains(where: { $0.status == .pending }) && planWaitingSinceMs == nil {
+            planWaitingSinceMs = Self.nowMs()
+          }
         } else {
           current.planning = nil
+          resetLocalPlanStage()
         }
         state = current
       }
@@ -816,6 +1073,12 @@ final class AdmiralStore: ObservableObject {
           // `endAborted()` transitions turn -> idle without a result entry: never synthesize a stopped row.
           if nextRun.phase != .turn {
             clearLiveStream()
+            let hasPendingConsult = current.planning?.consults.contains(where: { $0.status == .pending }) ?? false
+            if !hasPendingConsult {
+              planWaitingSinceMs = nil
+            }
+          } else if current.planning != nil && planWaitingSinceMs == nil {
+            planWaitingSinceMs = Self.nowMs()
           }
         }
         if let starObj = obj["star"] as? [String: Any] {
@@ -852,8 +1115,15 @@ final class AdmiralStore: ObservableObject {
         switch entry.kind {
         case .text:
           liveText = ""
+          liveTurnId = nil
           livePlanId = nil
           liveReportDelegationIds = []
+          if let activePlan = state?.planning, entry.planId == activePlan.id {
+            let hasPendingConsult = activePlan.consults.contains(where: { $0.status == .pending })
+            if run.phase != .turn && !hasPendingConsult {
+              planWaitingSinceMs = nil
+            }
+          }
         case .thinking:
           liveThinking = ""
         case .tool(_, _, _, _, let toolUseId):
@@ -862,6 +1132,10 @@ final class AdmiralStore: ObservableObject {
           }
         case .result:
           clearLiveStream()
+          let hasPendingConsult = state?.planning?.consults.contains(where: { $0.status == .pending }) ?? false
+          if !hasPendingConsult {
+            planWaitingSinceMs = nil
+          }
         case .clear:
           transcript = []
           hasMoreTranscript = false
@@ -878,10 +1152,23 @@ final class AdmiralStore: ObservableObject {
     case "live":
       if let eventObj = obj["event"] as? [String: Any],
          let kind = eventObj["kind"] as? String {
+        let incomingTurnId = eventObj["turnId"] as? String
         switch kind {
         case "text-delta":
+          let sameTurn = incomingTurnId == nil || liveTurnId == nil || incomingTurnId == liveTurnId
+          if !sameTurn {
+            liveText = ""
+            liveThinking = ""
+            livePlanId = nil
+            liveReportDelegationIds = []
+          }
+          if let incomingTurnId, !incomingTurnId.isEmpty {
+            liveTurnId = incomingTurnId
+          }
           if let planId = eventObj["planId"] as? String, !planId.isEmpty {
             livePlanId = planId
+          } else if !sameTurn {
+            livePlanId = nil
           }
           if let chunk = eventObj["text"] as? String {
             liveText += chunk
@@ -890,6 +1177,16 @@ final class AdmiralStore: ObservableObject {
             liveReportDelegationIds = ids
           }
         case "thinking-delta":
+          let sameTurn = incomingTurnId == nil || liveTurnId == nil || incomingTurnId == liveTurnId
+          if !sameTurn {
+            liveText = ""
+            liveThinking = ""
+            livePlanId = nil
+            liveReportDelegationIds = []
+          }
+          if let incomingTurnId, !incomingTurnId.isEmpty {
+            liveTurnId = incomingTurnId
+          }
           if let chunk = eventObj["text"] as? String {
             liveThinking += chunk
           }
@@ -947,9 +1244,41 @@ final class AdmiralStore: ObservableObject {
   private func clearLiveStream() {
     liveText = ""
     liveThinking = ""
+    liveTurnId = nil
     livePlanId = nil
     liveReportDelegationIds = []
     liveTools = []
+  }
+
+  private func applyStateView(_ decoded: AdmiralStateView) {
+    state = decoded
+    style = decoded.style
+    if let nextPlan = decoded.planning {
+      if let dismissed = planStageDismissedId, dismissed != nextPlan.id {
+        planStageDismissedId = nil
+        planError = nil
+      }
+      if decoded.run.phase == .turn || nextPlan.consults.contains(where: { $0.status == .pending }) {
+        if planWaitingSinceMs == nil {
+          planWaitingSinceMs = Self.nowMs()
+        }
+      } else {
+        planWaitingSinceMs = nil
+      }
+    } else {
+      resetLocalPlanStage()
+    }
+  }
+
+  private func resetLocalPlanStage() {
+    composingPlan = false
+    planStageDismissedId = nil
+    planWaitingSinceMs = nil
+    planError = nil
+  }
+
+  private static func nowMs() -> Int64 {
+    Int64(Date().timeIntervalSince1970 * 1000)
   }
 
   private func acknowledgeIfComplete() {
