@@ -37,7 +37,7 @@ function harbor() {
     createCommodoreMessenger({ store, acceptsMessage: () => true, assertWritable: () => undefined })(from, input, turn);
   store = createCommodoreStore({ dirOf, theatersOf: () => [], theaterIdsOf: () => [], commodoreIds: () => [GULL, HERON], emit: () => undefined } as Parameters<typeof createCommodoreStore>[0]);
   store.setAlias(GULL, "Gull"); store.setAlias(HERON, "Heron");
-  const supervisor = createCommodoreSupervisor({
+  const start = () => createCommodoreSupervisor({
     store, cwd: dirOf, theaterIds: () => [], theater: () => null, emit: () => undefined,
     experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
     board: () => ({
@@ -67,10 +67,13 @@ function harbor() {
       };
     } },
   });
+  let supervisor = start();
   const tick = () => vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
   const last = (who: string) => turns.findLast((turn) => turn.who === who)!;
   return {
-    store, supervisor, turns, tick, last, send,
+    store, turns, tick, last, send,
+    get supervisor() { return supervisor; },
+    async restart() { await supervisor.dispose(); supervisor = start(); supervisor.sync("restart"); await tick(); },
     results: () => store.transcriptRead(GULL, { limit: 100 }).entries.flatMap((entry) => entry.kind === "result" ? [[entry.admiralDelegationId, entry.outcome, entry.delegationReport?.status]] : []),
     /** 갈매기가 위임을 받아 왜가리에게 묻고, 답을 기다린다고 보고한 뒤 턴을 끝낸다. */
     async askHeron(status: "working" | "completed" = "working") {
@@ -144,6 +147,21 @@ describe("a peer's answer to a delegated Commodore", () => {
     expect((await waiting.last("Gull").call("admiral_report", { status: "completed", summary: "?" })).isError).toBe(true);
     await waiting.last("Gull").finish();
     await waiting.supervisor.dispose();
+
+    // 거둔 뒤 다시 켜도 그 뜻은 남는다.
+    const restarted = harbor();
+    const again = await restarted.askHeron();
+    restarted.supervisor.recallDelegation(GULL, "d1", again);
+    await restarted.last("Heron").finish();
+    await restarted.restart();
+    const question = restarted.store.transcriptRead(GULL, { limit: 100 }).entries.flatMap((entry) => entry.kind === "sent" ? [entry.messageId] : [])[0]!;
+    restarted.send(HERON, { to: GULL, text: "Slow at 20:04", replyTo: question });
+    await restarted.tick();
+    expect(restarted.last("Gull").prompt).toContain("Slow at 20:04");
+    expect(restarted.last("Gull").prompt).not.toContain("Write the apology");
+    expect((await restarted.last("Gull").call("admiral_report", { status: "completed", summary: "?" })).isError).toBe(true);
+    await restarted.last("Gull").finish();
+    await restarted.supervisor.dispose();
 
     const running = harbor();
     const seq = await running.askHeron();

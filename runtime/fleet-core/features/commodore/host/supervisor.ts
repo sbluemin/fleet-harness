@@ -263,8 +263,6 @@ interface Runner extends ResidentContext {
   activeQuery: { readonly id: string; cancelled: boolean } | null;
   /** 지금 차례가 맡은 제독 위임. 고른 때부터 정산이 끝날 때까지 둔다. 그 사이에 거둔 위임은 줄로 돌아가지 않는다. */
   turnDelegation: { readonly id: string; recalled: boolean } | null;
-  /** 거둔 위임. 그 위임에서 물어본 말의 답이 뒤늦게 와도 위임으로 잇지 않는다. */
-  readonly recalledDelegations: Set<string>;
   /** 막 연 세션의 첫 실제 턴에만 TF 이력을 보탠다. 빈 깨움은 이 표시를 소비하지 않는다. */
   sessionFirstTurn: boolean;
   phase: Phase;
@@ -1359,10 +1357,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       // 이미 수락한 말은 순서를 지키며 나눈다. 초과분은 다음 턴에 남고 빠지지 않는다.
       const answer = runner.admiralAnswers.entries().next().value;
       // 위임받은 일을 하다 동료에게 물어본 답이면 그 위임을 잇는다. 어느 위임인지 기록으로 하나가 정해질 때만이다.
-      const continued = (entry: ReceivedMessage | undefined) => {
-        const found = entry && deps.store.repliedDelegation(runner.commodoreId, entry);
-        return found && !runner.recalledDelegations.has(found.id) ? found : null;
-      };
+      const continued = (entry: ReceivedMessage | undefined) => entry ? deps.store.repliedDelegation(runner.commodoreId, entry) : null;
       const replied = answer || runner.messages.length ? null : continued(runner.mail[0]);
       const admiralDelegationId = answer?.[1] ?? runner.messages[0]?.admiralDelegationId ?? replied?.id;
       const delegation: Runner["turnDelegation"] = admiralDelegationId ? { id: admiralDelegationId, recalled: false } : null;
@@ -1865,7 +1860,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, recalledDelegations: new Set(), sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     if (reason === "restart") runner.resident.rotateNext = "restarted";
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
@@ -2131,9 +2126,12 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   };
   /** 지난 종료가 「전달되지 않음」으로 남긴 위임 — 닫지 않으면 다음 기동이 다시 싣는다. */
   const closeUndelivered = (commodoreId: string, delegationId: string, messageSeq?: number): "queued" | "none" => {
-    if (messageSeq === undefined || !undeliveredMessageSeqs(deps.store.delegationEntries(commodoreId, delegationId, messageSeq)).has(messageSeq)) return "none";
-    deps.store.transcriptAppend(commodoreId, { kind: "skipped", seqs: [messageSeq], code: RECALLED });
-    return "queued";
+    const undelivered = messageSeq !== undefined && undeliveredMessageSeqs(deps.store.delegationEntries(commodoreId, delegationId, messageSeq)).has(messageSeq);
+    // 턴은 마쳤지만 동료의 답을 기다리는 위임도 기록에서 닫는다. 다시 켠 뒤에 온 답이 거둔 일을 잇지 않는다.
+    const seq = undelivered ? messageSeq : deps.store.unfinishedDelegation(commodoreId, delegationId)?.seq;
+    if (seq === undefined) return "none";
+    deps.store.transcriptAppend(commodoreId, { kind: "skipped", seqs: [seq], code: RECALLED });
+    return undelivered ? "queued" : "none";
   };
 
   if (deps.subscribeExperiments) cleanups.push(deps.subscribeExperiments(() => sync("started")));
@@ -2165,7 +2163,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     },
     recallDelegation(commodoreId, delegationId, messageSeq) {
       const runner = runners.get(commodoreId);
-      runner?.recalledDelegations.add(delegationId);
       for (const ask of deps.store.read(commodoreId)?.asks ?? []) {
         // TaskForce 방에서 한 질문은 방의 것이다.
         if (ask.admiralDelegationId !== delegationId || ask.taskforceId) continue;

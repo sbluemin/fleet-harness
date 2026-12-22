@@ -126,6 +126,8 @@ export interface CommodoreStore {
   transcriptUnheard(commodoreId: string): CommodoreUnheardWakes | null;
   /** Clear 경계 뒤 미처리 사령관 연락 — 한 번 읽어 복원하며 화면 페이지 상한을 적용하지 않는다. */
   pendingReceived(commodoreId: string): readonly Extract<CommodoreTranscriptEntry, { kind: "received" }>[];
+  /** 턴은 마쳤지만 아직 끝나지 않은 제독 위임의 원래 요청. 끝났거나 거뒀거나 한 번도 턴을 마치지 않았으면 null이다. */
+  unfinishedDelegation(commodoreId: string, delegationId: string): { readonly seq: number; readonly request: string } | null;
   /** 이 연락이 잇는 제독 위임. 그 위임의 턴에서 보낸 말에 대한 답이고, 그 위임이 아직 끝나지 않았을 때만 돌려준다. */
   repliedDelegation(commodoreId: string, mail: Pick<Extract<CommodoreTranscriptEntry, { kind: "received" }>, "from" | "replyTo">): { readonly id: string; readonly request: string } | null;
   /** 대화의 마지막 말(사람의 메시지나 사령관의 답) — 목록 요약이 싣는다. 처음 한 번만 파일을 읽고 이후는 덧붙임이 갈아 끼운다. */
@@ -753,13 +755,18 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       // 턴은 하나씩 돈다. 보낸 줄 바로 앞의 깨움이 그 말을 한 턴이고, 사이에 결말이 있으면 턴 밖에서 보낸 말이다.
       const opened = entries.slice(0, Math.max(sent, 0)).findLast((entry) => entry.kind === "wake" || entry.kind === "result");
       const id = opened?.kind === "wake" ? opened.admiralDelegationId : undefined;
-      if (!id) return null;
-      const result = entries.findLast((entry) => entry.kind === "result" && entry.admiralDelegationId === id);
+      const order = id && this.unfinishedDelegation(commodoreId, id);
+      return id && order ? { id, request: order.request } : null;
+    },
+    unfinishedDelegation(commodoreId, delegationId) {
+      const entries = readForRecovery(commodoreId, true);
+      const result = entries.findLast((entry) => entry.kind === "result" && entry.admiralDelegationId === delegationId);
       if (result?.kind !== "result" || result.outcome === "cancelled") return null;
       const status = result.outcome === "ok" ? result.delegationReport?.status : undefined;
       if (status === "completed" || status === "failed") return null;
-      const order = entries.find((entry) => entry.kind === "message" && entry.admiralDelegationId === id);
-      return order?.kind === "message" ? { id, request: order.text } : null;
+      const order = entries.find((entry) => entry.kind === "message" && entry.admiralDelegationId === delegationId);
+      if (order?.kind !== "message" || entries.some((entry) => entry.kind === "skipped" && entry.seq > order.seq && entry.seqs.includes(order.seq))) return null;
+      return { seq: order.seq, request: order.text };
     },
     askAdd(commodoreId, input) {
       const reason = input.reason.trim();
