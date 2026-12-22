@@ -733,7 +733,7 @@ private fun CommodoreConversationBody(
               InlineNoticeBanner(uiState.loadError!!, true, strings.retry, controller::retryLoad, null, null)
             } else {
               Text(
-                if (uiState.readOnly && !uiState.isRemoved) strings.readOnlyBanner else strings.empty,
+                if (uiState.readOnly && !uiState.isRemoved) strings.readOnlyEmpty else strings.empty,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

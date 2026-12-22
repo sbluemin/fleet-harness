@@ -36,6 +36,9 @@ struct ConversationStrings: Sendable {
   var composerReadOnlyHint: String {
     ko ? "읽기 전용 세션이라 메시지를 보낼 수 없어요." : "Read-only session. Messages cannot be sent."
   }
+  var readOnlyConversationUnavailable: String {
+    ko ? "읽기 전용 연결에서는 대화를 볼 수 없어요." : "Conversations aren't available on a read-only connection."
+  }
   var sendButtonLabel: String { ko ? "보내기" : "Send" }
   var retryButtonLabel: String { ko ? "다시 시도" : "Try again" }
   var jumpToBottomLabel: String { ko ? "맨 아래로 이동" : "Jump to latest message" }

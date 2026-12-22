@@ -903,7 +903,7 @@ private struct ConversationBody: View {
   }
 
   private var readOnlyStateView: some View {
-    Text(viewModel.strings.composerReadOnlyHint)
+    Text(viewModel.strings.readOnlyConversationUnavailable)
       .fleetFont(.footnote)
       .foregroundStyle(FleetPalette.secondary)
       .multilineTextAlignment(.center)
