@@ -62,7 +62,8 @@ export type ReportBatch = ReturnType<AdmiralStore["pendingReports"]>;
 
 export function reportPrompt(batch: ReportBatch, monitor: DelegationMonitor, tasks: readonly AdmiralTask[]): string {
   const included = new Set(batch.map(({ delegation }) => delegation.taskId));
-  const groups = tasks.filter((task) => included.has(task.id)).map(({ id, title, status }) => ({ id, title, status }));
+  const groups = tasks.filter((task) => included.has(task.id)).map(({ id, title, status, hold, upcoming }) =>
+    ({ id, title, status, ...(hold ? { hold: hold.reason } : {}), ...(upcoming ? { upcoming: upcoming.map(({ goal, wave }) => ({ goal, wave })) } : {}) }));
   const facts = batch.map(({ delegation: item }) => ({
     taskId: item.taskId,
     delegationId: item.id,

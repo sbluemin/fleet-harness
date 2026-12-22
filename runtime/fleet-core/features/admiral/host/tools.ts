@@ -8,11 +8,10 @@ import {
   searchAdmiralConversation,
   traceAdmiralDelegation,
 } from "./memory-search.js";
-import { randomUUID } from "node:crypto";
 import {
   isTaskVisibleByDefault,
-  MAX_ADMIRAL_DELEGATIONS,
   type AdmiralDelegation,
+  type AdmiralPlan,
   type AdmiralTask,
   type AdmiralTaskMetadata,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -23,27 +22,20 @@ import type { AgentWorkspace } from "../../execution/host/agent/console-resident
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { routineScheduleSchema } from "../../commodore/host/schemas/types.js";
 import { nextRoutineAt } from "../../execution/host/agent/resident-routines.js";
-import { imageByteLength } from "../../execution/host/agent/resident-attachments.js";
-import type { AdmiralCommodorePort, AdmiralForwardImage, AdmiralObjectivesPort } from "./ports.js";
-import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
-import type { AdmiralStore, ScopeExclusion } from "./store.js";
+import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
+import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
+import { safeErrorCode, type Operations } from "./operations.js";
+import type { AdmiralPlanRevision } from "./plan.js";
+import { AdmiralRefusal } from "./refusal.js";
+import type { AdmiralStore } from "./store.js";
 import {
-  type AdmiralDelegationTaskInput,
   delegationNeedsAttention,
-  isDelegationHistory,
   MAX_ADMIRAL_TASK_DESCRIPTION,
   MAX_ADMIRAL_TASK_EMOJI,
   MAX_ADMIRAL_TASK_TITLE,
   searchAdmiralTasks,
 } from "./tasks.js";
 import { detailPage, listPage, preview, type AdmiralPages } from "./tool-pages.js";
-
-const ERROR_CODE = /^[a-z][a-z0-9_]{1,63}$/;
-
-function safeErrorCode(error: unknown, fallback: string): string {
-  if (error instanceof Error && ERROR_CODE.test(error.message)) return error.message;
-  return fallback;
-}
 
 export function okResult(value: unknown) {
   return {
@@ -82,7 +74,7 @@ export function makeTool<S extends z.ZodTypeAny>(
       try {
         return await run(parsed.data);
       } catch (error) {
-        return errorResult(safeErrorCode(error, "admiral_tool_failed"));
+        return errorResult(safeErrorCode(error, "admiral_tool_failed"), error instanceof AdmiralRefusal ? error.details : {});
       }
     },
   };
@@ -108,14 +100,24 @@ export function createAdmiralPluginTool() {
   return { tool, onPluginInjection };
 }
 
+/** 입안 도구가 부르는 자리. 입안 무대의 턴이 아니면 `revise`는 `plan_read_only`로 거절한다. */
+export interface AdmiralPlanAccess {
+  readonly read: () => AdmiralPlan | null;
+  /** 한 번의 호출은 전부 되거나 전부 안 된다. 바뀐 입안 전체를 돌려준다. */
+  readonly revise: (input: AdmiralPlanRevision) => AdmiralPlan;
+  /** 지금 도는 턴이 입안 무대의 턴인가. */
+  readonly staged: () => boolean;
+}
+
 export interface AdmiralToolDeps {
   readonly store: AdmiralStore;
   readonly commodores: AdmiralCommodorePort;
   readonly objectives: AdmiralObjectivesPort;
   readonly stopping: () => boolean;
-  readonly currentTurnId: () => string | undefined;
   readonly currentSourceMessageSeq: () => number | undefined;
   readonly monitor: DelegationMonitor;
+  readonly operations: Pick<Operations, "delegate" | "scopeChange">;
+  readonly plan: AdmiralPlanAccess;
   readonly inHumanTurn: () => boolean;
   readonly reporting: () => boolean;
   readonly onChecked: (id: string) => void;
@@ -126,7 +128,6 @@ export interface AdmiralToolDeps {
     readonly detail?: string;
   }) => void;
   readonly onTasksChanged: () => void;
-  readonly onTranscriptDelegation: (delegation: AdmiralDelegation, summary: string) => number;
   readonly onRoutinesChanged?: () => void;
   readonly now?: () => number;
 }
@@ -236,31 +237,6 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     const allDelegations = deps.store.listDelegations();
     const delegationsById = new Map(allDelegations.map((item) => [item.id, item]));
     return { state, allDelegations, delegationsById };
-  };
-
-  // 완료·취소·이력이 아닌 위임은 상태와 열린 질문에 관계없이 범위에서 뺄 수 있다. 실행은 취소하지 않는다.
-  const scopeChange = (taskId: string | undefined, ids: readonly string[] | undefined): ScopeExclusion | undefined => {
-    if (!ids) return undefined;
-    if (!taskId) throw new Error("invalid_scope_change");
-    const state = deps.store.readState();
-    for (const id of ids) {
-      const row = deps.store.getDelegation(id);
-      if (!row || isClearedDelegation(row, state)) throw new Error("unknown_delegation");
-      if (row.taskId !== taskId) throw new Error("task_mismatch");
-      if (isDelegationHistory(row) || row.status === "completed" || row.status === "cancelled") throw new Error("invalid_scope_change");
-    }
-    const messageSeq = deps.inHumanTurn() ? deps.currentSourceMessageSeq() : undefined;
-    return { ids, ...(messageSeq !== undefined ? { messageSeq } : {}) };
-  };
-
-  // 재시도는 같은 태스크·같은 대상의 완료되지 않은 위임만 잇는다. 기존 목표 링크는 모두 이어받는다.
-  const retryTarget = (retryOf: string, taskInput: AdmiralDelegationTaskInput, seen: Set<string>, sameTarget: (row: AdmiralDelegation) => boolean) => {
-    if (seen.has(retryOf)) return null;
-    seen.add(retryOf);
-    const previous = deps.store.getDelegation(retryOf);
-    if (!previous || isClearedDelegation(previous, deps.store.readState()) || !("id" in taskInput) || taskInput.id !== previous.taskId
-      || !sameTarget(previous) || previous.status === "completed" || isDelegationHistory(previous)) return null;
-    return previous;
   };
 
   const selectedObjectives = (commodoreId: string, ids: readonly string[]) => {
@@ -386,249 +362,11 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       excludeIds,
       delegations: z.array(delegationItemSchema).min(1).max(20),
     }).strict(),
-    (input) => {
-      if (deps.stopping()) return errorResult("admiral_stopping");
-      const { state, allDelegations, delegationsById } = activeContext();
-      const retained = allDelegations.filter((item) =>
-        (item.status !== "completed" && item.status !== "cancelled" && !item.recoveredBy && item.excludedAt === undefined) || deps.store.tracking(item.id).pending);
-      if (retained.length + input.delegations.length > MAX_ADMIRAL_DELEGATIONS) return errorResult("delegation_limit");
-
-      const taskInput: AdmiralDelegationTaskInput = input.task.id ? { ...input.task, id: input.task.id } : taskMetadataSchema.parse(input.task);
-      const exclusion = scopeChange(input.task.id, input.excludeIds);
-      const taskCheck = deps.store.validateTaskInput(taskInput);
-      if (!taskCheck.ok) return errorResult(taskCheck.error);
-      let reopening = false;
-      if ("id" in taskInput) {
-        const existingTask = deps.store.getTask(taskInput.id);
-        if (!existingTask || isClearedTask(existingTask, delegationsById, state)) return errorResult("unknown_task");
-        reopening = !isTaskVisibleByDefault(existingTask, now());
-      }
-
-      const commodores = deps.commodores.listCommodores();
-      const taskforces = deps.commodores.listTaskforces?.() ?? [];
-      const seenRetries = new Set<string>();
-      // 사람이 이 기록에 직접 보낸 이미지만 싣는다 — 사람 턴에서만, 모두 확인한 뒤에야 첫 dispatch를 한다.
-      const imageCache = new Map<string, AdmiralForwardImage>();
-      const forwardImages = (index: number, ids: readonly string[] = []):
-        { readonly images: readonly AdmiralForwardImage[] } | { readonly error: ReturnType<typeof errorResult> } => {
-        if (!ids.length) return { images: [] };
-        if (!deps.inHumanTurn()) return { error: errorResult("attachment_requires_person_turn", { index }) };
-        if (new Set(ids).size !== ids.length) return { error: errorResult("duplicate_attachment", { index }) };
-        const images: AdmiralForwardImage[] = [];
-        for (const id of ids) {
-          const image = imageCache.get(id) ?? deps.store.personImages([id])?.[0];
-          if (!image) return { error: errorResult("attachment_not_available", { index, attachmentId: id }) };
-          imageCache.set(id, image);
-          images.push(image);
-        }
-        if (imageByteLength(images) > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) {
-          return { error: errorResult("attachment_budget_exceeded", { index }) };
-        }
-        return { images };
-      };
-      type PreparedItem =
-        | {
-            readonly kind: "commodore";
-            readonly commodoreId: string;
-            readonly retryOf?: string;
-            readonly request: string;
-            readonly images: readonly AdmiralForwardImage[];
-            readonly theater: (typeof commodores)[number]["theaters"][number] | undefined;
-            readonly objectives: ReturnType<typeof selectedObjectives>;
-            readonly objective: ReturnType<typeof selectedObjectives>[number] | undefined;
-          }
-        | {
-            readonly kind: "taskforce";
-            readonly taskforceId: string;
-            readonly mentions: readonly string[];
-            readonly retryOf?: string;
-            readonly request: string;
-            readonly images: readonly AdmiralForwardImage[];
-            readonly objectives: ReturnType<typeof selectedObjectives>;
-            readonly objective: ReturnType<typeof selectedObjectives>[number] | undefined;
-          };
-      const prepared: PreparedItem[] = [];
-
-      for (let index = 0; index < input.delegations.length; index++) {
-        const item = input.delegations[index]!;
-        if (Boolean(item.commodoreId) === Boolean(item.taskforceId)) {
-          return errorResult("invalid_arguments", { index });
-        }
-        if (item.taskforceId) {
-          if (item.theaterId) return errorResult("invalid_arguments", { index, taskforceId: item.taskforceId });
-          const targetTf = taskforces.find((row) => row.taskforceId === item.taskforceId);
-          if (!targetTf) return errorResult("unknown_taskforce", { index, taskforceId: item.taskforceId });
-          if (!targetTf.members.length) return errorResult("taskforce_empty", { index, taskforceId: item.taskforceId });
-          const mentions = [...new Set(item.mentions ?? [])];
-          if (mentions.some((id) => !targetTf.members.some((m) => m.commodoreId === id))) {
-            return errorResult("invalid_arguments", { index, taskforceId: item.taskforceId });
-          }
-          const memberIds = new Set(targetTf.members.map((m) => m.commodoreId));
-          const allObjectives = deps.objectives.listObjectives();
-          const previous = item.retryOf ? retryTarget(item.retryOf, taskInput, seenRetries,
-            (row) => row.targetKind === "taskforce" && row.taskforceId === item.taskforceId) : undefined;
-          if (previous === null || (previous && input.excludeIds?.includes(previous.id))) {
-            return errorResult("invalid_retry", { index, taskforceId: item.taskforceId });
-          }
-          const owns = (id: string) => allObjectives.find((candidate) => candidate.objectiveId === id && memberIds.has(candidate.commodoreId));
-          // 이어받은 목표가 사라졌다면 범위를 조용히 줄이지 않고 거부한다.
-          const objectives = [...new Set([...(item.objectiveIds ?? []), ...(previous ? linkedIds(previous) : [])])].map((id) => {
-            const row = owns(id);
-            if (!row) throw new Error("unknown_objective");
-            return objectiveSummary(row);
-          });
-          const tfImages = forwardImages(index, item.attachmentIds);
-          if ("error" in tfImages) return tfImages.error;
-          prepared.push({
-            kind: "taskforce",
-            taskforceId: item.taskforceId,
-            mentions,
-            ...(item.retryOf ? { retryOf: item.retryOf } : {}),
-            request: item.request,
-            images: tfImages.images,
-            objectives,
-            objective: objectives[0],
-          });
-          continue;
-        }
-        const commodoreId = item.commodoreId!;
-        if (item.mentions?.length) return errorResult("invalid_arguments", { index, commodoreId });
-        const target = commodores.find((row) => row.commodoreId === commodoreId);
-        if (!target) return errorResult("unknown_commodore", { index, commodoreId });
-        const theater = item.theaterId
-          ? target.theaters.find((row) => row.theaterId === item.theaterId)
-          : target.theaters[0];
-        if (item.theaterId && !theater) return errorResult("unknown_theater", { index, commodoreId });
-        const previous = item.retryOf ? retryTarget(item.retryOf, taskInput, seenRetries,
-          (row) => row.targetKind !== "taskforce" && row.commodoreId === commodoreId) : undefined;
-        if (previous === null || (previous && input.excludeIds?.includes(previous.id))) {
-          return errorResult("invalid_retry", { index, commodoreId });
-        }
-        // 이어받은 목표가 사라졌다면 범위를 조용히 줄이지 않고 unknown_objective로 거부한다.
-        const objectives = selectedObjectives(commodoreId, [...(item.objectiveIds ?? []), ...(previous ? linkedIds(previous) : [])]);
-        const images = forwardImages(index, item.attachmentIds);
-        if ("error" in images) return images.error;
-        prepared.push({ kind: "commodore", commodoreId, ...(item.retryOf ? { retryOf: item.retryOf } : {}), request: item.request, images: images.images, theater, objectives, objective: objectives[0] });
-      }
-
-      let resolvedTask: AdmiralDelegationTaskInput = taskInput;
-      let resolvedTaskId: string | undefined = "id" in taskInput ? taskInput.id : undefined;
-      const delegated: {
-        readonly index: number;
-        readonly delegationId: string;
-        readonly commodoreId?: string;
-        readonly taskforceId?: string;
-        readonly status: AdmiralDelegation["status"];
-        readonly postDispatchError?: string;
-      }[] = [];
-
-      for (let index = 0; index < prepared.length; index++) {
-        const item = prepared[index]!;
-        let dispatchedSeq: number | undefined;
-        try {
-          const id = randomUUID();
-          const request = item.objectives.length
-            ? item.request + "\nLinked Objectives: " + item.objectives.map((row) => row.objectiveId).join(", ")
-            : item.request;
-          let delegation: AdmiralDelegation;
-          if (item.kind === "taskforce") {
-            if (!deps.commodores.dispatchToTaskforce) throw new Error("taskforce_unavailable");
-            const dispatched = deps.commodores.dispatchToTaskforce(item.taskforceId, request, id, item.mentions, item.images);
-            dispatchedSeq = dispatched.seq;
-            delegation = deps.store.createDelegation({
-              task: resolvedTask,
-              ...(index === 0 && exclusion ? { exclusion } : {}),
-              sourceMessageSeq: deps.currentSourceMessageSeq(),
-              sourceTurnId: deps.currentTurnId(),
-              id,
-              targetKind: "taskforce",
-              taskforceId: dispatched.taskforceId,
-              taskforceName: dispatched.taskforceName,
-              taskforceMessageSeq: dispatched.seq,
-              ...(item.mentions.length ? { taskforceMentions: item.mentions } : {}),
-              taskforceMemberIds: dispatched.memberIds,
-              objectives: item.objectives,
-              ...(item.retryOf ? { retryOf: item.retryOf } : {}),
-              commodoreId: `taskforce:${dispatched.taskforceId}`,
-              commodoreAlias: dispatched.taskforceName,
-              ...(item.objective ? { objectiveId: item.objective.objectiveId, objectiveTitle: item.objective.title } : {}),
-              request: item.request,
-              status: "queued",
-            });
-          } else {
-            const dispatched = deps.commodores.dispatchToCommodore(item.commodoreId, request, id, item.images);
-            dispatchedSeq = dispatched.seq;
-            delegation = deps.store.createDelegation({
-              task: resolvedTask,
-              ...(index === 0 && exclusion ? { exclusion } : {}),
-              sourceMessageSeq: deps.currentSourceMessageSeq(),
-              sourceTurnId: deps.currentTurnId(),
-              id,
-              objectives: item.objectives,
-              ...(item.retryOf ? { retryOf: item.retryOf } : {}),
-              commodoreId: dispatched.commodoreId,
-              commodoreAlias: dispatched.commodoreAlias,
-              ...(item.theater ? { theaterId: item.theater.theaterId, theaterLabel: item.theater.label } : {}),
-              ...(item.objective ? { objectiveId: item.objective.objectiveId, objectiveTitle: item.objective.title } : {}),
-              request: item.request,
-              status: "queued",
-              commodoreMessageSeq: dispatched.seq,
-            });
-          }
-          resolvedTaskId = delegation.taskId;
-          resolvedTask = { id: delegation.taskId };
-
-          let postDispatchError: string | undefined;
-          try {
-            const transcriptSeq = deps.onTranscriptDelegation(delegation, item.request.slice(0, 200));
-            deps.store.updateDelegation(delegation.id, { transcriptSeq });
-            deps.onDelegationChanged(delegation, {
-              kind: "delegation_created",
-              title: `Delegated to ${delegation.commodoreAlias}`,
-              detail: item.request.slice(0, 200),
-            });
-            if (index === 0 && (reopening || exclusion)) deps.onTasksChanged();
-            deps.monitor.refresh(deps.store.getDelegation(delegation.id)!, true);
-          } catch (sideEffectError) {
-            postDispatchError = safeErrorCode(sideEffectError, "post_dispatch_failed");
-          }
-
-          delegated.push({
-            index,
-            delegationId: delegation.id,
-            ...(item.kind === "taskforce" ? { taskforceId: item.taskforceId } : { commodoreId: delegation.commodoreId }),
-            status: delegation.status,
-            ...(postDispatchError ? { postDispatchError } : {}),
-          });
-        } catch (error) {
-          const code = safeErrorCode(error, dispatchedSeq !== undefined ? "post_dispatch_failed" : "dispatch_failed");
-          const notDispatched = prepared.slice(index + 1).map((rest, restIdx) => ({
-            index: index + 1 + restIdx,
-            ...(rest.kind === "taskforce" ? { taskforceId: rest.taskforceId } : { commodoreId: rest.commodoreId }),
-          }));
-          const failed = {
-            index,
-            ...(item.kind === "taskforce" ? { taskforceId: item.taskforceId } : { commodoreId: item.commodoreId }),
-            error: code,
-            ...(dispatchedSeq !== undefined ? { dispatched: true as const, ...(item.kind === "taskforce" ? { taskforceMessageSeq: dispatchedSeq } : { commodoreMessageSeq: dispatchedSeq }) } : {}),
-          };
-          if (delegated.length > 0 || dispatchedSeq !== undefined) {
-            return errorResult("partial_dispatch_failure", {
-              ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
-              delegated,
-              failed,
-              notDispatched,
-            });
-          }
-          return errorResult(code, { failed, notDispatched });
-        }
-      }
-
-      return okResult({
-        taskId: resolvedTaskId,
-        delegations: delegated.map(({ index: _index, ...entry }) => entry),
-      });
-    },
+    ({ task, excludeIds, delegations }) => okResult(deps.operations.delegate({
+      task: task.id ? { ...task, id: task.id } : taskMetadataSchema.parse(task),
+      excludeIds,
+      delegations,
+    })),
   );
 
   const taskPendingToken = (delegationIds: readonly string[]) =>
@@ -748,7 +486,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     (input) => {
       const { state, delegationsById } = activeContext();
       if (input.excludeIds && (input.action !== "update" || input.delegationId)) return errorResult("invalid_scope_change");
-      const exclusion = scopeChange(input.taskId, input.excludeIds);
+      const exclusion = deps.operations.scopeChange(input.taskId, input.excludeIds, deps.inHumanTurn() ? deps.currentSourceMessageSeq() : undefined);
       const visibleTask = (taskId: string) => {
         const task = deps.store.getTask(taskId);
         return task && !isClearedTask(task, delegationsById, state) ? task : null;
@@ -984,6 +722,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
       // action === "post"
       if (deps.stopping()) return errorResult("admiral_stopping");
+      if (deps.plan.staged()) return errorResult("plan_turn");
       if (!input.taskforceId || !input.text) return errorResult("invalid_arguments");
       if (!deps.commodores.postToTaskforce) return errorResult("taskforce_unavailable");
       const { state } = activeContext();
@@ -1079,6 +818,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     }).strict(),
     (input) => {
       if (deps.stopping()) return errorResult("admiral_stopping");
+      if (deps.plan.staged()) return errorResult("plan_turn");
       const routine = deps.store.upsertRoutine(
         {
           ...(input.routineId !== undefined ? { routineId: input.routineId } : {}),
@@ -1105,6 +845,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     }).strict(),
     (input) => {
       if (deps.stopping()) return errorResult("admiral_stopping");
+      if (deps.plan.staged()) return errorResult("plan_turn");
       const removed = deps.store.removeRoutine(input.routineId);
       deps.onRoutinesChanged?.();
       return okResult({
