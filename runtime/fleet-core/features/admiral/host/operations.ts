@@ -112,7 +112,11 @@ interface PreparedDelegation {
   readonly shipId?: string | undefined;
 }
 
-const SHIP_CHOICES = "To send a waiting ship, pass operation {id: operationId} and delegations [{shipId}]. For other work, repeat with separate: true.";
+/** 기다리는 배와 겹칠 때 고를 두 길. 스키마를 읽지 않는 모델도 그대로 옮겨 쓸 수 있는 모양으로 준다. */
+const shipChoices = (operationId: string, shipId: string) => ({
+  ifThatWork: { operation: { id: operationId }, delegations: [{ shipId }] },
+  ifOtherWork: "the same call with separate:true on that item",
+});
 
 /** 받는 쪽이 같은가. 글은 모델이 매번 바꿔 쓰므로 견주지 않는다. */
 const sameTarget = (a: Pick<DelegationDraft, "commodoreId" | "taskforceId">, b: Pick<DelegationDraft, "commodoreId" | "taskforceId">): boolean =>
@@ -414,13 +418,13 @@ export function createOperations(deps: OperationsDeps) {
       const wave = Math.min(...mine.map((ship) => ship.wave));
       const free = mine.filter((ship) => ship.wave === wave && !taken.has(ship.id));
       if (free.length > drafts.slice(index).filter((other) => loose(other) && sameTarget(other, draft)).length) {
-        throw new AdmiralRefusal("which_ship", { index, waiting: free.map(waitingShip), next: SHIP_CHOICES });
+        throw new AdmiralRefusal("which_ship", { index, waiting: free.map(waitingShip), ...shipChoices(taskId!, free[0]!.id) });
       }
       if (free.length) { taken.add(free[0]!.id); return free[0]; }
       if (mine.length || kind === "routine") return undefined;
       const elsewhere = store.listTasks().flatMap((task) => task.id === taskId || task.archivedAt !== undefined ? []
         : (task.upcoming ?? []).filter((ship) => sameTarget(ship, draft)).map((ship) => ({ operationId: task.id, title: task.title, ...waitingShip(ship) })));
-      if (elsewhere.length) throw new AdmiralRefusal("ship_waiting", { index, waiting: elsewhere, next: SHIP_CHOICES });
+      if (elsewhere.length) throw new AdmiralRefusal("ship_waiting", { index, waiting: elsewhere, ...shipChoices(elsewhere[0]!.operationId, elsewhere[0]!.shipId) });
       return undefined;
     });
   };

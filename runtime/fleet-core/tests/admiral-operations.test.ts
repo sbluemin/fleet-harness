@@ -489,7 +489,7 @@ describe("Admiral operation waves", () => {
       expect(await bay.tool("admiral_delegate", { delegations: [{ shipId: "s2" }] })).toMatchObject({ isError: false, structuredContent: { delegations: [{ commodoreId: "tern" }] } });
       // 다른 작전으로 맡기면 기다리는 배의 일인지 밝히게 한다. 다른 일이라고 하면 배는 그대로 기다린다.
       expect(await bay.tool("admiral_delegate", { operation: other, delegations: [{ commodoreId: "heron", request: "Something else" }] }))
-        .toMatchObject({ isError: true, structuredContent: { error: "ship_waiting", waiting: [{ operationId: taskId, shipId: "s3" }] } });
+        .toMatchObject({ isError: true, structuredContent: { error: "ship_waiting", waiting: [{ operationId: taskId, shipId: "s3" }], ifThatWork: { operation: { id: taskId }, delegations: [{ shipId: "s3" }] } } });
       expect(bay.delegate({ task: other, delegations: [{ commodoreId: "heron", request: "Something else", separate: true }] })).toMatchObject({ status: "awaiting_approval" });
     });
     expect(bay.host.store.getTask(taskId)?.upcoming?.map((row) => row.goal)).toEqual(["Dos", "Three"]);
