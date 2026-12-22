@@ -1279,133 +1279,49 @@
   flex-basis: 100%;
 }
 
-/* 콘솔 본 창에서는 상단 중앙의 제독 아바타 머리 칩 아래에 띄워 겹침을 막고, 호스트(더 월드 지휘실)에서는 맨 위에 밀착한다. */
-.admiral-chat-top-banners {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: min(100% - 32px, 760px);
-  margin: 98px auto 0;
-  flex-shrink: 0;
-  z-index: 2;
-}
-
-.admiral-chat-top-banners:not(.is-hosted) .admiral-plan-resume-bar {
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-}
-
-.admiral-chat-top-banners.is-hosted {
-  width: 100%;
-  margin: 0;
-  gap: 0;
-}
-
-.admiral-plan-resume-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 14px;
-  border-bottom: 1px solid var(--hairline);
-  background: var(--surface-panel-raised);
-  color: var(--text-primary);
-  flex-shrink: 0;
-  z-index: 2;
-}
-
-.admiral-plan-resume-link {
+/* 입력창 바로 위의 구상 중인 작전. 누르면 하던 입안으로 돌아간다. */
+.admiral-plan-resume {
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  padding: 2px 4px;
+  gap: 6px;
+  max-width: calc(100% - 12px);
+  min-height: 28px;
+  margin: 6px 6px 4px;
+  padding: 3px 8px;
   border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-primary);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-  text-align: left;
-  cursor: pointer;
-}
-
-.admiral-plan-resume-link:hover {
-  background: var(--wash-hover);
-}
-
-.admiral-plan-resume-link:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
-.admiral-plan-resume-name {
-  color: var(--conversation-accent);
-  font-weight: var(--weight-bold);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.admiral-plan-resume-close {
-  flex: none;
-  padding: 4px 9px;
-  border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
-  font-size: var(--t-xs);
+  font-size: var(--t-sm);
   font-weight: var(--weight-medium);
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.admiral-plan-resume-close:hover {
+.admiral-plan-resume > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.admiral-plan-resume > :is(span, svg) {
+  flex: none;
+}
+
+.admiral-plan-resume > svg {
+  width: 12px;
+  height: 12px;
+}
+
+.admiral-plan-resume:hover {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
 
-.admiral-plan-resume-close:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
-.admiral-plan-resume-confirm {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: 100%;
-}
-
-.admiral-plan-resume-confirm-text {
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  color: var(--text-primary);
-}
-
-.admiral-plan-resume-confirm-acts {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.admiral-plan-resume-close-confirm {
-  flex: none;
-  padding: 4px 10px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: var(--admiral-stage-sail-bottom);
-  color: var(--admiral-stage-sail-ink);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  cursor: pointer;
-}
-
-.admiral-plan-resume-close-confirm:hover {
-  background: var(--admiral-stage-sail-top);
-}
-
-.admiral-plan-resume-close-confirm:focus-visible {
+.admiral-plan-resume:focus-visible {
   box-shadow: var(--focus-face);
 }
 
@@ -1706,9 +1622,7 @@
 
 @media (forced-colors: active) {
   .admiral-composer-mode-btn:focus-visible,
-  .admiral-plan-resume-link:focus-visible,
-  .admiral-plan-resume-close:focus-visible,
-  .admiral-plan-resume-close-confirm:focus-visible,
+  .admiral-plan-resume:focus-visible,
   .admiral-approval-btn:focus-visible,
   .admiral-recall-dismiss:focus-visible,
   .admiral-recall-objective-link:focus-visible,

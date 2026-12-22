@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   ADMIRAL_API_PATHS,
@@ -38,6 +38,7 @@ import { ChatInlineHeaderItem, ChatInlineHeaderRow, type ChatInlineHeaderStateTo
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../../commodore/client/commodore-chat-width.js";
+import { useProvidedFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 import {
   CommodoreReferenceInput,
   EMPTY_REFERENCE_VALUE,
@@ -71,7 +72,6 @@ import {
   clearAdmiralTranscript,
   closeAdmiralPlan,
   decideAdmiralApproval,
-  dismissAdmiralPlanStage,
   editAdmiralPlan,
   enterAdmiralPlanning,
   fillAdmiralComposerDraft,
@@ -80,6 +80,7 @@ import {
   getAdmiralEntryReceivedAt,
   isAdmiralRailVisible,
   launchAdmiralPlan,
+  leaveAdmiralPlanStage,
   loadAdmiralState,
   loadAdmiralTranscript,
   loadOlderAdmiralTranscript,
@@ -616,6 +617,16 @@ function AdmiralClearButton({
   );
 }
 
+/** 등장 연출은 무대가 뜰 때 정하고, 떠 있는 동안에는 바꾸지 않는다. 도중에 바뀌면 연출이 끊긴 채 멈춘다. */
+function PlanStage({ fresh, ...stage }: Omit<ComponentProps<typeof LazyAdmiralStage>, "skipEntry"> & { readonly fresh: boolean }) {
+  const [skipEntry] = useState(!fresh);
+  return (
+    <Suspense fallback={null}>
+      <LazyAdmiralStage {...stage} skipEntry={skipEntry} />
+    </Suspense>
+  );
+}
+
 /**
  * 제독 대화 본문 — 사령관 `CommodoreChatPane`과 동일한 `AgentConversation`(`commodoreConversationRenderer()`)·
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
@@ -649,7 +660,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   const [ringPulseKey, setRingPulseKey] = useState(0);
   const [ringPulseSend, setRingPulseSend] = useState(0);
   const [waitingClock, setWaitingClock] = useState(0);
-  const [closePlanConfirmId, setClosePlanConfirmId] = useState<string | null>(null);
   const prevDelegationCountRef = useRef(0);
   useConversationDockHeight(dockRef);
 
@@ -879,8 +889,15 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
 
   const canOpenInlineStage = !nav?.openPlanning;
   const serverPlan = state?.planning ?? null;
-  const isStageDismissed = serverPlan !== null && snap.planStageDismissedId === serverPlan.id;
-  const activePlan = canOpenInlineStage ? (launchingPlan ?? (!isStageDismissed ? serverPlan : null)) : null;
+  const activePlan = canOpenInlineStage ? (launchingPlan ?? (snap.planStage !== null ? serverPlan : null)) : null;
+
+  // 제독 화면을 떠나면 무대에서도 나온다. 돌아왔을 때 대화부터 보인다. 더 월드는 이 화면을 내리지 않고 덮으므로 따로 본다.
+  const theWorld = useProvidedFeatureRegistry()?.theWorld;
+  const inWorld = useSyncExternalStore(
+    useCallback((listener: () => void) => theWorld?.subscribeActive(listener) ?? (() => {}), [theWorld]),
+    () => theWorld?.isActive() ?? false,
+  );
+  useEffect(() => canOpenInlineStage && !inWorld ? leaveAdmiralPlanStage : undefined, [canOpenInlineStage, inWorld]);
 
   // 전권 위임이 켜져 있는 동안에는 입안을 골랐어도 전권 위임으로 보인다.
   const uiMode: "ask" | "full" | "plan" = useMemo(() => {
@@ -1330,6 +1347,19 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
 
   const pendingApprovals = state?.approvals ?? [];
 
+  const planResumeNode = serverPlan !== null && activePlan === null ? (
+    <button
+      type="button"
+      className="admiral-plan-resume"
+      data-testid="admiral-plan-resume-btn"
+      onClick={() => nav?.openPlanning ? nav.openPlanning() : void enterAdmiralPlanning()}
+    >
+      {serverPlan.name ? <strong>〈{serverPlan.name}〉</strong> : null}
+      <span>{t(nav?.openPlanning ? "admiral.plan.resumeInConsole" : "admiral.plan.resume")}</span>
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+    </button>
+  ) : null;
+
   const composerNode = activePlan !== null ? null : (
     <footer ref={dockRef} className="objectives-commodore-foot">
       {snap.error ? (
@@ -1352,6 +1382,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       {pendingApprovals.length > 0 ? (
         <AdmiralApprovalDeck approvals={pendingApprovals} language={language} />
       ) : null}
+      {/* 선택지는 입력창과 한 몸으로 붙으므로 표시는 그 위에 둔다. */}
+      {planResumeNode}
       {decisionShell && decisionDock ? (
         <div
           className="commodore-decision-shell"
@@ -1425,109 +1457,32 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
   );
 
   const stageOverlayNode = activePlan ? (
-    <Suspense fallback={null}>
-      <LazyAdmiralStage
-        plan={activePlan}
-        language={language}
-        crewById={stageCrew.byId}
-        crewList={stageCrew.list}
-        admiralSpeech={stageDialog.admiralSpeech}
-        waiting={stageDialog.waiting}
-        lastUserText={stageDialog.lastUserText}
-        talkCount={stageDialog.talkCount}
-        errorMessage={stageDialog.errorMessage}
-        previewShips={previewShips}
-        typing={draftValue.text.trim().length > 0}
-        ringPulseKey={ringPulseKey}
-        ringPulseSend={ringPulseSend}
-        composerSlot={composerCoreControls(true)}
-        onHoverOption={(opt) => setPreviewShips(opt?.ships ?? null)}
-        onSelectOption={handleStageSelectOption}
-        onEdit={handleStageEdit}
-        onUndo={handleStageUndo}
-        onLaunch={handleStageLaunch}
-        onLeave={dismissAdmiralPlanStage}
-        onClosePlan={handleStageClosePlan}
-        onLaunchComplete={handleStageLaunchComplete}
-        onCreateCommodore={requestCommodoreCreate}
-        skipEntry={snap.planEntryMode !== "fresh"}
-      />
-    </Suspense>
-  ) : null;
-
-  const closeConfirmActive = serverPlan !== null && closePlanConfirmId === serverPlan.id;
-
-  const planningResumeBanner = serverPlan !== null && activePlan === null ? (
-    <div className="admiral-plan-resume-bar" data-testid="admiral-plan-resume-bar">
-      {nav?.openPlanning ? (
-        <button
-          type="button"
-          className="admiral-plan-resume-link"
-          data-testid="admiral-plan-resume-world-btn"
-          onClick={() => nav.openPlanning?.()}
-        >
-          <span>{t("admiral.plan.resumeBannerWorld")}</span>
-          {serverPlan.name ? <strong className="admiral-plan-resume-name">〈{serverPlan.name}〉</strong> : null}
-        </button>
-      ) : closeConfirmActive ? (
-        <div className="admiral-plan-resume-confirm" role="alert">
-          <span className="admiral-plan-resume-confirm-text">{t("admiral.plan.closeConfirmPrompt")}</span>
-          <div className="admiral-plan-resume-confirm-acts">
-            <button
-              type="button"
-              className="admiral-plan-resume-close-confirm"
-              data-testid="admiral-plan-close-confirm-btn"
-              onClick={() => {
-                setClosePlanConfirmId(null);
-                void closeAdmiralPlan(serverPlan.id);
-              }}
-            >
-              {t("admiral.plan.closeConfirmAction")}
-            </button>
-            <button
-              type="button"
-              className="admiral-plan-resume-close"
-              data-testid="admiral-plan-close-cancel-btn"
-              onClick={() => setClosePlanConfirmId(null)}
-            >
-              {t("admiral.plan.closeCancelAction")}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <button
-            type="button"
-            className="admiral-plan-resume-link"
-            data-testid="admiral-plan-resume-btn"
-            onClick={() => void enterAdmiralPlanning()}
-          >
-            <span>{t("admiral.plan.resumeBanner")}</span>
-            {serverPlan.name ? <strong className="admiral-plan-resume-name">〈{serverPlan.name}〉</strong> : null}
-          </button>
-          <button
-            type="button"
-            className="admiral-plan-resume-close"
-            data-testid="admiral-plan-close-btn"
-            onClick={() => {
-              if (serverPlan.ships.length === 0) {
-                void closeAdmiralPlan(serverPlan.id);
-              } else {
-                setClosePlanConfirmId(serverPlan.id);
-              }
-            }}
-          >
-            {t("admiral.plan.closeAction")}
-          </button>
-        </>
-      )}
-    </div>
-  ) : null;
-
-  const topBanners = planningResumeBanner ? (
-    <div className={`admiral-chat-top-banners${nav?.openPlanning ? " is-hosted" : ""}`}>
-      {planningResumeBanner}
-    </div>
+    <PlanStage
+      plan={activePlan}
+      language={language}
+      crewById={stageCrew.byId}
+      crewList={stageCrew.list}
+      admiralSpeech={stageDialog.admiralSpeech}
+      waiting={stageDialog.waiting}
+      lastUserText={stageDialog.lastUserText}
+      talkCount={stageDialog.talkCount}
+      errorMessage={stageDialog.errorMessage}
+      previewShips={previewShips}
+      typing={draftValue.text.trim().length > 0}
+      ringPulseKey={ringPulseKey}
+      ringPulseSend={ringPulseSend}
+      composerSlot={composerCoreControls(true)}
+      onHoverOption={(opt) => setPreviewShips(opt?.ships ?? null)}
+      onSelectOption={handleStageSelectOption}
+      onEdit={handleStageEdit}
+      onUndo={handleStageUndo}
+      onLaunch={handleStageLaunch}
+      onLeave={leaveAdmiralPlanStage}
+      onClosePlan={handleStageClosePlan}
+      onLaunchComplete={handleStageLaunchComplete}
+      onCreateCommodore={requestCommodoreCreate}
+      fresh={snap.planStage === "fresh"}
+    />
   ) : null;
 
   return (
@@ -1539,7 +1494,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     >
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
-          {topBanners}
           <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
             <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>
             {Conversation ? (
