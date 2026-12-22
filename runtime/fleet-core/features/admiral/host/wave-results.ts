@@ -25,7 +25,7 @@ const WORDS = {
 } as const;
 
 /** 사령관이 마지막으로 답한 턴의 글과 그 보고. 기록을 읽을 수 없으면 원장에 옮겨 둔 답을 쓴다. */
-function replyOf(item: AdmiralDelegation, commodores: AdmiralCommodorePort): { readonly text: string; readonly cut: boolean } {
+function replyOf(item: AdmiralDelegation, commodores: AdmiralCommodorePort): { readonly text: string; readonly cut: boolean; readonly workingOnly: boolean } {
   if (item.targetKind !== "taskforce") {
     let entries: NonNullable<ReturnType<AdmiralCommodorePort["readCommodore"]>>["entries"] = [];
     try { entries = commodores.readCommodore(item.commodoreId, { delegationId: item.id, afterSeq: item.commodoreMessageSeq ?? 0 })?.entries ?? []; }
@@ -34,12 +34,41 @@ function replyOf(item: AdmiralDelegation, commodores: AdmiralCommodorePort): { r
     const textsIn = (turnId: string | undefined) => entries.flatMap((entry) =>
       entry.kind === "text" && turnId !== undefined && entry.turnId === turnId && entry.admiralDelegationId === item.id ? [entry.text.trim()] : []);
     const texts = textsIn(answered.findLast((entry) => textsIn(entry.turnId).length)?.turnId);
-    const report = answered.at(-1)?.delegationReport?.summary;
+    const lastReport = answered.at(-1)?.delegationReport;
+    const report = lastReport?.summary;
     const parts = [...(report && !texts.some((text) => text.includes(report)) ? [report] : []), ...texts].filter(Boolean);
-    if (parts.length) return { text: maskSecrets(parts.join("\n\n")), cut: false };
+    if (parts.length) return { text: maskSecrets(parts.join("\n\n")), cut: false, workingOnly: lastReport?.status === "working" };
   }
   const text = item.latestReply ?? "";
-  return { text, cut: text.length >= LEDGER_REPLY };
+  return { text, cut: text.length >= LEDGER_REPLY, workingOnly: false };
+}
+
+/** 목표를 완료한 사령관 턴의 마무리 글을 사령관별로 읽는다. 실패하면 빈 표로 넘긴다. */
+function closingRepliesOf(
+  item: AdmiralDelegation,
+  objectives: readonly AdmiralObjectiveDetail[],
+  commodores: AdmiralCommodorePort,
+): Readonly<Record<string, string>> {
+  if (!commodores.readObjectiveClosing) return {};
+  const byCommodore = new Map<string, string[]>();
+  for (const row of objectives) {
+    if (row.status !== "done") continue;
+    const list = byCommodore.get(row.commodoreId) ?? [];
+    list.push(row.objectiveId);
+    byCommodore.set(row.commodoreId, list);
+  }
+  const merged: Record<string, string> = {};
+  for (const [commodoreId, ids] of byCommodore) {
+    try {
+      const { replies } = commodores.readObjectiveClosing(commodoreId, ids, {
+        afterSeq: item.targetKind === "taskforce" ? 0 : (item.commodoreMessageSeq ?? 0),
+        afterAt: item.createdAt,
+        delegationId: item.id,
+      });
+      Object.assign(merged, replies);
+    } catch { /* 원장의 목표 기록만 싣는다. */ }
+  }
+  return merged;
 }
 
 /** 긴 보고 하나가 나머지를 밀어내지 않게, 짧은 것부터 채우고 남은 길이를 나눠 갖는다. */
@@ -67,16 +96,26 @@ export function waveResults(
   const words = WORDS[language];
   const sections = earlier.map((item) => {
     const excluded = item.excludedAt !== undefined;
-    const { text, cut } = replyOf(item, deps.commodores);
-    const goals = deps.objectives(item).map((row) => maskSecrets([
-      `${words.objective} "${row.title}": ${row.status === "done" ? words.done : row.archived || row.status === "archived" ? words.archived : words.open}`,
-      ...(row.results ?? []).map((result) => `- ${[result.label, result.note, result.url].filter(Boolean).join(" — ")}`),
-      ...(row.latestRecord ?? []).map((line) => `- ${line}`),
-    ].join("\n")));
+    const objectiveDetails = deps.objectives(item);
+    const closingReplies = closingRepliesOf(item, objectiveDetails, deps.commodores);
+    const hasClosingReply = Object.keys(closingReplies).length > 0;
+    const { text: rawText, cut, workingOnly } = replyOf(item, deps.commodores);
     const finished = item.status === "completed" && !excluded;
+    // 목표 완료 뒤 사령관 마무리 글이 있으면 착수 시점의 working 안내는 빼서 낡은 진행 문구를 겹쳐 싣지 않는다.
+    const text = finished && workingOnly && hasClosingReply ? "" : rawText;
+    const goals = objectiveDetails.map((row) => {
+      const rawClosing = closingReplies[row.objectiveId];
+      const closing = rawClosing ? maskSecrets(rawClosing) : undefined;
+      return maskSecrets([
+        `${words.objective} "${row.title}": ${row.status === "done" ? words.done : row.archived || row.status === "archived" ? words.archived : words.open}`,
+        ...(closing && (!text || !text.includes(closing)) ? [closing] : []),
+        ...(row.results ?? []).map((result) => `- ${[result.label, result.note, result.url].filter(Boolean).join(" — ")}`),
+        ...(row.latestRecord ?? []).map((line) => `- ${line}`),
+      ].join("\n"));
+    });
     const reason = !finished && item.attentionReason ? ` — ${item.attentionReason}` : "";
     return {
-      cut, alias: item.commodoreAlias,
+      cut: text ? cut : false, alias: item.commodoreAlias,
       head: `[${item.commodoreAlias} · ${item.request.split("\n", 1)[0]!.slice(0, 120)}] ${excluded ? words.excluded : words.status[item.status]}${reason}`,
       body: [...(text ? [...(finished ? [] : [words.partial]), text] : goals.length ? [] : [words.none]), ...goals].join("\n"),
     };

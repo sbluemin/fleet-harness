@@ -51,13 +51,19 @@ function progressFingerprint(rows: readonly AdmiralCommodoreObjectiveSummary[]):
   return fingerprint(rows.map((row) => [row.objectiveId, row.commenced, row.missionsDone, row.missionsTotal]));
 }
 
+/** 목표를 완료한 사령관 턴의 마무리 글을 기다리는 최대 시간. 턴이 끝나거나 실패하거나 이 시간이 지나면 바로 진행한다. */
+export const CLOSING_TURN_GRACE_MS = 30_000;
+
 export function createDelegationMonitor(deps: {
   store: AdmiralStore;
   commodores: AdmiralCommodorePort;
   objectives: AdmiralObjectivesPort;
   changed: (item: AdmiralDelegation) => void;
+  onClosingWait?: (delegationId: string, until: number | undefined) => void;
+  now?: () => number;
 }) {
   const { store } = deps;
+  const now = deps.now ?? Date.now;
   const details = (item: AdmiralDelegation) => {
     if (!linkedIds(item).length) return [];
     const owned = item.targetKind === "taskforce"
@@ -351,9 +357,11 @@ export function createDelegationMonitor(deps: {
     item = store.getDelegation(item.id) ?? item;
     const saved = store.tracking(item.id);
     if (saved.delivery || item.excludedAt !== undefined || item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
+      deps.onClosingWait?.(item.id, undefined);
       return { delegation: item, commodorePhase: "idle", openAsks: [], replies: [], objectives: details(item) };
     }
     if (item.targetKind === "taskforce" && item.taskforceId) {
+      deps.onClosingWait?.(item.id, undefined);
       return refreshTaskforce(item);
     }
     const read = deps.commodores.readCommodore(item.commodoreId, {
@@ -453,12 +461,45 @@ export function createDelegationMonitor(deps: {
     const settledAsk = !!item.openAsks?.length && !openAsks.length;
     if (settledAsk && pendingTurn) answeredDuringTurn = true;
     const objectiveFinished = allDone && (!!outcome || item.status !== "queued");
+    const doneIds = standing.filter((row) => row.status === "done").map((row) => row.objectiveId);
+    const readClosing = () => {
+      if (!doneIds.length || !deps.commodores.readObjectiveClosing) return { replies: {} as Readonly<Record<string, string>>, settled: [] as readonly string[] };
+      try {
+        return deps.commodores.readObjectiveClosing(item.commodoreId, doneIds, {
+          afterSeq: item.commodoreMessageSeq ?? 0,
+          afterAt: item.createdAt,
+          delegationId: item.id,
+        });
+      } catch {
+        return { replies: {} as Readonly<Record<string, string>>, settled: [] as readonly string[] };
+      }
+    };
+    let closing: ReturnType<typeof readClosing> | undefined;
+    let awaitingClosingUntil: number | undefined;
+    if (!asking && read && !missing && !archived && !failed && !review && outcome !== "cancelled" && outcome !== "failed"
+      && !(outcome === "blocked" && !allDone && !item.openAsks?.length)
+      && !pendingTurn && ids.size > 0 && objectiveFinished && read.phase === "turn") {
+      const currentAt = now();
+      const recentByCommodore = standing.filter((row) =>
+        row.status === "done" && row.completion?.by === "commodore" && row.completion.at + CLOSING_TURN_GRACE_MS > currentAt);
+      if (recentByCommodore.length) {
+        closing = readClosing();
+        const settledIds = new Set(closing.settled);
+        const unsettled = recentByCommodore.filter((row) => !settledIds.has(row.objectiveId));
+        if (unsettled.length) {
+          awaitingClosingUntil = Math.max(...unsettled.map((row) => row.completion!.at)) + CLOSING_TURN_GRACE_MS;
+        }
+      }
+    }
+    deps.onClosingWait?.(item.id, awaitingClosingUntil);
+
     const status: AdmiralDelegationStatus = asking ? "waiting_input"
       : !read || missing || archived || failed ? "failed"
       : review ? "waiting_input"
       : outcome === "cancelled" ? "cancelled"
       : outcome === "failed" ? "failed"
       : outcome === "blocked" && !allDone && !item.openAsks?.length ? "waiting_input"
+      : awaitingClosingUntil !== undefined ? "working"
       : !pendingTurn && (ids.size ? objectiveFinished : outcome === "completed") ? "completed"
       : !outcome && !pendingTurn && item.status === "queued" ? "queued" : "working";
     const needsAttention = status === "failed" || status === "waiting_input";
@@ -473,6 +514,17 @@ export function createDelegationMonitor(deps: {
     const done = objectives.filter((row) => row.status === "done");
     const previouslyDone = new Set(item.objectives?.filter((row) => row.status === "done").map((row) => row.objectiveId));
     const newlyDone = done.some((row) => !previouslyDone.has(row.objectiveId));
+    // 목표 완료 사령관 턴의 마무리 글이 있으면 진행 중 안내 대신 완료 요약에 싣는다.
+    let closingReply: string | undefined;
+    if (status === "completed" && doneIds.length && outcome !== "completed") {
+      closing ??= readClosing();
+      const parts = doneIds.flatMap((id) => closing!.replies[id] ? [closing!.replies[id]!] : []);
+      if (parts.length) {
+        closingReply = maskSensitiveText(parts.join("\n\n")).slice(0, 2000);
+        latestReply = closingReply;
+        latestReplyAt = Math.max(latestReplyAt ?? 0, ...done.map((row) => row.completion?.at ?? row.updatedAt));
+      }
+    }
     const evidence: AdmiralDelegationEvidence[] = [
       ...objectives.map((row) => ({
         kind: "objective" as const, label: row.title, objectiveId: row.objectiveId, commodoreId: item.commodoreId,
@@ -481,10 +533,10 @@ export function createDelegationMonitor(deps: {
       ...(latestReply ? [{ kind: "commodore_reply" as const, label: item.commodoreAlias, detail: latestReply.slice(0, 400) }] : []),
       ...(item.evidence ?? []).filter((entry) => entry.kind === "note"),
     ];
-    // 실제로 모두 끝난 뒤 도착한 사령관의 완료 보고에는 제목만으로 알 수 없는 선택과 결과가 담긴다.
-    if (status === "completed" && outcome === "completed" && latestReply) {
+    // 실제로 모두 끝난 뒤 도착한 사령관의 완료 보고(또는 목표 마무리 글)에는 제목만으로 알 수 없는 선택과 결과가 담긴다.
+    if (status === "completed" && (outcome === "completed" || closingReply) && latestReply) {
       summary = latestReply;
-    } else if (done.length && (allDone || newlyDone)) {
+    } else if (done.length && (allDone || newlyDone) && awaitingClosingUntil === undefined) {
       summary = done.map((row) => [row.title, row.latestRecord?.[0], row.results?.[0]?.label].filter(Boolean).join(" · ")).join("\n");
     }
     // 원장은 보고 수준과 무관하게 갱신한다. 각 단계의 변화는 따로 비교해 설정 변경이나
@@ -515,7 +567,7 @@ export function createDelegationMonitor(deps: {
     // 취소로 다음 진이 멈추거나, 멈춘 배가 기다리던 결과가 나오면 사람이 정해야 하는 일이다. 결과 보고를 끈 수준에서도 알린다.
     const needsPerson = terminal && (status === "cancelled" ? !!store.waves(item.taskId) : freesStranded(item));
     const trigger: AdmiralReportLevel | undefined = (needsAttention && attentionChanged) || needsPerson ? "attention_only"
-      : terminal || newlyDone ? "outcomes"
+      : terminal || (newlyDone && awaitingClosingUntil === undefined) ? "outcomes"
       : settledAsk ? undefined
       : replyChanged || milestoneChanged || recovered ? "milestones"
       : detailed ? "detailed" : undefined;

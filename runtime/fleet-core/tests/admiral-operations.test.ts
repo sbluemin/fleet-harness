@@ -19,6 +19,7 @@ import { createCommodoreStore } from "../features/commodore/host/store.js";
 import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
 import type { ConsoleResidentOptions } from "../features/execution/host/agent/console-resident.js";
 import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectiveDetail } from "../features/admiral/host/index.js";
+import { CLOSING_TURN_GRACE_MS } from "../features/admiral/host/delegations.js";
 import type { DelegateInput, DelegateResult } from "../features/admiral/host/operations.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 
@@ -698,6 +699,220 @@ describe("Admiral operation waves", () => {
     expect(byGoal(bay, "Uno").status).toBe("cancelled");
     expect(bay.sent).toHaveLength(2);
     expect(bay.host.store.pendingReports()).toEqual([]);
+  });
+
+  it("waits for the Commodore's objective-closing turn and carries only objective-linked closing text, without waiting forever", async () => {
+    const commodoreDir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-closing-"));
+    dirs.push(commodoreDir);
+    const commodoreStore = createCommodoreStore({
+      dirOf: () => commodoreDir, theatersOf: () => [], theaterIdsOf: () => [], emit: () => undefined,
+    });
+    commodoreStore.setAlias("gull", "Gull");
+    const phases: Record<Bird, "idle" | "turn" | "error" | "off"> = { gull: "idle", tern: "idle", heron: "idle" };
+    const bay = harbor(undefined, {
+      readCommodore: (id, options) => ({
+        commodoreId: id, alias: names[id as Bird], phase: phases[id as Bird], acceptsMessage: true, openAsks: [], theaters: [],
+        entries: options?.stateOnly ? [] : (options?.delegationId && id === "gull"
+          ? commodoreStore.delegationEntries("gull", options.delegationId, options.afterSeq ?? 0)
+          : []) as never,
+      }),
+      readObjectiveClosing: (id, objectiveIds, options) =>
+        id === "gull" ? commodoreStore.objectiveClosingReplies("gull", objectiveIds, options) : { replies: {}, settled: [] },
+    });
+
+    const startWave1 = async (objId: string, goal: string) => {
+      const taskId = await launch(bay, [ship("gull", goal), ship("tern", "Write notice", 2)]);
+      const lead = byGoal(bay, goal);
+      const board: { status: "open" | "done"; completion?: AdmiralObjectiveDetail["completion"]; latestRecord?: readonly string[] } & Omit<AdmiralObjectiveDetail, "status" | "completion" | "latestRecord"> = {
+        objectiveId: objId, commodoreId: "gull", title: goal, status: "open", archived: false, commenced: true,
+        missionsDone: 1, missionsTotal: 1, criteriaTotal: 0, criteriaMet: 0, updatedAt: Date.now(),
+        latestRecord: ["Saved full report to analysis.md"],
+      };
+      bay.objectives.push(board);
+      const t1 = `t_open_${objId}`;
+      commodoreStore.transcriptAppend("gull", { kind: "message", admiralDelegationId: lead.id, text: goal });
+      commodoreStore.transcriptAppend("gull", { kind: "wake", admiralDelegationId: lead.id, turnId: t1, reasons: ["message"] });
+      const addEntry = commodoreStore.transcriptAppend("gull", { kind: "tool", admiralDelegationId: lead.id, turnId: t1, name: "objective_manage", action: "add", ok: true, objectiveId: objId });
+      bay.events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId: "gull", entry: addEntry });
+      commodoreStore.transcriptAppend("gull", { kind: "text", admiralDelegationId: lead.id, turnId: t1, text: "admiral_report recorded (working)." });
+      const resEntry = commodoreStore.transcriptAppend("gull", { kind: "result", admiralDelegationId: lead.id, turnId: t1, outcome: "ok", delegationReport: { status: "working", summary: "Started objective; will report when done." } });
+      bay.events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId: "gull", entry: resEntry });
+      return { taskId, lead, board };
+    };
+
+    // 1. 정상 완료: 사령관 마무리 턴을 기다린 뒤 목표 연결 글만 싣고, 낡은 working 안내는 뺀다.
+    const normal = await startWave1("obj-normal", "Analyze login delay");
+    phases.gull = "turn";
+    const closeTurn = "t_close_normal";
+    commodoreStore.transcriptAppend("gull", { kind: "wake", turnId: closeTurn, source: "wake", threadObjectiveId: "obj-normal", reasons: ["settled:1"] });
+    commodoreStore.transcriptAppend("gull", { kind: "wake-scope", turnId: closeTurn, woke: [{ id: "obj-normal", codes: ["settled"] }] });
+    normal.board.status = "done";
+    normal.board.completion = { at: Date.now(), by: "commodore" };
+    bay.events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId: "gull", objectiveId: "obj-normal" });
+    // 마무리 턴이 끝나기 전에는 2진이 떠나지 않는다.
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(0);
+    expect(bay.host.store.getDelegation(normal.lead.id)?.status).toBe("working");
+
+    commodoreStore.transcriptAppend("gull", { kind: "text", turnId: closeTurn, source: "wake", threadObjectiveId: "obj-normal", text: "Pre-complete chatter should stay out." });
+    commodoreStore.transcriptAppend("gull", { kind: "tool", turnId: closeTurn, source: "wake", threadObjectiveId: "obj-normal", name: "objective_review", action: "complete", ok: true, objectiveId: "obj-normal" });
+    commodoreStore.transcriptAppend("gull", {
+      kind: "text", turnId: closeTurn, source: "wake", threadObjectiveId: "obj-normal",
+      text: "Direct cause: session store hit 200 connection cap at 20:00 (312 rejections at 20:11, recovered 21:40).",
+      report: { blockId: "b1", objectives: [{ id: "obj-normal", title: "Analyze login delay", state: "complete" }] },
+    });
+    const closeResult = commodoreStore.transcriptAppend("gull", { kind: "result", turnId: closeTurn, source: "wake", threadObjectiveId: "obj-normal", outcome: "ok" });
+    phases.gull = "idle";
+    bay.events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId: "gull", entry: closeResult });
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(1);
+    const wave2Text = last(bay.sent).text;
+    expect(wave2Text).toContain("session store hit 200 connection cap at 20:00");
+    expect(wave2Text).not.toContain("Pre-complete chatter");
+    expect(wave2Text).not.toContain("Started objective; will report when done.");
+    expect(wave2Text).not.toContain("admiral_report recorded");
+    expect(bay.host.store.getDelegation(normal.lead.id)?.latestReply).toContain("session store hit 200 connection cap");
+
+    // 2. 사람이 완료한 목표는 사령관이 다른 턴을 돌고 있어도 기다리지 않고 즉시 2진을 보낸다.
+    const humanDone = await startWave1("obj-human", "Check alerts");
+    phases.gull = "turn";
+    humanDone.board.status = "done";
+    humanDone.board.completion = { at: Date.now(), by: "human" };
+    bay.events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId: "gull", objectiveId: "obj-human" });
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(2);
+    phases.gull = "idle";
+
+    // 3. 사령관 마무리 턴이 실패하면 영영 기다리지 않고 즉시 목표 기록만으로 2진을 보낸다.
+    const failedTurn = await startWave1("obj-fail", "Check cache");
+    phases.gull = "turn";
+    const failTurnId = "t_close_fail";
+    commodoreStore.transcriptAppend("gull", { kind: "wake", turnId: failTurnId, source: "wake", threadObjectiveId: "obj-fail", reasons: ["settled:1"] });
+    failedTurn.board.status = "done";
+    failedTurn.board.completion = { at: Date.now(), by: "commodore" };
+    bay.events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId: "gull", objectiveId: "obj-fail" });
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(2);
+    commodoreStore.transcriptAppend("gull", { kind: "tool", turnId: failTurnId, name: "objective_review", action: "complete", ok: true, objectiveId: "obj-fail" });
+    commodoreStore.transcriptAppend("gull", { kind: "text", turnId: failTurnId, text: "Partial crashed output" });
+    const failRes = commodoreStore.transcriptAppend("gull", { kind: "result", turnId: failTurnId, outcome: "error", error: "cli_exited" });
+    phases.gull = "error";
+    bay.events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId: "gull", entry: failRes });
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(3);
+    expect(last(bay.sent).text).toContain("Saved full report to analysis.md");
+    expect(last(bay.sent).text).not.toContain("Partial crashed output");
+    phases.gull = "idle";
+
+    // 4. 사령관 턴이 오래 걸려도 상한(CLOSING_TURN_GRACE_MS)이 지나면 2진이 떠난다.
+    const slowTurn = await startWave1("obj-slow", "Check storage");
+    phases.gull = "turn";
+    slowTurn.board.status = "done";
+    slowTurn.board.completion = { at: Date.now(), by: "commodore" };
+    bay.events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId: "gull", objectiveId: "obj-slow" });
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(CLOSING_TURN_GRACE_MS - 1_000);
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(4);
+    phases.gull = "idle";
+
+    // 5. 무관한 발언 차단: 혼합 턴, 사람 턴, 메일/루틴 깨움, 다른 목표와 섞인 글은 싣지 않고, 분리된 보고는 해당 목표 글만 싣는다.
+    const tMixed = "t_mixed";
+    commodoreStore.transcriptAppend("gull", { kind: "wake", turnId: tMixed, source: "mixed", reasons: ["settled:1", "message"] });
+    commodoreStore.transcriptAppend("gull", { kind: "tool", turnId: tMixed, name: "objective_review", action: "complete", ok: true, objectiveId: "obj-mixed" });
+    commodoreStore.transcriptAppend("gull", { kind: "text", turnId: tMixed, text: "Private chat + done", report: { blockId: "bm", objectives: [{ id: "obj-mixed", title: "M", state: "complete" }] } });
+    commodoreStore.transcriptAppend("gull", { kind: "result", turnId: tMixed, outcome: "ok" });
+    expect(commodoreStore.objectiveClosingReplies("gull", ["obj-mixed"])).toEqual({ replies: {}, settled: ["obj-mixed"] });
+
+    const tSteered = "t_steered";
+    commodoreStore.transcriptAppend("gull", { kind: "wake", turnId: tSteered, source: "wake", threadObjectiveId: "obj-steered", reasons: ["settled:1"] });
+    commodoreStore.transcriptAppend("gull", { kind: "delivered", seqs: [999] });
+    commodoreStore.transcriptAppend("gull", { kind: "tool", turnId: tSteered, name: "objective_review", action: "complete", ok: true, objectiveId: "obj-steered" });
+    commodoreStore.transcriptAppend("gull", { kind: "text", turnId: tSteered, text: "Answered steered person msg", report: { blockId: "bs", objectives: [{ id: "obj-steered", title: "S", state: "complete" }] } });
+    commodoreStore.transcriptAppend("gull", { kind: "result", turnId: tSteered, outcome: "ok" });
+    expect(commodoreStore.objectiveClosingReplies("gull", ["obj-steered"])).toEqual({ replies: {}, settled: ["obj-steered"] });
+
+    const tTwoUnsep = "t_two_unsep";
+    commodoreStore.transcriptAppend("gull", { kind: "wake", turnId: tTwoUnsep, source: "wake", reasons: ["settled:2"] });
+    commodoreStore.transcriptAppend("gull", { kind: "wake-scope", turnId: tTwoUnsep, woke: [{ id: "obj-a", codes: ["settled"] }, { id: "obj-other", codes: ["settled"] }] });
+    commodoreStore.transcriptAppend("gull", { kind: "tool", turnId: tTwoUnsep, name: "objective_review", action: "complete", ok: true, objectiveId: "obj-a" });
+    commodoreStore.transcriptAppend("gull", { kind: "text", turnId: tTwoUnsep, text: "Combined summary of A and Other", report: { blockId: "bu", objectives: [{ id: "obj-a", title: "A", state: "complete" }] } });
+    commodoreStore.transcriptAppend("gull", { kind: "result", turnId: tTwoUnsep, outcome: "ok" });
+    expect(commodoreStore.objectiveClosingReplies("gull", ["obj-a"])).toEqual({ replies: {}, settled: ["obj-a"] });
+
+    const tTwoSep = "t_two_sep";
+    commodoreStore.transcriptAppend("gull", { kind: "wake", turnId: tTwoSep, source: "wake", reasons: ["settled:2"] });
+    commodoreStore.transcriptAppend("gull", { kind: "wake-scope", turnId: tTwoSep, woke: [{ id: "obj-b", codes: ["settled"] }, { id: "obj-other2", codes: ["settled"] }] });
+    commodoreStore.transcriptAppend("gull", { kind: "tool", turnId: tTwoSep, name: "objective_review", action: "complete", ok: true, objectiveId: "obj-b" });
+    commodoreStore.transcriptAppend("gull", { kind: "text", turnId: tTwoSep, text: "Only B conclusion", report: { blockId: "bb", objectives: [{ id: "obj-b", title: "B", state: "complete" }] } });
+    commodoreStore.transcriptAppend("gull", { kind: "text", turnId: tTwoSep, text: "Unrelated Other2 secret", report: { blockId: "bo", objectives: [{ id: "obj-other2", title: "O2" }] } });
+    commodoreStore.transcriptAppend("gull", { kind: "result", turnId: tTwoSep, outcome: "ok" });
+    expect(commodoreStore.objectiveClosingReplies("gull", ["obj-b"])).toEqual({ replies: { "obj-b": "Only B conclusion" }, settled: ["obj-b"] });
+  });
+
+  it("preserves send-once, recall, and restart recovery while waiting for a Commodore's objective-closing turn", async () => {
+    const commodoreDir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-closing-recovery-"));
+    dirs.push(commodoreDir);
+    const commodoreStore = createCommodoreStore({
+      dirOf: () => commodoreDir, theatersOf: () => [], theaterIdsOf: () => [], emit: () => undefined,
+    });
+    commodoreStore.setAlias("gull", "Gull");
+    const phases: Record<Bird, "idle" | "turn"> = { gull: "idle", tern: "idle", heron: "idle" };
+    const bay = harbor(undefined, {
+      readCommodore: (id, options) => ({
+        commodoreId: id, alias: names[id as Bird], phase: phases[id as Bird], acceptsMessage: true, openAsks: [], theaters: [],
+        entries: options?.stateOnly ? [] : (options?.delegationId && id === "gull"
+          ? commodoreStore.delegationEntries("gull", options.delegationId, options.afterSeq ?? 0)
+          : []) as never,
+      }),
+      readObjectiveClosing: (id, objectiveIds, options) =>
+        id === "gull" ? commodoreStore.objectiveClosingReplies("gull", objectiveIds, options) : { replies: {}, settled: [] },
+    });
+    const prep = async (objId: string, goal: string) => {
+      const taskId = await launch(bay, [ship("gull", goal), ship("tern", "Follow up", 2)]);
+      const lead = byGoal(bay, goal);
+      const board: { status: "open" | "done"; completion?: AdmiralObjectiveDetail["completion"] } & Omit<AdmiralObjectiveDetail, "status" | "completion"> = {
+        objectiveId: objId, commodoreId: "gull", title: goal, status: "open", archived: false, commenced: true,
+        missionsDone: 1, missionsTotal: 1, criteriaTotal: 0, criteriaMet: 0, updatedAt: Date.now(),
+      };
+      bay.objectives.push(board);
+      const t1 = `t_open_${objId}`;
+      commodoreStore.transcriptAppend("gull", { kind: "message", admiralDelegationId: lead.id, text: goal });
+      commodoreStore.transcriptAppend("gull", { kind: "wake", admiralDelegationId: lead.id, turnId: t1, reasons: ["message"] });
+      const addEntry = commodoreStore.transcriptAppend("gull", { kind: "tool", admiralDelegationId: lead.id, turnId: t1, name: "objective_manage", action: "add", ok: true, objectiveId: objId });
+      bay.events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId: "gull", entry: addEntry });
+      const resEntry = commodoreStore.transcriptAppend("gull", { kind: "result", admiralDelegationId: lead.id, turnId: t1, outcome: "ok", delegationReport: { status: "working", summary: "Working" } });
+      bay.events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId: "gull", entry: resEntry });
+      phases.gull = "turn";
+      board.status = "done";
+      board.completion = { at: Date.now(), by: "commodore" };
+      bay.events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId: "gull", objectiveId: objId });
+      expect(bay.host.store.getDelegation(lead.id)).toMatchObject({ status: "working", objectives: [{ objectiveId: objId, status: "done" }] });
+      return { taskId, lead };
+    };
+
+    // 1. 대기 중 사람이 말로 다음 진을 먼저 보내도 한 번만 나간다.
+    const early = await prep("obj-early", "Early wave");
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(0);
+    await bay.say("Send the next wave now", async () => {
+      expect(await bay.tool("admiral_manage_operation", { action: "advance", operationId: early.taskId })).toMatchObject({ isError: false });
+    });
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(1);
+    phases.gull = "idle";
+    bay.events.publish(COMMODORE_CHANNEL, { op: "run", commodoreId: "gull", theaterIds: [], run: { phase: "idle", totals: { sessions: 1, costUsd: 0, actions: 0 } } });
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(1);
+
+    // 2. 대기 중 거둬들이면 다음 진이 나가지 않고, 뒤늦은 턴 종료도 작전을 되살리지 못한다.
+    const recalled = await prep("obj-recall", "Recalled wave");
+    expect((await bay.post("recall", { taskId: recalled.taskId })).status).toBe(200);
+    phases.gull = "idle";
+    bay.events.publish(COMMODORE_CHANNEL, { op: "run", commodoreId: "gull", theaterIds: [], run: { phase: "idle", totals: { sessions: 1, costUsd: 0, actions: 0 } } });
+    await vi.advanceTimersByTimeAsync(CLOSING_TURN_GRACE_MS + 1_000);
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(1);
+    expect(bay.host.store.getTask(recalled.taskId)?.status).toBe("cancelled");
+
+    // 3. 대기 중 재시작하면 유휴 상태로 돌아온 뒤 다음 진이 한 번만 떠난다.
+    const restarted = await prep("obj-restart", "Restarted wave");
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(1);
+    await bay.restart(() => { phases.gull = "idle"; });
+    expect(bay.sent.filter((row) => row.to === "tern")).toHaveLength(2);
+    expect(bay.host.store.getTask(restarted.taskId)?.upcoming).toBeUndefined();
   });
 
   it("recalls in words on the same path as the button, only when the person says so and the operation is clear", async () => {

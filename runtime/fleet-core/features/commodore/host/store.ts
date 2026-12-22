@@ -130,6 +130,12 @@ export interface CommodoreStore {
   unfinishedDelegation(commodoreId: string, delegationId: string): { readonly seq: number; readonly request: string } | null;
   /** 이 연락이 잇는 제독 위임. 그 위임의 턴에서 보낸 말에 대한 답이고, 그 위임이 아직 끝나지 않았을 때만 돌려준다. */
   repliedDelegation(commodoreId: string, mail: Pick<Extract<CommodoreTranscriptEntry, { kind: "received" }>, "from" | "replyTo">): { readonly id: string; readonly request: string } | null;
+  /** 사령관이 목표를 완료한 턴에서 그 목표에 이어져 쓴 마무리 글과 완료 턴의 결말 여부. 무관한 대화·목표와 섞인 글은 싣지 않는다. */
+  objectiveClosingReplies(
+    commodoreId: string,
+    objectiveIds: readonly string[],
+    options?: { readonly afterSeq?: number; readonly afterAt?: number; readonly delegationId?: string },
+  ): { readonly replies: Readonly<Record<string, string>>; readonly settled: readonly string[] };
   /** 대화의 마지막 말(사람의 메시지나 사령관의 답) — 목록 요약이 싣는다. 처음 한 번만 파일을 읽고 이후는 덧붙임이 갈아 끼운다. */
   transcriptLast(commodoreId: string, from?: "commodore"): CommodoreLastMessage | null;
   /**
@@ -767,6 +773,65 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const order = entries.find((entry) => entry.kind === "message" && entry.admiralDelegationId === delegationId);
       if (order?.kind !== "message" || entries.some((entry) => entry.kind === "skipped" && entry.seq > order.seq && entry.seqs.includes(order.seq))) return null;
       return { seq: order.seq, request: order.text };
+    },
+    objectiveClosingReplies(commodoreId, objectiveIds, options) {
+      if (!objectiveIds.length) return { replies: {}, settled: [] };
+      const floor = Math.max(options?.afterSeq ?? 0, load(commodoreId).transcriptClearedThrough ?? 0);
+      const afterAt = options?.afterAt ?? 0;
+      const entries = readForRecovery(commodoreId, true).filter((entry) => entry.seq > floor && entry.at >= afterAt);
+      const allowed = new Set(objectiveIds);
+      const nonObjectiveWake = new Set(["message", "mail", "routine", "description", "description-proposal", "taskforce", "empty"]);
+      const replies: Record<string, string> = {};
+      const settled: string[] = [];
+
+      for (const objectiveId of allowed) {
+        const completeTool = entries.findLast((entry) =>
+          entry.kind === "tool" && entry.action === "complete" && entry.ok !== false && entry.objectiveId === objectiveId && !!entry.turnId);
+        if (!completeTool || completeTool.kind !== "tool" || !completeTool.turnId) continue;
+        const turnId = completeTool.turnId;
+        const turnEntries = entries.filter((entry) => "turnId" in entry && entry.turnId === turnId);
+        const result = turnEntries.findLast((entry) => entry.kind === "result");
+        if (!result || result.kind !== "result") continue;
+        settled.push(objectiveId);
+        if (result.outcome !== "ok") continue;
+
+        const wake = turnEntries.find((entry) => entry.kind === "wake");
+        if (!wake || wake.kind !== "wake") continue;
+        // 다른 위임의 턴이나 사람 대화·연락·루틴·TF가 섞인 턴의 글은 싣지 않는다.
+        if (wake.admiralDelegationId && wake.admiralDelegationId !== options?.delegationId) continue;
+        if (entries.some((entry) => entry.kind === "delivered" && entry.seq > wake.seq && entry.seq < result.seq)) continue;
+        const ownDelegationTurn = !!options?.delegationId && wake.admiralDelegationId === options.delegationId;
+        if (!ownDelegationTurn) {
+          if (wake.source !== "wake") continue;
+          if (wake.reasons.some((token) => nonObjectiveWake.has(token.split(":")[0] ?? token))) continue;
+        }
+
+        const wakeScope = turnEntries.find((entry) => entry.kind === "wake-scope");
+        const wokeOther = wakeScope?.kind === "wake-scope"
+          ? wakeScope.woke.some((item) => !allowed.has(item.id)) || (wakeScope.wokeMore ?? 0) > 0
+          : false;
+        const touchedOther = turnEntries.some((entry) => entry.kind === "tool" && !!entry.objectiveId && !allowed.has(entry.objectiveId));
+        const postTexts = turnEntries.filter((entry): entry is Extract<CommodoreTranscriptEntry, { kind: "text" }> =>
+          entry.kind === "text" && entry.seq > completeTool.seq && !!entry.text.trim());
+        const hasSeparatedOtherReport = postTexts.some((entry) =>
+          !!entry.report?.objectives.length && entry.report.objectives.some((item) => !allowed.has(item.id)));
+
+        const picked = postTexts.flatMap((entry) => {
+          if (entry.admiralDelegationId && entry.admiralDelegationId !== options?.delegationId) return [];
+          if (entry.report?.objectives.length) {
+            if (!entry.report.objectives.some((item) => item.id === objectiveId)) return [];
+            if (!entry.report.objectives.every((item) => allowed.has(item.id))) return [];
+            if ((wokeOther || touchedOther) && !hasSeparatedOtherReport) return [];
+            return [entry.text.trim()];
+          }
+          if (!wokeOther && !touchedOther && (entry.threadObjectiveId === objectiveId || wake.threadObjectiveId === objectiveId || ownDelegationTurn)) {
+            return [entry.text.trim()];
+          }
+          return [];
+        });
+        if (picked.length) replies[objectiveId] = picked.join("\n\n");
+      }
+      return { replies, settled };
     },
     askAdd(commodoreId, input) {
       const reason = input.reason.trim();
