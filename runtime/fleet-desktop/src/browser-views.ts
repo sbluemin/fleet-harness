@@ -533,6 +533,8 @@ interface LiveView {
   attached: boolean;
   parent: PageHost | null;
   sleeping: boolean;
+  /** 화면에 올리기 전에 깨웠다. 올릴 때 한 번 다시 재웠다 깨운다. */
+  wokenHidden: boolean;
   focusEmulated: boolean;
   idleTimer: unknown;
   repaint: { ready: Promise<void>; finish: () => void } | null;
@@ -859,16 +861,24 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const { id } = entry.spec;
     return viewIsAgentTab(entry.spec) || entry.casting || watched.has(id) || remoteWatched.has(id) || streamJpegFallbacks.has(id);
   };
+  const sleep = (entry: LiveView): void => {
+    entry.view.webContents.setBackgroundThrottling(true);
+    entry.view.setVisible(false);
+    entry.sleeping = true;
+    entry.wokenHidden = false;
+  };
+  // setBackgroundThrottling(false) 는 가려진 뷰의 위젯도 보임으로 바꾼다. Windows 에서는 그 뒤 화면에 올려도 페이지 자리가
+  // 어둡게 남으므로, 표시할 뷰는 화면에 올린 다음 깨우고 가려진 채 깨운 뷰는 올릴 때 다시 재웠다 깨운다.
   const wake = (entry: LiveView, visual = false): void => {
     cancelIdle(entry);
     const contents = entry.view.webContents;
     const focus = visual || needsFocus(entry);
     if (entry.sleeping) {
       entry.sleeping = false;
-      // 뷰를 먼저 보이게 한 뒤 제한을 푼다. Windows 에서 숨은 뷰의 제한을 먼저 풀면 다시 보여도 페이지 자리가 어둡게 남는다.
+      entry.wokenHidden = entry.presented !== true;
       entry.view.setVisible(true);
       contents.setBackgroundThrottling(false);
-      if (!focus) contents.invalidate();
+      if (!focus || entry.focusEmulated) contents.invalidate();
     }
     if (!focus || entry.focusEmulated || entry.repaint) return;
     const focused = setFocusEmulation(entry, true);
@@ -903,9 +913,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       wake(entry);
     } else if (!entry.sleeping && entry.idleTimer === null) {
       if (idle) {
-        contents.setBackgroundThrottling(true);
-        entry.view.setVisible(false);
-        entry.sleeping = true;
+        sleep(entry);
         if (entry.focusEmulated) void setFocusEmulation(entry, false);
       } else {
         entry.idleTimer = schedule(() => {
@@ -1278,7 +1286,6 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     } else {
       notifyViewViewportIfChanged(entry);
     }
-    if (presented) wake(entry);
     const wasPresented = entry.presented === true;
     const presentationChanged = parentChanged || entry.presented !== presented;
     const inputLocked = presented && deps.surface.inputLocked();
@@ -1296,6 +1303,10 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       if (!entry.sleeping && !entry.view.webContents.isDestroyed()) {
         entry.view.webContents.invalidate?.();
       }
+    }
+    if (presented) {
+      if (entry.wokenHidden) sleep(entry);
+      wake(entry);
     }
     if (!presented && (presentationChanged || viewIsAgentTab(entry.spec) || (!entry.sleeping && entry.idleTimer === null))) {
       reconcileRendering(entry);
@@ -1398,6 +1409,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       attached: false,
       parent: shell,
       sleeping: false,
+      wokenHidden: false,
       focusEmulated: false,
       idleTimer: null,
       repaint: null,
