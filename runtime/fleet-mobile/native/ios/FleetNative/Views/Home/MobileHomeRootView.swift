@@ -568,7 +568,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   /// Named only while this login is live, so an ended session never claims that the computer is in use.
   private var remoteControlNames: RemoteControlNames {
-    RemoteControlNames(commodores: commodores, boards: loadedHomeObjectives.map(\.remoteControlBoard))
+    let boards = homeObjectivesStore.remoteControlBoards.isEmpty
+      ? loadedHomeObjectives.map(\.remoteControlBoard)
+      : homeObjectivesStore.remoteControlBoards
+    return RemoteControlNames(commodores: commodores, boards: boards)
   }
 
   private var computerUsers: [String]? {

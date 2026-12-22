@@ -204,7 +204,7 @@ enum RemoteControlWire {
 
 /// Turns the ids in a frame into names. An id that nothing resolves is left out rather than shown.
 struct RemoteControlNames {
-  struct Board {
+  struct Board: Equatable, Sendable {
     let id: String
     let commodoreId: String
     let title: String
