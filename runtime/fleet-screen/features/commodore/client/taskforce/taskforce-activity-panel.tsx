@@ -39,7 +39,7 @@ import {
 } from "../commodore-objective-panel.js";
 import { useObjectivePanelDrawerMode } from "../commodore-objective-panel-store.js";
 import { loadCommodore } from "../commodore-state.js";
-import { prefersReducedMotion } from "../motion.js";
+import { movePanelTitle, PanelFadeSwitch, panelSheetTitle, usePanelListBody } from "../panel-fade.js";
 import { ObjectiveStatusSection } from "../objective-status-section.js";
 import { taskforceT } from "./i18n.js";
 import { useTaskforce, useTaskforces } from "./state.js";
@@ -131,13 +131,6 @@ function fallbackToneForColumn(column: CommandBoardColumnId): CompactObjectiveTo
   }
 }
 
-function isStageMotionDisabled(): boolean {
-  if (prefersReducedMotion()) return true;
-  if (typeof document === "undefined") return false;
-  const motion = document.documentElement.dataset.stateMotion;
-  return motion === "stepped" || motion === "inactive";
-}
-
 function findActivityListRowFocusTarget(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
   if (!listEl) return null;
   for (const item of listEl.querySelectorAll<HTMLElement>("[data-taskforce-activity-item]")) {
@@ -146,6 +139,10 @@ function findActivityListRowFocusTarget(listEl: HTMLElement | null, objectiveId:
     }
   }
   return null;
+}
+
+function activityListRowTitle(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
+  return findActivityListRowFocusTarget(listEl, objectiveId)?.querySelector<HTMLElement>(".side-bar-cluster-row-head") ?? null;
 }
 
 /**
@@ -691,34 +688,10 @@ export function TaskforceActivityPanel({
   const lastRowRef = useRef<string | null>(null);
   const detailOpen = expandedObjectiveId !== null;
 
-  const [leavingId, setLeavingId] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    if (expandedObjectiveId || !visible || prefersReducedMotion()) {
-      setLeavingId(expandedObjectiveId);
-      return;
-    }
-    const timer = window.setTimeout(() => setLeavingId(null), 350);
-    return () => window.clearTimeout(timer);
-  }, [expandedObjectiveId, visible]);
-  const shownId = expandedObjectiveId ?? leavingId;
-
-  const [listOwner, setListOwner] = useState<string | null>(detailOpen ? null : id);
-  const showList = !detailOpen || listOwner === id;
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const showList = usePanelListBody(id, detailOpen, listRef);
   const listScroll = useRef({ id, top: 0 });
-
-  useLayoutEffect(() => {
-    if (!detailOpen) {
-      setListOwner(id);
-      return;
-    }
-    if (!showList || !visible || isStageMotionDisabled()) {
-      setListOwner(null);
-      return;
-    }
-    const timer = window.setTimeout(() => setListOwner(null), 350);
-    return () => window.clearTimeout(timer);
-  }, [detailOpen, id, showList, visible]);
 
   const [detailAutoFocus, setDetailAutoFocus] = useState<{
     readonly id: string;
@@ -746,10 +719,12 @@ export function TaskforceActivityPanel({
     if (expandedObjectiveId) {
       if (lastRowRef.current !== expandedObjectiveId) lastRowRef.current = null;
       if (list?.firstElementChild) listScroll.current.top = list.scrollTop;
+      if (lastRowRef.current) movePanelTitle(activityListRowTitle(list, expandedObjectiveId), panelSheetTitle(stageRef.current, false));
       return;
     }
     if (list) list.scrollTop = listScroll.current.top;
     if (lastRowRef.current) {
+      movePanelTitle(panelSheetTitle(stageRef.current, true), activityListRowTitle(list, lastRowRef.current));
       findActivityListRowFocusTarget(list, lastRowRef.current)?.focus({ preventScroll: true });
       lastRowRef.current = null;
     }
@@ -793,13 +768,13 @@ export function TaskforceActivityPanel({
     setTaskforceActivityExpandedObjective(id, null);
   }, [id]);
 
-  const shownOwnerCommodoreId = shownId ? (summary.objectiveOwnerById.get(shownId) ?? null) : null;
+  const shownOwnerCommodoreId = expandedObjectiveId ? (summary.objectiveOwnerById.get(expandedObjectiveId) ?? null) : null;
 
   const handleOpenSheetObjective = useCallback(() => {
-    if (!shownId || !shownOwnerCommodoreId) return;
+    if (!expandedObjectiveId || !shownOwnerCommodoreId) return;
     if (isDrawerViewport) closeTaskforceActivityPanelDrawer();
-    openCommanderConversation(shownOwnerCommodoreId, shownId);
-  }, [isDrawerViewport, shownId, shownOwnerCommodoreId]);
+    openCommanderConversation(shownOwnerCommodoreId, expandedObjectiveId);
+  }, [isDrawerViewport, expandedObjectiveId, shownOwnerCommodoreId]);
 
   const handleOpenSheetCommodore = useCallback(() => {
     if (isDrawerViewport) closeTaskforceActivityPanelDrawer();
@@ -915,16 +890,12 @@ export function TaskforceActivityPanel({
             ) : null}
           </div>
 
-          <div className="commodore-objective-panel-stage">
+          <div key={id} ref={stageRef} className="commodore-objective-panel-stage">
             <div
               ref={listRef}
-              className="commodore-objective-panel-list"
+              className="commodore-objective-panel-list panel-fade"
               inert={detailOpen}
-              onTransitionEnd={(event) => {
-                if (detailOpen && event.target === event.currentTarget && event.propertyName === "transform") {
-                  setListOwner(null);
-                }
-              }}
+              data-hidden={detailOpen}
             >
               {showList ? (
                 <div className="commodore-objective-panel-list-content">
@@ -1022,13 +993,13 @@ export function TaskforceActivityPanel({
               ) : null}
             </div>
 
-            <div className="commodore-objective-panel-detail" inert={!detailOpen}>
-              {shownId ? (
+            <PanelFadeSwitch className="commodore-objective-panel-detail">
+              {expandedObjectiveId ? (
                 <CommandBoardCardSheet
-                  key={shownId}
-                  objectiveId={shownId}
+                  key={expandedObjectiveId}
+                  objectiveId={expandedObjectiveId}
                   accent={taskforceAccent}
-                  closing={!visible || !detailOpen}
+                  closing={!visible}
                   language={language}
                   resolveTimeline
                   backLabel={t("taskforce.activity.backToList")}
@@ -1039,7 +1010,7 @@ export function TaskforceActivityPanel({
                   onSelectObjective={handleSelectRelatedObjective}
                 />
               ) : null}
-            </div>
+            </PanelFadeSwitch>
           </div>
         </>
       )}

@@ -22,6 +22,7 @@ import { getActiveServer } from "../../../../core/client/src/runtime/server-buck
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../avatar-accent.js";
+import { usePanelFadeLeaving } from "../../../commodore/client/panel-fade.js";
 import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforceRequest, TASKFORCE_SURFACE_ID } from "../../../commodore/client/taskforce/nav.js";
 import { useCommodore } from "../../../commodore/client/commodore-state.js";
@@ -684,7 +685,8 @@ function ObjectiveDetailBody({
   const sheetRootRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const sheetServer = activeServer ?? getActiveServer();
-  const presenceServer = closing ? null : sheetServer;
+  const leaving = usePanelFadeLeaving() === true;
+  const presenceServer = closing || leaving ? null : sheetServer;
   const presence = useMemo(
     () => createFlowPresence(presenceServer, { kind: "objective", objectiveId: objective.id }),
     [presenceServer, objective.id],

@@ -1064,13 +1064,8 @@
 
 .admiral-task-report-body .markdown-body { color: var(--text-primary); }
 .admiral-activity-stage { display: flex; flex-direction: column; }
-.admiral-activity-search[inert] { opacity: 0; transform: translateX(-32%); }
 .admiral-navigation { display: grid; flex: 1; min-width: 0; }
 .admiral-navigation > * { grid-area: 1 / 1; }
-.admiral-navigation > [inert], .admiral-pane[data-hidden="true"] {
-  opacity: 0;
-  pointer-events: none;
-}
 
 .admiral-earlier > button, .admiral-all {
   display: flex;
@@ -1103,12 +1098,6 @@
 .admiral-disclosure > div { min-height: 0; overflow: hidden; min-width: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .admiral-navigation > *, .commodore-objective-panel-stage > .admiral-pane[data-hidden="false"] {
-    transition: opacity 310ms ease-in-out 90ms;
-  }
-  .admiral-navigation > [inert], .commodore-objective-panel-stage > .admiral-pane[data-hidden="true"] {
-    transition: opacity 230ms ease-in-out;
-  }
   .admiral-disclosure {
     transition: grid-template-rows 460ms cubic-bezier(.4,0,.2,1), opacity 340ms ease 80ms;
   }

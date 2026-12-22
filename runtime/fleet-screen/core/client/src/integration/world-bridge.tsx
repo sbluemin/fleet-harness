@@ -55,6 +55,7 @@ import {
   useCommodoreAskFocus,
 } from "../../../../features/commodore/client/commodore-conversation.js";
 import { selectBrowserSpaceForCommodore } from "../../../../features/browser/client/browser-surface.js";
+import { PanelFadeSwitch, usePanelFadeLeaving } from "../../../../features/commodore/client/panel-fade.js";
 import { clearObjectiveDetailReturn } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
 import type { AgentConversationProps } from "../../../../features/execution/shared/chat-renderer.js";
 import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
@@ -1409,7 +1410,10 @@ function WorldCommodoreConversationHost({
   const editRequest = useCommodoreMapEditRequest(commodoreId);
   const requestedAsk = useCommodoreAskFocus(commodoreId, "world");
 
+  // 떠나는 화면은 페이드가 끝날 때까지 남으므로, 공용 상태는 떠나는 순간 새 화면에 넘긴다.
+  const leaving = usePanelFadeLeaving() === true;
   useEffect(() => {
+    if (leaving) return;
     ensureCommodoreTranscript(commodoreId);
     setCommodoreMapMode(commodoreId, initialIntent === "map" ? "map" : "chat");
     if (initialIntent === "goals") {
@@ -1420,13 +1424,13 @@ function WorldCommodoreConversationHost({
     return () => {
       setContextFlyout(null);
     };
-  }, [commodoreId, initialIntent]);
+  }, [commodoreId, initialIntent, leaving]);
 
   useEffect(() => {
-    if (!requestedAsk) return;
+    if (!requestedAsk || leaving) return;
     setCommodoreMapMode(commodoreId, "chat");
     setContextFlyout(null);
-  }, [commodoreId, requestedAsk]);
+  }, [commodoreId, leaving, requestedAsk]);
 
   const openUIOpen = useCommodoreOpenUIPort(commodoreId, onOpenObjective, onOpenCommodore);
   const openBoardAction = useMemo<AgentConversationProps["openBoardAction"]>(() => ({
@@ -1579,13 +1583,18 @@ function WorldObjectiveConversationHost({
     mode: defaultView,
   }));
   const viewKey = `${rootObjectiveId}\0${initialIntent ?? ""}`;
+  const [tabbed, setTabbed] = useState(false);
   const effectiveView: "detail" | "chat" = !hasLiveRecord
     ? "detail"
     : viewState.key === viewKey
       ? viewState.mode
       : defaultView;
 
+  const leaving = usePanelFadeLeaving();
+  // 사령관 서랍 안에서 탭으로 상세를 열 때도 같은 페이드로 나타난다.
+  const tabFade = leaving !== null && tabbed;
   useEffect(() => {
+    if (leaving) return;
     void loadObjective(rootObjectiveId).catch(() => undefined);
     if (hasLiveRecord) {
       ensureObjectiveTimeline(rootObjectiveId);
@@ -1595,7 +1604,7 @@ function WorldObjectiveConversationHost({
     return () => {
       setContextFlyout(null);
     };
-  }, [hasLiveRecord, rootObjectiveId]);
+  }, [hasLiveRecord, leaving, rootObjectiveId]);
 
   const conversation = useMemo(
     () => clusters.find((cluster) => cluster.conversation?.objectiveId === rootObjectiveId)?.conversation ?? null,
@@ -1736,7 +1745,10 @@ function WorldObjectiveConversationHost({
               aria-selected={effectiveView === "detail"}
               className={`world-objective-view-tab${effectiveView === "detail" ? " is-active" : ""}`}
               data-testid="world-objective-tab-detail"
-              onClick={() => setViewState({ key: viewKey, mode: "detail" })}
+              onClick={() => {
+                setTabbed(true);
+                setViewState({ key: viewKey, mode: "detail" });
+              }}
             >
               {worldT("theWorld.drawer.objectiveTabDetail")}
             </button>
@@ -1753,7 +1765,13 @@ function WorldObjectiveConversationHost({
           </div>
         ) : null}
         {effectiveView === "detail" ? (
-          <div className="world-objective-detail-body" data-testid="world-objective-quest-detail" data-objective-id={rootObjectiveId}>
+          <div
+            key="detail"
+            className={`world-objective-detail-body${tabFade ? " panel-fade" : ""}`}
+            data-enter={tabFade ? "" : undefined}
+            data-testid="world-objective-quest-detail"
+            data-objective-id={rootObjectiveId}
+          >
             <CommandBoardCardSheet
               key={rootObjectiveId}
               objectiveId={rootObjectiveId}
@@ -1820,29 +1838,31 @@ export function renderActorConversation(props: {
   readonly onClose: () => void;
 }): ReactNode {
   // 사령관 드로어 안에서 목표를 클릭해 드릴다운한 경우: 콘솔과 동일한 목표 상세·지휘관 플로우로 전환한다.
-  if (props.actor.role === "commodore" && props.inspectedObjectiveId) {
+  // 두 화면은 콘솔 목표 패널과 같은 페이드로 오간다.
+  if (props.actor.role === "commodore" && (props.inspectedObjectiveId || props.actor.commodoreId)) {
     return (
-      <WorldObjectiveConversationHost
-        key={props.inspectedObjectiveId}
-        actor={props.actor}
-        rootObjectiveId={props.inspectedObjectiveId}
-        initialIntent={props.initialIntent}
-        onOpenObjective={props.onOpenObjective}
-        onOpenCommodore={props.onOpenCommodore}
-        onClose={props.onClose}
-      />
-    );
-  }
-  if (props.actor.role === "commodore" && props.actor.commodoreId) {
-    return (
-      <WorldCommodoreConversationHost
-        key={props.actor.commodoreId}
-        commodoreId={props.actor.commodoreId}
-        initialIntent={props.initialIntent}
-        onOpenObjective={props.onOpenObjective}
-        onOpenCommodore={props.onOpenCommodore}
-        onClose={props.onClose}
-      />
+      <PanelFadeSwitch key={props.actor.id}>
+        {props.inspectedObjectiveId ? (
+          <WorldObjectiveConversationHost
+            key={props.inspectedObjectiveId}
+            actor={props.actor}
+            rootObjectiveId={props.inspectedObjectiveId}
+            initialIntent={props.initialIntent}
+            onOpenObjective={props.onOpenObjective}
+            onOpenCommodore={props.onOpenCommodore}
+            onClose={props.onClose}
+          />
+        ) : props.actor.commodoreId ? (
+          <WorldCommodoreConversationHost
+            key={props.actor.commodoreId}
+            commodoreId={props.actor.commodoreId}
+            initialIntent={props.initialIntent}
+            onOpenObjective={props.onOpenObjective}
+            onOpenCommodore={props.onOpenCommodore}
+            onClose={props.onClose}
+          />
+        ) : null}
+      </PanelFadeSwitch>
     );
   }
   const rootObjectiveId = props.inspectedObjectiveId ?? props.actor.rootObjectiveId ?? props.actor.objectiveId ?? null;

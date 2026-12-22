@@ -1,0 +1,39 @@
+/* 목록과 상세를 오가는 전환의 유일한 정의. 제독 활동(작전)과 목표 상세가 모두 이 페이드를 쓴다.
+   한 번만 도는 모션이라 data-state-motion 대신 동작 줄이기 설정만 따른다. */
+.panel-fade {
+  /* 페이드가 등장을 맡으므로 안에 든 목표 상세는 자기 등장 모션을 겹쳐 틀지 않는다. */
+  --sheet-entrance: none;
+}
+.panel-fade[data-hidden="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+/* 도크·월드 서랍이 열리며 처음 담는 상세는 열리는 모습의 일부라 원래 등장 모션을 둔다. */
+:is(.command-board-dock-panel, .the-world-drawer-body) .panel-fade[data-initial] {
+  --sheet-entrance: initial;
+}
+.panel-fade-switch {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.panel-fade-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .panel-fade {
+    transition: opacity 310ms ease-in-out 90ms;
+  }
+  :root:not([data-reduce-motion="on"]) .panel-fade[data-hidden="true"] {
+    transition: opacity 230ms ease-in-out;
+  }
+  @starting-style {
+    :root:not([data-reduce-motion="on"]) .panel-fade[data-enter] {
+      opacity: 0;
+    }
+  }
+}
