@@ -966,6 +966,7 @@ internal fun HomeConversationHeader(
       HomeFloatingMenuButton(onOpenDrawer, if (isKorean) "탐색 서랍 열기" else "Open navigation drawer", Modifier.align(Alignment.TopEnd))
     }
     // Avatar and name open the commodore detail screen (6272638ac), not a menu.
+    val liveContext = rememberLiveCommodoreContext(profileSession, commodore.id, profileKorean)
     CommodoreToolsMenu(profileSession, commodore, profileKorean, commodoreAvatar, avatarLooks, onRequest) {
       Column(
         modifier = Modifier.padding(horizontal = 54.dp),
@@ -994,6 +995,7 @@ internal fun HomeConversationHeader(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = "${commodore.name}, ${commodore.status.label(isKorean)}" },
             )
+            CompactHeaderContextMeter(liveContext, palette, profileKorean)
             if (profileSession != null) {
               Icon(
                 imageVector = Icons.Rounded.ChevronRight,

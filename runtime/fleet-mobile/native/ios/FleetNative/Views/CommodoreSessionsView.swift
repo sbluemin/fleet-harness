@@ -107,6 +107,8 @@ final class CommodoreSessionsStore: ObservableObject {
   }
 
   @Published private(set) var phase: Phase = .loading
+  /// Turns raw model IDs into the names the Console shows. Without it a name is still derived from the ID.
+  @Published private(set) var roster: [ObjectiveLaunchModelGroup] = []
 
   private let session: ConsoleSessionHandle
   private let commodoreId: String
@@ -142,6 +144,13 @@ final class CommodoreSessionsStore: ObservableObject {
       if case .loaded = phase { return }
       phase = .failed(.failed)
     }
+  }
+
+  func loadRoster() async {
+    guard roster.isEmpty, session.isValid, session.accessGrade == .full,
+          let response = try? await session.readModelRoster(target: "launch"), response.status == 200,
+          let parsed = try? ObjectiveLaunchRosterParser.parse(from: response.body) else { return }
+    roster = parsed
   }
 
   /// Board changes for this commodore reload the list once, coalesced. Attention rows follow Home's projection.
@@ -200,6 +209,8 @@ struct CommodoreSessionsView: View {
   @Environment(\.commodoreAttentionProjection) private var attentionProjection
   @Environment(\.openCommodoreAttention) private var openCommodoreAttention
   @Environment(\.openOwnedObjective) private var openOwnedObjective
+  @Environment(\.commodoreDetailAvatarBook) private var avatarBook
+  @State private var chat: CommanderChatEntry?
 
   init(
     session: ConsoleSessionHandle,
@@ -232,8 +243,15 @@ struct CommodoreSessionsView: View {
     content
       .background(FleetPalette.canvas.ignoresSafeArea())
       .task { await store.load() }
+      .task { await store.loadRoster() }
       .onAppear { store.start() }
       .onDisappear { store.stop() }
+      .navigationDestination(item: $chat) { entry in
+        CommanderConversationView(entry: entry, avatarBook: avatarBook ?? [:], isKorean: isKorean, onOpenObjective: {
+          onRequest(OwnerConversationRequest())
+          openOwnedObjective(entry.objective.commodoreId, entry.objective.id)
+        })
+      }
       .accessibilityIdentifier("commodoreSessionsView")
   }
 
@@ -317,8 +335,7 @@ struct CommodoreSessionsView: View {
             Button {
               guard session.isValid, session.accessGrade == .full, item.commodoreId == commodore.commodoreId else { return }
               if item.hasSession == true {
-                onRequest(OwnerConversationRequest())
-                openOwnedObjective(item.commodoreId, item.id)
+                chat = CommanderChatEntry(session: session, objective: item)
               } else {
                 onRequest(OwnerConversationRequest(objectiveId: item.id))
               }
@@ -349,7 +366,7 @@ struct CommodoreSessionsView: View {
         ForEach(commodore.theaters) { theater in
           HStack(spacing: 10) {
             Image(systemName: "folder")
-              .foregroundStyle(theater.status == "missing" ? Color.secondary : Color.accentColor)
+              .foregroundStyle(theater.status == "missing" ? Color.secondary : FleetPalette.apex)
               .accessibilityHidden(true)
             Text(theater.label).fleetFont(.body).lineLimit(1)
             if theater.status == "missing" {
@@ -461,7 +478,12 @@ struct CommodoreSessionsView: View {
         HStack(spacing: 6) {
           Text(strings.flowColumnLabel(column))
           if let progress { Text("· \(progress)") }
-          if let model = item.commander.model, !model.isEmpty { Text("· \(model)").lineLimit(1) }
+          if let model = item.commander.model, !model.isEmpty {
+            Text("· " + ObjectiveLaunchRosterParser.displayLabel(
+              model: model, effort: item.commander.effort, roster: store.roster,
+              defaultModelLabel: strings.modelDefaultLabel, autoEffortLabel: strings.modelEffortAutoLabel))
+              .lineLimit(1).truncationMode(.tail)
+          }
         }
         .fleetFont(.subheadline)
         .foregroundStyle(.secondary)

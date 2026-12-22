@@ -107,9 +107,13 @@ data class MongleSpec(
   companion object {
     const val ROLE_COMMODORE = "commodore"
     const val ROLE_COMMANDER = "commander"
+    const val ROLE_MEMBER = "member"
     const val STATE_IDLE = "idle"
     const val STATE_RUNNING = "running"
     const val STATE_ERROR = "error"
+    const val STATE_AWAITING = "awaiting"
+    const val STATE_DONE = "done"
+    const val STATE_FRESH = "fresh"
 
     fun commodoreAvatarKey(commodoreId: String): String = "theater:commodore:$commodoreId"
     fun objectiveAvatarKey(objectiveId: String): String = "objective:$objectiveId"

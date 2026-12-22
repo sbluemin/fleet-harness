@@ -2,6 +2,8 @@ package com.dotobokuri.fleet.nativeapp.conversation
 
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
+import com.dotobokuri.fleet.nativeapp.profile.ProfileContextUsage
+import com.dotobokuri.fleet.nativeapp.profile.ProfileJsonParser
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.DateFormat
@@ -175,6 +177,7 @@ sealed interface TranscriptEntry {
     val segments: List<ConversationMessageSegment> = emptyList(),
     val messageId: String? = null,
     val attachments: List<ConversationMessageAttachment> = emptyList(),
+    val threadObjectiveId: String? = null,
   ) : TranscriptEntry
 
   data class CommodoreText(
@@ -183,6 +186,7 @@ sealed interface TranscriptEntry {
     val text: String,
     val reportObjectives: List<ConversationObjectiveRef> = emptyList(),
     val turnId: String? = null,
+    val threadObjectiveId: String? = null,
   ) : TranscriptEntry
 
   data class PeerRelay(
@@ -211,6 +215,7 @@ sealed interface TranscriptEntry {
     val reason: String,
     val questions: List<TranscriptAskQuestion>,
     val objective: ConversationObjectiveRef? = null,
+    val threadObjectiveId: String? = null,
   ) : TranscriptEntry
 
   data class AskAnswered(
@@ -265,6 +270,7 @@ sealed interface CommodoreStreamEvent {
     val reason: String? = null,
     val nextWakeAt: Long? = null,
     val hasFailedMessage: Boolean = false,
+    val context: ProfileContextUsage? = null,
   ) : CommodoreStreamEvent
   data class StateUpdated(
     override val commodoreId: String,
@@ -455,7 +461,8 @@ internal object ConversationJsonParser {
           run.optLong("nextWakeAt", -1L).takeIf { it > 0L }
         } else null
         val hasFailedMessage = run?.optJSONObject("failedMessage") != null
-        CommodoreStreamEvent.RunChanged(cid, phase, step, reason, nextWakeAt, hasFailedMessage)
+        val contextUsage = ProfileJsonParser.parseContextUsage(run?.optJSONObject("context"))
+        CommodoreStreamEvent.RunChanged(cid, phase, step, reason, nextWakeAt, hasFailedMessage, contextUsage)
       }
       "removing" -> CommodoreStreamEvent.Removing(cid)
       "removed" -> CommodoreStreamEvent.Removed(cid)
@@ -489,6 +496,7 @@ internal object ConversationJsonParser {
             ConversationMessageAttachment(id = attId, preview = att.optBoolean("preview", false))
           }
         } else emptyList()
+        val threadObjectiveId = optStrictString(obj, "threadObjectiveId")?.trim()?.takeIf(String::isNotEmpty)
         TranscriptEntry.HumanMessage(
           seq = seq,
           at = at,
@@ -498,16 +506,18 @@ internal object ConversationJsonParser {
           segments = segments,
           messageId = messageId,
           attachments = attachments,
+          threadObjectiveId = threadObjectiveId,
         )
       }
       "text" -> {
         val stripped = REPORT_MARKER_REGEX.replace(obj.optString("text", ""), "").trim()
         val reportObjectives = parseReportObjectives(obj.optJSONObject("report"))
         val turnId = optStrictString(obj, "turnId")?.trim()?.takeIf(String::isNotEmpty)
+        val threadObjectiveId = optStrictString(obj, "threadObjectiveId")?.trim()?.takeIf(String::isNotEmpty)
         if (stripped.isEmpty() && reportObjectives.isEmpty()) {
           TranscriptEntry.Other(seq, at)
         } else {
-          TranscriptEntry.CommodoreText(seq, at, stripped, reportObjectives, turnId)
+          TranscriptEntry.CommodoreText(seq, at, stripped, reportObjectives, turnId, threadObjectiveId)
         }
       }
       "sent", "received" -> {
@@ -561,6 +571,7 @@ internal object ConversationJsonParser {
           reason = reason,
           questions = questions,
           objective = parseLeadingObjective(obj.optJSONObject("objective")),
+          threadObjectiveId = optStrictString(obj, "threadObjectiveId")?.trim()?.takeIf(String::isNotEmpty),
         )
       }
       "ask-answered" -> {

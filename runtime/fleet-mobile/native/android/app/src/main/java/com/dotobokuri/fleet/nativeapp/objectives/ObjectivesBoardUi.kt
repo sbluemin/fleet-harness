@@ -97,6 +97,8 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeObjectiveTone
 
 @Composable
 private fun rememberReducedMotion(override: Boolean?): Boolean {
@@ -495,6 +497,25 @@ internal fun ObjectivesBrowserScreen(
         activity = activity,
         waitingSession = if (isFallbackReadOnly) null else session,
         onTalkToCommodore = if (!isFallbackReadOnly && owner != null) onTalkToCommodore?.let { talk -> { talk(selection.commodoreId) } } else null,
+        avatarLooks = avatarLooks,
+        commodores = commodores,
+        activeObjectives = remember(items, commodoreNames) {
+          items.filterNot { it.isDone || it.archived }.map { obj ->
+            HomeActiveObjectiveItem(
+              id = obj.id,
+              commodoreId = obj.commodoreId,
+              commodoreName = commodoreNames[obj.commodoreId].orEmpty(),
+              title = obj.title,
+              tone = when (obj.boardColumn) {
+                ObjectiveBoardColumn.REVIEW -> HomeObjectiveTone.AWAITING
+                ObjectiveBoardColumn.ACTIVE -> HomeObjectiveTone.RUNNING
+                else -> HomeObjectiveTone.IDLE
+              },
+              progressLabel = obj.progressLabel,
+              activityAt = obj.lastActivityAt,
+            )
+          }
+        },
       )
     }
   }

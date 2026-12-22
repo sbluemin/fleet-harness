@@ -54,12 +54,18 @@ internal suspend fun ConsoleSessionHandle.sendMessage(
   clientSendId: String,
   attachmentIds: List<String> = emptyList(),
   references: List<CommodoreOutgoingReference> = emptyList(),
+  objectiveId: String? = null,
+  threadObjectiveId: String? = null,
+  language: String? = null,
 ): String {
   val payload = JSONObject()
     .put("commodoreId", commodoreId)
     .put("text", text)
     .putAttachmentIds(attachmentIds)
     .putCommodoreReferences(references)
+  if (!objectiveId.isNullOrBlank()) payload.put("objectiveId", objectiveId)
+  if (!threadObjectiveId.isNullOrBlank()) payload.put("threadObjectiveId", threadObjectiveId)
+  if (!language.isNullOrBlank()) payload.put("language", language)
   return post(ConsoleRoute.MESSAGE, payload.toString().encodeToByteArray(), UUID.fromString(clientSendId)).checkedMessageBody()
 }
 

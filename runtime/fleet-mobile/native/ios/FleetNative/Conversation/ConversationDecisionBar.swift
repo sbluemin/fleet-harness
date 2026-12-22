@@ -105,49 +105,15 @@ struct ConversationDecisionBar: View {
 
   private func line(_ queue: AttentionQueue, index: Int) -> some View {
     let row = queue.row
-    return HStack(spacing: 2) {
-      if rows.count > 1 {
-        step("chevron.left", label: strings.previousDecision, id: "conversationDecisionPrevious") { move(from: index, by: -1) }
-        Text("\(index + 1)/\(rows.count)").monospacedDigit().foregroundStyle(FleetPalette.secondary).fixedSize()
-        step("chevron.right", label: strings.nextDecision, id: "conversationDecisionNext") { move(from: index, by: 1) }
-      }
-      Button { withAnimation(motion) { isOpen.toggle() } } label: {
-        HStack(spacing: 6) {
-          Text(row.kind ?? strings.decisionKind).foregroundStyle(FleetPalette.apex).fixedSize()
-          Text(isOpen ? strings.collapseDecision : summary(row)).foregroundStyle(FleetPalette.text).lineLimit(1)
-          Spacer(minLength: 0)
-          Image(systemName: isOpen ? "chevron.down" : "chevron.up")
-            .font(.caption2.weight(.semibold)).foregroundStyle(FleetPalette.tertiary)
-        }
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .padding(.leading, rows.count > 1 ? 2 : 12)
-      .accessibilityLabel("\(row.kind ?? strings.decisionKind), \(summary(row))")
-      .accessibilityValue(isOpen ? strings.decisionExpanded : strings.decisionCollapsed)
-      .accessibilityIdentifier("conversationDecisionToggle")
+    return ConversationDecisionLine(
+      kind: row.kind ?? strings.decisionKind, summary: summary(row), index: index, count: rows.count,
+      isOpen: isOpen, stepDisabled: queue.submitting, strings: strings,
+      onStep: { move(from: index, by: $0) }, onToggle: { withAnimation(motion) { isOpen.toggle() } }
+    ) {
       if !isOpen, let target = objectiveTarget(row), let objectiveStore {
         ConversationObjectiveQuickAction(store: objectiveStore, target: target, guarded: queue.guardToken != nil)
       }
     }
-    .fleetFont(.caption1, weight: .semibold)
-    .padding(.horizontal, 4)
-    .background(FleetPalette.capsule, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("conversationDecisionBar")
-  }
-
-  private func step(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Image(systemName: symbol).font(.caption.weight(.semibold)).foregroundStyle(FleetPalette.secondary)
-        .frame(width: 32, height: 44).contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .disabled(queue?.submitting == true)
-    .accessibilityLabel(label)
-    .accessibilityIdentifier(id)
   }
 
   private func objectiveTarget(_ row: AttentionRow) -> ObjectiveTargetKey? {
@@ -202,6 +168,64 @@ struct ConversationDecisionBar: View {
         avatarBook: avatarBook, strings: strings, onOpen: onOpenObjective.map { open in { open(target.objectiveId) } }
       )
     }
+  }
+}
+
+/// The one line above a composer for something that waits on the person. It never opens by itself.
+struct ConversationDecisionLine<Trailing: View>: View {
+  let kind: String
+  let summary: String
+  let index: Int
+  let count: Int
+  let isOpen: Bool
+  let stepDisabled: Bool
+  let strings: ConversationStrings
+  let onStep: (Int) -> Void
+  let onToggle: () -> Void
+  @ViewBuilder let trailing: () -> Trailing
+
+  var body: some View {
+    HStack(spacing: 2) {
+      if count > 1 {
+        step("chevron.left", label: strings.previousDecision, id: "conversationDecisionPrevious") { onStep(-1) }
+        Text("\(index + 1)/\(count)").monospacedDigit().foregroundStyle(FleetPalette.secondary).fixedSize()
+        step("chevron.right", label: strings.nextDecision, id: "conversationDecisionNext") { onStep(1) }
+      }
+      Button(action: onToggle) {
+        HStack(spacing: 6) {
+          Text(kind).foregroundStyle(FleetPalette.apex).fixedSize()
+          Text(isOpen ? strings.collapseDecision : summary).foregroundStyle(FleetPalette.text).lineLimit(1)
+          Spacer(minLength: 0)
+          Image(systemName: isOpen ? "chevron.down" : "chevron.up")
+            .font(.caption2.weight(.semibold)).foregroundStyle(FleetPalette.tertiary)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .padding(.leading, count > 1 ? 2 : 12)
+      .accessibilityLabel("\(kind), \(summary)")
+      .accessibilityValue(isOpen ? strings.decisionExpanded : strings.decisionCollapsed)
+      .accessibilityIdentifier("conversationDecisionToggle")
+      trailing()
+    }
+    .fleetFont(.caption1, weight: .semibold)
+    .padding(.horizontal, 4)
+    .background(FleetPalette.capsule, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("conversationDecisionBar")
+  }
+
+  private func step(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol).font(.caption.weight(.semibold)).foregroundStyle(FleetPalette.secondary)
+        .frame(width: 32, height: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(stepDisabled)
+    .accessibilityLabel(label)
+    .accessibilityIdentifier(id)
   }
 }
 

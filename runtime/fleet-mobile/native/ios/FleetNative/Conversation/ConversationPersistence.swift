@@ -22,7 +22,7 @@ struct ConversationAccess {
   let observeInvalidation: @MainActor (@escaping @Sendable () -> Void) -> @Sendable () -> Void
 }
 
-/// One unconfirmed user submission per owner, bound to a single login's hub.
+/// One unconfirmed user submission per composer, bound to a single login's hub.
 /// Never populated from history. A different edit, even of identical text, is a new draft.
 @MainActor
 final class ConversationOutbox {
@@ -44,12 +44,15 @@ final class ConversationOutbox {
     var detached = false
   }
 
-  private var slots: [String: Submission] = [:]
+  private var slots: [ConversationScopeKey: Submission] = [:]
   let changes = PassthroughSubject<(owner: String, clearedRevision: UUID?), Never>()
 
   func pending(_ scope: ConversationScopeKey) -> Submission? {
-    guard let item = slots[scope.commodoreId], item.scope == scope else { return nil }
-    return item
+    slots[scope]
+  }
+
+  private func scope(of id: UUID, owner: String) -> ConversationScopeKey? {
+    slots.first { $0.value.id == id && $0.key.commodoreId == owner }?.key
   }
 
   func begin(
@@ -64,14 +67,14 @@ final class ConversationOutbox {
   ) -> UUID? {
     guard let revision, store.revision(for: scope) == revision else { return nil }
     let owner = scope.commodoreId
-    if let item = slots[owner] {
-      guard item.error != nil, item.scope == scope, item.revision == revision else { return nil }
-      slots[owner]?.error = nil
-      if slots[owner]?.attachmentIds.isEmpty == true && !attachmentIds.isEmpty {
-        slots[owner]?.attachmentIds = attachmentIds
+    if let item = slots[scope] {
+      guard item.error != nil, item.revision == revision else { return nil }
+      slots[scope]?.error = nil
+      if slots[scope]?.attachmentIds.isEmpty == true && !attachmentIds.isEmpty {
+        slots[scope]?.attachmentIds = attachmentIds
       }
     } else {
-      slots[owner] = Submission(
+      slots[scope] = Submission(
         id: UUID(),
         original: text,
         composedText: composedText ?? text,
@@ -84,13 +87,13 @@ final class ConversationOutbox {
       )
     }
     changes.send((owner, nil))
-    return slots[owner]?.id
+    return slots[scope]?.id
   }
 
   /// Starts a reply that is separate from the composer (OpenUI send). The same one-slot
   /// guard applies: it cannot start while another submission for this owner is pending.
   func beginDetached(_ scope: ConversationScopeKey, store: ConversationMemoryStore, text: String) -> UUID? {
-    guard slots[scope.commodoreId] == nil else { return nil }
+    guard slots[scope] == nil else { return nil }
     var item = Submission(
       id: UUID(),
       original: text,
@@ -101,41 +104,47 @@ final class ConversationOutbox {
       store: store
     )
     item.detached = true
-    slots[scope.commodoreId] = item
+    slots[scope] = item
     changes.send((scope.commodoreId, nil))
     return item.id
   }
 
   func setAttachmentIds(_ ids: [String], for id: UUID, owner: String) {
-    guard let item = slots[owner], item.id == id, item.attachmentIds.isEmpty, !ids.isEmpty else { return }
-    slots[owner]?.attachmentIds = ids
+    guard let scope = scope(of: id, owner: owner), slots[scope]?.attachmentIds.isEmpty == true, !ids.isEmpty else { return }
+    slots[scope]?.attachmentIds = ids
   }
 
   func fail(_ id: UUID, owner: String, rejection: String?, unconfirmed: String) {
-    guard let item = slots[owner], item.id == id else { return }
+    guard let scope = scope(of: id, owner: owner), let item = slots[scope] else { return }
     let uncertain = item.unconfirmed || rejection == nil
-    slots[owner]?.unconfirmed = uncertain
-    slots[owner]?.error = uncertain ? unconfirmed : rejection
+    slots[scope]?.unconfirmed = uncertain
+    slots[scope]?.error = uncertain ? unconfirmed : rejection
     // Nothing was recorded, so the next attempt takes the attachments as they are then.
-    if !uncertain { slots[owner]?.attachmentIds = [] }
+    if !uncertain { slots[scope]?.attachmentIds = [] }
     changes.send((owner, nil))
   }
 
   @discardableResult
   func confirm(_ id: UUID, owner: String) -> Bool {
-    guard let item = slots[owner], item.id == id else { return false }
-    slots[owner] = nil
+    guard let scope = scope(of: id, owner: owner), let item = slots.removeValue(forKey: scope) else { return false }
     let unchanged = item.store.settle(item.scope, revision: item.revision, quoteIds: item.quoteIds,
                                       attachmentIds: item.attachmentIds)
     changes.send((owner, unchanged ? item.revision : nil))
     return true
   }
 
+  /// Every composer of one owner, when the owner's history is cleared or it is gone.
   func remove(_ owner: String) {
-    if slots.removeValue(forKey: owner) != nil { changes.send((owner, nil)) }
+    let scopes = slots.keys.filter { $0.commodoreId == owner }
+    for scope in scopes { slots[scope] = nil }
+    if !scopes.isEmpty { changes.send((owner, nil)) }
   }
 
-  func removeAll() { for owner in Array(slots.keys) { remove(owner) } }
+  func remove(_ scope: ConversationScopeKey) {
+    if slots.removeValue(forKey: scope) != nil { changes.send((scope.commodoreId, nil)) }
+  }
+
+  func removeAll() { for owner in Set(slots.keys.map(\.commodoreId)) { remove(owner) } }
 }
 
 /// In-memory external store for drafts and reading anchors, scoped by `(consoleKey, accountKey, commodoreId)`.

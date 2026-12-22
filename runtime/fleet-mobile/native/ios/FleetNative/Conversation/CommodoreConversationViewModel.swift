@@ -151,7 +151,7 @@ final class CommodoreConversationViewModel: ObservableObject {
 
   func discardFailedOriginal(_ id: UUID) {
     guard let original = failedOriginal, original.id == id else { return }
-    eventHub.outbox.remove(scopeKey.commodoreId)
+    eventHub.outbox.remove(scopeKey)
     // The images are still in the composer. The original may have claimed their upload IDs;
     // an OpenUI reply never carried any.
     if !original.detached { attachments?.restartUploads() }
@@ -438,10 +438,10 @@ final class CommodoreConversationViewModel: ObservableObject {
   private(set) var commodoreName: String
   private var isActive: Bool
 
-  private var entries: [ConversationTranscriptEntry] = []
+  private(set) var entries: [ConversationTranscriptEntry] = []
   /// Highest seq up to which `entries` is guaranteed gap-free from its oldest loaded entry.
   private var contiguousMaxSeq: Int? = nil
-  private var liveEvents: [ConversationLiveEvent] = []
+  private(set) var liveEvents: [ConversationLiveEvent] = []
   private var liveMutationVersion: UInt64 = 0
   private var clearedThrough: Int = 0
   private var liveRunPhase: String? = nil
@@ -573,7 +573,7 @@ final class CommodoreConversationViewModel: ObservableObject {
     hasMore = false; isInitialLoading = false; isLoadingOlder = false
     canSend = false; isTurning = false
     isStoppingTurn = false; isRetryingTurn = false; isClearingHistory = false; isConfirmingClearHistory = false
-    eventHub.outbox.remove(scopeKey.commodoreId)
+    eventHub.outbox.remove(scopeKey)
     loadError = strings.composerReadOnlyHint
   }
 
@@ -710,7 +710,7 @@ final class CommodoreConversationViewModel: ObservableObject {
     draftRevision = revision
     if let refused = eventHub.outbox.pending(scopeKey), refused.error != nil, !refused.unconfirmed, !refused.detached,
        refused.revision != revision || refused.composedText != composed || refused.references != outgoing.references {
-      eventHub.outbox.remove(scopeKey.commodoreId)
+      eventHub.outbox.remove(scopeKey)
     }
     guard let sendId = eventHub.outbox.begin(
       scopeKey,

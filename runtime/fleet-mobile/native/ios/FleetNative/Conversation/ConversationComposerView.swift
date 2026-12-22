@@ -72,6 +72,8 @@ struct ConversationComposerView: View {
   /// Height between the title and the composer.
   var deckSpace: CGFloat = 248
   var attachmentStrings: AttachmentStrings = AttachmentStrings()
+  /// The goal chat under an objective: no `/clear`, and no stopping a turn that may be about something else.
+  var isThread = false
   let onRetryChoice: (CommodoreConversationViewModel.RetryPrompt, Bool) -> Void
 
   @Environment(\.colorScheme) private var colorScheme
@@ -91,7 +93,7 @@ struct ConversationComposerView: View {
 
   /// The Console's one-button rule: the same place stops a turn until there is something to send.
   private var showsStop: Bool {
-    showHistory && viewModel.isTurning && viewModel.canSend && !viewModel.isSending
+    !isThread && showHistory && viewModel.isTurning && viewModel.canSend && !viewModel.isSending
       && !viewModel.hasSendableContent && attachments.isEmpty
   }
 
@@ -151,7 +153,7 @@ struct ConversationComposerView: View {
     ConversationComposerDeck(
       editor: editor, host: host, document: viewModel.document, catalog: catalog, avatarBook: avatarBook,
       canAttachImage: attachments.canAddMore && !viewModel.isSending, maxHeight: min(248, max(100, deckSpace)),
-      strings: strings,
+      strings: strings, isThread: isThread,
       attachImage: { pickingImage = true }, attachQuote: attachQuote,
       clearHistory: { viewModel.requestClearHistory() },
       settingFailed: { viewModel.reportActionError(strings.settingFailed) }
@@ -260,11 +262,13 @@ struct ConversationComposerView: View {
         .disabled(!attachments.canAddMore || viewModel.isSending)
       Button(action: attachQuote) { Label(strings.attachQuote, systemImage: "text.quote") }
       Button { editor.startReference() } label: { Label(strings.mention, systemImage: "at") }
-      Divider()
-      Button(role: .destructive) { viewModel.requestClearHistory() } label: {
-        Label(strings.clearHistoryAction, systemImage: "eraser")
+      if !isThread {
+        Divider()
+        Button(role: .destructive) { viewModel.requestClearHistory() } label: {
+          Label(strings.clearHistoryAction, systemImage: "eraser")
+        }
+        .disabled(viewModel.isClearingHistory)
       }
-      .disabled(viewModel.isClearingHistory)
     } label: {
       Image(systemName: "plus")
         .font(.system(size: 18, weight: .medium))

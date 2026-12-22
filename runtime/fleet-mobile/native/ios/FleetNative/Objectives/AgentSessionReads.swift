@@ -14,6 +14,18 @@ enum AgentReadRoute: Sendable {
   }
 }
 
+enum AgentWriteRoute: Sendable {
+  case answer(UUID)
+  case stop(UUID)
+
+  var path: String {
+    switch self {
+    case .answer(let id): return "/api/v1/agent/sessions/\(id.uuidString.lowercased())/chat-answer"
+    case .stop(let id): return "/api/v1/agent/sessions/\(id.uuidString.lowercased())/chat-stop"
+    }
+  }
+}
+
 private struct SessionList: Decodable { let sessions: [AgentSessionInfo] }
 
 extension ConsoleSessionHandle {

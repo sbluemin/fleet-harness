@@ -7,6 +7,7 @@ import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewTarget
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentWire
 import com.dotobokuri.fleet.nativeapp.objectives.AgentReadRoute
+import com.dotobokuri.fleet.nativeapp.objectives.AgentWriteRoute
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFileRoute
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFileTransport
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
@@ -15,6 +16,7 @@ import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.data.FleetRemoteClient
+import com.dotobokuri.fleet.nativeapp.data.PinnedAgentChatSocket
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
@@ -67,9 +69,13 @@ enum class ConsoleRoute(internal val path: String, internal val readTimeoutMs: I
   TASK_FORCE_READ("/api/v1/taskforce/read"),
   TASK_FORCE_POST("/api/v1/taskforce/post"),
   EVENTS_TICKET("/api/v1/events/ticket"),
+  AGENT_TICKET("/api/v1/agent/ticket"),
   OBJECTIVES_STATE("/api/v1/objectives/state"),
   OBJECTIVES_FINISHED("/api/v1/objectives/finished"),
   OBJECTIVE_ATTACHMENT_REMOVE("/api/v1/objectives/attachment/remove"),
+  COMMANDER_MESSAGE("/api/v1/objectives/commander/message"),
+  OBJECTIVE_BROADCAST("/api/v1/objectives/conversation/broadcast"),
+  COMMANDER_COMPACT("/api/v1/objectives/commander/compact"),
   COMMANDER_STOP("/api/v1/objectives/commander/stop"),
   APPROVALS_LIST("/api/v1/approvals/list"),
   APPROVALS_ANSWER("/api/v1/approvals/answer"),
@@ -203,7 +209,8 @@ class ConsoleSessionHandle internal constructor(
       throw FleetException(FleetErrorCode.ACCESS_DENIED)
     }
     val sends = route == ConsoleRoute.MESSAGE || route == ConsoleRoute.TASK_FORCE_POST
-    require(sends == (clientSendId != null))
+    val optionalSendId = route == ConsoleRoute.COMMANDER_MESSAGE || route == ConsoleRoute.OBJECTIVE_BROADCAST
+    require(optionalSendId || sends == (clientSendId != null))
     return perform { request -> client.post(target, credentials, route, body, clientSendId, request) }
   }
 
@@ -347,6 +354,44 @@ class ConsoleSessionHandle internal constructor(
     if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
     val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
     return perform { request -> pinned.agentRead(target, credentials, route, request) }
+  }
+
+  internal suspend fun agentWrite(route: AgentWriteRoute, body: ByteArray): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.agentWrite(target, credentials, route, body, request) }
+  }
+
+  internal fun openAgentChatSocket(ticket: String): PinnedAgentChatSocket {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    val raw = pinned.openAgentChatSocket(target, credentials, ticket)
+    val scopedFrames = flow {
+      lifetime.checkValid()
+      coroutineScope {
+        val subscription = currentCoroutineContext().job
+        val unregister = onInvalidate {
+          raw.close()
+          subscription.cancel()
+        }
+        try {
+          lifetime.checkValid()
+          raw.frames.collect { frame ->
+            lifetime.checkValid()
+            emit(frame)
+          }
+        } finally {
+          unregister()
+        }
+      }
+    }
+    return PinnedAgentChatSocket(
+      frames = scopedFrames,
+      sendBlock = { text -> isValid && raw.send(text) },
+      closeBlock = raw::close,
+    )
   }
 
   override suspend fun objectiveFileRead(route: ObjectiveFileRoute): ConsoleJSONResponse {

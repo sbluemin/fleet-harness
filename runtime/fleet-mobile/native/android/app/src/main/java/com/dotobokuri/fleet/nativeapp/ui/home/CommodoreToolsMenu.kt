@@ -514,6 +514,7 @@ private fun CommodoreDetailHost(
                   // The home opens these once the detail has closed; nothing opens beneath the detail.
                   onBoard = { if (entries?.openBoard?.invoke(commodore.id) == true) onRequest(OwnerConversationRequest()) },
                   onArchive = { if (entries?.openArchive?.invoke(commodore.id) == true) onRequest(OwnerConversationRequest()) },
+                  avatarLooks = avatarLooks,
                 )
               }
               // Theaters scrolls straight to Theaters and keeps the "작전 구역" header; Settings shows full settings.

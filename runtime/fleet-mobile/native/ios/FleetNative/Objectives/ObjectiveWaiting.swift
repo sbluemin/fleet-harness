@@ -9,14 +9,18 @@ struct ObjectiveWaitingInfo: View {
   let objective: ObjectiveItem
   let isKorean: Bool
   let onTalk: (() -> Void)?
+  /// Opens the waiting participant's chat, by its session ID.
+  let onAnswer: ((String) -> Void)?
 
   @State private var waiting: ObjectiveWaitingQuestion?
 
-  init(session: ConsoleSessionHandle, objective: ObjectiveItem, isKorean: Bool, onTalk: (() -> Void)?) {
+  init(session: ConsoleSessionHandle, objective: ObjectiveItem, isKorean: Bool, onTalk: (() -> Void)?,
+       onAnswer: ((String) -> Void)? = nil) {
     self.session = session
     self.objective = objective
     self.isKorean = isKorean
     self.onTalk = onTalk
+    self.onAnswer = onAnswer
   }
 
   /// The objective's own sessions: the commander (objective id) and its members. Nothing outside this scope is read.
@@ -45,7 +49,13 @@ struct ObjectiveWaitingInfo: View {
               .textSelection(.enabled)
               .accessibilityIdentifier("objectiveWaitingQuestion")
           }
-          if let onTalk {
+          if let onAnswer {
+            Button { onAnswer(waiting.participantId) } label: {
+              Label(CommanderChatStrings(isKorean: isKorean).answerInChat, systemImage: "bubble.left.and.text.bubble.right")
+            }
+            .buttonStyle(ObjectiveNeutralProminentButtonStyle())
+            .accessibilityIdentifier("objectiveAnswerInChat")
+          } else if let onTalk {
             Button(action: onTalk) {
               Label(isKorean ? "사령관에게 말하기" : "Talk to the Commodore", systemImage: "bubble.left")
                 .fleetFont(.subheadline, weight: .medium)
@@ -114,6 +124,7 @@ struct ObjectiveWaitingInfo: View {
 
 /// The waiting participant and its last unsettled question, read from existing data only.
 struct ObjectiveWaitingQuestion: Equatable, Sendable {
+  let participantId: String
   /// nil = the commander, otherwise the member's board role.
   let role: String?
   let question: String?
@@ -133,7 +144,7 @@ struct ObjectiveWaitingQuestion: Equatable, Sendable {
       // Same order as Android: an unanswered ask first, else the last assistant text after the last prompt.
       question = lastOpenAsk(in: response.body) ?? lastMessage(in: response.body)
     }
-    return ObjectiveWaitingQuestion(role: role, question: question)
+    return ObjectiveWaitingQuestion(participantId: waitingId, role: role, question: question)
   }
 
   /// The last `ask` journal event with no later `ask-settled` for the same id. Questions join their text;

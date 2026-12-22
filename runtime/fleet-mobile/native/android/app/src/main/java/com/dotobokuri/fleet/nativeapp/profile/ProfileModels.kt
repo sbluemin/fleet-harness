@@ -138,6 +138,8 @@ data class ProfileContextDetail(
   val slices: List<ProfileContextSlice> = emptyList(),
 )
 
+enum class ProfileContextTone { NORMAL, WARNING, CRITICAL }
+
 data class ProfileContextUsage(
   val window: Long,
   val inputTokens: Long,
@@ -148,6 +150,8 @@ data class ProfileContextUsage(
     get() = detail?.total?.takeIf { it > 0L } ?: inputTokens
   val maxTokens: Long
     get() = detail?.max?.takeIf { it > 0L } ?: window
+  val isMeasured: Boolean
+    get() = maxTokens > 0L && usedTokens > 0L
   val ratio: Float
     get() = if (maxTokens > 0L) (usedTokens.toFloat() / maxTokens.toFloat()).coerceIn(0f, 1f) else 0f
   val percent: Int
@@ -155,6 +159,16 @@ data class ProfileContextUsage(
   val compactPercent: Int?
     get() = compactAt?.takeIf { it > 0L && maxTokens > 0L }
       ?.let { kotlin.math.round((it.toDouble() / maxTokens.toDouble()) * 100.0).toInt().coerceIn(1, 100) }
+  val tone: ProfileContextTone
+    get() {
+      val limit = if (compactAt != null && maxTokens > 0L) compactAt.toDouble() / maxTokens.toDouble() else 1.0
+      val r = ratio.toDouble()
+      return when {
+        r >= limit * 0.97 -> ProfileContextTone.CRITICAL
+        r >= limit * 0.75 -> ProfileContextTone.WARNING
+        else -> ProfileContextTone.NORMAL
+      }
+    }
 }
 
 data class ProfileRoleThresholds(

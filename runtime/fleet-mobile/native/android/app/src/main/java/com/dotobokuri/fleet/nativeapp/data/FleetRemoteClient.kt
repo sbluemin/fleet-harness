@@ -5,6 +5,7 @@ import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveRecordsRequest
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentEndpoint
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImagePolicy
 import com.dotobokuri.fleet.nativeapp.objectives.AgentReadRoute
+import com.dotobokuri.fleet.nativeapp.objectives.AgentWriteRoute
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFileRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleReadRoute
@@ -210,6 +211,35 @@ internal class FleetRemoteClient(
     )
     if (response.code == 401) throw FleetException(response.authError(), 401)
     return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
+  }
+
+  fun agentWrite(
+    target: SavedConsole,
+    cookies: Map<String, String>,
+    route: AgentWriteRoute,
+    body: ByteArray,
+    request: RequestLifetime,
+  ): ConsoleJSONResponse {
+    body.decodeToString(throwOnInvalidSequence = true)
+    val response = executeRaw(
+      target = target,
+      url = target.origin + route.path,
+      method = "POST",
+      body = body,
+      contentType = "application/json",
+      accept = "application/json",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = MAX_RESPONSE_BODY_BYTES,
+      request = request,
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
+  }
+
+  fun openAgentChatSocket(target: SavedConsole, cookies: Map<String, String>, ticket: String): PinnedAgentChatSocket {
+    requireExpectedAuthority(target, target.origin + "/api/v1/agent/ws")
+    return pinnedAgentChatSocket(target, cookies, ticket, StrictPinnedTrustManager(target), StrictHostnameVerifier(target))
   }
 
   fun objectiveFileRead(

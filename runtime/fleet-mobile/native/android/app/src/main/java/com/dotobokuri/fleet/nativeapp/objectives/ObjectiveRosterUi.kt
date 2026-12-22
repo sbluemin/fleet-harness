@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -28,6 +30,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
+import com.dotobokuri.fleet.nativeapp.mongle.MongleObjectiveAvatarView
+import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
 import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
 
 internal sealed interface RosterEditor {
@@ -62,11 +68,17 @@ internal fun ObjectiveRosterSection(
   sending: Boolean,
   onEdit: (RosterEditor) -> Unit,
   onCancelNext: (String?) -> Unit,
+  avatarLooks: Map<String, AvatarLook> = emptyMap(),
+  onChat: ((memberId: String?) -> Unit)? = null,
 ) {
   val ko = strings.isKorean
   val counts = objective.missions.groupingBy { it.memberId }.eachCount()
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     RosterRow(
+      avatarObjectiveId = objective.id,
+      avatarRole = MongleSpec.ROLE_COMMANDER,
+      avatarState = objective.commanderAvatarState(),
+      avatarLooks = avatarLooks,
       role = strings.commanderRole,
       member = null,
       activity = sessions[objective.id].rosterActivity(objective.archived),
@@ -75,7 +87,9 @@ internal fun ObjectiveRosterSection(
       model = objective.commanderModel?.let { ObjectiveLaunch(it, objective.commanderEffort) },
       next = objective.commanderNext,
       showModel = objective.commanderStarted || objective.hasSession || objective.commanderNext != null,
-      strings = strings, groups = groups, editable = editable, sending = sending, onEdit = onEdit, onCancelNext = onCancelNext,
+      strings = strings, groups = groups, editable = editable, sending = sending,
+      onEdit = onEdit, onCancelNext = onCancelNext,
+      onChat = onChat?.let { fn -> { fn(null) } },
     )
     objective.members.forEach { member ->
       key(member.id) {
@@ -85,8 +99,21 @@ internal fun ObjectiveRosterSection(
         val current = if (activity == RosterActivity.CLOSED) member.launch
           else member.model?.let { ObjectiveLaunch(it, member.effort) }
         RosterRow(
-          member.role, member, activity, member.failed, counts[member.id] ?: 0, current,
-          member.next, true, strings, groups, editable, sending, onEdit, onCancelNext,
+          avatarObjectiveId = member.id,
+          avatarRole = MongleSpec.ROLE_MEMBER,
+          avatarState = member.memberAvatarState(objective.isDone),
+          avatarLooks = avatarLooks,
+          role = member.role,
+          member = member,
+          activity = activity,
+          failed = member.failed,
+          count = counts[member.id] ?: 0,
+          model = current,
+          next = member.next,
+          showModel = true,
+          strings = strings, groups = groups, editable = editable, sending = sending,
+          onEdit = onEdit, onCancelNext = onCancelNext,
+          onChat = onChat?.let { fn -> { fn(member.id) } },
         )
       }
     }
@@ -101,6 +128,10 @@ internal fun ObjectiveRosterSection(
 
 @Composable
 private fun RosterRow(
+  avatarObjectiveId: String,
+  avatarRole: String,
+  avatarState: String,
+  avatarLooks: Map<String, AvatarLook>,
   role: String,
   member: ObjectiveMemberItem?,
   activity: RosterActivity,
@@ -115,12 +146,28 @@ private fun RosterRow(
   sending: Boolean,
   onEdit: (RosterEditor) -> Unit,
   onCancelNext: (String?) -> Unit,
+  onChat: (() -> Unit)? = null,
 ) {
   val ko = strings.isKorean
   val colors = MaterialTheme.colorScheme
   val active = activity == RosterActivity.WORKING || activity == RosterActivity.AWAITING
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .then(if (onChat != null) Modifier.clickable(role = Role.Button, onClick = onChat) else Modifier)
+        .padding(vertical = 2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      MongleObjectiveAvatarView(
+        objectiveId = avatarObjectiveId,
+        avatarLooks = avatarLooks,
+        fallbackInitial = role.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C",
+        size = 30.dp,
+        state = avatarState,
+        role = avatarRole,
+      )
       Text(role, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
       Text(
         activity.label(ko, failed, count), style = MaterialTheme.typography.labelMedium,
@@ -130,6 +177,16 @@ private fun RosterRow(
           else -> colors.onSurfaceVariant
         },
       )
+      if (onChat != null) {
+        IconButton(onClick = onChat, modifier = Modifier.size(32.dp)) {
+          Icon(
+            imageVector = Icons.Outlined.ChatBubbleOutline,
+            contentDescription = if (ko) "$role 대화" else "Chat with $role",
+            tint = colors.primary,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+      }
     }
     member?.sessionName?.takeUnless { it == role }?.let {
       Text(it, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)

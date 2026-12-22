@@ -1360,6 +1360,9 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
             .fleetFont(.subheadline, weight: .semibold)
             .foregroundStyle(FleetPalette.text)
             .lineLimit(1)
+          if let profileSession, showBody {
+            ConversationHeaderContextBadge(session: profileSession, commodoreId: commodore.commodoreId)
+          }
           if profileSession != nil { Image(systemName: "chevron.right").font(.caption2) }
         }
         .padding(.horizontal, 12)

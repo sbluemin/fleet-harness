@@ -725,6 +725,7 @@ struct ObjectiveDecision: Decodable, Equatable, Sendable, Identifiable {
   let updatedAt: Double?
   let missionId: String?
   let memberId: String?
+  var by: ObjectiveActor? = nil
 
   func formattedAnswer(declinedLabel: String) -> String {
     if declined == true {

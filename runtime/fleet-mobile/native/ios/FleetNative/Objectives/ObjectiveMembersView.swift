@@ -35,6 +35,8 @@ struct ObjectiveMembersSectionView: View {
   let pairedConsoleOrigin: String?
   let avatarBook: [String: MongleLook]
   let strings: ObjectiveStrings
+  /// Opens the commander chat, addressed to a member when one is given.
+  let onOpenChat: ((_ memberId: String?) -> Void)?
   let onOpenModelSheet: (ObjectiveModelSheetTarget) -> Void
   let onAddMember: () -> Void
   let onEditMember: (ObjectiveMember) -> Void
@@ -111,6 +113,7 @@ struct ObjectiveMembersSectionView: View {
         }
 
         Spacer(minLength: 4)
+        chatButton(nil, name: strings.commanderRole)
       }
 
       if hasSession {
@@ -217,7 +220,10 @@ struct ObjectiveMembersSectionView: View {
         }
 
         Spacer(minLength: 4)
+        if member.sessionName != nil { chatButton(member.id, name: member.role) }
       }
+      .contentShape(Rectangle())
+      .onTapGesture { if member.sessionName != nil { onOpenChat?(member.id) } }
 
       HStack(spacing: 8) {
         modelChipButton(
@@ -287,6 +293,23 @@ struct ObjectiveMembersSectionView: View {
   }
 
   // MARK: - Subcomponents
+
+  @ViewBuilder
+  private func chatButton(_ memberId: String?, name: String) -> some View {
+    if let onOpenChat {
+      Button { onOpenChat(memberId) } label: {
+        Image(systemName: "bubble.left.and.text.bubble.right")
+          .font(.system(size: 15, weight: .medium))
+          .foregroundStyle(FleetPalette.text)
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .padding(.vertical, -8)
+      .accessibilityLabel(strings.isKorean ? "\(name)와 대화" : "Chat with \(name)")
+      .accessibilityIdentifier("objectiveOpenChat_\(memberId ?? "commander")")
+    }
+  }
 
   private func modelChipButton(
     label: String,

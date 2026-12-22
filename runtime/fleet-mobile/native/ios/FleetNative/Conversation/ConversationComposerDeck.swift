@@ -91,6 +91,8 @@ struct ConversationComposerDeck: View {
   let canAttachImage: Bool
   let maxHeight: CGFloat
   let strings: ConversationStrings
+  /// An objective's goal chat talks to the Commodore but does not own its history.
+  var isThread = false
   let attachImage: () -> Void
   let attachQuote: () -> Void
   let clearHistory: () -> Void
@@ -202,7 +204,7 @@ struct ConversationComposerDeck: View {
                                          value: strings.effortName(effort), enabled: !host.isSaving, opensMore: true,
                                          icon: symbol("gauge.with.dots.needle.67percent")) { page = .effort })
       }
-      let clear = matches("clear") ? [
+      let clear = !isThread && matches("clear") ? [
         ComposerDeckItem(id: "command:clear", label: "/clear", detail: strings.clearCommandDetail,
                          icon: symbol("eraser")) {
           editor.consumeToken()
