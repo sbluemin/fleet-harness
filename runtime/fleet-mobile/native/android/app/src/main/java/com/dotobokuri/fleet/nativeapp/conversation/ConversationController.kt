@@ -21,6 +21,12 @@ import java.util.UUID
 // Identity, not text or a reusable send ID, distinguishes successive prompts.
 class RetryPrompt internal constructor(internal val sendId: String, internal val epoch: Long)
 
+data class MidTurnFollowupStatus(
+  val seq: Long,
+  val preview: String,
+  val steered: Boolean = false,
+)
+
 data class ConversationUiState(
   val scope: ConversationScopeKey,
   val sessionKey: String,
@@ -28,12 +34,15 @@ data class ConversationUiState(
   val readOnly: Boolean = false,
   val isRemoved: Boolean = false,
   val entries: List<TranscriptEntry> = emptyList(),
-  // Streamed text and its read-only targets must disappear at the same verification boundary.
-  val liveReply: CommodoreStreamEvent.LiveTextDelta? = null,
+  // Streamed text blocks split by [turnId, source, threadObjectiveId, reportBlockId] (B6)
+  // and cleared at the same verification boundary.
+  val liveReplies: List<CommodoreStreamEvent.LiveTextDelta> = emptyList(),
   val runPhase: CommodoreRunPhase = CommodoreRunPhase.UNKNOWN,
+  val runStep: String? = null,
   val runReason: String? = null,
   val runNextWakeAt: Long? = null,
   val runHasFailedMessage: Boolean = false,
+  val midTurnFollowup: MidTurnFollowupStatus? = null,
   val isStoppingTurn: Boolean = false,
   val isRetryingTurn: Boolean = false,
   val isClearingHistory: Boolean = false,
@@ -60,8 +69,9 @@ data class ConversationUiState(
   val recentSentNonce: Long = 0L,
 ) {
   val draftText: String get() = draftDocument.value.text
-  val liveText: String get() = liveReply?.text.orEmpty()
-  val isWorking: Boolean get() = runPhase == CommodoreRunPhase.TURN || liveText.isNotBlank()
+  val liveReply: CommodoreStreamEvent.LiveTextDelta? get() = liveReplies.lastOrNull()
+  val liveText: String get() = liveReplies.joinToString("\n\n") { it.text }
+  val isWorking: Boolean get() = runPhase == CommodoreRunPhase.TURN || liveReplies.any { it.text.isNotBlank() }
   val canCompose: Boolean get() = !readOnly && !isRemoved
   val hasSendableInput: Boolean get() = draftDocument.value.text.isNotBlank() ||
     draftDocument.chips.isNotEmpty() || quotes.isNotEmpty()
@@ -184,7 +194,8 @@ internal class ConversationController(
     olderJob?.cancel(); olderJob = null
     transcriptLoaded = false
     _uiState.update { it.copy(
-      entries = emptyList(), liveReply = null, hasMore = false, runPhase = CommodoreRunPhase.UNKNOWN,
+      entries = emptyList(), liveReplies = emptyList(), hasMore = false,
+      runPhase = CommodoreRunPhase.UNKNOWN, runStep = null, midTurnFollowup = null,
       historyVerified = false, historyEpoch = it.historyEpoch + 1,
       isLoadingOlder = false, isInitialLoading = true, recentSentAnchorKey = null,
     ).withSendBoundary() }
@@ -196,8 +207,9 @@ internal class ConversationController(
     if (!removed && access?.valid() == false) memoryStore.clearSession(sessionKey)
     dispose()
     _uiState.update { it.copy(
-      entries = emptyList(), liveReply = null, hasMore = false, runPhase = CommodoreRunPhase.OFF,
-      runReason = null, runNextWakeAt = null, runHasFailedMessage = false,
+      entries = emptyList(), liveReplies = emptyList(), hasMore = false, runPhase = CommodoreRunPhase.OFF,
+      runStep = null, runReason = null, runNextWakeAt = null, runHasFailedMessage = false,
+      midTurnFollowup = null,
       isStoppingTurn = false, isRetryingTurn = false, isClearingHistory = false, isConfirmingClearHistory = false,
       quotes = emptyList(),
       isInitialLoading = false, isLoadingOlder = false, isSending = false, readOnly = true,
@@ -441,10 +453,12 @@ internal class ConversationController(
     _uiState.update {
       it.copy(
         runPhase = phase,
+        runStep = if (phase == CommodoreRunPhase.TURN) (meta.runStep ?: it.runStep) else null,
         runReason = meta.runReason,
         runNextWakeAt = meta.nextWakeAt,
         runHasFailedMessage = meta.hasFailedMessage,
-        liveReply = if (phase == CommodoreRunPhase.TURN) it.liveReply else null,
+        liveReplies = if (phase == CommodoreRunPhase.TURN) it.liveReplies else emptyList(),
+        midTurnFollowup = if (phase == CommodoreRunPhase.TURN) it.midTurnFollowup else null,
       )
     }
   }
@@ -681,11 +695,18 @@ internal class ConversationController(
         TranscriptMerger.merge(current.entries, listOf(entry), current.clearedThrough)
       } else current.entries
       val anchor = "c${entry.seq}"
+      val followup = if (current.isWorking) {
+        val preview = entry.text.replace('\n', ' ').trim().ifBlank { send.rawDraft.replace('\n', ' ').trim() }
+        if (preview.isNotEmpty()) MidTurnFollowupStatus(entry.seq, preview, steered = false) else current.midTurnFollowup
+      } else {
+        current.midTurnFollowup
+      }
       current.copy(
         entries = merged,
         draftDocument = if (shouldClearDraft) ReferenceDocument() else current.draftDocument,
         draftSyncNonce = if (shouldClearDraft) current.draftSyncNonce + 1L else current.draftSyncNonce,
         quotes = if (send.detached || !shouldClearDraft) current.quotes else emptyList(),
+        midTurnFollowup = followup,
         recentSentAnchorKey = anchor,
         recentSentNonce = if (current.recentSentAnchorKey != anchor) current.recentSentNonce + 1L else current.recentSentNonce,
       ).withSendBoundary()
@@ -706,7 +727,7 @@ internal class ConversationController(
       HubSignal.Ready -> {
         readRetryCount = 0
         syncDelayMs = initialReconnectDelayMs
-        _uiState.update { it.copy(liveReply = null) }
+        _uiState.update { it.copy(liveReplies = emptyList()) }
         syncLatestAndBackfill(resetError = true)
       }
       is HubSignal.Event -> applyStreamEvent(signal.event)
@@ -863,10 +884,12 @@ internal class ConversationController(
         entries = merged,
         hasMore = if (keptOlder) current.hasMore else windowHasMore,
         clearedThrough = effectiveCleared,
-        liveReply = if (cleared || settlesLive) null else current.liveReply,
+        liveReplies = if (cleared || settlesLive) emptyList() else current.liveReplies,
         runPhase = inferredRun?.first ?: current.runPhase,
+        runStep = if ((inferredRun?.first ?: current.runPhase) == CommodoreRunPhase.TURN) current.runStep else null,
         runReason = inferredRun?.second ?: current.runReason,
         runNextWakeAt = inferredRun?.third ?: current.runNextWakeAt,
+        midTurnFollowup = if (cleared || (inferredRun?.first ?: current.runPhase) != CommodoreRunPhase.TURN) null else current.midTurnFollowup,
         historyVerified = true,
         isInitialLoading = false,
         loadError = null,
@@ -967,18 +990,37 @@ internal class ConversationController(
             is TranscriptEntry.ErrorEntry -> CommodoreRunPhase.ERROR
             else -> current.runPhase
           }
+          val nextFollowup = when {
+            nextPhase != CommodoreRunPhase.TURN -> null
+            entry is TranscriptEntry.DeliveryMarker && entry.kind == "delivered" &&
+              current.midTurnFollowup != null && current.midTurnFollowup.seq in entry.seqs ->
+              current.midTurnFollowup.copy(steered = true)
+            else -> current.midTurnFollowup
+          }
           current.copy(
             entries = TranscriptMerger.merge(current.entries, listOf(entry), current.clearedThrough),
-            liveReply = if (settlesLive) null else current.liveReply,
+            liveReplies = if (settlesLive) emptyList() else current.liveReplies,
             runPhase = nextPhase,
+            runStep = if (nextPhase == CommodoreRunPhase.TURN) current.runStep else null,
+            midTurnFollowup = nextFollowup,
           )
         }
         if (gapDetected) syncLatestAndBackfill(resetError = false)
       }
-      is CommodoreStreamEvent.LiveTextDelta -> _uiState.update {
-        it.copy(
-          liveReply = event.copy(text = (it.liveText + event.text).take(MAX_LIVE_CHARS)),
+      is CommodoreStreamEvent.LiveTextDelta -> _uiState.update { current ->
+        val existing = current.liveReplies
+        val last = existing.lastOrNull()
+        val updated = if (last != null && last.streamKey == event.streamKey) {
+          val mergedText = (last.text + event.text).take(MAX_LIVE_CHARS)
+          val mergedObjectives = event.reportObjectives.ifEmpty { last.reportObjectives }
+          existing.dropLast(1) + last.copy(text = mergedText, reportObjectives = mergedObjectives)
+        } else {
+          existing + event.copy(text = event.text.take(MAX_LIVE_CHARS))
+        }
+        current.copy(
+          liveReplies = updated,
           runPhase = CommodoreRunPhase.TURN,
+          runStep = current.runStep ?: "text",
         )
       }
       is CommodoreStreamEvent.LiveToolStart -> _uiState.update { it.copy(runPhase = CommodoreRunPhase.TURN) }
@@ -992,17 +1034,20 @@ internal class ConversationController(
             entries = current.entries.filter { it.seq > event.clearedThrough },
             clearedThrough = event.clearedThrough,
             hasMore = false,
-            liveReply = null,
+            liveReplies = emptyList(),
+            midTurnFollowup = null,
           ).withSendBoundary()
         }
       }
       is CommodoreStreamEvent.RunChanged -> _uiState.update {
         it.copy(
           runPhase = event.phase,
+          runStep = if (event.phase == CommodoreRunPhase.TURN) event.step else null,
           runReason = event.reason,
           runNextWakeAt = event.nextWakeAt,
           runHasFailedMessage = event.hasFailedMessage,
-          liveReply = if (event.phase == CommodoreRunPhase.TURN) it.liveReply else null,
+          liveReplies = if (event.phase == CommodoreRunPhase.TURN) it.liveReplies else emptyList(),
+          midTurnFollowup = if (event.phase == CommodoreRunPhase.TURN) it.midTurnFollowup else null,
         )
       }
       is CommodoreStreamEvent.StateUpdated -> {

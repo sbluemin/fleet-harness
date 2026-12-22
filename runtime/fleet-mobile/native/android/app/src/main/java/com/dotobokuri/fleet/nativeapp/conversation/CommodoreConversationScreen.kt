@@ -454,8 +454,10 @@ private fun CommodoreConversationBody(
   val baseTimeline = remember(showHistory, uiState.entries, strings, locale) {
     if (showHistory) ConversationTimelineProjector.project(uiState.entries, strings, locale) else emptyList()
   }
-  val hasLiveItem = showHistory && uiState.liveText.isNotBlank()
-  val totalTimelineItems = baseTimeline.size + if (hasLiveItem) 1 else 0
+  val liveBlocks = remember(showHistory, uiState.liveReplies) {
+    if (showHistory) uiState.liveReplies.filter { it.text.isNotBlank() } else emptyList()
+  }
+  val totalTimelineItems = baseTimeline.size + liveBlocks.size
   val lastListIndex = (totalTimelineItems - 1 + if (uiState.hasMore) 1 else 0).coerceAtLeast(0)
 
   val initialAnchor = remember { memoryStore.loadReadingAnchor(scopeKey) }
@@ -856,17 +858,22 @@ private fun CommodoreConversationBody(
                 }
               }
             }
-            if (hasLiveItem) {
-              item(key = "live:stream", contentType = "agent") {
-                val continued = (baseTimeline.lastOrNull() as? ConversationTimelineItem.MessageBubble)?.isHuman == false
+            if (liveBlocks.isNotEmpty()) {
+              items(
+                items = liveBlocks.withIndex().toList(),
+                key = { (idx, block) -> "live:${block.reportBlockId ?: block.streamKey}:$idx" },
+                contentType = { "agent" },
+              ) { (idx, block) ->
+                val continued = if (idx > 0) true else (baseTimeline.lastOrNull() as? ConversationTimelineItem.MessageBubble)?.isHuman == false
+                val anchorKey = "live:${block.reportBlockId ?: idx}:$idx"
                 MessageBubbleRow(
                   item = ConversationTimelineItem.MessageBubble(
-                    anchorKey = "live:stream",
-                    seq = Long.MAX_VALUE,
+                    anchorKey = anchorKey,
+                    seq = Long.MAX_VALUE - (liveBlocks.size - idx),
                     at = 0L,
                     isHuman = false,
-                    text = uiState.liveText,
-                    reportObjectives = uiState.liveReply?.reportObjectives.orEmpty(),
+                    text = block.text,
+                    reportObjectives = block.reportObjectives,
                     isContinuedFromSameSpeaker = continued,
                     isStreaming = true,
                   ),
@@ -992,10 +999,20 @@ private fun CommodoreConversationBody(
         )
       }
       if (showHistory && uiState.isWorking) {
+        uiState.midTurnFollowup?.let { followup ->
+          MidTurnFollowupBanner(
+            text = if (followup.steered) {
+              strings.midTurnFollowupSteered(followup.preview)
+            } else {
+              strings.midTurnFollowupQueued(followup.preview)
+            },
+            accent = accent,
+          )
+        }
         WorkingIndicatorRow(
-          label = strings.working(uiState.commodoreDisplayName),
+          label = strings.working(uiState.commodoreDisplayName, uiState.runStep),
           reducedMotion = reducedMotion,
-          canStop = uiState.canCompose,
+          canStop = false,
           isStopping = uiState.isStoppingTurn,
           strings = strings,
           onStop = controller::stopTurn,
@@ -1283,29 +1300,63 @@ private fun CommodoreConversationBody(
         },
         trailing = {
           Spacer(Modifier.width(4.dp))
-          IconButton(
-            onClick = { if (canSendEffective) controller.sendDraft() },
-            enabled = canSendEffective,
-            modifier = Modifier.size(44.dp).semantics {
-              contentDescription = if (uiState.isSending) strings.sendingAria else strings.sendAria
-            },
-          ) {
-            Box(
-              modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(accent.button.copy(alpha = if (canSendEffective || uiState.isSending) 1f else 0.5f)),
-              contentAlignment = Alignment.Center,
+          val showStopInComposer = uiState.isWorking && !uiState.hasSendableInput && !uiState.isSending && uiState.canCompose
+          if (showStopInComposer) {
+            IconButton(
+              onClick = controller::stopTurn,
+              enabled = !uiState.isStoppingTurn,
+              modifier = Modifier.size(44.dp).semantics {
+                contentDescription = if (uiState.isStoppingTurn) strings.stoppingTurn else strings.stopTurn
+              },
             ) {
-              if (uiState.isSending) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.icon)
-              } else {
-                Icon(
-                  Icons.Rounded.ArrowUpward,
-                  null,
-                  Modifier.size(18.dp),
-                  tint = accent.icon.copy(alpha = if (canSendEffective) 1f else 0.5f),
-                )
+              Box(
+                modifier = Modifier
+                  .size(34.dp)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.errorContainer),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (uiState.isStoppingTurn) {
+                  CircularProgressIndicator(
+                    Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                } else {
+                  Icon(
+                    Icons.Rounded.Stop,
+                    null,
+                    Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                }
+              }
+            }
+          } else {
+            IconButton(
+              onClick = { if (canSendEffective) controller.sendDraft() },
+              enabled = canSendEffective,
+              modifier = Modifier.size(44.dp).semantics {
+                contentDescription = if (uiState.isSending) strings.sendingAria else strings.sendAria
+              },
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(34.dp)
+                  .clip(CircleShape)
+                  .background(accent.button.copy(alpha = if (canSendEffective || uiState.isSending) 1f else 0.5f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (uiState.isSending) {
+                  CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.icon)
+                } else {
+                  Icon(
+                    Icons.Rounded.ArrowUpward,
+                    null,
+                    Modifier.size(18.dp),
+                    tint = accent.icon.copy(alpha = if (canSendEffective) 1f else 0.5f),
+                  )
+                }
               }
             }
           }
@@ -1723,6 +1774,35 @@ internal fun MessageBubbleRow(
         style = MaterialTheme.typography.labelSmall,
         color = if (pending) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
         modifier = Modifier.padding(end = 6.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun MidTurnFollowupBanner(
+  text: String,
+  accent: ConversationAccent,
+) {
+  Surface(
+    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    shape = RoundedCornerShape(12.dp),
+    color = accent.bubble.copy(alpha = 0.14f),
+    border = BorderStroke(1.dp, accent.bubble.copy(alpha = 0.35f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(Modifier.size(7.dp).clip(CircleShape).background(accent.button))
+      Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
       )
     }
   }

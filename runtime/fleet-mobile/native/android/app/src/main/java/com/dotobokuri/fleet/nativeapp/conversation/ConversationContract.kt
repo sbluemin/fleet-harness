@@ -155,7 +155,29 @@ internal class ConversationStrings(locale: Locale?) {
   fun reportObjectiveText(goal: ConversationObjectiveRef): String =
     reportObjectiveStateLabel(goal.state)?.let { "${goal.title} · $it" } ?: goal.title
 
-  fun working(name: String) = if (isKo) "$name 작업 중" else "$name is working"
+  fun working(name: String, step: String? = null): String {
+    val detail = runStepLabel(step)
+    return if (detail != null) {
+      if (isKo) "$name · $detail" else "$name · $detail"
+    } else {
+      if (isKo) "$name 작업 중" else "$name is working"
+    }
+  }
+  fun runStepLabel(step: String?): String? = when (step) {
+    "think" -> if (isKo) "생각하는 중" else "Thinking"
+    "read" -> if (isKo) "읽는 중" else "Reading"
+    "edit" -> if (isKo) "편집하는 중" else "Editing"
+    "run" -> if (isKo) "실행하는 중" else "Running"
+    "fetch" -> if (isKo) "불러오는 중" else "Fetching"
+    "delegate" -> if (isKo) "위임하는 중" else "Delegating"
+    "text" -> if (isKo) "답변 작성 중" else "Writing reply"
+    "compact" -> if (isKo) "문맥 정리 중" else "Compacting context"
+    else -> null
+  }
+  fun midTurnFollowupQueued(preview: String) =
+    if (isKo) "전송됨 · 반영 대기: $preview" else "Sent · queued for reply: $preview"
+  fun midTurnFollowupSteered(preview: String) =
+    if (isKo) "후속 지시 반영 중: $preview" else "Follow-up steered into reply: $preview"
   fun unreadJump(count: Int) = if (count <= 0) jumpLatest else if (isKo) "새 메시지 $count" else "$count new"
   fun yesterday(clock: String) = if (isKo) "어제 $clock" else "Yesterday $clock"
   fun turnError(reason: String) = if (isKo) "턴 오류 · $reason" else "Turn error · $reason"

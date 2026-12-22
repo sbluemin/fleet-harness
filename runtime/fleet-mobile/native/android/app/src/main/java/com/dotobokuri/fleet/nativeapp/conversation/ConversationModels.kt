@@ -174,12 +174,20 @@ sealed interface CommodoreStreamEvent {
     override val commodoreId: String,
     val text: String,
     val reportObjectives: List<ConversationObjectiveRef> = emptyList(),
-  ) : CommodoreStreamEvent
-  data class LiveToolStart(override val commodoreId: String) : CommodoreStreamEvent
+    val turnId: String? = null,
+    val source: String? = null,
+    val threadObjectiveId: String? = null,
+    val reportBlockId: String? = null,
+  ) : CommodoreStreamEvent {
+    val streamKey: String
+      get() = "${turnId.orEmpty()}\u0000${source.orEmpty()}\u0000${threadObjectiveId.orEmpty()}\u0000${reportBlockId.orEmpty()}"
+  }
+  data class LiveToolStart(override val commodoreId: String, val name: String? = null) : CommodoreStreamEvent
   data class Cleared(override val commodoreId: String, val clearedThrough: Long) : CommodoreStreamEvent
   data class RunChanged(
     override val commodoreId: String,
     val phase: CommodoreRunPhase,
+    val step: String? = null,
     val reason: String? = null,
     val nextWakeAt: Long? = null,
     val hasFailedMessage: Boolean = false,
@@ -284,14 +292,26 @@ internal object ConversationJsonParser {
       }
       "live" -> {
         val live = root.optJSONObject("live") ?: return null
+        if (!optStrictString(live, "admiralDelegationId").isNullOrBlank()) return null
         when (live.optString("kind").trim()) {
           "text-delta" -> {
             val text = REPORT_MARKER_REGEX.replace(live.optString("text", ""), "")
+            val reportObj = live.optJSONObject("report")
+            val blockId = reportObj?.let { optStrictString(it, "blockId") }?.trim()?.takeIf(String::isNotEmpty)
             if (text.isEmpty()) null else CommodoreStreamEvent.LiveTextDelta(
-              cid, text, parseReportObjectives(live.optJSONObject("report"), streaming = true),
+              commodoreId = cid,
+              text = text,
+              reportObjectives = parseReportObjectives(reportObj, streaming = true),
+              turnId = optStrictString(live, "turnId")?.trim()?.takeIf(String::isNotEmpty),
+              source = optStrictString(live, "source")?.trim()?.takeIf(String::isNotEmpty),
+              threadObjectiveId = optStrictString(live, "threadObjectiveId")?.trim()?.takeIf(String::isNotEmpty),
+              reportBlockId = blockId,
             )
           }
-          "tool-start" -> CommodoreStreamEvent.LiveToolStart(cid)
+          "tool-start" -> CommodoreStreamEvent.LiveToolStart(
+            cid,
+            optStrictString(live, "name")?.trim()?.takeIf(String::isNotEmpty),
+          )
           else -> null
         }
       }
@@ -314,12 +334,13 @@ internal object ConversationJsonParser {
       "run" -> {
         val run = root.optJSONObject("run")
         val phase = parseRunPhase(run?.optString("phase").orEmpty())
+        val step = run?.let { optStrictString(it, "step") }?.trim()?.takeIf(String::isNotEmpty)
         val reason = run?.let { optStrictString(it, "reason") }?.trim()?.takeIf(String::isNotEmpty)
         val nextWakeAt = if (run != null && run.has("nextWakeAt") && !run.isNull("nextWakeAt")) {
           run.optLong("nextWakeAt", -1L).takeIf { it > 0L }
         } else null
         val hasFailedMessage = run?.optJSONObject("failedMessage") != null
-        CommodoreStreamEvent.RunChanged(cid, phase, reason, nextWakeAt, hasFailedMessage)
+        CommodoreStreamEvent.RunChanged(cid, phase, step, reason, nextWakeAt, hasFailedMessage)
       }
       "removing" -> CommodoreStreamEvent.Removing(cid)
       "removed" -> CommodoreStreamEvent.Removed(cid)
@@ -428,6 +449,7 @@ internal object ConversationJsonParser {
 
   data class ActionResponseMeta(
     val runPhase: CommodoreRunPhase?,
+    val runStep: String?,
     val runReason: String?,
     val nextWakeAt: Long?,
     val hasFailedMessage: Boolean,
@@ -444,6 +466,7 @@ internal object ConversationJsonParser {
     } else null
     return ActionResponseMeta(
       runPhase = run?.optString("phase")?.takeIf(String::isNotEmpty)?.let(::parseRunPhase),
+      runStep = run?.let { optStrictString(it, "step") }?.trim()?.takeIf(String::isNotEmpty),
       runReason = run?.let { optStrictString(it, "reason") }?.trim()?.takeIf(String::isNotEmpty),
       nextWakeAt = if (run != null && run.has("nextWakeAt") && !run.isNull("nextWakeAt")) {
         run.optLong("nextWakeAt", -1L).takeIf { it > 0L }
