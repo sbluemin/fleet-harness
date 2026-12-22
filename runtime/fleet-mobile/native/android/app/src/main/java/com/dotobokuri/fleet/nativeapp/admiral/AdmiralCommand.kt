@@ -62,16 +62,76 @@ internal fun ConfirmRecall(store: AdmiralStore, operation: JSONObject, dismiss: 
     ko.word("거둬들이기", "Recall"), danger = true, dismiss = dismiss) { store.recall(operation.str("id")) }
 }
 
-/** Plans open on the Console stage only; here the person just learns one is waiting. */
+/** Resume banner shown above chat when an operation plan is active but folded back to chat. */
 @Composable
-internal fun PlanningNotice() {
-  Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)
-    .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    Icon(Icons.Rounded.EditNote, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(isAppKorean().word("작전 입안 중 · 콘솔에서 이어 가기", "Planning an operation · continue in Console"),
-      style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface,
-      maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun PlanningResumeBanner(
+  nav: AdmiralNavigation,
+  plan: AdmiralPlan,
+  accent: ConversationAccent,
+) {
+  val store = nav.store
+  val ko = isAppKorean()
+  var confirmClose by remember(plan.id) { mutableStateOf(false) }
+  val titleSuffix = if (plan.name.isNotBlank()) " 〈${plan.name}〉" else ""
+  val label = ko.word("작전 입안 중 · 계속 입안하기", "Operation planning in progress · Resume") + titleSuffix
+
+  Surface(
+    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+    shape = RoundedCornerShape(14.dp),
+    color = accent.button.copy(alpha = 0.12f),
+    contentColor = MaterialTheme.colorScheme.onSurface,
+    border = BorderStroke(1.dp, accent.button.copy(alpha = 0.45f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Row(
+        modifier = Modifier
+          .weight(1f)
+          .clickable(role = Role.Button) { store.reopenPlanStage() }
+          .heightIn(min = 44.dp)
+          .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(Icons.Rounded.EditNote, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      TextButton(
+        enabled = store.pending == null,
+        onClick = {
+          if (plan.ships.isEmpty()) {
+            store.closePlan(plan.id)
+          } else {
+            confirmClose = true
+          }
+        },
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+      ) {
+        Text(ko.word("입안 접기", "Close plan"), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+      }
+    }
+  }
+
+  if (confirmClose) {
+    PlanCloseConfirmSheet(
+      nav = nav,
+      plan = plan,
+      onClose = { confirmClose = false },
+      onConfirmClose = {
+        confirmClose = false
+        store.closePlan(plan.id)
+      },
+    )
   }
 }
 

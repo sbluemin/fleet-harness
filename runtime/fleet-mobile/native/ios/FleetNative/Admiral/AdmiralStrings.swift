@@ -6,6 +6,7 @@ enum AdmiralErrorContext: Equatable, Sendable {
   case advance
   case recall
   case command
+  case plan
 }
 
 struct AdmiralStrings: Equatable, Sendable {
@@ -151,13 +152,20 @@ struct AdmiralStrings: Equatable, Sendable {
 
   var composerPlaceholder: String { isKorean ? "제독에게 요청을 입력하세요…" : "Ask Admiral anything…" }
   var composerPlaceholderFull: String { isKorean ? "맡길 일을 적으면 바로 움직여요…" : "Describe work and Admiral acts right away…" }
-  func composerPlaceholder(for mode: AdmiralCommandMode) -> String {
-    mode == .full ? composerPlaceholderFull : composerPlaceholder
+  var composerPlaceholderPlan: String { isKorean ? "이루고 싶은 것 한 줄이면 돼요…" : "One line on what you want to achieve is enough…" }
+  var composerPlaceholderStage: String { isKorean ? "하고 싶은 말을 그대로 적으세요…" : "Write what you want to change or ask…" }
+  func composerPlaceholder(for mode: AdmiralCommandMode, composingPlan: Bool = false) -> String {
+    if composingPlan { return composerPlaceholderPlan }
+    return mode == .full ? composerPlaceholderFull : composerPlaceholder
   }
   var composerModeChat: String { isKorean ? "대화" : "Chat" }
   var composerModeFull: String { isKorean ? "전권 위임" : "Full command" }
+  var composerModePlan: String { isKorean ? "작전 입안" : "Plan operation" }
   var composerModeAskHint: String { isKorean ? "맡기기 전에 물어요" : "Asks before delegating" }
   var composerModeFullHint: String { isKorean ? "묻지 않고 바로 맡겨요" : "Delegates without asking" }
+  var composerModePlanHint: String {
+    isKorean ? "한 줄만 적으면 제독이 첫 계획을 그려 와요" : "One line and Admiral drafts the fleet first"
+  }
   var composerAria: String { isKorean ? "제독에게 메시지 보내기" : "Message Admiral" }
   var send: String { isKorean ? "보내기" : "Send" }
   var stop: String { isKorean ? "중지" : "Stop" }
@@ -314,8 +322,142 @@ struct AdmiralStrings: Equatable, Sendable {
   }
 
   var planningBanner: String {
-    isKorean ? "작전 입안 중 · 콘솔에서 이어 가기" : "Operation planning in progress · Continue in Console"
+    isKorean ? "작전 입안 중 · 계속 입안하기" : "Operation planning in progress · Resume"
   }
+
+  // MARK: - Operation Planning Screen & Sheets
+
+  var planBackToChat: String { isKorean ? "대화로" : "Back to chat" }
+  var planJournal: String { isKorean ? "일지" : "Log" }
+  var planDefaultTitle: String { isKorean ? "작전 입안" : "Operation plan" }
+  var planAimLabel: String { isKorean ? "목표" : "Aim" }
+  var planDueLabel: String { isKorean ? "기한" : "Due" }
+  var planWinLabel: String { isKorean ? "완료 기준" : "Success criteria" }
+  var planShowMore: String { isKorean ? "펼치기" : "Show more" }
+  var planShowLess: String { isKorean ? "접기" : "Show less" }
+
+  func planWaveDescription(wave: Int, totalWaves: Int) -> String {
+    if totalWaves <= 1 {
+      return isKorean ? "모두 함께 떠나요" : "All ships depart together"
+    }
+    if wave <= 1 {
+      return isKorean ? "먼저 떠나요" : "Departs first"
+    }
+    let prev = wave - 1
+    return isKorean ? "\(prev)진이 끝나면 떠나요" : "Departs after Wave \(prev)"
+  }
+
+  func planWaveSectionHeader(wave: Int, totalWaves: Int) -> String {
+    "\(waveHeader(wave)) · \(planWaveDescription(wave: wave, totalWaves: totalWaves))"
+  }
+
+  func planShipSub(name: String, itemCount: Int) -> String {
+    isKorean ? "\(name), 임무 \(itemCount)개" : "\(name), \(itemCount) items"
+  }
+
+  func planShipCardSub(name: String, wave: Int) -> String {
+    isKorean ? "\(name), \(wave)진" : "\(name), Wave \(wave)"
+  }
+
+  var planShipFallbackBadge: String { isKorean ? "돌파안" : "Fallback" }
+  func planCardWhy(name: String) -> String { isKorean ? "왜 \(name)인가요" : "Why \(name)" }
+  var planCardItems: String { isKorean ? "맡길 임무" : "Assigned items" }
+  var planCardFallback: String { isKorean ? "돌파안" : "Fallback plan" }
+  var planCardSwap: String { isKorean ? "다른 사령관에게" : "Reassign to" }
+  var planCardEarlier: String { isKorean ? "먼저 보내기" : "Send earlier" }
+  var planCardLater: String { isKorean ? "나중에 보내기" : "Send later" }
+  var planCardHold: String { isKorean ? "보류하기" : "Hold" }
+  var planCardDrop: String { isKorean ? "이번엔 빼기" : "Drop for now" }
+
+  var planProposalsHeading: String { isKorean ? "제안 선택지" : "Suggested options" }
+  var planRecommendedPrefix: String { isKorean ? "제독 추천" : "Admiral suggests" }
+  var planGhostDropped: String { isKorean ? "이번에는 빠져요" : "Dropped for now" }
+  func planGhostMoved(name: String, wave: Int) -> String {
+    isKorean ? "\(name), \(wave)진으로" : "\(name) to Wave \(wave)"
+  }
+  var planGhostChanged: String { isKorean ? "임무가 바뀌어요" : "Items updated" }
+  func planGhostJoined(name: String) -> String {
+    isKorean ? "\(name) 합류" : "\(name) joins"
+  }
+  var planApplyOption: String { isKorean ? "이 방안으로 고치기" : "Apply option" }
+  var planPreviewTitle: String { isKorean ? "제안 미리 보기" : "Option preview" }
+  var planPreviewChangesHeading: String { isKorean ? "함대 변경 미리 보기" : "Fleet changes preview" }
+  var planPreviewUnchangedBadge: String { isKorean ? "유지" : "Unchanged" }
+
+  var planConsultsHeading: String { isKorean ? "사령관 의견" : "Commodore input" }
+  var planConsultPending: String { isKorean ? "의견을 정리하고 있어요…" : "Preparing response…" }
+  var planConsultFailed: String { isKorean ? "응답을 받지 못했어요" : "Could not reach" }
+  var planConsultApproach: String { isKorean ? "방법" : "Approach" }
+  var planConsultFallback: String { isKorean ? "막히면" : "If blocked" }
+  var planConsultCheck: String { isKorean ? "확인" : "Check" }
+
+  var planJournalTitle: String { isKorean ? "입안 일지" : "Planning Log" }
+  var planJournalAsideHeading: String { isKorean ? "보류·내린 배" : "Held or dropped ships" }
+  var planJournalMovesHeading: String { isKorean ? "변경 내역" : "Changes" }
+  var planJournalRecall: String { isKorean ? "다시 부르기" : "Call back" }
+  var planJournalUndo: String { isKorean ? "이 말 앞으로 되돌리기" : "Revert before this" }
+  var planJournalByPerson: String { isKorean ? "나" : "You" }
+  var planJournalByAdmiral: String { isKorean ? "제독" : "Admiral" }
+  var planJournalEmpty: String {
+    isKorean
+      ? "아직 바뀐 것이 없어요. 말씀하신 대로 함대가 바뀌면 여기 쌓여요."
+      : "No changes yet. As the fleet shifts with your requests, each move is logged here."
+  }
+  var planMoveFallbackText: String { isKorean ? "편성 변경" : "Plan updated" }
+
+  var planWaitingThinking: String {
+    isKorean
+      ? "제독이 요청을 읽고 편성을 정리하고 있어요"
+      : "Admiral is reviewing your request and drafting the fleet"
+  }
+  var planWaitingBriefing: String {
+    isKorean
+      ? "함대를 세우고 제독이 브리핑을 정리하고 있어요"
+      : "Fleet assembled — Admiral is preparing the briefing"
+  }
+  var planWaitingConsulting: String {
+    isKorean ? "사령관 의견을 듣고 있어요" : "Waiting on Commodore input"
+  }
+  func planWaitingConsultingDetail(names: String) -> String {
+    isKorean
+      ? "\(names) 사령관에게 방법과 확인 시점을 묻고 있어요"
+      : "Checking approach and milestones with \(names)"
+  }
+  var planWaitingSlow: String {
+    isKorean
+      ? "모델 응답이 평소보다 길어지고 있어요. 항구에서 그대로 기다리고 있어요"
+      : "The model is taking longer than usual. Holding steady in harbor"
+  }
+  var planNoCommodores: String {
+    isKorean
+      ? "아직 불러올 사령관이 없어요. 먼저 사령관을 만들어 주세요."
+      : "No Commodores yet. Create a Commodore first to assemble a fleet."
+  }
+  var planCreateCommodore: String { isKorean ? "사령관 만들기" : "Create Commodore" }
+  var planEmptyTurnRetry: String {
+    isKorean
+      ? "아직 편성이 비어 있어요. 이루고 싶은 내용을 다시 한번 말씀해 주세요."
+      : "No ships are drafted yet. Tell me again what you want to achieve."
+  }
+
+  var planLaunchButton: String { isKorean ? "작전 개시" : "Launch" }
+  var planLaunchConfirmTitle: String { isKorean ? "작전을 개시할까요?" : "Launch this operation?" }
+  var planLaunchConfirmDetail: String {
+    isKorean
+      ? "개시하면 1진이 바로 떠나며 되돌릴 수 없어요."
+      : "Wave 1 departs immediately and this cannot be undone."
+  }
+  var planLaunchDepartingHeading: String { isKorean ? "떠나는 배" : "Departing ships" }
+  var planLaunchLockedHint: String {
+    isKorean
+      ? "편성을 확인한 뒤 개시할 수 있어요"
+      : "Close the keyboard and review the fleet to launch"
+  }
+  var planCloseAction: String { isKorean ? "입안 접기" : "Close plan" }
+  var planCloseConfirmTitle: String {
+    isKorean ? "이 입안을 접을까요? 되돌릴 수 없어요." : "Close this plan? This cannot be undone."
+  }
+  var planCloseConfirmAction: String { isKorean ? "접기" : "Close" }
 
   var holdTitle: String { isKorean ? "다음 진이 멈춰 있어요" : "Next wave paused" }
   var holdAdvance: String { isKorean ? "다음 진 보내기" : "Send next wave" }
@@ -360,7 +502,48 @@ struct AdmiralStrings: Equatable, Sendable {
       return isKorean
         ? "이미 처리된 승인 요청이에요."
         : "This approval request was already handled."
+    case "plan_changed":
+      return isKorean
+        ? "방금 편성이 바뀌었어요. 바뀐 함대를 확인한 뒤 다시 개시해 주세요."
+        : "The fleet just changed. Review the updated ships, then launch again."
+    case "proposal_expired":
+      return isKorean
+        ? "지난 제안이에요. 최신 제안을 확인하거나 직접 말씀해 주세요."
+        : "That proposal is no longer active. Check the latest options or type a reply."
+    case "plan_empty":
+      return isKorean
+        ? "떠날 배가 한 척도 없어요. 먼저 사령관을 편성해 주세요."
+        : "There are no ships assigned yet. Add at least one Commodore before launching."
+    case "nothing_to_undo":
+      return isKorean
+        ? "되돌릴 수 있는 변경이 없어요."
+        : "There are no changes to undo."
+    case "unknown_plan":
+      return isKorean
+        ? "이미 끝나거나 접힌 입안이에요."
+        : "This plan has already been launched or closed."
+    case "unknown_ship", "ship_set_aside":
+      return isKorean
+        ? "편성에서 변경된 배예요. 최신 편성을 확인해 주세요."
+        : "That ship is no longer in the active lineup. Check the latest fleet."
+    case "unknown_move":
+      return isKorean
+        ? "이미 되돌렸거나 없는 일지 항목이에요."
+        : "That log entry is no longer available."
+    case "plan_text_too_long":
+      return isKorean
+        ? "입력 내용이 너무 길어요. 조금 줄여서 다시 시도해 주세요."
+        : "The text is too long. Shorten it and try again."
+    case "taskforce_empty":
+      return isKorean
+        ? "구성원이 없는 태스크포스에는 맡길 수 없어요."
+        : "Cannot assign to an empty TaskForce."
     case "unknown_commodore", "commodore_unavailable", "unknown_taskforce", "taskforce_unavailable":
+      if context == .plan {
+        return isKorean
+          ? "대상을 찾을 수 없어요. 최신 함대 목록을 확인해 주세요."
+          : "Target is unavailable. Check the latest fleet roster."
+      }
       return isKorean
         ? "대상이 사라져 위임을 보내지 못했어요. 카드를 확인해 주세요."
         : "One of the targets is no longer available, so nothing was sent."
@@ -387,7 +570,25 @@ struct AdmiralStrings: Equatable, Sendable {
       return isKorean
         ? "읽기 전용 연결에서는 이 동작을 실행할 수 없어요."
         : "This action is unavailable in read-only mode."
+    case "admiral_turn_failed", "admiral_turn_error":
+      return isKorean
+        ? "제독이 응답하는 중 오류가 발생했어요."
+        : "Admiral ran into an error while responding."
+    case "agent_signed_out", "authentication_required", "authentication-required", "chat_cli_signed_out":
+      return isKorean
+        ? "로그인이 필요해요. 콘솔에서 에이전트 로그인 상태를 확인해 주세요."
+        : "Sign-in required. Check agent authentication in Console."
+    case "agent_cli_unavailable", "chat_cli_unavailable":
+      return isKorean
+        ? "선택한 모델의 에이전트 CLI를 쓸 수 없어요."
+        : "The agent CLI for the selected model is unavailable."
+    case "admiral_failed", "request_failed", "turn_failed", "failed":
+      return isKorean
+        ? "요청을 처리하지 못했어요."
+        : "Could not process the request."
     default:
+      let trimmed = (code ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let isRawSnakeCode = trimmed.range(of: #"^[a-z0-9]+([_-][a-z0-9]+)+$"#, options: .regularExpression) != nil
       switch context {
       case .approval:
         return isKorean ? "승인 요청을 처리하지 못했어요." : "Could not process the approval request."
@@ -397,8 +598,11 @@ struct AdmiralStrings: Equatable, Sendable {
         return isKorean ? "작전을 거둬들이지 못했어요." : "Could not recall the operation."
       case .command:
         return isKorean ? "지휘 모드를 바꾸지 못했어요." : "Could not change command mode."
+      case .plan:
+        if !trimmed.isEmpty, !isRawSnakeCode { return trimmed }
+        return isKorean ? "입안 요청을 처리하지 못했어요." : "Could not update the operation plan."
       case .general:
-        if let code, !code.isEmpty { return code }
+        if !trimmed.isEmpty, !isRawSnakeCode { return trimmed }
         return isKorean ? "요청을 처리하지 못했어요." : "Could not process the request."
       }
     }

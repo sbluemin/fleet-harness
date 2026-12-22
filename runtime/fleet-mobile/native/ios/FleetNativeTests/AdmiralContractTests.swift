@@ -319,4 +319,286 @@ final class AdmiralContractTests: XCTestCase {
     XCTAssertEqual(errPayload, AdmiralErrorPayload(code: "already_retried", retriedBy: "del-new-1"))
     XCTAssertTrue(AdmiralStrings(isKorean: true).errorMessage(code: errPayload?.code, retriedBy: errPayload?.retriedBy).contains("del-new-1"))
   }
+
+  func testAdmiralPlanFullDecodingProposalDiffAndDisableRules() throws {
+    let planJson = Data("""
+    {
+      "id": "plan-42",
+      "rev": 3,
+      "name": "모바일 출시 점검",
+      "aim": "iOS·Android 빌드와 회귀 확인을 마친다",
+      "due": "오늘 18:00",
+      "win": "양 플랫폼 단위 테스트 통과",
+      "ships": [
+        {
+          "id": "s1",
+          "commodoreId": "c1",
+          "theaterId": "th1",
+          "goal": "iOS 계약 점검",
+          "items": ["모델 디코딩", "개시 가드"],
+          "why": "iOS 전담 사령관",
+          "wave": 1,
+          "fallback": "실패 시 회귀 분기"
+        },
+        {
+          "id": "s2",
+          "taskforceId": "tf1",
+          "goal": "통합 검증",
+          "items": ["캡처 비교"],
+          "why": "공동 점검 방",
+          "wave": 2
+        }
+      ],
+      "aside": [
+        {
+          "id": "s3",
+          "commodoreId": "c2",
+          "goal": "문서 보강",
+          "items": [],
+          "why": "후속 정리",
+          "wave": 2
+        }
+      ],
+      "moves": [
+        { "id": "m1", "at": 1000, "by": "admiral", "text": "초안 편성" },
+        { "id": "m2", "at": 2000, "by": "person", "text": "" }
+      ],
+      "proposal": {
+        "id": "p1",
+        "options": [
+          {
+            "id": "o1",
+            "label": "1진에 통합 검증 합류",
+            "detail": "병렬로 앞당겨요",
+            "ships": [
+              { "id": "s1", "commodoreId": "c1", "goal": "iOS 계약·UI 점검", "items": ["모델 디코딩", "개시 가드", "UI 확인"], "why": "iOS 전담", "wave": 1 },
+              { "id": "s2", "taskforceId": "tf1", "goal": "통합 검증", "items": ["캡처 비교"], "why": "공동 점검 방", "wave": 1 },
+              { "id": "s4", "commodoreId": "c3", "goal": "보안 검토", "items": ["경계 확인"], "why": "보안 담당", "wave": 2 }
+            ]
+          },
+          { "id": "o2", "label": "현재 편성 유지" }
+        ]
+      },
+      "consults": [
+        { "id": "con1", "commodoreId": "c1", "question": "어떻게 검증할까요?", "status": "pending", "at": 1500 },
+        { "id": "con2", "commodoreId": "c1", "question": "어떻게 검증할까요?", "status": "answered", "at": 1800, "approach": "단위 테스트 선행", "fallback": "재시도", "check": "커밋 전" }
+      ],
+      "createdAt": 1000,
+      "updatedAt": 2500
+    }
+    """.utf8)
+    let rawObj = try XCTUnwrap(JSONSerialization.jsonObject(with: planJson) as? [String: Any])
+    let plan = try XCTUnwrap(AdmiralWire.decodePlan(rawObj))
+    XCTAssertEqual(plan.id, "plan-42")
+    XCTAssertEqual(plan.rev, 3)
+    XCTAssertEqual(plan.due, "오늘 18:00")
+    XCTAssertEqual(plan.win, "양 플랫폼 단위 테스트 통과")
+    XCTAssertEqual(plan.ships.count, 2)
+    XCTAssertEqual(plan.aside.count, 1)
+    XCTAssertEqual(plan.moves.count, 2)
+    XCTAssertEqual(plan.moves[1].by, .person)
+    XCTAssertEqual(plan.moves[1].text, "")
+    XCTAssertEqual(plan.proposal?.options.count, 2)
+    XCTAssertEqual(plan.consults.count, 2)
+
+    // Latest consult per Commodore deduplication
+    let latestConsults = AdmiralProjections.latestConsultsByCommodore(plan.consults)
+    XCTAssertEqual(latestConsults.count, 1)
+    XCTAssertEqual(latestConsults.first?.id, "con2")
+    XCTAssertEqual(latestConsults.first?.status, .answered)
+
+    // Proposal diff computation (changed, moved, joined, dropped)
+    let opt1Ships = try XCTUnwrap(plan.proposal?.options.first?.ships)
+    let diffs = AdmiralProjections.computeProposalDiff(current: plan.ships, proposed: opt1Ships)
+    XCTAssertEqual(diffs.first(where: { $0.ship.id == "s1" })?.kind, .changed)
+    XCTAssertEqual(diffs.first(where: { $0.ship.id == "s2" })?.kind, .moved(fromWave: 2, toWave: 1))
+    XCTAssertEqual(diffs.first(where: { $0.ship.id == "s4" })?.kind, .joined)
+    let dropDiffs = AdmiralProjections.computeProposalDiff(current: plan.ships, proposed: [plan.ships[0]])
+    XCTAssertEqual(dropDiffs.first(where: { $0.ship.id == "s2" })?.kind, .dropped)
+
+    // Ship edit disable rules matching Console
+    XCTAssertTrue(AdmiralProjections.canDropShip(in: plan))
+    XCTAssertFalse(AdmiralProjections.canMoveShipEarlier(plan.ships[0])) // wave 1
+    XCTAssertTrue(AdmiralProjections.canMoveShipEarlier(plan.ships[1]))  // wave 2
+    XCTAssertTrue(AdmiralProjections.canMoveShipLater(plan.ships[0], in: plan))
+    XCTAssertFalse(AdmiralProjections.canMoveShipLater(plan.ships[1], in: plan)) // sole ship in max wave
+
+    let singleShipPlan = AdmiralPlan(id: "p-single", rev: 1, name: "", aim: "단독", ships: [plan.ships[0]])
+    XCTAssertFalse(AdmiralProjections.canDropShip(in: singleShipPlan))
+
+    // Assign edit sends strictly one target key
+    let assignCommodore = AdmiralPlanEdit.assign(shipId: "s1", commodoreId: "c2", taskforceId: nil).wirePayload
+    XCTAssertEqual(assignCommodore["commodoreId"] as? String, "c2")
+    XCTAssertNil(assignCommodore["taskforceId"])
+    let assignTaskForce = AdmiralPlanEdit.assign(shipId: "s1", commodoreId: nil, taskforceId: "tf1").wirePayload
+    XCTAssertEqual(assignTaskForce["taskforceId"] as? String, "tf1")
+    XCTAssertNil(assignTaskForce["commodoreId"])
+  }
+
+  func testAdmiralPlanRevisionGuardKeyboardGuardWaitingAndErrors() throws {
+    let ship = AdmiralPlanShip(id: "s1", commodoreId: "c1", taskforceId: nil, theaterId: nil, goal: "목표", items: ["할 일"], why: "이유", wave: 1, fallback: nil)
+    let rev1 = AdmiralPlan(id: "plan-1", rev: 1, name: "작전", aim: "목표", ships: [ship])
+    let rev2 = AdmiralPlan(id: "plan-1", rev: 2, name: "작전", aim: "목표", ships: [ship])
+    let rev3Empty = AdmiralPlan(id: "plan-1", rev: 3, name: "작전", aim: "목표", ships: [])
+
+    var launchGuard = AdmiralLaunchRevisionGuard(seenRev: 1)
+    XCTAssertTrue(launchGuard.canConfirmLaunch(plan: rev1, nowMs: 1000))
+
+    // Concurrent SSE rev change blocks immediate tap with 500ms lock and updates seenRev without auto-launch
+    XCTAssertTrue(launchGuard.observePlan(rev2, nowMs: 2000))
+    XCTAssertEqual(launchGuard.seenRev, 2)
+    XCTAssertEqual(launchGuard.warningCode, "plan_changed")
+    XCTAssertFalse(launchGuard.canConfirmLaunch(plan: rev2, nowMs: 2200))
+    XCTAssertTrue(launchGuard.canConfirmLaunch(plan: rev2, nowMs: 2500))
+
+    // 409 plan_changed failure locks 500ms and disables launch when fleet becomes empty
+    launchGuard.recordLaunchFailure(errorCode: "plan_changed", latestPlan: rev3Empty, nowMs: 3000)
+    XCTAssertEqual(launchGuard.seenRev, 3)
+    XCTAssertEqual(launchGuard.warningCode, "plan_empty")
+    XCTAssertFalse(launchGuard.canConfirmLaunch(plan: rev3Empty, nowMs: 4000))
+
+    // Remote close (`plan: null`) signals sheet dismissal
+    XCTAssertFalse(launchGuard.observePlan(nil, nowMs: 5000))
+
+    // E1/E2 inline launch button guards (keyboard open, verticalSizeClass == .compact, or height < 440pt incl. iPhone 16 landscape 372pt)
+    XCTAssertTrue(AdmiralProjections.canShowPinnedLaunchButton(shipCount: 1, isKeyboardOpen: false, availableHeight: 600))
+    XCTAssertFalse(AdmiralProjections.canShowPinnedLaunchButton(shipCount: 1, isKeyboardOpen: true, availableHeight: 600))
+    XCTAssertFalse(AdmiralProjections.canShowPinnedLaunchButton(shipCount: 1, isKeyboardOpen: false, availableHeight: 372))
+    XCTAssertFalse(AdmiralProjections.canShowPinnedLaunchButton(shipCount: 1, isKeyboardOpen: false, availableHeight: 500, isCompactVertical: true))
+    XCTAssertFalse(AdmiralProjections.canShowPinnedLaunchButton(shipCount: 0, isKeyboardOpen: false, availableHeight: 600))
+    XCTAssertEqual(AdmiralStrings(isKorean: true).errorMessage(code: "admiral_turn_failed", context: .plan), "제독이 응답하는 중 오류가 발생했어요.")
+    XCTAssertEqual(AdmiralStrings(isKorean: true).errorMessage(code: "request_failed", context: .plan), "요청을 처리하지 못했어요.")
+    XCTAssertEqual(AdmiralStrings(isKorean: false).errorMessage(code: "request_failed", context: .plan), "Could not process the request.")
+    XCTAssertEqual(AdmiralStrings(isKorean: true).errorMessage(code: "unknown_internal_code", context: .plan), "입안 요청을 처리하지 못했어요.")
+
+    // 4-stage waiting computation including 60s slow escalation
+    let emptyPlan = AdmiralPlan(id: "p1", rev: 0, name: "", aim: "초안", ships: [])
+    XCTAssertEqual(
+      AdmiralProjections.computePlanWaitingState(
+        plan: emptyPlan, state: nil, isTurning: true, isSending: false,
+        hasLiveForPlan: false, hasError: false, waitingSinceMs: 1000, nowMs: 10_000
+      ),
+      .thinking
+    )
+    XCTAssertEqual(
+      AdmiralProjections.computePlanWaitingState(
+        plan: rev1, state: nil, isTurning: true, isSending: false,
+        hasLiveForPlan: false, hasError: false, waitingSinceMs: 1000, nowMs: 10_000
+      ),
+      .briefing
+    )
+    XCTAssertEqual(
+      AdmiralProjections.computePlanWaitingState(
+        plan: rev1, state: nil, isTurning: true, isSending: false,
+        hasLiveForPlan: false, hasError: false, waitingSinceMs: 1000, nowMs: 65_000
+      ),
+      .slow(consultingNames: [])
+    )
+
+    // 409 plan_changed error payload with rev & KO/EN messages
+    let conflict = AdmiralWire.decodeErrorPayload(from: Data("""
+    {"error": "plan_changed", "rev": 7}
+    """.utf8))
+    XCTAssertEqual(conflict, AdmiralErrorPayload(code: "plan_changed", rev: 7))
+    XCTAssertEqual(
+      AdmiralStrings(isKorean: true).errorMessage(code: "plan_changed", context: .plan),
+      "방금 편성이 바뀌었어요. 바뀐 함대를 확인한 뒤 다시 개시해 주세요."
+    )
+    XCTAssertEqual(
+      AdmiralStrings(isKorean: false).errorMessage(code: "proposal_expired", context: .plan),
+      "That proposal is no longer active. Check the latest options or type a reply."
+    )
+    XCTAssertEqual(
+      AdmiralStrings(isKorean: true).errorMessage(code: "monitoring_read_only", context: .plan),
+      "읽기 전용 연결에서는 이 동작을 실행할 수 없어요."
+    )
+  }
+
+  @MainActor
+  func testAdmiralStoreBlocksPlanMutationsOnMonitoringSessionAndHandlesPlanNullSSE() async throws {
+    let endpoint = ConsoleEndpoint(
+      origin: "https://127.0.0.1:44321",
+      hostname: "127.0.0.1",
+      port: 44321,
+      label: "Test",
+      fingerprint: String(repeating: "B", count: 64)
+    )
+    let monitoringSession = ConsoleSessionHandle(
+      activeConsoleId: "c-console",
+      accountKey: "acct-1",
+      sessionKey: "sess-ro",
+      accessGrade: .monitoring,
+      endpoint: endpoint,
+      client: PinnedHTTPClient(),
+      onUnauthorized: { _ in }
+    )
+    let store = AdmiralStore(session: monitoringSession)
+
+    let sent = await store.sendMessage(text: "배포 준비해 줘", plan: true)
+    XCTAssertFalse(sent)
+    XCTAssertEqual(store.planError, AdmiralStrings().errorMessage(code: "monitoring_read_only", context: .plan))
+
+    let editErr = await store.editPlan(planId: "p1", rev: 1, edit: .hold(shipId: "s1"))
+    XCTAssertEqual(editErr?.code, "monitoring_read_only")
+
+    let undoErr = await store.undoPlan(planId: "p1", moveId: "m1")
+    XCTAssertEqual(undoErr?.code, "monitoring_read_only")
+
+    let launchResult = await store.launchPlan(planId: "p1", rev: 1)
+    if case .failure(let err) = launchResult {
+      XCTAssertEqual(err.code, "monitoring_read_only")
+    } else {
+      XCTFail("Expected monitoring_read_only failure on launchPlan")
+    }
+
+    let closeErr = await store.closePlan(planId: "p1")
+    XCTAssertEqual(closeErr?.code, "monitoring_read_only")
+
+    // SSE op: "plan" populates and then safely clears on plan: null
+    let baseState = try JSONSerialization.jsonObject(with: Data("""
+    {
+      "reportLevel": "milestones",
+      "lastAcknowledgedAt": 0,
+      "historyCount": 0,
+      "enabled": true,
+      "language": "ko",
+      "defaults": { "model": "opus[1m]", "effort": "high" },
+      "star": { "state": "idle", "activeTasks": 0, "attentionCount": 0, "updatedAt": 1 },
+      "run": { "phase": "idle", "totals": { "sessions": 0, "costUsd": 0, "actions": 0, "delegations": 0 } },
+      "routines": [],
+      "tasks": [],
+      "delegations": [],
+      "commodores": [],
+      "taskforces": [],
+      "clearedThrough": 0,
+      "updatedAt": 1
+    }
+    """.utf8)) as! [String: Any]
+    store.applyEventObject(op: "state", obj: ["state": baseState])
+    store.applyEventObject(op: "plan", obj: [
+      "plan": [
+        "id": "plan-sse",
+        "rev": 1,
+        "name": "실시간 작전",
+        "aim": "동기화",
+        "ships": [],
+        "aside": [],
+        "moves": [],
+        "consults": [],
+        "createdAt": 100,
+        "updatedAt": 200,
+      ] as [String: Any],
+    ])
+    XCTAssertEqual(store.planning?.id, "plan-sse")
+    XCTAssertTrue(store.isPlanStageOpen)
+
+    store.dismissPlanStage()
+    XCTAssertFalse(store.isPlanStageOpen)
+    store.reopenPlanStage()
+    XCTAssertTrue(store.isPlanStageOpen)
+
+    store.applyEventObject(op: "plan", obj: ["plan": NSNull()])
+    XCTAssertNil(store.planning)
+    XCTAssertFalse(store.isPlanStageOpen)
+  }
 }

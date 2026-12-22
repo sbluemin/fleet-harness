@@ -58,6 +58,7 @@ internal fun AdmiralComposer(
   onDeck: (Boolean) -> Unit,
   openActivity: () -> Unit,
   clear: () -> Unit,
+  inPlanStage: Boolean = false,
 ) {
   val store = nav.store
   val state = store.state
@@ -96,6 +97,12 @@ internal fun AdmiralComposer(
     store.draft = store.draft.select(candidate, COMMODORE_REFERENCE_LIMITS)
   }
 
+  val uiMode = when {
+    inPlanStage || store.composingPlan -> "plan"
+    state.fullCommand -> "full"
+    else -> "ask"
+  }
+  val sendAsPlan = inPlanStage || store.composingPlan
   val sending = store.pending == ConsoleRoute.ADMIRAL_MESSAGE
   val text = document.value.text
   val canSend = store.pending == null && text.isNotBlank() && text.length <= MAX_MESSAGE
@@ -105,14 +112,26 @@ internal fun AdmiralComposer(
   val loadedPlugins = plugins.orEmpty()
   val loadedRoster = roster
 
+  val placeholderText = when {
+    inPlanStage -> ko.word("하고 싶은 말을 그대로 적으세요…", "Write what you want to change or ask…")
+    uiMode == "plan" -> ko.word("이루고 싶은 것 한 줄이면 돼요…", "One line on what you want to achieve is enough…")
+    uiMode == "full" -> ko.word("맡길 일을 적으면 바로 움직여요…", "Describe what to delegate — Admiral will act right away…")
+    else -> ko.word("제독에게 요청을 입력하세요…", "Ask Admiral anything…")
+  }
+
   ReferenceComposer(
     document = document, candidates = candidates, accent = accent, canSend = canSend, enabled = !sending,
-    onEdit = { if (it.value.text.length <= MAX_MESSAGE) store.draft = it },
-    placeholder = if (state.fullCommand) ko.word("맡길 일을 적으면 바로 움직여요", "Describe what to delegate")
-      else ko.word("제독에게 요청하기", "Ask your Admiral"),
+    onEdit = {
+      if (it.value.text.length <= MAX_MESSAGE) {
+        store.draft = it
+        if (inPlanStage && store.planError != null) store.planError = null
+      }
+    },
+    placeholder = placeholderText,
     composerLabel = ko.word("제독에게 보낼 메시지", "Message to Admiral"),
     pickLabel = ko.word("사령관·목표·태스크포스 참조", "Reference a Commodore, objective or TaskForce"),
-    onSend = store::send, onPickerVisibility = onDeck, onDeckModeChanged = { deck = it },
+    onSend = { store.send(plan = sendAsPlan) }, onPickerVisibility = onDeck, onDeckModeChanged = { deck = it },
+    focusNonce = if (inPlanStage) 0L else store.composerFocusNonce,
     referenceLimits = COMMODORE_REFERENCE_LIMITS,
     atDeckNote = if (full) strings.referenceLimitNote(MAX_COMMODORE_REFERENCES, MAX_COMMODORE_ENTITY_REFERENCES) else null,
     avatar = { candidate, size ->
@@ -131,11 +150,28 @@ internal fun AdmiralComposer(
       })
     },
     slashSectionsProvider = {
-      admiralCommands(store, ko, strings, loadedRoster, openActivity = { store.draft = store.draft.clearToken(); openActivity() },
+      admiralCommands(store, ko, strings, loadedRoster, includeChatCommands = !inPlanStage,
+        openActivity = { store.draft = store.draft.clearToken(); openActivity() },
         clear = { store.draft = store.draft.clearToken(); clear() })
     },
     tray = {
-      if (!compact) CommandModes(state.fullCommand, accent, store.pending == null) { on -> if (on) confirmFull = true else store.command("ask") }
+      if (!inPlanStage && !compact) {
+        CommandModes(
+          selectedMode = uiMode,
+          accent = accent,
+          enabled = store.pending == null,
+          choose = { nextMode ->
+            when (nextMode) {
+              "plan" -> store.enterPlanCompose()
+              "full" -> confirmFull = true
+              else -> {
+                store.exitPlanCompose()
+                if (state.fullCommand) store.command("ask")
+              }
+            }
+          },
+        )
+      }
     },
     leading = { AttachmentPickerButton(store.attachments, enabled = !sending, strings = remember(locale) { AttachmentStrings(locale) }) },
     trailing = {
@@ -144,7 +180,7 @@ internal fun AdmiralComposer(
         sending -> strings.sendingAria
         else -> strings.sendAria
       }
-      IconButton(onClick = { if (stop) store.change(ConsoleRoute.ADMIRAL_STOP) else store.send() },
+      IconButton(onClick = { if (stop) store.change(ConsoleRoute.ADMIRAL_STOP) else store.send(plan = sendAsPlan) },
         enabled = if (stop) store.pending == null else canSend,
         modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
         Box(Modifier.size(34.dp).clip(CircleShape)
@@ -163,23 +199,69 @@ internal fun AdmiralComposer(
   if (confirmFull) ConfirmFullCommand(store) { confirmFull = false }
 }
 
-/** Chat or full command. Choosing full command only opens its confirmation. */
+/** Chat, full command, or operation planning. Choosing full command always opens its confirmation first. */
 @Composable
-private fun CommandModes(full: Boolean, accent: ConversationAccent, enabled: Boolean, choose: (Boolean) -> Unit) {
+private fun CommandModes(
+  selectedMode: String,
+  accent: ConversationAccent,
+  enabled: Boolean,
+  choose: (String) -> Unit,
+) {
   val ko = isAppKorean()
-  Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 4.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
-    for ((value, label) in listOf(false to ko.word("대화", "Chat"), true to ko.word("전권 위임", "Full command"))) {
-      val selected = full == value
-      Box(Modifier.heightIn(min = 40.dp).selectable(selected, enabled = enabled && !selected, role = Role.RadioButton) { choose(value) }
-        .padding(horizontal = 3.dp), contentAlignment = Alignment.Center) {
-        Text(label, Modifier.background(if (selected) accent.button.copy(alpha = .22f) else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
-          RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1,
-          color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+  val modes = remember(ko) {
+    listOf(
+      "ask" to ko.word("대화", "Chat"),
+      "full" to ko.word("전권 위임", "Full command"),
+      "plan" to ko.word("작전 입안", "Plan operation"),
+    )
+  }
+  val note = when (selectedMode) {
+    "full" -> ko.word("작전을 세우고 맡기는 일을 묻지 않고 처리해요", "Plans and delegates without asking first")
+    "plan" -> ko.word("한 줄만 적으면 제독이 첫 계획을 그려 와요", "One line and Admiral drafts the fleet first")
+    else -> ko.word("맡기기 전에는 늘 허락을 구해요", "Always asks before delegating")
+  }
+  Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 10.dp, top = 4.dp)) {
+    Row(
+      Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      for ((modeKey, label) in modes) {
+        val selected = selectedMode == modeKey
+        Box(
+          Modifier
+            .heightIn(min = 38.dp)
+            .selectable(
+              selected = selected,
+              enabled = enabled && (!selected || modeKey == "plan"),
+              role = Role.RadioButton,
+            ) { choose(modeKey) }
+            .padding(horizontal = 2.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = label,
+            modifier = Modifier
+              .background(
+                if (selected) accent.button.copy(alpha = .22f) else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+                RoundedCornerShape(50),
+              )
+              .padding(horizontal = 10.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
       }
     }
-    Text(if (full) ko.word("묻지 않고 맡겨요", "Delegates without asking") else ko.word("맡기기 전에 물어요", "Asks before delegating"),
-      Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(
+      text = note,
+      modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
@@ -188,6 +270,7 @@ private fun admiralCommands(
   ko: Boolean,
   strings: ConversationStrings,
   roster: List<ProfileModelGroup>?,
+  includeChatCommands: Boolean,
   openActivity: () -> Unit,
   clear: () -> Unit,
 ): List<ComposerDeckSection> {
@@ -212,20 +295,26 @@ private fun admiralCommands(
       set(model, level)
     }
   }
-  return listOf(
-    ComposerDeckSection("commands", strings.deckSectionCommands, listOf(
-      ComposerDeckAction("cmd:clear", "/clear", ko.word("제독 대화 기록 지우기", "Clear Admiral conversation"), searchText = "clear 지우기 비우기",
-        disabled = store.feed.entries.isEmpty(), icon = { DeckIconBadge(Icons.Outlined.DeleteOutline, 24.dp, MaterialTheme.colorScheme.error) },
-        onSelect = clear),
-      ComposerDeckAction("cmd:panel", "/panel", ko.word("활동 열기", "Open activity"), searchText = "activity panel 활동 작전",
-        icon = { DeckIconBadge(Icons.Rounded.Timeline, 24.dp, MaterialTheme.colorScheme.primary) }, onSelect = openActivity),
-    )),
-    ComposerDeckSection("settings", strings.deckSectionSettings, listOf(
-      ComposerDeckAction("set:model", "/model",
-        if (roster == null) strings.slashLoadingModels else ko.word("제독 모델 바꾸기", "Change Admiral model"),
-        value = row?.label ?: model, searchText = "model 모델", disabled = models.isEmpty(), icon = tune, children = models),
-      ComposerDeckAction("set:effort", "/effort", strings.slashEffortDesc, value = effort.takeIf(String::isNotEmpty)?.let(strings::effortLabel),
-        searchText = "effort 강도 추론", disabled = model.isEmpty(), icon = tune, children = efforts),
-    )),
-  )
+  return buildList {
+    if (includeChatCommands) {
+      add(
+        ComposerDeckSection("commands", strings.deckSectionCommands, listOf(
+          ComposerDeckAction("cmd:clear", "/clear", ko.word("제독 대화 기록 지우기", "Clear Admiral conversation"), searchText = "clear 지우기 비우기",
+            disabled = store.feed.entries.isEmpty(), icon = { DeckIconBadge(Icons.Outlined.DeleteOutline, 24.dp, MaterialTheme.colorScheme.error) },
+            onSelect = clear),
+          ComposerDeckAction("cmd:panel", "/panel", ko.word("활동 열기", "Open activity"), searchText = "activity panel 활동 작전",
+            icon = { DeckIconBadge(Icons.Rounded.Timeline, 24.dp, MaterialTheme.colorScheme.primary) }, onSelect = openActivity),
+        )),
+      )
+    }
+    add(
+      ComposerDeckSection("settings", strings.deckSectionSettings, listOf(
+        ComposerDeckAction("set:model", "/model",
+          if (roster == null) strings.slashLoadingModels else ko.word("제독 모델 바꾸기", "Change Admiral model"),
+          value = row?.label ?: model, searchText = "model 모델", disabled = models.isEmpty(), icon = tune, children = models),
+        ComposerDeckAction("set:effort", "/effort", strings.slashEffortDesc, value = effort.takeIf(String::isNotEmpty)?.let(strings::effortLabel),
+          searchText = "effort 강도 추론", disabled = model.isEmpty(), icon = tune, children = efforts),
+      )),
+    )
+  }
 }

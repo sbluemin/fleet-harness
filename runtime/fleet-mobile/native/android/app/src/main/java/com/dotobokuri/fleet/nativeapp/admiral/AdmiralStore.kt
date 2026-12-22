@@ -45,7 +45,7 @@ internal fun rememberAdmiral(
   }
 }
 
-internal class AdmiralFailure(val code: String) : Exception()
+internal class AdmiralFailure(val code: String, val rev: Int? = null) : Exception()
 
 /** A refusal can carry the delegation that already replaced this one; keep it next to the code. */
 internal fun refusalCode(body: JSONObject): String {
@@ -55,7 +55,12 @@ internal fun refusalCode(body: JSONObject): String {
 
 internal suspend fun ConsoleJSONResponse.json(): JSONObject = withContext(Dispatchers.Default) {
   if (status !in 200..299) {
-    throw AdmiralFailure(runCatching { refusalCode(JSONObject(body.decodeToString())) }.getOrDefault(""))
+    val failure = runCatching {
+      val bodyJson = JSONObject(body.decodeToString())
+      val rev = if (bodyJson.has("rev") && !bodyJson.isNull("rev")) bodyJson.optInt("rev") else null
+      AdmiralFailure(refusalCode(bodyJson), rev)
+    }.getOrElse { AdmiralFailure("") }
+    throw failure
   }
   JSONObject(body.decodeToString())
 }
@@ -107,6 +112,17 @@ internal class AdmiralStore(
   private var settled by mutableStateOf(emptySet<AskKey>())
   val asks get() = state.asks.filterNot { it.key in settled }
   var error by mutableStateOf<String?>(null)
+  var composingPlan by mutableStateOf(false)
+    private set
+  var planDismissedId by mutableStateOf<String?>(null)
+    private set
+  var planWaitingSince by mutableStateOf<Long?>(null)
+    private set
+  var planError by mutableStateOf<String?>(null)
+  var composerFocusNonce by mutableLongStateOf(0L)
+    private set
+  val activePlan: AdmiralPlan?
+    get() = state.plan?.takeUnless { it.id == planDismissedId }
   private var generation = 0L
   private var settingsRevision = 0L
   private var revision = 0L
@@ -172,7 +188,41 @@ internal class AdmiralStore(
       pending = null
       settled = emptySet()
       error = null
+      composingPlan = false
+      planDismissedId = null
+      planWaitingSince = null
+      planError = null
     }
+  }
+
+  fun dismissPlanStage() {
+    planDismissedId = state.plan?.id
+    composingPlan = false
+  }
+
+  fun reopenPlanStage() {
+    planDismissedId = null
+    composingPlan = false
+    planError = null
+  }
+
+  fun enterPlanCompose() {
+    if (state.plan != null) {
+      reopenPlanStage()
+    } else {
+      composingPlan = true
+      composerFocusNonce++
+    }
+  }
+
+  fun exitPlanCompose() {
+    composingPlan = false
+  }
+
+  private fun requireFullAccess(onPlan: Boolean): Boolean {
+    val denied = checkPlanWriteAccess(session.accessGrade) ?: return true
+    if (onPlan) planError = denied else error = denied
+    return false
   }
 
   suspend fun post(route: ConsoleRoute, body: JSONObject = JSONObject()): JSONObject {
@@ -183,9 +233,27 @@ internal class AdmiralStore(
   private fun accept(snapshot: JSONObject) {
     val cut = snapshot.optLong("clearedThrough")
     if (cut < feed.boundary) return
+    val prevPlanId = state.plan?.id
     state = state.snapshot(snapshot)
     feed = feed.clearThrough(cut)
-    if (state.phase != "turn") feed = feed.copy(live = AdmiralLive())
+    if (state.phase != "turn") {
+      feed = feed.copy(live = AdmiralLive())
+      planWaitingSince = null
+    }
+    syncPlanLifecycle(prevPlanId, state.plan?.id)
+  }
+
+  private fun syncPlanLifecycle(prevPlanId: String?, nextPlanId: String?) {
+    if (nextPlanId == null) {
+      planDismissedId = null
+      planError = null
+      planWaitingSince = null
+      composingPlan = false
+    } else if (nextPlanId != prevPlanId) {
+      planDismissedId = null
+      planError = null
+      composingPlan = false
+    }
   }
 
   fun reload() {
@@ -252,14 +320,23 @@ internal class AdmiralStore(
     }
     revision++
     replay?.add(event)
+    val prevPlanId = state.plan?.id
     state = state.apply(event)
     when (event.str("op")) {
       "transcript" -> event.optJSONObject("entry")?.let { feed = feed.append(it) }
       "state" -> {
         feed = feed.clearThrough(state.details.optLong("clearedThrough"))
-        if (state.phase != "turn") feed = feed.copy(live = AdmiralLive())
+        if (state.phase != "turn") {
+          feed = feed.copy(live = AdmiralLive())
+          planWaitingSince = null
+        }
+        syncPlanLifecycle(prevPlanId, state.plan?.id)
       }
-      "run" -> if (state.phase != "turn") feed = feed.copy(live = AdmiralLive())
+      "run" -> if (state.phase != "turn") {
+        feed = feed.copy(live = AdmiralLive())
+        planWaitingSince = null
+      }
+      "plan" -> syncPlanLifecycle(prevPlanId, state.plan?.id)
       "cleared" -> feed = feed.clearThrough(event.optLong("clearedThrough"))
     }
   }
@@ -269,31 +346,60 @@ internal class AdmiralStore(
     if (code == "admiral_disabled") experiment(false) else error = code ?: "request_failed"
   }
 
-  fun send() = send(draft.serializeCommodoreMessage(), fromComposer = true)
+  fun send(plan: Boolean = false) = send(draft.serializeCommodoreMessage(), fromComposer = true, plan = plan)
 
-  fun send(text: String) = send(text.replace(REFERENCE_MARK.toString(), "").trim() to emptyList(), fromComposer = false)
+  fun send(text: String, plan: Boolean = false) =
+    send(text.replace(REFERENCE_MARK.toString(), "").trim() to emptyList(), fromComposer = false, plan = plan)
 
-  private fun send(outgoing: Pair<String, List<CommodoreOutgoingReference>>, fromComposer: Boolean) {
+  private fun send(outgoing: Pair<String, List<CommodoreOutgoingReference>>, fromComposer: Boolean, plan: Boolean) {
     val (message, references) = outgoing
-    if (message.isEmpty() || message.length > MAX_MESSAGE || pending != null) return
+    if (message.isEmpty() || message.length > MAX_MESSAGE || pending != null || enabled != true || !session.isValid) return
+    if (!requireFullAccess(onPlan = plan)) return
     val original = draft
     sends++
+    if (plan) {
+      planDismissedId = null
+      planError = null
+      planWaitingSince = System.currentTimeMillis()
+    }
     execute(ConsoleRoute.ADMIRAL_MESSAGE) {
-      val ids = if (fromComposer) attachments.prepareAttachmentIdsForSend() else emptyList()
-      val body = JSONObject().put("text", message).put("language", language)
-      if (ids.isNotEmpty()) body.put("attachmentIds", JSONArray(ids))
-      if (references.isNotEmpty()) body.put("references", admiralReferences(references))
-      if (fromComposer && attachments.items.value.map { it.uploadedId } != ids) throw AdmiralFailure("attachment_changed")
-      val version = revision
-      val receipt = post(ConsoleRoute.ADMIRAL_MESSAGE, body)
-      if (version == revision) state = state.copy(
-        run = receipt.optJSONObject("run") ?: state.run,
-        star = receipt.optJSONObject("star") ?: state.star,
-      )
-      receipt.optJSONObject("entry")?.let { feed = feed.append(it) }
-      if (fromComposer) {
-        if (draft.value.text == original.value.text && draft.keys == original.keys) draft = ReferenceDocument()
-        attachments.clearSentAttachments(ids)
+      try {
+        val ids = if (fromComposer) attachments.prepareAttachmentIdsForSend() else emptyList()
+        val body = JSONObject().put("text", message).put("language", language)
+        if (plan) body.put("plan", true)
+        if (ids.isNotEmpty()) body.put("attachmentIds", JSONArray(ids))
+        if (references.isNotEmpty()) body.put("references", admiralReferences(references))
+        if (fromComposer && attachments.items.value.map { it.uploadedId } != ids) throw AdmiralFailure("attachment_changed")
+        val version = revision
+        val receipt = post(ConsoleRoute.ADMIRAL_MESSAGE, body)
+        if (version == revision) state = state.copy(
+          run = receipt.optJSONObject("run") ?: state.run,
+          star = receipt.optJSONObject("star") ?: state.star,
+        )
+        receipt.optJSONObject("entry")?.let { feed = feed.append(it) }
+        if (fromComposer) {
+          if (draft.value.text == original.value.text && draft.keys == original.keys) draft = ReferenceDocument()
+          attachments.clearSentAttachments(ids)
+        }
+        if (plan) {
+          composingPlan = false
+          // If SSE op:"plan" has not arrived before the HTTP receipt, pull the snapshot so the planning screen opens at once.
+          if (state.plan == null) reload()
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        if (plan) {
+          planWaitingSince = null
+          val code = (e as? AdmiralFailure)?.code
+          if (code == "admiral_disabled") {
+            experiment(false)
+          } else {
+            planError = code?.ifEmpty { null } ?: "request_failed"
+          }
+        } else {
+          throw e
+        }
       }
     }
   }
@@ -329,7 +435,187 @@ internal class AdmiralStore(
     else if (snapshot.optLong("updatedAt") > state.details.optLong("updatedAt")) reload()
   }
 
-  fun command(mode: String) = change(ConsoleRoute.ADMIRAL_COMMAND, JSONObject().put("mode", mode))
+  fun command(mode: String) {
+    if (!requireFullAccess(onPlan = false)) return
+    composingPlan = false
+    change(ConsoleRoute.ADMIRAL_COMMAND, JSONObject().put("mode", mode))
+  }
+
+  fun editPlan(
+    planId: String,
+    rev: Int,
+    edit: AdmiralPlanEdit,
+    onResult: ((String?) -> Unit)? = null,
+  ) {
+    if (!requireFullAccess(onPlan = true)) {
+      onResult?.invoke("monitoring_read_only")
+      return
+    }
+    val isOption = edit is AdmiralPlanEdit.Option
+    execute(ConsoleRoute.ADMIRAL_PLAN_EDIT) {
+      planError = null
+      if (isOption) planWaitingSince = System.currentTimeMillis()
+      val version = revision
+      try {
+        val body = JSONObject()
+          .put("planId", planId)
+          .put("rev", rev)
+          .put("edit", edit.toJson())
+        settle(post(ConsoleRoute.ADMIRAL_PLAN_EDIT, body), version)
+        planError = null
+        onResult?.invoke(null)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: AdmiralFailure) {
+        if (isOption) planWaitingSince = null
+        if (e.code == "admiral_disabled") {
+          experiment(false)
+          return@execute
+        }
+        val code = e.code.ifEmpty { "request_failed" }
+        if (code in listOf("proposal_expired", "plan_changed", "unknown_plan", "unknown_ship", "ship_set_aside")) {
+          reload()
+        }
+        planError = code
+        onResult?.invoke(code)
+      } catch (_: Exception) {
+        if (isOption) planWaitingSince = null
+        planError = "request_failed"
+        onResult?.invoke("request_failed")
+      }
+    }
+  }
+
+  fun undoPlan(
+    planId: String,
+    moveId: String? = null,
+    onResult: ((String?) -> Unit)? = null,
+  ) {
+    if (!requireFullAccess(onPlan = true)) {
+      onResult?.invoke("monitoring_read_only")
+      return
+    }
+    execute(ConsoleRoute.ADMIRAL_PLAN_UNDO) {
+      planError = null
+      val version = revision
+      try {
+        val body = JSONObject().put("planId", planId).apply {
+          if (!moveId.isNullOrEmpty()) put("moveId", moveId)
+        }
+        settle(post(ConsoleRoute.ADMIRAL_PLAN_UNDO, body), version)
+        planError = null
+        onResult?.invoke(null)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: AdmiralFailure) {
+        if (e.code == "admiral_disabled") {
+          experiment(false)
+          return@execute
+        }
+        val code = e.code.ifEmpty { "request_failed" }
+        if (code in listOf("unknown_plan", "unknown_move")) reload()
+        planError = code
+        onResult?.invoke(code)
+      } catch (_: Exception) {
+        planError = "request_failed"
+        onResult?.invoke("request_failed")
+      }
+    }
+  }
+
+  /**
+   * Launches the planned operation using the exact [rev] reviewed by the person.
+   * Never auto-retries on `409 plan_changed`; refreshes state and returns [PlanLaunchResult.Conflict].
+   */
+  fun launchPlan(
+    planId: String,
+    rev: Int,
+    onResult: (PlanLaunchResult) -> Unit,
+  ) {
+    if (!requireFullAccess(onPlan = true)) {
+      onResult(PlanLaunchResult.Failed("monitoring_read_only"))
+      return
+    }
+    execute(ConsoleRoute.ADMIRAL_PLAN_LAUNCH) {
+      planError = null
+      val version = revision
+      try {
+        val body = JSONObject().put("planId", planId).put("rev", rev)
+        val result = post(ConsoleRoute.ADMIRAL_PLAN_LAUNCH, body)
+        settle(result.optJSONObject("state") ?: result, version)
+        planDismissedId = null
+        planError = null
+        planWaitingSince = null
+        composingPlan = false
+        onResult(PlanLaunchResult.Launched(result.str("taskId")))
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: AdmiralFailure) {
+        if (e.code == "admiral_disabled") {
+          experiment(false)
+          return@execute
+        }
+        val code = e.code.ifEmpty { "request_failed" }
+        if (code == "plan_changed") {
+          reload()
+          planError = code
+          onResult(PlanLaunchResult.Conflict(e.rev))
+        } else {
+          if (code in listOf("plan_empty", "unknown_plan")) reload()
+          planError = code
+          onResult(PlanLaunchResult.Failed(code))
+        }
+      } catch (_: Exception) {
+        planError = "request_failed"
+        onResult(PlanLaunchResult.Failed("request_failed"))
+      }
+    }
+  }
+
+  fun closePlan(
+    planId: String,
+    onResult: ((String?) -> Unit)? = null,
+  ) {
+    if (!requireFullAccess(onPlan = true)) {
+      onResult?.invoke("monitoring_read_only")
+      return
+    }
+    execute(ConsoleRoute.ADMIRAL_PLAN_CLOSE) {
+      planError = null
+      val version = revision
+      try {
+        val result = post(ConsoleRoute.ADMIRAL_PLAN_CLOSE, JSONObject().put("planId", planId))
+        settle(result, version)
+        planDismissedId = null
+        planError = null
+        planWaitingSince = null
+        composingPlan = false
+        onResult?.invoke(null)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: AdmiralFailure) {
+        if (e.code == "admiral_disabled") {
+          experiment(false)
+          return@execute
+        }
+        if (e.code == "unknown_plan") {
+          reload()
+          planDismissedId = null
+          planError = null
+          planWaitingSince = null
+          composingPlan = false
+          onResult?.invoke(null)
+        } else {
+          val code = e.code.ifEmpty { "request_failed" }
+          planError = code
+          onResult?.invoke(code)
+        }
+      } catch (_: Exception) {
+        planError = "request_failed"
+        onResult?.invoke("request_failed")
+      }
+    }
+  }
 
   /** A refused approval stays on screen with its reason, exactly like the card the server keeps. */
   fun decide(approvalId: String, approve: Boolean) {

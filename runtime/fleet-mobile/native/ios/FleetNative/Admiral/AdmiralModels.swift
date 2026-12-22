@@ -229,13 +229,204 @@ struct AdmiralTaskHold: Equatable, Hashable, Sendable {
   let at: Int64
 }
 
-struct AdmiralPlanSummary: Equatable, Sendable {
+enum AdmiralPlanMoveActor: String, Equatable, Hashable, Sendable {
+  case person
+  case admiral
+}
+
+struct AdmiralPlanMove: Identifiable, Equatable, Hashable, Sendable {
+  let id: String
+  let at: Int64
+  let by: AdmiralPlanMoveActor
+  let text: String
+}
+
+struct AdmiralPlanOption: Identifiable, Equatable, Hashable, Sendable {
+  let id: String
+  let label: String
+  let detail: String?
+  let ships: [AdmiralPlanShip]?
+}
+
+struct AdmiralPlanProposal: Identifiable, Equatable, Hashable, Sendable {
+  let id: String
+  let options: [AdmiralPlanOption]
+}
+
+enum AdmiralPlanConsultStatus: String, Equatable, Hashable, Sendable {
+  case pending
+  case answered
+  case failed
+}
+
+struct AdmiralPlanConsult: Identifiable, Equatable, Hashable, Sendable {
+  let id: String
+  let commodoreId: String
+  let question: String
+  let status: AdmiralPlanConsultStatus
+  let at: Int64
+  let approach: String?
+  let fallback: String?
+  let check: String?
+}
+
+struct AdmiralPlan: Identifiable, Equatable, Sendable {
   let id: String
   let rev: Int
   let name: String
   let aim: String
+  let due: String?
+  let win: String?
   let ships: [AdmiralPlanShip]
+  let aside: [AdmiralPlanShip]
+  let moves: [AdmiralPlanMove]
+  let proposal: AdmiralPlanProposal?
+  let consults: [AdmiralPlanConsult]
+  let createdAt: Int64
   let updatedAt: Int64
+
+  init(
+    id: String,
+    rev: Int,
+    name: String,
+    aim: String,
+    due: String? = nil,
+    win: String? = nil,
+    ships: [AdmiralPlanShip] = [],
+    aside: [AdmiralPlanShip] = [],
+    moves: [AdmiralPlanMove] = [],
+    proposal: AdmiralPlanProposal? = nil,
+    consults: [AdmiralPlanConsult] = [],
+    createdAt: Int64 = 0,
+    updatedAt: Int64 = 0
+  ) {
+    self.id = id
+    self.rev = rev
+    self.name = name
+    self.aim = aim
+    self.due = due
+    self.win = win
+    self.ships = ships
+    self.aside = aside
+    self.moves = moves
+    self.proposal = proposal
+    self.consults = consults
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
+}
+
+enum AdmiralPlanEdit: Equatable, Sendable {
+  case drop(shipId: String)
+  case hold(shipId: String)
+  case recall(shipId: String)
+  case wave(shipId: String, wave: Int)
+  case assign(shipId: String, commodoreId: String?, taskforceId: String?)
+  case option(proposalId: String, optionId: String)
+
+  var wirePayload: [String: Any] {
+    switch self {
+    case .drop(let shipId):
+      return ["op": "drop", "shipId": shipId]
+    case .hold(let shipId):
+      return ["op": "hold", "shipId": shipId]
+    case .recall(let shipId):
+      return ["op": "recall", "shipId": shipId]
+    case .wave(let shipId, let wave):
+      return ["op": "wave", "shipId": shipId, "wave": max(1, min(99, wave))]
+    case .assign(let shipId, let commodoreId, let taskforceId):
+      var payload: [String: Any] = ["op": "assign", "shipId": shipId]
+      if let taskforceId, !taskforceId.isEmpty {
+        payload["taskforceId"] = taskforceId
+      } else if let commodoreId, !commodoreId.isEmpty {
+        payload["commodoreId"] = commodoreId
+      }
+      return payload
+    case .option(let proposalId, let optionId):
+      return ["op": "option", "proposalId": proposalId, "optionId": optionId]
+    }
+  }
+}
+
+enum AdmiralPlanWaitingState: Equatable, Sendable {
+  case consulting(names: [String])
+  case thinking
+  case briefing
+  case slow(consultingNames: [String])
+}
+
+enum AdmiralPlanShipDiffKind: Equatable, Sendable {
+  case dropped
+  case moved(fromWave: Int, toWave: Int)
+  case changed
+  case joined
+  case unchanged
+}
+
+struct AdmiralPlanShipDiffItem: Identifiable, Equatable, Sendable {
+  let id: String
+  let ship: AdmiralPlanShip
+  let kind: AdmiralPlanShipDiffKind
+}
+
+struct AdmiralPlanDialogSummary: Equatable, Sendable {
+  let lastUserText: String?
+  let admiralSpeech: String?
+  let isStreamingSpeech: Bool
+  let turnError: String?
+}
+
+/// Guards the irreversible operation launch confirmation against concurrent revision changes
+/// (SSE `op: "plan"` updates or `409 plan_changed`) and enforces a 500ms double-tap lock
+/// after showing the updated fleet. Never auto-retries with a newer revision.
+struct AdmiralLaunchRevisionGuard: Equatable, Sendable {
+  static let lockDurationMs: Int64 = 500
+
+  private(set) var seenRev: Int
+  private(set) var warningCode: String?
+  private(set) var lockedUntilMs: Int64?
+
+  init(seenRev: Int) {
+    self.seenRev = seenRev
+    self.warningCode = nil
+    self.lockedUntilMs = nil
+  }
+
+  /// Observes a live plan update while the confirmation sheet is open.
+  /// Returns `false` when the plan has been closed or launched elsewhere and the sheet should dismiss.
+  mutating func observePlan(_ plan: AdmiralPlan?, nowMs: Int64) -> Bool {
+    guard let plan else { return false }
+    if plan.rev != seenRev {
+      seenRev = plan.rev
+      warningCode = plan.ships.isEmpty ? "plan_empty" : "plan_changed"
+      lockedUntilMs = nowMs + Self.lockDurationMs
+    } else if plan.ships.isEmpty {
+      warningCode = "plan_empty"
+    }
+    return true
+  }
+
+  /// Handles a launch failure (`409 plan_changed`, `plan_empty`, etc.) without auto-retrying.
+  mutating func recordLaunchFailure(errorCode: String, latestPlan: AdmiralPlan?, nowMs: Int64) {
+    if let latestPlan {
+      seenRev = latestPlan.rev
+      warningCode = latestPlan.ships.isEmpty ? "plan_empty" : errorCode
+    } else {
+      warningCode = errorCode
+    }
+    lockedUntilMs = nowMs + Self.lockDurationMs
+  }
+
+  func isLocked(nowMs: Int64) -> Bool {
+    guard let lockedUntilMs else { return false }
+    return nowMs < lockedUntilMs
+  }
+
+  func canConfirmLaunch(plan: AdmiralPlan?, nowMs: Int64) -> Bool {
+    guard let plan, !plan.ships.isEmpty else { return false }
+    guard plan.rev == seenRev else { return false }
+    return !isLocked(nowMs: nowMs)
+  }
 }
 
 struct AdmiralApprovalItem: Identifiable, Equatable, Hashable, Sendable {
@@ -270,10 +461,12 @@ struct AdmiralRecallResult: Equatable, Sendable {
 struct AdmiralErrorPayload: Error, Equatable, Sendable {
   let code: String
   let retriedBy: String?
+  let rev: Int?
 
-  init(code: String, retriedBy: String? = nil) {
+  init(code: String, retriedBy: String? = nil, rev: Int? = nil) {
     self.code = code
     self.retriedBy = retriedBy
+    self.rev = rev
   }
 }
 
@@ -646,7 +839,7 @@ struct AdmiralStateView: Equatable, Sendable {
   var commodores: [AdmiralCommodoreInfo]
   var taskforces: [AdmiralTaskforceInfo]
   var command: AdmiralCommandMode
-  var planning: AdmiralPlanSummary?
+  var planning: AdmiralPlan?
   var approvals: [AdmiralApproval]
   var clearedThrough: Int
   var updatedAt: Int64
@@ -907,6 +1100,200 @@ enum AdmiralProjections {
       (wave: wave, ships: grouped[wave] ?? [])
     }
   }
+
+  /// Resolves a human-readable Commodore or TaskForce display name from current Admiral state.
+  static func resolveCrewName(
+    commodoreId: String?,
+    taskforceId: String?,
+    state: AdmiralStateView?
+  ) -> String {
+    if let tfId = taskforceId, !tfId.isEmpty {
+      if let tf = state?.taskforces.first(where: { $0.taskforceId == tfId }), !tf.name.isEmpty {
+        return tf.name
+      }
+      return tfId
+    }
+    if let cid = commodoreId, !cid.isEmpty {
+      if let c = state?.commodores.first(where: { $0.commodoreId == cid }) {
+        return c.displayName
+      }
+      if let alias = state?.delegations.first(where: { $0.commodoreId == cid })?.commodoreAlias, !alias.isEmpty {
+        return alias
+      }
+      return cid
+    }
+    return "?"
+  }
+
+  static func canDropShip(in plan: AdmiralPlan) -> Bool {
+    plan.ships.count >= 2
+  }
+
+  /// E1/E2 safety guard: never allow tapping an inline pinned Launch button while the keyboard
+  /// covers the fleet roster or while compact landscape height (`verticalSizeClass == .compact`
+  /// or `< 440pt`, including 393pt iPhone 16 landscape) obscures the roster.
+  static func canShowPinnedLaunchButton(
+    shipCount: Int,
+    isKeyboardOpen: Bool,
+    availableHeight: CGFloat,
+    isCompactVertical: Bool = false
+  ) -> Bool {
+    guard shipCount > 0, !isKeyboardOpen, !isCompactVertical else { return false }
+    if availableHeight > 0 && availableHeight < 440 { return false }
+    return true
+  }
+
+  static func canMoveShipEarlier(_ ship: AdmiralPlanShip) -> Bool {
+    ship.wave > 1
+  }
+
+  static func canMoveShipLater(_ ship: AdmiralPlanShip, in plan: AdmiralPlan) -> Bool {
+    let maxWave = plan.ships.map(\.wave).max() ?? 1
+    let sameWaveCount = plan.ships.filter { $0.wave == ship.wave }.count
+    return !(ship.wave >= maxWave && sameWaveCount <= 1)
+  }
+
+  /// Mirrors Console `admiral-stage.tsx`: keeps latest consult per Commodore in newest-first order.
+  static func latestConsultsByCommodore(_ consults: [AdmiralPlanConsult]) -> [AdmiralPlanConsult] {
+    var seen = Set<String>()
+    var out: [AdmiralPlanConsult] = []
+    for consult in consults.reversed() {
+      if seen.insert(consult.commodoreId).inserted {
+        out.append(consult)
+      }
+    }
+    return out
+  }
+
+  /// Computes proposal preview diff matching Console `previewDiff` (`admiral-stage.tsx`).
+  static func computeProposalDiff(
+    current: [AdmiralPlanShip],
+    proposed: [AdmiralPlanShip]
+  ) -> [AdmiralPlanShipDiffItem] {
+    let currentById = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+    let proposedById = Dictionary(uniqueKeysWithValues: proposed.map { ($0.id, $0) })
+    var result: [AdmiralPlanShipDiffItem] = []
+
+    for cur in current {
+      guard let next = proposedById[cur.id] else {
+        result.append(AdmiralPlanShipDiffItem(id: "drop-\(cur.id)", ship: cur, kind: .dropped))
+        continue
+      }
+      if next.wave != cur.wave {
+        result.append(AdmiralPlanShipDiffItem(id: "move-\(cur.id)", ship: next, kind: .moved(fromWave: cur.wave, toWave: next.wave)))
+      } else if next.goal != cur.goal
+        || next.commodoreId != cur.commodoreId
+        || next.taskforceId != cur.taskforceId
+        || next.items != cur.items
+        || next.fallback != cur.fallback {
+        result.append(AdmiralPlanShipDiffItem(id: "chg-\(cur.id)", ship: next, kind: .changed))
+      } else {
+        result.append(AdmiralPlanShipDiffItem(id: "keep-\(cur.id)", ship: next, kind: .unchanged))
+      }
+    }
+
+    for next in proposed where currentById[next.id] == nil {
+      result.append(AdmiralPlanShipDiffItem(id: "add-\(next.id)", ship: next, kind: .joined))
+    }
+
+    return result
+  }
+
+  /// Computes 4-stage planning waiting state matching Console `admiral-conversation.tsx`.
+  static func computePlanWaitingState(
+    plan: AdmiralPlan,
+    state: AdmiralStateView?,
+    isTurning: Bool,
+    isSending: Bool,
+    hasLiveForPlan: Bool,
+    hasError: Bool,
+    waitingSinceMs: Int64?,
+    nowMs: Int64
+  ) -> AdmiralPlanWaitingState? {
+    guard !hasError else { return nil }
+    let pendingConsults = plan.consults.filter { $0.status == .pending }
+    let slow: Bool = {
+      guard let waitingSinceMs, waitingSinceMs > 0 else { return false }
+      return nowMs - waitingSinceMs >= 60_000
+    }()
+
+    if !pendingConsults.isEmpty {
+      var seen = Set<String>()
+      let names: [String] = pendingConsults.compactMap { consult in
+        guard seen.insert(consult.commodoreId).inserted else { return nil }
+        return resolveCrewName(commodoreId: consult.commodoreId, taskforceId: nil, state: state)
+      }
+      return slow ? .slow(consultingNames: names) : .consulting(names: names)
+    }
+
+    if !hasLiveForPlan && (isTurning || isSending || waitingSinceMs != nil) {
+      if slow { return .slow(consultingNames: []) }
+      return plan.ships.isEmpty ? .thinking : .briefing
+    }
+
+    return nil
+  }
+
+  /// Extracts planning-scoped speech, last user text, and turn error from transcript + live stream.
+  static func planDialogSummary(
+    planId: String,
+    transcript: [AdmiralTranscriptEntry],
+    liveText: String,
+    livePlanId: String?,
+    liveReportDelegationIds: [String],
+    isTurning: Bool,
+    isSending: Bool,
+    waitingSinceMs: Int64?
+  ) -> AdmiralPlanDialogSummary {
+    var lastMsg: (seq: Int, text: String)?
+    var lastText: (seq: Int, text: String)?
+    var lastErr: (seq: Int, error: String?)?
+
+    for entry in transcript {
+      switch entry.kind {
+      case .message(let text, _) where entry.planId == planId:
+        lastMsg = (entry.seq, text)
+      case .text(let text, let reportIds) where entry.planId == planId && reportIds.isEmpty:
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+          lastText = (entry.seq, text)
+        }
+      case .result(let outcome, let err, let detail) where outcome == "error":
+        lastErr = (entry.seq, err ?? detail)
+      default:
+        break
+      }
+    }
+
+    let liveForPlan = !liveText.isEmpty && livePlanId == planId && liveReportDelegationIds.isEmpty
+    let admiralSpeech: String?
+    let isStreamingSpeech: Bool
+    if liveForPlan {
+      admiralSpeech = liveText
+      isStreamingSpeech = true
+    } else if let lastText,
+              lastMsg == nil || lastText.seq > (lastMsg?.seq ?? 0) || (!isTurning && !isSending && waitingSinceMs == nil) {
+      admiralSpeech = lastText.text
+      isStreamingSpeech = false
+    } else {
+      admiralSpeech = nil
+      isStreamingSpeech = false
+    }
+
+    var turnError: String? = nil
+    if !liveForPlan, !isTurning, let lastErr, let lastMsg, lastErr.seq > lastMsg.seq {
+      if lastText == nil || lastErr.seq > (lastText?.seq ?? 0) {
+        turnError = lastErr.error ?? "admiral_failed"
+      }
+    }
+
+    return AdmiralPlanDialogSummary(
+      lastUserText: lastMsg?.text,
+      admiralSpeech: admiralSpeech,
+      isStreamingSpeech: isStreamingSpeech,
+      turnError: turnError
+    )
+  }
 }
 
 // MARK: - Strict Wire Decoders
@@ -921,7 +1308,8 @@ enum AdmiralWire {
     guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let code = obj["error"] as? String, !code.isEmpty else { return nil }
     let retriedBy = obj["retriedBy"] as? String
-    return AdmiralErrorPayload(code: code, retriedBy: retriedBy)
+    let rev = intVal(obj["rev"])
+    return AdmiralErrorPayload(code: code, retriedBy: retriedBy, rev: rev)
   }
 
   static func decodeErrorCode(from data: Data) -> String? {
@@ -971,7 +1359,7 @@ enum AdmiralWire {
     let commodores = ((obj["commodores"] as? [[String: Any]]) ?? []).compactMap(decodeCommodoreInfo)
     let taskforces = ((obj["taskforces"] as? [[String: Any]]) ?? []).compactMap(decodeTaskforceInfo)
     let command = (obj["command"] as? String).flatMap(AdmiralCommandMode.init(rawValue:)) ?? .ask
-    let planning = (obj["planning"] as? [String: Any]).flatMap(decodePlanSummary)
+    let planning = (obj["planning"] as? [String: Any]).flatMap(decodePlan)
     let approvals = ((obj["approvals"] as? [[String: Any]]) ?? []).compactMap(decodeApproval)
     let clearedThrough = intVal(obj["clearedThrough"]) ?? 0
     let updatedAt = int64(obj["updatedAt"]) ?? 0
@@ -1121,17 +1509,79 @@ enum AdmiralWire {
     return AdmiralTaskHold(reason: reason, at: int64(obj["at"]) ?? 0)
   }
 
-  static func decodePlanSummary(_ obj: [String: Any]) -> AdmiralPlanSummary? {
+  static func decodePlanMove(_ obj: [String: Any]) -> AdmiralPlanMove? {
+    guard let id = obj["id"] as? String, !id.isEmpty else { return nil }
+    let by = (obj["by"] as? String).flatMap(AdmiralPlanMoveActor.init(rawValue:)) ?? .admiral
+    return AdmiralPlanMove(
+      id: id,
+      at: int64(obj["at"]) ?? 0,
+      by: by,
+      text: (obj["text"] as? String) ?? ""
+    )
+  }
+
+  static func decodePlanOption(_ obj: [String: Any]) -> AdmiralPlanOption? {
+    guard let id = obj["id"] as? String, !id.isEmpty,
+          let label = obj["label"] as? String else { return nil }
+    let detail = obj["detail"] as? String
+    let ships: [AdmiralPlanShip]? = (obj["ships"] as? [[String: Any]]).map { $0.compactMap(decodePlanShip) }
+    return AdmiralPlanOption(id: id, label: label, detail: detail, ships: ships)
+  }
+
+  static func decodePlanProposal(_ obj: [String: Any]?) -> AdmiralPlanProposal? {
+    guard let obj, let id = obj["id"] as? String, !id.isEmpty else { return nil }
+    let options = ((obj["options"] as? [[String: Any]]) ?? []).compactMap(decodePlanOption)
+    guard !options.isEmpty else { return nil }
+    return AdmiralPlanProposal(id: id, options: options)
+  }
+
+  static func decodePlanConsult(_ obj: [String: Any]) -> AdmiralPlanConsult? {
+    guard let id = obj["id"] as? String, !id.isEmpty,
+          let commodoreId = obj["commodoreId"] as? String, !commodoreId.isEmpty else { return nil }
+    let status = (obj["status"] as? String).flatMap(AdmiralPlanConsultStatus.init(rawValue:)) ?? .pending
+    return AdmiralPlanConsult(
+      id: id,
+      commodoreId: commodoreId,
+      question: (obj["question"] as? String) ?? "",
+      status: status,
+      at: int64(obj["at"]) ?? 0,
+      approach: obj["approach"] as? String,
+      fallback: obj["fallback"] as? String,
+      check: obj["check"] as? String
+    )
+  }
+
+  static func decodePlan(_ obj: [String: Any]) -> AdmiralPlan? {
     guard let id = obj["id"] as? String, !id.isEmpty else { return nil }
     let ships = ((obj["ships"] as? [[String: Any]]) ?? []).compactMap(decodePlanShip)
-    return AdmiralPlanSummary(
+    let aside = ((obj["aside"] as? [[String: Any]]) ?? []).compactMap(decodePlanShip)
+    let moves = ((obj["moves"] as? [[String: Any]]) ?? []).compactMap(decodePlanMove)
+    let proposal = decodePlanProposal(obj["proposal"] as? [String: Any])
+    let consults = ((obj["consults"] as? [[String: Any]]) ?? []).compactMap(decodePlanConsult)
+    return AdmiralPlan(
       id: id,
       rev: intVal(obj["rev"]) ?? 0,
       name: (obj["name"] as? String) ?? "",
       aim: (obj["aim"] as? String) ?? "",
+      due: obj["due"] as? String,
+      win: obj["win"] as? String,
       ships: ships,
+      aside: aside,
+      moves: moves,
+      proposal: proposal,
+      consults: consults,
+      createdAt: int64(obj["createdAt"]) ?? 0,
       updatedAt: int64(obj["updatedAt"]) ?? 0
     )
+  }
+
+  static func decodePlanLaunchResponse(from data: Data) throws -> (taskId: String, state: AdmiralStateView?) {
+    guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let taskId = obj["taskId"] as? String, !taskId.isEmpty else {
+      throw AdmiralWireError.invalidPayload
+    }
+    let state = (obj["state"] as? [String: Any]).map(decodeStateViewObject)
+    return (taskId, state)
   }
 
   static func decodeApproval(_ obj: [String: Any]) -> AdmiralApproval? {

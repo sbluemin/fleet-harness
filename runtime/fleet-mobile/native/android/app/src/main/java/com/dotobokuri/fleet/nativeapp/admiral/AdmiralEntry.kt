@@ -39,10 +39,11 @@ internal class AdmiralNavigation(
   val objective: (String, String) -> Unit,
   val looks: Map<String, AvatarLook> = emptyMap(),
   val crew: List<CommodoreItem> = emptyList(),
+  val createCommodore: (() -> Unit)? = null,
 ) {
   /** The same destinations, closing the sheet they were opened from first. */
   fun leaving(close: () -> Unit) = AdmiralNavigation(store, open,
-    { close(); commodore(it) }, { close(); taskforce(it) }, { owner, id -> close(); objective(owner, id) }, looks, crew)
+    { close(); commodore(it) }, { close(); taskforce(it) }, { owner, id -> close(); objective(owner, id) }, looks, crew, createCommodore)
 
   /** Opens a delegation target, which the ledger names `taskforce:<uuid>` for a room. */
   fun target(id: String) = if (id.startsWith(TASKFORCE)) taskforce(id.removePrefix(TASKFORCE)) else commodore(id)
