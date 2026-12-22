@@ -26,7 +26,7 @@ The planner compares commits and can select the full workspace. A skills-only `d
 
 A new worktree may still track `origin/canary`. Use `git push -u origin HEAD:<topic>` and compare the remote tip. Create with `gh pr create --repo sbluemin/fleet-harness --base canary --head <topic> --title <title> --body-file <file>` (add `--draft` for a draft). Keep the title within 70 characters. Derive Summary and Test Plan from the final diff, not the initial plan.
 
-Adding screenshots in a later body edit reran PR Impact on the same commit (`pr-impact.yml` includes `edited`). Include `--attach ./before.png --attach ./after.png` in the original `gh pr create` command. After a follow-up push, reconcile the body with the new head and group any necessary corrections into one edit.
+After a follow-up push, reconcile the PR body with the new head. Title and body edits alone do not rerun `PR Impact / Verify`.
 
 For instructions, fetch canary and inspect `git diff --word-diff origin/canary...HEAD` alongside the surrounding rules. A surviving paragraph under a narrower heading can silently lose callers. Check links into moved sections too. Note the compared revisions, intentional changes and where the important cases are covered.
 
