@@ -412,6 +412,49 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
   });
 
+  it("never starts planning on a server the person moved to while the first one was still answering", async () => {
+    const commands: string[] = [];
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    const server = (id: "home" | "lab") => createFakeServerConnection({
+      id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/command") commands.push(id);
+        if (path === "/api/v1/admiral/state" || path === "/api/v1/admiral/command") {
+          if (id === "lab") await slow;
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
+            tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+            command: id === "home" && path === "/api/v1/admiral/state" ? "full" : "ask",
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const home = server("home");
+    const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
+    act(() => {
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: { open: true, connectionId: "lab", openMode: "plan" }, onClose: vi.fn(), onOpenMainWindow: vi.fn(),
+      });
+    });
+    await flushUi();
+    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    const checked = (mode: string) => root.querySelector(`[data-testid="admiral-mode-${mode}"]`)?.getAttribute("aria-checked");
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(checked("full")).toBe("true");
+    });
+    release();
+    await flushUi();
+    expect(checked("full")).toBe("true");
+    expect(checked("plan")).toBe("false");
+    expect(commands).toEqual([]);
+  });
+
   it("neither loses nor repeats what was typed when the server changes, even while it is being sent", async () => {
     const revoked: string[] = [];
     let previews = 0;

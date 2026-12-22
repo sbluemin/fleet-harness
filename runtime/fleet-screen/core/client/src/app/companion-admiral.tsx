@@ -220,10 +220,15 @@ function CompanionAdmiralStageContent({
   const planned = useRef(0);
   const ready = enabled && snap.installed;
   useEffect(() => {
-    if (!ready || !planNonce || planNonce === planned.current) return;
-    planned.current = planNonce;
-    // 닫혀 있던 동안 입안이 생겼거나 끝났을 수 있어 새로 읽은 뒤에 고른다.
-    void loadAdmiralState(language).then(() => enterAdmiralPlanning());
+    if (!ready || !planNonce || planNonce === planned.current) return undefined;
+    let cancelled = false;
+    // 닫혀 있던 동안 입안이 생겼거나 끝났을 수 있어 새로 읽은 뒤에 고른다. 그사이 서버를 바꿨으면 고르지 않는다.
+    void loadAdmiralState(language).then(() => {
+      if (cancelled) return;
+      planned.current = planNonce;
+      void enterAdmiralPlanning();
+    });
+    return () => { cancelled = true; };
   }, [language, planNonce, ready]);
 
   useEffect(() => {
