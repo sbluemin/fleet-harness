@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 
 // ── Detail Screen ───────────────────────────────────────────────────────────
 
@@ -467,7 +468,19 @@ internal fun ObjectiveDetailScreen(
       }
       is ObjectiveDetailResolution.Found -> {
         val objective = resolution.objective
-        val hasBrief = objective.note.isNotBlank() || objective.followupOrigin != null
+        val canAttach = canMutate && !objective.isDone
+        val hasBrief = objective.hasBrief || canAttach
+        val imageActions = if (canAttach) key(sessionKey, objective.id) {
+          rememberBriefImageActions(
+            objective, session, boardController, strings, isMutating,
+            submit = { block -> submit(block) },
+            onClearError = { onSubmission?.invoke(ReviewSubmission.IDLE) },
+          )
+        } else null
+        val retroSources = remember(objective.retrospectiveRefs) {
+          objective.retrospectiveRefs.groupBy { it.sourceObjectiveId }
+        }
+        var retroRefsOpen by rememberDetailFold(sessionKey, objective, DetailSection.RETRO_REFS)
         val hasFollowups = objective.followups.isNotEmpty() || objective.followupBatchItems.isNotEmpty()
         val editableRoster = canMutate && !objective.isDone
         val missionStates = remember(objective, sessions) { objective.missionStates(sessions) }
@@ -492,8 +505,9 @@ internal fun ObjectiveDetailScreen(
           val preceding = listOf(
             showFeedback, hasHold, hasProposals, canMutate, hasBrief, objective.criteria.isNotEmpty(),
           ).count { it }
+          val retroCount = if (retroSources.isEmpty()) 0 else 1 + if (retroRefsOpen) retroSources.size else 0
           // Hero, roster and missions header are always present for a focused mission.
-          listState.scrollToItem(3 + preceding + focused)
+          listState.scrollToItem(3 + preceding + retroCount + focused)
         }
 
         PullToRefreshBox(
@@ -613,14 +627,36 @@ internal fun ObjectiveDetailScreen(
             if (hasBrief) {
               item(key = "overview") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                  DetailFoldHeader(strings.sectionOverview, strings, briefOpen) { briefOpen = !briefOpen }
+                  val imageCount = objective.attachments.size
+                  DetailFoldHeader(
+                    strings.sectionOverview, strings, briefOpen,
+                    if (imageCount == 0) null else if (strings.isKorean) "이미지 ${imageCount}장" else "$imageCount images",
+                  ) { briefOpen = !briefOpen }
                   if (briefOpen) {
                     objective.followupOrigin?.let { FollowupOriginBanner(it, strings, openRelated) }
-                    if (objective.note.isNotBlank()) Text(
-                      text = objective.note.trim(),
+                    if (objective.note.isNotBlank()) MarkdownBody(
+                      text = objective.note,
                       style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurface,
                     )
+                    BriefImageStrip(objective, fileTransport, strings, imageActions) {
+                      activeViewerTarget = ObjectiveViewerTarget.BriefImage(it)
+                    }
                   }
+                }
+              }
+            }
+
+            if (retroSources.isNotEmpty()) {
+              item(key = "retro_refs") {
+                DetailFoldHeader(
+                  if (strings.isKorean) "반영된 지난 아쉬움" else "Applied lessons",
+                  strings, retroRefsOpen, objective.retrospectiveRefs.size.toString(),
+                ) { retroRefsOpen = !retroRefsOpen }
+              }
+              if (retroRefsOpen) retroSources.forEach { (source, refs) ->
+                item(key = "retro_source:$source") {
+                  AppliedRetroSource(objective.selectionKey, refs, fileTransport, strings, sharedReloadTick, openRelated)
                 }
               }
             }
@@ -700,6 +736,7 @@ internal fun ObjectiveDetailScreen(
               item(key = "results_section") {
                 DetailResultsSection(
                   results = objective.results,
+                  missions = numbered,
                   strings = strings,
                   onOpenResult = { entry ->
                     activeViewerTarget = ObjectiveViewerTarget.Result(entry)
@@ -840,10 +877,18 @@ internal fun ObjectiveDetailScreen(
     )
   }
 
-  if (foundObjective != null && activeViewerTarget != null) {
+  val viewer = activeViewerTarget
+  if (foundObjective != null && viewer != null) {
     ObjectiveFileViewerDialog(
       objectiveId = foundObjective.id,
-      target = activeViewerTarget!!,
+      target = viewer,
+      targets = when (viewer) {
+        is ObjectiveViewerTarget.BriefImage -> foundObjective.attachments.map { ObjectiveViewerTarget.BriefImage(it) }
+        is ObjectiveViewerTarget.Result -> foundObjective.results.map { ObjectiveViewerTarget.Result(it) }
+        is ObjectiveViewerTarget.SharedFile -> ObjectiveFilesContract.groupSharedFolderEntries(
+          (sharedFolderState as? SharedFolderUiState.Loaded)?.list?.entries.orEmpty(),
+        ).flatMap { group -> group.entries.map { ObjectiveViewerTarget.SharedFile(it) } }
+      },
       transport = fileTransport,
       strings = strings,
       onDismiss = { activeViewerTarget = null },
@@ -1067,14 +1112,16 @@ internal fun ObjectiveDetailScreen(
         initialTitle = foundObjective.title,
         initialNote = foundObjective.note,
         initialToday = foundObjective.today,
+        initialDueDate = foundObjective.dueDate,
         busy = busy,
         strings = strings,
         onDismiss = dismissInput,
-        onSave = { title, note, today ->
+        onSave = { title, note, today, date ->
           submit {
             boardController.patchObjective(
               session, foundObjective.selectionKey, title = title, note = note,
               today = today.takeIf { it != foundObjective.today },
+              dueDate = DueDateChange(date).takeIf { date != foundObjective.dueDate },
             )
           }
           activeInputDialog = null
@@ -1430,6 +1477,7 @@ private fun DetailDecisionsSection(
 @Composable
 private fun DetailResultsSection(
   results: List<ObjectiveResultItem>,
+  missions: Map<String, IndexedValue<ObjectiveMissionItem>>,
   strings: ObjectivesStrings,
   onOpenResult: (ObjectiveResultItem) -> Unit,
 ) {
@@ -1507,6 +1555,20 @@ private fun DetailResultsSection(
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onBackground,
           )
+          entry.sourceMissionId?.let { missions[it] }?.let { source ->
+            Text(
+              "#${source.index + 1} ${source.value.displayTitle}",
+              style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+            )
+          }
+          if (entry is ObjectiveResultItem.PullRequest) {
+            entry.observationLines(strings).forEach { line ->
+              Text(
+                line, style = MaterialTheme.typography.bodySmall,
+                color = if (entry.observationError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
           if (subtitle.isNotBlank()) {
             Text(
               text = subtitle,
@@ -1532,12 +1594,17 @@ private fun DetailResultsSection(
 @Composable
 private fun DetailRetroSection(handoff: ObjectiveHandoffItem, strings: ObjectivesStrings) {
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    SectionHeader(
-      title = strings.sectionRetrospective,
-      trailing = if (handoff.byCommander) strings.retroByCommander else strings.retroByReviewer,
-    )
-    if (handoff.wentWell.isEmpty() && handoff.fellShort.isEmpty()) {
-      Text(strings.retroEmpty, style = MaterialTheme.typography.bodySmall)
+    SectionHeader(title = strings.sectionRetrospective, trailing = null)
+    if (!handoff.byCommander || (handoff.wentWell.isEmpty() && handoff.fellShort.isEmpty())) {
+      val ko = strings.isKorean
+      val name = handoff.by.label(ko)
+      val caption = when {
+        handoff.by.kind == "human" -> if (ko) "직접 검토로 넘김 · 회고 없음" else "Sent to review by hand · no retrospective"
+        ko -> "$name 인계 · 회고 없음"
+        else -> "$name sent it to review · no retrospective"
+      }
+      Text(caption, style = MaterialTheme.typography.bodySmall)
+      return@Column
     }
     if (handoff.wentWell.isNotEmpty()) RetroPairBlock(strings.retroWentWell, handoff.wentWell)
     if (handoff.fellShort.isNotEmpty()) RetroPairBlock(strings.retroFellShort, handoff.fellShort)
@@ -1558,13 +1625,13 @@ private fun RetroPairBlock(
     pairs.forEach { pair ->
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-          text = pair.point,
+          text = objectiveLinks(pair.point),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurface,
         )
         if (pair.aside.isNotBlank()) {
           Text(
-            text = pair.aside,
+            text = objectiveLinks(pair.aside),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -1814,24 +1881,26 @@ private fun ObjectiveEditDialog(
   initialTitle: String,
   initialNote: String,
   initialToday: Boolean,
+  initialDueDate: String?,
   busy: Boolean,
   strings: ObjectivesStrings,
   onDismiss: () -> Unit,
-  onSave: suspend (title: String, note: String, today: Boolean) -> Unit,
+  onSave: suspend (title: String, note: String, today: Boolean, date: String?) -> Unit,
 ) {
-  var title by remember { mutableStateOf(initialTitle) }
-  var note by remember { mutableStateOf(initialNote) }
-  var today by remember { mutableStateOf(initialToday) }
+  var title by rememberSaveable { mutableStateOf(initialTitle) }
+  var note by rememberSaveable { mutableStateOf(initialNote) }
+  var today by rememberSaveable { mutableStateOf(initialToday) }
+  var dueDate by rememberSaveable { mutableStateOf(initialDueDate) }
   var submitting by remember { mutableStateOf(false) }
   var errorText by remember { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
-  val canSave = !submitting && title.trim().isNotEmpty() && (!busy || today == initialToday)
+  val canSave = !submitting && title.trim().isNotEmpty() && (!busy || (today == initialToday && dueDate == initialDueDate))
 
   AlertDialog(
     onDismissRequest = { if (!submitting) onDismiss() },
     title = { Text(strings.editObjectiveTitle) },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
           value = title,
           onValueChange = {
@@ -1852,6 +1921,14 @@ private fun ObjectiveEditDialog(
           enabled = !submitting,
           modifier = Modifier.fillMaxWidth(),
         )
+        DueDateField(dueDate, strings, !submitting && !busy) { dueDate = it }
+        if (busy) {
+          Text(
+            if (strings.isKorean) "실행 중에는 마감일과 오늘 설정을 바꿀 수 없습니다."
+            else "Due date and Today are locked during a turn.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -1881,7 +1958,7 @@ private fun ObjectiveEditDialog(
           errorText = null
           scope.launch {
             try {
-              onSave(title, note, today)
+              onSave(title, note, today, dueDate)
             } catch (e: CancellationException) {
               throw e
             } catch (e: Throwable) {

@@ -16,6 +16,15 @@ sealed interface AttachmentEndpoint {
   val method: String
   val pathAndQuery: String
 
+  data class ObjectiveUpload(val objectiveId: String, val name: String) : AttachmentEndpoint {
+    init {
+      require(objectiveId.isNotBlank() && objectiveId.length <= 128 && name.isNotBlank())
+    }
+    override val method = "POST"
+    override val pathAndQuery = "/api/v1/objectives/attachment/add?objectiveId=${AttachmentWire.encodeQuery(objectiveId)}" +
+      "&name=${AttachmentWire.encodeQuery(name)}"
+  }
+
   data object Upload : AttachmentEndpoint {
     override val method: String = "POST"
     override val pathAndQuery: String = "/api/v1/agent/attachments"

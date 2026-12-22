@@ -28,7 +28,7 @@ internal fun objectiveLinks(text: String): AnnotatedString {
   }
 }
 
-private fun ObjectiveActor.label(ko: Boolean) = when (kind) {
+internal fun ObjectiveActor.label(ko: Boolean) = when (kind) {
   "commander" -> if (ko) "지휘관" else "Commander"
   "commodore" -> if (ko) "사령관" else "Commodore"
   "objectiveRecord" -> title ?: if (ko) "다른 세션" else "Another session"

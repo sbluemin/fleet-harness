@@ -5,6 +5,8 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleTransport
+import com.dotobokuri.fleet.nativeapp.connections.RequestLifetime
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreRunPhase
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreStreamEvent
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
@@ -1053,6 +1055,90 @@ class ObjectivesBrowserTest {
     assertFalse(restored.stale(listOf(second, candidate)))
     assertTrue(restored.stale(listOf(second, candidate.copy(rev = 5))))
     assertTrue(restored.toggle(second).adoptBatch != restored.adoptBatch)
+  }
+
+  @Test
+  fun retryAfterPartialCreationReusesIdAndSkipsConfirmedSteps() = runBlocking {
+    val calls = mutableListOf<ConsoleRoute>()
+    val transport = object : ConsoleTransport by FleetRemoteClient() {
+      override fun post(
+        target: SavedConsole,
+        cookies: Map<String, String>,
+        route: ConsoleRoute,
+        body: ByteArray,
+        clientSendId: java.util.UUID?,
+        request: RequestLifetime,
+      ): ConsoleJSONResponse {
+        calls.add(route)
+        val json = JSONObject(body.decodeToString())
+        if (route == ConsoleRoute.OBJECTIVE_CREATE) {
+          return ConsoleJSONResponse(200, """{"objectiveRecord":{"id":"created"}}""".encodeToByteArray())
+        }
+        assertEquals("created", json.getString("objectiveId"))
+        if (route == ConsoleRoute.OBJECTIVE_PATCH) {
+          assertEquals("2027-01-03", json.getJSONObject("patch").getString("dueDate"))
+        }
+        if (calls.count { it == route } == 1) return ConsoleJSONResponse(503, byteArrayOf())
+        return ConsoleJSONResponse(200, "{}".encodeToByteArray())
+      }
+    }
+    val session = ConsoleSessionHandle(
+      "console-1", "acc-1", "sess-1", ConsoleEntry.ACCESS_FULL, SavedConsole("", "", 0, "Test", ""),
+      transport, emptyMap(), onUnauthorized = {},
+    )
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val board = ObjectivesBoardController(scope)
+    try {
+      board.bindForTest(FakeSessionBinding(), listOf("c1"), "ko", ObjectivesBoardFetcher { _, _ -> stateResponse() })
+      var progress: CreationProgress? = null
+      val draft = ObjectiveCreation("c1", "t1", "New", "Brief", "2027-01-03", ObjectiveStartMode.PLAN)
+      suspend fun attempt() = board.createObjective(session, draft, progress) { progress = it }
+      assertTrue(runCatching { attempt() }.exceptionOrNull() is ObjectiveActionException)
+      assertEquals("created", progress?.id)
+      assertTrue(runCatching { attempt() }.exceptionOrNull() is ObjectiveActionException)
+      assertEquals("2027-01-03", progress?.dueDate)
+      attempt()
+      assertEquals(listOf(
+        ConsoleRoute.OBJECTIVE_CREATE, ConsoleRoute.OBJECTIVE_PATCH, ConsoleRoute.OBJECTIVE_PATCH,
+        ConsoleRoute.OBJECTIVE_PLAN_REQUEST, ConsoleRoute.OBJECTIVE_PLAN_REQUEST,
+      ), calls)
+      val cleared = JSONObject(ObjectivesResponseParser.buildPatchBody(
+        "created", "ko", today = false, dueDate = DueDateChange(null),
+      ).decodeToString()).getJSONObject("patch")
+      assertTrue(cleared.has("dueDate") && cleared.isNull("dueDate"))
+      assertFalse(cleared.getBoolean("today"))
+      val textOnly = JSONObject(ObjectivesResponseParser.buildPatchBody("created", "ko", note = "updated").decodeToString())
+      assertFalse(textOnly.getJSONObject("patch").has("dueDate"))
+    } finally {
+      board.clear()
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun archivedRowsAndHistoricalRetrospectivesStayBoundToOwnerAndHandoff() {
+    val archived = objectiveJson("source", archived = true, doneAt = 99L)
+      .put("attachments", JSONArray("""[{"id":"img1","n":7,"type":"image/png","name":"seven.png"}]"""))
+      .put("extensions", JSONArray("""
+        [{"previousHandoff":{"by":"commander","at":10,"retrospective":{"fellShort":[{"point":"Earlier","ifOnly":"Fix"}]}}}]
+      """.trimIndent()))
+      .put("actions", JSONArray("""
+        [{"kind":"hand-off","handoff":{"by":"commander","at":20,"retrospective":{"fellShort":[{"point":"Later"}]}}}]
+      """.trimIndent()))
+    val rows = ObjectivesResponseParser.parseFinished(
+      stateResponse(archived, archived, objectiveJson("foreign", commodoreId = "c2", archived = true, doneAt = 1L),
+        objectiveJson("active", doneAt = 1L), objectiveJson("unfinished", archived = true)).body, "c1",
+    )
+    assertEquals("source", rows.single().id)
+    assertEquals(7, rows.single().attachments.single().number)
+    val target = ObjectiveSelectionKey("c1", "child")
+    val refs = listOf(RetrospectiveRef("source", 10, 0), RetrospectiveRef("source", 10, 1), RetrospectiveRef("source", 20, 0))
+    val source = resolveRetroSource(target, refs, archived) as RetroSource.Found
+    assertTrue(source.archived)
+    assertEquals(listOf("Earlier", "Later"), source.pairs.map { it.point })
+    assertEquals(1, source.missing)
+    assertEquals(RetroSource.Missing, resolveRetroSource(target.copy(commodoreId = "c2"), refs, archived))
+    assertEquals(RetroSource.Missing, resolveRetroSource(target.copy(objectiveId = "source"), refs, archived))
   }
 
   @Test

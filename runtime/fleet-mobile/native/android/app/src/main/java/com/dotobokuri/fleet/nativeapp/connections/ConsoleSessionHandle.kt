@@ -63,6 +63,8 @@ enum class ConsoleRoute(internal val path: String) {
   TASK_FORCE_POST("/api/v1/taskforce/post"),
   EVENTS_TICKET("/api/v1/events/ticket"),
   OBJECTIVES_STATE("/api/v1/objectives/state"),
+  OBJECTIVES_FINISHED("/api/v1/objectives/finished"),
+  OBJECTIVE_ATTACHMENT_REMOVE("/api/v1/objectives/attachment/remove"),
   COMMANDER_STOP("/api/v1/objectives/commander/stop"),
   APPROVALS_LIST("/api/v1/approvals/list"),
   APPROVALS_ANSWER("/api/v1/approvals/answer"),
@@ -365,6 +367,11 @@ class ConsoleSessionHandle internal constructor(
     } finally {
       unregister()
     }
+  }
+
+  internal suspend fun uploadObjectiveImage(objectiveId: String, name: String, bytes: ByteArray): ConsoleJSONResponse {
+    val format = requireNotNull(AttachmentWire.sniffImageFormat(bytes))
+    return attachmentRequest(AttachmentEndpoint.ObjectiveUpload(objectiveId, name), body = bytes, contentType = format.mimeType)
   }
 
   override suspend fun uploadAttachment(bytes: ByteArray, mimeType: String): String {

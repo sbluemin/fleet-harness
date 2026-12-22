@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -229,6 +230,7 @@ internal fun ObjectivesBrowserScreen(
   var selectedDetailObjectiveId by rememberSaveable(session.sessionKey, initialSelection?.objectiveId) {
     mutableStateOf(initialSelection?.objectiveId?.trim()?.takeIf(String::isNotEmpty))
   }
+  var fromArchive by rememberSaveable(session.sessionKey) { mutableStateOf(false) }
   var lastFocusedCommodoreId by rememberSaveable(session.sessionKey) { mutableStateOf<String?>(null) }
   var lastFocusedObjectiveId by rememberSaveable(session.sessionKey) { mutableStateOf<String?>(null) }
   var pendingFocusRestore by rememberSaveable(session.sessionKey) { mutableStateOf(false) }
@@ -271,6 +273,15 @@ internal fun ObjectivesBrowserScreen(
   }
 
   BackHandler(onBack = handleBack)
+
+  var startNotice by remember(session.sessionKey) { mutableStateOf<String?>(null) }
+  startNotice?.let { notice ->
+    AlertDialog(
+      onDismissRequest = { startNotice = null },
+      text = { Text(notice) },
+      confirmButton = { TextButton(onClick = { startNotice = null }) { Text(strings.fileViewerCloseAria) } },
+    )
+  }
 
   val review = cursor
   if (review != null && loaded && !directDetailMode) {
@@ -320,7 +331,13 @@ internal fun ObjectivesBrowserScreen(
       } else {
         null
       }
+      val loadFinished = loaded && !inbox && activeColumn == ObjectiveBoardColumn.DONE &&
+        !filters.onlyDue && !filters.onlyOverdue
+      val finished = rememberFinished(
+        session, if (loadFinished) filters.owners.intersect(commodoreNames.keys) else emptySet(), strings.languageCode, reload,
+      )
       AllObjectivesListScreen(
+        finished = finished,
         boardState = boardState,
         commodores = commodores,
         commodoreNames = commodoreNames,
@@ -342,7 +359,7 @@ internal fun ObjectivesBrowserScreen(
         onFocusRestored = { pendingFocusRestore = false },
         onFilters = {
           filters = it
-          userPickedColumn = false
+          userPickedColumn = activeColumn == ObjectiveBoardColumn.DONE && it.owners.isNotEmpty() && !it.onlyDue && !it.onlyOverdue
           listStates.values.forEach { list -> list.requestScrollToItem(0) }
           inboxState.requestScrollToItem(0)
         },
@@ -353,7 +370,9 @@ internal fun ObjectivesBrowserScreen(
         onBack = handleBack,
         onRefresh = refresh,
         onRetry = controller::retry,
-        onSelectObjective = { key ->
+        onSelectObjective = { objective ->
+          val key = objective.selectionKey
+          fromArchive = objective.archived
           lastFocusedCommodoreId = key.commodoreId
           lastFocusedObjectiveId = key.objectiveId
           selectedDetailCommodoreId = key.commodoreId
@@ -362,16 +381,21 @@ internal fun ObjectivesBrowserScreen(
         onArchiveRecord = onArchiveRecord?.takeIf { controller.canWrite(session) },
         canCreate = controller.canWrite(session),
         isMutating = isMutating,
-        onCreateObjective = { commodoreId, theaterId, title, note, createdId ->
-          controller.createObjective(
-            session = session,
-            commodoreId = commodoreId,
-            theaterId = theaterId,
-            existingObjectiveId = createdId,
-            title = title,
-            note = note,
-          )
-          activeColumnName = ObjectiveBoardColumn.FRESH.name
+        onCreateObjective = { draft, saved, onProgress ->
+          var createdObjectiveId = saved?.id
+          val failed = controller.createObjective(session, draft, saved) {
+            createdObjectiveId = it.id
+            onProgress(it)
+          }
+          val column = if (draft.mode == ObjectiveStartMode.REGISTER) ObjectiveBoardColumn.FRESH else ObjectiveBoardColumn.ACTIVE
+          activeColumnName = column.name
+          inbox = false
+          if (failed.isNotEmpty()) {
+            startNotice = strings.startFailedMembersNotice(failed)
+            fromArchive = false
+            selectedDetailCommodoreId = draft.commodoreId
+            selectedDetailObjectiveId = createdObjectiveId
+          }
           userPickedColumn = true
         },
       )
@@ -389,7 +413,8 @@ internal fun ObjectivesBrowserScreen(
       // An archived tap response outranks a stale active board row. It never grants write access.
       val verified = initialObjective?.takeIf { it.selectionKey == selection }
       val preferVerified = verified != null && (verified.archived || resolution !is ObjectiveDetailResolution.Found)
-      val needsDirectFallback = directDetailMode && resolution !is ObjectiveDetailResolution.Blocked &&
+      val archivedTap = fromArchive && !directDetailMode
+      val needsDirectFallback = (directDetailMode || archivedTap) && resolution !is ObjectiveDetailResolution.Blocked &&
         (resolution == ObjectiveDetailResolution.Missing || preferVerified) &&
         owner != null &&
         session.isValid &&
@@ -443,7 +468,7 @@ internal fun ObjectivesBrowserScreen(
       } else {
         resolution
       }
-      val isFallbackReadOnly = needsDirectFallback &&
+      val isFallbackReadOnly = archivedTap || needsDirectFallback &&
         (directFallback is DirectObjectiveFallbackResult.Archived || directFallback is DirectObjectiveFallbackResult.Unarchived)
       // Every objective, from Home, sessions, search or attention, opens here: the objective details.
       ObjectiveDetailScreen(
@@ -502,6 +527,7 @@ private fun AnimatedContentTransitionScope<ObjectiveSelectionKey?>.objectivesTra
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AllObjectivesListScreen(
+  finished: FinishedRows,
   boardState: ObjectivesBoardUiState,
   commodores: List<CommodoreItem>,
   commodoreNames: Map<String, String>,
@@ -526,11 +552,11 @@ private fun AllObjectivesListScreen(
   onBack: () -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
-  onSelectObjective: (ObjectiveSelectionKey) -> Unit,
+  onSelectObjective: (ObjectiveItem) -> Unit,
   onArchiveRecord: ((ObjectiveItem) -> Unit)? = null,
   canCreate: Boolean = false,
   isMutating: Boolean = false,
-  onCreateObjective: (suspend (commodoreId: String, theaterId: String, title: String, note: String, createdId: String?) -> Unit)? = null,
+  onCreateObjective: CreateObjective? = null,
 ) {
   val isRefreshing = when (boardState) {
     is ObjectivesBoardUiState.Content -> boardState.isRefreshing
@@ -540,7 +566,15 @@ private fun AllObjectivesListScreen(
   val canRefresh = boardState is ObjectivesBoardUiState.Content || boardState is ObjectivesBoardUiState.Empty
   val commodoresById = remember(commodores) { commodores.associateBy { it.id } }
   val creatableCommodores = remember(commodores) { commodores.filter { it.theaters.isNotEmpty() } }
-  var showCreateDialog by remember { mutableStateOf(false) }
+  var archivedOpen by rememberSaveable(boardState.sessionKey, filters.owners) { mutableStateOf(false) }
+  val archived = remember(finished.items, filters, boardState, commodoreNames) {
+    val activeIds = (boardState as? ObjectivesBoardUiState.Content)?.aggregate?.allObjectives.orEmpty().mapTo(mutableSetOf()) { it.id }
+    finished.items.filter { item ->
+      item.id !in activeIds && filters.includes(item.commodoreId) && (!filters.onlyAttention || item.hasLivePersonHold) &&
+        "${item.title} ${item.note.trim()} ${commodoreNames[item.commodoreId].orEmpty()}".lowercase().contains(filters.search.lowercase())
+    }
+  }
+  var showCreateDialog by rememberSaveable(boardState.sessionKey) { mutableStateOf(false) }
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -802,7 +836,7 @@ private fun AllObjectivesListScreen(
                   }
                 }
 
-                if (columnItems.isEmpty()) {
+                if (columnItems.isEmpty() && (column != ObjectiveBoardColumn.DONE || (archived.isEmpty() && !finished.loading))) {
                   item(key = "__tab_empty__") {
                     Box(
                       modifier = Modifier
@@ -836,18 +870,42 @@ private fun AllObjectivesListScreen(
                     }
                     ObjectiveFlatRow(
                       search = filters.search,
+                      today = today,
                       objective = objective,
                       commodore = commodoresById[objective.commodoreId],
                       commodoreName = commodoreNames[objective.commodoreId] ?: strings.blockedCommodoreDeletedTitle,
                       theaterName = theaterNames[objective.theaterId],
                       avatarLooks = avatarLooks,
                       strings = strings,
-                      onClick = { onSelectObjective(objective.selectionKey) },
+                      onClick = { onSelectObjective(objective) },
                       onArchiveRecord = if (onArchiveRecord != null && !objective.archived && objective.hasSession) {
                         { onArchiveRecord(objective) }
                       } else null,
                       modifier = Modifier.focusRequester(rowFocusRequester),
                     )
+                  }
+                }
+                if (column == ObjectiveBoardColumn.DONE) {
+                  if (finished.loading) item { Text(strings.loading, Modifier.padding(12.dp)) }
+                  if (finished.failures > 0) item {
+                    InlineErrorBanner(strings.partialFailureBanner(finished.failures), strings.retry, onRefresh)
+                  }
+                  if (archived.isNotEmpty()) {
+                    item(key = "finished_header") {
+                      DetailFoldHeader(
+                        if (strings.isKorean) "보관된 완료 목표" else "Archived completions",
+                        strings, archivedOpen, archived.size.toString(),
+                      ) { archivedOpen = !archivedOpen }
+                    }
+                    if (archivedOpen) items(archived, key = { "archived:${it.id}" }) { objective ->
+                      ObjectiveFlatRow(
+                        search = filters.search, today = today, objective = objective,
+                        commodore = commodoresById[objective.commodoreId],
+                        commodoreName = commodoreNames[objective.commodoreId].orEmpty(),
+                        theaterName = theaterNames[objective.theaterId],
+                        avatarLooks = avatarLooks, strings = strings, onClick = { onSelectObjective(objective) },
+                      )
+                    }
                   }
                 }
               }
@@ -863,8 +921,8 @@ private fun AllObjectivesListScreen(
       initialCommodoreId = filters.owners.singleOrNull(),
       strings = strings,
       onDismiss = { showCreateDialog = false },
-      onSubmit = { commodoreId, theaterId, title, note, createdId ->
-        onCreateObjective(commodoreId, theaterId, title, note, createdId)
+      onSubmit = { draft, saved, onProgress ->
+        onCreateObjective(draft, saved, onProgress)
         showCreateDialog = false
       },
     )
@@ -874,6 +932,7 @@ private fun AllObjectivesListScreen(
 @Composable
 private fun ObjectiveFlatRow(
   search: String,
+  today: String,
   objective: ObjectiveItem,
   commodore: CommodoreItem?,
   commodoreName: String,
@@ -903,7 +962,7 @@ private fun ObjectiveFlatRow(
     ObjectiveBoardColumn.DONE -> tokens.positive
     ObjectiveBoardColumn.FRESH -> tokens.textTertiary
   }
-  val reviewKind = if (objective.boardColumn == ObjectiveBoardColumn.REVIEW) objective.primaryReviewKind else null
+  val reviewKind = if (objective.hasLivePersonHold) objective.primaryReviewKind else null
   val reviewKindLabel = when (reviewKind) {
     "followup" -> if (strings.isKorean) "후속 선택" else "Pick follow-up"
     "criteria" -> if (strings.isKorean) "기준 승인" else "Approve criteria"
@@ -986,6 +1045,45 @@ private fun ObjectiveFlatRow(
         )
       }
 
+      val ko = strings.isKorean
+      val badges = buildList {
+        if (!objective.isDone && objective.hasBrief) add(if (ko) "브리핑" else "Brief")
+        if (objective.showRetroCount) {
+          val count = objective.retrospectiveRefs.size
+          add(if (ko) "지난 아쉬움 $count" else "Past lessons $count")
+        }
+        if (objective.archived) add(if (ko) "보관됨" else "Archived")
+      }
+      val date = objective.dueDate?.takeUnless { objective.isDone }
+      if (date != null || badges.isNotEmpty()) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (date != null) {
+            val overdue = objective.overdue(today)
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = if (overdue) MaterialTheme.colorScheme.errorContainer else tokens.apexGlow,
+            ) {
+              Text(
+                if (overdue) (if (ko) "기한 지남 " else "Overdue ") + date else strings.dueDateLabel(date),
+                Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium,
+                color = if (overdue) MaterialTheme.colorScheme.onErrorContainer else tokens.apexInk,
+              )
+            }
+          }
+          badges.forEach { label ->
+            Surface(shape = RoundedCornerShape(6.dp), color = tokens.surfaceRaised) {
+              Text(label, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+            }
+          }
+        }
+      }
+      if (objective.boardColumn == ObjectiveBoardColumn.ACTIVE) remember(objective.missions) { objective.latestCompletedMission }?.let { latest ->
+        Text(
+          (if (ko) "최근 완료 · " else "Last completed · ") + latest, maxLines = 1,
+          overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary,
+        )
+      }
+
       // 2. Review turn callout matching Console's left-bar --apex callout
       if (reviewKindLabel != null) {
         Row(
@@ -1010,7 +1108,7 @@ private fun ObjectiveFlatRow(
             verticalArrangement = Arrangement.spacedBy(2.dp),
           ) {
             Text(
-              text = "${strings.personTurnBadge} · $reviewKindLabel",
+              text = (if (ko) "내 차례 · " else "Your turn · ") + reviewKindLabel,
               style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
               color = tokens.apexInk,
               maxLines = 1,
@@ -1141,22 +1239,24 @@ private fun CreateObjectiveDialog(
   initialCommodoreId: String?,
   strings: ObjectivesStrings,
   onDismiss: () -> Unit,
-  onSubmit: suspend (commodoreId: String, theaterId: String, title: String, note: String, createdId: String?) -> Unit,
+  onSubmit: CreateObjective,
 ) {
   val initialCommodore = remember(commodores, initialCommodoreId) {
     commodores.firstOrNull { it.id == initialCommodoreId } ?: commodores.first()
   }
-  var selectedCommodoreId by remember { mutableStateOf(initialCommodore.id) }
+  var selectedCommodoreId by rememberSaveable { mutableStateOf(initialCommodore.id) }
   val selectedCommodore = commodores.firstOrNull { it.id == selectedCommodoreId } ?: commodores.first()
   val theaters = selectedCommodore.theaters
-  var selectedTheaterId by remember(selectedCommodore.id) {
+  var selectedTheaterId by rememberSaveable(selectedCommodore.id) {
     mutableStateOf(theaters.firstOrNull()?.id ?: "")
   }
-  var title by remember { mutableStateOf("") }
-  var note by remember { mutableStateOf("") }
+  var title by rememberSaveable { mutableStateOf("") }
+  var note by rememberSaveable { mutableStateOf("") }
   var submitting by remember { mutableStateOf(false) }
   var errorText by remember { mutableStateOf<String?>(null) }
-  var createdId by remember { mutableStateOf<String?>(null) }
+  var progress by rememberSaveable(stateSaver = CreationSaver) { mutableStateOf<CreationProgress?>(null) }
+  var dueDate by rememberSaveable { mutableStateOf<String?>(null) }
+  var mode by rememberSaveable { mutableStateOf(ObjectiveStartMode.REGISTER) }
   var commodoreMenuOpen by remember { mutableStateOf(false) }
   var theaterMenuOpen by remember { mutableStateOf(false) }
   val scope = rememberCoroutineScope()
@@ -1164,18 +1264,18 @@ private fun CreateObjectiveDialog(
   val canSubmit = !submitting &&
     title.trim().isNotEmpty() &&
     selectedCommodoreId.isNotBlank() &&
-    selectedTheaterId.isNotBlank()
+    selectedCommodoreId == selectedCommodore.id && theaters.any { it.id == selectedTheaterId }
 
   AlertDialog(
     onDismissRequest = { if (!submitting) onDismiss() },
     title = { Text(strings.createObjectiveTitle) },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (commodores.size > 1) {
           Box {
             OutlinedButton(
               onClick = { commodoreMenuOpen = true },
-              enabled = !submitting && createdId == null,
+              enabled = !submitting && progress == null,
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text("${strings.commodoreFieldLabel}: ${selectedCommodore.name}")
@@ -1203,7 +1303,7 @@ private fun CreateObjectiveDialog(
           Box {
             OutlinedButton(
               onClick = { theaterMenuOpen = true },
-              enabled = !submitting && createdId == null,
+              enabled = !submitting && progress == null,
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text("${strings.theaterFieldLabel}: ${selectedTheater.label.ifBlank { selectedTheater.id }}")
@@ -1253,6 +1353,8 @@ private fun CreateObjectiveDialog(
           enabled = !submitting,
           modifier = Modifier.fillMaxWidth(),
         )
+        DueDateField(dueDate, strings, !submitting) { dueDate = it }
+        ObjectiveStartOptions(mode, strings.isKorean, !submitting) { mode = it }
         if (errorText != null) {
           Text(
             text = errorText!!,
@@ -1270,21 +1372,19 @@ private fun CreateObjectiveDialog(
           errorText = null
           scope.launch {
             try {
-              onSubmit(selectedCommodoreId, selectedTheaterId, title, note, createdId)
-            } catch (error: PartialObjectiveCreate) {
-              createdId = error.id
-              errorText = strings.partialCreate + " " + strings.describeActionError(error.cause)
+              val draft = ObjectiveCreation(selectedCommodoreId, selectedTheaterId, title.trim(), note.trim(), dueDate, mode)
+              onSubmit(draft, progress) { progress = it }
             } catch (e: CancellationException) {
               throw e
             } catch (e: Throwable) {
-              errorText = strings.describeActionError(e)
+              errorText = (if (progress != null) strings.partialCreate + " " else "") + strings.describeActionError(e)
             } finally {
               submitting = false
             }
           }
         },
       ) {
-        Text(if (submitting) strings.workingStatus else if (createdId == null) strings.createButton else strings.saveButton)
+        Text(if (submitting) strings.workingStatus else if (progress == null) strings.createButton else strings.saveButton)
       }
     },
     dismissButton = {

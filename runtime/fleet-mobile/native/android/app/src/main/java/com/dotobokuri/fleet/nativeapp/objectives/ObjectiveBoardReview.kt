@@ -149,6 +149,6 @@ internal fun ObjectiveItem.reviewClearedBy(next: ObjectiveItem): Boolean =
 
 // A 409 can also mean busy, changed revisions, or a validation failure. Those must keep the draft.
 internal fun ObjectiveActionException.reviewGone(): Boolean =
-  (httpStatus == 404 && serverCode != "unknown_member") || (httpStatus == 409 && serverCode in setOf(
+  (httpStatus == 404 && serverCode !in setOf("unknown_member", "unknown_attachment")) || (httpStatus == 409 && serverCode in setOf(
     "unknown_objective", "objective_removed", "not_held", "not_in_review", "objective_done", "followup_settled", "followup_locked", "not_awaiting_handoff",
   ))

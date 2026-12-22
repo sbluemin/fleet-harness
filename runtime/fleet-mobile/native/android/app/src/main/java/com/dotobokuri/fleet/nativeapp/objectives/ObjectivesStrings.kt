@@ -163,7 +163,7 @@ data class ObjectivesStrings(
   // ── Objective Write Actions & Errors ────────────────────────────────────
 
   val createObjectiveAction: String get() = if (isKorean) "새 목표" else "New objective"
-  val partialCreate: String get() = if (isKorean) "목표는 생성됐지만 저장을 확인하지 못했습니다." else "Objective created, but the changes could not be confirmed."
+  val partialCreate: String get() = if (isKorean) "목표를 만들었습니다. 같은 목표에서 다시 시도할 수 있습니다." else "Objective created. Retry on this same objective."
   val createObjectiveTitle: String get() = if (isKorean) "새 목표 만들기" else "Create objective"
   val createButton: String get() = if (isKorean) "만들기" else "Create"
   val cancelButton: String get() = if (isKorean) "취소" else "Cancel"
@@ -301,6 +301,10 @@ data class ObjectivesStrings(
   }
 
   fun describeServerErrorCode(code: String): String = when (code) {
+    "attachment_too_large" -> if (isKorean) "이미지는 한 장에 10MB까지 첨부할 수 있습니다." else "Each image must be 10 MB or smaller."
+    "attachment_type" -> if (isKorean) "PNG, JPEG, WebP, GIF 이미지만 첨부할 수 있습니다." else "Choose a PNG, JPEG, WebP or GIF image."
+    "too_many_attachments" -> if (isKorean) "브리핑에는 이미지를 최대 20장까지 첨부할 수 있습니다." else "A briefing can contain up to 20 images."
+    "unknown_attachment" -> if (isKorean) "첨부 이미지를 찾을 수 없습니다." else "The image is no longer available."
     "coordinates_apply_failed" -> if (isKorean) "세션이 모델 변경을 거절했습니다." else "The session refused the model change."
     "coordinates_not_applied" -> if (isKorean) "예약이 적용되지 않아 기존 모델을 유지합니다." else "The switch did not apply. The previous model is still in use."
     "context_exceeds_window" -> if (isKorean) "대화가 모델의 문맥 창보다 큽니다. 먼저 대화를 압축해 주세요." else "Compact the conversation first. It exceeds the model’s context window."

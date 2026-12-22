@@ -125,3 +125,47 @@ internal fun rememberBoardDate(): String {
   }
   return today.toString()
 }
+
+internal data class FinishedRows(
+  val items: List<ObjectiveItem> = emptyList(),
+  val loading: Boolean = false,
+  val failures: Int = 0,
+)
+
+@Composable
+internal fun rememberFinished(
+  session: ConsoleSessionHandle,
+  owners: Set<String>,
+  language: String,
+  reload: Int,
+): FinishedRows {
+  if (owners.isEmpty() || !session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL) return FinishedRows()
+  var result by remember(session, owners, language) { mutableStateOf(FinishedRows(loading = true)) }
+  LaunchedEffect(session, owners, language, reload) {
+    result = result.copy(loading = true)
+    val rows = withContext(Dispatchers.Default) {
+      owners.chunked(ObjectivesBoardController.DEFAULT_MAX_CONCURRENCY).flatMap { chunk ->
+        chunk.map { id ->
+          async {
+            try {
+              val body = ObjectivesResponseParser.buildStateRequestBody(id, language)
+              val response = session.post(ConsoleRoute.OBJECTIVES_FINISHED, body)
+              if (response.status == 200) ObjectivesResponseParser.parseFinished(response.body, id) else null
+            } catch (e: CancellationException) {
+              throw e
+            } catch (_: Exception) {
+              null
+            }
+          }
+        }.awaitAll()
+      }
+    }
+    if (session.isValid) {
+      result = FinishedRows(
+        items = rows.filterNotNull().flatten().distinctBy { it.id }.sortedByDescending { it.doneAt },
+        failures = rows.count { it == null },
+      )
+    }
+  }
+  return result
+}
