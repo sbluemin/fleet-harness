@@ -157,8 +157,6 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
           Icon(Icons.Rounded.Tune, ko.word("제독 도구", "Admiral tools"), tint = foreground)
         }
       }
-      state.plan?.let { PlanningResumeBanner(nav, it, accent) }
-
       val content = Modifier.weight(1f).fillMaxWidth()
       when {
         loadingFirst -> Box(content, contentAlignment = Alignment.Center) {
@@ -178,6 +176,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
         val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         JudgmentDock(nav, accent, compact || extrasHeight < 230.dp, imeVisible, Modifier.weight(1f, fill = false), openDecision) { focus.clearFocus() }
       }
+      state.plan?.let { PlanningResumeBanner(nav, it, accent) }
       AttachmentDraftStrip(store.attachments, imageStrings)
       Column(Modifier.padding(vertical = 6.dp)) {
         AdmiralComposer(nav, accent, compact, onDeck = { deck = it },

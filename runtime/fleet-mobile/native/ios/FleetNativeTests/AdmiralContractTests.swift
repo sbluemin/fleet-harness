@@ -536,7 +536,18 @@ final class AdmiralContractTests: XCTestCase {
 
     let sent = await store.sendMessage(text: "배포 준비해 줘", plan: true)
     XCTAssertFalse(sent)
-    XCTAssertEqual(store.planError, AdmiralStrings().errorMessage(code: "monitoring_read_only", context: .plan))
+    // Without a plan there is no planning screen, so the failure belongs to the chat.
+    XCTAssertEqual(store.error, AdmiralStrings().errorMessage(code: "monitoring_read_only", context: .plan))
+    XCTAssertNil(store.planError)
+
+    // A late send result clears only what was sent, never text written since.
+    let submitted = ComposerDocument("배포 준비해 줘")
+    store.draft.document = ComposerDocument("그 사이 쓴 글")
+    store.draft.clearSent(submitted, attachmentIds: [])
+    XCTAssertEqual(store.draft.document.text, "그 사이 쓴 글")
+    store.draft.document = submitted
+    store.draft.clearSent(submitted, attachmentIds: [])
+    XCTAssertTrue(store.draft.document.text.isEmpty)
 
     let editErr = await store.editPlan(planId: "p1", rev: 1, edit: .hold(shipId: "s1"))
     XCTAssertEqual(editErr?.code, "monitoring_read_only")
@@ -589,13 +600,13 @@ final class AdmiralContractTests: XCTestCase {
         "updatedAt": 200,
       ] as [String: Any],
     ])
+    // A plan started elsewhere waits behind the chat until it is resumed here.
     XCTAssertEqual(store.planning?.id, "plan-sse")
-    XCTAssertTrue(store.isPlanStageOpen)
-
-    store.dismissPlanStage()
     XCTAssertFalse(store.isPlanStageOpen)
     _ = await store.enterPlanning()
     XCTAssertTrue(store.isPlanStageOpen)
+    store.leavePlanStage()
+    XCTAssertFalse(store.isPlanStageOpen)
 
     store.applyEventObject(op: "plan", obj: ["plan": NSNull()])
     XCTAssertNil(store.planning)

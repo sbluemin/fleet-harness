@@ -1368,7 +1368,10 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
             ? compT("composer.attach.commodoreBudget")
             : snap.error === "approval_limit"
               ? t("admiral.approval.error.approval_limit")
-              : `${t("admiral.conversation.errorPrefix")} ${snap.error}`}
+              // 코드는 안내 문구로 바꾸고, 이미 문장인 오류는 그대로 둔다.
+              : /^[\w-]+$/u.test(snap.error)
+                ? formatAdmiralTurnFailure(snap.error, undefined, language)
+                : `${t("admiral.conversation.errorPrefix")} ${snap.error}`}
         </p>
       ) : null}
       {notice ? <ComposerNotice tone="warn" text={notice} dismissLabel={compT("composer.notice.dismiss")} onDismiss={() => draft.attachments.clearNotice()} /> : null}

@@ -114,15 +114,15 @@ internal class AdmiralStore(
   var error by mutableStateOf<String?>(null)
   var composingPlan by mutableStateOf(false)
     private set
-  var planDismissedId by mutableStateOf<String?>(null)
-    private set
+  /** Set only by this screen: resuming a plan or sending its first message. A plan started elsewhere never sets it. */
+  private var planStageRequested by mutableStateOf(false)
   var planWaitingSince by mutableStateOf<Long?>(null)
     private set
   var planError by mutableStateOf<String?>(null)
   var composerFocusNonce by mutableLongStateOf(0L)
     private set
   val activePlan: AdmiralPlan?
-    get() = state.plan?.takeUnless { it.id == planDismissedId }
+    get() = state.plan?.takeIf { planStageRequested }
   private var generation = 0L
   private var settingsRevision = 0L
   private var revision = 0L
@@ -189,14 +189,16 @@ internal class AdmiralStore(
       settled = emptySet()
       error = null
       composingPlan = false
-      planDismissedId = null
+      planStageRequested = false
       planWaitingSince = null
       planError = null
     }
   }
 
-  fun dismissPlanStage() {
-    planDismissedId = state.plan?.id
+  /** Returns to chat without closing the plan, which the server keeps. */
+  fun leavePlanStage() {
+    if (!planStageRequested) return
+    planStageRequested = false
     composingPlan = false
   }
 
@@ -215,7 +217,7 @@ internal class AdmiralStore(
   }
 
   private fun openPlanning() {
-    planDismissedId = null
+    planStageRequested = state.plan != null
     planError = null
     composingPlan = state.plan == null
     if (composingPlan) composerFocusNonce++
@@ -227,8 +229,13 @@ internal class AdmiralStore(
 
   private fun requireFullAccess(onPlan: Boolean): Boolean {
     val denied = checkPlanWriteAccess(session.accessGrade) ?: return true
-    if (onPlan) planError = denied else error = denied
+    failPlan(denied, onPlan)
     return false
+  }
+
+  /** An open plan shows its own errors. Without one there is no planning screen, so the chat shows them. */
+  private fun failPlan(code: String, onPlan: Boolean) {
+    if (onPlan && state.plan != null) planError = code else error = code
   }
 
   suspend fun post(route: ConsoleRoute, body: JSONObject = JSONObject()): JSONObject {
@@ -249,15 +256,18 @@ internal class AdmiralStore(
     syncPlanLifecycle(prevPlanId, state.plan?.id)
   }
 
+  /**
+   * Returns to chat when the plan on screen ends or gives way to another. A plan that was not there before
+   * closes nothing: it may be the one just requested here.
+   */
   private fun syncPlanLifecycle(prevPlanId: String?, nextPlanId: String?) {
     if (state.fullCommand) composingPlan = false
     if (nextPlanId == null) {
-      planDismissedId = null
       planError = null
       planWaitingSince = null
-      if (prevPlanId != null) composingPlan = false
-    } else if (nextPlanId != prevPlanId) {
-      planDismissedId = null
+    }
+    if (prevPlanId != null && nextPlanId != prevPlanId) {
+      planStageRequested = false
       planError = null
       composingPlan = false
     }
@@ -365,7 +375,7 @@ internal class AdmiralStore(
     val original = draft
     sends++
     if (plan) {
-      planDismissedId = null
+      planStageRequested = true
       planError = null
       planWaitingSince = System.currentTimeMillis()
     }
@@ -402,7 +412,9 @@ internal class AdmiralStore(
           if (code == "admiral_disabled") {
             experiment(false)
           } else {
-            planError = code?.ifEmpty { null } ?: "request_failed"
+            // Stop waiting for a plan that never opened, or one started elsewhere would cover the chat.
+            if (state.plan == null) planStageRequested = false
+            failPlan(code?.ifEmpty { null } ?: "request_failed", onPlan = true)
           }
         } else {
           throw e
@@ -550,7 +562,7 @@ internal class AdmiralStore(
         val body = JSONObject().put("planId", planId).put("rev", rev)
         val result = post(ConsoleRoute.ADMIRAL_PLAN_LAUNCH, body)
         settle(result.optJSONObject("state") ?: result, version)
-        planDismissedId = null
+        planStageRequested = false
         planError = null
         planWaitingSince = null
         composingPlan = false
@@ -593,7 +605,7 @@ internal class AdmiralStore(
       try {
         val result = post(ConsoleRoute.ADMIRAL_PLAN_CLOSE, JSONObject().put("planId", planId))
         settle(result, version)
-        planDismissedId = null
+        planStageRequested = false
         planError = null
         planWaitingSince = null
         composingPlan = false
@@ -607,7 +619,7 @@ internal class AdmiralStore(
         }
         if (e.code == "unknown_plan") {
           reload()
-          planDismissedId = null
+          planStageRequested = false
           planError = null
           planWaitingSince = null
           composingPlan = false

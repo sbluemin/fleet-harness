@@ -1236,7 +1236,8 @@ export async function sendAdmiralMessage(
   } catch (err) {
     if (epoch !== snapshot.connectionEpoch) return false;
     // 열리지 않은 입안의 무대를 기다리지 않는다. 남겨 두면 다른 창에서 시작한 입안이 대화를 덮는다.
-    const unopened = startingFreshPlan && !snapshot.state?.planning ? { planStage: null } : {};
+    const planUnopened = startingFreshPlan && !snapshot.state?.planning;
+    const unopened = planUnopened ? { planStage: null } : {};
     if (options?.attachmentIds?.length && draft.attachments.noteSendFailure(err, options.attachmentIds) === "expired") {
       update({ sending: false, ...(isPlanMessage ? { planWaitingSince: null } : {}), ...unopened });
       return false;
@@ -1244,7 +1245,9 @@ export async function sendAdmiralMessage(
     const message = err instanceof Error ? err.message : String(err);
     update({
       sending: false,
-      ...(isPlanMessage ? { planWaitingSince: null, planStageError: message } : { error: message }),
+      ...(isPlanMessage ? { planWaitingSince: null } : {}),
+      // 무대가 없으면 무대 오류는 보이지 않는다. 보통 말의 실패처럼 입력창 위에 보인다.
+      ...(isPlanMessage && !planUnopened ? { planStageError: message } : { error: message }),
       ...unopened,
     });
     return false;

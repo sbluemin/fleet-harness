@@ -1,6 +1,29 @@
 import Combine
 import Foundation
 
+/// The one message being written to Admiral. Chat and the planning screen share it, and it outlives both,
+/// so leaving either screen keeps the text. Kept apart from `AdmiralStore` so typing does not redraw its observers.
+@MainActor
+final class AdmiralDraft: ObservableObject {
+  @Published var document = ComposerDocument()
+  let attachments: AttachmentComposerStore
+
+  init(session: ConsoleSessionHandle) {
+    attachments = AttachmentComposerStore(limits: .default, transport: session, strings: AttachmentStrings())
+  }
+
+  /// A send can finish after the person came back and wrote more, so only what was sent goes away.
+  func clearSent(_ sent: ComposerDocument, attachmentIds: [String]) {
+    if document == sent { document = ComposerDocument() }
+    attachments.releaseSent(attachmentIds)
+  }
+
+  func clear() {
+    document = ComposerDocument()
+    attachments.discardAll()
+  }
+}
+
 /// Session-scoped state & transport store for Admiral on iOS.
 /// Shares the session's single foreground WebSocket (`CommodoreEventHub.watchAdmiral`).
 @MainActor
@@ -26,7 +49,10 @@ final class AdmiralStore: ObservableObject {
 
   // Operation planning stage state
   @Published private(set) var composingPlan: Bool = false
-  @Published private(set) var planStageDismissedId: String?
+  /// Set only by this screen: resuming a plan or sending its first message. A plan started elsewhere never sets it.
+  @Published private(set) var planStageRequested: Bool = false
+  /// The plan last seen before the server data was dropped on a pause, to tell on return whether it is still the same one.
+  private var pausedPlanId: String?
   @Published private(set) var planWaitingSinceMs: Int64?
   @Published var planError: String?
   @Published private(set) var savingPlanEdit: Bool = false
@@ -63,6 +89,8 @@ final class AdmiralStore: ObservableObject {
   @Published var lastRecallResult: AdmiralRecallResult?
   @Published private(set) var collapsedActivitySections: Set<AdmiralActivitySectionKey>
 
+  let draft: AdmiralDraft
+
   private weak var session: ConsoleSessionHandle?
   private var stopAdmiralWatch: (() -> Void)?
   private var isEnabled: Bool = false
@@ -72,6 +100,7 @@ final class AdmiralStore: ObservableObject {
 
   init(session: ConsoleSessionHandle) {
     self.session = session
+    self.draft = AdmiralDraft(session: session)
     let saved = (UserDefaults.standard.stringArray(forKey: Self.collapsedSectionsKey) ?? [])
       .compactMap(AdmiralActivitySectionKey.init(rawValue:))
     self.collapsedActivitySections = Set(saved)
@@ -93,10 +122,7 @@ final class AdmiralStore: ObservableObject {
   var reportLevel: AdmiralReportLevel { state?.reportLevel ?? .milestones }
   var commandMode: AdmiralCommandMode { state?.command ?? .ask }
   var planning: AdmiralPlan? { state?.planning }
-  var isPlanStageOpen: Bool {
-    guard let plan = planning else { return false }
-    return planStageDismissedId != plan.id
-  }
+  var isPlanStageOpen: Bool { planStageRequested && planning != nil }
   var approvals: [AdmiralApproval] { state?.approvals ?? [] }
   var effectiveCoordinates: AdmiralCoordinates {
     state?.coordinates ?? state?.defaults ?? .defaultFallback
@@ -153,8 +179,10 @@ final class AdmiralStore: ObservableObject {
   func clearError() { error = nil }
   func clearPlanError() { planError = nil }
 
-  func dismissPlanStage() {
-    planStageDismissedId = planning?.id
+  /// Returns to chat without closing the plan, which the server keeps.
+  func leavePlanStage() {
+    guard planStageRequested else { return }
+    planStageRequested = false
     composingPlan = false
   }
 
@@ -163,7 +191,7 @@ final class AdmiralStore: ObservableObject {
   func enterPlanning() async -> AdmiralErrorPayload? {
     if commandMode == .full, let failure = await setCommandMode(.ask) { return failure }
     guard commandMode != .full else { return nil }
-    planStageDismissedId = nil
+    planStageRequested = planning != nil
     planError = nil
     composingPlan = planning == nil
     return nil
@@ -173,6 +201,15 @@ final class AdmiralStore: ObservableObject {
     composingPlan = false
   }
 
+  /// Admiral was turned off for this Console: nothing here waits for a return.
+  func discardLocalWork() {
+    draft.clear()
+    composingPlan = false
+    planStageRequested = false
+    pausedPlanId = nil
+  }
+
+  /// False also while the app is in the background or reconnecting, so what the person was doing here stays.
   func setEnabled(_ enabled: Bool) {
     guard isEnabled != enabled else { return }
     isEnabled = enabled
@@ -181,13 +218,12 @@ final class AdmiralStore: ObservableObject {
     } else {
       refreshTask?.cancel()
       historyTask?.cancel()
+      pausedPlanId = planning?.id ?? pausedPlanId
       state = nil
       transcript = []
       hasMoreTranscript = false
       taskReportsById = [:]
       lastRecallResult = nil
-      composingPlan = false
-      planStageDismissedId = nil
       planWaitingSinceMs = nil
       planError = nil
       clearLiveStream()
@@ -313,13 +349,13 @@ final class AdmiralStore: ObservableObject {
     }
     if session.accessGrade != .full {
       let msg = AdmiralStrings().errorMessage(code: "monitoring_read_only", context: plan ? .plan : .general)
-      if plan { planError = msg } else { error = msg }
+      failMessage(msg, plan: plan)
       return false
     }
     sending = true
     error = nil
     if plan {
-      planStageDismissedId = nil
+      planStageRequested = true
       planError = nil
       planWaitingSinceMs = Self.nowMs()
     }
@@ -347,12 +383,7 @@ final class AdmiralStore: ObservableObject {
           retriedBy: errPayload?.retriedBy,
           context: plan ? .plan : .general
         )
-        if plan {
-          planWaitingSinceMs = nil
-          planError = msg
-        } else {
-          error = msg
-        }
+        failMessage(msg, plan: plan)
         return false
       }
       if plan {
@@ -363,13 +394,23 @@ final class AdmiralStore: ObservableObject {
       }
       return true
     } catch {
-      if plan {
-        planWaitingSinceMs = nil
-        planError = AdmiralStrings().errorMessage(code: "request_failed", context: .plan)
-      } else {
-        self.error = error.localizedDescription
-      }
+      failMessage(
+        plan ? AdmiralStrings().errorMessage(code: "request_failed", context: .plan) : error.localizedDescription,
+        plan: plan
+      )
       return false
+    }
+  }
+
+  /// An open plan shows its own errors. Without one there is no planning screen, so the chat shows them,
+  /// and the screen stops waiting for a plan that never opened.
+  private func failMessage(_ message: String, plan: Bool) {
+    if plan { planWaitingSinceMs = nil }
+    if plan, planning != nil {
+      planError = message
+    } else {
+      if plan { planStageRequested = false }
+      error = message
     }
   }
 
@@ -1053,18 +1094,14 @@ final class AdmiralStore: ObservableObject {
       if var current = state {
         if let planObj = obj["plan"] as? [String: Any],
            let decoded = AdmiralWire.decodePlan(planObj) {
-          if let dismissed = planStageDismissedId, dismissed != decoded.id {
-            planStageDismissedId = nil
-            planError = nil
-          }
+          syncPlanStage(from: current.planning?.id, to: decoded.id)
           current.planning = decoded
           if decoded.consults.contains(where: { $0.status == .pending }) && planWaitingSinceMs == nil {
             planWaitingSinceMs = Self.nowMs()
           }
         } else {
+          syncPlanStage(from: current.planning?.id, to: nil)
           current.planning = nil
-          composingPlan = false
-          resetLocalPlanStage()
         }
         state = current
       }
@@ -1254,15 +1291,12 @@ final class AdmiralStore: ObservableObject {
   }
 
   private func applyStateView(_ decoded: AdmiralStateView) {
-    let planEnded = planning != nil && decoded.planning == nil
+    syncPlanStage(from: planning?.id ?? pausedPlanId, to: decoded.planning?.id)
+    pausedPlanId = nil
     state = decoded
     if decoded.command == .full { composingPlan = false }
     style = decoded.style
     if let nextPlan = decoded.planning {
-      if let dismissed = planStageDismissedId, dismissed != nextPlan.id {
-        planStageDismissedId = nil
-        planError = nil
-      }
       if decoded.run.phase == .turn || nextPlan.consults.contains(where: { $0.status == .pending }) {
         if planWaitingSinceMs == nil {
           planWaitingSinceMs = Self.nowMs()
@@ -1270,14 +1304,24 @@ final class AdmiralStore: ObservableObject {
       } else {
         planWaitingSinceMs = nil
       }
-    } else {
-      if planEnded { composingPlan = false }
-      resetLocalPlanStage()
     }
   }
 
+  /// Returns to chat when the plan on screen ends or gives way to another. A plan that was not there before
+  /// closes nothing: it may be the one just requested here.
+  private func syncPlanStage(from previousId: String?, to nextId: String?) {
+    if nextId == nil {
+      planWaitingSinceMs = nil
+      planError = nil
+    }
+    guard let previousId, previousId != nextId else { return }
+    planStageRequested = false
+    composingPlan = false
+    planError = nil
+  }
+
   private func resetLocalPlanStage() {
-    planStageDismissedId = nil
+    planStageRequested = false
     planWaitingSinceMs = nil
     planError = nil
   }
