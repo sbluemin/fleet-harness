@@ -17,6 +17,7 @@ import {
   loadAdmiralState,
   openAdmiralConversation,
   openAdmiralDelegationInRail,
+  readAdmiralSnapshot,
   useAdmiralSnapshot,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
@@ -222,9 +223,11 @@ function CompanionAdmiralStageContent({
   useEffect(() => {
     if (!ready || !planNonce || planNonce === planned.current) return undefined;
     let cancelled = false;
+    const epoch = readAdmiralSnapshot().connectionEpoch;
     // 닫혀 있던 동안 입안이 생겼거나 끝났을 수 있어 새로 읽은 뒤에 고른다. 그사이 서버를 바꿨으면 고르지 않는다.
     void loadAdmiralState(language).then(() => {
-      if (cancelled) return;
+      // 서버는 화면이 정리되기 조금 전에 바뀐다.
+      if (cancelled || epoch !== readAdmiralSnapshot().connectionEpoch) return;
       planned.current = planNonce;
       void enterAdmiralPlanning();
     });

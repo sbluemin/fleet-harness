@@ -572,6 +572,73 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(twice).toEqual([]);
   });
 
+  it.each([
+    { result: "turned off", status: 200, back: "plan" },
+    { result: "refused", status: 503, back: "full" },
+  ])("keeps each server's mode and text when Full command is $result after the person moved on", async ({ status, back }) => {
+    let command: "full" | "ask" = "full";
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    const server = (id: "home" | "lab") => {
+      const state = () => ({
+        enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
+        tasks: [], routines: [], delegations: [], activity: [], commodores: [], command: id === "lab" ? command : "ask",
+      });
+      return createFakeServerConnection({
+        id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
+        onRequest: async (path) => {
+          if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+          if (path === "/api/v1/admiral/state") return jsonResponse(state());
+          if (path === "/api/v1/admiral/command") {
+            await slow;
+            if (status === 200) command = "ask";
+            return jsonResponse(status === 200 ? state() : { error: "server_busy" }, status);
+          }
+          if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+          if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+          return jsonResponse({ error: "not_found" }, 404);
+        },
+      });
+    };
+    const home = server("home");
+    const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
+    act(() => {
+      handle = mountCompanionChat(root, slots, { initialTarget: { open: true, connectionId: "home" }, onClose: vi.fn(), onOpenMainWindow: vi.fn() });
+    });
+    const mode = () => root.querySelector('[data-testid^="admiral-mode-"][aria-checked="true"]')?.getAttribute("data-testid");
+    const waitForMode = (expected: string) => vi.waitFor(async () => {
+      await flushUi(20);
+      expect(mode()).toBe(`admiral-mode-${expected}`);
+    });
+    const choosePlan = () => act(() => { root.querySelector<HTMLElement>('[data-testid="admiral-mode-plan"]')!.click(); });
+    const type = (text: string) => act(() => { readAdmiralDraft().set({ text, references: [] }); });
+    await waitForMode("ask");
+    choosePlan();
+    type("home text");
+    await waitForMode("plan");
+    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    await waitForMode("full");
+    type("lab text");
+    choosePlan();
+    await flushUi();
+
+    // The answer for the other server arrives while this one is on screen.
+    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    await waitForMode("plan");
+    release();
+    await flushUi(80);
+    expect(mode()).toBe("admiral-mode-plan");
+    expect(readAdmiralDraft().read().text).toBe("home text");
+
+    // Back there, planning stands only if Full command really ended.
+    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    await waitForMode(back);
+    await flushUi(80);
+    expect(mode()).toBe(`admiral-mode-${back}`);
+    expect(readAdmiralDraft().composing).toBe(status === 200 ? "plan" : "chat");
+    expect(readAdmiralDraft().read().text).toBe("lab text");
+  });
+
   it("neither loses nor repeats what was typed when the server changes, even while it is being sent", async () => {
     const revoked: string[] = [];
     let previews = 0;

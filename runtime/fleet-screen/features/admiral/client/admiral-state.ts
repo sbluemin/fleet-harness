@@ -305,6 +305,9 @@ function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
+/** 전권 위임을 끈 결과를 서버를 바꾸느라 듣지 못한 입안 선택. 그 서버의 상태를 다시 받으면 정한다. */
+const unsettledPlanning = new WeakSet<ReturnType<typeof readAdmiralDraft>>();
+
 function update(patch: Partial<AdmiralClientSnapshot>): void {
   const previous = snapshot.state;
   snapshot = { ...snapshot, ...patch };
@@ -312,7 +315,10 @@ function update(patch: Partial<AdmiralClientSnapshot>): void {
   if (snapshot.composing === "plan" && previous && previous.command !== "full" && snapshot.state?.command === "full") {
     snapshot = { ...snapshot, composing: "chat" };
   }
-  readAdmiralDraft().composing = snapshot.composing;
+  const draft = readAdmiralDraft();
+  // 끄지 못했으면 전권 위임에 그대로 머문다.
+  if (patch.state && unsettledPlanning.delete(draft) && patch.state.command === "full") snapshot = { ...snapshot, composing: "chat" };
+  draft.composing = snapshot.composing;
   emit();
 }
 
@@ -1356,9 +1362,18 @@ export function leaveAdmiralPlanStage(): void {
  * 전권 위임은 여기서 꺼지고, 입안이 끝나도 저절로 다시 켜지지 않는다. 끄지 못하면 전권 위임에 그대로 머문다.
  */
 export async function enterAdmiralPlanning(): Promise<boolean> {
+  const epoch = snapshot.connectionEpoch;
+  const draft = readAdmiralDraft();
   update({ composing: "plan" });
   const state = snapshot.state ?? await loadAdmiralState();
   const allowed = state !== null && (state.command !== "full" || await setAdmiralCommandMode("ask"));
+  // 기다리는 사이 서버를 바꿨으면 지금 보는 서버의 선택은 건드리지 않는다.
+  if (epoch !== snapshot.connectionEpoch) {
+    unsettledPlanning.add(draft);
+    // 답이 오기 전에 이미 돌아와 있으면 그때 읽은 상태는 끄기 전 것일 수 있다.
+    if (draft === readAdmiralDraft()) void loadAdmiralState();
+    return false;
+  }
   // 기다리는 사이 다른 모드를 골랐으면 그 선택을 따른다.
   if (snapshot.composing !== "plan") return false;
   if (!allowed) {
