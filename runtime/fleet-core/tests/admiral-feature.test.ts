@@ -793,10 +793,11 @@ describe("experimental Admiral feature contract", () => {
     release!();
     await host.runtime.waitForIdle();
     const recovered = retry.delegations[0]!.delegationId;
-    expect(host.runtime.stateView().star.attentionCount).toBe(1);
+    // Once the retry is out, attention follows it instead of the delegation it replaces.
+    expect(host.runtime.stateView().star.attentionCount).toBe(0);
     complete(recovered, 12, "Freight calculated");
     publish(failure);
-    expect(host.store.getDelegation(failed)).toMatchObject({ status: "waiting_input", recoveredBy: recovered, needsAttention: false });
+    expect(host.store.getDelegation(failed)).toMatchObject({ status: "cancelled", recoveredBy: recovered, needsAttention: false });
     expect(host.runtime.stateView().star.attentionCount).toBe(0);
     expect(host.store.getTask(shipping.operationId)?.status).toBe("completed");
 

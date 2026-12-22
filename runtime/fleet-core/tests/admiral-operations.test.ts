@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 /** 받는 쪽 기록까지 흉내 내는 제독. `script`의 한 칸이 제독의 한 턴이다. */
-function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-"))) {
+function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), port: Partial<AdmiralCommodorePort> = {}) {
   if (!dirs.includes(dir)) dirs.push(dir);
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const published: AdmiralEvent[] = [];
@@ -66,6 +66,7 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-"))) {
     }),
     answerCommodoreAsk: () => { throw new Error("unknown_ask"); },
     deliveredSeq: (_target, id) => { const at = sent.findIndex((row) => row.id === id); return at < 0 ? null : at + 1; },
+    ...port,
   };
   const script: ((prompt: string) => void | Promise<void>)[] = [];
   const prompts: string[] = [];
@@ -109,7 +110,7 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-"))) {
     return writes.at(-1)! as { status: number; body: T };
   };
   return {
-    dir, script, prompts, sent, roster, refusing, published, post, settle,
+    dir, script, prompts, sent, roster, refusing, published, post, settle, events,
     get host() { return host; },
     state: () => host.runtime.stateView(),
     /** 사람 말 하나와, 그 턴에서 제독이 할 일. */
@@ -414,50 +415,50 @@ describe("Admiral operation waves", () => {
   });
 });
 
-describe("Commodore delegation recall", () => {
-  /** 실제 감독자. 모델의 턴이 언제 끝나고 세션이 언제 열리는지만 시험이 정한다. */
-  function quarterdeck(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-"))) {
-    if (!dirs.includes(dir)) dirs.push(dir);
-    const store = createCommodoreStore({ dirOf: () => dir, theatersOf: () => [], theaterIdsOf: () => [], emit: () => undefined });
-    store.setAlias("gull", "Gull");
-    const turns: { prompt: string; finish: () => void; /** 모델이 오류로 끝낸다. `dead`면 세션도 함께 죽는다. */ fail: (dead?: boolean) => void; cancelled: boolean }[] = [];
-    let gate: Promise<void> | undefined;
-    const supervisor = createCommodoreSupervisor({
-      store, cwd: () => dir, theaterIds: () => [], theater: () => null, emit: () => undefined,
-      experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
-      board: () => ({
-        tools: () => [], objective: () => null,
-        watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }),
-      }),
-      agent: { createSession: async (options: ConsoleResidentOptions) => {
-        await gate;
-        return {
-          send: (input) => new Promise<void>((resolve) => {
-            const turn = { prompt: String(input), cancelled: false, finish: () => {
-              options.onEvent?.(turn.cancelled ? { kind: "cancelled" } : { kind: "result", isError: false, source: "message" });
-              resolve();
-            }, fail: (dead?: boolean) => {
-              options.onEvent?.({ kind: "result", isError: true, source: "message" });
-              if (dead) options.onEvent?.({ kind: "session-ended" });
-              resolve();
-            } };
-            turns.push(turn);
-          }),
-          steer: () => false,
-          cancel: () => { const turn = turns.at(-1)!; turn.cancelled = true; queueMicrotask(turn.finish); },
-          dispose: async () => { await gate; },
-        };
-      } },
-    });
-    return {
-      dir, store, supervisor, turns,
-      tick: () => vi.advanceTimersByTimeAsync(COALESCE_MS + 1),
-      delegate: (id: string) => appendAdmiralDelegation(store, "gull", { text: `order ${id}`, delegationId: id }).seq,
-      say: (text: string) => store.transcriptAppend("gull", { kind: "message", text }),
-      hold: () => { let open!: () => void; gate = new Promise((resolve) => { open = resolve; }); return open; },
-    };
-  }
+/** 실제 감독자. 모델의 턴이 언제 끝나고 세션이 언제 열리는지만 시험이 정한다. */
+function quarterdeck(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), emit: (event: unknown) => void = () => undefined) {
+  if (!dirs.includes(dir)) dirs.push(dir);
+  const store = createCommodoreStore({ dirOf: () => dir, theatersOf: () => [], theaterIdsOf: () => [], emit });
+  store.setAlias("gull", "Gull");
+  const turns: { prompt: string; finish: () => void; /** 모델이 오류로 끝낸다. `dead`면 세션도 함께 죽는다. */ fail: (dead?: boolean) => void; cancelled: boolean }[] = [];
+  let gate: Promise<void> | undefined;
+  const supervisor = createCommodoreSupervisor({
+    store, cwd: () => dir, theaterIds: () => [], theater: () => null, emit: () => undefined,
+    experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+    board: () => ({
+      tools: () => [], objective: () => null,
+      watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }),
+    }),
+    agent: { createSession: async (options: ConsoleResidentOptions) => {
+      await gate;
+      return {
+        send: (input) => new Promise<void>((resolve) => {
+          const turn = { prompt: String(input), cancelled: false, finish: () => {
+            options.onEvent?.(turn.cancelled ? { kind: "cancelled" } : { kind: "result", isError: false, source: "message" });
+            resolve();
+          }, fail: (dead?: boolean) => {
+            options.onEvent?.({ kind: "result", isError: true, source: "message" });
+            if (dead) options.onEvent?.({ kind: "session-ended" });
+            resolve();
+          } };
+          turns.push(turn);
+        }),
+        steer: () => false,
+        cancel: () => { const turn = turns.at(-1)!; turn.cancelled = true; queueMicrotask(turn.finish); },
+        dispose: async () => { await gate; },
+      };
+    } },
+  });
+  return {
+    dir, store, supervisor, turns,
+    tick: () => vi.advanceTimersByTimeAsync(COALESCE_MS + 1),
+    delegate: (id: string) => appendAdmiralDelegation(store, "gull", { text: `order ${id}`, delegationId: id }).seq,
+    say: (text: string) => store.transcriptAppend("gull", { kind: "message", text }),
+    hold: () => { let open!: () => void; gate = new Promise((resolve) => { open = resolve; }); return open; },
+  };
+}
 
+describe("Commodore delegation recall", () => {
   it("stops only the recalled delegation's turn and keeps the Commodore's other work moving", async () => {
     const deck = quarterdeck();
     const [first, second] = [deck.delegate("d1"), deck.delegate("d2")];
@@ -480,6 +481,59 @@ describe("Commodore delegation recall", () => {
     deck.turns[1]!.finish();
     await deck.tick();
     expect(deck.turns).toHaveLength(2);
+    await deck.supervisor.dispose();
+  });
+
+  it("runs work once when it is handed over again while the Commodore waits to retry it", async () => {
+    const bays: Harbor[] = [];
+    const deck = quarterdeck(undefined, (event) => bays[0]?.events.publish(COMMODORE_CHANNEL, event));
+    let reachable = true;
+    const bay = harbor(undefined, {
+      dispatchToCommodore: (commodoreId, text, delegationId) => {
+        if (!reachable) throw new Error("commodore_unavailable");
+        return { commodoreId, commodoreAlias: "Gull", seq: appendAdmiralDelegation(deck.store, "gull", { text, delegationId }).seq, at: Date.now() };
+      },
+      readCommodore: (commodoreId, options) => ({
+        commodoreId, alias: "Gull", phase: "idle", acceptsMessage: true, openAsks: [], theaters: [],
+        entries: (options?.delegationId ? deck.store.delegationEntries("gull", options.delegationId, options.afterSeq ?? 0) : []) as never,
+      }),
+      recallDelegation: (id, delegationId, seq) => deck.supervisor.recallDelegation(id, delegationId, seq),
+    });
+    bays.push(bay);
+    await bay.settle();
+    await bay.post("command", { mode: "full" });
+    const orders = () => deck.turns.filter((turn) => turn.prompt.includes("Write the notice")).length;
+    await bay.say("Notice", () => { bay.delegate({ task, delegations: [{ commodoreId: "gull", request: "Write the notice" }] }); });
+    await deck.tick();
+    deck.turns[0]!.fail();
+    await deck.tick();
+    const first = byGoal(bay, "Write the notice");
+    expect(first.status).toBe("failed");
+    expect(deck.supervisor.status("gull")?.phase).toBe("retrying");
+    await bay.settle();
+
+    // 보내지 못했으면 처음 위임의 재시도가 그대로 남는다.
+    reachable = false;
+    await bay.say("Again", () => { expect(code(() => bay.delegate({ delegations: [{ retryOf: first.id }] }))).toBe("commodore_unavailable"); });
+    expect(deck.supervisor.status("gull")?.phase).toBe("retrying");
+    expect(bay.host.store.getDelegation(first.id)).toMatchObject({ status: "failed", needsAttention: true });
+
+    reachable = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    const reports = bay.prompts.length;
+    await bay.say("Again, please", () => { bay.delegate({ delegations: [{ retryOf: first.id }] }); });
+    const second = last(bay.host.store.listDelegations().filter((item) => item.retryOf === first.id));
+    expect(bay.state()).toMatchObject({ star: { state: "working", attentionCount: 0 }, tasks: [{ status: "active" }] });
+    expect(bay.host.store.getDelegation(first.id)).toMatchObject({ status: "cancelled", needsAttention: false });
+    await bay.say("And again", () => { expect(code(() => bay.delegate({ delegations: [{ retryOf: first.id }] }))).toBe("already_retried"); });
+    // 예약된 재시도를 기다리지 않고 바로, 한 번만 돈다.
+    await deck.tick();
+    expect(orders()).toBe(2);
+    deck.turns[1]!.finish();
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+    expect(orders()).toBe(2);
+    expect(bay.host.store.getDelegation(second.id)?.status).not.toBe("queued");
+    expect(bay.prompts.slice(reports).filter((prompt) => prompt.includes(`"delegationId":"${first.id}"`))).toEqual([]);
     await deck.supervisor.dispose();
   });
 

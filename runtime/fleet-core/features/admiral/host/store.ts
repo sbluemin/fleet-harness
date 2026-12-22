@@ -545,6 +545,28 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     });
   };
 
+  /** 끝나지 않은 위임을 닫고 추적을 비워 감시가 되살리지 못하게 한다. 쓰기는 부른 쪽이 한다. 닫은 위임의 앞 모습을 돌려준다. */
+  const closeDelegations = (match: (item: AdmiralDelegation) => boolean, at: number): readonly AdmiralDelegation[] => {
+    const closing = delegations.filter((item) => match(item) && !isDelegationHistory(item) && item.status !== "completed"
+      && (item.status !== "cancelled" || tracking.get(item.id)?.outcome === "cancelled"));
+    const ids = new Set(closing.map((item) => item.id));
+    delegations = delegations.map((item) => {
+      if (!ids.has(item.id)) return item;
+      const posted = item.targetKind === "taskforce" && tracking.get(item.id)?.delivery === undefined;
+      const { openAsks: _asks, attentionReason, ...rest } = item;
+      // 멈춘 이유는 지우지 않고 이력에 남긴다.
+      const evidence = item.status === "failed" && attentionReason
+        ? { evidence: [...(item.evidence ?? []), { kind: "note" as const, label: attentionReason }] } : {};
+      const { attachmentIds } = tracking.get(item.id) ?? {};
+      tracking.set(item.id, { ...(attachmentIds ? { attachmentIds } : {}), stoppedSeq: lastSeq });
+      return {
+        ...rest, ...evidence, openAsks: [], needsAttention: false, updatedAt: at,
+        ...(posted ? { excludedAt: at } : { status: "cancelled" as const, completedAt: at }),
+      };
+    });
+    return closing;
+  };
+
   const insertDelegation = (input: CreateAdmiralDelegationInput, at: number, keepArchived = false): AdmiralDelegation => {
     if (input.id && delegations.some((item) => item.id === input.id)) {
       throw new Error("duplicate_delegation");
@@ -1111,23 +1133,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const record = tasks.find((item) => item.id === taskId);
       if (!record) throw new AdmiralRefusal("unknown_task");
       const at = now();
-      const recalled = delegations.filter((item) => item.taskId === taskId && !isDelegationHistory(item) && item.status !== "completed"
-        && (item.status !== "cancelled" || tracking.get(item.id)?.outcome === "cancelled"));
-      const ids = new Set(recalled.map((item) => item.id));
-      delegations = delegations.map((item) => {
-        if (!ids.has(item.id)) return item;
-        const posted = item.targetKind === "taskforce" && tracking.get(item.id)?.delivery === undefined;
-        const { openAsks: _asks, attentionReason, ...rest } = item;
-        // 멈춘 이유는 지우지 않고 이력에 남긴다.
-        const evidence = item.status === "failed" && attentionReason
-          ? { evidence: [...(item.evidence ?? []), { kind: "note" as const, label: attentionReason }] } : {};
-        const { attachmentIds } = tracking.get(item.id) ?? {};
-        tracking.set(item.id, { ...(attachmentIds ? { attachmentIds } : {}), stoppedSeq: lastSeq });
-        return {
-          ...rest, ...evidence, openAsks: [], needsAttention: false, updatedAt: at,
-          ...(posted ? { excludedAt: at } : { status: "cancelled" as const, completedAt: at }),
-        };
-      });
+      const recalled = closeDelegations((item) => item.taskId === taskId, at);
       tasks = tasks.map((item) => {
         if (item !== record) return item;
         const { upcoming: _upcoming, passed: _passed, ...rest } = item;
@@ -1135,6 +1141,22 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       });
       persistLedger();
       return recalled;
+    },
+    /**
+     * 다시 맡긴 위임이 나갔다. 같은 일을 하던 앞선 위임과, 보내지 못한 채 남은 다른 재시도를 한 번의 쓰기로 닫는다.
+     * 태스크포스 방에 올라간 말은 되물릴 수 없어 그대로 둔다. 닫은 위임의 앞 모습을 돌려준다.
+     */
+    replaceRetried(id: string): readonly AdmiralDelegation[] {
+      const chain = new Set<string>();
+      for (let prior = delegations.find((item) => item.id === id)?.retryOf; prior && !chain.has(prior);) {
+        chain.add(prior);
+        prior = delegations.find((item) => item.id === prior)?.retryOf;
+      }
+      const unsent = (item: AdmiralDelegation) => tracking.get(item.id)?.delivery === "failed";
+      const replaced = closeDelegations((item) => (item.targetKind !== "taskforce" || unsent(item))
+        && (chain.has(item.id) || (item.id !== id && !!item.retryOf && chain.has(item.retryOf) && unsent(item))), now());
+      if (replaced.length) persistLedger();
+      return replaced;
     },
     updateDelegation(id: string, patch: UpdateAdmiralDelegationInput): AdmiralDelegation | null {
       const index = delegations.findIndex((item) => item.id === id);
@@ -1197,6 +1219,14 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           tracking.delete(previous.id);
           priorId = previous.retryOf;
         }
+      }
+      // 재시도를 보내지 못한 사이 처음 위임이 스스로 끝냈다. 나간 적 없는 재시도가 끝난 일을 막지 않게 한다.
+      if (nextStatus === "completed") {
+        delegations = delegations.map((item) => {
+          if (item.retryOf !== id || isDelegationHistory(item) || tracking.get(item.id)?.delivery !== "failed") return item;
+          tracking.delete(item.id);
+          return { ...item, recoveredBy: id, needsAttention: false, updatedAt: at };
+        });
       }
       // 대체 여부는 원장 상태만으로 정한다. 후속 완료 뒤 앞선 위임이 멈추거나 질문이 해소된 경우도 같은 쓰기에 기록한다.
       supersede();
