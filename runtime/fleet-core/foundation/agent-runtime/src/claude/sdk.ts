@@ -297,6 +297,9 @@ function vendorFlagSettings(options: ClaudeSdkOptions): { readonly settings: Rec
   }
   if (options.disableBundledSkills === true) settings.disableBundledSkills = true;
   if (options.autoMemoryEnabled !== undefined) settings.autoMemoryEnabled = options.autoMemoryEnabled;
+  const { attribution, includeCoAuthoredBy } = options.attributionSettings ?? {};
+  if (attribution) settings.attribution = { ...attribution };
+  if (includeCoAuthoredBy !== undefined) settings.includeCoAuthoredBy = includeCoAuthoredBy;
   if (options.modelAutoCompactWindows && Object.keys(options.modelAutoCompactWindows).length > 0) {
     settings.modelSettings = Object.fromEntries(
       Object.entries(options.modelAutoCompactWindows).map(([id, autoCompactWindow]) => [id, { autoCompactWindow }]),

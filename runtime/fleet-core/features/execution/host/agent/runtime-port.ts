@@ -32,6 +32,7 @@ import type { SessionMcpRelayPort } from "../runtime-inputs/mcp-relay-port.js";
 import { prepareSessionPluginInjection, type PreparedSessionPluginInjection } from "../runtime-inputs/plugin-injection.js";
 import type { RuntimeHomes } from "../../../models/host/runtime-homes.js";
 import { delegate, unavailableTransport } from "./runtime-session.js";
+import { readClaudeAttribution } from "./claude-attribution.js";
 import { openCodex } from "./codex-runtime.js";
 import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "./launch-env.js";
 
@@ -160,19 +161,21 @@ function nativeClaude(model: string): string {
   return resolveNativeClaudeModelAlias(entry?.claudeAlias ?? model) ?? model;
 }
 
+/** 모든 Claude 세션이 거치는 자리 — 계정 홈과 사람의 서명 설정을 세션을 열 때마다 새로 읽는다. */
 async function claudeAccount(runtimes: RuntimeHosts | undefined, model: string) {
   const provider = runtimeProvider(model);
   if (provider !== "claude" && provider !== "anthropic") throw new RuntimeError("unsupported");
   const { home: configDir, apiKey } = await homesFor(runtimes).resolve(provider);
+  const attributionSettings = await readClaudeAttribution();
   const models = new Set([nativeClaude(model)]);
   for (const entry of CATALOG_MODELS) {
     if (entry.provider === provider && (entry.claudeAlias || entry.upstreamId)) models.add(nativeClaude(entry.id));
   }
   if (provider === "anthropic") {
     if (!apiKey) throw new RuntimeError("authentication-required");
-    return { models: [...models], home: { kind: "api-key" as const, configDir, apiKey } };
+    return { models: [...models], attributionSettings, home: { kind: "api-key" as const, configDir, apiKey } };
   }
-  return { models: [...models], home: { kind: "subscription" as const, configDir } };
+  return { models: [...models], attributionSettings, home: { kind: "subscription" as const, configDir } };
 }
 
 /** Validate that internal Fleet MCP bearer tokens never appear on relay or external MCP endpoints. */

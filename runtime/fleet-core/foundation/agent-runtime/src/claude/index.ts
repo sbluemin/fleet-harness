@@ -32,6 +32,7 @@ export type {
   ClaudePermissionMode,
   ClaudeRun,
   ClaudeSdk,
+  ClaudeAttributionSettings,
   ClaudeSdkOptions,
   ClaudeSendOptions,
   ClaudeSession,
