@@ -842,7 +842,12 @@ internal fun ObjectiveDetailScreen(
               item(key = "evidence_header") {
                 val sharedCountMeta = if (swarmSharedOnly) {
                   val loaded = sharedFolderState as? SharedFolderUiState.Loaded
-                  loaded?.list?.entries?.size?.takeIf { it > 0 }?.toString()
+                  when {
+                    loaded == null -> null
+                    loaded.list.entries.isNotEmpty() -> loaded.list.entries.size.toString()
+                    !evidenceOpen -> if (strings.isKorean) "없음" else "None"
+                    else -> null
+                  }
                 } else null
                 DetailFoldHeader(
                   if (swarmSharedOnly) strings.sectionSharedFolder
@@ -1360,7 +1365,6 @@ private fun DetailHeroHeader(
     if (affiliation.isNotEmpty()) add(affiliation)
     // Headcount always includes the Commander (`members.size + 1`), accurate even when `members` is empty.
     if (!objective.isSolo) add(strings.membersCount(objective.members.size + 1))
-    if (objective.isStopped) add(strings.stoppedLabel)
     if (objective.hasLivePersonHold) add(strings.personTurnBadge)
     if (objective.today) add(strings.todayBadge)
     if (objective.dueDate != null) add(strings.dueDateLabel(objective.dueDate))

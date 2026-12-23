@@ -36,11 +36,19 @@ final class ObjectiveReferenceModesStore: ObservableObject {
   private final class Entry {
     let token: UInt64
     var state: ModeState
+    /// Last resolved mode kept visible across reconnect `refresh()` so glyphs do not flicker to `nil`.
+    var displayedMode: String?
     var listeners: [UUID: @MainActor (String?) -> Void]
 
-    init(token: UInt64, state: ModeState = .unset, listeners: [UUID: @MainActor (String?) -> Void] = [:]) {
+    init(
+      token: UInt64,
+      state: ModeState = .unset,
+      displayedMode: String? = nil,
+      listeners: [UUID: @MainActor (String?) -> Void] = [:]
+    ) {
       self.token = token
       self.state = state
+      self.displayedMode = displayedMode
       self.listeners = listeners
     }
   }
@@ -112,10 +120,10 @@ final class ObjectiveReferenceModesStore: ObservableObject {
     }
   }
 
-  /// Synchronous read of an already-resolved mode. Never mutates state (safe during SwiftUI `body`).
+  /// Synchronous read of the last resolved mode (retained across reconnect refresh).
+  /// Never mutates state (safe during SwiftUI `body`).
   func knownMode(for id: String) -> String? {
-    guard case .known(let mode) = entries[id]?.state else { return nil }
-    return mode
+    entries[id]?.displayedMode
   }
 
   /// Subscribes to live mode updates for `id`. Enqueues a batched `/modes` lookup if not yet tracked.
@@ -155,9 +163,11 @@ final class ObjectiveReferenceModesStore: ObservableObject {
   func update(_ id: String, mode: String?) {
     guard let entry = entries[id] else { return }
     let nextState = ModeState.known(mode)
+    let displayChanged = entry.displayedMode != mode
     pending.remove(id)
-    guard entry.state != nextState else { return }
     entry.state = nextState
+    entry.displayedMode = mode
+    guard displayChanged else { return }
     revision &+= 1
     let listeners = Array(entry.listeners.values)
     for listener in listeners {
@@ -171,8 +181,10 @@ final class ObjectiveReferenceModesStore: ObservableObject {
       guard let entry = entries[id] else { continue }
       pending.remove(id)
       let nextState = ModeState.known(mode)
-      guard entry.state != nextState else { continue }
+      let displayChanged = entry.displayedMode != mode
       entry.state = nextState
+      entry.displayedMode = mode
+      guard displayChanged else { continue }
       changed = true
       let listeners = Array(entry.listeners.values)
       for listener in listeners {
@@ -185,26 +197,23 @@ final class ObjectiveReferenceModesStore: ObservableObject {
   }
 
   /// Called on WS `.opened` (reconnect). Replaces every tracked entry with a fresh `.unset` generation,
-  /// clears `routeUnsupported`, and re-enqueues all tracked IDs.
+  /// clears `routeUnsupported`, and re-enqueues all tracked IDs while retaining `displayedMode` until
+  /// the new response or a live update arrives (preventing glyph flicker on reconnect).
   func refresh() {
     routeUnsupported = false
     pending.removeAll()
     flushTask?.cancel()
     flushTask = nil
     let snapshot = entries
-    var notified = false
     for (id, oldEntry) in snapshot {
-      let replacement = Entry(token: nextToken(), state: .unset, listeners: oldEntry.listeners)
+      let replacement = Entry(
+        token: nextToken(),
+        state: .unset,
+        displayedMode: oldEntry.displayedMode,
+        listeners: oldEntry.listeners
+      )
       entries[id] = replacement
       enqueue(id)
-      notified = true
-      let listeners = Array(replacement.listeners.values)
-      for listener in listeners {
-        listener(nil)
-      }
-    }
-    if notified {
-      revision &+= 1
     }
   }
 
@@ -293,10 +302,13 @@ final class ObjectiveReferenceModesStore: ObservableObject {
         }
         let resolvedMode = modes[id] ?? nil
         current.state = .known(resolvedMode)
-        changed = true
-        let listeners = Array(current.listeners.values)
-        for listener in listeners {
-          listener(resolvedMode)
+        if current.displayedMode != resolvedMode {
+          current.displayedMode = resolvedMode
+          changed = true
+          let listeners = Array(current.listeners.values)
+          for listener in listeners {
+            listener(resolvedMode)
+          }
         }
       }
       if changed {

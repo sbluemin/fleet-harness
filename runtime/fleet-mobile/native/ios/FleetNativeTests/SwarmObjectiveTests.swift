@@ -118,6 +118,56 @@ final class SwarmObjectiveTests: XCTestCase {
     XCTAssertEqual(observed.last ?? nil, "members")
   }
 
+  func testReconnectRefreshRetainsDisplayedModeUntilNewResponseArrives() async {
+    var continuations: [CheckedContinuation<ObjectiveModesFetchResult, Never>] = []
+    let secondStarted = expectation(description: "Refresh fetch started")
+    let thirdStarted = expectation(description: "Second refresh fetch started")
+    var callCount = 0
+
+    let store = ObjectiveReferenceModesStore { _ in
+      callCount += 1
+      let current = callCount
+      if current == 1 {
+        return .ok(["obj-keep": "swarm"])
+      }
+      return await withCheckedContinuation { cont in
+        continuations.append(cont)
+        if current == 2 { secondStarted.fulfill() }
+        if current == 3 { thirdStarted.fulfill() }
+      }
+    }
+
+    var observed: [String?] = []
+    let cancel = store.subscribe("obj-keep") { mode in
+      observed.append(mode)
+    }
+    defer { cancel() }
+
+    try? await Task.sleep(nanoseconds: 40_000_000)
+    XCTAssertEqual(store.knownMode(for: "obj-keep"), "swarm")
+    XCTAssertEqual(observed, ["swarm"])
+
+    // First reconnect: must retain "swarm" without emitting nil while refresh is in flight.
+    store.refresh()
+    await fulfillment(of: [secondStarted], timeout: 1.0)
+    XCTAssertEqual(store.knownMode(for: "obj-keep"), "swarm")
+    XCTAssertEqual(observed, ["swarm"])
+
+    // Second reconnect while previous refresh is still in flight: stale response must be ignored.
+    store.refresh()
+    await fulfillment(of: [thirdStarted], timeout: 1.0)
+    continuations[0].resume(returning: .ok(["obj-keep": "solo"]))
+    try? await Task.sleep(nanoseconds: 40_000_000)
+    XCTAssertEqual(store.knownMode(for: "obj-keep"), "swarm")
+    XCTAssertEqual(observed, ["swarm"])
+
+    // Latest response arrives with promoted mode "solo" -> now updates cleanly.
+    continuations[1].resume(returning: .ok(["obj-keep": "solo"]))
+    try? await Task.sleep(nanoseconds: 40_000_000)
+    XCTAssertEqual(store.knownMode(for: "obj-keep"), "solo")
+    XCTAssertEqual(observed, ["swarm", "solo"])
+  }
+
   func testOldServerUnsupportedSilentlyStopsRetryingUntilRefresh() async {
     let lock = NSLock()
     var calls = 0
