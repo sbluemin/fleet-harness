@@ -6,7 +6,7 @@ import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js"
 import type { CoreMessageKey } from "../../../../core/client/src/i18n/messages/index.js";
 
 import { wordDiff } from "./diff.js";
-import { answerApproval } from "./store.js";
+import { answerApproval, DECISION_NOTICE } from "./store.js";
 import { extendBrowserHandoff, openBrowserHandoffTab, returnBrowserHandoff, type BrowserHandoffItem } from "../../../browser/client/browser-surface.js";
 
 export const HOLD_SECONDS = 240;
@@ -172,6 +172,7 @@ export function ApprovalComputerCard({ id, objectiveId, expiresAt, now, lead, ac
 }
 
 export function toastText(t: (key: CoreMessageKey) => string, toast: { readonly status: string; readonly reason?: string; readonly type: string }): string {
+  if (toast.type === DECISION_NOTICE) return t(toast.status === "withdrawn" ? "approval.toast.decisionWithdrawn" : "approval.toast.decisionEnded");
   if (toast.reason === "item-removed") return t("approval.toast.itemRemoved");
   if (toast.reason === "replaced") return t("approval.toast.replaced");
   if (toast.status === "approved") return t(toast.type === "computer.use" ? "approval.toast.approvedComputer" : "approval.toast.approvedDesc");

@@ -15,9 +15,9 @@ import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.
 import { discardedFollowups, newBatchId, openFollowups } from "./followups.js";
 import { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
-import { applyObjectiveResponse, findAnyObjective, objectivesApi, post, returnPersonHold, subscribeObjectiveOrFinished } from "./objectives-state.js";
+import { applyObjectiveResponse, findAnyObjective, objectivesApi, personHoldEnded, post, returnPersonHold, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
-export function HandedFollowupCard({ objectiveId, language, open, inline = false, hideReason = false }: {
+export function HandedFollowupCard({ objectiveId, language, open, inline = false, hideReason = false, onEnded }: {
   readonly objectiveId: string;
   readonly language: ConsoleLocale;
   readonly open?: () => void;
@@ -25,6 +25,8 @@ export function HandedFollowupCard({ objectiveId, language, open, inline = false
   readonly inline?: boolean;
   /** 상위 표면(결정 패킷 등)이 사령관 넘김 사유를 이미 머리에 보일 때 중복 띠를 숨긴다. */
   readonly hideReason?: boolean;
+  /** 다른 곳에서 먼저 끝난 후속을 처리했다 — 카드는 곧 걷히므로 부르는 표면이 말한다. */
+  readonly onEnded?: (() => void) | undefined;
 }) {
   const read = () => findAnyObjective(objectiveId);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
@@ -50,7 +52,10 @@ export function HandedFollowupCard({ objectiveId, language, open, inline = false
     setBusy(true);
     setError(null);
     void work()
-      .catch((failure: unknown) => setError(t("objectives.band.failedAction", { reason: bandReason(t, failure) })))
+      .catch(async (failure: unknown) => {
+        if (onEnded && await personHoldEnded(objectiveId, "followup")) onEnded();
+        else setError(t("objectives.band.failedAction", { reason: bandReason(t, failure) }));
+      })
       .finally(() => setBusy(false));
   };
   const adopt = () => {

@@ -18,6 +18,8 @@ import {
 } from "@fleet-console/ui/popup-layer";
 
 import "./approval.css";
+import { DeciderAvatar, ApprovalDecisionCard, decisionWhat, useDecisionArrival, useDeciderName } from "./decision-card.js";
+import { usePersonDecisions, type PersonDecision } from "./decisions.js";
 import { useBrowserHandoffs } from "../../../browser/client/browser-surface.js";
 import { ApprovalActions, ApprovalBrowserHandoffCard, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, HOLD_SECONDS, LOW_SECONDS, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
 import { approvalAnnounce, approvalArrival, approvalItems, approvalOpen, approvalToasts, closeApprovalList, installApprovals, openApprovalList, subscribeApprovals, toggleApprovalList, type ApprovalItem } from "./store.js";
@@ -35,7 +37,9 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
   const open = useSyncExternalStore(subscribeApprovals, approvalOpen, approvalOpen);
   const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
   const handoffs = useBrowserHandoffs();
-  const pending = items.length + handoffs.length;
+  const decisions = usePersonDecisions();
+  const nameOfDecider = useDeciderName();
+  const pending = items.length + handoffs.length + decisions.items.length;
   const hasTimed = items.some((item) => item.expiresAt !== undefined) || handoffs.some((h) => h.expiresAt !== undefined);
   const clock = useClock(hasTimed);
   // 승인 패널이 열려 있으면 펼쳐진 브라우저 핸드오프 카드와 중복되는 사이드바 카운트다운만 접고,
@@ -57,7 +61,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
     : undefined;
   const low = (left !== undefined && left <= LOW_SECONDS) || (hiddenHandoffLeft !== undefined && hiddenHandoffLeft <= LOW_SECONDS);
   const portion = left !== undefined ? Math.max(0, Math.min(1, left / HOLD_SECONDS)) : 1;
-  const arrive = useArrivalSwing(items);
+  const arrive = useArrivalSwing(items.length + decisions.items.length, useDecisionArrival(decisions).count);
 
   const tooltip = pending === 0
     ? t("approval.capsuleAriaEmpty")
@@ -114,6 +118,9 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
     );
   }
 
+  // 급한 요청이 없으면 목록의 맨 위(가장 오래 기다린 것)를 요약으로 쓴다. 누가 묻는 결정이면 그 얼굴이 함께 선다.
+  const oldest = hasUrgent ? undefined : waitingRows(items, decisions.items)[0];
+  const decider = oldest && "key" in oldest ? oldest : undefined;
   let summary = "";
   if (pickBrowserUrgent && urgentHandoff) {
     const label = urgentHandoff.actor || urgentHandoff.spaceLabel || urgentHandoff.tabTitle;
@@ -127,7 +134,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
     const base = objectiveTitle ? t("approval.sidebarUrgentWithTitle", { title: objectiveTitle }) : t("approval.capsuleUrgent");
     summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
   } else if (pending > 0) {
-    const base = t("approval.descTitle");
+    const base = decider ? `${nameOfDecider(decider)} · ${t(decisionWhat(decider))}` : t("approval.descTitle");
     summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
   }
 
@@ -156,8 +163,9 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
             <span className="approval-entry-bar" style={{ width: `${(portion * 100).toFixed(1)}%` }} />
           </span>
         </>
-      ) : (collapsedBrowserCountdown ? items.length > 0 : pending > 0) ? (
+      ) : (collapsedBrowserCountdown ? items.length + decisions.items.length > 0 : pending > 0) ? (
         <span className="approval-entry-sub">
+          {decider ? <span className="approval-entry-avatar"><DeciderAvatar decision={decider} size={18} /></span> : null}
           <span className="approval-entry-summary">{summary}</span>
           <span className="approval-entry-status">{t("approval.sidebarNeedsReview")}</span>
         </span>
@@ -172,12 +180,15 @@ export function ApprovalHost({ suppressPassivePopups = false }: { readonly suppr
   const open = useSyncExternalStore(subscribeApprovals, approvalOpen, approvalOpen);
   const toasts = useSyncExternalStore(subscribeApprovals, approvalToasts, approvalToasts);
   const announce = useSyncExternalStore(subscribeApprovals, approvalAnnounce, approvalAnnounce);
+  const nameOfDecider = useDeciderName();
+  const arrived = useDecisionArrival(usePersonDecisions()).row;
   useEffect(() => installApprovals(), []);
   const live = announce.startsWith("notice:") ? "" : announce ? announceText(t, announce) : "";
   const toastLive = toasts.map((toast) => toastText(t, toast)).join(" ");
   return (
     <>
       <div className="approval-live" aria-live="polite">{live || toastLive}</div>
+      <div className="approval-live" aria-live="polite">{arrived ? t("approval.announce.decision", { name: nameOfDecider(arrived) }) : ""}</div>
       {open ? <ApprovalList /> : null}
       {suppressPassivePopups ? null : <ApprovalPeekChip />}
       <PopupPortal open={!suppressPassivePopups && toasts.length > 0} mode="passive">
@@ -285,10 +296,15 @@ function ApprovalList() {
   const layerId = usePopupLayerId();
   const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
   const handoffs = useBrowserHandoffs();
-  const totalCount = items.length + handoffs.length;
+  const decisions = usePersonDecisions().items;
+  const totalCount = items.length + handoffs.length + decisions.length;
   const now = useClock(items.some((item) => item.expiresAt !== undefined) || handoffs.some((h) => h.expiresAt !== undefined));
   const urgent = items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!);
-  const waiting = items.filter((item) => item.type !== "computer.use").sort((a, b) => a.createdAt - b.createdAt);
+  const waiting = waitingRows(items, decisions);
+  // 열 때 가장 오래 기다린 결정 하나를 펼친다. 처리해 사라진 뒤에는 저절로 다음 것을 펼치지 않아 이어 누른 손이 다른 결정에 닿지 않는다.
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
+  const openKey = chosen === undefined ? decisions[0]?.key ?? null : chosen;
+  useEffect(() => { if (chosen === undefined && openKey !== null) setChosen(openKey); }, [chosen, openKey]);
   const panelRef = useRef<HTMLDivElement>(null);
   const nibRef = useRef<HTMLSpanElement>(null);
   useAnchoredApprovalSurface(panelRef, nibRef);
@@ -340,13 +356,21 @@ function ApprovalList() {
           {waiting.length > 0 ? (
             <section>
               <h3 className="approval-group">{t("approval.waiting")}<span>{t("approval.waitingNote")}</span></h3>
-              <div className="approval-stack">{waiting.map((item) => <ApprovalCard key={item.id} item={item} />)}</div>
+              <div className="approval-stack">{waiting.map((row) => "key" in row
+                ? <ApprovalDecisionCard key={row.key} decision={row} open={openKey === row.key} onToggle={() => setChosen(openKey === row.key ? null : row.key)} />
+                : <ApprovalCard key={row.id} item={row} />)}</div>
             </section>
           ) : null}
         </div>
       </div>
     </PopupPortal>
   );
+}
+
+/** 기한 없는 승인 요청과 사람을 기다리는 결정을 기다린 순서로 한 줄에 잇는다. */
+function waitingRows(items: readonly ApprovalItem[], decisions: readonly PersonDecision[]): readonly (ApprovalItem | PersonDecision)[] {
+  const at = (row: ApprovalItem | PersonDecision): number => "key" in row ? row.at : row.createdAt;
+  return [...items.filter((item) => item.type !== "computer.use"), ...decisions].sort((a, b) => at(a) - at(b));
 }
 
 /**
@@ -502,17 +526,17 @@ function useAnchoredApprovalSurface(panelRef: RefObject<HTMLDivElement | null>, 
 }
 
 /**
- * `approvalArrival` 이 마운트 이후 늘었을 때만 0.9초 흔들림.
+ * `approvalArrival`(과 새로 넘어온 결정 수)이 마운트 이후 늘었을 때만 0.9초 흔들림.
  * 스토어가 첫 스냅숏은 도착으로 세지 않으므로, 로드 때 이미 있던 요청은 흔들지 않는다.
  * 대기가 0이면 바로 끈다. 진행 중 타이머는 도착이 아닐 때 끊지 않는다.
  */
-function useArrivalSwing(items: readonly ApprovalItem[]): boolean {
-  const arrival = useSyncExternalStore(subscribeApprovals, approvalArrival, approvalArrival);
+function useArrivalSwing(pending: number, decisionArrival: number): boolean {
+  const arrival = useSyncExternalStore(subscribeApprovals, approvalArrival, approvalArrival) + decisionArrival;
   const seen = useRef<number | null>(null);
   const timer = useRef(0);
   const [swing, setSwing] = useState(false);
   useEffect(() => {
-    if (items.length === 0) {
+    if (pending === 0) {
       window.clearTimeout(timer.current);
       setSwing(false);
       seen.current = arrival;
@@ -527,9 +551,9 @@ function useArrivalSwing(items: readonly ApprovalItem[]): boolean {
     setSwing(true);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setSwing(false), 900);
-  }, [arrival, items.length]);
+  }, [arrival, pending]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  return swing && items.length > 0;
+  return swing && pending > 0;
 }
 
 function useClock(active: boolean): number {

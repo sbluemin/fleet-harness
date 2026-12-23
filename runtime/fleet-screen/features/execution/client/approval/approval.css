@@ -113,6 +113,9 @@
   line-height: 1.3;
   min-width: 0;
 }
+/* 묻는 이의 얼굴은 방패 아래 아이콘 칸에 선다. */
+.approval-entry-avatar { flex: none; display: grid; place-items: center; width: 18px; margin-left: -34px; margin-right: 2px; }
+.approval-entry-avatar + .approval-entry-summary { flex: 1; }
 .approval-entry-summary {
   min-width: 0;
   overflow: hidden;
@@ -393,6 +396,39 @@
 .approval-card-title { font-size: var(--t-md); font-weight: var(--weight-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .approval-card-from { font-size: var(--t-xs); color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .approval-card-life { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-xs); color: var(--text-secondary); white-space: nowrap; flex: none; }
+/* 사람을 기다리는 결정 — 접으면 면 없는 한 줄(얼굴·이름·무엇을), 펼치면 기존 요청과 같은 카드다. */
+.approval-card.is-decision.is-folded { padding-block: 2px; background: none; box-shadow: none; }
+.approval-group + .approval-stack > .is-folded:first-child { margin-top: 6px; }
+.approval-fold { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; margin: -4px 0 -4px -8px; padding: 4px 8px; border: 0; border-radius: var(--radius-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.approval-fold:hover { background: var(--wash-hover); }
+.approval-fold:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.approval-fold .approval-card-head { flex: 1; }
+.approval-fold > svg { flex: none; color: var(--text-tertiary); }
+.approval-decider { flex: none; display: grid; place-items: center; width: 28px; height: 28px; }
+.approval-open { flex: none; padding: 4px 6px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-secondary); font: inherit; font-size: var(--t-xs); white-space: nowrap; cursor: pointer; }
+.approval-open:hover { background: var(--wash-hover); color: var(--text-primary); }
+.approval-open:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.approval-card.is-decision .approval-lead { font-size: var(--t-sm); overflow-wrap: anywhere; }
+/* 원래 화면의 처리 칸이 지닌 면·테두리·배지와 머리의 되풀이를 걷어 한 카드로 잇는다. */
+.approval-card.is-decision :is(.admiral-approval-deck, .admiral-approval-card, .admiral-operation-hold, .taskforce-paused) { margin: 0; padding: 0; border: 0; background: none; }
+.approval-card.is-decision :is(.admiral-approval-badge, .admiral-approval-emoji, .admiral-approval-titles strong) { display: none; }
+.approval-card.is-decision .admiral-approval-titles p { margin: 0; font-size: var(--t-sm); }
+.approval-card.is-decision .admiral-approval-item { flex-direction: column; align-items: stretch; gap: 1px; padding: 0; background: none; }
+.approval-card.is-decision .admiral-approval-target { color: var(--text-primary); }
+.approval-card.is-decision .admiral-approval-request { color: var(--text-secondary); }
+.approval-card.is-decision .admiral-operation-hold-copy strong { font-size: var(--t-md); color: var(--text-primary); }
+.approval-card.is-decision .admiral-operation-hold-copy p { font-size: var(--t-sm); color: var(--text-secondary); }
+.approval-card.is-decision .admiral-operation-advance-btn { align-self: flex-end; }
+.approval-card.is-decision .taskforce-paused { flex-wrap: wrap; }
+.approval-card.is-decision .taskforce-paused > span:first-child { display: none; }
+.approval-card.is-decision .taskforce-paused > span:last-child { margin-left: auto; }
+.approval-card.is-decision :is(.group-card-send, .admiral-approval-btn, .admiral-operation-advance-btn, .taskforce-paused .fc-btn, .objectives-followup-discard) { height: 30px; min-height: 0; padding: 0 14px; border-radius: var(--radius-pill); font-size: var(--t-sm); font-weight: var(--weight-medium); white-space: nowrap; }
+.approval-card.is-decision .commodore-person-inbox-detail { padding: 0; }
+.approval-card.is-decision .commodore-person-inbox-proposal > p { margin: 0; font-size: var(--t-md); color: var(--text-primary); }
+.approval-card.is-decision .commodore-person-inbox-proposal > .commodore-person-inbox-kindline { font-size: var(--t-xs); color: var(--text-secondary); }
+.approval-card.is-decision .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
+/* 질문 머리말도 칩 면 없이 글자로만 구분한다. */
+.approval-card.is-decision .group-card-header { padding: 0; background: none; color: var(--text-secondary); }
 .approval-lead { margin: 0; font-size: var(--t-md); color: var(--text-secondary); }
 .approval-replaced { margin: 0; font-size: var(--t-xs); color: var(--text-tertiary); }
 .approval-diff { border-radius: var(--radius-md); box-shadow: inset 0 0 0 0.5px var(--hairline); font-size: var(--t-md); line-height: 1.6; }

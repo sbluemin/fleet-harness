@@ -1082,13 +1082,18 @@ export async function readCommodoreCliStatus(commodoreId: string, signal?: Abort
   return chatCliGateStatus(result);
 }
 
-async function write(commodoreId: string, path: string, body: Record<string, unknown>): Promise<void> {
+async function writeView(commodoreId: string, path: string, body: Record<string, unknown>): Promise<CommodoreStateView & { readonly repeated?: boolean }> {
   const client = api();
   const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
-  const view = await post<CommodoreStateView>(client, path, withBucketLanguage(bucket, { commodoreId, ...body }));
-  if (bucket.disposed) return;
+  const view = await post<CommodoreStateView & { readonly repeated?: boolean }>(client, path, withBucketLanguage(bucket, { commodoreId, ...body }));
+  if (bucket.disposed) return view;
   if (view && typeof view === "object" && "state" in view) setTheaterInBucket(bucket, server, commodoreId, { view });
+  return view;
+}
+
+async function write(commodoreId: string, path: string, body: Record<string, unknown>): Promise<void> {
+  await writeView(commodoreId, path, body);
 }
 
 /**
@@ -1160,11 +1165,13 @@ const STALE_ASK_CODES: ReadonlySet<string> = new Set(["ask_withdrawn", "ask_alre
 /**
  * 사령관의 질문에 답한다 — 모든 질문의 답을 한 번에. 결과 상태로 화면을 바로 고치고(질문이 끝나 카드가 내려간다), 거절은 코드를 던진다.
  * 질문이 이미 끝났다는 거절이면 그 보내기 한 번에 상태를 한 번 다시 읽어 카드·줄을 걷는다(다시 읽기는 거절을 되풀이하지 않는다).
+ * 다른 곳에서 먼저 같은 답을 보냈으면 서버는 되풀이(`repeated`)로 받는다 — 늦은 쪽도 이미 처리됐음을 알도록 같은 코드를 던진다.
  */
 export async function answerCommodoreAsk(theaterId: string, askId: string, answers: readonly { readonly questionId: string; readonly selectedOptionIds: readonly string[]; readonly text: string }[]): Promise<void> {
   const { bucket, server } = resolveBucket();
+  let repeated = false;
   try {
-    await write(theaterId, "/commodore/ask/answer", { askId, answers });
+    repeated = (await writeView(theaterId, "/commodore/ask/answer", { askId, answers }))?.repeated === true;
   } catch (error) {
     if (error instanceof Error && STALE_ASK_CODES.has(error.message)) {
       dropAskDrafts(bucket, theaterId, askId);
@@ -1173,6 +1180,7 @@ export async function answerCommodoreAsk(theaterId: string, askId: string, answe
     throw error;
   }
   dropAskDrafts(bucket, theaterId, askId);
+  if (repeated) throw new Error("ask_already_answered");
 }
 
 export function uploadCommodoreAttachment(file: Blob): Promise<{ readonly id: string }> {

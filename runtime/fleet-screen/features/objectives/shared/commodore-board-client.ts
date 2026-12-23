@@ -76,9 +76,9 @@ export interface CommodoreBoardClient {
   revealObjective(input: { readonly objectiveId: string }): void;
   renderObjectiveAvatar(commodoreId: string, objectiveId: string, size: number): ReactNode;
   /** 넘긴 후속 후보 카드 — 채택·폐기·돌려주기는 보드의 사람용 경로 그대로다. `open` 은 그 목표로 가는 길. */
-  renderHandedFollowup(objectiveId: string, options: { readonly language: "en" | "ko"; readonly open: () => void }): ReactNode;
+  renderHandedFollowup(objectiveId: string, options: { readonly language: "en" | "ko"; readonly open: () => void; readonly onEnded?: (() => void) | undefined }): ReactNode;
   /** 넘긴 기준·검토를 그 자리에서 처리한다. 후속은 `renderHandedFollowup`. */
-  renderInboxDetail(objectiveId: string, kind: Exclude<CommodoreInboxKind, "followup">, options: { readonly language: "en" | "ko" }): ReactNode;
+  renderInboxDetail(objectiveId: string, kind: Exclude<CommodoreInboxKind, "followup">, options: { readonly language: "en" | "ko"; readonly onEnded?: (() => void) | undefined }): ReactNode;
   /**
    * 한 줄 결정에 놓는 빠른 답 — 한 번에 끝나는 경우에만 단추를 세우고(기준: 모두 승인, 검토: 후속 후보가 없을 때의 완료) 아니면 아무것도 그리지 않는다.
    * 그 밖은 `renderInboxDetail`의 펼친 카드가 맡는다. 실패는 `onFailed`로 돌려준다.

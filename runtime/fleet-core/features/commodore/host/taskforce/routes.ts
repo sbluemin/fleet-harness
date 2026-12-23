@@ -176,7 +176,10 @@ export function createTaskforceRoutes(
       return { taskforce: store.removeMember(taskforceId, commodoreId) };
     }) },
     { name: TASKFORCE_ROUTE_NAMES.continue, method: "POST", summary: "Resume a paused TaskForce and deliver its outstanding mentions once.", handler: json(taskforceContinueSchema, ({ taskforceId, pauseSeq }) => {
-      return { taskforce: store.continue(taskforceId, pauseSeq) };
+      // 다른 곳에서 먼저 이어 간 정지는 그대로 두고, 늦은 화면이 이미 처리됐음을 말하게 표시한다.
+      const before = read(taskforceId);
+      const taskforce = store.continue(taskforceId, pauseSeq);
+      return { taskforce, ...(taskforce.lastSeq === before.lastSeq ? { repeated: true } : {}) };
     }) },
     { name: TASKFORCE_ROUTE_NAMES.delete, method: "POST", summary: "Permanently delete a TaskForce and its ledger.", handler: json(taskforceIdOnlySchema, ({ taskforceId }) => {
       read(taskforceId);

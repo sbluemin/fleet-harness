@@ -14,26 +14,29 @@ import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.
 import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, steeredEdits } from "./followups.js";
 import { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
-import { applyObjectiveResponse, findAnyObjective, objectivesApi, post, returnPersonHold, subscribeObjectiveOrFinished } from "./objectives-state.js";
+import { applyObjectiveResponse, ENDED_HOLD_CODE, findAnyObjective, objectivesApi, personHoldEnded, post, returnPersonHold, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
-export function HandedInboxDetail({ objectiveId, kind, language }: {
+export function HandedInboxDetail({ objectiveId, kind, language, onEnded }: {
   readonly objectiveId: string;
   readonly kind: Exclude<PersonHoldTarget, "followup">;
   readonly language: ConsoleLocale;
+  /** 다른 곳에서 먼저 끝난 항목을 처리했다 — 카드는 곧 걷히므로 부르는 표면이 말한다. */
+  readonly onEnded?: (() => void) | undefined;
 }) {
   const read = () => findAnyObjective(objectiveId);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
   if (!objective || objective.removed || !livePersonHold(objective, kind)) return null;
   return kind === "criteria"
-    ? <CriteriaDetail objective={objective} language={language} />
-    : <ReviewDetail objective={objective} language={language} />;
+    ? <CriteriaDetail objective={objective} language={language} onEnded={onEnded} />
+    : <ReviewDetail objective={objective} language={language} onEnded={onEnded} />;
 }
 
 async function holdPost(objectiveId: string, language: ConsoleLocale, path: string, body: Record<string, unknown>): Promise<void> {
   const api = objectivesApi();
   if (!api) throw new Error("objectives_unavailable");
-  const result = await post<{ objective?: Objective }>(api, path, { objectiveId, language, ...body });
+  const result = await post<{ objective?: Objective; repeated?: boolean }>(api, path, { objectiveId, language, ...body });
   if (result?.objective) applyObjectiveResponse(result.objective);
+  if (result?.repeated) throw new Error(ENDED_HOLD_CODE);
 }
 
 /**
@@ -69,7 +72,9 @@ export function HandedInboxQuick({ objectiveId, kind, language, onFailed }: {
   const run = () => {
     if (busy) return;
     setBusy(true);
-    void holdPost(objectiveId, language, path, body).catch(onFailed).finally(() => setBusy(false));
+    void holdPost(objectiveId, language, path, body)
+      .catch(async (failure: unknown) => onFailed(await personHoldEnded(objectiveId, kind) ? new Error(ENDED_HOLD_CODE) : failure))
+      .finally(() => setBusy(false));
   };
   return (
     <button type="button" className="commodore-decision-quick is-primary has-icon" disabled={busy} aria-busy={busy || undefined} aria-label={label} title={label} onClick={run}>
@@ -79,7 +84,7 @@ export function HandedInboxQuick({ objectiveId, kind, language, onFailed }: {
   );
 }
 
-function useHoldActions(objectiveId: string, language: ConsoleLocale, target: Exclude<PersonHoldTarget, "followup">) {
+function useHoldActions(objectiveId: string, language: ConsoleLocale, target: Exclude<PersonHoldTarget, "followup">, onEnded: (() => void) | undefined) {
   const t = getT(language);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,7 +97,10 @@ function useHoldActions(objectiveId: string, language: ConsoleLocale, target: Ex
     setBusy(true);
     setError(null);
     void work()
-      .catch((failure: unknown) => setError(t("objectives.band.failedAction", { reason: bandReason(t, failure) })))
+      .catch(async (failure: unknown) => {
+        if (onEnded && await personHoldEnded(objectiveId, target)) onEnded();
+        else setError(t("objectives.band.failedAction", { reason: bandReason(t, failure) }));
+      })
       .finally(() => setBusy(false));
   };
   return { t, busy, error, run, guarded };
@@ -108,8 +116,8 @@ function GiveBack({ objectiveId, target, busy, label, onRun }: {
   return <button type="button" className="group-card-send is-quiet" disabled={busy} onClick={() => onRun(() => returnPersonHold(objectiveId, target))}>{label}</button>;
 }
 
-function CriteriaDetail({ objective, language }: { readonly objective: Objective; readonly language: ConsoleLocale }) {
-  const { t, busy, error, run, guarded } = useHoldActions(objective.id, language, "criteria");
+function CriteriaDetail({ objective, language, onEnded }: { readonly objective: Objective; readonly language: ConsoleLocale; readonly onEnded: (() => void) | undefined }) {
+  const { t, busy, error, run, guarded } = useHoldActions(objective.id, language, "criteria", onEnded);
   const [noteId, setNoteId] = useState<string | null>(null);
   const proposals = objective.criteriaProposals;
   const touchable = !objective.done;
@@ -160,8 +168,8 @@ function CriteriaDetail({ objective, language }: { readonly objective: Objective
   );
 }
 
-function ReviewDetail({ objective, language }: { readonly objective: Objective; readonly language: ConsoleLocale }) {
-  const { t, busy, error, run, guarded } = useHoldActions(objective.id, language, "review");
+function ReviewDetail({ objective, language, onEnded }: { readonly objective: Objective; readonly language: ConsoleLocale; readonly onEnded: (() => void) | undefined }) {
+  const { t, busy, error, run, guarded } = useHoldActions(objective.id, language, "review", onEnded);
   const candidates = openFollowups(objective);
   const selectable = isFollowupSelectable(objective);
   const [picks, setPicks] = useState<ReadonlyMap<string, number>>(new Map());

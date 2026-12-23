@@ -54,7 +54,7 @@ import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
 import { TaskforceChainLimitRow, TaskforcePause } from "./chain-limit.js";
 import { SupersedeGlyph, TaskforceComposerTray, type TaskforceTrayContent } from "./composer-tray.js";
-import { loadTaskforce, markTaskforceRead, mutateTaskforce, readTaskforce, readTaskforceCursor, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
+import { loadTaskforce, markTaskforceRead, mutateTaskforce, resumeTaskforce, TASKFORCE_ALREADY_RESUMED, readTaskforce, readTaskforceCursor, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { closeTaskforceSurface, connectTaskforceConversation, openTaskforce, openTaskforceRequest, TASKFORCE_SURFACE_ID } from "./nav.js";
 import { taskforceAccent } from "./taskforce-accent.js";
 import { TaskforceActivityPanel } from "./taskforce-activity-panel.js";
@@ -600,7 +600,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   const book = useAvatarBook();
   const activeServer = useOptionalActiveServerStore();
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const [failure, setFailure] = useState(false); const [busy, setBusy] = useState(false); const [older, setOlder] = useState(false);
+  const [failure, setFailure] = useState<boolean | "resumed">(false); const [busy, setBusy] = useState(false); const [older, setOlder] = useState(false);
   const [supersedesSeq, setSupersedesSeq] = useState<number | null>(null);
   const [expandedSuperseded, setExpandedSuperseded] = useState<ReadonlySet<number>>(() => new Set());
   const revealNonceRef = useRef(0);
@@ -1021,8 +1021,8 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     if (busy || !state?.chain.paused) return;
     setBusy(true);
     setFailure(false);
-    try { await mutateTaskforce("continue", { taskforceId: id, pauseSeq: state.chain.pause?.seq ?? state.lastSeq }); }
-    catch { setFailure(true); }
+    try { await resumeTaskforce(state); }
+    catch (error) { setFailure(error instanceof Error && error.message === TASKFORCE_ALREADY_RESUMED ? "resumed" : true); }
     finally { setBusy(false); }
   };
   const Conversation = commodoreConversationRenderer();
@@ -1113,7 +1113,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   const trailingActions = supersedeToggle || chatWidth
     ? <>{supersedeToggle}{chatWidth ? <CommodoreChatWidthButton t={composerT} variant="composer" /> : null}</>
     : null;
-  const renderComposer = () => <div className="taskforce-foot">{failure || snapshot.error ? <p className="taskforce-error" role="alert">{t("taskforce.failed")} {snapshot.error ? <button type="button" className="taskforce-link" onClick={() => void loadTaskforce(id)}>{t("taskforce.retry")}</button> : null}</p> : null}
+  const renderComposer = () => <div className="taskforce-foot">{failure || snapshot.error ? <p className="taskforce-error" role="alert">{t(failure === "resumed" && !snapshot.error ? "taskforce.alreadyResumed" : "taskforce.failed")} {snapshot.error ? <button type="button" className="taskforce-link" onClick={() => void loadTaskforce(id)}>{t("taskforce.retry")}</button> : null}</p> : null}
     {state ? <CommodoreComposer t={composerT} theaterId={state.id} surface="taskforce" active
       topSlot={<TaskforceComposerTray content={trayContent} onJumpToUnread={jumpToFirstUnread} onCancelSupersede={() => setSupersedesSeq(null)} />}
       trailingActions={trailingActions}

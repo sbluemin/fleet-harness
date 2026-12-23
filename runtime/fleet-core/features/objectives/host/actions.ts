@@ -75,6 +75,13 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
     const settled = store.personHoldsAnswered(body.objectiveId, held, actor, ended?.(body));
     return result && typeof result === "object" && "objective" in result ? { ...result, objective: settled } as R : result;
   };
+  /** 다른 곳에서 먼저 끝낸 사람의 행위 — 결과는 그대로 돌려주고, 늦은 화면이 이미 처리됐음을 말하게 표시한다. */
+  const noteRepeated = <A extends Ref, R extends object>(over: (found: Objective, body: A) => boolean, run: (body: A) => Promise<R> | R) => async (body: A): Promise<R> => {
+    const found = commodore ? null : store.find(body.objectiveId);
+    const repeated = !!found && over(found, body);
+    const result = await run(body);
+    return repeated ? { ...result, repeated: true } : result;
+  };
   const missionKinds = (patch: MissionPatchInput): ObjectiveEditKind[] => [
     ...(patch.text !== undefined || patch.title !== undefined || patch.done !== undefined ? ["missions" as const] : []),
     ...(patch.prerequisites !== undefined || patch.why !== undefined ? ["lineup" as const] : []),
@@ -106,7 +113,7 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
     editBrief: steerable(() => true, ({ objectiveId, brief, attachments }: Ref & { brief: string; attachments: readonly BriefAttachmentInput[] }) =>
       objective(store.briefEdit(objectiveId, brief, attachments, actor))),
     // 빈 선택 완료도 사람에게 넘긴 후속 선택을 지킨다. 미선택 후보는 완료 뒤에도 채택할 수 있다.
-    complete: holding((body: CompleteAction) => (body.undone ? [] : ["review", "followup"]), unlessBusy(async (body: CompleteAction) => {
+    complete: noteRepeated((found, body: CompleteAction) => !body.undone && !!found.done, holding((body: CompleteAction) => (body.undone ? [] : ["review", "followup"]), unlessBusy(async (body: CompleteAction) => {
       if (body.undone) return objective(await launch.reopen(body.objectiveId, options(body)));
       if (!body.followups?.length) return objective(await launch.complete(body.objectiveId, options(body)));
       // 화면은 자기 UUID를 쓴다. 도구가 생략하면 목표·완료 회차·후보·rev로 정해 동시 재시도와 재시작 뒤에도 같은 배치를 가리킨다.
@@ -121,7 +128,7 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
       // 사령관이 받은편지함에 남은 후보를 고르면 원래 완료 기록을 유지한 채 화면과 같은 채택 경로를 쓴다.
       if (commodore && current?.done) return objective(await launch.adoptFollowups(body.objectiveId, batch, options(body)));
       return objective(await launch.completeWithFollowups(body.objectiveId, batch, options(body)));
-    }), true, (body: CompleteAction) => (body.undone ? [] : ["followup"])),
+    }), true, (body: CompleteAction) => (body.undone ? [] : ["followup"]))),
     extend: holding(() => ["review"], unlessBusy((body: Ref & { context: string }) => launch.extend(body.objectiveId, body.context, options(body)))),
     handOff: unlessBusy(({ objectiveId }: Ref) => objective(store.handOff(objectiveId, { by: actor }))),
     // 새 구상은 기준 제안을 갈아 끼운다 — 사람에게 넘긴 제안이 서 있는 동안 사령관은 청하지 못한다.
@@ -171,7 +178,7 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
     criterionPatch: steerable(() => true, ({ objectiveId, criterionId, patch }: Ref & { criterionId: string; patch: { text: string } }) => edited(objectiveId, ["criteria"], () => store.criterionPatch(objectiveId, criterionId, patch.text))),
     criterionRemove: steerable(() => true, ({ objectiveId, criterionId }: Ref & { criterionId: string }) => edited(objectiveId, ["criteria"], () => store.criterionRemove(objectiveId, criterionId))),
     approve: holding(() => ["criteria"], ({ objectiveId, proposalId }: Ref & { proposalId: string }) => objective(store.proposalApprove(objectiveId, proposalId, actor))),
-    approveAll: holding(() => ["criteria"], ({ objectiveId }: Ref) => objective(store.proposalsApproveAll(objectiveId, actor))),
+    approveAll: noteRepeated((found) => !found.criteriaProposals.length, holding(() => ["criteria"], ({ objectiveId }: Ref) => objective(store.proposalsApproveAll(objectiveId, actor)))),
     reject: holding(() => ["criteria"], ({ objectiveId, proposalId }: Ref & { proposalId: string }) => objective(store.proposalReject(objectiveId, proposalId, actor))),
     // 사령관이 넘기기 — 사령관 행위자만. 사람에게는 돌려주기(`personHoldReturn`)가 있다.
     handToPerson: ({ objectiveId, target, reason }: Ref & { target: PersonHoldTarget; reason: string }) => {
