@@ -1,5 +1,6 @@
 import {
   ADMIRAL_CHANNEL,
+  delegationHeadline,
   type AdmiralApproval,
   type AdmiralDelegation,
   type AdmiralTask,
@@ -293,7 +294,7 @@ export function createCompanionNoticeCollector(
           out.push({
             kind: "review", subject: "failure", tone: "error", id: item.id, at: item.updatedAt,
             executionMode: item.objectiveTitle ? item.objectiveExecutionMode : undefined,
-            detail: join(oneLine(item.taskforceName) || oneLine(item.commodoreAlias), oneLine(item.objectiveTitle) || oneLine(item.request)),
+            detail: join(oneLine(item.taskforceName) || oneLine(item.commodoreAlias), oneLine(item.objectiveTitle) || oneLine(delegationHeadline(item.request, item.fields))),
           });
         }
       }

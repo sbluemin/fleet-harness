@@ -2621,6 +2621,13 @@ export function AdmiralStage({
             </>
           ) : null}
 
+          {selectedShip.specification ? (
+            <>
+              <h4>Specification</h4>
+              <p>{selectedShip.specification}</p>
+            </>
+          ) : null}
+
           {selectedShip.fallback ? (
             <>
               <h4>{stageText(language, "cardFallback")}</h4>

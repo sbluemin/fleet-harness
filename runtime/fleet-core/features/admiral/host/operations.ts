@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
 import {
+  buildShipDelegationFields,
+  DELEGATION_FIELD_KEYS,
+  DELEGATION_FIELD_LIMITS,
+  delegationHeadline,
+  formatDelegationBrief,
   isTaskVisibleByDefault,
   MAX_ADMIRAL_DELEGATIONS,
   type AdmiralCommodoreObjectiveSummary,
   type AdmiralDelegation,
+  type AdmiralDelegationFields,
   type AdmiralPlanShip,
   type AdmiralRecallResult,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -17,7 +23,7 @@ import type { PlanLedger } from "./plan.js";
 import type { AdmiralCommodorePort, AdmiralForwardImage, AdmiralObjectivesPort } from "./ports.js";
 import { AdmiralRefusal } from "./refusal.js";
 import type { AdmiralStore, CreateAdmiralDelegationInput, DeliveredTo, ScopeExclusion } from "./store.js";
-import { isDelegationActive, isDelegationHistory, isExistingTaskRef, normalizeTaskMetadata, type AdmiralDelegationTaskInput } from "./tasks.js";
+import { isDelegationActive, isDelegationHistory, isExistingTaskRef, isTaskUnresolved, MAX_ADMIRAL_DELEGATION_REQUEST, normalizeTaskMetadata, type AdmiralDelegationTaskInput } from "./tasks.js";
 import { waveResults } from "./wave-results.js";
 
 /** 지금 도는 제독 턴. 도는 턴이 없으면 `kind`가 null이다. */
@@ -36,8 +42,12 @@ export interface DelegationDraft {
   readonly taskforceId?: string | undefined;
   readonly mentions?: readonly string[] | undefined;
   readonly retryOf?: string | undefined;
-  /** `retryOf`만 있고 이것이 없으면 저장된 대상과 원문을 그대로 다시 맡긴다. */
-  readonly request?: string | undefined;
+  readonly goal?: string | undefined;
+  readonly context?: string | undefined;
+  readonly task?: string | undefined;
+  readonly specification?: string | undefined;
+  readonly constraints?: string | undefined;
+  readonly followUp?: string | undefined;
   readonly theaterId?: string | undefined;
   readonly objectiveIds?: readonly string[] | undefined;
   readonly attachmentIds?: readonly string[] | undefined;
@@ -46,6 +56,31 @@ export interface DelegationDraft {
   /** 그 사령관을 기다리는 배와 다른 일이다. 배는 그대로 기다린다. */
   readonly separate?: true | undefined;
 }
+
+interface ResolvedDraft {
+  readonly commodoreId?: string | undefined;
+  readonly taskforceId?: string | undefined;
+  readonly mentions?: readonly string[] | undefined;
+  readonly retryOf?: string | undefined;
+  readonly request: string;
+  readonly fields?: AdmiralDelegationFields | undefined;
+  readonly theaterId?: string | undefined;
+  readonly objectiveIds?: readonly string[] | undefined;
+  readonly attachmentIds?: readonly string[] | undefined;
+  readonly shipId?: string | undefined;
+}
+
+interface DraftViolation {
+  readonly index: number;
+  readonly field: string;
+  readonly length?: number;
+  readonly limit?: number;
+  readonly issue?: "single_line";
+}
+
+const hasFiveFields = (draft: DelegationDraft): boolean =>
+  DELEGATION_FIELD_KEYS.some((key) => draft[key] !== undefined);
+const hasFollowUp = (draft: DelegationDraft): boolean => draft.followUp !== undefined;
 
 /** 모델이 읽는 배 한 척. */
 export interface WaitingShip {
@@ -109,6 +144,7 @@ interface PreparedDelegation {
   readonly target: Target;
   readonly retryOf?: string | undefined;
   readonly request: string;
+  readonly fields?: AdmiralDelegationFields | undefined;
   readonly attachmentIds: readonly string[];
   readonly images: readonly AdmiralForwardImage[];
   readonly objectives: readonly AdmiralCommodoreObjectiveSummary[];
@@ -127,16 +163,33 @@ const sameTarget = (a: Pick<DelegationDraft, "commodoreId" | "taskforceId">, b: 
 
 const targetIds = (target: Target) => target.kind === "taskforce" ? { taskforceId: target.taskforceId } : { commodoreId: target.commodoreId };
 
-/** 배 한 척의 위임 글. 사령관이 혼자 읽고 시작할 수 있을 만큼만 담는다. */
-function shipRequest(ship: AdmiralPlanShip, operation: { readonly title: string; readonly aim: string; readonly due?: string | undefined }, language: "en" | "ko"): string {
-  const ko = language === "ko";
-  return [
-    ship.goal,
-    ...ship.items.map((item) => `- ${item}`),
-    ...(ship.fallback ? [`${ko ? "막히면" : "If blocked"}: ${ship.fallback}`] : []),
-    `${ko ? "작전" : "Operation"}: ${[operation.title, operation.aim !== operation.title ? operation.aim : ""].filter(Boolean).join(" — ")}`,
-    ...(operation.due ? [`${ko ? "기한" : "Due"}: ${operation.due}`] : []),
-  ].join("\n");
+/** 배 한 척의 다섯 칸과 위임 글. 대화와 같은 조립 함수를 쓴다. */
+function shipOrder(
+  ship: AdmiralPlanShip,
+  operation: { readonly title: string; readonly aim: string; readonly due?: string | undefined; readonly win?: string | undefined },
+  language: "en" | "ko",
+): { readonly fields: AdmiralDelegationFields; readonly request: string } {
+  const fields = buildShipDelegationFields(ship, operation, language);
+  return { fields, request: formatDelegationBrief(fields) };
+}
+
+function checkFieldLimits(
+  draft: Pick<DelegationDraft, "goal" | "context" | "task" | "specification" | "constraints" | "followUp">,
+  index: number,
+  violations: DraftViolation[],
+): void {
+  if (draft.goal !== undefined) {
+    const goal = draft.goal.trim();
+    if (/[\r\n]/u.test(goal)) violations.push({ index, field: "goal", issue: "single_line" });
+    if (goal.length > DELEGATION_FIELD_LIMITS.goal) violations.push({ index, field: "goal", length: goal.length, limit: DELEGATION_FIELD_LIMITS.goal });
+  }
+  for (const key of ["context", "task", "specification", "constraints", "followUp"] as const) {
+    const raw = draft[key];
+    if (raw === undefined) continue;
+    const trimmed = raw.trim();
+    const limit = DELEGATION_FIELD_LIMITS[key];
+    if (trimmed.length > limit) violations.push({ index, field: key, length: trimmed.length, limit });
+  }
 }
 
 /**
@@ -207,7 +260,7 @@ export function createOperations(deps: OperationsDeps) {
   interface Bundle {
     readonly task: AdmiralDelegationTaskInput;
     readonly excludeIds?: readonly string[] | undefined;
-    readonly delegations: readonly (DelegationDraft & { readonly request: string })[];
+    readonly delegations: readonly ResolvedDraft[];
   }
 
   /** 보내기 전에 대상·범위·이미지·되맡기기를 모두 확인한다. 하나라도 틀리면 아무것도 보내지 않는다. */
@@ -246,7 +299,7 @@ export function createOperations(deps: OperationsDeps) {
         const attachmentIds = draft.attachmentIds ?? [];
         // 사람이 이 기록에 직접 보낸 이미지만 싣는다.
         if (attachmentIds.length && !personImages) throw new AdmiralRefusal("attachment_requires_person_turn");
-        return { target, retryOf: draft.retryOf, request: draft.request, attachmentIds, images: forwardImages(attachmentIds), objectives, shipId: draft.shipId };
+        return { target, retryOf: draft.retryOf, request: draft.request, ...(draft.fields ? { fields: draft.fields } : {}), attachmentIds, images: forwardImages(attachmentIds), objectives, shipId: draft.shipId };
       } catch (error) {
         if (!(error instanceof AdmiralRefusal)) throw error;
         const { commodoreId, taskforceId } = draft;
@@ -275,7 +328,7 @@ export function createOperations(deps: OperationsDeps) {
     const { target, objectives } = item;
     const messageSeq = store.personMessage(source.messageSeq)?.seq;
     return {
-      id, request: item.request, status: "queued", objectives, attachmentIds: item.attachmentIds,
+      id, request: item.request, ...(item.fields ? { fields: item.fields } : {}), status: "queued", objectives, attachmentIds: item.attachmentIds,
       ...(messageSeq !== undefined ? { sourceMessageSeq: messageSeq } : {}),
       ...(source.turnId ? { sourceTurnId: source.turnId } : {}),
       ...(item.retryOf ? { retryOf: item.retryOf } : {}),
@@ -289,7 +342,7 @@ export function createOperations(deps: OperationsDeps) {
   };
 
   const announce = (delegation: AdmiralDelegation, turnId?: string) => {
-    const summary = delegation.request.slice(0, 200);
+    const summary = delegationHeadline(delegation.request, delegation.fields).slice(0, 200);
     store.updateDelegation(delegation.id, { transcriptSeq: deps.onTranscriptDelegation(delegation, summary, turnId) });
     deps.onDelegationChanged(delegation, { kind: "delegation_created", title: `Delegated to ${delegation.commodoreAlias}`, detail: summary });
     monitor.refresh(store.getDelegation(delegation.id)!, true);
@@ -326,7 +379,7 @@ export function createOperations(deps: OperationsDeps) {
       else {
         error = safeErrorCode(cause, "dispatch_failed");
         const failed = monitor.undelivered(row.id, error);
-        if (failed) deps.onTranscriptDelegation(failed, failed.request.slice(0, 200), turnId);
+        if (failed) deps.onTranscriptDelegation(failed, delegationHeadline(failed.request, failed.fields).slice(0, 200), turnId);
       }
     }
     const { status, commodoreId, taskforceId } = store.getDelegation(row.id) ?? row;
@@ -388,7 +441,7 @@ export function createOperations(deps: OperationsDeps) {
     return { taskId: resolvedTaskId!, delegations: delegated };
   };
 
-  /** 이 요청이 들어갈 작전. 배 번호만 부르면 그 배를 기다리는 작전이고, 모두 그대로 다시 맡기는 건이면 원래 작전이다. */
+  /** 이 요청이 들어갈 작전. 배 번호만 부르면 그 배를 기다리는 작전이고, 모두 다시 맡기는 건이면 원래 작전이다. */
   const taskOf = (input: Extract<DelegateInput, { readonly delegations: unknown }>): AdmiralDelegationTaskInput => {
     if (input.task) return input.task;
     const [first] = input.delegations;
@@ -398,7 +451,9 @@ export function createOperations(deps: OperationsDeps) {
       throw new AdmiralRefusal(owners.length ? "ambiguous_task" : "ship_not_waiting", { operations: owners.map(({ id, title, upcoming }) => ({ operationId: id, title, waiting: upcoming!.map(waitingShip) })) });
     }
     const id = store.getDelegation(first?.retryOf ?? "")?.taskId;
-    if (!id || input.delegations.some((draft) => draft.request !== undefined)) throw new AdmiralRefusal("invalid_task");
+    if (!id || input.delegations.some((draft) => !draft.retryOf || store.getDelegation(draft.retryOf)?.taskId !== id)) {
+      throw new AdmiralRefusal("invalid_task");
+    }
     return { id };
   };
 
@@ -409,7 +464,7 @@ export function createOperations(deps: OperationsDeps) {
   const boarding = (drafts: readonly DelegationDraft[], taskId: string | undefined, kind: AdmiralTurn["kind"]): readonly (AdmiralPlanShip | undefined)[] => {
     const waiting = (taskId && store.waves(taskId)?.upcoming) || [];
     const taken = new Set(drafts.flatMap((draft) => draft.shipId ?? []));
-    const loose = (draft: DelegationDraft) => !draft.shipId && !draft.separate && !draft.retryOf;
+    const loose = (draft: DelegationDraft) => !draft.shipId && !draft.separate && !draft.retryOf && !hasFollowUp(draft);
     return drafts.map((draft, index) => {
       if (draft.shipId) {
         const ship = waiting.find((row) => row.id === draft.shipId);
@@ -432,42 +487,173 @@ export function createOperations(deps: OperationsDeps) {
     });
   };
 
-  /** 배에 실은 위임을 채운다. 새로 적은 것이 없으면 개시할 때 사람이 본 편성 그대로이고, 사람 말로 보내는 것이면 다시 승인받지 않는다. */
-  const loaded = (draft: DelegationDraft, ship: AdmiralPlanShip, taskId: string, turn: AdmiralTurn) => {
-    const { separate: _separate, retryOf: _retryOf, request, ...rest } = draft;
+  /** 배에 실은 위임을 채운다. 일부 칸만 함께 오면 그 칸만 바꾸고 나머지는 배의 값을 쓴다. */
+  const loaded = (
+    draft: DelegationDraft,
+    ship: AdmiralPlanShip,
+    taskId: string,
+    turn: AdmiralTurn,
+    index: number,
+    violations: DraftViolation[],
+  ): { readonly draft: ResolvedDraft; readonly approved: boolean } => {
+    const { separate: _separate, retryOf: _retryOf, goal, context, task: taskText, specification, constraints, followUp, ...rest } = draft;
+    if (followUp !== undefined) {
+      throw new AdmiralRefusal("follow_up_not_allowed", { index });
+    }
     const target = rest.commodoreId || rest.taskforceId ? rest : { ...rest, commodoreId: ship.commodoreId, taskforceId: ship.taskforceId };
     const stays = sameTarget(target, ship);
     const theaterId = rest.theaterId ?? (stays ? ship.theaterId : undefined);
-    const planned = request === undefined && stays && theaterId === ship.theaterId && !rest.mentions?.length && !rest.objectiveIds?.length && !rest.attachmentIds?.length;
     const task = store.getTask(taskId)!;
+    const waves = store.waves(taskId);
+    const base = shipOrder(ship, { title: task.title, aim: task.description, due: waves?.due, win: waves?.win }, store.readState().language);
+    const edited = hasFiveFields(draft);
+    let fields = base.fields;
+    let request = base.request;
+    if (edited) {
+      checkFieldLimits(draft, index, violations);
+      const nextGoal = goal !== undefined ? goal.trim() : base.fields.goal;
+      const nextContext = context !== undefined ? context.trim() : base.fields.context;
+      const nextTask = taskText !== undefined ? taskText.trim() : base.fields.task;
+      if (!nextGoal || !nextContext || !nextTask) {
+        const missing = [
+          ...(!nextGoal ? ["goal"] : []),
+          ...(!nextContext ? ["context"] : []),
+          ...(!nextTask ? ["task"] : []),
+        ];
+        throw new AdmiralRefusal("delegation_fields_required", { index, missing });
+      }
+      const nextSpec = specification !== undefined ? specification.trim() || undefined : base.fields.specification;
+      const nextConstraints = constraints !== undefined ? constraints.trim() || undefined : base.fields.constraints;
+      fields = {
+        goal: nextGoal,
+        context: nextContext,
+        task: nextTask,
+        ...(nextSpec ? { specification: nextSpec } : {}),
+        ...(nextConstraints ? { constraints: nextConstraints } : {}),
+      };
+      request = formatDelegationBrief(fields);
+    }
+    const planned = !edited && stays && theaterId === ship.theaterId && !rest.mentions?.length && !rest.objectiveIds?.length && !rest.attachmentIds?.length;
     return {
-      draft: { ...target, theaterId, shipId: ship.id, request: request ?? shipRequest(ship, { title: task.title, aim: task.description, due: store.waves(taskId)?.due }, store.readState().language) },
+      draft: { ...target, theaterId, shipId: ship.id, request, fields },
       approved: planned && turn.kind === "person",
     };
   };
 
-  /** 저장된 대상과 원문으로 채운다. 원문이나 이미지를 온전히 되살릴 수 없으면 바뀐 위임을 조용히 보내지 않고 거절한다. */
-  const verbatim = (draft: DelegationDraft, index: number): DelegationDraft & { readonly request: string } => {
-    if (draft.request !== undefined) return { ...draft, request: draft.request };
-    const previous = draft.retryOf ? store.getDelegation(draft.retryOf) : null;
-    const { retryOf, request: _request, ...rest } = draft;
-    // 무엇이 빠졌는지 이름으로 알린다. 그러지 않으면 스키마를 읽지 않는 모델이 항목 이름을 하나씩 찍어 본다.
-    if (!retryOf) throw new AdmiralRefusal("request_required", { index });
-    if (!previous || Object.values(rest).some((value) => value !== undefined)) throw new AdmiralRefusal("invalid_retry", { index });
-    if (previous.request.length === 2_000 && previous.request.endsWith("…")) throw new AdmiralRefusal("original_incomplete", { index });
-    const { attachmentIds } = store.tracking(previous.id);
-    return {
-      retryOf, request: previous.request, ...(attachmentIds?.length ? { attachmentIds } : {}),
-      ...(previous.targetKind === "taskforce"
-        ? { taskforceId: previous.taskforceId, ...(previous.taskforceMentions ? { mentions: previous.taskforceMentions } : {}) }
-        : { commodoreId: previous.commodoreId, ...(previous.theaterId ? { theaterId: previous.theaterId } : {}) }),
+  /** 진행 중인 작전에서 이미 위임이 나간(제외·취소 아님) 같은 상대에게 덧붙이는 말인지 확인한다. */
+  const canFollowUp = (draft: Pick<DelegationDraft, "commodoreId" | "taskforceId">, taskId: string | undefined): boolean => {
+    if (!taskId) return false;
+    const task = store.getTask(taskId);
+    if (!task || !isTaskUnresolved(task)) return false;
+    return store.listDelegations().some((item) =>
+      item.taskId === taskId
+      && item.excludedAt === undefined
+      && item.status !== "cancelled"
+      && sameTarget(item, draft),
+    );
+  };
+
+  const buildFiveFields = (
+    draft: DelegationDraft,
+    index: number,
+    violations: DraftViolation[],
+  ): { readonly fields: AdmiralDelegationFields; readonly request: string } => {
+    checkFieldLimits(draft, index, violations);
+    const goal = draft.goal?.trim() ?? "";
+    const context = draft.context?.trim() ?? "";
+    const task = draft.task?.trim() ?? "";
+    const missing = [
+      ...(!goal ? ["goal"] : []),
+      ...(!context ? ["context"] : []),
+      ...(!task ? ["task"] : []),
+    ];
+    if (missing.length) throw new AdmiralRefusal("delegation_fields_required", { index, missing });
+    const specification = draft.specification?.trim() || undefined;
+    const constraints = draft.constraints?.trim() || undefined;
+    const fields: AdmiralDelegationFields = {
+      goal,
+      context,
+      task,
+      ...(specification ? { specification } : {}),
+      ...(constraints ? { constraints } : {}),
     };
+    return { fields, request: formatDelegationBrief(fields) };
+  };
+
+  /** 저장된 대상과 원문, 다섯 칸, 또는 덧붙이는 한두 줄로 위임 항목을 완성한다. */
+  const resolveOrder = (
+    draft: DelegationDraft,
+    taskId: string | undefined,
+    index: number,
+    violations: DraftViolation[],
+  ): ResolvedDraft => {
+    const { goal: _g, context: _c, task: _t, specification: _s, constraints: _k, followUp, separate: _sep, ...rest } = draft;
+    const five = hasFiveFields(draft);
+    const extra = hasFollowUp(draft);
+    if (five && extra) throw new AdmiralRefusal("invalid_arguments", { index, reason: "followUp cannot be combined with goal/context/task/specification/constraints" });
+
+    if (draft.retryOf) {
+      const previous = store.getDelegation(draft.retryOf);
+      const { retryOf, ...other } = rest;
+      if (!five && !extra) {
+        if (!previous || Object.values(other).some((value) => value !== undefined)) throw new AdmiralRefusal("invalid_retry", { index });
+        if (previous.request.length === 2_000 && previous.request.endsWith("…")) throw new AdmiralRefusal("original_incomplete", { index });
+        const { attachmentIds } = store.tracking(previous.id);
+        return {
+          retryOf,
+          request: previous.request,
+          ...(previous.fields ? { fields: previous.fields } : {}),
+          ...(attachmentIds?.length ? { attachmentIds } : {}),
+          ...(previous.targetKind === "taskforce"
+            ? { taskforceId: previous.taskforceId, ...(previous.taskforceMentions ? { mentions: previous.taskforceMentions } : {}) }
+            : { commodoreId: previous.commodoreId, ...(previous.theaterId ? { theaterId: previous.theaterId } : {}) }),
+        };
+      }
+      const inheritedTarget = rest.commodoreId || rest.taskforceId || !previous
+        ? rest
+        : {
+            ...rest,
+            ...(previous.targetKind === "taskforce"
+              ? { taskforceId: previous.taskforceId, ...(previous.taskforceMentions && !rest.mentions ? { mentions: previous.taskforceMentions } : {}) }
+              : { commodoreId: previous.commodoreId, ...(previous.theaterId && !rest.theaterId ? { theaterId: previous.theaterId } : {}) }),
+          };
+      if (extra) {
+        if (!previous) throw new AdmiralRefusal("invalid_retry", { index });
+        if (previous.request.length === 2_000 && previous.request.endsWith("…")) throw new AdmiralRefusal("original_incomplete", { index });
+        checkFieldLimits(draft, index, violations);
+        const note = followUp!.trim();
+        if (!note) throw new AdmiralRefusal("invalid_arguments", { index });
+        const combined = `${previous.request}\n\n${note}`;
+        if (combined.length > MAX_ADMIRAL_DELEGATION_REQUEST) {
+          violations.push({ index, field: "followUp", length: combined.length, limit: MAX_ADMIRAL_DELEGATION_REQUEST });
+        }
+        const { attachmentIds } = store.tracking(previous.id);
+        return {
+          ...inheritedTarget,
+          ...(!inheritedTarget.attachmentIds && attachmentIds?.length ? { attachmentIds } : {}),
+          request: combined,
+        };
+      }
+      const { fields, request } = buildFiveFields(draft, index, violations);
+      return { ...inheritedTarget, request, fields };
+    }
+
+    if (extra) {
+      checkFieldLimits(draft, index, violations);
+      const note = followUp!.trim();
+      if (!note) throw new AdmiralRefusal("invalid_arguments", { index });
+      if (!canFollowUp(draft, taskId)) throw new AdmiralRefusal("follow_up_not_allowed", { index });
+      return { ...rest, request: note };
+    }
+
+    const { fields, request } = buildFiveFields(draft, index, violations);
+    return { ...rest, request, fields };
   };
 
   /** 실패하거나 취소되거나 막힌 채 멈춘 뒤에 온 사람 말로 그대로 다시 맡기는 건이면 이미 받은 승인을 그대로 쓴다. */
   const alreadyApproved = (draft: DelegationDraft, turn: AdmiralTurn): boolean => {
-    if (draft.request !== undefined || turn.kind !== "person") return false;
-    const previous = store.getDelegation(draft.retryOf!);
+    if (hasFiveFields(draft) || hasFollowUp(draft) || !draft.retryOf || turn.kind !== "person") return false;
+    const previous = store.getDelegation(draft.retryOf);
     const message = store.personMessage(turn.messageSeq);
     if (!previous || !message || !(previous.status === "failed" || previous.status === "cancelled" || store.safeToResend(previous.id))) return false;
     const { stoppedSeq } = store.tracking(previous.id);
@@ -528,7 +714,7 @@ export function createOperations(deps: OperationsDeps) {
   };
 
   /** 한 진을 위임 줄로 옮긴다. 대상이 사라진 배도 줄로 남겨 전달 실패로 보이게 한다. */
-  const shipRows = (ships: readonly AdmiralPlanShip[], operation: { readonly title: string; readonly aim: string; readonly due?: string | undefined }, source: { readonly messageSeq?: number | undefined; readonly turnId: string }) => {
+  const shipRows = (ships: readonly AdmiralPlanShip[], operation: { readonly title: string; readonly aim: string; readonly due?: string | undefined; readonly win?: string | undefined }, source: { readonly messageSeq?: number | undefined; readonly turnId: string }) => {
     const { language } = store.readState();
     return ships.map((ship) => {
       let target: Target;
@@ -537,7 +723,8 @@ export function createOperations(deps: OperationsDeps) {
         target = ship.taskforceId ? { kind: "taskforce", taskforceId: ship.taskforceId, alias: "TaskForce", memberIds: [], mentions: [] }
           : { kind: "commodore", commodoreId: ship.commodoreId!, alias: "Commodore" };
       }
-      return { ...rowOf({ target, request: shipRequest(ship, operation, language), attachmentIds: [], objectives: [] }, randomUUID(), source), shipId: ship.id };
+      const { fields, request } = shipOrder(ship, operation, language);
+      return { ...rowOf({ target, request, fields, attachmentIds: [], objectives: [] }, randomUUID(), source), shipId: ship.id };
     });
   };
 
@@ -548,7 +735,7 @@ export function createOperations(deps: OperationsDeps) {
     if (!waves || !task) throw new AdmiralRefusal("no_waiting_wave");
     const rows = store.claimDelegations({
       target: { wave: taskId },
-      rows: shipRows(waves.next, { title: task.title, aim: task.description, due: waves.due },
+      rows: shipRows(waves.next, { title: task.title, aim: task.description, due: waves.due, win: waves.win },
         { messageSeq: turn?.messageSeq ?? task.sourceMessageSeqs.at(-1), turnId: taskId }),
     });
     clearSpent(taskId);
@@ -600,13 +787,16 @@ export function createOperations(deps: OperationsDeps) {
         catch (error) { throw error instanceof AdmiralRefusal ? new AdmiralRefusal(error.message, { index, ...error.details }) : error; }
       });
       const aboard = boarding(drafts, taskId, turn.kind);
+      const violations: DraftViolation[] = [];
       const items = drafts.map((draft, index) => {
         const ship = aboard[index];
-        if (ship) return loaded(draft, ship, taskId!, turn);
+        if (ship) return loaded(draft, ship, taskId!, turn, index, violations);
         const current = steered(draft, taskId, turn);
         // 시어터를 말하지 않았으면 하던 곳에서 잇는다. 비워 두면 그 사령관의 첫 시어터로 바뀐다.
-        return { draft: verbatim(current?.theaterId ? { ...draft, theaterId: current.theaterId } : draft, index), approved: !!current || alreadyApproved(draft, turn) };
+        const nextDraft = current?.theaterId && !draft.theaterId ? { ...draft, theaterId: current.theaterId } : draft;
+        return { draft: resolveOrder(nextDraft, taskId, index, violations), approved: !!current || alreadyApproved(draft, turn) };
       });
+      if (violations.length) throw new AdmiralRefusal("delegation_text_too_long", { violations });
       const bundle: Bundle = { task, delegations: items.map((item) => item.draft), ...(input.excludeIds ? { excludeIds: input.excludeIds } : {}) };
       const ships = aboard.flatMap((ship) => ship ? [waitingShip(ship)] : []);
       const direct = store.readState().command === "full" || turn.kind === "routine"
@@ -645,10 +835,10 @@ export function createOperations(deps: OperationsDeps) {
       const aim = plan.aim || title;
       const rows = store.claimDelegations({
         target: { launch: {
-          id: taskId, title, description: aim, emoji: LAUNCH_EMOJI, due: plan.due, sourceMessageSeqs: messageSeqs,
+          id: taskId, title, description: aim, emoji: LAUNCH_EMOJI, due: plan.due, win: plan.win, sourceMessageSeqs: messageSeqs,
           ships: plan.ships,
         } },
-        rows: shipRows(first, { title, aim, due: plan.due }, { messageSeq: messageSeqs.at(-1), turnId: taskId }),
+        rows: shipRows(first, { title, aim, due: plan.due, win: plan.win }, { messageSeq: messageSeqs.at(-1), turnId: taskId }),
       });
       plans.close(planId);
       deps.onPlanClosed(planId);

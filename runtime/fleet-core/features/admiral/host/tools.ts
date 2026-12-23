@@ -10,6 +10,8 @@ import {
 } from "./memory-search.js";
 import {
   compareTasksNewestFirst,
+  DELEGATION_FIELD_LIMITS,
+  delegationHeadline,
   isTaskVisibleByDefault,
   type AdmiralDelegation,
   type AdmiralPlan,
@@ -88,6 +90,26 @@ const SHAPE_ERRORS = new Set(["invalid_arguments", "missing_operation_id", "inva
 const operationCode = (code: string) => code.replace(/(^|_)task(?=_|$)/g, "$1operation");
 const operationKeys = ({ taskId, ...rest }: Readonly<Record<string, unknown>>) => ({ ...(taskId !== undefined ? { operationId: taskId } : {}), ...rest });
 
+/** 인자에서 점 경로의 문자열 길이를 읽는다. 초과 칸을 현재 길이·상한과 함께 돌려준다. */
+function valueAt(root: unknown, path: readonly PropertyKey[]): unknown {
+  let current = root;
+  for (const key of path) {
+    if (!current || typeof current !== "object") return undefined;
+    current = (current as Record<PropertyKey, unknown>)[key];
+  }
+  return current;
+}
+
+function formatIssue(args: unknown, issue: z.core.$ZodIssue): Record<string, unknown> {
+  const path = issue.path.join(".");
+  if (issue.code === "too_big" && issue.origin === "string") {
+    const raw = valueAt(args, issue.path);
+    const length = typeof raw === "string" ? raw.trim().length : undefined;
+    return { path, ...(length !== undefined ? { length } : {}), limit: issue.maximum };
+  }
+  return { path, message: issue.message };
+}
+
 export function makeTool<S extends z.ZodTypeAny>(
   name: string,
   description: string,
@@ -107,7 +129,7 @@ export function makeTool<S extends z.ZodTypeAny>(
       const parsed = schema.safeParse(args ?? {});
       if (!parsed.success) {
         return errorResult("invalid_arguments", {
-          issues: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })), expected,
+          issues: parsed.error.issues.map((issue) => formatIssue(args, issue)), expected,
         });
       }
       try {
@@ -115,7 +137,9 @@ export function makeTool<S extends z.ZodTypeAny>(
         const { error, ...rest } = result.structuredContent;
         return result.isError && typeof error === "string" && SHAPE_ERRORS.has(error) ? errorResult(error, { ...rest, expected }) : result;
       } catch (error) {
-        return errorResult(operationCode(safeErrorCode(error, "admiral_tool_failed")), error instanceof AdmiralRefusal ? operationKeys(error.details) : {});
+        const code = operationCode(safeErrorCode(error, "admiral_tool_failed"));
+        const details = error instanceof AdmiralRefusal ? operationKeys(error.details) : {};
+        return errorResult(code, SHAPE_ERRORS.has(code) ? { ...details, expected } : details);
       }
     },
   };
@@ -192,17 +216,19 @@ const taskInputSchema = taskMetadataSchema.partial().extend({ id: idSchema.optio
     { message: "New operations require title, description and emoji. Extend with id." });
 
 const MAX_PLAN_EDITS = 40;
+const singleLine = (value: string) => !/[\r\n]/u.test(value);
 const planEditSchema = z.object({
   op: z.enum(["add", "set", "drop", "hold", "recall", "undo"]),
   shipId: idSchema.optional(),
   commodoreId: idSchema.optional(),
   taskforceId: idSchema.optional(),
   theaterId: idSchema.optional(),
-  goal: z.string().optional(),
-  why: z.string().optional(),
+  goal: z.string().trim().max(DELEGATION_FIELD_LIMITS.goal).refine(singleLine, { message: "must be a single line" }).optional(),
+  why: z.string().trim().max(240).optional(),
   items: z.array(z.string()).optional(),
+  specification: z.string().trim().max(DELEGATION_FIELD_LIMITS.specification).optional(),
   wave: z.number().int().min(1).optional(),
-  fallback: z.string().optional(),
+  fallback: z.string().trim().max(DELEGATION_FIELD_LIMITS.constraints).optional(),
 }).strict();
 
 /** 승인을 기다릴 때만 싣는다. 카드가 없는 화면에서는 제독의 글이 전부다. */
@@ -238,7 +264,7 @@ function delegationSummary(item: AdmiralDelegation) {
       ? { targetKind, taskforceId, taskforceName: taskforceName ?? commodoreAlias }
       : { commodoreId, commodoreAlias }),
     recoveredBy,
-    request: preview(item.request, 100),
+    request: preview(delegationHeadline(item.request, item.fields), 100),
     summary: item.summary !== item.latestReply ? preview(item.summary, 220) : undefined,
     latestReply: preview(item.latestReply, 220),
     updatedAt: item.updatedAt,
@@ -427,8 +453,12 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     taskforceId: idSchema.optional(),
     mentions: z.array(idSchema).max(32).optional(),
     retryOf: idSchema.optional(),
-    /** 없으면 `retryOf`의 저장된 대상과 원문을 그대로 다시 맡긴다. */
-    request: z.string().trim().min(1).max(4000).optional(),
+    goal: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.goal).refine(singleLine, { message: "must be a single line" }).optional().describe("Required (new): 1 line"),
+    context: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.context).optional().describe("Required (new): distilled background, no verbatim chat"),
+    task: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.task).optional().describe("Required (new): action first"),
+    specification: z.string().trim().max(DELEGATION_FIELD_LIMITS.specification).optional().describe("Optional: verify-done & details, key point first"),
+    constraints: z.string().trim().max(DELEGATION_FIELD_LIMITS.constraints).optional().describe("Optional: limits/deadlines, key point first"),
+    followUp: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.followUp).optional().describe("1-2 line addition to existing target in open op; omit brief fields"),
     theaterId: idSchema.optional(),
     objectiveIds: z.array(idSchema).max(20).optional(),
     attachmentIds: z.array(idSchema).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(),
@@ -438,7 +468,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Send items to Commodores/TaskForces under one operation, {title,description,emoji} or {id}. {id} goes at once to a Commodore still working on it. Forward images via attachmentIds, not descriptions. {retryOf} alone resends the original. {shipId} alone sends a waiting ship as approved; separate marks other work for its Commodore. approvalId alone sends a request the person approved; drop:true discards it.",
+    "Delegate under operation {title,description,emoji} or {id}. New item: goal+context+task required (+optional specification, constraints; omit empty). Open op + existing target: followUp ONLY, no brief fields (goes at once if active). Images: attachmentIds. {retryOf} resends (+followUp appends; +5 fields replaces). {shipId} sends waiting ship (+fields overrides); separate=other work. {approvalId,drop?} settles approval.",
     z.object({
       operation: taskInputSchema.optional(),
       excludeIds,
@@ -470,16 +500,17 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       if ("taskId" in result) return okResult(operationKeys({ ...result }));
       return okResult(result.status === "awaiting_approval" ? { ...result, next: APPROVAL_NEXT + (result.ships ? SHIP_REPLACED : "") } : result);
     },
+    "new: {operation:{title,description,emoji}, delegations:[{commodoreId|taskforceId, goal(<=80,1 line), context(<=300), task(<=500), specification?(<=500), constraints?(<=200), theaterId?, objectiveIds?, attachmentIds?, separate?:true}]} | follow-up (existing target in open op): {operation:{id}, delegations:[{commodoreId|taskforceId, followUp(<=300)}]} (omit goal/context/task/specification/constraints) | retry: {operation?:{id}, delegations:[{retryOf, followUp? | goal+context+task}]} | waiting ship: {operation?:{id}, delegations:[{shipId, ...overrides?}]} | approval: {approvalId, drop?:true}",
   );
 
   const planTool = makeTool(
     "admiral_plan",
-    "The operation being planned on stage. {} reads it. One call applies all edits or none; options[].edits take the same shape and preview the choice.",
+    "Operation on stage. {} reads. Atomic edits; options[].edits preview choices. Context(name+aim+win)<=300, items<=500, due+fallback<=200.",
     z.object({
-      name: z.string().optional(),
-      aim: z.string().optional(),
-      due: z.string().optional(),
-      win: z.string().optional(),
+      name: z.string().trim().max(MAX_ADMIRAL_TASK_TITLE).optional(),
+      aim: z.string().trim().max(MAX_ADMIRAL_TASK_DESCRIPTION).optional(),
+      due: z.string().trim().max(80).optional(),
+      win: z.string().trim().max(240).optional(),
       edits: z.array(planEditSchema).min(1).max(MAX_PLAN_EDITS).optional(),
       // 같은 모양을 두 번 싣지 않는다. 실제 검사는 아래에서 한다.
       options: z.array(z.object({ label: z.string(), detail: z.string().optional(), edits: z.array(z.looseObject({})).max(MAX_PLAN_EDITS).optional() }).strict()).max(4).optional(),
@@ -492,7 +523,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       const choices: NonNullable<AdmiralPlanRevision["options"]>[number][] = [];
       for (const [option, { edits: raw, ...choice }] of (options ?? []).entries()) {
         const parsed = z.array(planEditSchema).optional().safeParse(raw);
-        if (!parsed.success) return errorResult("invalid_arguments", { option, issues: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })) });
+        if (!parsed.success) return errorResult("invalid_arguments", { option, issues: parsed.error.issues.map((issue) => formatIssue(raw, issue)) });
         choices.push({ ...choice, ...(parsed.data ? { edits: parsed.data as AdmiralPlanChange[] } : {}) });
       }
       // 빈 목표나 이유, 없는 배는 원장이 몇 번째 편집인지와 함께 거절한다.

@@ -8,9 +8,17 @@ export const APPROVALS_FILE = "approvals.json";
 const MAX_APPROVALS = 20;
 
 const id = z.string().min(1);
+const delegationFieldsSchema = z.object({
+  goal: z.string().min(1),
+  context: z.string().min(1),
+  task: z.string().min(1),
+  specification: z.string().min(1).optional(),
+  constraints: z.string().min(1).optional(),
+});
 /** 위임 도구가 받은 한 줄. 승인하면 이 내용 그대로 다시 확인해 보낸다. */
 const draftSchema = z.object({
   commodoreId: id.optional(), taskforceId: id.optional(), mentions: z.array(id).optional(), retryOf: id.optional(), request: z.string().min(1),
+  fields: delegationFieldsSchema.optional(),
   theaterId: id.optional(), objectiveIds: z.array(id).optional(), attachmentIds: z.array(id).optional(),
   /** 이 위임이 대신하는 배. 승인하면 기다리는 진에서 빠진다. */
   shipId: id.optional(),
@@ -63,8 +71,9 @@ export function createApprovalLedger(deps: { readonly dataDir: string; readonly 
     list: (): readonly AdmiralApproval[] => visible().map(({ id, at, task, delegations, shown }) => ({
       id, at, title: shown.title, description: shown.description, emoji: shown.emoji,
       ...("id" in task ? { taskId: task.id } : {}),
-      items: delegations.map(({ commodoreId, taskforceId, request }, index) => ({
+      items: delegations.map(({ commodoreId, taskforceId, request, fields }, index) => ({
         ...(commodoreId ? { commodoreId } : {}), ...(taskforceId ? { taskforceId } : {}), alias: shown.aliases[index]!, request,
+        ...(fields ? { fields } : {}),
       })),
     })),
     get(approvalId: string): HeldApproval {

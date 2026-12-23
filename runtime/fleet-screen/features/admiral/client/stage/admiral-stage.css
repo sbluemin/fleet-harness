@@ -1063,6 +1063,14 @@
   color: var(--admiral-stage-accent);
 }
 
+.admiral-stage-card > p {
+  margin: 0;
+  font-size: var(--t-base);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .admiral-stage-card ul {
   margin: 0;
   padding: 0;

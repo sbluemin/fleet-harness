@@ -133,7 +133,7 @@ export function changedShips(prev: readonly AdmiralPlanShip[], next: readonly Ad
   const before = new Map(prev.map((s) => [s.id, s]));
   const after = new Map(next.map((s) => [s.id, s]));
   const kept = next.filter((s) => before.has(s.id));
-  const text = (s: AdmiralPlanShip) => JSON.stringify([s.goal, s.items, s.why, s.fallback, s.commodoreId, s.taskforceId]);
+  const text = (s: AdmiralPlanShip) => JSON.stringify([s.goal, s.items, s.specification, s.why, s.fallback, s.commodoreId, s.taskforceId]);
   const moved = (s: AdmiralPlanShip) => {
     const was = before.get(s.id)!.wave;
     return was !== s.wave && kept.some((x) => (before.get(x.id)!.wave === was) !== (x.wave === s.wave));

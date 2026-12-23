@@ -3,5 +3,5 @@ import { z } from "zod";
 /** 입안과 개시한 작전의 다음 진이 함께 쓰는 배 한 척의 저장 모양. */
 export const planShipsSchema = z.array(z.object({
   id: z.string().min(1), commodoreId: z.string().min(1).optional(), taskforceId: z.string().min(1).optional(), theaterId: z.string().min(1).optional(),
-  goal: z.string().min(1), items: z.array(z.string()), why: z.string().min(1), wave: z.number().int().min(1), fallback: z.string().optional(),
+  goal: z.string().min(1), items: z.array(z.string()), specification: z.string().optional(), why: z.string().min(1), wave: z.number().int().min(1), fallback: z.string().optional(),
 }).refine((ship) => !ship.commodoreId !== !ship.taskforceId));

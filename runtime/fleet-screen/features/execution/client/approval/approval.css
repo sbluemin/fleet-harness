@@ -413,7 +413,9 @@
 .approval-card.is-decision :is(.admiral-approval-deck, .admiral-approval-card, .admiral-operation-hold, .taskforce-paused) { margin: 0; padding: 0; border: 0; background: none; }
 .approval-card.is-decision :is(.admiral-approval-badge, .admiral-approval-emoji, .admiral-approval-titles strong) { display: none; }
 .approval-card.is-decision .admiral-approval-titles p { margin: 0; font-size: var(--t-sm); }
+.approval-card.is-decision .admiral-approval-items { max-height: none; overflow-y: visible; }
 .approval-card.is-decision .admiral-approval-item { flex-direction: column; align-items: stretch; gap: 1px; padding: 0; background: none; }
+.approval-card.is-decision .admiral-approval-item.is-structured { gap: 4px; }
 .approval-card.is-decision .admiral-approval-target { color: var(--text-primary); }
 .approval-card.is-decision .admiral-approval-request { color: var(--text-secondary); }
 .approval-card.is-decision .admiral-operation-hold-copy strong { font-size: var(--t-md); color: var(--text-primary); }

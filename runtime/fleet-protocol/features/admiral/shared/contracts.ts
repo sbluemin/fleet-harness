@@ -276,11 +276,116 @@ export interface AdmiralPlanShip {
   readonly theaterId?: string;
   readonly goal: string;
   readonly items: readonly string[];
+  /** 완료 확인 방법과 세부 기준(선택). */
+  readonly specification?: string;
   /** 이 사령관을 부른 이유. 비울 수 없다. */
   readonly why: string;
   /** 1부터 센다. 앞 진이 모두 끝나야 다음 진이 떠난다. */
   readonly wave: number;
   readonly fallback?: string;
+}
+
+export const DELEGATION_FIELD_KEYS = ["goal", "context", "task", "specification", "constraints"] as const;
+export type AdmiralDelegationFieldKey = (typeof DELEGATION_FIELD_KEYS)[number];
+
+export const DELEGATION_FIELD_TITLES: Readonly<Record<AdmiralDelegationFieldKey, string>> = Object.freeze({
+  goal: "Goal",
+  context: "Context",
+  task: "Task",
+  specification: "Specification",
+  constraints: "Constraints",
+});
+
+export const DELEGATION_FIELD_LIMITS = Object.freeze({
+  goal: 80,
+  context: 300,
+  task: 500,
+  specification: 500,
+  constraints: 200,
+  followUp: 300,
+});
+
+export interface AdmiralDelegationFields {
+  readonly goal: string;
+  readonly context: string;
+  readonly task: string;
+  readonly specification?: string;
+  readonly constraints?: string;
+}
+
+/** 대화와 작전 입안이 함께 쓰는 위임 글 조립 함수. 빈 선택 칸은 제목까지 생략한다. */
+export function formatDelegationBrief(fields: AdmiralDelegationFields): string {
+  const sections: string[] = [];
+  for (const key of DELEGATION_FIELD_KEYS) {
+    const value = fields[key]?.trim();
+    if (!value) continue;
+    sections.push(`# ${DELEGATION_FIELD_TITLES[key]}\n${value}`);
+  }
+  return sections.join("\n\n");
+}
+
+export function buildShipContext(
+  operation: { readonly name?: string | undefined; readonly title?: string | undefined; readonly aim?: string | undefined; readonly win?: string | undefined },
+  language: "en" | "ko",
+): string {
+  const title = (operation.name ?? operation.title ?? "").trim();
+  const aim = (operation.aim ?? "").trim();
+  const win = (operation.win ?? "").trim();
+  const head = [title, aim && aim !== title ? aim : ""].filter(Boolean).join(" — ");
+  const winLine = win ? `${language === "ko" ? "성공 모습" : "Success"}: ${win}` : "";
+  return [head, winLine].filter(Boolean).join("\n");
+}
+
+export function buildShipTask(items: readonly string[]): string {
+  return items.map((item) => item.trim()).filter(Boolean).map((item) => `- ${item}`).join("\n");
+}
+
+export function buildShipConstraints(
+  input: { readonly due?: string | undefined; readonly fallback?: string | undefined },
+  language: "en" | "ko",
+): string | undefined {
+  const due = input.due?.trim();
+  const fallback = input.fallback?.trim();
+  const parts = [
+    due ? `${language === "ko" ? "기한" : "Due"}: ${due}` : "",
+    fallback ? `${language === "ko" ? "막히면" : "If blocked"}: ${fallback}` : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join("\n") : undefined;
+}
+
+export function buildShipDelegationFields(
+  ship: Pick<AdmiralPlanShip, "goal" | "items" | "specification" | "fallback">,
+  operation: { readonly name?: string | undefined; readonly title?: string | undefined; readonly aim?: string | undefined; readonly due?: string | undefined; readonly win?: string | undefined },
+  language: "en" | "ko",
+): AdmiralDelegationFields {
+  const goal = ship.goal.trim();
+  const context = buildShipContext(operation, language) || goal;
+  const task = buildShipTask(ship.items) || goal;
+  const specification = ship.specification?.trim() || undefined;
+  const constraints = buildShipConstraints({ due: operation.due, fallback: ship.fallback }, language);
+  return {
+    goal,
+    context,
+    task,
+    ...(specification ? { specification } : {}),
+    ...(constraints ? { constraints } : {}),
+  };
+}
+
+const GOAL_HEADING_ONLY = /^(?:#{1,6}\s*)?goal\s*:?\s*$/iu;
+const GOAL_HEADING_INLINE = /^(?:#{1,6}\s*)?goal\s*:\s*(.+)$/iu;
+
+/** 첫 줄을 일 이름으로 쓰는 자리에 `Goal` 제목이 나오지 않게 본문 첫 줄을 뽑는다. */
+export function delegationHeadline(request: string, fields?: Pick<AdmiralDelegationFields, "goal">): string {
+  const fromFields = fields?.goal?.trim().split(/\r?\n/u, 1)[0]?.trim();
+  if (fromFields) return fromFields;
+  const lines = request.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return "";
+  const first = lines[0]!;
+  const inline = GOAL_HEADING_INLINE.exec(first);
+  if (inline?.[1]) return inline[1].trim();
+  if (GOAL_HEADING_ONLY.test(first)) return lines[1] ?? "";
+  return first;
 }
 
 export interface AdmiralPlanMove {
@@ -348,6 +453,7 @@ export interface AdmiralApproval extends AdmiralTaskMetadata {
     readonly taskforceId?: string;
     readonly alias: string;
     readonly request: string;
+    readonly fields?: AdmiralDelegationFields;
   }[];
 }
 
@@ -421,6 +527,7 @@ export interface AdmiralDelegation {
   /** 단일 위임의 최신 목표 수행 방식 — 응답 투영 시 실시간 계산하며 위임 원장에 고정 저장하지 않는다. */
   readonly objectiveExecutionMode?: ExecutionMode;
   readonly request: string;
+  readonly fields?: AdmiralDelegationFields;
   readonly status: AdmiralDelegationStatus;
   readonly needsAttention: boolean;
   readonly attentionReason?: string;
