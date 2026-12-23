@@ -7,11 +7,12 @@
  * tmp directory so local discovery cannot scan the user's stable Console slot.
  *
  *   node launch-owned-desktop.mjs <worktree> \
- *     --console-dir <dir> --cdp-port <n> --inspector-port <n> [--json] \
+ *     --console-dir <dir> --cdp-port <n> --inspector-port <n> [--activate] [--json] \
  *     -- <launch command...>
  *   node launch-owned-desktop.mjs <worktree> \
- *     --console-dir <dir> --cdp-port <n> --inspector-port <n> [--json] --dry-run
+ *     --console-dir <dir> --cdp-port <n> --inspector-port <n> [--activate] [--json] --dry-run
  *
+ * On macOS, --activate opts into normal foreground launch for focus, menus and shortcuts.
  * --dry-run runs the preflight, prints whether a launch would start, and exits
  * with the preflight's code. It takes no launch command and never spawns one.
  * Without --dry-run, a preflight exit of 0 or 10 is followed by the launch
@@ -42,10 +43,11 @@ function parse(argv) {
   const command = split === -1 ? [] : argv.slice(split + 1);
   const [worktree, ...rest] = args;
   if (!worktree || worktree.startsWith('--')) throw new Error('a worktree path is required');
-  const opts = { worktree, command, json: false, dryRun: false };
+  const opts = { worktree, command, json: false, dryRun: false, activate: false };
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i];
     if (flag === '--json' && !opts.json) { opts.json = true; continue; }
+    if (flag === '--activate' && !opts.activate) { opts.activate = true; continue; }
     if (flag === '--dry-run' && !opts.dryRun) { opts.dryRun = true; continue; }
     if (!['--console-dir', '--cdp-port', '--inspector-port'].includes(flag) || opts[flag]) {
       throw new Error(`unknown or repeated argument: ${flag}`);
@@ -97,6 +99,8 @@ export function isolatedCommand(opts) {
   if (existsSync(tmpDir) && realpathSync(tmpDir) !== path.join(realpathSync(runDir), 'tmp')) {
     throw new Error('TMPDIR must not resolve outside the owned run');
   }
+  // Keep the launcher's choice inside env -i, alongside the owned paths.
+  if (opts.background) assignments.push('FLEET_E2E_DESKTOP_BACKGROUND=1');
   return [envCommand, '-i', ...assignments.filter((entry) => !entry.startsWith('TMPDIR=')), `TMPDIR=${tmpDir}`, ...args];
 }
 
@@ -125,7 +129,7 @@ function main() {
     process.exitCode = code;
     return;
   }
-  const command = isolatedLaunch(opts);
+  const command = isolatedLaunch({ ...opts, background: process.platform === 'darwin' && !opts.activate });
   console.error(`launch: preflight exit ${code}; starting the command after -- with owned TMPDIR`);
   const child = spawnSync(command[0], command.slice(1), { stdio: 'inherit' });
   if (child.error) throw child.error;

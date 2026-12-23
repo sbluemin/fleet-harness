@@ -88,7 +88,8 @@ export function createInfoPlist(sourceInfo, electronAppPath) {
 export function createMacDevLaunchArguments(wrapperPath, appPath, args = [], env = process.env) {
   const overrides = ["FLEET_CONSOLE_DATA_DIR", "FLEET_DESKTOP_DATA_DIR", "FLEET_DATA_DIR", "FLEET_CONSOLE_NODE_PATH", "FLEET_DESKTOP_DEV_UPDATE_FEED", "FLEET_COMPUTER_USE_FAULT", "TMPDIR"]
     .flatMap((key) => env[key] ? ["--env", `${key}=${env[key]}`] : []);
-  return ["-W", "-n", ...overrides, wrapperPath, "--args", appPath, ...args];
+  const background = env.FLEET_E2E_DESKTOP_BACKGROUND === "1" ? ["-g", "--env", "FLEET_E2E_DESKTOP_BACKGROUND=1"] : [];
+  return ["-W", "-n", ...background, ...overrides, wrapperPath, "--args", appPath, ...args];
 }
 
 async function main() {

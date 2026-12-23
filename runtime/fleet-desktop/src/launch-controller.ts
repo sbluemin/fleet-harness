@@ -24,11 +24,12 @@ export type EntryLanguage = "ko" | "en";
 export interface LaunchWindow {
   isDestroyed?(): boolean;
   loadURL(url: string): Promise<void>;
-  show(): void;
+  show(inactive?: boolean): void;
   webContents: EntryPageWebContents & { navigationHistory: { clear(): void } };
 }
 
 export interface LaunchControllerDependencies {
+  readonly startInactive?: boolean;
   readonly createWindow: () => Promise<LaunchWindow>;
   readonly handoffOrigin: (origin: string) => void;
   /** `--own-screen` 전용: 집 Console 대신 창에 실을 자기 화면 문서 URL(`fleet-desktop://app/index.html`). */
@@ -112,7 +113,7 @@ export function createLaunchController(dependencies: LaunchControllerDependencie
       };
       await push(context.dev ? "dev" : "checking");
       dependencies.onWindowReady?.(push);
-      window.show();
+      window.show(dependencies.startInactive);
       await dependencies.beforeStart?.();
       if (window.isDestroyed?.()) return window;
       let consoleUrl = "";

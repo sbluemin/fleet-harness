@@ -7,7 +7,7 @@
  * composed launch command for the caller to copy.
  *
  *   node prepare-owned-desktop.mjs <worktree> --run-dir <abs-owned-run> \
- *     --cdp-port <n> --inspector-port <n> --agent-cli fake|fake-auth|absent [--dry-run] [--json]
+ *     --cdp-port <n> --inspector-port <n> --agent-cli fake|fake-auth|absent [--activate] [--dry-run] [--json]
  *
  * --dry-run checks the slot and ports without launching. The inspector port is reserved
  * for a manual --inspect launch; this shortcut enables only renderer CDP.
@@ -36,10 +36,11 @@ function refuse(message) {
 function parse(argv) {
   const [rawWorktree, ...rest] = argv;
   if (!rawWorktree || rawWorktree.startsWith('--')) refuse('a worktree path is required');
-  const opts = { rawWorktree, json: false, dryRun: false };
+  const opts = { rawWorktree, json: false, dryRun: false, activate: false };
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i];
     if (flag === '--json' && !opts.json) { opts.json = true; continue; }
+    if (flag === '--activate' && !opts.activate) { opts.activate = true; continue; }
     if (flag === '--dry-run' && !opts.dryRun) { opts.dryRun = true; continue; }
     if (!['--run-dir', '--cdp-port', '--inspector-port', '--agent-cli'].includes(flag) || opts[flag] !== undefined) {
       refuse(`unknown or repeated argument: ${flag}`);
@@ -204,6 +205,7 @@ function main() {
     '--console-dir', plan.owned.console,
     '--cdp-port', opts['--cdp-port'],
     '--inspector-port', opts['--inspector-port'],
+    ...(opts.activate ? ['--activate'] : []),
     ...(opts.json ? ['--json'] : []),
     ...(opts.dryRun ? ['--dry-run'] : ['--', ...command]),
   ];
