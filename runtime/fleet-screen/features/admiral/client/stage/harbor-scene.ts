@@ -5,6 +5,7 @@
  * 그리는 순서: 하늘과 바다 → 먼 배부터(반영·연기·선체·포말) → 부두 → 대기(안개·해무리·탐조등·예포·비네트).
  * 다크(uDay=0)는 밤 항구에서 일출, 라이트(uDay=1)는 해무 낀 아침 바다에서 해가 구름을 가른다.
  */
+import { linkStagePrograms } from "./gl-program.js";
 import { FLEET_SHIP_H, FLEET_SHIP_W, FLEET_SHIP_WL, getFleetSheets } from "./fleet-art.js";
 
 const HEAD_GLSL = `#version 300 es
@@ -241,29 +242,7 @@ interface CompiledProgram {
   readonly use: (uniforms: Readonly<Record<string, UniformValue>>) => void;
 }
 
-function buildProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string): CompiledProgram {
-  const compile = (type: number, src: string) => {
-    const shader = gl.createShader(type);
-    if (!shader) throw new Error("셰이더 객체를 만들 수 없습니다");
-    gl.shaderSource(shader, src);
-    gl.compileShader(shader);
-    return shader;
-  };
-  const program = gl.createProgram();
-  if (!program) throw new Error("셰이더 프로그램을 만들 수 없습니다");
-  const vs = compile(gl.VERTEX_SHADER, vsSrc);
-  const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
-  gl.attachShader(program, vs);
-  gl.attachShader(program, fs);
-  gl.linkProgram(program);
-  const ok = gl.getProgramParameter(program, gl.LINK_STATUS);
-  const err = ok ? null : (gl.getShaderInfoLog(fs) || gl.getShaderInfoLog(vs) || gl.getProgramInfoLog(program) || "링크 실패");
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!ok) {
-    gl.deleteProgram(program);
-    throw new Error(`셰이더 오류: ${err}`);
-  }
+function readProgram(gl: WebGL2RenderingContext, program: WebGLProgram): CompiledProgram {
   const uniforms: Record<string, UniformEntry> = {};
   const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
   for (let i = 0; i < count; i += 1) {
@@ -362,6 +341,8 @@ export interface HarborDrawState {
 
 export interface HarborSceneHandle {
   readonly ok: boolean;
+  /** 처음 준비가 끝나면 풀린다. 그릴 수 없으면 false. */
+  readonly ready: Promise<boolean>;
   readonly quality: number;
   size: (w: number, h: number, quality?: number) => void;
   draw: (state: HarborDrawState) => void;
@@ -370,7 +351,12 @@ export interface HarborSceneHandle {
 
 export function createHarborScene(
   canvas: HTMLCanvasElement,
-  options?: { readonly onContextLost?: () => void; readonly onContextRestored?: () => void },
+  options?: {
+    /** 이것이 끝난 뒤에 준비한다. 여러 화면의 셰이더를 한꺼번에 맡기면 창이 끊긴다. */
+    readonly after?: Promise<unknown>;
+    readonly onContextLost?: () => void;
+    readonly onContextRestored?: () => void;
+  },
 ): HarborSceneHandle {
   let width = 0;
   let height = 0;
@@ -388,56 +374,64 @@ export function createHarborScene(
   } | null = null;
   let disposed = false;
 
-  const init = (): boolean => {
+  let generation = 0;
+
+  const init = async (after?: Promise<unknown>): Promise<boolean> => {
+    const mine = (generation += 1);
+    const alive = () => !disposed && mine === generation;
     const created = createGlContext(canvas, false);
     if (!created) return false;
     gl = created.gl;
     vao = created.vao;
+    const ctx = created.gl;
     try {
-      programs = {
-        back: buildProgram(gl, FULL_VS, BACK_FS),
-        ship: buildProgram(gl, QUAD_VS, SHIP_FS),
-        foam: buildProgram(gl, QUAD_VS, FOAM_FS),
-        smoke: buildProgram(gl, QUAD_VS, SMOKE_FS),
-        quay: buildProgram(gl, FULL_VS, QUAY_FS),
-        atmo: buildProgram(gl, FULL_VS, ATMO_FS),
-      };
+      await after;
+      const linked = alive() ? await linkStagePrograms(ctx, [
+        [FULL_VS, BACK_FS], [QUAD_VS, SHIP_FS], [QUAD_VS, FOAM_FS], [QUAD_VS, SMOKE_FS], [FULL_VS, QUAY_FS], [FULL_VS, ATMO_FS],
+      ], alive) : null;
+      if (!linked) return false;
       const sheets = getFleetSheets();
-      tex = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 6, gl.RGBA8, FLEET_SHIP_W, FLEET_SHIP_H, sheets.length);
+      tex = ctx.createTexture();
+      ctx.bindTexture(ctx.TEXTURE_2D_ARRAY, tex);
+      ctx.texStorage3D(ctx.TEXTURE_2D_ARRAY, 6, ctx.RGBA8, FLEET_SHIP_W, FLEET_SHIP_H, sheets.length);
       sheets.forEach((img, idx) => {
-        gl!.texSubImage3D(gl!.TEXTURE_2D_ARRAY, 0, 0, 0, idx, FLEET_SHIP_W, FLEET_SHIP_H, 1, gl!.RGBA, gl!.UNSIGNED_BYTE, img);
+        ctx.texSubImage3D(ctx.TEXTURE_2D_ARRAY, 0, 0, 0, idx, FLEET_SHIP_W, FLEET_SHIP_H, 1, ctx.RGBA, ctx.UNSIGNED_BYTE, img);
       });
-      gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      ctx.generateMipmap(ctx.TEXTURE_2D_ARRAY);
+      ctx.texParameteri(ctx.TEXTURE_2D_ARRAY, ctx.TEXTURE_MIN_FILTER, ctx.LINEAR_MIPMAP_LINEAR);
+      ctx.texParameteri(ctx.TEXTURE_2D_ARRAY, ctx.TEXTURE_WRAP_S, ctx.CLAMP_TO_EDGE);
+      ctx.texParameteri(ctx.TEXTURE_2D_ARRAY, ctx.TEXTURE_WRAP_T, ctx.CLAMP_TO_EDGE);
+      ctx.enable(ctx.BLEND);
+      ctx.blendFunc(ctx.ONE, ctx.ONE_MINUS_SRC_ALPHA);
+      const [back, ship, foam, smoke, quay, atmo] = linked.map((program) => readProgram(ctx, program)) as [CompiledProgram, CompiledProgram, CompiledProgram, CompiledProgram, CompiledProgram, CompiledProgram];
+      programs = { back, ship, foam, smoke, quay, atmo };
       return true;
     } catch {
-      gl = null;
-      programs = null;
+      if (alive()) {
+        gl = null;
+        programs = null;
+      }
       return false;
     }
   };
 
   const handleLost = (event: Event) => {
     event.preventDefault();
+    generation += 1;
     programs = null;
     options?.onContextLost?.();
   };
   const handleRestored = () => {
     if (disposed) return;
-    if (init() && width > 0 && height > 0) {
+    void init().then((ok) => {
+      if (!ok || width <= 0 || height <= 0) return;
       canvas.width = Math.max(1, Math.round(width * quality));
       canvas.height = Math.max(1, Math.round(height * quality));
       options?.onContextRestored?.();
-    }
+    });
   };
 
-  init();
+  const ready = init(options?.after);
   canvas.addEventListener("webglcontextlost", handleLost);
   canvas.addEventListener("webglcontextrestored", handleRestored);
 
@@ -445,6 +439,7 @@ export function createHarborScene(
     get ok() {
       return !disposed && gl !== null && programs !== null && !gl.isContextLost();
     },
+    ready,
     get quality() {
       return quality;
     },
@@ -563,6 +558,9 @@ export function createHarborScene(
 
 export interface TideOverlayHandle {
   readonly ok: boolean;
+  /** 아직 준비하는 중이다. 실패와 달리 대신 그리지 않고 기다린다. */
+  readonly pending: boolean;
+  readonly ready: Promise<boolean>;
   size: (w: number, h: number) => void;
   draw: (t: number, level: number, bright: number, vel: number, day: boolean) => void;
   dispose: () => void;
@@ -581,18 +579,27 @@ export function createTideOverlay(canvas: HTMLCanvasElement): TideOverlayHandle 
   if (created) {
     gl = created.gl;
     vao = created.vao;
+  }
+  let pending = gl !== null;
+  const ready = (async () => {
     try {
-      prog = buildProgram(gl, FULL_VS, TIDE_FS);
+      const linked = gl ? await linkStagePrograms(gl, [[FULL_VS, TIDE_FS]], () => !disposed) : null;
+      if (gl && linked) prog = readProgram(gl, linked[0]!);
     } catch {
       gl = null;
-      prog = null;
     }
-  }
+    pending = false;
+    return prog !== null;
+  })();
 
   return {
     get ok() {
       return !disposed && gl !== null && prog !== null && !gl.isContextLost();
     },
+    get pending() {
+      return pending;
+    },
+    ready,
     size(w, h) {
       width = w;
       height = h;

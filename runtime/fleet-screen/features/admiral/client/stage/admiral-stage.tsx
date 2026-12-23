@@ -178,6 +178,8 @@ const CUTIN_FADE_MS = 500;
 /** 컷인 뒤에서 출항 대형이 자리를 잡는 시간. */
 const CUTIN_FORM_MS = 850;
 
+/** 밀물과 군항이 준비되기를 기다리는 한도. 둘을 합친 시간이다. */
+const SCENE_READY_LIMIT_MS = 15_000;
 const LAMP_POSITIONS = [0.06, 0.28, 0.5, 0.72, 0.94] as const;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -319,6 +321,9 @@ export function AdmiralStage({
   const audioRef = useRef(createStageAudio());
 
   const [noGl, setNoGl] = useState(false);
+  // 군항을 그릴 준비가 끝났는지. 그 전에는 빈 캔버스 대신 바탕을 보인다.
+  const [glPending, setGlPending] = useState(true);
+  const glReadyRef = useRef<{ readonly tide: Promise<unknown>; readonly scene: Promise<unknown> } | null>(null);
   const [phase, setPhase] = useState<AdmiralStagePhase>(skipEntry ? "talk" : "entering");
   const [worldRevealed, setWorldRevealed] = useState(skipEntry);
   const [worldZoomed, setWorldZoomed] = useState(!skipEntry);
@@ -876,11 +881,27 @@ export function AdmiralStage({
         }
         await beat(560);
         if (cancelled) return;
+        const limit = new Promise((resolve) => setTimeout(resolve, SCENE_READY_LIMIT_MS));
+        // 건너뛰기를 누르면 준비를 기다리지 않는다. 군항은 준비되는 대로 나타난다.
+        const untilReady = (ready: Promise<unknown> | undefined) => new Promise<void>((resolve) => {
+          const done = () => {
+            sim.wakers.delete(done);
+            resolve();
+          };
+          if (sim.hurry) return done();
+          sim.wakers.add(done);
+          void Promise.race([ready, limit]).then(done);
+        });
+        await untilReady(glReadyRef.current?.tide);
+        if (cancelled) return;
         // 1. 밀물이 대화 화면 위로 천천히 차오름(2.1s)
         sim.tide.level = 0;
         sim.tide.to = 0;
         audioRef.current.play("tide");
         await flood(1, 2.1, 0);
+        if (cancelled) return;
+        // 군항이 아직이면 물이 찬 채로 기다린다. 끝나지 않아도 연출은 이어 간다.
+        await untilReady(glReadyRef.current?.scene);
         if (cancelled) return;
         // 2. 밀물 뒤에서 푸른 밤의 군항을 열고 640ms 머문 뒤 물이 빠짐(1.9s)
         setWorldRevealed(true);
@@ -1103,14 +1124,16 @@ export function AdmiralStage({
     const fxCanvas = fxCanvasRef.current;
     if (!root || !sceneCanvas || !starCanvas || !tideCanvas || !fxCanvas) return;
 
+    // 밀물이 가장 먼저 쓰이고, 제독은 군항이 열린 뒤에 걸어 나온다.
+    const tideGl = createTideOverlay(tideCanvas);
     const scene = createHarborScene(sceneCanvas, {
+      after: tideGl.ready,
       onContextLost: () => setNoGl(true),
       onContextRestored: () => setNoGl(false),
     });
-    const heroStar = createStageHeroAdmiral(starCanvas);
-    const tideGl = createTideOverlay(tideCanvas);
+    const heroStar = createStageHeroAdmiral(starCanvas, { after: scene.ready });
+    glReadyRef.current = { tide: tideGl.ready, scene: scene.ready };
     const fxCtx = fxCanvas.getContext("2d");
-    if (!scene.ok) setNoGl(true);
 
     const sim = simRef.current;
     sim.day = isLightThemeDocument();
@@ -1119,6 +1142,11 @@ export function AdmiralStage({
     let fxDirty = false;
     let rafId = 0;
     let stopped = false;
+    void scene.ready.then((ok) => {
+      if (stopped) return;
+      setGlPending(false);
+      if (!ok) setNoGl(true);
+    });
 
     const measure = () => {
       const w = root.clientWidth;
@@ -1466,7 +1494,7 @@ export function AdmiralStage({
       }
       const easeTide = td.level * td.level * (3 - 2 * td.level);
       tideGl.draw(k ? 14 : t, easeTide, td.bright, td.level === td.to ? 0 : 1, sim.day);
-      if (!tideGl.ok) {
+      if (!tideGl.ok && !tideGl.pending) {
         tideCanvas.style.opacity = String(easeTide);
         tideCanvas.style.background = "var(--admiral-stage-tide-fallback)";
       }
@@ -1740,11 +1768,18 @@ export function AdmiralStage({
   return (
     <section
       ref={rootRef}
-      className={`admiral-stage-root${noGl ? " is-no-gl" : ""}${layout.compact ? " is-compact-fleet" : ""}${layout.split ? " is-split-fleet" : ""}${worldRevealed ? " is-revealed" : ""}`}
+      className={`admiral-stage-root${noGl ? " is-no-gl" : ""}${glPending ? " is-gl-pending" : ""}${layout.compact ? " is-compact-fleet" : ""}${layout.split ? " is-split-fleet" : ""}${worldRevealed ? " is-revealed" : ""}`}
       data-phase={phase}
       style={{ "--admiral-stage-talk-top": `${talkTop}px` } as CSSProperties}
       data-testid="admiral-stage"
       aria-label={stageText(language, "stageAria")}
+      onMouseDown={(e) => {
+        // 입장 중에는 입력칸이 눌리지 않아 뒤의 무대가 눌린다. 그때 커서가 입력칸에서 빠지면 이어서 친 글이 사라진다.
+        // '건너뛰기'는 누르면 사라지므로, 커서를 가져가면 돌려줄 곳이 없다.
+        if (phase !== "entering") return;
+        const control = (e.target as Element).closest("button, a, input, textarea, select, [contenteditable], [tabindex]");
+        if (!control || control.matches(".admiral-stage-skip")) e.preventDefault();
+      }}
     >
       <div
         ref={worldRef}

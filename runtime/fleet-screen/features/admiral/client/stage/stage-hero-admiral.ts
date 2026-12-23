@@ -5,6 +5,7 @@
  * 기존 제품 셰이더(`ADMIRAL_VERT_SRC`/`ADMIRAL_FRAG_SRC`)와 공유 스타일(`hat`/`tone`/`cape`)을
  * 그대로 사용해 최대 680px까지 선명하게 그린다. WebGL2 불가 시 2D 캔버스 폴백으로 전환한다.
  */
+import { linkStagePrograms } from "./gl-program.js";
 import type { AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   ADMIRAL_CAPE_CODE,
@@ -98,7 +99,7 @@ const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const ease = (k: number, dt: number) => 1 - Math.exp(-dt * k);
 
-export function createStageHeroAdmiral(canvas: HTMLCanvasElement): StageHeroAdmiralHandle {
+export function createStageHeroAdmiral(canvas: HTMLCanvasElement, options?: { readonly after?: Promise<unknown> }): StageHeroAdmiralHandle {
   const rig: AdmiralAnimRig = createEmptyAdmiralRig();
   const blended = Object.fromEntries(POSE_KEYS.map((k) => [k, 0])) as Record<PoseChannel, number>;
   let gl: WebGL2RenderingContext | null = null;
@@ -115,7 +116,12 @@ export function createStageHeroAdmiral(canvas: HTMLCanvasElement): StageHeroAdmi
     "uRig0", "uRig1", "uRig2", "uRig3", "uRig4", "uRigExprMode",
   ] as const;
 
-  const init = (): boolean => {
+  let generation = 0;
+  let pending = false;
+
+  const init = async (after?: Promise<unknown>): Promise<void> => {
+    const mine = (generation += 1);
+    const alive = () => !disposed && mine === generation;
     try {
       gl = canvas.getContext("webgl2", {
         alpha: true,
@@ -126,57 +132,44 @@ export function createStageHeroAdmiral(canvas: HTMLCanvasElement): StageHeroAdmi
     } catch {
       gl = null;
     }
-    if (!gl) return false;
-    const compile = (type: number, src: string) => {
-      const s = gl!.createShader(type);
-      if (!s) return null;
-      gl!.shaderSource(s, src);
-      gl!.compileShader(s);
-      return s;
-    };
-    const vs = compile(gl.VERTEX_SHADER, ADMIRAL_VERT_SRC);
-    const fs = compile(gl.FRAGMENT_SHADER, ADMIRAL_FRAG_SRC);
-    prog = gl.createProgram();
-    if (!vs || !fs || !prog) {
-      if (vs) gl.deleteShader(vs);
-      if (fs) gl.deleteShader(fs);
-      if (prog) gl.deleteProgram(prog);
-      gl = null;
-      prog = null;
-      return false;
+    if (!gl) return;
+    const ctx = gl;
+    pending = true;
+    let linked: WebGLProgram | null = null;
+    try {
+      await after;
+      if (alive()) linked = (await linkStagePrograms(ctx, [[ADMIRAL_VERT_SRC, ADMIRAL_FRAG_SRC]], alive))?.[0] ?? null;
+    } catch {
+      // 아래에서 준비하지 못한 것으로 다룬다
     }
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    const linked = gl.getProgramParameter(prog, gl.LINK_STATUS);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
+    if (!alive()) return;
+    pending = false;
     if (!linked) {
-      gl.deleteProgram(prog);
       gl = null;
-      prog = null;
-      return false;
+      return;
     }
-    gl.useProgram(prog);
-    vao = gl.createVertexArray();
-    if (vao) gl.bindVertexArray(vao);
+    prog = linked;
+    ctx.useProgram(prog);
+    vao = ctx.createVertexArray();
+    if (vao) ctx.bindVertexArray(vao);
     for (const name of UNIFORM_NAMES) {
-      uniforms[name] = gl.getUniformLocation(prog, name);
+      uniforms[name] = ctx.getUniformLocation(prog, name);
     }
-    return true;
   };
 
   const handleLost = (event: Event) => {
     event.preventDefault();
+    generation += 1;
+    pending = false;
     prog = null;
   };
   const handleRestored = () => {
     if (disposed) return;
     res = 0;
-    init();
+    void init();
   };
 
-  init();
+  void init(options?.after);
   canvas.addEventListener("webglcontextlost", handleLost);
   canvas.addEventListener("webglcontextrestored", handleRestored);
 
@@ -264,6 +257,7 @@ export function createStageHeroAdmiral(canvas: HTMLCanvasElement): StageHeroAdmi
       const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, input.slowFrames > 40 ? 1 : 2) : 1;
       const want = Math.round(clamp(220 * Math.max(0.7, input.scale) * dpr, 120, 680));
 
+      if (pending) return;
       if (!gl || !prog || gl.isContextLost()) {
         drawFallback2D(want, input.style);
         return;
