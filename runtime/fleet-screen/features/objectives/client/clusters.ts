@@ -376,6 +376,7 @@ const resolveText = (text: LocalizedText): string => (typeof text === "string" ?
 const boardSignature = (board: GroupBoardActions | undefined) => (board ? [
   board.suggestions.map((action) => [action.id, resolveText(action.label), action.detail ? resolveText(action.detail) : "", action.context ? resolveText(action.context.placeholder) : "", action.unavailable ? resolveText(action.unavailable) : ""]),
   board.note ? [resolveText(board.note.text), board.note.reveal ? resolveText(board.note.reveal.label) : ""] : null, board.hint ? resolveText(board.hint) : "",
+  board.placeholder ? resolveText(board.placeholder) : "",
   board.commanderOnly === true, board.actionsOnly === true,
 ] : null);
 // 배열의 변경 판정에는 예전 서명의 항목과 순서를 그대로 쓴다. 같은 참조는 직렬화하지 않는다.

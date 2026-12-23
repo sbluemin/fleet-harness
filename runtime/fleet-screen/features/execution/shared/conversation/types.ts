@@ -290,6 +290,8 @@ export interface GroupBoardActions {
   readonly commanderOnly?: boolean;
   /** 평범한 메시지가 갈 곳이 없다(지휘관이 서기 전) — 동작 칩을 고른 말만 보낸다. */
   readonly actionsOnly?: boolean;
+  /** `actionsOnly` 일 때 입력창 자리표시 — 없으면 호스트 기본 문구(`group.board.placeholder`)를 쓴다. */
+  readonly placeholder?: LocalizedText;
   /**
    * 제안 줄 앞의 한 줄. `lock` — 잠긴 동작의 까닭(`reveal` 이 있으면 「보기」 링크), `working` — 진행 중 안내,
    * `awaiting` — 허용을 기다리는 참여자(호스트가 대화의 요청 카드로 가는 링크를 붙인다).

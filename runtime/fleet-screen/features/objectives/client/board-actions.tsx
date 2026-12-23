@@ -222,7 +222,7 @@ function noteOf(objective: Objective, choices: ReturnType<typeof choicesOf>, liv
   if (choices.primary === "decideMember" && member) {
     return { tone: "awaiting", text: localized((t) => (member.mission ? t("objectives.composer.awaitingMemberMission", { role: member.role, index: member.mission }) : t("objectives.composer.awaitingMember", { role: member.role }))) };
   }
-  if (choices.working && objective.planning && live.commander === "running") return { tone: "working", text: localized((t) => t("objectives.composer.planning")) };
+  if (choices.working && objective.planning && live.commander === "running" && objective.executionMode !== "swarm") return { tone: "working", text: localized((t) => t("objectives.composer.planning")) };
   return undefined;
 }
 
@@ -247,17 +247,21 @@ export function objectiveBoardActions(objective: Objective): GroupBoardActions {
   const offered = keys.map((key, index) => actionOf(objective, key, !done && index === 0 && key === choices.primary, live));
   const suggestions = offered.slice(0, 2);
   const more = offered.slice(2);
-  const hintKey = done ? (choices.alts.includes("message") ? "objectives.extend.doneDesc" : undefined) : choices.primary ? HINTS[choices.primary] : undefined;
+  const hintKey = done ? (choices.alts.includes("message") && keys.includes("extend") ? "objectives.extend.doneDesc" : undefined) : choices.primary ? HINTS[choices.primary] : undefined;
   const compactSessions = new Set([objectiveId, ...objective.members.filter((member) => member.sessionName !== null).map((member) => member.id)]).size;
   const note = noteOf(objective, choices, live);
+  const actionsOnly = !objective.commander.started && (done || live.commander === "closed" || !isObjectiveStarted(objective, live.commander as ObjectiveStartActivity));
   return {
     suggestions,
     ...(more.length ? { more } : {}),
     ...(hintKey && suggestions.length ? { hint: localized((t) => t(hintKey)) } : {}),
     // 완료한 목표의 평범한 메시지는 지휘관에게만 — 구성원은 임무를 닫았다(서버도 objective_done 으로 거절한다).
     ...(done ? { commanderOnly: true } : {}),
-    // 지휘관이 서기 전에는 평범한 메시지가 갈 곳이 없다 — 구상·개시(완료한 목표면 범위 넓히기)에 덧붙일 말만 받는다.
-    ...(!objective.commander.started && (done || live.commander === "closed" || !isObjectiveStarted(objective, live.commander as ObjectiveStartActivity)) ? { actionsOnly: true } : {}),
+    // 지휘관이 서기 전에는 평범한 메시지가 갈 곳이 없다 — 구상·개시(Swarm 은 개시만, 완료한 일반 목표는 범위 넓히기)에 덧붙일 말만 받는다.
+    ...(actionsOnly ? {
+      actionsOnly: true,
+      ...(objective.executionMode === "swarm" && !done ? { placeholder: localized((t) => t("objectives.composer.swarmPlaceholder")) } : {}),
+    } : {}),
     ...(note ? { note } : {}),
     ...(live.commander !== "closed" ? { compact: { sessions: compactSessions, run: () => runCompact(objectiveId) } } : {}),
     run: (actionId, context) => runAction(objectiveId, actionId as IntentKey, context),
