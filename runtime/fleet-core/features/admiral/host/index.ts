@@ -14,6 +14,7 @@ export type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPor
 export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
   readonly attachments?: AttachmentHost | undefined;
   readonly consoleDataDir: string;
+  readonly finishInitialPause?: () => void;
   readonly events: EventPort;
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
@@ -26,15 +27,20 @@ export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
 }
 
 export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
+  const store = createAdmiralStore({
+    consoleDataDir: deps.consoleDataDir,
+    ...(deps.now ? { now: deps.now } : {}),
+    ...(deps.finishInitialPause ? { pauseOnStartup: true } : {}),
+  });
+  // 대기 일과 루틴을 모두 기록한 뒤에만 표시를 지우고 실행기를 연다. 중단되면 다음 시작이 반복한다.
+  if (deps.finishInitialPause) {
+    store.pauseAutomaticWork(deps.commodores);
+    deps.finishInitialPause();
+  }
   const releaseChannel = deps.events.registerSseChannel(ADMIRAL_CHANNEL);
   const ownedAgent = deps.agentHost ? null : deps.agentDeps ? createConsoleResidentAgentHost(deps.agentDeps) : null;
   const agent = deps.agentHost ?? ownedAgent;
   if (!agent) throw new Error("admiral_agent_host_required");
-
-  const store = createAdmiralStore({
-    consoleDataDir: deps.consoleDataDir,
-    ...(deps.now ? { now: deps.now } : {}),
-  });
 
   const runtime = createAdmiralRuntime({
     store,

@@ -30,6 +30,7 @@ export interface PersistedAdmiralTask extends AdmiralTaskMetadata {
   /** 개시한 작전의 기한. 다음 진의 위임 글에도 싣는다. */
   readonly due?: string;
   readonly upcoming?: readonly AdmiralPlanShip[];
+  readonly wavesPausedAt?: number;
   /** 사람이 막힌 채로 다음 진을 보낸 위임. 뒤의 진은 이 위임을 기다리지 않는다. */
   readonly passed?: readonly string[];
   /** 배로 떠난 위임 번호와 그 진. 앞 진과 먼저 떠난 배를 가리고, 다음 진에 누구의 보고를 실을지 정한다. */
@@ -200,7 +201,7 @@ export interface WaveStanding {
 }
 
 /**
- * 다음 진이 떠날 수 있는지를 위임 원장만 보고 정한다. 따로 저장한 표시가 없으므로 재시작이나 겹친 호출에도 답이 같다.
+ * 다음 진이 떠날 수 있는지를 위임 원장만 보고 정한다. 승격 때 보류한 작전은 앞 진이 끝나도 사람을 기다린다.
  * 다시 맡긴 위임이 있으면 앞선 위임은 그 결말을 따른다. `waiting_input`은 답을 기다릴 뿐 막힌 것이 아니다.
  */
 export function waveStanding(record: PersistedAdmiralTask, owned: readonly AdmiralDelegation[]): WaveStanding | null {
@@ -213,7 +214,8 @@ export function waveStanding(record: PersistedAdmiralTask, owned: readonly Admir
   const blocked = front.filter((item) => item.status === "failed" || item.status === "cancelled");
   const stuck = front.filter((item) => blocked.includes(item) || item.status === "waiting_input");
   if (blocked.length) return { state: "held", blocked, stuck };
-  return { state: front.every((item) => item.status === "completed") ? "ready" : "waiting", blocked, stuck };
+  if (!front.every((item) => item.status === "completed")) return { state: "waiting", blocked, stuck };
+  return { state: record.wavesPausedAt !== undefined ? "held" : "ready", blocked, stuck };
 }
 
 /**
@@ -260,10 +262,12 @@ export function deriveAdmiralTask(
   const standing = waveStanding(record, owned);
   const stopped = standing?.blocked[0];
   if (standing && status !== "attention") {
-    status = stopped ? "attention" : "active";
+    status = standing.state === "held" ? "attention" : "active";
     completedAt = undefined;
   }
-  const hold = stopped ? { reason: stopped.attentionReason ?? "delegation_cancelled", at: stopped.updatedAt } : undefined;
+  const hold = stopped ? { reason: stopped.attentionReason ?? "delegation_cancelled", at: stopped.updatedAt }
+    : standing?.state === "held" && record.wavesPausedAt !== undefined
+      ? { reason: "admiral_wave_paused", at: record.wavesPausedAt } : undefined;
 
   const updatedAt = Math.max(record.updatedAt, ...owned.map((item) => item.updatedAt));
 

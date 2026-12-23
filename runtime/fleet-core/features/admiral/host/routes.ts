@@ -369,7 +369,7 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
     ),
     post(
       ADMIRAL_API_PATHS.advance,
-      "Send the next wave of an operation held by an earlier failure.",
+      "Send the next wave of a paused operation.",
       taskIdSchema,
       ({ taskId }) => deps.runtime.advance(taskId),
     ),

@@ -80,7 +80,8 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
   let cancelTurn: (() => void) | undefined;
   const writes: { status: number; body: unknown }[] = [];
   let body: unknown = {};
-  const start = () => createAdmiralFeature({
+  const start = (finishInitialPause?: () => void) => createAdmiralFeature({
+    ...(finishInitialPause ? { finishInitialPause } : {}),
     consoleDataDir: dir, events, commodores, objectives: { listObjectives: () => objectives },
     http: { writeJson: (_res, status, value) => { writes.push({ status, body: value }); }, readJsonBody: async <T>() => body as T, securityHeaders: () => ({}) },
     security: { validateHost: () => true, isTerminalAuthorized: () => true, isLockAuthorized: () => true, isWriteAdmitted: () => true, expectedOrigin: () => "http://127.0.0.1" },
@@ -154,10 +155,10 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
           : outcome === "failed" ? { outcome: "error", error: "build broke" } : { outcome: "cancelled" }),
       });
     },
-    async restart(whileDown?: () => void) {
+    async restart(whileDown?: () => void, finishInitialPause?: () => void) {
       await host.dispose();
       whileDown?.();
-      host = start();
+      host = start(finishInitialPause);
       await settle();
     },
   };
@@ -727,6 +728,47 @@ describe("Admiral operation waves", () => {
     await bay.restart();
     expect(bay.sent.map((row) => row.id)).toEqual([first, second]);
     expect(bay.host.store.getTask(taskId)?.status).toBe("active");
+  });
+
+  it("pauses an opted-out Admiral before any delivery, report or routine and preserves individual restarts", async () => {
+    const bay = harbor();
+    const taskId = await launch(bay);
+    const [first, second] = bay.sent.map((row) => row.id);
+    const store = bay.host.store;
+    const once = store.upsertRoutine({ name: "Once", task: "Check", schedule: { kind: "once", at: Date.now() + 1000 } }, "person");
+    const repeat = store.upsertRoutine({ name: "Repeat", task: "Check", schedule: { kind: "every", minutes: 30 } }, "person");
+    const prompts = bay.prompts.length;
+    bay.sent.pop();
+    await bay.restart(() => {
+      const file = path.join(bay.dir, "admiral/tasks.json");
+      const ledger = JSON.parse(fs.readFileSync(file, "utf8"));
+      for (const row of ledger.delegations) {
+        delete row.commodoreMessageSeq;
+        ledger.tracking[row.id] = { delivery: "pending" };
+      }
+      fs.writeFileSync(file, JSON.stringify(ledger));
+    }, () => {});
+    await bay.restart();
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(bay.prompts).toHaveLength(prompts);
+    expect(bay.sent.map((row) => row.id)).toEqual([first]);
+    expect(bay.host.store.getDelegation(first!)).toMatchObject({ commodoreMessageSeq: 1 });
+    expect(bay.host.store.getDelegation(second!)).toMatchObject({ status: "failed", attentionReason: "admiral_delivery_paused" });
+    expect(bay.state().run.routineNextRuns).toEqual({});
+    await bay.say("Retry Uno", () => {
+      bay.delegate({ task: { id: taskId }, delegations: [{ retryOf: second! }] });
+    });
+    expect(bay.sent).toHaveLength(2);
+    bay.report(first!, "completed");
+    bay.report(last(bay.sent).id, "completed");
+    expect(bay.host.store.getTask(taskId)?.hold?.reason).toBe("admiral_wave_paused");
+    expect((await bay.post("advance", { taskId })).status).toBe(200);
+    await bay.post("routineToggle", { routineId: repeat.id, enabled: true });
+    await bay.restart();
+    expect(bay.sent).toHaveLength(3);
+    expect(bay.state().run.routineNextRuns).toEqual({ [repeat.id]: expect.any(Number) });
+    expect(bay.state().routines.find((item) => item.id === once.id)?.enabled).toBe(false);
+    await bay.host.dispose();
   });
 
   it("keeps the rest of a wave sailing when one ship cannot be reached", async () => {

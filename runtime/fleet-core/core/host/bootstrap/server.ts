@@ -4108,6 +4108,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         executionApiCatalog.push(...route.catalog);
       }
       const admiralFeature = createAdmiralFeature({
+        ...(consoleSettingsStore.load().admiralPausePending ? {
+          finishInitialPause: () => consoleSettingsStore.update(({ admiralPausePending: _done, ...settings }) => settings),
+        } : {}),
         attachments: attachmentsForPlugin?.("admiral"),
         consoleDataDir: durablePaths.dir,
         events: consoleFeaturePorts.events,

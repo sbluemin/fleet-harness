@@ -4,10 +4,7 @@ import { createListenerSet } from "../integration/listener-set.js";
 import { getOptionalScreenStorage, getScreenSlots } from "./screen-runtime.js";
 
 /**
- * 컴패니언과 제독이 함께 켜진 적이 있는지 서버마다 남기는 기기 영속 키.
- *
- * 컴패니언은 따르는 서버의 제독이 켜져 있어야 보인다. 표시가 없으면 이 서버를 처음 따르는 것이므로 한 번 함께 켜 주고,
- * 표시가 있는데 꺼져 있으면 사람이 끈 것이므로 다시 켜지 않고 컴패니언을 끈다.
+ * 컴패니언을 이미 사용한 서버인지 기억한다. 새 원격 서버에서만 더 월드를 자동으로 켠다.
  * 집 서버는 표시가 하나뿐이던 때의 키를 그대로 쓴다.
  */
 const COMPANION_ADMIRAL_PAIRED_KEY = "fleet-console.companion.admiralPaired";
@@ -31,7 +28,7 @@ export function markCompanionPairedWithAdmiral(serverId: string | null): void {
   storage.flush();
 }
 
-/** 컴패니언을 켜지 못한 이유. `outdated`는 그 서버가 제독 설정을 모르는 옛 버전이라는 뜻이다. */
+/** 컴패니언을 켜지 못한 이유. `outdated`는 그 서버가 제독을 제공하지 않는 옛 버전이라는 뜻이다. */
 export interface CompanionEnableFailure {
   readonly serverId: string | null;
   readonly reason: "outdated" | "save-failed";

@@ -3,16 +3,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { AdmiralAvatar, openAdmiralConversation, useAdmiralExperimentEnabled } from "../../admiral/client/index.js";
+import { AdmiralAvatar, openAdmiralConversation } from "../../admiral/client/index.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
-import { openSettingsSurface } from "../../settings/client/settings-door.js";
-import { requestAdmiralRowHighlight } from "../../settings/client/taskforce-highlight.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import "./admiral-intro.css";
 
 interface AdmiralIntroCopy {
   readonly eyebrow: string;
-  readonly badge: string;
   readonly title: string;
   readonly thoughts: readonly string[];
   readonly nextThoughtHint: string;
@@ -22,14 +19,11 @@ interface AdmiralIntroCopy {
   readonly bodyEm1: string;
   readonly bodyMid: string;
   readonly bodyEm2: string;
-  readonly bodyPost: string;
-  readonly linkEnable: string;
   readonly linkOpen: string;
 }
 
 const copyKo: AdmiralIntroCopy = {
   eyebrow: "새 기능",
-  badge: "실험 기능",
   title: "제독: 한 번 말하면 알맞은 사령관에게 맡기고 끝까지 챙겨요",
   thoughts: [
     "알맞은 사령관을 찾아 일을 나눠 맡겨요",
@@ -44,14 +38,11 @@ const copyKo: AdmiralIntroCopy = {
   bodyEm1: "알맞은 사령관과 태스크포스에 일을 나누고",
   bodyMid: ", 진행 상황과 확인이 필요한 순간을 ",
   bodyEm2: "작전 패널과 자동 보고로 한눈에 정리해 드려요",
-  bodyPost: ". 실험 기능이라 기본으로 꺼져 있어요.",
-  linkEnable: "설정에서 켜기",
   linkOpen: "제독 열어보기",
 };
 
 const copyEn: AdmiralIntroCopy = {
   eyebrow: "New",
-  badge: "Experimental",
   title: "Admiral: Ask once — routed to the right Commodore and tracked to completion",
   thoughts: [
     "Routes requests to the right Commodore for you",
@@ -66,8 +57,6 @@ const copyEn: AdmiralIntroCopy = {
   bodyEm1: "delegates to the right Commodores and TaskForces",
   bodyMid: ", and brings ",
   bodyEm2: "progress and pending decisions together in one place",
-  bodyPost: ". It is experimental and off by default.",
-  linkEnable: "Turn on in Settings",
   linkOpen: "Open Admiral",
 };
 
@@ -96,7 +85,7 @@ function useIntroReducedMotion(): boolean {
   return osReduced || lightMotion;
 }
 
-/** 제독(실험 기능) 소개 카드 본문 — 중앙 3D 제독 별 아바타와 순환 생각 말풍선으로 제독의 역할을 친근하게 보여 준다. */
+/** 제독 소개 카드 본문 — 중앙 3D 제독 별 아바타와 순환 생각 말풍선으로 제독의 역할을 친근하게 보여 준다. */
 export function AdmiralIntroCard({ titleId }: FeatureCardContentProps): React.JSX.Element {
   const copy = admiralIntroCopy(useConsoleLocale());
   const reducedMotion = useIntroReducedMotion();
@@ -145,7 +134,6 @@ export function AdmiralIntroCard({ titleId }: FeatureCardContentProps): React.JS
     <>
       <div className="tfi-head">
         <span className="tfi-eyebrow">{copy.eyebrow}</span>
-        <span className="tfi-chip">{copy.badge}</span>
       </div>
       <h2 id={titleId} className="tfi-title">{copy.title}</h2>
       <div
@@ -205,26 +193,18 @@ export function AdmiralIntroCard({ titleId }: FeatureCardContentProps): React.JS
         {copy.bodyPre}
         <strong>{copy.bodyEm1}</strong>
         {copy.bodyMid}
-        <strong>{copy.bodyEm2}</strong>
-        {copy.bodyPost}
+        <strong>{copy.bodyEm2}</strong>.
       </p>
     </>
   );
 }
 
-/** 카드 아래 줄 왼쪽 링크 — 미활성 시 설정 › 실험의 제독 행을 짚어 주고, 이미 켠 상태(다시보기 등)에서는 제독 대화를 바로 연다. */
 export function AdmiralIntroLink({ onLeave }: FeatureCardLinkProps): React.JSX.Element {
   const copy = admiralIntroCopy(useConsoleLocale());
-  const admiralEnabled = useAdmiralExperimentEnabled();
 
   const handleClick = (): void => {
     onLeave();
-    if (admiralEnabled) {
-      openAdmiralConversation();
-      return;
-    }
-    openSettingsSurface("experiments");
-    requestAdmiralRowHighlight();
+    openAdmiralConversation();
   };
 
   return (
@@ -232,10 +212,9 @@ export function AdmiralIntroLink({ onLeave }: FeatureCardLinkProps): React.JSX.E
       type="button"
       className="tfi-link"
       data-testid="admiral-intro-link"
-      data-admiral-enabled={admiralEnabled ? "true" : "false"}
       onClick={handleClick}
     >
-      {admiralEnabled ? copy.linkOpen : copy.linkEnable} <span aria-hidden="true">→</span>
+      {copy.linkOpen} <span aria-hidden="true">→</span>
     </button>
   );
 }

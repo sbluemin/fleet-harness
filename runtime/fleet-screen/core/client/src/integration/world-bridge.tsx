@@ -29,7 +29,6 @@ import {
   openAdmiralPlanning,
   readAdmiralSnapshot,
   sendAdmiralMessage,
-  useAdmiralExperimentEnabled,
   useAdmiralSnapshot,
   type AdmiralLiveStream,
 } from "../../../../features/admiral/client/admiral-state.js";
@@ -969,13 +968,13 @@ interface AdmiralFeedCacheEntry {
 export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly WorldChatFeedEntry[] {
   const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const commodoreRev = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
-  const admiralEnabled = useAdmiralExperimentEnabled();
   const admiralSnap = useAdmiralSnapshot();
+  const admiralEnabled = admiralSnap.installed;
   const locale = activeLocale();
 
   const attemptedAdmiralTranscriptEpochRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!admiralEnabled || !admiralSnap.installed) {
+    if (!admiralEnabled) {
       attemptedAdmiralTranscriptEpochRef.current = null;
       return;
     }
@@ -986,7 +985,7 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
     if (attemptedAdmiralTranscriptEpochRef.current === admiralSnap.connectionEpoch) return;
     attemptedAdmiralTranscriptEpochRef.current = admiralSnap.connectionEpoch;
     void loadAdmiralTranscript();
-  }, [admiralEnabled, admiralSnap.connectionEpoch, admiralSnap.installed, admiralSnap.transcriptLoaded]);
+  }, [admiralEnabled, admiralSnap.connectionEpoch, admiralSnap.transcriptLoaded]);
 
   const rootIds = useMemo(() => {
     const ids = new Set<string>();
@@ -2249,13 +2248,13 @@ const EMPTY_ADMIRAL_LIVE_STATE: WorldAdmiralLiveState = Object.freeze({
 let admiralBeamNonceCounter = 0;
 
 export function useWorldAdmiralLive(): WorldAdmiralLiveState {
-  const enabled = useAdmiralExperimentEnabled();
   const snap = useAdmiralSnapshot();
+  const enabled = snap.installed;
   const locale = activeLocale();
 
   const attemptedLoadEpochRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!enabled || !snap.installed) {
+    if (!enabled) {
       attemptedLoadEpochRef.current = null;
       return;
     }
@@ -2266,7 +2265,7 @@ export function useWorldAdmiralLive(): WorldAdmiralLiveState {
     if (snap.loading || attemptedLoadEpochRef.current === snap.connectionEpoch) return;
     attemptedLoadEpochRef.current = snap.connectionEpoch;
     void loadAdmiralState(locale);
-  }, [enabled, locale, snap.connectionEpoch, snap.installed, snap.loaded, snap.loading]);
+  }, [enabled, locale, snap.connectionEpoch, snap.loaded, snap.loading]);
 
   const seenRef = useRef<{
     initialized: boolean;

@@ -883,7 +883,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       testStorage.unbind();
     });
 
-    // 1. One-time migration when persisted === false & legacy device storage exists (with only experiments.theWorld enabled)
+    // 1. One-time migration when persisted === false & legacy device storage exists
     testStorage.storage.device.set(
       ADMIRAL_STYLE_LEGACY_STORAGE_KEY,
       JSON.stringify({ tone: "cerulean", hat: "explorer", cape: "forest", trail: "sakura" }),
@@ -896,7 +896,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     let channelHandler: ((event: unknown) => void) | null = null;
 
     hydrateGlobalSettings({
-      experiments: { admiral: false, theWorld: true },
+      experiments: { theWorld: true },
     } as never);
 
     const dispose = installAdmiralState({

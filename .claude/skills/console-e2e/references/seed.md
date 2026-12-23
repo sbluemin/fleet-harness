@@ -36,22 +36,11 @@ Stop at the new, empty `R` in [setup](setup.md#isolate-the-console), before `ser
 node "$S/isolated-env.mjs" --run-dir "$R" --fresh --bin pnpm -- node "$S/seed/seed.mjs" --dir "$R/console" --profile admiral --offline
 ```
 
-Start the fake-backed server **without** `--fresh`. Once the lock is ready, you can [skip onboarding](setup.md#first-start-with-existing-data) and enable Admiral. [openConsole](../scripts/seed/lib.mjs) returns a callable `api(method, pathname, body?)`. Preserve the other experiments and check the saved value.
-
-```bash
-node --input-type=module - "$S" "$R/console" <<'JS'
-const { openConsole } = await import(process.argv[2] + "/seed/lib.mjs");
-const { api } = openConsole(process.argv[3]);
-const path = "/api/v1/settings/global";
-const { experiments } = await api("GET", path);
-await api("PUT", path, { experiments: { ...experiments, admiral: true } });
-console.log((await api("GET", path)).experiments.admiral);
-JS
-```
+Start the fake-backed server **without** `--fresh`. Once the lock is ready, you can [skip onboarding](setup.md#first-start-with-existing-data). [openConsole](../scripts/seed/lib.mjs) returns a callable `api(method, pathname, body?)`.
 
 At `/console/objectives`, select Admiral. Look for **Release notes** in Activity, **Seed 1** in the delegation and **Who will read the notes?** above the composer. The **Release team** card opens the same Commodore. After restart, match the `admiral` IDs from `seed-ids.json` against `api("POST", "/api/v1/admiral/state", {})` — `tasks[].id` (attention), `delegations[].id` (waiting_input) and `openAsks[].id` on that delegation.
 
-The monitor in `runtime/fleet-core/features/admiral/host/delegations.ts` rereads the owner when Admiral starts or is enabled. A missing owner can yield `commodore_unavailable`. Removing the owner’s ask while keeping `admiral/tasks.json` dropped the question and reverted this delegation to `working`. [offline.mts](../scripts/seed/offline.mts) uses `askAdd` with the matching `admiralDelegationId`. This verifies restoration. Answer delivery and report generation need a [live turn check](setup.md#fake-account-for-live-turns) with new turn and result evidence.
+The monitor in `runtime/fleet-core/features/admiral/host/delegations.ts` rereads the owner when Admiral starts. A missing owner can yield `commodore_unavailable`. Removing the owner’s ask while keeping `admiral/tasks.json` dropped the question and reverted this delegation to `working`. [offline.mts](../scripts/seed/offline.mts) uses `askAdd` with the matching `admiralDelegationId`. This verifies restoration. Answer delivery and report generation need a [live turn check](setup.md#fake-account-for-live-turns) with new turn and result evidence.
 
 ## Compare reply actions
 
@@ -75,7 +64,7 @@ Handwriting an Objective produced `objective_unreadable`. For custom pending goa
 
 For a deadline, pass `{ dueDate: "2030-02-03" }` as the second argument to `board.adopt`. The store defaults `requestSource` to `{ kind: "direct" }`. A hand-written `{ kind: "taskforce" }` without `taskforceId` gave a 404 on detail lookup. To catch mistakes before startup, use `objectiveRequestSourceSchema.parse(source)` and `patchObjectiveSchema.shape.dueDate.parse(date)` from `runtime/fleet-core/features/objectives/host/schemas/types.ts`.
 
-For an Admiral delegation linked to a board, `objectiveId` alone left the link list empty. Pass `objectives` to `ledger.createDelegation` as an array of summaries from the owner’s board (`AdmiralCommodoreObjectiveSummary` in `runtime/fleet-protocol/features/admiral/shared/contracts.ts`). After startup, [enable Admiral](#restore-an-admiral-question) and match `delegations[].objectives[].objectiveId` in Admiral state to the board ID.
+For an Admiral delegation linked to a board, `objectiveId` alone left the link list empty. Pass `objectives` to `ledger.createDelegation` as an array of summaries from the owner’s board (`AdmiralCommodoreObjectiveSummary` in `runtime/fleet-protocol/features/admiral/shared/contracts.ts`). After startup, match `delegations[].objectives[].objectiveId` in Admiral state to the board ID.
 
 Start without `--fresh`. With [openConsole](../scripts/seed/lib.mjs), compare the `id` values in `await assemble(api).objectives(owner)` with the IDs saved for **that owner**. For a detail view also POST `{ objectiveId }` to `/api/v1/objectives/objective/get` and check `objective.id`, `objective.commodoreId` and `objective.title`. A title in the transcript alone can mask a missing board.
 

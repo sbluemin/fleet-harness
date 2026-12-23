@@ -62,7 +62,7 @@ import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/clien
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
 import { clearCommandBoardWorldReturn, closeCommandBoard, openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
 import { closeStageView } from "../../../../../features/workspace/client/conversation/stage-view-store.js";
-import { AdmiralAvatar, openAdmiralConversation, useAdmiralExperimentEnabled } from "../../../../../features/admiral/client/index.js";
+import { AdmiralAvatar, openAdmiralConversation } from "../../../../../features/admiral/client/index.js";
 import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
 import { noteStageComposerReturnFromElement } from "../../../../../features/workspace/client/conversation/conversation-composer-focus.js";
@@ -194,13 +194,11 @@ export function ObjectiveSearch({
     if (!results.length) return providerSearchGroups;
     return [{ panelId: "objectives", panelTitle: t("commandBoard.col.fresh"), results }, ...providerSearchGroups];
   }, [state.objectiveRecordSearchOpen, entries, commodores, objectives, text, t, providerSearchGroups]);
-  const admiralEnabled = useAdmiralExperimentEnabled();
   const admiralSnapshot = useAdmiralSnapshot();
   const admiralT = useMemo(() => getAdmiralT(language), [language]);
   const admiralLabel = admiralT("admiral.name");
   const admiralOtherLabel = useMemo(() => getAdmiralT(language === "ko" ? "en" : "ko")("admiral.name"), [language]);
   const admiralRow = useMemo<{ readonly kind: "admiral"; readonly label: string; readonly key: string } | null>(() => {
-    if (!admiralEnabled) return null;
     if (searchTokens(text).length > 0) {
       const match = bestPaletteMatch({
         label: admiralLabel,
@@ -209,7 +207,7 @@ export function ObjectiveSearch({
       if (!match) return null;
     }
     return { kind: "admiral", label: admiralLabel, key: "admiral" };
-  }, [admiralEnabled, admiralLabel, admiralOtherLabel, text]);
+  }, [admiralLabel, admiralOtherLabel, text]);
   const sidebarLayout = useCommodoreSidebarLayout();
   const avatarBook = useAvatarBook();
   const viewedCommodoreId = useViewedCommodoreId();

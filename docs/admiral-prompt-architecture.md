@@ -30,10 +30,11 @@ This document is for the internal Admiral execution runtime and delegation polic
 layer. It is not a public spec and not a contributor guide. Post-verification
 documentation remains host-owned operations; they are not delegated.
 
-**Boundary with the experimental user-facing Admiral feature:** Console also ships an
-opt-in user-facing **Admiral** feature (`experiments.admiral`, default `false`;
+**User-facing Admiral feature**
+
+Console always provides **Admiral**
 `runtime/fleet-core/features/admiral/` and `runtime/fleet-screen/features/admiral/`).
-When enabled, that feature provides a persistent first-class personal Console agent
+This feature provides a persistent first-class personal Console agent
 that routes user requests to Commodores via `fleet-admiral` MCP tools, tracks
 delegations, and synthesizes results while keeping direct Commodore conversations
 open so the user can freely choose either path, and Commodores and Objectives
@@ -114,10 +115,9 @@ Console boots one internal Admiral execution runtime for its execution host.
 
 `runtime/fleet-core/features/execution/host/agent/routes.ts` owns the lifecycle of
 the in-process Fleet MCP runtime. The shell `fleet` entry does not boot a second copy.
-The experimental user-facing Admiral feature (`runtime/fleet-core/features/admiral/`)
+The user-facing Admiral feature (`runtime/fleet-core/features/admiral/`)
 does not boot a separate execution runtime; it registers its `fleet-admiral` tools and
-persistent session on top of this single execution host when `experiments.admiral` is
-enabled.
+persistent session on top of this single execution host.
 
 ---
 

@@ -342,6 +342,8 @@ describe("global settings routes", () => {
   });
 
   it("ignores stored Admiral opt-outs and rejects non-boolean input", async () => {
+    const stored = sanitizeConsoleSettingsData({ version: 1, general: { experiments: { admiral: false } } });
+    expect(sanitizeConsoleSettingsData(stored).admiralPausePending).toBe(true);
     const settings = createRouterHarness({ general: { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: false } } });
     await settings.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
     expect(settings.writes[0]?.body).toMatchObject({ experiments: { admiral: true } });

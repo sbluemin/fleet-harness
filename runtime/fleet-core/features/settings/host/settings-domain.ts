@@ -209,6 +209,8 @@ export interface ConsoleBrowserSettings {
 }
 
 export interface ConsoleSettingsData {
+  /** 꺼 둔 제독의 자동 실행을 보류할 때까지 설정이 먼저 저장돼도 남긴다. */
+  readonly admiralPausePending?: true;
   readonly version: 1;
   readonly general?: ConsoleGeneralSettings;
   /** 사령관 섹션의 표시 순서. 존재 여부는 사령관 feature가 조회·저장할 때 판단한다. */
@@ -292,6 +294,8 @@ export function sanitizeConsoleSettingsData(value: unknown): ConsoleSettingsData
   if (!isRecord(value)) return emptyConsoleSettingsData();
   if (value.version !== SETTINGS_VERSION) return emptyConsoleSettingsData();
   const general = readConsoleGeneralSettings(value.general);
+  const admiralPausePending = value.admiralPausePending === true
+    || (isRecord(value.general) && isRecord(value.general.experiments) && value.general.experiments.admiral === false);
   const previous = isRecord(value.plugins) ? value.plugins : {};
   const quota = isRecord(value.quota) ? value.quota : isRecord(previous.quota) ? previous.quota : undefined;
   const agent = sanitizeAgentOptionsData(value.agent).data;
@@ -300,6 +304,7 @@ export function sanitizeConsoleSettingsData(value: unknown): ConsoleSettingsData
   return {
     version: SETTINGS_VERSION,
     general: general ?? {},
+    ...(admiralPausePending ? { admiralPausePending: true } : {}),
     ...(quota ? { quota } : {}),
     ...(Object.keys(agent).length > 0 ? { agent } : {}),
     ...(browser ? { browser } : {}),

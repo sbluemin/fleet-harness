@@ -1745,7 +1745,7 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     expect(companion.isSessionActive()).toBe(false);
   });
 
-  it("never leaves an empty desktop: pairs Companion with the home Admiral once, then follows the person's choice", async () => {
+  it("never leaves an empty desktop: pairs Companion with The World and handles older servers", async () => {
     window.history.replaceState(null, "", "/objectives");
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: false, media: query, onchange: null, addListener: () => undefined, removeListener: () => undefined,
@@ -1812,36 +1812,34 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
       return { companion, puts, device, saved: () => saved, push, quit };
     };
 
-    // Right after the update: the Admiral is turned on once and Companion stays on.
-    const updated = await launch({ theWorld: true, admiral: false });
-    expect(updated.puts).toEqual(["pair-home"]);
-    expect(updated.saved()).toMatchObject({ theWorld: true, admiral: true });
+    // Current servers already offer Admiral. Only The World follows Companion.
+    const updated = await launch({ theWorld: true, admiral: true });
+    expect(updated.puts).toEqual([]);
     expect(updated.companion.enabledSlot.get()).toBe(true);
+    await updated.push({ theWorld: false, admiral: true });
+    expect(updated.companion.enabledSlot.get()).toBe(false);
     updated.quit();
 
-    // First restart changes nothing. The person then turns the Admiral off, which ends Companion.
-    const restarted = await launch(updated.saved(), { device: updated.device });
-    expect(restarted.companion.enabledSlot.get()).toBe(true);
-    await restarted.push({ theWorld: true, admiral: false });
-    expect(restarted.companion.enabledSlot.get()).toBe(false);
-    restarted.quit();
-
-    // Second restart never turns the Admiral back on by itself, even if Companion was still saved as on.
-    const again = await launch({ theWorld: true, admiral: false }, { device: updated.device });
+    const again = await launch({ theWorld: false, admiral: true }, { device: updated.device });
     expect(again.companion.enabledSlot.get()).toBe(false);
-    expect([...restarted.puts, ...again.puts]).toEqual([]);
-    // Turning Companion on by hand turns the Admiral on with it.
+    expect(again.puts).toEqual([]);
     act(() => { again.companion.enabledSlot.set(true); });
     await settle();
-    expect(again.saved().admiral).toBe(true);
+    expect(again.saved().theWorld).toBe(true);
     expect(again.companion.enabledSlot.get()).toBe(true);
     again.quit();
 
-    // A failed save, or one that turned on only half, ends Companion.
-    const failed = await launch({ theWorld: true, admiral: false }, { save: () => jsonResponse({ error: "io" }, 500) });
+    const older = await launch({ theWorld: true, admiral: false });
+    expect(older.puts).toEqual([]);
+    expect(older.companion.enabledSlot.get()).toBe(false);
+    older.quit();
+
+    const failed = await launch({ theWorld: false, admiral: true }, { enabled: false, save: () => jsonResponse({ error: "io" }, 500) });
+    act(() => { failed.companion.enabledSlot.set(true); });
+    await settle();
     expect(failed.companion.enabledSlot.get()).toBe(false);
     failed.quit();
-    const half = await launch({ theWorld: false, admiral: false }, {
+    const half = await launch({ theWorld: false, admiral: true }, {
       enabled: false,
       save: () => jsonResponse({ state: makeGlobalSettingsState({ experiments: { theWorld: true, admiral: false } }) }),
     });
@@ -1852,14 +1850,17 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     half.quit();
 
     // While a remote server is on screen, only the home server's settings count.
-    const remote = await launch({ theWorld: true, admiral: false }, { remoteFirst: true });
+    const remote = await launch({ theWorld: true, admiral: true }, { remoteFirst: true });
     // 뒤에 있는 홈 서버의 읽기는 보이는 서버의 첫 화면이 끝난 뒤에 나간다.
-    await vi.waitFor(async () => { await settle(); expect(remote.puts).toEqual(["pair-home"]); });
+    await vi.waitFor(async () => { await settle(); expect(remote.companion.enabledSlot.get()).toBe(true); });
+    expect(remote.puts).toEqual([]);
     await settle();
     expect(remote.saved().admiral).toBe(true);
     expect(remote.companion.enabledSlot.get()).toBe(true);
-    await remote.push({ theWorld: true, admiral: false });
-    expect(remote.companion.enabledSlot.get()).toBe(false);
+    await vi.waitFor(async () => {
+      await remote.push({ theWorld: true, admiral: false });
+      expect(remote.companion.enabledSlot.get()).toBe(false);
+    });
   });
 
   it("P1: companion entry (window close / shortcut / tray) unloads suspended The World across multi-server buckets via closed path while keeping #3008 in-Console suspend intact", async () => {

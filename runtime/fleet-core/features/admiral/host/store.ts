@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { AdmiralCommodorePort } from "./ports.js";
 import { writeFileAtomic } from "./ledger-file.js";
 import { planShipsSchema } from "./plan-schema.js";
 import { AdmiralRefusal } from "./refusal.js";
@@ -207,16 +209,19 @@ export interface AppendAdmiralActivityInput {
   readonly needsAttention?: boolean;
 }
 
+const admiralRoutineSchema = commodoreRoutineSchema.extend({ pausedOnPromotion: z.literal(true).optional() });
+
 export interface AdmiralStoreOptions {
+  readonly pauseOnStartup?: boolean;
   readonly consoleDataDir: string;
   readonly now?: () => number;
 }
 
-function readJsonSafe<T>(filePath: string): T | null {
+function readJsonSafe<T>(filePath: string, strict = false): T | null {
   try {
-    if (!fs.existsSync(filePath)) return null;
     return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
-  } catch {
+  } catch (error) {
+    if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return null;
   }
 }
@@ -317,7 +322,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       tasks?: unknown;
       delegations?: unknown;
       tracking?: Record<string, DelegationTracking>;
-    }>(tasksFile);
+    }>(tasksFile, options.pauseOnStartup);
     if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.tasks) || !Array.isArray(raw.delegations)) {
       return { tasks: [], delegations: [] };
     }
@@ -366,6 +371,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           ? { completedAt: candidate.completedAt }
           : {}),
         ...(typeof candidate.due === "string" ? { due: candidate.due } : {}),
+        ...(typeof candidate.wavesPausedAt === "number" ? { wavesPausedAt: candidate.wavesPausedAt } : {}),
         ...(upcoming.success && upcoming.data.length ? { upcoming: upcoming.data } : {}),
         ...(Array.isArray(candidate.passed) ? { passed: candidate.passed.filter((id) => typeof id === "string") } : {}),
         ...(candidate.sailed && typeof candidate.sailed === "object"
@@ -408,11 +414,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const loadRoutines = (): AdmiralRoutine[] => {
-    const raw = readJsonSafe<{ version?: number; routines?: unknown }>(routinesFile);
+    const raw = readJsonSafe<{ version?: number; routines?: unknown }>(routinesFile, options.pauseOnStartup);
     if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.routines)) return [];
     const parsed: AdmiralRoutine[] = [];
     for (const item of raw.routines) {
-      const checked = commodoreRoutineSchema.safeParse(item);
+      const checked = admiralRoutineSchema.safeParse(item);
       if (checked.success) parsed.push(checked.data);
     }
     return parsed.slice(0, MAX_ADMIRAL_ROUTINES);
@@ -734,6 +740,30 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   return {
     dataDir: dir,
     images,
+    /** 제독이 꺼져 있던 동안 남은 일만 보류한다. 이미 닿은 위임은 통상 복구가 전달을 확정한다. */
+    pauseAutomaticWork(commodores: Pick<AdmiralCommodorePort, "deliveredSeq">): void {
+      if (routines.some((row) => row.enabled)) {
+        routines = routines.map((row) => row.enabled
+          ? { ...row, enabled: false, pausedBy: "person", pausedOnPromotion: true } : row);
+        persistRoutines();
+      }
+      if (tasks.some((row) => row.upcoming?.length && row.wavesPausedAt === undefined)) {
+        const at = now();
+        tasks = tasks.map((row) => row.upcoming?.length && row.wavesPausedAt === undefined
+          ? { ...row, wavesPausedAt: at } : row);
+        persistLedger();
+      }
+      for (const item of delegations) {
+        if (tracking.get(item.id)?.delivery !== "pending") continue;
+        const { taskforceId, commodoreId } = item;
+        if (commodores.deliveredSeq?.(taskforceId ? { taskforceId } : { commodoreId }, item.id) != null) continue;
+        // 일반 전달 실패와 달리 보고 턴도 예약하지 않는다. 사람이 다시 보내라고 하면 retryOf로 한 건만 잇는다.
+        this.updateDelegation(item.id, {
+          status: "failed", needsAttention: true, attentionReason: "admiral_delivery_paused",
+          tracking: { delivery: "failed", outcome: "failed", issue: "admiral_delivery_paused" },
+        });
+      }
+    },
     readState: (): AdmiralPersistedState => state,
     readStyle(): AdmiralStyleResponse {
       return {
@@ -1380,7 +1410,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         throw new Error("routine_paused_by_person");
       }
       const enabled = input.enabled ?? current.enabled;
-      const { pausedBy: _drop, ...rest } = current;
+      const { pausedBy: _drop, pausedOnPromotion, ...rest } = current;
       const nextPausedBy = actor === "person"
         ? (enabled ? undefined : ("person" as const))
         : current.pausedBy;
@@ -1388,6 +1418,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...rest,
         ...parsed.data,
         enabled,
+        ...(!enabled && pausedOnPromotion ? { pausedOnPromotion } : {}),
         ...(nextPausedBy ? { pausedBy: nextPausedBy } : {}),
         updatedAt: at,
       };
@@ -1403,13 +1434,14 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         throw new Error("routine_paused_by_person");
       }
       const at = now();
-      const { pausedBy: _drop, ...rest } = current;
+      const { pausedBy: _drop, pausedOnPromotion, ...rest } = current;
       const nextPausedBy = actor === "person"
         ? (enabled ? undefined : ("person" as const))
         : current.pausedBy;
       const updated: AdmiralRoutine = {
         ...rest,
         enabled,
+        ...(!enabled && pausedOnPromotion ? { pausedOnPromotion } : {}),
         ...(nextPausedBy ? { pausedBy: nextPausedBy } : {}),
         updatedAt: at,
       };

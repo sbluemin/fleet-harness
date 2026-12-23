@@ -753,18 +753,7 @@ describe("plugin stage shell integration", () => {
     expect(getState().nestedBodySelection["obj-beta"]).toBe("mem-beta");
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
-    // 3. Admiral entry: hidden while experiments.admiral is off, shown in default list and matched by both "제독" and "Admiral" once enabled.
-    act(() => { openObjectiveSearch(); });
-    expect(popupHost!.querySelector('[id="objective-search-option-admiral"]')).toBeNull();
-    act(() => { closeObjectiveSearch(); });
-
-    act(() => {
-      hydrateGlobalSettings({
-        experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true, admiral: true },
-        shortcuts: {},
-      } as unknown as Parameters<typeof hydrateGlobalSettings>[0], store);
-    });
-
+    // Admiral is always listed and searchable in both languages.
     act(() => { openObjectiveSearch(); });
     expect(popupHost!.querySelector('[id="objective-search-option-admiral"]')).not.toBeNull();
     act(() => { closeObjectiveSearch(); });

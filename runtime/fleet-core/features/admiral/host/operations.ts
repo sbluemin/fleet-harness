@@ -81,7 +81,7 @@ export interface OperationsDeps {
   readonly monitor: DelegationMonitor;
   readonly turn: () => AdmiralTurn;
   readonly stopping: () => boolean;
-  /** 제독이 켜져 있고 조립이 끝났다. */
+  /** 조립이 끝났고 종료되지 않았다. */
   readonly active: () => boolean;
   readonly onTranscriptDelegation: (delegation: AdmiralDelegation, summary: string, turnId?: string) => number;
   readonly onDelegationChanged: (delegation: AdmiralDelegation, activity: { readonly kind: "delegation_created"; readonly title: string; readonly detail?: string }) => void;
@@ -654,7 +654,7 @@ export function createOperations(deps: OperationsDeps) {
     advance(taskId: string): void {
       if (!store.getTask(taskId)) throw new AdmiralRefusal("unknown_task");
       const waves = store.waves(taskId);
-      if (waves?.state !== "held") throw new AdmiralRefusal("operation_not_held");
+      if (waves?.state !== "held" || beingRevised(taskId)) throw new AdmiralRefusal("operation_not_held");
       sendWave(taskId);
     },
     recall(taskId: string): AdmiralRecallResult {

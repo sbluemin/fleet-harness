@@ -14,7 +14,6 @@ import {
   ADMIRAL_SURFACE_ID,
   hasVisibleAdmiralTranscript,
   installAdmiralState,
-  isAdmiralExperimentEnabled,
   openAdmiralConversation,
   readAdmiralSnapshot,
   subscribeAdmiral,
@@ -22,7 +21,7 @@ import {
 import { getAdmiralT } from "./i18n.js";
 import "./admiral.css";
 
-export { ADMIRAL_SURFACE_ID, isAdmiralExperimentEnabled, openAdmiralConversation, useAdmiralExperimentEnabled } from "./admiral-state.js";
+export { ADMIRAL_SURFACE_ID, openAdmiralConversation } from "./admiral-state.js";
 export { AdmiralAvatar } from "./admiral-avatar.js";
 
 export const ADMIRAL_PLUGIN_ID = "admiral" as const;
@@ -37,7 +36,6 @@ export interface AdmiralInstallDeps {
 export interface AdmiralClient {
   readonly descriptor: ClientFeatureDescriptor;
   readonly install: (deps: AdmiralInstallDeps) => () => void;
-  readonly isEnabled: () => boolean;
   readonly open: () => boolean;
 }
 
@@ -77,7 +75,6 @@ export function createAdmiralClient(): AdmiralClient {
         offState();
       };
     },
-    isEnabled: isAdmiralExperimentEnabled,
     open: openAdmiralConversation,
   };
 }

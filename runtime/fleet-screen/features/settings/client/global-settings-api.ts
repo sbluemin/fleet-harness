@@ -160,6 +160,12 @@ async function assertOk(response: Response): Promise<void> {
   throw new ApiError(response.status, message);
 }
 
+/** 구서버의 제독 지원 여부는 컴패니언이 실제 응답으로 판단한다. 저장값 정제 시에는 사라지는 정보다. */
+export function readServerExperiments(raw: unknown) {
+  const settings = resolveExperimentSettings(raw);
+  return { ...settings, admiral: (raw as { admiral?: unknown } | null)?.admiral === true };
+}
+
 function assertGlobalSettingsState(value: unknown, status: number): GlobalSettingsState {
   const payload = value as Partial<GlobalSettingsState> & { readonly reduceMotion?: boolean; readonly calmAvatars?: boolean };
   if (
@@ -195,7 +201,7 @@ function assertGlobalSettingsState(value: unknown, status: number): GlobalSettin
     fonts: readFontSettings(payload.fonts) ?? DEFAULT_FONTS,
     language: payload.language,
     // 구서버 응답에서 빠진 항목도 서버와 같은 기본값을 쓴다.
-    experiments: resolveExperimentSettings(payload.experiments),
+    experiments: readServerExperiments(payload.experiments),
     // 구서버 응답에는 없다 — 빈 객체가 곧 전부 기본값이다.
     shortcuts: sanitizeShortcutBindings(payload.shortcuts) ?? {},
     // 구서버 응답에는 없다 — 자동 영구 삭제는 고른 사람만 켜므로 부재·미지의 값은 꺼짐이다.
