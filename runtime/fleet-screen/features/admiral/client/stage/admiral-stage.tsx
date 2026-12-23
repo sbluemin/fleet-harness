@@ -602,6 +602,7 @@ export function AdmiralStage({
     timers: new Set<ReturnType<typeof setTimeout>>(),
     wakers: new Set<() => void>(),
     geom: computeStageGeometry(1024, 720),
+    captionReserve: 0,
     day: isLightThemeDocument(),
     quality: 1.5,
     slowFrames: 0,
@@ -1155,6 +1156,7 @@ export function AdmiralStage({
       const g = computeStageGeometry(w, h);
       const firstMeasure = sim.geom.width === 1024 && sim.geom.height === 720 && sim.lastT === 0;
       sim.geom = g;
+      sim.captionReserve = parseFloat(getComputedStyle(root).getPropertyValue("--admiral-stage-caption-reserve")) || 0;
       if (firstMeasure && skipEntry) {
         sim.star.x = sim.star.tx = g.homeX;
         sim.star.y = g.feet;
@@ -1463,11 +1465,14 @@ export function AdmiralStage({
       const effectiveHz = sim.formation ? Math.round(G.height * 0.46) : G.hz;
       // 등대 꼭대기(y=0.173)가 오른쪽 위 '소리'·'일지' 단추(오른쪽 ~195px, y<=50px) 뒤로 들어가지 않게
       // 단추 높이까지 닿는 창에서는 등대를 단추 왼쪽 빈 하늘로 옮기고, 아주 낮은 창에서만 상단 잘림을 막는다.
+      // 창 버튼 자리를 비운 무대에서는 단추 왼쪽이 제목과 붙으므로, '일지'와 창 버튼 사이의 빈틈에 세운다.
       const baseHouseX = G.narrow ? G.width * 0.86 : G.width * 0.885;
       const houseScale = clamp((effectiveHz - 8) / Math.max(1, G.height * 0.173), 0.78, 1);
       const houseTopY = effectiveHz - G.height * 0.173 * houseScale;
       const houseX = houseTopY < 58 && !G.narrow
-        ? Math.min(baseHouseX, Math.max(G.width * 0.74, G.width - 224))
+        ? sim.captionReserve > 0
+          ? G.width - sim.captionReserve
+          : Math.min(baseHouseX, Math.max(G.width * 0.74, G.width - 224))
         : baseHouseX;
       scene.draw({
         t: k ? 14 : t,
