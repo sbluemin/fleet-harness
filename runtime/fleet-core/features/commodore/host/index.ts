@@ -524,6 +524,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       },
       /** 제독의 읽기 전용 질문 — 사령관 본체가 1:1 기록을 남기지 않는 별도 턴에서 답한다. */
       askCommodore: (commodoreId: string, query: AdmiralQuery) => admiralMailbox.ask(commodoreId, query),
+      refreshAskRoutes: (id: string) => store.refreshAskRoutes(id),
       connectDelegations: (resolve: DelegationRoute) => {
         route = resolve;
         return () => { if (route === resolve) route = undefined; };

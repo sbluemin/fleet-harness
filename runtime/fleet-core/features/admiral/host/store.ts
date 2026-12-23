@@ -209,6 +209,7 @@ export interface AppendAdmiralActivityInput {
 }
 
 export interface AdmiralStoreOptions {
+  readonly refreshAskRoutes?: (commodoreId: string) => void;
   readonly consoleDataDir: string;
   readonly now?: () => number;
 }
@@ -469,7 +470,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     writeFileAtomic(stateFile, JSON.stringify(merged, null, 2));
   };
 
-  const persistLedger = () => {
+  const persistLedger = (exclusion?: ScopeExclusion) => {
     cachedTasks = null;
     const at = now();
     if (delegations.length > MAX_ADMIRAL_DELEGATIONS) {
@@ -532,6 +533,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       tasksFile,
       JSON.stringify({ version: STATE_VERSION, tasks, delegations, tracking: Object.fromEntries(tracking) }, null, 2),
     );
+    // 제외는 실행을 멈추지 않는다. 질문 변경 방송이 원장을 다시 읽으므로 같은 쓰기의 새 위임 전달까지 마친 뒤 갱신한다.
+    if (exclusion) {
+      const owners = new Set(delegations.filter((row) => exclusion.ids.includes(row.id) && row.targetKind !== "taskforce").map((row) => row.commodoreId));
+      queueMicrotask(() => { for (const id of owners) options.refreshAskRoutes?.(id); });
+    }
   };
 
   // 미완료 위임을 태스크 범위에서 뺀다. 실행은 취소하지 않고 이력은 남기며, 같은 쓰기에서 주의·질문·미전달 알림을 해제한다.
@@ -704,8 +710,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       && !item.openAsks?.length && saved?.outcome === "blocked" && !saved.pendingTurn;
   };
 
-  const persistDelegations = (count: number, at: number) => {
-    persistLedger();
+  const persistDelegations = (count: number, at: number, exclusion?: ScopeExclusion) => {
+    persistLedger(exclusion);
     persistState({
       ...state,
       runTotals: { ...state.runTotals, delegations: state.runTotals.delegations + count },
@@ -963,7 +969,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         updatedAt: at,
       };
       tasks[index] = updated;
-      persistLedger();
+      persistLedger(exclusion);
       return deriveAdmiralTask(updated, delegations);
     },
     archiveTask(taskId: string, archived: boolean): AdmiralTask {
@@ -1110,7 +1116,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     createDelegation(input: CreateAdmiralDelegationInput): AdmiralDelegation {
       const at = now();
       const delegation = insertDelegation(input, at);
-      persistDelegations(1, at);
+      persistDelegations(1, at, input.exclusion);
       return delegation;
     },
     /**
@@ -1147,7 +1153,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           tracking.set(delegation.id, { ...tracking.get(delegation.id), delivery: "pending" });
           return delegation;
         });
-        persistDelegations(claimed.length, at);
+        persistDelegations(claimed.length, at, exclusion);
         return claimed;
       } catch (error) {
         ({ tasks, delegations } = previous);

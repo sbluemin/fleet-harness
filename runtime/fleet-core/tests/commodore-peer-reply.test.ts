@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
 import { appendAdmiralDelegation, createCommodoreMessenger, type CommodoreMessageTurn } from "../features/commodore/host/messaging.js";
-import { createCommodoreStore, type CommodoreStore } from "../features/commodore/host/store.js";
+import { commodoreChatState, createCommodoreStore, type CommodoreStore } from "../features/commodore/host/store.js";
 import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
 import { createAdmiralStore } from "../features/admiral/host/store.js";
 import { createDelegationMonitor } from "../features/admiral/host/delegations.js";
@@ -203,6 +203,29 @@ describe("a peer's answer to a delegated Commodore", () => {
     expect(bay.results()).toEqual([["d1", "ok", "working"], ["d1", "error", undefined], ["d1", "ok", "completed"]]);
     await bay.supervisor.dispose();
   });
+});
+
+it("immediately exposes an excluded delegation's open question in chat and accepts its answer there", async () => {
+  const bay = harbor((...args) => ledger.delegationFor(...args));
+  const ledger = createAdmiralStore({ consoleDataDir: bay.root, refreshAskRoutes: (id) => bay.store.refreshAskRoutes(id) });
+  const order = ledger.createDelegation({ task: { title: "Pier", description: "Pick a berth", emoji: "⚓" },
+    commodoreId: GULL, commodoreAlias: "Gull", request: "Pick a berth" });
+  bay.supervisor.sync();
+  const { ask } = bay.store.askAdd(GULL, { objective: null, reason: "Choose", questions: [{ text: "Which berth?", options: [] }],
+    turnMeta: { admiralDelegationId: order.id } });
+  const visible = () => commodoreChatState(bay.store.read(GULL)!).asks?.map((item) => item.id);
+  expect(visible()).toEqual([]);
+  ledger.updateTask(order.taskId, {}, { ids: [order.id] });
+  await Promise.resolve();
+  expect(visible()).toEqual([ask.id]);
+  bay.store.askAnswer(GULL, ask.id, [{ questionId: ask.questions[0]!.id, selectedOptionIds: [], text: "South" }]);
+  await bay.tick();
+  const reply = bay.last("Gull");
+  expect(reply.prompt).toContain("answered");
+  await reply.call("ask", { action: "list" });
+  await reply.finish();
+  expect(bay.results()).toEqual([[undefined, "ok", undefined]]);
+  await bay.supervisor.dispose();
 });
 
 it("uses the live assignment when work changes hands, falling back to chat after recall or shutdown", async () => {
