@@ -106,6 +106,7 @@ describe("Admiral feature contract", () => {
       const commodoreId = "alpha";
       const objective = {
         objectiveId: "one", title: "Build", commodoreId, status: "open" as "open" | "done" | "archived", archived: false, commenced: false,
+        executionMode: "swarm" as "solo" | "members" | "swarm",
         missionsDone: 0, missionsTotal: 4, criteriaTotal: 1, criteriaMet: 0, updatedAt: 1,
       };
       const openAsks: { id: string; admiralDelegationId: string; reason: string; questions: [] }[] = [];
@@ -158,6 +159,10 @@ describe("Admiral feature contract", () => {
       objective.commenced = true;
       update();
       check(detailed);
+      // 위임 응답은 최신 executionMode 를 실시간 투영하고 디스크 위임 원장에는 고정하지 않는다.
+      expect(host.runtime.stateView().delegations[0]).toMatchObject({ objectiveId: "one", objectiveExecutionMode: "swarm" });
+      expect(host.store.listDelegations()[0]).not.toHaveProperty("objectiveExecutionMode");
+      expect(host.store.listDelegations()[0]?.objectives?.[0]).not.toHaveProperty("executionMode");
       send({ ...meta, kind: "result", seq: 4, outcome: "ok", delegationReport: { status: "working", summary: "Building" } });
       check(milestones);
       openAsks.push({ id: "ask", admiralDelegationId: id, reason: "Confirm", questions: [] });
@@ -228,7 +233,11 @@ describe("Admiral feature contract", () => {
       expect(host.runtime.stateView().delegations[0]?.objectives?.[0]?.archived).toBeUndefined();
       check(false);
       toggleArchive(true);
-      expect(host.runtime.stateView().delegations[0]?.objectives?.[0]?.archived).toBe(true);
+      expect(host.runtime.stateView().delegations[0]?.objectives?.[0]).toMatchObject({ archived: true, executionMode: "swarm" });
+      objective.executionMode = "members";
+      events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId, objectiveId: objective.objectiveId, objective: { id: objective.objectiveId, archived: true, executionMode: "members" } });
+      expect(host.runtime.stateView().delegations[0]).toMatchObject({ objectiveId: "one", objectiveExecutionMode: "members" });
+      expect(host.runtime.stateView().delegations[0]?.objectives?.[0]).toMatchObject({ archived: true, executionMode: "members" });
       check(false);
       await host.dispose();
     },

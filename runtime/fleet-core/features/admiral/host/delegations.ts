@@ -15,8 +15,8 @@ export function linkedIds(item: AdmiralDelegation): string[] {
 }
 
 export function objectiveSummary(row: AdmiralObjectiveDetail): AdmiralCommodoreObjectiveSummary {
-  const { objectiveId, commodoreId, title, status, archived, commenced, missionsDone, missionsTotal, updatedAt } = row;
-  return { objectiveId, commodoreId, title, status, ...(archived ? { archived: true } : {}), commenced, missionsDone, missionsTotal, updatedAt };
+  const { objectiveId, commodoreId, title, status, archived, commenced, executionMode, missionsDone, missionsTotal, updatedAt } = row;
+  return { objectiveId, commodoreId, title, status, ...(archived ? { archived: true } : {}), commenced, ...(executionMode ? { executionMode } : {}), missionsDone, missionsTotal, updatedAt };
 }
 
 /**

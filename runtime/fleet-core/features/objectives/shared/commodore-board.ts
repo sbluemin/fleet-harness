@@ -1,4 +1,4 @@
-import type { ObjectiveRequestSource } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { ExecutionMode, ObjectiveRequestSource } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { AttachmentHost } from "../../execution/shared/agent.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { CommodoreScopeItem } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -84,7 +84,7 @@ export interface CommodoreBoardMemorySummaryItem {
 export interface CommodoreBoardAdapter {
   tools(commodoreId: string, turn: CommodoreTurnBindings): readonly ConsoleMcpTool[];
   watch(commodoreId: string, sink: CommodoreWakeSink): CommodoreBoardWatch;
-  objective(commodoreId: string, id: string): { readonly id: string; readonly commodoreId: string; readonly title: string; readonly requestSource?: ObjectiveRequestSource | null; readonly removed?: true } | null;
+  objective(commodoreId: string, id: string): { readonly id: string; readonly commodoreId: string; readonly title: string; readonly executionMode?: ExecutionMode; readonly requestSource?: ObjectiveRequestSource | null; readonly removed?: true } | null;
   /** 메모리 정리 재확인용 보드 근거 읽기 — 요청한 목표 id(및 선택적 최근 목표) 중 이 사령관 소유 목표만 제한된 요약으로 돌려준다. */
   memoryEvidence?(commodoreId: string, objectiveIds: readonly string[], options?: { readonly recentLimit?: number }): readonly CommodoreBoardMemoryEvidence[];
   /**

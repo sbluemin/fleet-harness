@@ -2,6 +2,7 @@ import type { ClientNavigateCapability } from "../../workspace/shared/navigation
 import type { ReactNode } from "react";
 import type { LocalizedText } from "@fleet-console/i18n";
 import type { ObjectiveLaunchKind, ObjectiveRecord, ObjectiveGeometry } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ClientComposerCapability } from "./composer-ports.js";
 import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
 import type { ClientRailCapability } from "../../workspace/shared/navigation-ports.js";
@@ -58,6 +59,7 @@ export interface ConsoleObjectiveSummary {
   readonly theaterId: string;
   readonly type: string;
   readonly title: string;
+  readonly executionMode?: ExecutionMode;
   readonly activity: "idle" | "running" | "awaiting" | "background" | "ended";
   /** `{ nested: true }` 로 읽은 구성원만 — 이 Objective 을 대표하는 부모. */
   readonly parentObjectiveId?: string;

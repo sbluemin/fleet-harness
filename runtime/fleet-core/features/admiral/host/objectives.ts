@@ -31,6 +31,7 @@ export function admiralObjectiveDetail(item: Objective): AdmiralObjectiveDetail 
     status,
     ...(item.archived ? { archived: true } : {}),
     commenced: item.commenced,
+    ...(item.executionMode ? { executionMode: item.executionMode } : {}),
     missionsDone,
     missionsTotal: item.missions.length,
     criteriaTotal: item.criteria.length,

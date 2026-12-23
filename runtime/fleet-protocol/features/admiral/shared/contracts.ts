@@ -5,6 +5,7 @@
  * Node 전용 API나 원시 파일시스템 경로는 절대 싣지 않는다.
  */
 
+import type { ExecutionMode } from "../../objectives/shared/execution-mode.js";
 import type { AgentEffort } from "../../models/shared/models.js";
 import {
   IDENTITY_TONES,
@@ -417,6 +418,8 @@ export interface AdmiralDelegation {
   readonly theaterLabel?: string;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
+  /** 단일 위임의 최신 목표 수행 방식 — 응답 투영 시 실시간 계산하며 위임 원장에 고정 저장하지 않는다. */
+  readonly objectiveExecutionMode?: ExecutionMode;
   readonly request: string;
   readonly status: AdmiralDelegationStatus;
   readonly needsAttention: boolean;
@@ -472,6 +475,7 @@ export interface AdmiralCommodoreObjectiveSummary {
   /** 보관 여부 — 작업 상태와 독립이다. 완료 후 보관한 목표도 `status: "done"` 과 함께 싣고, 복원하면 빠진다. */
   readonly archived?: boolean;
   readonly commenced?: boolean;
+  readonly executionMode?: ExecutionMode;
   readonly missionsDone: number;
   readonly missionsTotal: number;
   readonly updatedAt: number;

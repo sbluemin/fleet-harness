@@ -1,3 +1,4 @@
+import { isExecutionMode, type ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { isDefaultMemoryBranch } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreListResponse, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
@@ -106,7 +107,7 @@ export interface CommodoreRouteHooks {
   readonly stopTurn?: (commodoreId: string) => Promise<void>;
   readonly clear?: (commodoreId: string) => Promise<void>;
   readonly consolidateMemory?: (commodoreId: string) => MemoryConsolidationRequestResult;
-  readonly objective?: (objectiveId: string) => { readonly id: string; readonly commodoreId: string; readonly title: string; readonly removed?: unknown } | null;
+  readonly objective?: (objectiveId: string) => { readonly id: string; readonly commodoreId: string; readonly title: string; readonly executionMode?: ExecutionMode; readonly removed?: unknown } | null;
   /** 보드 어댑터가 등록돼 있는가 — 없으면 감독자가 runner를 세우지 않으므로 사령관은 꺼진 것으로 보이고 켜지지 않는다. */
   readonly boardReady?: () => boolean;
   /**
@@ -134,7 +135,8 @@ function publishRosterCommodore(row: ConsoleRosterCommodore, sectionIds: Readonl
     const total = Number.isSafeInteger(commander.total) && commander.total >= 0 ? Math.min(commander.total, 100_000) : 0;
     const done = Math.min(Number.isSafeInteger(commander.done) && commander.done >= 0 ? commander.done : 0, total);
     const look = consoleRosterLook(commander.look);
-    commanders.push({ id: commander.id, title, done, total, run: commander.run, ...(look !== undefined ? { look } : {}) });
+    const executionMode = isExecutionMode(commander.executionMode) ? commander.executionMode : undefined;
+    commanders.push({ id: commander.id, title, done, total, run: commander.run, ...(look !== undefined ? { look } : {}), ...(executionMode ? { executionMode } : {}) });
   }
   const moreCommanders = Math.min(100_000, (row.moreCommanders ?? 0) + Math.max(0, incoming.length - CONSOLE_ROSTER_MAX_COMMANDERS));
   const section = row.section && sectionIds.has(row.section) ? row.section : undefined;
@@ -154,7 +156,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     const asks = state.asks ?? [];
     const objectives = Object.fromEntries([...new Set(asks.flatMap((ask) => (ask.objectiveId ? [ask.objectiveId] : [])))].map((id) => {
       const found = hooks.objective?.(id);
-      return [id, found && found.commodoreId === commodoreId ? { title: found.title } : null];
+      return [id, found && found.commodoreId === commodoreId ? { title: found.title, ...(found.executionMode ? { executionMode: found.executionMode } : {}) } : null];
     }));
     return { commodoreId, theaterIds: hooks.theaterIds?.(commodoreId) ?? [], state, boardReady, enabled: settings.commodore, defaults: experimentAideSelection(settings, "commodore"), active, run: { ...run, totals: state.run ?? EMPTY_RUN_TOTALS }, asks: { open: asks.filter((ask) => !ask.settled).length, objectives } };
   };

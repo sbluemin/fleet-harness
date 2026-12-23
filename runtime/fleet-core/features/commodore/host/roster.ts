@@ -1,3 +1,4 @@
+import { isExecutionMode, type ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_SECTIONS, CONSOLE_ROSTER_PREVIEW_MAX, type ConsoleRosterCommander, type ConsoleRosterLook, type ConsoleRosterRun, type ConsoleRosterSection, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
 
 const CONTROL = /[\u0000-\u001f\u007f]/u;
@@ -61,6 +62,8 @@ export interface RosterCommanderSource {
   readonly waiting: boolean;
   /** 아바타 책의 목표 얼굴. 없으면 null. 아직 안 읽었으면 생략. */
   readonly look?: ConsoleRosterLook | null;
+  /** 최신 수행 방식. */
+  readonly executionMode?: ExecutionMode;
 }
 
 function clampCount(value: number): number {
@@ -84,7 +87,8 @@ function publishable(source: RosterCommanderSource): ConsoleRosterCommander | nu
   const total = clampCount(source.total);
   const done = Math.min(clampCount(source.done), total);
   const look = consoleRosterLook(source.look);
-  return { id: source.id, title, done, total, run: source.run, ...(look !== undefined ? { look } : {}) };
+  const executionMode = isExecutionMode(source.executionMode) ? source.executionMode : undefined;
+  return { id: source.id, title, done, total, run: source.run, ...(look !== undefined ? { look } : {}), ...(executionMode ? { executionMode } : {}) };
 }
 
 /**

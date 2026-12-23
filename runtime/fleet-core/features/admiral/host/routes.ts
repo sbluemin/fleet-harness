@@ -249,7 +249,7 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
         const next = offset + tasks.length;
         return {
           tasks,
-          delegations: delegations.filter((item) => ids.has(item.id)),
+          delegations: deps.runtime.projectDelegations(delegations.filter((item) => ids.has(item.id))),
           ...(next < matches.length ? { nextOffset: next } : {}),
         };
       },

@@ -116,6 +116,7 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
   };
   const objectiveView = (objective: Objective) => ({
     id: objective.id, commodoreId: objective.commodoreId, theaterId: objective.theaterId, title: objective.title, archived: objective.archived === true,
+    ...(objective.executionMode ? { executionMode: objective.executionMode } : {}),
     ...withoutEmpty({
       // 사람이 쓴 목표 설명 — 도구 설명이 부르는 이름(brief)으로 싣는다.
       brief: objective.note,
@@ -191,6 +192,7 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
    */
   const rowView = (objective: Objective) => ({
     id: objective.id, title: objective.title, requestSource: objective.requestSource,
+    ...(objective.executionMode ? { executionMode: objective.executionMode } : {}),
     objectiveRecord: objective.hasSession ?? !store.pending(objective.id), archived: objective.archived === true,
     done: !!objective.done, completedBy: objective.done?.by, awaitingHandoff: objective.awaitingHandoff, awaitingReview: objective.awaitingReview, dueDate: objective.dueDate, today: objective.today, missions: `${objective.missions.filter((mission) => mission.done).length}/${objective.missions.length}`, mode: commanderMode(objective.missions), addedBy: objective.addedBy && "objectiveId" in objective.addedBy ? objective.addedBy.objectiveId : objective.addedBy,
     ...withoutEmpty({

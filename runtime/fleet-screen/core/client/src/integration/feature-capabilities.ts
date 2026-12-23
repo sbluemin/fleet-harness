@@ -1,3 +1,4 @@
+import { isExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
 import { openTheaterInbox, setTheaterInboxContext } from "../../../../features/workspace/client/theater-inbox/store.js";
@@ -185,6 +186,7 @@ export function createHostCapabilities(
           theaterId: objectiveRecord.theaterId,
           type: "agent",
           title: objectiveRecord.title,
+          ...(isExecutionMode(objectiveRecord.executionMode) ? { executionMode: objectiveRecord.executionMode } : {}),
           activity: resolveObjectiveRuntimeActivity(objectiveRecord, snapshot.objectiveRecordRuntime),
           ...(nested && objectiveRecord.parentObjectiveId ? { parentObjectiveId: objectiveRecord.parentObjectiveId } : {}),
           ...(own && parents!.has(objectiveRecord.id) ? { ownActivity: resolveObjectiveRuntimeActivity(objectiveRecord, own) } : {}),
