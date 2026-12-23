@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { writeFileAtomic } from "./ledger-file.js";
+import { setAsideBrokenLedger, writeFileAtomic } from "./ledger-file.js";
 import { planShipsSchema } from "./plan-schema.js";
 import { AdmiralRefusal } from "./refusal.js";
 import { createCommodoreImages } from "../../commodore/host/images.js";
@@ -318,9 +318,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     }
   };
 
-  // 승격 중 읽지 못한 파일은 빈 내용으로 덮지 않는다. 다른 파일은 평소대로 사용한다.
-  const unreadable = new Set<string>();
-  const protect = (file: string) => { if (options.pauseOnStartup) unreadable.add(file); };
+  // 승격 중 파일 전체가 깨졌으면 원본을 따로 보관하고 새 원장을 연다. 잘못된 개별 행은 평소대로 건너뛴다.
+  const blockedWrites = new Set<string>();
+  const preserveBroken = (file: string) => {
+    if (options.pauseOnStartup && !setAsideBrokenLedger(file)) blockedWrites.add(file);
+  };
   const tracking = new Map<string, DelegationTracking>();
   const loadLedger = (): { tasks: PersistedAdmiralTask[]; delegations: AdmiralDelegation[] } => {
     const raw = readJsonSafe<{
@@ -328,9 +330,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       tasks?: unknown;
       delegations?: unknown;
       tracking?: Record<string, DelegationTracking>;
-    }>(tasksFile, protect);
+    }>(tasksFile, preserveBroken);
     if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.tasks) || !Array.isArray(raw.delegations)) {
-      if (raw !== null) protect(tasksFile);
+      if (raw !== null) preserveBroken(tasksFile);
       return { tasks: [], delegations: [] };
     }
     const loadedTasks: PersistedAdmiralTask[] = [];
@@ -408,11 +410,6 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         tracking.set(id, saved);
       }
     }
-    if (options.pauseOnStartup && (loadedTasks.length !== raw.tasks.length || loadedDelegations.length !== raw.delegations.length)) {
-      protect(tasksFile);
-      tracking.clear();
-      return { tasks: [], delegations: [] };
-    }
     return { tasks: loadedTasks, delegations: loadedDelegations };
   };
 
@@ -426,19 +423,15 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const loadRoutines = (): AdmiralRoutine[] => {
-    const raw = readJsonSafe<{ version?: number; routines?: unknown }>(routinesFile, protect);
+    const raw = readJsonSafe<{ version?: number; routines?: unknown }>(routinesFile, preserveBroken);
     if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.routines)) {
-      if (raw !== null) protect(routinesFile);
+      if (raw !== null) preserveBroken(routinesFile);
       return [];
     }
     const parsed: AdmiralRoutine[] = [];
     for (const item of raw.routines) {
       const checked = admiralRoutineSchema.safeParse(item);
       if (checked.success) parsed.push(checked.data);
-      else if (options.pauseOnStartup) {
-        protect(routinesFile);
-        return [];
-      }
     }
     return parsed.slice(0, MAX_ADMIRAL_ROUTINES);
   };
@@ -494,7 +487,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const persistLedger = (exclusion?: ScopeExclusion) => {
-    if (unreadable.has(tasksFile)) throw new Error("admiral_ledger_unreadable");
+    if (blockedWrites.has(tasksFile)) throw new Error("admiral_ledger_unreadable");
     cachedTasks = null;
     const at = now();
     if (delegations.length > MAX_ADMIRAL_DELEGATIONS) {
@@ -753,7 +746,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const persistRoutines = () => {
-    if (unreadable.has(routinesFile)) throw new Error("admiral_routines_unreadable");
+    if (blockedWrites.has(routinesFile)) throw new Error("admiral_routines_unreadable");
     if (routines.length > MAX_ADMIRAL_ROUTINES) {
       routines = routines.slice(0, MAX_ADMIRAL_ROUTINES);
     }
@@ -780,7 +773,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           ? { ...row, wavesPausedAt: at } : row);
         persistLedger();
       }
-      return unreadable.size === 0;
+      return blockedWrites.size === 0;
     },
     readState: (): AdmiralPersistedState => state,
     readStyle(): AdmiralStyleResponse {

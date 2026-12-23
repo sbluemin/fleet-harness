@@ -742,6 +742,7 @@ describe("Admiral operation waves", () => {
     await bay.restart(() => {
       const file = path.join(bay.dir, "admiral/tasks.json");
       const ledger = JSON.parse(fs.readFileSync(file, "utf8"));
+      ledger.tasks.push({ id: "invalid" });
       for (const row of ledger.delegations) {
         delete row.commodoreMessageSeq;
         ledger.tracking[row.id] = { delivery: "pending" };
@@ -819,19 +820,20 @@ describe("Admiral operation waves", () => {
     await bay.host.dispose();
   });
 
-  it("keeps unreadable Admiral data intact and retries the pause after repair", async () => {
+  it("sets a broken ledger aside and accepts new work without replaying it on restart", async () => {
     const bay = harbor();
-    await launch(bay);
-    const file = path.join(bay.dir, "admiral/tasks.json");
-    const original = fs.readFileSync(file);
+    const dir = path.join(bay.dir, "admiral");
     const finish = vi.fn();
-    await bay.restart(() => fs.writeFileSync(file, "{"), finish);
-    expect(finish).not.toHaveBeenCalled();
-    expect(bay.state().tasks).toEqual([]);
-    expect(fs.readFileSync(file, "utf8")).toBe("{");
-    await bay.restart(() => fs.writeFileSync(file, original), finish);
+    await bay.restart(() => fs.writeFileSync(path.join(dir, "tasks.json"), "{"), finish);
     expect(finish).toHaveBeenCalledOnce();
-    expect(bay.sent).toHaveLength(2);
+    const backup = fs.readdirSync(dir).find((file) => file.startsWith("tasks.json.broken-"));
+    expect(fs.readFileSync(path.join(dir, backup!), "utf8")).toBe("{");
+    expect(bay.prompts).toHaveLength(0);
+    await launch(bay, [ship("gull", "New work")]);
+    expect(bay.sent).toHaveLength(1);
+    await bay.restart();
+    expect(bay.sent).toHaveLength(1);
+    expect(bay.prompts).toHaveLength(1);
     await bay.host.dispose();
   });
 

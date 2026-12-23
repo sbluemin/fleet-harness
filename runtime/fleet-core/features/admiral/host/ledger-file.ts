@@ -3,6 +3,17 @@ import fs from "node:fs";
 import path from "node:path";
 import type { z } from "zod";
 
+/** 원본을 별도로 보존하지 못하면 호출자가 빈 원장으로 덮지 않도록 실패를 돌려준다. */
+export function setAsideBrokenLedger(file: string): boolean {
+  try {
+    if (!fs.lstatSync(file).isFile()) return false;
+    fs.renameSync(file, `${file}.broken-${Date.now()}-${randomUUID()}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function writeFileAtomic(filePath: string, content: string): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
@@ -26,8 +37,7 @@ export function createLedgerFile<S extends z.ZodTypeAny>(file: string, schema: S
       }
       try { return schema.parse(JSON.parse(raw)); }
       catch {
-        try { fs.renameSync(file, `${file}.broken-${Date.now()}-${randomUUID()}`); }
-        catch { console.warn("[admiral] broken ledger could not be set aside"); }
+        if (!setAsideBrokenLedger(file)) console.warn("[admiral] broken ledger could not be set aside");
         return null;
       }
     },
