@@ -34,6 +34,7 @@ describe("입장하는 동안 무대를 누를 때", () => {
     const stage = mountStage(false);
     expect(stage.dataset.phase).toBe("entering");
     expect(keepsCursor(stage.querySelector(".admiral-stage-scene")!)).toBe(true);
+    expect(keepsCursor(stage.querySelector(".admiral-stage-skip")!)).toBe(true);
     expect(keepsCursor(stage.querySelector("button")!)).toBe(false);
     expect(keepsCursor(stage.querySelector("button svg path")!)).toBe(false);
   });
