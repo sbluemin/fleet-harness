@@ -1418,6 +1418,18 @@ describe("Objectives contract", () => {
     const imageResponse = await resultFile(objective.id, imageId);
     expect(imageResponse).toMatchObject({ status: 200, headers: { "Content-Type": "image/png", "X-Content-Type-Options": "nosniff" } });
     expect(imageResponse.data).toEqual(PNG);
+    // 끝마디가 다른 ID는 자동 교체하지 않는다. 거절에는 미첨부 복사본의 이름·ID만 나온다.
+    const textId = text.structuredContent.evidenceId as string;
+    const typo = textId.slice(0, -1) + (textId.endsWith("0") ? "1" : "0");
+    const pendingImage = { name: "G01.png", evidenceId: pendingEvidence.structuredContent.evidenceId };
+    const pendingText = { name: "EVIDENCE.md", evidenceId: textId };
+    const refused = await call("complete_mission", { missionId: a!.id, summary: ["Batch"], results: [
+      { kind: "evidence", evidenceId: pendingEvidence.structuredContent.evidenceId }, { kind: "evidence", evidenceId: typo },
+    ] }, objective.id);
+    expect(refused.structuredContent).toEqual({ error: "unknown_evidence", resultIndex: 1, hint: expect.any(String), pendingEvidence: [pendingText, pendingImage] });
+    const replacement = await call("update_result", { resultId: imageId, patch: { evidenceId: "12345678-1234-4123-8123-123456789012" } }, objective.id);
+    expect(replacement.structuredContent).toEqual({ error: "unknown_evidence", hint: expect.any(String), pendingEvidence: [pendingImage, pendingText] });
+    expect(store.find(objective.id)!.results).toEqual([expect.objectContaining({ id: imageId, evidenceId: image.structuredContent.evidenceId })]);
     // 같은 결과물의 bytes를 바꾸려면 별도로 seal한 immutable evidenceId로 교체한다.
     expect((await call("update_result", { objectiveId: objective.id, resultId: imageId, patch: { evidenceId: text.structuredContent.evidenceId } }, objective.id)).isError).toBe(false);
     expect(fs.existsSync(path.join(objectivesDir, objective.id, "evidence", `${image.structuredContent.evidenceId}.png`))).toBe(false);
