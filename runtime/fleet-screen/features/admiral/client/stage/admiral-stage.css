@@ -550,9 +550,10 @@
 
 .admiral-stage-title {
   grid-column: 2;
-  max-width: 48vw;
+  max-width: min(48vw, 66cqi);
   text-align: center;
   text-shadow: var(--admiral-stage-halo);
+  --admiral-stage-title-lines: 3;
 }
 
 .admiral-stage-title h1 {
@@ -569,9 +570,94 @@
   text-wrap: balance;
 }
 
+/* 정한 줄 수 안에 들어가는 가장 큰 크기를 고른다: 기본 크기 -> 중간(mid) -> 무대 폭 축소 + 줄 수 제한(compact). */
+.admiral-stage-title[data-title-fit="mid"] h1 {
+  font-size: clamp(24px, 4.4cqi, 36px);
+}
+
+.admiral-stage-title[data-title-fit="compact"] h1 {
+  font-size: clamp(var(--t-lg), 3.25cqi, 36px);
+}
+
+.admiral-stage-title[data-title-fit="compact"] h1:not(:has(> .admiral-stage-title-btn)),
+.admiral-stage-title[data-title-fit="compact"] .admiral-stage-title-btn {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--admiral-stage-title-lines);
+  overflow: hidden;
+}
+
+.admiral-stage-title h1:has(> .admiral-stage-title-btn) {
+  padding-inline: 0;
+}
+
+.admiral-stage-title-btn {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0 0.45em;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: inherit;
+  text-shadow: inherit;
+  text-wrap: inherit;
+  font-feature-settings: inherit;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.admiral-stage-title-btn:hover {
+  background: var(--admiral-stage-glass-hover);
+}
+
+.admiral-stage-title-btn:focus-visible {
+  box-shadow: var(--admiral-stage-focus);
+}
+
 .admiral-stage-title p {
   margin: 2px 0 0;
   font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  color: var(--admiral-stage-aim);
+}
+
+.admiral-stage-title-popover {
+  position: absolute;
+  top: calc(100% - 4px);
+  inset-inline: 18px;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: min(460px, calc(100% - 36px));
+  z-index: 80;
+  padding: 12px 16px;
+  border: 1px solid var(--admiral-stage-edge);
+  border-radius: 6px;
+  background: var(--admiral-stage-sheet);
+  box-shadow: 0 18px 48px var(--admiral-stage-shade);
+  text-align: center;
+  animation: admiral-stage-speak 0.25s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.admiral-stage-title-popover-heading {
+  margin: 0;
+  font-family: var(--admiral-stage-disp);
+  font-size: var(--t-lg);
+  font-weight: var(--weight-bold);
+  line-height: 1.4;
+  letter-spacing: 0.03em;
+  color: var(--admiral-stage-strong);
+  font-feature-settings: "palt", "halt";
+  text-wrap: balance;
+}
+
+.admiral-stage-title-popover-aim {
+  margin: 4px 0 0;
+  font-size: var(--t-md);
   font-weight: var(--weight-medium);
   line-height: 1.45;
   color: var(--admiral-stage-aim);
@@ -1788,6 +1874,28 @@
   50% {
     opacity: 0.4;
     transform: scale(0.8);
+  }
+}
+
+/* 좁은 무대에서만 부제를 한 줄로 제한해 배 이름판 위 하늘을 지킨다. 넓은 무대는 기존처럼 제한하지 않는다. */
+@container admiral-stage-helm (max-width: 700px) {
+  .admiral-stage-title p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    overflow: hidden;
+  }
+}
+
+/* 아주 좁은 무대(컴패니언 등)에서는 배와 겹치지 않게 제목을 두 줄까지만 보인다. */
+@container admiral-stage-helm (max-width: 500px) {
+  .admiral-stage-title {
+    --admiral-stage-title-lines: 2;
+  }
+
+  .admiral-stage-title-popover {
+    inset-inline: 10px;
+    max-width: calc(100% - 20px);
   }
 }
 

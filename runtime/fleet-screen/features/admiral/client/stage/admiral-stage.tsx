@@ -8,6 +8,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -330,6 +331,16 @@ export function AdmiralStage({
   const [soundOn, setSoundOn] = useState(false);
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
   const [journalOpen, setJournalOpen] = useState(false);
+  const [titleTruncated, setTitleTruncated] = useState(false);
+  const [titlePopoverOpen, setTitlePopoverOpen] = useState(false);
+  const [titleBox, setTitleBox] = useState<{ readonly left: number; readonly right: number; readonly bottom: number }>({ left: 0, right: 0, bottom: 0 });
+  const helmRef = useRef<HTMLElement | null>(null);
+  const titleRef = useRef<HTMLDivElement | null>(null);
+  const titleHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const titleAimRef = useRef<HTMLParagraphElement | null>(null);
+  const titleTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const titlePopoverRef = useRef<HTMLDivElement | null>(null);
+  const titlePopoverId = useId();
   const [closePlanArmed, setClosePlanArmed] = useState(false);
   const [launchRejectedTick, setLaunchRejectedTick] = useState(0);
   const [narrowSpeakerKey, setNarrowSpeakerKey] = useState<string | null>(null);
@@ -502,6 +513,15 @@ export function AdmiralStage({
   selectedShipIdRef.current = selectedShipId;
   const journalOpenRef = useRef(false);
   journalOpenRef.current = journalOpen;
+  const titlePopoverOpenRef = useRef(false);
+  titlePopoverOpenRef.current = titlePopoverOpen;
+
+  const closeTitlePopoverAndRestoreFocus = useCallback(() => {
+    setTitlePopoverOpen(false);
+    requestAnimationFrame(() => {
+      titleTriggerRef.current?.focus({ preventScroll: true });
+    });
+  }, []);
 
   const closeShipCardAndRestoreFocus = useCallback((shipId: string | null) => {
     setSelectedShipId(null);
@@ -517,6 +537,7 @@ export function AdmiralStage({
   // 배 카드가 열리면 카드 안으로 초점을 옮겨 키보드 Esc 닫기가 자연스럽게 이어지게 한다.
   useEffect(() => {
     if (selectedShipId) {
+      setTitlePopoverOpen(false);
       shipCardRef.current?.focus({ preventScroll: true });
     }
   }, [selectedShipId]);
@@ -525,11 +546,31 @@ export function AdmiralStage({
     if (!journalOpen) setClosePlanArmed(false);
   }, [journalOpen, plan.id]);
 
-  // 캡처 단계에서 Esc를 받아 콘솔의 다른 레이어가 가로채기 전에 배 카드·일지를 닫고 초점을 배로 돌린다.
+  useEffect(() => {
+    setTitlePopoverOpen(false);
+  }, [plan.id, plan.name]);
+
+  useEffect(() => {
+    if (!titlePopoverOpen) return;
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (titleRef.current?.contains(target) || titlePopoverRef.current?.contains(target)) return;
+      setTitlePopoverOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [titlePopoverOpen]);
+
+  // 캡처 단계에서 Esc를 받아 콘솔의 다른 레이어가 가로채기 전에 제목 팝오버·배 카드·일지를 닫고 초점을 되돌린다.
   useEffect(() => {
     const onKeyCapture = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (selectedShipIdRef.current !== null) {
+      if (titlePopoverOpenRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeTitlePopoverAndRestoreFocus();
+      } else if (selectedShipIdRef.current !== null) {
         event.preventDefault();
         event.stopPropagation();
         closeShipCardAndRestoreFocus(selectedShipIdRef.current);
@@ -541,7 +582,7 @@ export function AdmiralStage({
     };
     window.addEventListener("keydown", onKeyCapture, true);
     return () => window.removeEventListener("keydown", onKeyCapture, true);
-  }, [closeShipCardAndRestoreFocus]);
+  }, [closeShipCardAndRestoreFocus, closeTitlePopoverAndRestoreFocus]);
 
   const ashoreCrewIds = useMemo(
     () => new Set(resolvedMateBubbles.map((b) => b.crewId).filter((id): id is string => Boolean(id))),
@@ -1786,6 +1827,9 @@ export function AdmiralStage({
     if (x0 < geom.width * 0.75 && x1 > geom.width * 0.25) {
       top = Math.max(top, 108);
     }
+    if (titleBox.bottom > 108 && x0 < titleBox.right + 8 && x1 > titleBox.left - 8) {
+      top = Math.max(top, titleBox.bottom + 8);
+    }
     if (layout.split) {
       top = Math.max(top, geom.qy + 36);
     }
@@ -1884,6 +1928,94 @@ export function AdmiralStage({
       berths.forEach((el) => { el.style.opacity = ""; });
     };
   }, [activeNarrowKey, hasStarCard, layout.berths, mineAboveStar, mineInTalk, phase, resolvedMateBubbles]);
+
+  const fullTitle = plan.name ? `〈${plan.name}〉` : "";
+  const planAimLine = plan.aim
+    ? `${plan.aim}${plan.due && !plan.aim.includes(plan.due) ? `, ${plan.due}` : ""}`
+    : "";
+  const minShipPlateTop = useMemo(() => {
+    let minTop = Number.POSITIVE_INFINITY;
+    for (const spot of layout.spots.values()) {
+      const top = spot.y + PLATE_DROP;
+      if (top < minTop) minTop = top;
+    }
+    return Number.isFinite(minTop) ? Math.floor(minTop) : null;
+  }, [layout.spots]);
+
+  // 정한 줄 수와 배 이름판 위 공간에 들어가는 가장 큰 크기를 고른다(기본 -> 중간 -> 축소+줄임).
+  useLayoutEffect(() => {
+    const helm = helmRef.current;
+    const title = titleRef.current;
+    const heading = titleHeadingRef.current;
+    const root = rootRef.current;
+    if (!helm || !title || !heading || !root) return;
+
+    let lastWidth = -1;
+    let lastHeight = -1;
+    const measure = (force = false) => {
+      const width = Math.round(helm.getBoundingClientRect().width);
+      const height = Math.round(root.getBoundingClientRect().height);
+      if (!force && width === lastWidth && height === lastHeight) return;
+      lastWidth = width;
+      lastHeight = height;
+
+      const headingTarget = heading.querySelector<HTMLElement>(".admiral-stage-title-btn") ?? heading;
+      const maxLines = parseInt(getComputedStyle(title).getPropertyValue("--admiral-stage-title-lines"), 10) || 3;
+      const isNarrowStage = width < 760;
+      const rootRect = root.getBoundingClientRect();
+      const shipCeiling = minShipPlateTop !== null ? minShipPlateTop - 16 : Math.round(height * 0.28);
+
+      const fits = (allowedLines: number) => {
+        const lh = parseFloat(getComputedStyle(heading).lineHeight) || 32;
+        const h = heading.getBoundingClientRect().height;
+        const bottom = title.getBoundingClientRect().bottom - rootRect.top;
+        const noHorizOverflow = headingTarget.scrollWidth <= headingTarget.clientWidth + 2;
+        return h <= lh * (allowedLines + 0.45) && bottom <= shipCeiling && noHorizOverflow;
+      };
+
+      title.removeAttribute("data-title-fit");
+      const tier0MaxLines = isNarrowStage ? Math.min(2, maxLines) : maxLines;
+      if (fullTitle && !fits(tier0MaxLines)) {
+        title.setAttribute("data-title-fit", "mid");
+        if (!fits(maxLines)) {
+          title.setAttribute("data-title-fit", "compact");
+        }
+      }
+
+      const aim = titleAimRef.current;
+      const headingClamped = headingTarget.scrollHeight > headingTarget.clientHeight + 2;
+      const aimClamped = aim ? aim.scrollHeight > aim.clientHeight + 2 : false;
+      const nextTruncated = Boolean(fullTitle || planAimLine) && (headingClamped || aimClamped);
+      setTitleTruncated((prev) => (prev === nextTruncated ? prev : nextTruncated));
+      if (!nextTruncated) setTitlePopoverOpen(false);
+
+      const titleRect = title.getBoundingClientRect();
+      const nextBox = {
+        left: Math.floor(titleRect.left - rootRect.left),
+        right: Math.ceil(titleRect.right - rootRect.left),
+        bottom: Math.ceil(titleRect.bottom - rootRect.top),
+      };
+      setTitleBox((prev) => (
+        Math.abs(prev.left - nextBox.left) < 2
+        && Math.abs(prev.right - nextBox.right) < 2
+        && Math.abs(prev.bottom - nextBox.bottom) < 2
+          ? prev
+          : nextBox
+      ));
+    };
+
+    measure(true);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measure(false));
+    observer?.observe(helm);
+    let active = true;
+    document.fonts?.ready.then(() => {
+      if (active) measure(true);
+    });
+    return () => {
+      active = false;
+      observer?.disconnect();
+    };
+  }, [fullTitle, planAimLine, phase, titleTruncated, minShipPlateTop]);
 
   const isLongHeadline = Boolean(headline && (headline.big.length > 8 || headline.sub.length > 14));
 
@@ -2112,7 +2244,7 @@ export function AdmiralStage({
       </div>
 
       {/* 상단 조타 줄 */}
-      <header className="admiral-stage-helm">
+      <header ref={helmRef} className="admiral-stage-helm">
         <button
           type="button"
           className="admiral-stage-helm-btn admiral-stage-leave"
@@ -2124,11 +2256,27 @@ export function AdmiralStage({
           <span>{stageText(language, "leave")}</span>
         </button>
 
-        <div className="admiral-stage-title">
-          <h1>{plan.name ? `〈${plan.name}〉` : ""}</h1>
-          {plan.aim ? (
-            <p>{plan.aim}{plan.due && !plan.aim.includes(plan.due) ? `, ${plan.due}` : ""}</p>
-          ) : null}
+        <div ref={titleRef} className="admiral-stage-title">
+          <h1 ref={titleHeadingRef}>
+            {titleTruncated && fullTitle ? (
+              <button
+                ref={titleTriggerRef}
+                type="button"
+                className="admiral-stage-title-btn"
+                aria-expanded={titlePopoverOpen}
+                aria-controls={titlePopoverOpen ? titlePopoverId : undefined}
+                aria-label={stageText(language, "titleExpandAria", { title: fullTitle })}
+                onClick={() => {
+                  setSelectedShipId(null);
+                  setJournalOpen(false);
+                  setTitlePopoverOpen((open) => !open);
+                }}
+              >
+                {fullTitle}
+              </button>
+            ) : fullTitle}
+          </h1>
+          {planAimLine ? <p ref={titleAimRef}>{planAimLine}</p> : null}
         </div>
 
         <div className="admiral-stage-helm-tools">
@@ -2149,6 +2297,7 @@ export function AdmiralStage({
             aria-expanded={journalOpen}
             onClick={() => {
               setSelectedShipId(null);
+              setTitlePopoverOpen(false);
               setJournalOpen((open) => !open);
             }}
             data-testid="admiral-stage-journal-btn"
@@ -2158,6 +2307,19 @@ export function AdmiralStage({
             <b>{plan.moves.length}</b>
           </button>
         </div>
+
+        {titlePopoverOpen && (fullTitle || planAimLine) ? (
+          <div
+            id={titlePopoverId}
+            ref={titlePopoverRef}
+            className="admiral-stage-title-popover"
+            role="region"
+            aria-label={stageText(language, "titlePopoverAria")}
+          >
+            {fullTitle ? <p className="admiral-stage-title-popover-heading">{fullTitle}</p> : null}
+            {planAimLine ? <p className="admiral-stage-title-popover-aim">{planAimLine}</p> : null}
+          </div>
+        ) : null}
       </header>
 
       {/* 말풍선 (제독·기다림·사령관 의견) — 제독이 입장 행진을 마치고 자리에 선 뒤(talk)에만 띄운다 */}
