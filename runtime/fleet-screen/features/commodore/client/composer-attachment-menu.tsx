@@ -50,6 +50,13 @@ export function ComposerAttachmentMenu({ t, ct, id, disabled, fileRef, inputRef,
     return () => { doc.removeEventListener("keydown", key); };
   }, [menuOpen]);
   useEffect(() => { if (disabled) setMenuOpen(false); }, [disabled]);
+  useEffect(() => {
+    // React는 파일 입력의 cancel을 전하지 않는다. 고른 때와 똑같이 입력창으로 초점을 돌려준다.
+    const file = fileRef.current;
+    const cancel = () => inputRef.current?.focus();
+    file?.addEventListener("cancel", cancel);
+    return () => { file?.removeEventListener("cancel", cancel); };
+  }, [fileRef, inputRef]);
   return (
     <div ref={plusRootRef} className="objectives-commodore-composer-plus-root">
       {menuOpen ? <ComposerMenu ref={menuRef} id={menuId} className="objectives-commodore-composer-menu" aria-label={ct("composer.more")}>

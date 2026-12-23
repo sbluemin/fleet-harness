@@ -65,6 +65,8 @@ const MACOS_OVERLAY_POINTER_IDLE_1_AFTER_MS = 1_500;
 const MACOS_OVERLAY_POINTER_IDLE_2_AFTER_MS = 5_000;
 const SUMMON_FALLBACK_TIMEOUT_MS = 600;
 const FRONTMOST_CAPTURE_GUARD_MS = 250;
+/** 첫 채팅이 준비됐다고 알리지 않아도 이만큼 지나면 창을 보인다. */
+const CHAT_READY_TIMEOUT_MS = 1_500;
 const WINDOWS_FULLSCREEN_POLL_MS = 1_800;
 /** 전체 화면으로 드나드는 연출이 끝난 뒤의 창 배치를 한 번 더 확인한다. */
 const MACOS_FULLSCREEN_SETTLE_MS = 700;
@@ -113,6 +115,7 @@ export interface CompanionChatWindowLike {
   isDestroyed(): boolean;
   isVisible(): boolean;
   isEnabled?(): boolean;
+  setOpacity?(opacity: number): void;
   isFocused(): boolean;
   getBounds(): CompanionBounds;
   setMinimumSize(width: number, height: number): void;
@@ -217,6 +220,8 @@ export interface CompanionController {
   setPointerPassthrough(passthrough: boolean): { readonly ok: true };
   openChat(input: CompanionOpenChatInput): { readonly ok: true };
   setChatPlanning(planning: boolean): { readonly ok: true };
+  /** 새로 만든 채팅 창이 글을 받을 준비가 됐다. */
+  chatReady(): { readonly ok: true };
   savePosition(position: CompanionSavedPosition): { readonly ok: true };
   listDisplays(): readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
   selectDisplay(displayId: number): { readonly ok: true };
@@ -560,6 +565,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatContents: BridgeWebContents | null = null;
   let detachChatBridge: (() => void) | null = null;
   let chatLoaded = false;
+  /** 새로 만든 채팅 창을 투명하게 둔 동안에만 있다. */
+  let chatVeilTimer: ReturnType<typeof setTimeout> | null = null;
   let chatOpen = false;
   let chatConnectionId: string | null = null;
   let chatAnchor: CompanionAnchor | null = null;
@@ -1077,7 +1084,24 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     spaceChangedAt = Number.NEGATIVE_INFINITY;
   };
 
+  /**
+   * 입력창이 생기기 전에 친 글은 사라진다. 그래서 새 창은 글을 받을 수 있을 때까지 투명하게 둔다.
+   * 띄우기를 미루지는 않는다. Windows에서는 앞 창이 되는 데도 시간이 걸려 그만큼 더 늦게 열린다.
+   */
+  const veilChat = (window: CompanionChatWindowLike): void => {
+    window.setOpacity?.(0);
+    chatVeilTimer = setTimeout(unveilChat, CHAT_READY_TIMEOUT_MS);
+  };
+
+  const unveilChat = (): void => {
+    if (chatVeilTimer === null) return;
+    clearTimeout(chatVeilTimer);
+    chatVeilTimer = null;
+    if (chatWindow && !chatWindow.isDestroyed()) chatWindow.setOpacity?.(1);
+  };
+
   const destroyChatWindow = (): void => {
+    unveilChat();
     chatMayHoldDraft = false;
     const target = chatWindow;
     const contents = chatContents;
@@ -1362,6 +1386,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatWindow = created;
       chatContents = createdContents;
       chatLoaded = false;
+      if (!deps.showChatInactive) veilChat(created);
 
       const bridge = deps.getBridge();
       detachChatBridge = bridge
@@ -1441,6 +1466,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
       created.once("closed", () => {
         if (chatWindow === created) {
+          unveilChat();
           chatWindow = null;
           chatContents = null;
           chatLoaded = false;
@@ -1457,6 +1483,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
       void created.loadURL(DESKTOP_COMPANION_CHAT_URL).catch((error: unknown) => {
         deps.log?.(`companion chat load failed: ${error instanceof Error ? error.message : String(error)}`);
+        if (chatWindow === created) unveilChat();
       });
     } else {
       chatWindow.setBackgroundColor?.(resolveCompanionChatBackgroundColor(theme));
@@ -2002,6 +2029,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (conversationBounds) setChatBounds(fitCompanionBounds(workAreaAround(conversationBounds), conversationBounds));
       conversationBounds = null;
       emitStateChanged();
+      return { ok: true };
+    },
+
+    chatReady(): { readonly ok: true } {
+      unveilChat();
       return { ok: true };
     },
 

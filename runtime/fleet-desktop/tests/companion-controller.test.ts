@@ -208,6 +208,7 @@ function createFakeChatWindow(initialBounds: CompanionBounds) {
     isDestroyed: () => destroyed,
     isVisible: () => visible && !destroyed,
     isFocused: () => visible && !destroyed,
+    setOpacity: vi.fn(),
     getBounds: () => ({ ...bounds }),
     setMinimumSize: vi.fn(),
     setBounds: (next) => { bounds = { ...next }; },
@@ -508,6 +509,10 @@ describe("companion controller: default off, overlay visibility, click-through, 
     const chat = chats[0]!;
     expect(chat.showCalls).toHaveBeenCalledTimes(1);
     expect(chat.focusCalls).toHaveBeenCalledTimes(1);
+    // A new window stays invisible until its composer can take keys, so nobody types into a page that drops them.
+    expect(chat.win.setOpacity).toHaveBeenLastCalledWith(0);
+    controller.chatReady();
+    expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1);
 
     // Bounds must stay clamped inside workArea (anchor near right-bottom flips left with clearance and clamps y).
     const chatBounds = chat.getBounds();
@@ -1240,6 +1245,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect("socketSend" in chatApi.connections!).toBe(false);
     expect("add" in chatApi.connections!).toBe(false);
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
+      "chatReady",
       "closeChat",
       "getState",
       "openChat",

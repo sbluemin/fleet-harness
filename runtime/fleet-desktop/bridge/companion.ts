@@ -596,6 +596,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-chat"],
     validate: validateSetChatPlanningArgs,
   }),
+  /** 채팅을 처음 불러온 뒤 글을 받을 준비가 됐다. 메인 프로세스는 그때까지 창을 투명하게 둔다. */
+  chatReady: defineCompanionAction<"companion.chatReady", Record<string, never>, { readonly ok: true }>({
+    name: "companion.chatReady",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateEmptyObject,
+  }),
   closeChat: defineCompanionAction<"companion.closeChat", Record<string, never>, { readonly ok: true }>({
     name: "companion.closeChat",
     budget: { capacity: 20, refillPerSecond: 5 },

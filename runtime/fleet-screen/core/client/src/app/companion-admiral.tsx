@@ -69,6 +69,8 @@ export interface CompanionAdmiralChatProps {
   readonly onNoticeShown: () => void;
   readonly server: ServerStore;
   readonly events: CompanionChatEvents;
+  /** 글을 받을 준비가 됐거나 이 서버에서 제독을 쓸 수 없다. */
+  readonly onReady: (() => void) | undefined;
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
 }
 
@@ -117,6 +119,7 @@ function CompanionAdmiralStageContent({
   onNoticeShown,
   server,
   events,
+  onReady,
   onSelectServer,
 }: CompanionAdmiralChatProps & { readonly enabled: boolean }) {
   const snap = useAdmiralSnapshot();
@@ -242,6 +245,14 @@ function CompanionAdmiralStageContent({
       (document.activeElement as HTMLElement).blur();
     }
   }, [askNonce, composerNonce, leaveStageNonce, planNonce, ready]);
+
+  const settled = ready || (!enabled && settings.loadStatus !== "pending");
+  useEffect(() => {
+    // 말을 걸려고 열었으면 입력창이 초점을 가진 뒤에 알린다. 위에서 부른 초점은 다음 그리기에 옮겨진다.
+    if (!settled) return;
+    if (ready && composerNonce && !document.activeElement?.matches('[data-testid="admiral-composer-input"]')) return;
+    onReady?.();
+  }, [composerNonce, onReady, ready, settled, snap.focusComposerNonce]);
 
   useEffect(() => {
     if (!ready || !composerNonce || !askNonce) return undefined;
