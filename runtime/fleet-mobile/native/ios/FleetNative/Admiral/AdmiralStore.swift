@@ -1365,6 +1365,7 @@ final class AdmiralStore: ObservableObject {
       objectiveId: existing.objectiveId,
       objectiveTitle: existing.objectiveTitle,
       request: existing.request,
+      fields: existing.fields,
       status: existing.status,
       needsAttention: !remaining.isEmpty || existing.needsAttention,
       attentionReason: existing.attentionReason,

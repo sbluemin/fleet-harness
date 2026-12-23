@@ -384,7 +384,10 @@ internal fun DelegationStrip(
         }
         Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
       }
-      val rawSummary = row.str("summary").ifEmpty { row.str("attentionReason") }.ifEmpty { row.str("latestReply") }.ifEmpty { row.str("request") }
+      val rawSummary = row.str("summary")
+        .ifBlank { row.str("attentionReason") }
+        .ifBlank { row.str("latestReply") }
+        .ifBlank { delegationHeadline(row.str("request"), row.optJSONObject("fields")) }
       val summary = localizeAdmiralText(rawSummary, ko)
       // What an excluded or replaced delegation last said no longer describes the work.
       if (summary.isNotEmpty() && status !in listOf("excluded", "recovered", "superseded")) Text(summary, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)

@@ -816,6 +816,125 @@ final class AdmiralContractTests: XCTestCase {
     XCTAssertEqual(staleErr?.code, "unknown_approval")
     XCTAssertTrue(store.approvals.isEmpty)
   }
+
+  func testStructuredDelegationFieldsHeadlineAndPlanShipFieldsContract() throws {
+    let stateJson = Data("""
+    {
+      "approvals": [
+        {
+          "id": "appr-fields",
+          "at": 100,
+          "title": "구조화 승인",
+          "description": "4칸·2칸·비정상·구형 확인",
+          "emoji": "📋",
+          "items": [
+            {
+              "commodoreId": "c1",
+              "alias": "지안",
+              "request": "# 목표\\n배포 확인\\n- 체크 1",
+              "fields": {
+                "goal": "배포 확인\\n- 체크 1\\n- 체크 2",
+                "context": "정식 릴리스 전 최종 확인\\n두 번째 줄",
+                "personWords": "한국어에서는 한국어 제목으로 보여 줘",
+                "constraints": "기존 서버 호환 유지"
+              }
+            },
+            {
+              "commodoreId": "c2",
+              "alias": "서연",
+              "request": "# 목표\\n필수 두 칸",
+              "fields": {
+                "goal": "필수 두 칸",
+                "context": "선택 칸은 비어 있음",
+                "personWords": "   ",
+                "constraints": ""
+              }
+            },
+            {
+              "commodoreId": "c3",
+              "alias": "민수",
+              "request": "비정상 fields 대체 본문",
+              "fields": ["not", "an", "object"]
+            },
+            {
+              "commodoreId": "c4",
+              "alias": "하늘",
+              "request": "비정상 값 대체 본문",
+              "fields": { "goal": 123, "context": null }
+            }
+          ]
+        }
+      ],
+      "delegations": [
+        {
+          "id": "d-structured",
+          "taskId": "t1",
+          "commodoreId": "c1",
+          "commodoreAlias": "지안",
+          "request": "# 목표\\n다른 줄",
+          "fields": { "goal": "할 일 첫 줄\\n- 세부 항목", "context": "배경" },
+          "status": "working",
+          "needsAttention": false,
+          "createdAt": 1,
+          "updatedAt": 2
+        }
+      ],
+      "planning": {
+        "id": "plan-fields",
+        "rev": 1,
+        "name": "입안",
+        "aim": "확인",
+        "ships": [
+          {
+            "id": "s1",
+            "commodoreId": "c1",
+            "goal": "배 목표",
+            "items": ["항목 1"],
+            "personWords": "사람 원문 첫 줄\\n둘째 줄",
+            "constraints": "제약 사항",
+            "why": "담당",
+            "wave": 1
+          }
+        ]
+      }
+    }
+    """.utf8)
+
+    let view = try AdmiralWire.decodeStateView(from: stateJson)
+    let items = try XCTUnwrap(view.approvals.first?.items)
+    XCTAssertEqual(items.count, 4)
+
+    let allFour = try XCTUnwrap(items[0].fields?.nonEmptySections)
+    XCTAssertEqual(allFour.map(\.key), [.goal, .context, .personWords, .constraints])
+    XCTAssertEqual(allFour[0].value, "배포 확인\n- 체크 1\n- 체크 2")
+    XCTAssertEqual(allFour[1].value, "정식 릴리스 전 최종 확인\n두 번째 줄")
+
+    let requiredTwo = try XCTUnwrap(items[1].fields?.nonEmptySections)
+    XCTAssertEqual(requiredTwo.map(\.key), [.goal, .context])
+
+    XCTAssertNil(items[2].fields)
+    XCTAssertEqual(items[2].request, "비정상 fields 대체 본문")
+    XCTAssertNil(items[3].fields)
+    XCTAssertEqual(items[3].request, "비정상 값 대체 본문")
+
+    let ko = AdmiralStrings(isKorean: true)
+    let en = AdmiralStrings(isKorean: false)
+    XCTAssertEqual(AdmiralDelegationFieldKey.allCases.map(ko.delegationFieldTitle), ["목표", "배경", "사람 원문", "제약"])
+    XCTAssertEqual(AdmiralDelegationFieldKey.allCases.map(en.delegationFieldTitle), ["Goal", "Context", "Person's words", "Constraints"])
+
+    let del = try XCTUnwrap(view.delegations.first)
+    XCTAssertEqual(AdmiralProjections.delegationHeadline(request: del.request, fields: del.fields), "할 일 첫 줄")
+    XCTAssertEqual(AdmiralProjections.delegationHeadline(request: "# Goal\nShip it\n- detail"), "Ship it")
+    XCTAssertEqual(AdmiralProjections.delegationHeadline(request: "# 목표\n출시 점검\n- 세부"), "출시 점검")
+    XCTAssertEqual(AdmiralProjections.delegationHeadline(request: "Goal: Inline title\n- detail"), "Inline title")
+    XCTAssertEqual(AdmiralProjections.delegationHeadline(request: "목표: 한 줄 제목\n- 세부"), "한 줄 제목")
+    XCTAssertEqual(AdmiralProjections.delegationHeadline(request: "예전 요청 첫 줄\n둘째 줄"), "예전 요청 첫 줄")
+    XCTAssertEqual(AdmiralProjections.delegationHeadline(request: "   \n "), "")
+
+    let ship = try XCTUnwrap(view.planning?.ships.first)
+    XCTAssertEqual(ship.personWords, "사람 원문 첫 줄\n둘째 줄")
+    XCTAssertEqual(ship.constraints, "제약 사항")
+  }
 }
 
 private actor ApprovalRequestGate {

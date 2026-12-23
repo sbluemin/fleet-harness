@@ -138,6 +138,36 @@ struct AdmiralPlanShipDetailSheet: View {
                 }
               }
 
+              // Person's words
+              if let personWords = ship.personWords?.trimmingCharacters(in: .whitespacesAndNewlines),
+                 !personWords.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                  Text(strings.delegationFieldTitle(.personWords))
+                    .fleetFont(.caption1, weight: .bold)
+                    .foregroundStyle(FleetPalette.secondary)
+                  Text(verbatim: personWords)
+                    .fleetFont(.subheadline)
+                    .foregroundStyle(FleetPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                }
+              }
+
+              // Constraints
+              if let constraints = ship.constraints?.trimmingCharacters(in: .whitespacesAndNewlines),
+                 !constraints.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                  Text(strings.delegationFieldTitle(.constraints))
+                    .fleetFont(.caption1, weight: .bold)
+                    .foregroundStyle(FleetPalette.secondary)
+                  Text(verbatim: constraints)
+                    .fleetFont(.subheadline)
+                    .foregroundStyle(FleetPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                }
+              }
+
               // Fallback plan
               if let fallback = ship.fallback?.trimmingCharacters(in: .whitespacesAndNewlines),
                  !fallback.isEmpty {

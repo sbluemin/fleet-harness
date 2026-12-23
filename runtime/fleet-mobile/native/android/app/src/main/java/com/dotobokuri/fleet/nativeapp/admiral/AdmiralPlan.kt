@@ -15,6 +15,8 @@ internal data class AdmiralPlanShip(
   val theaterId: String? = null,
   val goal: String,
   val items: List<String> = emptyList(),
+  val personWords: String? = null,
+  val constraints: String? = null,
   val why: String = "",
   val wave: Int = 1,
   val fallback: String? = null,
@@ -42,6 +44,8 @@ internal data class AdmiralPlanShip(
       theaterId = json.str("theaterId").ifEmpty { null },
       goal = json.str("goal"),
       items = json.ids("items"),
+      personWords = json.str("personWords").trim().ifEmpty { null },
+      constraints = json.str("constraints").trim().ifEmpty { null },
       why = json.str("why"),
       wave = json.optInt("wave", 1).coerceAtLeast(1),
       fallback = json.str("fallback").ifEmpty { null },
@@ -264,7 +268,10 @@ internal fun computeOptionDiff(
       next.goal != cur.goal ||
       next.commodoreId != cur.commodoreId ||
       next.taskforceId != cur.taskforceId ||
-      next.items != cur.items
+      next.items != cur.items ||
+      next.personWords != cur.personWords ||
+      next.constraints != cur.constraints ||
+      next.fallback != cur.fallback
     ) {
       out.add(PlanShipDiffItem(PlanShipDiffKind.CHANGED, next))
     }

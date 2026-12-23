@@ -36,6 +36,10 @@ struct AdmiralDecisionDockView: View {
       let scaled = availableHeight > 0 ? (availableHeight * 0.28).rounded() : 112
       return min(136, max(96, scaled))
     }
+    if availableHeight > 0 {
+      let maxFitting = (availableHeight - 310).rounded()
+      return min(190, max(96, maxFitting))
+    }
     return 190
   }
 
@@ -342,11 +346,7 @@ struct AdmiralDecisionDockView: View {
                     .fleetFont(.caption1, weight: .bold)
                     .foregroundStyle(FleetPalette.text)
                     .lineLimit(1)
-                  Text(verbatim: item.request)
-                    .fleetFont(.footnote)
-                    .foregroundStyle(FleetPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                  AdmiralApprovalItemBodyView(item: item, strings: strings)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
               }
@@ -1038,6 +1038,38 @@ private struct ApprovalItemsHeightPreferenceKey: PreferenceKey {
   }
 }
 
+private struct AdmiralApprovalItemBodyView: View {
+  let item: AdmiralApprovalItem
+  let strings: AdmiralStrings
+
+  var body: some View {
+    let sections = item.fields?.nonEmptySections ?? []
+    if !sections.isEmpty {
+      VStack(alignment: .leading, spacing: 6) {
+        ForEach(sections, id: \.key) { section in
+          VStack(alignment: .leading, spacing: 2) {
+            Text(strings.delegationFieldTitle(section.key))
+              .fleetFont(.caption2, weight: .bold)
+              .foregroundStyle(FleetPalette.secondary)
+            Text(verbatim: section.value)
+              .fleetFont(.footnote)
+              .foregroundStyle(FleetPalette.text)
+              .fixedSize(horizontal: false, vertical: true)
+              .textSelection(.enabled)
+          }
+        }
+      }
+      .padding(.top, 2)
+    } else {
+      Text(verbatim: item.request)
+        .fleetFont(.footnote)
+        .foregroundStyle(FleetPalette.text)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+    }
+  }
+}
+
 /// Full approval review sheet opened when available viewport height is too short to display
 /// both the request body and Approve/Reject actions inline (e.g. landscape or compact keyboard).
 private struct AdmiralApprovalDetailSheet: View {
@@ -1106,11 +1138,7 @@ private struct AdmiralApprovalDetailSheet: View {
                     Text(item.alias)
                       .fleetFont(.subheadline, weight: .bold)
                       .foregroundStyle(FleetPalette.text)
-                    Text(verbatim: item.request)
-                      .fleetFont(.footnote)
-                      .foregroundStyle(FleetPalette.text)
-                      .fixedSize(horizontal: false, vertical: true)
-                      .textSelection(.enabled)
+                    AdmiralApprovalItemBodyView(item: item, strings: strings)
                   }
                   .frame(maxWidth: .infinity, alignment: .leading)
                 }

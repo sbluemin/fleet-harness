@@ -3,6 +3,48 @@ package com.dotobokuri.fleet.nativeapp.admiral
 internal const val ALREADY_RETRIED = "already_retried"
 
 private val RAW_CODE_PATTERN = Regex("^[a-z0-9]+([_-][a-z0-9]+)+$")
+private val GOAL_HEADING_ONLY = Regex("""^(?:#{1,6}\s*)?(?:goal|목표)\s*:?\s*$""", RegexOption.IGNORE_CASE)
+private val GOAL_HEADING_INLINE = Regex("""^(?:#{1,6}\s*)?(?:goal|목표)\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+private val DELEGATION_FIELD_KEYS = listOf("goal", "context", "personWords", "constraints")
+
+internal fun delegationFieldTitle(key: String, ko: Boolean): String = when (key) {
+  "goal" -> ko.word("목표", "Goal")
+  "context" -> ko.word("배경", "Context")
+  "personWords" -> ko.word("사람 원문", "Person's words")
+  "constraints" -> ko.word("제약", "Constraints")
+  else -> key
+}
+
+/**
+ * Extracts non-empty structured delegation sections in web order (`goal`, `context`, `personWords`, `constraints`).
+ * Malformed or non-string field values are ignored safely so callers fall back to `request`.
+ */
+internal fun delegationFieldSections(fields: org.json.JSONObject?, ko: Boolean): List<Pair<String, String>> {
+  if (fields == null) return emptyList()
+  return DELEGATION_FIELD_KEYS.mapNotNull { key ->
+    val value = fields.str(key).trim()
+    if (value.isEmpty()) null else delegationFieldTitle(key, ko) to value
+  }
+}
+
+/**
+ * Mirrors `delegationHeadline` from `fleet-protocol`: extracts the first body line of the task
+ * without surfacing a `Goal` or `목표` heading.
+ */
+internal fun delegationHeadline(request: String, fields: org.json.JSONObject? = null): String {
+  val fromFields = fields?.str("goal")?.trim()
+    ?.split(Regex("""\r?\n"""), limit = 2)
+    ?.firstOrNull()
+    ?.trim()
+  if (!fromFields.isNullOrEmpty()) return fromFields
+  val lines = request.split(Regex("""\r?\n""")).map { it.trim() }.filter { it.isNotEmpty() }
+  if (lines.isEmpty()) return ""
+  val first = lines[0]
+  val inline = GOAL_HEADING_INLINE.matchEntire(first)?.groupValues?.getOrNull(1)?.trim()
+  if (!inline.isNullOrEmpty()) return inline
+  if (GOAL_HEADING_ONLY.matches(first)) return lines.getOrNull(1).orEmpty()
+  return first
+}
 
 internal fun delegationStatusLabel(status: String, ko: Boolean): String? = when (status.trim().lowercase()) {
   "queued" -> ko.word("대기", "Queued")
