@@ -169,7 +169,7 @@ function shipOrder(
   language: "en" | "ko",
 ): { readonly fields: AdmiralDelegationFields; readonly request: string } {
   const fields = buildShipDelegationFields(ship, operation, language);
-  return { fields, request: formatDelegationBrief(fields) };
+  return { fields, request: formatDelegationBrief(fields, language) };
 }
 
 function checkFieldLimits(
@@ -530,7 +530,7 @@ export function createOperations(deps: OperationsDeps) {
         ...(nextPersonWords ? { personWords: nextPersonWords } : {}),
         ...(nextConstraints ? { constraints: nextConstraints } : {}),
       };
-      request = formatDelegationBrief(fields);
+      request = formatDelegationBrief(fields, store.readState().language);
     }
     const planned = !edited && stays && theaterId === ship.theaterId && !rest.mentions?.length && !rest.objectiveIds?.length && !rest.attachmentIds?.length;
     return {
@@ -573,7 +573,7 @@ export function createOperations(deps: OperationsDeps) {
       ...(personWords ? { personWords } : {}),
       ...(constraints ? { constraints } : {}),
     };
-    return { fields, request: formatDelegationBrief(fields) };
+    return { fields, request: formatDelegationBrief(fields, store.readState().language) };
   };
 
   /** 저장된 대상과 원문, 위임 칸, 또는 덧붙이는 한두 줄로 위임 항목을 완성한다. */

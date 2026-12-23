@@ -290,12 +290,24 @@ export interface AdmiralPlanShip {
 export const DELEGATION_FIELD_KEYS = ["goal", "context", "personWords", "constraints"] as const;
 export type AdmiralDelegationFieldKey = (typeof DELEGATION_FIELD_KEYS)[number];
 
-export const DELEGATION_FIELD_TITLES: Readonly<Record<AdmiralDelegationFieldKey, string>> = Object.freeze({
-  goal: "Goal",
-  context: "Context",
-  personWords: "Person's words",
-  constraints: "Constraints",
+export const DELEGATION_FIELD_TITLES: Readonly<Record<"en" | "ko", Readonly<Record<AdmiralDelegationFieldKey, string>>>> = Object.freeze({
+  en: Object.freeze({
+    goal: "Goal",
+    context: "Context",
+    personWords: "Person's words",
+    constraints: "Constraints",
+  }),
+  ko: Object.freeze({
+    goal: "목표",
+    context: "배경",
+    personWords: "사람 원문",
+    constraints: "제약",
+  }),
 });
+
+export function delegationFieldTitle(key: AdmiralDelegationFieldKey, language: "en" | "ko"): string {
+  return DELEGATION_FIELD_TITLES[language][key];
+}
 
 export const DELEGATION_FIELD_LIMITS = Object.freeze({
   goalHeadline: 80,
@@ -314,12 +326,12 @@ export interface AdmiralDelegationFields {
 }
 
 /** 대화와 작전 입안이 함께 쓰는 위임 글 조립 함수. 빈 선택 칸은 제목까지 생략한다. */
-export function formatDelegationBrief(fields: AdmiralDelegationFields): string {
+export function formatDelegationBrief(fields: AdmiralDelegationFields, language: "en" | "ko" = "en"): string {
   const sections: string[] = [];
   for (const key of DELEGATION_FIELD_KEYS) {
     const value = fields[key]?.trim();
     if (!value) continue;
-    sections.push(`# ${DELEGATION_FIELD_TITLES[key]}\n${value}`);
+    sections.push(`# ${delegationFieldTitle(key, language)}\n${value}`);
   }
   return sections.join("\n\n");
 }
@@ -374,10 +386,10 @@ export function buildShipDelegationFields(
   };
 }
 
-const GOAL_HEADING_ONLY = /^(?:#{1,6}\s*)?goal\s*:?\s*$/iu;
-const GOAL_HEADING_INLINE = /^(?:#{1,6}\s*)?goal\s*:\s*(.+)$/iu;
+const GOAL_HEADING_ONLY = /^(?:#{1,6}\s*)?(?:goal|목표)\s*:?\s*$/iu;
+const GOAL_HEADING_INLINE = /^(?:#{1,6}\s*)?(?:goal|목표)\s*:\s*(.+)$/iu;
 
-/** 첫 줄을 일 이름으로 쓰는 자리에 `Goal` 제목이 나오지 않게 본문 첫 줄을 뽑는다. */
+/** 첫 줄을 일 이름으로 쓰는 자리에 `Goal`·`목표` 제목이 나오지 않게 본문 첫 줄을 뽑는다. */
 export function delegationHeadline(request: string, fields?: Pick<AdmiralDelegationFields, "goal">): string {
   const fromFields = fields?.goal?.trim().split(/\r?\n/u, 1)[0]?.trim();
   if (fromFields) return fromFields;

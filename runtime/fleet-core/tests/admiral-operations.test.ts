@@ -1465,6 +1465,11 @@ describe("Admiral structured brief (3 fields + Person's words) and plan limits",
     expect(bay.sent[1]!.text).toContain("# Person's words\n로그인 오류만 먼저 봐줘");
     expect(delegationHeadline(bay.sent[0]!.text, bay.host.store.getDelegation(bay.sent[0]!.id)?.fields)).toBe("Fix auth");
     expect(delegationHeadline("# Goal\nSaved heading only\n- sub item\n\n# Context\nBg")).toBe("Saved heading only");
+    expect(delegationHeadline("# 목표\n한글 제목\n- 세부\n\n# 배경\n맥락")).toBe("한글 제목");
+    expect(delegationHeadline("목표: 인라인 제목")).toBe("인라인 제목");
+    expect(formatDelegationBrief({ goal: "로그인 점검", context: "응답 지연", personWords: "원인만 먼저 봐줘", constraints: "코드 수정 금지" }, "ko")).toBe(
+      "# 목표\n로그인 점검\n\n# 배경\n응답 지연\n\n# 사람 원문\n원인만 먼저 봐줘\n\n# 제약\n코드 수정 금지",
+    );
 
     // 3. followUp is allowed for a completed Commodore in an open operation (goes to approval since steered is false),
     //    but rejected for a newcomer in that operation.

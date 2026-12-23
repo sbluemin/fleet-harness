@@ -1334,9 +1334,14 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     act(() => {
       root.render(<AdmiralConversationBody language="ko" />);
     });
-    const terms = [...host.querySelectorAll(".admiral-approval-field dt")].map((el) => el.textContent);
-    expect(terms).toEqual(["Goal", "Context", "Person's words"]);
+    const koTerms = [...host.querySelectorAll(".admiral-approval-field dt")].map((el) => el.textContent);
+    expect(koTerms).toEqual(["목표", "배경", "사람 원문"]);
     expect(host.querySelector(".admiral-approval-request")?.textContent).toBe("기존 평문 요청\n두 번째 줄");
+    act(() => {
+      root.render(<AdmiralConversationBody language="en" />);
+    });
+    const enTerms = [...host.querySelectorAll(".admiral-approval-field dt")].map((el) => el.textContent);
+    expect(enTerms).toEqual(["Goal", "Context", "Person's words"]);
   });
 
   it("renders held operation reason, upcoming waves, advance action, and Operation copy in AdmiralActivityPanel", async () => {

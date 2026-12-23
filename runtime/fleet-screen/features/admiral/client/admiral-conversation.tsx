@@ -5,7 +5,7 @@ import {
   ADMIRAL_API_PATHS,
   ADMIRAL_DEFAULT_COORDINATES,
   DELEGATION_FIELD_KEYS,
-  DELEGATION_FIELD_TITLES,
+  delegationFieldTitle,
   type AdmiralApproval,
   type AdmiralCommandMode,
   type AdmiralDelegation,
@@ -502,7 +502,7 @@ export function AdmiralApprovalDeck({
                       <dl className="admiral-approval-fields">
                         {sections.map(([key, value]) => (
                           <div key={key} className="admiral-approval-field">
-                            <dt>{DELEGATION_FIELD_TITLES[key]}</dt>
+                            <dt>{delegationFieldTitle(key, language)}</dt>
                             <dd>{value}</dd>
                           </div>
                         ))}

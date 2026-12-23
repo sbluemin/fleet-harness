@@ -18,12 +18,13 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import type {
-  AdmiralPlan,
-  AdmiralPlanConsult,
-  AdmiralPlanEdit,
-  AdmiralPlanOption,
-  AdmiralPlanShip,
+import {
+  delegationFieldTitle,
+  type AdmiralPlan,
+  type AdmiralPlanConsult,
+  type AdmiralPlanEdit,
+  type AdmiralPlanOption,
+  type AdmiralPlanShip,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { EffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -2623,14 +2624,14 @@ export function AdmiralStage({
 
           {selectedShip.personWords ? (
             <>
-              <h4>Person&apos;s words</h4>
+              <h4>{delegationFieldTitle("personWords", language)}</h4>
               <p>{selectedShip.personWords}</p>
             </>
           ) : null}
 
           {selectedShip.constraints ? (
             <>
-              <h4>Constraints</h4>
+              <h4>{delegationFieldTitle("constraints", language)}</h4>
               <p>{selectedShip.constraints}</p>
             </>
           ) : null}
