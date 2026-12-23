@@ -23,9 +23,13 @@ final class SwarmObjectiveTests: XCTestCase {
   func testReferenceModesChunksOverHundredIds() async {
     let lock = NSLock()
     var batches: [[String]] = []
+    let allBatchesDone = expectation(description: "Both mode batches fetched")
+    allBatchesDone.expectedFulfillmentCount = 2
+
     let store = ObjectiveReferenceModesStore { ids in
       lock.withLock { batches.append(ids) }
       let map = Dictionary(uniqueKeysWithValues: ids.map { ($0, $0 == "id-000" ? "swarm" : nil) })
+      allBatchesDone.fulfill()
       return .ok(map)
     }
 
@@ -35,12 +39,17 @@ final class SwarmObjectiveTests: XCTestCase {
       unsubscribes.append(store.subscribe(id) { _ in })
     }
 
-    try? await Task.sleep(nanoseconds: 50_000_000)
+    await fulfillment(of: [allBatchesDone], timeout: 5.0)
+    // Allow MainActor apply to complete after the fetch closure returns.
+    let deadline = Date().addingTimeInterval(2.0)
+    while store.knownMode(for: "id-000") != "swarm" && Date() < deadline {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
 
     let recorded = lock.withLock { batches }
     XCTAssertEqual(recorded.count, 2)
-    XCTAssertEqual(recorded[0].count, 100)
-    XCTAssertEqual(recorded[1].count, 5)
+    XCTAssertEqual(recorded.map(\.count).sorted(), [5, 100])
+    XCTAssertEqual(Set(recorded.flatMap { $0 }).count, 105)
     XCTAssertEqual(store.knownMode(for: "id-000"), "swarm")
     XCTAssertNil(store.knownMode(for: "id-104"))
 
