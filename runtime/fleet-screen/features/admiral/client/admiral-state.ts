@@ -1222,11 +1222,14 @@ type AdmiralMutationOutcome = { readonly ok: true } | { readonly ok: false; read
 
 export async function decideAdmiralApproval(id: string, approve: boolean): Promise<AdmiralMutationOutcome> {
   clearAutoSettle();
+  const before = snapshot.state;
   const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.approval, { id, approve });
   if (!res.ok) {
     if (res.error === "unknown_approval") void loadAdmiralState();
     return res;
   }
+  // 중지·실패로 카드가 이미 돌아왔을 수 있다. 늦은 접수 응답으로 새 상태를 덮지 않는다.
+  if (snapshot.state !== before) return { ok: true };
   update({ state: res.data, error: null });
   scheduleAutoSettleIfComplete(res.data);
   return { ok: true };

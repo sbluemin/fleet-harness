@@ -1257,6 +1257,16 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(await decideAdmiralApproval("apr-1", true)).toEqual({ ok: true });
     expect(readAdmiralSnapshot().state?.approvals).toEqual([]);
 
+    // A stopped turn can return its card before the original approval response arrives.
+    const restored = { op: "approvals", approvals: [approvalItem], star: makeState().star } as const;
+    emit(restored);
+    beforeReply = () => {
+      emit({ ...restored, approvals: [] });
+      emit({ ...restored, approvals: [approvalItem] });
+    };
+    expect(await decideAdmiralApproval("apr-1", true)).toEqual({ ok: true });
+    expect(readAdmiralSnapshot().state?.approvals).toEqual([approvalItem]);
+
     // 3. Recall succeeds even when cancelled === 0 and stopped === 0, preserving posted rooms and open objectives
     const recallRes = await recallAdmiralOperation("task-1");
     expect(recallRes.ok).toBe(true);

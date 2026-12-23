@@ -449,12 +449,24 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     ({ operation, excludeIds, delegations, approvalId, drop }) => {
       // 저장한 내용 그대로 보내거나 버리므로, 승인 번호에 새 내용을 섞을 수 없다.
       if (approvalId ? operation || excludeIds || delegations : !delegations || drop) return errorResult("invalid_arguments");
-      const result = deps.operations.delegate(approvalId ? { approvalId, drop } : {
-        // 모두 그대로 다시 맡기는 건이면 원래 작전을 잇는다. 아니면 `invalid_operation`으로 거절된다.
-        task: operation && (operation.id ? { ...operation, id: operation.id } : taskMetadataSchema.parse(operation)),
-        excludeIds,
-        delegations: delegations!,
-      });
+      let result: DelegateResult;
+      try {
+        result = deps.operations.delegate(approvalId ? { approvalId, drop } : {
+          // 모두 그대로 다시 맡기는 건이면 원래 작전을 잇는다. 아니면 `invalid_operation`으로 거절된다.
+          task: operation && (operation.id ? { ...operation, id: operation.id } : taskMetadataSchema.parse(operation)),
+          excludeIds,
+          delegations: delegations!,
+        });
+      } catch (error) {
+        if (!(error instanceof AdmiralRefusal)) throw error;
+        const ko = deps.store.readState().language === "ko";
+        if (error.message === "approval_mismatch") return errorResult(ko ? "선택한 요청과 답만 처리할 수 있어요." : "Use only the selected request and decision.");
+        if (error.message === "approval_superseded") return errorResult(ko ? "더 최근에 받은 답을 기다려 주세요." : "Leave this to the newer reply.");
+        if (approvalId && ["unknown_commodore", "unknown_taskforce"].includes(error.message)) {
+          return errorResult(ko ? "대상이 사라져 아무것도 보내지 않았어요." : "The recipient is no longer available. Nothing was sent.");
+        }
+        throw error;
+      }
       if ("taskId" in result) return okResult(operationKeys({ ...result }));
       return okResult(result.status === "awaiting_approval" ? { ...result, next: APPROVAL_NEXT + (result.ships ? SHIP_REPLACED : "") } : result);
     },
