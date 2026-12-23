@@ -121,8 +121,8 @@ export const commodoreBoard: CommodoreBoardClient = {
   openObjectiveFromCluster,
   revealObjective,
   renderObjectiveAvatar: (commodoreId, objectiveId, size) => <ObjectiveMark commodoreId={commodoreId} objectiveId={objectiveId} size={size} />,
-  renderHandedFollowup: (objectiveId, { language, open }) => <HandedFollowupCard objectiveId={objectiveId} language={language} open={open} />,
-  renderInboxDetail: (objectiveId, kind, { language }) => <HandedInboxDetail objectiveId={objectiveId} kind={kind} language={language} />,
+  renderHandedFollowup: (objectiveId, { language, open, onEnded }) => <HandedFollowupCard objectiveId={objectiveId} language={language} open={open} onEnded={onEnded} />,
+  renderInboxDetail: (objectiveId, kind, { language, onEnded }) => <HandedInboxDetail objectiveId={objectiveId} kind={kind} language={language} onEnded={onEnded} />,
   renderInboxQuick: (objectiveId, kind, { language, onFailed }) => <HandedInboxQuick objectiveId={objectiveId} kind={kind} language={language} onFailed={onFailed} />,
   extend: extendObjective,
 };

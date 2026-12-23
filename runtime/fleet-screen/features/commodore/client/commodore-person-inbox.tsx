@@ -455,6 +455,7 @@ function InboxBody({ item, theaterId, contextTheaterId, language, onEnded, onAns
     return <CommodoreAskCard ask={item.ask} theaterId={theaterId} contextTheaterId={contextTheaterId} t={t} language={language} onEnded={onEnded} onAnswered={onAnswered} />;
   }
   if (!item.objectiveId || item.kind === "ask") return null;
-  if (item.kind === "followup") return <>{renderHandedFollowup(item.objectiveId, { language, open: openObjective })}</>;
-  return <>{renderInboxDetail(item.objectiveId, item.kind, { language })}</>;
+  const ended = onEnded ? () => onEnded(new Error("decision_ended")) : undefined;
+  if (item.kind === "followup") return <>{renderHandedFollowup(item.objectiveId, { language, open: openObjective, onEnded: ended })}</>;
+  return <>{renderInboxDetail(item.objectiveId, item.kind, { language, onEnded: ended })}</>;
 }

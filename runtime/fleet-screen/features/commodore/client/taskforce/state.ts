@@ -486,7 +486,7 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
 export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUTE_NAMES, "list" | "read" | "image">, body: unknown, onEntry?: (entry: TaskforceLedgerEntry) => void, clientSendId?: string): Promise<TaskforceState | undefined> {
   const { bucket, server } = resolveBucket();
   const owner = installedDeps;
-  const result = await taskforceRequestWithDeps<{ taskforce?: TaskforceState; entry?: TaskforceLedgerEntry; initialEntry?: TaskforceLedgerEntry; deleted?: string }>(owner, route, body, clientSendId);
+  const result = await taskforceRequestWithDeps<{ taskforce?: TaskforceState; entry?: TaskforceLedgerEntry; initialEntry?: TaskforceLedgerEntry; deleted?: string; repeated?: boolean }>(owner, route, body, clientSendId);
   if (bucket.disposed || installedDeps !== owner) return;
   if (result.taskforce) {
     const id = result.taskforce.id;
@@ -501,7 +501,16 @@ export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUT
   }
   if (result.deleted) forgetTaskforce(bucket, server, result.deleted);
   emitBucket(bucket, server);
+  if (result.repeated) throw new Error(TASKFORCE_ALREADY_RESUMED);
   return result.taskforce;
+}
+
+/** 다른 곳에서 먼저 이어 간 논의. */
+export const TASKFORCE_ALREADY_RESUMED = "taskforce_not_paused";
+
+/** 상한에서 멈춘 논의를 이어 간다. 이미 이어졌으면 `TASKFORCE_ALREADY_RESUMED`를 던진다. */
+export async function resumeTaskforce(state: TaskforceState): Promise<void> {
+  await mutateTaskforce("continue", { taskforceId: state.id, pauseSeq: state.chain.pause?.seq ?? state.lastSeq });
 }
 
 export function installTaskforces(next: CommodoreClientDeps): () => void {

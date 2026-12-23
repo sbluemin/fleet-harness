@@ -40,6 +40,16 @@ const askDrafts = createServerBucket<Map<string, DecisionDraft>>({
   dispose: (drafts) => drafts.clear(),
 });
 
+/** 같은 질문을 여는 모든 자리(제독 입력창·승인 목록)가 쓰던 답 하나를 나눈다. */
+export function admiralAskDraft(key: string): DecisionDraft {
+  const drafts = askDrafts.current();
+  const existing = drafts.get(key);
+  if (existing) return existing;
+  const created = createDecisionDraft();
+  drafts.set(key, created);
+  return created;
+}
+
 export interface AdmiralAskItem {
   readonly key: string;
   readonly delegation: AdmiralDelegation;
@@ -139,6 +149,75 @@ async function answerAsk(item: AdmiralAskItem, answers: AdmiralAskAnswer["answer
   else await answerAdmiralAsk({ delegationId: item.delegation.id, askId: item.ask.id, answers });
 }
 
+/** 제독이 맡긴 일의 질문에 답하는 칸. 답을 보내는 길은 여기 하나다. */
+export function AdmiralAskForm({ item, draft, language, onEnded, onAnswered, open }: {
+  readonly item: AdmiralAskItem;
+  readonly draft: DecisionDraft;
+  readonly language: AdmiralLanguage;
+  readonly onEnded: (error: unknown) => void;
+  readonly onAnswered: (key: string) => void;
+  readonly open?: (() => void) | undefined;
+}) {
+  const ct = getCommodoreT(language);
+  const Card = commodoreDecisionCardRenderer();
+  const askingCommodoreId = item.ask.commodoreId ?? item.delegation.commodoreId;
+  const askingCommodoreAlias = item.ask.commodoreAlias ?? item.delegation.commodoreAlias;
+  const asker = useMemo<ConversationSpeaker>(
+    () => ({
+      kind: "commodore",
+      name: askingCommodoreAlias,
+      commodoreId: askingCommodoreId,
+    }),
+    [askingCommodoreAlias, askingCommodoreId],
+  );
+  const decision = useMemo<ConversationDecision>(() => ({
+    draft,
+    id: item.ask.id,
+    title: item.ask.questions[0]?.text ?? formatAdmiralAttentionReason(item.ask.reason, language) ?? item.ask.reason,
+    createdAt: 0,
+    questions: item.ask.questions.map((question) => ({
+      id: question.id,
+      ...(question.header ? { header: question.header } : {}),
+      text: question.text,
+      multiSelect: Boolean(question.multiSelect),
+      options: question.options.map((option) => ({
+        id: option.id,
+        label: option.label,
+        ...(option.description ? { description: option.description } : {}),
+      })),
+    })),
+    answerMaxLength: MAX_DECISION_ANSWER_INPUT,
+    handed: {
+      label: ct("commodore.board.ask.reason"),
+      reason: formatAdmiralAttentionReason(item.ask.reason, language) ?? item.ask.reason,
+    },
+    ...(open ? { open } : {}),
+    answer: async (answers) => {
+      try {
+        await answerAsk(item, answers);
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "";
+        if (ADMIRAL_ENDED_ASK_CODES.has(code)) {
+          onEnded(error);
+          return;
+        }
+        throw error;
+      }
+    },
+  }), [draft, item, ct, language, open, onEnded]);
+
+  if (!Card) return null;
+  return (
+    <Card
+      decision={decision}
+      asker={asker}
+      language={language}
+      commodoreId={askingCommodoreId}
+      onAnswered={() => onAnswered(item.key)}
+    />
+  );
+}
+
 function AdmiralAskDecisionCard({
   item,
   draft,
@@ -157,7 +236,6 @@ function AdmiralAskDecisionCard({
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const nav = useAdmiralNavigation();
-  const Card = commodoreDecisionCardRenderer();
   const ref = useRef<HTMLDivElement | null>(null);
   const appliedFocusNonceRef = useRef<number | null>(null);
   const [fadeBottom, setFadeBottom] = useState(false);
@@ -203,15 +281,6 @@ function AdmiralAskDecisionCard({
   const taskforceId = item.delegation.taskforceId ?? null;
   const taskforceTitle = item.delegation.taskforceName ?? item.delegation.commodoreAlias;
 
-  const asker = useMemo<ConversationSpeaker>(
-    () => ({
-      kind: "commodore",
-      name: askingCommodoreAlias,
-      commodoreId: askingCommodoreId,
-    }),
-    [askingCommodoreAlias, askingCommodoreId],
-  );
-
   const openObjective = useCallback(() => {
     if (!item.objectiveId) return;
     if (nav?.openObjective) {
@@ -232,44 +301,6 @@ function AdmiralAskDecisionCard({
     }
     openTaskforce(taskforceId);
   }, [taskforceId, nav]);
-
-  const decision = useMemo<ConversationDecision>(() => ({
-    draft,
-    id: item.ask.id,
-    title: item.ask.questions[0]?.text ?? formatAdmiralAttentionReason(item.ask.reason, language) ?? item.ask.reason,
-    createdAt: 0,
-    questions: item.ask.questions.map((question) => ({
-      id: question.id,
-      ...(question.header ? { header: question.header } : {}),
-      text: question.text,
-      multiSelect: Boolean(question.multiSelect),
-      options: question.options.map((option) => ({
-        id: option.id,
-        label: option.label,
-        ...(option.description ? { description: option.description } : {}),
-      })),
-    })),
-    answerMaxLength: MAX_DECISION_ANSWER_INPUT,
-    handed: {
-      label: ct("commodore.board.ask.reason"),
-      reason: formatAdmiralAttentionReason(item.ask.reason, language) ?? item.ask.reason,
-    },
-    ...(item.objectiveId ? { open: openObjective } : isTaskforce ? { open: openRoom } : {}),
-    answer: async (answers) => {
-      try {
-        await answerAsk(item, answers);
-      } catch (error) {
-        const code = error instanceof Error ? error.message : "";
-        if (ADMIRAL_ENDED_ASK_CODES.has(code)) {
-          onEnded(error);
-          return;
-        }
-        throw error;
-      }
-    },
-  }), [draft, item, isTaskforce, ct, language, openObjective, openRoom, onEnded]);
-
-  if (!Card) return null;
 
   return (
     <div
@@ -296,12 +327,13 @@ function AdmiralAskDecisionCard({
           </button>
         </div>
       ) : null}
-      <Card
-        decision={decision}
-        asker={asker}
+      <AdmiralAskForm
+        item={item}
+        draft={draft}
         language={language}
-        commodoreId={askingCommodoreId}
-        onAnswered={() => onAnswered(item.key)}
+        onEnded={onEnded}
+        onAnswered={onAnswered}
+        open={item.objectiveId ? openObjective : isTaskforce ? openRoom : undefined}
       />
     </div>
   );
@@ -475,13 +507,7 @@ export function useAdmiralDecisionDock({
 
   if (!current) return null;
 
-  const draft = (() => {
-    const existing = drafts.get(current.key);
-    if (existing) return existing;
-    const created = createDecisionDraft();
-    drafts.set(current.key, created);
-    return created;
-  })();
+  const draft = admiralAskDraft(current.key);
 
   const go = (step: number) => {
     if (items.length === 0) return;

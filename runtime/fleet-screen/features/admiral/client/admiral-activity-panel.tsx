@@ -59,7 +59,6 @@ import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
   ADMIRAL_CONNECTION_CHANGED,
   acknowledgeAdmiral,
-  advanceAdmiralOperation,
   closeAdmiralRailDrawer,
   fetchAdmiralTaskHistory,
   focusAdmiralAsk,
@@ -73,6 +72,7 @@ import {
   useAdmiralSnapshot,
   type AdmiralActivitySectionKey,
 } from "./admiral-state.js";
+import { AdmiralOperationHold } from "./admiral-operation-hold.js";
 import { formatAdmiralAttentionReason, formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { admiralSummaryLine, admiralSummaryLines } from "./admiral-summary-line.js";
 import { delegationObjectives, delegationRecoveryStatus } from "./openui-ports.js";
@@ -688,8 +688,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const origin = useRef<HTMLButtonElement | null>(null);
   const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null);
   const [expandedObjectiveId, setExpandedObjectiveId] = useState<string | null>(null);
-  const [advancingTaskId, setAdvancingTaskId] = useState<string | null>(null);
-  const [advanceErrorByTask, setAdvanceErrorByTask] = useState<Readonly<Record<string, string>>>({});
   const [recallingTaskId, setRecallingTaskId] = useState<string | null>(null);
   const [recallFailedTaskId, setRecallFailedTaskId] = useState<string | null>(null);
   const listScrollTopRef = useRef(0);
@@ -840,28 +838,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     }
     return map;
   }, [state?.commodores, state?.taskforces]);
-
-  const handleAdvanceWave = useCallback(async (taskId: string) => {
-    if (advancingTaskId) return;
-    setAdvancingTaskId(taskId);
-    setAdvanceErrorByTask((prev) => {
-      if (!(taskId in prev)) return prev;
-      const next = { ...prev };
-      delete next[taskId];
-      return next;
-    });
-    try {
-      const res = await advanceAdmiralOperation(taskId);
-      if (!res.ok) {
-        const msg = res.error === "operation_not_held"
-          ? t("admiral.rail.holdNotHeld")
-          : t("admiral.rail.holdAdvanceFailed");
-        setAdvanceErrorByTask((prev) => ({ ...prev, [taskId]: msg }));
-      }
-    } finally {
-      setAdvancingTaskId(null);
-    }
-  }, [advancingTaskId, t]);
 
   const handleRecallFromPanel = useCallback(async (taskId: string) => {
     if (recallingTaskId) return;
@@ -1372,27 +1348,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           <section className="admiral-task-info">
             <h4>{t("admiral.rail.operationDetails")}</h4>
             <p>{task.description}</p>
-            {task.hold ? (
-              <div className="admiral-operation-hold" data-testid="admiral-operation-hold">
-                <div className="admiral-operation-hold-copy">
-                  <strong>{t("admiral.rail.holdTitle")}</strong>
-                  <p>{holdReasonText}</p>
-                  {advanceErrorByTask[task.id] ? (
-                    <p className="admiral-operation-hold-error" role="alert">{advanceErrorByTask[task.id]}</p>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  className="admiral-operation-advance-btn"
-                  data-testid={`admiral-advance-btn-${task.id}`}
-                  disabled={advancingTaskId !== null}
-                  aria-busy={advancingTaskId === task.id || undefined}
-                  onClick={() => void handleAdvanceWave(task.id)}
-                >
-                  {t("admiral.rail.holdAdvance")}
-                </button>
-              </div>
-            ) : null}
+            <AdmiralOperationHold task={task} language={language} />
             {branches.length > 0 && <h4>{language === "ko" ? "담당 사령관과 목표" : "Commodores and objectives"}</h4>}
           <ul className="admiral-task-owners" aria-label={t("admiral.rail.delegationsHeading")}>
             {branches.map((branch) => {

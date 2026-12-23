@@ -1452,13 +1452,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       emit({ op: "state", state });
       return state;
     },
-    settleApproval(id: string, approve: boolean): AdmiralStateView {
+    /** 다른 화면이 먼저 같은 답을 보냈으면 `repeated`로 받아 늦은 쪽이 이미 처리됐음을 말하게 한다. */
+    settleApproval(id: string, approve: boolean): AdmiralStateView & { readonly repeated?: true } {
       if (stopping || disposed) throw new AdmiralRefusal("admiral_stopping");
       const reply = { approvalId: id, drop: !approve };
       const pending = approvals.pending(id);
       if (pending) {
         if (pending.drop !== reply.drop) throw new AdmiralRefusal("approval_pending");
-        return buildStateView();
+        return { ...buildStateView(), repeated: true };
       }
       const { shown } = operations.checkApproval(id, approve);
       const label = deps.store.readState().language === "ko" ? (approve ? "승인" : "거절") : (approve ? "Approve" : "Decline");

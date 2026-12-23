@@ -676,7 +676,7 @@ export function errorWord(t: T, code: string): string {
  */
 export function actionFailureWord(t: T, error: unknown): string {
   const code = error instanceof Error ? error.message : "failed";
-  if (ENDED_ASK_CODES.has(code)) return errorWord(t, code);
+  if (ENDED_ASK_CODES.has(code) || code === "decision_ended") return errorWord(t, code);
   return code === "commodore_disabled" ? t("commodore.failed.disabled") : code === "commodore_inactive" ? t("commodore.failed.inactive") : t("commodore.failed", { code });
 }
 

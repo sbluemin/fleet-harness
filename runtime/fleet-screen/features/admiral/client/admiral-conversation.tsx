@@ -419,12 +419,16 @@ function formatApprovalError(code: string, language: AdmiralLanguage): string {
   return t("admiral.approval.error.failed");
 }
 
-function AdmiralApprovalDeck({
+/** 제독의 위임 승인 — 제독 대화와 승인 목록이 같은 카드를 쓴다. */
+export function AdmiralApprovalDeck({
   approvals,
   language,
+  onEnded,
 }: {
   readonly approvals: readonly AdmiralApproval[];
   readonly language: AdmiralLanguage;
+  /** 다른 곳에서 먼저 처리한 승인 — 카드는 곧 걷히므로 부르는 표면이 말한다. */
+  readonly onEnded?: () => void;
 }) {
   const t = getAdmiralT(language);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -443,7 +447,9 @@ function AdmiralApprovalDeck({
     });
     try {
       const res = await decideAdmiralApproval(id, approve);
-      if (!res.ok) {
+      const ended = res.ok ? res.repeated : res.error === "unknown_approval" || res.error === "approval_pending";
+      if (ended && onEnded) onEnded();
+      else if (!res.ok) {
         setErrorsById((prev) => ({ ...prev, [id]: formatApprovalError(res.error, language) }));
       }
     } finally {

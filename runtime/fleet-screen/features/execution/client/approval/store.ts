@@ -244,6 +244,12 @@ function pushToast(record: Partial<ApprovalRequestView>, targetStore?: ServerSto
   bucket.toastTimers.add(timer);
 }
 
+/** 승인 목록에서 처리한 것이 이미 끝난 결정이었을 때의 한 줄 알림. 결정 자체는 사령관 상태와 목표 보드가 들고 있다. */
+export const DECISION_NOTICE = "commodore.decision";
+export function noteEndedDecision(key: string, withdrawn: boolean, targetStore?: ServerStore | null): void {
+  pushToast({ id: key, type: DECISION_NOTICE, status: withdrawn ? "withdrawn" : "approved" }, targetStore);
+}
+
 export function installApprovals(): () => void {
   if (installed) return () => {};
   installed = true;

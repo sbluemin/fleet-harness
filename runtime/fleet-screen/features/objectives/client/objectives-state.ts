@@ -20,7 +20,7 @@ import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ConsoleObjectiveSummary, ObjectiveRuntimeHydration } from "../../execution/shared/client-contract.js";
 
-import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, ObjectiveEvent, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
@@ -895,6 +895,24 @@ export async function returnPersonHold(objectiveId: string, target: PersonHoldTa
   if (!api) throw new Error("objectives_unavailable");
   const result = await post<{ objective?: Objective }>(api, "/person-hold/return", { objectiveId, target });
   if (result?.objective) applyObjectiveResponse(result.objective);
+}
+
+/** 다른 곳에서 먼저 끝난 넘김 — 처리는 이미 됐으므로 실패가 아니라 끝났음을 알린다. */
+export const ENDED_HOLD_CODE = "decision_ended";
+
+/**
+ * 넘긴 항목에 대한 사람의 처리가 거절됐을 때, 그 넘김이 이미 끝났는지 서버에 한 번 다시 묻는다. 끝났으면 화면도 그 상태로 맞춘다.
+ */
+export async function personHoldEnded(objectiveId: string, target: PersonHoldTarget): Promise<boolean> {
+  const api = objectivesApi();
+  if (!api) return false;
+  try {
+    const { objective } = await post<{ objective: Objective }>(api, "/objective/get", { objectiveId });
+    applyObjectiveResponse(objective);
+    return Boolean(objective.removed) || !livePersonHold(objective, target);
+  } catch {
+    return false;
+  }
 }
 
 /**

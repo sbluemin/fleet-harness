@@ -1220,19 +1220,20 @@ export async function setAdmiralCommandMode(mode: AdmiralCommandMode): Promise<b
 
 type AdmiralMutationOutcome = { readonly ok: true } | { readonly ok: false; readonly error: string };
 
-export async function decideAdmiralApproval(id: string, approve: boolean): Promise<AdmiralMutationOutcome> {
+export async function decideAdmiralApproval(id: string, approve: boolean): Promise<AdmiralMutationOutcome & { readonly repeated?: boolean }> {
   clearAutoSettle();
   const before = snapshot.state;
-  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.approval, { id, approve });
+  const res = await mutateAdmiral<AdmiralStateView & { readonly repeated?: boolean }>(ADMIRAL_API_PATHS.approval, { id, approve });
   if (!res.ok) {
     if (res.error === "unknown_approval") void loadAdmiralState();
     return res;
   }
   // 중지·실패로 카드가 이미 돌아왔을 수 있다. 늦은 접수 응답으로 새 상태를 덮지 않는다.
-  if (snapshot.state !== before) return { ok: true };
-  update({ state: res.data, error: null });
-  scheduleAutoSettleIfComplete(res.data);
-  return { ok: true };
+  const { repeated = false, ...state } = res.data;
+  if (snapshot.state !== before) return { ok: true, repeated };
+  update({ state, error: null });
+  scheduleAutoSettleIfComplete(state);
+  return { ok: true, repeated };
 }
 
 /** 무대에 보일 오류. 서버를 바꿔 버린 요청은 지금 무대의 오류가 아니다. */

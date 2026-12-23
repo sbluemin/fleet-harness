@@ -1294,10 +1294,11 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
   font: inherit;
   font-size: var(--t-sm);
 }
-.commodore-decision-card .group-card-head,
-.commodore-decision-card .group-card-handed { display: none; }
-.commodore-decision-card .objectives-handed-followup,
-.commodore-decision-card .group-card.is-decision { margin-left: 0; width: 100%; max-width: 100%; border: 0; background: none; padding: 0; box-shadow: none; }
+/* `.commodore-decision-inline` 은 승인 목록 안의 같은 처리 카드다 — 머리와 면은 그 목록이 맡는다. */
+:is(.commodore-decision-card, .commodore-decision-inline) .group-card-head,
+:is(.commodore-decision-card, .commodore-decision-inline) .group-card-handed { display: none; }
+:is(.commodore-decision-card, .commodore-decision-inline) .objectives-handed-followup,
+:is(.commodore-decision-card, .commodore-decision-inline) .group-card.is-decision { margin-left: 0; width: 100%; max-width: 100%; border: 0; background: none; padding: 0; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) {
   .commodore-decision-detail, .commodore-decision-title-chev { transition: none; }
 }

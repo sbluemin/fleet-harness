@@ -19,6 +19,11 @@ const REASONS: Readonly<Record<string, ObjectiveMessageKey>> = {
   too_many_followups: "objectives.band.reason.followupTooMany",
   followup_backlog: "objectives.band.reason.followupBacklog",
   steer_required: "objectives.band.reason.steerRequired",
+  unknown_proposal: "objectives.band.reason.settled",
+  unknown_followup: "objectives.band.reason.settled",
+  followup_locked: "objectives.band.reason.settled",
+  not_held: "objectives.band.reason.settled",
+  decision_ended: "objectives.band.reason.settled",
   not_in_review: "objectives.band.reason.notInReview",
   not_awaiting_handoff: "objectives.band.reason.notAwaitingHandoff",
 };
