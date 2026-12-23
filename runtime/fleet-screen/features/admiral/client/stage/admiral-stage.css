@@ -15,10 +15,11 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   /* 말풍선 최소 공간과 아래 여백 16px을 확보하고, 아주 낮은 창에서는 입력 영역을 우선한다. */
+  --admiral-stage-talk-min: 72px;
   --admiral-stage-dock-min: 76px;
   --admiral-stage-dock-reserve: clamp(140px, 40%, 168px);
   grid-template-rows:
-    minmax(min(var(--admiral-stage-talk-top, 56px) + 72px, 100% - var(--admiral-stage-dock-reserve)), 1fr)
+    minmax(min(var(--admiral-stage-talk-top, 56px) + var(--admiral-stage-talk-min), 100% - var(--admiral-stage-dock-reserve)), 1fr)
     minmax(var(--admiral-stage-dock-min, var(--admiral-stage-dock-reserve)), auto);
   overflow: hidden;
   isolation: isolate;
@@ -30,8 +31,9 @@
   --admiral-stage-caption-reserve: max(0px, var(--conversation-caption-reserve, 0px) - var(--conversation-split-right, 0px));
 }
 
-/* 좁은 폭의 화자 탭은 인물 옆이 아니라 발아래에 놓인다. */
+/* 좁은 폭의 화자 탭은 인물 옆이 아니라 발아래에 놓인다. 대기 중 사람 말과 선택지가 함께 떠도 응답이 한 줄로 눌리지 않게 최소 높이를 확보한다. */
 .admiral-stage-root:has(> .admiral-stage-talk.is-narrow) {
+  --admiral-stage-talk-min: 116px;
   --admiral-stage-dock-min: 80px;
   --admiral-stage-dock-reserve: 156px;
 }
@@ -633,9 +635,43 @@
 }
 
 .admiral-stage-say--star,
+.admiral-stage-star-stack,
 .admiral-stage-mate-stack {
   bottom: 0;
   max-height: calc(100% + var(--admiral-stage-headroom, 0px));
+}
+
+.admiral-stage-star-stack {
+  position: absolute;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 8px;
+  width: fit-content;
+  max-width: var(--admiral-stage-bw, 360px);
+  pointer-events: none;
+}
+
+.admiral-stage-star-stack > .admiral-stage-say--star {
+  position: relative;
+  flex: none;
+  bottom: auto;
+  max-height: none;
+  max-width: 100%;
+}
+
+.admiral-stage-mine--above-star {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  justify-content: flex-start;
+  pointer-events: auto;
+}
+
+.admiral-stage-mine--above-star span {
+  max-width: 100%;
+  max-height: 100%;
 }
 
 /* 말풍선 꼬리(::after)가 바깥으로 나가므로 스크롤은 내부 본문 래퍼에만 두어 가로 스크롤 막대가 생기지 않게 한다.
@@ -646,6 +682,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .admiral-stage-mate-stack {
@@ -1431,6 +1468,7 @@
   line-height: 1.5;
   font-weight: var(--weight-medium);
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--admiral-stage-primary-ink) 35%, transparent) transparent;
   animation: admiral-stage-arrive 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
@@ -1809,6 +1847,12 @@
   .admiral-stage-mine span {
     max-width: 100%;
     max-height: min(32vh, 220px);
+  }
+
+  /* 좁은 창에 선택지 단추까지 함께 뜬 대기 상태에서는 세로가 빠듯할 때만 상한을 낮춰 선택지·응답을 함께 지키고,
+     세로로 긴 창(예: 700×1100)에서는 남는 높이만큼 사람 말이 펼쳐지게 한다. */
+  .admiral-stage-dock:has(.admiral-stage-answers) .admiral-stage-mine span {
+    max-height: clamp(64px, calc(100vh - 764px), 220px);
   }
 
   .admiral-stage-answers {

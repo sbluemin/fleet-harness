@@ -1729,6 +1729,7 @@ export function AdmiralStage({
   let starBubbleWidth = 372;
   let mateBubbleWidth = 372;
   let mineInTalk: { readonly width: number; readonly centerX?: number; readonly right?: number } | null = null;
+  let mineAboveStar = false;
 
   if (!geom.narrow) {
     const showMine = Boolean(lastUserText) && phase === "talk";
@@ -1763,6 +1764,11 @@ export function AdmiralStage({
         const each = Math.max(180, Math.min(maxEach, Math.floor((innerBubbleSpan - gap) / 2)));
         starBubbleWidth = each;
         mateBubbleWidth = each;
+        if (showMine && !starHasLongBody && each >= 300) {
+          // 표준 넓은 창(예: 1280×800, 말풍선 폭 300px 이상) 대기 중에는 제독 말풍선이 한 줄뿐이라
+          // 그 위 빈 자리에 사람 말을 쌓아 오른쪽 사령관 말풍선이 하단 독에 눌리지 않게 한다.
+          mineAboveStar = true;
+        }
       } else if (hasStarCard) {
         starBubbleWidth = Math.max(220, Math.min(640, geom.width - starBubbleLeft - 24));
       } else if (hasMates) {
@@ -1844,7 +1850,7 @@ export function AdmiralStage({
     if (!root || phase !== "talk") return;
     const talk = root.querySelector(".admiral-stage-talk");
     const berths = [...root.querySelectorAll<HTMLElement>(".admiral-stage-berth")];
-    const bubbles = [...root.querySelectorAll(".admiral-stage-say, .admiral-stage-narrow-tab, .admiral-stage-mine--in-talk span")];
+    const bubbles = [...root.querySelectorAll(".admiral-stage-say, .admiral-stage-narrow-tab, .admiral-stage-mine--in-talk span, .admiral-stage-mine--above-star span")];
     if (!talk || !berths.length || !bubbles.length) return;
 
     const sync = () => {
@@ -1874,7 +1880,7 @@ export function AdmiralStage({
       root.removeEventListener("transitionend", onMove);
       berths.forEach((el) => { el.style.opacity = ""; });
     };
-  }, [activeNarrowKey, hasStarCard, layout.berths, mineInTalk, phase, resolvedMateBubbles]);
+  }, [activeNarrowKey, hasStarCard, layout.berths, mineAboveStar, mineInTalk, phase, resolvedMateBubbles]);
 
   const isLongHeadline = Boolean(headline && (headline.big.length > 8 || headline.sub.length > 14));
 
@@ -2250,53 +2256,71 @@ export function AdmiralStage({
           ) : null
         ) : (
         <>
-        {hasStarCard ? (
-          <article
-            className="admiral-stage-say admiral-stage-say--star"
-            style={{
-              "--admiral-stage-bw": `${starBubbleWidth}px`,
-              "--admiral-stage-headroom": `${starHeadroom}px`,
-              left: `${starBubbleLeft}px`,
-            } as CSSProperties}
-          >
-            <h2>{stageText(language, "admiralName")}</h2>
-            <div className="admiral-stage-say-body">
-            {errorMessage ? (
-              <p role="alert">{errorMessage}</p>
-            ) : crewList.length === 0 && plan.ships.length === 0 ? (
-              <>
-                <p>{stageText(language, "noCommodores")}</p>
-                {onCreateCommodore ? (
-                  <div className="admiral-stage-acts">
-                    <button type="button" className="admiral-stage-act-btn" onClick={onCreateCommodore}>
-                      {stageText(language, "openCommodoreCreate")}
-                    </button>
-                  </div>
-                ) : null}
-              </>
-            ) : admiralSpeech?.text ? (
-              <>
-                <p>{admiralSpeech.text}</p>
-                {admiralSpeech.small ? <small>{admiralSpeech.small}</small> : null}
-                {waitingText ? (
-                  <small>
+        {hasStarCard ? (() => {
+          const starBubble = (
+            <article
+              className="admiral-stage-say admiral-stage-say--star"
+              style={mineAboveStar ? undefined : ({
+                "--admiral-stage-bw": `${starBubbleWidth}px`,
+                "--admiral-stage-headroom": `${starHeadroom}px`,
+                left: `${starBubbleLeft}px`,
+              } as CSSProperties)}
+            >
+              <h2>{stageText(language, "admiralName")}</h2>
+              <div className="admiral-stage-say-body">
+              {errorMessage ? (
+                <p role="alert">{errorMessage}</p>
+              ) : crewList.length === 0 && plan.ships.length === 0 ? (
+                <>
+                  <p>{stageText(language, "noCommodores")}</p>
+                  {onCreateCommodore ? (
+                    <div className="admiral-stage-acts">
+                      <button type="button" className="admiral-stage-act-btn" onClick={onCreateCommodore}>
+                        {stageText(language, "openCommodoreCreate")}
+                      </button>
+                    </div>
+                  ) : null}
+                </>
+              ) : admiralSpeech?.text ? (
+                <>
+                  <p>{admiralSpeech.text}</p>
+                  {admiralSpeech.small ? <small>{admiralSpeech.small}</small> : null}
+                  {waitingText ? (
+                    <small>
+                      <span className="admiral-stage-waiting-beacon" aria-hidden="true" />
+                      {waitingText}
+                    </small>
+                  ) : null}
+                </>
+              ) : waitingText ? (
+                <>
+                  <p>
                     <span className="admiral-stage-waiting-beacon" aria-hidden="true" />
                     {waitingText}
-                  </small>
-                ) : null}
-              </>
-            ) : waitingText ? (
-              <>
-                <p>
-                  <span className="admiral-stage-waiting-beacon" aria-hidden="true" />
-                  {waitingText}
-                </p>
-                {waiting?.detail ? <small>{waiting.detail}</small> : null}
-              </>
-            ) : null}
+                  </p>
+                  {waiting?.detail ? <small>{waiting.detail}</small> : null}
+                </>
+              ) : null}
+              </div>
+            </article>
+          );
+          if (!mineAboveStar || !lastUserText) return starBubble;
+          return (
+            <div
+              className="admiral-stage-star-stack"
+              style={{
+                "--admiral-stage-bw": `${starBubbleWidth}px`,
+                "--admiral-stage-headroom": `${starHeadroom}px`,
+                left: `${starBubbleLeft}px`,
+              } as CSSProperties}
+            >
+              {starBubble}
+              <p className="admiral-stage-mine admiral-stage-mine--above-star">
+                <span>{lastUserText}</span>
+              </p>
             </div>
-          </article>
-        ) : null}
+          );
+        })() : null}
 
         {lastUserText && mineInTalk ? (
           <p
@@ -2704,7 +2728,7 @@ export function AdmiralStage({
 
       {/* 하단 독: 방금 한 말 + 빠른 답 + 입력창 슬롯 + 개시 단추 */}
       <div className="admiral-stage-dock">
-        {lastUserText && !mineInTalk ? (
+        {lastUserText && !mineInTalk && !mineAboveStar ? (
           <p className={`admiral-stage-mine${resolvedMateBubbles.length > 0 ? " is-centered" : ""}`}><span>{lastUserText}</span></p>
         ) : null}
         <div ref={composerBoxRef} className="admiral-stage-composer">
