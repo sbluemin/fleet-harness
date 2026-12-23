@@ -275,7 +275,7 @@ interface Runner extends ResidentContext {
   currentTurn: CommodoreRunTurn | null;
   /** 다음 턴에 실을 이유 — 코드마다 하나, 순서 보존. */
   pending: Map<WakeCode, PendingReason>;
-  delegatedBoard: Map<string, Map<WakeCode, PendingReason>>;
+  boardWakes: Map<string, Map<WakeCode, PendingReason>>;
   /** 사람의 메시지 — 다음 턴에 그대로 실린다. seq 는 기록의 그 줄이다(끌 때 싣지 못한 것을 「전달되지 않음」으로 가리킨다). */
   messages: QueuedMessage[];
   /** 제독 위임의 답은 다른 질문·대화와 합치지 않고 해당 위임의 후속 턴으로 연다. */
@@ -459,11 +459,25 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (!counters) { counters = { room: 1, member: 1 }; tfRefCounters.set(commodoreId, counters); }
     return counters;
   };
-  const pendingSize = (runner: Runner) => runner.pending.size + runner.delegatedBoard.size;
-  const boardQueue = (runner: Runner, owner: string) => {
-    let queue = runner.delegatedBoard.get(owner);
-    if (!queue) runner.delegatedBoard.set(owner, queue = new Map());
+  const pendingSize = (runner: Runner) => runner.pending.size + runner.boardWakes.size;
+  const ownerOf = (runner: Runner, id: string) => deps.store.route(runner.commodoreId, id,
+    objectiveDelegation(deps.board()?.objective(runner.commodoreId, id)));
+  // 대기 중 위임이 바뀔 수 있다. 목표별로 보관하고 턴에 싣는 순간에만 수신처별로 합친다.
+  const boardQueue = (runner: Runner, id: string) => {
+    let queue = runner.boardWakes.get(id);
+    if (!queue) runner.boardWakes.set(id, queue = new Map());
     return queue;
+  };
+  const mergeReasons = (queue: Map<WakeCode, PendingReason>, entries: Iterable<[WakeCode, PendingReason]>) => {
+    for (const [code, reason] of entries) {
+      const prior = queue.get(code);
+      if (!prior) { queue.set(code, reason); continue; }
+      queue.set(code, {
+        count: prior.count === undefined && reason.count === undefined ? undefined : (prior.count ?? 0) + (reason.count ?? 0),
+        details: [...new Set([...prior.details, ...reason.details])],
+        ids: new Map([...(prior.ids ?? []), ...(reason.ids ?? [])]),
+      });
+    }
   };
   const boardTools = (runner: Runner, taskforceRefs?: TaskforceRefRegistry): readonly ConsoleMcpTool[] => {
     const readBriefImages: CommodoreAttachmentReader = (ids) => {
@@ -717,8 +731,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       wait.blockers.set(input.tf.taskforceId, blockers);
       tfWaits.set(runner.commodoreId, wait);
     }
-    const owner = input.objectiveId && objectiveDelegation(deps.board()?.objective(runner.commodoreId, input.objectiveId));
-    const queue = owner ? boardQueue(runner, owner) : runner.pending;
+    const queue = input.objectiveId ? boardQueue(runner, input.objectiveId) : runner.pending;
     const existing = queue.get(code);
     const reason: PendingReason = existing ?? { details: [] };
     if (input.bump) reason.count = (reason.count ?? 0) + 1;
@@ -1370,13 +1383,18 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     return runner.resident.drain(async () => {
       if (runner.stopping || disposed) return;
       // 이미 수락한 말은 순서를 지키며 나눈다. 초과분은 다음 턴에 남고 빠지지 않는다.
+      if (runner.admiralAnswers.size) deps.store.refreshAskRoutes(runner.commodoreId);
       const answer = runner.admiralAnswers.entries().next().value;
       // 위임받은 일을 하다 동료에게 물어본 답이면 그 위임을 잇는다. 어느 위임인지 기록으로 하나가 정해질 때만이다.
       const continued = (entry: ReceivedMessage | undefined) => entry ? deps.store.repliedDelegation(runner.commodoreId, entry) : null;
       const replied = answer || runner.messages.length ? null : continued(runner.mail[0]);
-      // 보드 소식은 종류와 무관하게 목표를 만든 위임끼리만 모은다. 대화·답·연락과도 섞지 않는다.
-      const boardOwner = !answer && !runner.messages.length && !runner.mail.length
-        ? runner.delegatedBoard.keys().next().value : undefined;
+      let boardOwner: string | undefined;
+      if (!answer && !runner.messages.length && !runner.mail.length) {
+        for (const id of runner.boardWakes.keys()) {
+          boardOwner = ownerOf(runner, id);
+          if (boardOwner) break;
+        }
+      }
       const admiralDelegationId = answer?.[1] ?? runner.messages[0]?.admiralDelegationId ?? replied?.id ?? boardOwner;
       const delegation: Runner["turnDelegation"] = admiralDelegationId ? { id: admiralDelegationId, recalled: false } : null;
       runner.turnDelegation = delegation;
@@ -1502,7 +1520,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       const tfPrompt = taskforceInput.formatPrompt(runner.sessionFirstTurn, session.taskforceRefs);
       // 이유는 세션이 열린 뒤에 거둔다 — 열지 못하면 그대로 남아 재시도 턴에 실린다. 보드 대기 상태의 수는 지금 보드에서 다시 센다
       // (모인 동안 사령관 자신이 완료한 목표는 빠진다); 그새 사라진 대기 상태는 이유에서 내린다.
-      const digest = runner.board?.recount(boardOwner) ?? new Map();
+      const boardWatch = admiralDelegationId && !boardOwner ? undefined : runner.board;
+      const digest = boardWatch?.recount(boardOwner) ?? new Map();
       const routines = deps.store.read(runner.commodoreId)?.routines ?? [];
       const due = admiralDelegationId ? [] : runner.routineScheduler.due(routines, now);
       if (due.length && !runner.pending.has("routine")) runner.pending.set("routine", { details: [] });
@@ -1512,11 +1531,20 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         : [...runner.pending.entries()].filter(([code, reason]) => (code !== "answered" || !runner.admiralAnswers.size || reason.count)
           && (code !== "mail" || mailCount > 0 || !continued(runner.mail[0])));
       for (const [code] of selectedReasons) runner.pending.delete(code);
-      if (boardOwner) {
-        selectedReasons.push(...(runner.delegatedBoard.get(boardOwner) ?? []));
-        runner.delegatedBoard.delete(boardOwner);
+      const selectedBoard = new Map<string, Map<WakeCode, PendingReason>>();
+      const batch = new Map(selectedReasons);
+      if (boardOwner || !admiralDelegationId) {
+        for (const [id, queue] of runner.boardWakes) {
+          if (ownerOf(runner, id) !== boardOwner) continue;
+          selectedBoard.set(id, queue);
+          runner.boardWakes.delete(id);
+          mergeReasons(batch, queue);
+        }
       }
-      const pending = selectedReasons.flatMap(([code, reason]): [WakeCode, PendingReason][] => {
+      const restoreBoard = () => {
+        for (const [id, queue] of selectedBoard) mergeReasons(boardQueue(runner, id), queue);
+      };
+      const pending = [...batch].flatMap(([code, reason]): [WakeCode, PendingReason][] => {
         if (code === "routine") {
           // 소비한 일회성은 재시도하되, 사람이 그새 끄거나 지운 반복 루틴은 실행하지 않는다.
           const attempts = new Map((reason.routines ?? []).flatMap((attempt) => {
@@ -1545,7 +1573,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         try { deps.store.routinesRun(runner.commodoreId, due.map((r) => r.id)); }
         catch (error) {
           restore();
-          for (const [code, reason] of pending) runner.pending.set(code, reason);
+          restoreBoard();
+          for (const [code, reason] of selectedReasons) runner.pending.set(code, reason);
           scheduleRetry(runner, failureCode(error, "routine_save_failed"));
           return;
         }
@@ -1556,7 +1585,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       // 위임 턴의 요청은 사람의 말이 아니다 — 세션이 위임 표식으로 대신 싣는다.
       const sentences = [...pending.flatMap(([code, reason]) => (admiralDelegationId && code === "message" ? [] : [wakeSentence(code, reason)])), ...notices.map((n) => `The person removed routine "${n.name}". Do not recreate it without their request.`),
         ...(replied ? [`This continues an unfinished Admiral request with a Commodore's answer to what you asked for it. Finish that request and admiral_report. The request: ${JSON.stringify(replied.request)}`] : [])];
-      const boardWatch = admiralDelegationId && !boardOwner ? undefined : runner.board;
       const scope = boardWatch?.scope(new Map(pending.map(([code, reason]) => [code, [...(reason.ids?.keys() ?? [])]])), boardOwner);
       // 깨운 목표(대기 중·정체·맡김)의 보드 요약과 깨우지 않고 모은 단계 이동 — 모델이 이 턴에 읽는다.
       const brief = boardWatch?.brief([...new Set(pending.flatMap(([, reason]) => [...(reason.ids?.keys() ?? [])]))], scope, boardOwner);
@@ -1724,23 +1752,15 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       }
       if (outcome.outcome !== "ok") {
         markTurnTfFailed();
-        for (const [code, reason] of pending) {
-          if (answer && code === "answered") continue;
+        restoreBoard();
+        for (const [code, original] of selectedReasons) {
           if ((stoppedByPerson || recalled) && code === "message" && !runner.messages.length) continue;
           if (code === "mail" && !runner.mail.length) continue;
-          const queue = boardOwner && !SESSION_LIFECYCLE_CODES.has(code) ? boardQueue(runner, boardOwner) : runner.pending;
-          const existing = queue.get(code);
-          if (!existing) queue.set(code, reason);
-          else if (reason.ids) {
-            // 실패한 턴 사이에 같은 이유로 다른 목표도 섰다. 새 깨움에 없는 목표도 함께 재시도한다.
-            const ids = existing.ids ??= new Map();
-            for (const [id, details] of reason.ids) {
-              if (ids.has(id)) continue;
-              ids.set(id, details);
-              for (const detail of details) if (!existing.details.includes(detail)) existing.details.push(detail);
-              existing.count = (existing.count ?? 0) + details.length;
-            }
-          } else if (code === "routine") {
+          const reason = code === "routine" ? pending.find(([key]) => key === code)?.[1] : original;
+          if (!reason) continue;
+          const existing = runner.pending.get(code);
+          if (!existing) runner.pending.set(code, reason);
+          else if (code === "routine") {
             // 턴 중 새 루틴이 깨웠어도 이미 소비한 일회성의 실패 시도를 잃지 않는다.
             existing.routines = [...new Map([...(reason.routines ?? []), ...(existing.routines ?? [])].map((attempt) => [attempt.id, attempt])).values()];
           }
@@ -1884,10 +1904,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), delegatedBoard: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), boardWakes: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     if (reason === "restart") runner.resident.rotateNext = "restarted";
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
+      delegationFor: (id, origin) => deps.store.route(commodoreId, id, origin),
       automatic: () => !current.stopping && canRun(commodoreId),
       wake: (code, input) => wake(current, code, input),
       forget: (objectiveId) => forgetStatus(current, objectiveId),
@@ -1955,8 +1976,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     runner.board?.dispose();
     clearCoalesce(runner); runner.routineScheduler.cancel();
     keepUnheard(runner, runner.pending);
-    for (const queue of runner.delegatedBoard.values()) keepUnheard(runner, queue);
-    runner.delegatedBoard.clear();
+    for (const queue of runner.boardWakes.values()) keepUnheard(runner, queue);
+    runner.boardWakes.clear();
     runner.pending.clear();
     runner.nextWakeAt = undefined;
     for (const request of runner.queries.splice(0)) request.finish("commodore_unavailable");
@@ -1998,7 +2019,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     for (const commodoreId of runners.keys()) {
       if (!canRun(commodoreId)) void stop(commodoreId, "experiment or board unavailable");
     }
-    for (const commodoreId of wanted) start(commodoreId, reason);
+    for (const commodoreId of wanted) {
+      // 제독을 끈 뒤에도 이미 물은 질문과 아직 읽지 않은 답을 직접 대화에서 잇는다.
+      deps.store.refreshAskRoutes(commodoreId);
+      start(commodoreId, reason);
+    }
   };
 
   // 설명·메시지·좌표 — 저장소 사건이 깨움 이유다.
@@ -2008,7 +2033,15 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (event.change === "created") { sync(); return; }
       if (!runner) return;
       if (event.change === "routines") { scheduleRoutines(runner); return; }
-      if (event.change === "asks") { scheduleIdleReclaim(runner); return; }
+      if (event.change === "asks") {
+        for (const ask of event.state.asks ?? []) {
+          if (!runner.admiralAnswers.has(ask.id) || ask.readAt !== undefined || ask.settled?.outcome !== "answered") continue;
+          if (ask.admiralDelegationId) runner.admiralAnswers.set(ask.id, ask.admiralDelegationId);
+          else if (runner.admiralAnswers.delete(ask.id)) wakeAnswer(runner, ask.id, ask.questions[0]?.text ?? ask.id);
+        }
+        scheduleIdleReclaim(runner);
+        return;
+      }
       if (event.change === "description") {
         // 설명 본문이 시스템 프롬프트에 실리므로 깨움 여부(meta.wake)와 무관하게 다음 턴을 새 세션으로 연다.
         runner.resident.rotateNext ??= "replaced";
@@ -2116,20 +2149,12 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   };
   /** 사람이 돌려받은 목표 — 아직 턴에 실리지 않은 그 목표의 상태·정체 사유(맡김 포함)를 걷는다. 남은 것이 없으면 사유째 내린다. */
   const forgetStatus = (runner: Runner, objectiveId: string) => {
-    const owner = objectiveDelegation(deps.board()?.objective(runner.commodoreId, objectiveId));
-    const queue = owner ? runner.delegatedBoard.get(owner) : runner.pending;
+    const queue = runner.boardWakes.get(objectiveId);
     if (!queue) return;
-    for (const code of ["status", "stalled"] as const) {
-      const reason = queue.get(code);
-      const mine = reason?.ids?.get(objectiveId);
-      if (!reason || !mine) continue;
-      reason.ids!.delete(objectiveId);
-      const others = new Set([...reason.ids!.values()].flat());
-      for (const text of new Set(mine)) { const at = reason.details.indexOf(text); if (at >= 0 && !others.has(text)) reason.details.splice(at, 1); }
-      reason.count = (reason.count ?? 0) - mine.length;
-      if (reason.count <= 0 || !reason.details.length) queue.delete(code);
-    }
-    if (owner && !queue.size) runner.delegatedBoard.delete(owner);
+    queue.delete("status");
+    queue.delete("stalled");
+    queue.delete("settled");
+    if (!queue.size) runner.boardWakes.delete(objectiveId);
   };
 
   /** 위임을 거둬 세션 수명주기 표식만 남았다. 단독으로는 깨울 이유가 아니므로 빈 턴을 열지 않게 걷는다. */
@@ -2192,7 +2217,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         runner?.admiralAnswers.delete(ask.id);
       }
       if (!runner) return closeUndelivered(commodoreId, delegationId, messageSeq);
-      runner.delegatedBoard.delete(delegationId);
       if (!runner.admiralAnswers.size && !runner.pending.get("answered")?.count) runner.pending.delete("answered");
       if (runner.turnDelegation?.id === delegationId) {
         runner.turnDelegation.recalled = true;

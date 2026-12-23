@@ -172,7 +172,8 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   const forgetStatus = (_runner: Runner, objectiveId: string) => sink.forget(objectiveId);
   const publish = (runner: Runner) => sink.stalledChanged([...runner.stalledReported]);
   /** 이번 턴의 보드 범위 — 보드 대기 코드는 지금 그 이유를 가진 목표, 상태·정체는 모인 목표. */
-  const forOwner = (objectives: readonly Objective[], owner?: string) => objectives.filter((row) => objectiveDelegation(row) === owner);
+  const ownerOf = (row?: Objective) => row && sink.delegationFor?.(row.id, objectiveDelegation(row));
+  const forOwner = (objectives: readonly Objective[], owner?: string) => objectives.filter((row) => ownerOf(row) === owner);
   const scopeOf = (runner: Runner, pending: ReadonlyMap<string, readonly string[]>, delegationId?: string) => {
     const objectives = forOwner(deps.objectives(runner.commodoreId), delegationId);
     const woke = new Map<string, Set<string>>();
@@ -205,7 +206,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     const current = waitingKeys(objectives, deps.observe);
     const fresh = [...current].filter((key) => !runner.seen.has(key));
     runner.seen = current;
-    const freshCodes = new Map<string | undefined, Map<WakeCode, string>>();
+    const digests = new Map<string | undefined, Map<WakeCode, number>>();
     const settled: { code: WakeCode; id: string; detail: string }[] = [];
     for (const key of fresh) {
       const [head, ...rest] = key.split(":");
@@ -218,15 +219,13 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       } else {
         const objective = objectives.find((row) => row.id === rest[0]);
         if (!objective || !immediate(head as WakeCode, objective)) continue;
-        const owner = objectiveDelegation(objective);
-        let codes = freshCodes.get(owner);
-        if (!codes) freshCodes.set(owner, codes = new Map());
-        codes.set(head as WakeCode, objective.id);
+        const owner = ownerOf(objective);
+        // 지금은 같은 출처여도 턴이 열리기 전에 한 목표만 다시 맡길 수 있다.
+        let digest = digests.get(owner);
+        if (!digest) digests.set(owner, digest = new Map(inboxDigest(forOwner(objectives, owner), deps.observe)));
+        const code = head as WakeCode;
+        wake(runner, code, { objectiveId: objective.id, count: digest.get(code) ?? 1 });
       }
-    }
-    for (const [owner, codes] of freshCodes) {
-      const digest = new Map(inboxDigest(forOwner(objectives, owner), deps.observe));
-      for (const [code, objectiveId] of codes) wake(runner, code, { objectiveId, count: digest.get(code) ?? 1 });
     }
     // 사람이 넘겨받은 항목을 끝냈다 — 그 목표와 대상을 깨움 문장과 범위 줄에 남긴다.
     for (const entry of settled) { wake(runner, entry.code, { bump: true, detail: entry.detail, objectiveId: entry.id }); heard(runner, objectives, entry.id); }
@@ -393,7 +392,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       runner.moves.delete(id);
     }
     if (woke.length > BRIEF_OBJECTIVES) { lines.push(`- and ${woke.length - BRIEF_OBJECTIVES} more (read the board)`); for (const id of woke.slice(BRIEF_OBJECTIVES)) runner.moves.delete(id); }
-    const others = [...runner.moves].filter(([id, moves]) => moves.length && objectiveDelegation(byId.get(id)) === delegationId);
+    const others = [...runner.moves].filter(([id, moves]) => moves.length && ownerOf(byId.get(id)) === delegationId);
     for (const [id] of others) runner.moves.delete(id);
     const otherLines = others.slice(0, BRIEF_OBJECTIVES).map(([id, moves]) => `- ${id}${byId.has(id) ? ` "${byId.get(id)!.title}"` : ""}: ${moves.join("; ")}\n  requestSource: ${JSON.stringify(byId.get(id)?.requestSource ?? null)}`);
     if (others.length > BRIEF_OBJECTIVES) otherLines.push(`- and ${others.length - BRIEF_OBJECTIVES} more`);

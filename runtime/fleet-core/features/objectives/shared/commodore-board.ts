@@ -10,7 +10,7 @@ export interface CommodoreWakeScope {
   readonly woke: readonly CommodoreScopeItem[];
 }
 
-/** 목표를 만든 위임만 그 목표의 보고를 받는다. 다른 작전이 참조해도 바뀌지 않는다. */
+/** 생성 당시 출처. 실제 수신처는 현재 위임 원장으로 정한다. */
 export function objectiveDelegation(objective?: { readonly requestSource?: ObjectiveRequestSource | null } | null) {
   return objective?.requestSource?.kind === "admiral" ? objective.requestSource.delegationId : undefined;
 }
@@ -29,6 +29,7 @@ export interface CommodoreTurnBindings {
 }
 
 export interface CommodoreWakeSink {
+  delegationFor?(objectiveId: string, origin?: string): string | undefined;
   /** 실험 기능이 꺼지면 보드 감시와 지휘관 정체 통지를 멈춘다. */
   automatic(): boolean;
   wake(code: CommodoreBoardWakeCode, input?: { readonly count?: number; readonly bump?: boolean; readonly detail?: string; readonly objectiveId?: string }): void;

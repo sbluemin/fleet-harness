@@ -31,14 +31,14 @@ afterEach(() => {
 });
 
 /** 서로 연락하는 두 사령관. 턴은 시험이 끝낼 때까지 열려 있다. */
-function harbor() {
+function harbor(route?: (id: string, objectiveId?: string, origin?: string, turn?: string) => string | undefined) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "peer-reply-")); dirs.push(root);
   const dirOf = (id: string) => { const dir = path.join(root, id); fs.mkdirSync(dir, { recursive: true }); return dir; };
   const turns: Turn[] = [];
   let store: CommodoreStore;
   const send = (from: string, input: Parameters<ReturnType<typeof createCommodoreMessenger>>[1], turn?: CommodoreMessageTurn) =>
     createCommodoreMessenger({ store, acceptsMessage: () => true, assertWritable: () => undefined })(from, input, turn);
-  store = createCommodoreStore({ dirOf, theatersOf: () => [], theaterIdsOf: () => [], commodoreIds: () => [GULL, HERON], emit: () => undefined } as Parameters<typeof createCommodoreStore>[0]);
+  store = createCommodoreStore({ route, dirOf, theatersOf: () => [], theaterIdsOf: () => [], commodoreIds: () => [GULL, HERON], emit: () => undefined } as Parameters<typeof createCommodoreStore>[0]);
   store.setAlias(GULL, "Gull"); store.setAlias(HERON, "Heron");
   let board!: CommodoreWakeSink;
   const sources = new Map<string, string>();
@@ -203,6 +203,57 @@ describe("a peer's answer to a delegated Commodore", () => {
     expect(bay.results()).toEqual([["d1", "ok", "working"], ["d1", "error", undefined], ["d1", "ok", "completed"]]);
     await bay.supervisor.dispose();
   });
+});
+
+it("uses the live assignment when work changes hands, falling back to chat after recall or shutdown", async () => {
+  let enabled = true;
+  const bay = harbor((...args) => enabled ? ledger.delegationFor(...args) : undefined);
+  const ledger = createAdmiralStore({ consoleDataDir: bay.root });
+  const row = { objectiveId: "pier", title: "Pier", commodoreId: GULL, status: "open" as const, missionsDone: 0, missionsTotal: 1, updatedAt: Date.now() };
+  const assignment = { commodoreId: GULL, commodoreAlias: "Gull", request: "Pick a berth", objectives: [row] };
+  const original = ledger.createDelegation({ ...assignment, task: { title: "Pier", description: "Pick a berth", emoji: "⚓" } });
+  const task = { id: original.taskId };
+  bay.sources.set("pier", original.id);
+  bay.supervisor.sync();
+  const decide = async (expected?: string, beforeTurn?: () => void, message = false) => {
+    if (message && expected) appendAdmiralDelegation(bay.store, GULL, { text: "Continue", delegationId: expected });
+    else bay.consult("pier");
+    beforeTurn?.();
+    await bay.tick();
+    const turn = bay.last("Gull");
+    await turn.call("ask", { action: "send", objectiveId: "pier", reason: "Choose", questions: [{ header: "Berth", text: "Which berth?", options: [{ label: "North" }, { label: "South" }] }] });
+    await turn.finish();
+    const ask = bay.store.read(GULL)!.asks!.at(-1)!;
+    expect.soft(ask.admiralDelegationId).toBe(expected);
+    bay.store.askAnswer(GULL, ask.id, [{ questionId: ask.questions[0]!.id, selectedOptionIds: [], text: "North" }]);
+    await bay.tick();
+    await bay.last("Gull").call("ask", { action: "list" });
+    await bay.last("Gull").finish();
+    expect.soft(bay.results().slice(-2).map(([id]) => id)).toEqual([expected, expected]);
+  };
+  ledger.updateDelegation(original.id, { status: "completed" });
+  await decide();
+  const next = ledger.createDelegation({ ...assignment, task });
+  await decide(next.id);
+  const retry = ledger.createDelegation({ ...assignment, task, retryOf: next.id });
+  ledger.replaceRetried(retry.id);
+  await decide(retry.id, undefined, true);
+  ledger.recallTask(task.id);
+  await decide();
+  const resumed = ledger.createDelegation({ ...assignment, task });
+  bay.sources.delete("pier");
+  await decide(resumed.id, undefined, true);
+  bay.sources.set("pier", resumed.id);
+  await decide(undefined, () => { enabled = false; });
+  enabled = true;
+  const { ask } = bay.store.askAdd(GULL, {
+    objective: null, reason: "Choose", questions: [{ text: "Which berth?", options: [] }],
+    turnMeta: { admiralDelegationId: resumed.id },
+  });
+  enabled = false;
+  bay.supervisor.sync();
+  expect(bay.store.read(GULL)?.asks?.find((item) => item.id === ask.id)?.admiralDelegationId).toBeUndefined();
+  await bay.supervisor.dispose();
 });
 
 it("returns the decision from an objective wake to its Admiral operation, apart from direct work", async () => {

@@ -43,6 +43,7 @@ import {
 import { commodoreRoutineSchema, routineInputSchema } from "../../commodore/host/schemas/types.js";
 import {
   deriveAdmiralTask,
+  isDelegationActive,
   isDelegationHistory,
   isDelegationUnresolved,
   isExistingTaskRef,
@@ -1089,6 +1090,19 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     },
     listDelegations(): readonly AdmiralDelegation[] {
       return [...delegations].sort((a, b) => b.updatedAt - a.updatedAt);
+    },
+    /** 현재 맡은 턴, 같은 작전의 최근 인수자 순이다. 작업을 맡은 작전이 하나로 정해지지 않으면 직접 대화에 둔다. */
+    delegationFor(commodoreId: string, objectiveId?: string, origin?: string, turn?: string): string | undefined {
+      const live = (item: AdmiralDelegation) => item.commodoreId === commodoreId && item.targetKind !== "taskforce"
+        && isDelegationActive(item) && !tracking.get(item.id)?.delivery;
+      if (turn && delegations.some((item) => item.id === turn && live(item))) return turn;
+      if (!objectiveId && !origin) return undefined;
+      const source = origin && delegations.find((item) => item.id === origin && item.commodoreId === commodoreId);
+      const candidates = delegations.filter((item) => live(item) && (item.id === origin
+        || (objectiveId && item.objectives?.some((row) => row.objectiveId === objectiveId))));
+      const same = source && candidates.findLast((item) => item.taskId === source.taskId);
+      if (same) return same.id;
+      return candidates.every((item) => item.taskId === candidates[0]?.taskId) ? candidates.at(-1)?.id : undefined;
     },
     getDelegation(id: string): AdmiralDelegation | null {
       return delegations.find((item) => item.id === id) ?? null;

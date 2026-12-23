@@ -303,14 +303,14 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
           const objective = call.objectiveId ? options.objective?.(call.objectiveId) ?? null : null;
           if (call.objectiveId && !objective) throw new Error("unknown_objective");
           const turn = options.turnMeta?.();
-          // 명시한 목표의 출처가 우선이다. 방에서 받은 질문은 기존 방으로 잇는다.
-          const turnMeta = objective && !turn?.taskforceId
-            ? { ...turn, admiralDelegationId: objectiveDelegation(objective) } : turn;
+          const owner = turn?.taskforceId ? undefined
+            : options.store.route(options.commodoreId, objective?.id, objectiveDelegation(objective), turn?.admiralDelegationId);
+          const turnMeta = { ...turn, admiralDelegationId: owner };
           const { ask: created, reused } = options.store.askAdd(options.commodoreId, {
             questions: call.questions, reason: call.reason,
             ...(call.blockingMissionId ? { blockingMissionId: call.blockingMissionId } : {}),
             objective: objective ? { id: objective.id, title: objective.title } : null,
-            ...(turnMeta ? { turnMeta } : {}),
+            turnMeta,
           });
           return text({ askId: created.id, reused, open: openCount() });
         }

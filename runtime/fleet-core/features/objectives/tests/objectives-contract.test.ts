@@ -2585,7 +2585,8 @@ describe("Objectives contract", () => {
 
   it("admits observable follow-ups and creates records once after hand-off without launching their Objectives", async () => {
     const { ctx, store, route, call, launch, launches, objectiveRecords, savedObjective, objectiveFile, restart, workspace, objectivesDir, objectiveRecordsHost } = harness();
-    const source = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Source", missions: [{ text: "fix" }] });
+    const requestSource = { kind: "admiral" as const, delegationId: randomUUID() };
+    const source = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Source", requestSource, missions: [{ text: "fix" }] });
     await launch.requestPlan(source.id);
     const missionId = store.find(source.id)!.missions[0]!.id;
     store.missionDone(source.id, missionId, ["fixed"]);
@@ -2625,7 +2626,7 @@ describe("Objectives contract", () => {
     await vi.waitFor(() => expect(store.find(source.id)!.followupBatches[0]!.items[0]!.state).toBe("created"));
     const targetId = store.list("c1").find((entry) => entry.origin?.candidateId === candidate.id)!.id;
     expect(store.find(source.id)!.followupBatches[0]!.items[0]!.objectiveId).toBe(targetId);
-    expect(store.find(targetId)).toMatchObject({ title: "Next", note: "Next brief", criteria: [], commander: { started: false }, origin: { objectiveId: source.id, candidateId: candidate.id, userImpact: "Users see the next step" } });
+    expect(store.find(targetId)).toMatchObject({ requestSource, title: "Next", note: "Next brief", criteria: [], commander: { started: false }, origin: { objectiveId: source.id, candidateId: candidate.id, userImpact: "Users see the next step" } });
     expect(savedObjective(targetId)).toHaveProperty("title", "Next");
     expect(objectiveRecords.has(targetId)).toBe(false);
     expect(launches).toHaveLength(1);

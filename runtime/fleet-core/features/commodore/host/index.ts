@@ -36,7 +36,7 @@ import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { createConsoleIsolatedAgentHost, createConsoleResidentAgentHost, type ConsoleResidentAgentDeps } from "../../execution/host/agent/console-resident.js";
 import { createCommodoreRoutes, commodoreActive } from "./routes.js";
-import { commodoreChatState, createCommodoreStore } from "./store.js";
+import { commodoreChatState, createCommodoreStore, type DelegationRoute } from "./store.js";
 import { createTaskforceFeature } from "./taskforce/index.js";
 import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommodoreMessenger, type ForwardedImage } from "./messaging.js";
 import { createAdmiralMailbox, type AdmiralQuery, type AdmiralQueryInbox } from "./admiral-query.js";
@@ -128,7 +128,8 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     executable: deps.agent.resolveExecutablePath,
     ...(deps.processes ? { processes: deps.processes } : {}),
   });
-  const store = createCommodoreStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit });
+  let route: DelegationRoute | undefined;
+  const store = createCommodoreStore({ route: (...args) => route?.(...args), dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit });
   // 승인 채널은 조립이 이미 열었다. 여기서는 타입만 등록하고, 퇴역한 정보 제안 대기분은 조용히 정리한다.
   let proposals: DescriptionProposalBinding | null = null;
   let noteProposal = (_commodoreId: string, _kind: "description-proposal", _outcome: string) => {};
@@ -523,6 +524,10 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       },
       /** 제독의 읽기 전용 질문 — 사령관 본체가 1:1 기록을 남기지 않는 별도 턴에서 답한다. */
       askCommodore: (commodoreId: string, query: AdmiralQuery) => admiralMailbox.ask(commodoreId, query),
+      connectDelegations: (resolve: DelegationRoute) => {
+        route = resolve;
+        return () => { if (route === resolve) route = undefined; };
+      },
       connectQueryInbox: (inbox: AdmiralQueryInbox) => admiralMailbox.connect(inbox),
       cancelAsk: (commodoreId: string, queryId: string) => admiralMailbox.cancel(commodoreId, queryId),
       recallDelegation: (commodoreId: string, delegationId: string, messageSeq?: number) =>

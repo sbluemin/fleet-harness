@@ -48,7 +48,10 @@ import { commodoreStateSchema, commodoreTranscriptEntrySchema, routineInputSchem
  * 으로 쓰인 뒤에야 캐시가 갈리고 마지막에 사건으로 방송된다. 기록은 덧붙이기만 하고, 파일이 자라면 최근 절반만 남긴다.
  */
 
+export type DelegationRoute = (commodoreId: string, objectiveId?: string, origin?: string, turn?: string) => string | undefined;
+
 export interface CommodoreStoreOptions {
+  readonly route?: DelegationRoute;
   /** 사령관 엔티티 디렉터리. UUID를 모르거나 안전하게 읽을 수 없으면 null. */
   readonly dirOf: (commodoreId: string) => string | null;
   readonly commodoreIds?: () => readonly string[];
@@ -74,6 +77,7 @@ export interface CommodoreStoreEventMeta {
 }
 
 export interface CommodoreStore {
+  readonly route: DelegationRoute;
   forget(commodoreId: string): void;
   /** Theater 를 모르거나 폴더를 읽을 수 없으면 null. 없는 파일은 빈 상태다. */
   read(commodoreId: string): CommodoreState | null;
@@ -152,6 +156,7 @@ export interface CommodoreStore {
   askAnswer(commodoreId: string, askId: string, answers: readonly AskAnswerInput[]): { readonly state: CommodoreState; readonly ask: CommodoreAsk; readonly repeated: boolean };
   /** 사령관이 답을 읽었다 — 답한 질문에 읽은 시각을 남긴다. */
   askRead(commodoreId: string, askIds: readonly string[]): CommodoreState;
+  refreshAskRoutes(commodoreId: string): void;
   /** 저장된 상태를 읽을 수 있는 사령관 — 재시작 복원이 읽는다. 폴더를 읽을 수 없는 Theater 는 빠진다. */
   availableCommodores(): readonly string[];
   /** 서버 안 구독 — 감독자가 설명 변경을 깨움 이유로 받는다. 브라우저 방송(`emit`)과 별개다. */
@@ -371,6 +376,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
   };
 
   return {
+    route: options.route ?? ((_id, _objective, origin, turn) => turn ?? origin),
     forget(commodoreId) { states.delete(commodoreId); pendingLegacyIntel.delete(commodoreId); pendingLegacyPlugins.delete(commodoreId); lastSeq.delete(commodoreId); lastMessages.delete(commodoreId); lastResponses.delete(commodoreId); },
     read(commodoreId) {
       try { return load(commodoreId); }
@@ -907,6 +913,20 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const state = commit(commodoreId, { ...current, asks: keptAsks((current.asks ?? []).map((entry) => (entry.id === askId ? answered : entry))) }, "asks");
       append(commodoreId, { kind: "ask-answered", ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}), askId, answers: askAnswerLines(answered) });
       return { state, ask: answered, repeated: false };
+    },
+    refreshAskRoutes(commodoreId) {
+      const state = load(commodoreId);
+      if (!state.asks?.length || !options.route) return;
+      let changed = false;
+      const asks = state.asks.map((ask) => {
+        if (!ask.admiralDelegationId || ask.taskforceId || (ask.settled && (ask.readAt !== undefined || ask.settled.outcome !== "answered"))) return ask;
+        const owner = this.route(commodoreId, ask.objectiveId ?? undefined, ask.admiralDelegationId, ask.admiralDelegationId);
+        if (owner === ask.admiralDelegationId) return ask;
+        changed = true;
+        const { admiralDelegationId: _prior, ...rest } = ask;
+        return owner ? { ...rest, admiralDelegationId: owner } : rest;
+      });
+      if (changed) commit(commodoreId, { ...state, asks }, "asks");
     },
     askRead(commodoreId, askIds) {
       const current = load(commodoreId);
