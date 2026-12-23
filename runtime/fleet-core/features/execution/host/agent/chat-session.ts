@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
-import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, runtimeProvider, runtimeRevision, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs, type SessionInjectionManifest } from "./runtime-port.js";
+import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, resolveChatRuntimeAccount, runtimeProvider, runtimeRevision, runtimeToolName, type CreateChatSdk, type ResolvedChatAccount, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs, type SessionInjectionManifest } from "./runtime-port.js";
+import { hashInstructions, type CliSessionProvider, type CliSessionRole, type OwnedCliSessionArtifact, type PersistedCliSession, type ResumeEvaluation } from "./cli-session-store.js";
 import { capturedMedia, captureReadImage, type ReadImage } from "./read-image.js";
 import { countReplayedTurns, type ChatHistory } from "./chat-history/index.js";
 
@@ -78,6 +79,33 @@ export type AgentChatCoordinatesResult =
   | { readonly ok: true; readonly applied: "now" | "scheduled" | "unchanged" }
   | { readonly ok: false; readonly error: "invalid_effort" | "context_exceeds_window" }
   | { readonly ok: false; readonly error: "coordinates_apply_failed"; readonly cause?: import("@fleet-console/protocol/features/execution/shared/control").ConsoleCoordinatesFailureCause };
+
+export interface ChatCliSessionOpeningContext {
+  readonly mode: "resumed" | "fresh";
+  readonly hadPriorSession: boolean;
+  readonly lastActiveAt?: number;
+  readonly lastBoardUpdatedAt?: number;
+}
+
+export interface ChatCliSessionHook {
+  readonly role: () => CliSessionRole | null;
+  readonly readBoardUpdatedAt?: () => number | undefined;
+  readonly evaluate: (request: {
+    readonly runtime: "claude" | "codex" | "antigravity";
+    readonly provider: CliSessionProvider;
+    readonly accountKey: string;
+    readonly home: string;
+    readonly cwd: string;
+    readonly role: CliSessionRole;
+    readonly targetContextWindow?: number;
+  }) => Promise<ResumeEvaluation>;
+  readonly preflight: (session: PersistedCliSession) => Promise<boolean>;
+  readonly record: (session: PersistedCliSession) => Promise<void>;
+  readonly trackOwned?: (artifact: OwnedCliSessionArtifact) => Promise<void>;
+  readonly clearCurrent: () => Promise<void>;
+  readonly decorateOpeningPrompt?: (context: ChatCliSessionOpeningContext, prompt: string) => string;
+  readonly resumeOpenTimeoutMs?: number;
+}
 
 export interface AgentChatSessionSeed {
   readonly additionalDirectories?: readonly string[];
@@ -196,6 +224,8 @@ export interface AgentChatSessionSeed {
    * 작업 중을 앞세운다.
    */
   readonly reportBackgroundPending: (pending: boolean) => void;
+  /** Optional durable CLI session persistence & resumption hook (enabled for Objective Commander & Member sessions). */
+  readonly cliSession?: ChatCliSessionHook;
   /**
    * 열린 턴 안에서 지금 하는 일의 계열을 세션 스냅샷에 싣는다(몽글 아바타의 활동 연기). 계열이 바뀔 때만, 최소 간격을 두고
    * 부른다. 턴이 닫힐 때는 부르지 않는다 — 축이 턴 종료 보고와 함께 지운다.
@@ -244,6 +274,8 @@ interface PendingAsk {
 const USER_QUESTIONS_OFF = "This session has no way to ask the person directly. Raise what needs deciding through the channel your instructions name, or state it in your reply.";
 
 const JOURNAL_CAP = 2_000;
+/** Timeout for resuming an existing CLI session before falling back to a fresh session. */
+const DEFAULT_RESUME_OPEN_TIMEOUT_MS = 15_000;
 /** 유휴 채팅 런타임 자식을 회수하기까지의 기본 유휴 시간(15분). */
 export const DEFAULT_CHAT_IDLE_TTL_MS = 15 * 60_000;
 
@@ -453,11 +485,24 @@ class AgentChatSession {
    */
   private fleetMcpServers: readonly ServedMcpServer[] | null = null;
   private fleetMcpFlight: Promise<readonly ServedMcpServer[]> | null = null;
-  /**
-   * 지금 자식을 연 런타임 판(공급자·계정). 다음 턴 전에 판이 달라졌으면 그 자식을 접고 새 세션을 연다 —
-   * Fleet은 CLI 대화를 이어 가지 않으므로 계정·공급자 전환은 늘 새 세션이다.
-   */
+  /** 지금 자식을 연 런타임 판(공급자·계정). 다음 턴 전에 판이 달라졌으면 그 자식을 접고 새 세션을 연다. */
   private sessionStamp: RuntimeStamp | null = null;
+  /** Active CLI session resume/persistence state (server-internal only; never enters journal or browser DTOs). */
+  private activeCliAccount: ResolvedChatAccount | null = null;
+  private activeCliRole: CliSessionRole | null = null;
+  private activeInstructionsHash = "";
+  private providerSessionId: string | null = null;
+  private providerStoragePath: string | undefined = undefined;
+  private openedChildMode: "fresh" | "resumed" = "fresh";
+  private priorSessionTurns = 0;
+  private completedTurnsOnChild = 0;
+  private lastTurnEndedAt: number | null = null;
+  /** Board updatedAt frozen when the last turn completed; never re-read during idle eviction or dispose. */
+  private lastTurnBoardUpdatedAt: number | undefined = undefined;
+  private pendingOpeningPreamble: ChatCliSessionOpeningContext | null = null;
+  private resumedTurnObservedOutput = false;
+  private resumeFirstTurnFallback: { readonly session: RuntimeSession; readonly trigger: () => void } | null = null;
+  private readonly fallbackRetiringSessions = new WeakSet<RuntimeSession>();
   /** 마지막으로 알린 자식 cwd. 실행 cwd로 출발하므로 같은 자리는 다시 알리지 않는다. */
   private reportedCwd: string;
   /** 살아 있는 자식이 알린 부산물 폴더(서브에이전트 전사록). 호스트 안에서만 읽는다. */
@@ -818,6 +863,7 @@ class AgentChatSession {
     const session = this.session;
     if (!session) return false;
     this.clearIdleTimer();
+    void this.persistCliSessionSnapshot();
     const reader = this.readerDone;
     this.idleClosingSessions.add(session);
     this.retiredSessions.add(session);
@@ -1574,6 +1620,7 @@ class AgentChatSession {
     const session = this.session;
     this.session = null;
     this.injectionManifest = null;
+    await this.persistCliSessionSnapshot().catch(() => undefined);
     if (session) await session.close().catch(() => undefined);
     if (this.childCloseFlight) await this.childCloseFlight.catch(() => undefined);
     if (this.readerDone) await this.readerDone.catch(() => undefined);
@@ -2123,6 +2170,7 @@ class AgentChatSession {
     );
     if (!context) return;
     this.lastContextTotal = context.total;
+    if (asOf === "end" && this.completedTurnsOnChild > 0) void this.persistCliSessionSnapshot();
     const { memoryFiles, mcpTools, skills, ...summary } = context;
     this.push({
       kind: "context",
@@ -2299,13 +2347,46 @@ class AgentChatSession {
     if (lane !== null) this.seed.reportActivity(false);
   }
 
+  private instructionsHashOf(policy: ClaudeSessionHandle): string {
+    const prompt = policy.sdk?.request?.systemPrompt;
+    if (!prompt || prompt.mode === "preset") return hashInstructions("preset");
+    return hashInstructions(`${prompt.mode}:${prompt.text}`);
+  }
+
+  private async persistCliSessionSnapshot(): Promise<void> {
+    const hook = this.seed.cliSession;
+    if (!hook) return;
+    const sessionId = this.providerSessionId;
+    const account = this.activeCliAccount;
+    const role = this.activeCliRole;
+    if (!sessionId || !account || !role || this.completedTurnsOnChild <= 0 || this.lastTurnEndedAt === null) return;
+    const boardUpdatedAt = this.lastTurnBoardUpdatedAt;
+    await hook.record({
+      runtime: account.runtime,
+      provider: account.provider,
+      accountKey: account.accountKey,
+      home: account.home,
+      cwd: this.seed.cwd,
+      role,
+      sessionId,
+      ...(this.providerStoragePath ? { storagePath: this.providerStoragePath } : {}),
+      model: this.coordinates.model,
+      effort: this.coordinates.launchEffort,
+      instructionsHash: this.activeInstructionsHash,
+      lastActiveAt: this.lastTurnEndedAt,
+      ...(boardUpdatedAt !== undefined ? { lastBoardUpdatedAt: boardUpdatedAt } : {}),
+      ...(this.lastContextTotal !== null ? { lastContextTokens: this.lastContextTotal } : {}),
+      turns: this.priorSessionTurns + this.completedTurnsOnChild,
+    }).catch(() => undefined);
+  }
+
   /**
    * 자식 하나를 열고, 그 스트림을 끝까지 소진하는 리더를 세운다. 세션당 한 번이다.
    *
    * 턴이 아니라 세션이 실행 정책을 소유한다 — 모델·강도·doctrine·도구 좌표·cwd는 자식이 사는
    * 동안 바뀌지 않고, 바뀌어야 한다면 그것은 이 세션을 접고 새로 여는 사건이다.
    */
-  private async ensureSession(): Promise<RuntimeSession> {
+  private async ensureSession(options: { readonly skipResume?: boolean } = {}): Promise<RuntimeSession> {
     this.clearIdleTimer();
     if (this.childCloseFlight) await this.childCloseFlight;
     if (this.disposed) throw new Error("chat session disposed");
@@ -2326,42 +2407,117 @@ class AgentChatSession {
               throw error instanceof Error ? error : new Error("Fleet plugin session unavailable");
             });
           const policy = basePolicy;
-          // 여는 순간의 공급자·계정 판을 먼저 잡는다 — 여는 사이 계정이 바뀌면 다음 턴 전에 이 자식을 새로 연다.
+          const cliHook = this.seed.cliSession;
+          const cliRole = cliHook?.role() ?? null;
+          const instructionsHash = this.instructionsHashOf(policy);
+          let resolvedAccount: ResolvedChatAccount | undefined;
+          let resumeCandidate: PersistedCliSession | null = null;
+          let hadPriorSession = this.hasOpenedChild;
+
+          if (cliHook && cliRole && this.seed.runtimes?.homes) {
+            try {
+              resolvedAccount = await resolveChatRuntimeAccount(this.seed.runtimes, this.coordinates.model);
+            } catch (error) {
+              if (error instanceof RuntimeError && error.code === "authentication-required") throw error;
+              resolvedAccount = undefined;
+            }
+          }
+          // Capture the runtime revision AFTER account resolution so an initial auth probe during
+          // resolve() does not make the just-opened child look stale on its very first dispatch.
           const stamp = this.runtimeStamp(this.coordinates.model);
-          let session: RuntimeSession;
-          try {
-            session = await openChatRuntime({
-              createSdk: this.createSdk,
-              ...(this.seed.compactCeiling === undefined ? {} : { compactCeiling: this.seed.compactCeiling }),
-              ...(this.seed.modelSpeed ? { modelSpeed: this.seed.modelSpeed } : {}),
-              ...(this.seed.resolveExecutablePath ? { resolveExecutablePath: this.seed.resolveExecutablePath } : {}),
-              ...(this.seed.runtimes ? { runtimes: this.seed.runtimes } : {}),
-              onUnavailable: (code) => this.push({ kind: "error", code }),
-            }, {
-              objectiveId: this.objectiveId,
-              model: this.coordinates.model,
-              ...(this.coordinates.effort ? { effort: this.coordinates.effort } : {}),
-              ...(this.coordinates.contextWindow === undefined ? {} : { contextWindow: this.coordinates.contextWindow }),
+
+          if (cliHook && cliRole && resolvedAccount && !options.skipResume) {
+            const evaluation = await cliHook.evaluate({
+              runtime: resolvedAccount.runtime,
+              provider: resolvedAccount.provider,
+              accountKey: resolvedAccount.accountKey,
+              home: resolvedAccount.home,
               cwd: this.seed.cwd,
-              ...(this.seed.sessionName ? { sessionName: this.seed.sessionName } : {}),
-              policy,
-              // 세션이 런타임에 넘기는 정책 결과. 어느 런타임이 돌리든 같은 묶음이다.
-              label: `chat:${this.objectiveId}`,
-              inputs: async (target) => ({
-                // Fleet 도구를 못 붙이는 것은 세션을 죽일 사유가 아니지만 조용히 넘길 사유도 아니다 —
-                // 도구 없이 도는 세션은 게이트웨이 로스터를 읽지 못한 채 위임을 판단한다.
-                servedMcpServers: await this.ensureFleetMcpServers(target).catch(() => {
-                  this.push({ kind: "error", code: "chat_fleet_tools_unavailable" });
-                  return [] as readonly ServedMcpServer[];
-                }),
-                ...(policy.pluginEnv ? { env: policy.pluginEnv } : {}),
-                ...(policy.sdk?.request?.plugins?.length ? { plugins: policy.sdk.request.plugins } : {}),
-                ...(this.seed.additionalDirectories === undefined ? {} : { additionalDirectories: this.seed.additionalDirectories }),
+              role: cliRole,
+              targetContextWindow: modelCapacity(this.coordinates),
+            }).catch(() => ({ eligible: false as const, reason: "none" as const }));
+            if (evaluation.eligible) {
+              hadPriorSession = true;
+              const intact = await cliHook.preflight(evaluation.session).catch(() => false);
+              if (intact) {
+                resumeCandidate = evaluation.session;
+              } else {
+                await cliHook.clearCurrent().catch(() => undefined);
+              }
+            } else {
+              if (evaluation.reason !== "none") {
+                hadPriorSession = true;
+                // A→B switch or limit expiry immediately retires A as the resumable current session
+                // so a later B→A return opens fresh instead of resurrecting stale A context.
+                await cliHook.clearCurrent().catch(() => undefined);
+              }
+            }
+          } else if (cliHook && options.skipResume) {
+            hadPriorSession = true;
+            await cliHook.clearCurrent().catch(() => undefined);
+          }
+
+          const persistSession = Boolean(cliHook && cliRole);
+          const buildOpenRequest = (resume: PersistedCliSession | null, signal: AbortSignal) => ({
+            objectiveId: this.objectiveId,
+            model: this.coordinates.model,
+            ...(this.coordinates.effort ? { effort: this.coordinates.effort } : {}),
+            ...(this.coordinates.contextWindow === undefined ? {} : { contextWindow: this.coordinates.contextWindow }),
+            cwd: this.seed.cwd,
+            ...(this.seed.sessionName ? { sessionName: this.seed.sessionName } : {}),
+            policy,
+            // 세션이 런타임에 넘기는 정책 결과. 어느 런타임이 돌리든 같은 묶음이다.
+            label: `chat:${this.objectiveId}`,
+            inputs: async (target: RuntimeInputsTarget) => ({
+              // Fleet 도구를 못 붙이는 것은 세션을 죽일 사유가 아니지만 조용히 넘길 사유도 아니다 —
+              // 도구 없이 도는 세션은 게이트웨이 로스터를 읽지 못한 채 위임을 판단한다.
+              servedMcpServers: await this.ensureFleetMcpServers(target).catch(() => {
+                this.push({ kind: "error", code: "chat_fleet_tools_unavailable" });
+                return [] as readonly ServedMcpServer[];
               }),
-              onInjectionManifest: (manifest) => { this.injectionManifest = manifest; },
-              disallowedTools: this.seed.resolveAdditionalDisallowedTools?.() ?? [],
-              signal: this.lifetime.signal,
-            });
+              ...(policy.pluginEnv ? { env: policy.pluginEnv } : {}),
+              ...(policy.sdk?.request?.plugins?.length ? { plugins: policy.sdk.request.plugins } : {}),
+              ...(this.seed.additionalDirectories === undefined ? {} : { additionalDirectories: this.seed.additionalDirectories }),
+            }),
+            onInjectionManifest: (manifest: SessionInjectionManifest) => { this.injectionManifest = manifest; },
+            disallowedTools: this.seed.resolveAdditionalDisallowedTools?.() ?? [],
+            ...(persistSession ? { persistSession: true } : {}),
+            ...(resume ? { resumeSessionId: resume.sessionId } : {}),
+            ...(resume && resume.instructionsHash !== instructionsHash ? { systemPromptSnapshot: false } : {}),
+            ...(resolvedAccount ? { resolvedAccount } : {}),
+            signal,
+          });
+          const host = {
+            createSdk: this.createSdk,
+            ...(this.seed.compactCeiling === undefined ? {} : { compactCeiling: this.seed.compactCeiling }),
+            ...(this.seed.modelSpeed ? { modelSpeed: this.seed.modelSpeed } : {}),
+            ...(this.seed.resolveExecutablePath ? { resolveExecutablePath: this.seed.resolveExecutablePath } : {}),
+            ...(this.seed.runtimes ? { runtimes: this.seed.runtimes } : {}),
+            onUnavailable: (code: "chat_cli_unavailable") => this.push({ kind: "error", code }),
+          };
+
+          let session: RuntimeSession;
+          let resumed = false;
+          try {
+            if (resumeCandidate) {
+              const resumeTimeoutMs = cliHook?.resumeOpenTimeoutMs ?? DEFAULT_RESUME_OPEN_TIMEOUT_MS;
+              const resumeSignal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(resumeTimeoutMs)]);
+              try {
+                session = await openChatRuntime(host, buildOpenRequest(resumeCandidate, resumeSignal));
+                resumed = true;
+              } catch (resumeError) {
+                const unrecoverable = this.disposed
+                  || this.lifetime.signal.aborted
+                  || (resumeError instanceof Error && resumeError.message === "chat_cli_unavailable")
+                  || (resumeError instanceof RuntimeError && resumeError.code === "authentication-required");
+                if (unrecoverable) throw resumeError;
+                await cliHook?.clearCurrent().catch(() => undefined);
+                session = await openChatRuntime(host, buildOpenRequest(null, this.lifetime.signal));
+                resumed = false;
+              }
+            } else {
+              session = await openChatRuntime(host, buildOpenRequest(null, this.lifetime.signal));
+            }
           } catch (error) {
             // 트리는 그대로 둔다 — 이 세션의 것이고, 다음 시도가 같은 자리를 다시 쓴다.
             this.claudeSession = null;
@@ -2371,12 +2527,37 @@ class AgentChatSession {
             await session.close().catch(() => undefined);
             throw new Error("chat session disposed");
           }
+          // Whenever a fresh child takes over, clear any older persisted current session immediately so
+          // that if this new child starts work and dies mid-turn, the obsolete session can never resurrect.
+          if (!resumed && cliHook) {
+            await cliHook.clearCurrent().catch(() => undefined);
+          }
           if (this.hasOpenedChild) this.childGeneration = randomUUID();
           this.hasOpenedChild = true;
           this.session = session;
           this.sessionStamp = stamp;
-          // 새 CLI 세션의 경계를 대화 기록에 남긴다 — 이전 대화는 이어지지 않는다.
-          this.seed.history?.boundary({ at: Date.now(), reason: this.nextOpenReason ?? "open", model: this.coordinates.model });
+          this.activeCliAccount = resolvedAccount ?? null;
+          this.activeCliRole = cliRole;
+          this.activeInstructionsHash = instructionsHash;
+          this.openedChildMode = resumed ? "resumed" : "fresh";
+          this.providerSessionId = resumed && resumeCandidate ? resumeCandidate.sessionId : null;
+          this.providerStoragePath = resumed && resumeCandidate ? resumeCandidate.storagePath : undefined;
+          this.priorSessionTurns = resumed && resumeCandidate ? resumeCandidate.turns : 0;
+          this.completedTurnsOnChild = 0;
+          this.lastTurnEndedAt = null;
+          this.lastTurnBoardUpdatedAt = undefined;
+          this.resumedTurnObservedOutput = false;
+          this.pendingOpeningPreamble = {
+            mode: this.openedChildMode,
+            hadPriorSession,
+            ...(resumeCandidate ? { lastActiveAt: resumeCandidate.lastActiveAt } : {}),
+            ...(resumeCandidate?.lastBoardUpdatedAt !== undefined ? { lastBoardUpdatedAt: resumeCandidate.lastBoardUpdatedAt } : {}),
+          };
+          this.seed.history?.boundary({
+            at: Date.now(),
+            reason: resumed ? "resume" : (this.nextOpenReason ?? "open"),
+            model: this.coordinates.model,
+          });
           this.nextOpenReason = null;
           this.pendingText = "";
           this.readerDone = this.readSession(session);
@@ -2582,15 +2763,42 @@ class AgentChatSession {
     /** 이 연결의 도구 호출 이름(서브에이전트 것 포함) — 입력이 뒤늦게 오는 호출의 이름을 잇는다. */
     const callNames = new Map<string, string>();
     const mapOptions = (): ChatEventMapOptions => ({ cwd: this.seed.cwd, toolNames: this.toolNames, toolTitles: this.toolTitles });
+    const tryFallbackResume = (): boolean => {
+      const fb = this.resumeFirstTurnFallback;
+      if (!fb || fb.session !== session || this.resumedTurnObservedOutput) return false;
+      this.resumeFirstTurnFallback = null;
+      this.fallbackRetiringSessions.add(session);
+      fb.trigger();
+      return true;
+    };
     try {
       for await (const event of session.events) {
         if (this.disposed || this.idleClosingSessions.has(session)) break;
         if (event.kind === "session-ended") {
+          if (tryFallbackResume()) break;
           if (event.failure && !this.disposed && !this.idleClosingSessions.has(session)) this.push({ kind: "error", code: "chat_session_lost" });
           break;
         }
         let recipients: ReadonlyMap<string, string> = new Map();
         switch (event.kind) {
+          case "provider-session":
+            if (this.session === session) {
+              this.providerSessionId = event.sessionId;
+              if (event.storagePath) this.providerStoragePath = event.storagePath;
+              if (this.activeCliAccount) {
+                void this.seed.cliSession?.trackOwned?.({
+                  runtime: this.activeCliAccount.runtime,
+                  home: this.activeCliAccount.home,
+                  cwd: this.seed.cwd,
+                  sessionId: event.sessionId,
+                  ...(event.storagePath ? { storagePath: event.storagePath } : {}),
+                }).catch(() => undefined);
+              }
+            }
+            continue;
+          case "model-request":
+            this.resumedTurnObservedOutput = true;
+            break;
           case "input-started": case "input-cancelled":
             if (!this.hostedDispatches.has(event.inputId)) break;
             // 끼워 넣은 말보다 먼저 나온 글은 그 말 앞에 남는다.
@@ -2598,9 +2806,11 @@ class AgentChatSession {
             this.trackHandover(event.inputId, event.kind === "input-started" ? "started" : "cancelled");
             continue;
           case "text":
+            this.resumedTurnObservedOutput = true;
             if (!event.complete && !completeText && !event.parentToolCallId) this.pendingText = (this.pendingText + event.text).slice(-MAX_PENDING_TEXT);
             break;
           case "tool-start": case "tool-update": {
+            this.resumedTurnObservedOutput = true;
             const callId = event.kind === "tool-start" ? event.call.id : event.callId;
             if (event.kind === "tool-start") callNames.set(callId, runtimeToolName(event.call.tool));
             const parent = event.kind === "tool-start" ? event.call.parentToolCallId : event.parentToolCallId;
@@ -2622,6 +2832,13 @@ class AgentChatSession {
             if (this.disposed) return;
             break;
           case "turn-ended":
+            if (event.result.status === "failed"
+              && event.result.failure.code !== "authentication-required"
+              && event.result.failure.code !== "rate-limited"
+              && tryFallbackResume()) {
+              break;
+            }
+            if (event.result.status === "success") this.resumedTurnObservedOutput = true;
             // 자식이 사라진 턴은 세션의 끝이 정산한다(`retireSession`).
             if (event.result.status === "failed" && event.result.failure.code === "disconnected") continue;
             this.flushPendingText();
@@ -2667,6 +2884,7 @@ class AgentChatSession {
           default:
             break;
         }
+        if (this.fallbackRetiringSessions.has(session)) break;
         const options = mapOptions();
         for (const mapped of chatEventsFromRuntimeEvent(event, options)) {
           if (mapped.kind === "job-progress" && event.kind === "task") {
@@ -2679,12 +2897,12 @@ class AgentChatSession {
       }
     } catch {
       // 자식이 끊겼다. 다음 디스패치가 새 자식을 세우고 마지막 좌표로 이어붙인다.
-      if (!this.disposed && !this.idleClosingSessions.has(session)) this.push({ kind: "error", code: "chat_session_lost" });
+      if (!tryFallbackResume() && !this.disposed && !this.idleClosingSessions.has(session)) this.push({ kind: "error", code: "chat_session_lost" });
     } finally {
       this.pendingText = "";
       for (const controller of this.permissionAborts.values()) controller.abort();
       this.permissionAborts.clear();
-      this.retireSession(session);
+      if (!this.fallbackRetiringSessions.has(session)) this.retireSession(session);
     }
   }
 
@@ -2878,6 +3096,13 @@ class AgentChatSession {
    */
   private clearJournal(): void {
     this.childGeneration = randomUUID();
+    this.priorSessionTurns = 0;
+    this.completedTurnsOnChild = 0;
+    this.lastTurnEndedAt = null;
+    this.lastTurnBoardUpdatedAt = undefined;
+    this.providerSessionId = null;
+    this.providerStoragePath = undefined;
+    void this.seed.cliSession?.clearCurrent().catch(() => undefined);
     this.seed.history?.boundary({ at: Date.now(), reason: "clear", model: this.coordinates.model });
     // 살아 있는 잡의 좌표는 대화가 아니다. 통째로 지우면 재접속한 브라우저가 그 잡의 시작을 못 본
     // 채로 남는다 — 리듀서는 좌표만 든 맥박·결말에서 `kind: "other"`·제목=id인 스텁을 세우므로,
@@ -3089,7 +3314,15 @@ class AgentChatSession {
     // 이 답은 30초쯤 뒤에 도착해 카테고리를 정정한다(실측). 세션이 없으면 물어볼 상대도 없다.
     const session = this.session;
     if (session) this.requestContextSnapshot(session, "end");
-    if (reachedChild) this.seed.onTurnSettled?.();
+    if (reachedChild) {
+      if (end.ok !== false && end.stopped !== true) {
+        this.completedTurnsOnChild += 1;
+        this.lastTurnEndedAt = Date.now();
+        this.lastTurnBoardUpdatedAt = this.seed.cliSession?.readBoardUpdatedAt?.();
+        void this.persistCliSessionSnapshot();
+      }
+      this.seed.onTurnSettled?.();
+    }
     this.refreshIdleTimer();
   }
 
@@ -3175,6 +3408,7 @@ class AgentChatSession {
     // 곧바로 되돌아가고, 그러면 `awaitingTurn`이 영영 풀리지 않아 `turnFlight`가 멈춘 채 이
     // 세션의 다음 메시지가 전부 대기열에 갇힌다.
     if (options.keepTurn) return;
+    if (this.turnOpen) void this.seed.cliSession?.clearCurrent().catch(() => undefined);
     this.settlingStoppedTurn = false;
     this.endCommandLane({ ok: false });
     this.closeTurn({ ok: false });
@@ -3277,12 +3511,70 @@ class AgentChatSession {
       }
       if (rotation === "blocked") { this.refuseForStaleAccount(lane); return; }
       const sendTo = target;
+      const opening = lane === null ? this.pendingOpeningPreamble : null;
+      if (opening) this.pendingOpeningPreamble = null;
+      const decorate = (ctx: ChatCliSessionOpeningContext | null): string =>
+        ctx && this.seed.cliSession?.decorateOpeningPrompt ? this.seed.cliSession.decorateOpeningPrompt(ctx, text) : text;
+      const wireText = decorate(opening);
+
+      const fallbackBox: { trigger?: () => void } = {};
+      const fallbackPromise = lane === null && this.openedChildMode === "resumed" && this.completedTurnsOnChild === 0
+        ? new Promise<"retry-fresh">((resolve) => {
+            fallbackBox.trigger = () => resolve("retry-fresh");
+          })
+        : null;
+      if (fallbackBox.trigger) {
+        this.resumeFirstTurnFallback = { session: sendTo, trigger: fallbackBox.trigger };
+      }
+
       if (lane === null) this.requestContextSnapshot(sendTo, "start");
-      await sendTo.send({ id: randomUUID(), content: tagChatOrigin(text, by, presentation.display, presentation.format) });
+      try {
+        await sendTo.send({ id: randomUUID(), content: tagChatOrigin(wireText, by, presentation.display, presentation.format) });
+      } catch (sendError) {
+        if (fallbackPromise && fallbackBox.trigger && !this.resumedTurnObservedOutput && !stopped() && !this.disposed) {
+          this.fallbackRetiringSessions.add(sendTo);
+          fallbackBox.trigger();
+        } else {
+          throw sendError;
+        }
+      }
       // 이제부터 이 턴은 자식의 것이기도 하다 — 중지해도 자식이 결말을 낸다.
-      this.turnReachedChild = true;
-      this.seed.onTurnDelivered?.();
-      await settled;
+      this.turnReachedChild = !this.fallbackRetiringSessions.has(sendTo);
+      if (this.turnReachedChild) this.seed.onTurnDelivered?.();
+
+      const outcome = fallbackPromise
+        ? await Promise.race([settled.then(() => "settled" as const), fallbackPromise])
+        : (await settled, "settled" as const);
+      if (this.resumeFirstTurnFallback?.session === sendTo) this.resumeFirstTurnFallback = null;
+
+      if (outcome === "retry-fresh" && !stopped() && !this.disposed) {
+        // Resumed child rejected the session before executing any model call or tool.
+        // Fall back losslessly to a fresh child and deliver the same user prompt once.
+        await this.seed.cliSession?.clearCurrent().catch(() => undefined);
+        this.retireSession(sendTo, { keepTurn: true });
+        this.turnReachedChild = false;
+        const freshTarget = await this.ensureSession({ skipResume: true });
+        if (stopped() || this.session !== freshTarget) {
+          this.endCommandLane({ ok: false });
+          this.closeTurn(stopped() ? { stopped: true } : { ok: false });
+          return;
+        }
+        const freshOpening: ChatCliSessionOpeningContext = this.pendingOpeningPreamble ?? {
+          mode: "fresh",
+          hadPriorSession: true,
+          ...(opening?.lastActiveAt !== undefined ? { lastActiveAt: opening.lastActiveAt } : {}),
+          ...(opening?.lastBoardUpdatedAt !== undefined ? { lastBoardUpdatedAt: opening.lastBoardUpdatedAt } : {}),
+        };
+        this.pendingOpeningPreamble = null;
+        const freshWireText = decorate(freshOpening);
+        this.requestContextSnapshot(freshTarget, "start");
+        await freshTarget.send({ id: randomUUID(), content: tagChatOrigin(freshWireText, by, presentation.display, presentation.format) });
+        this.turnReachedChild = true;
+        this.seed.onTurnDelivered?.();
+        await settled;
+        return;
+      }
+
       // 문맥을 바꾼 명령의 결과는 계기에 곧바로 실린다 — 압축이 얼마를 되찾았는지, 초기화 뒤
       // 창이 얼마나 비었는지는 지금 물어야 알 수 있다.
       if (lane !== null && this.session === sendTo) this.requestContextSnapshot(sendTo, "end");
@@ -3391,7 +3683,7 @@ export class AgentChatRegistry {
     return this.generations.get(objectiveId) ?? 0;
   }
 
-  async dispose(objectiveId: string, options?: { readonly ifIdle?: boolean }): Promise<void> {
+  async dispose(objectiveId: string, options?: { readonly ifIdle?: boolean; readonly clearResume?: boolean }): Promise<void> {
     if (options?.ifIdle) {
       const pending = this.disposals.get(objectiveId);
       if (pending) return pending;

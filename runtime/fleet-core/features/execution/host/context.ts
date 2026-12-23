@@ -68,6 +68,24 @@ export interface ConsoleRuntimeContext {
    * 호스트가 Objectives의 공개 보드로 신원을 판별하며 구성원·사령관 본인 세션은 제외한다.
    */
   readonly isCommanderSession?: (sessionId: string) => boolean;
+  /**
+   * 목표 지휘관·구성원의 CLI 세션 재개 메타데이터(역할·보드 갱신 시각·첫 턴 델타/새 세션 안내) 조회.
+   * 사령관 세션 등 비목표 세션은 null을 반환해 기존 정책을 유지한다.
+   */
+  readonly objectiveCliSession?: {
+    readonly role: (sessionId: string) => "commander" | "swarm-commander" | "member" | null;
+    readonly boardUpdatedAt: (sessionId: string) => number | undefined;
+    readonly decorateOpeningPrompt: (
+      sessionId: string,
+      opening: {
+        readonly mode: "resumed" | "fresh";
+        readonly hadPriorSession: boolean;
+        readonly lastActiveAt?: number;
+        readonly lastBoardUpdatedAt?: number;
+      },
+      prompt: string,
+    ) => string;
+  };
   registerRouter(path: string, handler: RouteHandler, catalog?: ApiCatalogEntry | readonly ApiCatalogEntry[]): void;
   registerWsHandler(path: string, handler: UpgradeHandler, catalog?: ApiCatalogEntry | readonly ApiCatalogEntry[]): void;
 }

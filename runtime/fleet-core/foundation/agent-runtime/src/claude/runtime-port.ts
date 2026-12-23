@@ -155,6 +155,9 @@ function claudeRequest(options: ClaudeRuntimePortOptions, request: RuntimeOpenRe
     ...(request.additionalRoots === undefined ? {} : { additionalDirectories: [...request.additionalRoots] }),
     ...(request.title === undefined ? {} : { sessionName: request.title }),
     ...(systemPrompt === undefined ? {} : { systemPrompt }),
+    ...(request.persistSession === true ? { persistSession: true } : {}),
+    ...(request.resumeSessionId ? { resume: request.resumeSessionId } : {}),
+    ...(request.systemPromptSnapshot === undefined ? {} : { systemPromptSnapshot: request.systemPromptSnapshot }),
     ...(served.length > 0 ? { servedMcpServers: served } : {}),
     ...(Object.keys(external).length > 0 ? { externalMcpServers: external } : {}),
   };
@@ -187,9 +190,8 @@ export function createClaudeRuntimePort(options: ClaudeRuntimePortOptions): Runt
 
 // ── session: one live child ────────────────────────────────────────────────────
 
-/** Claude CLI 2.1.322 project key, including its long-path suffix. This is a hint for live job
- * details, not a transcript lookup: never scan other homes or restore a provider session. */
-function projectKey(cwd: string): string {
+/** Claude CLI 2.1.322 project key, including its long-path suffix. Shared by artifact lookup, resume preflight, and purge cleanup. */
+export function claudeProjectKey(cwd: string): string {
   const encoded = cwd.replace(/[^a-zA-Z0-9]/g, "-");
   if (encoded.length <= 200) return encoded;
   let hash = 0;
@@ -392,9 +394,13 @@ async function openSession(
     switch (message.subtype) {
       case "init": {
         const id = message.session_id;
-        if (!withParent.parentToolCallId && typeof id === "string" && UUID.test(id)
-          && path.isAbsolute(configDir) && path.isAbsolute(request.cwd)) {
-          emit({ kind: "artifacts", dir: path.join(configDir, "projects", projectKey(request.cwd), id) });
+        if (!withParent.parentToolCallId && typeof id === "string" && UUID.test(id)) {
+          if (request.persistSession === true || request.resumeSessionId) {
+            emit({ kind: "provider-session", sessionId: id });
+          }
+          if (path.isAbsolute(configDir) && path.isAbsolute(request.cwd)) {
+            emit({ kind: "artifacts", dir: path.join(configDir, "projects", claudeProjectKey(request.cwd), id) });
+          }
         }
         const names = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : undefined;
         const tools = names(message.tools);
@@ -575,7 +581,9 @@ function resultOf(message: ClaudeMessage, apiError: string | undefined, costUsd:
   const extras = { ...durationMs, ...(usage ? { usage } : {}) };
   const result = message.result;
   if (message.is_error !== true) return { ...extras, status: "success", ...(typeof result === "string" ? { answer: result } : {}) };
-  const reason = typeof message.error === "string" ? message.error : apiError ?? (typeof message.subtype === "string" ? message.subtype : "unknown");
+  const startupReason = typeof message.startup_failure_reason === "string" && message.startup_failure_reason.length > 0
+    ? message.startup_failure_reason : undefined;
+  const reason = startupReason ?? (typeof message.error === "string" ? message.error : apiError ?? (typeof message.subtype === "string" ? message.subtype : "unknown"));
   const details = typeof message.error_details === "string" ? message.error_details
     : Array.isArray(message.errors) ? message.errors.filter((value): value is string => typeof value === "string").join("\n") : undefined;
   const lastMessage = typeof message.last_assistant_message === "string" ? message.last_assistant_message : typeof result === "string" ? result : undefined;

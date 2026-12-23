@@ -73,3 +73,62 @@ it("launches agy in Turbo and streams the tool and answer without a Fleet permis
     await session.close();
   }
 });
+
+it("resumes an agy ACP session via session/resume, reapplies model/effort, and emits provider-session", async () => {
+  const resumeAgy = String.raw`
+const readline = require("node:readline");
+const write = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
+let currentModel = "gemini-4-neon";
+let currentEffort = "high";
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const { method, id, params } = JSON.parse(line);
+  if (method === "initialize") {
+    write({ id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } } });
+  }
+  if (method === "session/resume") {
+    write({ id, result: { sessionId: params.sessionId, configOptions: [
+      { id: "model", currentValue: currentModel },
+      { id: "thought_level", currentValue: currentEffort },
+    ] } });
+  }
+  if (method === "session/set_config_option") {
+    if (params.configId === "model") currentModel = params.value;
+    if (params.configId === "thought_level") currentEffort = params.value;
+    write({ id, result: { configOptions: [
+      { id: "model", currentValue: currentModel },
+      { id: "thought_level", currentValue: currentEffort },
+    ] } });
+  }
+  if (method === "session/prompt") {
+    write({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: currentModel + ":" + currentEffort } } } });
+    write({ id, result: { stopReason: "end_turn" } });
+  }
+  if (method === "session/close") write({ id, result: {} });
+});
+`;
+  const runtime = createAntigravityRuntime({
+    geminiDir: process.cwd(),
+    executable: { command: "fixture-agy", prefixArgs: [] },
+    spawnProcess: ({ cwd, env }) => spawn(process.execPath, ["-e", resumeAgy], { cwd, env, stdio: ["pipe", "pipe", "pipe"] }),
+  });
+  const session = await runtime.open({
+    model: "gemini-helium",
+    effort: "medium",
+    cwd: process.cwd(),
+    persistSession: true,
+    resumeSessionId: "11111111-1111-4111-8111-111111111111",
+    instructions: { mode: "append", text: "Current instructions" },
+  });
+  try {
+    await session.send({ id: "turn", content: "check" });
+    const events: RuntimeEvent[] = [];
+    for await (const event of session.events) {
+      events.push(event);
+      if (event.kind === "turn-ended") break;
+    }
+    expect(events[0]).toMatchObject({ kind: "provider-session", sessionId: "11111111-1111-4111-8111-111111111111" });
+    expect(events.at(-1)).toMatchObject({ kind: "turn-ended", result: { status: "success", answer: "gemini-helium:medium" } });
+  } finally {
+    await session.close();
+  }
+});

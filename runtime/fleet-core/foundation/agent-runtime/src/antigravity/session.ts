@@ -120,12 +120,24 @@ export class AgySession implements RuntimeSession {
       ...(request.instructions ? { systemPrompt: { append: request.instructions.text } } : {}),
       ...(eagerMcpServers?.length ? { eagerMcpServers } : {}),
     };
-    const opened = await this.wire.call("session/new", {
-      cwd: request.cwd,
-      ...(request.additionalRoots?.length ? { additionalDirectories: [...request.additionalRoots] } : {}),
-      mcpServers: (request.mcp ?? []).map(wireMcp),
-      ...(Object.keys(antigravity).length ? { _meta: { antigravity } } : {}),
-    });
+    const resuming = typeof request.resumeSessionId === "string" && request.resumeSessionId.length > 0;
+    if (resuming && !("resume" in sessionCaps)) {
+      throw unsupported("The installed agy does not support ACP session/resume.");
+    }
+    const opened = resuming
+      ? await this.wire.call("session/resume", {
+          sessionId: request.resumeSessionId,
+          cwd: request.cwd,
+          ...(request.additionalRoots?.length ? { additionalDirectories: [...request.additionalRoots] } : {}),
+          mcpServers: (request.mcp ?? []).map(wireMcp),
+          ...(Object.keys(antigravity).length ? { _meta: { antigravity } } : {}),
+        })
+      : await this.wire.call("session/new", {
+          cwd: request.cwd,
+          ...(request.additionalRoots?.length ? { additionalDirectories: [...request.additionalRoots] } : {}),
+          mcpServers: (request.mcp ?? []).map(wireMcp),
+          ...(Object.keys(antigravity).length ? { _meta: { antigravity } } : {}),
+        });
     const coordinate = text(opened.sessionId);
     if (!coordinate) throw disconnected();
     this.coordinate = coordinate;
@@ -139,6 +151,9 @@ export class AgySession implements RuntimeSession {
     this.opening = false;
     for (const params of buffered) if (params.sessionId === coordinate) this.onUpdate(object(params.update), true);
     await this.applySelection(request);
+    if (request.persistSession === true || resuming) {
+      this.emit({ kind: "provider-session", sessionId: coordinate });
+    }
   }
 
   // ── events ──────────────────────────────────────────────────────────────

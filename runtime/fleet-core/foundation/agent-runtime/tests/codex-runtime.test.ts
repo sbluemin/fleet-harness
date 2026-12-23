@@ -30,7 +30,11 @@ function fixture(account: string, options: {
       case "model/list": reply({ data: [{ id: "selected", model: "native", supportedReasoningEfforts: [{ reasoningEffort: "max" }], serviceTiers: [{ id: "priority" }] }] }); break;
       case "skills/extraRoots/set": reply({}); break;
       case "skills/list": reply({ data: [] }); break;
-      case "thread/start": reply({ thread: { id: "thread", ephemeral: !options.persistent }, model: params.model, serviceTier: params.serviceTier,
+      case "thread/start": reply({ thread: { id: "thread", ephemeral: !options.persistent && params.ephemeral !== false, ...(params.ephemeral === false ? { path: path.join(home, "sessions", "2026", "12", "24", "rollout-thread.jsonl") } : {}) }, model: params.model, serviceTier: params.serviceTier,
+        runtimeWorkspaceRoots: options.ignoreRoots ? [params.cwd] : params.runtimeWorkspaceRoots,
+        approvalPolicy: params.approvalPolicy, approvalsReviewer: "user", reasoningEffort: params.config.model_reasoning_effort,
+        sandbox: params.sandbox === "danger-full-access" && !options.sandboxed ? { type: "dangerFullAccess" } : { type: "readOnly", networkAccess: false } }); break;
+      case "thread/resume": reply({ thread: { id: params.threadId, ephemeral: false, path: path.join(home, "sessions", "2026", "12", "24", "rollout-thread.jsonl") }, model: params.model, serviceTier: params.serviceTier,
         runtimeWorkspaceRoots: options.ignoreRoots ? [params.cwd] : params.runtimeWorkspaceRoots,
         approvalPolicy: params.approvalPolicy, approvalsReviewer: "user", reasoningEffort: params.config.model_reasoning_effort,
         sandbox: params.sandbox === "danger-full-access" && !options.sandboxed ? { type: "dangerFullAccess" } : { type: "readOnly", networkAccess: false } }); break;
@@ -48,8 +52,10 @@ function fixture(account: string, options: {
     resolveModel: (selection) => ({ ...selection, serviceTier: "priority" }),
     spawnProcess(request) { spawn = request; return child as unknown as ChildProcess; },
   });
-  const open = (extra: { readonly skillRoots?: readonly string[] } = {}) => runtime.open({ model: "selected", effort: "max", cwd: process.cwd(),
+  const open = (extra: { readonly skillRoots?: readonly string[]; readonly persistSession?: boolean; readonly resumeSessionId?: string } = {}) => runtime.open({ model: "selected", effort: "max", cwd: process.cwd(),
     ...(extra.skillRoots ? { skillRoots: extra.skillRoots } : {}),
+    ...(extra.persistSession ? { persistSession: true } : {}),
+    ...(extra.resumeSessionId ? { resumeSessionId: extra.resumeSessionId } : {}),
     mcp: [{ name: "internal", transport: "http", url: "http://127.0.0.1:1", headers: { Authorization: `Bearer ${account}` } }],
     ...(options.additionalRoots ? { additionalRoots: options.additionalRoots } : {}),
   });
@@ -187,4 +193,33 @@ it("sets extra skill roots and reloads skills before thread/start without enabli
   const invalid = fixture("beta");
   await expect(invalid.open({ skillRoots: ["relative/skills"] })).rejects.toMatchObject({ code: "invalid-request" });
   expect(invalid.frames).toEqual([]);
+});
+
+it("persists a Codex thread when requested and resumes it via thread/resume with provider-session identity", async () => {
+  const persisted = fixture("alpha");
+  const s1 = await persisted.open({ persistSession: true });
+  const startParams = persisted.frames.find((frame) => frame.method === "thread/start")?.params;
+  expect(startParams).toMatchObject({ ephemeral: false });
+  const firstEvent = await s1.events[Symbol.asyncIterator]().next();
+  expect(firstEvent.value).toMatchObject({
+    kind: "provider-session",
+    sessionId: "thread",
+    storagePath: path.join(persisted.home, "sessions", "2026", "12", "24", "rollout-thread.jsonl"),
+  });
+  await s1.close();
+
+  const resumed = fixture("alpha");
+  const s2 = await resumed.open({ persistSession: true, resumeSessionId: "019a0000-0000-7000-8000-000000000001" });
+  expect(resumed.frames.some((frame) => frame.method === "thread/start")).toBe(false);
+  expect(resumed.frames.find((frame) => frame.method === "thread/resume")?.params).toMatchObject({
+    threadId: "019a0000-0000-7000-8000-000000000001",
+    approvalPolicy: "never",
+    config: { mcp_servers: { internal: { http_headers: { Authorization: "Bearer alpha" } } } },
+  });
+  const resumedEvent = await s2.events[Symbol.asyncIterator]().next();
+  expect(resumedEvent.value).toMatchObject({
+    kind: "provider-session",
+    sessionId: "019a0000-0000-7000-8000-000000000001",
+  });
+  await s2.close();
 });

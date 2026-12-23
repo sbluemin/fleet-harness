@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { isolatedAgentEnv, RuntimeError } from "@fleet-console/agent-runtime";
@@ -368,14 +368,26 @@ export function createRuntimeHomes(deps: HomeDeps) {
       const homes = (await list("codex")).rows.map((row) => ({ provider: "codex" as const, home: accountHome("codex", row) }));
       return [...homes, { provider: "antigravity" as const, home: agyHome() }];
     },
-    async resolve(provider: Provider): Promise<{ home: string; accountId?: string; apiKey?: string }> {
+    async resolve(provider: Provider): Promise<{ home: string; accountId?: string; accountKey: string; apiKey?: string }> {
       signal.throwIfAborted();
       if (provider === "anthropic") {
         const apiKey = await deps.authService.getApiKey(ANTHROPIC_AUTH_PROVIDER_ID);
         if (!apiKey?.trim()) throw new RuntimeError("authentication-required");
-        return { home: root("claude", "api-key"), apiKey };
+        const digest = createHash("sha256").update(apiKey.trim()).digest("hex").slice(0, 16);
+        return { home: root("claude", "api-key"), accountKey: `anthropic:${digest}`, apiKey };
       }
-      if (provider === "antigravity") return { home: await warm(provider, agyHome()) };
+      if (provider === "antigravity") {
+        const home = await warm(provider, agyHome());
+        const peek = antigravity.peek();
+        const state = peek?.status === "signed_in" && peek.email
+          ? peek
+          : await antigravity.auth().catch(() => peek);
+        const email = state?.status === "signed_in" && state.email ? state.email.trim().toLowerCase() : null;
+        // Never use a wildcard fallback key: resume requires both stored and current sessions
+        // to belong to the same verified account. Empty key disables resume and opens fresh.
+        const accountKey = email ? `antigravity:${createHash("sha256").update(email).digest("hex").slice(0, 16)}` : "";
+        return { home, accountKey };
+      }
       const row = selected(await list(provider));
       if (!row || row.needsLogin) throw new RuntimeError("authentication-required");
       const home = accountHome(provider, row);
@@ -387,7 +399,7 @@ export function createRuntimeHomes(deps: HomeDeps) {
       });
       if (!confirmed) throw new RuntimeError("authentication-required");
       if (selected(await list(provider))?.connectionKey !== row.connectionKey) throw new RuntimeError("authentication-required");
-      return { home, accountId: row.id };
+      return { home, accountId: row.id, accountKey: `${provider}:${row.id}:${row.connectionKey}` };
     },
     collectors: {
       listCodexAccounts: () => list("codex"), listClaudeAccounts: () => list("claude"),

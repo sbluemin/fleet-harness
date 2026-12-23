@@ -182,6 +182,8 @@ export type RuntimeEvent = { readonly sequence: number } & (
   | { readonly kind: "cwd"; readonly cwd: string }
   /** Live child artifacts only. Never persist this path or relay it to a client. */
   | { readonly kind: "artifacts"; readonly dir: string }
+  /** Host-only provider session identity for resume/cleanup. Never relay to a client or display journal. */
+  | { readonly kind: "provider-session"; readonly sessionId: string; readonly storagePath?: string }
   | { readonly kind: "commands-changed" }
   | { readonly kind: "task"; readonly taskId: string; readonly runId?: string; readonly parentToolCallId?: string;
       readonly phase: "started" | "updated" | "ended"; readonly description?: string; readonly progress?: string;
@@ -214,6 +216,12 @@ export interface RuntimeOpenRequest extends RuntimeModelSelection {
   readonly title?: string;
   readonly instructions?: RuntimeInstructions;
   readonly mcp?: readonly RuntimeMcpEndpoint[];
+  /** Persist the provider CLI session in the isolated account home so a later child may resume it. Defaults to false. */
+  readonly persistSession?: boolean;
+  /** Attempt to resume this provider session id inside the selected account home instead of starting a fresh one. */
+  readonly resumeSessionId?: string;
+  /** Opt out of provider-side system prompt snapshotting on resume when instructions changed. */
+  readonly systemPromptSnapshot?: boolean;
   /** Stops startup only; closing a returned session is the caller's responsibility. */
   readonly signal?: AbortSignal;
 }

@@ -1651,6 +1651,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     markNextOpenFresh: (objectiveId) => consoleControl.markNextOpenFresh?.(objectiveId),
     isNextOpenFresh: (objectiveId) => consoleControl.isNextOpenFresh?.(objectiveId) ?? false,
     consumeFreshNotice: (objectiveId) => consoleControl.consumeFreshNotice?.(objectiveId) ?? false,
+    get handlesOpeningNotice() { return consoleControl.handlesOpeningNotice; },
     disposeChat: async (objectiveId, options) => { await consoleControl.disposeChat?.(objectiveId, options); },
   });
   async function resolveObjectiveCatalog(): Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }> {
@@ -3792,6 +3793,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         isCommanderSession: (sessionId) => {
           if (!objectives) throw new Error("objectives_unavailable");
           return objectives.isCommanderSession(sessionId);
+        },
+        objectiveCliSession: {
+          role: (sessionId) => objectives?.cliSessionContext.role(sessionId) ?? null,
+          boardUpdatedAt: (sessionId) => objectives?.cliSessionContext.boardUpdatedAt(sessionId),
+          decorateOpeningPrompt: (sessionId, opening, prompt) =>
+            objectives ? objectives.cliSessionContext.decorateOpeningPrompt(sessionId, opening, prompt) : prompt,
         },
         host: { ...consoleFeaturePorts, computerUseMcp, browserMcp, chromeMcp, recordMcp, useRequests, useContext, requestLifetime, lifecycle: { registerCleanup: (cleanup) => { executionCleanupCallbacks.add(cleanup); return () => executionCleanupCallbacks.delete(cleanup); } } },
         dataDir: durablePaths.dir,
