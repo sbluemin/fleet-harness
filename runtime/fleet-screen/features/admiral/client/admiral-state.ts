@@ -375,23 +375,6 @@ function scheduleAutoSettleIfComplete(state: AdmiralStateView | null): void {
   }, 6500);
 }
 
-export function isAdmiralExperimentEnabled(): boolean {
-  return getGlobalSettingsStoreState().state?.experiments.admiral === true;
-}
-
-export function isAdmiralStyleSyncEnabled(): boolean {
-  const experiments = getGlobalSettingsStoreState().state?.experiments;
-  return experiments?.admiral === true || experiments?.theWorld === true;
-}
-
-export function useAdmiralExperimentEnabled(): boolean {
-  return useSyncExternalStore(
-    subscribeGlobalSettings,
-    isAdmiralExperimentEnabled,
-    () => false,
-  );
-}
-
 export function readAdmiralStyle(): AdmiralStyle {
   return snapshot.style;
 }
@@ -890,45 +873,25 @@ function handleAdmiralEvent(raw: unknown): void {
   }
 }
 
+function refreshAdmiral(): void {
+  void loadAdmiralState();
+  void loadAdmiralTranscript();
+  void loadAdmiralStyle();
+}
+
 export function installAdmiralState(nextDeps: AdmiralRuntimeDeps): () => void {
   deps = nextDeps;
   update({ installed: true });
   const offEvents = nextDeps.consoleEvents.subscribe(ADMIRAL_CHANNEL, handleAdmiralEvent);
-  const offReconnect = nextDeps.consoleEvents.onReconnect?.(() => {
-    if (isAdmiralExperimentEnabled()) {
-      void loadAdmiralState();
-      void loadAdmiralTranscript();
-    }
-    if (isAdmiralStyleSyncEnabled()) {
-      void loadAdmiralStyle();
-    }
-  });
+  // 서버 전환 중에는 이전 연결이 아직 정리 중이다. 새 서버의 설정 응답이 온 뒤에만 읽는다.
+  const refreshWhenReady = () => {
+    if (getGlobalSettingsStoreState().state) refreshAdmiral();
+  };
   const offSettings = subscribeGlobalSettings(() => {
-    if (isAdmiralExperimentEnabled()) {
-      if (!snapshot.loaded && !snapshot.loading) {
-        void loadAdmiralState();
-      }
-      if (!snapshot.transcriptLoaded) {
-        void loadAdmiralTranscript();
-      }
-    } else {
-      clearAutoSettle();
-    }
-    if (isAdmiralStyleSyncEnabled()) {
-      if (!snapshot.styleLoaded && !inFlightStyleLoad) {
-        void loadAdmiralStyle();
-      }
-    }
+    if (!snapshot.loaded && !snapshot.loading) refreshWhenReady();
   });
-  if (isAdmiralExperimentEnabled()) {
-    void loadAdmiralState();
-    if (!snapshot.transcriptLoaded) {
-      void loadAdmiralTranscript();
-    }
-  }
-  if (isAdmiralStyleSyncEnabled()) {
-    void loadAdmiralStyle();
-  }
+  const offReconnect = nextDeps.consoleEvents.onReconnect?.(refreshWhenReady);
+  refreshWhenReady();
   return () => {
     offEvents();
     offReconnect?.();
@@ -942,7 +905,7 @@ export function installAdmiralState(nextDeps: AdmiralRuntimeDeps): () => void {
 }
 
 export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralStateView | null> {
-  if (!deps || !isAdmiralExperimentEnabled()) return null;
+  if (!deps) return null;
   const seqBefore = styleMutationSeq;
   const epoch = snapshot.connectionEpoch;
   update({ loading: true, error: null });
@@ -952,6 +915,7 @@ export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralS
       language ? { language } : {},
     );
     if (epoch !== snapshot.connectionEpoch) return null;
+    if (!state?.star || !state.run || !Array.isArray(state.tasks)) throw new Error("invalid_admiral_state");
     const canAdoptStyle = seqBefore === styleMutationSeq && state.style !== undefined && (state.stylePersisted === true || !snapshot.styleLoaded);
     const nextStyle = canAdoptStyle ? sanitizeAdmiralStyle(state.style) : snapshot.style;
     const nextStylePersisted = canAdoptStyle ? (state.stylePersisted ?? snapshot.stylePersisted) : snapshot.stylePersisted;
@@ -975,7 +939,7 @@ export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralS
 }
 
 export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
-  if (!deps || !isAdmiralStyleSyncEnabled()) return null;
+  if (!deps) return null;
   const epoch = snapshot.connectionEpoch;
   if (inFlightStyleLoad && inFlightStyleLoad.epoch === epoch) {
     return inFlightStyleLoad.promise;
@@ -1062,7 +1026,7 @@ export async function updateAdmiralStyle(patch: AdmiralStylePatch): Promise<Admi
     return current;
   }
   applyStyleSnapshot(next, snapshot.stylePersisted, snapshot.styleLoaded);
-  if (!deps || !isAdmiralStyleSyncEnabled()) {
+  if (!deps) {
     return next;
   }
   const seq = ++styleMutationSeq;
@@ -1089,7 +1053,7 @@ export async function updateAdmiralStyle(patch: AdmiralStylePatch): Promise<Admi
 }
 
 export async function loadAdmiralTranscript(limit = 50): Promise<void> {
-  if (!deps || !isAdmiralExperimentEnabled()) return;
+  if (!deps) return;
   const revision = ++transcriptRevision;
   try {
     const page = await postAdmiralJson<AdmiralTranscriptPage>(ADMIRAL_API_PATHS.transcript, { limit });
@@ -1172,7 +1136,7 @@ export async function sendAdmiralMessage(
 ): Promise<boolean> {
   const trimmed = rawText.trim();
   const draft = readAdmiralDraft();
-  if (!trimmed || snapshot.sending || draft.read().sending || !deps || !isAdmiralExperimentEnabled()) return false;
+  if (!trimmed || snapshot.sending || draft.read().sending || !deps) return false;
   const epoch = snapshot.connectionEpoch;
   const wireReferences = toWireCommodoreReferences(options?.references)
     ?.filter((item): item is Exclude<CommodoreMessageReferenceInput, string> => typeof item !== "string");
@@ -1236,7 +1200,7 @@ async function mutateAdmiral<T>(
   path: string,
   body: Record<string, unknown>,
 ): Promise<{ readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: string }> {
-  if (!deps || !isAdmiralExperimentEnabled()) return { ok: false, error: "admiral_disabled" };
+  if (!deps) return { ok: false, error: "admiral_disabled" };
   const epoch = snapshot.connectionEpoch;
   let result: { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: string };
   try { result = { ok: true, data: await postAdmiralJson<T>(path, body) }; }
@@ -1403,7 +1367,7 @@ const STALE_ASK_ERRORS: ReadonlySet<string> = new Set([
 ]);
 
 export async function answerAdmiralAsk(payload: AdmiralAskAnswer): Promise<AdmiralStateView> {
-  if (!deps || !isAdmiralExperimentEnabled()) throw new Error("admiral_disabled");
+  if (!deps) throw new Error("admiral_disabled");
   clearAutoSettle();
   try {
     const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.answerAsk, {
@@ -1429,7 +1393,7 @@ export async function setAdmiralReportLevel(reportLevel: AdmiralReportLevel): Pr
 }
 
 export async function setAdmiralCoordinates(coordinates: AdmiralCoordinates | null): Promise<boolean> {
-  if (!deps || !isAdmiralExperimentEnabled()) return false;
+  if (!deps) return false;
   try {
     const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.coordinates, {
       model: coordinates ? coordinates.model : null,
@@ -1446,7 +1410,7 @@ export async function setAdmiralCoordinates(coordinates: AdmiralCoordinates | nu
 }
 
 export async function stopAdmiralTurn(): Promise<void> {
-  if (!deps || !isAdmiralExperimentEnabled()) return;
+  if (!deps) return;
   try {
     await postAdmiralJson(ADMIRAL_API_PATHS.stop, {});
   } catch (err) {
@@ -1456,7 +1420,7 @@ export async function stopAdmiralTurn(): Promise<void> {
 }
 
 export async function clearAdmiralTranscript(): Promise<void> {
-  if (!deps || !isAdmiralExperimentEnabled()) return;
+  if (!deps) return;
   try {
     await postAdmiralJson(ADMIRAL_API_PATHS.clear, {});
     transcriptRevision += 1;
@@ -1476,7 +1440,7 @@ export async function clearAdmiralTranscript(): Promise<void> {
 export async function fetchAdmiralTaskHistory(
   params: { readonly query: string; readonly offset?: number },
 ): Promise<AdmiralTaskHistoryPage | null> {
-  if (!deps || !isAdmiralExperimentEnabled()) return null;
+  if (!deps) return null;
   const body = {
     query: params.query.trim().slice(0, MAX_ADMIRAL_TASK_HISTORY_QUERY),
     ...(params.offset !== undefined && params.offset > 0 ? { offset: params.offset } : {}),
@@ -1485,7 +1449,7 @@ export async function fetchAdmiralTaskHistory(
 }
 
 export async function acknowledgeAdmiral(): Promise<void> {
-  if (!deps || !isAdmiralExperimentEnabled()) return;
+  if (!deps) return;
   clearAutoSettle();
   try {
     const epoch = snapshot.connectionEpoch;
@@ -1498,7 +1462,7 @@ export async function acknowledgeAdmiral(): Promise<void> {
 }
 
 export async function toggleAdmiralRoutine(routineId: string, enabled: boolean): Promise<void> {
-  if (!deps || !isAdmiralExperimentEnabled()) return;
+  if (!deps) return;
   const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.routineToggle, {
     routineId,
     enabled,
@@ -1507,7 +1471,7 @@ export async function toggleAdmiralRoutine(routineId: string, enabled: boolean):
 }
 
 export async function removeAdmiralRoutine(routineId: string): Promise<void> {
-  if (!deps || !isAdmiralExperimentEnabled()) return;
+  if (!deps) return;
   const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.routineRemove, {
     routineId,
   });
@@ -1655,7 +1619,4 @@ registerConnectionSwitchReset("admiral:state", () => {
     activitySectionCollapsed: snapshot.activitySectionCollapsed,
   };
   emit();
-  if (deps !== null && isAdmiralStyleSyncEnabled()) {
-    void loadAdmiralStyle();
-  }
 });

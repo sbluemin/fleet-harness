@@ -192,7 +192,7 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         label: t("settings.sidebar.hideCommanders"),
         path: `${appearance} › ${sidebarTitle}`,
         directAliases: ["지휘관 숨기기", "사이드바 지휘관 숨기기", "hide commanders", "sidebar commanders"],
-        keywords: ["sidebar commander hide left admiral 사이드바 지휘관 숨김 숨기기 좌측 왼쪽 제독"],
+        keywords: ["sidebar commander hide left 사이드바 지휘관 숨김 숨기기 좌측 왼쪽"],
       }),
       makeItem({
         id: "appearance-avatar-fuzz",
@@ -463,14 +463,6 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     const experimentsLabel = coreLabel("experiments", t("settings.core.experiments.label"));
     const aiCardLabel = t("settings.experiments.aiCard");
     items.push(
-      makeItem({
-        id: "experiments-admiral",
-        sectionId: "experiments",
-        label: t("settings.admiral.title"),
-        path: `${experimentsLabel} › ${aiCardLabel}`,
-        directAliases: ["제독", "Admiral"],
-        keywords: ["personal agent routing activity operations rail 개인 에이전트 라우팅 활동 작전 레일"],
-      }),
       makeItem({
         id: "experiments-the-world",
         sectionId: "experiments",

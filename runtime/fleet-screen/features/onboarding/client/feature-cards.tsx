@@ -117,8 +117,7 @@ export const FEATURE_CARDS: readonly FeatureCard[] = [
   },
   {
     seenKey: ADMIRAL_INTRO_SEEN_KEY,
-    // 이미 제독 실험 기능을 켠 사람에게는 첫 실행에 띄우지 않고 본 기록만 조용히 남긴다.
-    autoShow: (settings) => settings.experiments.admiral !== true,
+    autoShow: () => true,
     Content: AdmiralIntroCard,
     Link: AdmiralIntroLink,
   },

@@ -2,10 +2,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 
 import { ExperimentalBadge, SettingsToggle } from "./preferences-context.js";
 import {
-  takeAdmiralRowHighlight,
   takeDesktopCompanionRowHighlight,
   takeTheWorldRowHighlight,
-  useAdmiralRowHighlight,
   useDesktopCompanionRowHighlight,
   useTheWorldRowHighlight,
 } from "./taskforce-highlight.js";
@@ -154,7 +152,7 @@ function DesktopCompanionRow({
               disabled={saving}
               onClick={onEnableWithTheWorld}
             >
-              {locale === "ko" ? "더 월드·제독과 함께 켜기" : "Turn on with The World and Admiral"}
+              {locale === "ko" ? "더 월드와 함께 켜기" : "Turn on with The World"}
             </button>
           ) : null}
           <SettingsToggle
@@ -237,7 +235,6 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
   const companionExperiments = showsCompanionServer ? experiments : companionServerSettings?.state?.experiments ?? null;
   const companionSaving = showsCompanionServer ? saving : companionServerSettings?.savingFields.has("experiments") === true;
   const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
-  const admiralTarget = useExperimentRowFlash(useAdmiralRowHighlight, takeAdmiralRowHighlight);
   const theWorldTarget = useExperimentRowFlash(useTheWorldRowHighlight, takeTheWorldRowHighlight);
   const [companionTargetActive, setCompanionTargetActive] = useState(false);
   const highlightTheWorld = theWorldTarget || (showsCompanionServer && !experiments.theWorld && companionTargetActive);
@@ -249,26 +246,6 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
         {t("settings.experiments.aiCard")}
         <ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge>
       </h3>
-      <div className={`global-settings-row experiments-row${admiralTarget ? " is-experiment-target" : ""}`} data-admiral-row="" data-settings-item="experiments-admiral" data-testid="experiment-admiral-row">
-        <div className="global-settings-row-text">
-          <p className="global-settings-resp-title">
-            {t("settings.admiral.title")}
-            <SettingsHelp title={t("settings.admiral.title")}><p>{t("settings.admiral.help")}</p></SettingsHelp>
-          </p>
-        </div>
-        <div className="experiments-row-controls">
-          <SettingsToggle
-            checked={experiments.admiral}
-            busy={saving}
-            disabled={saving}
-            ariaLabel={t("settings.admiral.title")}
-            testId="experiment-admiral-toggle"
-            onChange={(next) => {
-              save({ ...experiments, admiral: next });
-            }}
-          />
-        </div>
-      </div>
       <div className={`global-settings-row experiments-row${highlightTheWorld ? " is-experiment-target" : ""}`} data-the-world-row="" data-settings-item="experiments-the-world">
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">

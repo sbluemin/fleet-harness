@@ -108,7 +108,7 @@ export const MAX_ADMIRAL_ROUTINES = MAX_ROUTINES;
 export type AdmiralRoutineSchedule = RoutineSchedule;
 export type AdmiralRoutineInput = RoutineInput;
 export type AdmiralRoutineUpdate = RoutineUpdate;
-export type AdmiralRoutine = CommodoreRoutine;
+export type AdmiralRoutine = CommodoreRoutine & { readonly pausedOnPromotion?: true | undefined };
 export type AdmiralContextDetail = CommodoreContextDetail;
 
 export const ADMIRAL_REPORT_LEVELS = ["attention_only", "outcomes", "milestones", "detailed"] as const;

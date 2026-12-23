@@ -1,7 +1,7 @@
 import { commodoreEn, getT as getCommodoreT, type CommodoreMessageKey } from "../../commodore/client/i18n/index.js";
 
 /**
- * 제독(Admiral) 실험 기능 클라이언트 한/영 메시지 사전.
+ * 제독(Admiral) 클라이언트 한/영 메시지 사전.
  */
 
 export type AdmiralLanguage = "en" | "ko";
@@ -126,6 +126,9 @@ const EN = {
   "admiral.recall.objectivesHeading": "Already-created objectives left open:",
   "admiral.recall.dismissAria": "Dismiss recall summary",
   "admiral.recall.failed": "Could not recall the operation.",
+  "admiral.rail.deliveryPaused": "This request was not sent because Admiral was off. Ask Admiral to send it again.",
+  "admiral.rail.wavePaused": "Admiral was off. Send the next wave when you’re ready.",
+  "admiral.routines.paused": "Admiral was off, so these routines were paused. Turn on only the ones you want to resume.",
   "admiral.rail.delegationCancelled": "Previous wave was cancelled",
   "admiral.composer.send": "Send",
   "admiral.composer.stop": "Stop",
@@ -312,6 +315,9 @@ const KO: Record<AdmiralMessageKey, string> = {
   "admiral.recall.objectivesHeading": "이미 만들어져 열려 있는 목표:",
   "admiral.recall.dismissAria": "거둬들이기 결과 닫기",
   "admiral.recall.failed": "작전을 거둬들이지 못했어요.",
+  "admiral.rail.deliveryPaused": "제독이 꺼져 있어 보내지 못한 위임이에요. 다시 보내려면 제독에게 말해 주세요.",
+  "admiral.rail.wavePaused": "제독이 꺼져 있어 멈춰 두었어요. 준비되면 다음 진을 보내세요.",
+  "admiral.routines.paused": "제독이 꺼져 있어 루틴을 멈춰 두었어요. 재개할 루틴만 다시 켜세요.",
   "admiral.rail.delegationCancelled": "앞 진 위임이 취소됨",
   "admiral.composer.send": "보내기",
   "admiral.composer.stop": "중지",
@@ -410,6 +416,8 @@ function knownAdmiralReason(trimmed: string, language: AdmiralLanguage): string 
     case "chat_cli_signed_out": return ct("commodore.errorCode.agent_signed_out");
     case "chat_cli_unavailable": return ct("commodore.errorCode.agent_cli_unavailable");
     case "commodore_undelivered": return t("admiral.rail.undelivered");
+    case "admiral_delivery_paused": return t("admiral.rail.deliveryPaused");
+    case "admiral_wave_paused": return t("admiral.rail.wavePaused");
     case "delegation_cancelled": return t("admiral.rail.delegationCancelled");
     case "approval_limit": return t("admiral.approval.error.approval_limit");
     case "failed": return t("admiral.status.failed");

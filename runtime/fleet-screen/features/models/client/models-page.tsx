@@ -5,7 +5,6 @@ import { meetsRoleThreshold, MODEL_OPT_IN_EFFORTS, type ModelGuideRole, type Mod
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import { loadSystemPromptSettings, useSystemPromptSettingsStore, type ModelCatalogModel, type ModelCatalogProvider, type ModelProviderId } from "../../settings/client/execution-settings.js";
-import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
 import { Select } from "../../settings/client/select.js";
 import { getT as getCommodoreT, type CommodoreMessageKey } from "../../commodore/client/i18n/index.js";
 import { useCommodoreRoster } from "../../commodore/client/commodore-state.js";
@@ -161,7 +160,6 @@ export function ModelsStage(): ReactNode {
     if (tab !== "runtimes") setRuntimeQuery("");
   }, [tab]);
   const runtimes = useCliRuntimesTabSummary(t);
-  const globalSettings = useGlobalSettingsStore();
   const [provider, setProvider] = useState<ProviderFilter>("all");
   const [status, setStatus] = useState<PoolStatus>("all");
   const [roleFilter, setRoleFilter] = useState<ModelGuideRole | null>(null);
@@ -170,7 +168,7 @@ export function ModelsStage(): ReactNode {
   };
   const thresholds = pool.thresholds;
   const visibleRoles: readonly ModelGuideRole[] =
-    globalSettings.state?.experiments.admiral === true && typeof thresholds?.admiral === "number"
+    typeof thresholds?.admiral === "number"
       ? ADMIRAL_ROLES
       : DEFAULT_ROLES;
   const activeRoleFilter = roleFilter && visibleRoles.includes(roleFilter) ? roleFilter : null;

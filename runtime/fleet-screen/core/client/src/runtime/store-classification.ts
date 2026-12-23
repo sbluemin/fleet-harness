@@ -96,7 +96,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/workspace/client/theater-inbox/store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:theater-inbox" },
 
   // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
-  { path: "core/client/src/runtime/companion-admiral-pairing.ts", category: "device", owner: "skeleton", note: "컴패니언과 제독이 함께 켜진 표시(서버별 키, storage.device)와 켜지 못한 일시적 이유" },
+  { path: "core/client/src/runtime/companion-admiral-pairing.ts", category: "device", owner: "skeleton", note: "컴패니언을 사용한 서버 표시(서버별 키, storage.device)와 켜지 못한 일시적 이유" },
   { path: "core/client/src/runtime/companion-entry-guide.ts", category: "device", owner: "skeleton", note: "데스크톱 컴패니언 최초 진입·복귀 1회 안내 확인 상태(storage.device)" },
   { path: "core/client/src/runtime/screen-runtime.ts", category: "device", owner: "skeleton", note: "mountScreen 소유 호스트 포트(ScreenSlots·ScreenStorage) 정식 접근자" },
   { path: "core/client/src/runtime/server-navigation.ts", category: "device", owner: "skeleton", note: "다중 서버 도착 이동·서버 추가 모달 일시 UI 상태" },

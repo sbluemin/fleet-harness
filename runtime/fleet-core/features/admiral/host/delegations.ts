@@ -628,7 +628,10 @@ export function createDelegationMonitor(deps: {
   const undelivered = (id: string, code: string): AdmiralDelegation | null => {
     const next = store.updateDelegation(id, {
       status: "failed", needsAttention: true, attentionReason: maskAttentionReason(code), summary: maskAttentionReason(code),
-      tracking: { delivery: "failed", outcome: "failed", issue: code, pendingLevel: "attention_only", pending: randomUUID() },
+      tracking: {
+        delivery: "failed", outcome: "failed", issue: code,
+        ...(code === "admiral_delivery_paused" ? {} : { pendingLevel: "attention_only", pending: randomUUID() }),
+      },
     });
     if (next) deps.changed(next);
     return next;

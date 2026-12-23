@@ -308,6 +308,20 @@ describe("unified console events WebSocket and legacy SSE adapters", () => {
     await legacyObjSse.waitFor("objective-use:state");
 
     try {
+      // Installed clients read this boolean on load, save and subsequent settings events.
+      const path = `${fixture.origin}/api/v1/settings/global`;
+      expect(await (await fetch(path)).json()).toMatchObject({ experiments: { admiral: true } });
+      const saved = await fetch(path, {
+        method: "PUT",
+        headers: { Origin: fixture.origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ experiments: { admiral: false, theWorld: true } }),
+      });
+      const experiments = { admiral: true, theWorld: true };
+      expect(saved.status).toBe(200);
+      expect(await saved.json()).toMatchObject({ state: { experiments } });
+      await expect(collector.waitFor("settings:experiments")).resolves.toMatchObject({ experiments });
+      await expect(legacyObjSse.waitFor("settings:experiments")).resolves.toMatchObject({ experiments });
+
       // Settings language update reaches BOTH Events WS and legacy objectives SSE adapter.
       const langRes = await fetch(`${fixture.origin}/api/v1/settings/global`, {
         method: "PUT",

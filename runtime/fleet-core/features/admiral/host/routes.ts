@@ -36,9 +36,6 @@ export interface AdmiralRoute {
 }
 
 export interface AdmiralRoutesDeps extends AdmiralReferencePorts {
-  readonly isEnabled: () => boolean;
-  /** 제독 아바타 스타일 API 활성 여부 (`experiments.admiral || experiments.theWorld`). 생략 시 `isEnabled`를 따른다. */
-  readonly isStyleEnabled?: () => boolean;
   readonly store: AdmiralStore;
   readonly runtime: AdmiralRuntime;
   readonly http: HttpPort;
@@ -125,10 +122,6 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
         deps.http.writeJson(res, 401, { error: "unauthorized" });
         return true;
       }
-      if (!deps.isEnabled()) {
-        deps.http.writeJson(res, 403, { error: "admiral_disabled" });
-        return true;
-      }
       const raw = await deps.http.readJsonBody<unknown>(req);
       const parsed = schema.safeParse(raw ?? {});
       if (!parsed.success) {
@@ -163,7 +156,6 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
   };
 
   const imageQuery = z.object({ messageId: z.uuid(), attachmentId: z.uuid() }).strict();
-  const isStyleEnabled = deps.isStyleEnabled ?? deps.isEnabled;
   const path = ADMIRAL_API_PATHS.attachment;
   const stylePath = ADMIRAL_API_PATHS.style;
   return [
@@ -181,7 +173,6 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
         };
         if (req.method !== "GET" && req.method !== "POST") return reject(405, "method_not_allowed");
         if (!deps.security.isTerminalAuthorized(req)) return reject(401, "unauthorized");
-        if (!isStyleEnabled()) return reject(403, "admiral_disabled");
         if (req.method === "GET") {
           deps.http.writeJson(res, 200, deps.runtime.readStyle());
           return true;
@@ -217,7 +208,6 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
         };
         if (req.method !== "GET") return reject(405, "method_not_allowed");
         if (!deps.security.isTerminalAuthorized(req)) return reject(401, "unauthorized");
-        if (!deps.isEnabled()) return reject(403, "admiral_disabled");
         const query = imageQuery.safeParse(Object.fromEntries(new URL(req.url ?? "/", "http://localhost").searchParams));
         if (!query.success) return reject(400, "invalid_request");
         const image = deps.store.images.read("admiral", query.data.messageId, query.data.attachmentId);
@@ -229,7 +219,7 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
     },
     post(
       ADMIRAL_API_PATHS.state,
-      "Read Admiral experimental state, star 4-state, delegation ledger, activity rail, and Commodore sidebar summaries.",
+      "Read Admiral state, star 4-state, delegation ledger, activity rail, and Commodore sidebar summaries.",
       stateSchema,
       ({ language }) => {
         if (language) deps.runtime.setLanguage(language);
@@ -277,7 +267,6 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       async ({ text, language, references = [], attachmentIds, plan }, req) => {
         if (references.some((ref) => typeof ref !== "string" && ref.kind === "tool" && ref.id === "computer")) {
           if (!await computerReferenceAllowed(deps.composerTools, req)) throw new Error("invalid_context_reference");
-          if (!deps.isEnabled()) throw new Error("admiral_disabled");
         }
         const message = resolveAdmiralMessage(deps, text, references);
         return deps.runtime.sendMessage(message.text, language, message.references, attachmentIds, plan);
@@ -380,7 +369,7 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
     ),
     post(
       ADMIRAL_API_PATHS.advance,
-      "Send the next wave of an operation held by an earlier failure.",
+      "Send the next wave of a paused operation.",
       taskIdSchema,
       ({ taskId }) => deps.runtime.advance(taskId),
     ),

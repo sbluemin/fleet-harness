@@ -58,8 +58,9 @@ import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-
 import { useAvatarClaims } from "../avatars.js";
 import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal.js";
 import { useConversationSubject } from "../conversation/conversation-slots.js";
-import { closeConversationSurface, useConversationSurface } from "../conversation/conversation-surface-store.js";
-import { ADMIRAL_SURFACE_ID, openAdmiralConversation, useAdmiralExperimentEnabled } from "../../../admiral/client/index.js";
+import { useConversationSurface } from "../conversation/conversation-surface-store.js";
+import { openAdmiralConversation } from "../../../admiral/client/index.js";
+import { readAdmiralSnapshot, subscribeAdmiral } from "../../../admiral/client/admiral-state.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
 import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, useObjectivePanelState } from "../../../commodore/client/commodore-objective-panel-store.js";
@@ -578,7 +579,6 @@ export function ObjectiveRecordsSideBar({
       commodore: { id: row.commodoreId, ...(section?.alias ? { alias: section.alias } : {}) },
     };
   };
-  const admiralEnabled = useAdmiralExperimentEnabled();
   const standingMenu: UnifiedStandingMenu = {
     renderHeader: (row, frame) => {
       const taskforce = row.commodoreId.startsWith("taskforce:") ? tfSummaries.find((item) => `taskforce:${item.id}` === row.commodoreId) : null;
@@ -664,20 +664,16 @@ export function ObjectiveRecordsSideBar({
     }
   }, [activeServerStore, commandBoardOpen, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageViewOpen]);
 
-  const prevAdmiralEnabledRef = useRef<boolean | null>(null);
+  // 제독 상태를 실제로 받은 뒤 빈 무대에서만 첫 대화를 연다. 구서버·연결 중인 서버에서는 기다린다.
+  const admiralReady = useSyncExternalStore(subscribeAdmiral, () => readAdmiralSnapshot().loaded);
+  const initialViewChecked = useRef(false);
   useEffect(() => {
-    const prev = prevAdmiralEnabledRef.current;
-    prevAdmiralEnabledRef.current = admiralEnabled;
-    if (admiralEnabled) {
-      if (prev === false || (prev === null && surface === null && activeObjectiveId === null && !commandBoardOpen && !stageViewOpen)) {
-        closeCommandBoard();
-        closeStageView();
-        openAdmiralConversation();
-      }
-    } else if (prev === true) {
-      closeConversationSurface(ADMIRAL_SURFACE_ID);
+    if (!admiralReady || initialViewChecked.current) return;
+    initialViewChecked.current = true;
+    if (!surface && !activeObjectiveId && !commandBoardOpen && !stageViewOpen && !pendingJump) {
+      openAdmiralConversation();
     }
-  }, [activeObjectiveId, admiralEnabled, commandBoardOpen, stageViewOpen, surface]);
+  }, [activeObjectiveId, admiralReady, commandBoardOpen, pendingJump, stageViewOpen, surface]);
 
   const topEntries: ReactNode[] = [];
   const lastTopEntries: ReactNode[] = [];
@@ -695,7 +691,7 @@ export function ObjectiveRecordsSideBar({
     <aside
       className={`objective-records-side-bar${compact ? " is-compact" : ""}`}
       ref={rootRef}
-      data-testid={admiralEnabled ? "admiral-commodore-sidebar" : undefined}
+      data-testid="admiral-commodore-sidebar"
       data-screen-context={screenContext}
       data-active-server-id={activeServerStore?.id}
       data-active-server-label={activeServerLabel ?? undefined}

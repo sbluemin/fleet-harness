@@ -268,7 +268,7 @@ export interface GlobalSettingsState {
   readonly avatarFuzz: number;
   /** 좌측 사이드바 지휘관 3D 아바타 표시 여부. 기본은 켜짐이다. */
   readonly sidebarCommanderAvatar: boolean;
-  /** 좌측 사이드바에서 지휘관 목록 숨김 여부. 제독 실험 설정과 무관하며 기본은 꺼짐이다. */
+  /** 좌측 사이드바에서 지휘관 목록 숨김 여부. 기본은 꺼짐이다. */
   readonly sidebarHideCommanders: boolean;
   /** 데스크톱 사령관 대화의 폭(기본·적응형·760). 기본은 `full`이다. */
   readonly commodoreChatWidth: CommodoreChatWidth;

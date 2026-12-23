@@ -93,7 +93,7 @@ function createHttpHarness() {
   };
 }
 
-describe("experimental Admiral feature contract", () => {
+describe("Admiral feature contract", () => {
   it.each(["attention_only", "outcomes", "milestones", "detailed"] as const)(
     "keeps the ledger live and queues only %s reports across restarts",
     async (reportLevel) => {
@@ -112,7 +112,6 @@ describe("experimental Admiral feature contract", () => {
       const entries: Extract<CommodoreTranscriptEntry, { kind: "tool" | "result" | "wake" | "undelivered" | "requeued" | "error" }>[] = [];
       const start = () => createAdmiralFeature({
         consoleDataDir: dir, events, http: harness.http, security: harness.security,
-        experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
         agentHost: { createSession: async () => { throw new Error("unexpected turn"); } },
         objectives: { listObjectives: () => [objective] },
         commodores: {
@@ -235,12 +234,11 @@ describe("experimental Admiral feature contract", () => {
     },
   );
 
-  it("fails closed when experiments.admiral is false and allows direct commodore/message alongside Admiral when enabled", async () => {
+  it("allows direct commodore/message alongside Admiral", async () => {
     const dir = makeTempDir();
     const events = createEventBus();
     const harness = createHttpHarness();
     let experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: false };
-    const expListeners = new Set<(settings: ConsoleExperimentSettings) => void>();
 
     const commodoreId = "11111111-1111-4111-8111-111111111111";
     const commodoreDir = path.join(dir, "commodore", commodoreId);
@@ -258,7 +256,6 @@ describe("experimental Admiral feature contract", () => {
         host: {
           experiments: {
             read: () => experiments,
-            subscribe: (fn) => { expListeners.add(fn); return () => expListeners.delete(fn); },
           },
           http: harness.http,
           security: harness.security,
@@ -272,10 +269,6 @@ describe("experimental Admiral feature contract", () => {
     const admiral = createAdmiralFeature({
       consoleDataDir: dir,
       events,
-      experiments: {
-        read: () => experiments,
-        subscribe: (fn) => { expListeners.add(fn); return () => expListeners.delete(fn); },
-      },
       http: harness.http,
       security: harness.security,
       commodores: {
@@ -289,19 +282,6 @@ describe("experimental Admiral feature contract", () => {
     });
     const stateRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.state)!;
 
-    // 1. Default off: Admiral routes return 403, direct commodore/message succeeds.
-    harness.setBody({});
-    await stateRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.state });
-    expect(harness.writes.at(-1)).toEqual({ status: 403, body: { error: "admiral_disabled" } });
-
-    harness.setBody({ commodoreId, text: "direct when admiral off" });
-    await commodoreMessageRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: "/api/v1/commodore/message" });
-    expect(harness.writes.at(-1)?.status).toBe(200);
-
-    // 2. Enable Admiral: state route succeeds and direct commodore/message remains open alongside Admiral.
-    experiments = { ...experiments, admiral: true };
-    for (const fn of expListeners) fn(experiments);
-
     harness.setBody({});
     await stateRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.state });
     expect(harness.writes.at(-1)?.status).toBe(200);
@@ -314,7 +294,7 @@ describe("experimental Admiral feature contract", () => {
     await commodoreMessageRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: "/api/v1/commodore/message" });
     expect(harness.writes.at(-1)?.status).toBe(200);
 
-    // 3. Unrelated Commodore protection stays intact: disabling Commodore still rejects direct commodore/message.
+    // Unrelated Commodore protection stays intact: disabling Commodore still rejects direct commodore/message.
     experiments = { ...experiments, commodore: false };
     harness.setBody({ commodoreId, text: "blocked when commodore off" });
     await commodoreMessageRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: "/api/v1/commodore/message" });
@@ -327,7 +307,6 @@ describe("experimental Admiral feature contract", () => {
     const dir = makeTempDir();
     const events = createEventBus();
     const harness = createHttpHarness();
-    const experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
     const commodoreId = "22222222-2222-4222-8222-222222222222";
     const dispatchedMessages: { readonly commodoreId: string; readonly text: string; readonly seq: number }[] = [];
     let commodoreSeq = 10;
@@ -471,7 +450,6 @@ describe("experimental Admiral feature contract", () => {
     const admiral = createAdmiralFeature({
       consoleDataDir: dir,
       events,
-      experiments: { read: () => experiments },
       http: harness.http,
       security: harness.security,
       commodores: commodoresPort,
@@ -544,7 +522,6 @@ describe("experimental Admiral feature contract", () => {
     const restarted = createAdmiralFeature({
       consoleDataDir: dir,
       events: createEventBus(),
-      experiments: { read: () => experiments },
       http: harness.http,
       security: harness.security,
       commodores: commodoresPort,
@@ -569,7 +546,6 @@ describe("experimental Admiral feature contract", () => {
     const history: Extract<CommodoreTranscriptEntry, { kind: "text" | "result" }>[] = [];
     const questions = [{ id: "q", text: "Pick?", options: [{ id: "a", label: "A" }] }];
     let asks: { id: string; admiralDelegationId?: string; reason: string; questions: typeof questions }[] = [];
-    let enabled = true;
     let tools: readonly ConsoleMcpTool[] = [];
     const prompts: string[] = [];
     const answered: string[] = [];
@@ -603,7 +579,6 @@ describe("experimental Admiral feature contract", () => {
     }));
     const start = () => createAdmiralFeature({
       consoleDataDir: dir, events, agentHost, http: harness.http, security: harness.security,
-      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: enabled }) },
       objectives: { listObjectives: () => objectives },
       commodores: {
         listCommodores: () => [{ commodoreId, label: "Alpha", phase: "idle", acceptsMessage: true, openAsks: asks, theaters: [] }],
@@ -701,14 +676,12 @@ describe("experimental Admiral feature contract", () => {
     host.runtime.answerAsk({ delegationId: b, askId: "urgent", answers: [{ questionId: "q", selectedOptionIds: ["a"], text: "" }] });
     release!();
     await host.runtime.waitForIdle();
-    enabled = false;
-    await host.runtime.syncEnabled(false);
+    await host.dispose();
     update(1);
     complete(b, 7, "B is done");
     await vi.advanceTimersByTimeAsync(5000);
     expect(prompts).toHaveLength(3);
-    enabled = true;
-    await host.runtime.syncEnabled(true);
+    host = start();
     expect(host.store.getDelegation(a)).toMatchObject({ status: "completed", summary: "Linked proof" });
     expect(host.store.getDelegation(b)?.latestReply).toBe("B is done");
     await host.dispose();
@@ -898,7 +871,6 @@ describe("experimental Admiral feature contract", () => {
     let release: (() => void) | undefined;
     const host = createAdmiralFeature({
       consoleDataDir: makeTempDir(), events: createEventBus(), http: harness.http, security: harness.security,
-      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
       objectives: { listObjectives: () => [] },
       commodores: {
         listCommodores: () => [], readCommodore: () => null,
@@ -996,7 +968,6 @@ describe("experimental Admiral feature contract", () => {
     const admiral = createAdmiralFeature({
       consoleDataDir: dir, events: createEventBus(), http: harness.http, security: harness.security,
       attachments: uploads.forPlugin("admiral"),
-      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
       commodores: {
         globalPlugins: {
           revision: () => revision,
@@ -1105,7 +1076,6 @@ describe("experimental Admiral feature contract", () => {
     const dir = makeTempDir();
     const events = createEventBus();
     const harness = createHttpHarness();
-    let experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
 
     const capturedSessions: {
       readonly systemPrompt: string;
@@ -1160,10 +1130,9 @@ describe("experimental Admiral feature contract", () => {
       },
     };
 
-    const admiral = createAdmiralFeature({
+    const startHost = () => createAdmiralFeature({
       consoleDataDir: dir,
       events,
-      experiments: { read: () => experiments },
       http: harness.http,
       security: harness.security,
       commodores: {
@@ -1186,6 +1155,7 @@ describe("experimental Admiral feature contract", () => {
       agentHost: fakeAgentHost,
     });
 
+    let admiral = startHost();
     const msgRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
     const toggleRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.routineToggle)!;
     const removeRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.routineRemove)!;
@@ -1282,7 +1252,7 @@ describe("experimental Admiral feature contract", () => {
     expect(harness.writes.at(-1)?.status).toBe(200);
     expect((harness.writes.at(-1)?.body as AdmiralStateView).routines).toHaveLength(0);
 
-    // Missed routines share one turn on re-enable. A routine cannot answer on the person's behalf.
+    // On restart only overdue one-offs run immediately. Repeating routines keep their cadence. A routine cannot answer on the person's behalf.
     const promptsBefore = sentPrompts.length;
     const hour = 60 * 60_000;
     const start = Date.now();
@@ -1296,8 +1266,7 @@ describe("experimental Admiral feature contract", () => {
       task: "Review incidents",
       schedule: { kind: "every", minutes: 60 },
     }, toolCtx);
-    experiments = { ...experiments, admiral: false };
-    await admiral.runtime.syncEnabled(false);
+    await admiral.dispose();
     await vi.advanceTimersByTimeAsync(2 * hour + 1);
     expect(sentPrompts).toHaveLength(promptsBefore);
 
@@ -1307,17 +1276,16 @@ describe("experimental Admiral feature contract", () => {
         askId: "ask", answers: [{ questionId: "q", selectedOptionIds: ["a"], text: "" }],
       }, toolCtx);
     };
-    experiments = { ...experiments, admiral: true };
-    await admiral.runtime.syncEnabled(true);
+    admiral = startHost();
     await vi.advanceTimersByTimeAsync(1);
     await admiral.runtime.waitForIdle();
     expect(sentPrompts).toHaveLength(promptsBefore + 1);
     expect(sentPrompts.at(-1)).toContain("Quick check");
     expect(sentPrompts.at(-1)).toContain("Verify deployment health");
-    expect(sentPrompts.at(-1)).toContain("Review incidents");
+    expect(sentPrompts.at(-1)).not.toContain("Review incidents");
     expect(answer).toMatchObject({ structuredContent: { error: "human_answer_required" } });
     const resumed = admiral.runtime.stateView();
-    expect(resumed.routines).toMatchObject([{ name: "Hourly check", lastRunAt: expect.any(Number) }]);
+    expect(resumed.routines).toMatchObject([{ name: "Hourly check" }]);
     expect(resumed.run.routineNextRuns).toEqual({ [resumed.routines[0]!.id]: start + 3 * hour });
     await vi.advanceTimersByTimeAsync(start + 3 * hour - Date.now());
     await admiral.runtime.waitForIdle();
@@ -1332,7 +1300,6 @@ describe("experimental Admiral feature contract", () => {
     const dir = makeTempDir();
     const events = createEventBus();
     const harness = createHttpHarness();
-    const experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
     const commodoreId = "33333333-3333-4333-8333-333333333333";
 
     let commodoreSeq = 20;
@@ -1449,7 +1416,6 @@ describe("experimental Admiral feature contract", () => {
     const admiral = createAdmiralFeature({
       consoleDataDir: dir,
       events,
-      experiments: { read: () => experiments },
       http: harness.http,
       security: harness.security,
       commodores: commodoresPort,
@@ -1558,7 +1524,6 @@ describe("experimental Admiral feature contract", () => {
     const restarted = createAdmiralFeature({
       consoleDataDir: dir,
       events: createEventBus(),
-      experiments: { read: () => experiments },
       http: harness.http,
       security: harness.security,
       commodores: commodoresPort,
@@ -1588,7 +1553,6 @@ describe("experimental Admiral feature contract", () => {
     const dirA = makeTempDir();
     const dirB = makeTempDir();
     const harness = createHttpHarness();
-    const experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
     const commodoreA = "44444444-4444-4444-8444-444444444444";
     const commodoreB = "55555555-5555-4555-8555-555555555555";
 
@@ -1655,7 +1619,6 @@ describe("experimental Admiral feature contract", () => {
     const admiralA = createAdmiralFeature({
       consoleDataDir: dirA,
       events: createEventBus(),
-      experiments: { read: () => experiments },
       http: harness.http,
       security: harness.security,
       commodores: commodoresPort,
@@ -1681,7 +1644,6 @@ describe("experimental Admiral feature contract", () => {
     const admiralB = createAdmiralFeature({
       consoleDataDir: dirB,
       events: createEventBus(),
-      experiments: { read: () => experiments },
       http: harness.http,
       security: harness.security,
       commodores: commodoresPort,
@@ -1815,7 +1777,7 @@ describe("experimental Admiral feature contract", () => {
     await admiralB.dispose();
   });
 
-  it("shares Admiral style via admiral/state.json with atomic merge, theWorld-only access, ifUnset migration guard, SSE sync, and safe fallback", async () => {
+  it("shares Admiral style via admiral/state.json with atomic merge, ifUnset migration guard, SSE sync, and safe fallback", async () => {
     const dir = makeTempDir();
     const stateFile = path.join(dir, "admiral", "state.json");
     fs.mkdirSync(path.dirname(stateFile), { recursive: true });
@@ -1837,12 +1799,10 @@ describe("experimental Admiral feature contract", () => {
 
     const events = createEventBus();
     const harness = createHttpHarness();
-    let experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: false, theWorld: false };
 
     const createInstance = () => createAdmiralFeature({
       consoleDataDir: dir,
       events,
-      experiments: { read: () => experiments },
       http: harness.http,
       security: harness.security,
       commodores: {
@@ -1857,16 +1817,6 @@ describe("experimental Admiral feature contract", () => {
 
     const admiral = createInstance();
     const styleRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.style)!;
-    const stateRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.state)!;
-
-    // 1. Both flags off -> fail closed (403).
-    await styleRoute.handler({ req: harness.req("GET"), res: harness.res(), pathname: ADMIRAL_API_PATHS.style });
-    expect(harness.writes.at(-1)).toEqual({ status: 403, body: { error: "admiral_disabled" } });
-
-    // 2. theWorld only -> style API opens while Admiral state API remains 403.
-    experiments = { ...experiments, theWorld: true };
-    await stateRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.state });
-    expect(harness.writes.at(-1)).toEqual({ status: 403, body: { error: "admiral_disabled" } });
 
     await styleRoute.handler({ req: harness.req("GET"), res: harness.res(), pathname: ADMIRAL_API_PATHS.style });
     expect(harness.writes.at(-1)?.status).toBe(200);
@@ -1962,7 +1912,6 @@ describe("experimental Admiral feature contract", () => {
     const dir = makeTempDir();
     const events = createEventBus();
     const harness = createHttpHarness();
-    const experiments = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
 
     const tfId = "11111111-2222-4333-8444-555555555555";
     const commA = "aaaaaaaa-1111-4111-8111-111111111111";
@@ -2002,7 +1951,6 @@ describe("experimental Admiral feature contract", () => {
     const admiral = createAdmiralFeature({
       consoleDataDir: dir,
       events,
-      experiments: { read: () => experiments },
       http: harness.http,
       security: harness.security,
       commodores: {
@@ -2313,7 +2261,6 @@ describe("experimental Admiral feature contract", () => {
     let failNextAnswer = true;
     const admiral = createAdmiralFeature({
       consoleDataDir: dir, events, http: harness.http, security: harness.security,
-      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
       objectives: { listObjectives: () => [] },
       commodores: {
         listCommodores: () => [{ commodoreId, alias: "Keeper", label: "Keeper", description: "Owns task retention", phase: "turn", step: null, acceptsMessage: true, openAsks: [], theaters: [] }],

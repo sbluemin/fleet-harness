@@ -11,13 +11,11 @@ import { AdmiralAvatar } from "./admiral-avatar.js";
 import {
   ADMIRAL_SURFACE_ID,
   openAdmiralConversation,
-  useAdmiralExperimentEnabled,
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { getAdmiralT } from "./i18n.js";
 
 export function AdmiralSidebarEntry({ compact }: { readonly compact: boolean }) {
-  const enabled = useAdmiralExperimentEnabled();
   const locale = useConsoleLocale();
   const t = getAdmiralT(locale);
   const snap = useAdmiralSnapshot();
@@ -25,8 +23,6 @@ export function AdmiralSidebarEntry({ compact }: { readonly compact: boolean }) 
   const commandBoardOpen = useCommandBoardOpen();
   const activeStageViewId = useActiveStageViewId();
   const theWorld = useProvidedFeatureRegistry()?.theWorld;
-
-  if (!enabled) return null;
 
   const active = !commandBoardOpen && activeStageViewId === null && surface?.surfaceId === ADMIRAL_SURFACE_ID;
   const starState = snap.state?.star.state ?? "idle";

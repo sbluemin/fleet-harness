@@ -229,8 +229,8 @@ it("immediately exposes an excluded delegation's open question in chat and accep
 });
 
 it("uses the live assignment when work changes hands, falling back to chat after recall or shutdown", async () => {
-  let enabled = true;
-  const bay = harbor((...args) => enabled ? ledger.delegationFor(...args) : undefined);
+  let disposed = false;
+  const bay = harbor((...args) => disposed ? undefined : ledger.delegationFor(...args));
   const ledger = createAdmiralStore({ consoleDataDir: bay.root });
   const row = { objectiveId: "pier", title: "Pier", commodoreId: GULL, status: "open" as const, missionsDone: 0, missionsTotal: 1, updatedAt: Date.now() };
   const assignment = { commodoreId: GULL, commodoreAlias: "Gull", request: "Pick a berth", objectives: [row] };
@@ -267,13 +267,11 @@ it("uses the live assignment when work changes hands, falling back to chat after
   bay.sources.delete("pier");
   await decide(resumed.id, undefined, true);
   bay.sources.set("pier", resumed.id);
-  await decide(undefined, () => { enabled = false; });
-  enabled = true;
   const { ask } = bay.store.askAdd(GULL, {
     objective: null, reason: "Choose", questions: [{ text: "Which berth?", options: [] }],
     turnMeta: { admiralDelegationId: resumed.id },
   });
-  enabled = false;
+  await decide(undefined, () => { disposed = true; });
   bay.supervisor.sync();
   expect(bay.store.read(GULL)?.asks?.find((item) => item.id === ask.id)?.admiralDelegationId).toBeUndefined();
   await bay.supervisor.dispose();

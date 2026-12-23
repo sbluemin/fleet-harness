@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { DEFAULT_FONTS, fontFamilyForAxis, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 
-import { fetchGlobalSettingsState, updateGlobalSettings } from "./global-settings-api.js";
+import { fetchGlobalSettingsState, readServerExperiments, updateGlobalSettings } from "./global-settings-api.js";
 import { getShortcutOverrides, setShortcutOverrides } from "../../../core/client/src/integration/shortcut-bindings.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { useOptionalActiveServerStore, useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
@@ -368,7 +368,7 @@ export function applyExternalExperiments(
   rawExperiments: unknown,
   targetServer?: ServerStore | null,
 ): ConsoleExperimentSettings {
-  const experiments = resolveExperimentSettings(rawExperiments);
+  const experiments = readServerExperiments(rawExperiments);
   const { bucket, server } = resolveBucket(targetServer);
   if (bucket.disposed || bucket.savingFields.has("experiments")) return experiments;
   if (bucket.snapshot.state) {

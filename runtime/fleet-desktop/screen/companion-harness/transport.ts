@@ -13,7 +13,7 @@ export type HarnessNotices = "none" | "direct" | "many";
 
 export interface HarnessTransportController {
   readonly transport: CompanionHostTransport;
-  /** null이면 홈 서버의 제독 실험을 끈다. */
+  /** null이면 제독을 제공하지 않는 구버전 홈 서버로 응답한다. */
   setAdmiral(state: AdmiralStarState | null): void;
   setAdmiralHat(hat: WorldAdmiralHat): void;
   setNotices(preset: HarnessNotices): void;

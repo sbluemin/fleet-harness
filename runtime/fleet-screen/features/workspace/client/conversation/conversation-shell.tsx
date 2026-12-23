@@ -56,7 +56,7 @@ import { ObjectiveChipCommodore } from "./objective-chip-commodore.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
 import { TASKFORCE_SURFACE_ID } from "../../../commodore/client/taskforce/nav.js";
-import { ADMIRAL_SURFACE_ID, openAdmiralConversation, useAdmiralExperimentEnabled } from "../../../admiral/client/index.js";
+import { ADMIRAL_SURFACE_ID, openAdmiralConversation } from "../../../admiral/client/index.js";
 import { getAdmiralT } from "../../../admiral/client/i18n.js";
 import { CommanderObjectivePanel } from "../../../commodore/client/commodore-objective-panel.js";
 import {
@@ -1500,7 +1500,6 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
   const t = useT();
-  const admiralEnabled = useAdmiralExperimentEnabled();
   useConversationSurfaceHead(descriptor);
   // 대신하는 Objective 이 있으면 그 입력창을 문맥에 싣는다 — 플러그인은 자리만 고르고, 입력창은 호스트의 그룹 입력창이다.
   const standInId = useConversationStandIn();
@@ -1606,7 +1605,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
     <>
     <div className={`conversation-column${surfaceHeaderConfig ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
-        {admiralEnabled && descriptor.id !== ADMIRAL_SURFACE_ID && descriptor.id !== COMMODORE_SURFACE_ID && descriptor.id !== TASKFORCE_SURFACE_ID ? (
+        {descriptor.id !== ADMIRAL_SURFACE_ID && descriptor.id !== COMMODORE_SURFACE_ID && descriptor.id !== TASKFORCE_SURFACE_ID ? (
           <ConversationAdmiralReturnChip language={language} />
         ) : null}
         {showBoardReturn ? <ConversationBoardReturnChip /> : null}
@@ -1675,7 +1674,6 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
   const t = useT();
-  const admiralEnabled = useAdmiralExperimentEnabled();
   const capabilities = useHostCapabilities();
   const clusterIndex = useClusterIndex();
   const bodyRenderer = useConversationBodyRenderer();
@@ -1896,7 +1894,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   return (
     <div className={`conversation-column${isObjectiveCluster ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
-        {admiralEnabled ? <ConversationAdmiralReturnChip language={language} /> : null}
+        <ConversationAdmiralReturnChip language={language} />
         {showBoardReturn ? <ConversationBoardReturnChip /> : null}
         {clusterHeaderConfig ? (
           <ConversationAvatarHeader

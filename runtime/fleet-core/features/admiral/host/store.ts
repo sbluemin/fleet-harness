@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { writeFileAtomic } from "./ledger-file.js";
+import { z } from "zod";
+import { setAsideBrokenLedger, writeFileAtomic } from "./ledger-file.js";
 import { planShipsSchema } from "./plan-schema.js";
 import { AdmiralRefusal } from "./refusal.js";
 import { createCommodoreImages } from "../../commodore/host/images.js";
@@ -208,17 +209,22 @@ export interface AppendAdmiralActivityInput {
   readonly needsAttention?: boolean;
 }
 
+const admiralRoutineSchema = commodoreRoutineSchema.extend({ pausedOnPromotion: z.literal(true).optional() });
+
 export interface AdmiralStoreOptions {
+  readonly pauseOnStartup?: boolean;
   readonly refreshAskRoutes?: (commodoreId: string) => void;
   readonly consoleDataDir: string;
   readonly now?: () => number;
 }
 
-function readJsonSafe<T>(filePath: string): T | null {
+function readJsonSafe<T>(filePath: string, onError?: (file: string) => void): T | null {
   try {
-    if (!fs.existsSync(filePath)) return null;
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
-  } catch {
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
+    if (parsed === null) onError?.(filePath);
+    return parsed;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") onError?.(filePath);
     return null;
   }
 }
@@ -312,6 +318,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     }
   };
 
+  // 승격 중 파일 전체가 깨졌으면 원본을 따로 보관하고 새 원장을 연다. 잘못된 개별 행은 평소대로 건너뛴다.
+  const blockedWrites = new Set<string>();
+  const preserveBroken = (file: string) => {
+    if (options.pauseOnStartup && !setAsideBrokenLedger(file)) blockedWrites.add(file);
+  };
   const tracking = new Map<string, DelegationTracking>();
   const loadLedger = (): { tasks: PersistedAdmiralTask[]; delegations: AdmiralDelegation[] } => {
     const raw = readJsonSafe<{
@@ -319,8 +330,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       tasks?: unknown;
       delegations?: unknown;
       tracking?: Record<string, DelegationTracking>;
-    }>(tasksFile);
+    }>(tasksFile, preserveBroken);
     if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.tasks) || !Array.isArray(raw.delegations)) {
+      if (raw !== null) preserveBroken(tasksFile);
       return { tasks: [], delegations: [] };
     }
     const loadedTasks: PersistedAdmiralTask[] = [];
@@ -368,6 +380,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           ? { completedAt: candidate.completedAt }
           : {}),
         ...(typeof candidate.due === "string" ? { due: candidate.due } : {}),
+        ...(typeof candidate.wavesPausedAt === "number" ? { wavesPausedAt: candidate.wavesPausedAt } : {}),
         ...(upcoming.success && upcoming.data.length ? { upcoming: upcoming.data } : {}),
         ...(Array.isArray(candidate.passed) ? { passed: candidate.passed.filter((id) => typeof id === "string") } : {}),
         ...(candidate.sailed && typeof candidate.sailed === "object"
@@ -410,11 +423,14 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const loadRoutines = (): AdmiralRoutine[] => {
-    const raw = readJsonSafe<{ version?: number; routines?: unknown }>(routinesFile);
-    if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.routines)) return [];
+    const raw = readJsonSafe<{ version?: number; routines?: unknown }>(routinesFile, preserveBroken);
+    if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.routines)) {
+      if (raw !== null) preserveBroken(routinesFile);
+      return [];
+    }
     const parsed: AdmiralRoutine[] = [];
     for (const item of raw.routines) {
-      const checked = commodoreRoutineSchema.safeParse(item);
+      const checked = admiralRoutineSchema.safeParse(item);
       if (checked.success) parsed.push(checked.data);
     }
     return parsed.slice(0, MAX_ADMIRAL_ROUTINES);
@@ -471,6 +487,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const persistLedger = (exclusion?: ScopeExclusion) => {
+    if (blockedWrites.has(tasksFile)) throw new Error("admiral_ledger_unreadable");
     cachedTasks = null;
     const at = now();
     if (delegations.length > MAX_ADMIRAL_DELEGATIONS) {
@@ -588,15 +605,17 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
    * 다음 진이 모두 떠났으면 멈춰 있는 앞 진은 뒤의 진도 기다리지 않는다. 그 위임의 상태와 질문은 그대로 둔다.
    */
   const sail = (record: PersistedAdmiralTask, boarding: ReadonlyMap<string, string>): PersistedAdmiralTask => {
-    const { upcoming: waiting = [], ...rest } = record;
+    const { upcoming: waiting = [], wavesPausedAt, ...rest } = record;
     const leaving = waiting.filter((ship) => boarding.has(ship.id));
     if (leaving.length !== boarding.size) throw new AdmiralRefusal("ship_not_waiting");
     const upcoming = waiting.filter((ship) => !boarding.has(ship.id));
     const next = Math.min(...waiting.map((ship) => ship.wave));
-    const passing = upcoming.some((ship) => ship.wave === next) ? []
+    const stillWaiting = upcoming.some((ship) => ship.wave === next);
+    const passing = stillWaiting ? []
       : waveStanding(record, delegations.filter((item) => item.taskId === record.id))!.stuck.map((item) => item.id);
     return {
       ...rest, ...(upcoming.length ? { upcoming } : {}),
+      ...(stillWaiting && wavesPausedAt !== undefined ? { wavesPausedAt } : {}),
       ...(passing.length ? { passed: [...new Set([...(record.passed ?? []), ...passing])] } : {}),
       sailed: { ...record.sailed, ...Object.fromEntries(leaving.map((ship) => [boarding.get(ship.id)!, ship.wave])) },
     };
@@ -727,6 +746,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const persistRoutines = () => {
+    if (blockedWrites.has(routinesFile)) throw new Error("admiral_routines_unreadable");
     if (routines.length > MAX_ADMIRAL_ROUTINES) {
       routines = routines.slice(0, MAX_ADMIRAL_ROUTINES);
     }
@@ -741,6 +761,20 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   return {
     dataDir: dir,
     images,
+    pauseAutomaticWork(): boolean {
+      if (routines.some((row) => row.enabled)) {
+        routines = routines.map((row) => row.enabled
+          ? { ...row, enabled: false, pausedBy: "person", pausedOnPromotion: true } : row);
+        persistRoutines();
+      }
+      if (tasks.some((row) => row.upcoming?.length && row.wavesPausedAt === undefined)) {
+        const at = now();
+        tasks = tasks.map((row) => row.upcoming?.length && row.wavesPausedAt === undefined
+          ? { ...row, wavesPausedAt: at } : row);
+        persistLedger();
+      }
+      return blockedWrites.size === 0;
+    },
     readState: (): AdmiralPersistedState => state,
     readStyle(): AdmiralStyleResponse {
       return {
@@ -1400,7 +1434,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         throw new Error("routine_paused_by_person");
       }
       const enabled = input.enabled ?? current.enabled;
-      const { pausedBy: _drop, ...rest } = current;
+      const { pausedBy: _drop, pausedOnPromotion, ...rest } = current;
       const nextPausedBy = actor === "person"
         ? (enabled ? undefined : ("person" as const))
         : current.pausedBy;
@@ -1408,6 +1442,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...rest,
         ...parsed.data,
         enabled,
+        ...(!enabled && pausedOnPromotion ? { pausedOnPromotion } : {}),
         ...(nextPausedBy ? { pausedBy: nextPausedBy } : {}),
         updatedAt: at,
       };
@@ -1423,13 +1458,14 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         throw new Error("routine_paused_by_person");
       }
       const at = now();
-      const { pausedBy: _drop, ...rest } = current;
+      const { pausedBy: _drop, pausedOnPromotion, ...rest } = current;
       const nextPausedBy = actor === "person"
         ? (enabled ? undefined : ("person" as const))
         : current.pausedBy;
       const updated: AdmiralRoutine = {
         ...rest,
         enabled,
+        ...(!enabled && pausedOnPromotion ? { pausedOnPromotion } : {}),
         ...(nextPausedBy ? { pausedBy: nextPausedBy } : {}),
         updatedAt: at,
       };

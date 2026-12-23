@@ -35,8 +35,8 @@ if (admiral) {
     task: { title: "Release notes", description: request, emoji: "📝" },
     commodoreId, commodoreAlias, request, sourceMessageSeq: message.seq, sourceTurnId: turnId,
   });
-  // Reconciliation reads the owner's unsettled asks. Match its projection so enabling
-  // the experiment doesn't turn a restored question into a new attention report.
+  // Reconciliation reads the owner's unsettled asks. Match its projection so startup
+  // doesn't turn a restored question into a new attention report.
   const { ask } = store.askAdd(commodoreId, {
     objective: null, turnMeta: { admiralDelegationId: delegation.id },
     reason: "Choose the audience for the release notes.",

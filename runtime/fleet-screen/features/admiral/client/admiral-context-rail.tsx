@@ -255,6 +255,9 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
       panelSubtitle: name,
       render: () => (
         <div className="commodore-edge-panel workspace-avatar-panel" style={admiralAccent} data-testid="admiral-routines-panel">
+          {routines.some((routine) => routine.pausedOnPromotion) && (
+            <p className="commodore-routines-hint">{t("admiral.routines.paused")}</p>
+          )}
           <SharedRoutinesPanel
             routines={routines}
             loaded={snap.loaded}

@@ -82,7 +82,7 @@ export interface OperationsDeps {
   readonly monitor: DelegationMonitor;
   readonly turn: () => AdmiralTurn;
   readonly stopping: () => boolean;
-  /** 제독이 켜져 있고 조립이 끝났다. */
+  /** 조립이 끝났고 종료되지 않았다. */
   readonly active: () => boolean;
   readonly onTranscriptDelegation: (delegation: AdmiralDelegation, summary: string, turnId?: string) => number;
   readonly onDelegationChanged: (delegation: AdmiralDelegation, activity: { readonly kind: "delegation_created"; readonly title: string; readonly detail?: string }) => void;
@@ -660,7 +660,7 @@ export function createOperations(deps: OperationsDeps) {
     advance(taskId: string): void {
       if (!store.getTask(taskId)) throw new AdmiralRefusal("unknown_task");
       const waves = store.waves(taskId);
-      if (waves?.state !== "held") throw new AdmiralRefusal("operation_not_held");
+      if (waves?.state !== "held" || beingRevised(taskId)) throw new AdmiralRefusal("operation_not_held");
       sendWave(taskId);
     },
     recall(taskId: string): AdmiralRecallResult {
@@ -685,7 +685,7 @@ export function createOperations(deps: OperationsDeps) {
     /**
      * 지난 실행이 적어 두기만 한 것을 잇는다. 받는 쪽 기록에 위임 번호가 있으면 이미 나간 것이고, 없으면 지금 보낸다.
      */
-    resume(): void {
+    resume(pauseUndelivered = false): void {
       for (const held of approvals.all()) if (held.delegationIds.some((id) => store.getDelegation(id))) approvals.remove(held.id);
       const plan = plans.read();
       if (plan && store.getTask(launchedTaskId(plan.id))) plans.close(plan.id);
@@ -693,7 +693,11 @@ export function createOperations(deps: OperationsDeps) {
       for (const item of pending) {
         const { taskforceId, taskforceName, taskforceMemberIds, commodoreId, commodoreAlias } = item;
         const seq = commodores.deliveredSeq?.(taskforceId ? { taskforceId } : { commodoreId }, item.id) ?? null;
-        if (seq === null) { deliver([item]); continue; }
+        if (seq === null) {
+          if (pauseUndelivered) monitor.undelivered(item.id, "admiral_delivery_paused");
+          else deliver([item]);
+          continue;
+        }
         const confirmed = store.confirmDelivery(item.id, taskforceId
           ? { taskforceName: taskforceName ?? commodoreAlias, taskforceMemberIds: taskforceMemberIds ?? [], taskforceMessageSeq: seq }
           : { commodoreAlias, commodoreMessageSeq: seq });

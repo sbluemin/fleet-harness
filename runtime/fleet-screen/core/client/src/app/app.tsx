@@ -210,8 +210,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const companionEnabledRef = useRef<boolean>(companionEnabled);
   companionEnabledRef.current = companionEnabled;
 
-  // 고칠 것 3: 외부 PUT /api/v1/settings/global(다른 클라이언트·API 호출 포함)으로 experiments.theWorld나
-  // admiral이 false로 바뀌어도 숨긴 메인 창 SSE(`settings:experiments`)가 즉시 수신해 컴패니언을 바로 해제한다.
+  // 숨긴 창에서도 따르는 서버의 더 월드 변경과 구버전 서버의 제독 사용 가능 여부를 반영한다.
   useEffect(() => {
     const targetStore = companionServerStore ?? (companionFollowsHome && isActiveHomeServer ? activeServer : null);
     if (!targetStore) return;
@@ -262,11 +261,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     void loadGlobalSettings(undefined, companionServerStore);
   }, [activeServer, companion, companionServerStatus, companionServerStore, companionSettingsUnread]);
 
-  // 데스크톱 컴패니언은 따르는 서버의 「더 월드」와 「제독」이 모두 켜져 있어야 바탕화면에 무언가를 보인다.
-  // - 사람이 컴패니언을 켜면 둘을 함께 켠다. 설정을 아직 못 읽었으면(`null`) 읽을 때까지 기다린다.
-  // - 컴패니언이 켜진 채 처음 따르는 서버에서는 한 번만 함께 켜 준다. 시작 서버를 바꾼 때도 그렇다.
-  //   홈 서버는 제독을 요구하지 않던 때부터 쓰던 사람의 제독만 켜 주고, 꺼 둔 「더 월드」는 그대로 둔다.
-  // - 그 밖에 둘 중 하나라도 꺼져 있거나 저장에 실패하면 빈 바탕화면을 남기지 않고 컴패니언을 끈다.
+  // 컴패니언을 직접 켜거나 새 원격 서버를 처음 따르면 더 월드만 함께 켠다.
+  // 이전에 끈 더 월드는 그대로 둔다. 구서버에서 제독을 쓸 수 없으면 업데이트를 안내한다.
   useEffect(() => {
     const prevEnabled = prevCompanionEnabledRef.current;
     prevCompanionEnabledRef.current = companionEnabled;
@@ -277,7 +273,12 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     }
     if (!prevEnabled) companionTurnedOnRef.current = true;
     if (companionExperiments === null) return;
-    if (companionExperiments.theWorld && companionExperiments.admiral) {
+    if (!companionExperiments.admiral && !companionExperimentsSaving) {
+      setCompanionEnableFailure({ serverId: companionServerId, reason: "outdated" });
+      companion.setEnabled(false);
+      return;
+    }
+    if (companionExperiments.theWorld) {
       companionTurnedOnRef.current = false;
       if (!companionExperimentsSaving) {
         markCompanionPairedWithAdmiral(companionServerId);
@@ -289,7 +290,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
 
     const turnedOn = companionTurnedOnRef.current;
     companionTurnedOnRef.current = false;
-    const turnedOffByPerson = isCompanionPairedWithAdmiral(companionServerId) || (companionFollowsHome && !companionExperiments.theWorld);
+    const turnedOffByPerson = isCompanionPairedWithAdmiral(companionServerId) || companionFollowsHome;
     if (!turnedOn && turnedOffByPerson) {
       companion.setEnabled(false);
       return;
@@ -300,13 +301,12 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       if (companionServerIdRef.current !== companionServerId) return;
       const saved = getGlobalSettingsStoreState(companionServerStore ?? undefined).state?.experiments;
       if (saved?.theWorld && saved.admiral) return;
-      // 저장에 성공했는데 제독이 켜지지 않으면 그 서버가 제독 설정을 모르는 옛 버전이다.
       setCompanionEnableFailure({ serverId: companionServerId, reason: ok ? "outdated" : "save-failed" });
       companion.setEnabled(false);
     };
     void setGlobalSettingsField(
       "experiments",
-      { ...companionExperiments, theWorld: true, admiral: true },
+      { ...companionExperiments, theWorld: true },
       companionServerStore ?? undefined,
     ).then(finish, () => finish(false));
   }, [companion, companionEnabled, companionExperiments, companionExperimentsSaving, companionFollowsHome, companionServerId, companionServerStore]);

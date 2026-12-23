@@ -1,10 +1,8 @@
 import type { EventPort, HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import { ADMIRAL_CHANNEL } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { runtimeRevision } from "../../execution/host/agent/runtime-port.js";
 import { createConsoleResidentAgentHost, type ConsoleResidentAgentDeps, type ConsoleResidentAgentHost } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
-import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
 import type { AttachmentHost } from "../../execution/shared/agent.js";
 import type { AdmiralReferencePorts } from "./references.js";
 import { createAdmiralRoutes } from "./routes.js";
@@ -16,8 +14,8 @@ export type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPor
 export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
   readonly attachments?: AttachmentHost | undefined;
   readonly consoleDataDir: string;
+  readonly finishInitialPause?: () => void;
   readonly events: EventPort;
-  readonly experiments?: ExperimentsHost;
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
   readonly models?: Pick<ModelRosterHost, "resolve">;
@@ -29,16 +27,6 @@ export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
 }
 
 export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
-  const isEnabled = () => (deps.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS).admiral === true;
-  const isStyleEnabled = () => {
-    const exp = deps.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS;
-    return exp.admiral === true || exp.theWorld === true;
-  };
-  const releaseChannel = deps.events.registerSseChannel(ADMIRAL_CHANNEL);
-  const ownedAgent = deps.agentHost ? null : deps.agentDeps ? createConsoleResidentAgentHost(deps.agentDeps) : null;
-  const agent = deps.agentHost ?? ownedAgent;
-  if (!agent) throw new Error("admiral_agent_host_required");
-
   const store = createAdmiralStore({
     consoleDataDir: deps.consoleDataDir,
     refreshAskRoutes: (id) => {
@@ -46,15 +34,22 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
       catch (error) { deps.recordFailure?.("admiral_ask_route_failed", error); }
     },
     ...(deps.now ? { now: deps.now } : {}),
+    ...(deps.finishInitialPause ? { pauseOnStartup: true } : {}),
   });
+  const pauseOnStartup = !!deps.finishInitialPause;
+  const paused = pauseOnStartup && store.pauseAutomaticWork();
+  const releaseChannel = deps.events.registerSseChannel(ADMIRAL_CHANNEL);
+  const ownedAgent = deps.agentHost ? null : deps.agentDeps ? createConsoleResidentAgentHost(deps.agentDeps) : null;
+  const agent = deps.agentHost ?? ownedAgent;
+  if (!agent) throw new Error("admiral_agent_host_required");
 
   const runtime = createAdmiralRuntime({
     store,
+    pauseOnStartup,
     agent,
     attachments: deps.attachments,
     accountRevision: (model) => runtimeRevision(deps.agentDeps?.runtimes, model),
     events: deps.events,
-    isEnabled,
     commodores: deps.commodores,
     objectives: deps.objectives,
     ...(deps.models ? { models: deps.models } : {}),
@@ -62,13 +57,11 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
     ...(deps.now ? { now: deps.now } : {}),
   });
 
-  const unsubscribeExperiments = deps.experiments?.subscribe?.(() => {
-    void runtime.syncEnabled(isEnabled());
-  });
+  // 루틴·위임·보고를 모두 기록한 뒤에만 표시를 지운다. 중단되면 다음 시작이 반복한다.
+  if (paused) deps.finishInitialPause?.();
+  else if (pauseOnStartup) deps.recordFailure?.("admiral_pause_incomplete", new Error("admiral_ledger_unreadable"));
 
   const routes = createAdmiralRoutes({
-    isEnabled,
-    isStyleEnabled,
     store,
     runtime,
     http: deps.http,
@@ -86,7 +79,6 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
     async dispose() {
       if (disposed) return;
       disposed = true;
-      unsubscribeExperiments?.();
       try {
         await runtime.dispose();
       } finally {
