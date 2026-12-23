@@ -732,8 +732,9 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     send();
     await go("home");
     await act(async () => { failing.release(503); await failing.promise; });
+    expect(readAdmiralDraft().read().text).toBe("home text");
     await go("lab");
-    expect(readAdmiralDraft().read().text).toBe("lab text");
+    expect(readAdmiralDraft().read()).toMatchObject({ text: "lab text", references: [{ id: "obj" }] });
     expect(readAdmiralDraft().attachments.ids()).toEqual(["lab-image"]);
 
     // Coming back before the answer cannot send it twice. Delivery clears only the server it was sent from.

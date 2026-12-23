@@ -1490,4 +1490,89 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="admiral-send-button"]')!.click(); });
     expect(messages).toEqual([expect.objectContaining({ text: "결제 열어 줘", plan: true })]);
   });
+
+  it("keeps what is typed and attached while a message is sending, and never takes the cursor back", async () => {
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+    cleanups.push(() => vi.unstubAllGlobals());
+    const messages: Array<Record<string, unknown>> = [];
+    let answer!: (ok: boolean) => void;
+    const { emit } = setupHarness(async (path, init) => {
+      if (path === "/admiral/transcript") return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      if (path === "/admiral/message") {
+        messages.push(JSON.parse(String(init!.body)));
+        const ok = await new Promise<boolean>((resolve) => { answer = resolve; });
+        return ok ? Response.json({ ok: true }) : Response.json({ error: "admiral_stopping" }, { status: 503 });
+      }
+      return Response.json(makeState());
+    });
+    emit({ op: "state", state: makeState() });
+    const host = document.createElement("div");
+    const elsewhere = document.createElement("input");
+    document.body.append(host, elsewhere);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+      elsewhere.remove();
+      readAdmiralDraft().set({ text: "", references: [] });
+      readAdmiralDraft().attachments.discardAll();
+    });
+    await act(async () => { root.render(createElement(AdmiralConversationBody, { language: "ko" })); });
+    const M = CONVERSATION_REFERENCE_MARK;
+    const bori = { id: "c-1", title: "보리", kind: "commodore" as const };
+    const mir = { id: "c-2", title: "미르", kind: "commodore" as const };
+    const draft = readAdmiralDraft();
+    const input = () => host.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]')!;
+    const enter = () => act(async () => { input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    const settle = (ok: boolean) => act(async () => { answer(ok); await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+    // The next text and image wait for the next message; Enter again sends nothing
+    draft.attachments.restore([{ id: "first", name: "a.png", previewUrl: "blob:a" }]);
+    act(() => { draft.set({ text: `${M} 먼저`, references: [bori] }); });
+    await enter();
+    expect(document.activeElement).toBe(input());
+    expect(draft.read()).toMatchObject({ text: "", sending: true });
+    act(() => {
+      draft.set({ text: `${M}${M} 다음`, references: [mir, bori] });
+      draft.attachments.restore([{ id: "second", name: "b.png", previewUrl: "blob:b" }]);
+    });
+    await enter();
+    expect(messages).toEqual([expect.objectContaining({ attachmentIds: ["first"] })]);
+
+    // Clicking a card, another field or the World while waiting keeps the cursor out of the composer
+    elsewhere.focus();
+    await settle(false);
+    expect(document.activeElement).toBe(elsewhere);
+    expect(draft.read()).toMatchObject({ text: `${M} 먼저\n${M}보리 다음`, references: [bori, mir], sending: false });
+    expect(draft.attachments.ids()).toEqual(["first", "second"]);
+
+    // Success removes only what was sent
+    act(() => { draft.attachments.remove("second"); });
+    await enter();
+    act(() => {
+      draft.set({ text: "또 다음", references: [] });
+      draft.attachments.restore([{ id: "third", name: "c.png", previewUrl: "blob:c" }]);
+    });
+    act(() => { input().blur(); });
+    await settle(true);
+    expect(document.activeElement).toBe(document.body);
+    expect(draft.read().text).toBe("또 다음");
+    expect(draft.attachments.ids()).toEqual(["third"]);
+
+    // A failure during Hangul composition leaves the composer alone until the syllable is finished
+    await enter();
+    act(() => {
+      input().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      input().textContent = "하";
+      input().dispatchEvent(new InputEvent("input", { bubbles: true }));
+    });
+    await settle(false);
+    expect(input().textContent).toBe("하");
+    await act(async () => {
+      input().textContent = "한";
+      input().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(draft.read().text).toBe("또 다음\n한");
+  });
 });

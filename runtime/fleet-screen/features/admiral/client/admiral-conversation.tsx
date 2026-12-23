@@ -41,6 +41,7 @@ import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../../commodore
 import { useProvidedFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 import {
   CommodoreReferenceInput,
+  canAppendReferences,
   EMPTY_REFERENCE_VALUE,
   outgoingReference,
   ReferenceMark,
@@ -620,6 +621,21 @@ function AdmiralClearButton({
   );
 }
 
+/** 보내지 못한 글을 그사이 쓴 글 앞에 되돌린다. 겹치거나 한도를 넘는 멘션은 이름만 글로 남긴다. */
+function prependUnsent(unsent: CommodoreReferenceValue, rest: CommodoreReferenceValue): CommodoreReferenceValue {
+  if (!rest.text.trim()) return { text: unsent.text, references: unsent.references };
+  const references = [...unsent.references];
+  let index = 0;
+  const text = rest.text.replaceAll(CONVERSATION_REFERENCE_MARK, () => {
+    const reference = rest.references[index++];
+    if (!reference) return "";
+    if (!canAppendReferences([...references, reference])) return reference.title;
+    references.push(reference);
+    return CONVERSATION_REFERENCE_MARK;
+  });
+  return { text: `${unsent.text}\n${text}`, references };
+}
+
 /** 등장 연출은 무대가 뜰 때 정하고, 떠 있는 동안에는 바꾸지 않는다. 도중에 바뀌면 연출이 끊긴 채 멈춘다. */
 function PlanStage({ fresh, ...stage }: Omit<ComponentProps<ReturnType<typeof admiralStageComponent>>, "skipEntry"> & { readonly fresh: boolean }) {
   const [skipEntry] = useState(!fresh);
@@ -652,15 +668,32 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   const notice = composerAttachmentNoticeText(attachments.notice, compT);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const addFiles = (files: readonly File[]) => {
-    if (!sending) draft.attachments.add(files, (file) => file.name.trim() ? file.name : compT("composer.attach.pasted"));
+    // 보내는 동안 붙인 파일은 다음 말의 첨부로 남는다.
+    draft.attachments.add(files, (file) => file.name.trim() ? file.name : compT("composer.attach.pasted"));
   };
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
   // 입력칸은 대화와 무대 사이를 옮길 때 새로 만들어진다. 쓰던 중이었으면 초점도 옮겨, 그때 친 글자를 잃지 않는다.
   const inputElementRef = useRef<HTMLElement | null>(null);
   const carryInputFocusRef = useRef(false);
+  const composingRef = useRef(false);
+  const compositionWaitersRef = useRef(new Set<() => void>());
+  const endComposition = useCallback(() => {
+    composingRef.current = false;
+    for (const resolve of compositionWaitersRef.current) resolve();
+    compositionWaitersRef.current.clear();
+  }, []);
+  /** 한글을 조합하는 중에 입력칸의 글을 바꾸면 조합하던 글자가 빠지거나 겹친다. 이어지는 조합까지 끝나기를 기다린다. */
+  const compositionSettled = useCallback(async () => {
+    while (composingRef.current) {
+      await new Promise<void>((resolve) => { compositionWaitersRef.current.add(resolve); });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }, []);
   const attachInput = useCallback((handle: CommodoreReferenceInputHandle | null) => {
     inputRef.current = handle;
     if (!handle) {
+      // 조합하던 입력칸이 사라지면 끝났다는 알림이 오지 않는다.
+      endComposition();
       carryInputFocusRef.current = inputElementRef.current !== null && inputElementRef.current === document.activeElement;
       inputElementRef.current = null;
       return;
@@ -669,8 +702,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     const free = document.activeElement === null || document.activeElement === document.body;
     if (carryInputFocusRef.current && free) handle.focus({ preventScroll: true });
     carryInputFocusRef.current = false;
-  }, []);
-  const composingRef = useRef(false);
+  }, [endComposition]);
   const dockRef = useRef<HTMLElement | null>(null);
   const chatCapsuleRef = useRef<HTMLDivElement | null>(null);
   const chatRingRef = useRef<AdmiralComposerRingHandle | null>(null);
@@ -965,9 +997,10 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   }, [uiMode]);
 
   const handleSend = useCallback(async () => {
-    const text = draftValue.text.trim();
+    const value = draft.read();
+    const text = value.text.trim();
     const sent = draft.attachments.read();
-    if (!text || sending || sent.uploading) return;
+    if (!text || sending || value.sending || sent.uploading) return;
     // 화면 표시(uiMode)로 정하지 않는다. 전권 위임을 끄는 요청이 도는 동안에는 입안을 골랐어도 전권 위임으로 보이고, 그때 보통 말로 나가면 승인 없이 일이 시작된다.
     const sendAsPlan = canOpenInlineStage && (activePlan !== null || snap.composing === "plan");
     if (sendAsPlan) {
@@ -978,22 +1011,20 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     }
     // 보내는 동안에도 이어서 쓸 수 있게 먼저 비운다. 못 보내면 그사이 쓴 글 앞에 되돌린다.
     draft.set(EMPTY_REFERENCE_VALUE);
+    // 초점은 지금만 돌려놓는다. 답을 기다리는 동안 월드나 카드를 눌렀으면 뺏지 않는다.
+    inputRef.current?.focus({ preventScroll: true });
     const ok = await sendAdmiralMessage(text, language, {
-      references: draftValue.references.map(outgoingReference),
-      attachmentIds: draft.attachments.ids(),
+      references: value.references.map(outgoingReference),
+      attachmentIds: sent.items.flatMap((item) => item.id === null ? [] : [item.id]),
       ...(sendAsPlan ? { plan: true } : {}),
     });
     if (ok) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
     } else {
-      const rest = draft.read();
-      draft.set({
-        text: rest.text.trim() ? `${draftValue.text}\n${rest.text}` : draftValue.text,
-        references: [...draftValue.references, ...rest.references],
-      });
+      await compositionSettled();
+      draft.set(prependUnsent(value, draft.read()));
     }
-    inputRef.current?.focus({ preventScroll: true });
-  }, [activePlan, canOpenInlineStage, draft, draftValue, language, sending, snap.composing]);
+  }, [activePlan, canOpenInlineStage, compositionSettled, draft, language, sending, snap.composing]);
 
   const referenceHost = useMemo<AgentChatReferenceHost>(() => ({
     open: (id: string) => {
@@ -1056,10 +1087,9 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
       openAction: t("admiral.rail.openToggle"),
       closeAction: t("admiral.rail.closeToggle"),
     },
-    onSelectClear: () => {
-      void clearAdmiralTranscript();
-    },
-  }), [roster, coords.model, coords.effort, coords.speed, nav?.activityPanel, railVisible, isDrawerViewport, t]);
+    // 보내는 동안에는 지우기 단추처럼 막는다.
+    ...(sending ? {} : { onSelectClear: () => void clearAdmiralTranscript() }),
+  }), [sending, roster, coords.model, coords.effort, coords.speed, nav?.activityPanel, railVisible, isDrawerViewport, t]);
 
   const sendOpenUI = useCallback((text: string) => {
     void sendAdmiralMessage(text, language);
@@ -1305,7 +1335,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   const composerCoreControls = (inStage: boolean) => (
     <>
       <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={sending} />
-      <ComposerAttachmentMenu t={ct} ct={compT} disabled={sending} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
+      <ComposerAttachmentMenu t={ct} ct={compT} disabled={false} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
       <CommodoreReferenceInput
         ref={attachInput}
         selectionMemory={draft.selectionMemory}
@@ -1323,7 +1353,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         testId="admiral-composer-input"
         onChange={handleDraftChange}
         onCompositionStart={() => { composingRef.current = true; }}
-        onCompositionEnd={() => { composingRef.current = false; }}
+        onCompositionEnd={endComposition}
         onKeyDown={handleKeyDown}
       />
       {!inStage ? (
