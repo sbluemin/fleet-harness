@@ -73,8 +73,8 @@ function maxPlateHeight(compact: boolean, narrow: boolean, textScale: number): n
 export function computeStageGeometry(width: number, height: number, backdropOnly = false): StageGeometry {
   const narrow = width < 760;
   const floor = height - (narrow ? 252 : 176);
-  const qy = backdropOnly ? height * 9 : Math.round(floor * (narrow ? 0.64 : 0.748));
-  const hz = backdropOnly ? Math.round(height * 0.33) : Math.round(floor * (narrow ? 0.29 : 0.325));
+  const qy = backdropOnly ? height * 9 : Math.round(floor * (narrow ? 0.64 : 0.67));
+  const hz = backdropOnly ? Math.round(height * 0.33) : Math.round(floor * (narrow ? 0.29 : 0.25));
   const y1 = hz + (qy - hz) * (narrow ? 0.24 : 0.19);
   const y2 = qy - (narrow ? 68 : 69);
   // 좁은 폭에서는 제독을 부두 위쪽(표지 바로 아래)에 세워 하단 말풍선 전환 줄이 제독 얼굴을 가리지 않게 한다.

@@ -1461,6 +1461,14 @@ export function AdmiralStage({
       }
 
       const effectiveHz = sim.formation ? Math.round(G.height * 0.46) : G.hz;
+      // 등대 꼭대기(y=0.173)가 오른쪽 위 '소리'·'일지' 단추(오른쪽 ~195px, y<=50px) 뒤로 들어가지 않게
+      // 단추 높이까지 닿는 창에서는 등대를 단추 왼쪽 빈 하늘로 옮기고, 아주 낮은 창에서만 상단 잘림을 막는다.
+      const baseHouseX = G.narrow ? G.width * 0.86 : G.width * 0.885;
+      const houseScale = clamp((effectiveHz - 8) / Math.max(1, G.height * 0.173), 0.78, 1);
+      const houseTopY = effectiveHz - G.height * 0.173 * houseScale;
+      const houseX = houseTopY < 58 && !G.narrow
+        ? Math.min(baseHouseX, Math.max(G.width * 0.74, G.width - 224))
+        : baseHouseX;
       scene.draw({
         t: k ? 14 : t,
         hz: effectiveHz,
@@ -1474,7 +1482,7 @@ export function AdmiralStage({
         flash: L.flash,
         dim: L.dim,
         day: sim.day,
-        house: [G.narrow ? G.width * 0.86 : G.width * 0.885, 0],
+        house: [houseX, houseScale],
         lamps: LAMP_POSITIONS.map((x, i) => [x * G.width, sim.lampOn[i]!, 0, 0] as const),
         spots,
         beams: rays,
@@ -1668,14 +1676,16 @@ export function AdmiralStage({
   const waveCount = layout.berths.size;
 
   // 배치에 쓴 가장 높은 명판을 기준으로, 마지막 줄 바로 아래부터 대화에 쓴다.
-  const talkTop = Math.max(56, layout.split ? geom.qy + 36 : 0, ...Array.from(layout.spots.values(), (spot) =>
-    spot.y + PLATE_DROP + (plateText.height ?? 0) + 6,
+  // 좁은 화면에서는 인물(제독·사령관) 발아래부터 말풍선을 놓아 캐릭터 얼굴을 가리지 않는다.
+  const measuredPlateH = plateText.height ?? 0;
+  const baseTalkTop = Math.max(56, layout.split ? geom.qy + 36 : 0, ...Array.from(layout.spots.values(), (spot) =>
+    spot.y + PLATE_DROP + measuredPlateH + 6,
   ));
+  const talkTop = geom.narrow ? Math.max(baseTalkTop, geom.feet + 2) : baseTalkTop;
   const twoMates = resolvedMateBubbles.length > 1;
+  const hasMates = resolvedMateBubbles.length > 0;
   const starBubbleLeft = Math.round(geom.homeX + 90 * geom.starK);
-  const mateBubbleRight = twoMates ? 270 : 168;
-  const bubbleCenterGap = twoMates ? 36 : 56;
-  const bubbleWidth = Math.min(372, Math.floor((geom.width - starBubbleLeft - mateBubbleRight - bubbleCenterGap) / 2));
+  const mateBubbleRight = twoMates ? 256 : 168;
 
   const ringProgress = phase === "entering" ? 0 : computeStageMomentum(plan, talkCount);
   const ringWorking = Boolean(waiting || admiralSpeech?.streaming);
@@ -1702,6 +1712,104 @@ export function AdmiralStage({
     || errorMessage
     || (crewList.length === 0 && plan.ships.length === 0),
   );
+  const starHasLongBody = Boolean(
+    admiralSpeech?.text
+    || errorMessage
+    || (crewList.length === 0 && plan.ships.length === 0),
+  );
+
+  // 넓은 화면에서는 가용 폭을 넉넉히 쓰고, 좌우 말풍선 사이에 여유가 있으면 사람 말풍선을 중앙에 놓아
+  // 하단 독이 제독·사령관 말풍선 영역을 위로 밀어 줄이지 않게 한다.
+  const innerBubbleSpan = Math.max(0, geom.width - starBubbleLeft - mateBubbleRight);
+  let starBubbleWidth = 372;
+  let mateBubbleWidth = 372;
+  let mineInTalk: { readonly width: number; readonly centerX?: number; readonly right?: number } | null = null;
+
+  if (!geom.narrow) {
+    const showMine = Boolean(lastUserText) && phase === "talk";
+    if (showMine && hasStarCard && hasMates) {
+      const starMax = starHasLongBody
+        ? Math.min(440, Math.floor(innerBubbleSpan * 0.3))
+        : Math.min(340, Math.floor(innerBubbleSpan * 0.28));
+      const mateMax = Math.min(twoMates ? 500 : 520, Math.floor(innerBubbleSpan * 0.36));
+      const centerSpan = innerBubbleSpan - starMax - mateMax - 40;
+      if (centerSpan >= 340) {
+        const mineW = Math.min(620, centerSpan);
+        const minCenter = starBubbleLeft + starMax + 20 + mineW / 2;
+        const maxCenter = geom.width - mateBubbleRight - mateMax - 20 - mineW / 2;
+        starBubbleWidth = starMax;
+        mateBubbleWidth = mateMax;
+        mineInTalk = { width: mineW, centerX: Math.round(clamp(geom.width / 2, minCenter, maxCenter)) };
+      }
+    } else if (showMine && hasStarCard && !hasMates) {
+      const totalSpan = Math.max(0, geom.width - starBubbleLeft - 24);
+      const starMax = starHasLongBody ? Math.min(480, Math.floor(totalSpan * 0.45)) : Math.min(340, Math.floor(totalSpan * 0.4));
+      const rightAvail = totalSpan - starMax - 24;
+      if (rightAvail >= 360) {
+        starBubbleWidth = starMax;
+        mineInTalk = { width: Math.min(620, rightAvail), right: 24 };
+      }
+    }
+
+    if (!mineInTalk) {
+      if (hasStarCard && hasMates) {
+        const gap = geom.width >= 1100 ? 40 : 24;
+        const maxEach = twoMates ? 520 : 560;
+        const each = Math.max(180, Math.min(maxEach, Math.floor((innerBubbleSpan - gap) / 2)));
+        starBubbleWidth = each;
+        mateBubbleWidth = each;
+      } else if (hasStarCard) {
+        starBubbleWidth = Math.max(220, Math.min(640, geom.width - starBubbleLeft - 24));
+      } else if (hasMates) {
+        mateBubbleWidth = Math.max(220, Math.min(640, geom.width - mateBubbleRight - 24));
+      }
+    }
+  }
+
+  // 각 말풍선의 가로 범위에 실제로 겹치는 함선·명패·부두 글자·제목만 피해 위로 펼칠 수 있는 추가 여유를 계산한다.
+  const safeTopForBand = (x0: number, x1: number): number => {
+    let top = 64;
+    if (x0 < geom.width * 0.75 && x1 > geom.width * 0.25) {
+      top = Math.max(top, 108);
+    }
+    if (layout.split) {
+      top = Math.max(top, geom.qy + 36);
+    }
+    const pad = 8;
+    for (const spot of layout.spots.values()) {
+      const plateL = spot.x - layout.plateWidth / 2 - pad;
+      const plateR = spot.x + layout.plateWidth / 2 + pad;
+      if (x0 < plateR && x1 > plateL) {
+        top = Math.max(top, spot.y + PLATE_DROP + measuredPlateH + 8);
+      }
+      const hullL = spot.x - spot.w * 0.36 - pad;
+      const hullR = spot.x + spot.w * 0.36 + pad;
+      if (x0 < hullR && x1 > hullL) {
+        top = Math.max(top, spot.y + 8);
+      }
+    }
+    if (!layout.split) {
+      for (const xs of layout.berths.values()) {
+        const center = xs.reduce((a, b) => a + b, 0) / xs.length;
+        if (x0 < center + 96 && x1 > center - 96) {
+          top = Math.max(top, geom.qy + 22 + 8);
+        }
+      }
+    }
+    return Math.min(Math.max(64, Math.ceil(top)), talkTop);
+  };
+
+  const starHeadroom = geom.narrow ? 0 : Math.max(0, talkTop - safeTopForBand(starBubbleLeft, starBubbleLeft + starBubbleWidth));
+  const mateHeadroom = geom.narrow ? 0 : Math.max(0, talkTop - safeTopForBand(geom.width - mateBubbleRight - mateBubbleWidth, geom.width - mateBubbleRight));
+  const mineHeadroom = !geom.narrow && mineInTalk
+    ? Math.max(
+        0,
+        talkTop - safeTopForBand(
+          mineInTalk.centerX !== undefined ? mineInTalk.centerX - mineInTalk.width / 2 : geom.width - (mineInTalk.right ?? 24) - mineInTalk.width,
+          mineInTalk.centerX !== undefined ? mineInTalk.centerX + mineInTalk.width / 2 : geom.width - (mineInTalk.right ?? 24),
+        ),
+      )
+    : 0;
 
   // 좁은 폭(390px 등)에서는 제독·사령관 말풍선이 겹치지 않도록 한 장에 탭으로 묶어 모두 읽을 수 있게 한다.
   const narrowSpeakers = useMemo(() => {
@@ -1731,7 +1839,7 @@ export function AdmiralStage({
     if (!root || phase !== "talk") return;
     const talk = root.querySelector(".admiral-stage-talk");
     const berths = [...root.querySelectorAll<HTMLElement>(".admiral-stage-berth")];
-    const bubbles = [...root.querySelectorAll(".admiral-stage-say, .admiral-stage-narrow-tab")];
+    const bubbles = [...root.querySelectorAll(".admiral-stage-say, .admiral-stage-narrow-tab, .admiral-stage-mine--in-talk span")];
     if (!talk || !berths.length || !bubbles.length) return;
 
     const sync = () => {
@@ -1761,7 +1869,7 @@ export function AdmiralStage({
       root.removeEventListener("transitionend", onMove);
       berths.forEach((el) => { el.style.opacity = ""; });
     };
-  }, [activeNarrowKey, hasStarCard, layout.berths, phase, resolvedMateBubbles]);
+  }, [activeNarrowKey, hasStarCard, layout.berths, mineInTalk, phase, resolvedMateBubbles]);
 
   const isLongHeadline = Boolean(headline && (headline.big.length > 8 || headline.sub.length > 14));
 
@@ -2141,7 +2249,8 @@ export function AdmiralStage({
           <article
             className="admiral-stage-say admiral-stage-say--star"
             style={{
-              "--admiral-stage-bw": `${bubbleWidth}px`,
+              "--admiral-stage-bw": `${starBubbleWidth}px`,
+              "--admiral-stage-headroom": `${starHeadroom}px`,
               left: `${starBubbleLeft}px`,
             } as CSSProperties}
           >
@@ -2184,11 +2293,26 @@ export function AdmiralStage({
           </article>
         ) : null}
 
+        {lastUserText && mineInTalk ? (
+          <p
+            className={`admiral-stage-mine admiral-stage-mine--in-talk${mineInTalk.centerX !== undefined ? " is-centered" : ""}`}
+            style={{
+              "--admiral-stage-mine-w": `${mineInTalk.width}px`,
+              "--admiral-stage-headroom": `${mineHeadroom}px`,
+              left: mineInTalk.centerX !== undefined ? `${mineInTalk.centerX}px` : undefined,
+              right: mineInTalk.centerX === undefined ? `${mineInTalk.right ?? 24}px` : undefined,
+            } as CSSProperties}
+          >
+            <span>{lastUserText}</span>
+          </p>
+        ) : null}
+
         {resolvedMateBubbles.length > 0 ? (
           <div
             className={`admiral-stage-mate-stack${twoMates ? " is-two" : ""}`}
             style={{
-              "--admiral-stage-bw": `${bubbleWidth}px`,
+              "--admiral-stage-bw": `${mateBubbleWidth}px`,
+              "--admiral-stage-headroom": `${mateHeadroom}px`,
               right: `${mateBubbleRight}px`,
             } as CSSProperties}
           >
@@ -2575,7 +2699,7 @@ export function AdmiralStage({
 
       {/* 하단 독: 방금 한 말 + 빠른 답 + 입력창 슬롯 + 개시 단추 */}
       <div className="admiral-stage-dock">
-        {lastUserText ? (
+        {lastUserText && !mineInTalk ? (
           <p className={`admiral-stage-mine${resolvedMateBubbles.length > 0 ? " is-centered" : ""}`}><span>{lastUserText}</span></p>
         ) : null}
         <div ref={composerBoxRef} className="admiral-stage-composer">

@@ -73,11 +73,11 @@ void main(){
   vec2 px=vec2(gl_FragCoord.x,uRes.y*uScale-gl_FragCoord.y)/uScale;float y=(uHz-px.y)/uRes.y,x=(px.x-uSunX)/uRes.y;vec3 c;
   if(y>=0.){
     c=sky(vec2(x,y),1.);
-    float e=(px.x-uHouse.x)/uRes.y,L=land(px.x);
-    float beam=0.;vec2 q=vec2(e,y-.158);float sw=cos(uSweep),dir=sign(sw);float al=q.x*dir;if(al>0.)beam=exp(-pow(q.y/(.004+al*.055),2.))*exp(-al*2.3)*pow(abs(sw),1.6);
+    float e=(px.x-uHouse.x)/uRes.y,L=land(px.x),hs=uHouse.y>.01?uHouse.y:1.,ly=y/hs;
+    float beam=0.;vec2 q=vec2(e,y-.158*hs);float sw=cos(uSweep),dir=sign(sw);float al=q.x*dir;if(al>0.)beam=exp(-pow(q.y/(.004+al*.055),2.))*exp(-al*2.3)*pow(abs(sw),1.6);
     c+=vec3(.95,.86,.62)*mix(1.,.45,uDay)*(beam*.16+exp(-length(q)*46.)*(.35+.9*pow(max(0.,sin(uSweep)),18.))+pow(max(0.,sin(uSweep)),34.)*exp(-length(q)*9.)*.5)*(1.-uBlaze*.6);
-    float tw=step(abs(e),.0062+(.158-y)*.030)*step(y,.150)*step(L*.6,y);vec3 rock=uDay>.5?mix(mix(vec3(.098,.128,.150),vec3(.046,.074,.096),uDawn),vec3(.034,.040,.054),uBlaze)+horizonCol(x)*.05:mix(vec3(.0040,.0060,.0085),vec3(.018,.012,.016),uDawn)+horizonCol(x)*.05;
-    c=mix(c,rock*1.7+sunCol()*uDawn*.05*smoothstep(0.,-.006,e),tw);c=mix(c,rock*2.,step(abs(e),.0090)*step(abs(y-.152),.0022));c=mix(c,rock*2.,step(abs(e),.0040+(.172-y)*.18)*step(.164,y)*step(y,.173));
+    float tw=step(abs(e),.0062+(.158-ly)*.030*hs)*step(ly,.150)*step(L*.6,y);vec3 rock=uDay>.5?mix(mix(vec3(.098,.128,.150),vec3(.046,.074,.096),uDawn),vec3(.034,.040,.054),uBlaze)+horizonCol(x)*.05:mix(vec3(.0040,.0060,.0085),vec3(.018,.012,.016),uDawn)+horizonCol(x)*.05;
+    c=mix(c,rock*1.7+sunCol()*uDawn*.05*smoothstep(0.,-.006,e),tw);c=mix(c,rock*2.,step(abs(e),.0090)*step(abs(ly-.152),.0022/hs));c=mix(c,rock*2.,step(abs(e),.0040+(.172-ly)*.18*hs)*step(.164,ly)*step(ly,.173));
     c=mix(c,rock,smoothstep(.0012,-.0012,y-L));
   }else{
     float v=-y,z=.105/(v+.0045);vec2 w=vec2(x*z*3.1+uScroll*.0042,z*6.2);

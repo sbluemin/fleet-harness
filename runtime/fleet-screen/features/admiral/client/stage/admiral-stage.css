@@ -11,10 +11,11 @@
   /* 첫 줄의 말풍선과 시트는 독이 커지는 즉시 함께 줄어든다. 바다와 배는 무대 전체를 기준으로 둔다. */
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  /* 말풍선 84px과 아래 여백 16px을 확보하고, 아주 낮은 창에서는 입력 영역을 우선한다. */
+  /* 말풍선 최소 공간과 아래 여백 16px을 확보하고, 아주 낮은 창에서는 입력 영역을 우선한다. */
+  --admiral-stage-dock-min: 76px;
   --admiral-stage-dock-reserve: clamp(140px, 40%, 168px);
   grid-template-rows:
-    minmax(min(var(--admiral-stage-talk-top, 56px) + 100px, 100% - var(--admiral-stage-dock-reserve)), 1fr)
+    minmax(min(var(--admiral-stage-talk-top, 56px) + 72px, 100% - var(--admiral-stage-dock-reserve)), 1fr)
     minmax(var(--admiral-stage-dock-min, var(--admiral-stage-dock-reserve)), auto);
   overflow: hidden;
   isolation: isolate;
@@ -608,9 +609,10 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  width: var(--admiral-stage-bw, 360px);
+  width: fit-content;
+  max-width: var(--admiral-stage-bw, 360px);
   overflow: visible;
-  padding: 10px 16px 12px;
+  padding: 10px 4px 12px 16px;
   border: 1px solid var(--admiral-stage-edge);
   border-radius: 5px;
   background: var(--admiral-stage-bubble);
@@ -623,11 +625,13 @@
 .admiral-stage-say--star,
 .admiral-stage-mate-stack {
   bottom: 0;
-  max-height: min(100%, 156px);
+  max-height: calc(100% + var(--admiral-stage-headroom, 0px));
 }
 
-/* 말풍선 꼬리(::after)가 바깥으로 나가므로 스크롤은 내부 본문 래퍼에만 두어 가로 스크롤 막대가 생기지 않게 한다. */
+/* 말풍선 꼬리(::after)가 바깥으로 나가므로 스크롤은 내부 본문 래퍼에만 두어 가로 스크롤 막대가 생기지 않게 한다.
+   오른쪽 여백을 본문 안쪽으로 옮겨 넘치지 않을 때는 전체 폭을 쓰고, 스크롤이 생길 때도 막대가 테두리 안쪽에 바짝 붙게 한다. */
 .admiral-stage-say-body {
+  padding-right: 12px;
   overflow-wrap: anywhere;
   overflow-y: auto;
   overflow-x: hidden;
@@ -639,28 +643,35 @@
   display: flex;
   flex-direction: column-reverse;
   gap: 8px;
-  width: var(--admiral-stage-bw, 360px);
+  width: fit-content;
+  max-width: var(--admiral-stage-bw, 360px);
   pointer-events: none;
 }
 
 .admiral-stage-mate-stack.is-two {
-  display: grid;
-  grid-template-rows: repeat(2, minmax(0, 1fr));
-  gap: 5px;
-}
-
-.admiral-stage-mate-stack.is-two .admiral-stage-say--mate {
-  order: 1;
+  gap: 6px;
 }
 
 .admiral-stage-say--stacked {
   position: relative;
+  flex: 0 1 auto;
   width: 100%;
-  padding: 8px 14px 10px;
+  max-width: 100%;
+  padding: 8px 4px 10px 14px;
+}
+
+.admiral-stage-say--stacked h2,
+.admiral-stage-say--stacked .admiral-stage-say-body {
+  padding-right: 10px;
 }
 
 .admiral-stage-mate-stack.is-two .admiral-stage-say--stacked {
-  padding: 5px 12px 6px;
+  padding: 6px 4px 7px 12px;
+}
+
+.admiral-stage-mate-stack.is-two .admiral-stage-say--stacked h2,
+.admiral-stage-mate-stack.is-two .admiral-stage-say--stacked .admiral-stage-say-body {
+  padding-right: 8px;
 }
 
 .admiral-stage-mate-stack.is-two .admiral-stage-say--stacked h2 {
@@ -671,7 +682,7 @@
 
 .admiral-stage-mate-stack.is-two .admiral-stage-consult-row {
   font-size: var(--t-xs);
-  line-height: 1.32;
+  line-height: 1.36;
   gap: 5px;
 }
 
@@ -680,7 +691,7 @@
   left: 12px;
   right: 12px;
   bottom: 0;
-  max-height: min(100%, 132px);
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -720,8 +731,16 @@
 
 .admiral-stage-say--narrow {
   position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
   width: 100%;
-  padding: 8px 13px 10px;
+  max-width: 100%;
+  padding: 8px 4px 10px 13px;
+}
+
+.admiral-stage-say--narrow h2,
+.admiral-stage-say--narrow .admiral-stage-say-body {
+  padding-right: 9px;
 }
 
 .admiral-stage-narrow-tabs + .admiral-stage-say--narrow h2,
@@ -793,6 +812,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   margin: 0 0 2px;
+  padding-right: 12px;
   font-size: var(--t-md);
   line-height: 1.5;
   font-weight: var(--weight-bold);
@@ -1375,9 +1395,11 @@
 .admiral-stage-mine {
   width: 100%;
   max-width: 850px;
+  flex: 0 1 auto;
+  min-height: 0;
   display: flex;
   justify-content: flex-end;
-  margin: 0 0 6px;
+  margin: 0 0 10px;
 }
 
 .admiral-stage-mine.is-centered {
@@ -1385,17 +1407,40 @@
 }
 
 .admiral-stage-mine span {
-  max-width: min(70%, 480px);
-  max-height: 8vh;
-  overflow: auto;
+  display: block;
+  max-width: min(100%, 680px);
+  max-height: min(38vh, 280px);
+  overflow-y: auto;
   overflow-wrap: anywhere;
-  padding: 7px 14px;
+  white-space: pre-wrap;
+  padding: 8px 14px;
   border-radius: 14px 14px 3px 14px;
   background: var(--admiral-stage-mine-bg);
   color: var(--admiral-stage-primary-ink);
   font-size: var(--t-base);
+  line-height: 1.5;
   font-weight: var(--weight-medium);
+  scrollbar-width: thin;
   animation: admiral-stage-arrive 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.admiral-stage-mine--in-talk {
+  position: absolute;
+  bottom: 6px;
+  width: auto;
+  max-width: var(--admiral-stage-mine-w, 620px);
+  max-height: calc(100% + var(--admiral-stage-headroom, 0px));
+  margin: 0;
+  pointer-events: auto;
+}
+
+.admiral-stage-mine--in-talk.is-centered {
+  transform: translateX(-50%);
+}
+
+.admiral-stage-mine--in-talk span {
+  max-width: 100%;
+  max-height: 100%;
 }
 
 .admiral-stage-composer {
@@ -1738,6 +1783,15 @@
   .admiral-stage-dock {
     padding: 0 12px 12px;
     gap: 6px;
+  }
+
+  .admiral-stage-mine {
+    margin-bottom: 12px;
+  }
+
+  .admiral-stage-mine span {
+    max-width: 100%;
+    max-height: min(32vh, 220px);
   }
 
   .admiral-stage-answers {
