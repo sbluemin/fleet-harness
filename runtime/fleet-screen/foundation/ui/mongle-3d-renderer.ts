@@ -685,6 +685,17 @@ const GL_ATTRIBUTES = {
   powerPreference: "low-power",
 } as const;
 
+/** 아직 링크를 시작하지 않은 셰이더와 그때 쓸 컨텍스트 속성. 다른 곳에서 미리 캐시에 넣어 둘 때 쓰며, 여기서는 아무것도 만들지 않는다. */
+export function unlinkedMongleShaders(): {
+  readonly attributes: WebGLContextAttributes;
+  readonly sources: readonly (readonly [vertex: string, fragment: string])[];
+} {
+  const sources: (readonly [string, string])[] = [];
+  if (!engine?.programs.mongle) sources.push([VERT_SRC, FRAG_SRC_MONGLE]);
+  if (!engine?.programs.quaker) sources.push([VERT_SRC, FRAG_SRC_QUAKER]);
+  return { attributes: { ...GL_ATTRIBUTES, preserveDrawingBuffer: false }, sources };
+}
+
 /**
  * 공용 WebGL 표면. OffscreenCanvas 를 쓸 수 있으면 묶음마다 비트맵 한 장으로 넘겨받아(복사 없이 버퍼를 넘김)
  * 아바타 캔버스마다 WebGL 스냅숏을 다시 뜨지 않게 하고, 없으면 예전처럼 DOM 캔버스에서 바로 복사한다.

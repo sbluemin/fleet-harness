@@ -32,6 +32,7 @@ import { useAdmiralStyle } from "../admiral-state.js";
 import type { AdmiralLanguage } from "../i18n.js";
 import { createFleetSilhouetteCanvas, FLEET_GUN_ORIGINS, FLEET_SHIP_W, FLEET_SHIP_WL, shipLayerForKey } from "./fleet-art.js";
 import { createHarborScene, createTideOverlay, type HarborShipDraw } from "./harbor-scene.js";
+import { holdAvatarShaders } from "./avatar-shaders.js";
 import { AdmiralComposerRing, type AdmiralComposerRingHandle } from "./admiral-composer-ring.js";
 import { createStageAudio } from "./stage-audio.js";
 import { stageText } from "./stage-copy.js";
@@ -1123,6 +1124,8 @@ export function AdmiralStage({
     });
     const heroStar = createStageHeroAdmiral(starCanvas, { after: scene.ready });
     glReadyRef.current = { tide: tideGl.ready, scene: scene.ready };
+    const releaseAvatars = holdAvatarShaders();
+    void scene.ready.then(releaseAvatars);
     const fxCtx = fxCanvas.getContext("2d");
 
     const sim = simRef.current;
@@ -1575,6 +1578,7 @@ export function AdmiralStage({
       document.removeEventListener("visibilitychange", onVisibility);
       ro?.disconnect();
       offTheme();
+      releaseAvatars();
       scene.dispose();
       heroStar.dispose();
       tideGl.dispose();
