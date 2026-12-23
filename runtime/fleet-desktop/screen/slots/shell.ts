@@ -294,9 +294,12 @@ export function createShellSlot(
     status: bootstrap.companion?.enabled ? "registered" : "disabled",
   };
   const companionShortcut = createSlotValue<DesktopCompanionShortcutState>(defaultShortcut);
+  const companionServerId = createSlotValue<string | null>(bootstrap.companion?.serverConnectionId ?? null);
   const companionEnterListeners = new Set<() => void>();
   let lastCompanionActive = false;
   const unsubCompanionState = bridge.on.companionStateChanged((next) => {
+    // 서버를 먼저 바꿔야 새로 켜진 값을 옛 서버의 설정과 견주지 않는다.
+    companionServerId.set(next.serverConnectionId ?? null);
     companionEnabled.set(next.enabled === true);
     if (next.shortcut) {
       companionShortcut.set(next.shortcut);
@@ -309,6 +312,7 @@ export function createShellSlot(
   });
   const companion: DesktopCompanionControls = {
     enabled: companionEnabled,
+    serverId: companionServerId,
     shortcut: companionShortcut,
     enter() { void bridge.companion.enter().catch(() => undefined); },
     setEnabled(enabled) {

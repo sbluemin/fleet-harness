@@ -49,6 +49,7 @@ export interface CompanionOverlayBootstrapData {
   readonly paused?: boolean | undefined;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
+  readonly serverConnectionId?: string | null | undefined;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly workArea: CompanionWorkArea;
@@ -69,6 +70,7 @@ export interface CompanionStateChangedPayload {
   readonly overlayVisible: boolean;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
+  readonly serverConnectionId?: string | null | undefined;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly chatOpen: boolean;
@@ -309,6 +311,7 @@ export function mountCompanionOverlayDocument(
     rootEl,
     {
       homeConnectionId: bootstrap.homeConnectionId,
+      serverConnectionId: bootstrap.serverConnectionId,
       connections: bootstrap.connections,
       displays: bootstrap.displays,
       workArea,
@@ -369,6 +372,7 @@ export function mountCompanionOverlayDocument(
           visible: showsAdmiral(payload),
           ...(typeof payload.paused === "boolean" ? { paused: payload.paused } : {}),
           homeConnectionId: payload.homeConnectionId,
+          serverConnectionId: payload.serverConnectionId,
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
           chatOpen: payload.chatOpen && !chatBehind,

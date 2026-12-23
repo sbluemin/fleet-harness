@@ -133,6 +133,7 @@ export interface DesktopBootstrapData {
   readonly companion: {
     readonly enabled: boolean;
     readonly shortcut?: import("./companion.js").CompanionShortcutState;
+    readonly serverConnectionId?: string | null;
   };
   readonly popupLayer: {
     readonly mode: "same-document" | "view-pool" | "child-window";

@@ -73,7 +73,11 @@ import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
 import { useManagedServer } from "../runtime/managed-server.js";
-import { isCompanionPairedWithAdmiral, markCompanionPairedWithAdmiral } from "../runtime/companion-admiral-pairing.js";
+import {
+  isCompanionPairedWithAdmiral,
+  markCompanionPairedWithAdmiral,
+  setCompanionEnableFailure,
+} from "../runtime/companion-admiral-pairing.js";
 import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 
@@ -176,35 +180,40 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const companionEnabled = useOptionalSlotValue(companion?.enabled ?? null, false);
   const homeConnectionId = slots?.connections.home?.id ?? null;
   const homeServerStore = homeConnectionId !== null ? screenRuntime?.servers.get(homeConnectionId) ?? null : null;
-  const subscribeHomeSettings = useCallback(
-    (listener: () => void) => (homeServerStore ? subscribeGlobalSettings(listener, homeServerStore) : () => undefined),
-    [homeServerStore],
+  // 컴패니언은 시작할 때 고른 서버를 따른다. 고르지 않았으면 홈 서버다.
+  const companionServerId = useOptionalSlotValue(companion?.serverId ?? null, null) ?? homeConnectionId;
+  const companionFollowsHome = companionServerId === homeConnectionId;
+  const companionServerStore = companionServerId !== null ? screenRuntime?.servers.get(companionServerId) ?? null : null;
+  const subscribeCompanionSettings = useCallback(
+    (listener: () => void) => (companionServerStore ? subscribeGlobalSettings(listener, companionServerStore) : () => undefined),
+    [companionServerStore],
   );
-  const readHomeSettings = useCallback(
-    () => (homeServerStore ? getGlobalSettingsStoreState(homeServerStore) : null),
-    [homeServerStore],
+  const readCompanionSettings = useCallback(
+    () => (companionServerStore ? getGlobalSettingsStoreState(companionServerStore) : null),
+    [companionServerStore],
   );
-  const homeServerGlobalSettings = useSyncExternalStore(subscribeHomeSettings, readHomeSettings, readHomeSettings);
+  const companionServerSettings = useSyncExternalStore(subscribeCompanionSettings, readCompanionSettings, readCompanionSettings);
   const activeConnectionId = connectionId ?? activeServer?.id ?? null;
   const isActiveHomeServer = homeConnectionId === null || activeConnectionId === null || activeConnectionId === homeConnectionId;
   // 홈 서버를 아직 모르면 보고 있는 원격 서버의 설정을 홈 설정으로 여기지 않는다.
   const activeStandsForHome = isActiveHomeServer && (activeServer === null || activeServer.connection.kind === "home");
-  const companionSettings = homeServerStore ? homeServerGlobalSettings : activeStandsForHome ? globalSettings : null;
+  const companionSettings = companionServerStore ? companionServerSettings : companionFollowsHome && activeStandsForHome ? globalSettings : null;
   const companionExperiments = companionSettings?.state?.experiments ?? null;
   const companionExperimentsSaving = companionSettings?.savingFields.has("experiments") === true;
   const prevCompanionEnabledRef = useRef<boolean>(companionEnabled);
-  /** 사람이 방금 컴패니언을 켰다. 홈 설정을 읽을 때까지 기다린다. */
+  /** 사람이 방금 컴패니언을 켰다. 따르는 서버의 설정을 읽을 때까지 기다린다. */
   const companionTurnedOnRef = useRef<boolean>(false);
-  const syncingCompanionExperimentsRef = useRef<boolean>(false);
+  /** 지금 함께 켜는 중인 서버. 그 사이 시작 서버가 바뀌면 옛 서버의 결과로 컴패니언을 끄지 않는다. */
+  const syncingCompanionServerRef = useRef<string | null | undefined>(undefined);
   const companionEnabledRef = useRef<boolean>(companionEnabled);
   companionEnabledRef.current = companionEnabled;
 
   // 고칠 것 3: 외부 PUT /api/v1/settings/global(다른 클라이언트·API 호출 포함)으로 experiments.theWorld나
   // admiral이 false로 바뀌어도 숨긴 메인 창 SSE(`settings:experiments`)가 즉시 수신해 컴패니언을 바로 해제한다.
   useEffect(() => {
-    const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
+    const targetStore = companionServerStore ?? (companionFollowsHome && isActiveHomeServer ? activeServer : null);
     if (!targetStore) return;
-    const unsubExperiments = subscribeServerConsoleChannel(targetStore, "settings:experiments", (raw) => {
+    return subscribeServerConsoleChannel(targetStore, "settings:experiments", (raw) => {
       try {
         const parsed = (typeof raw === "string" ? JSON.parse(raw) : raw) as { readonly experiments?: unknown } | null;
         if (!parsed || typeof parsed !== "object") return;
@@ -212,8 +221,9 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         if (!getGlobalSettingsStoreState(targetStore).state) {
           void loadGlobalSettings(undefined, targetStore);
         }
-        const missing = !next.theWorld || (!next.admiral && isCompanionPairedWithAdmiral());
-        if (missing && companion && companionEnabledRef.current && !syncingCompanionExperimentsRef.current) {
+        const paired = isCompanionPairedWithAdmiral(companionServerId);
+        const missing = (!next.theWorld && (paired || companionFollowsHome)) || (!next.admiral && paired);
+        if (missing && companion && companionEnabledRef.current && syncingCompanionServerRef.current !== companionServerId) {
           companionTurnedOnRef.current = false;
           companion.setEnabled(false);
         }
@@ -221,9 +231,14 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         // 잘못된 SSE 프레임 무시
       }
     });
+  }, [activeServer, companion, companionFollowsHome, companionServerId, companionServerStore, isActiveHomeServer]);
+
+  useEffect(() => {
+    const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
+    if (!targetStore) return;
     // P3(고칠 것 8): 외부 PUT /api/v1/settings/global 언어 변경도 숨긴 데스크톱 메인 창이 즉시 수신해
     // ScreenAppearanceBridge -> shell.setLocale -> macOS 앱/트레이·열린 컴패니언 메뉴까지 단일 동기화한다.
-    const unsubLanguage = subscribeServerConsoleChannel(targetStore, "settings:language", (raw) => {
+    return subscribeServerConsoleChannel(targetStore, "settings:language", (raw) => {
       try {
         const parsed = (typeof raw === "string" ? JSON.parse(raw) : raw) as { readonly language?: unknown } | null;
         const nextLang = parsed?.language;
@@ -234,24 +249,21 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         // 잘못된 SSE 프레임 무시
       }
     });
-    return () => {
-      unsubExperiments();
-      unsubLanguage();
-    };
-  }, [activeServer, companion, homeServerStore, isActiveHomeServer]);
+  }, [activeServer, homeServerStore, isActiveHomeServer]);
 
-  // 원격 서버를 보며 시작하면 홈 설정을 읽는 쪽이 없다. 컴패니언은 홈 설정을 따르므로 직접 한 번 읽는다.
-  const homeConnectionStatus = useOptionalSlotValue(homeServerStore?.connection.status ?? null, null);
-  const homeSettingsUnread = homeServerStore !== null && homeServerGlobalSettings?.state === null;
+  // 다른 서버를 보고 있으면 컴패니언이 따르는 서버의 설정을 읽는 쪽이 없다. 직접 한 번 읽는다.
+  const companionServerStatus = useOptionalSlotValue(companionServerStore?.connection.status ?? null, null);
+  const companionSettingsUnread = companionServerStore !== null && companionServerSettings?.state === null;
   useEffect(() => {
-    if (!companion || !companionEnabled || !homeServerStore || !homeSettingsUnread || activeServer === homeServerStore) return;
-    if (homeConnectionStatus !== "open" && homeConnectionStatus !== "reconnecting") return;
-    void loadGlobalSettings(undefined, homeServerStore);
-  }, [activeServer, companion, companionEnabled, homeConnectionStatus, homeServerStore, homeSettingsUnread]);
+    if (!companion || !companionServerStore || !companionSettingsUnread || activeServer === companionServerStore) return;
+    if (companionServerStatus !== "open" && companionServerStatus !== "reconnecting") return;
+    void loadGlobalSettings(undefined, companionServerStore);
+  }, [activeServer, companion, companionServerStatus, companionServerStore, companionSettingsUnread]);
 
-  // 데스크톱 컴패니언은 홈 서버의 「더 월드」와 「제독」이 모두 켜져 있어야 바탕화면에 무언가를 보인다.
+  // 데스크톱 컴패니언은 따르는 서버의 「더 월드」와 「제독」이 모두 켜져 있어야 바탕화면에 무언가를 보인다.
   // - 사람이 컴패니언을 켜면 둘을 함께 켠다. 설정을 아직 못 읽었으면(`null`) 읽을 때까지 기다린다.
-  // - 제독을 요구하지 않던 때부터 컴패니언을 쓰던 사람은 업데이트 뒤 처음 한 번만 제독을 켜 준다.
+  // - 컴패니언이 켜진 채 처음 따르는 서버에서는 한 번만 함께 켜 준다. 시작 서버를 바꾼 때도 그렇다.
+  //   홈 서버는 제독을 요구하지 않던 때부터 쓰던 사람의 제독만 켜 주고, 꺼 둔 「더 월드」는 그대로 둔다.
   // - 그 밖에 둘 중 하나라도 꺼져 있거나 저장에 실패하면 빈 바탕화면을 남기지 않고 컴패니언을 끈다.
   useEffect(() => {
     const prevEnabled = prevCompanionEnabledRef.current;
@@ -265,29 +277,37 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     if (companionExperiments === null) return;
     if (companionExperiments.theWorld && companionExperiments.admiral) {
       companionTurnedOnRef.current = false;
-      if (!companionExperimentsSaving) markCompanionPairedWithAdmiral();
+      if (!companionExperimentsSaving) {
+        markCompanionPairedWithAdmiral(companionServerId);
+        setCompanionEnableFailure(null);
+      }
       return;
     }
-    if (syncingCompanionExperimentsRef.current) return;
+    if (syncingCompanionServerRef.current === companionServerId) return;
 
     const turnedOn = companionTurnedOnRef.current;
     companionTurnedOnRef.current = false;
-    if (!turnedOn && (!companionExperiments.theWorld || isCompanionPairedWithAdmiral())) {
+    const turnedOffByPerson = isCompanionPairedWithAdmiral(companionServerId) || (companionFollowsHome && !companionExperiments.theWorld);
+    if (!turnedOn && turnedOffByPerson) {
       companion.setEnabled(false);
       return;
     }
-    syncingCompanionExperimentsRef.current = true;
-    const finish = (): void => {
-      syncingCompanionExperimentsRef.current = false;
-      const saved = getGlobalSettingsStoreState(homeServerStore ?? undefined).state?.experiments;
-      if (!saved?.theWorld || !saved.admiral) companion.setEnabled(false);
+    syncingCompanionServerRef.current = companionServerId;
+    const finish = (ok: boolean): void => {
+      if (syncingCompanionServerRef.current !== companionServerId) return;
+      syncingCompanionServerRef.current = undefined;
+      const saved = getGlobalSettingsStoreState(companionServerStore ?? undefined).state?.experiments;
+      if (saved?.theWorld && saved.admiral) return;
+      // 저장에 성공했는데 제독이 켜지지 않으면 그 서버가 제독 설정을 모르는 옛 버전이다.
+      setCompanionEnableFailure({ serverId: companionServerId, reason: ok ? "outdated" : "save-failed" });
+      companion.setEnabled(false);
     };
     void setGlobalSettingsField(
       "experiments",
       { ...companionExperiments, theWorld: true, admiral: true },
-      homeServerStore ?? undefined,
-    ).then(finish, finish);
-  }, [companion, companionEnabled, companionExperiments, companionExperimentsSaving, homeServerStore]);
+      companionServerStore ?? undefined,
+    ).then(finish, () => finish(false));
+  }, [companion, companionEnabled, companionExperiments, companionExperimentsSaving, companionFollowsHome, companionServerId, companionServerStore]);
   const [undoServerKey, setUndoServerKey] = useState(activeServerKey);
   const [pendingUndos, setPendingUndos] = useState<readonly PendingUndo[]>([]);
   const [undoClock, setUndoClock] = useState(Date.now());

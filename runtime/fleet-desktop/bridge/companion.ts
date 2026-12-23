@@ -123,6 +123,8 @@ export interface CompanionStateSnapshot {
   readonly paused?: boolean;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
+  /** 컴패니언이 따르는 서버. 시작할 때 고른 서버이고, 고르지 않았으면 집 서버다. */
+  readonly serverConnectionId?: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[];
   readonly displays?: readonly CompanionDisplayDescriptor[];
   readonly chatOpen: boolean;
@@ -218,6 +220,8 @@ export interface CompanionOverlayBootstrapData {
   readonly paused?: boolean;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
+  /** 컴패니언이 따르는 서버. 시작할 때 고른 서버이고, 고르지 않았으면 집 서버다. */
+  readonly serverConnectionId?: string | null;
   readonly connections?: readonly CompanionConnectionDescriptor[];
   readonly displays?: readonly CompanionDisplayDescriptor[];
   readonly workArea: CompanionWorkArea;
