@@ -41,6 +41,8 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.objectives.drawSwarmGlyph
+import com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -404,6 +406,7 @@ internal fun CommodoreMapCanvas(
   palette: CommodoreMapPalette,
   onTap: (String?) -> Unit,
   modifier: Modifier = Modifier,
+  objectiveModes: Map<String, String?> = emptyMap(),
 ) {
   val density = LocalDensity.current
   val measurer = rememberTextMeasurer(cacheSize = 256)
@@ -493,7 +496,7 @@ internal fun CommodoreMapCanvas(
   ) {
     // Its own layer: a pinch or drag re-records only this canvas, not the cached backdrop above.
     Canvas(Modifier.fillMaxSize().graphicsLayer()) {
-      drawOrbit(scene, controller, palette, measurer, dashes, path)
+      drawOrbit(scene, controller, palette, measurer, dashes, path, objectiveModes)
     }
   }
 }
@@ -523,6 +526,7 @@ private class LabelCandidate(
   val alpha: Float,
   val strong: Boolean,
   val prefer: LabelSide,
+  val isSwarm: Boolean = false,
 )
 
 private class Obstacle(val id: String, val x: Float, val y: Float, val radius: Float)
@@ -536,6 +540,7 @@ private fun DrawScope.drawOrbit(
   measurer: TextMeasurer,
   dashes: OrbitDashes,
   path: Path,
+  objectiveModes: Map<String, String?> = emptyMap(),
 ) {
   val v = controller.view
   val selection = controller.selection
@@ -764,11 +769,14 @@ private fun DrawScope.drawOrbit(
     if (node.label.isEmpty()) continue
     val priority = orbitLabelPriority(node, selection, focus, focusNeighbors, searchHits, topicRanks) ?: continue
     val strong = major || node.id == selection || (focusNeighbors?.contains(node.id) == true)
+    val isSwarm = node.kind == MapNodeKind.OBJECTIVE &&
+      isSwarmExecutionMode(node.objectiveId?.let { objectiveModes[it] })
     candidates.add(
       LabelCandidate(
         node.id, node.label, x, y, outerR, priority,
         if (outside) palette.inkDim else if (strong) palette.ink else palette.inkDim,
         if (outside) 0.35f else 1f, strong, preferSide(node, x, y, coreP?.let { Offset(cx, cy) }, d),
+        isSwarm = isSwarm,
       ),
     )
   }
@@ -901,13 +909,18 @@ private fun DrawScope.drawLabels(
   val offset = 5f * d
   val pad = 4f * d
   for (candidate in candidates.sortedBy { it.priority }) {
-    val style = TextStyle(fontSize = (if (candidate.strong) LABEL_STRONG_SIZE else LABEL_SIZE).sp, fontWeight = FontWeight.SemiBold)
+    val fontSizeSp = (if (candidate.strong) LABEL_STRONG_SIZE else LABEL_SIZE).sp
+    val style = TextStyle(fontSize = fontSizeSp, fontWeight = FontWeight.SemiBold)
+    val fontSizePx = fontSizeSp.toPx()
+    val glyphSize = if (candidate.isSwarm) fontSizePx * 1.12f else 0f
+    val glyphAdvance = if (candidate.isSwarm) glyphSize + fontSizePx * 0.24f else 0f
+    val textMaxWidth = max(1, (maxWidth - glyphAdvance).toInt())
     val layout: TextLayoutResult = measurer.measure(
       candidate.text, style, overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1,
-      constraints = Constraints(maxWidth = max(1, maxWidth.toInt())),
+      constraints = Constraints(maxWidth = textMaxWidth),
     )
-    val tw = layout.size.width.toFloat()
-    val th = layout.size.height.toFloat()
+    val tw = layout.size.width.toFloat() + glyphAdvance
+    val th = max(layout.size.height.toFloat(), glyphSize)
     if (tw <= 0f) continue
     val diagonal = candidate.strong || candidate.priority <= MapLabelPriority.HUB
     var chosen: Triple<Float, Float, Rect4>? = null
@@ -947,10 +960,14 @@ private fun DrawScope.drawLabels(
     }
     val final = chosen ?: fallback ?: continue
     placed.add(final.third)
-    val topLeft = Offset(final.first, final.second)
-    drawText(layout, color = halo, topLeft = topLeft, alpha = candidate.alpha, drawStyle = haloStroke)
+    if (candidate.isSwarm) {
+      val glyphTopLeft = Offset(final.first, final.second + (th - glyphSize) / 2f)
+      drawSwarmGlyph(color = candidate.color, topLeft = glyphTopLeft, glyphSize = glyphSize, alpha = candidate.alpha)
+    }
+    val textTopLeft = Offset(final.first + glyphAdvance, final.second + (th - layout.size.height.toFloat()) / 2f)
+    drawText(layout, color = halo, topLeft = textTopLeft, alpha = candidate.alpha, drawStyle = haloStroke)
     // Fill must be explicit: a null drawStyle keeps the text paint's last style, so the glyphs would be
     // stroked again in ink at halo width (white blobs on dark).
-    drawText(layout, color = candidate.color, topLeft = topLeft, alpha = candidate.alpha, drawStyle = Fill)
+    drawText(layout, color = candidate.color, topLeft = textTopLeft, alpha = candidate.alpha, drawStyle = Fill)
   }
 }

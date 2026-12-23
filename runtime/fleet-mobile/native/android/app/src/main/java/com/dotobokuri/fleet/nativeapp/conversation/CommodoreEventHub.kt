@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.connections.HomeRosterEvent
 import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffController
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveReferenceModesStore
 import com.dotobokuri.fleet.nativeapp.presence.PresenceDeviceListTracker
 import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesPayload
 import com.dotobokuri.fleet.nativeapp.presence.PresenceParseResult
@@ -36,7 +37,11 @@ internal sealed interface HubSignal {
   data object Ready : HubSignal
   data object Gap : HubSignal
   data class Event(val event: CommodoreStreamEvent) : HubSignal
-  data class Objective(val objectiveId: String, val hidden: Boolean) : HubSignal
+  data class Objective(
+    val objectiveId: String,
+    val hidden: Boolean,
+    val executionMode: String? = null,
+  ) : HubSignal
 }
 
 internal sealed interface AttentionHubSignal {
@@ -66,6 +71,7 @@ internal class CommodoreEventHub(
   private val maxReconnectDelayMs: Long = 15_000L,
   val handoffs: ObjectiveHandoffController? = null,
   private val remote: RemoteStateStore? = null,
+  private val referenceModes: ObjectiveReferenceModesStore? = null,
 ) {
   constructor(session: ConsoleSessionHandle) : this(
     eventsProvider = session::commodoreEvents,
@@ -74,6 +80,7 @@ internal class CommodoreEventHub(
     observeInvalidation = session::onInvalidate,
     handoffs = if (session.accessGrade == ConsoleEntry.ACCESS_FULL) ObjectiveHandoffController(session) else null,
     remote = session.remoteState,
+    referenceModes = session.objectiveReferenceModes,
   )
 
   private class Subscriber(val id: String, val receive: (HubSignal) -> Unit)
@@ -94,6 +101,7 @@ internal class CommodoreEventHub(
     clearPending()
     remote?.reset()
     handoffs?.reset()
+    referenceModes?.clear()
     resetPresence()
   }
   private class AgentObserver(val ids: Set<String>, val refresh: () -> Unit)
@@ -222,6 +230,7 @@ internal class CommodoreEventHub(
                   if (isReady) notifyAdmiral()
                   if (isReady) notifyArchive(ArchiveSocketSignal.Reconnected)
                   if (isReady) notifyModels(SettingsModelsSignal.RECONNECTED)
+                  if (isReady) referenceModes?.refresh()
                 }
                 is RemoteFrame -> if (isReady) remote?.stream(frame.feed, frame.state)
                 is ModelsFrame -> if (isReady) notifyModels(frame.signal)
@@ -234,7 +243,8 @@ internal class CommodoreEventHub(
                   }
                 }
                 is ConversationEvent.Objective -> if (ready) {
-                  notifySubscribers(HubSignal.Objective(frame.objectiveId, frame.hidden), frame.commodoreId)
+                  referenceModes?.update(frame.objectiveId, frame.executionMode)
+                  notifySubscribers(HubSignal.Objective(frame.objectiveId, frame.hidden, frame.executionMode), frame.commodoreId)
                   notifyAttention(AttentionHubSignal.ObjectiveOwnerHint(frame.commodoreId, frame.objectiveId, frame.hidden))
                 }
                 is ConversationEvent.ApprovalState -> if (ready) {

@@ -249,6 +249,7 @@ private struct CommodoreSessionShell: View {
       .environment(\.commodoreAvatarBookSaved, { [viewModel, session] book in
         viewModel.applyAvatarBook(book, from: session)
       })
+      .environment(\.objectiveReferenceModes, session.referenceModes)
       .environment(\.remoteControlCovered, rootCoordinator.isOpen || viewModel.isConsoleManagerPresented)
       .disabled(rootCoordinator.isOpen)
       .allowsHitTesting(!rootCoordinator.isOpen)
@@ -429,17 +430,17 @@ enum CommodoreObjectiveLinkIndex {
     archiveData: ArchiveSearchDataInput?
   ) -> ObjectiveLinkPreview? {
     if let item = objectiveStore?.objectivesByCommodore[commodoreId]?.first(where: { $0.id == objectiveId }) {
-      return ObjectiveLinkPreview(title: item.title, subtitle: nil, badge: nil)
+      return ObjectiveLinkPreview(title: item.title, subtitle: nil, badge: nil, executionMode: item.executionMode)
     }
     if let finished = archiveData?.archivedFinishedByCommodore[commodoreId]?.first(where: {
       $0.commodoreId == commodoreId && $0.objectiveId == objectiveId
     }) {
-      return ObjectiveLinkPreview(title: finished.title, subtitle: nil, badge: nil)
+      return ObjectiveLinkPreview(title: finished.title, subtitle: nil, badge: nil, executionMode: finished.executionMode)
     }
     if let entry = archiveData?.archiveSnapshot?.entries.first(where: {
       $0.commodoreId == commodoreId && $0.rootObjectiveId == objectiveId
     }) {
-      return ObjectiveLinkPreview(title: entry.title, subtitle: nil, badge: nil)
+      return ObjectiveLinkPreview(title: entry.title, subtitle: nil, badge: nil, executionMode: entry.executionMode)
     }
     return nil
   }

@@ -262,7 +262,12 @@ struct MarkdownLinkPreviewsView: View {
           .foregroundStyle(OpenUIStyle.control)
         VStack(alignment: .leading, spacing: 1) {
           HStack(spacing: 6) {
-            Text(verbatim: title)
+            SwarmTitleView(
+              title,
+              mode: resolved?.executionMode,
+              referenceId: id,
+              fontSize: max(12, fontSize * 0.8)
+            )
               .font(.system(size: max(12, fontSize * 0.8), weight: .semibold))
               .foregroundStyle(.primary)
               .lineLimit(1)

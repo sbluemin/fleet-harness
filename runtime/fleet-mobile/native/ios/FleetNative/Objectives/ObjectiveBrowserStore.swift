@@ -242,6 +242,9 @@ enum ObjectiveStateTransport {
             item.recorded != false else {
         return .missing
       }
+      await MainActor.run {
+        session.referenceModes.update(item.id, mode: item.executionMode)
+      }
       return item.isArchived ? .archived(item) : .unarchived(item)
     case 401:
       return .blocked(.unauthorized)
@@ -841,7 +844,7 @@ final class ObjectiveBrowserStore: ObservableObject {
         }
         openAsksByCommodore[commodoreId] = decoded
       }
-    case .objective(let commodoreId, let objectiveId, let hidden):
+    case .objective(let commodoreId, let objectiveId, let hidden, _):
       let allowed = Set(targetCommodoreIds(for: scope))
       guard allowed.contains(commodoreId) else { return }
       if hidden {
@@ -1167,6 +1170,8 @@ final class ObjectiveBrowserStore: ObservableObject {
 
       self.objectivesByCommodore = merged
       self.launchAvailableByCommodore = mergedLaunch
+      let modePairs = validResults.values.flatMap { $0.items.map { ($0.id, $0.executionMode) } }
+      self.boundSession?.referenceModes.updateBatch(modePairs)
       for cid in validResults.keys {
         self.failedCommodoreIds.remove(cid)
       }
@@ -1237,6 +1242,7 @@ final class ObjectiveBrowserStore: ObservableObject {
       case .loaded(let cid, let items, let launchAvailable):
         self.objectivesByCommodore[cid] = items
         self.launchAvailableByCommodore[cid] = launchAvailable
+        self.boundSession?.referenceModes.updateBatch(items.map { ($0.id, $0.executionMode) })
         self.failedCommodoreIds.remove(cid)
         self.inlineError = nil
         self.lastUpdatedAt = Date()
@@ -1498,6 +1504,7 @@ final class ObjectiveBrowserStore: ObservableObject {
           .sorted(by: ObjectiveItem.flowSortOrder)
         self.finishedArchivedByCommodore[commodoreId] = filtered
         self.finishedLoadErrorByCommodore.removeValue(forKey: commodoreId)
+        self.boundSession?.referenceModes.updateBatch(filtered.map { ($0.id, $0.executionMode) })
       } catch is CancellationError {
         return
       } catch let loadError as ObjectiveLoadError {

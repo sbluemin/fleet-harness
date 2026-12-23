@@ -357,6 +357,8 @@ private fun ConnectedHome(
         id = req.id,
         title = projection.titleFor(req).orEmpty(),
         expiresAt = comp.expiresAt,
+        executionMode = projection.executionModeFor(req),
+        objectiveId = comp.objectiveId,
       )
     } else {
       null
@@ -907,6 +909,7 @@ private fun ConnectedHome(
           active.commenced -> "Active"
           else -> null
         },
+        executionMode = active.executionMode,
       )
     }
     findArchivedFinished(owner, goal)?.let { finished ->
@@ -914,6 +917,7 @@ private fun ConnectedHome(
         title = finished.title.ifBlank { goal.take(8) },
         subtitle = null,
         badge = "Done",
+        executionMode = finished.executionMode,
       )
     }
     findArchivedEntry(owner, goal)?.let { entry ->
@@ -921,6 +925,7 @@ private fun ConnectedHome(
         title = entry.title.ifBlank { goal.take(8) },
         subtitle = null,
         badge = null,
+        executionMode = entry.executionMode,
       )
     }
     return null
@@ -952,6 +957,7 @@ private fun ConnectedHome(
   }
 
   CompositionLocalProvider(
+    com.dotobokuri.fleet.nativeapp.objectives.LocalObjectiveReferenceModes provides session.objectiveReferenceModes,
     com.dotobokuri.fleet.nativeapp.admiral.LocalAdmiral provides
       com.dotobokuri.fleet.nativeapp.admiral.rememberAdmiral(session, vm::bindAdmiral),
     LocalComputerDirectory provides directory,
@@ -1153,6 +1159,7 @@ private fun ConnectedHome(
                       replyText = c.reply?.text,
                       repliedAt = c.reply?.at,
                       noAdvice = c.reply != null && c.reply.text == null,
+                      executionMode = obj.executionMode,
                     )
                   }
                 },

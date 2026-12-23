@@ -9,12 +9,23 @@ struct AttentionBannerPresentation: Equatable, Identifiable, Sendable {
   let title: String
   let expiresAt: Int64
   var isLeaving: Bool = false
+  var objectiveId: String? = nil
+  var objectiveExecutionMode: String? = nil
 
-  init(id: String, title: String, expiresAt: Int64, isLeaving: Bool = false) {
+  init(
+    id: String,
+    title: String,
+    expiresAt: Int64,
+    isLeaving: Bool = false,
+    objectiveId: String? = nil,
+    objectiveExecutionMode: String? = nil
+  ) {
     self.id = id
     self.title = title
     self.expiresAt = expiresAt
     self.isLeaving = isLeaving
+    self.objectiveId = objectiveId
+    self.objectiveExecutionMode = objectiveExecutionMode
   }
 
   init?(row: AttentionRow, isLeaving: Bool = false) {
@@ -23,6 +34,8 @@ struct AttentionBannerPresentation: Equatable, Identifiable, Sendable {
     self.title = row.title
     self.expiresAt = expiresAt
     self.isLeaving = isLeaving
+    self.objectiveId = row.objectiveId
+    self.objectiveExecutionMode = row.objectiveExecutionMode
   }
 }
 
@@ -84,7 +97,13 @@ struct AttentionRequestBannerView: View {
     return Group {
       if dynamicTypeSize.isAccessibilitySize {
         VStack(alignment: .leading, spacing: 10) {
-          bannerContent(titleText: titleText, subtitleText: subtitleText, isLow: isLow)
+          bannerContent(
+            titleText: titleText,
+            subtitleText: subtitleText,
+            isLow: isLow,
+            objectiveMode: banner.objectiveExecutionMode,
+            objectiveId: banner.objectiveId
+          )
           HStack(spacing: 8) {
             openButton
             Spacer(minLength: 4)
@@ -93,7 +112,13 @@ struct AttentionRequestBannerView: View {
         }
       } else {
         HStack(spacing: 12) {
-          bannerContent(titleText: titleText, subtitleText: subtitleText, isLow: isLow)
+          bannerContent(
+            titleText: titleText,
+            subtitleText: subtitleText,
+            isLow: isLow,
+            objectiveMode: banner.objectiveExecutionMode,
+            objectiveId: banner.objectiveId
+          )
           openButton
           dismissButton
         }
@@ -120,7 +145,13 @@ struct AttentionRequestBannerView: View {
     .accessibilityIdentifier("attentionRequestBanner")
   }
 
-  private func bannerContent(titleText: String, subtitleText: String, isLow: Bool) -> some View {
+  private func bannerContent(
+    titleText: String,
+    subtitleText: String,
+    isLow: Bool,
+    objectiveMode: String?,
+    objectiveId: String?
+  ) -> some View {
     HStack(spacing: 10) {
       RoundedRectangle(cornerRadius: 10, style: .continuous)
         .fill(isLow ? AttentionPalette.urgentBackground : AttentionPalette.awaitingBackground)
@@ -133,7 +164,12 @@ struct AttentionRequestBannerView: View {
         .accessibilityHidden(true)
 
       VStack(alignment: .leading, spacing: 2) {
-        Text(titleText)
+        SwarmTitleView(
+          titleText,
+          mode: objectiveMode,
+          referenceId: objectiveId,
+          textStyle: .subheadline
+        )
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(FleetPalette.text)
           .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)

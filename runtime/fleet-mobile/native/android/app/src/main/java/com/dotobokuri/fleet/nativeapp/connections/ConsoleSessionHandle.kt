@@ -10,6 +10,8 @@ import com.dotobokuri.fleet.nativeapp.objectives.AgentReadRoute
 import com.dotobokuri.fleet.nativeapp.objectives.AgentWriteRoute
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFileRoute
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFileTransport
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveModesFetchResult
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveReferenceModesStore
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreEventHub
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuote
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
@@ -189,9 +191,21 @@ class ConsoleSessionHandle internal constructor(
 
   internal fun invalidate() {
     lifetime.cancel()
+    objectiveReferenceModes.clear()
     commanderQuotes.clear()
     credentials = emptyMap()
   }
+
+  internal val objectiveReferenceModes = ObjectiveReferenceModesStore(
+    fetchModes = { ids ->
+      if (!isValid || accessGrade != ConsoleEntry.ACCESS_FULL) {
+        ObjectiveModesFetchResult.Failed
+      } else {
+        val response = fetchObjectiveModes(ids)
+        ObjectiveReferenceModesStore.parseResponse(response.status, response.body)
+      }
+    },
+  )
 
   internal val remoteState = RemoteStateStore(accessGrade, ::readRemoteState)
   private val hub by lazy { CommodoreEventHub(this) }
@@ -287,6 +301,13 @@ class ConsoleSessionHandle internal constructor(
     if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
     val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
     return perform { request -> pinned.archiveRecords(target, credentials, call, request) }
+  }
+
+  internal suspend fun fetchObjectiveModes(ids: List<String>): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.objectiveModes(target, credentials, ids, request) }
   }
 
   internal suspend fun readDisplaySettings(): ConsoleJSONResponse = displaySettings(null)

@@ -62,6 +62,7 @@ internal data class ComposerDeckAction(
   val indented: Boolean = false,
   val disabled: Boolean = false,
   val checked: Boolean = false,
+  val executionMode: String? = null,
   val icon: @Composable () -> Unit = {},
   val children: List<ComposerDeckAction> = emptyList(),
   val onSelect: () -> Unit = {},
@@ -91,10 +92,11 @@ internal class ReferenceTransformation(
       else {
         val current = candidates[chip.key] ?: candidates[chip.id]
         val ink = if (current == null && candidates.isNotEmpty()) error else tint
-        // Keep one em free for the avatar without inserting anything in the IME buffer.
+        val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode((current ?: chip).executionMode)
+        // Keep one em free for the avatar (plus a second em for SwarmGlyph) without inserting anything in the IME buffer.
         output.pushStringAnnotation(CHIP_TAG, chip.key)
         output.pushStyle(SpanStyle(color = ink, fontWeight = FontWeight.SemiBold))
-        output.append("\u00a0\u2003\u00a0${current?.label ?: chip.label}\u00a0")
+        output.append(if (isSwarm) "\u00a0\u2003\u2003\u00a0${current?.label ?: chip.label}\u00a0" else "\u00a0\u2003\u00a0${current?.label ?: chip.label}\u00a0")
         output.pop()
         output.pop()
       }
@@ -150,6 +152,21 @@ private fun ReferenceDecorations(
         avatar(candidate, with(density) { size.toDp() })
       }
     }
+    if (com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(candidate.executionMode) && range.start + 2 < text.length) {
+      val glyphBox = layout.getBoundingBox(range.start + 2)
+      val glyphPx = minOf(glyphBox.width, glyphBox.height) * 0.92f
+      key("swarm:${range.start}:${range.item}") {
+        Box(Modifier.absoluteOffset {
+          IntOffset((glyphBox.center.x - glyphPx / 2f).roundToInt(), (glyphBox.center.y - glyphPx / 2f).roundToInt())
+        }.clearAndSetSemantics { }) {
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmGlyphIcon(
+            size = with(density) { glyphPx.toDp() },
+            tint = color,
+            decorative = true,
+          )
+        }
+      }
+    }
   }
 }
 
@@ -174,7 +191,13 @@ internal fun ReferencePicker(
         ) {
           avatar(candidate)
           Spacer(Modifier.width(10.dp))
-          Text(candidate.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+            title = candidate.label,
+            isSwarm = com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(candidate.executionMode),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
       }
     }
@@ -249,8 +272,9 @@ internal fun UnifiedComposerDeck(
             ) {
               Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) { action.icon() }
               Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                  text = action.label,
+                com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+                  title = action.label,
+                  isSwarm = com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(action.executionMode),
                   style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (action.checked) FontWeight.SemiBold else FontWeight.Normal,
                   ),

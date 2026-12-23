@@ -31,6 +31,8 @@ struct AttentionRow: Identifiable, Equatable, Sendable {
   var approvalOwnerId: String?
   /// Set only on a browser handoff, which the approval panel shows but cannot answer.
   var handoffSpaceId: String?
+  var objectiveId: String? = nil
+  var objectiveExecutionMode: String? = nil
   var symbolName: String { handoffSpaceId == nil ? destination.symbolName : "globe" }
   var ownerId: String? { approvalOwnerId ?? destination.attentionOwnerId }
   var isReview: Bool {

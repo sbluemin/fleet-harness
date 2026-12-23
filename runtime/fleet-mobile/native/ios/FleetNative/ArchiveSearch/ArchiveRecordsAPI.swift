@@ -40,6 +40,7 @@ struct ArchiveRecordsAPI {
     let parentObjectiveId: String?
     let ts: Timestamps
     let restoredDormant: Bool?
+    let executionMode: String?
 
     func matches(root: String, owner: String) -> Bool {
       parentObjectiveId == nil && id == root && commodoreId == owner
@@ -68,6 +69,7 @@ struct ArchiveRecordsAPI {
     let done: Completion?
     let removed: Removal?
     let recorded, archived: Bool?
+    let executionMode: String?
 
     func isArchived(by owner: String) -> Bool {
       commodoreId == owner && archived == true && removed == nil && recorded != false
@@ -80,7 +82,8 @@ struct ArchiveRecordsAPI {
     let info = presentation(owner, row.id, nil)
     return ArchivedFinishedItemInput(objectiveId: row.id, commodoreId: owner, title: row.title,
                                      detail: row.brief, completedAtMs: done.at,
-                                     avatarBaseId: info.avatarBaseId, avatarTone: info.avatarTone)
+                                     avatarBaseId: info.avatarBaseId, avatarTone: info.avatarTone,
+                                     executionMode: row.executionMode)
   }
 
   private struct Receipt: Decodable, Sendable {
@@ -134,6 +137,7 @@ struct ArchiveRecordsAPI {
     struct Hit: Decodable, Sendable {
       let id, title: String
       let done, archived: Bool?
+      let executionMode: String?
     }
     let objectives: [Hit]
   }
@@ -145,7 +149,8 @@ struct ArchiveRecordsAPI {
     return result.objectives.compactMap { hit in
       guard Self.isID(hit.id) else { return nil }
       return PaletteObjective(id: ObjectiveTargetKey(commodoreId: owner, objectiveId: hit.id),
-                              title: hit.title, done: hit.done == true, archived: hit.archived == true)
+                              title: hit.title, done: hit.done == true, archived: hit.archived == true,
+                              executionMode: hit.executionMode)
     }
   }
 
@@ -198,7 +203,8 @@ struct ArchiveRecordsAPI {
       return ArchiveSearchConversationInput(objectiveId: record.id, commodoreId: record.commodoreId,
                                             ownerDisplayName: info.ownerName, theaterLabel: info.theaterLabel,
                                             title: record.title, updatedAtMs: record.ts.updatedAt, face: info.face,
-                                            isCluster: info.isCluster, avatarBaseId: info.avatarBaseId, avatarTone: info.avatarTone)
+                                            isCluster: info.isCluster, avatarBaseId: info.avatarBaseId, avatarTone: info.avatarTone,
+                                            executionMode: record.executionMode)
     }
   }
 
@@ -219,7 +225,8 @@ struct ArchiveRecordsAPI {
                                commodoreId: record.commodoreId, theaterId: record.theaterId,
                                theaterLabel: info.theaterLabel, title: record.title, archivedAtMs: at,
                                location: entry.location, isCompleted: info.face == .done,
-                               avatarBaseId: info.avatarBaseId, avatarTone: info.avatarTone)
+                               avatarBaseId: info.avatarBaseId, avatarTone: info.avatarTone,
+                               executionMode: record.executionMode)
     }
     return ArchiveSnapshotInput(revision: response.revision, total: entries.count, entries: entries)
   }

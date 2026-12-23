@@ -337,12 +337,14 @@ internal fun ObjectiveDetailBottomConversationDock(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-              Text(
-                text = if (korean) "목표 대화" else "Goal chat",
+              SwarmTitleText(
+                title = if (korean) "목표 대화" else "Goal chat",
+                isSwarm = objective.isSwarm,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = palette.primaryText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                korean = korean,
               )
               val participantNames = projection.participants.map { it.name }.distinct().joinToString(" · ")
               val metaText = if (decisionsOnly) {
@@ -455,11 +457,13 @@ internal fun ObjectiveDetailBottomConversationDock(
             modifier = Modifier.size(16.dp),
             tint = palette.secondaryText,
           )
-          Text(
-            text = if (korean) "목표 대화" else "Goal chat",
+          SwarmTitleText(
+            title = if (korean) "목표 대화" else "Goal chat",
+            isSwarm = objective.isSwarm,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = palette.primaryText,
             maxLines = 1,
+            korean = korean,
           )
           if (count > 0) {
             Text(

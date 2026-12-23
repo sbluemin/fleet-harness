@@ -323,12 +323,18 @@ internal fun ArchiveUnifiedSearchScreen(
             ownerLabel?.takeIf(String::isNotBlank),
             strings.faceLabel(conv.face),
           ).joinToString(" · ")
+          val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+            objectiveId = conv.objectiveId,
+            explicitMode = conv.executionMode,
+          )
           UnifiedSearchRow(
             matcher = matcher,
             title = conv.title,
             kindLabel = if (conv.isCluster) strings.labelCluster else strings.labelConversation,
             subtitle = subtitle,
             palette = palette,
+            isSwarm = isSwarm,
+            korean = strings.isKorean,
             avatar = {
               avatarSlots.ObjectiveAvatar(
                 objectiveId = conv.avatarObjectiveId ?: conv.objectiveId,
@@ -355,12 +361,18 @@ internal fun ArchiveUnifiedSearchScreen(
             ownerLabel?.takeIf(String::isNotBlank),
             strings.stateFresh,
           ).joinToString(" · ")
+          val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+            objectiveId = cluster.objectiveId,
+            explicitMode = cluster.executionMode,
+          )
           UnifiedSearchRow(
             matcher = matcher,
             title = cluster.title,
             kindLabel = strings.labelFresh,
             subtitle = subtitle,
             palette = palette,
+            isSwarm = isSwarm,
+            korean = strings.isKorean,
             avatar = {
               avatarSlots.ObjectiveAvatar(
                 objectiveId = cluster.avatarObjectiveId ?: cluster.objectiveId,
@@ -433,12 +445,18 @@ internal fun ArchiveUnifiedSearchScreen(
         }
         items(additional, key = { "remote:${it.owner}:${it.id}" }) { hit ->
           val face = if (hit.done) ObjectiveSearchFace.DONE else ObjectiveSearchFace.IDLE
+          val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+            objectiveId = hit.id,
+            explicitMode = hit.executionMode,
+          )
           UnifiedSearchRow(
             matcher = matcher,
             title = hit.title,
             kindLabel = if (hit.archived) strings.kindArchived else strings.kindObjective,
             subtitle = listOfNotNull(commodoreNameById[hit.owner], strings.stateDone.takeIf { hit.done }).joinToString(" · "),
             palette = palette,
+            isSwarm = isSwarm,
+            korean = strings.isKorean,
             avatar = {
               if (hit.archived) avatarSlots.ArchivedAvatar(hit.id, 48.dp)
               else avatarSlots.ObjectiveAvatar(hit.id, face, 48.dp)
@@ -653,18 +671,28 @@ private fun RecentSearchCard(
     color = palette.surface,
     border = BorderStroke(1.dp, borderColor),
   ) {
+    val isSwarm = if (item is RecentSearchItem.Objective) {
+      com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+        objectiveId = item.objectiveId,
+        explicitMode = item.executionMode,
+      )
+    } else false
     Column(
       modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
       verticalArrangement = Arrangement.SpaceBetween,
     ) {
-      Text(
-        text = item.title,
+      com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+        title = item.title,
+        isSwarm = isSwarm,
         color = palette.primaryText,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.SemiBold,
-        lineHeight = 17.sp,
+        style = androidx.compose.ui.text.TextStyle(
+          fontSize = 13.sp,
+          fontWeight = FontWeight.SemiBold,
+          lineHeight = 17.sp,
+        ),
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
+        korean = strings.isKorean,
       )
       Spacer(modifier = Modifier.height(10.dp))
       Row(
@@ -819,6 +847,8 @@ private fun UnifiedSearchRow(
   palette: ArchiveSearchPalette,
   avatar: @Composable () -> Unit,
   onClick: () -> Unit,
+  isSwarm: Boolean = false,
+  korean: Boolean = com.dotobokuri.fleet.nativeapp.objectives.isSwarmLocaleKorean(),
 ) {
   Row(
     modifier = Modifier
@@ -838,13 +868,14 @@ private fun UnifiedSearchRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Text(
-          text = matcher.highlight(title, palette),
+        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+          title = matcher.highlight(title, palette),
+          isSwarm = isSwarm,
           color = palette.primaryText,
-          fontSize = 15.sp,
-          fontWeight = FontWeight.Medium,
+          style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium),
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
+          korean = korean,
           modifier = Modifier.weight(1f),
         )
         InlineMetaSpacer()

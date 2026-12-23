@@ -70,6 +70,7 @@ internal sealed interface CommanderChatTimelineItem {
     val text: String,
     val targetLabel: String,
     val byLabel: String? = null,
+    val originObjectiveId: String? = null,
     val attachmentCount: Int = 0,
   ) : CommanderChatTimelineItem
 
@@ -506,6 +507,7 @@ internal object CommanderChatProjector {
         else -> if (korean) "플러그인" else "Plugin"
       }
     }
+    val originObjectiveId = (origin as? AgentChatOrigin.ObjectiveRecord)?.objectiveId?.takeIf(String::isNotBlank)
     return CommanderChatTimelineItem.HumanBubble(
       id = id,
       at = at,
@@ -515,6 +517,7 @@ internal object CommanderChatProjector {
       text = text,
       targetLabel = resolvedTargetLabel,
       byLabel = byLabel,
+      originObjectiveId = originObjectiveId,
       attachmentCount = attachmentCount,
     )
   }

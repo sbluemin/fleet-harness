@@ -681,7 +681,13 @@ struct CommodoreSessionsView: View {
         if let kind = row.kind {
           Text(kind).fleetFont(.caption1, weight: .semibold).foregroundStyle(tint)
         }
-        Text(row.title).fleetFont(.body).foregroundStyle(FleetPalette.text).lineLimit(2)
+        SwarmTitleView(
+          row.title,
+          mode: row.objectiveExecutionMode,
+          referenceId: row.objectiveId,
+          textStyle: .body
+        )
+          .fleetFont(.body).foregroundStyle(FleetPalette.text).lineLimit(2)
         Text(row.detail).fleetFont(.subheadline).foregroundStyle(FleetPalette.secondary).lineLimit(2)
       }
       Spacer(minLength: 8)
@@ -708,7 +714,8 @@ struct CommodoreSessionsView: View {
         .background(column.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
-        Text(item.title).fleetFont(.body, weight: unread ? .bold : .regular).foregroundStyle(.primary).lineLimit(2)
+        SwarmTitleView(item.title, mode: item.executionMode, textStyle: .body)
+          .fleetFont(.body, weight: unread ? .bold : .regular).foregroundStyle(.primary).lineLimit(2)
         HStack(spacing: 6) {
           Text(status(item, waiting: waiting))
             .fontWeight(waiting ? .semibold : .regular)

@@ -17,6 +17,7 @@ data class ObjectiveLinkPreview(
   val title: String,
   val subtitle: String? = null,
   val badge: String? = null,
+  val executionMode: String? = null,
 )
 
 /** 사령관 엔티티 카드 미리보기 정보(네트워크 없이 메모리 로스터에서 해석, B16). */

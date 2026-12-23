@@ -7,6 +7,7 @@ struct AttentionObjective: Sendable {
   let ownerId: String
   let title: String
   let wait: Wait?
+  var executionMode: String? = nil
 
   var destination: AttentionDestination {
     return .commander(ownerId: ownerId, objectiveId: id)
@@ -20,6 +21,8 @@ struct AttentionFeedEntry: Sendable {
   let detail: String
   let destination: AttentionDestination
   var kind: String?
+  var objectiveId: String? = nil
+  var objectiveExecutionMode: String? = nil
 
   var ownerId: String? { destination.attentionOwnerId }
 }
@@ -47,12 +50,15 @@ struct AttentionFeed {
       let key = "approval:\(request.id)"
       guard seen.insert(key).inserted else { continue }
       var title: String?
+      var mode: String?
       if let objective = byId[id], objective.ownerId == request.ownerId {
         objectivesWithComputerRequests.insert(id)
         if !objective.title.isEmpty { title = objective.title }
+        mode = objective.executionMode
       }
       urgent.append(AttentionRow(id: key, title: title ?? computer, detail: title == nil ? review : computer,
-        expiresAt: end, destination: .approvals, approvalOwnerId: request.ownerId))
+        expiresAt: end, destination: .approvals, approvalOwnerId: request.ownerId,
+        objectiveId: title != nil ? id : nil, objectiveExecutionMode: mode))
     }
     let strings = RemoteControlStrings(isKorean: !english)
     for handoff in handoffs where handoff.isLive(at: now) && (ownerId == nil || handoff.commodoreId == ownerId) {
@@ -74,13 +80,16 @@ struct AttentionFeed {
     for entry in entries where ownerId == nil || entry.ownerId == ownerId {
       let key = "plugin:\(entry.entryId):\(entry.itemId)"
       guard seen.insert(key).inserted else { continue }
-      rows.append(AttentionRow(id: key, title: entry.title, detail: entry.detail, expiresAt: nil, destination: entry.destination, kind: entry.kind))
+      rows.append(AttentionRow(id: key, title: entry.title, detail: entry.detail, expiresAt: nil,
+        destination: entry.destination, kind: entry.kind,
+        objectiveId: entry.objectiveId, objectiveExecutionMode: entry.objectiveExecutionMode))
     }
     for item in objectives where ownerId == nil || item.ownerId == ownerId {
       let key = "op:\(item.id)"
       guard item.wait != nil, !objectivesWithComputerRequests.contains(item.id), seen.insert(key).inserted else { continue }
       rows.append(AttentionRow(id: key, title: item.title, detail: english ? "Waiting for input" : "입력 대기",
-        expiresAt: nil, destination: item.destination))
+        expiresAt: nil, destination: item.destination,
+        objectiveId: item.id, objectiveExecutionMode: item.executionMode))
     }
     return rows
   }

@@ -181,7 +181,8 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
         Button { setOpen(true) } label: {
           HStack(spacing: 6) {
             Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(FleetPalette.secondary).accessibilityHidden(true)
-            Text(strings.title).foregroundStyle(FleetPalette.text).fixedSize()
+            SwarmTitleView(strings.title, mode: objective.executionMode, textStyle: .caption1)
+              .foregroundStyle(FleetPalette.text).fixedSize()
             if let last = conversation.lines.last {
               Text(preview(last)).fontWeight(.regular).foregroundStyle(FleetPalette.secondary).lineLimit(1)
             }
@@ -239,7 +240,8 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
     return VStack(spacing: 0) {
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 1) {
-          Text(strings.title).fleetFont(.subheadline, weight: .semibold).foregroundStyle(FleetPalette.text)
+          SwarmTitleView(strings.title, mode: objective.executionMode, textStyle: .subheadline)
+            .fleetFont(.subheadline, weight: .semibold).foregroundStyle(FleetPalette.text)
             .accessibilityAddTraits(.isHeader)
           if !conversation.speakers.isEmpty {
             Text(conversation.speakers.map(name).joined(separator: " · "))

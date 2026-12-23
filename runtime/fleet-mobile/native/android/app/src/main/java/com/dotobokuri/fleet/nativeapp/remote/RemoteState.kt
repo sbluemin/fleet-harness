@@ -89,6 +89,9 @@ internal data class ComputerUser(
   val name: String?,
   val commodoreId: String?,
   val operatorId: String? = null,
+  val objectiveId: String? = null,
+  val objectiveTitle: String? = null,
+  val executionMode: String? = null,
 )
 
 // Computer actors are participant IDs. Only labels obtained from the verified roster/board may be shown.
@@ -123,7 +126,13 @@ internal class ComputerDirectory(
       ?: actorOwner?.name.label(actor)
       ?: roster.find { it.id == id }?.name.label(id)
       ?: board?.commodoreName.label(id)
-    return ComputerUser(name.label(actor), id)
+    return ComputerUser(
+      name = name.label(actor),
+      commodoreId = id,
+      objectiveId = resolvedBoard?.id ?: objective,
+      objectiveTitle = title,
+      executionMode = resolvedBoard?.executionMode,
+    )
   }
 
   fun browserActor(
@@ -161,7 +170,7 @@ internal data class RemoteState(
         val target = op.objectiveId?.let { oid -> targets.find { it.objectiveId == oid } }
         val owner = op.commodoreId ?: target?.commodoreId
         val resolved = directory.user(op.actor ?: target?.actor, op.objectiveId, owner)
-        ComputerUser(resolved.name, resolved.commodoreId, operatorId = op.id)
+        resolved.copy(operatorId = op.id)
       }
     }
     val users = current.commodores.map { directory.user(current.actor, null, it) } +

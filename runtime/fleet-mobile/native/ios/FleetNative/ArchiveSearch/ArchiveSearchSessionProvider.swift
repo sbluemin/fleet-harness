@@ -542,7 +542,8 @@ final class ArchiveSearchSessionProvider: ObservableObject {
             theaterLabel: info.theaterLabel, title: item.title,
             updatedAtMs: item.boardUpdatedAt ?? item.done?.at ?? item.createdAt,
             face: item.isDone ? .done : info.face, isCluster: true,
-            avatarBaseId: info.avatarBaseId, avatarTone: info.avatarTone
+            avatarBaseId: info.avatarBaseId, avatarTone: info.avatarTone,
+            executionMode: item.executionMode
           ))
           continue
         }
@@ -558,7 +559,8 @@ final class ArchiveSearchSessionProvider: ObservableObject {
             isCommodoreRow: false,
             isDone: false,
             avatarBaseId: look.base,
-            avatarTone: look.tone
+            avatarTone: look.tone,
+            executionMode: item.executionMode
           )
         )
       }

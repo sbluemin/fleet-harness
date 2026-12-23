@@ -160,7 +160,7 @@ final class CommanderConversationStore: ObservableObject {
       guard let self else { return }
       switch event {
       case .opened: self.refresh(board: true)
-      case .objective(_, let id, _) where id == self.objective.id: self.refresh(board: true)
+      case .objective(_, let id, _, _) where id == self.objective.id: self.refresh(board: true)
       default: break
       }
     }]

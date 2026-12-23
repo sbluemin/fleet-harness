@@ -577,7 +577,7 @@ private struct MemoryEntryDetailView: View {
                     Text("◎")
                       .fleetFont(.subheadline)
                       .foregroundStyle(.secondary)
-                    Text(source.title)
+                    SwarmTitleView(source.title, referenceId: source.objectiveId, textStyle: .subheadline)
                       .fleetFont(.subheadline)
                       .foregroundStyle(.primary)
                       .multilineTextAlignment(.leading)
@@ -743,6 +743,12 @@ private struct MemorySourceSheetView: View {
       .navigationTitle(source.title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
+        ToolbarItem(placement: .principal) {
+          SwarmTitleView(source.title, referenceId: source.objectiveId, textStyle: .headline)
+            .fleetFont(.headline, weight: .semibold)
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Button(strings.sourceSheetClose, action: onClose)
         }

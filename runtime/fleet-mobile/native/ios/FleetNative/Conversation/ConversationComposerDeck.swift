@@ -26,8 +26,8 @@ struct ConversationReferenceMark: View {
 }
 
 extension ComposerCandidate {
-  init(_ reference: ComposerReference, title: String) {
-    self.init(id: reference.key, name: title, label: title, reference: reference)
+  init(_ reference: ComposerReference, title: String, executionMode: String? = nil) {
+    self.init(id: reference.key, name: title, label: title, reference: reference, executionMode: executionMode)
   }
 }
 
@@ -164,8 +164,13 @@ struct ConversationComposerDeck: View {
       // An owner that only frames its matching objectives is context, not a choice.
       if isCurrent || !group.matched { owner.enabled = false }
       return [owner] + group.objectives.map { objective in
-        var item = row(catalog.reference(to: objective), title: objective.title,
-                       detail: strings.objectiveStatus(objective.flowColumn), taken: taken)
+        var item = row(
+          catalog.reference(to: objective),
+          title: objective.title,
+          detail: strings.objectiveStatus(objective.flowColumn),
+          taken: taken,
+          executionMode: objective.executionMode
+        )
         item.value = item.value ?? objective.missionProgressText
         item.indented = true
         return item
@@ -180,13 +185,20 @@ struct ConversationComposerDeck: View {
     ]
   }
 
-  private func row(_ reference: ComposerReference, title: String, detail: String, taken: Set<String>) -> ComposerDeckItem {
+  private func row(
+    _ reference: ComposerReference,
+    title: String,
+    detail: String,
+    taken: Set<String>,
+    executionMode: String? = nil
+  ) -> ComposerDeckItem {
     let isTaken = taken.contains(reference.key)
     return ComposerDeckItem(
       id: "referenceCandidate:" + reference.key, label: title, detail: detail,
       value: isTaken ? strings.deckTaken : nil, enabled: document.canInsert(reference),
+      isSwarm: ObjectiveExecutionMode.isSwarm(executionMode),
       icon: AnyView(ConversationReferenceMark(reference: reference, avatarBook: avatarBook, size: 28))
-    ) { editor.select(ComposerCandidate(reference, title: title)) }
+    ) { editor.select(ComposerCandidate(reference, title: title, executionMode: executionMode)) }
   }
 
   // MARK: /

@@ -44,6 +44,7 @@ data class HomeObjectiveBoard(
   val commodoreName: String,
   val title: String,
   val memberRoles: Map<String, String> = emptyMap(),
+  val executionMode: String? = null,
 )
 
 @Immutable
@@ -63,6 +64,7 @@ data class HomeActiveObjectiveItem(
   val hasPersonHold: Boolean = false,
   val dueDate: String? = null,
   val flowOnly: Boolean = false,
+  val executionMode: String? = null,
 ) {
   val waitsForPerson get() = tone == HomeObjectiveTone.AWAITING || needsReview || waitingParticipant != null
   internal val progress = progressLabel?.let { label ->
@@ -80,6 +82,7 @@ data class HomeActiveObjectiveItem(
     commodoreName = commodoreName,
     title = title,
     memberRoles = memberRoles,
+    executionMode = executionMode,
   )
 }
 
@@ -152,6 +155,7 @@ internal object HomeActiveObjectivesCodec {
       if (!obj.isNull("removed") || obj.optBoolean("archived", false)) continue
 
       val memberRoles = participantRoles(obj.optJSONArray("members"))
+      val executionMode = (obj.opt("executionMode") as? String)?.trim()?.takeIf { it.isNotEmpty() }
       boards.add(
         HomeObjectiveBoard(
           id = id,
@@ -159,6 +163,7 @@ internal object HomeActiveObjectivesCodec {
           commodoreName = commodoreName,
           title = title,
           memberRoles = memberRoles,
+          executionMode = executionMode,
         ),
       )
 
@@ -211,6 +216,7 @@ internal object HomeActiveObjectivesCodec {
           hasPersonHold = hasPersonHold,
           dueDate = dueDate,
           flowOnly = flowOnly,
+          executionMode = executionMode,
         ),
       )
     }
@@ -397,6 +403,9 @@ internal class HomeActiveObjectivesLoader(private val maxConcurrency: Int = 3) {
       when (response.status) {
         200 -> {
           val decoded = HomeActiveObjectivesCodec.decodeAll(response.body, owner.id, owner.name)
+          for (board in decoded.remoteControlBoards) {
+            session.objectiveReferenceModes.update(board.id, board.executionMode)
+          }
           HomeActiveObjectivesState.Ready(
             items = decoded.active,
             remoteControlBoards = decoded.remoteControlBoards,

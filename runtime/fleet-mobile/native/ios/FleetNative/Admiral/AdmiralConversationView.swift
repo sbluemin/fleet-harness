@@ -121,7 +121,12 @@ struct AdmiralConversationView: View {
         let badge: String? = summary.missionsTotal > 0
           ? strings.missionProgress(done: summary.missionsDone, total: summary.missionsTotal)
           : nil
-        return ObjectiveLinkPreview(title: summary.title, subtitle: nil, badge: badge)
+        return ObjectiveLinkPreview(
+          title: summary.title,
+          subtitle: nil,
+          badge: badge,
+          executionMode: summary.executionMode
+        )
       },
       resolveCommodore: { id in
         let info = state?.commodores.first { $0.commodoreId == id }
@@ -560,7 +565,15 @@ struct AdmiralConversationView: View {
                       onOpenObjective(ownerId, obj.objectiveId)
                     }
                   } label: {
-                    Label(obj.title, systemImage: "flag")
+                    HStack(spacing: 4) {
+                      Image(systemName: "flag")
+                      SwarmTitleView(
+                        obj.title,
+                        mode: obj.executionMode,
+                        referenceId: obj.objectiveId,
+                        textStyle: .caption2
+                      )
+                    }
                       .fleetFont(.caption2, weight: .semibold)
                       .foregroundStyle(FleetPalette.text)
                       .lineLimit(1)
@@ -997,7 +1010,15 @@ struct AdmiralConversationView: View {
               Button {
                 onOpenObjective(ownerId, obj.objectiveId)
               } label: {
-                Label(obj.title.isEmpty ? strings.openObjective : obj.title, systemImage: "flag")
+                HStack(spacing: 4) {
+                  Image(systemName: "flag")
+                  SwarmTitleView(
+                    obj.title.isEmpty ? strings.openObjective : obj.title,
+                    mode: obj.executionMode,
+                    referenceId: obj.objectiveId,
+                    textStyle: .caption2
+                  )
+                }
                   .fleetFont(.caption2, weight: .semibold)
                   .foregroundStyle(FleetPalette.text)
                   .lineLimit(1)
@@ -1063,7 +1084,11 @@ struct AdmiralConversationView: View {
     for c in store.state?.commodores ?? [] {
       list.append(ComposerCandidate(.commodore(c.commodoreId), title: c.displayName))
       for obj in c.objectives where !obj.isArchived {
-        list.append(ComposerCandidate(.peerObjective(id: obj.objectiveId, commodoreId: c.commodoreId), title: obj.title))
+        list.append(ComposerCandidate(
+          .peerObjective(id: obj.objectiveId, commodoreId: c.commodoreId),
+          title: obj.title,
+          executionMode: obj.executionMode
+        ))
       }
     }
     for tf in store.state?.taskforces ?? [] {
@@ -1499,6 +1524,8 @@ private struct AdmiralComposerDeck: View {
             value: taken.contains(oRef.key) ? strings.deckTaken : nil,
             indented: true,
             enabled: document.canInsert(oRef),
+            isSwarm: ObjectiveExecutionMode.isSwarm(obj.executionMode),
+            swarmReferenceId: obj.executionMode == nil ? obj.objectiveId : nil,
             icon: AnyView(
               MongleAvatarView(
                 input: ObjectiveAvatarResolver.commanderInput(
@@ -1509,7 +1536,7 @@ private struct AdmiralComposerDeck: View {
               )
             )
           ) {
-            editor.select(ComposerCandidate(oRef, title: obj.title))
+            editor.select(ComposerCandidate(oRef, title: obj.title, executionMode: obj.executionMode))
           }
         )
       }

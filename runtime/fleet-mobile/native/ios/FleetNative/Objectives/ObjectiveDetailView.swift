@@ -241,13 +241,15 @@ struct ObjectiveDetailView: View {
                   } label: {
                     Label(strings.editObjectiveAction, systemImage: "pencil")
                   }
-                  Button {
-                    activeSheet = .plan(objective)
-                  } label: {
-                    Label(
-                      objective.commander.started ? strings.replanAction : strings.planAction,
-                      systemImage: "list.bullet.clipboard"
-                    )
+                  if objective.allowsPlanAction {
+                    Button {
+                      activeSheet = .plan(objective)
+                    } label: {
+                      Label(
+                        objective.commander.started ? strings.replanAction : strings.planAction,
+                        systemImage: "list.bullet.clipboard"
+                      )
+                    }
                   }
                   if objective.commander.started {
                     Button {
@@ -256,7 +258,7 @@ struct ObjectiveDetailView: View {
                       Label(strings.steerAction, systemImage: "paperplane")
                     }
                   }
-                  if objective.awaitingHandoff {
+                  if objective.allowsHandOffAction {
                     Button {
                       pendingConfirmation = .handOff
                     } label: {
@@ -271,7 +273,7 @@ struct ObjectiveDetailView: View {
                     }
                   }
                 }
-                if objective.awaitingReview || objective.isDone {
+                if objective.allowsExtendAction {
                   Button {
                     activeSheet = .extend(objective)
                   } label: {
@@ -362,6 +364,13 @@ struct ObjectiveDetailView: View {
       foldState = ObjectiveDetailFoldState()
       participantActivities = [:]
       expandedRecordMissionIds = []
+    }
+    .onChange(of: objective?.executionMode) { _, nextMode in
+      if ObjectiveExecutionMode.isSwarm(nextMode) {
+        if case .plan = activeSheet { activeSheet = nil }
+        if case .extend = activeSheet { activeSheet = nil }
+        if case .handOff = pendingConfirmation { pendingConfirmation = nil }
+      }
     }
     .onDisappear {
       archiveInstanceToken = UUID()
@@ -462,7 +471,7 @@ struct ObjectiveDetailView: View {
               }
             }
 
-            if canMutateObjective {
+            if canMutateObjective && objective.hasActionBarButtons {
               sectionDivider
               actionBarSection(objective)
             }
@@ -645,10 +654,12 @@ struct ObjectiveDetailView: View {
 
       if let origin = objective.origin {
         let originTarget = ObjectiveTargetKey(commodoreId: objective.commodoreId, objectiveId: origin.objectiveId)
-        let liveTitle = store.objective(for: originTarget)?.title
+        let liveOrigin = store.objective(for: originTarget)
+        let liveTitle = liveOrigin?.title
         ObjectiveFollowupOriginBanner(
           origin: origin,
           resolvedLiveTitle: liveTitle,
+          resolvedLiveMode: liveOrigin?.executionMode,
           pairedConsoleOrigin: store.detailSession?.consoleOrigin,
           strings: strings,
           onOpenOrigin: (liveTitle != nil || origin.trimmedTitle != nil) ? {
@@ -791,11 +802,21 @@ struct ObjectiveDetailView: View {
 
   private func collapsibleEvidenceSection(_ objective: ObjectiveItem) -> some View {
     let isOpen = foldState.isOpen(.evidence, for: objective)
-    let countText = objective.results.isEmpty ? nil : "\(objective.results.count)"
+    let swarmSharedOnly = objective.isSwarm && objective.results.isEmpty && objective.decisions.isEmpty
+    let sectionTitle = swarmSharedOnly ? strings.sharedFolderTitle : strings.evidenceSectionTitle
+    let countText: String? = {
+      if swarmSharedOnly {
+        if case .loaded(let list) = sharedFolderState {
+          return list.entries.isEmpty ? (isOpen ? nil : strings.noneLabel) : "\(list.entries.count)"
+        }
+        return nil
+      }
+      return objective.results.isEmpty ? nil : "\(objective.results.count)"
+    }()
     return VStack(alignment: .leading, spacing: 0) {
       foldSectionHeader(
         section: .evidence,
-        title: strings.evidenceSectionTitle,
+        title: sectionTitle,
         countText: countText,
         objective: objective
       )
@@ -809,6 +830,7 @@ struct ObjectiveDetailView: View {
           ObjectiveSharedFolderSectionView(
             state: sharedFolderState,
             strings: strings,
+            showHeader: !swarmSharedOnly,
             onRetry: { sharedFolderReloadTick += 1 },
             onOpenEntry: { entry in
               let siblingItems: [ObjectiveViewerTarget]
@@ -870,7 +892,10 @@ struct ObjectiveDetailView: View {
   // MARK: - Header
 
   private func headerSection(_ objective: ObjectiveItem) -> some View {
-    var statusParts: [String] = [strings.objectiveFlowStatusLabel(objective.flowColumn)]
+    let primaryStatus = objective.isStopped
+      ? strings.stoppedStatusLabel
+      : strings.objectiveFlowStatusLabel(objective.flowColumn)
+    var statusParts: [String] = [primaryStatus]
     if objective.today {
       statusParts.append(strings.todayBadge)
     }
@@ -900,7 +925,7 @@ struct ObjectiveDetailView: View {
     }
 
     return VStack(alignment: .leading, spacing: 8) {
-      Text(objective.title)
+      SwarmTitleView(objective.title, mode: objective.executionMode, textStyle: .title3)
         .fleetFont(.title3, weight: .semibold)
         .foregroundStyle(FleetPalette.text)
         .multilineTextAlignment(.leading)
@@ -909,7 +934,7 @@ struct ObjectiveDetailView: View {
 
       Text(statusParts.joined(separator: " · "))
         .fleetFont(.footnote)
-        .foregroundStyle(objective.flowColumn.tint)
+        .foregroundStyle(objective.isStopped ? FleetPalette.secondary : objective.flowColumn.tint)
         .fixedSize(horizontal: false, vertical: true)
 
       HStack(alignment: .center, spacing: 6) {
@@ -1670,19 +1695,21 @@ struct ObjectiveDetailView: View {
               .accessibilityIdentifier("objectiveSteerButton")
             }
 
-            Button {
-              activeSheet = .plan(objective)
-            } label: {
-              Label(
-                objective.commander.started ? strings.replanAction : strings.planAction,
-                systemImage: "list.bullet.clipboard"
-              )
+            if objective.allowsPlanAction {
+              Button {
+                activeSheet = .plan(objective)
+              } label: {
+                Label(
+                  objective.commander.started ? strings.replanAction : strings.planAction,
+                  systemImage: "list.bullet.clipboard"
+                )
+              }
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
+              .disabled(store.isMutating || !launchAvailable)
+              .accessibilityIdentifier("objectivePlanButton")
             }
-            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
-            .disabled(store.isMutating || !launchAvailable)
-            .accessibilityIdentifier("objectivePlanButton")
 
-            if objective.awaitingHandoff {
+            if objective.allowsHandOffAction {
               Button {
                 pendingConfirmation = .handOff
               } label: {
@@ -1716,7 +1743,7 @@ struct ObjectiveDetailView: View {
             }
           }
 
-          if objective.awaitingReview || objective.isDone {
+          if objective.allowsExtendAction {
             Button {
               activeSheet = .extend(objective)
             } label: {
@@ -1908,7 +1935,15 @@ struct ObjectiveDetailView: View {
             ForEach(batch.items) { item in
               HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                  Text(item.title)
+                  let createdLiveMode = item.objectiveId.flatMap {
+                    store.objective(for: ObjectiveTargetKey(commodoreId: objective.commodoreId, objectiveId: $0))?.executionMode
+                  }
+                  SwarmTitleView(
+                    item.title,
+                    mode: createdLiveMode,
+                    referenceId: item.state == "created" ? item.objectiveId : nil,
+                    textStyle: .footnote
+                  )
                     .fleetFont(.footnote, weight: .medium)
                     .foregroundStyle(FleetPalette.text)
                   let itemState: String = {

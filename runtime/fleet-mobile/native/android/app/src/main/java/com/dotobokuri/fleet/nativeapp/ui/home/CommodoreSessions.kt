@@ -24,6 +24,7 @@ internal data class CommodoreSessionRow(
   val fraction: Float?,
   val unread: Boolean,
   val modelLabel: String? = null,
+  val executionMode: String? = null,
 )
 
 /** 6272638ac `isRunningObjective`: started, not finished, not waiting for the person's review or handoff. */
@@ -153,6 +154,7 @@ internal fun sessionSections(
       fraction = objective.progressFraction,
       unread = objective.id in unreadIds && !objective.isDone,
       modelLabel = normalizeSessionModelLabel(objective, roster, korean),
+      executionMode = objective.executionMode,
     )
   }
   val recent = compareByDescending<CommodoreSessionRow> { it.activityAt }.thenBy { it.objectiveId }

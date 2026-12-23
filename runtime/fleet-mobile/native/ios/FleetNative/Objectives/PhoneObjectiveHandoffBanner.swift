@@ -20,7 +20,8 @@ struct PhoneObjectiveHandoffHost: UIViewRepresentable {
       anchor.removeBanner()
       return
     }
-    let card = PhoneObjectiveHandoffBanner(banner: banner, open: { [weak anchor] in
+    let liveMode = viewModel.objectiveStore?.objective(for: banner.handoff.target)?.executionMode
+    let card = PhoneObjectiveHandoffBanner(banner: banner, executionMode: liveMode, open: { [weak anchor] in
       Task { @MainActor in
         await store.open(banner.id, activeSession: { viewModel.session }) { item in
           guard let anchor, viewModel.rosterValidation?.phase == .verified,
@@ -32,7 +33,11 @@ struct PhoneObjectiveHandoffHost: UIViewRepresentable {
     }, dismiss: {
       if store.banner?.id == banner.id { store.dismiss() }
     })
-    anchor.show(AnyView(card.fleetDisplayEnvironment(viewModel.settingsEnvironment)))
+    anchor.show(AnyView(
+      card
+        .fleetDisplayEnvironment(viewModel.settingsEnvironment)
+        .environment(\.objectiveReferenceModes, session.referenceModes)
+    ))
   }
 
   static func dismantleUIView(_ anchor: Anchor, coordinator: ()) {
@@ -92,6 +97,7 @@ struct PhoneObjectiveHandoffHost: UIViewRepresentable {
 
       let detail = PhoneObjectiveHandoffDetail(item: item, session: session, viewModel: viewModel, board: board)
         .fleetDisplayEnvironment(viewModel.settingsEnvironment)
+        .environment(\.objectiveReferenceModes, session.referenceModes)
       let controller = UIHostingController(rootView: detail)
       controller.modalPresentationStyle = .overFullScreen
       window.endEditing(true)
@@ -104,6 +110,7 @@ struct PhoneObjectiveHandoffHost: UIViewRepresentable {
 
 private struct PhoneObjectiveHandoffBanner: View {
   let banner: PhoneObjectiveHandoffStore.Banner
+  let executionMode: String?
   let open: () -> Void
   let dismiss: () -> Void
   @Environment(\.locale) private var locale
@@ -132,7 +139,12 @@ private struct PhoneObjectiveHandoffBanner: View {
             .fleetFont(.caption1)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
-          Text(verbatim: banner.handoff.objectiveTitle)
+          SwarmTitleView(
+            banner.handoff.objectiveTitle,
+            mode: executionMode,
+            referenceId: banner.handoff.target.objectiveId,
+            textStyle: .body
+          )
             .fleetFont(.body, weight: .medium)
             .lineLimit(2)
         }

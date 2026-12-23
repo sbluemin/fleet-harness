@@ -89,7 +89,8 @@ enum ArchiveSearchEngine {
             avatarRole: "commander",
             avatarState: conversation.face.rawValue,
             avatarBaseId: conversation.avatarBaseId,
-            avatarTone: conversation.avatarTone
+            avatarTone: conversation.avatarTone,
+            executionMode: conversation.executionMode
           )
         )
       }

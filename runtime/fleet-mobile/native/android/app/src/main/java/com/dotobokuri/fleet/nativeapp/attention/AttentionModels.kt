@@ -20,6 +20,9 @@ internal data class AttentionRow(
   val badgeLabel: String? = null,
   val isReview: Boolean = false,
   val browserHandoff: Boolean = false,
+  val objectiveId: String? = null,
+  val objectiveTitle: String? = null,
+  val executionMode: String? = null,
 ) {
   val browserSpaceId: String?
     get() = if (browserHandoff) id.removePrefix("browser:").takeIf(String::isNotBlank) else null

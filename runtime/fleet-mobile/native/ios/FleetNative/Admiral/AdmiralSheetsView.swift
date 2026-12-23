@@ -939,7 +939,12 @@ private struct AdmiralOperationDetailView: View {
               Image(systemName: "flag.fill")
                 .font(.system(size: 11))
                 .foregroundStyle(FleetPalette.aurora)
-              Text(obj.title)
+              SwarmTitleView(
+                obj.title,
+                mode: obj.executionMode,
+                referenceId: obj.objectiveId,
+                textStyle: .caption1
+              )
                 .fleetFont(.caption1, weight: .semibold)
                 .foregroundStyle(FleetPalette.text)
                 .lineLimit(1)

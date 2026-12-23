@@ -62,6 +62,7 @@ internal class AttentionProjection(
       targetLabel = label(request.ownerId),
       proposerLabel = desc?.let { label(it.proposerId) },
       objectiveTitle = board?.title,
+      objectiveExecutionMode = board?.executionMode,
       requestedByLabels = if (board == null) emptyMap() else
         board.memberRoles + (board.id to if (english) "Commander" else "지휘관"),
     )
@@ -77,7 +78,7 @@ internal class AttentionProjection(
       val wait = board.waitingParticipant?.let {
         if (it == board.id) AttentionObjective.Wait.Commander else AttentionObjective.Wait.Participant(it)
       }
-      AttentionObjective(board.id, board.commodoreId, board.title, wait)
+      AttentionObjective(board.id, board.commodoreId, board.title, wait, executionMode = board.executionMode)
     },
     uses = uses,
     approvals = entries.map { it.selection.request },
@@ -98,6 +99,9 @@ internal class AttentionProjection(
         ownerName = ownerDisplay,
         badgeLabel = if (english) "Question" else "질문 답변",
         isReview = false,
+        objectiveId = ask?.objectiveId,
+        objectiveTitle = card.objectiveTitle,
+        executionMode = card.objectiveExecutionMode,
       )
     } + boards.values.filter { it.needsReview }
       .sortedWith(compareByDescending<HomeActiveObjectiveItem> { it.hasPersonHold }
@@ -121,6 +125,9 @@ internal class AttentionProjection(
           ownerName = label(board.commodoreId) ?: board.commodoreName,
           badgeLabel = kindLabel,
           isReview = true,
+          objectiveId = board.id,
+          objectiveTitle = board.title,
+          executionMode = board.executionMode,
         )
       },
   )
@@ -162,6 +169,10 @@ internal class AttentionProjection(
   fun titleFor(request: AttentionRequest): String? {
     val payload = request.payload as? AttentionRequest.Payload.Computer ?: return null
     return boards[payload.objectiveId]?.takeIf { it.commodoreId == request.ownerId }?.title
+  }
+  fun executionModeFor(request: AttentionRequest): String? {
+    val payload = request.payload as? AttentionRequest.Payload.Computer ?: return null
+    return boards[payload.objectiveId]?.takeIf { it.commodoreId == request.ownerId }?.executionMode
   }
   private fun label(id: String) = owners[id]?.name?.trim()?.takeIf { it.isNotEmpty() && it != id }
 }

@@ -10,6 +10,8 @@ struct AttentionCardState: Equatable, Sendable {
   var statusMessage: String?
   /// Verified host-provided display names. Raw IDs are never rendered to the user.
   var objectiveTitle: String?
+  var objectiveId: String?
+  var objectiveExecutionMode: String?
   var requesterNames: [String: String]
   var proposerName: String?
   var targetName: String?
@@ -21,6 +23,8 @@ struct AttentionCardState: Equatable, Sendable {
     errorMessage: String? = nil,
     statusMessage: String? = nil,
     objectiveTitle: String? = nil,
+    objectiveId: String? = nil,
+    objectiveExecutionMode: String? = nil,
     requesterNames: [String: String] = [:],
     proposerName: String? = nil,
     targetName: String? = nil,
@@ -31,6 +35,8 @@ struct AttentionCardState: Equatable, Sendable {
     self.errorMessage = errorMessage
     self.statusMessage = statusMessage
     self.objectiveTitle = objectiveTitle
+    self.objectiveId = objectiveId
+    self.objectiveExecutionMode = objectiveExecutionMode
     self.requesterNames = requesterNames
     self.proposerName = proposerName
     self.targetName = targetName

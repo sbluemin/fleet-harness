@@ -17,6 +17,13 @@ enum ComposerReference: Hashable, Sendable {
     return true
   }
 
+  var objectiveId: String? {
+    switch self {
+    case .objective(let id), .peerObjective(let id, _): return id
+    default: return nil
+    }
+  }
+
   var key: String {
     switch self {
     case .objective(let id): return "objective:\(id)"
@@ -44,6 +51,7 @@ struct ComposerCandidate: Identifiable, Equatable, Sendable {
   let name: String
   let label: String
   var reference: ComposerReference? = nil
+  var executionMode: String? = nil
 }
 
 struct ComposerDocument: Equatable, Sendable {

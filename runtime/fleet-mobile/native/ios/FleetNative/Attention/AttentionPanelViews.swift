@@ -315,13 +315,22 @@ struct AttentionComputerCardView: View {
               .foregroundStyle(FleetPalette.text)
               .fixedSize(horizontal: false, vertical: true)
 
-            Text(
-              verifiedObjective.map { strings.computerFrom($0) }
-                ?? (cardState.isLoadingDisplay ? strings.targetLoadingLabel : strings.targetUnverifiedLabel)
-            )
-            .font(.caption)
-            .foregroundStyle(verifiedObjective != nil ? .secondary : AttentionPalette.awaitingForeground)
-            .fixedSize(horizontal: false, vertical: true)
+            if let verifiedObjective {
+              SwarmTitleView(
+                strings.computerFrom(verifiedObjective),
+                mode: cardState.objectiveExecutionMode,
+                referenceId: cardState.objectiveId,
+                textStyle: .caption1
+              )
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+            } else {
+              Text(cardState.isLoadingDisplay ? strings.targetLoadingLabel : strings.targetUnverifiedLabel)
+                .font(.caption)
+                .foregroundStyle(AttentionPalette.awaitingForeground)
+                .fixedSize(horizontal: false, vertical: true)
+            }
           }
           .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -828,10 +837,23 @@ private struct AttentionQuestionCardBody: View {
             .accessibilityHidden(true)
 
           VStack(alignment: .leading, spacing: 2) {
-            Text([strings.questionCardTitle, cardState.objectiveTitle].compactMap { $0 }.joined(separator: " · "))
-              .font(.subheadline.weight(.bold))
-              .foregroundStyle(FleetPalette.warn)
-              .accessibilityAddTraits(.isHeader)
+            if let objTitle = cardState.objectiveTitle, !objTitle.isEmpty {
+              SwarmTitleView(
+                objTitle,
+                mode: cardState.objectiveExecutionMode,
+                referenceId: cardState.objectiveId,
+                textStyle: .subheadline,
+                prefix: "\(strings.questionCardTitle) · "
+              )
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(FleetPalette.warn)
+                .accessibilityAddTraits(.isHeader)
+            } else {
+              Text(strings.questionCardTitle)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(FleetPalette.warn)
+                .accessibilityAddTraits(.isHeader)
+            }
 
             if !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
               Text("\(strings.questionReasonLabel): \(reason)")

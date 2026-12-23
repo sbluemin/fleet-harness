@@ -46,6 +46,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import com.dotobokuri.fleet.nativeapp.chatfile.ChatFileStrings
+import com.dotobokuri.fleet.nativeapp.objectives.appendSwarmGlyph
+import com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode
+import com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveModesSnapshot
+import com.dotobokuri.fleet.nativeapp.objectives.swarmInlineContent
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 
 /**
@@ -109,13 +113,48 @@ private fun MdBlocks(blocks: List<MdBlock>, style: TextStyle, palette: MarkdownP
 
 @Composable
 private fun InlineText(source: String, style: TextStyle, palette: MarkdownPalette, modifier: Modifier = Modifier) {
+  val ko = isAppKorean()
   val parsed = remember(source, palette.refs) { parseInline(source, palette.refs, shortenBareUrls = true) }
-  val annotated = remember(parsed, palette.codeInline, palette.link, palette.ports) {
-    parsed.toAnnotated(palette.codeInline, palette.link, palette.ports)
+  val objectiveLinkIds = remember(parsed) {
+    parsed.spans
+      .filter { it.style == InlineStyle.OBJECTIVE_LINK }
+      .mapNotNull { span -> span.url?.let(::parseObjectiveLinkId) }
+      .distinct()
+  }
+  val directResolvedModes = remember(objectiveLinkIds, palette.ports) {
+    objectiveLinkIds.mapNotNull { id ->
+      runCatching { palette.ports.resolveObjective(id)?.executionMode }.getOrNull()
+        ?.takeIf(String::isNotBlank)
+        ?.let { id to it }
+    }.toMap()
+  }
+  val unresolvedIds = remember(objectiveLinkIds, directResolvedModes) {
+    objectiveLinkIds.filter { it !in directResolvedModes }
+  }
+  val fetchedModes = rememberObjectiveModesSnapshot(unresolvedIds)
+  val swarmObjectiveIds = remember(objectiveLinkIds, directResolvedModes, fetchedModes) {
+    objectiveLinkIds.filterTo(HashSet()) { id ->
+      isSwarmExecutionMode(directResolvedModes[id] ?: fetchedModes[id])
+    }
+  }
+  val annotated = remember(parsed, palette.codeInline, palette.link, palette.ports, swarmObjectiveIds, ko) {
+    parsed.toAnnotated(palette.codeInline, palette.link, palette.ports, swarmObjectiveIds = swarmObjectiveIds, korean = ko)
+  }
+  val inlineContent = remember(swarmObjectiveIds, palette.link, palette.ink, parsed, palette.ports) {
+    if (swarmObjectiveIds.isEmpty()) {
+      emptyMap()
+    } else {
+      val hasOpenableSwarm = parsed.spans.any { span ->
+        span.style == InlineStyle.OBJECTIVE_LINK &&
+          span.url?.let(::parseObjectiveLinkId) in swarmObjectiveIds &&
+          runCatching { palette.ports.canOpen(span.url.orEmpty()) }.getOrDefault(false)
+      }
+      swarmInlineContent(if (hasOpenableSwarm) palette.link else palette.ink)
+    }
   }
   // Clickable file links also get a named accessibility action carrying the path, line and column.
   val openFile = palette.ports.openFile
-  val strings = ChatFileStrings(isAppKorean())
+  val strings = ChatFileStrings(ko)
   val fileActions = remember(parsed, openFile, strings) {
     if (openFile == null) emptyList()
     else parsed.spans.mapNotNull { it.fileRef.takeIf { _ -> it.style == InlineStyle.FILE_REF } }.distinct().map { ref ->
@@ -126,6 +165,7 @@ private fun InlineText(source: String, style: TextStyle, palette: MarkdownPalett
     text = annotated,
     style = style,
     color = palette.ink,
+    inlineContent = inlineContent,
     modifier = if (fileActions.isEmpty()) modifier else modifier.semantics { customActions = fileActions },
   )
 }
@@ -288,17 +328,68 @@ internal fun InlineText.toAnnotated(
   codeBackground: Color,
   linkColor: Color,
   ports: OpenUiPorts = OpenUiPorts(),
+  swarmObjectiveIds: Set<String> = emptySet(),
+  korean: Boolean = false,
 ): AnnotatedString = buildAnnotatedString {
-  append(text)
+  val insertionStarts = if (swarmObjectiveIds.isEmpty()) {
+    emptyList()
+  } else {
+    spans
+      .filter { it.style == InlineStyle.OBJECTIVE_LINK && it.start < it.end && it.end <= text.length }
+      .filter { span -> span.url?.let(::parseObjectiveLinkId)?.let { it in swarmObjectiveIds } == true }
+      .map { it.start }
+      .distinct()
+      .sorted()
+  }
+  val startMap: IntArray?
+  val endMap: IntArray?
+  if (insertionStarts.isEmpty()) {
+    append(text)
+    startMap = null
+    endMap = null
+  } else {
+    val sMap = IntArray(text.length + 1)
+    val eMap = IntArray(text.length + 1)
+    var cursor = 0
+    for (pos in insertionStarts) {
+      while (cursor < pos) {
+        eMap[cursor] = length
+        sMap[cursor] = length
+        append(text[cursor])
+        cursor += 1
+      }
+      eMap[pos] = length
+      appendSwarmGlyph(korean)
+      sMap[pos] = length
+      if (cursor < text.length) {
+        append(text[cursor])
+        cursor += 1
+      }
+    }
+    while (cursor < text.length) {
+      eMap[cursor] = length
+      sMap[cursor] = length
+      append(text[cursor])
+      cursor += 1
+    }
+    eMap[text.length] = length
+    sMap[text.length] = length
+    startMap = sMap
+    endMap = eMap
+  }
+
   for (span in spans) {
     if (span.start >= span.end || span.end > text.length) continue
+    val mappedStart = startMap?.get(span.start) ?: span.start
+    val mappedEnd = endMap?.get(span.end) ?: span.end
+    if (mappedStart >= mappedEnd) continue
     when (span.style) {
-      InlineStyle.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), span.start, span.end)
-      InlineStyle.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), span.start, span.end)
+      InlineStyle.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), mappedStart, mappedEnd)
+      InlineStyle.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), mappedStart, mappedEnd)
       InlineStyle.CODE -> addStyle(
         SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground),
-        span.start,
-        span.end,
+        mappedStart,
+        mappedEnd,
       )
       InlineStyle.FILE_REF -> {
         val ref = span.fileRef
@@ -319,19 +410,19 @@ internal fun InlineText.toAnnotated(
               ),
               linkInteractionListener = { openFile(ref) },
             ),
-            span.start,
-            span.end,
+            mappedStart,
+            mappedEnd,
           )
         } else {
-          addStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground), span.start, span.end)
+          addStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground), mappedStart, mappedEnd)
         }
       }
-      InlineStyle.STRIKE -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), span.start, span.end)
+      InlineStyle.STRIKE -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), mappedStart, mappedEnd)
       InlineStyle.LINK -> span.url?.let { url ->
         addLink(
           LinkAnnotation.Url(url, TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))),
-          span.start,
-          span.end,
+          mappedStart,
+          mappedEnd,
         )
       }
       InlineStyle.OBJECTIVE_LINK -> span.url?.let { rawTarget ->
@@ -342,8 +433,8 @@ internal fun InlineText.toAnnotated(
               styles = TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium)),
               linkInteractionListener = { ports.open(rawTarget) },
             ),
-            span.start,
-            span.end,
+            mappedStart,
+            mappedEnd,
           )
         }
       }

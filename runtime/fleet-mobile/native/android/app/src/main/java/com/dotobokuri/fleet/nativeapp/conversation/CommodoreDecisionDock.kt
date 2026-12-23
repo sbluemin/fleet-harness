@@ -388,12 +388,29 @@ internal fun CommodoreDecisionDock(
               modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
             )
           }
-          Text(
-            text = if (effectiveExpanded) (if (isKorean) "접기" else "Collapse") else summaryText,
+          val collapsedObjective = when (val d = activeRow.destination) {
+            is AttentionDestination.Information -> objectivesById[d.objectiveId]
+            is AttentionDestination.Commander -> objectivesById[d.objectiveId]
+            else -> null
+          }
+          val collapsedIsSwarm = !effectiveExpanded &&
+            activeRow.destination !is AttentionDestination.Question &&
+            (collapsedObjective?.isSwarm == true || (
+              (activeRow.objectiveId != null || activeRow.executionMode != null) &&
+                com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+                  objectiveId = activeRow.objectiveId,
+                  explicitMode = activeRow.executionMode,
+                )
+              ))
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+            fullText = if (effectiveExpanded) (if (isKorean) "접기" else "Collapse") else summaryText,
+            needle = activeRow.objectiveTitle ?: activeRow.title,
+            isSwarm = collapsedIsSwarm,
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
             color = palette.primaryText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            korean = isKorean,
             modifier = Modifier.weight(1f),
           )
           Icon(
@@ -447,6 +464,7 @@ private fun ExpandedDecisionCard(
         readOnly = attention.readOnly,
         errorMessage = displayEntry.errorMessage,
         objectiveTitle = displayEntry.objectiveTitle,
+        objectiveExecutionMode = displayEntry.objectiveExecutionMode,
         clock = attention.clock,
         onOpenObjective = if (goalId != null && onOpenObjective != null) ({ onOpenObjective(goalId) }) else null,
         transitionGuardActive = locked,
@@ -558,12 +576,18 @@ private fun ExpandedDecisionCard(
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                   )
                 }
-                Text(
-                  text = row.title,
+                val expandedIsSwarm = objective?.isSwarm ?: com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+                  objectiveId = goalId,
+                  explicitMode = row.executionMode,
+                )
+                com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+                  title = row.title,
+                  isSwarm = expandedIsSwarm,
                   style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                   color = palette.primaryText,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
+                  korean = isKorean,
                   modifier = Modifier.weight(1f),
                 )
               }

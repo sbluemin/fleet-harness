@@ -1258,12 +1258,14 @@ private fun SplitActiveObjectiveRow(
           .background(dotColor),
       )
       Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = item.title,
+        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+          title = item.title,
+          isSwarm = com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(item.executionMode),
           style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
           color = palette.primaryText,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
+          korean = isKorean,
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(

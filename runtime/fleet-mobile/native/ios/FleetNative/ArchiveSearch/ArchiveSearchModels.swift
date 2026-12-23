@@ -112,6 +112,7 @@ struct ArchiveSearchConversationInput: Identifiable, Equatable, Sendable {
   let isCluster: Bool
   let avatarBaseId: Int
   let avatarTone: String?
+  var executionMode: String? = nil
 
   var id: String { objectiveId }
 }
@@ -127,6 +128,7 @@ struct ArchiveSearchFreshClusterInput: Identifiable, Equatable, Sendable {
   let isDone: Bool
   let avatarBaseId: Int
   let avatarTone: String?
+  var executionMode: String? = nil
 
   var id: String { objectiveId }
 
@@ -148,6 +150,7 @@ struct ArchiveEntryInput: Identifiable, Equatable, Sendable {
   let isCompleted: Bool
   let avatarBaseId: Int
   let avatarTone: String?
+  var executionMode: String? = nil
 
   var id: String { targetId }
 }
@@ -166,6 +169,7 @@ struct ArchivedFinishedItemInput: Identifiable, Equatable, Sendable {
   let completedAtMs: Double
   let avatarBaseId: Int
   let avatarTone: String?
+  var executionMode: String? = nil
 
   var id: String { objectiveId }
 }
@@ -223,6 +227,16 @@ struct SearchRecentCard: Identifiable, Equatable, Sendable {
   let avatarState: String
   let avatarBaseId: Int
   let avatarTone: String?
+  var executionMode: String? = nil
+
+  var objectiveId: String? {
+    switch destination {
+    case .objectiveConversation(_, let id), .freshObjectiveInfo(_, let id), .archivedFinishedReadOnly(_, let id):
+      return id
+    case .commodore, .taskForce:
+      return nil
+    }
+  }
 }
 
 struct GlobalSearchResults: Equatable, Sendable {
@@ -382,6 +396,7 @@ struct PaletteObjective: Identifiable, Equatable, Sendable {
   let title: String
   let done: Bool
   let archived: Bool
+  var executionMode: String? = nil
 }
 
 enum ArchiveRetention: Equatable, Sendable {

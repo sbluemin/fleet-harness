@@ -95,7 +95,7 @@ struct CommodoreEnvelope: Decodable {
   private(set) var archive: ArchiveSocketSignal?
   private enum Key: String, CodingKey {
     case revision, total
-    case event, data, commodoreId, op, objectiveId, objective, id, archived, recorded, removed, session, sessionId
+    case event, data, commodoreId, op, objectiveId, objective, id, archived, recorded, removed, session, sessionId, executionMode
   }
 
   init(from decoder: Decoder) throws {
@@ -131,18 +131,27 @@ struct CommodoreEnvelope: Decodable {
       let owner = try data.decode(String.self, forKey: .commodoreId)
       let id = try data.decode(String.self, forKey: .objectiveId)
       guard !owner.isEmpty, !id.isEmpty else { event = nil; return }
+      let op = try data.decode(String.self, forKey: .op)
       // Never publish board content through chat. Hide an unavailable target
       // immediately; only a fresh owner-scoped snapshot can show it again.
       var visible = false
-      if try data.decode(String.self, forKey: .op) == "upsert",
-         let row = try? data.nestedContainer(keyedBy: Key.self, forKey: .objective),
-         try row.decode(String.self, forKey: .id) == id,
-         try row.decode(String.self, forKey: .commodoreId) == owner,
-         try row.decodeIfPresent(Bool.self, forKey: .archived) != true,
-         try row.decodeIfPresent(Bool.self, forKey: .recorded) != false {
-        visible = try !row.contains(.removed) || row.decodeNil(forKey: .removed)
+      var executionMode: String? = nil
+      if op == "upsert",
+         let row = try? data.nestedContainer(keyedBy: Key.self, forKey: .objective) {
+        executionMode = try? row.decodeIfPresent(String.self, forKey: .executionMode)
+        if try row.decode(String.self, forKey: .id) == id,
+           try row.decode(String.self, forKey: .commodoreId) == owner,
+           try row.decodeIfPresent(Bool.self, forKey: .archived) != true,
+           try row.decodeIfPresent(Bool.self, forKey: .recorded) != false {
+          visible = try !row.contains(.removed) || row.decodeNil(forKey: .removed)
+        }
       }
-      event = .objective(commodoreId: owner, objectiveId: id, hidden: !visible)
+      event = .objective(
+        commodoreId: owner,
+        objectiveId: id,
+        hidden: !visible,
+        executionMode: op == "remove" ? nil : executionMode
+      )
     default: event = nil
     }
   }
@@ -575,6 +584,7 @@ final class CommodoreEventHub {
       guard !ready else { return }
       ready = true
       session?.reportRosterEvent(.ready)
+      session?.referenceModes.refresh()
       for sub in subscribers.values { sub.receive(.opened) }
       for sub in attentionSubscribers.values { sub(.opened) }
       notifyRooms()
@@ -588,8 +598,9 @@ final class CommodoreEventHub {
     case .agentChanged(let id):
       guard isReady else { return }
       for observer in agentObservers.values where observer.ids.contains(id) { observer.refresh() }
-    case .objective(let owner, _, _):
+    case .objective(let owner, let objectiveId, _, let executionMode):
       guard ready else { return }
+      session?.referenceModes.update(objectiveId, mode: executionMode)
       for sub in subscribers.values where sub.id == owner { sub.receive(event) }
       for sub in attentionSubscribers.values { sub(event) }
     case .data(let wire):

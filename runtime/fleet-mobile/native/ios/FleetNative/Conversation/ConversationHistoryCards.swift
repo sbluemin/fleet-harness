@@ -130,6 +130,11 @@ struct ConversationRelayCard: View {
     }
   }
 
+  private var commanderObjectiveId: String? {
+    if case .commander(let id, _) = relay.peer, !id.isEmpty { return id }
+    return nil
+  }
+
   var body: some View {
     let text = relay.text.trimmingCharacters(in: .whitespacesAndNewlines)
     VStack(alignment: .leading, spacing: 8) {
@@ -141,7 +146,12 @@ struct ConversationRelayCard: View {
           .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-              Text(title ?? strings.relayTitle(relay)).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.text)
+              SwarmTitleView(
+                title ?? strings.relayTitle(relay),
+                referenceId: title == nil ? commanderObjectiveId : nil,
+                textStyle: .caption1
+              )
+                .fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.text)
                 .lineLimit(expanded ? nil : 1)
               Text(time).fleetFont(.caption2).monospacedDigit().foregroundStyle(FleetPalette.secondary).fixedSize()
             }
@@ -197,7 +207,7 @@ struct ConversationQuestionCard: View {
         if let id = record.objectiveId, ConversationProjector.isValidObjectiveId(id), let onOpenObjective {
           Button { onOpenObjective(id) } label: {
             HStack(spacing: 4) {
-              Text(title)
+              SwarmTitleView(title, referenceId: id, textStyle: .caption1)
               Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
             }
           }
@@ -205,7 +215,8 @@ struct ConversationQuestionCard: View {
           .fleetFont(.caption1, weight: .medium)
           .foregroundStyle(FleetPalette.secondary)
         } else {
-          Text(title).fleetFont(.caption1, weight: .medium).foregroundStyle(FleetPalette.secondary)
+          SwarmTitleView(title, referenceId: record.objectiveId, textStyle: .caption1)
+            .fleetFont(.caption1, weight: .medium).foregroundStyle(FleetPalette.secondary)
         }
       }
       if let reason = record.reason, !reason.isEmpty {

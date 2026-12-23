@@ -1226,10 +1226,29 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let removed: ObjectiveRemoved?
   let edited: ObjectiveEditedInfo?
   let planRequest: String?
-  /// `solo` objectives have no members. Absent on objectives created before the mode was stored.
+  /// `solo` objectives have no members; `swarm` objectives run natively in Swarm mode.
   let executionMode: String?
 
   var isSolo: Bool { executionMode == "solo" }
+  var isSwarm: Bool { ObjectiveExecutionMode.isSwarm(executionMode) }
+  var isStopped: Bool { !isDone && !awaitingReview && stoppedAt != nil }
+
+  var allowsPlanAction: Bool { !isDone && !isSwarm }
+  var allowsHandOffAction: Bool { !isDone && !isSwarm && awaitingHandoff }
+  var allowsExtendAction: Bool { !isSwarm && (awaitingReview || isDone) }
+
+  var hasActionBarButtons: Bool {
+    if isDone {
+      return allowsExtendAction
+    }
+    return !awaitingReview
+      || hasPendingEdits
+      || allowsPlanAction
+      || allowsHandOffAction
+      || (awaitingReview && pendingReview?.kind != .review)
+      || commander.started
+      || allowsExtendAction
+  }
 
   private enum CodingKeys: String, CodingKey {
     case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded

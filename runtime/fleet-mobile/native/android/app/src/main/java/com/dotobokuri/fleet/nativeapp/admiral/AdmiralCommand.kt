@@ -136,8 +136,18 @@ internal fun RecallResult(nav: AdmiralNavigation) {
         goals.forEach { goal ->
           val id = goal.str("objectiveId")
           val owner = goal.str("commodoreId").ifEmpty { store.state.objective(id)?.owner.orEmpty() }
+          val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+            objectiveId = id,
+            explicitMode = goal.str("executionMode").ifEmpty { null },
+            knownMode = store.state.objective(id)?.row?.str("executionMode")?.ifEmpty { null },
+          )
           TextButton(enabled = owner.isNotEmpty(), onClick = { nav.objective(owner, id) }) {
-            Text(goal.str("title"), color = MaterialTheme.colorScheme.primary)
+            com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+              title = goal.str("title"),
+              isSwarm = isSwarm,
+              color = MaterialTheme.colorScheme.primary,
+              korean = ko,
+            )
           }
         }
       }

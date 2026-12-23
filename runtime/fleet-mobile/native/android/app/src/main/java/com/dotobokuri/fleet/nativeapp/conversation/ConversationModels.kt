@@ -52,6 +52,7 @@ data class ConversationConsultation(
   val replyText: String?,
   val repliedAt: Long?,
   val noAdvice: Boolean = false,
+  val executionMode: String? = null,
 )
 
 enum class ConversationReferenceKind { OBJECTIVE, PEER_OBJECTIVE, COMMODORE, PLUGIN, FILE, UNKNOWN }
@@ -61,6 +62,7 @@ data class ConversationObjectiveRef(
   val title: String,
   val state: String? = null,
   val openableObjectiveId: String? = null,
+  val executionMode: String? = null,
 )
 
 sealed interface ConversationMessageSegment {
@@ -71,6 +73,7 @@ sealed interface ConversationMessageSegment {
     val kind: ConversationReferenceKind,
     val openableObjectiveId: String? = null,
     val commodoreId: String? = null,
+    val executionMode: String? = null,
   ) : ConversationMessageSegment
 }
 
@@ -343,6 +346,7 @@ sealed interface ConversationTimelineItem {
     val isReply: Boolean,
     val text: String,
     val noAdvice: Boolean = false,
+    val executionMode: String? = null,
   ) : ConversationTimelineItem
 
   data class AskRecordCard(
@@ -704,10 +708,12 @@ internal object ConversationJsonParser {
     if (obj == null) return null
     val title = optStrictString(obj, "title")?.trim()?.takeIf(String::isNotEmpty) ?: return null
     val rawId = optStrictString(obj, "id")?.takeIf(String::isNotEmpty)
+    val executionMode = optStrictString(obj, "executionMode")?.trim()?.takeIf(String::isNotEmpty)
     return ConversationObjectiveRef(
       id = rawId,
       title = title,
       openableObjectiveId = rawId?.takeIf { !obj.has("kind") && isValidObjectiveId(it) },
+      executionMode = executionMode,
     )
   }
 
@@ -781,6 +787,9 @@ internal object ConversationJsonParser {
               ConversationReferenceKind.PEER_OBJECTIVE -> if (isValidObjectiveId(rawId) && peerCommodoreId != null) rawId else null
               else -> null
             }
+            val refExecutionMode = if (kind == ConversationReferenceKind.OBJECTIVE || kind == ConversationReferenceKind.PEER_OBJECTIVE) {
+              optStrictString(refObj, "executionMode")?.trim()?.takeIf(String::isNotEmpty)
+            } else null
             flushText()
             segments.add(
               ConversationMessageSegment.Reference(
@@ -789,6 +798,7 @@ internal object ConversationJsonParser {
                 kind = kind,
                 openableObjectiveId = openable,
                 commodoreId = peerCommodoreId,
+                executionMode = refExecutionMode,
               ),
             )
           } else {
@@ -1177,6 +1187,7 @@ internal object ConversationTimelineProjector {
               objectiveTitle = c.objectiveTitle,
               isReply = false,
               text = c.question,
+              executionMode = c.executionMode,
             ),
           )
         }
@@ -1191,6 +1202,7 @@ internal object ConversationTimelineProjector {
               isReply = true,
               text = c.replyText.orEmpty(),
               noAdvice = c.noAdvice,
+              executionMode = c.executionMode,
             ),
           )
         }

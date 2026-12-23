@@ -104,6 +104,7 @@ internal fun admiralPorts(nav: AdmiralNavigation, ko: Boolean, actions: Boolean)
               if (total > 0) ko.word("임무 ", "") + "${found.row.optInt("missionsDone")}/$total" + ko.word("", " missions") else "",
             ).filter(String::isNotBlank).joinToString(" · ").ifEmpty { null },
             badge = objectiveStatusLabel(if (found.row.optBoolean("archived")) "archived" else found.row.str("status"), ko),
+            executionMode = found.row.str("executionMode").ifEmpty { null },
           )
         }
       },

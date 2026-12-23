@@ -33,6 +33,7 @@ struct CommodoreMapStage: UIViewRepresentable {
   let layout: CommodoreMapLayout
   let visible: Set<String>
   let selection: String?
+  let swarmObjectiveIds: Set<String>
   let command: CommodoreMapStageCommand
   let topInset: CGFloat
   let strings: CommodoreMapStrings
@@ -42,7 +43,7 @@ struct CommodoreMapStage: UIViewRepresentable {
     let view = CommodoreMapStageView()
     view.onTap = onTap
     view.strings = strings
-    view.apply(layout: layout, visible: visible, selection: selection, topInset: topInset)
+    view.apply(layout: layout, visible: visible, selection: selection, swarmObjectiveIds: swarmObjectiveIds, topInset: topInset)
     view.lastCommand = command
     return view
   }
@@ -50,7 +51,7 @@ struct CommodoreMapStage: UIViewRepresentable {
   func updateUIView(_ view: CommodoreMapStageView, context: Context) {
     view.onTap = onTap
     view.strings = strings
-    view.apply(layout: layout, visible: visible, selection: selection, topInset: topInset)
+    view.apply(layout: layout, visible: visible, selection: selection, swarmObjectiveIds: swarmObjectiveIds, topInset: topInset)
     view.run(command)
   }
 }
@@ -96,6 +97,7 @@ final class CommodoreMapStageView: UIView, UIGestureRecognizerDelegate {
   private var layout: CommodoreMapLayout?
   private var visible: Set<String> = []
   private var selection: String?
+  private var swarmObjectiveIds: Set<String> = []
   private var insets = UIEdgeInsets(top: 58, left: 24, bottom: 52, right: 24)
   private var orbit = OrbitView()
   private var needsFit = true
@@ -150,7 +152,13 @@ final class CommodoreMapStageView: UIView, UIGestureRecognizerDelegate {
 
   // MARK: Inputs
 
-  func apply(layout next: CommodoreMapLayout, visible nextVisible: Set<String>, selection nextSelection: String?, topInset: CGFloat) {
+  func apply(
+    layout next: CommodoreMapLayout,
+    visible nextVisible: Set<String>,
+    selection nextSelection: String?,
+    swarmObjectiveIds nextSwarmIds: Set<String> = [],
+    topInset: CGFloat
+  ) {
     var dirty = false
     let nextInsets = UIEdgeInsets(top: topInset, left: 24, bottom: 52, right: 24)
     if nextInsets != insets {
@@ -174,6 +182,10 @@ final class CommodoreMapStageView: UIView, UIGestureRecognizerDelegate {
     if layoutChanged { needsFit = true }
     if nextSelection != selection {
       selection = nextSelection
+      dirty = true
+    }
+    if nextSwarmIds != swarmObjectiveIds {
+      swarmObjectiveIds = nextSwarmIds
       dirty = true
     }
     if dirty { setNeedsDisplay() }
@@ -820,6 +832,7 @@ final class CommodoreMapStageView: UIView, UIGestureRecognizerDelegate {
     let priority: CGFloat
     let alpha: CGFloat
     let strong: Bool
+    let isSwarm: Bool
     let prefer: Side
   }
 
@@ -916,9 +929,10 @@ final class CommodoreMapStageView: UIView, UIGestureRecognizerDelegate {
       }
       guard let priority else { continue }
       let strong = node.isHub || node.id == selection || (focusNeighbors?.contains(node.id) ?? false)
+      let isSwarm = node.kind == .objective && (node.objectiveId.map { swarmObjectiveIds.contains($0) } ?? false)
       candidates.append(LabelCandidate(
         id: node.id, text: node.label, point: point, radius: outer, priority: priority,
-        alpha: outside ? 0.35 : 1, strong: strong, prefer: preferSide(node, point, core)
+        alpha: outside ? 0.35 : 1, strong: strong, isSwarm: isSwarm, prefer: preferSide(node, point, core)
       ))
     }
 
@@ -928,14 +942,18 @@ final class CommodoreMapStageView: UIView, UIGestureRecognizerDelegate {
     for candidate in candidates.sorted(by: { $0.priority < $1.priority }) {
       let size: CGFloat = candidate.strong ? 12.5 : 11.5
       let font = UIFont.systemFont(ofSize: size, weight: .semibold)
-      let measured = truncated(candidate.text, font: font, maxWidth: maxWidth)
+      let glyphSize: CGFloat = candidate.isSwarm ? size * SwarmGlyphDrawing.emSizeRatio : 0
+      let glyphGap: CGFloat = candidate.isSwarm ? size * SwarmGlyphDrawing.emTrailingGapRatio : 0
+      let prefixWidth = glyphSize + glyphGap
+      let measured = truncated(candidate.text, font: font, maxWidth: max(24, maxWidth - prefixWidth))
       guard !measured.text.isEmpty, measured.width > 0, w > 8, h > 8 else { continue }
+      let totalWidth = prefixWidth + measured.width
       let textHeight = size * 1.25
       let allowDiagonal = candidate.strong || candidate.priority <= LabelPriority.hub
       var chosen: CGRect?
       var fallback: (rect: CGRect, score: Int)?
       for side in sideOrder(candidate.prefer, diagonals: allowDiagonal) {
-        let rect = labelRect(candidate, side: side, textWidth: measured.width, textHeight: textHeight, width: w, height: h)
+        let rect = labelRect(candidate, side: side, textWidth: totalWidth, textHeight: textHeight, width: w, height: h)
         let hitBox = rect.insetBy(dx: -1.5, dy: -1)
         let hitsSelf = circleIntersects(candidate.point, max(1, candidate.radius - 1), hitBox)
         let labelHits = placed.reduce(0) { $0 + ($1.intersects(hitBox) ? 1 : 0) }
@@ -959,13 +977,24 @@ final class CommodoreMapStageView: UIView, UIGestureRecognizerDelegate {
       let text = measured.text as NSString
       ctx.saveGState()
       ctx.setAlpha(max(0, min(1, candidate.alpha)))
+      if candidate.isSwarm {
+        let glyphRect = CGRect(
+          x: rect.origin.x,
+          y: rect.origin.y + (textHeight - glyphSize) / 2,
+          width: glyphSize,
+          height: glyphSize
+        )
+        SwarmGlyphDrawing.draw(in: ctx, rect: glyphRect, strokeColor: halo.cg(0.9), lineWidthMultiplier: 2.2)
+        SwarmGlyphDrawing.draw(in: ctx, rect: glyphRect, strokeColor: color.cg())
+      }
+      let textOrigin = CGPoint(x: rect.origin.x + prefixWidth, y: rect.origin.y)
       UIGraphicsPushContext(ctx)
-      text.draw(at: rect.origin, withAttributes: [
+      text.draw(at: textOrigin, withAttributes: [
         .font: font,
         .strokeColor: UIColor(cgColor: halo.cg(0.9)),
         .strokeWidth: haloStroke,
       ])
-      text.draw(at: rect.origin, withAttributes: [
+      text.draw(at: textOrigin, withAttributes: [
         .font: font,
         .foregroundColor: UIColor(cgColor: color.cg()),
       ])

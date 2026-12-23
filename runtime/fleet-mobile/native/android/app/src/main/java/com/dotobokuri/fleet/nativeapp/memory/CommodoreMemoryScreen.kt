@@ -881,6 +881,7 @@ private fun MemoryEntryDetailContent(
         ) {
           Column {
             entry.sources.forEachIndexed { index, source ->
+              val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(source.objectiveId)
               if (index > 0) {
                 HorizontalDivider(
                   modifier = Modifier.padding(start = 14.dp),
@@ -892,7 +893,12 @@ private fun MemoryEntryDetailContent(
                   .fillMaxWidth()
                   .clickable { onSelectSource(source) }
                   .padding(horizontal = 14.dp, vertical = 12.dp)
-                  .semantics { contentDescription = "${strings.openObjectiveLabel}: ${source.title}" },
+                  .semantics {
+                    val swarmPrefix = if (isSwarm) {
+                      "${com.dotobokuri.fleet.nativeapp.objectives.swarmAccessibilityLabel(strings.isKorean)} "
+                    } else ""
+                    contentDescription = "${strings.openObjectiveLabel}: $swarmPrefix${source.title}"
+                  },
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Text(
@@ -901,9 +907,11 @@ private fun MemoryEntryDetailContent(
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                  text = source.title,
+                com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+                  title = source.title,
+                  isSwarm = isSwarm,
                   style = MaterialTheme.typography.bodyMedium,
+                  korean = strings.isKorean,
                   modifier = Modifier.weight(1f),
                 )
                 Icon(
@@ -1078,14 +1086,17 @@ private fun MemorySourceSheetContent(
       .padding(horizontal = 16.dp, vertical = 8.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(source.objectiveId)
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text(
-        text = source.title,
+      com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+        title = source.title,
+        isSwarm = isSwarm,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.SemiBold,
+        korean = strings.isKorean,
         modifier = Modifier.weight(1f),
       )
       TextButton(onClick = onClose) {

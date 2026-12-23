@@ -523,7 +523,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
                       .frame(width: 7, height: 7)
                       .padding(.top, 8)
                       .accessibilityHidden(true)
-                    Text(item.title)
+                    SwarmTitleView(item.title, mode: item.executionMode, textStyle: .footnote)
                       .fleetFont(.footnote, weight: .semibold)
                       .foregroundStyle(FleetPalette.text)
                       .multilineTextAlignment(.leading)
@@ -550,7 +550,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
                     .fill(item.tone.dotColor)
                     .frame(width: 7, height: 7)
                     .accessibilityHidden(true)
-                  Text(item.title)
+                  SwarmTitleView(item.title, mode: item.executionMode, textStyle: .footnote)
                     .fleetFont(.footnote, weight: .semibold)
                     .foregroundStyle(FleetPalette.text)
                     .lineLimit(1)
@@ -579,7 +579,10 @@ struct MobileHomeFeedView<Avatar: View>: View {
           }
           .buttonStyle(.plain)
           .accessibilityElement(children: .combine)
-          .accessibilityLabel("\(item.title), \(item.commodoreName), \(localizedToneStatus(item.tone, isKorean: objStrings.isKorean))")
+          .accessibilityLabel(
+            (item.isSwarm ? "\(SwarmGlyphStrings.accessibilityLabel(isKorean: objStrings.isKorean)), " : "")
+              + "\(item.title), \(item.commodoreName), \(localizedToneStatus(item.tone, isKorean: objStrings.isKorean))"
+          )
           .accessibilityIdentifier("mobileHomeSummaryObjective_\(item.id)")
         }
       }
@@ -603,7 +606,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
               .padding(.vertical, 3)
               .background(chip.statusColor.opacity(0.12), in: Capsule())
               .fixedSize()
-            Text(chip.title)
+            SwarmTitleView(chip.title, mode: chip.executionMode, textStyle: .caption1)
               .fleetFont(.caption1, weight: .medium)
               .foregroundStyle(FleetPalette.text)
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -629,7 +632,10 @@ struct MobileHomeFeedView<Avatar: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(chip.title), \(chip.statusLabel(ko: isKorean))")
+        .accessibilityLabel(
+          (chip.isSwarm ? "\(SwarmGlyphStrings.accessibilityLabel(isKorean: isKorean)), " : "")
+            + "\(chip.title), \(chip.statusLabel(ko: isKorean))"
+        )
         .accessibilityIdentifier("mobileHomeObjectiveChip_\(chip.commodoreId)_\(chip.id)")
       }
     }
@@ -1151,7 +1157,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
           .background(item.statusColor.opacity(0.12), in: Capsule())
 
         VStack(alignment: .leading, spacing: 2) {
-          Text(item.title)
+          SwarmTitleView(item.title, mode: item.executionMode, textStyle: .subheadline)
             .fleetFont(.subheadline, weight: .semibold)
             .foregroundStyle(FleetPalette.text)
             .lineLimit(2)
@@ -1194,7 +1200,11 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
   }
 
   private func objectiveAccessibilityLabel(_ item: MobileHomeActiveObjective) -> String {
-    var parts = [item.title, item.commodoreName, item.statusLabel(ko: FleetAppLanguage.isKorean)]
+    var parts: [String] = []
+    if item.isSwarm {
+      parts.append(SwarmGlyphStrings.accessibilityLabel(isKorean: FleetAppLanguage.isKorean))
+    }
+    parts += [item.title, item.commodoreName, item.statusLabel(ko: FleetAppLanguage.isKorean)]
     if let progress = item.progress {
       parts.append(FleetAppLanguage.isKorean ? "진척 \(progress)" : "Progress \(progress)")
     }

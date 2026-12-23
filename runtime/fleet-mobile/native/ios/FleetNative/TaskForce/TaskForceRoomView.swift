@@ -682,12 +682,18 @@ struct TaskForceRoomView: View {
         }
         .frame(maxWidth: 680, alignment: .leading)
         ForEach(Array(entry.actions.enumerated()), id: \.offset) { _, action in
+          let actionResolved = resolveObjective?(speakerId, action.objectiveId)
           Button {
             if !speakerId.isEmpty { onOpenObjective?(speakerId, action.objectiveId) }
           } label: {
             HStack(spacing: 8) {
               Image(systemName: "flag.fill").font(.caption).foregroundStyle(FleetPalette.text)
-              Text(action.title.isEmpty ? action.objectiveId : action.title)
+              SwarmTitleView(
+                action.title.isEmpty ? action.objectiveId : action.title,
+                mode: actionResolved?.executionMode,
+                referenceId: action.objectiveId,
+                textStyle: .footnote
+              )
                 .fleetFont(.footnote, weight: .medium).foregroundStyle(FleetPalette.text).lineLimit(2).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
               Spacer(minLength: 4)

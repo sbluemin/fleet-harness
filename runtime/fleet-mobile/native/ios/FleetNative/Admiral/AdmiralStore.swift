@@ -1364,6 +1364,7 @@ final class AdmiralStore: ObservableObject {
       theaterLabel: existing.theaterLabel,
       objectiveId: existing.objectiveId,
       objectiveTitle: existing.objectiveTitle,
+      objectiveExecutionMode: existing.objectiveExecutionMode,
       request: existing.request,
       fields: existing.fields,
       status: existing.status,

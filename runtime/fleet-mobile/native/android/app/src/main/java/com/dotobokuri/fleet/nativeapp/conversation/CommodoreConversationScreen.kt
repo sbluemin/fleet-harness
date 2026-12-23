@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import com.dotobokuri.fleet.nativeapp.objectives.appendSwarmGlyph
+
 import android.content.Context
 import android.provider.Settings
 import com.dotobokuri.fleet.nativeapp.attachments.ImageSource
@@ -1612,21 +1614,33 @@ internal fun MessageBubbleRow(
           ) {
             for (goal in item.reportObjectives) {
               val goalId = if (openable) goal.openableObjectiveId else null
-              val line = remember(goal, goalId, strings, isDarkTheme) {
+              val goalIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+                objectiveId = goal.id,
+                explicitMode = goal.executionMode,
+              )
+              val line = remember(goal, goalId, goalIsSwarm, strings, isDarkTheme) {
                 buildAnnotatedString {
-                  append(strings.reportObjectiveText(goal))
-                  if (goalId != null) {
-                    addStyle(SpanStyle(textDecoration = TextDecoration.Underline), 0, goal.title.length)
+                  if (goalIsSwarm) {
+                    appendSwarmGlyph(strings.isKo)
                   }
-                  if (length > goal.title.length) {
+                  val titleStart = length
+                  append(strings.reportObjectiveText(goal))
+                  val titleEnd = titleStart + goal.title.length
+                  if (goalId != null) {
+                    addStyle(SpanStyle(textDecoration = TextDecoration.Underline), titleStart, titleEnd)
+                  }
+                  if (length > titleEnd) {
                     val color = when (goal.state) {
                       "planning", "started", "steer", "extend", "followup_retry" ->
                         if (isDarkTheme) Color(0xFF85D1FF) else Color(0xFF00528C)
                       else -> if (isDarkTheme) Color(0xFFC7C7C7) else Color(0xFF575757)
                     }
-                    addStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium), goal.title.length, length)
+                    addStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium), titleEnd, length)
                   }
                 }
+              }
+              val goalInlineContent = remember(goalIsSwarm, inkColor) {
+                if (goalIsSwarm) com.dotobokuri.fleet.nativeapp.objectives.swarmInlineContent(inkColor) else emptyMap()
               }
               val goalModifier = if (goalId != null) {
                 Modifier.clickable(role = Role.Button) { onOpenObjective?.invoke(goalId) }
@@ -1637,6 +1651,7 @@ internal fun MessageBubbleRow(
                 text = line,
                 style = MaterialTheme.typography.labelMedium,
                 color = inkColor,
+                inlineContent = goalInlineContent,
                 modifier = goalModifier,
               )
             }
@@ -1645,6 +1660,10 @@ internal fun MessageBubbleRow(
 
         if (item.isHuman && openable && item.leadingObjective != null) {
           val leadingId = item.leadingObjective.openableObjectiveId
+          val leadingIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+            objectiveId = item.leadingObjective.id,
+            explicitMode = item.leadingObjective.executionMode,
+          )
           val leadingStyle = bubbleBodyStyle.copy(
             fontWeight = FontWeight.Medium,
             textDecoration = if (leadingId != null) TextDecoration.Underline else TextDecoration.None,
@@ -1654,10 +1673,13 @@ internal fun MessageBubbleRow(
           } else {
             Modifier
           }
-          Text(
-            text = "[${item.leadingObjective.title}]",
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+            fullText = "[${item.leadingObjective.title}]",
+            needle = item.leadingObjective.title,
+            isSwarm = leadingIsSwarm,
             style = leadingStyle,
             color = inkColor,
+            korean = strings.isKo,
             modifier = leadingModifier,
           )
         }
@@ -1670,7 +1692,19 @@ internal fun MessageBubbleRow(
             fontWeight = FontWeight.SemiBold,
             background = inkColor.copy(alpha = 0.16f),
           )
-          val annotated = remember(item.segments, onOpenObjective, onOpenCommodore, onOpenPeerObjective, openable, linkStyles, chipStyle) {
+          val objectiveRefIds = remember(item.segments) {
+            item.segments.mapNotNull { seg ->
+              if (seg is ConversationMessageSegment.Reference &&
+                (seg.kind == ConversationReferenceKind.OBJECTIVE || seg.kind == ConversationReferenceKind.PEER_OBJECTIVE) &&
+                seg.executionMode.isNullOrBlank()
+              ) {
+                seg.id?.takeIf(String::isNotBlank)
+              } else null
+            }
+          }
+          val refModes = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveModesSnapshot(objectiveRefIds)
+          var hasSwarmRef = false
+          val annotated = remember(item.segments, refModes, onOpenObjective, onOpenCommodore, onOpenPeerObjective, openable, linkStyles, chipStyle, strings.isKo) {
             buildAnnotatedString {
               for (seg in item.segments) {
                 when (seg) {
@@ -1679,49 +1713,52 @@ internal fun MessageBubbleRow(
                     val refId = seg.openableObjectiveId
                     val peerOwner = seg.commodoreId
                     val refCommodoreId = seg.id
+                    val isObjectiveRef = seg.kind == ConversationReferenceKind.OBJECTIVE ||
+                      seg.kind == ConversationReferenceKind.PEER_OBJECTIVE
+                    val segIsSwarm = isObjectiveRef && com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(
+                      seg.executionMode ?: seg.id?.let { refModes[it] },
+                    )
+                    if (segIsSwarm) hasSwarmRef = true
+                    fun androidx.compose.ui.text.AnnotatedString.Builder.appendRefChip() {
+                      pushStyle(chipStyle)
+                      append(" @")
+                      if (segIsSwarm) {
+                        appendSwarmGlyph(strings.isKo)
+                      }
+                      append("${seg.title} ")
+                      pop()
+                    }
                     when {
                       openable && seg.kind == ConversationReferenceKind.OBJECTIVE && refId != null -> {
                         withLink(LinkAnnotation.Clickable(tag = "objective:$refId", styles = linkStyles) {
                           onOpenObjective?.invoke(refId)
-                        }) {
-                          pushStyle(chipStyle)
-                          append(" @${seg.title} ")
-                          pop()
-                        }
+                        }) { appendRefChip() }
                       }
                       !item.isStreaming && onOpenPeerObjective != null && seg.kind == ConversationReferenceKind.PEER_OBJECTIVE && refId != null && peerOwner != null -> {
                         withLink(LinkAnnotation.Clickable(tag = "peerObjective:$peerOwner:$refId", styles = linkStyles) {
                           onOpenPeerObjective.invoke(peerOwner, refId)
-                        }) {
-                          pushStyle(chipStyle)
-                          append(" @${seg.title} ")
-                          pop()
-                        }
+                        }) { appendRefChip() }
                       }
                       !item.isStreaming && onOpenCommodore != null && seg.kind == ConversationReferenceKind.COMMODORE && !refCommodoreId.isNullOrBlank() -> {
                         withLink(LinkAnnotation.Clickable(tag = "commodore:$refCommodoreId", styles = linkStyles) {
                           onOpenCommodore.invoke(refCommodoreId)
-                        }) {
-                          pushStyle(chipStyle)
-                          append(" @${seg.title} ")
-                          pop()
-                        }
+                        }) { appendRefChip() }
                       }
-                      else -> {
-                        pushStyle(chipStyle)
-                        append(" @${seg.title} ")
-                        pop()
-                      }
+                      else -> appendRefChip()
                     }
                   }
                 }
               }
             }
           }
+          val refInlineContent = remember(hasSwarmRef, inkColor) {
+            if (hasSwarmRef) com.dotobokuri.fleet.nativeapp.objectives.swarmInlineContent(inkColor) else emptyMap()
+          }
           Text(
             text = annotated,
             style = bubbleBodyStyle,
             color = inkColor,
+            inlineContent = refInlineContent,
           )
         } else if (item.isHuman && openable && item.leadingObjective != null) {
           val inlinePlain = remember(item.segments) {
@@ -1988,8 +2025,13 @@ private fun ConsultationRow(
           color = MaterialTheme.colorScheme.primary,
           maxLines = 1,
         )
-        Text(
-          text = item.objectiveTitle,
+        val consultIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+          objectiveId = item.objectiveId,
+          explicitMode = item.executionMode,
+        )
+        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+          title = item.objectiveTitle,
+          isSwarm = consultIsSwarm,
           style = MaterialTheme.typography.labelMedium.copy(
             fontWeight = FontWeight.Medium,
             textDecoration = if (onOpenObjective != null) TextDecoration.Underline else TextDecoration.None,
@@ -1997,6 +2039,7 @@ private fun ConsultationRow(
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
+          korean = strings.isKo,
           modifier = Modifier.weight(1f),
         )
       }
@@ -2037,14 +2080,20 @@ private fun AskRecordRow(
           color = MaterialTheme.colorScheme.primary,
         )
         item.objective?.let { goal ->
-          Text(
-            text = goal.title,
+          val askGoalIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+            objectiveId = goal.id,
+            explicitMode = goal.executionMode,
+          )
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+            title = goal.title,
+            isSwarm = askGoalIsSwarm,
             style = MaterialTheme.typography.labelMedium.copy(
               textDecoration = if (onOpenObjective != null) TextDecoration.Underline else TextDecoration.None,
             ),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            korean = strings.isKo,
             modifier = Modifier
               .weight(1f)
               .let { if (onOpenObjective != null) it.clickable(role = Role.Button, onClick = onOpenObjective) else it },
