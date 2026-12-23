@@ -41,7 +41,7 @@ import {
   type StageAdmiralFacing,
   type StageAdmiralPoseName,
 } from "./stage-hero-admiral.js";
-import { computeFleetLayout, computeSailFormation, computeStageGeometry, PLATE_DROP, type StageGeometry } from "./stage-layout.js";
+import { changedShips, computeFleetLayout, computeSailFormation, computeStageGeometry, PLATE_DROP, type FleetView, type StageGeometry } from "./stage-layout.js";
 import {
   isLightThemeDocument,
   isReducedMotionPreferred,
@@ -338,14 +338,75 @@ export function AdmiralStage({
 
   const [plateText, setPlateText] = useState<{ readonly scale: number; readonly height?: number }>({ scale: 1 });
 
+  // 좁은 화면에서 한 진만 놓을 때 보고 있는 자리. 다 들어가는 동안에는 쓰지 않는다.
+  const [fleetView, setFleetView] = useState<FleetView | null>(null);
+  const [pendingView, setPendingView] = useState<FleetView | null>(null);
+  const refocusShipRef = useRef(false);
+  const waveRowRef = useRef<HTMLDivElement | null>(null);
+
+  const currentLayout = useMemo(
+    () => computeFleetLayout(plan.ships, geom, plateText.scale, plateText.height, fleetView),
+    [plan.ships, geom, plateText, fleetView],
+  );
+  // 고르기 전 미리보기가 보이지 않는 진만 바꾸면, 보는 동안만 그 진을 놓는다.
+  const previewView = useMemo(() => {
+    if (!previewShips || !currentLayout.split) return null;
+    const changes = changedShips(plan.ships, previewShips);
+    return changes.some((c) => currentLayout.spots.has(c.shipId!)) ? null : changes[0] ?? null;
+  }, [currentLayout, plan.ships, previewShips]);
   const layout = useMemo(
-    () => computeFleetLayout(plan.ships, geom, plateText.scale, plateText.height),
-    [plan.ships, geom, plateText],
+    () => (previewView ? computeFleetLayout(plan.ships, geom, plateText.scale, plateText.height, previewView) : currentLayout),
+    [currentLayout, plan.ships, geom, plateText, previewView],
   );
   const previewLayout = useMemo(
-    () => (previewShips ? computeFleetLayout(previewShips, geom, plateText.scale, plateText.height) : null),
-    [previewShips, geom, plateText],
+    () => (previewShips
+      ? computeFleetLayout(previewShips, geom, plateText.scale, plateText.height, previewView ?? fleetView, layout.split !== null)
+      : null),
+    [previewShips, geom, plateText, previewView, fleetView, layout.split],
   );
+  const shownShipKey = [...layout.spots.keys()].join();
+
+  // 보이지 않는 진의 배가 바뀌면 그 진으로 넘겨 바뀐 곳을 놓치지 않게 한다.
+  const shownPlanShipsRef = useRef(plan.ships);
+  useLayoutEffect(() => {
+    const changes = changedShips(shownPlanShipsRef.current, plan.ships);
+    shownPlanShipsRef.current = plan.ships;
+    if (!currentLayout.split || changes.length === 0 || changes.some((c) => currentLayout.spots.has(c.shipId!))) return;
+    setPendingView(changes[0]!);
+  }, [currentLayout, plan.ships]);
+
+  // 배 카드를 읽거나 고치는 동안에는 넘기지 않고, 닫은 뒤에 넘긴다.
+  const cardOpen = selectedShipId !== null && plan.ships.some((s) => s.id === selectedShipId);
+  useLayoutEffect(() => {
+    if (!pendingView || cardOpen) return;
+    const focused = document.activeElement;
+    refocusShipRef.current = !focused || focused === document.body
+      ? refocusShipRef.current
+      : focused.closest(".admiral-stage-ship") !== null;
+    setFleetView(pendingView);
+    setPendingView(null);
+  }, [cardOpen, pendingView]);
+
+  // 초점이 있던 배가 가려지면 바뀐 배로 초점을 옮긴다.
+  useLayoutEffect(() => {
+    if (!refocusShipRef.current) return;
+    refocusShipRef.current = false;
+    shipDomMapRef.current.get(fleetView?.shipId ?? "")?.focus({ preventScroll: true });
+  }, [fleetView]);
+
+  // 진이 많아 탭 줄이 넘칠 때, 저절로 넘어간 진의 탭도 보이게 한다.
+  const shownWave = layout.split?.wave;
+  useLayoutEffect(() => {
+    const row = waveRowRef.current;
+    const tab = row?.querySelector<HTMLElement>("[aria-selected=true]");
+    if (row && tab) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+  }, [shownWave]);
+
+  const chooseFleetView = (view: FleetView) => {
+    refocusShipRef.current = false;
+    setPendingView(null);
+    setFleetView(view);
+  };
 
   // 명판 높이는 제목 줄 수와 사용자의 글자 크기를 따라 달라진다. 잰 높이만큼 배를 부두에서 띄운다.
   useLayoutEffect(() => {
@@ -365,7 +426,7 @@ export function AdmiralStage({
     const ro = new ResizeObserver(sync);
     for (const plate of plates) ro.observe(plate);
     return () => ro.disconnect();
-  }, [plan.ships]);
+  }, [plan.ships, shownShipKey]);
 
   // Ghost 라벨 및 고스트 셰이더 데이터 계산
   const previewDiff = useMemo(() => {
@@ -380,13 +441,14 @@ export function AdmiralStage({
     for (const s of plan.ships) {
       const next = nextById.get(s.id);
       const curSpot = layout.spots.get(s.id);
-      if (!curSpot) continue;
+      if (!curSpot && !previewLayout.spots.has(s.id)) continue;
       if (!next) {
+        if (!curSpot) continue;
         dimmed.add(s.id);
         tags.push({ key: `drop-${s.id}`, x: curSpot.x, y: curSpot.y, text: stageText(language, "ghostDropped") });
         continue;
       }
-      const nextSpot = previewLayout.spots.get(s.id) ?? curSpot;
+      const nextSpot = (previewLayout.spots.get(s.id) ?? curSpot)!;
       const crew = crewById.get(shipCrewId(next)) ?? fallbackCrew(shipCrewId(next));
       const layer = crew.layer ?? shipLayerForKey(crew.id);
       if (next.wave !== s.wave) {
@@ -394,6 +456,7 @@ export function AdmiralStage({
         ghostDraws.push({ x: nextSpot.x, y: nextSpot.y, w: nextSpot.w, layer, hue: toneToLinearRgb(crew.tone), lit: 0, ghost: true, shade: 1 });
         tags.push({ key: `move-${s.id}`, x: nextSpot.x, y: nextSpot.y, text: stageText(language, "ghostMoved", { name: crew.name, wave: next.wave }) });
       } else if (next.goal !== s.goal || next.commodoreId !== s.commodoreId || next.items.join("|") !== s.items.join("|")) {
+        if (!curSpot) continue;
         ghostDraws.push({ x: curSpot.x, y: curSpot.y, w: curSpot.w, layer, hue: toneToLinearRgb(crew.tone), lit: 0, ghost: true, shade: 0.75 });
         tags.push({ key: `chg-${s.id}`, x: curSpot.x, y: curSpot.y, text: stageText(language, "ghostChanged") });
       }
@@ -438,7 +501,10 @@ export function AdmiralStage({
   const closeShipCardAndRestoreFocus = useCallback((shipId: string | null) => {
     setSelectedShipId(null);
     if (!shipId) return;
+    // 닫자마자 다른 진으로 넘어가면 돌아갈 배가 없다. 그때는 넘어간 배가 초점을 받는다.
+    refocusShipRef.current = true;
     requestAnimationFrame(() => {
+      refocusShipRef.current = false;
       shipDomMapRef.current.get(shipId)?.focus({ preventScroll: true });
     });
   }, []);
@@ -569,19 +635,20 @@ export function AdmiralStage({
     }
     let newlyAdded = 0;
     for (const ship of plan.ships) {
-      const spot = layout.spots.get(ship.id);
-      if (!spot) continue;
+      const placed = layout.spots.get(ship.id);
+      // 다른 진의 배는 가려 둔 채 자리만 지킨다. 출항 대형에는 모든 배가 함께 선다.
+      const spot = placed ?? { x: sim.geom.width / 2, y: sim.geom.y2, w: layout.nearWidth, row: 0, far: 0 };
       const crew = crewById.get(shipCrewId(ship)) ?? fallbackCrew(shipCrewId(ship));
       const layer = crew.layer ?? shipLayerForKey(crew.id);
       const hue = toneToLinearRgb(crew.tone);
       let rec = sim.ships.get(ship.id);
       if (!rec) {
         const startOffset = newlyAdded * 110;
-        newlyAdded += 1;
+        if (placed) newlyAdded += 1;
         rec = {
           id: ship.id,
           data: ship,
-          x: skipEntry || calm ? spot.x : -spot.w * 0.7 - startOffset,
+          x: skipEntry || calm || !placed ? spot.x : -spot.w * 0.7 - startOffset,
           y: spot.y,
           w: spot.w,
           tx: spot.x,
@@ -593,8 +660,8 @@ export function AdmiralStage({
           lit: skipEntry || calm ? 1 : 0.06,
           litTo: 1,
           focus: 0,
-          shade: skipEntry || calm ? 1 : 0,
-          shadeTo: 1,
+          shade: placed && (skipEntry || calm) ? 1 : 0,
+          shadeTo: placed ? 1 : 0,
           seed: (ship.id.charCodeAt(0) % 17) * 0.7 + Math.random() * 2,
           smoke: 0.16,
           over: 0,
@@ -609,7 +676,12 @@ export function AdmiralStage({
         rec.data = ship;
         rec.layer = layer;
         rec.hue = hue;
-        if (!calm && (rec.row !== spot.row || spot.x < rec.tx - 50)) {
+        if (!placed) {
+          rec.jump = null;
+          rec.row = 0;
+          rec.shadeTo = 0;
+          if (calm) rec.shade = 0;
+        } else if (!calm && (rec.row !== spot.row || spot.x < rec.tx - 50)) {
           rec.jump = { x: spot.x, y: spot.y, w: spot.w, row: spot.row, far: spot.far };
         } else {
           rec.tx = spot.x;
@@ -617,13 +689,17 @@ export function AdmiralStage({
           rec.tw = spot.w;
           rec.row = spot.row;
           rec.far = spot.far;
+          if (calm && rec.shadeTo === 0) {
+            rec.x = spot.x;
+            rec.shade = rec.shadeTo = 1;
+          }
         }
       }
     }
     const nextDawn = dawnOverride ?? computeStageMomentum(plan, talkCount) * 0.84;
     sim.light.dawnTo = Math.min(1, nextDawn);
     sim.light.blazeTo = nextDawn > 1 ? 1 : 0;
-  }, [crewById, dawnOverride, launchRejectedTick, layout.spots, phase, plan, skipEntry, talkCount]);
+  }, [crewById, dawnOverride, launchRejectedTick, layout.nearWidth, layout.spots, phase, plan, skipEntry, talkCount]);
 
   // 입력·전송 펄스를 계기 링에 전달
   useEffect(() => {
@@ -966,7 +1042,7 @@ export function AdmiralStage({
           rec.w = target.w;
           rec.x = target.x - sim.geom.width * 0.24;
           rec.v = sim.geom.width * 0.1;
-          rec.shade = 1;
+          rec.shade = rec.shadeTo = 1;
           rec.lit = rec.litTo = 1;
           rec.jump = null;
         }
@@ -1205,7 +1281,8 @@ export function AdmiralStage({
         r.bob = Math.sin(t * 0.62 + r.seed) * (0.9 + L.rush * 2.8) * amp * (r.w / 420);
         const roll = (Math.sin(t * 0.47 + r.seed * 2) * 0.0022 + Math.sin(t * 0.8 + r.seed) * 0.005 * L.rush - 0.006 * L.rush) * amp;
 
-        shipDraws.push({
+        const hidden = r.shadeTo === 0 && !r.jump && r.shade < 0.01;
+        if (!hidden) shipDraws.push({
           x: r.x,
           y: r.y + r.bob,
           w: r.w,
@@ -1313,7 +1390,7 @@ export function AdmiralStage({
         const b = sim.beams[i]!;
         b.t += dt / 1.3;
         const rec = sim.ships.get(b.shipId);
-        if (b.t >= 1 || !rec) {
+        if (b.t >= 1 || !rec || (rec.shadeTo === 0 && !rec.jump)) {
           sim.beams.splice(i, 1);
           continue;
         }
@@ -1537,6 +1614,20 @@ export function AdmiralStage({
     for (const wake of [...sim.wakers]) wake();
   };
 
+  const handleWaveKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+    const at = tabs.findIndex((tab) => tab === e.target);
+    const next = e.key === "ArrowRight" ? (at + 1) % tabs.length
+      : e.key === "ArrowLeft" ? (at - 1 + tabs.length) % tabs.length
+        : e.key === "Home" ? 0
+          : e.key === "End" ? tabs.length - 1
+            : -1;
+    if (at < 0 || next < 0) return;
+    e.preventDefault();
+    tabs[next]!.focus();
+    tabs[next]!.click();
+  };
+
   const toggleSound = () => {
     const next = !soundOn;
     setSoundOn(next);
@@ -1549,7 +1640,7 @@ export function AdmiralStage({
   const waveCount = layout.berths.size;
 
   // 배치에 쓴 가장 높은 명판을 기준으로, 마지막 줄 바로 아래부터 대화에 쓴다.
-  const talkTop = Math.max(56, ...Array.from(layout.spots.values(), (spot) =>
+  const talkTop = Math.max(56, layout.split ? geom.qy + 36 : 0, ...Array.from(layout.spots.values(), (spot) =>
     spot.y + PLATE_DROP + (plateText.height ?? 0) + 6,
   ));
   const twoMates = resolvedMateBubbles.length > 1;
@@ -1649,7 +1740,7 @@ export function AdmiralStage({
   return (
     <section
       ref={rootRef}
-      className={`admiral-stage-root${noGl ? " is-no-gl" : ""}${layout.compact ? " is-compact-fleet" : ""}${worldRevealed ? " is-revealed" : ""}`}
+      className={`admiral-stage-root${noGl ? " is-no-gl" : ""}${layout.compact ? " is-compact-fleet" : ""}${layout.split ? " is-split-fleet" : ""}${worldRevealed ? " is-revealed" : ""}`}
       data-phase={phase}
       style={{ "--admiral-stage-talk-top": `${talkTop}px` } as CSSProperties}
       data-testid="admiral-stage"
@@ -1669,6 +1760,7 @@ export function AdmiralStage({
           const cid = shipCrewId(ship);
           const crew = crewById.get(cid) ?? fallbackCrew(cid);
           const spot = layout.spots.get(ship.id);
+          if (!spot) return null;
           const isFocus = selectedShipId === ship.id;
           const isHeard = Boolean(heardShipIds?.has(ship.id));
           const isDim = previewDiff.dimmed.has(ship.id);
@@ -1682,15 +1774,22 @@ export function AdmiralStage({
             <button
               key={ship.id}
               ref={(el) => {
-                if (el) shipDomMapRef.current.set(ship.id, el);
-                else shipDomMapRef.current.delete(ship.id);
+                // 초점이 있던 배가 다른 진으로 옮겨져 사라지면, 사라지기 직전에 그 사실을 남긴다.
+                const focused = document.activeElement;
+                if (el) {
+                  shipDomMapRef.current.set(ship.id, el);
+                  if (focused === el) refocusShipRef.current = false;
+                } else {
+                  if (focused && focused === shipDomMapRef.current.get(ship.id)) refocusShipRef.current = true;
+                  shipDomMapRef.current.delete(ship.id);
+                }
               }}
               type="button"
               className={`admiral-stage-ship is-awake${isFocus ? " is-focus" : ""}${isHeard ? " is-heard" : ""}${isDim ? " is-dim" : ""}`}
               data-ship-id={ship.id}
               style={{
-                left: spot ? `${spot.x - layout.plateWidth / 2}px` : "50%",
-                top: spot ? `${spot.y + PLATE_DROP}px` : "50%",
+                left: `${spot.x - layout.plateWidth / 2}px`,
+                top: `${spot.y + PLATE_DROP}px`,
                 "--admiral-stage-hue": toneToCssVar(crew.tone),
               } as CSSProperties}
               aria-label={aria}
@@ -1790,7 +1889,7 @@ export function AdmiralStage({
           style={{ "--admiral-stage-qy": `${geom.qy}px` } as CSSProperties}
           aria-hidden="true"
         >
-          {[...layout.berths.entries()].map(([wave, xs]) => {
+          {layout.split ? null : [...layout.berths.entries()].map(([wave, xs]) => {
             const center = xs.reduce((a, b) => a + b, 0) / xs.length;
             const desc = waveCount <= 1
               ? stageText(language, "waveAll")
@@ -1814,6 +1913,43 @@ export function AdmiralStage({
             </div>
           ))}
         </div>
+
+        {layout.split ? (
+          <div ref={waveRowRef} className="admiral-stage-waves" style={{ top: `${geom.qy}px` }}>
+            <div role="tablist" aria-label={stageText(language, "wavesAria")} onKeyDown={handleWaveKeyDown}>
+              {layout.split.waves.map(({ wave, ships }, i) => {
+                const active = wave === layout.split!.wave;
+                return (
+                  <button
+                    key={wave}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    tabIndex={active ? 0 : -1}
+                    className="admiral-stage-wave-tab"
+                    style={{ order: i }}
+                    onClick={() => chooseFleetView({ shipId: ships[0]!.id, wave })}
+                  >
+                    <strong>{stageText(language, "waveNum", { n: wave })}</strong>
+                    {" "}
+                    <span>{stageText(language, ships.length === 1 ? "waveShip" : "waveShips", { count: ships.length })}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {layout.split.nextShipId ? (
+              <button
+                type="button"
+                className="admiral-stage-wave-tab"
+                style={{ order: layout.split.waves.findIndex(({ wave }) => wave === layout.split!.wave) }}
+                aria-label={stageText(language, "waveRestAria", { count: layout.split.rest })}
+                onClick={() => chooseFleetView({ shipId: layout.split!.nextShipId!, wave: layout.split!.wave })}
+              >
+                {stageText(language, "waveRest", { count: layout.split.rest })}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         <canvas ref={starCanvasRef} className="admiral-stage-star" aria-hidden="true" />
       </div>
