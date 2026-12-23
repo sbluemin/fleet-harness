@@ -203,6 +203,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const prevCompanionEnabledRef = useRef<boolean>(companionEnabled);
   /** 사람이 방금 컴패니언을 켰다. 따르는 서버의 설정을 읽을 때까지 기다린다. */
   const companionTurnedOnRef = useRef<boolean>(false);
+  const companionServerIdRef = useRef(companionServerId);
+  companionServerIdRef.current = companionServerId;
   /** 지금 함께 켜는 중인 서버. 그 사이 시작 서버가 바뀌면 옛 서버의 결과로 컴패니언을 끄지 않는다. */
   const syncingCompanionServerRef = useRef<string | null | undefined>(undefined);
   const companionEnabledRef = useRef<boolean>(companionEnabled);
@@ -294,8 +296,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     }
     syncingCompanionServerRef.current = companionServerId;
     const finish = (ok: boolean): void => {
-      if (syncingCompanionServerRef.current !== companionServerId) return;
-      syncingCompanionServerRef.current = undefined;
+      if (syncingCompanionServerRef.current === companionServerId) syncingCompanionServerRef.current = undefined;
+      if (companionServerIdRef.current !== companionServerId) return;
       const saved = getGlobalSettingsStoreState(companionServerStore ?? undefined).state?.experiments;
       if (saved?.theWorld && saved.admiral) return;
       // 저장에 성공했는데 제독이 켜지지 않으면 그 서버가 제독 설정을 모르는 옛 버전이다.
