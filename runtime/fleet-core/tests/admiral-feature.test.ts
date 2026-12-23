@@ -33,7 +33,7 @@ import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/ho
 import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
 import { QUESTION_QUEUE_TTL_MS, QUESTION_TTL_MS } from "../features/admiral/host/commodore-questions.js";
 
-const brief = (goal: string) => ({ goal, context: "Test context", task: goal });
+const brief = (goal: string) => ({ goal, context: "Test context" });
 
 const releaseTask = { title: "Release readiness", description: "Check service health and deployment gates.", emoji: "🚀" };
 type DispatchResult = { operationId: string; delegations: { delegationId: string }[] };

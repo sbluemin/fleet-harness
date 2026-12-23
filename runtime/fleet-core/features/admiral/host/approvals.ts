@@ -11,8 +11,7 @@ const id = z.string().min(1);
 const delegationFieldsSchema = z.object({
   goal: z.string().min(1),
   context: z.string().min(1),
-  task: z.string().min(1),
-  specification: z.string().min(1).optional(),
+  personWords: z.string().min(1).optional(),
   constraints: z.string().min(1).optional(),
 });
 /** 위임 도구가 받은 한 줄. 승인하면 이 내용 그대로 다시 확인해 보낸다. */

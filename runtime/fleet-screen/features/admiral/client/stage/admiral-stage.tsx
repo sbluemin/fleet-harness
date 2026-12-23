@@ -2621,10 +2621,17 @@ export function AdmiralStage({
             </>
           ) : null}
 
-          {selectedShip.specification ? (
+          {selectedShip.personWords ? (
             <>
-              <h4>Specification</h4>
-              <p>{selectedShip.specification}</p>
+              <h4>Person&apos;s words</h4>
+              <p>{selectedShip.personWords}</p>
+            </>
+          ) : null}
+
+          {selectedShip.constraints ? (
+            <>
+              <h4>Constraints</h4>
+              <p>{selectedShip.constraints}</p>
             </>
           ) : null}
 

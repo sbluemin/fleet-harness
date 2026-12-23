@@ -217,16 +217,19 @@ const taskInputSchema = taskMetadataSchema.partial().extend({ id: idSchema.optio
 
 const MAX_PLAN_EDITS = 40;
 const singleLine = (value: string) => !/[\r\n]/u.test(value);
+const goalHeadlineOk = (value: string) =>
+  (value.trim().split(/\r?\n/u, 1)[0]?.trim().length ?? 0) <= DELEGATION_FIELD_LIMITS.goalHeadline;
 const planEditSchema = z.object({
   op: z.enum(["add", "set", "drop", "hold", "recall", "undo"]),
   shipId: idSchema.optional(),
   commodoreId: idSchema.optional(),
   taskforceId: idSchema.optional(),
   theaterId: idSchema.optional(),
-  goal: z.string().trim().max(DELEGATION_FIELD_LIMITS.goal).refine(singleLine, { message: "must be a single line" }).optional(),
+  goal: z.string().trim().max(DELEGATION_FIELD_LIMITS.goalHeadline).refine(singleLine, { message: "must be a single line" }).optional(),
   why: z.string().trim().max(240).optional(),
   items: z.array(z.string()).optional(),
-  specification: z.string().trim().max(DELEGATION_FIELD_LIMITS.specification).optional(),
+  personWords: z.string().trim().max(DELEGATION_FIELD_LIMITS.personWords).optional(),
+  constraints: z.string().trim().max(DELEGATION_FIELD_LIMITS.constraints).optional(),
   wave: z.number().int().min(1).optional(),
   fallback: z.string().trim().max(DELEGATION_FIELD_LIMITS.constraints).optional(),
 }).strict();
@@ -453,11 +456,10 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     taskforceId: idSchema.optional(),
     mentions: z.array(idSchema).max(32).optional(),
     retryOf: idSchema.optional(),
-    goal: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.goal).refine(singleLine, { message: "must be a single line" }).optional().describe("Required (new): 1 line"),
-    context: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.context).optional().describe("Required (new): distilled background, no verbatim chat"),
-    task: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.task).optional().describe("Required (new): action first"),
-    specification: z.string().trim().max(DELEGATION_FIELD_LIMITS.specification).optional().describe("Optional: verify-done & details, key point first"),
-    constraints: z.string().trim().max(DELEGATION_FIELD_LIMITS.constraints).optional().describe("Optional: limits/deadlines, key point first"),
+    goal: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.goal).refine(goalHeadlineOk, { message: "first line must be <=80 chars" }).optional().describe("Required (new): 1-line outcome (<=80), then optional work list"),
+    context: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.context).optional().describe("Required (new): why & decided; no verbatim chat"),
+    personWords: z.string().trim().max(DELEGATION_FIELD_LIMITS.personWords).optional().describe("Optional: exact short quote of person's words; never alter"),
+    constraints: z.string().trim().max(DELEGATION_FIELD_LIMITS.constraints).optional().describe("Optional: rules, deadline, fallback & verify-done"),
     followUp: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.followUp).optional().describe("1-2 line addition to existing target in open op; omit brief fields"),
     theaterId: idSchema.optional(),
     objectiveIds: z.array(idSchema).max(20).optional(),
@@ -468,7 +470,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Delegate under operation {title,description,emoji} or {id}. New item: goal+context+task required (+optional specification, constraints; omit empty). Open op + existing target: followUp ONLY, no brief fields (goes at once if active). Images: attachmentIds. {retryOf} resends (+followUp appends; +5 fields replaces). {shipId} sends waiting ship (+fields overrides); separate=other work. {approvalId,drop?} settles approval.",
+    "Delegate under operation {title,description,emoji} or {id}. New: goal+context (+optional personWords, constraints). Open op + existing target: followUp only (active goes at once). Images: attachmentIds. {retryOf} resends (+followUp appends; +brief replaces). {shipId} sends waiting ship (+fields edits); separate=other work. {approvalId,drop?} settles.",
     z.object({
       operation: taskInputSchema.optional(),
       excludeIds,
@@ -500,12 +502,12 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       if ("taskId" in result) return okResult(operationKeys({ ...result }));
       return okResult(result.status === "awaiting_approval" ? { ...result, next: APPROVAL_NEXT + (result.ships ? SHIP_REPLACED : "") } : result);
     },
-    "new: {operation:{title,description,emoji}, delegations:[{commodoreId|taskforceId, goal(<=80,1 line), context(<=300), task(<=500), specification?(<=500), constraints?(<=200), theaterId?, objectiveIds?, attachmentIds?, separate?:true}]} | follow-up (existing target in open op): {operation:{id}, delegations:[{commodoreId|taskforceId, followUp(<=300)}]} (omit goal/context/task/specification/constraints) | retry: {operation?:{id}, delegations:[{retryOf, followUp? | goal+context+task}]} | waiting ship: {operation?:{id}, delegations:[{shipId, ...overrides?}]} | approval: {approvalId, drop?:true}",
+    "new: {operation:{title,description,emoji}, delegations:[{commodoreId|taskforceId, goal(<=500, 1st line <=80), context(<=300), personWords?(<=300, exact quote), constraints?(<=400), theaterId?, objectiveIds?, attachmentIds?, separate?:true}]} | follow-up (existing target in open op): {operation:{id}, delegations:[{commodoreId|taskforceId, followUp(<=300)}]} (omit goal/context/personWords/constraints) | retry: {operation?:{id}, delegations:[{retryOf, followUp? | goal+context}]} | waiting ship: {operation?:{id}, delegations:[{shipId, ...overrides?}]} | approval: {approvalId, drop?:true}",
   );
 
   const planTool = makeTool(
     "admiral_plan",
-    "Operation on stage. {} reads. Atomic edits; options[].edits preview choices. Context(name+aim+win)<=300, items<=500, due+fallback<=200.",
+    "Operation on stage. {} reads. Atomic edits; options[].edits preview choices. Goal(goal+items)<=500, Context<=300, Constraints<=400.",
     z.object({
       name: z.string().trim().max(MAX_ADMIRAL_TASK_TITLE).optional(),
       aim: z.string().trim().max(MAX_ADMIRAL_TASK_DESCRIPTION).optional(),

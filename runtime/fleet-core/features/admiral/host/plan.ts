@@ -4,7 +4,7 @@ import { z } from "zod";
 import {
   buildShipConstraints,
   buildShipContext,
-  buildShipTask,
+  buildShipGoal,
   DELEGATION_FIELD_LIMITS,
   type AdmiralPlan,
   type AdmiralPlanConsult,
@@ -21,13 +21,13 @@ import { MAX_ADMIRAL_TASK_DESCRIPTION, MAX_ADMIRAL_TASK_TITLE } from "./tasks.js
 
 export const PLAN_FILE = "plan.json";
 
-/** 다섯 칸 위임 상한에 맞춘 입안 한도. */
+/** 세 칸+사람 원문 위임 상한에 맞춘 입안 한도. */
 export const PLAN_LIMITS = {
   name: MAX_ADMIRAL_TASK_TITLE, aim: MAX_ADMIRAL_TASK_DESCRIPTION, due: 80, win: 240,
   context: DELEGATION_FIELD_LIMITS.context,
+  goalHeadline: DELEGATION_FIELD_LIMITS.goalHeadline,
   goal: DELEGATION_FIELD_LIMITS.goal,
-  task: DELEGATION_FIELD_LIMITS.task,
-  specification: DELEGATION_FIELD_LIMITS.specification,
+  personWords: DELEGATION_FIELD_LIMITS.personWords,
   why: 240, items: 12,
   fallback: DELEGATION_FIELD_LIMITS.constraints,
   constraints: DELEGATION_FIELD_LIMITS.constraints,
@@ -46,7 +46,8 @@ interface PlanLimitViolation {
 interface PlanTarget { readonly commodoreId?: string | undefined; readonly taskforceId?: string | undefined }
 interface PlanShipText {
   readonly items?: readonly string[] | undefined;
-  readonly specification?: string | undefined;
+  readonly personWords?: string | undefined;
+  readonly constraints?: string | undefined;
   readonly wave?: number | undefined;
   readonly fallback?: string | undefined;
   readonly theaterId?: string | undefined;
@@ -202,26 +203,21 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
     const note = (violation: PlanLimitViolation) => {
       violations.push(option !== undefined ? { ...violation, option } : violation);
     };
-    const checkGoal = (goal: string, edit: number) => {
+    const checkGoalHeadline = (goal: string, edit: number) => {
       if (/[\r\n]/u.test(goal)) note({ field: "goal", issue: "single_line", edit });
-      if (goal.length > PLAN_LIMITS.goal) note({ field: "goal", length: goal.length, limit: PLAN_LIMITS.goal, edit });
+      if (goal.length > PLAN_LIMITS.goalHeadline) note({ field: "goal", length: goal.length, limit: PLAN_LIMITS.goalHeadline, edit });
     };
-    const checkItems = (items: readonly string[], edit: number) => {
+    const checkGoalWithItems = (goal: string, items: readonly string[], edit: number) => {
       if (items.length > PLAN_LIMITS.items) note({ field: "items", length: items.length, limit: PLAN_LIMITS.items, edit });
-      const task = buildShipTask(items);
-      if (task.length > PLAN_LIMITS.task) note({ field: "task", length: task.length, limit: PLAN_LIMITS.task, edit });
+      const combined = buildShipGoal(goal, items);
+      if (combined.length > PLAN_LIMITS.goal) note({ field: "goal", length: combined.length, limit: PLAN_LIMITS.goal, edit });
     };
-    const checkSpec = (spec: string, edit: number) => {
-      if (spec.length > PLAN_LIMITS.specification) note({ field: "specification", length: spec.length, limit: PLAN_LIMITS.specification, edit });
+    const checkPersonWords = (personWords: string, edit: number) => {
+      if (personWords.length > PLAN_LIMITS.personWords) note({ field: "personWords", length: personWords.length, limit: PLAN_LIMITS.personWords, edit });
     };
-    const checkFallback = (fallback: string, shipId: string, edit: number) => {
+    const checkConstraints = (fallback: string, constraints: string, shipId: string, edit: number) => {
       checkedConstraints.add(shipId);
-      if (fallback.length > PLAN_LIMITS.fallback) {
-        note({ field: "fallback", length: fallback.length, limit: PLAN_LIMITS.fallback, shipId, edit });
-        return;
-      }
-      if (!fallback) return;
-      const combined = buildShipConstraints({ due: start.due, fallback }, deps.language());
+      const combined = buildShipConstraints({ due: start.due, fallback: fallback || undefined, constraints: constraints || undefined }, deps.language());
       if (combined && combined.length > PLAN_LIMITS.constraints) {
         note({ field: "constraints", length: combined.length, limit: PLAN_LIMITS.constraints, shipId, edit });
       }
@@ -241,18 +237,19 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
         const { target, theaterIds } = resolveTarget(change);
         const shipId = `s${nextShip}`;
         const goal = requiredText(change.goal, "goal");
-        checkGoal(goal, edit);
+        checkGoalHeadline(goal, edit);
         const why = requiredText(change.why, "why");
         if (why.length > PLAN_LIMITS.why) note({ field: "why", length: why.length, limit: PLAN_LIMITS.why, edit });
         const items = cleanItems(change.items ?? []);
-        if (change.items !== undefined) checkItems(items, edit);
-        const specification = change.specification?.trim() ?? "";
-        if (specification) checkSpec(specification, edit);
+        if (change.items !== undefined) checkGoalWithItems(goal, items, edit);
+        const personWords = change.personWords?.trim() ?? "";
+        if (personWords) checkPersonWords(personWords, edit);
+        const constraints = change.constraints?.trim() ?? "";
         const fallback = change.fallback?.trim() ?? "";
-        if (fallback) checkFallback(fallback, shipId, edit);
+        if (constraints || fallback) checkConstraints(fallback, constraints, shipId, edit);
         const ship: AdmiralPlanShip = {
           id: shipId, ...target, ...checkTheater(change.theaterId, theaterIds),
-          goal, items, ...(specification ? { specification } : {}), why,
+          goal, items, ...(personWords ? { personWords } : {}), ...(constraints ? { constraints } : {}), why,
           wave: Math.max(1, Math.trunc(change.wave ?? 1)),
           ...(fallback ? { fallback } : {}),
         };
@@ -292,16 +289,21 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
       }
       const theaterId = change.theaterId ?? (moved ? undefined : sailing.theaterId);
       const goal = change.goal !== undefined ? requiredText(change.goal, "goal") : sailing.goal;
-      if (change.goal !== undefined && goal !== sailing.goal) checkGoal(goal, edit);
+      const goalChanged = change.goal !== undefined && goal !== sailing.goal;
+      if (goalChanged) checkGoalHeadline(goal, edit);
       const items = change.items !== undefined ? cleanItems(change.items) : sailing.items;
-      if (change.items !== undefined) checkItems(items, edit);
-      const specification = change.specification !== undefined ? change.specification.trim() : (sailing.specification ?? "");
-      if (change.specification !== undefined && specification) checkSpec(specification, edit);
+      if (goalChanged || change.items !== undefined) checkGoalWithItems(goal, items, edit);
+      const personWords = change.personWords !== undefined ? change.personWords.trim() : (sailing.personWords ?? "");
+      if (change.personWords !== undefined && personWords) checkPersonWords(personWords, edit);
+      const constraints = change.constraints !== undefined ? change.constraints.trim() : (sailing.constraints ?? "");
       const fallback = change.fallback !== undefined ? change.fallback.trim() : (sailing.fallback ?? "");
-      if (change.fallback !== undefined && fallback !== (sailing.fallback ?? "")) checkFallback(fallback, sailing.id, edit);
+      if ((change.constraints !== undefined && constraints !== (sailing.constraints ?? ""))
+        || (change.fallback !== undefined && fallback !== (sailing.fallback ?? ""))) {
+        checkConstraints(fallback, constraints, sailing.id, edit);
+      }
       const next: AdmiralPlanShip = {
         id: sailing.id, ...target, ...checkTheater(theaterId || undefined, theaterIds),
-        goal, items, ...(specification ? { specification } : {}), why,
+        goal, items, ...(personWords ? { personWords } : {}), ...(constraints ? { constraints } : {}), why,
         wave: change.wave !== undefined ? Math.max(1, Math.trunc(change.wave)) : sailing.wave,
         ...(fallback ? { fallback } : {}),
       };
@@ -313,8 +315,8 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
           return wave === undefined || wave === sailing.wave ? null : { kind: wave > sailing.wave ? "later" : "sooner", goal: next.goal, wave };
         });
       }
-      const written = ({ goal: g, items: it, specification: sp, fallback: blocked, theaterId: place }: AdmiralPlanShip) =>
-        JSON.stringify([g, it, sp, blocked, place]);
+      const written = ({ goal: g, items: it, personWords: pw, constraints: cs, fallback: blocked, theaterId: place }: AdmiralPlanShip) =>
+        JSON.stringify([g, it, pw, cs, blocked, place]);
       if (!moved && written(next) !== written(sailing)) words.push(() => ({ kind: "revised", name: nameOf(next) }));
     };
     const applied: AdmiralPlanChange[] = [];
@@ -397,7 +399,7 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
       if (touched.has("due") && applied.roster.due) {
         for (const ship of [...applied.roster.ships, ...applied.roster.aside]) {
           if (applied.checkedConstraints.has(ship.id)) continue;
-          const combined = buildShipConstraints({ due: applied.roster.due, fallback: ship.fallback }, deps.language());
+          const combined = buildShipConstraints({ due: applied.roster.due, fallback: ship.fallback, constraints: ship.constraints }, deps.language());
           if (combined && combined.length > PLAN_LIMITS.constraints) {
             violations.push({ field: "constraints", shipId: ship.id, length: combined.length, limit: PLAN_LIMITS.constraints });
           }

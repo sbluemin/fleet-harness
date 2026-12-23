@@ -44,8 +44,7 @@ export interface DelegationDraft {
   readonly retryOf?: string | undefined;
   readonly goal?: string | undefined;
   readonly context?: string | undefined;
-  readonly task?: string | undefined;
-  readonly specification?: string | undefined;
+  readonly personWords?: string | undefined;
   readonly constraints?: string | undefined;
   readonly followUp?: string | undefined;
   readonly theaterId?: string | undefined;
@@ -75,10 +74,10 @@ interface DraftViolation {
   readonly field: string;
   readonly length?: number;
   readonly limit?: number;
-  readonly issue?: "single_line";
+  readonly issue?: "headline_too_long";
 }
 
-const hasFiveFields = (draft: DelegationDraft): boolean =>
+const hasBriefFields = (draft: DelegationDraft): boolean =>
   DELEGATION_FIELD_KEYS.some((key) => draft[key] !== undefined);
 const hasFollowUp = (draft: DelegationDraft): boolean => draft.followUp !== undefined;
 
@@ -163,7 +162,7 @@ const sameTarget = (a: Pick<DelegationDraft, "commodoreId" | "taskforceId">, b: 
 
 const targetIds = (target: Target) => target.kind === "taskforce" ? { taskforceId: target.taskforceId } : { commodoreId: target.commodoreId };
 
-/** 배 한 척의 다섯 칸과 위임 글. 대화와 같은 조립 함수를 쓴다. */
+/** 배 한 척의 위임 칸과 위임 글. 대화와 같은 조립 함수를 쓴다. */
 function shipOrder(
   ship: AdmiralPlanShip,
   operation: { readonly title: string; readonly aim: string; readonly due?: string | undefined; readonly win?: string | undefined },
@@ -174,16 +173,19 @@ function shipOrder(
 }
 
 function checkFieldLimits(
-  draft: Pick<DelegationDraft, "goal" | "context" | "task" | "specification" | "constraints" | "followUp">,
+  draft: Pick<DelegationDraft, "goal" | "context" | "personWords" | "constraints" | "followUp">,
   index: number,
   violations: DraftViolation[],
 ): void {
   if (draft.goal !== undefined) {
     const goal = draft.goal.trim();
-    if (/[\r\n]/u.test(goal)) violations.push({ index, field: "goal", issue: "single_line" });
+    const firstLine = goal.split(/\r?\n/u, 1)[0]?.trim() ?? "";
+    if (firstLine.length > DELEGATION_FIELD_LIMITS.goalHeadline) {
+      violations.push({ index, field: "goal", issue: "headline_too_long", length: firstLine.length, limit: DELEGATION_FIELD_LIMITS.goalHeadline });
+    }
     if (goal.length > DELEGATION_FIELD_LIMITS.goal) violations.push({ index, field: "goal", length: goal.length, limit: DELEGATION_FIELD_LIMITS.goal });
   }
-  for (const key of ["context", "task", "specification", "constraints", "followUp"] as const) {
+  for (const key of ["context", "personWords", "constraints", "followUp"] as const) {
     const raw = draft[key];
     if (raw === undefined) continue;
     const trimmed = raw.trim();
@@ -496,7 +498,7 @@ export function createOperations(deps: OperationsDeps) {
     index: number,
     violations: DraftViolation[],
   ): { readonly draft: ResolvedDraft; readonly approved: boolean } => {
-    const { separate: _separate, retryOf: _retryOf, goal, context, task: taskText, specification, constraints, followUp, ...rest } = draft;
+    const { separate: _separate, retryOf: _retryOf, goal, context, personWords, constraints, followUp, ...rest } = draft;
     if (followUp !== undefined) {
       throw new AdmiralRefusal("follow_up_not_allowed", { index });
     }
@@ -506,29 +508,26 @@ export function createOperations(deps: OperationsDeps) {
     const task = store.getTask(taskId)!;
     const waves = store.waves(taskId);
     const base = shipOrder(ship, { title: task.title, aim: task.description, due: waves?.due, win: waves?.win }, store.readState().language);
-    const edited = hasFiveFields(draft);
+    const edited = hasBriefFields(draft);
     let fields = base.fields;
     let request = base.request;
     if (edited) {
       checkFieldLimits(draft, index, violations);
       const nextGoal = goal !== undefined ? goal.trim() : base.fields.goal;
       const nextContext = context !== undefined ? context.trim() : base.fields.context;
-      const nextTask = taskText !== undefined ? taskText.trim() : base.fields.task;
-      if (!nextGoal || !nextContext || !nextTask) {
+      if (!nextGoal || !nextContext) {
         const missing = [
           ...(!nextGoal ? ["goal"] : []),
           ...(!nextContext ? ["context"] : []),
-          ...(!nextTask ? ["task"] : []),
         ];
         throw new AdmiralRefusal("delegation_fields_required", { index, missing });
       }
-      const nextSpec = specification !== undefined ? specification.trim() || undefined : base.fields.specification;
+      const nextPersonWords = personWords !== undefined ? personWords.trim() || undefined : base.fields.personWords;
       const nextConstraints = constraints !== undefined ? constraints.trim() || undefined : base.fields.constraints;
       fields = {
         goal: nextGoal,
         context: nextContext,
-        task: nextTask,
-        ...(nextSpec ? { specification: nextSpec } : {}),
+        ...(nextPersonWords ? { personWords: nextPersonWords } : {}),
         ...(nextConstraints ? { constraints: nextConstraints } : {}),
       };
       request = formatDelegationBrief(fields);
@@ -553,7 +552,7 @@ export function createOperations(deps: OperationsDeps) {
     );
   };
 
-  const buildFiveFields = (
+  const buildBriefFields = (
     draft: DelegationDraft,
     index: number,
     violations: DraftViolation[],
@@ -561,41 +560,38 @@ export function createOperations(deps: OperationsDeps) {
     checkFieldLimits(draft, index, violations);
     const goal = draft.goal?.trim() ?? "";
     const context = draft.context?.trim() ?? "";
-    const task = draft.task?.trim() ?? "";
     const missing = [
       ...(!goal ? ["goal"] : []),
       ...(!context ? ["context"] : []),
-      ...(!task ? ["task"] : []),
     ];
     if (missing.length) throw new AdmiralRefusal("delegation_fields_required", { index, missing });
-    const specification = draft.specification?.trim() || undefined;
+    const personWords = draft.personWords?.trim() || undefined;
     const constraints = draft.constraints?.trim() || undefined;
     const fields: AdmiralDelegationFields = {
       goal,
       context,
-      task,
-      ...(specification ? { specification } : {}),
+      ...(personWords ? { personWords } : {}),
       ...(constraints ? { constraints } : {}),
     };
     return { fields, request: formatDelegationBrief(fields) };
   };
 
-  /** 저장된 대상과 원문, 다섯 칸, 또는 덧붙이는 한두 줄로 위임 항목을 완성한다. */
+  /** 저장된 대상과 원문, 위임 칸, 또는 덧붙이는 한두 줄로 위임 항목을 완성한다. */
   const resolveOrder = (
     draft: DelegationDraft,
     taskId: string | undefined,
     index: number,
     violations: DraftViolation[],
   ): ResolvedDraft => {
-    const { goal: _g, context: _c, task: _t, specification: _s, constraints: _k, followUp, separate: _sep, ...rest } = draft;
-    const five = hasFiveFields(draft);
+    const { goal: _g, context: _c, personWords: _p, constraints: _k, followUp, separate: _sep, ...rest } = draft;
+    const brief = hasBriefFields(draft);
     const extra = hasFollowUp(draft);
-    if (five && extra) throw new AdmiralRefusal("invalid_arguments", { index, reason: "followUp cannot be combined with goal/context/task/specification/constraints" });
+    if (brief && extra) throw new AdmiralRefusal("invalid_arguments", { index, reason: "followUp cannot be combined with goal/context/personWords/constraints" });
 
     if (draft.retryOf) {
       const previous = store.getDelegation(draft.retryOf);
       const { retryOf, ...other } = rest;
-      if (!five && !extra) {
+      if (!brief && !extra) {
         if (!previous || Object.values(other).some((value) => value !== undefined)) throw new AdmiralRefusal("invalid_retry", { index });
         if (previous.request.length === 2_000 && previous.request.endsWith("…")) throw new AdmiralRefusal("original_incomplete", { index });
         const { attachmentIds } = store.tracking(previous.id);
@@ -634,7 +630,7 @@ export function createOperations(deps: OperationsDeps) {
           request: combined,
         };
       }
-      const { fields, request } = buildFiveFields(draft, index, violations);
+      const { fields, request } = buildBriefFields(draft, index, violations);
       return { ...inheritedTarget, request, fields };
     }
 
@@ -646,13 +642,13 @@ export function createOperations(deps: OperationsDeps) {
       return { ...rest, request: note };
     }
 
-    const { fields, request } = buildFiveFields(draft, index, violations);
+    const { fields, request } = buildBriefFields(draft, index, violations);
     return { ...rest, request, fields };
   };
 
   /** 실패하거나 취소되거나 막힌 채 멈춘 뒤에 온 사람 말로 그대로 다시 맡기는 건이면 이미 받은 승인을 그대로 쓴다. */
   const alreadyApproved = (draft: DelegationDraft, turn: AdmiralTurn): boolean => {
-    if (hasFiveFields(draft) || hasFollowUp(draft) || !draft.retryOf || turn.kind !== "person") return false;
+    if (hasBriefFields(draft) || hasFollowUp(draft) || !draft.retryOf || turn.kind !== "person") return false;
     const previous = store.getDelegation(draft.retryOf);
     const message = store.personMessage(turn.messageSeq);
     if (!previous || !message || !(previous.status === "failed" || previous.status === "cancelled" || store.safeToResend(previous.id))) return false;

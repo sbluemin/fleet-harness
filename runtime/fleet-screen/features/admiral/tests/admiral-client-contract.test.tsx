@@ -1292,7 +1292,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(formatAdmiralAttentionReason("delegation_recalled", "ko")).toBe("제독의 위임이 거둬들여졌어요");
     expect(formatAdmiralAttentionReason("delegation_recalled", "en")).toBe("The Admiral delegation was recalled");
 
-    // 5. AdmiralApprovalDeck renders five-field titles when fields are present and omits blank optionals
+    // 5. AdmiralApprovalDeck renders structured titles (Goal, Context, Person's words, Constraints) and omits blank optionals
     const structuredApproval: AdmiralApproval = {
       id: "apr-structured",
       at: 2500,
@@ -1303,11 +1303,11 @@ describe("admiral client state, ask answering, proactive report, and @-reference
         {
           commodoreId: "c1",
           alias: "보리",
-          request: "# Goal\n결제 오류 확인\n\n# Context\n승인 지연 발생\n\n# Task\n- 로그 점검\n- 재현 확인",
+          request: "# Goal\n결제 오류 확인\n- 로그 점검\n- 재현 확인\n\n# Context\n승인 지연 발생\n\n# Person's words\n결제 오류만 먼저 봐줘",
           fields: {
-            goal: "결제 오류 확인",
+            goal: "결제 오류 확인\n- 로그 점검\n- 재현 확인",
             context: "승인 지연 발생",
-            task: "- 로그 점검\n- 재현 확인",
+            personWords: "결제 오류만 먼저 봐줘",
           },
         },
         {
@@ -1335,7 +1335,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       root.render(<AdmiralConversationBody language="ko" />);
     });
     const terms = [...host.querySelectorAll(".admiral-approval-field dt")].map((el) => el.textContent);
-    expect(terms).toEqual(["Goal", "Context", "Task"]);
+    expect(terms).toEqual(["Goal", "Context", "Person's words"]);
     expect(host.querySelector(".admiral-approval-request")?.textContent).toBe("기존 평문 요청\n두 번째 줄");
   });
 
