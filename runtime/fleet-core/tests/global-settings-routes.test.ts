@@ -341,20 +341,10 @@ describe("global settings routes", () => {
     worldFeature.dispose();
   });
 
-  it("keeps Admiral experiment off by default, preserves opt-in across partial saves, and rejects non-boolean input", async () => {
-    expect(DEFAULT_EXPERIMENT_SETTINGS.admiral).toBe(false);
-    const settings = createRouterHarness({ body: { experiments: { admiral: true } } });
+  it("ignores stored Admiral opt-outs and rejects non-boolean input", async () => {
+    const settings = createRouterHarness({ general: { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: false } } });
     await settings.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(settings.writes[0]?.body).toMatchObject({ experiments: { admiral: false } });
-
-    await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(settings.writes[1]?.status).toBe(200);
-    expect(settings.currentGeneral()?.experiments?.admiral).toBe(true);
-
-    settings.setBody({ experiments: { theWorld: false } });
-    await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(settings.writes[2]?.status).toBe(200);
-    expect(settings.currentGeneral()?.experiments?.admiral).toBe(true);
+    expect(settings.writes[0]?.body).toMatchObject({ experiments: { admiral: true } });
 
     const invalidAdmiral = createRouterHarness({ body: { experiments: { admiral: "yes" } } });
     await invalidAdmiral.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });

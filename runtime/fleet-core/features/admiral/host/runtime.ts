@@ -75,7 +75,6 @@ export interface AdmiralRuntimeDeps {
   readonly attachments?: AttachmentHost | undefined;
   readonly accountRevision?: (model: string) => number;
   readonly events: Pick<EventPort, "publish" | "subscribe">;
-  readonly isEnabled: () => boolean;
   readonly commodores: AdmiralCommodorePort;
   readonly objectives: AdmiralObjectivesPort;
   readonly models?: Pick<ModelRosterHost, "resolve">;
@@ -164,7 +163,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let backgroundTasks = false;
   let replaySafe = false;
   let residentContext: ResidentContext = { contextWindow: 0, lastInputTokens: 0, compactAt: null, contextDetail: null };
-  let phase: AdmiralRunPhase = deps.isEnabled() ? "idle" : "off";
+  let phase: AdmiralRunPhase = "idle";
   let currentStep: string | null = null;
   let lastError: string | undefined;
   let lastDetail: string | undefined;
@@ -322,7 +321,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const computeStar = (): AdmiralStarStatus => {
     const persisted = deps.store.readState();
     return deriveAdmiralStarState({
-      runPhase: deps.isEnabled() ? phase : "off",
+      runPhase: phase,
       tasks: deps.store.listTasks(),
       approvals: approvals.count(),
       lastCompletedAt: persisted.lastCompletedAt,
@@ -338,7 +337,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     const sessionEffort = resident.coordinates?.effort;
     const { contextWindow, lastInputTokens, compactAt, contextDetail } = residentContext;
     return {
-      phase: deps.isEnabled() ? phase : "off",
+      phase,
       step: currentStep,
       ...(lastError ? { error: lastError } : {}),
       ...(lastDetail ? { detail: lastDetail } : {}),
@@ -362,13 +361,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   };
 
   const buildStateView = (): AdmiralStateView => {
-    const enabled = deps.isEnabled();
     const persisted = deps.store.readState();
     const activity = activityTasks();
     const visible = new Set(activity.tasks.flatMap((task) => task.delegationIds));
     const planning = plans.read();
     return {
-      enabled,
+      enabled: true,
       language: persisted.language,
       reportLevel: persisted.reportLevel,
       coordinates: persisted.coordinates,
@@ -444,7 +442,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     return resident.close();
   };
   const scheduleIdle = () => resident.scheduleIdle({
-    eligible: () => !disposed && !stopping && deps.isEnabled() && !turnActive && !backgroundTasks
+    eligible: () => !disposed && !stopping && !turnActive && !backgroundTasks
       && !pendingQueue.length && !reportDue && !activeReport.length,
     reclaimed: () => { clearContext(); emitRun(); },
   });
@@ -526,8 +524,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const operations = createOperations({
     store: deps.store, plans, approvals, crew, commodores: deps.commodores, objectives: deps.objectives, monitor,
     turn: currentTurn,
-    stopping: () => stopping || turnAborted || disposed || !deps.isEnabled(),
-    active: () => assembled && !disposed && deps.isEnabled(),
+    stopping: () => stopping || turnAborted || disposed,
+    active: () => assembled && !disposed,
     onTranscriptDelegation: (delegation, summary, turnId) => appendTranscript({
       kind: "delegation",
       delegationId: delegation.id,
@@ -546,7 +544,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     now,
   });
   const resumeOperations = () => {
-    if (!assembled || disposed || !deps.isEnabled()) return;
+    if (!assembled || disposed) return;
     try { operations.resume(); }
     catch (error) { deps.recordFailure?.("admiral_resume_failed", error); }
   };
@@ -577,7 +575,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     store: deps.store,
     commodores: deps.commodores,
     objectives: deps.objectives,
-    stopping: () => stopping || turnAborted || disposed || !deps.isEnabled(),
+    stopping: () => stopping || turnAborted || disposed,
     monitor,
     operations,
     plan: {
@@ -632,7 +630,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       return resident.session;
     }
     await closeSession();
-    if (stopping || disposed || !deps.isEnabled()) throw new Error("admiral_disabled");
+    if (stopping || disposed) throw new Error("admiral_disabled");
     const coords = sessionInputs();
     let session: AdmiralSession | undefined;
     const events = createResidentEvents({
@@ -688,7 +686,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     });
 
     const onEvent = (event: AgentEvent) => {
-      if (!session || resident.session !== session || disposed || !deps.isEnabled()) return;
+      if (!session || resident.session !== session || disposed) return;
       if (event.kind === "tool-start" || event.kind === "tool-end" || event.kind === "text") replaySafe = false;
       switch (event.kind) {
         case "text":
@@ -765,7 +763,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       },
       onEvent,
     });
-    if (disposed || !deps.isEnabled()) {
+    if (disposed) {
       await created.dispose().catch(() => undefined);
       throw new Error("admiral_disabled");
     }
@@ -829,7 +827,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       do {
         activeSession = await ensureSession(imageBytes, encoded);
         if (turnAborted) return endAborted();
-        if (stopping || disposed || !deps.isEnabled() || outdatedReport()) return;
+        if (stopping || disposed || outdatedReport()) return;
         // 기동 대기 중 계정·모델·언어가 바뀌었으면 입력을 건네기 전에 다시 연다.
       } while (!resident.matches(sessionInputs()));
       const state = deps.store.readState();
@@ -936,7 +934,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       }
     } catch (error) {
       activeSession?.takeSummary();
-      if (stopping || disposed || !deps.isEnabled()) return;
+      if (stopping || disposed) return;
       flushThinking();
       flushText();
       if (turnAborted) return endAborted();
@@ -957,7 +955,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     } finally {
       resident.finished();
       resident.hosted.clear();
-      if (batch.length && !disposed && deps.isEnabled()) {
+      if (batch.length && !disposed) {
         if (reportRecorded) deps.store.markReporting(batch);
         else if (!outdatedReport()) deliverFallback(batch, turnId);
         // 합성 중 바뀐 원장은 새 토큰으로 대기한다. 아직 유효한 다른 항목도 다음 묶음에서 함께 보고한다.
@@ -981,7 +979,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     }
   };
 
-  const hasWork = () => !disposed && !stopping && deps.isEnabled() && !resident.retrying && (!!pendingQueue.length || reportDue);
+  const hasWork = () => !disposed && !stopping && !resident.retrying && (!!pendingQueue.length || reportDue);
 
   const runNext = async () => {
     if (!hasWork()) return;
@@ -1006,7 +1004,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     try {
       const result = await runSingleTurn(next);
       delivered = !!result?.delivered;
-      if (result?.failure && !stopping && !disposed && deps.isEnabled()) {
+      if (result?.failure && !stopping && !disposed) {
         resident.failed(result.failure);
         // 위임·도구 실행이나 출력이 이미 시작된 턴은 반복하지 않는다.
         if (!next.done && replaySafe && !TERMINAL_FAILURES.has(result.failure) && resident.attempts < RETRY_DELAYS.length) {
@@ -1030,7 +1028,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   };
 
   const triggerDueRoutines = () => {
-    if (disposed || !deps.isEnabled()) return;
+    if (disposed) return;
     const currentNow = now();
     const due = routineScheduler.due(deps.store.listRoutines(), () => currentNow);
     if (due.length === 0) {
@@ -1050,7 +1048,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   const scheduleRoutines = (publishState = false) => {
     const routines = deps.store.listRoutines();
-    const currentNow = !disposed && deps.isEnabled() ? now() : null;
+    const currentNow = !disposed ? now() : null;
     routineScheduler.schedule(routines, currentNow === null ? null : {
       now: () => currentNow,
       onTimer: triggerDueRoutines,
@@ -1084,7 +1082,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   // 진행 방송이 이어져도 첫 대기 시각을 미루지 않는다. 사람이 대화 중이면 긴급 질문부터 별도로 표시한다.
   function scheduleReports() {
-    if (disposed || stopping || !deps.isEnabled()) return;
+    if (disposed || stopping) return;
     const pending = deps.store.pendingReports().filter(({ token }) => !activeReport.some((entry) => entry.token === token));
     if (!pending.length) return;
     const urgent = pending.some(({ delegation }) => delegation.needsAttention);
@@ -1096,7 +1094,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const allowGrace = reportWindow === "normal" && !peersReady;
       reportTimer = null;
       reportWindow = "normal";
-      if (disposed || stopping || !deps.isEnabled()) return;
+      if (disposed || stopping) return;
       const waiting = deps.store.pendingReports().filter(({ token }) => !activeReport.some((entry) => entry.token === token));
       if (!waiting.length) return;
       // 같은 요청의 나머지 결과에는 한 번만 유예한다. 모두 도착하면 바로 내보내고, 질문은 유예를 중단한다.
@@ -1118,11 +1116,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const scheduleClosingTimer = () => {
     if (closingTimer) clearTimeout(closingTimer);
     closingTimer = null;
-    if (disposed || !deps.isEnabled() || !closingDeadlines.size) return;
+    if (disposed || !closingDeadlines.size) return;
     const earliest = Math.min(...closingDeadlines.values());
     closingTimer = setTimeout(() => {
       closingTimer = null;
-      if (disposed || !deps.isEnabled()) return;
+      if (disposed) return;
       const dueIds = new Set([...closingDeadlines.entries()].filter(([, until]) => until <= now()).map(([id]) => id));
       for (const id of dueIds) closingDeadlines.delete(id);
       if (dueIds.size) reconcile((item) => dueIds.has(item.id));
@@ -1133,7 +1131,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   scheduleClosingTimerRef = scheduleClosingTimer;
 
   const reconcile = (match: (item: AdmiralDelegation) => boolean, stateOnly = false) => {
-    if (!deps.isEnabled() || disposed) return;
+    if (disposed) return;
     for (const item of deps.store.listDelegations()) {
       if (!match(item) || item.status === "completed" || item.recoveredBy || item.excludedAt !== undefined) continue;
       if (item.status === "cancelled" && deps.store.tracking(item.id).outcome !== "cancelled") continue;
@@ -1182,7 +1180,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       archivedSeen.delete(event.objectiveId);
       return;
     }
-    if (!event.objective || !deps.isEnabled() || disposed) return;
+    if (!event.objective || disposed) return;
     const archived = event.objective.archived === true;
     const seen = archivedSeen.get(event.objectiveId);
     archivedSeen.set(event.objectiveId, archived);
@@ -1204,7 +1202,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       dataDir: deps.store.dataDir,
       commodores: deps.commodores,
       wake: (prompt, done, planId) => { pendingQueue.push({ prompt, human: false, origin: "answer", done, ...(planId ? { planId } : {}) }); void drainQueue(); },
-      blocked: () => activeReport.length > 0 || stopping || turnAborted || disposed || !deps.isEnabled(),
+      blocked: () => activeReport.length > 0 || stopping || turnAborted || disposed,
       planId: () => activePlanId,
       consults: plans,
       now,
@@ -1327,7 +1325,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       try { resident.cancel(); } catch { /* 이미 종료된 세션 */ }
       await resident.inflight?.catch(() => undefined);
       stopping = false;
-      if (deps.isEnabled()) phase = "idle";
+      phase = "idle";
       scheduleIdle();
       emitRun();
       return buildStateView();
@@ -1405,30 +1403,6 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const state = buildStateView();
       emit({ op: "state", state });
       return state;
-    },
-    async syncEnabled(enabled: boolean): Promise<void> {
-      if (!enabled) {
-        routineScheduler.cancel();
-        clearReportTimer();
-        clearClosingTimer();
-        archivedSeen.clear();
-        await this.stopTurn();
-        if (deps.isEnabled() || disposed) return;
-        await closeSession();
-        if (deps.isEnabled() || disposed) return;
-        phase = "off";
-        emit({ op: "state", state: buildStateView() });
-      } else {
-        if (stopping) await resident.inflight;
-        if (!deps.isEnabled() || disposed) return;
-        if (phase === "off") phase = "idle";
-        void drainQueue();
-        deps.store.recoverReports();
-        reconcile(() => true);
-        resumeOperations();
-        scheduleRoutines(false);
-        emit({ op: "state", state: buildStateView() });
-      }
     },
     /** 테스트에서 진행 중인 턴 큐가 끝날 때까지 기다릴 때만 쓴다. */
     waitForIdle: async () => {

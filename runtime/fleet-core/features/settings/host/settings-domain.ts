@@ -101,7 +101,7 @@ export interface ConsoleGeneralSettings {
   readonly avatarFuzz?: number;
   /** 좌측 사이드바 지휘관 3D 아바타 표시 여부. 부재는 기본 켜짐이다. */
   readonly sidebarCommanderAvatar?: boolean;
-  /** 좌측 사이드바에서 지휘관 목록 숨김 여부. 제독 실험 설정과 무관하며 부재는 기본 꺼짐이다. */
+  /** 좌측 사이드바에서 지휘관 목록 숨김 여부. 부재는 기본 꺼짐이다. */
   readonly sidebarHideCommanders?: boolean;
   /**
    * 데스크톱 사령관 대화의 폭 — 대화 머리 글리프가 기본(full) ↔ 760(narrow)으로 돈다. 부재·구 저장값(`adaptive`)은 기본(full)이다.
@@ -698,8 +698,6 @@ async function mutateGlobalSettings(
     computerUseRemotePreview: body.experiments.computerUseRemotePreview ?? previousExperiments.computerUseRemotePreview,
     // 더 월드 키를 모르는 옛 클라이언트·플러그인의 저장이 켜 둔 실험을 끄지 않게 이전 값을 잇는다.
     theWorld: body.experiments.theWorld ?? previousExperiments.theWorld,
-    // Admiral 키를 모르는 옛 클라이언트의 저장이 켜 둔 실험을 끄지 않게 이전 값을 잇는다.
-    admiral: body.experiments.admiral ?? previousExperiments.admiral,
   });
   const computerUseChanged = nextExperiments.computerUse !== previousExperiments.computerUse;
   // 원격 미리보기 보내기도 호스트 화면을 원격에 내보낼지의 판단이라 같은 로컬 전용 규칙을 따른다.
