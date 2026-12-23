@@ -20,35 +20,25 @@ export async function linkStagePrograms(
   sources: readonly StageProgramSource[],
   alive: () => boolean,
 ): Promise<WebGLProgram[] | null> {
-  if (sources.length > 1 && canPoll(gl)) {
+  if (sources.length > 1 && gl.getSupportedExtensions()?.includes("KHR_parallel_shader_compile")) {
     for (const source of sources) {
       if (!alive() || gl.isContextLost()) return null;
-      await cacheStageProgram(gl.getContextAttributes() ?? undefined, source, alive);
+      await cacheProgram(gl, source, alive);
     }
   }
   return linkTogether(gl, sources, alive);
 }
 
-const canPoll = (gl: WebGL2RenderingContext) => gl.getSupportedExtensions()?.includes("KHR_parallel_shader_compile") ?? false;
-
-/**
- * 임시 컨텍스트에서 준비해 캐시에만 남긴다. 멈추지 않고 할 수 없으면 하지 않는다.
- * 실패해도 넘어간다. 쓸 컨텍스트에서 다시 링크하며, 틀린 셰이더도 거기서 드러난다.
- *
- * @param attributes 쓸 컨텍스트와 같아야 한다. 그래픽카드가 다르면 캐시가 맞지 않는다.
- */
-export async function cacheStageProgram(
-  attributes: WebGLContextAttributes | undefined,
-  source: StageProgramSource,
-  alive: () => boolean,
-): Promise<void> {
+/** 실패해도 넘어간다. 쓸 컨텍스트에서 다시 링크하며, 틀린 셰이더도 거기서 드러난다. */
+async function cacheProgram(gl: WebGL2RenderingContext, source: StageProgramSource, alive: () => boolean): Promise<void> {
   let spare: WebGL2RenderingContext | null = null;
   try {
     const canvas = document.createElement("canvas");
     canvas.width = 1;
     canvas.height = 1;
-    spare = canvas.getContext("webgl2", attributes);
-    if (spare && canPoll(spare)) await linkTogether(spare, [source], alive);
+    // 같은 그래픽카드를 써야 캐시가 맞는다.
+    spare = canvas.getContext("webgl2", gl.getContextAttributes() ?? undefined);
+    if (spare) await linkTogether(spare, [source], alive);
   } catch {
     // 아래에서 정리한다
   } finally {

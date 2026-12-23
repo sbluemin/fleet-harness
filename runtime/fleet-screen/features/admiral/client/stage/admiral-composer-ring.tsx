@@ -2,7 +2,6 @@
  * 입력창 캡슐 둘레를 감싸는 계기 눈금(작전 입안)·금줄(전권 위임) React 래퍼.
  */
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
-import { wantAvatarShaders } from "./avatar-shaders.js";
 import { createComposerRing, type ComposerRingController, type ComposerRingMode } from "./composer-ring.js";
 import { isLightThemeDocument, subscribeLightTheme } from "./stage-theme.js";
 import "./admiral-stage.css";
@@ -101,8 +100,6 @@ export function AdmiralComposerRing({
     // hostRef는 안정 ref이며, 상태 속성은 아래 effect에서 즉시 동기화한다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostRef]);
-
-  useEffect(() => (mode === "plan" ? wantAvatarShaders() : undefined), [mode]);
 
   useEffect(() => {
     const ctrl = ctrlRef.current;
