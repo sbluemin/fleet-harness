@@ -187,6 +187,13 @@ export interface ReadClaudeSupportedModelsOptions {
   readonly spawnProcess?: ClaudeProcessSpawner;
 }
 
+/** Claude Code 설정 중 커밋·PR 서명 항목. 없는 항목은 Claude Code 기본값을 따르고 빈 문자열은 그 서명을 끈다. */
+export interface ClaudeAttributionSettings {
+  readonly attribution?: { readonly commit?: string; readonly pr?: string; readonly sessionUrl?: boolean };
+  /** `attribution` 이전의 설정. 둘 다 있으면 우선순위는 Claude Code가 정한다. */
+  readonly includeCoAuthoredBy?: boolean;
+}
+
 export interface ClaudeSdkOptions {
   /** 로그인과 실행이 같은 정규 경로를 사용한다. API 키 전용 홈은 로그인에 쓰지 않는다. */
   readonly home:
@@ -233,6 +240,8 @@ export interface ClaudeSdkOptions {
    * 생략하면 상속된 정책을 유지한다. 끔은 기존 파일을 삭제하거나 이미 읽은 기억을 지우지 않는다.
    */
   readonly autoMemoryEnabled?: boolean;
+  /** 커밋·PR 서명 설정. 호스트가 사람의 설정에서 고른 이 항목만 flag 설정으로 옮긴다. */
+  readonly attributionSettings?: ClaudeAttributionSettings;
   /** 자식이 상속할 기본 환경. 기본값은 이 프로세스의 `process.env`. */
   readonly env?: Readonly<Record<string, string | undefined>>;
 }

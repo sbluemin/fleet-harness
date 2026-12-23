@@ -108,7 +108,8 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
     const claudeHome = path.join(root, "agent-runtime", "claude", "accounts", "acct-1");
     vi.stubEnv("CLAUDE_CONFIG_DIR", path.join(root, ".claude"));
     const settingsFile = path.join(root, ".claude", "settings.json");
-    writeFile(settingsFile, '{"enabledPlugins":{"user-home@m":true}}');
+    const userSettings = '{"enabledPlugins":{"user-home@m":true},"attribution":{"commit":"","pr":"Mine","other":"x"}}';
+    writeFile(settingsFile, userSettings);
 
     const linearPlugin = createSamplePlugin(root, "linear", {
       skill: "triage",
@@ -199,6 +200,9 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
       if (next.done || next.value.kind === "turn-ended") break;
     }
 
+    // Only the person's signature choice crosses from their own Claude settings.
+    expect(captured?.options.attributionSettings).toEqual({ attribution: { commit: "", pr: "Mine" } });
+    expect(JSON.stringify(captured)).not.toContain("user-home@m");
     const stagedPlugins = captured?.request.plugins as { path: string; skipMcp?: boolean }[];
     expect(stagedPlugins).toHaveLength(1); // figma has no skills -> no staged plugin dir
     expect(stagedPlugins[0]?.skipMcp).toBe(true);
@@ -226,7 +230,7 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
     });
     expect(captured?.request.allowedTools).toContain("mcp__plugin_linear_linear");
     expect(captured?.options.home).toEqual({ kind: "subscription", configDir: claudeHome });
-    expect(fs.readFileSync(settingsFile, "utf8")).toBe('{"enabledPlugins":{"user-home@m":true}}');
+    expect(fs.readFileSync(settingsFile, "utf8")).toBe(userSettings);
 
     // Manifest is secret-free and path-free, and drives contextBreakdownOf provenance.
     expect(manifest).toBeDefined();
