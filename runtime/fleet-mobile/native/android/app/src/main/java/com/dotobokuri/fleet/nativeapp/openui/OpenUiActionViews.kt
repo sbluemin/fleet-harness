@@ -164,6 +164,9 @@ private fun TagText(tag: String) {
     tag,
     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
     color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines = 1,
+    softWrap = false,
+    overflow = TextOverflow.Ellipsis,
     modifier = Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp, vertical = 2.dp),
   )
 }
@@ -222,10 +225,15 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
     ) {
       EntityAvatar("⊘")
       Column(Modifier.weight(1f)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
             title = OpenUiText.withoutUuid(shownTitle),
             isSwarm = objectiveIsSwarm,
+            modifier = Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -264,10 +272,15 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
       )
     }
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
           title = OpenUiText.withoutUuid(shownTitle),
           isSwarm = objectiveIsSwarm,
+          modifier = Modifier.weight(1f, fill = false),
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.Medium,
           color = MaterialTheme.colorScheme.onSurface,
@@ -278,6 +291,9 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
             OpenUiText.withoutUuid(b),
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
             color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 2.dp),
           )
         }
