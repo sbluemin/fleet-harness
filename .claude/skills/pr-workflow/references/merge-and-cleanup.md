@@ -15,7 +15,18 @@ The base may have removed an export while this topic added a caller in another f
 
 ## Land and verify
 
-Inspect `gh pr checks <number> --required` and the head's check results. Missing, skipped, failed or pending required jobs aren't successful; distinguish an empty required set from a failed API read. Immediately before merge, refresh the base and `gh pr view <number> --json baseRefName,headRefName,headRefOid,mergeable,mergeStateStatus,isDraft`. Compare the pair with the checks above. For a ready PR use `gh pr merge <number> --squash --match-head-commit <checked-sha>` with normal branch protection.
+Inspect `gh pr checks <number> --required` and the head's check results. Canary currently requires only `PR Impact / Verify`. Use live requirements and distinguish an empty set from a failed read. Missing, skipped, failed or pending required jobs aren't successful.
+
+For a cancelled iOS check, set `run` to the Mobile Native Verify run ID from the check link. Inspect both jobs.
+
+```sh
+gh api "repos/{owner}/{repo}/actions/runs/$run/jobs" --jq '
+  .jobs[] | {name,id,head_sha,run_attempt,status,conclusion,runner_name,steps:(.steps|length),failed:[.steps[] | select(.conclusion=="failure").name]}'
+```
+
+`cancelled` with no runner and zero steps means tests never started. If the annotation confirms `not acquired by Runner` on the current head, `gh run rerun --job <id>` retries the iOS job by its returned ID. For a failed step, inspect its log. After a retry, recheck the new iOS attempt on that SHA. Rows can briefly disappear. Count mobile checks as passed only when both iOS and Android show `success`.
+
+Immediately before merge, refresh the base and `gh pr view <number> --json baseRefName,headRefName,headRefOid,mergeable,mergeStateStatus,isDraft`. Compare the pair with the checks above. For a ready PR use `gh pr merge <number> --squash --match-head-commit <checked-sha>` with normal branch protection.
 
 A successful command can mean queued. Confirm `gh pr view <number> --json state,mergedAt,mergeCommit` shows `MERGED`. Canary CI reports separately via shared notifications; silence doesn't establish success. [Release verification](../../release-version-update/SKILL.md) uses its own exact revision.
 

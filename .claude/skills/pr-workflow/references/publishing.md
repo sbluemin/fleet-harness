@@ -14,7 +14,9 @@ For a feature-level product change check `.changelog.d/AGENTS.md`, pending fragm
 
 ## Publish the actual diff
 
-The first CI run caught an unclassified subscriber store in `local-date.ts`. Another caught a Core dispatch path missing from the API catalog. To run the PR Impact selection locally before the first push, use the committed change in a clean worktree based on the fetched canary:
+Before the first push, the [path lookup](../../git-worktree/references/create.md#before-the-first-edit) also covers the committed diff. Replace its first line with `git diff --name-only -z --no-renames origin/canary...HEAD |` to include both sides of moves. Apply the root `AGENTS.md` test admission policy to new tests.
+
+To run PR Impact locally, use the committed change in a clean worktree based on the fetched canary:
 
 ```sh
 base=$(git rev-parse origin/canary) && git merge-base --is-ancestor "$base" HEAD &&
