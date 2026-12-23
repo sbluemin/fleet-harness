@@ -175,15 +175,6 @@ internal fun buildBuiltInConsoleSections(
     }
   }
 
-  val experimentsContent: @Composable (SettingsSectionHostScope) -> Unit = { scope ->
-    ScrollableSectionBody {
-      SettingsExperimentsDetailContent(
-        coordinator = coordinator,
-        strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
-      )
-    }
-  }
-
   return listOf(
     SettingsSectionDestination(
       id = SettingsMoreProvider.SECTION_MODELS_ID,
@@ -235,27 +226,6 @@ internal fun buildBuiltInConsoleSections(
       isAccessible = fullAccessOnly,
       phoneContent = connectivityContent,
       splitContent = connectivityContent,
-    ),
-    SettingsSectionDestination(
-      id = "experiments",
-      group = SettingsGroupPlacement.USE,
-      order = 20,
-      icon = SettingsRowIcon.FLASK,
-      title = { lang -> SettingsStrings.forLanguage(lang).experimentsTitle },
-      summary = { lang ->
-        val strings = SettingsStrings.forLanguage(lang)
-        coordinator.state.value.serverDisplaySettings?.admiralExperiment?.let { enabled ->
-          if (enabled) strings.experimentsAdmiralTitle else strings.toggleOff
-        }
-      },
-      valueInline = true,
-      keywords = listOf(
-        "experiments", "experiment", "admiral", "beta", "preview", "labs",
-        "실험", "실험 기능", "제독", "베타",
-      ),
-      isAccessible = fullAccessOnly,
-      phoneContent = experimentsContent,
-      splitContent = experimentsContent,
     ),
     SettingsSectionDestination(
       id = "whatsnew",
@@ -680,136 +650,6 @@ internal fun SettingsVersionDetailContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         ConsoleUpdateActions(state, strings, controller)
-      }
-    }
-  }
-}
-
-@Composable
-internal fun SettingsExperimentsDetailContent(
-  coordinator: SettingsCoordinator,
-  strings: SettingsStrings,
-) {
-  val uiState by coordinator.state.collectAsState()
-  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
-  val admiralEnabled = uiState.serverDisplaySettings?.admiralExperiment == true
-  val isSaving = DisplaySettingsField.ADMIRAL_EXPERIMENT in uiState.savingFields
-  val canToggle = uiState.canWriteAdmiralExperiment &&
-    uiState.serverDisplaySettings != null &&
-    !uiState.isLoading &&
-    uiState.loadError == null &&
-    !isSaving
-  val hasError = DisplaySettingsField.ADMIRAL_EXPERIMENT in uiState.fieldErrors
-  val canRetry = DisplaySettingsField.ADMIRAL_EXPERIMENT in uiState.retryableFields
-
-  LaunchedEffect(uiState.ownerEpoch) {
-    if (uiState.serverDisplaySettings == null && !uiState.isLoading) {
-      coordinator.loadDisplaySettings()
-    }
-  }
-
-  Column(
-    modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
-  ) {
-    Text(
-      text = strings.experimentsIntro,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 4.dp),
-    )
-
-    ExtrasCard {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          Box(
-            modifier = Modifier
-              .size(36.dp)
-              .clip(CircleShape)
-              .background(tokens.warn.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.AutoAwesome,
-              contentDescription = null,
-              tint = tokens.warn,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = strings.experimentsAdmiralTitle,
-              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = if (admiralEnabled) strings.toggleOn else strings.toggleOff,
-              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-              color = if (admiralEnabled) tokens.positive else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-
-          Switch(
-            checked = admiralEnabled,
-            enabled = canToggle,
-            onCheckedChange = { next ->
-              coordinator.setAdmiralExperiment(next, expectedVisitEpoch = uiState.visitEpoch)
-            },
-            colors = SwitchDefaults.colors(
-              checkedThumbColor = Color.White,
-              checkedTrackColor = tokens.settingsAccent,
-              checkedBorderColor = tokens.settingsAccent,
-              uncheckedThumbColor = tokens.switchOffKnob,
-              uncheckedTrackColor = tokens.switchOffTrack,
-              uncheckedBorderColor = tokens.switchOffRim,
-            ),
-            modifier = Modifier.semantics {
-              contentDescription = "${strings.experimentsAdmiralTitle} ${if (admiralEnabled) strings.toggleOn else strings.toggleOff}"
-            },
-          )
-        }
-
-        Text(
-          text = strings.experimentsAdmiralHelp,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        if (hasError) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = strings.saveAdmiralExperimentFailed,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.error,
-              modifier = Modifier.weight(1f),
-            )
-            if (canRetry) {
-              TextButton(
-                onClick = {
-                  coordinator.retryField(
-                    field = DisplaySettingsField.ADMIRAL_EXPERIMENT,
-                    expectedVisitEpoch = uiState.visitEpoch,
-                  )
-                },
-              ) {
-                Text(text = strings.retryAction, color = MaterialTheme.colorScheme.error)
-              }
-            }
-          }
-        }
       }
     }
   }

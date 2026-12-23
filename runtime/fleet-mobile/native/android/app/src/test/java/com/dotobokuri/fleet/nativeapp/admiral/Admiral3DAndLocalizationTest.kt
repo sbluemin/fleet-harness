@@ -100,6 +100,18 @@ class Admiral3DAndLocalizationTest {
     assertTrue(turnErrKo.contains("오류"))
     assertEquals("Sign-in required. Check agent authentication in Console.", localizeAdmiralError("agent_signed_out", ko = false))
 
+    for (code in listOf("admiral_wave_paused", "admiral_delivery_paused")) {
+      assertNotEquals(code, localizeAdmiralText(code, ko = true))
+      assertNotEquals(code, localizeAdmiralText(code, ko = false))
+    }
+
+    val pausedRoutine = com.dotobokuri.fleet.nativeapp.routines.RoutinesWire.decodeRoutine(
+      JSONObject("""{"id":"r1","name":"Daily","task":"Check","schedule":{"kind":"daily","time":"09:00","days":[1]},"enabled":false,"pausedBy":"person","pausedOnPromotion":true,"createdAt":1,"updatedAt":2}"""),
+    )
+    assertEquals("r1", pausedRoutine?.id)
+    assertEquals(false, pausedRoutine?.enabled)
+    assertEquals("person", pausedRoutine?.pausedBy)
+
     // Normal prose is never mangled.
     val prose = "모든 사령관에게 배포 점검을 맡겼어요."
     assertEquals(prose, localizeAdmiralText(prose, ko = true))

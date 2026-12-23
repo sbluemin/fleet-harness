@@ -270,7 +270,7 @@ private struct CommodoreSessionShell: View {
     .onChange(of: isTaskForceActive, initial: true) { _, active in
       taskForce.setActive(active)
     }
-    .onChange(of: displayStore.state?.admiralExperiment) { _, on in
+    .onChange(of: displayStore.admiralExperiment) { _, on in
       if on == false { admiralStore.discardLocalWork() }
     }
     .onChange(of: displayStore.admiralEnabled && session.accessGrade == .full && isTaskForceActive, initial: true) { _, active in

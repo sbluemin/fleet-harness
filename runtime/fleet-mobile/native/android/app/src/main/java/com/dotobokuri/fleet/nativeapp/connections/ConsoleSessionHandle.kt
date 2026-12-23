@@ -363,15 +363,6 @@ class ConsoleSessionHandle internal constructor(
 
   internal suspend fun readAdmiralStyle() = consoleRead(ConsoleReadRoute.ADMIRAL_STYLE)
 
-  // Preserve the other experiments. The server replaces omitted model preferences with defaults.
-  internal suspend fun setAdmiralEnabled(enabled: Boolean): ConsoleJSONResponse {
-    val current = readDisplaySettings()
-    if (current.status !in 200..299) return current
-    val experiments = JSONObject(current.body.decodeToString()).getJSONObject("experiments")
-    experiments.put("admiral", enabled)
-    return displaySettings(JSONObject().put("experiments", experiments).toString())
-  }
-
   internal suspend fun readConsoleStatus() = consoleRead(ConsoleReadRoute.STATUS)
 
   internal suspend fun readQuotaSummary(force: Boolean = false) =

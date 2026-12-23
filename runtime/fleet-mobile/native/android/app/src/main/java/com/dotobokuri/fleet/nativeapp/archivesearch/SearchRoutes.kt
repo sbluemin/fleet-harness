@@ -117,8 +117,7 @@ internal fun buildShortcuts(
           "whatsnew" -> "새 기능 보기" to "What's New"
           else -> null
         }
-        val aliases = section.keywords + listOf("설정 $ko", "Settings $en") +
-          if (row.id == "experiments") listOf("실험 기능 제독", "Admiral experiments") else emptyList()
+        val aliases = section.keywords + listOf("설정 $ko", "Settings $en")
         shortcut("section-${row.id}", command?.first ?: ko, command?.second ?: en,
           if (command == null) ShortcutKind.SETTING else ShortcutKind.COMMAND, aliases) {
           settings.openSettingsSection(row.id, expectedRegistrationVersion = version, expectedVisitEpoch = epoch)

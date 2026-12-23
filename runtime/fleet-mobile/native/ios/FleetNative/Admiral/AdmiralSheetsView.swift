@@ -867,7 +867,12 @@ private struct AdmiralOperationDetailView: View {
       }
 
       if let summary = del.summary, !summary.isEmpty {
-        Text(summary)
+        Text(strings.holdReasonText(summary))
+          .fleetFont(.caption1)
+          .foregroundStyle(FleetPalette.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      } else if let reason = del.attentionReason, !reason.isEmpty {
+        Text(strings.holdReasonText(reason))
           .fleetFont(.caption1)
           .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)

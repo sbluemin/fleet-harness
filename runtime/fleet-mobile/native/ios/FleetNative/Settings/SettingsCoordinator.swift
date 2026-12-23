@@ -52,7 +52,7 @@ enum SettingsSectionHandler {
 
 /// Follow-up section or sheet action registered by its owning module.
 /// Exact IDs are preserved verbatim (`quota:usage`, `commodore:models`, `advanced`, `connectivity`,
-/// `experiments`, `help`, `whatsnew`, `version`, etc.) without a `settings:` prefix.
+/// `help`, `whatsnew`, `version`, etc.) without a `settings:` prefix.
 struct SettingsRegisteredSection: Identifiable {
   let id: String
   let group: SettingsSectionGroup

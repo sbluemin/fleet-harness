@@ -35,21 +35,11 @@ internal class ConsoleSessionDisplaySettingsPort(
       throw CancellationException("Display settings session is not writable")
     }
     val handle = requireMatchingHandle(session)
-    val patchText = body.decodeToString(throwOnInvalidSequence = true)
-    val response = when (patchText) {
-      ADMIRAL_ENABLE_PATCH -> handle.setAdmiralEnabled(true)
-      ADMIRAL_DISABLE_PATCH -> handle.setAdmiralEnabled(false)
-      else -> handle.writeDisplaySetting(body)
-    }
+    val response = handle.writeDisplaySetting(body)
     if (!session.isWritableNow() || requireMatchingHandle(session) !== handle) {
       throw CancellationException("Display settings session handle changed during write")
     }
     return DisplaySettingsHttpResponse(status = response.status, body = response.body)
-  }
-
-  private companion object {
-    const val ADMIRAL_ENABLE_PATCH = """{"experiments":{"admiral":true}}"""
-    const val ADMIRAL_DISABLE_PATCH = """{"experiments":{"admiral":false}}"""
   }
 
   override suspend fun getConsoleStatus(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
