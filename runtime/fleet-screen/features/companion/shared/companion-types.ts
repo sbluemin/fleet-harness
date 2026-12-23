@@ -93,6 +93,8 @@ export interface CompanionFinishedWork {
   /** 위임의 id. 채팅의 '작전' 패널에서 이 위임을 연다. */
   readonly id: string;
   readonly failed: boolean;
+  /** 끝난 시각. 표시를 누르면 가장 최근 것을 연다. */
+  readonly at: number;
   readonly title: string;
   readonly result: string;
 }

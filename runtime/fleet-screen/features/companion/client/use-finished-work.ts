@@ -39,8 +39,10 @@ export function useFinishedWork({ visible, muted, isPointerOnText }: {
   }, []);
   /** 실패는 배지가 남으므로 표시를 남기지 않는다. */
   const leaveMark = useCallback((works: readonly CompanionFinishedWork[]): void => {
-    const last = works.filter((work) => !work.failed).at(-1);
-    if (last) setPassed(last);
+    // 글 없이 지나간 일이 먼저 끝난 일의 글보다 최근일 수 있어 끝난 시각으로 고른다.
+    setPassed((current) => works.reduce<CompanionFinishedWork | null>(
+      (latest, work) => work.failed || (latest && latest.at > work.at) ? latest : work, current,
+    ));
   }, []);
   const clear = useCallback((): void => {
     replaceQueue([]);

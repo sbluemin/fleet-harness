@@ -452,6 +452,7 @@ export function createCompanionAdmiralSource(
               connectionId: descriptor.id,
               id: item.id,
               failed,
+              at: item.completedAt ?? item.updatedAt,
               title: line(item.objectiveTitle) || taskTitle || line(item.request) || item.commodoreAlias,
               result: (failed && line(item.attentionReason)) || line(item.summary) || line(item.latestReply),
             }, live);

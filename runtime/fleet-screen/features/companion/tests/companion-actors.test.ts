@@ -524,20 +524,20 @@ describe("desktop companion Admiral", () => {
       });
       await wait(100);
       expect(text()).toBeNull();
-      await push(work("a", "completed", { completedAt: 2, summary: "- Fixed in [PR 12](https://example.test/12)\n- **Merged**" }));
-      await push(work("b", "completed", { completedAt: 3 }));
+      await push(work("a", "completed", { completedAt: 3, summary: "- Fixed in [PR 12](https://example.test/12)\n- **Merged**" }));
+      await push(work("b", "completed", { completedAt: 2 }));
       expect(text()).toBe("Goal aDoneFixed in PR 12 · Merged");
       await wait(8_000);
       expect(text()).toBe("Goal bDone");
       expect(mark()).toBeNull();
       await wait(8_000);
       expect(text()).toBeNull();
-      // A failure keeps its own badge, so it adds no second mark; the one left still opens what finished.
+      // A failure keeps its own badge, so it adds no second mark; the one left still opens what finished last.
       await push(work("c", "failed", { needsAttention: true, attentionReason: "Tests failed" }));
       expect(text()).toBe("Goal cFailedTests failed");
       await wait(8_000);
       await act(async () => { mark()!.click(); });
-      expect(onOpenChat.mock.lastCall![0]).toMatchObject({ connectionId: "home-1", notice: { kind: "review", id: "b" } });
+      expect(onOpenChat.mock.lastCall![0]).toMatchObject({ connectionId: "home-1", notice: { kind: "review", id: "a" } });
       await act(async () => { mounted!.update({ chatOpen: true }); });
       await act(async () => { mounted!.update({ chatOpen: false }); });
       expect(mark()).toBeNull();
