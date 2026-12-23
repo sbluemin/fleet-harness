@@ -282,6 +282,7 @@ type NonMainActionName =
   | "companion.openChat"
   | "companion.savePosition"
   | "companion.setChatPlanning"
+  | "companion.chatReady"
   | "companion.setSnoozed"
   | "companion.resetPosition"
   | "companion.setPreferences"

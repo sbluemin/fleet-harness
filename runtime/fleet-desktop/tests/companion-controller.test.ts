@@ -506,6 +506,9 @@ describe("companion controller: default off, overlay visibility, click-through, 
     });
     expect(chats).toHaveLength(1);
     const chat = chats[0]!;
+    // A new window stays hidden until its composer can take keys, so nothing typed into it is lost.
+    expect(chat.showCalls).not.toHaveBeenCalled();
+    controller.chatReady();
     expect(chat.showCalls).toHaveBeenCalledTimes(1);
     expect(chat.focusCalls).toHaveBeenCalledTimes(1);
 
@@ -637,6 +640,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     await lifecycle.start();
     controller.enter();
     controller.openChat({ anchor: { x: 100, y: 100 } });
+    controller.chatReady();
     expect(overlays[0]!.win.isDestroyed()).toBe(false);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
 
@@ -874,6 +878,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(state()).toEqual(CLOSED);
     controller.enter();
     controller.openChat({ connectionId: "home", anchor: near });
+    controller.chatReady();
     const chat = chats[0]!;
     const original = chat.getBounds();
     // Without this, macOS turns Fleet into an app with no Dock icon and the way back to the Console is gone.
@@ -1240,6 +1245,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect("socketSend" in chatApi.connections!).toBe(false);
     expect("add" in chatApi.connections!).toBe(false);
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
+      "chatReady",
       "closeChat",
       "getState",
       "openChat",
@@ -2082,6 +2088,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       controller.openChat({
         anchor: { x: 200, y: 200 },
       });
+      controller.chatReady();
       expect(chats.length).toBe(1);
       expect(chats[0]!.win.isVisible()).toBe(true);
       expect(controller.getState().chatOpen).toBe(true);
@@ -2370,6 +2377,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     macController.openChat({
       anchor: { x: 200, y: 200 },
     });
+    macController.chatReady();
     expect(order).toEqual(["captureStart"]);
     resolveCapture!(4242);
     await new Promise((r) => setTimeout(r, 15));
