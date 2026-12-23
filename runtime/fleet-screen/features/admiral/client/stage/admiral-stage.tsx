@@ -2299,9 +2299,8 @@ export function AdmiralStage({
             style={{
               "--admiral-stage-mine-w": `${mineInTalk.width}px`,
               "--admiral-stage-headroom": `${mineHeadroom}px`,
-              ...(mineInTalk.centerX !== undefined
-                ? { left: `${mineInTalk.centerX}px` }
-                : { right: `${mineInTalk.right ?? 24}px` }),
+              left: mineInTalk.centerX !== undefined ? `${mineInTalk.centerX}px` : undefined,
+              right: mineInTalk.centerX === undefined ? `${mineInTalk.right ?? 24}px` : undefined,
             } as CSSProperties}
           >
             <span>{lastUserText}</span>
