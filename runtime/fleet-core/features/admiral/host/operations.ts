@@ -679,7 +679,7 @@ export function createOperations(deps: OperationsDeps) {
     /**
      * 지난 실행이 적어 두기만 한 것을 잇는다. 받는 쪽 기록에 위임 번호가 있으면 이미 나간 것이고, 없으면 지금 보낸다.
      */
-    resume(): void {
+    resume(pauseUndelivered = false): void {
       for (const held of approvals.all()) if (held.delegationIds.some((id) => store.getDelegation(id))) approvals.remove(held.id);
       const plan = plans.read();
       if (plan && store.getTask(launchedTaskId(plan.id))) plans.close(plan.id);
@@ -687,7 +687,11 @@ export function createOperations(deps: OperationsDeps) {
       for (const item of pending) {
         const { taskforceId, taskforceName, taskforceMemberIds, commodoreId, commodoreAlias } = item;
         const seq = commodores.deliveredSeq?.(taskforceId ? { taskforceId } : { commodoreId }, item.id) ?? null;
-        if (seq === null) { deliver([item]); continue; }
+        if (seq === null) {
+          if (pauseUndelivered) monitor.undelivered(item.id, "admiral_delivery_paused");
+          else deliver([item]);
+          continue;
+        }
         const confirmed = store.confirmDelivery(item.id, taskforceId
           ? { taskforceName: taskforceName ?? commodoreAlias, taskforceMemberIds: taskforceMemberIds ?? [], taskforceMessageSeq: seq }
           : { commodoreAlias, commodoreMessageSeq: seq });

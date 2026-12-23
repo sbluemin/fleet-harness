@@ -109,14 +109,16 @@ export function reportPrompt(batch: ReportBatch, monitor: DelegationMonitor, sto
 
 // 사람이 대화 중일 때 긴급한 판단을 기다리게 하지 않는다. 합성 실패 시에도 원장의 사실은 전달한다.
 export function fallbackReport(items: readonly AdmiralDelegation[], language: "ko" | "en"): string {
-  const labels = { queued: "대기", working: "진행 중", completed: "완료", waiting_input: "확인 필요", failed: "실패", cancelled: "취소" };
+  const labels = language === "ko"
+    ? { queued: "대기", working: "진행 중", completed: "완료", waiting_input: "확인 필요", failed: "실패", cancelled: "취소" }
+    : { queued: "Queued", working: "In progress", completed: "Completed", waiting_input: "Needs input", failed: "Failed", cancelled: "Cancelled" };
   return items.map((item) => {
     const questions = item.openAsks?.flatMap((ask) => [
       ask.reason,
       ...ask.questions.map((q) => [q.text, ...q.options.map((option) => option.label)].join(" · ")),
     ]) ?? [];
     const lines = [
-      [item.commodoreAlias, language === "ko" ? labels[item.status] : item.status].join(" · "),
+      [item.commodoreAlias, labels[item.status]].join(" · "),
       formatFallbackReason(item.attentionReason, language), ...questions,
       ...(questions.length ? [] : [formatFallbackReason(item.summary, language) ?? item.latestReply]),
       ...(item.evidence ?? []).filter((row) => row.kind === "objective").map((row) => [row.label, row.detail].join(" · ")),

@@ -60,6 +60,7 @@ import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal
 import { useConversationSubject } from "../conversation/conversation-slots.js";
 import { useConversationSurface } from "../conversation/conversation-surface-store.js";
 import { openAdmiralConversation } from "../../../admiral/client/index.js";
+import { readAdmiralSnapshot, subscribeAdmiral } from "../../../admiral/client/admiral-state.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
 import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, useObjectivePanelState } from "../../../commodore/client/commodore-objective-panel-store.js";
@@ -663,14 +664,16 @@ export function ObjectiveRecordsSideBar({
     }
   }, [activeServerStore, commandBoardOpen, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageViewOpen]);
 
+  // 제독 상태를 실제로 받은 뒤 빈 무대에서만 첫 대화를 연다. 구서버·연결 중인 서버에서는 기다린다.
+  const admiralReady = useSyncExternalStore(subscribeAdmiral, () => readAdmiralSnapshot().loaded);
   const initialViewChecked = useRef(false);
   useEffect(() => {
-    if (initialViewChecked.current) return;
+    if (!admiralReady || initialViewChecked.current) return;
     initialViewChecked.current = true;
     if (!surface && !activeObjectiveId && !commandBoardOpen && !stageViewOpen && !pendingJump) {
       openAdmiralConversation();
     }
-  }, [activeObjectiveId, commandBoardOpen, pendingJump, stageViewOpen, surface]);
+  }, [activeObjectiveId, admiralReady, commandBoardOpen, pendingJump, stageViewOpen, surface]);
 
   const topEntries: ReactNode[] = [];
   const lastTopEntries: ReactNode[] = [];

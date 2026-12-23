@@ -50,6 +50,7 @@ export interface CommodoreQuestionsDeps {
   readonly dataDir: string;
   readonly commodores: Pick<AdmiralCommodorePort, "listCommodores" | "listTaskforces" | "askCommodore" | "connectQueryInbox" | "cancelAsk">;
   /** 결과 전달 턴을 큐에 넣는다. `done`은 그 턴이 끝난 뒤, 정상 결말이었는지와 함께 부른다. */
+  readonly onMissedAnswers?: (aliases: string[], turnId: string) => void;
   readonly wake: (prompt: string, done: (delivered: boolean) => void, planId?: string) => void;
   /** 입안 무대의 턴이면 그 입안. 여기서 물은 것은 제독이 옮겨 말하기 전에 바로 무대에 보인다. */
   readonly planId?: () => string | undefined;
@@ -211,8 +212,20 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
     update(row.id, { status: "failed", failure: "console_restarted", settledAt: now() });
     showConsult(row.id);
   }
-  // 조립이 끝난 뒤 전한다 — 생성 도중 제독 큐를 돌리지 않는다.
-  setTimeout(notify, 0).unref?.();
+  if (deps.onMissedAnswers) {
+    // 입안의 회신은 무대에서 이미 보인다. 다른 회신도 원문은 공개하지 않는다.
+    const missed = items.filter((row) => row.notifiedAt === undefined);
+    const visible = missed.filter((row) => !row.planId);
+    if (visible.length) deps.onMissedAnswers([...new Set(visible.map((row) => row.commodoreAlias))], `adm_missed_${visible[0]!.id}`);
+    if (missed.length) {
+      const at = now();
+      items = items.map((row) => row.notifiedAt === undefined ? { ...row, notifiedAt: at } : row);
+      save();
+    }
+  } else {
+    // 조립이 끝난 뒤 전한다 — 생성 도중 제독 큐를 돌리지 않는다.
+    setTimeout(notify, 0).unref?.();
+  }
 
   const ask = (commodoreId: string, question: string) => {
     if (!deps.commodores.askCommodore) throw new Error("commodore_questions_unavailable");

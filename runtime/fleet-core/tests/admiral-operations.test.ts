@@ -766,8 +766,72 @@ describe("Admiral operation waves", () => {
     await bay.post("routineToggle", { routineId: repeat.id, enabled: true });
     await bay.restart();
     expect(bay.sent).toHaveLength(3);
+    bay.report(byGoal(bay, "Two").id, "completed");
+    expect(bay.sent).toHaveLength(4);
+    expect(last(bay.sent).text).toContain("Three");
     expect(bay.state().run.routineNextRuns).toEqual({ [repeat.id]: expect.any(Number) });
     expect(bay.state().routines.find((item) => item.id === once.id)?.enabled).toBe(false);
+    const resumed = await bay.post("routineToggle", { routineId: once.id, enabled: true });
+    expect(resumed.body.routines.map((item) => item.id)).toEqual([repeat.id]);
+    await bay.host.runtime.waitForIdle();
+    expect(bay.prompts.filter((prompt) => prompt.includes("[scheduled routine wake] Once"))).toHaveLength(1);
+    await bay.host.dispose();
+  });
+
+  it("records missed updates without waking Admiral or exposing private replies, then reports new events normally", async () => {
+    let inbox!: Parameters<NonNullable<AdmiralCommodorePort["connectQueryInbox"]>>[0];
+    let queryId = "";
+    const bay = harbor(undefined, {
+      askCommodore: (commodoreId, query) => {
+        queryId = query.queryId;
+        return { commodoreId, commodoreAlias: "Gull" };
+      },
+      connectQueryInbox: (next) => { inbox = next; return () => {}; },
+    });
+    await launch(bay);
+    const before = bay.prompts.length;
+    await bay.restart(() => {
+      bay.report(bay.sent[0]!.id, "completed", { summary: "Old result" });
+      fs.writeFileSync(path.join(bay.dir, "admiral/commodore-questions.json"), JSON.stringify({
+        version: 1, questions: [{
+          id: "q", commodoreId: "gull", commodoreAlias: "Gull", status: "answered", answer: "private detail",
+          askedAt: Date.now(), settledAt: Date.now(), expiresAt: Date.now() + 1000,
+        }],
+      }));
+    }, () => {});
+    const transcript = bay.host.store.transcriptRead().entries;
+    expect(JSON.stringify(transcript)).not.toContain("private detail");
+    expect(transcript.at(-2)).toMatchObject({ kind: "text", text: expect.stringContaining("Old result") });
+    expect(transcript.at(-1)).toMatchObject({ kind: "text", text: expect.stringContaining("Gull") });
+    await bay.restart();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(bay.prompts).toHaveLength(before);
+    expect(bay.host.store.transcriptRead().entries).toEqual(transcript);
+    await bay.say("Ask again", async () => {
+      await bay.tool("admiral_ask_commodore", { commodoreId: "gull", question: "Ready?" });
+    });
+    inbox.reply({ commodoreId: "gull", queryId, text: "Fresh answer", tools: [] });
+    await bay.host.runtime.waitForIdle();
+    expect(last(bay.prompts)).toContain("Fresh answer");
+    bay.report(bay.sent[1]!.id, "completed", { summary: "New result" });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(last(bay.prompts)).toContain("New result");
+    await bay.host.dispose();
+  });
+
+  it("keeps unreadable Admiral data intact and retries the pause after repair", async () => {
+    const bay = harbor();
+    await launch(bay);
+    const file = path.join(bay.dir, "admiral/tasks.json");
+    const original = fs.readFileSync(file);
+    const finish = vi.fn();
+    await bay.restart(() => fs.writeFileSync(file, "{"), finish);
+    expect(finish).not.toHaveBeenCalled();
+    expect(bay.state().tasks).toEqual([]);
+    expect(fs.readFileSync(file, "utf8")).toBe("{");
+    await bay.restart(() => fs.writeFileSync(file, original), finish);
+    expect(finish).toHaveBeenCalledOnce();
+    expect(bay.sent).toHaveLength(2);
     await bay.host.dispose();
   });
 

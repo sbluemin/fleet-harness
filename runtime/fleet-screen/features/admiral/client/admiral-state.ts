@@ -915,6 +915,7 @@ export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralS
       language ? { language } : {},
     );
     if (epoch !== snapshot.connectionEpoch) return null;
+    if (!state?.star || !state.run || !Array.isArray(state.tasks)) throw new Error("invalid_admiral_state");
     const canAdoptStyle = seqBefore === styleMutationSeq && state.style !== undefined && (state.stylePersisted === true || !snapshot.styleLoaded);
     const nextStyle = canAdoptStyle ? sanitizeAdmiralStyle(state.style) : snapshot.style;
     const nextStylePersisted = canAdoptStyle ? (state.stylePersisted ?? snapshot.stylePersisted) : snapshot.stylePersisted;

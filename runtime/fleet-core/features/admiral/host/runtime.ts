@@ -70,6 +70,7 @@ interface AdmiralSession extends ConsoleResidentSession {
 }
 
 export interface AdmiralRuntimeDeps {
+  readonly pauseOnStartup: boolean;
   readonly store: AdmiralStore;
   readonly agent: ConsoleResidentAgentHost;
   readonly attachments?: AttachmentHost | undefined;
@@ -1195,12 +1196,27 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     emit({ op: "state", state: buildStateView() });
   });
   deps.store.recoverReports();
+  if (deps.pauseOnStartup) operations.resume(true);
   reconcile(() => true);
+  if (deps.pauseOnStartup) {
+    clearReportTimer();
+    deliverFallback(deps.store.pendingReports());
+  }
   // 사령관 질문 — 회신·실패·만료가 비사람 턴으로 제독을 깨운다.
   if (deps.commodores.askCommodore && deps.commodores.connectQueryInbox) {
     questions = createCommodoreQuestions({
       dataDir: deps.store.dataDir,
       commodores: deps.commodores,
+      ...(deps.pauseOnStartup ? {
+        onMissedAnswers: (aliases: string[], turnId: string) => {
+          if (deps.store.transcriptRead().entries.some((entry) => entry.kind === "text" && entry.turnId === turnId)) return;
+          const names = maskSensitiveText(aliases.join(", ")).replace(/[`\*_[\]<>\n\r]/gu, " ");
+          const text = deps.store.readState().language === "ko"
+            ? `제독이 꺼져 있어 ${names} 사령관에게 물어본 답을 전하지 못했어요. 아직 필요하면 다시 물어봐 주세요.`
+            : `Admiral was off and couldn’t relay the response from ${names}. Please ask again if you still need it.`;
+          appendTranscript({ kind: "text", turnId, text });
+        },
+      } : {}),
       wake: (prompt, done, planId) => { pendingQueue.push({ prompt, human: false, origin: "answer", done, ...(planId ? { planId } : {}) }); void drainQueue(); },
       blocked: () => activeReport.length > 0 || stopping || turnAborted || disposed,
       planId: () => activePlanId,
@@ -1211,7 +1227,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   }
 
   // 사령관 실행기는 조립이 끝난 뒤에 선다. 남은 전달과 다음 진은 그다음에 잇는다.
-  setTimeout(() => { assembled = true; resumeOperations(); }, 0).unref?.();
+  setTimeout(() => {
+    assembled = true;
+    if (!deps.pauseOnStartup) resumeOperations();
+  }, 0).unref?.();
 
   /** 사람 말 하나를 도는 턴에 건네거나 다음 턴으로 건다. */
   const enqueuePerson = (item: PendingTurn, steerable: boolean) => {
@@ -1306,8 +1325,13 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       return { entry, star: computeStar(), run: buildRunStatus() };
     },
     toggleRoutine(routineId: string, enabled: boolean): AdmiralStateView {
-      deps.store.toggleRoutine(routineId, enabled, "person");
+      const routine = deps.store.toggleRoutine(routineId, enabled, "person");
       scheduleRoutines(false);
+      // 기한이 지난 일회 루틴은 바로 소비한다. 늦게 도착한 토글 응답이 실행 전 목록을 되살리지 않게 한다.
+      if (enabled && routine.schedule.kind === "once" && routine.schedule.at <= now()) {
+        triggerDueRoutines();
+        return buildStateView();
+      }
       const state = buildStateView();
       emit({ op: "state", state });
       return state;

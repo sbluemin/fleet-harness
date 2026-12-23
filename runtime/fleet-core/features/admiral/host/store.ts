@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { AdmiralCommodorePort } from "./ports.js";
 import { writeFileAtomic } from "./ledger-file.js";
 import { planShipsSchema } from "./plan-schema.js";
 import { AdmiralRefusal } from "./refusal.js";
@@ -217,11 +216,13 @@ export interface AdmiralStoreOptions {
   readonly now?: () => number;
 }
 
-function readJsonSafe<T>(filePath: string, strict = false): T | null {
+function readJsonSafe<T>(filePath: string, onError?: (file: string) => void): T | null {
   try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
+    if (parsed === null) onError?.(filePath);
+    return parsed;
   } catch (error) {
-    if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") onError?.(filePath);
     return null;
   }
 }
@@ -315,6 +316,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     }
   };
 
+  // 승격 중 읽지 못한 파일은 빈 내용으로 덮지 않는다. 다른 파일은 평소대로 사용한다.
+  const unreadable = new Set<string>();
+  const protect = (file: string) => { if (options.pauseOnStartup) unreadable.add(file); };
   const tracking = new Map<string, DelegationTracking>();
   const loadLedger = (): { tasks: PersistedAdmiralTask[]; delegations: AdmiralDelegation[] } => {
     const raw = readJsonSafe<{
@@ -322,8 +326,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       tasks?: unknown;
       delegations?: unknown;
       tracking?: Record<string, DelegationTracking>;
-    }>(tasksFile, options.pauseOnStartup);
+    }>(tasksFile, protect);
     if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.tasks) || !Array.isArray(raw.delegations)) {
+      if (raw !== null) protect(tasksFile);
       return { tasks: [], delegations: [] };
     }
     const loadedTasks: PersistedAdmiralTask[] = [];
@@ -401,6 +406,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         tracking.set(id, saved);
       }
     }
+    if (options.pauseOnStartup && (loadedTasks.length !== raw.tasks.length || loadedDelegations.length !== raw.delegations.length)) {
+      protect(tasksFile);
+      tracking.clear();
+      return { tasks: [], delegations: [] };
+    }
     return { tasks: loadedTasks, delegations: loadedDelegations };
   };
 
@@ -414,12 +424,19 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const loadRoutines = (): AdmiralRoutine[] => {
-    const raw = readJsonSafe<{ version?: number; routines?: unknown }>(routinesFile, options.pauseOnStartup);
-    if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.routines)) return [];
+    const raw = readJsonSafe<{ version?: number; routines?: unknown }>(routinesFile, protect);
+    if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.routines)) {
+      if (raw !== null) protect(routinesFile);
+      return [];
+    }
     const parsed: AdmiralRoutine[] = [];
     for (const item of raw.routines) {
       const checked = admiralRoutineSchema.safeParse(item);
       if (checked.success) parsed.push(checked.data);
+      else if (options.pauseOnStartup) {
+        protect(routinesFile);
+        return [];
+      }
     }
     return parsed.slice(0, MAX_ADMIRAL_ROUTINES);
   };
@@ -475,6 +492,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const persistLedger = () => {
+    if (unreadable.has(tasksFile)) throw new Error("admiral_ledger_unreadable");
     cachedTasks = null;
     const at = now();
     if (delegations.length > MAX_ADMIRAL_DELEGATIONS) {
@@ -587,15 +605,17 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
    * 다음 진이 모두 떠났으면 멈춰 있는 앞 진은 뒤의 진도 기다리지 않는다. 그 위임의 상태와 질문은 그대로 둔다.
    */
   const sail = (record: PersistedAdmiralTask, boarding: ReadonlyMap<string, string>): PersistedAdmiralTask => {
-    const { upcoming: waiting = [], ...rest } = record;
+    const { upcoming: waiting = [], wavesPausedAt, ...rest } = record;
     const leaving = waiting.filter((ship) => boarding.has(ship.id));
     if (leaving.length !== boarding.size) throw new AdmiralRefusal("ship_not_waiting");
     const upcoming = waiting.filter((ship) => !boarding.has(ship.id));
     const next = Math.min(...waiting.map((ship) => ship.wave));
-    const passing = upcoming.some((ship) => ship.wave === next) ? []
+    const stillWaiting = upcoming.some((ship) => ship.wave === next);
+    const passing = stillWaiting ? []
       : waveStanding(record, delegations.filter((item) => item.taskId === record.id))!.stuck.map((item) => item.id);
     return {
       ...rest, ...(upcoming.length ? { upcoming } : {}),
+      ...(stillWaiting && wavesPausedAt !== undefined ? { wavesPausedAt } : {}),
       ...(passing.length ? { passed: [...new Set([...(record.passed ?? []), ...passing])] } : {}),
       sailed: { ...record.sailed, ...Object.fromEntries(leaving.map((ship) => [boarding.get(ship.id)!, ship.wave])) },
     };
@@ -726,6 +746,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const persistRoutines = () => {
+    if (unreadable.has(routinesFile)) throw new Error("admiral_routines_unreadable");
     if (routines.length > MAX_ADMIRAL_ROUTINES) {
       routines = routines.slice(0, MAX_ADMIRAL_ROUTINES);
     }
@@ -740,8 +761,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   return {
     dataDir: dir,
     images,
-    /** 제독이 꺼져 있던 동안 남은 일만 보류한다. 이미 닿은 위임은 통상 복구가 전달을 확정한다. */
-    pauseAutomaticWork(commodores: Pick<AdmiralCommodorePort, "deliveredSeq">): void {
+    pauseAutomaticWork(): boolean {
       if (routines.some((row) => row.enabled)) {
         routines = routines.map((row) => row.enabled
           ? { ...row, enabled: false, pausedBy: "person", pausedOnPromotion: true } : row);
@@ -753,16 +773,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           ? { ...row, wavesPausedAt: at } : row);
         persistLedger();
       }
-      for (const item of delegations) {
-        if (tracking.get(item.id)?.delivery !== "pending") continue;
-        const { taskforceId, commodoreId } = item;
-        if (commodores.deliveredSeq?.(taskforceId ? { taskforceId } : { commodoreId }, item.id) != null) continue;
-        // 일반 전달 실패와 달리 보고 턴도 예약하지 않는다. 사람이 다시 보내라고 하면 retryOf로 한 건만 잇는다.
-        this.updateDelegation(item.id, {
-          status: "failed", needsAttention: true, attentionReason: "admiral_delivery_paused",
-          tracking: { delivery: "failed", outcome: "failed", issue: "admiral_delivery_paused" },
-        });
-      }
+      return unreadable.size === 0;
     },
     readState: (): AdmiralPersistedState => state,
     readStyle(): AdmiralStyleResponse {

@@ -32,11 +32,8 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.finishInitialPause ? { pauseOnStartup: true } : {}),
   });
-  // 대기 일과 루틴을 모두 기록한 뒤에만 표시를 지우고 실행기를 연다. 중단되면 다음 시작이 반복한다.
-  if (deps.finishInitialPause) {
-    store.pauseAutomaticWork(deps.commodores);
-    deps.finishInitialPause();
-  }
+  const pauseOnStartup = !!deps.finishInitialPause;
+  const paused = pauseOnStartup && store.pauseAutomaticWork();
   const releaseChannel = deps.events.registerSseChannel(ADMIRAL_CHANNEL);
   const ownedAgent = deps.agentHost ? null : deps.agentDeps ? createConsoleResidentAgentHost(deps.agentDeps) : null;
   const agent = deps.agentHost ?? ownedAgent;
@@ -44,6 +41,7 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
 
   const runtime = createAdmiralRuntime({
     store,
+    pauseOnStartup,
     agent,
     attachments: deps.attachments,
     accountRevision: (model) => runtimeRevision(deps.agentDeps?.runtimes, model),
@@ -54,6 +52,10 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
     ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
     ...(deps.now ? { now: deps.now } : {}),
   });
+
+  // 루틴·위임·보고를 모두 기록한 뒤에만 표시를 지운다. 중단되면 다음 시작이 반복한다.
+  if (paused) deps.finishInitialPause?.();
+  else if (pauseOnStartup) deps.recordFailure?.("admiral_pause_incomplete", new Error("admiral_ledger_unreadable"));
 
   const routes = createAdmiralRoutes({
     store,
