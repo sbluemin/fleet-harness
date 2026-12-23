@@ -51,7 +51,7 @@ const MINE_COMMANDER_ROLE = "Lead through hand-off. Only you edit the board. Ver
 const MINE_MEMBER_ROLE = "Carry out your assigned missions and report to the Commander with message_commander. The board is read-only to you; you may seal evidence. Never ask the person directly; take needed decisions and directives that seem reversed or unreadable to the Commander first.";
 const MESSAGE_DELIVERY = "Delivery is queued across relaunches and permission prompts; nothing is dropped. SendMessage and ListAgents are not a channel.";
 const MESSAGE_COMMANDER_DESCRIPTION = "Message a member by id or role. First send starts work. Include context. Held messages queue.";
-const MESSAGE_MEMBER_DESCRIPTION = `Send one message or report from a member to the Commander (to: "commander"). Members cannot message other members. ${MESSAGE_DELIVERY}`;
+const MESSAGE_MEMBER_DESCRIPTION = `Report with {to: "commander", text}. Both fields required. Only the Commander can receive it. ${MESSAGE_DELIVERY}`;
 /** 역할 서버가 싣는 `mine`·`message` 설명을 그 역할에 맞게 나눈다. */
 const withRoleDescriptions = (tools: readonly ConsoleMcpTool[], mineRole: string, messageDescription: string): readonly ConsoleMcpTool[] =>
   tools.map((tool) => {
@@ -313,7 +313,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     commanderTool("detach_result", "Remove a result and its mission link. The evidenceId becomes unavailable; source file, PR, Artifact, records and completion states are unchanged.",
       z.object({ resultId: ids }).strict(),
       ({ resultId }, objective) => { store.resultRemove(objective.id, resultId); return text({ ok: true }); }),
-    commanderTool("plan", `Replace open missions or propose criteria. Title ≤${missionTitleSchema.maxLength}, text ≤${missionTextSchema.maxLength}, criterion ≤${MAX_CRITERION_TEXT}. Keep requirements concise. Reference finished, recorded, person-added or person-assigned missions by missionId without repeating them. Prerequisites use this plan's n or a kept missionId. Member = roster id/role, omitted = you. End repository changes with PR, review, checks and base merge. Omit missions for criteria only. Criteria replace pending proposals ([] withdraws, omission keeps). One verifiable outcome each. Put checks in missions. Conditional criteria state premise and fallback evidence. Proposals block commencement and steering pending approval. Reread on board_changed. ${BOARD_REFERENCES}`,
+    commanderTool("plan", `Replace open missions or propose criteria. Title ≤${missionTitleSchema.maxLength}, text ≤${missionTextSchema.maxLength}, criterion ≤${MAX_CRITERION_TEXT}. Reference finished, recorded, person-added or person-assigned missions by missionId without repeating them. Prerequisites use this plan's n or a kept missionId. Member = roster id/role, omitted = you. End repository changes with PR, review, checks and base merge. Omit missions for criteria only. Criteria replace pending proposals ([] withdraws, omission keeps). New criteria are {text} objects, one verifiable outcome each. Put checks in missions. Conditional criteria state premise and fallback evidence. Proposals block commencement and steering pending approval. Reread on board_changed. ${BOARD_REFERENCES}`,
       planArgs,
       (args, objective) => {
         if (args.criteria !== undefined && !objective.criteriaOpen) return refuse("criteria_not_planning");
@@ -378,7 +378,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const sent = await launch.relay(caller.objectiveId, args.to, args.text, { ...(args.replyTo ? { replyTo: args.replyTo } : {}) });
         return text({ messageId: sent.messageId, to: sent.to, delivery: sent.delivery });
       }),
-    commanderTool("complete_mission", `Complete by missionId or latest n (reread after restart). Repeating appends a record. Use a string array for summary. Mentioning files there does not attach them. Attach sealed files by evidenceId in results. Objective limits: ${RESULT_LIMITS.count} results, including ${RESULT_LIMITS.evidenceCount} files totaling ${RESULT_LIMITS.totalEvidenceBytes / 1024 / 1024} MiB. Mark criteria separately.`,
+    commanderTool("complete_mission", `Complete by missionId or latest n (reread after restart). Repeating appends a record. Summary is a string array. Files mentioned there are not attached. Use results [{kind:"evidence", evidenceId}] for sealed files. Objective limits: ${RESULT_LIMITS.count} results, including ${RESULT_LIMITS.evidenceCount} files totaling ${RESULT_LIMITS.totalEvidenceBytes / 1024 / 1024} MiB. Mark criteria separately.`,
       z.object({ ...missionRef,
         summary: z.array(z.string().max(2000)).min(1).max(20).describe(`The stored record: 1–${MAX_RECORD_LINES} lines, conclusion first, each at most ${MAX_RECORD_LINE} characters.`),
         results: completionResultsSchema.optional().describe("Optional new results: github.com PR URLs, evidenceIds sealed for this objective, or claude.ai Artifact links. PR status is server-observed. Artifact links are not fetched and keep no copy."),
