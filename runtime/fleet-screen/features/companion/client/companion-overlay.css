@@ -53,6 +53,8 @@
   flex-direction: column;
   align-items: center;
   gap: 3px;
+  /* 화면 오른쪽에 가까워도 남은 폭에 맞춰 줄어들지 않는다. */
+  width: max-content;
   transform: translate(-50%, -100%);
   margin-top: -4px;
   pointer-events: none;
@@ -132,6 +134,72 @@
   background: rgba(255, 255, 255, 0.94);
   color: #141416;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+/* 막 끝난 일. 이름표와 같은 면을 쓰고 이 글 안에서만 클릭을 받는다. */
+.companion-overlay-nametag:is(.companion-finished, .companion-finished-mark) {
+  --finished-tone: var(--aurora);
+  margin: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  animation: companion-finished-in 160ms ease-out;
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-nametag:is(.companion-finished, .companion-finished-mark) {
+  --finished-tone: var(--aurora-deep);
+}
+
+.companion-overlay-nametag.companion-finished {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 1px 5px;
+  max-width: 240px;
+  padding: 5px 9px;
+  text-align: left;
+}
+
+.companion-overlay-nametag.companion-finished.is-failed,
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-nametag.companion-finished.is-failed {
+  --finished-tone: var(--coral);
+}
+
+.companion-overlay-nametag.companion-finished-mark {
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.companion-finished-state,
+.companion-overlay-nametag:is(.companion-finished, .companion-finished-mark) svg {
+  flex-shrink: 0;
+  color: var(--finished-tone);
+}
+
+.companion-finished-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.companion-finished-result {
+  grid-column: 2 / 4;
+  font-weight: var(--weight-medium);
+  opacity: 0.82;
+}
+
+.companion-overlay-nametag:is(.companion-finished, .companion-finished-mark):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-face), 0 2px 6px rgba(0, 0, 0, 0.36);
+}
+
+.companion-overlay-marks {
+  display: flex;
+  gap: 3px;
+}
+
+@keyframes companion-finished-in {
+  from { opacity: 0; }
 }
 
 /* 소식 배지. 승인은 네모, 질문과 검토는 둥글게 해서 색을 못 봐도 구분된다. */
@@ -626,6 +694,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .companion-notice-badge,
+  .companion-overlay-nametag:is(.companion-finished, .companion-finished-mark),
   .companion-overlay-marker {
     animation: none;
     transition: none;

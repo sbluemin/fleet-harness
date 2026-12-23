@@ -665,6 +665,17 @@ export function HarnessApp() {
             >
               {isKo ? "채팅 닫기" : "Close Chat"}
             </button>
+            {(["completed", "failed"] as const).map((status) => (
+              <button
+                key={status}
+                type="button"
+                className="companion-harness-btn"
+                data-testid={`harness-finish-${status}`}
+                onClick={() => transportRef.current?.finishWork(status)}
+              >
+                {status === "completed" ? (isKo ? "일 하나 끝내기" : "Finish One") : (isKo ? "일 하나 실패" : "Fail One")}
+              </button>
+            ))}
             <select
               data-testid="harness-notices"
               aria-label={isKo ? "소식" : "Notices"}

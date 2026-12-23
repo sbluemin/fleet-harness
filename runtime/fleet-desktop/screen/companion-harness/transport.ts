@@ -17,6 +17,8 @@ export interface HarnessTransportController {
   setAdmiral(state: AdmiralStarState | null): void;
   setAdmiralHat(hat: WorldAdmiralHat): void;
   setNotices(preset: HarnessNotices): void;
+  /** 맡긴 일 하나를 새로 끝낸다. 나머지는 하는 중이다. */
+  finishWork(status: "completed" | "failed"): void;
   closeStreams(): void;
 }
 
@@ -28,6 +30,11 @@ const ask = (id: string, text: string) => ({
   id, at: 2, reason: text, objectiveId: null, questions: [{ id: "q", text, multiSelect: false, options: [] }],
 });
 const OWNERS = [["bori", "보리"], ["haemu", "해무"]] as const;
+const FINISHED = [
+  ["결제 오류 정리", "중복 결제 원인을 고치고 [PR #12](https://example.test/12)를 열었어요"],
+  ["모바일 결제 화면의 접근성 점검과 오류 문구 정리", "- 화면 읽기 순서와 **버튼 이름**을 고쳤어요\n- 남은 문구는 표로 정리했어요"],
+  ["주간 보고 양식", "## 결과\n| 파일 | 상태 |\n|---|---|\n| 보고.md | 새로 만듦 |"],
+] as const;
 const REVIEWS = ["결제 오류 원인 정리", "검색 화면 개선", "로그인 화면 점검", "주간 보고 양식"];
 
 /** 홈 서버만 제독을 바꾼다. 다른 연결의 제독은 늘 일하는 중이어서, 바탕화면에 나오면 바로 드러난다. */
@@ -36,6 +43,7 @@ export function createHarnessTransport(): HarnessTransportController {
   let star: AdmiralStarState | null = "idle";
   let hat: WorldAdmiralHat = "admiral";
   let notices: HarnessNotices = "none";
+  let finished = 0;
 
   const snapshot = (connectionId: string) => {
     const state = connectionId === HARNESS_HOME_CONNECTION_ID ? star ?? "idle" : "working";
@@ -136,6 +144,18 @@ export function createHarnessTransport(): HarnessTransportController {
       notices = next;
       // 앱에서처럼 끊겼다 다시 붙으며 전체를 새로 읽는다.
       for (const { socket } of [...sockets]) socket.close(1006);
+    },
+    finishWork(status) {
+      const [objectiveTitle, summary] = FINISHED[finished++ % FINISHED.length]!;
+      const now = Date.now();
+      push(ADMIRAL_CHANNEL, {
+        op: "delegation",
+        delegation: {
+          id: `finished-${finished}`, taskId: "work", commodoreId: "bori", commodoreAlias: "보리", request: "", objectiveTitle, status,
+          needsAttention: status === "failed", summary, createdAt: now, updatedAt: now, completedAt: now,
+        },
+        star: { state: status === "failed" ? "attention" : star ?? "idle" },
+      });
     },
     closeStreams() {
       for (const { socket } of [...sockets]) socket.close(1006);

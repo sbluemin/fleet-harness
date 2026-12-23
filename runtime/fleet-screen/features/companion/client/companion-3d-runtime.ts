@@ -34,6 +34,7 @@ import type {
   CompanionChatOpenMode,
   CompanionChatRequest,
   CompanionNotice,
+  CompanionNoticeTarget,
   CompanionOverlayHostCallbacks,
   CompanionOverlayMarker,
   CompanionRendererInfoSnapshot,
@@ -144,6 +145,9 @@ export interface Companion3dRuntimeOptions {
   readonly exposeWindowPerf?: boolean | undefined;
 }
 
+/** 채팅에서 바로 보여 줄 것과 그 서버. */
+export type CompanionChatSubject = CompanionNoticeTarget & { readonly connectionId: string };
+
 export interface Companion3dRuntimeHandle {
   syncAdmiral(spec: CompanionAdmiralSpec | null): void;
   setWorkArea(area: CompanionWorkArea): void;
@@ -161,9 +165,11 @@ export interface Companion3dRuntimeHandle {
   setSelected(selected: boolean): void;
   /** 제독의 자리를 기준으로 채팅을 연다. */
   /** 메뉴는 여는 방식을, 배지와 목록은 소식을 고른다. */
-  openChat(open: CompanionChatOpenMode | CompanionNotice): CompanionChatRequest | null;
+  openChat(open: CompanionChatOpenMode | CompanionChatSubject): CompanionChatRequest | null;
   /** 소식이 있으면 호버하지 않아도 머리 위 자리를 알린다. */
   setNotices(notices: readonly CompanionNotice[]): void;
+  /** 끝난 일을 알리는 동안 호버하지 않아도 머리 위 자리를 알린다. */
+  setShowsFinished(shows: boolean): void;
   handlePointerDown(clientX: number, clientY: number, pointerId?: number): boolean;
   handlePointerMove(clientX: number, clientY: number, pointerId?: number): boolean;
   handlePointerUp(clientX: number, clientY: number, pointerId?: number): CompanionChatRequest | null;
@@ -611,6 +617,7 @@ export function createCompanion3dRuntime(
   let projectedHit: CompanionActorProjection | null = null;
   let lastMarkerKey = "";
   let notices: readonly CompanionNotice[] = [];
+  let showsFinished = false;
 
   let pointerPassthrough = true;
   let lastPointerPos: { readonly x: number; readonly y: number } | null = null;
@@ -707,7 +714,7 @@ export function createCompanion3dRuntime(
     // 채팅이 열려 있으면 창이 이름을 보여 주므로 바탕화면 이름표는 띄우지 않는다.
     const isHovered = pose !== null && pose.isHovered && !pose.dragging && !pose.isSelected && !interactionLocked;
     // 보고가 끝난 것은 배지로 알리지 않으므로 소식과 호버가 없어도 머리 위 자리를 알린다.
-    if (!pose || (!isHovered && notices.length === 0 && pose.spec.admiralStarState !== "complete")) {
+    if (!pose || (!isHovered && notices.length === 0 && !showsFinished && pose.spec.admiralStarState !== "complete")) {
       if (lastMarkerKey === "") return;
       lastMarkerKey = "";
       options.onOverlayMarkerChange(null);
@@ -754,7 +761,7 @@ export function createCompanion3dRuntime(
     return hit;
   };
 
-  const requestChat = (open?: CompanionChatOpenMode | CompanionNotice): CompanionChatRequest | null => {
+  const requestChat = (open?: CompanionChatOpenMode | CompanionChatSubject): CompanionChatRequest | null => {
     const pose = simulation.getPose();
     if (!pose) return null;
     if (simulation.setSelected(true)) {
@@ -1298,6 +1305,12 @@ export function createCompanion3dRuntime(
     setNotices(next) {
       if (disposed) return;
       notices = next;
+      emitOverlayMarker();
+    },
+
+    setShowsFinished(next) {
+      if (disposed || showsFinished === next) return;
+      showsFinished = next;
       emitOverlayMarker();
     },
 

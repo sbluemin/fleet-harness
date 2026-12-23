@@ -33,6 +33,7 @@ import { CaptionTipHost } from "../../workspace/client/components/caption-action
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
 import { ConversationDockHost, useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
+import { admiralSummaryLine } from "./admiral-summary-line.js";
 import { resolveMongleLook, useAvatarBook } from "../../workspace/client/avatar-events.js";
 import { ChatInlineHeaderItem, ChatInlineHeaderRow, type ChatInlineHeaderStateTone } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
@@ -223,10 +224,9 @@ function AdmiralDelegationEntry({
     ? ""
     : recovery
       ? ""
-      : formatAdmiralAttentionReason(liveDelegation?.attentionReason, language)
-        || formatAdmiralAttentionReason(liveDelegation?.summary, language)
-        || formatAdmiralAttentionReason(entry.summary, language)
-        || "";
+      : admiralSummaryLine(liveDelegation?.attentionReason, language)
+        || admiralSummaryLine(liveDelegation?.summary, language)
+        || admiralSummaryLine(entry.summary, language);
   const summaryText = rawSummary && rawSummary !== stateInfo.label ? rawSummary : "";
 
   const openTarget = () => {

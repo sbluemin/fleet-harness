@@ -87,6 +87,18 @@ export interface CompanionNotice extends CompanionNoticeTarget {
   readonly tone?: "error";
 }
 
+/** 홈 제독이 맡긴 일 하나가 끝났다. */
+export interface CompanionFinishedWork {
+  readonly connectionId: string;
+  /** 위임의 id. 채팅의 '작전' 패널에서 이 위임을 연다. */
+  readonly id: string;
+  readonly failed: boolean;
+  /** 끝난 시각. 표시를 누르면 가장 최근 것을 연다. */
+  readonly at: number;
+  readonly title: string;
+  readonly result: string;
+}
+
 /** 제독을 눌러 그 서버의 제독 채팅을 여는 요청. */
 export interface CompanionChatRequest {
   readonly connectionId: string;
