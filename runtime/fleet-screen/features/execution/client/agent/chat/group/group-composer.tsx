@@ -874,9 +874,13 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     card?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
   };
 
+  const chips = board ? board.suggestions : [];
+  const more = board ? board.more ?? [] : [];
+  const noActions = !!board?.actionsOnly && chips.length === 0 && more.length === 0;
+
   const submit = async () => {
     if (seated) { submitBoard(seated); return; }
-    if (board?.actionsOnly) { setNotice({ tone: "info", text: t("group.board.pick") }); return; }
+    if (board?.actionsOnly) { setNotice({ tone: "info", text: t(noActions ? "group.composer.unavailable" : "group.board.pick") }); return; }
     if (board?.compact && serializedBody.trim() === "/compact") {
       await pressCompact(true);
       return;
@@ -982,20 +986,18 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     if (!event.repeat) void submit();
   };
 
-  const placeholder = !actions ? t("group.composer.unavailable")
+  const placeholder = !actions || noActions ? t("group.composer.unavailable")
     : cliBlocked ? cliT("commodore.cli.gate.placeholder")
       : seated?.context ? local(seated.context.placeholder)
-      : board?.actionsOnly ? t("group.board.placeholder")
+      : board?.actionsOnly ? (board.placeholder ? local(board.placeholder) : t("group.board.placeholder"))
         : composerQuotePlaceholder(quotes.length, ct) ?? (target ? t("group.composer.placeholderTo", { name: targetName(target) })
           : commanderOnly || members.length === 0 ? t("group.composer.placeholderTo", { name: commander?.name ?? t("group.commander") })
             : t("group.composer.placeholder"));
-  const chips = board ? board.suggestions : [];
   const note = board?.note ?? null;
   const showHint = !!board?.hint && chips.length > 0;
   const suggest = note !== null || chips.length > 0 || showHint;
   const chipClass = (action: GroupBoardAction) => `group-composer-action${action.emphasis === "primary" ? " is-primary" : action.emphasis === "review" ? " is-review" : ""}${armed === action.id ? " is-armed" : ""}`;
   const panel = board?.renderPanel ? board.renderPanel({ language: language === "ko" ? "ko" : "en", settle: settlePanel }) : null;
-  const more = board ? board.more ?? [] : [];
 
   return (
     <div ref={wrapRef} className="group-composer-wrap" style={accent}>
@@ -1162,7 +1164,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
             <span>{local(seated.label)}</span>
             <button type="button" className="group-composer-chip-x" aria-label={t("group.board.release", { label: local(seated.label) })} onClick={() => { draft.update({ mode: null }); editorRef.current?.focus(); }}>×</button>
           </span>
-        ) : board?.actionsOnly ? (
+        ) : board?.actionsOnly && !noActions ? (
           <MentionChip label={commander?.name ?? t("group.commander")} />
         ) : null}
         <span className="group-composer-input-wrap">
