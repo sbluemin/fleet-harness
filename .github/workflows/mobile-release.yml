@@ -21,8 +21,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MOBILE_VERSION: '0.45.0'
-  BUILD_NUMBER: '59'
+  MOBILE_VERSION: '0.46.0'
+  BUILD_NUMBER: '60'
   TARGET: ${{ inputs.target }}
 
 jobs:
