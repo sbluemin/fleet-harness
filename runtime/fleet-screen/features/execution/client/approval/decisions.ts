@@ -50,11 +50,11 @@ function subscribe(listener: () => void): () => void {
 function sourceOf(item: PersonDecision): object {
   switch (item.kind) {
     case "ask": return item.ask;
-    case "admiral-ask": return item.item.ask;
+    case "admiral-ask": return item.item.delegation;
     case "launch": return item.approval;
     case "wave": return item.task;
     case "taskforce": return item.room;
-    default: return item.hold;
+    default: return item.objective;
   }
 }
 
