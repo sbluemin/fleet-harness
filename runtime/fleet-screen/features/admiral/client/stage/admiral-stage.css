@@ -264,6 +264,21 @@
   line-height: 1.2;
 }
 
+/* 한 진만 놓을 때는 진마다 명판 모양이 같도록 얼굴을 명판 안 왼쪽에 두고, 글은 목표만 남긴다. */
+.admiral-stage-root.is-split-fleet .admiral-stage-ship-plate {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.admiral-stage-root.is-split-fleet .admiral-stage-ship-port {
+  top: 50%;
+  margin-left: 0;
+}
+
+.admiral-stage-root.is-split-fleet .admiral-stage-ship-words span {
+  display: none;
+}
+
 /* 바뀔 자리 고스트 라벨 */
 .admiral-stage-ghosts {
   position: absolute;
@@ -321,6 +336,55 @@
   color: var(--admiral-stage-berth-num);
   font-size: var(--t-base);
   font-weight: var(--weight-bold);
+}
+
+/* 한 진씩 볼 때는 진 표지가 진을 고르는 탭이 된다. */
+.admiral-stage-waves {
+  position: absolute;
+  z-index: 51;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: safe center;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 0 8px 3px;
+  scrollbar-width: none;
+}
+
+/* '외 N척'이 고른 진 바로 옆에 오도록 탭과 한 줄에서 차례를 정한다. */
+.admiral-stage-waves > [role="tablist"] {
+  display: contents;
+}
+
+.admiral-stage-wave-tab {
+  flex: none;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: var(--admiral-stage-berth-bg);
+  color: var(--admiral-stage-berth-ink);
+  font-size: var(--t-md);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.admiral-stage-wave-tab strong {
+  margin-right: 6px;
+  font-weight: var(--weight-bold);
+}
+
+.admiral-stage-wave-tab[aria-selected="true"] {
+  border-bottom-color: var(--admiral-stage-berth-num);
+}
+
+.admiral-stage-wave-tab[aria-selected="true"] strong {
+  color: var(--admiral-stage-berth-num);
+}
+
+.admiral-stage-wave-tab:focus-visible {
+  box-shadow: var(--admiral-stage-focus);
 }
 
 .admiral-stage-post {
@@ -1286,8 +1350,8 @@
   pointer-events: none;
 }
 
-.admiral-stage-root[data-phase="entering"] :is(.admiral-stage-helm, .admiral-stage-talk, .admiral-stage-ghosts, .admiral-stage-ship, .admiral-stage-mate, .admiral-stage-berth),
-.admiral-stage-root[data-phase="launching"] :is(.admiral-stage-helm, .admiral-stage-talk, .admiral-stage-ghosts) {
+.admiral-stage-root[data-phase="entering"] :is(.admiral-stage-helm, .admiral-stage-talk, .admiral-stage-ghosts, .admiral-stage-ship, .admiral-stage-mate, .admiral-stage-berth, .admiral-stage-waves),
+.admiral-stage-root[data-phase="launching"] :is(.admiral-stage-helm, .admiral-stage-talk, .admiral-stage-ghosts, .admiral-stage-waves) {
   opacity: 0;
   pointer-events: none;
 }

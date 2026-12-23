@@ -34,6 +34,23 @@ export interface FleetLayout {
   readonly nearWidth: number;
   readonly plateWidth: number;
   readonly compact: boolean;
+  /** 좁은 화면에 다 들어가지 않아 한 진만 놓았을 때, 놓은 진과 고를 수 있는 진. */
+  readonly split: FleetSplit | null;
+}
+
+export interface FleetSplit {
+  readonly wave: number;
+  readonly waves: readonly { readonly wave: number; readonly ships: readonly AdmiralPlanShip[] }[];
+  /** 이 진에서 자리가 모자라 놓지 못한 배의 수. */
+  readonly rest: number;
+  /** 놓지 못한 배로 넘길 때 다음에 보일 첫 배. */
+  readonly nextShipId: string | null;
+}
+
+/** 나눠 볼 때 놓을 자리. 배가 남아 있으면 그 배가 있는 진을, 없으면 `wave` 를 놓는다. */
+export interface FleetView {
+  readonly shipId?: string;
+  readonly wave: number;
 }
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
@@ -42,6 +59,10 @@ const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 export const PLATE_DROP = 9;
 /** 부두 등불 머리(9px)와 그 위 여백. 명판 아랫변은 이 위에서 끝난다. */
 const QUAY_CLEARANCE = 14;
+/** 좁은 화면에서 명판이 이보다 좁아지면 목표 글을 읽을 수 없어 한 진씩 나눈다. */
+const SPLIT_BELOW_PLATE = 112;
+/** 나눠 볼 때 명판 하나에 주는 최소 폭. 두 줄 목표와 돌파안 표시가 함께 들어간다. */
+const SPLIT_PLATE = 132;
 
 /** 제목 두 줄까지 담은 명판의 높이. `textScale` 은 사용자의 UI 글자 크기 배율이다. 좁은 화면의 명판에는 사령관 줄이 없다. */
 function maxPlateHeight(compact: boolean, narrow: boolean, textScale: number): number {
@@ -70,24 +91,89 @@ export function computeFleetLayout(
   textScale = 1,
   /** 화면에서 잰 가장 높은 명판. 아직 재지 못했으면 제목 두 줄 높이로 본다. */
   measuredPlateHeight?: number,
+  view?: FleetView | null,
+  /** 다른 편성과 같은 방식으로 놓아야 할 때(미리보기) 나눌지 여부를 정해 준다. */
+  forceSplit?: boolean,
 ): FleetLayout {
+  let whole = arrangeFleet(ships, g, textScale, measuredPlateHeight);
+  let crowded = g.narrow && ships.length > 1 && (!whole.fits || whole.plateWidth < SPLIT_BELOW_PLATE * textScale);
+  if (crowded) {
+    // 줄을 늘려 읽을 만한 폭이 나오면 나누지 않는다.
+    const wider = arrangeFleet(ships, g, textScale, measuredPlateHeight, SPLIT_BELOW_PLATE * textScale);
+    if (wider.fits) [whole, crowded] = [wider, false];
+  }
+  if (!(forceSplit ?? crowded) || ships.length === 0) return whole;
+
+  const waves = waveNumbersOf(ships).map((wave) => ({ wave, ships: ships.filter((s) => Math.max(1, s.wave) === wave) }));
+  const current = waves.find((w) => w.ships.some((s) => s.id === view?.shipId))
+    ?? waves[clamp((view?.wave ?? 1) - 1, 0, waves.length - 1)]!;
+  const minPlate = SPLIT_PLATE * textScale;
+  const rows = [4, 3, 2].find((n) => rowsFit(n, true, g, textScale)) ?? 1;
+  const perPage = rows * Math.max(1, Math.floor((g.width - NARROW_PAD * 2) / (minPlate + NARROW_PLATE_GAP)));
+  const at = Math.max(0, current.ships.findIndex((s) => s.id === view?.shipId));
+  const start = Math.floor(at / perPage) * perPage;
+  const page = current.ships.slice(start, start + perPage);
+  const rest = current.ships.length - page.length;
+  return {
+    ...arrangeFleet(page, g, textScale, measuredPlateHeight, minPlate, true),
+    split: {
+      wave: current.wave,
+      waves,
+      rest,
+      nextShipId: rest > 0 ? (current.ships[start + perPage] ?? current.ships[0]!).id : null,
+    },
+  };
+}
+
+/**
+ * 편성이 바뀐 배. 바뀐 자리가 화면에 없을 때 그 진으로 넘기는 데 쓴다.
+ * 빈 진이 사라져 번호만 당겨진 배는 바뀐 것으로 보지 않는다.
+ */
+export function changedShips(prev: readonly AdmiralPlanShip[], next: readonly AdmiralPlanShip[]): readonly FleetView[] {
+  const before = new Map(prev.map((s) => [s.id, s]));
+  const after = new Map(next.map((s) => [s.id, s]));
+  const kept = next.filter((s) => before.has(s.id));
+  const text = (s: AdmiralPlanShip) => JSON.stringify([s.goal, s.items, s.why, s.fallback, s.commodoreId, s.taskforceId]);
+  const moved = (s: AdmiralPlanShip) => {
+    const was = before.get(s.id)!.wave;
+    return was !== s.wave && kept.some((x) => (before.get(x.id)!.wave === was) !== (x.wave === s.wave));
+  };
+  return [
+    ...next.filter((s) => !before.has(s.id) || text(before.get(s.id)!) !== text(s) || moved(s)),
+    ...prev.filter((s) => !after.has(s.id)),
+  ].map((s) => ({ shipId: s.id, wave: s.wave }));
+}
+
+const NARROW_PAD = 4;
+const NARROW_PLATE_GAP = 6;
+// 좁은 화면의 명판은 사령관 창이 윗변 밖으로 14px 솟는다. 콤팩트 명판에서는 그 자리가 앞 명판의 빈 왼쪽 여백이라 조금 겹쳐도 글자를 가리지 않는다.
+const rowGapOf = (compact: boolean, narrow: boolean) => (narrow ? (compact ? 8 : 20) : 6);
+const rowsFit = (rows: number, compact: boolean, g: StageGeometry, textScale: number) =>
+  rows * maxPlateHeight(compact, g.narrow, textScale) + (rows - 1) * rowGapOf(compact, g.narrow)
+    <= g.qy - QUAY_CLEARANCE - PLATE_DROP - (g.hz + 4);
+const waveNumbersOf = (ships: readonly AdmiralPlanShip[]) =>
+  [...new Set(ships.map((s) => Math.max(1, s.wave)))].sort((a, b) => a - b);
+
+function arrangeFleet(
+  ships: readonly AdmiralPlanShip[],
+  g: StageGeometry,
+  textScale: number,
+  measuredPlateHeight: number | undefined,
+  minPlateWidth = g.narrow ? 88 : 112,
+  /** 나눠 볼 때는 진을 오가도 명판 모양이 바뀌지 않게 늘 콤팩트로 놓는다. */
+  alwaysCompact = false,
+): FleetLayout & { readonly fits: boolean } {
   const spots = new Map<string, ShipSpot>();
   const berths = new Map<number, number[]>();
   if (ships.length === 0) {
-    return { spots, berths, nearWidth: 420, plateWidth: 220, compact: false };
+    return { spots, berths, nearWidth: 420, plateWidth: 220, compact: false, split: null, fits: true };
   }
 
   // 진별 그룹화(1부터 순서대로)
-  const waveNumbers = [...new Set(ships.map((s) => Math.max(1, s.wave)))].sort((a, b) => a - b);
-  const pad = g.narrow ? 4 : Math.min(28, g.width * 0.024);
-  const minPlateGap = g.narrow ? 6 : 14;
-  const minPlateWidth = g.narrow ? 88 : 112;
-  // 좁은 화면의 명판은 사령관 창이 윗변 밖으로 14px 솟는다. 콤팩트 명판에서는 그 자리가 앞 명판의 빈 왼쪽 여백이라 조금 겹쳐도 글자를 가리지 않는다.
-  const rowGapOf = (compact: boolean) => (g.narrow ? (compact ? 8 : 20) : 6);
+  const waveNumbers = waveNumbersOf(ships);
+  const pad = g.narrow ? NARROW_PAD : Math.min(28, g.width * 0.024);
+  const minPlateGap = g.narrow ? NARROW_PLATE_GAP : 14;
   const minRowY = g.hz + 4;
-  const rowsFit = (rows: number, compact: boolean) =>
-    rows * maxPlateHeight(compact, g.narrow, textScale) + (rows - 1) * rowGapOf(compact)
-      <= g.qy - QUAY_CLEARANCE - PLATE_DROP - minRowY;
 
   const arrange = (perCol: number) => {
     const cols: { wave: number; list: AdmiralPlanShip[] }[] = [];
@@ -100,17 +186,17 @@ export function computeFleetLayout(
     const rows = Math.max(...cols.map((col) => col.list.length));
     const step = (g.width - pad * 2) / cols.length;
     const plateWidth = clamp(Math.floor(step - minPlateGap), minPlateWidth, 236);
-    const compact = ships.length > 8 || plateWidth < 168 || !rowsFit(rows, false);
-    const fits = step >= minPlateWidth + minPlateGap && rowsFit(rows, compact);
+    const compact = alwaysCompact || ships.length > 8 || plateWidth < 168 || !rowsFit(rows, false, g, textScale);
+    const fits = step >= minPlateWidth + minPlateGap && rowsFit(rows, compact, g, textScale);
     return { perCol, cols, step, plateWidth, compact, fits };
   };
   // 기본 줄 수로 명판이 서로 겹칠 때만, 폭이 모자라면 줄을 늘리고 높이가 모자라면 줄을 줄인다.
   const basePerCol = ships.length > 12 ? 4 : ships.length > 6 ? 3 : 2;
   const base = arrange(basePerCol);
-  const { perCol, cols, step, plateWidth, compact } = base.fits
+  const { perCol, cols, step, plateWidth, compact, fits } = base.fits
     ? base
     : [3, 4, 2, 1].filter((n) => n !== basePerCol).map(arrange).find((a) => a.fits) ?? base;
-  const rowGap = rowGapOf(compact);
+  const rowGap = rowGapOf(compact, g.narrow);
   const plateHeight = measuredPlateHeight ?? maxPlateHeight(compact, g.narrow, textScale);
 
   const densityScale = perCol > 2 ? (perCol === 4 ? 0.72 : 0.84) : 1;
@@ -169,7 +255,7 @@ export function computeFleetLayout(
     }
   });
 
-  return { spots, berths, nearWidth, plateWidth, compact };
+  return { spots, berths, nearWidth, plateWidth, compact, split: null, fits };
 }
 
 /** 출항 대형: 앞선 진·배일수록 크고 가깝다. 7척 이후는 수평선 쪽 원경 대열로 이어진다. */
