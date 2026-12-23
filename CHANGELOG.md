@@ -5,6 +5,35 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.367.0] - 2026-12-23
+
+### fleet-console
+
+#### Fixed
+- Text and images you haven't sent to Admiral stay with their server when you switch servers, and a message on its way is never left behind to be sent twice.
+- Planning options no longer show a scrollbar when they all fit.
+- Claude sessions now follow the commit and pull request attribution you set in your own Claude Code settings, including when you turned it off.
+
+### fleet-desktop
+
+#### Changed
+- Plan an operation with Admiral, reshape it and launch it inside the Desktop Companion chat, without switching to the Console window.
+- The chat window grows while you plan and returns to its size and place afterwards. It stays open when you click elsewhere or press Escape, and lets other apps come in front.
+- Desktop Companion now shows only Admiral on your desktop. Commodores, desktop roundtables, and the actions that gathered or moved them are gone.
+- Commodores, Objectives, and TaskForces you open from the Companion chat now open in Fleet Console. Text you haven't sent is still there when you come back to the Companion.
+- Turning on Desktop Companion also turns on Admiral. If you already use Desktop Companion, Admiral turns on once after this update. If you turn Admiral off later, Desktop Companion turns off too.
+- Set Admiral's size on your desktop from the right-click menu or the tray. Automatic sizing stays the default.
+- Admiral walks around the middle of the screen instead of across it. For new Companion users, Admiral also stays out of full-screen apps by default.
+- A small label above Admiral says when a report is ready, until you open the chat.
+- Badges above Admiral now show approvals, questions, and reviews waiting for you, including work you gave Commodores directly and work on other connected servers. Hover to see the two most urgent items.
+- Select a badge or an item to open it in the Companion chat and approve, answer, or finish the review there.
+- When more than one server is connected, switch between their Admirals inside the Companion chat. Each server keeps the text you haven't sent.
+
+#### Fixed
+- On macOS, the Dock icon no longer disappears after you open the Companion chat.
+- You can type right away when you open the Companion chat from Admiral or with the shortcut.
+- On macOS, Hide in full screen now hides Admiral on the display showing a full-screen app and leaves other displays alone.
+
 ## [1.366.0] - 2026-12-22
 
 ### fleet-console
