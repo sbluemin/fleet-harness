@@ -464,7 +464,7 @@ export interface WorldRuntimeHandle {
   triggerCommandReaction(
     actorId: string,
     kind: ActorCommandReactionKind,
-    options?: { readonly enabled?: boolean; readonly calmRhythm?: boolean },
+    options?: { readonly enabled?: boolean },
   ): boolean;
   approachActor(actorId: string, options?: { readonly animate?: boolean | undefined }): boolean;
   teleport(x: number, z: number, options?: LandingTargetOptions): boolean;

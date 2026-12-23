@@ -450,15 +450,3 @@ export function resolveEffectiveCommodoreHat(
   }
   return weatherMode === "snow" ? "santa" : null;
 }
-
-/**
- * 사령관이 머리 위 모자(착용 가능한 선물 모자 또는 눈 날씨 산타모자)를 쓰고 있는지 판정한다.
- * 데스크톱 컴패니언 `?`/`!` 배지 여백(`hasHat`) 등 머리 위 여백 계산의 단일 기준이다.
- */
-export function hasCommodoreHatClearance(
-  giftHat: WorldAdmiralHat | null | undefined,
-  weatherMode: WorldWeatherMode | null | undefined,
-): boolean {
-  const effective = resolveEffectiveCommodoreHat(giftHat, weatherMode);
-  return effective !== null && effective !== "none";
-}

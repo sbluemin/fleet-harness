@@ -12,7 +12,6 @@ import {
   THE_WORLD_CHANNEL,
   THE_WORLD_STATE_PATH,
   resolveEffectiveCommodoreHat,
-  hasCommodoreHatClearance,
   type TheWorldStateResponse,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { COMMODORE_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -431,9 +430,5 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     expect(resolveEffectiveCommodoreHat(null, "snow")).toBe("santa");
     expect(resolveEffectiveCommodoreHat(null, "clear")).toBeNull();
     expect(resolveEffectiveCommodoreHat("none", "snow")).toBe("none");
-    expect(hasCommodoreHatClearance(null, "snow")).toBe(true);
-    expect(hasCommodoreHatClearance("crown", "clear")).toBe(true);
-    expect(hasCommodoreHatClearance(null, "clear")).toBe(false);
-    expect(hasCommodoreHatClearance("none", "snow")).toBe(false);
   });
 });

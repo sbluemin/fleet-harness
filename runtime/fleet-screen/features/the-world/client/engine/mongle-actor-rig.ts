@@ -1923,8 +1923,6 @@ export interface MongleActorRig {
   setHat(hat: WorldAdmiralHat | null): void;
   /** 우천 시 초록 연잎 우산 전개 강도(`0..1`)를 실시간 설정한다. */
   setRainUmbrella(v: number): void;
-  /** 눈 날씨 아바타 하얀 입김·은은한 서리 반짝임 강도(`0..1`)를 실시간 설정한다. */
-  setSnowWeather(v: number): void;
   /** 야간 별빛 제독 자체 발광 황금 림 오라 강도(`0..1`)를 실시간 설정한다. */
   setNightGlow(v: number): void;
   updatePose(options: {
@@ -3193,9 +3191,6 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
     },
     setRainUmbrella(v) {
       mat.uniforms["uRainUmbrella"]!.value = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
-    },
-    setSnowWeather(v) {
-      mat.uniforms["uSnowWeather"]!.value = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
     },
     setNightGlow(v) {
       mat.uniforms["uNightGlow"]!.value = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));

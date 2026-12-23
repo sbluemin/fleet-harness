@@ -336,7 +336,7 @@ export interface ChoreographyDirector {
   triggerCommandReaction(
     actorId: string,
     kind: ActorCommandReactionKind,
-    options?: { readonly enabled?: boolean; readonly calmRhythm?: boolean },
+    options?: { readonly enabled?: boolean },
   ): boolean;
   handleCommand(cmd: WorldChoreographyCommand): boolean;
   spawnBurst(x: number, y: number, z: number, colorHex: number, count?: number): void;
@@ -3330,7 +3330,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         kind,
         enabled: options?.enabled,
         needsAttention: m.spec.needsAttention,
-        calmRhythm: options?.calmRhythm,
       });
       if (!preset) return false;
       triggerActorEmote(actorId, preset.kind, preset.durationSec);
