@@ -124,7 +124,7 @@ function provenanceOf(objective: Objective, now: number, aliasOverride?: string 
   const alias = aliasOverride === undefined ? commodoreAliasOf(objective.commodoreId) : aliasOverride;
   const added = objective.addedBy;
   if (added && !objective.origin) {
-    if (!("kind" in added)) out.push({ text: (locale) => { const t = getT(locale); return t("objectives.prov.addedBy", { who: added.title ?? t("objectives.actor.agent") }); } });
+    if (!("kind" in added)) out.push({ objectiveId: added.objectiveId, text: (locale) => { const t = getT(locale); return t("objectives.prov.addedBy", { who: added.title ?? t("objectives.actor.agent") }); } });
     else out.push({ text: (locale) => { const t = getT(locale); return alias ? t("objectives.prov.addedBy", { who: alias }) : t("objectives.prov.addedByCommodore"); }, tone: "accent" });
   }
   const last = latestAct(objective);
@@ -187,7 +187,7 @@ export function objectiveSidebarRow(objective: Objective, order: number, fold: r
     ...(objective.missions.length ? { progress: { done: doneMissions, total: objective.missions.length } } : {}),
     createdAt: objective.createdAt,
     activityAt: objective.boardUpdatedAt ?? objective.createdAt,
-    ...(originTitle !== undefined ? { followup: { originTitle } } : {}),
+    ...(originTitle !== undefined ? { followup: { originTitle, objectiveId: objective.origin?.objectiveId } } : {}),
     ...(provenance.length ? { provenance } : {}),
     ...rowNotes(objective, board, stalled),
     ...(selected ? { selected: true } : {}),
@@ -304,7 +304,7 @@ function clusterOf(objective: Objective, activity: Map<string, string>, order: n
   const structured = (objective.missions.length > 0 || liveMembers.length > 0) && activity.has(commander) && started;
   if (!structured) {
     // 완료한 목표도 줄이 있다 — 보관하기 전까지 줄에서 대화(지휘관과의 메시지·범위 넓히기)를 다시 연다. 보관된 완료 목표는 아래 doneStandInCluster 가 맡는다.
-    return row ? { id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, title: objective.title, ...(activity.has(commander) ? { root: commander } : { avatarObjectiveId: commander }), members: [], conversation, open: openDetail, row } : null;
+    return row ? { id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, executionMode: objective.executionMode, title: objective.title, ...(activity.has(commander) ? { root: commander } : { avatarObjectiveId: commander }), members: [], conversation, open: openDetail, row } : null;
   }
   // 구성원 Objective → 대표 임무. 끝나지 않은 첫 임무가 이기고, 모두 끝났으면 마지막 임무.
   const representative = new Map<string, string>();
@@ -365,12 +365,12 @@ function clusterOf(objective: Objective, activity: Map<string, string>, order: n
     if (missionId) openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId, section: "missions", missionId });
     else openObjectiveFromCluster(objective.theaterId, objective.id);
   };
-  return { id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, title: objective.title, root: commander, members, conversation, open, ...(row ? { row } : {}) };
+  return { id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, executionMode: objective.executionMode, title: objective.title, root: commander, members, conversation, open, ...(row ? { row } : {}) };
 }
 
 const rowSignature = (row: ObjectiveClusterRow | undefined) => (row ? [row.order, row.fold, row.glyph ?? "", row.today === true, row.due ?? null, row.personTurnAt ?? 0, row.personItems ?? 0, row.personNote ? resolveText(row.personNote) : "", row.commodore === true, row.progress ?? null, row.followup ?? null, row.notes?.map((note) => note.kind ?? "") ?? [], row.selected === true,
   // 출처 글은 영어로 풀어 비교한다 — 손·행위·경과 칸이 바뀌면 글이 바뀐다(로케일 전환은 호스트가 다시 그린다).
-  row.provenance?.map((part) => [resolveText(part.text), part.tone ?? ""]) ?? [], row.mark ? [row.mark.square, row.mark.emphasized === true, resolveText(row.mark.label), row.mark.toggle?.pressed ?? null, row.mark.toggle ? resolveText(row.mark.toggle.label) : ""] : null] : null);
+  row.provenance?.map((part) => [part.objectiveId, resolveText(part.text), part.tone ?? ""]) ?? [], row.mark ? [row.mark.square, row.mark.emphasized === true, resolveText(row.mark.label), row.mark.toggle?.pressed ?? null, row.mark.toggle ? resolveText(row.mark.toggle.label) : ""] : null] : null);
 const resolveText = (text: LocalizedText): string => (typeof text === "string" ? text : text("en"));
 // 보드 동작의 글도 함수다 — 칩·안내·자리표시를 영어로 풀어 비교한다(상태 사다리가 바뀌면 글이나 칩이 바뀐다).
 const boardSignature = (board: GroupBoardActions | undefined) => (board ? [
@@ -384,7 +384,7 @@ function signatureOf(cluster: ObjectiveCluster): string {
   const cached = signatures.get(cluster);
   if (cached !== undefined) return cached;
   const signature = JSON.stringify([
-    cluster.id, cluster.commodoreId ?? null, cluster.root ?? null, cluster.title, cluster.conversation ?? null,
+    cluster.id, cluster.commodoreId ?? null, cluster.root ?? null, cluster.executionMode, cluster.title, cluster.conversation ?? null,
     boardSignature(cluster.conversation?.actions?.board), rowSignature(cluster.row),
     cluster.members.map((member) => [
       member.objectiveId, member.pending ?? false, member.name ?? "", member.tone ?? "", member.order ?? -1,
@@ -416,7 +416,7 @@ let cachedInputs: readonly unknown[] = [];
  */
 function doneStandInCluster(objective: Objective): ObjectiveCluster {
   const conversation = objectiveConversation(objective, (index) => MEMBER_TONE_KEYS[index % MEMBER_TONE_KEYS.length]!, (at) => { openCommodoreConversation(objective.commodoreId, { revealAt: at, readOnly: true, objectiveId: objective.id }); }, objectiveConversationActions(objective));
-  return { id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, title: objective.title, avatarObjectiveId: objective.id, members: [], conversation };
+  return { id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, executionMode: objective.executionMode, title: objective.title, avatarObjectiveId: objective.id, members: [], conversation };
 }
 
 export const objectivesClusterSource: ObjectiveClusterSource = {

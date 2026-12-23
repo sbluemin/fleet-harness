@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ConsoleClientCapabilities } from "../../../core/client/src/integration/client-capabilities.js";
 import type { OpenFileRequest, OpenResult } from "./navigation.js";
 import type { ConversationToolScope, PaneTarget } from "./pane.js";
@@ -55,6 +56,7 @@ export interface RailSearchRequest {
 }
 
 export interface RailSearchResult {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly id: string;
   readonly title: string;
   readonly subtitle?: string;

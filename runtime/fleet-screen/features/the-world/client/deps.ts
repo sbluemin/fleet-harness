@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ReactNode } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
@@ -310,6 +311,7 @@ export interface TheWorldBridgeDeps {
     readonly onClose: () => void;
   }) => ReactNode;
   /** 인월드 목표 드로어 상단·콘솔 열기 접근 이름에 표시할 목표 제목 구독. */
+  readonly useObjectiveSummary?: (objectiveId: string | null) => { readonly title: string; readonly executionMode?: ExecutionMode | undefined; } | null;
   readonly useObjectiveTitle?: ((objectiveId: string | null) => string | null) | undefined;
   /** 목표 id만으로 소유 사령관 id를 동기 해소한다(보관·완료 목표 포함). */
   readonly resolveObjectiveCommodoreId?: ((objectiveId: string) => string | null) | undefined;

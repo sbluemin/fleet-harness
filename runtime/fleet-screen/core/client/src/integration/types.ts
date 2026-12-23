@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ConsoleUpdatePolicy, ConsoleUpdateStatus } from "@fleet-console/protocol/features/updates/shared/contract";
 export type { ConsoleUpdateProgressResponse as ConsoleUpdateProgress } from "@fleet-console/protocol/features/updates/shared/contract";
 import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
@@ -77,6 +78,7 @@ export interface ObjectiveGeometry {
 }
 
 export interface ObjectiveRecord {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly commodoreId: string;
   readonly [key: string]: unknown;
   readonly sessions?: readonly { readonly id: string; readonly [key: string]: unknown; readonly ts: { readonly createdAt: number; readonly updatedAt: number } }[];

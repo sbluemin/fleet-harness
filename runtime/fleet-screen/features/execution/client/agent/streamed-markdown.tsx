@@ -1,3 +1,6 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
+import { createRoot } from "react-dom/client";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { useOpenUIEntityAvatarRenderer, useOpenUIOpenPort } from "./openui-boundary.js";
 import { bindChatLinkTooltip } from "./chat-link-tooltip.js";
 import { useMarkdownLinkResolver } from "./markdown-link-boundary.js";
@@ -168,6 +171,7 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
 }) {
   const inheritedResolveLink = useMarkdownLinkResolver();
   const openPort = useOpenUIOpenPort();
+  const server = useOptionalActiveServerStore();
   const renderEntityAvatar = useOpenUIEntityAvatarRenderer();
   const internalPort = /(?:objective|commodore):/i.test(text) ? openPort : null;
   const resolveLink = React.useMemo<RenderMarkdownOptions["resolveLink"]>(() => {
@@ -258,16 +262,37 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
   const manageDom = streaming || preserve || streamedDom.current;
   React.useLayoutEffect(() => {
     const target = root.current;
-    if (!manageDom || !target) return;
-    if (streaming) streamedDom.current = true;
-    if (preserve) preserved.current = true;
-    // renderMarkdown의 sanitize와 기존 후처리를 통과한 출력만 파싱한다. 새로운 HTML 입력 경로는 없다.
-    const template = target.ownerDocument.createElement("template");
-    template.innerHTML = html;
-    // 확정도 같은 맞춤이다. 정제 결과가 권위이고, 같은 원문으로 이미 그린 다이어그램만 그 자리에 남긴다.
-    // 스트리밍 중의 오류 블록은 델타마다 되돌리지 않고, 확정 때는 최종 원문으로 한 번 다시 그린다.
-    reconcileStreamedChildren(target, template.content, streaming);
-  }, [manageDom, preserve, streaming, html]);
+    if (!target) return;
+    if (manageDom) {
+      if (streaming) streamedDom.current = true;
+      if (preserve) preserved.current = true;
+      // renderMarkdown의 sanitize와 기존 후처리를 통과한 출력만 파싱한다. 새로운 HTML 입력 경로는 없다.
+      const template = target.ownerDocument.createElement("template");
+      template.innerHTML = html;
+      // 확정도 같은 맞춤이다. 정제 결과가 권위이고, 같은 원문으로 이미 그린 다이어그램만 그 자리에 남긴다.
+      // 스트리밍 중의 오류 블록은 델타마다 되돌리지 않고, 확정 때는 최종 원문으로 한 번 다시 그린다.
+      reconcileStreamedChildren(target, template.content, streaming);
+    }
+    // 확정 순간 HTML이 그대로여도 위 맞춤은 링크 슬롯을 걷는다. 맞춘 직후 같은 효과에서 다시 꽂는다.
+    if (!internalPort || !html.includes('data-md-link-kind="objective"')) return;
+    const cleanup: (() => void)[] = [];
+    for (const anchor of target.querySelectorAll<HTMLAnchorElement>('a[data-md-link-kind="objective"]')) {
+      let id: unknown;
+      try { id = JSON.parse(anchor.dataset.mdLinkData ?? "{}").objectiveId; } catch { continue; }
+      if (typeof id !== "string" || !OBJECTIVE_MARKDOWN_HREF.test(`objective:${id}`)) continue;
+      const slot = anchor.ownerDocument.createElement("span");
+      const icon = anchor.querySelector(":scope > .md-site-lead > .md-site-icon");
+      if (icon) icon.after(slot);
+      else anchor.prepend(slot);
+      const view = createRoot(slot);
+      view.render(<SwarmGlyph referenceId={id} server={server} language={language} />);
+      cleanup.push(() => {
+        slot.remove();
+        queueMicrotask(() => view.unmount());
+      });
+    }
+    return () => { for (const release of cleanup) release(); };
+  }, [html, internalPort, manageDom, preserve, streaming, server, language]);
   React.useEffect(() => {
     const target = root.current;
     if (!target) return;
@@ -309,8 +334,13 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
   React.useEffect(() => {
     const target = root.current;
     if (!target || !openui) return;
-    installOpenUIHydrator(target, openUIHydratorLabels(language), hasReply ? replyPort : null, openPort, hasDraft ? draftPort : null, renderEntityAvatar);
-  }, [openui, language, hasReply, replyPort, openPort, hasDraft, draftPort, renderEntityAvatar]);
+    installOpenUIHydrator(target, {
+      ...openUIHydratorLabels(language),
+      // OpenUI 카드는 독립 React 루트에서 그리므로 서버와 언어를 함께 넘긴다.
+      renderEntityPrefix: entity => entity.kind === "objective"
+        ? <SwarmGlyph referenceId={entity.id} server={server} language={language} /> : null,
+    }, hasReply ? replyPort : null, openPort, hasDraft ? draftPort : null, renderEntityAvatar);
+  }, [openui, language, hasReply, replyPort, openPort, hasDraft, draftPort, renderEntityAvatar, server]);
   React.useEffect(() => {
     const target = root.current;
     if (!target || !openui) return;

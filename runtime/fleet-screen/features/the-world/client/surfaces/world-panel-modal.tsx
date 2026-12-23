@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   memo,
@@ -508,7 +509,9 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const activeObjectiveId = isAdmiralMode
     ? null
     : (inspectedObjectiveId ?? (!isCommodore ? (actor.rootObjectiveId ?? actor.objectiveId ?? null) : null));
-  const liveObjectiveTitle = deps.useObjectiveTitle?.(activeObjectiveId) ?? null;
+  const summary = deps.useObjectiveSummary?.(activeObjectiveId);
+  const fallbackTitle = deps.useObjectiveTitle?.(activeObjectiveId);
+  const liveObjectiveTitle = summary?.title ?? fallbackTitle;
   const activeObjectiveTitle = activeObjectiveId
     ? (liveObjectiveTitle ?? (!isAdmiralMode && !isCommodore ? (actor.objectiveTitle ?? null) : null))
     : null;
@@ -1279,7 +1282,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               data-testid="world-drawer-objective-title"
               title={activeObjectiveTitle}
             >
-              {activeObjectiveTitle}
+              <SwarmGlyph mode={summary ? summary.executionMode : actor?.executionMode} />{activeObjectiveTitle}
             </span>
           ) : null}
         </div>

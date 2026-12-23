@@ -1110,6 +1110,7 @@ export function buildWorldSnapshot(
       ownerCommodoreName: ownerVillage?.label,
       objectiveId: cluster.root,
       rootObjectiveId: cluster.root,
+      executionMode: cluster.executionMode,
       objectiveTitle: cluster.title,
       missions,
       summaryLines: [
@@ -1183,6 +1184,7 @@ export function buildWorldSnapshot(
         ownerCommodoreName: ownerVillage?.label,
         objectiveId: member.objectiveId,
         rootObjectiveId: cluster.root,
+        executionMode: cluster.executionMode,
         objectiveTitle: cluster.title,
         summaryLines: [
           isEn ? `Mission: ${member.label}` : `임무: ${member.label}`,

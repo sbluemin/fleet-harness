@@ -38,6 +38,7 @@ export function ChatReferenceText({ text, references, language }: {
           return (
             <InlineRefToken
               key={index}
+              objectiveId={peer ? part.id : undefined}
               label={label}
               title={label}
               tone={peer ? "amber" : computer ? "violet" : "blue"}

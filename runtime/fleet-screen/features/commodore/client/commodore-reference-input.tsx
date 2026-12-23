@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
@@ -771,6 +772,7 @@ function CommodoreReferenceDeck({
 
         items.push({
           id: key,
+          labelPrefix: <SwarmGlyph mode={objective.executionMode} />,
           label: objective.title,
           matchedIndices: childMatch?.matchedIndices,
           indented: true,

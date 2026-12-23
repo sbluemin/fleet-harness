@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "./swarm-glyph.js";
 /**
  * 사령관이 사람에게 넘긴 후속 후보 — 사령관 대화에 서는 카드. 사령관 질문 카드처럼 목표 이름을 머리에 싣고, 후보를 이 자리에서
  * 채택(후속 목표로 만들기)·폐기하거나 사령관에게 돌려준다. 채택은 목표를 완료하지 않으므로 검토 대기와 완료 뒤가 같은 길이다.
@@ -69,7 +70,7 @@ export function HandedFollowupCard({ objectiveId, language, open, inline = false
     <section className={`group-card is-decision objectives-handed-followup${inline ? " is-inline" : ""}`} aria-label={`${objective.title} — ${t("objectives.followup.title")}`}>
       {inline ? null : (
         <div className="group-card-head">
-          <span className="group-card-who">{`${objective.title} · ${t("objectives.followup.title")}`}</span>
+          <span className="group-card-who"><SwarmGlyph mode={objective.executionMode} />{`${objective.title} · ${t("objectives.followup.title")}`}</span>
           {open ? <button type="button" className="group-chat-link" onClick={open}>{t("objectives.composer.reveal")}</button> : null}
         </div>
       )}

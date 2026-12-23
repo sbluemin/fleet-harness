@@ -1,3 +1,5 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   AdmiralAskAnswer,
@@ -55,6 +57,7 @@ export interface AdmiralAskItem {
   readonly delegation: AdmiralDelegation;
   readonly ask: AdmiralOpenAsk;
   readonly objectiveId: string | null;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle: string | null;
   /** 제독이 맡긴 일이 아니라 사람이 직접 시킨 일의 질문이면, 그 사령관에게 답을 보내는 길. */
   readonly answerDirectly?: (answers: AdmiralAskAnswer["answers"]) => Promise<void>;
@@ -64,6 +67,7 @@ export interface AdmiralAskItem {
 export interface AdmiralDirectAsk {
   readonly commodoreId: string;
   readonly commodoreAlias: string;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle: string | null;
   readonly ask: AdmiralOpenAsk;
   readonly answer: (answers: AdmiralAskAnswer["answers"]) => Promise<void>;
@@ -112,6 +116,7 @@ export function collectAdmiralAskItems(delegations: readonly AdmiralDelegation[]
         delegation,
         ask,
         objectiveId,
+        executionMode: delegationObjectives(delegation).find(item => item.objectiveId === objectiveId)?.executionMode,
         objectiveTitle: resolveAskObjectiveTitle(delegation, objectiveId),
       });
     }
@@ -127,7 +132,7 @@ export function mergeAdmiralAskItems(
   if (direct.length === 0) return delegated;
   const seen = new Set(delegated.map((item) => item.ask.id));
   const out = [...delegated];
-  for (const { commodoreId, commodoreAlias, objectiveTitle, ask, answer } of direct) {
+  for (const { commodoreId, commodoreAlias, objectiveTitle, executionMode, ask, answer } of direct) {
     if (seen.has(ask.id)) continue;
     seen.add(ask.id);
     const id = directAskDelegationId(commodoreId);
@@ -136,6 +141,7 @@ export function mergeAdmiralAskItems(
       delegation: { id, taskId: "", commodoreId, commodoreAlias, request: "", status: "waiting_input", needsAttention: true, createdAt: 0, updatedAt: 0 },
       ask,
       objectiveId: ask.objectiveId ?? null,
+      executionMode,
       objectiveTitle,
       answerDirectly: answer,
     });
@@ -316,6 +322,7 @@ function AdmiralAskDecisionCard({
       {item.objectiveId || isTaskforce ? (
         <div className="commodore-decision-card-head">
           <span className="commodore-decision-card-title">
+            {item.objectiveTitle && <SwarmGlyph mode={item.executionMode} />}
             {item.objectiveId ? (item.objectiveTitle ?? askingCommodoreAlias) : taskforceTitle}
           </span>
           <button

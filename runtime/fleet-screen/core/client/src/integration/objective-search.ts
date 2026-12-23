@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { parseFileRef } from "@fleet-console/markdown/file-ref";
 import type { ReactNode } from "react";
 import type { ObjectiveActivityVisual } from "../../../../features/execution/client/objective-activity.js";
@@ -28,6 +29,7 @@ export interface ObjectiveSearchEntry {
   readonly commodoreAlias?: string;
   /** Shell 판별용 Objective 종류 — 팔레트의 이름 왼쪽 마크가 사이드바와 같은 분기를 탄다. */
   readonly type: string;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveRecordName: string;
   readonly pluginId: string | null;
   readonly activity: ObjectiveActivityVisual;
@@ -389,6 +391,7 @@ function toObjectiveSearchEntry(
     // 별칭은 그 Objective 를 소유한 사령관의 것이다 — Theater 에서 주인을 찾지 않는다.
     ...(commodoreAliasOf(objectiveRecord.commodoreId) ? { commodoreAlias: commodoreAliasOf(objectiveRecord.commodoreId)! } : {}),
     type: "agent",
+    executionMode: objectiveRecord.executionMode,
     objectiveRecordName: objectiveRecord.title,
     pluginId: null,
     activity: resolveObjectiveActivity(objectiveRecord, objectiveRecordRuntime),

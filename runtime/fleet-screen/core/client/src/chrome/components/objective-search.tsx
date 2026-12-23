@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import {
   PopupPortal,
   usePopupDismiss,
@@ -186,7 +187,7 @@ export function ObjectiveSearch({
       if (query && !fuzzyMatchPaletteLabel(objective.title, query)) continue;
       const { id, title, commodoreId } = objective;
       results.push({
-        id: `objectives:${id}`, title, subtitle: owners.get(commodoreId) ?? t("chrome.objectiveRecordSearch.sectionFormer"),
+        id: `objectives:${id}`, executionMode: objective.executionMode, title, subtitle: owners.get(commodoreId) ?? t("chrome.objectiveRecordSearch.sectionFormer"),
         icon: <ObjectiveNameMark objectiveRecord={{ id }} status="idle" size={20} decorative />,
         activate: () => openCommanderConversation(commodoreId, id),
       });
@@ -925,7 +926,7 @@ export function ObjectiveSearch({
             return (
               <div key={result.id} className="objective-search-result objective-search-panel-info">
                 <span className="objective-search-result-text objective-search-result-text-inline">
-                  <strong>{highlightText(result.title, tokens)}</strong>
+                  <strong><SwarmGlyph mode={result.executionMode} />{highlightText(result.title, tokens)}</strong>
                   {panelSubtitle(result) ? <small>{highlightText(panelSubtitle(result)!, tokens)}</small> : null}
                 </span>
               </div>
@@ -950,7 +951,7 @@ export function ObjectiveSearch({
               {/* 패널 결과는 두 줄이다 — 제목 아래에 부제(경로·태그)가 조용한 보조로 서고,
                   제목과 같은 부제(파일명 = 상대 경로)는 반복하지 않는다. */}
               <span className="objective-search-result-text">
-                <strong>{highlightText(result.title, tokens)}</strong>
+                <strong><SwarmGlyph mode={result.executionMode} />{highlightText(result.title, tokens)}</strong>
                 {panelSubtitle(result) ? <small>{highlightText(panelSubtitle(result)!, tokens)}</small> : null}
               </span>
               <span className="objective-search-panel-open">{t("chrome.objectiveRecordSearch.open")}</span>
@@ -1231,7 +1232,7 @@ export function ObjectiveSearch({
                           </span>
                           <span className="objective-search-result-text">
                             {row.context ? null : <CompactObjectiveStatusChip tone={tone} label={chipLabel} />}
-                            <strong>{highlightText(entry.objectiveRecordName, tokens)}</strong>
+                            <strong><SwarmGlyph mode={entry.executionMode} />{highlightText(entry.objectiveRecordName, tokens)}</strong>
                             <span className="objective-search-sr-only">
                               {[t("chrome.objectiveRecordSearch.roleCommander"), row.context ? "" : chipLabel, !row.context && progress ? `${progress.done}/${progress.total}` : ""].filter(Boolean).join(", ")}
                             </span>

@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "./swarm-glyph.js";
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -308,7 +309,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
                 </button>
               )}
             </div>
-            <h2 className="objectives-fresh-title">{objective.title}</h2>
+            <h2 className="objectives-fresh-title"><SwarmGlyph mode={objective.executionMode} />{objective.title}</h2>
           </header>
 
           <section className="objectives-fresh-section objectives-fresh-brief-section" aria-label={t("objectives.objective.memo")}>

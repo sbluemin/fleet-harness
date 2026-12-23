@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { ApprovalDecision } from "@fleet-console/protocol/foundation/approval/contract";
@@ -82,7 +83,7 @@ export function ApprovalCardFrame({ titleId, glyph, title, from, life, children,
   readonly titleId: string;
   readonly glyph: ReactNode;
   readonly title: ReactNode;
-  readonly from?: string;
+  readonly from?: ReactNode;
   readonly life?: ReactNode;
   readonly children: ReactNode;
   readonly replaced?: boolean;
@@ -143,7 +144,7 @@ export function ApprovalComputerCard({ id, objectiveId, expiresAt, now, lead, ac
 }) {
   const t = useT();
   const state = useConsoleState();
-  const title = state.objectiveRecords.find((record) => record.id === objectiveId)?.title;
+  const objective = state.objectiveRecords.find((record) => record.id === objectiveId);
   const { pending, error, answer } = useApprovalAnswer(id, onAnswered);
   const left = approvalSecondsLeft(expiresAt, now) ?? 0;
   const low = left <= LOW_SECONDS;
@@ -152,7 +153,7 @@ export function ApprovalComputerCard({ id, objectiveId, expiresAt, now, lead, ac
       titleId={`approval-computer-${id}`}
       glyph={<ComputerGlyph />}
       title={t("approval.computerTitle")}
-      from={title ? t("approval.computerFrom", { title }) : undefined}
+      from={objective?.title ? <><SwarmGlyph mode={objective.executionMode} />{t("approval.computerFrom", { title: objective.title })}</> : undefined}
       life={<span className={`approval-card-life${low ? " is-low" : ""}`}><LifeRing seconds={left} /><span className="num">{t("approval.remaining", { time: formatApprovalTime(left) })}</span></span>}
     >
       <p className="approval-lead">{lead ?? t("approval.computerLead")}</p>

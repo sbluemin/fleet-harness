@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import {
   APPROVAL_CHANNEL,
@@ -118,6 +119,7 @@ export function useCompanionDirectAsks(): AdmiralDirectAsks {
       items: ids.flatMap((commodoreId) => openAsks(commodoreId).map((ask) => ({
         commodoreId,
         commodoreAlias: rows.get(commodoreId)?.alias || rows.get(commodoreId)?.label || commodoreId.slice(0, 8),
+        executionMode: objectives.find((objective) => objective.id === ask.objectiveId)?.executionMode,
         objectiveTitle: objectives.find((objective) => objective.id === ask.objectiveId)?.title ?? null,
         ask,
         answer: (answers) => answerCommodoreAsk(commodoreId, ask.id, answers),
@@ -319,7 +321,7 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, 
               <ApprovalCardFrame
                 titleId={`companion-review-${objective.id}`}
                 glyph="!"
-                title={objective.title}
+                title={<><SwarmGlyph mode={objective.executionMode} />{objective.title}</>}
                 from={text.from(row?.alias || row?.label || objective.commodoreId.slice(0, 8))}
                 life={<span className="approval-card-life">{text.waiting}</span>}
               >

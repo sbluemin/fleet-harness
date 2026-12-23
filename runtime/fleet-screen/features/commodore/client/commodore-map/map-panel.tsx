@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
@@ -169,7 +170,8 @@ function RowBadge({ t, status }: { readonly t: T; readonly status: MapStatusFilt
   return <span className={`commodore-map-row-badge is-${status}`} title={label}>{label}</span>;
 }
 
-function EntryRow({ t, title, sub, branch, shape, status, onOpen }: {
+function EntryRow({ t, objectiveId, title, sub, branch, shape, status, onOpen }: {
+  readonly objectiveId?: string;
   readonly t: T;
   readonly title: string;
   readonly sub?: string;
@@ -182,7 +184,7 @@ function EntryRow({ t, title, sub, branch, shape, status, onOpen }: {
     <li>
       <button type="button" className="commodore-map-panel-link" onClick={onOpen}>
         <Dot branch={branch} shape={shape} />
-        <span className="commodore-map-panel-link-text">{title}</span>
+        <span className="commodore-map-panel-link-text"><SwarmGlyph referenceId={objectiveId} />{title}</span>
         <RowBadge t={t} status={status ?? null} />
         {sub !== undefined && sub !== "" ? <small>{sub}</small> : null}
       </button>
@@ -455,7 +457,7 @@ function SearchResultsPanel({
                   <span style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", minWidth: 0 }}>
                     <Dot branch={dotBranch} shape={dotShape} />
                     <span className="commodore-map-panel-link-text">
-                      <MemoryHighlight text={node.label} query={query} markClassName="commodore-map-search-mark" />
+                      <SwarmGlyph referenceId={node.objectiveId} /><MemoryHighlight text={node.label} query={query} markClassName="commodore-map-search-mark" />
                     </span>
                     <RowBadge t={t} status={status} />
                     {sub ? <small>{sub}</small> : null}
@@ -558,7 +560,7 @@ function MemoryDetail({
           <h3>{t("commodore.memory.sources")}</h3>
           <ul className="commodore-map-lst">
             {entry.sources.map((source) => (
-              <EntryRow key={source.objectiveId} t={t} title={source.title} sub={t("commodore.tasks.goals")} branch={null} shape="ring" onOpen={() => onSelect(`obj:${source.objectiveId}`)} />
+              <EntryRow key={source.objectiveId} objectiveId={source.objectiveId} t={t} title={source.title} sub={t("commodore.tasks.goals")} branch={null} shape="ring" onOpen={() => onSelect(`obj:${source.objectiveId}`)} />
             ))}
           </ul>
         </section>
@@ -816,7 +818,7 @@ export function MapPanel({
     body = (
       <>
         <PanelNav trail={[crumbTop, { label: t("commodore.tasks.goals") }, { label: node.label }]} closeLabel={closeLabel} onSelect={onSelect} onClose={onClose} />
-        <h2>{node.label}</h2>
+        <h2><SwarmGlyph referenceId={objectiveId} />{node.label}</h2>
         <p className="commodore-map-panel-lead">
           {linked.length === 1 ? t("commodore.map.detail.objectiveLeadSingle") : t("commodore.map.detail.objectiveLead", { n: linked.length })}
         </p>

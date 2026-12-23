@@ -267,6 +267,7 @@ export function createCompanionNoticeCollector(
           id: item.id,
           at: item.createdAt,
           ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}),
+          executionMode: computer && typeof payload.objectiveId === "string" ? objectives.get(payload.objectiveId)?.executionMode : undefined,
           detail: computer ? titleOf(payload.objectiveId) : nameOf(payload.targetId),
         });
       }
@@ -291,6 +292,7 @@ export function createCompanionNoticeCollector(
         if (item.status === "failed" && item.needsAttention) {
           out.push({
             kind: "review", subject: "failure", tone: "error", id: item.id, at: item.updatedAt,
+            executionMode: item.objectiveTitle ? item.objectiveExecutionMode : undefined,
             detail: join(oneLine(item.taskforceName) || oneLine(item.commodoreAlias), oneLine(item.objectiveTitle) || oneLine(item.request)),
           });
         }
@@ -301,7 +303,7 @@ export function createCompanionNoticeCollector(
       for (const objective of objectives.values()) {
         const hold = PERSON_HOLD_TARGETS.map((target) => livePersonHold(objective, target)).find(Boolean);
         if (!hold) continue;
-        out.push({ kind: "review", subject: "review", id: objective.id, at: hold.at, detail: join(nameOf(objective.commodoreId), oneLine(objective.title)) });
+        out.push({ kind: "review", executionMode: objective.executionMode, subject: "review", id: objective.id, at: hold.at, detail: join(nameOf(objective.commodoreId), oneLine(objective.title)) });
       }
       return out;
     },

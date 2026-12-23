@@ -1,3 +1,4 @@
+import { SwarmGlyph, swarmLabel, useReferenceMode } from "../../../objectives/client/swarm-glyph.js";
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
@@ -287,6 +288,8 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
   const active = selected;
   // 이름 변경 — 칩과 같은 인라인 편집이다(F2·메뉴·제목 더블클릭). 제목은 플러그인의 것이라 확정은 `row.rename` 이 지고, 선언하지 않은 줄은 편집을 열지 않는다.
   const renameRow = row.rename;
+  const sourceMode = useReferenceMode(row.followup?.objectiveId ?? row.provenance?.find(part => part.objectiveId)?.objectiveId);
+  const sourceLabel = swarmLabel(sourceMode, locale);
   const rename = useInlineRename({ currentTitle: layout.cluster.title, onBegin: onRenameBegin, onCommit: (next) => renameRow?.(next) });
   // 메뉴의 「이름 바꾸기」가 여는 통로 — 뿌리가 선 줄은 그 Objective id, 뿌리 없는 줄(시작 전 목표)은 줄 id 로 듣는다.
   const actionId = anchor?.objectiveRecord?.id ?? layout.cluster.id;
@@ -378,10 +381,11 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
   const handleTitleMouseDown = (event: MouseEvent<HTMLSpanElement>) => {
     if (event.button === 0 && pointerTypeRef.current !== "touch") event.preventDefault();
   };
+  const title = <><SwarmGlyph mode={layout.cluster.executionMode} />{layout.cluster.title}</>;
   const titleNode = compact ? (
     <span className="side-bar-cluster-row-title-slot">
       <SidebarToolUseTitle
-        text={layout.cluster.title}
+        text={title}
         toolUsing={toolUse !== null}
         titleClassName="side-bar-cluster-row-title"
         waveKey={layout.cluster.id}
@@ -389,7 +393,7 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
         onDoubleClick={renameOnTitleDoubleClick}
       />
     </span>
-  ) : <span className="side-bar-cluster-row-title" onMouseDown={handleTitleMouseDown} onDoubleClick={renameOnTitleDoubleClick}>{layout.cluster.title}</span>;
+  ) : <span className="side-bar-cluster-row-title" onMouseDown={handleTitleMouseDown} onDoubleClick={renameOnTitleDoubleClick}>{title}</span>;
   const compactProgress = compact && progress ? (
       <span className="side-bar-cluster-row-progress-static" aria-hidden="true">
         <ClusterRowProgressRing progress={progress} />
@@ -414,7 +418,8 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
   ) : null;
   const mainContent = <>
     <span className="side-bar-cluster-row-head">
-      {rename.renaming ? renameInput : <>{compactStatusChip}{titleNode}</>}
+      {!rename.renaming && compactStatusChip}
+      {rename.renaming ? <><SwarmGlyph mode={layout.cluster.executionMode} />{renameInput}</> : titleNode}
       {headMeta.map((part) => <span key={part.key} className={["side-bar-cluster-row-lead", part.tone ? `is-${part.tone}` : ""].filter(Boolean).join(" ")} aria-hidden="true">{part.text}</span>)}
     </span>
     {renameLimitReached ? <span className="side-bar-cluster-row-rename-hint" role="status">{t("sidebar.chip.renameLimit", { max: MAX_TITLE })}</span> : null}
@@ -428,11 +433,12 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
       aria-current={active ? "true" : undefined}
       aria-haspopup={onContextMenu ? "menu" : undefined}
       aria-label={[
+        swarmLabel(layout.cluster.executionMode, locale),
         layout.cluster.title,
         label,
         compact && conversationLine && conversationLine !== label ? conversationLine : "",
         toolUseLabel ?? "",
-        ...meta.map((part) => part.text),
+        ...meta.map((part) => sourceLabel && (part.key === "from" || part.key === "prov-0" && !row.followup) ? `${sourceLabel} · ${part.text}` : part.text),
         row.mark && !row.mark.toggle ? resolveLocalizedText(row.mark.label, locale) : "",
       ].filter(Boolean).join(", ")}
       onClick={open}

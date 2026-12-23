@@ -5142,6 +5142,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               : undefined;
       return {
         id: resolvedId,
+        executionMode: rec?.executionMode ?? cluster?.executionMode,
         title: rec?.title ?? cluster?.title ?? normalizedId.slice(0, 8),
         status: live?.status ?? (typeof rec?.status === "string" ? rec.status : clusterStatus),
         commodoreId: selectedDistrict.commodoreId,
@@ -5183,6 +5184,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               : undefined;
       return {
         id: resolvedId,
+        executionMode: rec?.executionMode ?? cluster?.executionMode,
         title: rec?.title ?? cluster?.title ?? ref.objectiveId.slice(0, 8),
         status: live?.status ?? (typeof rec?.status === "string" ? rec.status : clusterStatus),
         commodoreId: ref.commodoreId,

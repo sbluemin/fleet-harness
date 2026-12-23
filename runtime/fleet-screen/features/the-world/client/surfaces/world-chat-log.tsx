@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -655,6 +656,7 @@ const ChatLogLine = memo(function ChatLogLine({
       ? [ownerCommodoreName, objectiveTitle].filter((part): part is string => Boolean(part && part.trim()))
       : [];
   const senderContextLabel = senderContextParts.length > 0 ? senderContextParts.join(" · ") : null;
+  const senderContext = objectiveTitle ? <>{ownerCommodoreName && `${ownerCommodoreName} · `}<SwarmGlyph mode={entry.executionMode ?? actor?.executionMode} />{objectiveTitle}</> : senderContextLabel;
   const avatarInitial = displayActorName.trim().slice(0, 1) || "?";
 
   return (
@@ -714,7 +716,7 @@ const ChatLogLine = memo(function ChatLogLine({
             </button>
             {senderContextLabel ? (
               <span className="the-world-chat-sender-context" title={senderContextLabel}>
-                {senderContextLabel}
+                {senderContext}
               </span>
             ) : null}
             {isPeer && entry.targetName ? (
@@ -752,7 +754,7 @@ const ChatLogLine = memo(function ChatLogLine({
                   <span className="the-world-chat-ambient-name">{displayActorName}</span>
                   {senderContextLabel ? (
                     <span className="the-world-chat-sender-context" title={senderContextLabel}>
-                      {senderContextLabel}
+                      {senderContext}
                     </span>
                   ) : null}
                   <span className="the-world-chat-ask-chip">{t("theWorld.chat.tagAsk")}</span>
@@ -783,7 +785,7 @@ const ChatLogLine = memo(function ChatLogLine({
                   </button>
                   {senderContextLabel ? (
                     <span className="the-world-chat-sender-context" title={senderContextLabel}>
-                      {senderContextLabel}
+                      {senderContext}
                     </span>
                   ) : null}
                   {isPeer && entry.targetName ? (
@@ -2082,7 +2084,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                       <span className="the-world-chat-mention-name">
                         {actor.name}
                         {objectiveTitle ? (
-                          <span className="the-world-chat-mention-context"> · {objectiveTitle}</span>
+                          <span className="the-world-chat-mention-context"> · <SwarmGlyph mode={actor.executionMode} />{objectiveTitle}</span>
                         ) : null}
                       </span>
                       {status !== "idle" ? (
@@ -2243,7 +2245,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                 data-tone={actor.tone}
                 title={chipLabel}
               >
-                <span className="the-world-chat-mention-chip-label">@{chipLabel}</span>
+                <span className="the-world-chat-mention-chip-label">@{actor.name}{objectiveTitle && <> · <SwarmGlyph mode={actor.executionMode} />{objectiveTitle}</>}</span>
                 <button
                   type="button"
                   tabIndex={chatActive ? 0 : -1}

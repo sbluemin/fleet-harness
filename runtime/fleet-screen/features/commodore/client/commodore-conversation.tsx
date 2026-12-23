@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import { commodoreName, renameCommodore, useCommodoreName } from "./commodore-state.js";
@@ -265,7 +266,10 @@ export function CommodoreComputerScreenShare({
       <span className="group-share-actor" data-share-actor-kind={speaker.kind}>
         <span className="group-share-actor-dot" aria-hidden="true" />
         <SpeakerMark speaker={speaker} size="sm" />
-        <span className="group-share-actor-label">{groupT("group.share.actor", { name: speaker.name })}</span>
+        <span className="group-share-actor-label">
+            {speaker.kind === "commander" && <SwarmGlyph mode={board.objectives.find(item => item.id === speaker.objectiveId)?.executionMode ?? consoleState.objectiveRecords.find(item => item.id === speaker.objectiveId)?.executionMode} referenceId={speaker.objectiveId} />}
+            {groupT("group.share.actor", { name: speaker.name })}
+          </span>
       </span>
     );
   }, [commodoreId, commodoreLabel, language, board.objectives, clusters, consoleState.objectiveRecords, consoleState.nestedObjectiveRecords, groupT]);
@@ -420,7 +424,10 @@ export function CommodoreBrowserTabPreviews({
         <span className="group-share-actor browser-tab-preview-actor" data-share-actor-kind={speaker.kind} title={speaker.name}>
           <span className="group-share-actor-dot" aria-hidden="true" />
           <SpeakerMark speaker={speaker} size="sm" />
-          <span className="browser-tab-preview-actor-label">{speaker.name}</span>
+          <span className="browser-tab-preview-actor-label">
+            {speaker.kind === "commander" && <SwarmGlyph mode={board.objectives.find(item => item.id === speaker.objectiveId)?.executionMode} referenceId={speaker.objectiveId} />}
+            {speaker.name}
+          </span>
         </span>
       ),
     }));

@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectivesClientDeps } from "./deps.js";
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
@@ -34,11 +35,11 @@ const archivedObjectivesEntry: RailEntryDescriptor = {
       body: JSON.stringify({ commodoreId, query, limit }), signal,
     });
     if (!response.ok) return [];
-    const { objectives } = await response.json() as { objectives: { id: string; title: string; done?: boolean; archived?: boolean }[] };
+    const { objectives } = await response.json() as { objectives: { id: string; title: string; readonly executionMode?: ExecutionMode | undefined; done?: boolean; archived?: boolean }[] };
     const t = getT(language);
     // 미보관 목표는 기본 목록이 맡는다. 완료 후 보관한 목표만 복원 없이 완료 화면으로 연다.
     return objectives.filter((goal) => goal.done && goal.archived).map((goal) => ({
-      id: `objectives:${goal.id}`, title: goal.title,
+      id: `objectives:${goal.id}`, executionMode: goal.executionMode, title: goal.title,
       subtitle: `${t("objectives.panel.title")} · ${objectiveStatusLabel(goal, t("objectives.graph.state.done"), language ?? "en")}`,
       activate: () => goToObjective(goal.id, theaterId, true),
     }));

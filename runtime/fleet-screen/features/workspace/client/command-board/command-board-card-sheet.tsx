@@ -1,3 +1,5 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback, type RefObject } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
@@ -542,6 +544,7 @@ export function FoldSection({ ref, section, glyph, title, meta, tools, empty, no
 
 export interface CommandBoardSheetFrameProps {
   readonly sheetId: string;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly detailHost: string;
   readonly title: string;
   readonly accent?: CSSProperties | undefined;
@@ -562,6 +565,7 @@ export interface CommandBoardSheetFrameProps {
  */
 export function CommandBoardSheetFrame({
   sheetId,
+  executionMode,
   detailHost,
   title,
   accent,
@@ -578,7 +582,7 @@ export function CommandBoardSheetFrame({
 }: CommandBoardSheetFrameProps) {
   const Heading = status ? "div" : "h2";
   const backId = useId();
-  const label = <span id={`${backId}-label`} className="command-board-sheet-label" title={title}>{title}</span>;
+  const label = <span id={`${backId}-label`} className="command-board-sheet-label" title={title}><SwarmGlyph mode={executionMode} />{title}</span>;
   return (
     <div
       ref={rootRef}
@@ -1933,7 +1937,7 @@ function ObjectiveDetailBody({
                       className="command-board-link-btn"
                       onClick={() => handleOpenRelatedObjective(followupOrigin.objectiveId)}
                     >
-                      <span>{ot("objectives.origin.label")} · {followupOrigin.title}</span>
+                      <span>{ot("objectives.origin.label")} · <SwarmGlyph referenceId={followupOrigin.objectiveId} />{followupOrigin.title}</span>
                       <ExternalGlyph />
                     </button>
                   ) : (
@@ -2282,6 +2286,7 @@ function ObjectiveDetailBody({
       rootRef={sheetRootRef}
       sheetId={objective.id}
       detailHost={detailHost}
+      executionMode={objective.executionMode}
       title={objective.title}
       accent={accent}
       hideBack={hideBack}

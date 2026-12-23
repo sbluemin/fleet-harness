@@ -84,6 +84,7 @@ function project(objective: Objective): CommodoreBoardObjective {
   const consults = objective.consultations.map(({ id: consultId, question, at, reply, delivery }) => ({ id: consultId, question, at,
     ...(reply ? { reply: { text: reply.kind === "advice" ? reply.text : null, at: reply.at, ...(delivery ? { delivery: consultDelivery(delivery) } : {}) } } : {}) }));
   const view: CommodoreBoardObjective = {
+    executionMode: objective.executionMode,
     id, commodoreId, theaterId, title, createdAt, done, removed, ...(objective.archived ? { archived: true } : {}), commenced, started: isObjectiveStarted(objective), planning, stopped: stoppedAt !== null, awaitingReview, awaitingHandoff,
     inboxHolds: inboxHoldsOf(objective), missions, addedBy, ...(actions ? { actions } : {}), decisions, consults,
     ...(brief ? { brief } : {}), ...(planRequest ? { planRequest } : {}),

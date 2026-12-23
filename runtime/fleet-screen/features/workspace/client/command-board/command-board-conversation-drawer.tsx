@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -264,7 +265,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
             panel.current.style.transform = `translateY(${Math.max(0, event.clientY - drag.current.y)}px)`;
           }}
           onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
-          <h3>{t("commandBoard.chat.title")}</h3>
+          <h3><SwarmGlyph mode={objective.executionMode} />{t("commandBoard.chat.title")}</h3>
           <span className="command-board-chat-people">{participants.map((speaker) => speaker.name).join(" · ")}</span>
           <button type="button" className="command-board-chat-filter" role="switch" aria-checked={decisionsOnly}
             onClick={() => { prependHeight.current = null; remember(); drawer.setDecisionsOnly(!decisionsOnly); }}>

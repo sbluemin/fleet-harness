@@ -1,6 +1,7 @@
+import { SwarmGlyph, swarmLabel } from "../../../objectives/client/swarm-glyph.js";
 import type { ReactNode } from "react";
 import type { ConsoleRosterCommander, ConsoleRosterRun } from "@fleet-console/protocol/desktop/console-section";
-import { useT } from "../../../../core/client/src/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { fallbackMongleBase, objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { MongleAvatar } from "../components/mongle-avatar.js";
@@ -18,6 +19,7 @@ export function CommanderRosterRow({ commander, blocked, onOpen, avatar, showCom
   readonly avatar?: ReactNode;
   readonly showCommanderAvatar?: boolean;
 }) {
+  const locale = useConsoleLocale();
   const t = useT();
   const run = commander.run === "working" ? t("chrome.consoles.run.working") : commander.run === "waiting" ? t("chrome.consoles.run.waiting") : null;
   const progress = commander.total > 0 ? { done: commander.done, total: commander.total } : null;
@@ -39,11 +41,11 @@ export function CommanderRosterRow({ commander, blocked, onOpen, avatar, showCom
           className="side-bar-cluster-row-main"
           data-roster-commander={commander.id}
           aria-disabled={blocked || undefined}
-          aria-label={[commander.title, progress ? `${progress.done}/${progress.total}` : "", run ?? ""].filter(Boolean).join(", ")}
+          aria-label={[swarmLabel(commander.executionMode, locale), commander.title, progress ? `${progress.done}/${progress.total}` : "", run ?? ""].filter(Boolean).join(", ")}
           title={commander.title}
           onClick={(event) => { if (!blocked) onOpen(event.currentTarget); }}
         >
-          <span className="side-bar-cluster-row-head"><span className="side-bar-cluster-row-title">{commander.title}</span></span>
+          <span className="side-bar-cluster-row-head"><span className="side-bar-cluster-row-title"><SwarmGlyph mode={commander.executionMode} />{commander.title}</span></span>
         </button>
         {progress !== null || run !== null ? (
           <span className="side-bar-cluster-row-line" aria-hidden="true">

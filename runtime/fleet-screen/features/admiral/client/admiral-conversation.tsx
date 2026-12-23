@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -338,7 +339,7 @@ export function AdmiralAutoReportHeader({
           const primaryLabel = objectives.length > 1
             ? `${delegation.commodoreAlias} · ${t("admiral.rail.objectiveCount", { n: objectives.length })}`
             : objectives[0]?.title
-              ? `${delegation.commodoreAlias} · ${objectives[0].title}`
+              ? <>{delegation.commodoreAlias} · <SwarmGlyph mode={objectives[0].executionMode} />{objectives[0].title}</>
               : delegation.commodoreAlias;
           const isTaskforce = delegation.targetKind === "taskforce" || Boolean(delegation.taskforceId);
           const openReportTarget = () => {
@@ -566,6 +567,7 @@ function AdmiralRecallResultBanner({
                 className="admiral-recall-objective-link"
                 onClick={() => onOpenObjective(obj.objectiveId, obj.commodoreId)}
               >
+                <SwarmGlyph referenceId={obj.objectiveId} />
                 {obj.title}
               </button>
             ))}

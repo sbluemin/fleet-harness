@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
@@ -216,6 +217,7 @@ export interface CommandBoardOpenAsk {
   readonly commodoreId: string;
   readonly commodoreName: string;
   readonly objectiveId: string | null;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle: string | null;
   readonly text: string;
   readonly reason: string;
@@ -556,7 +558,7 @@ export function useCommandBoardData(hydrate = true): {
       for (let j = 0; j < asks.length; j += 1) {
         const ask = asks[j]!;
         const servedTitle = ask.objectiveId ? servedObjectives?.[ask.objectiveId]?.title ?? "" : "";
-        sig += `${ask.id}@${ask.at}@${ask.questions.length}@${ask.questions[0]?.text ?? ""}@${ask.reason}@${ask.objectiveId ?? ""}@${servedTitle},`;
+        sig += `${ask.id}@${ask.at}@${ask.questions.length}@${ask.questions[0]?.text ?? ""}@${ask.reason}@${ask.objectiveId ?? ""}@${servedTitle}@${ask.objectiveId ? servedObjectives?.[ask.objectiveId]?.executionMode ?? "" : ""},`;
       }
       sig += "|";
     }
@@ -568,9 +570,9 @@ export function useCommandBoardData(hydrate = true): {
   const openAsksList = useMemo<readonly CommandBoardOpenAsk[]>(() => {
     if (commodores.length === 0) return EMPTY_OPEN_ASKS;
     const server = contextServer ?? undefined;
-    const objectiveTitleById = new Map<string, string>();
+    const objectiveById = new Map<string, Objective>();
     for (const objective of objectives) {
-      objectiveTitleById.set(objective.id, objective.title);
+      objectiveById.set(objective.id, objective);
     }
     const out: CommandBoardOpenAsk[] = [];
     for (const commodore of commodores) {
@@ -580,8 +582,8 @@ export function useCommandBoardData(hydrate = true): {
       const ordered = asks.length > 1 ? [...asks].sort((left, right) => left.at - right.at) : asks;
       for (const ask of ordered) {
         if (ask.settled) continue;
-        const objectiveTitle = ask.objectiveId
-          ? objectiveTitleById.get(ask.objectiveId) ?? servedObjectives?.[ask.objectiveId]?.title ?? null
+        const linked = ask.objectiveId
+          ? objectiveById.get(ask.objectiveId) ?? servedObjectives?.[ask.objectiveId]
           : null;
         const firstQuestion = ask.questions[0]?.text?.trim() ?? "";
         const reason = ask.reason.trim();
@@ -590,7 +592,8 @@ export function useCommandBoardData(hydrate = true): {
           commodoreId: commodore.id,
           commodoreName: commodore.name,
           objectiveId: ask.objectiveId,
-          objectiveTitle,
+          objectiveTitle: linked?.title ?? null,
+          executionMode: linked?.executionMode,
           text: firstQuestion || reason,
           reason,
           questionCount: ask.questions.length,

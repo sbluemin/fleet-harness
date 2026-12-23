@@ -1,3 +1,4 @@
+import { referenceModes } from "./reference-modes.js";
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
 import type { ObjectivesClientDeps } from "./deps.js";
 import { FRESH_SURFACE_ID } from "./surface-ids.js";
@@ -414,6 +415,7 @@ async function loadDescriptions(store: ServerStore, bucket: ObjectivesStateBucke
         id: description.objectiveRecord.id,
         commodoreId: description.objectiveRecord.commodoreId, theaterId: description.objectiveRecord.theaterId,
         type: "agent",
+        ...(description.executionMode ? { executionMode: description.executionMode } : {}),
         title: description.objectiveRecord.title,
         // 보관된 Objective 은 실행이 멈춘 상태다 — 지금의 휴면 줄과 같은 모양으로 선다.
         activity: "ended",
@@ -647,6 +649,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     noteAlive(activeStore);
     const event = payload as ObjectiveEvent | null;
     if (!event || typeof event.objectiveId !== "string" || typeof event.commodoreId !== "string") return;
+    if (activeStore) referenceModes(activeStore).update(event.objectiveId, event.op === "remove" ? null : event.objective?.executionMode ?? null);
     bucket.unknownToServer.delete(event.objectiveId);
     invalidateFinishedFor(event.commodoreId, event.objectiveId, event.objective ?? null, activeStore);
     const current = bucket.boards.get(event.commodoreId) ?? EMPTY;
@@ -738,6 +741,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     if (!isStoreAllowedToRequest(activeStore)) return;
     const bucket = getBucket(activeStore);
     const capturedGeneration = bucket.generation;
+    if (activeStore) referenceModes(activeStore).refresh();
     const reconnectGen = ++bucket.reconnectGeneration;
     const cachedBoardIds = new Set<string>();
     for (const [commodoreId, state] of bucket.boards) {

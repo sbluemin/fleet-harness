@@ -18,6 +18,7 @@ import { DeckCheckIcon, DeckChevronLeft, DeckChevronRight } from "./inline-ref-i
  */
 
 export interface UnifiedDeckItem {
+  readonly labelPrefix?: React.ReactNode;
   readonly id: string;
   readonly label: string;
   readonly title?: string;
@@ -433,7 +434,7 @@ export function UnifiedComposerDeck({
                   </span>
                   <span className="fc-unified-deck-main">
                     <span className="fc-unified-deck-name">
-                      {item.matchedIndices ? highlightIndices(item.label, item.matchedIndices) : renderHighlightedText(item.label, highlightQuery)}
+                      {item.labelPrefix}{item.matchedIndices ? highlightIndices(item.label, item.matchedIndices) : renderHighlightedText(item.label, highlightQuery)}
                     </span>
                     {item.desc ? <span className="fc-unified-deck-desc">{item.desc}</span> : null}
                   </span>

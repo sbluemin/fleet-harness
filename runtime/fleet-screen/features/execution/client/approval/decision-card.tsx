@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
@@ -118,6 +119,9 @@ function CommodoreDecisionCard({ decision, language, onEnded, ...fold }: Fold & 
     title = decision.objective.title;
     reason = decision.hold.reason;
   }
+  const executionMode = decision.kind === "ask"
+    ? board.objectives.find(item => item.id === objectiveId)?.executionMode ?? (objectiveId ? view?.asks.objectives[objectiveId]?.executionMode : undefined)
+    : decision.kind === "admiral-ask" ? decision.item.executionMode : decision.objective.executionMode;
   const openObjective = () => {
     if (objectiveId) openObjectiveFromCluster(board.objectives.find((item) => item.id === objectiveId)?.theaterId, objectiveId);
   };
@@ -129,7 +133,7 @@ function CommodoreDecisionCard({ decision, language, onEnded, ...fold }: Fold & 
   else if (decision.kind === "followup") body = renderHandedFollowup(decision.objective.id, { language, open: openObjective, onEnded });
   else body = renderInboxDetail(decision.objective.id, decision.kind, { language, onEnded });
   return (
-    <DecisionFrame {...fold} decision={decision} subject={title ?? (fold.open ? null : question)} reason={reason} {...(title ? { linkLabel: ct("commodore.inbox.open"), link: openObjective } : {})}>
+    <DecisionFrame {...fold} decision={decision} subject={title ? <><SwarmGlyph mode={executionMode} />{title}</> : fold.open ? null : question} reason={reason} {...(title ? { linkLabel: ct("commodore.inbox.open"), link: openObjective } : {})}>
       {body}
     </DecisionFrame>
   );
@@ -139,7 +143,7 @@ interface Fold { readonly open: boolean; readonly onToggle: () => void }
 
 function DecisionFrame({ decision, subject, reason, linkLabel, link, open, onToggle, children }: Fold & {
   readonly decision: PersonDecision;
-  readonly subject?: string | null | undefined;
+  readonly subject?: ReactNode;
   readonly reason?: string;
   readonly linkLabel?: string;
   readonly link?: () => void;
@@ -155,7 +159,7 @@ function DecisionFrame({ decision, subject, reason, linkLabel, link, open, onTog
           <span className="approval-decider"><DeciderAvatar decision={decision} size={28} /></span>
           <span className="approval-card-head" id={titleId}>
             <span className="approval-card-title">{useDeciderName()(decision)}</span>
-            <span className="approval-card-from">{subject ? `${what} · ${subject}` : what}</span>
+            <span className="approval-card-from">{what}{subject && <> · {subject}</>}</span>
           </span>
           {open ? null : <ChevronGlyph direction="down" />}
         </button>

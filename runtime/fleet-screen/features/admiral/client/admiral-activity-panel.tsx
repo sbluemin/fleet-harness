@@ -1,3 +1,5 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
@@ -150,6 +152,7 @@ const DELEGATION_STATUS_RANK: Readonly<Record<AdmiralDelegationStatus, number>> 
 type LiveObjective = ReturnType<typeof useAllObjectives>[number];
 
 export interface ResolvedTaskObjective {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveId: string;
   readonly commodoreId?: string;
   readonly title: string | null;
@@ -211,6 +214,7 @@ export type ResolvedSourceMessage =
 
 function resolveObjectiveSummary(
   base: {
+    readonly executionMode?: ExecutionMode | undefined;
     readonly objectiveId: string;
     readonly commodoreId?: string;
     readonly title: string | null;
@@ -237,6 +241,7 @@ function resolveObjectiveSummary(
     return {
       objectiveId: base.objectiveId,
       ...(ownerId ? { commodoreId: ownerId } : {}),
+      executionMode: live.executionMode,
       title: live.title?.trim() || base.title || summary?.title?.trim() || null,
       status,
       ...(live.archived ? { archived: true } : {}),
@@ -252,6 +257,7 @@ function resolveObjectiveSummary(
   return {
     objectiveId: base.objectiveId,
     ...(ownerId ? { commodoreId: ownerId } : {}),
+    executionMode: summary?.executionMode ?? base.executionMode,
     title: summary?.title?.trim() || base.title || null,
     status,
     ...(archived ? { archived: true } : {}),
@@ -558,7 +564,7 @@ function AdmiralCompactObjectiveRow({
             <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
             <span className="side-bar-cluster-row-title-slot">
               <SidebarToolUseTitle
-                text={title}
+                text={<><SwarmGlyph mode={objective.executionMode} />{title}</>}
                 toolUsing={false}
                 titleClassName="side-bar-cluster-row-title"
               />

@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveEffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1264,7 +1265,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                       <li key={obj.objectiveId} className="the-world-standup-review-row">
                         <div className="the-world-standup-review-copy">
                           <WorldIcon name="scroll" size={12} tone="amber" />
-                          <span className="the-world-standup-review-title" title={obj.title}>{obj.title}</span>
+                          <span className="the-world-standup-review-title" title={obj.title}><SwarmGlyph mode={obj.executionMode} />{obj.title}</span>
                           {obj.progressTotal > 0 ? (
                             <span className="the-world-standup-review-progress">
                               {obj.progressDone}/{obj.progressTotal}

@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { projectWorldAdmiralActor } from "../../the-world/shared/world-admiral-actor.js";
 
 import type { SocketLike } from "../../../slots/index.js";
@@ -77,6 +78,7 @@ export interface CompanionNoticeTarget {
 
 /** 사람을 기다리는 일 하나. */
 export interface CompanionNotice extends CompanionNoticeTarget {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly connectionId: string;
   /** 홈이 아닌 서버의 이름. */
   readonly server: string | null;
@@ -89,6 +91,7 @@ export interface CompanionNotice extends CompanionNoticeTarget {
 
 /** 홈 제독이 맡긴 일 하나가 끝났다. */
 export interface CompanionFinishedWork {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly connectionId: string;
   /** 위임의 id. 채팅의 '작전' 패널에서 이 위임을 연다. */
   readonly id: string;

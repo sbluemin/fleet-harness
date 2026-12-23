@@ -1,3 +1,5 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 /**
  * 사람 대기함 — 넘긴 기준·검토·후속과 사령관 질문을 입력창 위 독 안에 세운다.
  *
@@ -45,6 +47,7 @@ interface InboxItem {
   readonly at: number;
   readonly reason: string;
   readonly title: string;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveId: string | null;
   readonly theaterId: string;
   readonly ask?: CommodoreAsk;
@@ -108,26 +111,28 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
     const rows: InboxItem[] = [];
     for (const objective of objectives) {
       for (const hold of objective.inboxHolds) {
-        rows.push({ id: `${objective.id}:${hold.kind}`, kind: hold.kind, at: hold.at, reason: hold.reason, title: objective.title, objectiveId: objective.id, theaterId: objective.theaterId });
+        rows.push({ id: `${objective.id}:${hold.kind}`, kind: hold.kind, at: hold.at, reason: hold.reason, executionMode: objective.executionMode, title: objective.title, objectiveId: objective.id, theaterId: objective.theaterId });
       }
     }
     for (const ask of asks) {
       if (answered.includes(ask.id)) continue;
       const objective = ask.objectiveId ? objectives.find((row) => row.id === ask.objectiveId) : undefined;
+      const linked = ask.objectiveId ? view?.asks.objectives[ask.objectiveId] : undefined;
       rows.push({
         id: `ask:${ask.id}`,
         kind: "ask",
         at: ask.at,
         reason: ask.reason,
-        title: objective?.title ?? name,
-        objectiveId: objective?.id ?? null,
+        executionMode: objective?.executionMode ?? linked?.executionMode,
+        title: objective?.title ?? linked?.title ?? name,
+        objectiveId: objective?.id ?? (linked ? ask.objectiveId : null),
         theaterId: objective?.theaterId ?? contextTheaterId,
         ask,
       });
     }
     rows.sort((a, b) => a.at - b.at || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return rows;
-  }, [objectives, asks, answered, name, contextTheaterId]);
+  }, [objectives, asks, answered, name, contextTheaterId, view?.asks.objectives]);
 
   const requestKey = requestedAsk?.askId ? `${scopeKey}\0${requestedAsk.nonce}\0${requestedAsk.askId}` : null;
   const requestedItemId = requestedAsk?.askId ? `ask:${requestedAsk.askId}` : null;
@@ -254,8 +259,8 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
         onClick={toggleDetail}
       >
         {showCriteria
-          ? <CriteriaSummary title={current.title} reason={current.reason} />
-          : <span className="commodore-decision-title-text">{compact ? collapseLabel : title}</span>}
+          ? <CriteriaSummary executionMode={current.executionMode} title={current.title} reason={current.reason} />
+          : <span className="commodore-decision-title-text">{!compact && !open && !singleAskText && <SwarmGlyph mode={current.executionMode} />}{compact ? collapseLabel : title}</span>}
         <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
       </button>
       {!open && !blockedTarget ? <QuickAnswer key={current.id} item={current} theaterId={theaterId} language={language} onAnswered={markAnswered} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
@@ -287,7 +292,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
 }
 
 /** 사유까지 넘치면 앞의 대상과 끝의 행동을 남기고 가운데를 줄인다. 실제 생략 여부는 줄의 남은 폭으로 정한다. */
-function CriteriaSummary({ title, reason }: Pick<InboxItem, "title" | "reason">) {
+function CriteriaSummary({ title, reason, executionMode }: Pick<InboxItem, "title" | "reason" | "executionMode">) {
   const [start, end] = useMemo(() => {
     const text = reason.replace(/\s+/gu, " ");
     const chars = typeof Intl.Segmenter === "function"
@@ -298,7 +303,7 @@ function CriteriaSummary({ title, reason }: Pick<InboxItem, "title" | "reason">)
   }, [reason]);
   return (
     <span className="commodore-decision-criteria">
-      <span className="commodore-decision-title-text">{title}</span>
+      <span className="commodore-decision-title-text"><SwarmGlyph mode={executionMode} />{title}</span>
       <span> · </span>
       <span className="commodore-decision-reason">
         <span className="commodore-decision-title-text">{start}</span>
@@ -432,7 +437,7 @@ function DecisionCard({ item, theaterId, contextTheaterId, language, focusNonce 
       {item.objectiveId ? (
         <div className="commodore-decision-card-head">
           <span className="commodore-person-inbox-avatar">{renderObjectiveAvatar(theaterId, item.objectiveId, 18)}</span>
-          <span className="commodore-decision-card-title">{item.title}</span>
+          <span className="commodore-decision-card-title"><SwarmGlyph mode={item.executionMode} />{item.title}</span>
           <button type="button" className="group-chat-link commodore-person-inbox-open" onClick={openObjective}>{t("commodore.inbox.open")}</button>
         </div>
       ) : null}
