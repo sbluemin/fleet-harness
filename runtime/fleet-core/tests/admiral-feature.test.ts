@@ -33,6 +33,8 @@ import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/ho
 import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
 import { QUESTION_QUEUE_TTL_MS, QUESTION_TTL_MS } from "../features/admiral/host/commodore-questions.js";
 
+const brief = (goal: string) => ({ goal, context: "Test context" });
+
 const releaseTask = { title: "Release readiness", description: "Check service health and deployment gates.", emoji: "🚀" };
 type DispatchResult = { operationId: string; delegations: { delegationId: string }[] };
 
@@ -400,7 +402,7 @@ describe("Admiral feature contract", () => {
             options.onEvent?.({ kind: "tool-end", id: "c1", name: "admiral_list_commodores", isError: Boolean(listed.isError) });
 
             options.onEvent?.({ kind: "tool-start", id: "c2", name: "admiral_delegate", input: { commodoreId } });
-            const delegated = await delegateTool.execute({ operation: releaseTask, delegations: [{ commodoreId, request: "Check backend status" }] }, toolCtx) as ToolRes;
+            const delegated = await delegateTool.execute({ operation: releaseTask, delegations: [{ commodoreId, ...brief("Check backend status") }] }, toolCtx) as ToolRes;
             options.onEvent?.({ kind: "tool-end", id: "c2", name: "admiral_delegate", isError: Boolean(delegated.isError) });
             const delegationId = (delegated.structuredContent as DispatchResult).delegations[0]!.delegationId;
 
@@ -480,7 +482,7 @@ describe("Admiral feature contract", () => {
     await admiral.runtime.waitForIdle();
 
     const invalid = await capturedTools.find((tool) => tool.name === "admiral_delegate")!.execute({
-      operation: { id: "missing" }, delegations: [{ commodoreId, request: "Must never be dispatched" }],
+      operation: { id: "missing" }, delegations: [{ commodoreId, ...brief("Must never be dispatched") }],
     }, { cwd: dir });
     expect(invalid).toMatchObject({ isError: true, structuredContent: { error: "unknown_operation" } });
     expect(dispatchedMessages).toHaveLength(1);
@@ -607,7 +609,7 @@ describe("Admiral feature contract", () => {
     expect(host.runtime.stateView().tasks).toEqual([]);
     const dispatch = async (requests: { request: string; objectiveIds?: string[]; retryOf?: string }[], task: typeof releaseTask | { id: string; description?: string }) => {
       const result = await tools.find((tool) => tool.name === "admiral_delegate")!.execute({
-        operation: task, delegations: requests.map((row) => ({ commodoreId, ...row })),
+        operation: task, delegations: requests.map(({ request, ...row }) => ({ commodoreId, ...brief(request), ...row })),
       }, { cwd: dir }) as { structuredContent: DispatchResult };
       return result.structuredContent;
     };
@@ -821,7 +823,7 @@ describe("Admiral feature contract", () => {
     const change = host.runtime.sendMessage("Busy turn: drop rollout and only check staging");
     await vi.advanceTimersByTimeAsync(0);
     const send = tools.find((tool) => tool.name === "admiral_delegate")!;
-    const replacement = { operation: { id: staleTask, title: "Staging only" }, delegations: [{ commodoreId, request: "Check staging" }] };
+    const replacement = { operation: { id: staleTask, title: "Staging only" }, delegations: [{ commodoreId, ...brief("Check staging") }] };
     expect(await send.execute({ ...replacement, excludeIds: [linked] }, { cwd: dir }))
       .toMatchObject({ isError: true, structuredContent: { error: "operation_mismatch" } });
     const accepted = await send.execute({ ...replacement, excludeIds: [stale] }, { cwd: dir }) as { structuredContent: DispatchResult };
@@ -1050,10 +1052,10 @@ describe("Admiral feature contract", () => {
       const results: ToolResult[] = [];
       duringTurn = async (tools) => {
         results.push(await call(tools, "admiral_search_conversation", { query: "Use" }));
-        const first = await call(tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, request: "Look at the screen", attachmentIds: [id] }] });
+        const first = await call(tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, ...brief("Look at the screen"), attachmentIds: [id] }] });
         results.push(first);
-        results.push(await call(tools, "admiral_delegate", { operation: { id: first.structuredContent.operationId }, delegations: [{ taskforceId, request: "Same screen", attachmentIds: [id] }] }));
-        results.push(await call(tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, request: "Not the person's", attachmentIds: [randomUUID()] }] }));
+        results.push(await call(tools, "admiral_delegate", { operation: { id: first.structuredContent.operationId }, delegations: [{ taskforceId, ...brief("Same screen"), attachmentIds: [id] }] }));
+        results.push(await call(tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, ...brief("Not the person's"), attachmentIds: [randomUUID()] }] }));
       };
       admiral.runtime.sendMessage("Continue");
       await admiral.runtime.waitForIdle();
@@ -1063,12 +1065,12 @@ describe("Admiral feature contract", () => {
       expect(dispatched.map(({ target, images }) => [target, images.map((image) => Buffer.from(image.bytes).equals(png))])).toEqual([[commodoreId, [true]], [taskforceId, [true]]]);
       expect(results[3]?.structuredContent).toMatchObject({ error: "attachment_not_available" });
       // 사람 턴 밖(자동 보고 턴과 같은 경로)과 clear 이전 이미지는 아무것도 보내지 않는다.
-      const outside = await call(sessions[1]!.tools!.custom![0]!.tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, request: "Report turn", attachmentIds: [id] }] });
+      const outside = await call(sessions[1]!.tools!.custom![0]!.tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, ...brief("Report turn"), attachmentIds: [id] }] });
       expect(outside.structuredContent).toMatchObject({ error: "attachment_requires_person_turn" });
       await admiral.runtime.clear();
       expect(admiral.store.images.read("admiral", messageId, id)).toBeNull();
       duringTurn = async (tools) => {
-        results.push(await call(tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, request: "After clear", attachmentIds: [id] }] }));
+        results.push(await call(tools, "admiral_delegate", { operation: task, delegations: [{ commodoreId, ...brief("After clear"), attachmentIds: [id] }] }));
       };
       admiral.runtime.sendMessage("Forward the earlier image");
       await admiral.runtime.waitForIdle();
@@ -1389,7 +1391,7 @@ describe("Admiral feature contract", () => {
               const updateTool = capturedTools.find((t) => t.name === "admiral_manage_operation")!;
               const res = await delegateTool.execute({
                 operation: releaseTask,
-                delegations: [{ commodoreId, objectiveIds: ["obj-orion-1"], request: "Verify release gate for v2.1" }],
+                delegations: [{ commodoreId, objectiveIds: ["obj-orion-1"], ...brief("Verify release gate for v2.1") }],
               }, toolCtx) as { readonly structuredContent: DispatchResult };
               createdDelegationId = res.structuredContent.delegations[0]!.delegationId;
 
@@ -1683,14 +1685,14 @@ describe("Admiral feature contract", () => {
     expect(crossStoreSearch.structuredContent.results).toEqual([]);
 
     // 2. Anti-mislinking: cross-commodore objectiveId rejected on delegate/update, and same-commodore other objectiveId rejected in evidence.
-    const badDelegate = await delegateTool.execute({ operation: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveIds: ["obj-b-1"], request: "cross-link" }] }, { cwd: dirA }) as {
+    const badDelegate = await delegateTool.execute({ operation: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveIds: ["obj-b-1"], ...brief("cross-link") }] }, { cwd: dirA }) as {
       readonly isError?: boolean;
       readonly structuredContent: { readonly error: string };
     };
     expect(badDelegate.isError).toBe(true);
     expect(badDelegate.structuredContent.error).toBe("unknown_objective");
 
-    const goodDelegate = await delegateTool.execute({ operation: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveIds: ["obj-a-1"], request: "alpha task" }] }, { cwd: dirA }) as {
+    const goodDelegate = await delegateTool.execute({ operation: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveIds: ["obj-a-1"], ...brief("alpha task") }] }, { cwd: dirA }) as {
       readonly isError?: boolean;
       readonly structuredContent: DispatchResult;
     };
@@ -2079,7 +2081,7 @@ describe("Admiral feature contract", () => {
     // 2. Delegation to TaskForce room creates a tracked taskforce delegation.
     const delegated = await delegateTool.execute({
       operation: { title: "API contract review", description: "Align REST and SSE contracts in TF", emoji: "🤝" },
-      delegations: [{ taskforceId: tfId, request: "Please align REST and SSE schemas." }],
+      delegations: [{ taskforceId: tfId, ...brief("Please align REST and SSE schemas.") }],
     }, { cwd: dir }) as {
       readonly isError?: boolean;
       readonly structuredContent: { readonly operationId: string; readonly delegations: readonly { readonly delegationId: string; readonly taskforceId: string }[] };
@@ -2156,7 +2158,7 @@ describe("Admiral feature contract", () => {
     // 8. Second delegation in same room: retrying failure keeps active; terminal error surfaces failed even while judging/pending retain members.
     const delegated2 = await delegateTool.execute({
       operation: { title: "Follow-up audit", description: "Audit error codes in TF", emoji: "🔍" },
-      delegations: [{ taskforceId: tfId, request: "Audit error code format." }],
+      delegations: [{ taskforceId: tfId, ...brief("Audit error code format.") }],
     }, { cwd: dir }) as {
       readonly structuredContent: { readonly delegations: readonly { readonly delegationId: string }[] };
     };

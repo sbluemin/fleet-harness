@@ -10,6 +10,7 @@ import {
   ADMIRAL_TASK_RECENT_MS,
   DEFAULT_ADMIRAL_STYLE,
   EMPTY_ADMIRAL_RUN_TOTALS,
+  type AdmiralApproval,
   type AdmiralDelegation,
   type AdmiralEvent,
   type AdmiralStateView,
@@ -1290,6 +1291,57 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     // 4. commodore.errorCode.delegation_recalled resolves in both KO and EN
     expect(formatAdmiralAttentionReason("delegation_recalled", "ko")).toBe("제독의 위임이 거둬들여졌어요");
     expect(formatAdmiralAttentionReason("delegation_recalled", "en")).toBe("The Admiral delegation was recalled");
+
+    // 5. AdmiralApprovalDeck renders structured titles (Goal, Context, Person's words, Constraints) and omits blank optionals
+    const structuredApproval: AdmiralApproval = {
+      id: "apr-structured",
+      at: 2500,
+      title: "결제 점검",
+      description: "결제 흐름 점검",
+      emoji: "⚓",
+      items: [
+        {
+          commodoreId: "c1",
+          alias: "보리",
+          request: "# Goal\n결제 오류 확인\n- 로그 점검\n- 재현 확인\n\n# Context\n승인 지연 발생\n\n# Person's words\n결제 오류만 먼저 봐줘",
+          fields: {
+            goal: "결제 오류 확인\n- 로그 점검\n- 재현 확인",
+            context: "승인 지연 발생",
+            personWords: "결제 오류만 먼저 봐줘",
+          },
+        },
+        {
+          commodoreId: "c2",
+          alias: "토리",
+          request: "기존 평문 요청\n두 번째 줄",
+        },
+      ],
+    };
+    emit({
+      op: "state",
+      state: makeState({
+        approvals: [structuredApproval],
+        star: { state: "attention", reason: "task_attention", activeTasks: 0, attentionCount: 1, updatedAt: 2500 },
+      }),
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+    act(() => {
+      root.render(<AdmiralConversationBody language="ko" />);
+    });
+    const koTerms = [...host.querySelectorAll(".admiral-approval-field dt")].map((el) => el.textContent);
+    expect(koTerms).toEqual(["목표", "배경", "사람 원문"]);
+    expect(host.querySelector(".admiral-approval-request")?.textContent).toBe("기존 평문 요청\n두 번째 줄");
+    act(() => {
+      root.render(<AdmiralConversationBody language="en" />);
+    });
+    const enTerms = [...host.querySelectorAll(".admiral-approval-field dt")].map((el) => el.textContent);
+    expect(enTerms).toEqual(["Goal", "Context", "Person's words"]);
   });
 
   it("renders held operation reason, upcoming waves, advance action, and Operation copy in AdmiralActivityPanel", async () => {

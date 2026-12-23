@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import type {
-  AdmiralPlan,
-  AdmiralPlanConsult,
-  AdmiralPlanEdit,
-  AdmiralPlanOption,
-  AdmiralPlanShip,
+import {
+  buildShipConstraints,
+  buildShipContext,
+  buildShipGoal,
+  DELEGATION_FIELD_LIMITS,
+  type AdmiralPlan,
+  type AdmiralPlanConsult,
+  type AdmiralPlanEdit,
+  type AdmiralPlanOption,
+  type AdmiralPlanShip,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { Crew } from "./crew.js";
 import { createLedgerFile } from "./ledger-file.js";
@@ -17,15 +21,33 @@ import { MAX_ADMIRAL_TASK_DESCRIPTION, MAX_ADMIRAL_TASK_TITLE } from "./tasks.js
 
 export const PLAN_FILE = "plan.json";
 
-/** 위임 글 한 통(4,000자)에 배 한 척이 온전히 들어가는 한도다. */
+/** 세 칸+사람 원문 위임 상한에 맞춘 입안 한도. */
 export const PLAN_LIMITS = {
   name: MAX_ADMIRAL_TASK_TITLE, aim: MAX_ADMIRAL_TASK_DESCRIPTION, due: 80, win: 240,
-  goal: 200, why: 240, items: 12, item: 200, fallback: 300,
+  context: DELEGATION_FIELD_LIMITS.context,
+  goalHeadline: DELEGATION_FIELD_LIMITS.goalHeadline,
+  goal: DELEGATION_FIELD_LIMITS.goal,
+  personWords: DELEGATION_FIELD_LIMITS.personWords,
+  why: 240, items: 12,
+  fallback: DELEGATION_FIELD_LIMITS.constraints,
+  constraints: DELEGATION_FIELD_LIMITS.constraints,
 } as const;
+
+interface PlanLimitViolation {
+  readonly field: string;
+  readonly length?: number;
+  readonly limit?: number;
+  readonly issue?: "single_line";
+  readonly shipId?: string;
+  readonly edit?: number;
+  readonly option?: number;
+}
 
 interface PlanTarget { readonly commodoreId?: string | undefined; readonly taskforceId?: string | undefined }
 interface PlanShipText {
   readonly items?: readonly string[] | undefined;
+  readonly personWords?: string | undefined;
+  readonly constraints?: string | undefined;
   readonly wave?: number | undefined;
   readonly fallback?: string | undefined;
   readonly theaterId?: string | undefined;
@@ -102,22 +124,14 @@ const rosterOf = ({ name, aim, due, win, ships, aside }: Roster): Roster =>
   ({ name, aim, ...(due ? { due } : {}), ...(win ? { win } : {}), ships, aside });
 const sameRoster = (a: Roster, b: Roster) => JSON.stringify(rosterOf(a)) === JSON.stringify(rosterOf(b));
 
-function requiredText(value: string | undefined, field: "goal" | "why" | "label", max: number): string {
+function requiredText(value: string | undefined, field: "goal" | "why" | "label"): string {
   const text = value?.trim();
   if (!text) throw new AdmiralRefusal(`${field}_required`);
-  return boundedText(text, field, max);
-}
-
-function boundedText(value: string, field: string, max: number): string {
-  const text = value.trim();
-  if (text.length > max) throw new AdmiralRefusal("plan_text_too_long", { field, limit: max });
   return text;
 }
 
-function itemTexts(items: readonly string[]): string[] {
-  const texts = items.map((item) => boundedText(item, "items", PLAN_LIMITS.item)).filter(Boolean);
-  if (texts.length > PLAN_LIMITS.items) throw new AdmiralRefusal("plan_text_too_long", { field: "items", limit: PLAN_LIMITS.items });
-  return texts;
+function cleanItems(items: readonly string[]): string[] {
+  return items.map((item) => item.trim()).filter(Boolean);
 }
 
 /** 진은 1부터 빈 번호 없이 센다. 화면에 보이는 번호와 떠나는 순서가 언제나 같다. */
@@ -174,11 +188,40 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
    * 편집 묶음을 차례로 적용한다. 하나라도 틀리면 몇 번째인지와 함께 던지고 아무것도 남기지 않는다.
    * 적용한 편집은 번호로 바꾼 모양으로 돌려준다. 제안으로 저장해 두어도 이름이 바뀌는 데 흔들리지 않는다.
    */
-  const apply = (start: Roster, firstShip: number, changes: readonly AdmiralPlanChange[]) => {
+  const apply = (
+    start: Roster,
+    firstShip: number,
+    changes: readonly AdmiralPlanChange[],
+    violations: PlanLimitViolation[],
+    option?: number,
+  ) => {
     let ships = [...start.ships];
     let aside = [...start.aside];
     let nextShip = firstShip;
+    const checkedConstraints = new Set<string>();
     const words: ((after: ReadonlyMap<string, AdmiralPlanShip>) => PlanWord | null)[] = [];
+    const note = (violation: PlanLimitViolation) => {
+      violations.push(option !== undefined ? { ...violation, option } : violation);
+    };
+    const checkGoalHeadline = (goal: string, edit: number) => {
+      if (/[\r\n]/u.test(goal)) note({ field: "goal", issue: "single_line", edit });
+      if (goal.length > PLAN_LIMITS.goalHeadline) note({ field: "goal", length: goal.length, limit: PLAN_LIMITS.goalHeadline, edit });
+    };
+    const checkGoalWithItems = (goal: string, items: readonly string[], edit: number) => {
+      if (items.length > PLAN_LIMITS.items) note({ field: "items", length: items.length, limit: PLAN_LIMITS.items, edit });
+      const combined = buildShipGoal(goal, items);
+      if (combined.length > PLAN_LIMITS.goal) note({ field: "goal", length: combined.length, limit: PLAN_LIMITS.goal, edit });
+    };
+    const checkPersonWords = (personWords: string, edit: number) => {
+      if (personWords.length > PLAN_LIMITS.personWords) note({ field: "personWords", length: personWords.length, limit: PLAN_LIMITS.personWords, edit });
+    };
+    const checkConstraints = (fallback: string, constraints: string, shipId: string, edit: number) => {
+      checkedConstraints.add(shipId);
+      const combined = buildShipConstraints({ due: start.due, fallback: fallback || undefined, constraints: constraints || undefined }, deps.language());
+      if (combined && combined.length > PLAN_LIMITS.constraints) {
+        note({ field: "constraints", length: combined.length, limit: PLAN_LIMITS.constraints, shipId, edit });
+      }
+    };
     const checkTheater = (theaterId: string | undefined, allowed: readonly string[]) => {
       if (theaterId && !allowed.includes(theaterId)) throw new AdmiralRefusal("unknown_theater", { theaterId });
       return theaterId ? { theaterId } : {};
@@ -188,15 +231,26 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
       const rows = [...ships, ...aside].filter((ship) => taskforceId ? ship.taskforceId === taskforceId : !!commodoreId && ship.commodoreId === commodoreId);
       return rows.length === 1 ? rows[0]!.id : undefined;
     };
-    const step = (change: AdmiralPlanChange) => {
+    const step = (change: AdmiralPlanChange, edit: number) => {
       if (change.op === "undo") throw new AdmiralRefusal("undo_must_be_alone");
       if (change.op === "add") {
         const { target, theaterIds } = resolveTarget(change);
-        const fallback = change.fallback && boundedText(change.fallback, "fallback", PLAN_LIMITS.fallback);
+        const shipId = `s${nextShip}`;
+        const goal = requiredText(change.goal, "goal");
+        checkGoalHeadline(goal, edit);
+        const why = requiredText(change.why, "why");
+        if (why.length > PLAN_LIMITS.why) note({ field: "why", length: why.length, limit: PLAN_LIMITS.why, edit });
+        const items = cleanItems(change.items ?? []);
+        if (change.items !== undefined) checkGoalWithItems(goal, items, edit);
+        const personWords = change.personWords?.trim() ?? "";
+        if (personWords) checkPersonWords(personWords, edit);
+        const constraints = change.constraints?.trim() ?? "";
+        const fallback = change.fallback?.trim() ?? "";
+        if (constraints || fallback) checkConstraints(fallback, constraints, shipId, edit);
         const ship: AdmiralPlanShip = {
-          id: `s${nextShip}`, ...target, ...checkTheater(change.theaterId, theaterIds),
-          goal: requiredText(change.goal, "goal", PLAN_LIMITS.goal), items: itemTexts(change.items ?? []),
-          why: requiredText(change.why, "why", PLAN_LIMITS.why), wave: Math.max(1, Math.trunc(change.wave ?? 1)),
+          id: shipId, ...target, ...checkTheater(change.theaterId, theaterIds),
+          goal, items, ...(personWords ? { personWords } : {}), ...(constraints ? { constraints } : {}), why,
+          wave: Math.max(1, Math.trunc(change.wave ?? 1)),
           ...(fallback ? { fallback } : {}),
         };
         nextShip += 1;
@@ -229,13 +283,27 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
         && (change.commodoreId !== sailing.commodoreId || change.taskforceId !== sailing.taskforceId);
       const { target, theaterIds } = resolveTarget(moved ? change : sailing);
       // 사령관이 바뀌면 앞 사령관을 부른 이유를 물려받지 않는다.
-      const why = change.why !== undefined || moved ? requiredText(change.why, "why", PLAN_LIMITS.why) : sailing.why;
+      const why = change.why !== undefined || moved ? requiredText(change.why, "why") : sailing.why;
+      if ((change.why !== undefined || moved) && why.length > PLAN_LIMITS.why) {
+        note({ field: "why", length: why.length, limit: PLAN_LIMITS.why, shipId: sailing.id, edit });
+      }
       const theaterId = change.theaterId ?? (moved ? undefined : sailing.theaterId);
-      const fallback = change.fallback !== undefined ? boundedText(change.fallback, "fallback", PLAN_LIMITS.fallback) : sailing.fallback;
+      const goal = change.goal !== undefined ? requiredText(change.goal, "goal") : sailing.goal;
+      const goalChanged = change.goal !== undefined && goal !== sailing.goal;
+      if (goalChanged) checkGoalHeadline(goal, edit);
+      const items = change.items !== undefined ? cleanItems(change.items) : sailing.items;
+      if (goalChanged || change.items !== undefined) checkGoalWithItems(goal, items, edit);
+      const personWords = change.personWords !== undefined ? change.personWords.trim() : (sailing.personWords ?? "");
+      if (change.personWords !== undefined && personWords) checkPersonWords(personWords, edit);
+      const constraints = change.constraints !== undefined ? change.constraints.trim() : (sailing.constraints ?? "");
+      const fallback = change.fallback !== undefined ? change.fallback.trim() : (sailing.fallback ?? "");
+      if ((change.constraints !== undefined && constraints !== (sailing.constraints ?? ""))
+        || (change.fallback !== undefined && fallback !== (sailing.fallback ?? ""))) {
+        checkConstraints(fallback, constraints, sailing.id, edit);
+      }
       const next: AdmiralPlanShip = {
         id: sailing.id, ...target, ...checkTheater(theaterId || undefined, theaterIds),
-        goal: change.goal !== undefined ? requiredText(change.goal, "goal", PLAN_LIMITS.goal) : sailing.goal,
-        items: change.items !== undefined ? itemTexts(change.items) : sailing.items, why,
+        goal, items, ...(personWords ? { personWords } : {}), ...(constraints ? { constraints } : {}), why,
         wave: change.wave !== undefined ? Math.max(1, Math.trunc(change.wave)) : sailing.wave,
         ...(fallback ? { fallback } : {}),
       };
@@ -247,21 +315,22 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
           return wave === undefined || wave === sailing.wave ? null : { kind: wave > sailing.wave ? "later" : "sooner", goal: next.goal, wave };
         });
       }
-      const written = ({ goal, items, fallback: blocked, theaterId: place }: AdmiralPlanShip) => JSON.stringify([goal, items, blocked, place]);
+      const written = ({ goal: g, items: it, personWords: pw, constraints: cs, fallback: blocked, theaterId: place }: AdmiralPlanShip) =>
+        JSON.stringify([g, it, pw, cs, blocked, place]);
       if (!moved && written(next) !== written(sailing)) words.push(() => ({ kind: "revised", name: nameOf(next) }));
     };
     const applied: AdmiralPlanChange[] = [];
     changes.forEach((raw, edit) => {
       try {
         const change = identified(raw, { ships, aside });
-        step(change);
+        step(change, edit);
         applied.push(change);
       }
       catch (error) { throw error instanceof AdmiralRefusal ? new AdmiralRefusal(error.message, { edit, ...error.details }) : error; }
     });
     const closed = closeWaves(ships);
     const after = new Map(closed.map((ship) => [ship.id, ship]));
-    return { roster: { ...start, ships: closed, aside }, nextShip, applied, words: words.flatMap((word) => word(after) ?? []) };
+    return { roster: { ...start, ships: closed, aside }, nextShip, applied, checkedConstraints, words: words.flatMap((word) => word(after) ?? []) };
   };
 
   /** 바뀐 편성을 한 번에 저장한다. 지난 제안은 더는 이 편성의 것이 아니므로 사라진다. */
@@ -299,33 +368,56 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
   const revised = (current: PlanRecord, input: AdmiralPlanRevision, by: "person" | "admiral"): PlanRecord => {
     const edits = input.edits ?? [];
     const words: PlanWord[] = [];
+    const violations: PlanLimitViolation[] = [];
+    const touched = new Set<"name" | "aim" | "due" | "win">();
     const before = rosterOf(current.plan);
     const text = (field: "name" | "aim" | "due" | "win") => {
       const value = input[field];
       if (value === undefined) return {};
-      const next = boundedText(value, field, PLAN_LIMITS[field]);
+      const next = value.trim();
       if (next === (before[field] ?? "")) return {};
+      touched.add(field);
+      if (next.length > PLAN_LIMITS[field]) violations.push({ field, length: next.length, limit: PLAN_LIMITS[field] });
       if (field === "name") { if (next) words.push({ kind: "named", name: next }); }
       else words.push({ kind: field });
       return { [field]: next || (field === "name" || field === "aim" ? "" : undefined) };
     };
     const meta = { ...text("name"), ...text("aim"), ...text("due"), ...text("win") };
+    const mergedMeta = { ...before, ...meta };
+    if (touched.has("name") || touched.has("aim") || touched.has("win")) {
+      const context = buildShipContext({ name: mergedMeta.name, aim: mergedMeta.aim, win: mergedMeta.win }, deps.language());
+      if (context.length > PLAN_LIMITS.context) {
+        violations.push({ field: "context", length: context.length, limit: PLAN_LIMITS.context });
+      }
+    }
     let next: PlanRecord;
     if (edits.some((edit) => edit.op === "undo")) {
       if (edits.length > 1 || Object.keys(meta).length) throw new AdmiralRefusal("undo_must_be_alone");
       next = undone(current);
     } else {
-      const applied = apply({ ...before, ...meta }, current.nextShip, edits);
+      const applied = apply(mergedMeta, current.nextShip, edits, violations);
+      if (touched.has("due") && applied.roster.due) {
+        for (const ship of [...applied.roster.ships, ...applied.roster.aside]) {
+          if (applied.checkedConstraints.has(ship.id)) continue;
+          const combined = buildShipConstraints({ due: applied.roster.due, fallback: ship.fallback, constraints: ship.constraints }, deps.language());
+          if (combined && combined.length > PLAN_LIMITS.constraints) {
+            violations.push({ field: "constraints", shipId: ship.id, length: combined.length, limit: PLAN_LIMITS.constraints });
+          }
+        }
+      }
+      if (violations.length) throw new AdmiralRefusal("plan_text_too_long", { violations });
       next = settle(current, applied.roster, applied.nextShip, [...applied.words, ...words], by);
     }
     if (!input.options) return next;
     const offers: Record<string, AdmiralPlanChange[]> = {};
+    const optionViolations: PlanLimitViolation[] = [];
     const options = input.options.map((option, index): AdmiralPlanOption => {
       const id = `o${index + 1}`;
       try {
-        const label = requiredText(option.label, "label", PLAN_LIMITS.why);
+        const label = requiredText(option.label, "label");
+        if (label.length > PLAN_LIMITS.why) optionViolations.push({ field: "label", length: label.length, limit: PLAN_LIMITS.why, option: index });
         const detail = option.detail?.trim();
-        const outcome = option.edits?.length ? apply(rosterOf(next.plan), next.nextShip, option.edits) : undefined;
+        const outcome = option.edits?.length ? apply(rosterOf(next.plan), next.nextShip, option.edits, optionViolations, index) : undefined;
         const preview = outcome?.roster.ships;
         offers[id] = outcome?.applied ?? [];
         return { id, label, ...(detail ? { detail } : {}), ...(preview ? { ships: preview } : {}) };
@@ -333,6 +425,7 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
         throw error instanceof AdmiralRefusal ? new AdmiralRefusal(error.message, { option: index, ...error.details }) : error;
       }
     });
+    if (optionViolations.length) throw new AdmiralRefusal("plan_text_too_long", { violations: optionViolations });
     const { proposal: _previous, ...plan } = next.plan;
     return {
       ...next, offers,

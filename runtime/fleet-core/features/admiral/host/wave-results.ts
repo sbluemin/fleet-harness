@@ -1,4 +1,4 @@
-import type { AdmiralDelegation } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { delegationHeadline, type AdmiralDelegation } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AdmiralCommodorePort, AdmiralObjectiveDetail } from "./ports.js";
 import { maskSecrets } from "./reports.js";
 
@@ -116,7 +116,7 @@ export function waveResults(
     const reason = !finished && item.attentionReason ? ` — ${item.attentionReason}` : "";
     return {
       cut: text ? cut : false, alias: item.commodoreAlias,
-      head: `[${item.commodoreAlias} · ${item.request.split("\n", 1)[0]!.slice(0, 120)}] ${excluded ? words.excluded : words.status[item.status]}${reason}`,
+      head: `[${item.commodoreAlias} · ${delegationHeadline(item.request, item.fields).slice(0, 120)}] ${excluded ? words.excluded : words.status[item.status]}${reason}`,
       body: [...(text ? [...(finished ? [] : [words.partial]), text] : goals.length ? [] : [words.none]), ...goals].join("\n"),
     };
   });

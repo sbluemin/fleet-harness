@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import {
   ADMIRAL_API_PATHS,
   ADMIRAL_DEFAULT_COORDINATES,
+  DELEGATION_FIELD_KEYS,
+  delegationFieldTitle,
   type AdmiralApproval,
   type AdmiralCommandMode,
   type AdmiralDelegation,
@@ -483,12 +485,34 @@ export function AdmiralApprovalDeck({
               <span className="admiral-approval-badge">{t("admiral.approval.badge")}</span>
             </header>
             <ul className="admiral-approval-items">
-              {approval.items.map((item, idx) => (
-                <li key={`${approval.id}-${idx}`} className="admiral-approval-item">
-                  <span className="admiral-approval-target">{item.alias}</span>
-                  <span className="admiral-approval-request">{item.request}</span>
-                </li>
-              ))}
+              {approval.items.map((item, idx) => {
+                const sections = item.fields
+                  ? DELEGATION_FIELD_KEYS.flatMap((key) => {
+                    const value = item.fields?.[key]?.trim();
+                    return value ? [[key, value] as const] : [];
+                  })
+                  : [];
+                return (
+                  <li
+                    key={`${approval.id}-${idx}`}
+                    className={`admiral-approval-item${sections.length ? " is-structured" : ""}`}
+                  >
+                    <span className="admiral-approval-target">{item.alias}</span>
+                    {sections.length ? (
+                      <dl className="admiral-approval-fields">
+                        {sections.map(([key, value]) => (
+                          <div key={key} className="admiral-approval-field">
+                            <dt>{delegationFieldTitle(key, language)}</dt>
+                            <dd>{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : (
+                      <span className="admiral-approval-request">{item.request}</span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
             {err ? <p className="admiral-approval-error" role="alert">{err}</p> : null}
             <div className="admiral-approval-actions">

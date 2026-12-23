@@ -27,8 +27,9 @@ export interface PersistedAdmiralTask extends AdmiralTaskMetadata {
   readonly archivedAt?: number;
   readonly lastStatus?: AdmiralTask["status"];
   readonly completedAt?: number;
-  /** 개시한 작전의 기한. 다음 진의 위임 글에도 싣는다. */
+  /** 개시한 작전의 기한·성공 모습. 다음 진의 위임 글에도 싣는다. */
   readonly due?: string;
+  readonly win?: string;
   readonly upcoming?: readonly AdmiralPlanShip[];
   readonly wavesPausedAt?: number;
   /** 사람이 막힌 채로 다음 진을 보낸 위임. 뒤의 진은 이 위임을 기다리지 않는다. */
