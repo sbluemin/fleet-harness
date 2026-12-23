@@ -545,25 +545,28 @@ describe("fleet routine projection and structured command directives", () => {
     expect(runMsg).toContain("즉시 실행");
   });
 
-  it("shares command reaction durations, suppression, and state-transition priority across The World and Companion", () => {
+  it("resolves The World command reaction durations, scene hopBoost, suppression, and state-transition priority", () => {
     expect(ACTOR_COMMAND_REACTION_DURATION_SEC).toEqual({
       cheer: 1.6,
       clap: 1.4,
       wave: 1.2,
     });
 
-    // The World default command reaction keeps scene hopBoost; Companion calmRhythm enforces hopBoost 0
+    // The World command reactions keep per-kind scene hopBoost values
     expect(resolveActorCommandReactionPreset({ kind: "cheer" })).toEqual({
       kind: "cheer",
       durationSec: 1.6,
       hopBoost: 1.35,
-      calmTier: false,
     });
-    expect(resolveActorCommandReactionPreset({ kind: "clap", calmRhythm: true })).toEqual({
+    expect(resolveActorCommandReactionPreset({ kind: "clap" })).toEqual({
       kind: "clap",
       durationSec: 1.4,
-      hopBoost: 0,
-      calmTier: true,
+      hopBoost: 0.72,
+    });
+    expect(resolveActorCommandReactionPreset({ kind: "wave" })).toEqual({
+      kind: "wave",
+      durationSec: 1.2,
+      hopBoost: 0.65,
     });
 
     // Suppression guards: disabled, still, reducedMotion, dragging, and needsAttention priority
@@ -587,31 +590,6 @@ describe("fleet routine projection and structured command directives", () => {
         { state: "decision", activity: null, workStep: null, needsAttention: true },
       ),
     ).toEqual({ kind: "surprised", durationSec: 0.72, hopBoost: 0.92 });
-
-    // Companion calm-rhythm & suppression prevent 60fps bypass and double transition competition
-    expect(
-      resolveActorStateTransitionReaction(
-        { state: "running", activity: "run", workStep: null, needsAttention: false },
-        { state: "done", activity: null, workStep: null, needsAttention: false },
-        { commandReactionsEnabled: false, calmRhythm: true },
-      ),
-    ).toEqual({ kind: "pose-refresh", durationSec: 0.32, hopBoost: 0 });
-
-    expect(
-      resolveActorStateTransitionReaction(
-        { state: "running", activity: "run", workStep: null, needsAttention: false },
-        { state: "done", activity: null, workStep: null, needsAttention: false },
-        { commandReactionsEnabled: true, hasCommandReaction: true, calmRhythm: true },
-      ),
-    ).toBeNull();
-
-    expect(
-      resolveActorStateTransitionReaction(
-        { state: "running", activity: "run", workStep: null, needsAttention: false },
-        { state: "done", activity: null, workStep: null, needsAttention: false },
-        { commandReactionsEnabled: true, calmRhythm: true },
-      ),
-    ).toEqual({ kind: "emote", emote: "cheer", durationSec: 1.6, hopBoost: 0, calmTier: true });
   });
 
   it("aligns village aura, sky pin status, and self vs team activity with real Console running/error/retrying states", () => {
