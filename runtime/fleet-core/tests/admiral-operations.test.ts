@@ -286,6 +286,30 @@ describe("Admiral approval gate", () => {
     expect(bay.sent).toEqual([]);
   });
 
+  it("carries button decisions into intervening chat without losing unrelated approvals", async () => {
+    const bay = harbor();
+    await bay.settle();
+    await bay.say("Two requests", () => {
+      for (const request of ["A", "B"]) bay.delegate({ task, delegations: [{ commodoreId: "gull", request }] });
+    });
+    const [a, b] = bay.state().approvals!.map((row) => row.id);
+    let finish!: () => void;
+    bay.script.push(() => new Promise<void>((resolve) => { finish = resolve; }));
+    bay.host.runtime.sendMessage("Status?");
+    await bay.settle();
+    for (const id of [a, b]) await bay.post("approval", { id, approve: true });
+    bay.script.push(async () => {
+      await bay.tool("admiral_delegate", { approvalId: a, drop: true });
+      await bay.tool("admiral_delegate", { approvalId: b });
+    });
+    bay.host.runtime.sendMessage("Cancel A only. Also check the tests.");
+    finish();
+    await bay.host.runtime.waitForIdle();
+    for (const id of [a, b]) expect(last(bay.prompts)).toContain(id);
+    expect(bay.sent.map((row) => row.text)).toEqual(["B"]);
+    expect(bay.state().approvals).toEqual([]);
+  });
+
   it("lets the person refuse or approve in words through the tool, only after the request was made", async () => {
     const bay = harbor();
     await bay.settle();

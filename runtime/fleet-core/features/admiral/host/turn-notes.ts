@@ -1,5 +1,5 @@
 import type { AdmiralApproval, AdmiralPlan, AdmiralPlanOption, AdmiralPlanShip, AdmiralTask } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import type { ApprovalReply } from "./approvals.js";
+import type { ApprovalLedger, ApprovalReply } from "./approvals.js";
 import type { AdmiralCommodoreRecord, AdmiralTaskforceRecord } from "./ports.js";
 import type { StrandedShip } from "./store.js";
 import { preview } from "./tool-pages.js";
@@ -78,6 +78,12 @@ export function strandedNote(ships: readonly StrandedShip[]): string {
 /** 사람이 누른 답 하나만 싣는다. 원문은 도구가 원장에서 꺼낸다. */
 export function approvalReplyNote({ approvalId, drop }: ApprovalReply, aliases: readonly string[]): string {
   return `Person ${drop ? "declined" : "approved"} for ${JSON.stringify(aliases)}. Call only admiral_delegate ${JSON.stringify(drop ? { approvalId, drop } : { approvalId })}, then briefly confirm the result by name.`;
+}
+
+/** 버튼을 누른 뒤 새 말이 왔다. 번복하지 않은 답만 처리한다. */
+export function priorRepliesNote(replies: ReturnType<ApprovalLedger["forChat"]>): string {
+  return replies.length ? "Person’s pending button decisions (drop=false approved, true declined): " + JSON.stringify(replies)
+    + "\nCall admiral_delegate for each unless overridden below. Use only approvalId plus drop:true for refusals. Never send withdrawn work. Leave holds pending; clarify ambiguity. Briefly confirm by name." : "";
 }
 
 /** 사람의 승인을 기다리는 위임. */

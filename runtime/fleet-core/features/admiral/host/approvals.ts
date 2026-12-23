@@ -36,6 +36,7 @@ const fileSchema = z.object({ version: z.literal(1), approvals: z.array(approval
 export interface ApprovalReply {
   readonly approvalId: string;
   readonly drop: boolean;
+  readonly chatSeq?: number;
 }
 
 export type HeldApproval = z.output<typeof approvalSchema>;
@@ -87,15 +88,21 @@ export function createApprovalLedger(deps: { readonly dataDir: string; readonly 
       replies.delete(reply.approvalId);
       if (held.some((row) => row.id === reply.approvalId)) deps.changed();
     },
-    /** 뒤이어 온 말이 번복일 수 있다. 아직 처리하지 않은 답은 멈추고 새 말로 판단한다. */
-    reconsider(seq: number): void {
+    /** 아직 도구가 처리하지 않은 답을 다음 사람 말에 붙인다. 앞 턴은 같은 카드를 더는 처리하거나 풀 수 없다. */
+    followChat(seq: number): readonly ApprovalReply[] {
       latestChatSeq = seq;
-      if (!replies.size) return;
-      replies.clear();
-      deps.changed();
+      for (const [id, reply] of replies) replies.set(id, { ...reply, chatSeq: seq });
+      return [...replies.values()];
+    },
+    forChat(seq: number) {
+      return held.flatMap(({ id, shown }) => {
+        const reply = replies.get(id);
+        return reply?.chatSeq === seq ? [{ approvalId: id, title: shown.title, to: shown.aliases, drop: reply.drop }] : [];
+      });
     },
     canAnswerInChat(id: string, seq: number): boolean {
-      return !replies.has(id) && seq >= latestChatSeq;
+      const reply = replies.get(id);
+      return reply ? reply.chatSeq === seq : seq >= latestChatSeq;
     },
     /** `replacing`은 이 요청이 대신할 수 있는 앞 요청. 같은 쓰기에서 감춰 두 장이 함께 보이는 때가 없다. */
     add(row: HeldApproval, replacing: readonly string[] = []): void {
