@@ -16,7 +16,7 @@ import { readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
 
 import { autoUpdater } from "electron-updater";
 
-import type { BridgeAppUpdateState, BridgeOsPermissionStatus, CompanionFocusTarget } from "../bridge/index.js";
+import { DEFAULT_COMPANION_BEHAVIOR_PREFERENCES, type BridgeAppUpdateState, type BridgeOsPermissionStatus, type CompanionFocusTarget } from "../bridge/index.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
 import {
   COMPANION_CHAT_MIN_HEIGHT,
@@ -54,6 +54,7 @@ import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
 import { HOME_CONNECTION_KEY, SidecarSupervisor, type SidecarRuntime } from "./sidecar-supervisor.js";
 import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupResult } from "./managed-connections.js";
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
+import { detectMacFullScreenSpace } from "./macos-fullscreen.js";
 import { createWindowsFullScreenDetector } from "./windows-fullscreen.js";
 import { createDisabledNativeUpdateActions, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
@@ -1924,7 +1925,7 @@ async function boot(): Promise<void> {
       pendingCompanionFocusTarget = null;
       screenBridge?.emit("companion.focusCommodore", target);
     };
-    // P1: 호버 진입 시 메인 스레드를 멈추지 않으면서 클릭 시 app.focus({ steal: true }) 전에
+    // P1: 호버 진입 시 메인 스레드를 멈추지 않으면서 클릭 시 채팅이 포커스를 받기 전에
     // 직전 전면 외부 앱 PID·번들 정보를 확정한다. 캐시가 신선하면 동기 반환하고,
     // 만료/미스 시에만 짧은 타임아웃 가드된 비동기 조회를 완료한다.
     let cachedDarwinFrontmostPid: number | null = null;
@@ -2054,44 +2055,6 @@ async function boot(): Promise<void> {
       platform: process.platform,
       selfPid: process.pid,
     });
-    const resolveColdSummonFallback = async (): Promise<{
-      readonly commodoreId: string;
-      readonly connectionId?: string;
-      readonly displayLabel?: string;
-    } | null> => {
-      const allowed = toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails);
-      for (const conn of allowed) {
-        try {
-          const response = await ownScreenRelay.handler(
-            new Request(`fleet-desktop://app/s/${encodeURIComponent(conn.id)}/api/v1/commodore/list`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Accept: "application/json",
-              },
-              body: "{}",
-            }),
-            { connectionId: conn.id, contractPath: "/api/v1/commodore/list", search: "" },
-          );
-          if (!response.ok) continue;
-          const parsed = await response.json() as {
-            readonly commodores?: ReadonlyArray<{ readonly commodoreId?: unknown; readonly label?: unknown }>;
-          };
-          const list = Array.isArray(parsed?.commodores) ? parsed.commodores : [];
-          const first = list.find((item) => typeof item?.commodoreId === "string" && item.commodoreId.trim().length > 0);
-          if (first && typeof first.commodoreId === "string") {
-            return {
-              commodoreId: first.commodoreId.trim(),
-              connectionId: conn.id,
-              ...(typeof first.label === "string" && first.label.trim().length > 0 ? { displayLabel: first.label.trim() } : {}),
-            };
-          }
-        } catch {
-          // 다음 허용 연결로 폴백한다.
-        }
-      }
-      return null;
-    };
     const streamConsoleContents = () =>
       window && !window.isDestroyed() && !window.consoleContents.isDestroyed() ? window.consoleContents : null;
     const ownScreenRemoteStreamPublisher = createRemoteStreamPublisher({
@@ -2145,16 +2108,19 @@ async function boot(): Promise<void> {
       initialConnections: toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       initialMainWindowVisible: true,
       displays: createElectronCompanionDisplaySource(screen),
-      activateApp: () => {
-        if (process.platform === "darwin") {
-          app.focus({ steal: true });
-        }
-      },
+      ...(process.platform === "darwin"
+        ? {
+            subscribeActiveSpace: (listener: () => void) => {
+              const id = systemPreferences.subscribeWorkspaceNotification("NSWorkspaceActiveSpaceDidChangeNotification", () => listener());
+              return () => systemPreferences.unsubscribeWorkspaceNotification(id);
+            },
+            detectMacFullScreenSpace: (area: Electron.Rectangle) => detectMacFullScreenSpace(screen.getDisplayMatching(area).bounds),
+          }
+        : {}),
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
       detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),
       stopWindowsFullScreenDetector: () => windowsFullScreenDetector.stop(),
-      resolveColdSummonFallback,
       globalShortcut: {
         register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
         unregister: (accelerator) => globalShortcut.unregister(accelerator),
@@ -2225,7 +2191,7 @@ async function boot(): Promise<void> {
               ...(commodoreId ? { commodoreId } : {}),
               ...(objectiveId ? { objectiveId } : {}),
               ...(askId ? { askId } : {}),
-              ...(screen ? { surface: screen.surface, ...(screen.section ? { section: screen.section } : {}), ...(screen.planning ? { planning: screen.planning } : {}) } : {}),
+              ...(screen ? { surface: screen.surface, ...(screen.section ? { section: screen.section } : {}), ...(screen.taskforceId ? { taskforceId: screen.taskforceId } : {}) } : {}),
             }
           : null;
         if (payload) {
@@ -3000,29 +2966,19 @@ async function boot(): Promise<void> {
         companionControllerRef.toggleSnoozed();
         refreshNativeUpdateActions?.();
       },
-      gatherToEdge: () => {
-        companionControllerRef?.gatherToEdge();
-      },
-      resetPositions: () => {
-        companionControllerRef?.resetPositions();
+      resetPosition: () => {
+        companionControllerRef?.resetPosition();
       },
       summonChat: () => {
         companionControllerRef?.summonChat();
       },
+      openPlanning: () => {
+        companionControllerRef?.openPlanning();
+      },
       getPreferences: () =>
         companionControllerRef?.getPreferences()
         ?? desktopState.companion.load().preferences
-        ?? {
-          motionMode: "calm",
-          roamRange: "edge-band",
-          interactionsEnabled: true,
-          bottomSafeMarginEnabled: false,
-          remoteIndicatorEnabled: true,
-          alwaysShowNametag: false,
-          hideOnFullScreen: false,
-          stillOnBattery: false,
-          commandReactionsEnabled: true,
-        },
+        ?? DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
       setPreferences: (patch: Parameters<CompanionController["setPreferences"]>[0]) => {
         companionControllerRef?.setPreferences(patch);
         refreshNativeUpdateActions?.();

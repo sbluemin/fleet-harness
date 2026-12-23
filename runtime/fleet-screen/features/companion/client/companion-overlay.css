@@ -12,23 +12,34 @@
   -webkit-user-select: none;
 }
 
-.companion-overlay-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: transparent;
+.companion-overlay-surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
   touch-action: none;
 }
 
-.companion-overlay-stage[data-companion-hover="true"] .companion-overlay-canvas {
+.companion-overlay-canvas {
+  position: absolute;
+  display: block;
+  background: transparent;
+  pointer-events: none;
+}
+
+/* 창은 그대로 두고 제독만 내릴 때 마지막 모습이 남지 않게 한다. */
+.companion-overlay-stage[data-companion-visible="false"] .companion-overlay-canvas {
+  visibility: hidden;
+}
+
+.companion-overlay-stage[data-companion-hover="true"] .companion-overlay-surface {
   cursor: grab;
 }
 
-.companion-overlay-stage[data-companion-dragging="true"] .companion-overlay-canvas {
+.companion-overlay-stage[data-companion-dragging="true"] .companion-overlay-surface {
   cursor: grabbing;
 }
 
-/* P1: 주의 시그널 초소형 배지 및 호버 이름표 레이어 (항상 클릭 통과 유지). */
+/* 제독 머리 위 이름표와 배지 레이어. 배지 버튼만 클릭을 받는다. */
 .companion-overlay-markers {
   position: absolute;
   inset: 0;
@@ -62,18 +73,10 @@
   transform: translate(0, -100%);
 }
 
-.companion-overlay-marker[data-has-hat="true"] {
-  margin-top: -11px;
-}
-
 .companion-overlay-marker[data-edge-y="below"] {
   flex-direction: column-reverse;
   margin-top: 4px;
   transform: translate(-50%, 0);
-}
-
-.companion-overlay-marker[data-has-hat="true"][data-edge-y="below"] {
-  margin-top: 6px;
 }
 
 .companion-overlay-marker[data-edge-x="left"][data-edge-y="below"] {
@@ -105,65 +108,21 @@
   pointer-events: none;
 }
 
-.companion-overlay-nametag[data-nametag-mode="always"] {
-  max-width: 128px;
-  pointer-events: none;
+.companion-overlay-nametag.is-report-ready svg {
+  flex-shrink: 0;
+  color: var(--aurora);
 }
 
-.companion-overlay-nametag[data-waiting] {
-  max-width: min(640px, calc(100vw - 24px));
-  padding: 3px 5px 3px 9px;
-  gap: 4px;
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-nametag.is-report-ready svg {
+  color: var(--aurora-deep);
 }
 
-.companion-overlay-nametag[data-waiting] .companion-overlay-nametag-text {
+.companion-overlay-nametag-text {
   max-width: 88px;
   flex-shrink: 0;
 }
 
-.companion-overlay-waiting {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  gap: 5px;
-  padding: 4px 6px;
-  pointer-events: auto;
-  cursor: pointer;
-  font: inherit;
-  font-weight: var(--weight-medium);
-  color: inherit;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-}
-
-.companion-overlay-waiting:hover,
-.companion-overlay-waiting:focus-visible {
-  background: color-mix(in srgb, currentColor 14%, transparent);
-}
-
-.companion-overlay-waiting span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.companion-overlay-waiting strong {
-  font-weight: var(--weight-bold);
-}
-
 .companion-overlay-nametag-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.companion-overlay-nametag-server {
-  flex-shrink: 0;
-  max-width: 64px;
-  padding-left: 5px;
-  border-left: 1px solid rgba(255, 255, 255, 0.24);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  opacity: 0.78;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -175,203 +134,248 @@
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
 }
 
-.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-nametag-server {
-  border-left-color: rgba(20, 20, 22, 0.2);
+/* 소식 배지. 승인은 네모, 질문과 검토는 둥글게 해서 색을 못 봐도 구분된다. */
+.companion-notice-badges {
+  display: inline-flex;
+  gap: 3px;
+  pointer-events: auto;
 }
 
-.companion-overlay-badge-row {
+.companion-notice-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  pointer-events: none;
-}
-
-.companion-overlay-attention-compound {
-  display: inline-flex;
-  align-items: center;
   gap: 2px;
-  pointer-events: none;
-}
-
-.companion-overlay-attention-compound .companion-overlay-attention-badge {
-  width: 17px;
-  height: 17px;
-  font-size: var(--t-2xs);
-}
-
-/* D1(고칠 것 3): 배지 버튼만 클릭 가능하게 열어두고 주변 빈 공간은 클릭 통과를 유지한다. */
-.companion-overlay-badge-btn {
-  padding: 0;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
   margin: 0;
+  padding: 0 4px;
+  border: 1.5px solid #111113;
+  border-radius: var(--radius-pill);
+  color: #111113;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.46), 0 1px 4px rgba(0, 0, 0, 0.55);
   cursor: pointer;
-  pointer-events: auto;
   transition: transform 110ms ease;
 }
 
-.companion-overlay-badge-btn:hover {
-  transform: scale(1.12);
+.companion-notice-badge:hover {
+  transform: scale(1.1);
 }
 
-.companion-overlay-badge-btn:focus-visible {
+.companion-notice-badge:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--focus-face), 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
-.companion-overlay-badge-icon {
-  display: block;
-}
-
-.companion-overlay-remote-indicator {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1px solid var(--popover-rim);
-  background: var(--popover-face);
-  color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  line-height: 1;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.42);
-  pointer-events: none;
-}
-
-.companion-overlay-error-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 1.5px solid #141416;
-  background: var(--coral);
-  color: #141416;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  line-height: 1;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45), 0 1px 4px rgba(0, 0, 0, 0.55);
-}
-
-.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-error-badge {
-  border-color: #ffffff;
-  background: var(--danger-fill);
-  color: #ffffff;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 1px 4px rgba(0, 0, 0, 0.34);
-}
-
-.companion-overlay-attention-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 1.5px solid #111113;
-  background: var(--warn);
-  color: #111113;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  line-height: 1;
-  letter-spacing: 0;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.42), 0 1px 4px rgba(0, 0, 0, 0.55);
-}
-
-.companion-overlay-attention-badge[data-attention-kind="tool-approval"] {
+.companion-notice-badge.is-approval,
+.companion-notice-badge.is-split {
   border-radius: 5px;
-  border-color: #111113;
-  background: var(--warn);
-  color: #111113;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.46), 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
-.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-attention-badge[data-attention-kind="tool-approval"] {
-  border-color: #ffffff;
-  background: var(--warn);
-  color: #111113;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 1px 4px rgba(0, 0, 0, 0.32);
+.is-approval.companion-notice-badge,
+.is-review.companion-notice-badge,
+.companion-notice-badge-kind {
+  background: var(--admiral-stage-gold-top);
 }
 
-.companion-overlay-attention-badge[data-attention-kind="ask"] {
-  border-color: #111113;
+.is-ask.companion-notice-badge,
+.companion-notice-badge-kind.is-ask {
   background: var(--aurora);
-  color: #111113;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.48), 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
-.companion-overlay-attention-badge[data-attention-kind="objective"] {
-  border-color: #111113;
-  background: var(--warn);
-  color: #111113;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.42), 0 1px 4px rgba(0, 0, 0, 0.55);
+.is-error.companion-notice-badge,
+.companion-notice-badge-kind.is-error {
+  background: var(--coral);
 }
 
-.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-attention-badge[data-attention-kind="ask"] {
+.companion-notice-badge.is-more {
+  background: #2b2b2f;
+  color: #f6f6f8;
+}
+
+.companion-notice-badge.is-split {
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.companion-notice-badge-kind,
+.companion-notice-badge-total {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+}
+
+.companion-notice-badge-total {
+  background: #26262a;
+  color: #f6f6f8;
+  font-size: var(--t-2xs);
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-notice-badge {
   border-color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.38), 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .is-ask:is(.companion-notice-badge, .companion-notice-badge-kind) {
   background: var(--aurora-deep);
   color: #ffffff;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.34);
 }
 
-.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-attention-badge[data-attention-kind="objective"] {
-  border-color: #ffffff;
-  background: var(--warn);
+.companion-overlay-stage[data-companion-theme="light"] .is-error:is(.companion-notice-badge, .companion-notice-badge-kind) {
+  background: var(--coral);
   color: #ffffff;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 1px 4px rgba(0, 0, 0, 0.32);
 }
 
-@media (prefers-contrast: more) {
-  .companion-overlay-attention-badge {
-    border-width: 2px;
-    box-shadow: 0 0 0 1.5px #ffffff, 0 1px 4px rgba(0, 0, 0, 0.7);
-  }
+/* 올렸을 때 펴지는 소식 목록. */
+.companion-notice-list {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  padding: 8px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(20, 20, 24, 0.95);
+  color: #f4f4f6;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: var(--t-xs);
+  pointer-events: auto;
+}
 
-  .companion-overlay-stage[data-companion-theme="light"] .companion-overlay-attention-badge[data-attention-kind="ask"] {
-    background: var(--aurora-ink);
-    border-color: #ffffff;
-    box-shadow: 0 0 0 1.5px #111113;
-  }
+.companion-overlay-stage[data-companion-theme="light"] .companion-notice-list {
+  border-color: rgba(22, 22, 24, 0.16);
+  background: rgba(255, 255, 255, 0.97);
+  color: #18181b;
+  box-shadow: 0 8px 22px rgba(22, 22, 24, 0.18);
+}
 
-  .companion-overlay-stage[data-companion-theme="light"] .companion-overlay-attention-badge[data-attention-kind="objective"] {
-    background: var(--warn-ink);
-    border-color: #ffffff;
-    color: #ffffff;
-    box-shadow: 0 0 0 1.5px #000000;
-  }
+.companion-notice-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+  padding: 0 4px 1px;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  opacity: 0.78;
+}
+
+.companion-notice-row,
+.companion-notice-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.companion-notice-more {
+  padding: 2px 6px;
+  background: transparent;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  opacity: 0.76;
+}
+
+.companion-notice-row:is(:hover, :focus-visible),
+.companion-notice-more:is(:hover, :focus-visible) {
+  background: rgba(255, 255, 255, 0.16);
+  opacity: 1;
+  outline: none;
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-notice-row {
+  background: rgba(22, 22, 24, 0.05);
+}
+
+.companion-overlay-stage[data-companion-theme="light"] :is(.companion-notice-row, .companion-notice-more):is(:hover, :focus-visible) {
+  background: rgba(22, 22, 24, 0.12);
+}
+
+.companion-notice-tag {
+  --notice-tone: var(--admiral-stage-gold-top);
+  flex-shrink: 0;
+  max-width: 76px;
+  padding: 1px 5px;
+  overflow: hidden;
+  border-radius: 4px;
+  /* oklch로 흰색과 섞으면 색조가 돌아 배지보다 노래진다. */
+  background: color-mix(in srgb, var(--notice-tone) 22%, transparent);
+  color: color-mix(in srgb, var(--notice-tone) 78%, #ffffff);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.companion-notice-tag.is-ask { --notice-tone: var(--aurora); }
+.companion-notice-tag.is-error { --notice-tone: var(--coral); }
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-notice-tag {
+  background: color-mix(in srgb, var(--notice-tone) 24%, transparent);
+  color: color-mix(in srgb, var(--notice-tone) 46%, #000000);
+}
+
+.companion-notice-tag.is-server,
+.companion-overlay-stage[data-companion-theme="light"] .companion-notice-tag.is-server {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
+}
+
+.companion-notice-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.companion-notice-time {
+  flex-shrink: 0;
+  color: var(--admiral-stage-gold-top);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-notice-time {
+  color: color-mix(in oklch, var(--warn) 78%, #000000);
 }
 
 @media (forced-colors: active) {
   .companion-overlay-nametag,
-  .companion-overlay-attention-badge,
-  .companion-overlay-error-badge {
+  .companion-notice-badge,
+  .companion-notice-list {
     border: 2px solid CanvasText;
     background: Canvas;
     color: CanvasText;
     box-shadow: none;
   }
-
-  .companion-overlay-attention-badge[data-attention-kind="ask"] {
-    border-color: CanvasText;
-    background: Highlight;
-    color: HighlightText;
-  }
-
-  .companion-overlay-attention-badge[data-attention-kind="objective"] {
-    border-color: CanvasText;
-    background: Canvas;
-    color: CanvasText;
-  }
 }
 
-/* H1/P2: 우클릭 경량 컨텍스트 메뉴(활동성·이동 범위·상호작용 옵션화) */
+/* 우클릭 메뉴. 모니터 전환만 하위 메뉴로 편다. */
 .companion-overlay-context-menu {
   position: fixed;
   z-index: 20;
@@ -466,6 +470,29 @@
   padding: 2px;
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.06);
+}
+
+.companion-overlay-menu-segmented.is-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.companion-overlay-menu-value {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  color: var(--warn);
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-menu-value {
+  color: var(--warn-ink);
+}
+
+.companion-overlay-menu-slider {
+  width: 100%;
+  margin: 2px 0 0;
+  accent-color: var(--warn);
+  cursor: pointer;
 }
 
 .companion-overlay-stage[data-companion-theme="light"] .companion-overlay-menu-segmented {
@@ -598,13 +625,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .companion-overlay-badge-btn,
+  .companion-notice-badge,
   .companion-overlay-marker {
     animation: none;
     transition: none;
   }
 
-  .companion-overlay-badge-btn:hover {
+  .companion-notice-badge:hover {
     transform: none;
   }
 }

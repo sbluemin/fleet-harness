@@ -1352,12 +1352,14 @@
 .admiral-stage-answers {
   display: grid;
   grid-auto-rows: max-content;
-  max-height: 20vh;
+  /* 단추가 9px 아래에서 올라오는 등장 연출도 스크롤 길이에 든다. 아래 여백으로 품고, 늘어난 7px은 바깥 여백으로 되돌린다. */
+  max-height: calc(20vh + 7px);
   overflow-y: auto;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 7px;
   width: 100%;
-  padding: 8px 8px 2px;
+  margin-bottom: -7px;
+  padding: 8px 8px 9px;
 }
 
 .admiral-stage-answer-btn {
@@ -1669,7 +1671,7 @@
   }
 
   .admiral-stage-answers {
-    padding: 6px 6px 2px;
+    padding: 6px 6px 9px;
     gap: 5px;
   }
 

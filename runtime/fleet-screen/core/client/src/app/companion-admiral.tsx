@@ -1,19 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  ADMIRAL_API_PATHS,
-  areAdmiralStylesEqual,
-  DEFAULT_ADMIRAL_STYLE,
-  sanitizeAdmiralStyle,
-  type AdmiralEvent,
-  type AdmiralStarState,
-  type AdmiralStateView,
-  type AdmiralStyle,
-  type AdmiralStyleResponse,
-} from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { buildAdmiralAvatarHeaderConfig } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
-import { collectAdmiralAskItems } from "../../../../features/admiral/client/admiral-decision-dock.js";
+import { collectAdmiralAskItems, directAskDelegationId } from "../../../../features/admiral/client/admiral-decision-dock.js";
 import {
   AdmiralNavigationContext,
   type AdmiralNavigationOverrides,
@@ -22,126 +11,33 @@ import {
   ADMIRAL_SURFACE_ID,
   acknowledgeAdmiral,
   closeAdmiralRailDrawer,
+  enterAdmiralPlanning,
   focusAdmiralAsk,
+  focusAdmiralComposer,
+  loadAdmiralState,
   openAdmiralConversation,
+  openAdmiralDelegationInRail,
+  readAdmiralSnapshot,
   useAdmiralSnapshot,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { useObjectivePanelDrawerMode } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
-import { getGlobalSettingsStoreState, subscribe as subscribeSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
 import { ConversationAvatarHeader } from "../../../../features/workspace/client/conversation/conversation-avatar-header.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import type { ContextRailScope } from "../../../../features/workspace/shared/context-rail.js";
 import type { ServerStore } from "../runtime/server-store.js";
+import {
+  CompanionNoticeCards,
+  useCompanionApprovals,
+  useCompanionDirectAsks,
+  useCompanionReviews,
+  type CompanionChatEvents,
+  type CompanionNoticeFocus,
+} from "./companion-notice-cards.js";
+import { CompanionServerSwitch } from "./companion-server-switch.js";
 import "../../../../features/admiral/client/admiral.css";
-
-interface AdmiralSummary {
-  readonly star: AdmiralStarState;
-  readonly style: AdmiralStyle;
-  readonly asks: ReadonlySet<string>;
-}
-
-// Retain only switcher signals for other servers. The active conversation owns its transcript.
-export function createAdmiralRoster(emit: () => void, select: (connectionId: string, openAsk: boolean) => void) {
-  const summaries = new Map<ServerStore, AdmiralSummary>();
-  const update = (store: ServerStore, state: AdmiralStateView) => {
-    const current = summaries.get(store);
-    if (!current || !state?.star || !Array.isArray(state.delegations)) return;
-    const asks = new Set(collectAdmiralAskItems(state.delegations).map(item => item.delegation.id));
-    const style = state.style !== undefined ? sanitizeAdmiralStyle(state.style, current.style) : current.style;
-    summaries.set(store, { star: state.star.state, style, asks });
-    emit();
-  };
-  const updateStyle = (store: ServerStore, style: AdmiralStyle) => {
-    const current = summaries.get(store);
-    if (!current || areAdmiralStylesEqual(current.style, style)) return;
-    summaries.set(store, { ...current, style });
-    emit();
-  };
-  const refresh = async (store: ServerStore) => {
-    const previous = summaries.get(store);
-    if (!previous || !store.isOpen()) return;
-    try {
-      const response = await store.request(ADMIRAL_API_PATHS.state, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
-      });
-      if (!response.ok) return;
-      const state = await response.json() as AdmiralStateView;
-      if (summaries.get(store) === previous) {
-        update(store, state);
-        if (state.style === undefined) {
-          const styleBeforeFetch = summaries.get(store)?.style;
-          try {
-            const styleRes = await store.request(ADMIRAL_API_PATHS.style, {
-              method: "GET", headers: { Accept: "application/json" },
-            });
-            if (styleRes.ok && styleBeforeFetch !== undefined && summaries.get(store)?.style === styleBeforeFetch) {
-              const stylePayload = await styleRes.json() as Partial<AdmiralStyleResponse>;
-              if (stylePayload?.style) {
-                updateStyle(store, sanitizeAdmiralStyle(stylePayload.style));
-              }
-            }
-          } catch {
-            // Fall back to default style when style endpoint is unavailable.
-          }
-        }
-      }
-    } catch {
-      // Retry on reconnect. An unavailable server must not block the other switcher entries.
-    }
-  };
-  return {
-    select,
-    get: (store: ServerStore) => summaries.get(store),
-    watch(store: ServerStore, hasConversation: () => boolean) {
-      const sync = () => {
-        const enabled = getGlobalSettingsStoreState(store).state?.experiments.admiral === true;
-        if (enabled === summaries.has(store)) return;
-        if (enabled) {
-          summaries.set(store, { star: "idle", style: DEFAULT_ADMIRAL_STYLE, asks: new Set() });
-          if (!hasConversation()) void refresh(store);
-        } else {
-          summaries.delete(store);
-        }
-        emit();
-      };
-      const off = subscribeSettings(sync, store);
-      sync();
-      return () => {
-        off();
-        summaries.delete(store);
-      };
-    },
-    refresh,
-    update,
-    updateStyle,
-    event(store: ServerStore, payload: unknown) {
-      const summary = summaries.get(store);
-      if (!summary || !payload || typeof payload !== "object") return;
-      const event = payload as AdmiralEvent;
-      if (event.op === "state") return update(store, event.state);
-      if (event.op === "style") {
-        const style = sanitizeAdmiralStyle(event.style, summary.style);
-        return updateStyle(store, style);
-      }
-      if (!("star" in event) || !event.star) return;
-      const asks = new Set(summary.asks);
-      if (event.op === "delegation") {
-        const delegation = event.delegation;
-        if (delegation.excludedAt === undefined && delegation.openAsks?.length) asks.add(delegation.id);
-        else asks.delete(delegation.id);
-      }
-      if (event.op === "tasks") {
-        // Archived tasks leave the list, so their questions stop signalling here too.
-        const listed = new Set(event.tasks.flatMap((task) => task.delegationIds));
-        for (const id of asks) if (!listed.has(id)) asks.delete(id);
-      }
-      summaries.set(store, { star: event.star.state, style: summary.style, asks });
-      emit();
-    },
-  };
-}
 
 const ADMIRAL_RAIL_SCOPE: ContextRailScope = {
   kind: "surface",
@@ -149,26 +45,79 @@ const ADMIRAL_RAIL_SCOPE: ContextRailScope = {
   params: {},
 };
 
+/** 소식을 끝내 받지 못하면 더 기다리지 않는다. 늦게 와도 쓰던 글에서 끌고 가지 않게 한다. */
+const NOTICE_WAIT_MS = 8_000;
+
+/** 바탕화면에서 고른 소식. id는 승인 요청·맡기기, `맡은 곳:질문`, 목표나 끝내지 못한 위임을 가리킨다. */
+export interface CompanionChatNotice {
+  readonly kind: "approval" | "ask" | "review";
+  readonly id: string;
+}
+
 export interface CompanionAdmiralChatProps {
   readonly language: AdmiralLanguage;
-  readonly switcher?: ReactNode;
-  readonly onSelect: (id: string, label: string | null) => void;
-  readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
-  readonly onOpenTaskforce?: (taskforceId: string) => void;
-  /** 입안 무대는 콘솔 본 창에만 있다. 본 창을 열고 쓰던 초안을 넘긴다. */
-  readonly onOpenPlanning?: (() => void) | undefined;
+  /** 사령관·목표·태스크포스를 콘솔 본 창에서 연다. 빠뜨리면 콘솔용 기본 이동으로 떨어진다. */
+  readonly navigation: AdmiralNavigationOverrides;
   readonly askNonce: number;
+  readonly planNonce: number;
+  /** 바로 말을 걸려고 열 때마다 바뀐다. 0이면 소식이나 메뉴로 열었다. */
+  readonly composerNonce: number;
+  /** 알림이나 배지로 대화를 열 때마다 바뀐다. 입안 무대가 떠 있으면 대화로 돌아온다. */
+  readonly leaveStageNonce: number;
+  /** 아직 보여 주지 않은 소식. 보여 주면 `onNoticeShown`으로 비운다. */
+  readonly notice: CompanionChatNotice | null;
+  readonly onNoticeShown: () => void;
+  readonly server: ServerStore;
+  readonly events: CompanionChatEvents;
+  readonly onSelectServer: ((connectionId: string) => void) | undefined;
+}
+
+/** 빠른 답이 하나라도 글이 잘리면 줄에 표시한다. 폭이나 질문이 바뀔 때만 다시 잰다. */
+function useQuickAnswerFit(body: HTMLElement | null): void {
+  useLayoutEffect(() => {
+    if (!body || typeof ResizeObserver === "undefined") return undefined;
+    let line: HTMLElement | null = null;
+    const measure = (): void => {
+      if (!line) return;
+      line.removeAttribute("data-quick-cut");
+      const cut = [...line.querySelectorAll<HTMLElement>(".commodore-decision-quick.is-option")]
+        .some((option) => option.scrollWidth > option.clientWidth);
+      line.toggleAttribute("data-quick-cut", cut);
+    };
+    const sizes = new ResizeObserver(measure);
+    const find = (): void => {
+      const next = body.querySelector<HTMLElement>('[data-testid="admiral-decision-line"]');
+      if (next === line) return;
+      sizes.disconnect();
+      line = next;
+      if (next) sizes.observe(next);
+    };
+    const changes = new MutationObserver((records) => {
+      find();
+      if (line && records.some((record) => line!.contains(record.target))) measure();
+    });
+    changes.observe(body, { childList: true, characterData: true, subtree: true });
+    find();
+    return () => {
+      sizes.disconnect();
+      changes.disconnect();
+    };
+  }, [body]);
 }
 
 function CompanionAdmiralStageContent({
   language,
   enabled,
-  switcher,
-  onSelect,
-  onOpenObjective,
-  onOpenTaskforce,
-  onOpenPlanning,
+  navigation,
   askNonce,
+  planNonce,
+  composerNonce,
+  leaveStageNonce,
+  notice,
+  onNoticeShown,
+  server,
+  events,
+  onSelectServer,
 }: CompanionAdmiralChatProps & { readonly enabled: boolean }) {
   const snap = useAdmiralSnapshot();
   const settings = useGlobalSettingsStore();
@@ -183,14 +132,132 @@ function CompanionAdmiralStageContent({
     return closeAdmiralRailDrawer;
   }, [enabled]);
 
+  const { answered, ...approvals } = useCompanionApprovals(server, events);
+  const directAsks = useCompanionDirectAsks();
+  const reviews = useCompanionReviews();
+
   useEffect(() => {
     if (!enabled || !askNonce || askNonce === focused.current || !branches) return;
-    const first = collectAdmiralAskItems(branches)[0];
-    if (!first) return;
+    const delegated = collectAdmiralAskItems(branches)[0];
+    const direct = directAsks.items[0];
+    if (!delegated && !direct) return;
     focused.current = askNonce;
     closeAdmiralRailDrawer();
-    focusAdmiralAsk(first.delegation.id, first.ask.id);
-  }, [askNonce, branches, enabled]);
+    if (delegated) focusAdmiralAsk(delegated.delegation.id, delegated.ask.id);
+    else if (direct) focusAdmiralAsk(directAskDelegationId(direct.commodoreId), direct.ask.id);
+  }, [askNonce, branches, directAsks, enabled]);
+
+  const launches = snap.state?.approvals ?? [];
+  const [noticeFocus, setNoticeFocus] = useState<CompanionNoticeFocus | null>(null);
+  const unfold = useCallback((section: CompanionNoticeFocus["section"], id: string) => {
+    setNoticeFocus((current) => ({ section, id, nonce: (current?.nonce ?? 0) + 1 }));
+  }, []);
+
+  /** 고른 소식을 보여 줬으면 true. 아직 받지 못했거나 그사이 끝났으면 false. */
+  const show = ({ kind, id }: CompanionChatNotice): boolean => {
+    if (kind === "ask") {
+      const askId = id.slice(id.indexOf(":") + 1);
+      const delegated = collectAdmiralAskItems(branches ?? []).find((item) => item.ask.id === askId);
+      const direct = directAsks.items.find((item) => item.ask.id === askId);
+      if (delegated) focusAdmiralAsk(delegated.delegation.id, askId);
+      else if (direct) focusAdmiralAsk(directAskDelegationId(direct.commodoreId), askId);
+      if (!delegated && !direct) return false;
+      unfold("ask", askId);
+      return true;
+    }
+    if (kind === "approval") {
+      if (approvals.items.some((item) => item.id === id)) {
+        unfold("cards", id);
+        return true;
+      }
+      if (!launches.some((item) => item.id === id)) return false;
+      unfold("launch", id);
+      return true;
+    }
+    if (reviews.items.some((item) => item.id === id)) {
+      unfold("cards", id);
+      return true;
+    }
+    if (!branches?.some((item) => item.id === id)) return false;
+    openAdmiralDelegationInRail(id);
+    return true;
+  };
+  const allLoaded = Boolean(branches) && approvals.loaded && directAsks.loaded && reviews.loaded;
+  useEffect(() => {
+    // 제독 상태를 받기 전에는 질문이 어느 쪽 것인지 정해지지 않는다.
+    if (!enabled || !notice || !branches) return undefined;
+    closeAdmiralRailDrawer();
+    if (show(notice)) {
+      onNoticeShown();
+      return undefined;
+    }
+    if (!allLoaded) {
+      const timer = setTimeout(onNoticeShown, NOTICE_WAIT_MS);
+      return () => clearTimeout(timer);
+    }
+    // 다른 곳에서 끝난 소식이다. 남은 것이 있으면 그다음 것을 보여 준다.
+    const approval = approvals.items[0]?.id ?? launches[0]?.id;
+    const ask = collectAdmiralAskItems(branches)[0]?.ask.id ?? directAsks.items[0]?.ask.id;
+    const review = reviews.items[0]?.id;
+    if (approval) show({ kind: "approval", id: approval });
+    else if (ask) show({ kind: "ask", id: `:${ask}` });
+    else if (review) show({ kind: "review", id: review });
+    onNoticeShown();
+    return undefined;
+  });
+
+  const [planStage, setPlanStage] = useState(false);
+  const stageNavigation = useMemo(() => ({
+    ...navigation,
+    onPlanStage: (shown: boolean) => {
+      setPlanStage(shown);
+      navigation.onPlanStage?.(shown);
+    },
+  }), [navigation]);
+
+  const [body, setBody] = useState<HTMLElement | null>(null);
+  useQuickAnswerFit(body);
+  const [hasServers, setHasServers] = useState(false);
+  const planned = useRef(0);
+  const ready = enabled && snap.installed;
+  useEffect(() => {
+    if (!ready || !planNonce || planNonce === planned.current) return undefined;
+    let cancelled = false;
+    const epoch = readAdmiralSnapshot().connectionEpoch;
+    // 닫혀 있던 동안 입안이 생겼거나 끝났을 수 있어 새로 읽은 뒤에 고른다. 그사이 서버를 바꿨으면 고르지 않는다.
+    void loadAdmiralState(language).then(() => {
+      // 서버는 화면이 정리되기 조금 전에 바뀐다.
+      if (cancelled || epoch !== readAdmiralSnapshot().connectionEpoch) return;
+      planned.current = planNonce;
+      void enterAdmiralPlanning();
+    });
+    return () => { cancelled = true; };
+  }, [language, planNonce, ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (composerNonce) focusAdmiralComposer();
+    // 입력창은 전에 초점을 받은 적이 있으면 뜨면서 다시 초점을 갖는다. 소식으로 고른 카드에서 빼앗지 않게 한다.
+    else if (!planNonce && document.activeElement?.matches('[data-testid="admiral-composer-input"]')) {
+      (document.activeElement as HTMLElement).blur();
+    }
+  }, [askNonce, composerNonce, leaveStageNonce, planNonce, ready]);
+
+  useEffect(() => {
+    if (!ready || !composerNonce || !askNonce) return undefined;
+    // 말을 걸려고 열어도 기다리던 질문은 펼쳐지며 초점을 갖는다. 그때 한 번만 입력창으로 돌려준다.
+    const done = new AbortController();
+    const listen = { capture: true, signal: done.signal };
+    document.addEventListener("focusin", (event) => {
+      if (!(event.target instanceof Element) || !event.target.matches('[data-testid="admiral-decision-card"]')) return;
+      done.abort();
+      focusAdmiralComposer();
+    }, listen);
+    // 사람이 직접 옮긴 초점은 되돌리지 않는다.
+    document.addEventListener("pointerdown", () => done.abort(), listen);
+    document.addEventListener("keydown", (event) => { if (event.key === "Tab") done.abort(); }, listen);
+    return () => done.abort();
+  }, [askNonce, composerNonce, ready]);
 
   useEffect(() => {
     if (enabled && snap.state?.star.state === "complete") void acknowledgeAdmiral();
@@ -199,49 +266,48 @@ function CompanionAdmiralStageContent({
   const avatarHeaderConfig = enabled ? buildAdmiralAvatarHeaderConfig(snap, language) : null;
   const title = t("admiral.name");
 
-  const navOverrides = useMemo<AdmiralNavigationOverrides>(() => ({
-    openCommodore: (commodoreId, options) => {
-      if (options?.objectiveId) {
-        onOpenObjective(options.objectiveId, commodoreId);
-        return;
-      }
-      const delegation = snap.state?.delegations.find((row) => row.commodoreId === commodoreId);
-      onSelect(commodoreId, delegation?.commodoreAlias ?? null);
-    },
-    openObjective: (objectiveId, commodoreId) => {
-      onOpenObjective(objectiveId, commodoreId);
-    },
-    ...(onOpenTaskforce ? { openTaskforce: onOpenTaskforce } : {}),
-    ...(onOpenPlanning ? { openPlanning: onOpenPlanning } : {}),
-  }), [onSelect, onOpenObjective, onOpenTaskforce, onOpenPlanning, snap.state?.delegations]);
-
   return (
-    <AdmiralNavigationContext.Provider value={navOverrides}>
+    <AdmiralNavigationContext.Provider value={stageNavigation}>
       <div
-        className={`companion-chat-body conversation-column companion-admiral${avatarHeaderConfig ? " has-avatar-header" : ""}${drawerOpen ? " is-drawer-open" : ""}`}
+        className={`companion-chat-body conversation-column companion-admiral${avatarHeaderConfig ? " has-avatar-header" : ""}${drawerOpen ? " is-drawer-open" : ""}${hasServers ? " has-server-switch" : ""}`}
       >
-        {switcher}
-        {avatarHeaderConfig ? (
-          <div
-            className="conversation-pill-row companion-chat-pill-row"
-            inert={drawerOpen || undefined}
-            aria-hidden={drawerOpen || undefined}
-          >
+        <div
+          className="conversation-pill-row companion-chat-pill-row"
+          inert={drawerOpen || undefined}
+          aria-hidden={drawerOpen || undefined}
+        >
+          {avatarHeaderConfig ? (
             <ConversationAvatarHeader
               config={avatarHeaderConfig}
               title={title}
               takeover={null}
             />
-          </div>
-        ) : null}
+          ) : null}
+          {/* 제독을 쓸 수 없는 서버에서도 다른 서버로 돌아갈 수 있어야 한다. */}
+          {onSelectServer ? <CompanionServerSwitch active={server} language={language} onSelect={onSelectServer} onShown={setHasServers} /> : null}
+        </div>
         <ContextRailHost
           scope={ADMIRAL_RAIL_SCOPE}
           headerSessionId={avatarHeaderConfig?.context?.id}
           hidden={!enabled || !snap.installed}
         >
-          <div className="conversation-body is-surface">
+          <div ref={setBody} className="conversation-body is-surface">
             {enabled && snap.installed ? (
-              <AdmiralConversationBody quickAnswersWhenExpanded language={language} />
+              <>
+                {planStage ? null : (
+                  <CompanionNoticeCards
+                    approvals={approvals.items}
+                    onApprovalAnswered={answered}
+                    launches={launches.length}
+                    reviews={reviews.items}
+                    focus={noticeFocus}
+                    language={language}
+                    openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
+                  />
+                )}
+                {/* 새로 그리면 출항 연출까지 함께 걷힌다. 쓰던 글과 하던 입안은 이 화면 밖에 있다. */}
+                <AdmiralConversationBody key={leaveStageNonce} quickAnswersWhenExpanded language={language} directAsks={directAsks} />
+              </>
             ) : (
               <p className="companion-chat-empty" role="status">
                 {settings.loadStatus === "pending"

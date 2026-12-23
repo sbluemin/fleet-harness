@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
@@ -11,7 +10,7 @@ import {
   requestDesktopCompanionRowHighlight,
   requestTheWorldRowHighlight,
 } from "../../settings/client/taskforce-highlight.js";
-import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
+import { AdmiralAvatar } from "../../admiral/client/admiral-avatar.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import "./desktop-companion-intro.css";
 
@@ -33,19 +32,22 @@ interface DesktopCompanionIntroCopy {
   readonly toLightDesk: string;
   readonly toDarkDesk: string;
   readonly closePreview: string;
-  readonly kindQuestion: string;
+  readonly admiral: string;
   readonly kindApproval: string;
+  readonly kindQuestion: string;
   readonly kindChat: string;
+  readonly waitingLabel: string;
+  readonly approvalBody: string;
+  readonly approve: string;
+  readonly reject: string;
+  readonly approvalDone: string;
+  readonly approvalRejected: string;
   readonly questionBody: string;
   readonly questionOptionA: string;
   readonly questionOptionB: string;
   readonly questionAnsweredA: string;
   readonly questionAnsweredB: string;
-  readonly approvalBody: string;
-  readonly approvalApprove: string;
-  readonly approvalDecline: string;
-  readonly approvalApproved: string;
-  readonly approvalDeclined: string;
+  readonly chatBody: string;
   readonly chatReplyPrompt: string;
   readonly chatReplyDone: string;
 }
@@ -53,71 +55,77 @@ interface DesktopCompanionIntroCopy {
 const copyKo: DesktopCompanionIntroCopy = {
   eyebrow: "새 기능",
   badge: "실험 기능",
-  title: "데스크톱 컴패니언: 바탕화면 가장자리에서 함께 일하는 몽글 사령관",
-  bodyPre: "작업창 주변 외곽 띠를 산책하는 몽글 사령관이 ",
-  bodyEm1: "? / ! 배지로 질문과 승인을 바로 알려 주고",
-  bodyMid: ", 클릭 한 번에 ",
-  bodyEm2: "미니 플로팅 채팅으로 이어집니다",
-  bodyPost: ". Fleet Desktop 전용 실험 기능이라 기본으로 꺼져 있으며, 「더 월드」를 켜야 사용할 수 있어요.",
+  title: "데스크톱 컴패니언: 바탕화면에서 함께 일하는 제독",
+  bodyPre: "제독이 바탕화면에 머물며 ",
+  bodyEm1: "승인·질문·검토할 일을 배지로 알려 줘요",
+  bodyMid: ". 제독을 누르면 ",
+  bodyEm2: "작은 채팅 창에서 바로 처리하고 새 일을 맡길 수 있어요",
+  bodyPost: ". Fleet Desktop 전용 실험 기능이라 기본으로 꺼져 있으며, 켜면 더 월드와 제독도 함께 켜져요.",
   link: "설정에서 켜기",
-  enableWithTheWorld: "더 월드와 함께 켜기",
+  enableWithTheWorld: "더 월드·제독과 함께 켜기",
   desktopOnlyNote: "Fleet Desktop 앱의 설정 › 실험에서 켤 수 있어요.",
-  clickHint: "몽글 · ? / ! 배지를 눌러 체험",
+  clickHint: "제독을 눌러 체험",
   calmMode: "차분하게",
   stillMode: "가만히",
   toLightDesk: "☀ 라이트 바탕",
   toDarkDesk: "☾ 다크 바탕",
   closePreview: "미리보기 닫기",
-  kindQuestion: "질문 ?",
-  kindApproval: "승인 !",
-  kindChat: "플로팅 채팅",
+  admiral: "제독",
+  kindApproval: "승인",
+  kindQuestion: "질문",
+  kindChat: "채팅",
+  waitingLabel: "승인 1, 질문 1",
+  approvalBody: "검색 화면 개선을 보리에게 맡길까요?",
+  approve: "승인",
+  reject: "거절",
+  approvalDone: "보리에게 일을 전했어요. 기다리는 질문이 하나 더 있어요.",
+  approvalRejected: "맡기지 않을게요. 기다리는 질문이 하나 더 있어요.",
   questionBody: "배포 전에 테스트 묶음을 한 번 더 돌려볼까요?",
   questionOptionA: "네, 실행해요",
   questionOptionB: "바로 진행",
-  questionAnsweredA: "선택됨: 테스트 실행 후 결과 보고할게요!",
-  questionAnsweredB: "선택됨: 바로 다음 단계로 진행할게요!",
-  approvalBody: "명령 실행 승인 요청: pnpm --filter @fleet-console/screen test",
-  approvalApprove: "승인",
-  approvalDecline: "거절",
-  approvalApproved: "승인됨 ✓ 사령관이 즉시 실행을 이어갑니다.",
-  approvalDeclined: "거절됨 · 다음 지시를 기다립니다.",
+  questionAnsweredA: "테스트를 돌리라고 전할게요. 끝나면 알려 드릴게요!",
+  questionAnsweredB: "바로 다음 단계로 진행하라고 전할게요!",
+  chatBody: "필요할 때 저를 눌러 주세요. 맡길 일을 알맞은 사령관에게 전할게요.",
   chatReplyPrompt: "진행 상황 알려줘",
-  chatReplyDone: "바탕화면 가장자리에서 대기 중이에요! 작업창을 가리지 않고 바로 도와드릴게요.",
+  chatReplyDone: "사령관 두 명이 일하고 있고, 기다리는 일은 없어요.",
 };
 
 const copyEn: DesktopCompanionIntroCopy = {
   eyebrow: "New",
   badge: "Experimental",
-  title: "Desktop Companion: Mongle Commodores right on your desktop edge",
-  bodyPre: "Mongle Commodores stroll along the outer band around your work window, ",
-  bodyEm1: "surface questions and approvals with ? / ! badges",
-  bodyMid: ", and open a ",
-  bodyEm2: "mini floating chat in one click",
-  bodyPost: ". It is a Fleet Desktop experimental feature, off by default, and requires The World to be enabled.",
+  title: "Desktop Companion: Admiral, right on your desktop",
+  bodyPre: "Admiral stays on your desktop and ",
+  bodyEm1: "shows a badge when an approval, question or review is waiting",
+  bodyMid: ". Click Admiral to ",
+  bodyEm2: "handle it or hand off new work in a small chat window",
+  bodyPost: ". It is a Fleet Desktop experimental feature, off by default. Turning it on also turns on The World and Admiral.",
   link: "Turn on in Settings",
-  enableWithTheWorld: "Turn on with The World",
+  enableWithTheWorld: "Turn on with The World and Admiral",
   desktopOnlyNote: "Available in Settings › Experiments on Fleet Desktop.",
-  clickHint: "Click a Mongle or ? / ! badge",
-  calmMode: "Calm stroll",
+  clickHint: "Click Admiral",
+  calmMode: "Calm",
   stillMode: "Still",
   toLightDesk: "☀ Light desk",
   toDarkDesk: "☾ Dark desk",
   closePreview: "Close preview",
-  kindQuestion: "Question ?",
-  kindApproval: "Approval !",
-  kindChat: "Floating chat",
-  questionBody: "Should I run the test suite once more before shipping?",
+  admiral: "Admiral",
+  kindApproval: "Approval",
+  kindQuestion: "Question",
+  kindChat: "Chat",
+  waitingLabel: "1 approval, 1 question",
+  approvalBody: "Hand the search screen work to Bori?",
+  approve: "Approve",
+  reject: "Reject",
+  approvalDone: "Bori has the work. One question is still waiting.",
+  approvalRejected: "I won’t hand it off. One question is still waiting.",
+  questionBody: "Should I have the test suite run once more before shipping?",
   questionOptionA: "Yes, run it",
   questionOptionB: "Proceed now",
-  questionAnsweredA: "Selected: Running tests now — I will report back!",
-  questionAnsweredB: "Selected: Moving straight to the next step!",
-  approvalBody: "Approval requested: pnpm --filter @fleet-console/screen test",
-  approvalApprove: "Approve",
-  approvalDecline: "Decline",
-  approvalApproved: "Approved ✓ The Commodore is continuing right away.",
-  approvalDeclined: "Declined · Waiting for your next instruction.",
+  questionAnsweredA: "I’ll pass that on and let you know when the tests finish!",
+  questionAnsweredB: "I’ll tell them to move straight to the next step!",
+  chatBody: "Click me whenever you need something. I’ll route it to the right Commodore.",
   chatReplyPrompt: "Share a quick update",
-  chatReplyDone: "Watching from the desktop edge! Ready to help without covering your work window.",
+  chatReplyDone: "Two Commodores are working, and nothing is waiting for you.",
 };
 
 function companionIntroCopy(locale: ConsoleLocale): DesktopCompanionIntroCopy {
@@ -127,98 +135,19 @@ function companionIntroCopy(locale: ConsoleLocale): DesktopCompanionIntroCopy {
 const STAGE_W = 640;
 const STAGE_H = 300;
 
-type ActorKind = "question" | "approval" | "chat";
+const ADMIRAL_SIZE = 56;
 
-interface CompanionDemoActor {
-  readonly id: number;
-  readonly kind: ActorKind;
-  readonly size: number;
-  readonly baseX: number;
-  readonly baseY: number;
-  readonly rangeX: number;
-  readonly rangeY: number;
-  readonly speed: number;
-  readonly phase: number;
-  readonly chatLineKo: string;
-  readonly chatLineEn: string;
-}
-
-const DEMO_ACTORS: readonly CompanionDemoActor[] = [
-  {
-    id: 16,
-    kind: "question",
-    size: 40,
-    baseX: 66,
-    baseY: 168,
-    rangeX: 12,
-    rangeY: 42,
-    speed: 0.42,
-    phase: 0.2,
-    chatLineKo: "질문이 하나 있어요! 바탕화면 가장자리에서 기다리고 있을게요.",
-    chatLineEn: "Quick question! Waiting right here on the desktop edge.",
-  },
-  {
-    id: 17,
-    kind: "approval",
-    size: 40,
-    baseX: 574,
-    baseY: 168,
-    rangeX: 12,
-    rangeY: 42,
-    speed: 0.38,
-    phase: 2.1,
-    chatLineKo: "실행 승인만 눌러 주시면 바로 이어서 처리할게요!",
-    chatLineEn: "Tap approve and I will continue right away!",
-  },
-  {
-    id: 18,
-    kind: "chat",
-    size: 38,
-    baseX: 246,
-    baseY: 268,
-    rangeX: 68,
-    rangeY: 3,
-    speed: 0.46,
-    phase: 0.0,
-    chatLineKo: "작업창은 그대로 두고, 필요할 때만 저를 눌러 불러 주세요!",
-    chatLineEn: "Keep your work window front and center — click me anytime!",
-  },
-  {
-    id: 6,
-    kind: "chat",
-    size: 36,
-    baseX: 394,
-    baseY: 268,
-    rangeX: 68,
-    rangeY: 3,
-    speed: 0.46,
-    phase: Math.PI,
-    chatLineKo: "산책하다 마주치면 조용히 반갑게 인사하며 대기해요.",
-    chatLineEn: "We stroll along the edge and silently greet each other when passing by.",
-  },
-];
-
-interface ActorPosition {
+interface AdmiralPosition {
   readonly x: number;
   readonly y: number;
 }
 
-function computeActorPositions(time: number, still: boolean): Record<number, ActorPosition> {
-  const result: Record<number, ActorPosition> = {};
-  for (const actor of DEMO_ACTORS) {
-    if (still) {
-      result[actor.id] = { x: actor.baseX, y: actor.baseY };
-    } else {
-      const wave = Math.sin(time * actor.speed + actor.phase);
-      const sway = Math.cos(time * actor.speed * 0.7 + actor.phase);
-      result[actor.id] = {
-        x: actor.baseX + wave * actor.rangeX,
-        y: actor.baseY + sway * actor.rangeY,
-      };
-    }
-  }
-  return result;
+/** 작업창 옆 빈자리를 천천히 오간다. */
+function admiralPosition(time: number): AdmiralPosition {
+  return { x: 566 + Math.sin(time * 0.42) * 18, y: 226 + Math.cos(time * 0.3) * 14 };
 }
+
+const RESTING_POSITION = admiralPosition(0);
 
 function useOsReducedMotion(): boolean {
   const [reduced, setReduced] = useState(
@@ -235,13 +164,7 @@ function useOsReducedMotion(): boolean {
   return reduced;
 }
 
-function drawDesktopBackdrop(
-  ctx: CanvasRenderingContext2D,
-  lightDesk: boolean,
-  greetAlpha: number,
-  greetX: number,
-  greetY: number,
-): void {
+function drawDesktopBackdrop(ctx: CanvasRenderingContext2D, lightDesk: boolean): void {
   // 바탕화면 배경 그라데이션
   const bgGrad = ctx.createLinearGradient(0, 0, STAGE_W, STAGE_H);
   if (lightDesk) {
@@ -266,17 +189,7 @@ function drawDesktopBackdrop(
   ctx.roundRect(574, 7, 50, 6, 3);
   ctx.fill();
 
-  // 외곽 산책 띠 가이드(미묘한 점선 테두리)
-  ctx.save();
-  ctx.strokeStyle = lightDesk ? "rgba(56, 128, 178, 0.22)" : "rgba(116, 214, 218, 0.18)";
-  ctx.lineWidth = 1;
-  ctx.setLineDash([5, 5]);
-  ctx.beginPath();
-  ctx.roundRect(22, 30, STAGE_W - 44, STAGE_H - 42, 14);
-  ctx.stroke();
-  ctx.restore();
-
-  // 중앙 작업창(코드/문서 편집기 실루엣 — 몽글이 가리지 않는 작업 영역 표현)
+  // 중앙 작업창(코드/문서 편집기 실루엣 — 제독이 가리지 않는 작업 영역 표현)
   const winX = 136;
   const winY = 44;
   const winW = 368;
@@ -339,19 +252,6 @@ function drawDesktopBackdrop(
   ctx.beginPath();
   ctx.roundRect(236, 276, 168, 16, 8);
   ctx.fill();
-
-  // 두 몽글이 가까이 마주칠 때 무음 교류 반짝이 호
-  if (greetAlpha > 0.02) {
-    ctx.save();
-    const glow = ctx.createRadialGradient(greetX, greetY - 26, 2, greetX, greetY - 26, 30);
-    glow.addColorStop(0, `rgba(255, 224, 120, ${0.42 * greetAlpha})`);
-    glow.addColorStop(1, "rgba(255, 224, 120, 0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(greetX, greetY - 26, 30, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
 }
 
 /** 데스크톱 컴패니언(실험 기능) 소개 카드 본문 — 640×300 인터랙티브 미니 데스크톱 디오라마. */
@@ -365,80 +265,60 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [stillMode, setStillMode] = useState(false);
   const [lightDesk, setLightDesk] = useState(false);
-  const [positions, setPositions] = useState<Record<number, ActorPosition>>(() => computeActorPositions(0, true));
-  const [greetingPair, setGreetingPair] = useState(false);
-  const [selectedActorId, setSelectedActorId] = useState<number | null>(null);
-  const [hoveredId, setHoveredId] = useState<number | null>(null);
-  const [questionChoice, setQuestionChoice] = useState<"a" | "b" | null>(null);
-  const [approvalStatus, setApprovalStatus] = useState<"pending" | "approved" | "declined">("pending");
+  const [position, setPosition] = useState<AdmiralPosition>(RESTING_POSITION);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  /** 급한 승인부터 처리하고, 답을 본 뒤 다시 누르면 다음 것이 열린다. */
+  const [step, setStep] = useState<"approval" | "question" | "chat">("approval");
+  const [choice, setChoice] = useState<"a" | "b" | null>(null);
   const [chatReplied, setChatReplied] = useState(false);
 
   const effectiveStill = reduced || stillMode;
-  const lightDeskRef = useRef(lightDesk);
-  lightDeskRef.current = lightDesk;
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = STAGE_W * dpr;
+    canvas.height = STAGE_H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawDesktopBackdrop(ctx, lightDesk);
+  }, [lightDesk]);
 
-    const renderBackdrop = (greetAlpha: number, gx: number, gy: number): void => {
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      if (canvas.width !== STAGE_W * dpr || canvas.height !== STAGE_H * dpr) {
-        canvas.width = STAGE_W * dpr;
-        canvas.height = STAGE_H * dpr;
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawDesktopBackdrop(ctx, lightDeskRef.current, greetAlpha, gx, gy);
-    };
-
+  useEffect(() => {
     if (effectiveStill) {
-      setPositions(computeActorPositions(0, true));
-      setGreetingPair(false);
-      renderBackdrop(0, STAGE_W / 2, 268);
+      setPosition(RESTING_POSITION);
       return;
     }
-
     let raf = 0;
+    let lastUpdate = 0;
     const start = performance.now();
-    let lastPosUpdate = 0;
-
     const tick = (now: number): void => {
-      const elapsed = (now - start) / 1000;
-      const nextPositions = computeActorPositions(elapsed, false);
-      const a = nextPositions[18]!;
-      const b = nextPositions[6]!;
-      const dist = Math.hypot(a.x - b.x, a.y - b.y);
-      const isClose = dist < 56;
-      const greetAlpha = isClose ? Math.max(0, Math.min(1, (56 - dist) / 22)) : 0;
-
-      renderBackdrop(greetAlpha, (a.x + b.x) / 2, (a.y + b.y) / 2);
-
-      if (now - lastPosUpdate >= 40) {
-        lastPosUpdate = now;
-        setPositions(nextPositions);
-        setGreetingPair(isClose);
+      if (now - lastUpdate >= 40) {
+        lastUpdate = now;
+        setPosition(admiralPosition((now - start) / 1000));
       }
       raf = requestAnimationFrame(tick);
     };
-
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [effectiveStill, lightDesk]);
+  }, [effectiveStill]);
 
-  const openActorPreview = useCallback((actorId: number): void => {
-    setSelectedActorId(actorId);
+  const closePreview = (): void => {
+    setPreviewOpen(false);
     setChatReplied(false);
-  }, []);
-
-  const selectedActor = selectedActorId !== null
-    ? DEMO_ACTORS.find((entry) => entry.id === selectedActorId) ?? null
-    : null;
-  const selectedPreset = selectedActor ? mongleBase(selectedActor.id) : null;
-  const selectedName = selectedPreset
-    ? (locale === "ko" ? selectedPreset.name.ko : selectedPreset.name.en)
-    : "";
+    if (choice === null) return;
+    setStep(step === "approval" ? "question" : "chat");
+    setChoice(null);
+  };
+  const badges = step === "chat" ? [] : [
+    ...(step === "approval" && choice === null ? ["approval" as const] : []),
+    ...(step === "approval" || choice === null ? ["question" as const] : []),
+  ];
+  const waiting = badges.length > 0;
+  const prompt = step === "approval"
+    ? { kind: copy.kindApproval, body: copy.approvalBody, a: copy.approve, b: copy.reject, doneA: copy.approvalDone, doneB: copy.approvalRejected }
+    : { kind: copy.kindQuestion, body: copy.questionBody, a: copy.questionOptionA, b: copy.questionOptionB, doneA: copy.questionAnsweredA, doneB: copy.questionAnsweredB };
 
   return (
     <>
@@ -448,65 +328,34 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
       </div>
       <h2 id={titleId} className="tfi-title">{copy.title}</h2>
       <div className={`dci-stage${reduced ? " is-reduced" : ""}${lightDesk ? " is-light-desk" : ""}`}>
-        <canvas
-          ref={canvasRef}
-          className="dci-canvas"
-          aria-hidden="true"
-          onClick={() => setSelectedActorId(null)}
-        />
+        <canvas ref={canvasRef} className="dci-canvas" aria-hidden="true" onClick={closePreview} />
 
-        <div className="dci-actors">
-          {DEMO_ACTORS.map((actor) => {
-            const preset = mongleBase(actor.id);
-            const name = locale === "ko" ? preset.name.ko : preset.name.en;
-            const pos = positions[actor.id] ?? { x: actor.baseX, y: actor.baseY };
-            const isSelected = selectedActorId === actor.id;
-            const isHovered = hoveredId === actor.id;
-            const isGreeting = greetingPair && (actor.id === 18 || actor.id === 6);
-            const showQuestionBadge = actor.kind === "question" && questionChoice === null;
-            const showApprovalBadge = actor.kind === "approval" && approvalStatus === "pending";
-            const avatarState = isSelected || isGreeting ? "unseen" : actor.kind === "approval" ? "running" : "idle";
-            const badgeSymbol = showQuestionBadge ? "?" : showApprovalBadge ? "!" : null;
-
-            return (
-              <button
-                key={actor.id}
-                type="button"
-                className={`dci-actor${effectiveStill ? " is-still" : ""}${isGreeting ? " is-greeting" : ""}${isSelected ? " is-selected" : ""}`}
-                style={{
-                  left: `${(pos.x / STAGE_W) * 100}%`,
-                  top: `${(pos.y / STAGE_H) * 100}%`,
-                  zIndex: Math.round(pos.y),
-                }}
-                aria-label={badgeSymbol ? `${name} (${badgeSymbol})` : name}
-                onMouseEnter={() => setHoveredId(actor.id)}
-                onMouseLeave={() => setHoveredId((cur) => (cur === actor.id ? null : cur))}
-                onClick={() => openActorPreview(actor.id)}
-              >
-                <span className="dci-actor-shadow" aria-hidden="true" />
-                {isSelected || isHovered ? <span className="dci-actor-ring" aria-hidden="true" /> : null}
-                <MongleAvatar
-                  base={actor.id}
-                  role="commodore"
-                  state={avatarState}
-                  size={actor.size}
-                  label={name}
-                  decorative
-                />
-                {badgeSymbol ? (
-                  <span
-                    className={`dci-attention-badge ${showQuestionBadge ? "is-question" : "is-approval"}`}
-                    aria-hidden="true"
-                  >
-                    {badgeSymbol}
-                  </span>
-                ) : null}
-                {isGreeting ? <span className="dci-greet-mark" aria-hidden="true">✦</span> : null}
-                {isSelected || isHovered ? <span className="dci-nametag">{name}</span> : null}
-              </button>
-            );
-          })}
-        </div>
+        <button
+          type="button"
+          className={`dci-actor${effectiveStill ? " is-still" : ""}${previewOpen ? " is-selected" : ""}`}
+          style={{ left: `${(position.x / STAGE_W) * 100}%`, top: `${(position.y / STAGE_H) * 100}%` }}
+          aria-label={badges.length === 2 ? `${copy.admiral} (${copy.waitingLabel})` : waiting ? `${copy.admiral} (${copy.kindQuestion})` : copy.admiral}
+          onClick={() => { if (previewOpen) closePreview(); else setPreviewOpen(true); }}
+        >
+          <span className="dci-actor-shadow" aria-hidden="true" />
+          <span className="dci-actor-ring" aria-hidden="true" />
+          <AdmiralAvatar state={waiting ? "attention" : "idle"} size={ADMIRAL_SIZE} decorative />
+          {waiting ? (
+            <span className="dci-badges" aria-hidden="true">
+              {badges.map((badge) => (
+                <span key={badge} className={`dci-attention-badge is-${badge}`}>
+                  {badge === "question" ? "?" : (
+                    <svg viewBox="0 0 12 12" width="10" height="10" fill="none">
+                      <path d="M6 1.2L2.1 2.8v3.1c0 2.3 1.6 4.2 3.9 4.9 2.3-.7 3.9-2.6 3.9-4.9V2.8L6 1.2Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+                      <path d="M4.3 6.1l1.2 1.2 2.3-2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  )}
+                </span>
+              ))}
+            </span>
+          ) : null}
+          <span className="dci-nametag">{copy.admiral}</span>
+        </button>
 
         <div className="dci-hud-left">
           <span className="dci-hud-pill dci-hud-hint">{copy.clickHint}</span>
@@ -533,86 +382,40 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
           </button>
         </div>
 
-        {selectedActor ? (
+        {previewOpen ? (
           <div className="dci-preview-card" role="status" aria-live="polite">
             <div className="dci-preview-head">
-              <MongleAvatar
-                base={selectedActor.id}
-                role="commodore"
-                state="idle"
-                size={20}
-                label={selectedName}
-                decorative
-              />
-              <span className="dci-preview-title">{selectedName}</span>
-              <span className={`dci-preview-kind is-${selectedActor.kind}`}>
-                {selectedActor.kind === "question"
-                  ? copy.kindQuestion
-                  : selectedActor.kind === "approval"
-                    ? copy.kindApproval
-                    : copy.kindChat}
+              <AdmiralAvatar state="idle" size={20} decorative />
+              <span className="dci-preview-title">{copy.admiral}</span>
+              <span className={`dci-preview-kind is-${step}`}>
+                {step === "chat" ? copy.kindChat : prompt.kind}
               </span>
-              <button
-                type="button"
-                className="dci-preview-close"
-                aria-label={copy.closePreview}
-                onClick={() => setSelectedActorId(null)}
-              >
+              <button type="button" className="dci-preview-close" aria-label={copy.closePreview} onClick={closePreview}>
                 ×
               </button>
             </div>
-
-            {selectedActor.kind === "question" ? (
-              <>
-                <p className="dci-preview-body">{copy.questionBody}</p>
-                {questionChoice ? (
-                  <p className="dci-preview-reply">
-                    {questionChoice === "a" ? copy.questionAnsweredA : copy.questionAnsweredB}
-                  </p>
-                ) : (
-                  <div className="dci-preview-actions">
-                    <button type="button" className="dci-preview-btn is-primary" onClick={() => setQuestionChoice("a")}>
-                      {copy.questionOptionA}
-                    </button>
-                    <button type="button" className="dci-preview-btn" onClick={() => setQuestionChoice("b")}>
-                      {copy.questionOptionB}
-                    </button>
-                  </div>
-                )}
-              </>
-            ) : selectedActor.kind === "approval" ? (
-              <>
-                <p className="dci-preview-body">{copy.approvalBody}</p>
-                {approvalStatus !== "pending" ? (
-                  <p className="dci-preview-reply">
-                    {approvalStatus === "approved" ? copy.approvalApproved : copy.approvalDeclined}
-                  </p>
-                ) : (
-                  <div className="dci-preview-actions">
-                    <button type="button" className="dci-preview-btn is-done" onClick={() => setApprovalStatus("approved")}>
-                      {copy.approvalApprove}
-                    </button>
-                    <button type="button" className="dci-preview-btn" onClick={() => setApprovalStatus("declined")}>
-                      {copy.approvalDecline}
-                    </button>
-                  </div>
-                )}
-              </>
+            <p className="dci-preview-body">{step === "chat" ? copy.chatBody : prompt.body}</p>
+            {step === "chat" ? (
+              chatReplied ? (
+                <p className="dci-preview-reply">{copy.chatReplyDone}</p>
+              ) : (
+                <div className="dci-preview-actions">
+                  <button type="button" className="dci-preview-btn is-primary" onClick={() => setChatReplied(true)}>
+                    {copy.chatReplyPrompt}
+                  </button>
+                </div>
+              )
+            ) : choice ? (
+              <p className="dci-preview-reply">{choice === "a" ? prompt.doneA : prompt.doneB}</p>
             ) : (
-              <>
-                <p className="dci-preview-body">
-                  {locale === "ko" ? selectedActor.chatLineKo : selectedActor.chatLineEn}
-                </p>
-                {chatReplied ? (
-                  <p className="dci-preview-reply">{copy.chatReplyDone}</p>
-                ) : (
-                  <div className="dci-preview-actions">
-                    <button type="button" className="dci-preview-btn is-primary" onClick={() => setChatReplied(true)}>
-                      {copy.chatReplyPrompt}
-                    </button>
-                  </div>
-                )}
-              </>
+              <div className="dci-preview-actions">
+                <button type="button" className="dci-preview-btn is-primary" onClick={() => setChoice("a")}>
+                  {prompt.a}
+                </button>
+                <button type="button" className="dci-preview-btn" onClick={() => setChoice("b")}>
+                  {prompt.b}
+                </button>
+              </div>
             )}
           </div>
         ) : null}

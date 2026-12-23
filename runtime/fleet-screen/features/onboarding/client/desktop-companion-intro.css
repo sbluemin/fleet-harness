@@ -1,5 +1,5 @@
-/* 데스크톱 컴패니언(실험 기능) 소개 피처카드 무대 — 바탕화면 외곽 띠를 산책하는 몽글 사령관과
-   미니 플로팅 채팅·질문/승인 배지 미리보기 디오라마.
+/* 데스크톱 컴패니언(실험 기능) 소개 피처카드 무대 — 바탕화면에 머무는 제독과
+   질문 배지·작은 채팅 미리보기 디오라마.
    머리·본문·링크 틀은 태스크포스 소개 카드(.tfi-*)와 공유하고, 무대 셀렉터는 .dci- 로 한정한다.
    CSS 색은 모두 Console 테마 토큰 또는 무채색 깊이 리터럴만 사용한다. */
 
@@ -24,22 +24,9 @@
   cursor: pointer;
 }
 
-/* 바탕화면 외곽 띠에서 산책하는 몽글 사령관 레이어 */
-.dci-actors {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
 @keyframes dci-stroll-bob {
   0%, 100% { transform: translate(-50%, -84%); }
   50% { transform: translate(-50%, calc(-84% - 2.5px)); }
-}
-
-@keyframes dci-greet-hop {
-  0% { transform: translate(-50%, -84%) scale(1); }
-  40% { transform: translate(-50%, calc(-84% - 9px)) scale(1.06); }
-  100% { transform: translate(-50%, -84%) scale(1); }
 }
 
 @keyframes dci-badge-pulse {
@@ -55,22 +42,13 @@
   border: 0;
   background: transparent;
   cursor: pointer;
-  pointer-events: auto;
+  z-index: 420;
   transform: translate(-50%, -84%);
   animation: dci-stroll-bob 2.8s ease-in-out infinite;
 }
 
 .dci-actor.is-still {
   animation: none;
-}
-
-.dci-actor.is-greeting {
-  animation: dci-greet-hop 0.72s cubic-bezier(0.2, 0.9, 0.3, 1.15);
-}
-
-.dci-actor:hover,
-.dci-actor.is-selected {
-  z-index: 420 !important;
 }
 
 .dci-actor-shadow {
@@ -81,7 +59,7 @@
   height: 22%;
   transform: translateX(-50%);
   border-radius: var(--radius-pill);
-  /* Doctrine: 무채색 그림자 리터럴(깊이 예외) — 바탕화면 외곽 띠 위 몽글 접지 그림자. */
+  /* Doctrine: 무채색 그림자 리터럴(깊이 예외) — 바탕화면 위 제독 접지 그림자. */
   background: oklch(14% 0.01 250 / 30%);
   pointer-events: none;
 }
@@ -95,7 +73,12 @@
   transform: translateX(-50%);
   border-radius: var(--radius-pill);
   border: 2px solid var(--aurora);
+  opacity: 0;
   pointer-events: none;
+}
+
+.dci-actor:is(:hover, :focus-visible, .is-selected) :is(.dci-actor-ring, .dci-nametag) {
+  opacity: 1;
 }
 
 .dci-nametag {
@@ -112,33 +95,22 @@
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   white-space: nowrap;
+  opacity: 0;
   pointer-events: none;
 }
 
-/* 무음 교류 반짝임 기호 */
-.dci-greet-mark {
+/* 기다리는 일의 종류별 배지 — 바탕화면의 실제 배지와 같은 색과 모양이다. */
+.dci-badges {
   position: absolute;
-  bottom: calc(100% + 3px);
+  bottom: calc(100% + 2px);
   left: 50%;
+  display: inline-flex;
+  gap: 3px;
   transform: translateX(-50%);
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  /* Doctrine: 무채색 반투명 덮개 리터럴(깊이 예외). */
-  background: oklch(16% 0.012 250 / 82%);
-  border: 1px solid color-mix(in oklch, var(--role-commodore) 60%, transparent);
-  color: var(--role-commodore);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  line-height: 1.3;
-  white-space: nowrap;
   pointer-events: none;
 }
 
-/* 질문(?) · 승인(!) 주의 배지 — 클릭 시 미리보기 카드 오픈 */
 .dci-attention-badge {
-  position: absolute;
-  top: -8px;
-  right: -7px;
   display: inline-grid;
   place-items: center;
   min-width: 18px;
@@ -150,17 +122,17 @@
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   line-height: 1;
-  color: oklch(98% 0.004 90);
+  color: #111113;
+  background: var(--aurora);
   animation: dci-badge-pulse 2.2s ease-in-out infinite;
   pointer-events: none;
 }
 
-.dci-attention-badge.is-question {
-  background: var(--aurora);
-}
+:root[data-theme="light"] .dci-attention-badge.is-question { color: #ffffff; }
 
 .dci-attention-badge.is-approval {
-  background: var(--coral);
+  border-radius: 5px;
+  background: var(--admiral-stage-gold-top);
 }
 
 /* 상단 경량 HUD 컨트롤 */
@@ -217,7 +189,7 @@
   opacity: 0.88;
 }
 
-/* 미니 플로팅 채팅 · 질문/승인 미리보기 카드 */
+/* 질문 · 채팅 미리보기 카드 */
 @keyframes dci-card-in {
   from { opacity: 0; transform: translate(-50%, 5px) scale(0.98); }
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
@@ -272,8 +244,8 @@
 }
 
 .dci-preview-kind.is-approval {
-  background: color-mix(in oklch, var(--coral) 16%, transparent);
-  color: var(--coral);
+  background: color-mix(in srgb, var(--admiral-stage-gold-top) 24%, transparent);
+  color: color-mix(in srgb, var(--admiral-stage-gold-top) 60%, var(--text-primary));
 }
 
 .dci-preview-kind.is-chat {
@@ -348,11 +320,6 @@
   color: var(--aurora);
 }
 
-.dci-preview-btn.is-done {
-  border-color: color-mix(in oklch, var(--positive) 55%, transparent);
-  color: var(--positive);
-}
-
 /* 웹 다시보기 하단 안내 문구 */
 .dci-desktop-only-note {
   color: var(--text-secondary);
@@ -386,7 +353,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dci-actor,
-  .dci-actor.is-greeting,
   .dci-attention-badge,
   .dci-preview-card {
     animation: none;
@@ -394,7 +360,6 @@
 }
 
 .dci-stage.is-reduced .dci-actor,
-.dci-stage.is-reduced .dci-actor.is-greeting,
 .dci-stage.is-reduced .dci-attention-badge,
 .dci-stage.is-reduced .dci-preview-card {
   animation: none;

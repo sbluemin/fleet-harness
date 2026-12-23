@@ -40,9 +40,7 @@ import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } fro
 import { openConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { isCurrentObjectivePanelDrawerLayout } from "../../commodore/client/commodore-objective-panel-store.js";
 import { toWireCommodoreReferences, type CommodoreOutgoingReference } from "../../commodore/client/commodore-state.js";
-import type { CommodoreReferenceInputProps, CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
-import { createComposerAttachments } from "../../execution/client/composer-primitives/attachment-store.js";
-import { discardComposerAttachment, uploadComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
+import { readAdmiralDraft } from "./admiral-draft.js";
 import {
   getOptionalScreenStorage,
   subscribeScreenRuntimeHost,
@@ -51,6 +49,7 @@ import {
   ADMIRAL_ACTIVITY_SECTIONS_KEY,
   type SubscribableKeyValueStore,
 } from "../../../core/client/src/runtime/screen-storage.js";
+import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 
@@ -306,6 +305,9 @@ function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
+/** 전권 위임을 끈 결과를 서버를 바꾸느라 듣지 못한 입안 선택. 그 서버의 상태를 다시 받으면 정한다. */
+const unsettledPlanning = new WeakSet<ReturnType<typeof readAdmiralDraft>>();
+
 function update(patch: Partial<AdmiralClientSnapshot>): void {
   const previous = snapshot.state;
   snapshot = { ...snapshot, ...patch };
@@ -313,47 +315,11 @@ function update(patch: Partial<AdmiralClientSnapshot>): void {
   if (snapshot.composing === "plan" && previous && previous.command !== "full" && snapshot.state?.command === "full") {
     snapshot = { ...snapshot, composing: "chat" };
   }
+  const draft = readAdmiralDraft();
+  // 끄지 못했으면 전권 위임에 그대로 머문다.
+  if (patch.state && unsettledPlanning.delete(draft) && patch.state.command === "full") snapshot = { ...snapshot, composing: "chat" };
+  draft.composing = snapshot.composing;
   emit();
-}
-
-// 화면을 닫아도 초안은 연결에 남는다. 타이핑할 때 대화 전체의 구독자를 깨우지 않는다.
-function createAdmiralDraft() {
-  let value: CommodoreReferenceValue = { text: "", references: [] };
-  const selectionMemory: NonNullable<CommodoreReferenceInputProps["selectionMemory"]> = { current: null };
-  const subscribers = new Set<() => void>();
-  const request = (path: string, init: RequestInit) => {
-    if (!deps) throw new Error("admiral_not_installed");
-    return deps.api.fetch(path, init);
-  };
-  return {
-    selectionMemory,
-    attachments: createComposerAttachments({
-      upload: (file) => uploadComposerAttachment(file, request),
-      discard: (id) => discardComposerAttachment(id, request),
-    }),
-    read: () => value,
-    subscribe(listener: () => void) {
-      subscribers.add(listener);
-      return () => { subscribers.delete(listener); };
-    },
-    set(next: CommodoreReferenceValue) {
-      value = next;
-      selectionMemory.current = null;
-      for (const listener of subscribers) listener();
-    },
-  };
-}
-
-let draft = createAdmiralDraft();
-
-/** 지금 연결의 초안. 서버를 바꾸면 다른 객체가 된다. 창 사이로 넘길 때만 직접 읽는다. */
-export function readAdmiralDraft() {
-  return draft;
-}
-
-export function useAdmiralDraft() {
-  const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
-  return { draft, value };
 }
 
 function clearAutoSettle(): void {
@@ -1194,6 +1160,7 @@ export async function loadOlderAdmiralTranscript(limit = 50): Promise<void> {
   }
 }
 
+/** 서버가 말을 받았으면 참이다. 그사이 다른 서버로 바꿨어도 보낸 초안은 비워야 하므로 참을 돌려준다. */
 export async function sendAdmiralMessage(
   rawText: string,
   language?: "en" | "ko",
@@ -1204,13 +1171,15 @@ export async function sendAdmiralMessage(
   },
 ): Promise<boolean> {
   const trimmed = rawText.trim();
-  if (!trimmed || snapshot.sending || !deps || !isAdmiralExperimentEnabled()) return false;
+  const draft = readAdmiralDraft();
+  if (!trimmed || snapshot.sending || draft.read().sending || !deps || !isAdmiralExperimentEnabled()) return false;
   const epoch = snapshot.connectionEpoch;
   const wireReferences = toWireCommodoreReferences(options?.references)
     ?.filter((item): item is Exclude<CommodoreMessageReferenceInput, string> => typeof item !== "string");
   clearAutoSettle();
   const isPlanMessage = options?.plan === true;
   const startingFreshPlan = isPlanMessage && !snapshot.state?.planning;
+  draft.setSending(true);
   update({
     sending: true,
     error: null,
@@ -1230,15 +1199,15 @@ export async function sendAdmiralMessage(
       ...(wireReferences && wireReferences.length > 0 ? { references: wireReferences } : {}),
       ...(isPlanMessage ? { plan: true } : {}),
     });
-    if (epoch !== snapshot.connectionEpoch) return false;
-    update({ sending: false });
+    if (epoch === snapshot.connectionEpoch) update({ sending: false });
     return true;
   } catch (err) {
+    const expired = Boolean(options?.attachmentIds?.length) && draft.attachments.noteSendFailure(err, options!.attachmentIds!) === "expired";
     if (epoch !== snapshot.connectionEpoch) return false;
     // 열리지 않은 입안의 무대를 기다리지 않는다. 남겨 두면 다른 창에서 시작한 입안이 대화를 덮는다.
     const planUnopened = startingFreshPlan && !snapshot.state?.planning;
     const unopened = planUnopened ? { planStage: null } : {};
-    if (options?.attachmentIds?.length && draft.attachments.noteSendFailure(err, options.attachmentIds) === "expired") {
+    if (expired) {
       update({ sending: false, ...(isPlanMessage ? { planWaitingSince: null } : {}), ...unopened });
       return false;
     }
@@ -1251,6 +1220,8 @@ export async function sendAdmiralMessage(
       ...unopened,
     });
     return false;
+  } finally {
+    draft.setSending(false);
   }
 }
 
@@ -1391,9 +1362,18 @@ export function leaveAdmiralPlanStage(): void {
  * 전권 위임은 여기서 꺼지고, 입안이 끝나도 저절로 다시 켜지지 않는다. 끄지 못하면 전권 위임에 그대로 머문다.
  */
 export async function enterAdmiralPlanning(): Promise<boolean> {
+  const epoch = snapshot.connectionEpoch;
+  const draft = readAdmiralDraft();
   update({ composing: "plan" });
   const state = snapshot.state ?? await loadAdmiralState();
   const allowed = state !== null && (state.command !== "full" || await setAdmiralCommandMode("ask"));
+  // 기다리는 사이 서버를 바꿨으면 지금 보는 서버의 선택은 건드리지 않는다.
+  if (epoch !== snapshot.connectionEpoch) {
+    unsettledPlanning.add(draft);
+    // 답이 오기 전에 이미 돌아와 있으면 그때 읽은 상태는 끄기 전 것일 수 있다.
+    if (draft === readAdmiralDraft()) void loadAdmiralState();
+    return false;
+  }
   // 기다리는 사이 다른 모드를 골랐으면 그 선택을 따른다.
   if (snapshot.composing !== "plan") return false;
   if (!allowed) {
@@ -1642,7 +1622,7 @@ export function openAdmiralConversation(options?: { readonly focusComposer?: boo
   return opened;
 }
 
-/** 콘솔 본 창에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드와 컴패니언도 이 길로 온다. */
+/** 콘솔 본 창에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드도 이 길로 온다. */
 export function openAdmiralPlanning(): boolean {
   void enterAdmiralPlanning();
   return openAdmiralConversation({ focusComposer: true });
@@ -1652,10 +1632,13 @@ export function getFallbackAdmiralRun() {
   return { phase: "idle" as const, totals: EMPTY_ADMIRAL_RUN_TOTALS };
 }
 
+// 글과 함께 남긴 '작전 입안' 선택을 되살린다.
+subscribeActiveServer((_server, reason) => {
+  if (reason === "switch" && snapshot.composing !== readAdmiralDraft().composing) update({ composing: readAdmiralDraft().composing });
+}, { immediate: false });
+
 registerConnectionSwitchReset("admiral:state", () => {
   transcriptRevision += 1;
-  draft.attachments.dispose({ remoteDiscard: false });
-  draft = createAdmiralDraft();
   clearAutoSettle();
   liveEntryReceivedAt.clear();
   liveReportTurnReceivedAt.clear();

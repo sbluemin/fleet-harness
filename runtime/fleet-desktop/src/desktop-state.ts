@@ -3,12 +3,10 @@ import path from "node:path";
 import { isViewerCaptureQuality, type ViewerCaptureQuality } from "@fleet-console/protocol/desktop";
 
 import {
-  isValidCompanionActorPositionKey,
   isValidCompanionShortcutAccelerator,
-  isValidCompanionSnapEdge,
   normalizeCompanionBehaviorPreferences,
   type CompanionBehaviorPreferences,
-  type CompanionSavedActorPosition,
+  type CompanionSavedPosition,
 } from "../bridge/companion.js";
 
 export const DEFAULT_ZOOM_LEVEL = 0;
@@ -79,7 +77,8 @@ export interface CompanionShortcutPrefs {
 export interface CompanionPrefs {
   readonly chatSize?: { readonly width: number; readonly height: number };
   readonly displayId?: number;
-  readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>>;
+  /** 사람이 마지막으로 놓은 제독의 자리. */
+  readonly position?: CompanionSavedPosition;
   readonly shortcut?: CompanionShortcutPrefs;
   readonly preferences?: CompanionBehaviorPreferences;
   readonly enabled: boolean;
@@ -149,7 +148,9 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
   const write = (patch: PersistedDesktopState): void => {
     try {
       fileSystem.mkdirSync(path.dirname(statePath), { recursive: true });
-      fileSystem.writeFileSync(temporaryPath, `${JSON.stringify({ ...read(), ...patch })}\n`, "utf8");
+      const next = { ...read(), ...patch };
+      const stored = { ...next, ...(next.companion ? { companion: serializeCompanionPrefs(next.companion) } : {}) };
+      fileSystem.writeFileSync(temporaryPath, `${JSON.stringify(stored)}\n`, "utf8");
       fileSystem.renameSync(temporaryPath, statePath);
     } catch {
       // 영속은 최선 노력이다 — 읽기 전용 userData가 Console을 멈추게 하지 않는다.
@@ -189,27 +190,19 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
   };
 }
 
-const MAX_SAVED_COMPANION_ACTOR_POSITIONS = 64;
+/** 저장 파일에서 홈 제독의 자리를 가리키는 키. 사령관 자리를 함께 저장하던 때의 형식을 그대로 읽고 쓴다. */
+const ADMIRAL_POSITION_KEY = "__admiral__";
 
-function parseCompanionActorPositions(value: unknown): Readonly<Record<string, CompanionSavedActorPosition>> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const out: Record<string, CompanionSavedActorPosition> = {};
-  let count = 0;
-  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (count >= MAX_SAVED_COMPANION_ACTOR_POSITIONS) break;
-    if (!isValidCompanionActorPositionKey(id) || typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
-    const { xRatio, yRatio, snappedEdge, pinned } = entry as Record<string, unknown>;
-    if (!isFiniteNumber(xRatio) || !isFiniteNumber(yRatio)) continue;
-    if (snappedEdge !== null && !isValidCompanionSnapEdge(snappedEdge)) continue;
-    out[id] = {
-      xRatio: Math.min(1, Math.max(0, xRatio)),
-      yRatio: Math.min(1, Math.max(0, yRatio)),
-      snappedEdge,
-      ...(typeof pinned === "boolean" ? { pinned } : {}),
-    };
-    count += 1;
-  }
-  return count > 0 ? out : undefined;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function serializeCompanionPrefs({ position, ...prefs }: CompanionPrefs): Record<string, unknown> {
+  return {
+    ...prefs,
+    // snappedEdge가 없으면 이전 버전이 이 자리를 통째로 버린다.
+    ...(position ? { actorPositions: { [ADMIRAL_POSITION_KEY]: { ...position, snappedEdge: null } } } : {}),
+  };
 }
 
 function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
@@ -226,7 +219,10 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     }
   }
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
-  const actorPositions = parseCompanionActorPositions(record.actorPositions);
+  const saved = isRecord(record.actorPositions) ? record.actorPositions[ADMIRAL_POSITION_KEY] : undefined;
+  const position = isRecord(saved) && isFiniteNumber(saved.xRatio) && isFiniteNumber(saved.yRatio)
+    ? { xRatio: Math.min(1, Math.max(0, saved.xRatio)), yRatio: Math.min(1, Math.max(0, saved.yRatio)) }
+    : undefined;
   let shortcut: CompanionShortcutPrefs | undefined;
   const rawShortcut = record.shortcut;
   if (typeof rawShortcut === "object" && rawShortcut !== null && !Array.isArray(rawShortcut)) {
@@ -235,14 +231,19 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
       shortcut = { enabled: sc.enabled, accelerator: sc.accelerator.trim() };
     }
   }
-  const preferences = typeof record.preferences === "object" && record.preferences !== null && !Array.isArray(record.preferences)
-    ? normalizeCompanionBehaviorPreferences(record.preferences)
-    : undefined;
+  let preferences: CompanionBehaviorPreferences | undefined;
+  if (isRecord(record.preferences)) {
+    preferences = normalizeCompanionBehaviorPreferences(record.preferences);
+    // 없어진 '현재 자리 고정'은 제독에게 '가만히'와 같았다.
+    if (record.preferences.roamRange === "pinned" || (isRecord(saved) && saved.pinned === true)) {
+      preferences = { ...preferences, motionMode: "still" };
+    }
+  }
   return {
     enabled,
     ...(chatSize ? { chatSize } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
-    ...(actorPositions ? { actorPositions } : {}),
+    ...(position ? { position } : {}),
     ...(shortcut ? { shortcut } : {}),
     ...(preferences ? { preferences } : {}),
   };

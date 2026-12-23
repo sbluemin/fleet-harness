@@ -211,7 +211,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       mainWindowVisible: true,
       homeConnectionId: null,
       chatOpen: false,
-      selectedCommodoreId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.setEnabled": ({ enabled }) => ({
       enabled,
@@ -219,24 +219,24 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       mainWindowVisible: true,
       homeConnectionId: null,
       chatOpen: false,
-      selectedCommodoreId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.setPointerPassthrough": () => ({ ok: true }),
-    "companion.selectCommodore": () => ({ ok: true }),
+    "companion.openChat": () => ({ ok: true }),
+    "companion.setChatPlanning": () => ({ ok: true }),
     "companion.closeChat": () => ({ ok: true }),
     "companion.openMainWindow": () => ({ ok: true }),
     "companion.openExternal": () => ({ ok: true }),
-    "companion.saveActorPosition": () => ({ ok: true }),
+    "companion.savePosition": () => ({ ok: true }),
     "companion.setShortcut": () => ({
       enabled: false,
       overlayVisible: false,
       mainWindowVisible: true,
       homeConnectionId: null,
       chatOpen: false,
-      selectedCommodoreId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.summonChat": () => ({ ok: true }),
-    "companion.cycleAttention": () => ({ ok: true }),
     "companion.setSnoozed": () => ({
       enabled: false,
       overlayVisible: false,
@@ -244,17 +244,16 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       mainWindowVisible: true,
       homeConnectionId: null,
       chatOpen: false,
-      selectedCommodoreId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
-    "companion.gatherToEdge": () => ({ ok: true }),
-    "companion.resetPositions": () => ({ ok: true }),
+    "companion.resetPosition": () => ({ ok: true }),
     "companion.setPreferences": () => ({
       enabled: false,
       overlayVisible: false,
       mainWindowVisible: true,
       homeConnectionId: null,
       chatOpen: false,
-      selectedCommodoreId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.selectDisplay": () => ({ ok: true }),
   };
@@ -551,7 +550,7 @@ describe("sandboxed preload API surface", () => {
     expect(Object.keys(api.popups).sort()).toEqual(Object.keys(POPUPS_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
-    expect(Object.keys(api.companion).sort()).toEqual(["closeChat", "enter", "getState", "openMainWindow", "selectCommodore", "setEnabled", "setShortcut", "summonChat"]);
+    expect(Object.keys(api.companion).sort()).toEqual(["closeChat", "enter", "getState", "openMainWindow", "setEnabled", "setShortcut", "summonChat"]);
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
 

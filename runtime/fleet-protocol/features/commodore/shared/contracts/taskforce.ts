@@ -208,20 +208,6 @@ export const TASKFORCE_ROUTE_NAMES = {
   image: "taskforce/image",
 } as const;
 
-/** 브라우저가 부르는 주소. */
-export const TASKFORCE_ROUTES = {
-  list: "/api/v1/taskforce/list",
-  create: "/api/v1/taskforce/create",
-  read: "/api/v1/taskforce/read",
-  post: "/api/v1/taskforce/post",
-  update: "/api/v1/taskforce/update",
-  addMembers: "/api/v1/taskforce/members/add",
-  removeMembers: "/api/v1/taskforce/members/remove",
-  continue: "/api/v1/taskforce/continue",
-  delete: "/api/v1/taskforce/delete",
-  image: "/api/v1/taskforce/image",
-} as const;
-
 export type TaskforceCreateInput = {
   name: string;
   topic: string;

@@ -86,7 +86,7 @@ export function isMongleBaseId(value: unknown): value is number {
 }
 
 /** 무작위로 뽑힐 수 있는 일반 몽글 베이스 번호(1–15). */
-export function isPlainMongleBaseId(value: unknown): value is number {
+function isPlainMongleBaseId(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MONGLE_BASE_COUNT;
 }
 

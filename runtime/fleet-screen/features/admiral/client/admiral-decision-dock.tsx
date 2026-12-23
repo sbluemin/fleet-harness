@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
+  AdmiralAskAnswer,
   AdmiralDelegation,
   AdmiralOpenAsk,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -11,6 +12,7 @@ import { commodoreDecisionCardRenderer } from "../../commodore/client/commodore-
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
   answerAdmiralAsk,
@@ -31,12 +33,43 @@ export const ADMIRAL_ENDED_ASK_CODES: ReadonlySet<string> = new Set([
   "unknown_delegation",
 ]);
 
+/** 아직 보내지 않은 답은 화면이 닫혀도 서버별로 남는다. 서버를 목록에서 빼면 함께 사라진다. */
+const askDrafts = createServerBucket<Map<string, DecisionDraft>>({
+  key: "admiral:ask-drafts",
+  create: () => new Map(),
+  dispose: (drafts) => drafts.clear(),
+});
+
 export interface AdmiralAskItem {
   readonly key: string;
   readonly delegation: AdmiralDelegation;
   readonly ask: AdmiralOpenAsk;
   readonly objectiveId: string | null;
   readonly objectiveTitle: string | null;
+  /** 제독이 맡긴 일이 아니라 사람이 직접 시킨 일의 질문이면, 그 사령관에게 답을 보내는 길. */
+  readonly answerDirectly?: (answers: AdmiralAskAnswer["answers"]) => Promise<void>;
+}
+
+/** 사람이 직접 시킨 일의 질문 하나. */
+export interface AdmiralDirectAsk {
+  readonly commodoreId: string;
+  readonly commodoreAlias: string;
+  readonly objectiveTitle: string | null;
+  readonly ask: AdmiralOpenAsk;
+  readonly answer: (answers: AdmiralAskAnswer["answers"]) => Promise<void>;
+}
+
+/** 제독 밖에서 넘겨 같은 자리에서 답하는 질문. `loaded`는 제독 상태와 따로다 — 받기 전에는 쓰던 답을 지우지 않는다. */
+export interface AdmiralDirectAsks {
+  readonly items: readonly AdmiralDirectAsk[];
+  readonly loaded: boolean;
+}
+
+const DIRECT_PREFIX = "direct:";
+
+/** 직접 시킨 일의 질문을 `focusAdmiralAsk`로 가리킬 때 쓰는 위임 자리의 id. */
+export function directAskDelegationId(commodoreId: string): string {
+  return `${DIRECT_PREFIX}${commodoreId}`;
 }
 
 export interface AdmiralDecisionDock {
@@ -74,6 +107,36 @@ export function collectAdmiralAskItems(delegations: readonly AdmiralDelegation[]
     }
   }
   return out;
+}
+
+/** 제독이 맡긴 일의 질문 뒤에 직접 시킨 일의 질문을 잇는다. 양쪽에 있는 질문은 제독 쪽 하나만 남긴다. */
+export function mergeAdmiralAskItems(
+  delegated: readonly AdmiralAskItem[],
+  direct: readonly AdmiralDirectAsk[],
+): readonly AdmiralAskItem[] {
+  if (direct.length === 0) return delegated;
+  const seen = new Set(delegated.map((item) => item.ask.id));
+  const out = [...delegated];
+  for (const { commodoreId, commodoreAlias, objectiveTitle, ask, answer } of direct) {
+    if (seen.has(ask.id)) continue;
+    seen.add(ask.id);
+    const id = directAskDelegationId(commodoreId);
+    out.push({
+      key: `${id}:${ask.id}`,
+      delegation: { id, taskId: "", commodoreId, commodoreAlias, request: "", status: "waiting_input", needsAttention: true, createdAt: 0, updatedAt: 0 },
+      ask,
+      objectiveId: ask.objectiveId ?? null,
+      objectiveTitle,
+      answerDirectly: answer,
+    });
+  }
+  return out;
+}
+
+/** 질문마다 물은 쪽으로 답을 보낸다. */
+async function answerAsk(item: AdmiralAskItem, answers: AdmiralAskAnswer["answers"]): Promise<void> {
+  if (item.answerDirectly) await item.answerDirectly(answers);
+  else await answerAdmiralAsk({ delegationId: item.delegation.id, askId: item.ask.id, answers });
 }
 
 function AdmiralAskDecisionCard({
@@ -194,11 +257,7 @@ function AdmiralAskDecisionCard({
     ...(item.objectiveId ? { open: openObjective } : isTaskforce ? { open: openRoom } : {}),
     answer: async (answers) => {
       try {
-        await answerAdmiralAsk({
-          delegationId: item.delegation.id,
-          askId: item.ask.id,
-          answers,
-        });
+        await answerAsk(item, answers);
       } catch (error) {
         const code = error instanceof Error ? error.message : "";
         if (ADMIRAL_ENDED_ASK_CODES.has(code)) {
@@ -208,7 +267,7 @@ function AdmiralAskDecisionCard({
         throw error;
       }
     },
-  }), [draft, item.ask, item.delegation.id, item.objectiveId, isTaskforce, ct, language, openObjective, openRoom, onEnded]);
+  }), [draft, item, isTaskforce, ct, language, openObjective, openRoom, onEnded]);
 
   if (!Card) return null;
 
@@ -266,11 +325,7 @@ function AdmiralQuickAnswer({
   const pick = (optionId: string) => {
     if (busy) return;
     setBusy(true);
-    void answerAdmiralAsk({
-      delegationId: item.delegation.id,
-      askId: item.ask.id,
-      answers: [{ questionId: question.id, selectedOptionIds: [optionId], text: "" }],
-    })
+    void answerAsk(item, [{ questionId: question.id, selectedOptionIds: [optionId], text: "" }])
       .then(() => onAnswered(item.key))
       .catch(onFailed)
       .finally(() => setBusy(false));
@@ -299,12 +354,17 @@ function AdmiralQuickAnswer({
  */
 export function useAdmiralDecisionDock({
   delegations,
+  loaded,
+  directAsks,
   language,
   requestedAsk = null,
   quickAnswersWhenExpanded = false,
   onEnded,
 }: {
   readonly delegations: readonly AdmiralDelegation[];
+  /** 서버 상태를 받았는가. 받기 전의 빈 목록은 "질문이 없다"가 아니라 "아직 모른다"이다. */
+  readonly loaded: boolean;
+  readonly directAsks?: AdmiralDirectAsks | undefined;
   readonly language: AdmiralLanguage;
   readonly requestedAsk?: AdmiralAskFocusRequest | null;
   readonly quickAnswersWhenExpanded?: boolean;
@@ -313,36 +373,42 @@ export function useAdmiralDecisionDock({
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const nav = useAdmiralNavigation();
-  const draftsRef = useRef(new Map<string, DecisionDraft>());
+  const drafts = askDrafts.useActive();
   const [answeredKeys, setAnsweredKeys] = useState<readonly string[]>([]);
   const [focus, setFocus] = useState<{ readonly key: string | null; readonly index: number }>({ key: null, index: 0 });
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [appliedNonce, setAppliedNonce] = useState<number | null>(null);
   const [cardFocusRequest, setCardFocusRequest] = useState<{ readonly key: string; readonly nonce: number } | null>(null);
 
-  const allItems = useMemo(() => collectAdmiralAskItems(delegations), [delegations]);
+  const allItems = useMemo(
+    // 제독 상태를 받아야 어느 질문이 맡긴 일의 것인지 안다. 그 전에 직접 시킨 일로 보였다가 바뀌면 쓰던 답이 자리를 잃는다.
+    () => mergeAdmiralAskItems(collectAdmiralAskItems(delegations), loaded ? directAsks?.items ?? [] : []),
+    [delegations, directAsks, loaded],
+  );
   const items = useMemo(
-    () => allItems.filter((item) => !answeredKeys.includes(item.key)),
+    // 제독에게 답한 질문이 사령관 쪽 목록에서 늦게 빠지는 동안 직접 시킨 일로 다시 보이지 않게 한다.
+    () => allItems.filter((item) => !answeredKeys.some((key) => key === item.key || (item.answerDirectly && key.endsWith(`:${item.ask.id}`)))),
     [allItems, answeredKeys],
   );
 
   // 서버 상태가 질문 제거를 반영하면 로컬 answeredKeys에서 정리해 재질문 시 누락되지 않게 한다.
   useEffect(() => {
     if (answeredKeys.length === 0) return;
-    const liveKeys = new Set(allItems.map((item) => item.key));
-    const stillPresent = answeredKeys.filter((key) => liveKeys.has(key));
+    const stillPresent = answeredKeys.filter((key) => allItems.some((item) => item.key === key || (item.answerDirectly && key.endsWith(`:${item.ask.id}`))));
     if (stillPresent.length !== answeredKeys.length) {
       setAnsweredKeys(stillPresent);
     }
   }, [allItems, answeredKeys]);
 
-  // 사라진 질문의 초안 정리.
+  // 사라진 질문의 초안 정리. 상태를 받기 전에 지우면 다시 연 화면에서 쓰던 답을 잃는다.
   useEffect(() => {
+    // 직접 시킨 일의 답은 그 목록까지 받은 뒤에만 정리한다.
+    const settled = (key: string): boolean => loaded && (!key.startsWith(DIRECT_PREFIX) || directAsks?.loaded === true);
     const liveKeys = new Set(allItems.map((item) => item.key));
-    for (const key of draftsRef.current.keys()) {
-      if (!liveKeys.has(key)) draftsRef.current.delete(key);
+    for (const key of drafts.keys()) {
+      if (!liveKeys.has(key) && settled(key)) drafts.delete(key);
     }
-  }, [allItems]);
+  }, [allItems, directAsks?.loaded, drafts, loaded]);
 
   const requestedKey = requestedAsk ? `${requestedAsk.delegationId}:${requestedAsk.askId}` : null;
   const requestedIndex = requestedKey !== null ? items.findIndex((item) => item.key === requestedKey) : -1;
@@ -403,16 +469,17 @@ export function useAdmiralDecisionDock({
   }, [t]);
 
   const markAnswered = useCallback((key: string) => {
+    drafts.delete(key);
     setAnsweredKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
-  }, []);
+  }, [drafts]);
 
   if (!current) return null;
 
   const draft = (() => {
-    const existing = draftsRef.current.get(current.key);
+    const existing = drafts.get(current.key);
     if (existing) return existing;
     const created = createDecisionDraft();
-    draftsRef.current.set(current.key, created);
+    drafts.set(current.key, created);
     return created;
   })();
 
@@ -434,7 +501,9 @@ export function useAdmiralDecisionDock({
   const isCurrentTaskforce = current.delegation.targetKind === "taskforce";
   const currentSource = isCurrentTaskforce && current.ask.commodoreAlias
     ? `${current.delegation.taskforceName ?? current.delegation.commodoreAlias} (${current.ask.commodoreAlias})`
-    : current.ask.commodoreAlias ?? current.delegation.commodoreAlias;
+    : current.answerDirectly
+      ? t("admiral.conversation.directAsk", { name: current.delegation.commodoreAlias })
+      : current.ask.commodoreAlias ?? current.delegation.commodoreAlias;
   const kindLabel = ct("commodore.inbox.kind.ask");
   const heading = singleQuestionText
     ? `${currentSource} · ${singleQuestionText}`

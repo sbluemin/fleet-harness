@@ -5,32 +5,16 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
   type ComponentProps,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
-import { PopupPortal, setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
+import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
 import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
-import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import type { CommodoreAsk, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import {
-  PERSON_HOLD_TARGETS,
-  type Objective,
-} from "@fleet-console/protocol/features/objectives/shared/types";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
-import {
-  APPROVAL_CHANNEL,
-  APPROVAL_LIST_ROUTE,
-  APPROVAL_NOTICE_CHANNEL,
-  type ApprovalDecision,
-  type ApprovalRequestView,
-  type ApprovalSnapshot,
-} from "@fleet-console/protocol/foundation/approval/contract";
+import { ADMIRAL_API_PATHS } from "@fleet-console/protocol/features/admiral/shared/contracts";
 
 import "../styles/theme.css";
 import "../styles/layout.css";
@@ -38,39 +22,17 @@ import "../styles/components.css";
 import "../../../../features/commodore/client/commodore.css";
 import "../../../../features/objectives/client/objectives.css";
 import "../../../../features/quota/client/quota.css";
-import "../../../../features/workspace/client/command-board/command-board.css";
 import "./companion-chat.css";
 
 import type { DesktopCompanionMainWindowScreen, DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
-import { installCommodoreBoard, subscribeObjective } from "../../../../features/commodore/client/board.js";
-import { CommodoreAvatar } from "../../../../features/commodore/client/commodore-avatar.js";
-import { actionFailureWord, errorWord } from "../../../../features/commodore/client/commodore-chat.js";
-import { focusCommodoreComposer } from "../../../../features/commodore/client/commodore-composer-bridge.js";
+import { installCommodoreBoard } from "../../../../features/commodore/client/board.js";
 import { installTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
-import { ADMIRAL_CHANNEL, type AdmiralStarState, type AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { AdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
 import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
-import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
-import { offerAdmiralDraft } from "../../../../features/admiral/client/admiral-planning-handoff.js";
-import { installAdmiralState, readAdmiralSnapshot, subscribeAdmiral, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
-import { CompanionAdmiralChat, createAdmiralRoster } from "./companion-admiral.js";
-import { CompanionRoomChat } from "./companion-room-chat.js";
-import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
-import {
-  COMMODORE_SURFACE_ID,
-  CommodoreConversationBody,
-  CommodoreProfileFooter,
-  connectCommodoreConversation,
-  useCommodoreAvatarHeaderConfig,
-} from "../../../../features/commodore/client/commodore-conversation.js";
+import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
+import { installAdmiralState, leaveAdmiralPlanStage, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { CompanionAdmiralChat, type CompanionChatNotice } from "./companion-admiral.js";
+import { COMMODORE_SURFACE_ID, connectCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
 import { OPEN_MODELS_PAGE_EVENT } from "../../../../features/commodore/client/commodore-conversation-nav.js";
-import {
-  CommodoreClearButton,
-  CommodoreDescription,
-} from "../../../../features/commodore/client/commodore-inbox-section.js";
-import {
-  useCommodoreMapMode,
-} from "../../../../features/commodore/client/commodore-map/map-mode.js";
 import {
   installCommodoreList,
   readCommodoreList,
@@ -90,20 +52,13 @@ import {
   commodoreRevision,
   installCommodoreState,
   loadCommodore,
-  loadTranscript,
   noteCommodoreLanguage,
   openAsks,
   readCommodore,
-  renameCommodore,
   subscribeCommodore,
-  transcriptNeeded,
-  useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
-import type { CommodoreClientDeps, CommodoreTasksListProps } from "../../../../features/commodore/client/deps.js";
-import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
-import { fetchCommodores } from "../../../../features/commodore/client/theaters-api.js";
+import type { CommodoreClientDeps } from "../../../../features/commodore/client/deps.js";
 import type { CommodoreClientHost, CommodoreClientSnapshot } from "../../../../features/commodore/shared/contracts/client.js";
-import { deriveObjectiveSignal } from "../../../../features/companion/client/companion-commodore-source.js";
 import {
   commodoreBoard as objectivesCommodoreBoard,
   installCommodoreHost,
@@ -111,26 +66,13 @@ import {
 import type { ObjectivesClientDeps } from "../../../../features/objectives/client/deps.js";
 import { ObjectiveLinkOpenProvider } from "../../../../features/objectives/client/link-text.js";
 import {
-  applyObjectiveResponse,
-  findAnyObjective,
   finishedObjectives,
   installObjectiveState,
-  loadBoard,
-  loadFinishedObjectives,
-  loadObjective,
-  objectivesApi,
-  post,
   readBoard,
-  subscribeObjectiveOrFinished,
-  useObjectiveBoard,
 } from "../../../../features/objectives/client/objectives-state.js";
 import { objectivesClusterSource } from "../../../../features/objectives/client/clusters.js";
 import { registerObjectiveDetailOpener } from "../../../../features/objectives/client/unified-detail-nav.js";
 import type { CommodoreBoardClient } from "../../../../features/objectives/shared/commodore-board-client.js";
-import {
-  formatCommodoreStatusLabel,
-  resolveCommodoreStatus,
-} from "../../../../features/the-world/shared/commodore-status-projection.js";
 import {
   AgentConversation,
   AgentDecisionCard,
@@ -140,14 +82,6 @@ import {
   GroupClusterProvider,
 } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
-import { answerApproval, type ApprovalItem } from "../../../../features/execution/client/approval/store.js";
-import { ObjectiveNameMark } from "../../../../features/execution/client/components/objective-name-mark.js";
-import {
-  fetchObjectiveArchive,
-  restoreObjectiveCluster,
-  type ObjectiveDescription,
-} from "../../../../features/execution/client/objective-records.js";
-import { CommandBoardCardSheet } from "../../../../features/workspace/client/command-board/command-board-card-sheet.js";
 import { installQuotaClient } from "../../../../features/quota/client/index.js";
 import { QuotaSignInHost } from "../../../../features/quota/client/sign-in-host.js";
 import { createSettingsDocumentApi } from "../../../../features/settings/client/document-api.js";
@@ -158,11 +92,7 @@ import {
   subscribe as subscribeGlobalSettings,
   useDeviceDisplaySettingsStore,
 } from "../../../../features/settings/client/global-settings-store.js";
-import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
-import { ConversationAvatarHeader } from "../../../../features/workspace/client/conversation/conversation-avatar-header.js";
 import "../../../../features/workspace/client/conversation/conversation.css";
-import { setContextFlyout, useContextRailState } from "../../../../features/workspace/client/conversation/context-rail/store.js";
-import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import { publishConversationClusters } from "../../../../features/workspace/client/conversation/conversation-slots.js";
 import {
   closeConversationSurface,
@@ -170,13 +100,8 @@ import {
   openConversationSurface,
   subscribeConversationSurface,
 } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import {
-  ClusterRowProgressRing,
-  CompactObjectiveStatusChip,
-  compactObjectiveTone,
-} from "../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
-import { COMPACT_STATUS_CHIP_KEY, objectiveChipTone } from "../../../../features/objectives/client/objective-status-chip.js";
-import { getT, setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
+import type { CompanionChatEvents } from "./companion-notice-cards.js";
+import { setDeviceLocale, useConsoleLocale } from "../i18n/index.js";
 import { UnifiedMediaViewerHost } from "../chrome/media-viewer/unified-media-viewer.js";
 import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { fetchObjectiveRecords } from "../integration/api.js";
@@ -186,616 +111,138 @@ import { observeStateMotion } from "../integration/state-motion.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { hydrateServerObjectiveRecords, setActiveTheme } from "../integration/store.js";
 import { getServerStorePresence } from "../runtime/server-presence.js";
-import { ConversationPresenceSurface, ScreenRuntimeProvider, useActiveServerStore, useScreenRuntime, useSlotValue } from "../runtime/screen-context.js";
+import { ConversationPresenceSurface, ScreenRuntimeProvider, useActiveServerStore, useSlotValue } from "../runtime/screen-context.js";
 import { bindScreenRuntimeHost } from "../runtime/screen-runtime.js";
 import { createScreenStorage } from "../runtime/screen-storage.js";
 import { bindActiveServerController, createActiveServerController } from "../runtime/server-bucket.js";
-import { createServerStoreRegistry, type ServerStore } from "../runtime/server-store.js";
+import { ConnectionSwitchedError, createServerStoreRegistry, type ServerStore } from "../runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../runtime/store-classification.js";
 
 export type CompanionChatTheme = "dark" | "light";
 export type CompanionChatLocale = "en" | "ko";
-export type CompanionChatPlatform = "darwin" | "win32" | "unknown";
-export type CompanionConnectionKind = "home" | "remote" | "wsl";
-export type CompanionChatOpenMode = "chat" | "ask" | "approvals" | "objectives";
 
-type OpenMainWindow = (
-  commodoreId: string | null,
-  objectiveId?: string | null,
-  connectionId?: string | null,
-  screen?: DesktopCompanionMainWindowScreen,
-  askId?: string,
-) => void;
-
-export interface CompanionConnectionMeta {
-  readonly kind: CompanionConnectionKind;
-  readonly label: string;
+/** 콘솔 본 창에서 열 것. 비우면 그 서버의 콘솔만 연다. */
+export interface CompanionMainWindowTarget {
+  readonly connectionId: string;
+  readonly commodoreId?: string;
+  readonly objectiveId?: string;
+  readonly askId?: string;
+  readonly screen?: DesktopCompanionMainWindowScreen;
 }
 
-export interface CompanionChatAnchor {
-  readonly x: number;
-  readonly y: number;
-  readonly width?: number;
-  readonly height?: number;
-}
+type OpenMainWindow = (target: CompanionMainWindowTarget) => void;
 
 export interface CompanionChatTarget {
-  readonly admiral?: boolean;
-  readonly taskforceId?: string;
   readonly open: boolean;
-  readonly commodoreId: string | null;
-  readonly connectionId?: string | null;
-  readonly displayLabel?: string | null;
-  readonly anchor?: CompanionChatAnchor | null;
+  readonly connectionId: string | null;
+  /** 답을 기다리는 첫 질문으로 바로 간다. */
   readonly openAsk?: boolean;
-  readonly targetId?: string;
-  readonly openMode?: CompanionChatOpenMode;
+  /** `chat`·`ask`는 알림이나 배지가 골라, 입안 무대가 떠 있으면 대화로 돌아온다. `plan`은 작전 입안을 고른 채 연다. */
+  readonly openMode?: "chat" | "ask" | "plan";
+  /** 바탕화면에서 고른 소식 하나로 바로 간다. 같은 `seq`는 한 번만 따른다. */
+  readonly notice?: CompanionChatNotice & { readonly seq: number };
 }
 
 export interface CompanionChatOptions {
   readonly initialTarget: CompanionChatTarget;
   readonly initialTheme?: CompanionChatTheme;
   readonly initialLocale?: string;
-  readonly platform?: CompanionChatPlatform;
-  readonly connectionMetaById?: Readonly<Record<string, CompanionConnectionMeta>>;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: OpenMainWindow | null;
-  readonly onSelectAdmiral?: (connectionId: string, openAsk: boolean) => void;
-  readonly onSelectCommodore?: ((commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void) | null;
-  readonly onCycleAttention?: (() => void) | null;
+  /** 입안 무대가 떴거나 걷혔다. 창을 넓히고 되돌릴 때다. */
+  readonly onPlanning?: (planning: boolean) => void;
+  readonly onOpenMainWindow: OpenMainWindow;
+  /** 다른 서버의 제독으로 옮겨 달라고 했다. 받은 쪽이 `setTarget`으로 바꾼다. 없으면 바꿀 길이 없으므로 서버 줄을 세우지 않는다. */
+  readonly onSelectServer?: (connectionId: string) => void;
 }
 
 export interface CompanionChatHandle extends ScreenHandle {
   setTarget(next: CompanionChatTarget): void;
   setTheme(theme: CompanionChatTheme): void;
   setLocale(locale: string): void;
-  setConnectionMeta?(meta: Readonly<Record<string, CompanionConnectionMeta>>): void;
 }
 
 interface CompanionUiSnapshot {
-  readonly admiral: boolean;
-  readonly returnToAdmiral: boolean;
-  readonly taskforceId: string | null;
   readonly open: boolean;
-  readonly commodoreId: string | null;
   readonly connectionId: string | null;
-  readonly displayLabel: string | null;
   readonly openAsk: boolean;
-  readonly askId: string | null;
-  readonly openMode: CompanionChatOpenMode;
+  readonly openPlan: boolean;
+  /** 제독이나 단축키로 열어 바로 말을 걸 때다. 소식이나 메뉴로 고른 것이 있으면 거짓이다. */
+  readonly openComposer: boolean;
+  /** 아직 보여 주지 않은 소식. */
+  readonly notice: CompanionChatNotice | null;
   readonly selectionNonce: number;
+  readonly leaveStageNonce: number;
   readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly connection: "connecting" | "live" | "offline";
-  readonly objectiveDrawerOpen: boolean;
-  readonly selectedObjectiveId: string | null;
-  readonly connectionMetaById: Readonly<Record<string, CompanionConnectionMeta>>;
 }
 
 interface CompanionUiStore {
   get(): CompanionUiSnapshot;
   subscribe(listener: () => void): () => void;
+  update(patch: Partial<CompanionUiSnapshot>): void;
   setTarget(next: CompanionChatTarget): void;
-  setTheme(theme: CompanionChatTheme): void;
-  setLocale(locale: string): void;
-  setConnection(next: "connecting" | "live" | "offline"): void;
-  setConnectionMeta(meta: Readonly<Record<string, CompanionConnectionMeta>>): void;
-  openObjectiveDrawer(objectiveId?: string | null): void;
-  closeObjectiveDrawer(): void;
-  toggleObjectiveDrawer(): void;
+  /** 입안 무대가 떠 있는가. 화면을 다시 그릴 일은 아니다. */
+  planning(): boolean;
+  setPlanning(planning: boolean): void;
 }
 
-const COMMODORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+function leavesStage(target: CompanionChatTarget): boolean {
+  return target.open && (target.openMode === "chat" || target.openMode === "ask");
+}
 
 function normalizeLocale(raw: string | undefined): CompanionChatLocale {
   return typeof raw === "string" && raw.toLowerCase().startsWith("ko") ? "ko" : "en";
 }
 
-function normalizeCommodoreId(raw: string | null | undefined): string | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  return COMMODORE_UUID_RE.test(trimmed) ? trimmed : null;
-}
-
-function normalizeConnectionId(raw: string | null | undefined): string | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function normalizeDisplayLabel(raw: string | null | undefined): string | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function normalizeOpenMode(raw: CompanionChatOpenMode | undefined, openAsk: boolean | undefined): CompanionChatOpenMode {
-  if (raw === "chat" || raw === "ask" || raw === "approvals" || raw === "objectives") {
-    return raw;
-  }
-  return openAsk === true ? "ask" : "chat";
-}
-
-function createCompanionUiStore(initial: {
-  readonly target: CompanionChatTarget;
-  readonly theme: CompanionChatTheme;
-  readonly locale: CompanionChatLocale;
-  readonly connectionMetaById?: Readonly<Record<string, CompanionConnectionMeta>>;
-}): CompanionUiStore {
-  const initialId = normalizeCommodoreId(initial.target.commodoreId);
-  const initialConnId = normalizeConnectionId(initial.target.connectionId);
-  const initialMode = normalizeOpenMode(initial.target.openMode, initial.target.openAsk);
-  const initialRoom = initialId || !initialConnId ? null : normalizeCommodoreId(initial.target.taskforceId);
-  const initialAdmiral = initial.target.admiral === true && !initialId && !initialRoom;
-  const initialOpen = initial.target.open && (initialAdmiral || initialId !== null || initialRoom !== null);
+function createCompanionUiStore(theme: CompanionChatTheme, locale: CompanionChatLocale): CompanionUiStore {
   let snapshot: CompanionUiSnapshot = {
-    open: initialOpen,
-    commodoreId: initialId,
-    taskforceId: initialRoom,
-    admiral: initialOpen && initialAdmiral,
-    returnToAdmiral: false,
-    connectionId: initialConnId,
-    displayLabel: normalizeDisplayLabel(initial.target.displayLabel),
-    askId: initialOpen && initialMode === "ask" ? initial.target.targetId ?? null : null,
-    openAsk: initialOpen && (initialMode === "ask" || initial.target.openAsk === true),
-    openMode: initialOpen ? initialMode : "chat",
-    selectionNonce: initialOpen ? 1 : 0,
-    theme: initial.theme,
-    locale: initial.locale,
+    open: false,
+    connectionId: null,
+    openAsk: false,
+    openPlan: false,
+    openComposer: false,
+    notice: null,
+    selectionNonce: 0,
+    leaveStageNonce: 0,
+    theme,
+    locale,
     connection: "connecting",
-    objectiveDrawerOpen: initialOpen && initialMode === "objectives",
-    selectedObjectiveId: initialOpen && initialMode === "objectives" ? initial.target.targetId ?? null : null,
-    connectionMetaById: initial.connectionMetaById ?? {},
   };
+  let planning = false;
+  let noticeSeq: number | null = null;
   const listeners = new Set<() => void>();
-  const emit = (): void => {
+  const update = (patch: Partial<CompanionUiSnapshot>): void => {
+    const next = { ...snapshot, ...patch };
+    if ((Object.keys(patch) as (keyof CompanionUiSnapshot)[]).every((key) => snapshot[key] === next[key])) return;
+    snapshot = next;
     for (const listener of [...listeners]) listener();
   };
-
   return {
     get: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
+    update,
+    planning: () => planning,
+    setPlanning(next) { planning = next; },
     setTarget(next) {
-      const nextMode = normalizeOpenMode(next.openMode, next.openAsk);
-      const nextId = normalizeCommodoreId(next.commodoreId);
-      const nextRoom = nextId || !next.connectionId ? null : normalizeCommodoreId(next.taskforceId);
-      const admiral = next.open && next.admiral === true && !nextId && !nextRoom;
-      const nextOpen = admiral || (next.open && (nextId !== null || nextRoom !== null));
-      const nextConnId = next.connectionId !== undefined
-        ? normalizeConnectionId(next.connectionId)
-        : (nextOpen ? snapshot.connectionId : null);
-      const nextLabel = normalizeDisplayLabel(next.displayLabel);
-      const nextOpenAsk = nextOpen && (nextMode === "ask" || next.openAsk === true);
-      const nextNonce = nextOpen ? snapshot.selectionNonce + 1 : snapshot.selectionNonce;
-      const commodoreChanged = snapshot.commodoreId !== nextId || snapshot.connectionId !== nextConnId || !nextOpen;
-      let nextDrawerOpen = commodoreChanged ? false : snapshot.objectiveDrawerOpen;
-      let nextSelectedObjectiveId = commodoreChanged ? null : snapshot.selectedObjectiveId;
-      if (nextOpen) {
-        if (nextMode === "objectives") {
-          nextDrawerOpen = true;
-          nextSelectedObjectiveId = next.targetId ?? null;
-        } else if (nextMode === "ask" || nextMode === "approvals") {
-          nextDrawerOpen = false;
-          nextSelectedObjectiveId = null;
-        }
-      } else {
-        nextDrawerOpen = false;
-        nextSelectedObjectiveId = null;
-      }
-      if (
-        snapshot.open === nextOpen
-        && snapshot.admiral === admiral
-        && snapshot.taskforceId === nextRoom
-        && snapshot.commodoreId === nextId
-        && snapshot.connectionId === nextConnId
-        && snapshot.displayLabel === nextLabel
-        && snapshot.openAsk === nextOpenAsk
-        && snapshot.openMode === (nextOpen ? nextMode : "chat")
-        && snapshot.selectionNonce === nextNonce
-        && snapshot.objectiveDrawerOpen === nextDrawerOpen
-        && snapshot.selectedObjectiveId === nextSelectedObjectiveId
-      ) {
-        return;
-      }
-      snapshot = {
-        ...snapshot,
-        open: nextOpen,
-        commodoreId: nextId,
-        taskforceId: nextRoom,
-        admiral,
-        returnToAdmiral: nextOpen && !!nextId && snapshot.connectionId === nextConnId
-          && (snapshot.admiral || (snapshot.returnToAdmiral && snapshot.commodoreId === nextId)),
-        connectionId: nextConnId,
-        displayLabel: nextLabel,
-        askId: nextOpen && nextMode === "ask" ? next.targetId ?? null : null,
-        openAsk: nextOpenAsk,
-        openMode: nextOpen ? nextMode : "chat",
-        selectionNonce: nextNonce,
-        objectiveDrawerOpen: nextDrawerOpen,
-        selectedObjectiveId: nextSelectedObjectiveId,
-      };
-      emit();
-    },
-    setTheme(theme) {
-      if (snapshot.theme === theme) return;
-      snapshot = { ...snapshot, theme };
-      emit();
-    },
-    setLocale(locale) {
-      const normalized = normalizeLocale(locale);
-      if (snapshot.locale === normalized) return;
-      snapshot = { ...snapshot, locale: normalized };
-      emit();
-    },
-    setConnection(connection) {
-      if (snapshot.connection === connection) return;
-      snapshot = { ...snapshot, connection };
-      emit();
-    },
-    setConnectionMeta(meta) {
-      snapshot = { ...snapshot, connectionMetaById: meta };
-      emit();
-    },
-    openObjectiveDrawer(objectiveId) {
-      const normalized = typeof objectiveId === "string" && objectiveId.trim().length > 0 ? objectiveId.trim() : null;
-      if (snapshot.objectiveDrawerOpen && snapshot.selectedObjectiveId === normalized) return;
-      snapshot = {
-        ...snapshot,
-        objectiveDrawerOpen: true,
-        selectedObjectiveId: normalized,
-      };
-      emit();
-    },
-    closeObjectiveDrawer() {
-      if (!snapshot.objectiveDrawerOpen && snapshot.selectedObjectiveId === null) return;
-      snapshot = {
-        ...snapshot,
-        objectiveDrawerOpen: false,
-        selectedObjectiveId: null,
-      };
-      emit();
-    },
-    toggleObjectiveDrawer() {
-      if (snapshot.objectiveDrawerOpen) {
-        snapshot = {
-          ...snapshot,
-          objectiveDrawerOpen: false,
-          selectedObjectiveId: null,
-        };
-      } else {
-        snapshot = {
-          ...snapshot,
-          objectiveDrawerOpen: true,
-        };
-      }
-      emit();
-    },
-  };
-}
-
-interface CompanionApprovalStore {
-  subscribe(listener: () => void): () => void;
-  revision(): number;
-  itemsFor(connectionId: string | null | undefined): readonly ApprovalItem[];
-  fetchFor(store: ServerStore | null): void;
-  applySnapshotFor(connectionId: string, payload: unknown): void;
-  removeItem(connectionId: string, id: string): void;
-  clearServer(connectionId: string): void;
-  dispose(): void;
-}
-
-function parseApprovalItem(value: unknown): ApprovalItem | null {
-  if (!value || typeof value !== "object") return null;
-  const rec = value as Partial<ApprovalRequestView>;
-  if (typeof rec.id !== "string" || typeof rec.type !== "string" || rec.status !== "pending") return null;
-  if (typeof rec.createdAt !== "number") return null;
-  const payload = rec.payload && typeof rec.payload === "object" && !Array.isArray(rec.payload)
-    ? (rec.payload as Readonly<Record<string, unknown>>)
-    : {};
-  return {
-    id: rec.id,
-    type: rec.type,
-    createdAt: rec.createdAt,
-    ...(typeof rec.expiresAt === "number" ? { expiresAt: rec.expiresAt } : {}),
-    payload,
-  };
-}
-
-const EMPTY_APPROVALS: readonly ApprovalItem[] = [];
-
-function createCompanionApprovalStore(): CompanionApprovalStore {
-  const byServer = new Map<string, readonly ApprovalItem[]>();
-  const generations = new Map<string, number>();
-  const listeners = new Set<() => void>();
-  let rev = 0;
-  let disposed = false;
-
-  const emit = (): void => {
-    rev += 1;
-    for (const listener of [...listeners]) listener();
-  };
-
-  const applySnapshotFor = (connectionId: string, payload: unknown): void => {
-    if (disposed) return;
-    const requests = payload && typeof payload === "object" ? (payload as Partial<ApprovalSnapshot>).requests : undefined;
-    const next = Array.isArray(requests)
-      ? requests.flatMap((entry) => {
-          const parsed = parseApprovalItem(entry);
-          return parsed ? [parsed] : [];
-        })
-      : [];
-    byServer.set(connectionId, next);
-    emit();
-  };
-
-  return {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    revision: () => rev,
-    itemsFor(connectionId) {
-      if (!connectionId) return EMPTY_APPROVALS;
-      return byServer.get(connectionId) ?? EMPTY_APPROVALS;
-    },
-    fetchFor(store) {
-      if (disposed || !store) return;
-      const status = store.connection.status.get();
-      if (status !== "open" && status !== "reconnecting") return;
-      const connId = store.id;
-      const gen = (generations.get(connId) ?? 0) + 1;
-      generations.set(connId, gen);
-      void store
-        .request(`/api/v1/${APPROVAL_LIST_ROUTE}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: "{}",
-        })
-        .then(async (response) => {
-          if (disposed || !response.ok || generations.get(connId) !== gen) return;
-          const payload = await response.json();
-          if (disposed || generations.get(connId) !== gen) return;
-          applySnapshotFor(connId, payload);
-        })
-        .catch(() => undefined);
-    },
-    applySnapshotFor,
-    removeItem(connectionId, id) {
-      const current = byServer.get(connectionId);
-      if (!current || !current.some((item) => item.id === id)) return;
-      byServer.set(connectionId, current.filter((item) => item.id !== id));
-      emit();
-    },
-    clearServer(connectionId) {
-      generations.delete(connectionId);
-      if (byServer.delete(connectionId)) emit();
-    },
-    dispose() {
-      disposed = true;
-      byServer.clear();
-      generations.clear();
-      listeners.clear();
-    },
-  };
-}
-
-interface CompanionMultiServerRosterStore {
-  readonly admirals: ReturnType<typeof createAdmiralRoster>;
-  subscribe(listener: () => void): () => void;
-  hasListFor(connectionId: string): boolean;
-  listFor(connectionId: string): readonly ConsoleCommodoreSummary[];
-  viewFor(connectionId: string, commodoreId: string): CommodoreStateView | null;
-  asksFor(connectionId: string, commodoreId: string): readonly CommodoreAsk[];
-  hasObjectivesFor(connectionId: string, commodoreId: string): boolean;
-  objectivesFor(connectionId: string, commodoreId: string): readonly Objective[];
-  fetchFor(store: ServerStore | null): void;
-  fetchCommodoreState(store: ServerStore | null, commodoreId: string): void;
-  fetchObjectivesFor(store: ServerStore | null, commodoreId: string): void;
-  applyCommodoreEvent(store: ServerStore, payload: unknown): void;
-  applyObjectiveEvent(store: ServerStore, payload: unknown): void;
-  clearServer(connectionId: string): void;
-  dispose(): void;
-}
-
-const EMPTY_ROSTER: readonly ConsoleCommodoreSummary[] = [];
-const EMPTY_ASKS: readonly CommodoreAsk[] = [];
-const EMPTY_OBJECTIVES: readonly Objective[] = [];
-
-function createCompanionMultiServerRosterStore(selectAdmiral: (connectionId: string, ask: boolean) => void): CompanionMultiServerRosterStore {
-  const byServer = new Map<string, readonly ConsoleCommodoreSummary[]>();
-  const viewsByKey = new Map<string, CommodoreStateView>();
-  const objectivesByKey = new Map<string, readonly Objective[]>();
-  const generations = new Map<string, number>();
-  const listeners = new Set<() => void>();
-  let disposed = false;
-
-  const emit = (): void => {
-    for (const listener of [...listeners]) listener();
-  };
-
-  const keyOf = (connectionId: string, commodoreId: string): string => `${connectionId}::${commodoreId}`;
-
-  const fetchCommodoreState = (store: ServerStore | null, commodoreId: string): void => {
-    if (disposed || !store || !commodoreId) return;
-    const status = store.connection.status.get();
-    if (status !== "open" && status !== "reconnecting") return;
-    const connId = store.id;
-    const gen = generations.get(connId);
-    void store
-      .request("/api/v1/commodore/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ commodoreId }),
-      })
-      .then(async (response) => {
-        if (disposed || !response.ok || generations.get(connId) !== gen) return;
-        const payload = (await response.json()) as Partial<CommodoreStateView> | null;
-        if (disposed || generations.get(connId) !== gen || !payload || typeof payload !== "object" || !payload.state) return;
-        viewsByKey.set(keyOf(connId, commodoreId), payload as CommodoreStateView);
-        emit();
-      })
-      .catch(() => undefined);
-  };
-
-  const fetchObjectivesFor = (store: ServerStore | null, commodoreId: string): void => {
-    if (disposed || !store || !commodoreId) return;
-    const status = store.connection.status.get();
-    if (status !== "open" && status !== "reconnecting") return;
-    const connId = store.id;
-    const gen = generations.get(connId);
-    void store
-      .request("/api/v1/objectives/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ commodoreId }),
-      })
-      .then(async (response) => {
-        if (disposed || !response.ok || generations.get(connId) !== gen) return;
-        const payload = (await response.json()) as { readonly objectives?: readonly Objective[] } | null;
-        if (disposed || generations.get(connId) !== gen || !payload || !Array.isArray(payload.objectives)) return;
-        objectivesByKey.set(
-          keyOf(connId, commodoreId),
-          payload.objectives.filter((obj) => obj && !obj.archived && !obj.removed),
-        );
-        emit();
-      })
-      .catch(() => undefined);
-  };
-
-  const applyObjectiveLocally = (connectionId: string, objective: Objective): void => {
-    if (disposed || !objective?.id || !objective?.commodoreId) return;
-    const key = keyOf(connectionId, objective.commodoreId);
-    const current = objectivesByKey.get(key) ?? EMPTY_OBJECTIVES;
-    if (objective.archived || objective.removed) {
-      objectivesByKey.set(key, current.filter((item) => item.id !== objective.id));
-    } else {
-      const exists = current.some((item) => item.id === objective.id);
-      objectivesByKey.set(
-        key,
-        exists
-          ? current.map((item) => (item.id === objective.id ? objective : item))
-          : [objective, ...current],
-      );
-    }
-    emit();
-  };
-
-  const fetchFor = (store: ServerStore | null): void => {
-    if (disposed || !store) return;
-    const status = store.connection.status.get();
-    if (status !== "open" && status !== "reconnecting") return;
-    const connId = store.id;
-    const gen = (generations.get(connId) ?? 0) + 1;
-    generations.set(connId, gen);
-    void fetchCommodores(undefined, store)
-      .then((res) => {
-        if (disposed || generations.get(connId) !== gen) return;
-        const rows = Array.isArray(res?.commodores) ? res.commodores : [];
-        byServer.set(connId, rows);
-        const liveIds = new Set(rows.map((row) => row.commodoreId));
-        const prefix = `${connId}::`;
-        for (const key of [...viewsByKey.keys()]) {
-          if (key.startsWith(prefix) && !liveIds.has(key.slice(prefix.length))) viewsByKey.delete(key);
-        }
-        for (const key of [...objectivesByKey.keys()]) {
-          if (key.startsWith(prefix) && !liveIds.has(key.slice(prefix.length))) objectivesByKey.delete(key);
-        }
-        emit();
-        for (const row of rows) {
-          fetchCommodoreState(store, row.commodoreId);
-          fetchObjectivesFor(store, row.commodoreId);
-        }
-      })
-      .catch(() => undefined);
-  };
-
-  return {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    admirals: createAdmiralRoster(emit, selectAdmiral),
-    hasListFor(connectionId) {
-      return byServer.has(connectionId);
-    },
-    listFor(connectionId) {
-      return byServer.get(connectionId) ?? EMPTY_ROSTER;
-    },
-    viewFor(connectionId, commodoreId) {
-      return viewsByKey.get(keyOf(connectionId, commodoreId)) ?? null;
-    },
-    asksFor(connectionId, commodoreId) {
-      const view = viewsByKey.get(keyOf(connectionId, commodoreId));
-      const asks = view?.state.asks;
-      if (!asks || asks.length === 0) return EMPTY_ASKS;
-      return asks.filter((ask) => ask && !ask.settled);
-    },
-    hasObjectivesFor(connectionId, commodoreId) {
-      return objectivesByKey.has(keyOf(connectionId, commodoreId));
-    },
-    objectivesFor(connectionId, commodoreId) {
-      return objectivesByKey.get(keyOf(connectionId, commodoreId)) ?? EMPTY_OBJECTIVES;
-    },
-    fetchFor,
-    fetchCommodoreState,
-    fetchObjectivesFor,
-    applyCommodoreEvent(store, payload) {
-      if (disposed || !payload || typeof payload !== "object") return;
-      const rec = payload as Record<string, unknown>;
-      const commodoreId = typeof rec.commodoreId === "string" && rec.commodoreId.trim().length > 0
-        ? rec.commodoreId.trim()
-        : null;
-      if (rec.op === "removed" && commodoreId) {
-        viewsByKey.delete(keyOf(store.id, commodoreId));
-        objectivesByKey.delete(keyOf(store.id, commodoreId));
-        const current = byServer.get(store.id);
-        if (current) {
-          byServer.set(store.id, current.filter((row) => row.commodoreId !== commodoreId));
-        }
-        emit();
-        return;
-      }
-      if (rec.view && typeof rec.view === "object" && "state" in rec.view && commodoreId) {
-        viewsByKey.set(keyOf(store.id, commodoreId), rec.view as CommodoreStateView);
-        emit();
-        return;
-      }
-      if (commodoreId) {
-        fetchCommodoreState(store, commodoreId);
-      } else {
-        fetchFor(store);
-      }
-    },
-    applyObjectiveEvent(store, payload) {
-      if (disposed || !payload || typeof payload !== "object") return;
-      const rec = payload as Record<string, unknown>;
-      const obj = (rec.objective && typeof rec.objective === "object" ? rec.objective : rec) as Partial<Objective>;
-      if (typeof obj.id === "string" && typeof obj.commodoreId === "string") {
-        applyObjectiveLocally(store.id, obj as Objective);
-      }
-    },
-    clearServer(connectionId) {
-      byServer.delete(connectionId);
-      generations.delete(connectionId);
-      const prefix = `${connectionId}::`;
-      for (const key of [...viewsByKey.keys()]) {
-        if (key.startsWith(prefix)) viewsByKey.delete(key);
-      }
-      for (const key of [...objectivesByKey.keys()]) {
-        if (key.startsWith(prefix)) objectivesByKey.delete(key);
-      }
-      emit();
-    },
-    dispose() {
-      disposed = true;
-      byServer.clear();
-      viewsByKey.clear();
-      objectivesByKey.clear();
-      generations.clear();
-      listeners.clear();
+      const notice = next.open ? next.notice : undefined;
+      // 같은 대상을 다시 알린 것이면 이미 보여 준 소식으로 돌아가지 않는다.
+      const repeated = notice !== undefined && notice.seq === noticeSeq;
+      if (notice) noticeSeq = notice.seq;
+      update({
+        open: next.open,
+        connectionId: next.connectionId,
+        openAsk: next.open && !notice && next.openAsk === true,
+        notice: repeated ? snapshot.notice : notice ? { kind: notice.kind, id: notice.id } : null,
+        openPlan: next.open && next.openMode === "plan",
+        openComposer: next.open && !next.openMode && !notice,
+        // 같은 대상을 다시 눌러도 질문으로 다시 옮겨 가도록 여는 횟수를 센다.
+        selectionNonce: snapshot.selectionNonce + (next.open ? 1 : 0),
+        leaveStageNonce: snapshot.leaveStageNonce + (planning && leavesStage(next) ? 1 : 0),
+      });
     },
   };
 }
@@ -803,6 +250,8 @@ function createCompanionMultiServerRosterStore(selectAdmiral: (connectionId: str
 interface CompanionSseHub {
   subscribe(channel: string, listener: (payload: unknown) => void): () => void;
   onReconnect(listener: () => void): () => void;
+  /** 다른 서버를 보다가 전에 본 서버로 돌아와 연결됐다. 그동안의 소식은 다시 오지 않는다. */
+  onReturn(listener: () => void): () => void;
   connect(store: ServerStore | null): void;
   dispose(): void;
 }
@@ -817,6 +266,9 @@ function createCompanionSseHub(
 ): CompanionSseHub {
   const channelListeners = new Map<string, Set<(payload: unknown) => void>>();
   const reconnectListeners = new Set<() => void>();
+  const returnListeners = new Set<() => void>();
+  const visited = new WeakSet<ServerStore>();
+  let returning = false;
   let activeStore: ServerStore | null = null;
   let activeStream: ServerEventStream | null = null;
   let streamCleanups: Array<() => void> = [];
@@ -893,7 +345,16 @@ function createCompanionSseHub(
           for (const listener of [...reconnectListeners]) {
             try { listener(); } catch { /* ignore */ }
           }
+        } else if (returning) {
+          // 바꾸는 순간 시작한 목록 읽기와 겹쳐 두 번 읽지 않도록, 전환이 끝난 뒤에 알린다.
+          queueMicrotask(() => {
+            if (disposed || activeStream !== stream) return;
+            for (const listener of [...returnListeners]) {
+              try { listener(); } catch { /* ignore */ }
+            }
+          });
         }
+        returning = false;
         hasOpenedOnce = true;
         return;
       }
@@ -928,6 +389,10 @@ function createCompanionSseHub(
       reconnectListeners.add(listener);
       return () => { reconnectListeners.delete(listener); };
     },
+    onReturn(listener) {
+      returnListeners.add(listener);
+      return () => { returnListeners.delete(listener); };
+    },
     connect(store) {
       if (disposed || store === activeStore) return;
       statusCleanup?.();
@@ -936,6 +401,8 @@ function createCompanionSseHub(
       activeStore = store;
       hasOpenedOnce = false;
       needsReconnectNotify = false;
+      returning = store !== null && visited.has(store);
+      if (store) visited.add(store);
       if (!store) {
         onConnectionState("offline");
         return;
@@ -945,9 +412,6 @@ function createCompanionSseHub(
         const status = store.connection.status.get();
         if (status === "open" || status === "reconnecting") {
           openStreamFor(store);
-          if (status === "open") {
-            void refreshCommodoreList(store).catch(() => undefined);
-          }
         } else {
           if (hasOpenedOnce) needsReconnectNotify = true;
           closeStream();
@@ -966,6 +430,7 @@ function createCompanionSseHub(
       activeStore = null;
       channelListeners.clear();
       reconnectListeners.clear();
+      returnListeners.clear();
     },
   };
 }
@@ -977,16 +442,6 @@ function blurFocusedElement(container: HTMLElement | null): void {
   if (container === null || container.contains(active)) {
     active.blur();
   }
-}
-
-function focusComposerElement(commodoreId: string, container: HTMLElement | null): boolean {
-  if (focusCommodoreComposer(commodoreId)) return true;
-  const editable = container?.querySelector<HTMLElement>('.objectives-commodore-composer-input[contenteditable="true"], textarea, input[type="text"]');
-  if (editable && !editable.hasAttribute("disabled")) {
-    editable.focus({ preventScroll: true });
-    return true;
-  }
-  return false;
 }
 
 function hasOpenPopupInside(popupRoot: HTMLElement | null): boolean {
@@ -1018,1576 +473,20 @@ function parseExternalHttpUrl(rawHref: string | null | undefined): string | null
   }
 }
 
-function formatShortcuts(platform: CompanionChatPlatform = "unknown") {
-  if (platform === "darwin") {
-    return {
-      search: "⌘F",
-      jump: "⌘K",
-    } as const;
-  }
-  return {
-    search: "Ctrl+F",
-    jump: "Ctrl+K",
-  } as const;
-}
-
-function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPlatform = "unknown") {
-  const keys = formatShortcuts(platform);
-  if (locale === "ko") {
-    return {
-      closeLabel: "대화 닫기",
-      objectivesDrawerLabel: "목표 현황",
-      objectivesCloseLabel: "목표 닫기",
-      objectiveDetailBackToChatLabel: "사령관 채팅으로 돌아가기",
-      objectivesEmpty: "진행 중인 목표가 아직 없어요.",
-      objectivesCompletedHeading: "완료됨",
-      objectivesShowMoreDone: (n: number) => `완료된 목표 ${n}건 더 보기`,
-      objectivesSearchPlaceholder: "목표 검색…",
-      objectivesSearchEmpty: "일치하는 목표가 없어요.",
-      objectivesRestoreAction: "복원",
-      objectivesFilterActive: "진행·완료",
-      objectivesFilterArchived: "보관됨",
-      objectivesArchivedEmpty: "보관된 목표가 없어요.",
-      objectivesArchivedLoading: "보관 목록을 불러오는 중…",
-      objectivesCancel: "취소",
-      approvalsHeading: (count: number) => `승인 대기 ${count}건`,
-      approvalsExpand: "펼치기",
-      approvalsCollapse: "접기",
-      approvalsApprove: "승인",
-      approvalsReject: "거절",
-      approvalsComputerUse: "컴퓨터 사용 승인",
-      approvalsDescription: "사령관 소개 변경 승인",
-      approvalsToolDefault: "도구 실행 승인",
-      approvalsFailed: "승인 응답을 처리하지 못했어요.",
-      connectionBadgeRemote: "Remote",
-      connectionBadgeWsl: "WSL",
-      objectivesStatusCriteria: (count: number) => `기준 제안 ${count}`,
-      objectivesStatusReview: "검토 대기",
-      objectivesStatusHandoff: "인계 대기",
-      objectivesStatusAttention: "확인 필요",
-      objectivesStatusActive: "진행 중",
-      objectivesStatusDone: "완료",
-      objectivesStatusDraft: "시작 전",
-      objectivesMissionSummary: (done: number, total: number) => `임무 ${done}/${total}`,
-      objectivesCriteriaSummary: (met: number, total: number) => `기준 ${met}/${total}`,
-      objectivesResultSummary: (count: number) => `결과 ${count}`,
-      objectivesActionFailed: "요청을 처리하지 못했어요.",
-      objectivesConsultsHeading: "자문 대기",
-      objectivesNewAction: "+ 새 목표",
-      objectivesNewHeading: "새 목표 만들기",
-      objectivesNewTheaterLabel: "전구",
-      objectivesNewTitlePlaceholder: "목표 제목을 입력하세요…",
-      objectivesNewBriefPlaceholder: "간단한 브리프 (선택)…",
-      objectivesNewSubmit: "생성 및 열기",
-      objectivesNewNoTheater: "연결된 전구(Theater)가 없어요.",
-      errorBannerTitle: "사령관 응답 오류",
-      switcherSearchPlaceholder: `사령관, 목표 또는 서버 검색 (${keys.jump})…`,
-      switcherSearchEmpty: "일치하는 항목이 없어요.",
-      switcherObjectivesHeading: "목표",
-      switcherFilterAll: "전체",
-      switcherFilterApprovals: (n: number) => `승인 대기 ${n}`,
-      switcherFilterAttention: "확인 필요",
-      switcherFilterWorking: "작업 중",
-      profileButtonLabel: "사령관 프로필 및 관리",
-      profileAliasLabel: "별칭",
-      profileAliasSave: "이름 저장",
-      searchPlaceholder: `대화 검색 (${keys.search})…`,
-      searchPrevLabel: "이전 결과",
-      searchNextLabel: "다음 결과",
-      searchCloseLabel: "검색 닫기",
-      searchNoMatches: "0/0",
-      switcherBadgeAsk: (n: number) => `? ${n}`,
-      switcherBadgeAskTitle: "질문 ?",
-      switcherBadgeObjective: (n: number) => `! ${n}`,
-      switcherBadgeObjectiveTitle: "목표 검토",
-      switcherBadgeApproval: (n: number) => `승인 ${n}`,
-      switcherBadgeApprovalTitle: "도구 승인",
-      switcherBadgeError: "×",
-      switchCommodoreLabel: "사령관 전환",
-      otherAttentionLabel: (count: number) => `확인 대기 사령관 ${count}명`,
-      waitingTitle: "사령관을 선택하세요",
-      waitingBody: "바탕화면의 3D 사령관을 클릭하면 이 창에서 바로 대화할 수 있습니다.",
-      connectingTitle: "로컬 Fleet Console에 연결하는 중…",
-      connectingBody: "연결이 열리면 선택한 사령관과의 대화가 자동으로 이어집니다.",
-      disconnectedTitle: "로컬 Fleet Console 연결이 닫혀 있습니다",
-      disconnectedBody: "다시 연결하거나 메인 창을 열어 상태를 확인하세요.",
-      reconnectLabel: "다시 연결",
-      statusConnecting: "연결 중…",
-      statusOffline: "오프라인",
-      chatRegionLabel: "컴패니언 사령관 채팅",
-    } as const;
-  }
-  return {
-    closeLabel: "Close chat",
-    objectivesDrawerLabel: "Objectives",
-    objectivesCloseLabel: "Close goals",
-    objectiveDetailBackToChatLabel: "Back to Commodore chat",
-    objectivesEmpty: "No objectives yet.",
-    objectivesCompletedHeading: "Completed",
-    objectivesShowMoreDone: (n: number) => `Show ${n} more completed`,
-    objectivesSearchPlaceholder: "Search objectives…",
-    objectivesSearchEmpty: "No matching objectives.",
-    objectivesRestoreAction: "Restore",
-    objectivesFilterActive: "Active & done",
-    objectivesFilterArchived: "Archived",
-    objectivesArchivedEmpty: "No archived objectives.",
-    objectivesArchivedLoading: "Loading archived objectives…",
-    objectivesCancel: "Cancel",
-    approvalsHeading: (count: number) => `${count} pending approval${count === 1 ? "" : "s"}`,
-    approvalsExpand: "Expand",
-    approvalsCollapse: "Collapse",
-    approvalsApprove: "Approve",
-    approvalsReject: "Reject",
-    approvalsComputerUse: "Computer use approval",
-    approvalsDescription: "Description update approval",
-    approvalsToolDefault: "Tool execution approval",
-    approvalsFailed: "Could not submit approval decision.",
-    connectionBadgeRemote: "Remote",
-    connectionBadgeWsl: "WSL",
-    objectivesStatusCriteria: (count: number) => `${count} criteria`,
-    objectivesStatusReview: "Review",
-    objectivesStatusHandoff: "Handoff",
-    objectivesStatusAttention: "Needs input",
-    objectivesStatusActive: "Active",
-    objectivesStatusDone: "Done",
-    objectivesStatusDraft: "Draft",
-    objectivesMissionSummary: (done: number, total: number) => `${done}/${total} missions`,
-    objectivesCriteriaSummary: (met: number, total: number) => `${met}/${total} criteria`,
-    objectivesResultSummary: (count: number) => `${count} result${count === 1 ? "" : "s"}`,
-    objectivesActionFailed: "Could not complete action.",
-    objectivesConsultsHeading: "Pending consultations",
-    objectivesNewAction: "+ New goal",
-    objectivesNewHeading: "Create new goal",
-    objectivesNewTheaterLabel: "Theater",
-    objectivesNewTitlePlaceholder: "Goal title…",
-    objectivesNewBriefPlaceholder: "Short brief (optional)…",
-    objectivesNewSubmit: "Create & open",
-    objectivesNewNoTheater: "No available Theater for this Commodore.",
-    errorBannerTitle: "Commodore error",
-    switcherSearchPlaceholder: `Filter by Commodore, goal, or server (${keys.jump})…`,
-    switcherSearchEmpty: "No matching items.",
-    switcherObjectivesHeading: "Objectives",
-    switcherFilterAll: "All",
-    switcherFilterApprovals: (n: number) => `Approvals ${n}`,
-    switcherFilterAttention: "Needs input",
-    switcherFilterWorking: "Working",
-    profileButtonLabel: "Commodore profile & actions",
-    profileAliasLabel: "Alias",
-    profileAliasSave: "Save name",
-    searchPlaceholder: `Search conversation (${keys.search})…`,
-    searchPrevLabel: "Previous match",
-    searchNextLabel: "Next match",
-    searchCloseLabel: "Close search",
-    searchNoMatches: "0/0",
-    switcherBadgeAsk: (n: number) => `? ${n}`,
-    switcherBadgeAskTitle: "Question ?",
-    switcherBadgeObjective: (n: number) => `! ${n}`,
-    switcherBadgeObjectiveTitle: "Goal review",
-    switcherBadgeApproval: (n: number) => `Apr ${n}`,
-    switcherBadgeApprovalTitle: "Approval",
-    switcherBadgeError: "×",
-    switchCommodoreLabel: "Switch Commodore",
-    otherAttentionLabel: (count: number) => `${count} other Commodore${count === 1 ? "" : "s"} needing attention`,
-    waitingTitle: "Select a Commodore",
-    waitingBody: "Click a 3D Commodore on your desktop to chat here.",
-    connectingTitle: "Connecting to local Fleet Console…",
-    connectingBody: "Your conversation with the selected Commodore will resume once connected.",
-    disconnectedTitle: "Local Fleet Console connection is closed",
-    disconnectedBody: "Reconnect or open the main window to check its status.",
-    reconnectLabel: "Reconnect",
-    statusConnecting: "Connecting…",
-    statusOffline: "Offline",
-    chatRegionLabel: "Companion Commodore chat",
-  } as const;
-}
-
-type SwitcherItem = SwitcherCommodoreItem | (Omit<SwitcherCommodoreItem, "commodoreId" | "mongleState"> & {
-  readonly commodoreId: null;
-  readonly star: AdmiralStarState;
-  readonly admiralStyle: AdmiralStyle;
-  readonly searchAliases?: readonly string[];
-});
-
-interface SwitcherCommodoreItem {
-  readonly key: string;
-  readonly connectionId: string;
-  readonly connectionKind: CompanionConnectionKind;
-  readonly connectionLabel: string;
-  readonly commodoreId: string;
-  readonly label: string;
-  readonly statusText: string;
-  readonly statusTone: "idle" | "live" | "warn" | "error";
-  readonly mongleState: ReturnType<typeof resolveCommodoreStatus>["mongleState"];
-  readonly needsAttention: boolean;
-  readonly askCount: number;
-  readonly approvalCount: number;
-  readonly objectiveAttentionCount: number;
-  readonly hasError: boolean;
-}
-
-function resolveConnectionMeta(
-  store: ServerStore,
-  connectionMetaById: Readonly<Record<string, CompanionConnectionMeta>>,
-): CompanionConnectionMeta {
-  const fromMeta = connectionMetaById[store.id];
-  if (fromMeta) return fromMeta;
-  const detail = store.connection.detail.get();
-  const kind: CompanionConnectionKind = store.connection.kind === "home"
-    ? "home"
-    : (detail?.toUpperCase() === "WSL" ? "wsl" : "remote");
-  return {
-    kind,
-    label: store.connection.label.get() || store.id,
-  };
-}
-
-function formatConnectionBadge(
-  meta: CompanionConnectionMeta,
-  strings: ReturnType<typeof companionStrings>,
-): string | null {
-  if (meta.kind === "home") return null;
-  if (meta.kind === "wsl") {
-    return meta.label.toLowerCase().includes("wsl")
-      ? meta.label
-      : `${strings.connectionBadgeWsl} · ${meta.label}`;
-  }
-  return meta.label || strings.connectionBadgeRemote;
-}
-
-function itemMatchesCommodore(
-  item: ApprovalItem,
-  commodoreId: string,
-  objectiveIds: ReadonlySet<string>,
-): boolean {
-  const payload = item.payload;
-  if (payload.targetId === commodoreId || payload.proposerId === commodoreId || payload.commodoreId === commodoreId) {
-    return true;
-  }
-  if (typeof payload.objectiveId === "string" && objectiveIds.has(payload.objectiveId)) {
-    return true;
-  }
-  return false;
-}
-
-function useSwitcherRosterRevision(
-  approvalStore: CompanionApprovalStore,
-  rosterStore: CompanionMultiServerRosterStore,
-): number {
-  const runtime = useScreenRuntime();
-  const revRef = useRef(0);
-  const subscribe = useCallback((onStoreChange: () => void) => {
-    const bump = (): void => {
-      revRef.current += 1;
-      onStoreChange();
-    };
-    const offList = subscribeCommodoreList(bump);
-    const offState = subscribeCommodore(bump);
-    const offBoard = subscribeObjective(bump);
-    const offApprovals = approvalStore.subscribe(bump);
-    const offRoster = rosterStore.subscribe(bump);
-    const offServers = runtime.servers.all.subscribe(bump);
-    const offActive = runtime.servers.activeId.subscribe(bump);
-    return () => {
-      offList();
-      offState();
-      offBoard();
-      offApprovals();
-      offRoster();
-      offServers();
-      offActive();
-    };
-  }, [approvalStore, rosterStore, runtime.servers.all, runtime.servers.activeId]);
-  return useSyncExternalStore(subscribe, () => revRef.current, () => revRef.current);
-}
-
-function readServerCommodoreList(
-  store: ServerStore,
-  isActiveServer: boolean,
-  rosterStore: CompanionMultiServerRosterStore,
-): readonly ConsoleCommodoreSummary[] {
-  const liveList = readCommodoreList(store);
-  const bgList = rosterStore.listFor(store.id);
-  if (isActiveServer) {
-    return liveList.length > 0 ? liveList : bgList;
-  }
-  return rosterStore.hasListFor(store.id) ? bgList : liveList;
-}
-
-function readServerCommodoreSnapshot(
-  store: ServerStore,
-  commodoreId: string,
-  isActiveServer: boolean,
-  rosterStore: CompanionMultiServerRosterStore,
-): {
-  readonly view: CommodoreStateView | null;
-  readonly asks: readonly CommodoreAsk[];
-  readonly objectives: readonly Objective[];
-} {
-  const liveView = readCommodore(commodoreId, store).view;
-  const bgView = rosterStore.viewFor(store.id, commodoreId);
-  const view = isActiveServer ? (liveView ?? bgView) : (bgView ?? liveView);
-  const asks = isActiveServer
-    ? (liveView ? openAsks(commodoreId, store) : rosterStore.asksFor(store.id, commodoreId))
-    : (bgView
-      ? rosterStore.asksFor(store.id, commodoreId)
-      : (liveView ? openAsks(commodoreId, store) : EMPTY_ASKS));
-  const liveBoard = readBoard(commodoreId, store);
-  const objectives = isActiveServer
-    ? ((liveBoard.loaded || liveBoard.objectives.length > 0)
-      ? liveBoard.objectives
-      : rosterStore.objectivesFor(store.id, commodoreId))
-    : (rosterStore.hasObjectivesFor(store.id, commodoreId)
-      ? rosterStore.objectivesFor(store.id, commodoreId)
-      : liveBoard.objectives);
-  return { view, asks, objectives };
-}
-
-function buildSwitcherItems(
-  servers: readonly ServerStore[],
-  activeServerId: string | null,
-  connectionMetaById: Readonly<Record<string, CompanionConnectionMeta>>,
-  approvalStore: CompanionApprovalStore,
-  rosterStore: CompanionMultiServerRosterStore,
-  locale: CompanionChatLocale,
-): readonly SwitcherItem[] {
-  const t = getCommodoreT(locale);
-  const admiralT = getAdmiralT(locale);
-  const admirals: SwitcherItem[] = [];
-  const items: SwitcherCommodoreItem[] = [];
-  for (const store of servers) {
-    const isActiveServer = activeServerId !== null && store.id === activeServerId;
-    const meta = resolveConnectionMeta(store, connectionMetaById);
-    const admiral = rosterStore.admirals.get(store);
-    if (admiral) {
-      const { star, style, asks } = admiral;
-      const otherAdmiralName = getAdmiralT(locale === "ko" ? "en" : "ko")("admiral.name");
-      const admiralName = admiralT("admiral.name");
-      admirals.push({
-        key: `${store.id}::admiral`, connectionId: store.id, connectionKind: meta.kind,
-        connectionLabel: meta.label, commodoreId: null, label: admiralName, star, admiralStyle: style,
-        ...(otherAdmiralName !== admiralName ? { searchAliases: [otherAdmiralName] } : {}),
-        statusText: admiralT(`admiral.sidebarSubtitle.${star}`),
-        statusTone: star === "working" ? "live" : star === "attention" ? "warn" : "idle",
-        needsAttention: !!asks.size || star === "attention", askCount: asks.size,
-        approvalCount: 0, objectiveAttentionCount: 0, hasError: false,
-      });
-    }
-    const list = readServerCommodoreList(store, isActiveServer, rosterStore);
-    const serverApprovals = approvalStore.itemsFor(store.id);
-    for (const row of list) {
-      const { view, asks, objectives: boardObjectives } = readServerCommodoreSnapshot(
-        store,
-        row.commodoreId,
-        isActiveServer,
-        rosterStore,
-      );
-      const run = view?.run ?? row.run;
-      const openAsksCount = asks.length;
-      const objectiveSignal = deriveObjectiveSignal(boardObjectives);
-      const objectiveIds = new Set(boardObjectives.map((obj) => obj.id));
-      const approvalCount = serverApprovals.filter(
-        (approval) => itemMatchesCommodore(approval, row.commodoreId, objectiveIds),
-      ).length;
-      const hasApprovalAttention = approvalCount > 0;
-      const objectiveAttentionCount = boardObjectives.filter(obj => deriveObjectiveSignal([obj]).hasObjectiveAttention).length;
-      const resolved = resolveCommodoreStatus({
-        run,
-        openAsksCount,
-        hasActiveObjective: objectiveSignal.hasActiveObjective,
-        hasObjectiveAttention: objectiveSignal.hasObjectiveAttention || hasApprovalAttention,
-        objectiveWorkStep: objectiveSignal.objectiveWorkStep,
-      });
-      const hasError = resolved.isError;
-      let statusText = formatCommodoreStatusLabel(resolved, locale);
-      let statusTone: "idle" | "live" | "warn" | "error" = "idle";
-      if (resolved.kind === "decision") {
-        if (hasApprovalAttention && !openAsksCount && !objectiveSignal.hasObjectiveAttention) {
-          statusText = companionStrings(locale).approvalsHeading(approvalCount);
-        }
-        statusTone = "warn";
-      } else if (resolved.kind === "running") {
-        statusTone = "live";
-      } else if (resolved.kind === "error") {
-        if (hasApprovalAttention) {
-          statusText += ` · ${companionStrings(locale).approvalsHeading(approvalCount)}`;
-        } else if (run?.reason) {
-          statusText = errorWord(t, run.reason);
-        }
-        statusTone = resolved.isRetrying ? "warn" : "error";
+function companionStrings(locale: CompanionChatLocale) {
+  return locale === "ko"
+    ? {
+        disconnectedTitle: "Fleet Console 연결이 닫혀 있습니다",
+        disconnectedBody: "다시 연결하거나 메인 창을 열어 상태를 확인하세요.",
+        reconnectLabel: "다시 연결",
+        chatRegionLabel: "컴패니언 제독 채팅",
       }
-      const label = view?.state.alias?.trim() || row.alias?.trim() || row.label?.trim() || row.commodoreId;
-      items.push({
-        key: `${store.id}::${row.commodoreId}`,
-        connectionId: store.id,
-        connectionKind: meta.kind,
-        connectionLabel: meta.label,
-        commodoreId: row.commodoreId,
-        label,
-        statusText,
-        statusTone,
-        mongleState: resolved.mongleState,
-        needsAttention: resolved.needsAttention,
-        askCount: openAsksCount,
-        approvalCount,
-        objectiveAttentionCount,
-        hasError,
-      });
-    }
-  }
-  const attention: SwitcherCommodoreItem[] = [];
-  const normal: SwitcherCommodoreItem[] = [];
-  for (const item of items) {
-    if (item.needsAttention) attention.push(item);
-    else normal.push(item);
-  }
-  return [...admirals, ...attention, ...normal];
-}
-
-type SwitcherFilterMode = "others" | "all" | "approvals" | "attention" | "working";
-
-function CompanionProfilePopover({
-  commodoreId,
-  title,
-  view,
-  locale,
-  open,
-  onSwitch,
-  onClose,
-}: {
-  readonly commodoreId: string;
-  readonly title: string;
-  readonly view: CommodoreStateView | null;
-  readonly locale: CompanionChatLocale;
-  readonly open: boolean;
-  readonly onSwitch: (() => void) | null;
-  readonly onClose: () => void;
-}) {
-  const t = getCommodoreT(locale);
-  const strings = companionStrings(locale);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
-  const [aliasDraft, setAliasDraft] = useState(title);
-  const [savingAlias, setSavingAlias] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-
-  useEffect(() => {
-    setAliasDraft(view?.state.alias?.trim() || title);
-    setFailure(null);
-  }, [commodoreId, view?.state.alias, title, open]);
-
-  useEffect(() => {
-    if (!open || typeof document === "undefined" || typeof window === "undefined") return undefined;
-    const onPointerDown = (event: PointerEvent): void => {
-      const target = event.target;
-      if (target instanceof Node && popoverRef.current?.contains(target)) return;
-      if (target instanceof Element && target.closest("[data-companion-profile-trigger]")) return;
-      onClose();
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  return (
-    <div
-      ref={popoverRef}
-      className="companion-profile-popover"
-      role="dialog"
-      aria-label={strings.profileButtonLabel}
-      data-companion-profile-popover="true"
-      data-modal-open="true"
-    >
-      {onSwitch ? (
-        <button
-          type="button"
-          className="companion-chat-switcher-trigger"
-          data-companion-switcher-trigger="true"
-          aria-haspopup="listbox"
-          onClick={onSwitch}
-        >
-          {strings.switchCommodoreLabel}
-        </button>
-      ) : null}
-      <form
-        className="companion-profile-alias-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const trimmed = aliasDraft.trim();
-          if (!trimmed || savingAlias) return;
-          setSavingAlias(true);
-          setFailure(null);
-          void renameCommodore(commodoreId, trimmed)
-            .catch((err) => setFailure(actionFailureWord(t, err)))
-            .finally(() => setSavingAlias(false));
-        }}
-      >
-        <input
-          type="text"
-          className="companion-inline-input"
-          data-companion-profile-alias-input="true"
-          aria-label={strings.profileAliasLabel}
-          value={aliasDraft}
-          disabled={savingAlias}
-          onChange={(event) => setAliasDraft(event.target.value)}
-        />
-        <button
-          type="submit"
-          className="companion-objective-btn is-primary"
-          data-companion-profile-alias-save="true"
-          disabled={savingAlias || !aliasDraft.trim() || aliasDraft.trim() === (view?.state.alias?.trim() || title)}
-        >
-          {strings.profileAliasSave}
-        </button>
-      </form>
-      {failure ? <p className="companion-objective-error" role="alert">{failure}</p> : null}
-      {view ? (
-        <div className="companion-profile-desc-wrap">
-          <CommodoreDescription
-            key={commodoreId}
-            t={t}
-            commodoreId={commodoreId}
-            description={view.state.description}
-            onFail={(err) => setFailure(actionFailureWord(t, err))}
-            onClear={() => setFailure(null)}
-          />
-        </div>
-      ) : null}
-      <CommodoreProfileFooter commodoreId={commodoreId} language={locale} onClose={onClose} />
-      <div className="companion-profile-clear-row">
-        <CommodoreClearButton
-          t={t}
-          theaterId={commodoreId}
-          variant="caption"
-          onFail={(err) => setFailure(actionFailureWord(t, err))}
-          onClear={() => setFailure(null)}
-        />
-      </div>
-    </div>
-  );
-}
-
-function CompanionInlineSearchBar({
-  open,
-  locale,
-  platform,
-  scopeRef,
-  onClose,
-}: {
-  readonly open: boolean;
-  readonly locale: CompanionChatLocale;
-  readonly platform: CompanionChatPlatform;
-  readonly scopeRef: { readonly current: HTMLElement | null };
-  readonly onClose: () => void;
-}) {
-  const strings = companionStrings(locale, platform);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const [query, setQuery] = useState("");
-  const [matchCount, setMatchCount] = useState(0);
-  const [currentIdx, setCurrentIdx] = useState(0);
-  const matchesRef = useRef<HTMLElement[]>([]);
-
-  const clearHighlights = useCallback(() => {
-    for (const el of matchesRef.current) {
-      el.removeAttribute("data-companion-search-hit");
-    }
-    matchesRef.current = [];
-  }, []);
-
-  const applySearch = useCallback((raw: string, nextIndex = 0) => {
-    clearHighlights();
-    const q = raw.trim().toLowerCase();
-    const root = scopeRef.current;
-    if (!q || !root) {
-      setMatchCount(0);
-      setCurrentIdx(0);
-      return;
-    }
-    const candidates = root.querySelectorAll<HTMLElement>(
-      '[role="log"] [data-entry-id], [role="log"] .group-msg, [role="log"] .group-note, [role="log"] .group-delegation, [role="log"] .agent-chat-turn, [role="log"] article',
-    );
-    const hits: HTMLElement[] = [];
-    for (const el of candidates) {
-      if (el.textContent?.toLowerCase().includes(q)) {
-        hits.push(el);
-      }
-    }
-    matchesRef.current = hits;
-    setMatchCount(hits.length);
-    if (hits.length === 0) {
-      setCurrentIdx(0);
-      return;
-    }
-    const clamped = ((nextIndex % hits.length) + hits.length) % hits.length;
-    setCurrentIdx(clamped);
-    for (let i = 0; i < hits.length; i += 1) {
-      hits[i]!.setAttribute("data-companion-search-hit", i === clamped ? "current" : "match");
-    }
-    if (typeof hits[clamped]?.scrollIntoView === "function") {
-      hits[clamped]!.scrollIntoView({ block: "nearest" });
-    }
-  }, [clearHighlights, scopeRef]);
-
-  useEffect(() => {
-    if (!open) {
-      clearHighlights();
-      setQuery("");
-      setMatchCount(0);
-      setCurrentIdx(0);
-      return;
-    }
-    inputRef.current?.focus({ preventScroll: true });
-    inputRef.current?.select();
-  }, [open, clearHighlights]);
-
-  useEffect(() => () => clearHighlights(), [clearHighlights]);
-
-  const jump = useCallback((delta: number) => {
-    if (matchesRef.current.length === 0) return;
-    applySearch(query, currentIdx + delta);
-  }, [applySearch, query, currentIdx]);
-
-  if (!open) return null;
-
-  return (
-    <div
-      className="companion-search-bar"
-      role="search"
-      data-companion-search-bar="true"
-      data-modal-open="true"
-    >
-      <input
-        ref={inputRef}
-        type="search"
-        className="companion-search-input"
-        data-companion-search-input="true"
-        value={query}
-        placeholder={strings.searchPlaceholder}
-        aria-label={strings.searchPlaceholder}
-        onChange={(event) => {
-          const next = event.target.value;
-          setQuery(next);
-          applySearch(next, 0);
-        }}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onClose();
-            return;
-          }
-          if (event.key === "Enter") {
-            event.preventDefault();
-            event.stopPropagation();
-            jump(event.shiftKey ? -1 : 1);
-          }
-        }}
-      />
-      <span className="companion-search-count" data-companion-search-count="true">
-        {matchCount > 0 ? `${currentIdx + 1}/${matchCount}` : strings.searchNoMatches}
-      </span>
-      <button
-        type="button"
-        className="companion-search-btn"
-        data-companion-search-prev="true"
-        aria-label={strings.searchPrevLabel}
-        disabled={matchCount === 0}
-        onClick={() => jump(-1)}
-      >
-        ↑
-      </button>
-      <button
-        type="button"
-        className="companion-search-btn"
-        data-companion-search-next="true"
-        aria-label={strings.searchNextLabel}
-        disabled={matchCount === 0}
-        onClick={() => jump(1)}
-      >
-        ↓
-      </button>
-      <button
-        type="button"
-        className="companion-search-btn"
-        data-companion-search-close="true"
-        aria-label={strings.searchCloseLabel}
-        onClick={onClose}
-      >
-        ×
-      </button>
-    </div>
-  );
-}
-
-interface SwitcherObjectiveItem {
-  readonly key: string;
-  readonly connectionId: string;
-  readonly connectionKind: CompanionConnectionKind;
-  readonly connectionLabel: string;
-  readonly commodoreId: string;
-  readonly commodoreLabel: string;
-  readonly objective: Objective;
-  readonly mark: "awaiting" | "running" | "idle";
-  readonly tone: ReturnType<typeof compactObjectiveTone>;
-  readonly needsAttention: boolean;
-  readonly isWorking: boolean;
-  readonly priority: number;
-  readonly progress: { readonly done: number; readonly total: number } | null;
-}
-
-function buildSwitcherObjectives(
-  servers: readonly ServerStore[],
-  activeServerId: string | null,
-  connectionMetaById: Readonly<Record<string, CompanionConnectionMeta>>,
-  rosterStore: CompanionMultiServerRosterStore,
-  locale: CompanionChatLocale,
-): readonly SwitcherObjectiveItem[] {
-  const strings = companionStrings(locale);
-  const out: SwitcherObjectiveItem[] = [];
-  const seen = new Set<string>();
-  for (const store of servers) {
-    const isActiveServer = activeServerId !== null && store.id === activeServerId;
-    const meta = resolveConnectionMeta(store, connectionMetaById);
-    const list = readServerCommodoreList(store, isActiveServer, rosterStore);
-    for (const row of list) {
-      const snapshot = readServerCommodoreSnapshot(store, row.commodoreId, isActiveServer, rosterStore);
-      const commodoreLabel = snapshot.view?.state.alias?.trim() || row.alias?.trim() || row.label?.trim() || row.commodoreId;
-      for (const obj of snapshot.objectives) {
-        if (!obj || obj.removed || obj.archived) continue;
-        const key = `${store.id}::${obj.id}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const signal = deriveObjectiveSignal([obj]);
-        const needsAttention = signal.hasObjectiveAttention;
-        if (obj.done && !needsAttention) continue;
-        const isWorking = signal.hasActiveObjective;
-        const badge = objectiveBadgeMeta(obj, strings);
-        const mark: "awaiting" | "running" | "idle" = needsAttention ? "awaiting" : isWorking ? "running" : "idle";
-        const rowGlyph = obj.awaitingReview || obj.awaitingHandoff
-          ? "review"
-          : !isObjectiveStarted(obj)
-            ? "fresh"
-            : mark;
-        const tone = objectiveChipTone(obj, compactObjectiveTone(
-          needsAttention ? { personTurnAt: obj.boardUpdatedAt ?? obj.createdAt } : null,
-          rowGlyph,
-        ));
-        const missions = Array.isArray(obj.missions) ? obj.missions : [];
-        const progress = missions.length > 0
-          ? { done: missions.filter((m) => m.done).length, total: missions.length }
-          : null;
-        out.push({
-          key,
-          connectionId: store.id,
-          connectionKind: meta.kind,
-          connectionLabel: meta.label,
-          commodoreId: row.commodoreId,
-          commodoreLabel,
-          objective: obj,
-          mark,
-          tone,
-          needsAttention,
-          isWorking,
-          priority: badge.priority,
-          progress,
-        });
-      }
-    }
-  }
-  out.sort((a, b) => (
-    a.priority - b.priority
-    || (b.objective.boardUpdatedAt ?? b.objective.createdAt) - (a.objective.boardUpdatedAt ?? a.objective.createdAt)
-  ));
-  return out;
-}
-
-function CompanionSwitcherMenu({ overDrawer, label, children }: {
-  readonly overDrawer: boolean;
-  readonly label: string;
-  readonly children: ReactNode;
-}) {
-  const menu = (
-    <div
-      className="companion-chat-switcher-menu"
-      role="listbox"
-      aria-label={label}
-      data-companion-switcher-menu="true"
-      data-modal-open="true"
-    >
-      {children}
-    </div>
-  );
-  // Keep the header inert under the drawer. Only the menu belongs above it.
-  return overDrawer ? <PopupPortal mode="modal">{menu}</PopupPortal> : menu;
-}
-
-function CompanionCommodoreSwitcher({
-  connectionId,
-  connectionMeta,
-  connectionMetaById,
-  approvalStore,
-  rosterStore,
-  commodoreId,
-  header,
-  view,
-  locale,
-  platform,
-  chatOpen,
-  objectiveDrawerOpen = false,
-  onSelectCommodore,
-  onOpenObjective,
-}: {
-  readonly connectionId: string;
-  readonly connectionMeta: CompanionConnectionMeta;
-  readonly connectionMetaById: Readonly<Record<string, CompanionConnectionMeta>>;
-  readonly approvalStore: CompanionApprovalStore;
-  readonly rosterStore: CompanionMultiServerRosterStore;
-  readonly commodoreId: string | null;
-  readonly header?: ReturnType<typeof useCommodoreAvatarHeaderConfig>;
-  readonly view: CommodoreStateView | null;
-  readonly locale: CompanionChatLocale;
-  readonly platform: CompanionChatPlatform;
-  readonly chatOpen: boolean;
-  readonly objectiveDrawerOpen?: boolean;
-  readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
-  readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
-}) {
-  const runtime = useScreenRuntime();
-  useSwitcherRosterRevision(approvalStore, rosterStore);
-  const t = useT();
-  const strings = companionStrings(locale, platform);
-  const [open, setOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [filterMode, setFilterMode] = useState<SwitcherFilterMode>("all");
-  const [highlightedIndex, setHighlightedIndex] = useState(0);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuOpener = useRef<HTMLElement | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
-
-  const contextOpen = useContextRailState().flyout === commodoreId && commodoreId !== null;
-  const restoreInput = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    if (contextOpen) return;
-    const input = restoreInput.current;
-    restoreInput.current = null;
-    if (chatOpen && input?.isConnected && (document.activeElement === document.body || rootRef.current?.contains(document.activeElement))) {
-      input.focus({ preventScroll: true });
-    }
-  }, [contextOpen, chatOpen]);
-
-  const servers = runtime.servers.all.get();
-  const activeServerId = runtime.serverAccess?.active()?.id ?? runtime.servers.activeId.get();
-  const items = buildSwitcherItems(servers, activeServerId, connectionMetaById, approvalStore, rosterStore, locale);
-  const objectives = buildSwitcherObjectives(servers, activeServerId, connectionMetaById, rosterStore, locale);
-  const totalApprovalCount = useMemo(
-    () => items.reduce((sum, item) => sum + item.approvalCount, 0),
-    [items],
-  );
-  const currentKey = `${connectionId}::${commodoreId ?? "admiral"}`;
-  const choose = useCallback((item: SwitcherItem) => {
-    if (item.commodoreId === null) rosterStore.admirals.select(item.connectionId, item.askCount > 0);
-    else if (item.key !== currentKey) onSelectCommodore(item.commodoreId, item.label, item.connectionId);
-  }, [rosterStore, currentKey, onSelectCommodore]);
-  const otherAttention = items.filter(
-    (item) => item.key !== currentKey && item.needsAttention,
-  );
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredItems = useMemo(() => {
-    return (filterMode === "others" ? otherAttention : items).filter((item) => {
-      if (filterMode === "approvals" && item.approvalCount <= 0) return false;
-      if (filterMode === "attention" && !item.needsAttention) return false;
-      if (filterMode === "working" && item.statusTone !== "live") return false;
-      if (!normalizedQuery) return true;
-      return (
-        item.label.toLowerCase().includes(normalizedQuery)
-        || (item.commodoreId === null && item.searchAliases?.some((alias) => alias.toLowerCase().includes(normalizedQuery)) === true)
-        || item.connectionLabel.toLowerCase().includes(normalizedQuery)
-      );
-    });
-  }, [items, otherAttention, filterMode, normalizedQuery]);
-  const filteredObjectives = useMemo(() => {
-    if (filterMode === "approvals" || filterMode === "others") return [];
-    return objectives.filter((entry) => {
-      if (filterMode === "attention" && !entry.needsAttention) return false;
-      if (filterMode === "working" && !entry.isWorking) return false;
-      if (!normalizedQuery) return entry.needsAttention || entry.isWorking;
-      return (
-        entry.objective.title.toLowerCase().includes(normalizedQuery)
-        || entry.commodoreLabel.toLowerCase().includes(normalizedQuery)
-        || entry.connectionLabel.toLowerCase().includes(normalizedQuery)
-      );
-    });
-  }, [objectives, filterMode, normalizedQuery]);
-  const totalSelectableCount = filteredItems.length + filteredObjectives.length;
-  const canSwitch = !commodoreId || items.some(item => item.key !== currentKey) || objectives.length > 0;
-  const headerBadge = formatConnectionBadge(connectionMeta, strings);
-
-  const admiralRailDrawerOpen = useAdmiralSnapshot().railDrawerOpen;
-  useEffect(() => {
-    if (admiralRailDrawerOpen) {
-      setOpen(false);
-      setProfileOpen(false);
-    }
-  }, [admiralRailDrawerOpen]);
-
-  useEffect(() => {
-    setOpen(false);
-    setProfileOpen(false);
-    setSearchQuery("");
-    setFilterMode("all");
-  }, [commodoreId, connectionId]);
-
-  const openMenu = useCallback(() => {
-    setProfileOpen(false);
-    setSearchQuery("");
-    setFilterMode("all");
-    const currentIdx = items.findIndex((item) => item.key === currentKey);
-    setHighlightedIndex(currentIdx >= 0 ? currentIdx : 0);
-    setOpen(true);
-  }, [items, currentKey]);
-
-  const dismissMenu = useCallback(() => {
-    setOpen(false);
-    setSearchQuery("");
-    const opener = menuOpener.current;
-    if (opener?.isConnected && !opener.closest("[inert]")) {
-      opener.focus({ preventScroll: true });
-    } else if (objectiveDrawerOpen) {
-      document.getElementById("companion-objective-drawer")?.focus({ preventScroll: true });
-    } else {
-      triggerRef.current?.focus({ preventScroll: true });
-    }
-  }, [objectiveDrawerOpen]);
-
-  useEffect(() => {
-    if (!chatOpen || !canSwitch || typeof window === "undefined") return undefined;
-    const onShortcut = (event: KeyboardEvent): void => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        event.stopPropagation();
-        setContextFlyout(null);
-        if (open) dismissMenu();
-        else openMenu();
-      }
-    };
-    window.addEventListener("keydown", onShortcut, true);
-    return () => window.removeEventListener("keydown", onShortcut, true);
-  }, [chatOpen, canSwitch, open, dismissMenu, openMenu]);
-
-  useEffect(() => {
-    if (!chatOpen) {
-      setOpen(false);
-      setProfileOpen(false);
-      setContextFlyout(null);
-    }
-  }, [chatOpen]);
-
-  useEffect(() => {
-    if (!open) return;
-    setHighlightedIndex((prev) => {
-      if (totalSelectableCount === 0) return 0;
-      return Math.max(0, Math.min(prev, totalSelectableCount - 1));
-    });
-  }, [open, totalSelectableCount]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const active = document.activeElement;
-    menuOpener.current = active instanceof HTMLElement && active !== document.body ? active : null;
-    searchInputRef.current?.focus({ preventScroll: true });
-  }, [open, objectiveDrawerOpen]);
-
-  useEffect(() => {
-    if (!open || typeof document === "undefined" || typeof window === "undefined") return undefined;
-    const onPointerDown = (event: PointerEvent): void => {
-      const target = event.target;
-      if (target instanceof Element && target.closest("[data-companion-switcher-menu]")) return;
-      setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        dismissMenu();
-        return;
-      }
-      if (totalSelectableCount === 0) return;
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        event.stopPropagation();
-        setHighlightedIndex((prev) => (prev + 1) % totalSelectableCount);
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        event.stopPropagation();
-        setHighlightedIndex((prev) => (prev - 1 + totalSelectableCount) % totalSelectableCount);
-        return;
-      }
-      if (event.key === "Home" && document.activeElement !== searchInputRef.current) {
-        event.preventDefault();
-        event.stopPropagation();
-        setHighlightedIndex(0);
-        return;
-      }
-      if (event.key === "End" && document.activeElement !== searchInputRef.current) {
-        event.preventDefault();
-        event.stopPropagation();
-        setHighlightedIndex(totalSelectableCount - 1);
-        return;
-      }
-      if (event.key === "Enter") {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-        setSearchQuery("");
-        if (highlightedIndex < filteredItems.length) {
-          const chosen = filteredItems[highlightedIndex] ?? filteredItems[0];
-          if (chosen) choose(chosen);
-        } else {
-          const objIdx = highlightedIndex - filteredItems.length;
-          const chosenObj = filteredObjectives[objIdx] ?? filteredObjectives[0];
-          if (chosenObj) {
-            onOpenObjective(chosenObj.commodoreId, chosenObj.objective.id, chosenObj.connectionId);
-          }
-        }
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [open, filteredItems, filteredObjectives, totalSelectableCount, highlightedIndex, choose, onOpenObjective, dismissMenu]);
-
-  const hasAvatarHeader = Boolean(commodoreId && header);
-  if (!hasAvatarHeader && !open) return null;
-
-  return (
-    <div
-      ref={rootRef}
-      className="companion-chat-identity"
-      onPointerDownCapture={(event) => {
-        if (contextOpen || !(event.target instanceof Element) || !event.target.closest("[data-context-header-trigger]")) return;
-        const active = document.activeElement;
-        restoreInput.current = active instanceof HTMLElement && active.matches('[contenteditable="true"], textarea, input') ? active : null;
-      }}
-    >
-      {commodoreId && header ? (
-        <>
-          <ConversationAvatarHeader
-            config={header.config}
-            title={header.title}
-            takeover={null}
-            externalOverlayOpen={profileOpen || open}
-            leadTrigger={{
-              label: strings.profileButtonLabel,
-              expanded: profileOpen,
-              active: profileOpen,
-              buttonRef: triggerRef,
-              testAttr: "data-companion-profile-trigger",
-              onPress: () => {
-                setOpen(false);
-                setContextFlyout(null);
-                setProfileOpen((prev) => !prev);
-              },
-              badge: otherAttention.length > 0 ? (
-                <button
-                  type="button"
-                  className="companion-chat-attention-dot"
-                  data-companion-switcher-attention="true"
-                  aria-label={strings.otherAttentionLabel(otherAttention.length)}
-                  title={strings.otherAttentionLabel(otherAttention.length)}
-                  onClick={() => {
-                    setContextFlyout(null);
-                    setProfileOpen(false);
-                    const [only] = otherAttention;
-                    if (only && otherAttention.length === 1) {
-                      setOpen(false);
-                      choose(only);
-                      return;
-                    }
-                    setSearchQuery("");
-                    setFilterMode("others");
-                    setHighlightedIndex(0);
-                    setOpen(true);
-                  }}
-                />
-              ) : null,
-            }}
-            hostAccessory={headerBadge ? (
-              <span
-                className="companion-chat-server-badge"
-                data-companion-server-badge="header"
-                data-connection-kind={connectionMeta.kind}
-                title={headerBadge}
-              >
-                {headerBadge}
-              </span>
-            ) : null}
-          />
-          <CompanionProfilePopover
-            commodoreId={commodoreId}
-            title={header.title}
-            view={view}
-            locale={locale}
-            open={profileOpen}
-            onSwitch={canSwitch ? openMenu : null}
-            onClose={() => setProfileOpen(false)}
-          />
-        </>
-      ) : null}
-      {open ? (
-        <CompanionSwitcherMenu overDrawer={objectiveDrawerOpen} label={strings.switchCommodoreLabel}>
-          <div className="companion-chat-switcher-search-wrap">
-            <input
-              ref={searchInputRef}
-              type="search"
-              className="companion-chat-switcher-search"
-              data-companion-switcher-search="true"
-              value={searchQuery}
-              placeholder={strings.switcherSearchPlaceholder}
-              aria-label={strings.switcherSearchPlaceholder}
-              onChange={(event) => {
-                setSearchQuery(event.target.value);
-                setHighlightedIndex(0);
-              }}
-            />
-            <div className="companion-switcher-filters" role="group" data-companion-switcher-filters="true" hidden={filterMode === "others"}>
-              <button
-                type="button"
-                className={`companion-switcher-filter-chip${filterMode === "all" ? " is-active" : ""}`}
-                data-companion-switcher-filter="all"
-                aria-pressed={filterMode === "all"}
-                onClick={() => { setFilterMode("all"); setHighlightedIndex(0); }}
-              >
-                {strings.switcherFilterAll}
-              </button>
-              {totalApprovalCount > 0 ? (
-                <button
-                  type="button"
-                  className={`companion-switcher-filter-chip${filterMode === "approvals" ? " is-active" : ""}`}
-                  data-companion-switcher-filter="approvals"
-                  aria-pressed={filterMode === "approvals"}
-                  onClick={() => { setFilterMode("approvals"); setHighlightedIndex(0); }}
-                >
-                  {strings.switcherFilterApprovals(totalApprovalCount)}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className={`companion-switcher-filter-chip${filterMode === "attention" ? " is-active" : ""}`}
-                data-companion-switcher-filter="attention"
-                aria-pressed={filterMode === "attention"}
-                onClick={() => { setFilterMode("attention"); setHighlightedIndex(0); }}
-              >
-                {strings.switcherFilterAttention}
-              </button>
-              <button
-                type="button"
-                className={`companion-switcher-filter-chip${filterMode === "working" ? " is-active" : ""}`}
-                data-companion-switcher-filter="working"
-                aria-pressed={filterMode === "working"}
-                onClick={() => { setFilterMode("working"); setHighlightedIndex(0); }}
-              >
-                {strings.switcherFilterWorking}
-              </button>
-            </div>
-          </div>
-          <div className="companion-chat-switcher-list">
-            {filteredItems.length === 0 && filteredObjectives.length === 0 ? (
-              <p className="companion-chat-switcher-empty">{strings.switcherSearchEmpty}</p>
-            ) : filteredItems.map((item, idx) => {
-              const isCurrent = item.key === currentKey;
-              const isHighlighted = idx === highlightedIndex;
-              const itemBadge = formatConnectionBadge(
-                { kind: item.connectionKind, label: item.connectionLabel },
-                strings,
-              );
-              return (
-                <button
-                  key={item.key}
-                  ref={(el) => { itemRefs.current[idx] = el; }}
-                  type="button"
-                  role="option"
-                  aria-selected={isCurrent}
-                  className={`companion-chat-switcher-item${isCurrent ? " is-current" : ""}${isHighlighted ? " is-highlighted" : ""}${item.needsAttention ? " is-attention" : ""}`}
-                  data-companion-switcher-item={item.commodoreId ?? "admiral"}
-                  data-connection-id={item.connectionId}
-                  data-needs-attention={item.needsAttention ? "true" : "false"}
-                  onMouseEnter={() => setHighlightedIndex(idx)}
-                  onClick={() => {
-                    setOpen(false);
-                    setSearchQuery("");
-                    choose(item);
-                  }}
-                >
-                  {item.commodoreId === null ? <AdmiralAvatar
-                    decorative
-                    state={item.star}
-                    tone={item.admiralStyle.tone}
-                    hat={item.admiralStyle.hat}
-                    cape={item.admiralStyle.cape}
-                    size={20}
-                  /> : <CommodoreAvatar
-                    commodoreId={item.commodoreId}
-                    state={item.mongleState}
-                    size={20}
-                    label={item.label}
-                    decorative
-                    figure
-                  />}
-                  <span className="companion-chat-switcher-item-text">
-                    <span className="companion-chat-switcher-item-name-row">
-                      <span className="companion-chat-switcher-item-name" title={item.label}>{item.label}</span>
-                      {itemBadge ? (
-                        <span
-                          className="companion-chat-server-badge"
-                          data-companion-server-badge="switcher"
-                          data-connection-kind={item.connectionKind}
-                          title={item.connectionLabel}
-                        >
-                          {itemBadge}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="companion-chat-switcher-item-status" data-tone={item.statusTone}>
-                      {item.statusText}
-                    </span>
-                  </span>
-                  <span className="companion-chat-switcher-badges">
-                    {item.askCount > 0 ? (
-                      <span
-                        className="companion-chat-switcher-badge"
-                        data-tone="warn"
-                        data-badge-kind="ask"
-                        title={strings.switcherBadgeAskTitle}
-                      >
-                        {item.commodoreId === null ? "?" : strings.switcherBadgeAsk(item.askCount)}
-                      </span>
-                    ) : null}
-                    {item.approvalCount > 0 ? (
-                      <span
-                        className="companion-chat-switcher-badge"
-                        data-tone="warn"
-                        data-badge-kind="approval"
-                        title={strings.switcherBadgeApprovalTitle}
-                      >
-                        {strings.switcherBadgeApproval(item.approvalCount)}
-                      </span>
-                    ) : null}
-                    {item.objectiveAttentionCount > 0 ? (
-                      <span
-                        className="companion-chat-switcher-badge"
-                        data-tone="warn"
-                        data-badge-kind="objective"
-                        title={strings.switcherBadgeObjectiveTitle}
-                      >
-                        {strings.switcherBadgeObjective(item.objectiveAttentionCount)}
-                      </span>
-                    ) : null}
-                    {item.hasError ? (
-                      <span
-                        className="companion-chat-switcher-badge"
-                        data-tone="error"
-                        data-badge-kind="error"
-                        title={strings.errorBannerTitle}
-                      >
-                        {strings.switcherBadgeError}
-                      </span>
-                    ) : null}
-                  </span>
-                </button>
-              );
-            })}
-            {filteredObjectives.length > 0 ? (
-              <div className="companion-switcher-objectives-section" data-companion-switcher-objectives="true">
-                <p className="companion-switcher-section-label">{strings.switcherObjectivesHeading}</p>
-                {filteredObjectives.map((entry, objIdx) => {
-                  const combinedIdx = filteredItems.length + objIdx;
-                  const isHighlighted = combinedIdx === highlightedIndex;
-                  const chipLabel = t(COMPACT_STATUS_CHIP_KEY[entry.tone]);
-                  const objServerBadge = formatConnectionBadge(
-                    { kind: entry.connectionKind, label: entry.connectionLabel },
-                    strings,
-                  );
-                  return (
-                    <button
-                      key={entry.key}
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      className={`companion-chat-switcher-item companion-switcher-objective-item${isHighlighted ? " is-highlighted" : ""}${entry.needsAttention ? " is-attention" : ""}`}
-                      data-companion-switcher-objective={entry.objective.id}
-                      data-connection-id={entry.connectionId}
-                      onMouseEnter={() => setHighlightedIndex(combinedIdx)}
-                      onClick={() => {
-                        setOpen(false);
-                        setSearchQuery("");
-                        onOpenObjective(entry.commodoreId, entry.objective.id, entry.connectionId);
-                      }}
-                    >
-                      <span className="companion-switcher-objective-mark" aria-hidden="true">
-                        <ObjectiveNameMark
-                          objectiveRecord={{ id: entry.objective.id }}
-                          status={entry.mark}
-                          size={20}
-                          decorative
-                        />
-                      </span>
-                      <span className="companion-chat-switcher-item-text">
-                        <span className="companion-switcher-objective-title-row">
-                          <CompactObjectiveStatusChip tone={entry.tone} label={chipLabel} />
-                          <span className="companion-chat-switcher-item-name" title={entry.objective.title}>
-                            {entry.objective.title}
-                          </span>
-                        </span>
-                        <span className="companion-chat-switcher-item-status">
-                          {entry.commodoreLabel}
-                          {objServerBadge ? ` · ${objServerBadge}` : ""}
-                        </span>
-                      </span>
-                      {entry.progress ? (
-                        <span className="side-bar-cluster-row-progress-static companion-switcher-objective-progress" aria-hidden="true">
-                          <ClusterRowProgressRing progress={entry.progress} />
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
-        </CompanionSwitcherMenu>
-      ) : null}
-    </div>
-  );
-}
-
-function approvalSummaryText(
-  item: ApprovalItem,
-  strings: ReturnType<typeof companionStrings>,
-): { readonly title: string; readonly detail: string | null } {
-  const payload = item.payload;
-  const pickStr = (...keys: readonly string[]): string | null => {
-    for (const key of keys) {
-      const val = payload[key];
-      if (typeof val === "string" && val.trim().length > 0) return val.trim();
-    }
-    return null;
-  };
-  if (item.type === "computer.use") {
-    return {
-      title: strings.approvalsComputerUse,
-      detail: pickStr("summary", "action", "reason", "objectiveId"),
-    };
-  }
-  if (item.type === "commodore.description") {
-    return {
-      title: strings.approvalsDescription,
-      detail: pickStr("text", "summary"),
-    };
-  }
-  const toolName = pickStr("toolName", "tool", "name");
-  return {
-    title: toolName ? `${strings.approvalsToolDefault} · ${toolName}` : strings.approvalsToolDefault,
-    detail: pickStr("summary", "command", "reason", "text"),
-  };
-}
-
-function CompanionApprovalHost({
-  store,
-  commodoreId,
-  objectiveIds,
-  approvalStore,
-  locale,
-  focusNonce,
-}: {
-  readonly store: ServerStore;
-  readonly commodoreId: string;
-  readonly objectiveIds: ReadonlySet<string>;
-  readonly approvalStore: CompanionApprovalStore;
-  readonly locale: CompanionChatLocale;
-  readonly focusNonce?: number;
-}) {
-  const strings = companionStrings(locale);
-  useSyncExternalStore(approvalStore.subscribe, approvalStore.revision, approvalStore.revision);
-  const allItems = approvalStore.itemsFor(store.id);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const bannerRef = useRef<HTMLElement | null>(null);
-  const listRef = useRef<HTMLDivElement | null>(null);
-
-  const orderedItems = useMemo(() => {
-    if (allItems.length === 0) return allItems;
-    const matched: ApprovalItem[] = [];
-    const others: ApprovalItem[] = [];
-    for (const item of allItems) {
-      if (itemMatchesCommodore(item, commodoreId, objectiveIds)) matched.push(item);
-      else others.push(item);
-    }
-    return [...matched, ...others];
-  }, [allItems, commodoreId, objectiveIds]);
-
-  const [compact, setCompact] = useState(() => window.innerHeight <= 560);
-  useLayoutEffect(() => {
-    const resize = () => setCompact(window.innerHeight <= 560);
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
-  const collapsible = compact || orderedItems.length >= 2;
-  const isCollapsed = collapsible && !expanded;
-  const hasItems = orderedItems.length > 0;
-  const consumedFocus = useRef<number | undefined>(undefined);
-
-  useLayoutEffect(() => {
-    setError(null);
-    if (!hasItems || !focusNonce) {
-      setExpanded(false);
-      return;
-    }
-    if (focusNonce === consumedFocus.current) return;
-    consumedFocus.current = focusNonce;
-    setExpanded(true);
-    if (listRef.current) listRef.current.scrollTop = 0;
-    bannerRef.current?.focus({ preventScroll: true });
-  }, [focusNonce, hasItems, store.id, commodoreId]);
-
-  useEffect(() => {
-    if (!collapsible || !expanded || !hasItems) return;
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      if (bannerRef.current?.closest(".companion-chat-body")?.querySelector('[data-companion-objective-drawer], [data-modal-open="true"]')) return;
-      event.preventDefault();
-      setExpanded(false);
-      bannerRef.current?.querySelector<HTMLButtonElement>("[data-companion-approval-expand]")?.focus({ preventScroll: true });
-    };
-    document.addEventListener("keydown", onEscape);
-    return () => document.removeEventListener("keydown", onEscape);
-  }, [collapsible, expanded, hasItems]);
-
-  const decide = useCallback((item: ApprovalItem, decision: ApprovalDecision) => {
-    if (busyId !== null) return;
-    setBusyId(item.id);
-    setError(null);
-    void answerApproval(item.id, decision, store)
-      .then(() => {
-        approvalStore.removeItem(store.id, item.id);
-        approvalStore.fetchFor(store);
-      })
-      .catch(() => setError(strings.approvalsFailed))
-      .finally(() => setBusyId(null));
-  }, [busyId, store, approvalStore, strings.approvalsFailed]);
-
-  const firstSummary = orderedItems[0] ? approvalSummaryText(orderedItems[0], strings) : null;
-
-  return (
-    <div
-      className={`companion-approval-host${orderedItems.length > 0 ? " has-items" : ""}`}
-      data-companion-approval-host="true"
-      data-compact={compact || undefined}
-      data-expanded={collapsible && expanded ? true : undefined}
-      data-pending-count={String(orderedItems.length)}
-      data-collapsed={isCollapsed ? "true" : "false"}
-    >
-      <div className="approval-live" aria-live="polite">
-        {orderedItems.length > 0 ? strings.approvalsHeading(orderedItems.length) : ""}
-      </div>
-      {orderedItems.length > 0 ? (
-        <section
-          ref={bannerRef}
-          tabIndex={-1}
-          className={`companion-approval-banner${isCollapsed ? " is-collapsed" : ""}`}
-          aria-label={strings.approvalsHeading(orderedItems.length)}
-        >
-          <div className="companion-approval-head">
-            <span className="companion-approval-title">{strings.approvalsHeading(orderedItems.length)}</span>
-            {isCollapsed && firstSummary ? (
-              <span className="companion-approval-summary-preview" title={firstSummary.title}>
-                {firstSummary.title}
-              </span>
-            ) : null}
-            {collapsible ? (
-              <div className="companion-approval-head-actions">
-                <button
-                  type="button"
-                  className="companion-objective-btn"
-                  data-companion-approval-expand="true"
-                  aria-expanded={!isCollapsed}
-                  onClick={() => setExpanded((prev) => !prev)}
-                >
-                  {isCollapsed ? strings.approvalsExpand : strings.approvalsCollapse}
-                </button>
-              </div>
-            ) : null}
-          </div>
-          {!isCollapsed ? (
-            <div ref={listRef} className="companion-approval-list">
-              {error ? <p className="companion-objective-error" role="alert">{error}</p> : null}
-              {orderedItems.map((item) => {
-                const summary = approvalSummaryText(item, strings);
-                const isBusy = busyId === item.id;
-                return (
-                  <article
-                    key={item.id}
-                    className="companion-approval-card"
-                    data-companion-approval-item={item.id}
-                    data-approval-type={item.type}
-                  >
-                    <div className="companion-approval-card-copy">
-                      <strong className="companion-approval-card-title">{summary.title}</strong>
-                      {summary.detail ? (
-                        <p className="companion-approval-card-detail">{summary.detail}</p>
-                      ) : null}
-                    </div>
-                    <div className="companion-objective-btn-row">
-                      <button
-                        type="button"
-                        className="companion-objective-btn is-primary"
-                        data-companion-approval-approve={item.id}
-                        disabled={isBusy}
-                        onClick={() => decide(item, "approve")}
-                      >
-                        {strings.approvalsApprove}
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        data-companion-approval-reject={item.id}
-                        disabled={isBusy}
-                        onClick={() => decide(item, "reject")}
-                      >
-                        {strings.approvalsReject}
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-    </div>
-  );
+    : {
+        disconnectedTitle: "Fleet Console connection is closed",
+        disconnectedBody: "Reconnect or open the main window to check its status.",
+        reconnectLabel: "Reconnect",
+        chatRegionLabel: "Companion Admiral chat",
+      };
 }
 
 function CompanionDecisionCard(props: ComponentProps<typeof AgentDecisionCard>) {
@@ -2608,899 +507,22 @@ function CompanionDecisionCard(props: ComponentProps<typeof AgentDecisionCard>) 
   return <AgentDecisionCard {...props} scrollQuestions decision={decision} />;
 }
 
-interface ObjectiveBadgeMeta {
-  readonly label: string;
-  readonly tone: "warn" | "live" | "good" | "idle";
-  readonly priority: number;
-}
-
-function objectiveBadgeMeta(
-  objective: Objective,
-  strings: ReturnType<typeof companionStrings>,
-): ObjectiveBadgeMeta {
-  const hasHold = Array.isArray(objective.personHolds)
-    && PERSON_HOLD_TARGETS.some((target) => livePersonHold(objective, target) !== null);
-  const proposalsCount = Array.isArray(objective.criteriaProposals) ? objective.criteriaProposals.length : 0;
-  if (!objective.done && proposalsCount > 0) {
-    return { label: strings.objectivesStatusCriteria(proposalsCount), tone: "warn", priority: 0 };
-  }
-  if (!objective.done && objective.awaitingReview) {
-    return { label: strings.objectivesStatusReview, tone: "warn", priority: 1 };
-  }
-  if (!objective.done && objective.awaitingHandoff) {
-    return { label: strings.objectivesStatusHandoff, tone: "warn", priority: 2 };
-  }
-  if (!objective.done && objective.consultations?.some((consult) => consult && !consult.reply)) {
-    return { label: strings.objectivesConsultsHeading, tone: "warn", priority: 3 };
-  }
-  if (!objective.done && hasHold) {
-    return { label: strings.objectivesStatusAttention, tone: "warn", priority: 3 };
-  }
-  if (!objective.done && objective.stoppedAt === null && isObjectiveStarted(objective)) {
-    return { label: strings.objectivesStatusActive, tone: "live", priority: 4 };
-  }
-  if (objective.done) {
-    return { label: strings.objectivesStatusDone, tone: "good", priority: 6 };
-  }
-  return { label: strings.objectivesStatusDraft, tone: "idle", priority: 5 };
-}
-
-async function runCompanionObjectivePost(
-  objectiveId: string,
-  locale: CompanionChatLocale,
-  path: string,
-  body: Record<string, unknown>,
-): Promise<void> {
-  const api = objectivesApi();
-  if (!api) throw new Error("objectives_unavailable");
-  const result = await post<{ objective?: Objective }>(api, path, { objectiveId, language: locale, ...body });
-  if (result?.objective) applyObjectiveResponse(result.objective);
-}
-
-function useFinishedObjectives(commodoreId: string, store: ServerStore) {
-  const readFinished = useCallback(() => {
-    const list = finishedObjectives(commodoreId, store);
-    return list.length > 0 ? list : EMPTY_OBJECTIVES;
-  }, [commodoreId, store]);
-  return useSyncExternalStore(subscribeObjectiveOrFinished, readFinished, readFinished);
-}
-
-function CompanionObjectivesListBody({
-  store,
-  commodoreId,
-  locale,
-  showNewHeader = false,
-  newOpenExternal,
-  onNewOpenChange,
-  onSelectObjective,
-}: {
-  readonly store: ServerStore;
-  readonly commodoreId: string;
-  readonly locale: CompanionChatLocale;
-  readonly showNewHeader?: boolean;
-  readonly newOpenExternal?: boolean;
-  readonly onNewOpenChange?: (open: boolean) => void;
-  readonly onSelectObjective: (objectiveId: string) => void;
-}) {
-  const strings = companionStrings(locale);
-  const board = useObjectiveBoard(commodoreId);
-  const finished = useFinishedObjectives(commodoreId, store);
-  const [localNewOpen, setLocalNewOpen] = useState(false);
-  const newOpen = newOpenExternal !== undefined ? newOpenExternal : localNewOpen;
-  const setNewOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
-    const resolved = typeof next === "function" ? next(newOpen) : next;
-    if (onNewOpenChange) onNewOpenChange(resolved);
-    else setLocalNewOpen(resolved);
-  }, [newOpen, onNewOpenChange]);
-  const [newTitle, setNewTitle] = useState("");
-  const [newBrief, setNewBrief] = useState("");
-  const [newTheaterId, setNewTheaterId] = useState<string>("");
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [showAllDone, setShowAllDone] = useState(false);
-  const [listFilter, setListFilter] = useState<"active" | "archived">("active");
-  const [archivedEntries, setArchivedEntries] = useState<readonly ObjectiveDescription[] | null>(null);
-  const [archivedLoading, setArchivedLoading] = useState(false);
-  const [restoringId, setRestoringId] = useState<string | null>(null);
-  const [restoreError, setRestoreError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setSearchQuery("");
-    setShowAllDone(false);
-    setListFilter("active");
-    setArchivedEntries(null);
-    setRestoreError(null);
-  }, [commodoreId]);
-
-  useEffect(() => {
-    if (listFilter !== "archived") return undefined;
-    const controller = new AbortController();
-    setArchivedLoading(true);
-    setRestoreError(null);
-    void fetchObjectiveArchive(undefined, controller.signal, store)
-      .then((snapshot) => {
-        if (controller.signal.aborted) return;
-        const owned = snapshot.entries.filter(
-          (entry) => entry && entry.objectiveRecord && entry.objectiveRecord.commodoreId === commodoreId && !entry.objectiveRecord.parentObjectiveId,
-        );
-        setArchivedEntries(owned);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setArchivedEntries([]);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setArchivedLoading(false);
-      });
-    return () => controller.abort();
-  }, [listFilter, store, commodoreId]);
-
-  const handleRestoreArchived = useCallback(async (objectiveId: string) => {
-    if (restoringId !== null) return;
-    setRestoringId(objectiveId);
-    setRestoreError(null);
-    try {
-      await restoreObjectiveCluster(objectiveId, undefined, store);
-      await loadObjective(objectiveId).catch(() => undefined);
-      void fetchObjectiveRecords(null, undefined, store)
-        .then((records) => hydrateServerObjectiveRecords(store, records))
-        .catch(() => undefined);
-      setArchivedEntries((prev) => (prev ? prev.filter((e) => e.objectiveRecord.id !== objectiveId) : prev));
-    } catch {
-      setRestoreError(strings.objectivesActionFailed);
-    } finally {
-      setRestoringId(null);
-    }
-  }, [restoringId, store, strings.objectivesActionFailed]);
-
-  const availableTheaters = useMemo(() => {
-    const owner = readCommodoreList(store).find((row) => row.commodoreId === commodoreId);
-    const list = (owner?.theaters ?? []).filter((th) => th.status === "available");
-    if (list.length > 0) return list;
-    const viewTheaterIds = readCommodore(commodoreId, store).view?.theaterIds ?? [];
-    return viewTheaterIds.map((id) => ({ theaterId: id, label: id, status: "available" as const }));
-  }, [store, commodoreId, board.objectives]);
-
-  useEffect(() => {
-    loadFinishedObjectives(commodoreId);
-  }, [commodoreId]);
-
-  useEffect(() => {
-    if (availableTheaters.length > 0 && !availableTheaters.some((th) => th.theaterId === newTheaterId)) {
-      setNewTheaterId(availableTheaters[0]!.theaterId);
-    }
-  }, [availableTheaters, newTheaterId]);
-
-  const handleCreateObjective = useCallback(async () => {
-    const title = newTitle.trim();
-    const theaterId = newTheaterId || availableTheaters[0]?.theaterId || "";
-    if (!title || !theaterId || creating) return;
-    setCreating(true);
-    setCreateError(null);
-    try {
-      const response = await store.request("/api/v1/objectives/records", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          commodoreId,
-          theaterId,
-          title,
-          session: { harness: "claude-code" },
-          dormantBorn: true,
-          objectiveLanguage: locale,
-        }),
-      });
-      if (!response.ok) throw new Error(`http_${response.status}`);
-      const payload = (await response.json()) as { readonly objectiveRecord?: { readonly id?: string } } | null;
-      const createdId = payload?.objectiveRecord?.id;
-      if (typeof createdId !== "string" || createdId.trim().length === 0) {
-        throw new Error("missing_objective_id");
-      }
-      const brief = newBrief.trim();
-      if (brief.length > 0) {
-        await runCompanionObjectivePost(createdId, locale, "/objective/patch", {
-          patch: { note: brief },
-        }).catch(() => undefined);
-      }
-      await loadObjective(createdId).catch(() => undefined);
-      void fetchObjectiveRecords(null, undefined, store)
-        .then((records) => hydrateServerObjectiveRecords(store, records))
-        .catch(() => undefined);
-      setNewTitle("");
-      setNewBrief("");
-      setNewOpen(false);
-      onSelectObjective(createdId);
-    } catch {
-      setCreateError(strings.objectivesActionFailed);
-    } finally {
-      setCreating(false);
-    }
-  }, [newTitle, newBrief, newTheaterId, availableTheaters, creating, store, commodoreId, locale, onSelectObjective, setNewOpen, strings.objectivesActionFailed]);
-
-  const normalizedSearch = searchQuery.trim().toLowerCase();
-  const sortedObjectives = useMemo(() => {
-    const seen = new Set<string>();
-    const active: Objective[] = [];
-    const done: Objective[] = [];
-    for (const obj of [...board.objectives, ...finished]) {
-      if (!obj || obj.removed || obj.archived || seen.has(obj.id)) continue;
-      seen.add(obj.id);
-      if (normalizedSearch) {
-        const hay = `${obj.title} ${obj.note ?? ""}`.toLowerCase();
-        if (!hay.includes(normalizedSearch)) continue;
-      }
-      if (obj.done) done.push(obj);
-      else active.push(obj);
-    }
-    active.sort((a, b) => {
-      const pa = objectiveBadgeMeta(a, strings).priority;
-      const pb = objectiveBadgeMeta(b, strings).priority;
-      return pa - pb || (b.boardUpdatedAt ?? b.createdAt) - (a.boardUpdatedAt ?? a.createdAt);
-    });
-    done.sort((a, b) => (b.done?.at ?? b.createdAt) - (a.done?.at ?? a.createdAt));
-    return { active, done };
-  }, [board.objectives, finished, normalizedSearch, strings]);
-  const visibleDone = showAllDone || normalizedSearch.length > 0 ? sortedObjectives.done : sortedObjectives.done.slice(0, 5);
-  const hiddenDoneCount = Math.max(0, sortedObjectives.done.length - visibleDone.length);
-  const visibleArchived = useMemo(() => {
-    const byId = new Map<string, { readonly id: string; readonly title: string; readonly done: boolean; readonly archived: true }>();
-    for (const entry of archivedEntries ?? []) {
-      const rec = entry.objectiveRecord;
-      if (!rec || rec.commodoreId !== commodoreId) continue;
-      byId.set(rec.id, { id: rec.id, title: rec.title, done: false, archived: true });
-    }
-    for (const obj of finished) {
-      if (!obj || obj.removed || !obj.archived) continue;
-      byId.set(obj.id, { id: obj.id, title: obj.title, done: Boolean(obj.done), archived: true });
-    }
-    const list = [...byId.values()];
-    if (!normalizedSearch) return list;
-    return list.filter((item) => item.title.toLowerCase().includes(normalizedSearch));
-  }, [archivedEntries, finished, commodoreId, normalizedSearch]);
-
-  return (
-    <div className={showNewHeader ? "companion-rail-goals-list" : "companion-objective-detail-scroll"}>
-      <div className="companion-objective-search-wrap companion-rail-goals-toolbar">
-        <input
-          type="search"
-          className="companion-inline-input"
-          data-companion-objective-search="true"
-          value={searchQuery}
-          placeholder={strings.objectivesSearchPlaceholder}
-          aria-label={strings.objectivesSearchPlaceholder}
-          onChange={(event) => setSearchQuery(event.target.value)}
-        />
-        {showNewHeader ? (
-          <button
-            type="button"
-            className="companion-objective-nav-btn"
-            data-companion-objective-new-toggle="true"
-            aria-expanded={newOpen}
-            onClick={() => {
-              setCreateError(null);
-              setNewOpen((prev) => !prev);
-            }}
-          >
-            {strings.objectivesNewAction}
-          </button>
-        ) : null}
-      </div>
-      <div className="companion-objective-archive-filters" role="group" data-companion-objective-filters="true">
-        <button
-          type="button"
-          className={`companion-switcher-filter-chip${listFilter === "active" ? " is-active" : ""}`}
-          data-companion-objective-filter="active"
-          aria-pressed={listFilter === "active"}
-          onClick={() => setListFilter("active")}
-        >
-          {strings.objectivesFilterActive}
-        </button>
-        <button
-          type="button"
-          className={`companion-switcher-filter-chip${listFilter === "archived" ? " is-active" : ""}`}
-          data-companion-objective-filter="archived"
-          aria-pressed={listFilter === "archived"}
-          onClick={() => setListFilter("archived")}
-        >
-          {strings.objectivesFilterArchived}
-        </button>
-      </div>
-      {newOpen ? (
-        <form
-          className="companion-objective-new-form"
-          data-companion-objective-new-form="true"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void handleCreateObjective();
-          }}
-        >
-          <h3 className="companion-objective-section-title">{strings.objectivesNewHeading}</h3>
-          {createError ? <p className="companion-objective-error" role="alert">{createError}</p> : null}
-          {availableTheaters.length === 0 ? (
-            <p className="companion-objective-note">{strings.objectivesNewNoTheater}</p>
-          ) : (
-            <>
-              {availableTheaters.length > 1 ? (
-                <div
-                  className="companion-objective-btn-row"
-                  role="radiogroup"
-                  aria-label={strings.objectivesNewTheaterLabel}
-                  data-companion-objective-new-theaters="true"
-                >
-                  {availableTheaters.map((th) => {
-                    const selected = th.theaterId === newTheaterId;
-                    return (
-                      <button
-                        key={th.theaterId}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        className={`companion-objective-btn${selected ? " is-primary" : ""}`}
-                        data-companion-objective-new-theater={th.theaterId}
-                        disabled={creating}
-                        onClick={() => setNewTheaterId(th.theaterId)}
-                      >
-                        {th.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="companion-objective-note">
-                  {strings.objectivesNewTheaterLabel}: {availableTheaters[0]!.label}
-                </p>
-              )}
-              <input
-                type="text"
-                className="companion-inline-input"
-                data-companion-objective-new-title="true"
-                value={newTitle}
-                placeholder={strings.objectivesNewTitlePlaceholder}
-                disabled={creating}
-                onChange={(event) => setNewTitle(event.target.value)}
-              />
-              <input
-                type="text"
-                className="companion-inline-input"
-                data-companion-objective-new-brief="true"
-                value={newBrief}
-                placeholder={strings.objectivesNewBriefPlaceholder}
-                disabled={creating}
-                onChange={(event) => setNewBrief(event.target.value)}
-              />
-              <div className="companion-objective-btn-row">
-                <button
-                  type="submit"
-                  className="companion-objective-btn is-primary"
-                  data-companion-objective-new-submit="true"
-                  disabled={creating || newTitle.trim().length === 0}
-                >
-                  {strings.objectivesNewSubmit}
-                </button>
-                <button
-                  type="button"
-                  className="companion-objective-btn"
-                  disabled={creating}
-                  onClick={() => setNewOpen(false)}
-                >
-                  {strings.objectivesCancel}
-                </button>
-              </div>
-            </>
-          )}
-        </form>
-      ) : null}
-      {listFilter === "archived" ? (
-        <div className="companion-objective-items" data-companion-archived-objectives="true">
-          {restoreError ? <p className="companion-objective-error" role="alert">{restoreError}</p> : null}
-          {archivedLoading && visibleArchived.length === 0 ? (
-            <p className="companion-objective-empty">{strings.objectivesArchivedLoading}</p>
-          ) : visibleArchived.length === 0 ? (
-            <p className="companion-objective-empty">{strings.objectivesArchivedEmpty}</p>
-          ) : visibleArchived.map((item) => {
-            const isRestoring = restoringId === item.id;
-            return (
-              <div
-                key={item.id}
-                className="companion-objective-archived-row"
-                data-companion-archived-item={item.id}
-              >
-                <div className="companion-objective-archived-copy">
-                  {(() => {
-                    const tone = objectiveChipTone(item, item.done ? "done" : "idle");
-                    return <CompactObjectiveStatusChip tone={tone} label={getT(locale)(COMPACT_STATUS_CHIP_KEY[tone])} />;
-                  })()}
-                  <span className="companion-objective-item-title">{item.title}</span>
-                </div>
-                <button
-                  type="button"
-                  className="companion-objective-btn is-primary"
-                  data-companion-objective-restore={item.id}
-                  disabled={restoringId !== null}
-                  onClick={() => void handleRestoreArchived(item.id)}
-                >
-                  {isRestoring ? "…" : strings.objectivesRestoreAction}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      ) : sortedObjectives.active.length === 0 && sortedObjectives.done.length === 0 ? (
-        <p className="companion-objective-empty">
-          {normalizedSearch ? strings.objectivesSearchEmpty : strings.objectivesEmpty}
-        </p>
-      ) : (
-        <>
-          {sortedObjectives.active.length > 0 ? (
-            <div className="companion-objective-items">
-              {sortedObjectives.active.map((obj) => {
-                const badge = objectiveBadgeMeta(obj, strings);
-                const missions = Array.isArray(obj.missions) ? obj.missions : [];
-                const missionsDone = missions.filter((m) => m.done).length;
-                const criteria = Array.isArray(obj.criteria) ? obj.criteria : [];
-                const criteriaMet = criteria.filter((c) => Boolean(c.met)).length;
-                const resultsCount = Array.isArray(obj.results) ? obj.results.length : 0;
-                const parts: string[] = [];
-                if (missions.length > 0) parts.push(strings.objectivesMissionSummary(missionsDone, missions.length));
-                if (criteria.length > 0) parts.push(strings.objectivesCriteriaSummary(criteriaMet, criteria.length));
-                if (resultsCount > 0) parts.push(strings.objectivesResultSummary(resultsCount));
-                return (
-                  <button
-                    key={obj.id}
-                    type="button"
-                    className="companion-objective-item"
-                    data-companion-objective-item={obj.id}
-                    onClick={() => onSelectObjective(obj.id)}
-                  >
-                    <div className="companion-objective-item-top">
-                      <span className="companion-objective-item-title">{obj.title}</span>
-                      <span className="companion-objective-badge" data-tone={badge.tone}>{badge.label}</span>
-                    </div>
-                    {parts.length > 0 ? (
-                      <span className="companion-objective-item-meta">{parts.join(" · ")}</span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-          {visibleDone.length > 0 ? (
-            <div className="companion-objective-done-group">
-              <p className="companion-objective-group-label">{strings.objectivesCompletedHeading}</p>
-              <div className="companion-objective-items">
-                {visibleDone.map((obj) => (
-                  <button
-                    key={obj.id}
-                    type="button"
-                    className="companion-objective-item is-done"
-                    data-companion-objective-item={obj.id}
-                    onClick={() => onSelectObjective(obj.id)}
-                  >
-                    <div className="companion-objective-item-top">
-                      <span className="companion-objective-item-title">{obj.title}</span>
-                      <span className="companion-objective-badge" data-tone="good">{strings.objectivesStatusDone}</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-              {hiddenDoneCount > 0 ? (
-                <button
-                  type="button"
-                  className="companion-objective-btn companion-objective-show-more"
-                  data-companion-objective-show-more="true"
-                  onClick={() => setShowAllDone(true)}
-                >
-                  {strings.objectivesShowMoreDone(hiddenDoneCount)}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-        </>
-      )}
-    </div>
-  );
-}
-
-function CompanionContextRailGoalsList({ commodoreId, onSelect }: CommodoreTasksListProps) {
-  const activeServer = useActiveServerStore();
-  const locale: CompanionChatLocale = useConsoleLocale() === "ko" ? "ko" : "en";
-  if (!activeServer) return null;
-  return (
-    <CompanionObjectivesListBody
-      store={activeServer}
-      commodoreId={commodoreId}
-      locale={locale}
-      showNewHeader
-      onSelectObjective={(objectiveId) => {
-        onSelect?.({ objectiveId, open: undefined, hasRecord: true });
-      }}
-    />
-  );
-}
-
-function CompanionObjectiveDrawer({
-  store,
-  commodoreId,
-  selectedObjectiveId,
-  locale,
-  onSelectObjective,
-  onOpenInMainWindow,
-  onClose,
-}: {
-  readonly store: ServerStore;
-  readonly commodoreId: string;
-  readonly selectedObjectiveId: string | null;
-  readonly locale: CompanionChatLocale;
-  readonly onSelectObjective: (objectiveId: string | null) => void;
-  readonly onOpenInMainWindow: ((objectiveId: string) => void) | null;
-  readonly onClose: () => void;
-}) {
-  const strings = companionStrings(locale);
-  const [newOpen, setNewOpen] = useState(false);
-
-  return (
-    <aside
-      id="companion-objective-drawer"
-      tabIndex={-1}
-      className="companion-objective-drawer"
-      aria-label={strings.objectivesDrawerLabel}
-      data-companion-objective-drawer="true"
-    >
-      {selectedObjectiveId ? (
-        <CommandBoardCardSheet
-          key={`${store.id}:${selectedObjectiveId}`}
-          objectiveId={selectedObjectiveId}
-          language={locale}
-          resolveTimeline
-          hideWorldShortcut
-          backLabel={strings.objectiveDetailBackToChatLabel}
-          onClose={onClose}
-          onOpenCommodore={onClose}
-          onOpenObjective={onOpenInMainWindow ? () => onOpenInMainWindow(selectedObjectiveId) : null}
-          onSelectObjective={(targetId) => {
-            onSelectObjective(targetId);
-            return true;
-          }}
-          headerAction={(
-            <button
-              type="button"
-              className="command-board-icon-btn"
-              data-companion-objective-close="true"
-              aria-label={strings.objectivesCloseLabel}
-              title={strings.objectivesCloseLabel}
-              onClick={onClose}
-            >
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-                <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" />
-              </svg>
-            </button>
-          )}
-        />
-      ) : (
-        <div className="companion-objective-drawer-body">
-          <div className="companion-objective-subhead">
-            <h2 className="companion-objective-drawer-heading">{strings.objectivesDrawerLabel}</h2>
-            <div className="companion-objective-subhead-actions">
-              <button
-                type="button"
-                className="companion-objective-nav-btn"
-                data-companion-objective-new-toggle="true"
-                aria-expanded={newOpen}
-                onClick={() => setNewOpen((prev) => !prev)}
-              >
-                {strings.objectivesNewAction}
-              </button>
-              <button
-                type="button"
-                className="companion-chat-head-btn is-close"
-                aria-label={strings.objectivesCloseLabel}
-                title={strings.objectivesCloseLabel}
-                onClick={onClose}
-              >
-                ×
-              </button>
-            </div>
-          </div>
-          <CompanionObjectivesListBody
-            store={store}
-            commodoreId={commodoreId}
-            locale={locale}
-            newOpenExternal={newOpen}
-            onNewOpenChange={setNewOpen}
-            onSelectObjective={(objectiveId) => onSelectObjective(objectiveId)}
-          />
-        </div>
-      )}
-    </aside>
-  );
-}
-
-function CompanionCommodoreConversation({
-  store,
-  connectionMetaById,
-  approvalStore,
-  rosterStore,
-  commodoreId,
-  displayLabel,
-  openAsk,
-  askId,
-  openMode,
-  returnToAdmiral,
-  chatOpen,
-  selectionNonce,
-  locale,
-  platform,
-  searchOpen,
-  onCloseSearch,
-  connection: _connection,
-  serverStatus,
-  objectiveDrawerOpen,
-  selectedObjectiveId,
-  containerRef,
-  onSelectObjective,
-  onOpenObjective,
-  onCloseObjectiveDrawer,
-  onOpenMainWindow,
-  onSelectCommodore,
-}: {
-  readonly store: ServerStore;
-  readonly connectionMetaById: Readonly<Record<string, CompanionConnectionMeta>>;
-  readonly approvalStore: CompanionApprovalStore;
-  readonly rosterStore: CompanionMultiServerRosterStore;
-  readonly commodoreId: string;
-  readonly displayLabel: string | null;
-  readonly openAsk: boolean;
-  readonly askId: string | null;
-  readonly openMode: CompanionChatOpenMode;
-  readonly returnToAdmiral: boolean;
-  readonly chatOpen: boolean;
-  readonly selectionNonce: number;
-  readonly locale: CompanionChatLocale;
-  readonly platform: CompanionChatPlatform;
-  readonly searchOpen: boolean;
-  readonly onCloseSearch: () => void;
-  readonly connection: "connecting" | "live" | "offline";
-  readonly serverStatus: string;
-  readonly objectiveDrawerOpen: boolean;
-  readonly selectedObjectiveId: string | null;
-  readonly containerRef: { readonly current: HTMLElement | null };
-  readonly onSelectObjective: (objectiveId: string | null) => void;
-  readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
-  readonly onCloseObjectiveDrawer: () => void;
-  readonly onOpenMainWindow?: OpenMainWindow | null;
-  readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
-}) {
-  useSwitcherRosterRevision(approvalStore, rosterStore);
-  const header = useCommodoreAvatarHeaderConfig(commodoreId, locale, displayLabel);
-  const { view } = useCommodore(commodoreId);
-  const objectiveBoard = useObjectiveBoard(commodoreId);
-  // While another connection is active only the switcher receives this server's updates.
-  const [refreshingBoard, setRefreshingBoard] = useState(() => objectiveBoard.loaded);
-  useEffect(() => {
-    if (!refreshingBoard) return;
-    const api = objectivesApi();
-    if (!api) return;
-    let cancelled = false;
-    void loadBoard(api, commodoreId, true, store).finally(() => {
-      if (!cancelled) setRefreshingBoard(false);
-    });
-    return () => { cancelled = true; };
-  }, [commodoreId, store, refreshingBoard]);
-  const hasView = view !== null;
-  const firstAsk = view?.state.asks?.find(ask => ask && !ask.settled);
-  const [fallback, setFallback] = useState<{ askId: string; nonce: number } | null>(null);
-  useEffect(() => {
-    if (openAsk && !askId && firstAsk && fallback?.nonce !== selectionNonce) {
-      setFallback({ askId: firstAsk.id, nonce: selectionNonce });
-    }
-  }, [openAsk, askId, firstAsk, fallback, selectionNonce]);
-  const requestedAsk = askId ? { askId, nonce: selectionNonce } : fallback?.nonce === selectionNonce ? fallback : null;
-  const objectiveIds = useMemo(
-    () => new Set(objectiveBoard.objectives.map((obj) => obj.id)),
-    [objectiveBoard.objectives],
-  );
-  const connectionMeta = resolveConnectionMeta(store, connectionMetaById);
-  // 지휘관 모델 칩의 「라우팅 풀 열기」 — 컴패니언 창에는 모델 페이지가 없으므로 메인 창이 이 서버의 모델 페이지를 연다.
-  useEffect(() => {
-    if (!onOpenMainWindow) return undefined;
-    const onOpenModels = (event: Event) => {
-      const section = (event as CustomEvent<{ readonly section?: unknown } | null>).detail?.section;
-      onOpenMainWindow(null, null, store.id, { surface: "models", ...(section === "pool" || section === "providers" ? { section } : {}) });
-    };
-    window.addEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
-    return () => window.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
-  }, [onOpenMainWindow, store.id]);
-  const [dockHostEl, setDockHostEl] = useState<HTMLDivElement | null>(null);
-  const mapMode = useCommodoreMapMode(commodoreId);
-  const approvalsFocusNonce = openMode === "approvals" ? selectionNonce : 0;
-
-  const handleOpenUICommodore = useCallback((targetCommodoreId: string) => {
-    const listed = readCommodoreList(store).find((row) => row.commodoreId === targetCommodoreId);
-    const label = listed?.alias?.trim() || listed?.label?.trim() || null;
-    onSelectCommodore(targetCommodoreId, label, store.id);
-  }, [onSelectCommodore, store]);
-  const handleOpenUIObjective = useCallback((objectiveId: string) => {
-    onSelectObjective(objectiveId);
-  }, [onSelectObjective]);
-
-  const railScope = useMemo(
-    () => ({
-      kind: "surface" as const,
-      surfaceId: COMMODORE_SURFACE_ID,
-      params: {
-        commodoreId,
-        readOnly: false,
-        hideCommandBoard: true,
-        alwaysRenderTasksList: true,
-        onOpenObjective: (_ownerCid: string, objId: string) => onSelectObjective(objId),
-      },
-    }),
-    [commodoreId, onSelectObjective],
-  );
-
-  useEffect(() => {
-    if (!chatOpen) return;
-    if (serverStatus !== "open" && serverStatus !== "reconnecting") return;
-    void loadCommodore(commodoreId, !hasView);
-    if (transcriptNeeded(commodoreId)) {
-      void loadTranscript(commodoreId);
-    }
-  }, [chatOpen, commodoreId, selectionNonce, serverStatus, hasView, store]);
-
-  // Synchronize conversation surface selection so CommodoreComposer's built-in focus & active checks work identically.
-  useLayoutEffect(() => {
-    if (!chatOpen) return undefined;
-    openConversationSurface("commodore", {
-      commodoreId,
-      readOnly: false,
-      focusComposer: !approvalsFocusNonce && !objectiveDrawerOpen,
-    });
-    if (approvalsFocusNonce || objectiveDrawerOpen) return undefined;
-    const raf = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
-      ? window.requestAnimationFrame(() => {
-        focusComposerElement(commodoreId, containerRef.current);
-      })
-      : null;
-    if (raf === null) {
-      focusComposerElement(commodoreId, containerRef.current);
-    }
-    return () => {
-      if (raf !== null && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
-        window.cancelAnimationFrame(raf);
-      }
-    };
-  }, [chatOpen, commodoreId, selectionNonce, containerRef, approvalsFocusNonce, objectiveDrawerOpen]);
-
-  // When OS focuses the companion chat window, place focus in the composer unless user already focused a control inside
-  // or the objective detail drawer is open above the conversation.
-  useEffect(() => {
-    if (!chatOpen || objectiveDrawerOpen || typeof window === "undefined") return undefined;
-    const onWindowFocus = (): void => {
-      const active = document.activeElement;
-      if (!active || active === document.body || active === document.documentElement) {
-        focusComposerElement(commodoreId, containerRef.current);
-      }
-    };
-    window.addEventListener("focus", onWindowFocus);
-    return () => window.removeEventListener("focus", onWindowFocus);
-  }, [chatOpen, objectiveDrawerOpen, commodoreId, containerRef]);
-
-  return (
-    <div className={`companion-chat-body conversation-column has-avatar-header${objectiveDrawerOpen ? " is-drawer-open" : ""}`}>
-      <div
-        className="conversation-pill-row companion-chat-pill-row"
-        inert={objectiveDrawerOpen || undefined}
-        aria-hidden={objectiveDrawerOpen || undefined}
-        data-avatar-occluded={objectiveDrawerOpen || undefined}
-      >
-        {returnToAdmiral && rosterStore.admirals.get(store) && (
-          <button
-            type="button"
-            className="companion-admiral-return"
-            aria-label={locale === "ko" ? "제독으로 복귀" : "Back to Admiral"}
-            title={locale === "ko" ? "제독으로 복귀" : "Back to Admiral"}
-            onClick={() => rosterStore.admirals.select(store.id, false)}
-          >
-            ← <span>{getAdmiralT(locale)("admiral.name")}</span>
-          </button>
-        )}
-        <CompanionCommodoreSwitcher
-          connectionId={store.id}
-          connectionMeta={connectionMeta}
-          connectionMetaById={connectionMetaById}
-          approvalStore={approvalStore}
-          rosterStore={rosterStore}
-          commodoreId={commodoreId}
-          header={header}
-          view={view}
-          locale={locale}
-          platform={platform}
-          chatOpen={chatOpen}
-          objectiveDrawerOpen={objectiveDrawerOpen}
-          onSelectCommodore={onSelectCommodore}
-          onOpenObjective={onOpenObjective}
-        />
-      </div>
-      <CompanionInlineSearchBar
-        open={searchOpen && !objectiveDrawerOpen}
-        locale={locale}
-        platform={platform}
-        scopeRef={containerRef}
-        onClose={onCloseSearch}
-      />
-      <CompanionApprovalHost
-        store={store}
-        commodoreId={commodoreId}
-        objectiveIds={objectiveIds}
-        approvalStore={approvalStore}
-        locale={locale}
-        focusNonce={approvalsFocusNonce}
-      />
-      <div
-        ref={setDockHostEl}
-        className="companion-conversation-dock-host"
-        inert={objectiveDrawerOpen || undefined}
-        aria-hidden={objectiveDrawerOpen || undefined}
-        data-avatar-occluded={objectiveDrawerOpen || undefined}
-      >
-        <ConversationDockHost.Provider value={dockHostEl}>
-          <ContextRailHost scope={railScope} headerSessionId={commodoreId} hidden={mapMode === "map"}>
-            <div className="conversation-body is-surface">
-              <CommodoreConversationBody
-                commodoreId={commodoreId}
-                readOnly={false}
-                startMap={null}
-                language={locale}
-                onBack={onCloseObjectiveDrawer}
-                displayLabel={displayLabel}
-                autoLoad={false}
-                boardAsk={openAsk ? requestedAsk : null}
-                onOpenObjective={handleOpenUIObjective}
-                onOpenReportObjective={handleOpenUIObjective}
-                onOpenCommodore={handleOpenUICommodore}
-                Conversation={AgentConversation}
-              />
-            </div>
-          </ContextRailHost>
-        </ConversationDockHost.Provider>
-      </div>
-      {objectiveDrawerOpen ? (
-        <CompanionObjectiveDrawer
-          store={store}
-          commodoreId={commodoreId}
-          selectedObjectiveId={selectedObjectiveId}
-          locale={locale}
-          onSelectObjective={onSelectObjective}
-          onOpenInMainWindow={onOpenMainWindow ? (objId) => onOpenMainWindow(commodoreId, objId, store.id) : null}
-          onClose={onCloseObjectiveDrawer}
-        />
-      ) : null}
-    </div>
-  );
-}
-
 function CompanionChatApp({
   uiStore,
   sseHub,
-  approvalStore,
-  rosterStore,
-  platform,
   openExternal,
   onClose,
+  onPlanning,
   onOpenMainWindow,
-  onSelectCommodore,
-  onCycleAttention,
+  onSelectServer,
 }: {
   readonly uiStore: CompanionUiStore;
   readonly sseHub: CompanionSseHub;
-  readonly approvalStore: CompanionApprovalStore;
-  readonly rosterStore: CompanionMultiServerRosterStore;
-  readonly platform: CompanionChatPlatform;
   readonly openExternal: (url: string) => void;
   readonly onClose: () => void;
-  readonly onOpenMainWindow?: OpenMainWindow | null;
-  readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void;
-  readonly onCycleAttention?: (() => void) | null;
+  readonly onPlanning: (planning: boolean) => void;
+  readonly onOpenMainWindow: OpenMainWindow;
+  readonly onSelectServer: ((connectionId: string) => void) | undefined;
 }) {
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
   const displaySettings = useDeviceDisplaySettingsStore();
@@ -3514,15 +536,13 @@ function CompanionChatApp({
     return () => { delete root.dataset.reduceMotion; };
   }, [lightMotion]);
   const consoleLocale = useConsoleLocale();
-  const effectiveLocale: CompanionChatLocale = consoleLocale === "ko" ? "ko" : ui.locale;
-  const runtime = useScreenRuntime();
+  const locale: CompanionChatLocale = consoleLocale === "ko" ? "ko" : ui.locale;
   const activeServer = useActiveServerStore();
-  const [searchOpen, setSearchOpen] = useState(false);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
   const consoleAreaReleaseRef = useRef<(() => void) | null>(null);
   const popupRootReleaseRef = useRef<(() => void) | null>(null);
-  const strings = companionStrings(effectiveLocale, platform);
+  const strings = companionStrings(locale);
 
   const bindShellRef = useCallback((node: HTMLDivElement | null) => {
     shellRef.current = node;
@@ -3545,10 +565,7 @@ function CompanionChatApp({
 
   useEffect(() => {
     sseHub.connect(activeServer);
-    if (activeServer && ui.open) {
-      approvalStore.fetchFor(activeServer);
-    }
-  }, [activeServer, sseHub, approvalStore, ui.open]);
+  }, [activeServer, sseHub]);
 
   // Apply theme & locale synchronously before paint so light/dark switches never flash.
   useLayoutEffect(() => {
@@ -3556,81 +573,28 @@ function CompanionChatApp({
   }, [ui.theme, ui.locale]);
 
   useEffect(() => {
-    if (!ui.open) {
-      setSearchOpen(false);
-    }
-    if (!ui.open || (!ui.admiral && ui.commodoreId === null)) {
-      resetUnifiedViewer();
-      closeConversationSurface();
-      blurFocusedElement(shellRef.current);
-    }
-  }, [ui.open, ui.admiral, ui.commodoreId]);
-
-  const handleClose = useCallback(() => {
+    if (ui.open) return;
+    resetUnifiedViewer();
+    closeConversationSurface();
     blurFocusedElement(shellRef.current);
-    onClose();
-  }, [onClose]);
+  }, [ui.open]);
 
   useEffect(() => {
-    setSearchOpen(false);
-  }, [ui.open, ui.commodoreId, ui.objectiveDrawerOpen, ui.selectedObjectiveId]);
-
-  useEffect(() => {
-    if (!ui.open || typeof window === "undefined") return undefined;
+    if (!ui.open) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (event.code === "KeyN" || event.key.toLowerCase() === "n")) {
-        event.preventDefault();
-        event.stopPropagation();
-        const snap = uiStore.get();
-        const currentConnId = activeServer?.id ?? snap.connectionId;
-        const currentKey = currentConnId ? `${currentConnId}::${snap.admiral ? "admiral" : snap.commodoreId}` : null;
-        const activeServerId = activeServer?.id ?? runtime.servers.activeId.get();
-        const allItems = buildSwitcherItems(runtime.servers.all.get(), activeServerId, snap.connectionMetaById, approvalStore, rosterStore, snap.locale);
-        const attentionItems = allItems.filter((item) => item.needsAttention);
-        if (attentionItems.length > 0) {
-          const currentIndex = currentKey ? attentionItems.findIndex((item) => item.key === currentKey) : -1;
-          const nextItem = currentIndex >= 0
-            ? attentionItems[(currentIndex + 1) % attentionItems.length]!
-            : attentionItems[0]!;
-          if (nextItem.key !== currentKey) {
-            if (nextItem.commodoreId === null) rosterStore.admirals.select(nextItem.connectionId, nextItem.askCount > 0);
-            else onSelectCommodore(nextItem.commodoreId, nextItem.label, nextItem.connectionId);
-            return;
-          }
-        }
-        onCycleAttention?.();
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        event.stopPropagation();
-        const snap = uiStore.get();
-        if (!snap.objectiveDrawerOpen && snap.commodoreId !== null) {
-          setSearchOpen(true);
-        }
-        return;
-      }
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (hasOpenPopupInside(popupRootRef.current)) return;
-      if (shellRef.current?.querySelector('[data-modal-open="true"]')) return;
-      if (shellRef.current?.querySelector(".context-rail-fly")) return;
-      if (uiStore.get().admiral && readAdmiralSnapshot().railDrawerOpen) return;
-      if (searchOpen) {
-        event.preventDefault();
-        setSearchOpen(false);
-        return;
-      }
+      if (shellRef.current?.querySelector('[data-modal-open="true"], .context-rail-fly')) return;
+      if (readAdmiralSnapshot().railDrawerOpen) return;
+      // 입안하던 것을 실수로 닫지 않는다. '대화로'로 돌아온 뒤 닫는다.
+      if (uiStore.planning()) return;
       event.preventDefault();
-      if (uiStore.get().objectiveDrawerOpen) {
-        uiStore.closeObjectiveDrawer();
-        return;
-      }
-      handleClose();
+      blurFocusedElement(shellRef.current);
+      onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [ui.open, uiStore, activeServer, runtime.servers.all, approvalStore, rosterStore, onSelectCommodore, onCycleAttention, handleClose, searchOpen]);
+  }, [ui.open, onClose, uiStore]);
 
   const handleShellClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
@@ -3658,25 +622,9 @@ function CompanionChatApp({
     return true;
   }, [openExternal]);
 
-  const handleOpenObjectiveFromSwitcher = useCallback((targetCommodoreId: string, objectiveId: string, connectionId: string) => {
-    const snap = uiStore.get();
-    if (snap.commodoreId !== targetCommodoreId || (activeServer?.id ?? snap.connectionId) !== connectionId) {
-      onSelectCommodore(targetCommodoreId, null, connectionId);
-    }
-    uiStore.openObjectiveDrawer(objectiveId);
-  }, [uiStore, activeServer, onSelectCommodore]);
+  const forgetNotice = useCallback(() => uiStore.update({ notice: null }), [uiStore]);
 
-  const handleOpenTaskforceFromAdmiral = useCallback((taskforceId: string, connectionId: string) => {
-    uiStore.setTarget({ open: true, commodoreId: null, taskforceId, connectionId });
-  }, [uiStore]);
-
-  const handleSelectObjective = useCallback((objectiveId: string | null) => {
-    uiStore.openObjectiveDrawer(objectiveId);
-  }, [uiStore]);
-
-  const handleCloseObjectiveDrawer = useCallback(() => {
-    uiStore.closeObjectiveDrawer();
-  }, [uiStore]);
+  const isTargetActive = activeServer !== null && (!ui.connectionId || activeServer.id === ui.connectionId);
 
   return (
     <OpenUIHttpsContext.Provider value={handleOpenUIHttps}>
@@ -3688,219 +636,120 @@ function CompanionChatApp({
           aria-label={strings.chatRegionLabel}
           data-companion-chat-root="true"
           data-open={ui.open ? "true" : "false"}
-          data-open-mode={ui.openMode}
-          data-commodore-id={ui.commodoreId ?? ""}
           data-connection-id={activeServer?.id ?? ui.connectionId ?? ""}
           onClick={handleShellClick}
         >
-          <ConversationPresenceSurface.Provider value={ui.open && activeServer && (!ui.connectionId || activeServer.id === ui.connectionId) ? "companion" : null}>
-          {ui.open && ui.taskforceId && activeServer?.id === ui.connectionId ? (
-            <CompanionRoomChat
-              key={activeServer.id + ":" + ui.taskforceId}
-              id={ui.taskforceId}
-              title={ui.displayLabel}
-              language={effectiveLocale}
-              closeLabel={strings.closeLabel}
-              onClose={handleClose}
-              onOpenObjective={(owner, id) => handleOpenObjectiveFromSwitcher(owner, id, activeServer.id)}
-            />
-          ) : activeServer && !ui.taskforceId && (!ui.admiral || !ui.connectionId || activeServer.id === ui.connectionId) ? (
-            <CompanionServerBody
-              store={activeServer}
-              approvalStore={approvalStore}
-              rosterStore={rosterStore}
-              ui={ui}
-              locale={effectiveLocale}
-              platform={platform}
-              searchOpen={searchOpen}
-              onCloseSearch={() => setSearchOpen(false)}
-              containerRef={shellRef}
-              onSelectObjective={handleSelectObjective}
-              onOpenObjective={handleOpenObjectiveFromSwitcher}
-              onOpenTaskforce={handleOpenTaskforceFromAdmiral}
-              onCloseObjectiveDrawer={handleCloseObjectiveDrawer}
-              onOpenMainWindow={onOpenMainWindow}
-              onSelectCommodore={onSelectCommodore}
-            />
-          ) : (
-        <section className="companion-chat-empty" data-companion-chat-state="no-connection">
-          <p className="companion-chat-empty-title">{ui.displayLabel ?? strings.disconnectedTitle}</p>
-          <p className="companion-chat-empty-body">{strings.disconnectedBody}</p>
-        </section>
-      )}
+          <ConversationPresenceSurface.Provider value={ui.open && isTargetActive ? "companion" : null}>
+            {ui.open && (isTargetActive ? (
+              <CompanionServerBody
+                store={activeServer}
+                locale={locale}
+                askNonce={ui.openAsk ? ui.selectionNonce : 0}
+                planNonce={ui.openPlan ? ui.selectionNonce : 0}
+                composerNonce={ui.openComposer ? ui.selectionNonce : 0}
+                leaveStageNonce={ui.leaveStageNonce}
+                notice={ui.notice}
+                onNoticeShown={forgetNotice}
+                events={sseHub}
+                onPlanning={onPlanning}
+                onOpenMainWindow={onOpenMainWindow}
+                onSelectServer={onSelectServer}
+              />
+            ) : (
+              <section className="companion-chat-empty" data-companion-chat-state="no-connection">
+                <p className="companion-chat-empty-title">{strings.disconnectedTitle}</p>
+                <p className="companion-chat-empty-body">{strings.disconnectedBody}</p>
+              </section>
+            ))}
           </ConversationPresenceSurface.Provider>
           <QuotaSignInHost />
-          <UnifiedMediaViewerHost language={effectiveLocale} />
-        <div className="console-area-popup-root" ref={bindPopupRootRef} />
-      </div>
-    </ObjectiveLinkOpenProvider>
+          <CommodoreCreateModal />
+          <UnifiedMediaViewerHost language={locale} />
+          <div className="console-area-popup-root" ref={bindPopupRootRef} />
+        </div>
+      </ObjectiveLinkOpenProvider>
     </OpenUIHttpsContext.Provider>
   );
 }
 
 function CompanionServerBody({
   store,
-  approvalStore,
-  rosterStore,
-  ui,
   locale,
-  platform,
-  searchOpen,
-  onCloseSearch,
-  containerRef,
-  onSelectObjective,
-  onOpenObjective,
-  onOpenTaskforce,
-  onCloseObjectiveDrawer,
+  askNonce,
+  planNonce,
+  composerNonce,
+  leaveStageNonce,
+  notice,
+  onNoticeShown,
+  events,
+  onPlanning,
   onOpenMainWindow,
-  onSelectCommodore,
+  onSelectServer,
 }: {
   readonly store: ServerStore;
-  readonly approvalStore: CompanionApprovalStore;
-  readonly rosterStore: CompanionMultiServerRosterStore;
-  readonly ui: CompanionUiSnapshot;
   readonly locale: CompanionChatLocale;
-  readonly platform: CompanionChatPlatform;
-  readonly searchOpen: boolean;
-  readonly onCloseSearch: () => void;
-  readonly containerRef: { readonly current: HTMLElement | null };
-  readonly onSelectObjective: (objectiveId: string | null) => void;
-  readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
-  readonly onOpenTaskforce: (taskforceId: string, connectionId: string) => void;
-  readonly onCloseObjectiveDrawer: () => void;
-  readonly onOpenMainWindow?: OpenMainWindow | null;
-  readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void;
+  readonly askNonce: number;
+  readonly planNonce: number;
+  readonly composerNonce: number;
+  readonly leaveStageNonce: number;
+  readonly notice: CompanionChatNotice | null;
+  readonly onNoticeShown: () => void;
+  readonly events: CompanionChatEvents;
+  readonly onPlanning: (planning: boolean) => void;
+  readonly onOpenMainWindow: OpenMainWindow;
+  readonly onSelectServer: ((connectionId: string) => void) | undefined;
 }) {
-  const runtime = useScreenRuntime();
   const status = useSlotValue(store.connection.status);
   const strings = companionStrings(locale);
-  // Keep the active commodore conversation mounted across hide/show cycles of the hidden chat window
-  // so repeated open/close does not churn ~450 DOM nodes and React non-delegated listeners (P1).
-  const retainedRef = useRef<{ readonly serverId: string; readonly commodoreId: string; readonly displayLabel: string | null } | null>(null);
-  if (ui.open && ui.commodoreId !== null) {
-    retainedRef.current = { serverId: store.id, commodoreId: ui.commodoreId, displayLabel: ui.displayLabel };
-  } else if (retainedRef.current !== null && retainedRef.current.serverId !== store.id) {
-    retainedRef.current = null;
-  }
-  const effectiveCommodoreId = ui.open && ui.commodoreId !== null
-    ? ui.commodoreId
-    : (retainedRef.current?.commodoreId ?? null);
-  const effectiveDisplayLabel = ui.open && ui.commodoreId !== null
-    ? ui.displayLabel
-    : (retainedRef.current?.displayLabel ?? null);
+  const connectionId = store.id;
 
-  if (ui.admiral) {
-    return (
-      <CompanionAdmiralChat
-        key={store.id}
-        language={locale}
-        askNonce={ui.openAsk ? ui.selectionNonce : 0}
-        onSelect={(id, label) => onSelectCommodore(id, label, store.id)}
-        onOpenObjective={(objectiveId, commodoreId) => {
-          const owner = commodoreId ?? findAnyObjective(objectiveId)?.commodoreId ?? null;
-          if (owner) {
-            onOpenObjective(owner, objectiveId, store.id);
-            return;
-          }
-          const capturedEpoch = readAdmiralSnapshot().connectionEpoch;
-          void loadObjective(objectiveId, store).then((loaded) => {
-            if (runtime.serverAccess?.active() !== store) return;
-            if (readAdmiralSnapshot().connectionEpoch !== capturedEpoch) return;
-            const resolvedOwner = loaded?.commodoreId ?? findAnyObjective(objectiveId)?.commodoreId ?? null;
-            if (resolvedOwner) onOpenObjective(resolvedOwner, objectiveId, store.id);
-          }).catch(() => undefined);
-        }}
-        onOpenTaskforce={(taskforceId) => onOpenTaskforce(taskforceId, store.id)}
-        onOpenPlanning={onOpenMainWindow
-          ? () => onOpenMainWindow(null, null, store.id, { surface: "admiral", planning: offerAdmiralDraft(store.id) })
-          : undefined}
-        switcher={<CompanionCommodoreSwitcher
-          connectionId={store.id}
-          connectionMeta={resolveConnectionMeta(store, ui.connectionMetaById)}
-          connectionMetaById={ui.connectionMetaById}
-          approvalStore={approvalStore}
-          rosterStore={rosterStore}
-          commodoreId={null}
-          view={null}
-          locale={locale}
-          platform={platform}
-          chatOpen={ui.open}
-          onSelectCommodore={onSelectCommodore}
-          onOpenObjective={onOpenObjective}
-        />}
-      />
-    );
-  }
+  // 모델 칩의 「라우팅 풀 열기」: 이 창에는 모델 페이지가 없으므로 메인 창이 이 서버의 모델 페이지를 연다.
+  useEffect(() => {
+    const onOpenModels = (event: Event): void => {
+      const section = (event as CustomEvent<{ readonly section?: unknown } | null>).detail?.section;
+      onOpenMainWindow({
+        connectionId,
+        screen: { surface: "models", ...(section === "pool" || section === "providers" ? { section } : {}) },
+      });
+    };
+    window.addEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
+    return () => window.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
+  }, [onOpenMainWindow, connectionId]);
 
-  if (effectiveCommodoreId === null) {
-    return (
-      <section className="companion-chat-empty" data-companion-chat-state="idle">
-        <p className="companion-chat-empty-title">{strings.waitingTitle}</p>
-        <p className="companion-chat-empty-body">{strings.waitingBody}</p>
-      </section>
-    );
-  }
+  const navigation = useMemo(() => ({
+    onPlanStage: onPlanning,
+    openCommodore: (commodoreId: string, options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined }) => {
+      onOpenMainWindow({
+        connectionId,
+        commodoreId,
+        ...(options?.objectiveId
+          ? { objectiveId: options.objectiveId }
+          : options?.askId ? { askId: options.askId } : {}),
+      });
+    },
+    openObjective: (objectiveId: string, commodoreId?: string | null) => {
+      onOpenMainWindow({ connectionId, objectiveId, ...(commodoreId ? { commodoreId } : {}) });
+    },
+    openTaskforce: (taskforceId: string) => {
+      onOpenMainWindow({ connectionId, screen: { surface: "taskforce", taskforceId } });
+    },
+  }), [onOpenMainWindow, onPlanning, connectionId]);
 
   if (status === "closed" || status === "unauthorized" || status === "incompatible") {
     return (
       <section className="companion-chat-empty" data-companion-chat-state={status}>
-        <p className="companion-chat-empty-title">{ui.displayLabel ?? strings.disconnectedTitle}</p>
-        <p className="companion-chat-status" data-tone="warn">{strings.statusOffline}</p>
+        <p className="companion-chat-empty-title">{strings.disconnectedTitle}</p>
         <p className="companion-chat-empty-body">{strings.disconnectedBody}</p>
-        {status === "closed" || status === "incompatible" ? (
-          <button
-            type="button"
-            className="companion-chat-action-btn"
-            onClick={() => store.reopenByUser()}
-          >
+        {status === "unauthorized" ? null : (
+          <button type="button" className="companion-chat-action-btn" onClick={() => store.reopenByUser()}>
             {strings.reconnectLabel}
           </button>
-        ) : null}
+        )}
       </section>
     );
   }
 
-  if (status === "connecting" && readCommodore(effectiveCommodoreId, store).view === null) {
-    return (
-      <section className="companion-chat-empty" data-companion-chat-state="connecting">
-        <p className="companion-chat-empty-title">{ui.displayLabel ?? strings.connectingTitle}</p>
-        <p className="companion-chat-status">{strings.statusConnecting}</p>
-        <p className="companion-chat-empty-body">{strings.connectingBody}</p>
-      </section>
-    );
-  }
-
-  return (
-    <CompanionCommodoreConversation
-      key={`${store.id}::${effectiveCommodoreId}`}
-      store={store}
-      connectionMetaById={ui.connectionMetaById}
-      approvalStore={approvalStore}
-      rosterStore={rosterStore}
-      commodoreId={effectiveCommodoreId}
-      displayLabel={effectiveDisplayLabel}
-      askId={ui.askId}
-      openAsk={ui.openAsk}
-      openMode={ui.openMode}
-      returnToAdmiral={ui.returnToAdmiral}
-      chatOpen={ui.open}
-      selectionNonce={ui.selectionNonce}
-      locale={locale}
-      platform={platform}
-      searchOpen={searchOpen}
-      onCloseSearch={onCloseSearch}
-      connection={ui.connection}
-      serverStatus={status}
-      objectiveDrawerOpen={ui.objectiveDrawerOpen}
-      selectedObjectiveId={ui.selectedObjectiveId}
-      containerRef={containerRef}
-      onSelectObjective={onSelectObjective}
-      onOpenObjective={onOpenObjective}
-      onCloseObjectiveDrawer={onCloseObjectiveDrawer}
-      onOpenMainWindow={onOpenMainWindow}
-      onSelectCommodore={onSelectCommodore}
-    />
-  );
+  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} composerNonce={composerNonce} leaveStageNonce={leaveStageNonce} notice={notice} onNoticeShown={onNoticeShown} server={store} events={events} onSelectServer={onSelectServer} navigation={navigation} />;
 }
 
 /**
@@ -3929,9 +778,8 @@ function createWriteFreeStorageBackend(source: DeviceStorage | null): DeviceStor
 /**
  * Independent Desktop Companion chat mount (`@fleet-console/screen/companion-chat`).
  *
- * Reuses the existing Commodore conversation path (`commodore-state`, `commodore-list`,
- * `AgentConversation`, `CommodoreComposer`, unified `events()` WebSocket) directly against the
- * home server connection without requiring the main Fleet Console window or settings writes.
+ * Mounts one server's Admiral conversation directly on that connection, without the main Fleet
+ * Console window or settings writes. Commodores, objectives and taskforces open in the main window.
  */
 export function mountCompanionChat(
   root: HTMLElement,
@@ -3950,23 +798,9 @@ export function mountCompanionChat(
 
   const initialTheme: CompanionChatTheme = options.initialTheme === "light" ? "light" : "dark";
   const initialLocale: CompanionChatLocale = normalizeLocale(options.initialLocale);
-  const uiStore = createCompanionUiStore({
-    target: options.initialTarget,
-    theme: initialTheme,
-    locale: initialLocale,
-    ...(options.connectionMetaById ? { connectionMetaById: options.connectionMetaById } : {}),
-  });
-
-  const sseHub = createCompanionSseHub((next) => {
-    uiStore.setConnection(next);
-  });
-  const approvalStore = createCompanionApprovalStore();
-  const rosterStore = createCompanionMultiServerRosterStore((connectionId, openAsk) => {
-    const store = serverRegistry.get(connectionId);
-    if (!store || !rosterStore.admirals.get(store)) return;
-    syncActiveServerForConnection(connectionId);
-    uiStore.setTarget({ open: true, admiral: true, commodoreId: null, connectionId, openAsk });
-    options.onSelectAdmiral?.(connectionId, openAsk);
+  const uiStore = createCompanionUiStore(initialTheme, initialLocale);
+  const sseHub = createCompanionSseHub((connection) => {
+    uiStore.update({ connection });
   });
 
   let installedFor: ServerStore | null = null;
@@ -3986,8 +820,7 @@ export function mountCompanionChat(
   };
 
   const syncActiveServerForConnection = (requestedConnectionId: string | null | undefined): void => {
-    const normalized = normalizeConnectionId(requestedConnectionId);
-    const targetId = (normalized && serverRegistry.get(normalized) ? normalized : null)
+    const targetId = (requestedConnectionId && serverRegistry.get(requestedConnectionId) ? requestedConnectionId : null)
       ?? slots.connections.home?.id
       ?? serverRegistry.activeId.get()
       ?? serverRegistry.all.get()[0]?.id
@@ -4002,10 +835,9 @@ export function mountCompanionChat(
   };
 
   syncActiveServerForConnection(options.initialTarget.connectionId);
+  uiStore.setTarget(options.initialTarget);
 
   const cleanups: Array<() => void> = [];
-  cleanups.push(() => rosterStore.dispose());
-  cleanups.push(() => approvalStore.dispose());
   cleanups.push(() => sseHub.dispose());
   cleanups.push(() => activeServerController.dispose());
   cleanups.push(bindActiveServerController(activeServerController));
@@ -4021,107 +853,6 @@ export function mountCompanionChat(
     }),
   );
 
-  // Hydrate commodore lists and approvals across all allowed servers and maintain lightweight
-  // background SSE streams for inactive Remote/WSL servers (D2 / BUG-2 fix).
-  const watchedStoreCleanups = new Map<string, () => void>();
-  const backgroundSseCleanups = new Map<string, () => void>();
-
-  const attachBackgroundSse = (store: ServerStore): (() => void) => {
-    let stream: ServerEventStream | null = null;
-    let streamOffs: Array<() => void> = [];
-    let closed = false;
-
-    const closeStream = (): void => {
-      for (const off of streamOffs) {
-        try { off(); } catch { /* ignore */ }
-      }
-      streamOffs = [];
-      if (stream) {
-        try { stream.close(); } catch { /* ignore */ }
-        stream = null;
-      }
-    };
-
-    const ensureStream = (): void => {
-      if (closed) return;
-      const status = store.connection.status.get();
-      if (status !== "open" && status !== "reconnecting") {
-        closeStream();
-        return;
-      }
-      if (stream) return;
-      const nextStream = store.connection.events();
-      stream = nextStream;
-
-      const onJson = (channel: string, handler: (payload: unknown) => void): void => {
-        streamOffs.push(
-          nextStream.on(channel, (rawData) => {
-            if (closed || stream !== nextStream) return;
-            try {
-              handler(JSON.parse(rawData));
-            } catch {
-              /* ignore malformed frames */
-            }
-          }),
-        );
-      };
-
-      onJson(ADMIRAL_CHANNEL, payload => rosterStore.admirals.event(store, payload));
-      onJson("settings:experiments", () => { void loadGlobalSettings(undefined, store); });
-      streamOffs.push(nextStream.state.subscribe(() => {
-        if (nextStream.state.get() === "open") void rosterStore.admirals.refresh(store);
-      }));
-      onJson("commodore", (payload) => rosterStore.applyCommodoreEvent(store, payload));
-      onJson("objectives:objective", (payload) => rosterStore.applyObjectiveEvent(store, payload));
-      onJson(APPROVAL_CHANNEL, (payload) => approvalStore.applySnapshotFor(store.id, payload));
-      streamOffs.push(
-        nextStream.on(APPROVAL_NOTICE_CHANNEL, () => {
-          if (!closed && stream === nextStream) approvalStore.fetchFor(store);
-        }),
-      );
-      for (const ev of ["registered", "forgotten", "restored", "updated"] as const) {
-        streamOffs.push(
-          nextStream.on(`theater:${ev}`, () => {
-            if (!closed && stream === nextStream) rosterStore.fetchFor(store);
-          }),
-        );
-      }
-    };
-
-    const offStatus = store.subscribeStatus(() => ensureStream());
-    ensureStream();
-
-    return () => {
-      closed = true;
-      offStatus();
-      closeStream();
-    };
-  };
-
-  let lastActiveServerId: string | null = null;
-  const syncBackgroundSse = (): void => {
-    const stores = serverRegistry.all.get();
-    const activeId = activeServerController.active()?.id ?? serverRegistry.activeId.get();
-    const prevActiveId = lastActiveServerId;
-    lastActiveServerId = activeId;
-    const desiredBgIds = new Set(stores.filter((s) => s.id !== activeId).map((s) => s.id));
-    for (const [id, cleanup] of [...backgroundSseCleanups.entries()]) {
-      if (!desiredBgIds.has(id)) {
-        cleanup();
-        backgroundSseCleanups.delete(id);
-      }
-    }
-    for (const store of stores) {
-      if (store.id === activeId) continue;
-      if (backgroundSseCleanups.has(store.id)) continue;
-      backgroundSseCleanups.set(store.id, attachBackgroundSse(store));
-      if (prevActiveId !== null && prevActiveId === store.id) {
-        rosterStore.fetchFor(store);
-        approvalStore.fetchFor(store);
-      }
-    }
-  };
-
   const hydrateObjectiveRecordsForStore = (store: ServerStore): void => {
     void fetchObjectiveRecords(null, undefined, store)
       .then((records) => {
@@ -4130,74 +861,30 @@ export function mountCompanionChat(
       .catch(() => undefined);
   };
 
-  const syncWatchedServers = (): void => {
-    const stores = serverRegistry.all.get();
-    const present = new Set(stores.map((s) => s.id));
-    for (const [id, off] of [...watchedStoreCleanups.entries()]) {
-      if (!present.has(id)) {
-        off();
-        watchedStoreCleanups.delete(id);
-        rosterStore.clearServer(id);
-        approvalStore.clearServer(id);
-      }
-    }
-    for (const store of stores) {
-      if (watchedStoreCleanups.has(store.id)) continue;
-      const onStatus = (): void => {
-        if (store.connection.status.get() === "open") {
-          void refreshCommodoreList(store).catch(() => undefined);
-          rosterStore.fetchFor(store);
-          approvalStore.fetchFor(store);
-          hydrateObjectiveRecordsForStore(store);
-          void ensureDisplaySettingsLoaded().catch(() => undefined);
-          void loadGlobalSettings(undefined, store).catch(() => undefined);
-        }
-      };
-      const off = store.subscribeStatus(() => onStatus());
-      const offAdmiral = rosterStore.admirals.watch(store, () => installedFor === store);
-      watchedStoreCleanups.set(store.id, () => { off(); offAdmiral(); });
-      onStatus();
-    }
-    syncBackgroundSse();
-  };
-  cleanups.push(() => {
-    for (const cleanup of backgroundSseCleanups.values()) cleanup();
-    backgroundSseCleanups.clear();
-    for (const off of watchedStoreCleanups.values()) off();
-    watchedStoreCleanups.clear();
-  });
-  cleanups.push(serverRegistry.all.subscribe(syncWatchedServers));
-  cleanups.push(serverRegistry.activeId.subscribe(syncBackgroundSse));
-
-  cleanups.push(sseHub.subscribe(ADMIRAL_CHANNEL, payload => {
+  // Only the server whose Admiral is on screen is read. The overlay follows the other servers.
+  let releaseServer: (() => void) | undefined;
+  const watchActiveServer = (): void => {
+    releaseServer?.();
     const store = activeServerController.active();
-    if (store) rosterStore.admirals.event(store, payload);
-  }));
+    if (!store) {
+      releaseServer = undefined;
+      return;
+    }
+    const onStatus = (): void => {
+      if (store.connection.status.get() !== "open") return;
+      hydrateObjectiveRecordsForStore(store);
+      void refreshCommodoreList(store).catch(() => undefined);
+      void ensureDisplaySettingsLoaded().catch(() => undefined);
+      void loadGlobalSettings(undefined, store).catch(() => undefined);
+    };
+    releaseServer = store.subscribeStatus(onStatus);
+    onStatus();
+  };
+  cleanups.push(() => releaseServer?.());
   cleanups.push(sseHub.subscribe("settings:experiments", () => {
     const store = activeServerController.active();
     if (store) void loadGlobalSettings(undefined, store);
   }));
-  // Subscribe to APPROVAL_CHANNEL and APPROVAL_NOTICE_CHANNEL on the active server SSE hub.
-  cleanups.push(
-    sseHub.subscribe(APPROVAL_CHANNEL, (payload) => {
-      const store = activeServerController.active();
-      if (store) approvalStore.applySnapshotFor(store.id, payload);
-    }),
-  );
-  cleanups.push(
-    sseHub.subscribe(APPROVAL_NOTICE_CHANNEL, () => {
-      const store = activeServerController.active();
-      if (store) approvalStore.fetchFor(store);
-    }),
-  );
-  cleanups.push(
-    sseHub.subscribe("commodore", (payload) => {
-      const store = activeServerController.active();
-      if (store && payload && typeof payload === "object" && (payload as { readonly op?: unknown }).op === "removed") {
-        rosterStore.applyCommodoreEvent(store, payload);
-      }
-    }),
-  );
   cleanups.push(
     sseHub.subscribe(MODEL_ROSTER_CHANGED_CHANNEL, () => {
       refreshModelRoster();
@@ -4215,8 +902,6 @@ export function mountCompanionChat(
     sseHub.onReconnect(() => {
       const store = activeServerController.active();
       if (store) {
-        approvalStore.fetchFor(store);
-        if (installedFor !== store) void rosterStore.admirals.refresh(store);
         hydrateObjectiveRecordsForStore(store);
         void loadGlobalSettings(undefined, store).catch(() => undefined);
       }
@@ -4229,10 +914,25 @@ export function mountCompanionChat(
   setDeviceLocale(initialLocale, storage);
   applyCompanionChatTheme(initialTheme, initialLocale);
 
+  // 서버 설정을 읽으면 그 서버 콘솔의 테마가 문서에 적힌다. 이 창은 데스크톱의 테마를 따른다.
+  cleanups.push(subscribeGlobalSettings(() => {
+    const { theme, locale } = uiStore.get();
+    if (document.documentElement.dataset.theme !== theme) applyCompanionChatTheme(theme, locale);
+  }));
+
   const baseCaps = createClientCapabilities(() => undefined, activeServerController);
   const consoleEvents = {
     subscribe: (channel: string, onEvent: (payload: unknown) => void) => sseHub.subscribe(channel, onEvent),
     onReconnect: (listener: () => void) => sseHub.onReconnect(listener),
+  };
+  // 사령관과 목표는 서버마다 읽은 것을 남겨 둔다. 돌아왔을 때도 다시 읽어야 그동안의 질문과 검토가 보인다.
+  // 제독, 승인, 설정은 서버를 바꿀 때마다 처음부터 읽으므로 여기에 넣지 않는다.
+  const retainedEvents = {
+    subscribe: consoleEvents.subscribe,
+    onReconnect: (listener: () => void) => {
+      const offs = [sseHub.onReconnect(listener), sseHub.onReturn(listener)];
+      return () => { for (const off of offs) off(); };
+    },
   };
 
   const companionModels = {
@@ -4242,23 +942,25 @@ export function mountCompanionChat(
     refresh: () => refreshModelRoster(),
   };
 
-  // Only the selected Admiral needs the transcript and reconnect handlers.
+  // The Admiral's transcript and reconnect handlers live only while its chat is open.
   const syncAdmiral = (): void => {
     const ui = uiStore.get();
     const active = activeServerController.active();
-    const store = ui.admiral && active && (!ui.connectionId || ui.connectionId === active.id) ? active : null;
+    const store = ui.open && active && (!ui.connectionId || ui.connectionId === active.id) ? active : null;
     if (store === installedFor) return;
     releaseAdmiral?.();
     releaseAdmiral = undefined;
     installedFor = store;
     if (!store) return;
     const epoch = readAdmiralSnapshot().connectionEpoch;
-    const uninstall = installAdmiralState({
+    releaseAdmiral = installAdmiralState({
       api: {
         ...baseCaps.api,
         async fetch(path, init) {
           if (activeServerController.active() !== store || epoch !== readAdmiralSnapshot().connectionEpoch) throw new Error("admiral_disabled");
           const response = await baseCaps.api.fetch(path, init);
+          // A message that arrived must be reported as sent even after a switch, or its text would be sent again.
+          if (`/api/v1${path}` === ADMIRAL_API_PATHS.message) return response;
           // The relay can deliver headers before the body. Check the epoch after both arrive.
           const body = response.body && await response.arrayBuffer();
           if (epoch !== readAdmiralSnapshot().connectionEpoch) throw new Error("admiral_disabled");
@@ -4268,45 +970,17 @@ export function mountCompanionChat(
       consoleEvents,
       models: companionModels,
     });
-    let previous = readAdmiralSnapshot().state;
-    let previousStyle = readAdmiralSnapshot().style;
-    const unsubscribe = subscribeAdmiral(() => {
-      if (activeServerController.active() !== store) return;
-      const snap = readAdmiralSnapshot();
-      if (snap.state && snap.state !== previous) {
-        previous = snap.state;
-        rosterStore.admirals.update(store, snap.state);
-      }
-      if ((snap.styleLoaded || snap.state?.style !== undefined) && snap.style !== previousStyle) {
-        previousStyle = snap.style;
-        rosterStore.admirals.updateStyle(store, snap.style);
-      }
-    });
-    releaseAdmiral = () => { unsubscribe(); uninstall(); };
   };
   cleanups.push(() => releaseAdmiral?.());
   cleanups.push(uiStore.subscribe(syncAdmiral));
   cleanups.push(serverRegistry.activeId.subscribe(syncAdmiral));
   syncAdmiral();
 
-  const handleSelectCommodore = (
-    commodoreId: string,
-    displayLabel: string | null,
-    connectionId?: string | null,
-  ): void => {
-    const resolvedConnId = normalizeConnectionId(connectionId)
-      ?? activeServerController.active()?.id
-      ?? uiStore.get().connectionId
-      ?? slots.connections.home?.id
-      ?? null;
-    syncActiveServerForConnection(resolvedConnId);
-    uiStore.setTarget({
-      open: true,
-      commodoreId,
-      connectionId: resolvedConnId,
-      displayLabel,
-    });
-    options.onSelectCommodore?.(commodoreId, displayLabel, resolvedConnId);
+  const openInMainWindow = (target: Omit<CompanionMainWindowTarget, "connectionId">): boolean => {
+    const connectionId = activeServerController.active()?.id;
+    if (!connectionId) return false;
+    options.onOpenMainWindow({ connectionId, ...target });
+    return true;
   };
 
   const commodoreDeps: CommodoreClientDeps = {
@@ -4316,14 +990,14 @@ export function mountCompanionChat(
       DecisionCard: CompanionDecisionCard,
     },
     rail: baseCaps.rail,
-    consoleEvents,
+    consoleEvents: retainedEvents,
     consoleState: {
       ...baseCaps.consoleState,
       getTheaters: () => readCommodoreList().flatMap((owner) =>
         owner.theaters
           .filter((theater) => theater.status === "available")
           .map((theater) => ({ id: theater.theaterId, label: theater.label }))),
-      getViewedCommodoreId: () => uiStore.get().commodoreId,
+      getViewedCommodoreId: () => null,
       getConnection: () => uiStore.get().connection,
       subscribe: (listener) => uiStore.subscribe(listener),
     },
@@ -4340,16 +1014,9 @@ export function mountCompanionChat(
       isActive: () => true,
       subscribe: subscribeConversationSurface,
       open: (surfaceId, params) => {
+        // 사령관 대화는 콘솔 본 창에서 연다.
         if (surfaceId === COMMODORE_SURFACE_ID) {
-          const targetId = typeof params?.commodoreId === "string" && params.commodoreId.trim().length > 0
-            ? params.commodoreId.trim()
-            : null;
-          if (targetId) {
-            const activeConnId = activeServerController.active()?.id ?? uiStore.get().connectionId;
-            const listed = readCommodoreList().find((row) => row.commodoreId === targetId);
-            const label = listed?.alias?.trim() || listed?.label?.trim() || null;
-            handleSelectCommodore(targetId, label, activeConnId);
-          }
+          return typeof params?.commodoreId === "string" && openInMainWindow({ commodoreId: params.commodoreId });
         }
         return openConversationSurface(surfaceId, params);
       },
@@ -4362,7 +1029,6 @@ export function mountCompanionChat(
     },
     objectiveRecords: baseCaps.objectiveRecords,
     navigate: baseCaps.navigate,
-    tasksList: { List: CompanionContextRailGoalsList },
   };
 
   const hostSnapshots = new Map<
@@ -4400,30 +1066,29 @@ export function mountCompanionChat(
         offList();
       };
     },
-    ids: () => {
-      const current = uiStore.get().commodoreId;
-      const listed = readCommodoreList().map((row) => row.commodoreId);
-      return current && !listed.includes(current) ? [current, ...listed] : listed;
-    },
+    ids: () => readCommodoreList().map((row) => row.commodoreId),
     waitForListRefresh: () => waitForInflightCommodoreListRefresh(),
     revision: commodoreRevision,
     load: (commodoreId) => loadCommodore(commodoreId),
-    // Fix 5: Switch commodore inside companion chat instead of forcing the main Console window open.
-    open(commodoreId) {
-      const activeConnId = activeServerController.active()?.id ?? uiStore.get().connectionId;
-      const listed = readCommodoreList().find((row) => row.commodoreId === commodoreId);
-      const label = listed?.alias?.trim() || listed?.label?.trim() || null;
-      handleSelectCommodore(commodoreId, label, activeConnId);
-      return true;
-    },
+    open: (commodoreId) => openInMainWindow({ commodoreId }),
     language: () => uiStore.get().locale,
     conversationActive: () => uiStore.get().open,
     subscribeConversation: (listener) => uiStore.subscribe(listener),
   };
 
   const objectivesDeps: ObjectivesClientDeps = {
-    api: baseCaps.api,
-    consoleEvents,
+    api: {
+      ...baseCaps.api,
+      // 답의 결과로 온 목표는 그때 보고 있는 서버의 목록에 들어간다. 서버를 바꾼 뒤 온 것은 버리고, 돌아오면 새로 읽는다.
+      async fetch(path, init) {
+        const server = activeServerController.active();
+        const response = await baseCaps.api.fetch(path, init);
+        const body = response.body && await response.arrayBuffer();
+        if (activeServerController.active() !== server) throw new ConnectionSwitchedError(server?.id ?? "");
+        return new Response(body, response);
+      },
+    },
+    consoleEvents: retainedEvents,
     consoleState: commodoreDeps.consoleState,
     objectiveRecords: baseCaps.objectiveRecords,
     preferences: baseCaps.preferences,
@@ -4438,31 +1103,15 @@ export function mountCompanionChat(
     notifications: baseCaps.notifications,
   };
 
-  const openObjectiveInDrawer = (objectiveId?: string | null, ownerId?: string): void => {
-    const normalizedId = typeof objectiveId === "string" && objectiveId.trim().length > 0 ? objectiveId.trim() : null;
-    if (normalizedId) {
-      const existing = findAnyObjective(normalizedId);
-      const owner = existing?.commodoreId ?? ownerId;
-      if (owner && owner !== uiStore.get().commodoreId) {
-        handleSelectCommodore(owner, null, activeServerController.active()?.id ?? uiStore.get().connectionId);
-      }
-      uiStore.openObjectiveDrawer(normalizedId);
-      if (!existing) {
-        void loadObjective(normalizedId).catch(() => undefined);
-      }
-      return;
-    }
-    uiStore.openObjectiveDrawer(null);
-  };
   const companionBoard: CommodoreBoardClient = {
     ...objectivesCommodoreBoard,
-    openObjective: (objectiveId) => openObjectiveInDrawer(objectiveId),
-    openObjectiveFromCluster: (_theaterId, objectiveId) => openObjectiveInDrawer(objectiveId),
-    revealObjective: ({ objectiveId }) => openObjectiveInDrawer(objectiveId),
+    openObjective: (objectiveId) => { openInMainWindow({ objectiveId }); },
+    openObjectiveFromCluster: (_theaterId, objectiveId) => { openInMainWindow({ objectiveId }); },
+    revealObjective: ({ objectiveId }) => { openInMainWindow({ objectiveId }); },
   };
 
   cleanups.push(() => hostSnapshots.clear());
-  cleanups.push(installCommodoreList(consoleEvents));
+  cleanups.push(installCommodoreList(retainedEvents));
   cleanups.push(installCommodoreState(commodoreDeps));
   cleanups.push(installTaskforces(commodoreDeps));
   cleanups.push(connectCommodoreConversation(commodoreDeps.conversation));
@@ -4480,17 +1129,33 @@ export function mountCompanionChat(
       publishConversationClusters(objectivesClusterSource.get());
     }),
   );
-  cleanups.push(registerCommodoreContextRail());
   cleanups.push(registerAdmiralContextRail());
-  cleanups.push(registerObjectiveDetailOpener((request) => openObjectiveInDrawer(request.objectiveId, request.commodoreId)));
+  cleanups.push(registerObjectiveDetailOpener(({ objectiveId, commodoreId }) => {
+    openInMainWindow({ objectiveId, ...(commodoreId ? { commodoreId } : {}) });
+  }));
 
-  syncWatchedServers();
+  watchActiveServer();
+  cleanups.push(serverRegistry.activeId.subscribe(watchActiveServer));
 
   const runtimeValue = {
     slots,
     storage,
     servers: serverRegistry,
     serverAccess: activeServerController,
+  };
+
+  const onPlanning = (planning: boolean): void => {
+    uiStore.setPlanning(planning);
+    options.onPlanning?.(planning);
+  };
+
+  let unmounted = false;
+  const setTarget = (next: CompanionChatTarget): void => {
+    if (unmounted) return;
+    if (next.open) syncActiveServerForConnection(next.connectionId);
+    // 새로 그린 화면이 무대를 한 번 더 띄우지 않도록 먼저 나온다.
+    if (leavesStage(next) && uiStore.planning()) leaveAdmiralPlanStage();
+    uiStore.setTarget(next);
   };
 
   const reactRoot: Root = createRoot(root);
@@ -4502,14 +1167,11 @@ export function mountCompanionChat(
             <CompanionChatApp
               uiStore={uiStore}
               sseHub={sseHub}
-              approvalStore={approvalStore}
-              rosterStore={rosterStore}
-              platform={options.platform ?? "unknown"}
               openExternal={(url) => slots.shell.openExternal(url)}
               onClose={options.onClose}
-              onOpenMainWindow={options.onOpenMainWindow ?? null}
-              onSelectCommodore={handleSelectCommodore}
-              onCycleAttention={options.onCycleAttention ?? null}
+              onPlanning={onPlanning}
+              onOpenMainWindow={options.onOpenMainWindow}
+              onSelectServer={options.onSelectServer}
             />
           </ScreenPopupLayerProvider>
         </GroupClusterProvider>
@@ -4517,28 +1179,17 @@ export function mountCompanionChat(
     </StrictMode>,
   );
 
-  let unmounted = false;
   return {
-    setTarget(next: CompanionChatTarget): void {
-      if (unmounted) return;
-      if (next.open && next.connectionId !== undefined) {
-        syncActiveServerForConnection(next.connectionId);
-      }
-      uiStore.setTarget(next);
-    },
+    setTarget,
     setTheme(theme: CompanionChatTheme): void {
       if (unmounted) return;
-      uiStore.setTheme(theme === "light" ? "light" : "dark");
+      uiStore.update({ theme });
     },
     setLocale(locale: string): void {
       if (unmounted) return;
       const normalized = normalizeLocale(locale);
       setDeviceLocale(normalized, storage);
-      uiStore.setLocale(normalized);
-    },
-    setConnectionMeta(meta: Readonly<Record<string, CompanionConnectionMeta>>): void {
-      if (unmounted) return;
-      uiStore.setConnectionMeta(meta);
+      uiStore.update({ locale: normalized });
     },
     unmount(): void {
       if (unmounted) return;

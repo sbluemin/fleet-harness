@@ -262,7 +262,7 @@ describe("Diagnostic screen", () => {
             mainWindowVisible: true,
             homeConnectionId: null,
             chatOpen: false,
-            selectedCommodoreId: null,
+            chatConnectionId: null, chatPlanning: false, chatInFront: false,
           };
         },
         async setEnabled(args) {
@@ -273,7 +273,7 @@ describe("Diagnostic screen", () => {
             mainWindowVisible: true,
             homeConnectionId: null,
             chatOpen: false,
-            selectedCommodoreId: null,
+            chatConnectionId: null, chatPlanning: false, chatInFront: false,
           };
         },
         async setShortcut(args) {
@@ -284,15 +284,11 @@ describe("Diagnostic screen", () => {
             mainWindowVisible: true,
             homeConnectionId: null,
             chatOpen: false,
-            selectedCommodoreId: null,
+            chatConnectionId: null, chatPlanning: false, chatInFront: false,
           };
         },
         async summonChat() {
           realCalls.push({ method: "companion.summonChat", args: {} });
-          return { ok: true };
-        },
-        async selectCommodore(args) {
-          realCalls.push({ method: "companion.selectCommodore", args });
           return { ok: true };
         },
         async closeChat() {

@@ -106,7 +106,7 @@ export interface CommodoreChatPaneProps {
 }
 
 /**
- * 메인 Console 사령관 대화(`CommodoreConversationBody`)와 데스크톱 컴패니언 채팅 팝업(`mountCompanionChat`)이
+ * 콘솔의 사령관 대화(`CommodoreConversationBody`)와 Inbox, 더 월드가
  * 함께 쓰는 단일 사령관 대화 본문(SSOT). 대화 목록·라이브 스트림·재시도 배너·결정 대기함·입력/전송
  * 컴포저를 한 곳에서 조립하고, 지도·화면공유·창 크롬처럼 호스트마다 다른 기능만 prop 경계로 분리한다.
  */

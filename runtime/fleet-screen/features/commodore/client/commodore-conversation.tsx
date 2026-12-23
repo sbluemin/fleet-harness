@@ -35,7 +35,7 @@ import { openCommanderConversation } from "../../workspace/client/commander-tab/
 import { useCommandBoardAsk } from "../../workspace/client/command-board/command-board-store.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useTheaterInboxState } from "../../workspace/client/theater-inbox/store.js";
-import { readCommodoreList, readCommodoreSidebarLayout, setZoneCommodore, subscribeCommodoreList, useCommodoreSidebarLayout, useZoneCommodore } from "./commodore-list.js";
+import { readCommodoreSidebarLayout, setZoneCommodore, subscribeCommodoreList, useZoneCommodore } from "./commodore-list.js";
 import { commodoreSectionName } from "./sidebar-sections.js";
 import {
   COMMODORE_SURFACE_ID,
@@ -445,7 +445,7 @@ export interface CommodoreConversationBodyProps {
   readonly displayLabel?: string | null | undefined;
   /** 마운트 시 사령관 상태와 기록 자동 로드 여부. 기본 true(메인 창). */
   readonly autoLoad?: boolean | undefined;
-  /** 호스트(컴패니언 등)가 지정하는 외부 질문 포커스 요청. */
+  /** 호스트가 지정하는 외부 질문 포커스 요청. */
   readonly boardAsk?: CommodoreDecisionAskRequest | null | undefined;
   /** 목표 열기 호스트 연결(생략 시 콘솔 지휘관 대화로 이동). */
   readonly onOpenObjective?: ((objectiveId: string) => void) | undefined;
@@ -458,7 +458,7 @@ export interface CommodoreConversationBodyProps {
 }
 
 /**
- * 콘솔 사령관 대화와 데스크톱 컴패니언 1:1 채팅이 공유하는 사령관 대화 본문(SSOT).
+ * 콘솔의 사령관 대화 본문. 더 월드는 이 본문 대신 `CommodoreChatPane`을 바로 쓴다.
  * 공유 `CommodoreChatPane` 위에 신경망 지도(`CommodoreMapScreen`), 화면공유·브라우저 미리보기,
  * 질문의 목표 열기·OpenUI 탐색 경로를 한 곳에서 조립하고, 호스트별 창 탐색만 콜백으로 연결한다.
  */
@@ -525,7 +525,7 @@ export function CommodoreConversationBody({
     onOpenObjective,
     onOpenCommodore ?? openCommodoreConversation,
   );
-  // 질문이 가리키는 목표는 호스트의 목표 열기 경로로 간다(콘솔은 가운데 칸 목표 대화, 컴패니언은 목표 상세).
+  // 질문이 가리키는 목표는 호스트의 목표 열기 경로로 간다(정하지 않으면 콘솔 가운데 칸의 목표 대화).
   const openBoardAction = useMemo<AgentConversationProps["openBoardAction"]>(() => ({
     label: t("commodore.trail.open"),
     open: (entry) => {
@@ -601,20 +601,14 @@ export function CommodoreConversationBody({
   );
 }
 
-/** 콘솔 사령관 대화와 컴패니언 1:1 채팅이 공유하는 중앙 아바타·알칩·섹션 칩 헤더 구성. */
+/** 콘솔 사령관 대화의 중앙 아바타·알칩·섹션 칩 헤더 구성. */
 export function buildCommodoreAvatarHeaderConfig(
   commodoreId: string,
   language: "en" | "ko",
-  displayLabel?: string | null,
 ): ConversationAvatarHeaderConfig {
   const t = getT(language);
   const { view } = readCommodore(commodoreId);
-  const hasAuthoritative = Boolean(
-    view?.state.alias
-    || readCommodoreList().find((row) => row.commodoreId === commodoreId)?.alias,
-  );
-  const resolved = commodoreName(commodoreId, t);
-  const label = hasAuthoritative ? resolved : (displayLabel ?? resolved);
+  const label = commodoreName(commodoreId, t);
   const section = commodoreSectionName(readCommodoreSidebarLayout(), commodoreId);
   return {
     context: commodoreContextSession(commodoreId, label, view?.run?.context, t),
@@ -629,22 +623,9 @@ export function buildCommodoreAvatarHeaderConfig(
   };
 }
 
-/** 콘솔 `commodoreConversationSurface.avatarHeader`와 같은 저장소 구독으로 중앙 아바타 헤더 구성을 읽는다. */
-export function useCommodoreAvatarHeaderConfig(
-  commodoreId: string,
-  language: "en" | "ko",
-  displayLabel?: string | null,
-): { readonly config: ConversationAvatarHeaderConfig; readonly title: string } {
-  useCommodore(commodoreId);
-  useObjectiveTheater(commodoreId);
-  useCommodoreSidebarLayout();
-  const config = buildCommodoreAvatarHeaderConfig(commodoreId, language, displayLabel);
-  return { config, title: config.lead?.label ?? commodoreName(commodoreId, getT(language)) };
-}
-
 /* ── 상단 pill 프로필 팝오버 하단 — 설명 미리보기와 신경망 바로가기 ─────── */
 
-export function CommodoreProfileFooter({ commodoreId, language, onClose }: { readonly commodoreId: string; readonly language: "en" | "ko"; readonly onClose: () => void }) {
+function CommodoreProfileFooter({ commodoreId, language, onClose }: { readonly commodoreId: string; readonly language: "en" | "ko"; readonly onClose: () => void }) {
   const t = getT(language);
   const { view } = useCommodore(commodoreId);
   const memory = useCommodoreMemory(commodoreId);

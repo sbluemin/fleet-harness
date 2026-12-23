@@ -126,6 +126,7 @@ import { __resetStageViewStoreForTests, getActiveStageViewId } from "../features
 import { getRequestedModelsSection, MODELS_STAGE_ID } from "../features/models/client/models-page-nav.js";
 import { closeCommandBoard, isCommandBoardOpen, openCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
 import { closeConversationSurface, getConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+import { connectTaskforceConversation } from "../features/commodore/client/taskforce/nav.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -268,6 +269,14 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { focus!(null, null, null, { surface: "admiral" }); });
     expect(getActiveStageViewId()).toBeNull();
     expect(getConversationSurface()?.surfaceId).toBe("admiral");
+    act(() => { focus!(null, null, null, { surface: "models" }); });
+
+    const taskforceId = "f2878677-5f2f-4c08-859f-06731367fe32";
+    const disconnectTaskforce = connectTaskforceConversation({ open: openConversationSurface, close: () => {} } as never);
+    act(() => { focus!(null, null, null, { surface: "taskforce", taskforceId }); });
+    disconnectTaskforce();
+    expect(getActiveStageViewId()).toBeNull();
+    expect(getConversationSurface()).toMatchObject({ surfaceId: "taskforce", params: { taskforceId } });
     act(() => { focus!(null, null, null, { surface: "models" }); });
 
     // Focusing an objective from Companion closes Models/Command Board/Commodore chat and lands on that objective.

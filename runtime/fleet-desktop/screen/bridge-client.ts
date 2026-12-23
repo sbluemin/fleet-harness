@@ -14,7 +14,6 @@ import type { RemoteStreamCapabilities } from "@fleet-console/protocol/foundatio
 import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
 import {
   bridgeRejectionError,
-  COMPANION_BRIDGE_ACTIONS,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   DEFAULT_DEVICE_STORAGE_MAX_BYTES,
   isValidCompanionShortcutAccelerator,
@@ -85,7 +84,6 @@ import {
   type CompanionFocusTarget,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
-  type CompanionSelectCommodoreInput,
   type CompanionSetShortcutInput,
   type CompanionShortcutState,
   type CompanionStateSnapshot,
@@ -167,7 +165,6 @@ export {
   type CompanionFocusTarget,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
-  type CompanionSelectCommodoreInput,
   type CompanionSetShortcutInput,
   type CompanionShortcutState,
   type CompanionStateSnapshot,
@@ -284,7 +281,6 @@ export interface DesktopBridgeClient {
     setEnabled(input: { readonly enabled: boolean }): Promise<CompanionStateSnapshot>;
     setShortcut(input: CompanionSetShortcutInput): Promise<CompanionStateSnapshot>;
     summonChat(): Promise<{ readonly ok: true }>;
-    selectCommodore(input: CompanionSelectCommodoreInput): Promise<{ readonly ok: true }>;
     closeChat(): Promise<{ readonly ok: true }>;
     openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   };
@@ -512,7 +508,6 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "setShortcut",
     "summonChat",
     "enter",
-    "selectCommodore",
     "closeChat",
     "openMainWindow",
   ] as const satisfies readonly (keyof DesktopBridgeClient["companion"])[]),
@@ -1148,7 +1143,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     mainWindowVisible: true,
     homeConnectionId: currentHomeId,
     chatOpen: false,
-    selectedCommodoreId: null,
+    chatConnectionId: null,
+    chatPlanning: false,
+    chatInFront: false,
     shortcut: companionShortcut,
   };
 
@@ -1815,34 +1812,21 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           enabled: input.enabled,
           overlayVisible: input.enabled && companionState.overlayVisible,
           chatOpen: input.enabled ? companionState.chatOpen : false,
-          selectedAdmiral: input.enabled && companionState.selectedAdmiral === true,
-          selectedCommodoreId: input.enabled ? companionState.selectedCommodoreId : null,
+          chatConnectionId: input.enabled ? companionState.chatConnectionId : null,
+          chatPlanning: input.enabled && companionState.chatPlanning,
+          chatInFront: input.enabled && companionState.chatInFront,
         };
         companionStateChanged.emit(companionState);
         return companionState;
-      },
-      async selectCommodore(input) {
-        record("companion.selectCommodore", input);
-        if (!COMPANION_BRIDGE_ACTIONS.selectCommodore.validate(input)) {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        if (!companionState.overlayVisible) return { ok: true };
-        companionState = {
-          ...companionState,
-          chatOpen: true,
-          selectedAdmiral: input.admiral === true,
-          selectedCommodoreId: input.commodoreId,
-        };
-        companionStateChanged.emit(companionState);
-        return { ok: true };
       },
       async closeChat() {
         record("companion.closeChat", {});
         companionState = {
           ...companionState,
           chatOpen: false,
-          selectedAdmiral: false,
-          selectedCommodoreId: null,
+          chatConnectionId: null,
+          chatPlanning: false,
+          chatInFront: false,
         };
         companionStateChanged.emit(companionState);
         return { ok: true };
@@ -1871,7 +1855,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         companionState = {
           ...companionState,
           mainWindowVisible: true,
-          overlayVisible: false, chatOpen: false, selectedCommodoreId: null, selectedAdmiral: false,
+          overlayVisible: false, chatOpen: false, chatConnectionId: null, chatPlanning: false, chatInFront: false,
         };
         companionStateChanged.emit(companionState);
         if (input?.connectionId || input?.commodoreId || input?.objectiveId || input?.surface) {
@@ -1879,7 +1863,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
             ...(input.connectionId ? { connectionId: input.connectionId } : {}),
             ...(input.commodoreId ? { commodoreId: input.commodoreId } : {}),
             ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
-            ...(input.surface ? { surface: input.surface, ...(input.section ? { section: input.section } : {}), ...(input.planning ? { planning: input.planning } : {}) } : {}),
+            ...(input.askId ? { askId: input.askId } : {}),
+            ...(input.surface ? { surface: input.surface, ...(input.section ? { section: input.section } : {}), ...(input.taskforceId ? { taskforceId: input.taskforceId } : {}) } : {}),
           });
         }
         return { ok: true };

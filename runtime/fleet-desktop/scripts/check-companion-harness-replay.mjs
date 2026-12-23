@@ -24,16 +24,15 @@ const text = (id) => browser("get", "text", selector(id)).trim();
 const click = (id) => browser("click", selector(id));
 const wait = (condition) => browser("wait", "--fn", condition, "--timeout", "8000");
 const perf = "window.__fleetCompanionPerf?.()";
-const isHovered = `${perf}?.hoveredCommodoreId === 'companion-b' && ${perf}.pointerPassthrough === false`;
-const isClear = `${perf}?.hoveredCommodoreId === null && ${perf}.pointerPassthrough === true`;
+const isHovered = `${perf}?.admiral?.hovered === true && ${perf}.pointerPassthrough === false`;
+const isClear = `${perf}?.admiral?.hovered === false && ${perf}.pointerPassthrough === true`;
 
-function pointAt(actor) {
+function pointAt(admiral) {
   const point = evaluate(`(() => {
-    const c = document.querySelector('.companion-overlay-canvas'), r = c.getBoundingClientRect();
-    const actors = ${perf}.actors;
-    const b = actors.find(a => a.commodoreId === 'companion-b');
+    const c = document.querySelector('.companion-overlay-surface'), r = c.getBoundingClientRect();
+    const a = ${perf}.admiral;
     const w = c.clientWidth, h = c.clientHeight;
-    const local = ${actor ? "[b.hitX, b.hitY]" : "[[24,24],[w-24,24],[24,h-24],[w-24,h-24]].find(([x,y]) => actors.every(a => Math.hypot(a.hitX-x,a.hitY-y) > a.hitRadius+20))"};
+    const local = ${admiral ? "[a.hitX, a.hitY]" : "[[24,24],[w-24,24],[24,h-24],[w-24,h-24]].find(([x,y]) => Math.hypot(a.hitX-x,a.hitY-y) > a.hitRadius+20)"};
     if (!local) return null;
     const x = r.left+local[0]*r.width/w, y = r.top+local[1]*r.height/h;
     return document.elementFromPoint(x,y) === c ? [x,y] : null;
@@ -48,9 +47,8 @@ function pressAndRelease() {
 
 function round() {
   click("reset");
-  wait(`${perf}?.actors.length === 2 && ${perf}.actors[0].moving === false && ${perf}.actors[1].moving === true`);
+  wait(`${perf}?.admiral?.moving === true`);
   assert.equal(text("selection-count"), "0");
-  assert.equal(text("last-selected-id"), "none");
 
   // Listen at the same two DOM boundaries as the real renderer, not just to the replay control.
   evaluate(`(() => {
@@ -63,19 +61,17 @@ function round() {
   wait(`document.querySelector('${selector("replay-status")}').dataset.replayResult === 'pass'`);
   assert.deepEqual(evaluate("window.__companionExitTrace"), [["mouseleave", true], ["blur", true]]);
   assert.equal(evaluate(isHovered), true, "DOM leave must not clear the host-tracked hover");
-  assert.equal(text("selection-count"), "0", "replay alone must not select");
+  assert.equal(text("selection-count"), "0", "replay alone must not open the chat");
 
   pointAt(true);
   assert.equal(evaluate(isHovered), true);
-  pointAt(true); // B can still be walking; hit-test again immediately before pressing.
+  pointAt(true); // It can still be walking; hit-test again immediately before pressing.
   pressAndRelease();
   wait(`document.querySelector('${selector("selection-count")}').textContent === '1'`);
-  assert.equal(text("last-selected-id"), "companion-b");
-  assert.equal(evaluate(`${perf}.selectedCommodoreId`), "companion-b");
+  assert.equal(evaluate(`${perf}.admiral.selected`), true);
   pointAt(false);
   pressAndRelease();
-  assert.equal(text("selection-count"), "1", "empty canvas must not select again");
-  assert.equal(text("last-selected-id"), "companion-b");
+  assert.equal(text("selection-count"), "1", "empty canvas must not open the chat again");
   assert.equal(evaluate(isClear), true, "moving away must restore passthrough");
 }
 
@@ -92,7 +88,7 @@ try {
   round();
   browser("select", selector("monitor-select"), "2560x1440");
   assert.ok(evaluate(`(() => {
-    const c = document.querySelector('.companion-overlay-canvas'), r = c.getBoundingClientRect();
+    const c = document.querySelector('.companion-overlay-surface'), r = c.getBoundingClientRect();
     return c.clientWidth === 2560 && r.width < c.clientWidth &&
       [r.left+8, r.right-8].every(x => [r.top+8, r.bottom-8].every(y => document.elementFromPoint(x,y) === c));
   })()`), "all four corners of the scaled monitor must be visible");
@@ -100,4 +96,4 @@ try {
   const {errors, rejections, consoleErrors} = evaluate("window.__fleetE2E");
   assert.deepEqual([...errors, ...rejections, ...consoleErrors], []);
 } finally { close(); }
-console.log("PASS (2 rounds): A idle / B moving; leave + blur retained B; B click = 1; empty click = 1; reset = 0.");
+console.log("PASS (2 rounds): the Admiral walks alone; leave + blur retained hover; click = 1; empty click = 1; reset = 0.");

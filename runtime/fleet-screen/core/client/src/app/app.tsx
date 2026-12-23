@@ -73,6 +73,7 @@ import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
 import { useManagedServer } from "../runtime/managed-server.js";
+import { isCompanionPairedWithAdmiral, markCompanionPairedWithAdmiral } from "../runtime/companion-admiral-pairing.js";
 import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 
@@ -186,21 +187,20 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const homeServerGlobalSettings = useSyncExternalStore(subscribeHomeSettings, readHomeSettings, readHomeSettings);
   const activeConnectionId = connectionId ?? activeServer?.id ?? null;
   const isActiveHomeServer = homeConnectionId === null || activeConnectionId === null || activeConnectionId === homeConnectionId;
-  const companionSettingsState = homeServerStore
-    ? homeServerGlobalSettings?.state ?? null
-    : isActiveHomeServer
-      ? globalSettings.state
-      : null;
-  const companionTheWorldLoaded = companionSettingsState === null ? null : companionSettingsState.experiments.theWorld;
+  // 홈 서버를 아직 모르면 보고 있는 원격 서버의 설정을 홈 설정으로 여기지 않는다.
+  const activeStandsForHome = isActiveHomeServer && (activeServer === null || activeServer.connection.kind === "home");
+  const companionSettings = homeServerStore ? homeServerGlobalSettings : activeStandsForHome ? globalSettings : null;
+  const companionExperiments = companionSettings?.state?.experiments ?? null;
+  const companionExperimentsSaving = companionSettings?.savingFields.has("experiments") === true;
   const prevCompanionEnabledRef = useRef<boolean>(companionEnabled);
-  const prevCompanionTheWorldRef = useRef<boolean | null>(companionTheWorldLoaded);
-  const pendingAutoEnableTheWorldRef = useRef<boolean>(false);
-  const syncingTheWorldForCompanionRef = useRef<boolean>(false);
+  /** 사람이 방금 컴패니언을 켰다. 홈 설정을 읽을 때까지 기다린다. */
+  const companionTurnedOnRef = useRef<boolean>(false);
+  const syncingCompanionExperimentsRef = useRef<boolean>(false);
   const companionEnabledRef = useRef<boolean>(companionEnabled);
   companionEnabledRef.current = companionEnabled;
 
-  // 고칠 것 3: 외부 PUT /api/v1/settings/global(다른 클라이언트·API 호출 포함)으로 experiments.theWorld가
-  // false로 바뀌어도 숨긴 메인 창 SSE(`settings:experiments`)가 즉시 수신해 컴패니언을 바로 해제한다.
+  // 고칠 것 3: 외부 PUT /api/v1/settings/global(다른 클라이언트·API 호출 포함)으로 experiments.theWorld나
+  // admiral이 false로 바뀌어도 숨긴 메인 창 SSE(`settings:experiments`)가 즉시 수신해 컴패니언을 바로 해제한다.
   useEffect(() => {
     const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
     if (!targetStore) return;
@@ -212,8 +212,9 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         if (!getGlobalSettingsStoreState(targetStore).state) {
           void loadGlobalSettings(undefined, targetStore);
         }
-        if (next.theWorld === false && companion && companionEnabledRef.current && !syncingTheWorldForCompanionRef.current) {
-          pendingAutoEnableTheWorldRef.current = false;
+        const missing = !next.theWorld || (!next.admiral && isCompanionPairedWithAdmiral());
+        if (missing && companion && companionEnabledRef.current && !syncingCompanionExperimentsRef.current) {
+          companionTurnedOnRef.current = false;
           companion.setEnabled(false);
         }
       } catch {
@@ -239,59 +240,54 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     };
   }, [activeServer, companion, homeServerStore, isActiveHomeServer]);
 
-  // 결정 3e9d4e58 + 2차 제안 P3(고칠 것 8) + 3차 고칠 것 3: 데스크톱 컴패니언은 홈 서버의 「더 월드」 실험과 연동된다.
-  // - 사용자가 트레이/앱 메뉴에서 컴패니언을 명시적으로 켜면(`false -> true`) 초기 설정 미로딩(`null`) 중이더라도
-  //   의도를 기억해 `theWorld`가 `false`로 로드되는 순간 자동으로 함께 켠다(저장 실패 시에만 원복).
-  // - 반대로 theWorld가 켜져 있다가 꺼졌거나(`true -> false`), 초기 로드에서 이미 꺼져 있었고 사용자가 새로 켠 것이
-  //   아닌 경우에는 컴패니언을 즉시 정리해 상태를 일치시킨다.
+  // 원격 서버를 보며 시작하면 홈 설정을 읽는 쪽이 없다. 컴패니언은 홈 설정을 따르므로 직접 한 번 읽는다.
+  const homeConnectionStatus = useOptionalSlotValue(homeServerStore?.connection.status ?? null, null);
+  const homeSettingsUnread = homeServerStore !== null && homeServerGlobalSettings?.state === null;
+  useEffect(() => {
+    if (!companion || !companionEnabled || !homeServerStore || !homeSettingsUnread || activeServer === homeServerStore) return;
+    if (homeConnectionStatus !== "open" && homeConnectionStatus !== "reconnecting") return;
+    void loadGlobalSettings(undefined, homeServerStore);
+  }, [activeServer, companion, companionEnabled, homeConnectionStatus, homeServerStore, homeSettingsUnread]);
+
+  // 데스크톱 컴패니언은 홈 서버의 「더 월드」와 「제독」이 모두 켜져 있어야 바탕화면에 무언가를 보인다.
+  // - 사람이 컴패니언을 켜면 둘을 함께 켠다. 설정을 아직 못 읽었으면(`null`) 읽을 때까지 기다린다.
+  // - 제독을 요구하지 않던 때부터 컴패니언을 쓰던 사람은 업데이트 뒤 처음 한 번만 제독을 켜 준다.
+  // - 그 밖에 둘 중 하나라도 꺼져 있거나 저장에 실패하면 빈 바탕화면을 남기지 않고 컴패니언을 끈다.
   useEffect(() => {
     const prevEnabled = prevCompanionEnabledRef.current;
-    const prevTheWorld = prevCompanionTheWorldRef.current;
     prevCompanionEnabledRef.current = companionEnabled;
-    prevCompanionTheWorldRef.current = companionTheWorldLoaded;
-
     if (!companion) return;
     if (!companionEnabled) {
-      pendingAutoEnableTheWorldRef.current = false;
+      companionTurnedOnRef.current = false;
       return;
     }
-    if (!prevEnabled && companionEnabled && companionTheWorldLoaded === null) {
-      pendingAutoEnableTheWorldRef.current = true;
+    if (!prevEnabled) companionTurnedOnRef.current = true;
+    if (companionExperiments === null) return;
+    if (companionExperiments.theWorld && companionExperiments.admiral) {
+      companionTurnedOnRef.current = false;
+      if (!companionExperimentsSaving) markCompanionPairedWithAdmiral();
       return;
     }
-    if (companionTheWorldLoaded !== false) {
-      if (companionTheWorldLoaded === true) {
-        pendingAutoEnableTheWorldRef.current = false;
-      }
-      return;
-    }
+    if (syncingCompanionExperimentsRef.current) return;
 
-    const turnedOnFromTrayOrMenu =
-      (!prevEnabled && companionEnabled && prevTheWorld === false)
-      || pendingAutoEnableTheWorldRef.current;
-    pendingAutoEnableTheWorldRef.current = false;
-    if (turnedOnFromTrayOrMenu && companionSettingsState && !syncingTheWorldForCompanionRef.current) {
-      syncingTheWorldForCompanionRef.current = true;
-      void setGlobalSettingsField(
-        "experiments",
-        { ...companionSettingsState.experiments, theWorld: true },
-        homeServerStore,
-      ).then((ok) => {
-        syncingTheWorldForCompanionRef.current = false;
-        if (!ok) {
-          companion.setEnabled(false);
-        }
-      }, () => {
-        syncingTheWorldForCompanionRef.current = false;
-        companion.setEnabled(false);
-      });
-      return;
-    }
-
-    if (!syncingTheWorldForCompanionRef.current) {
+    const turnedOn = companionTurnedOnRef.current;
+    companionTurnedOnRef.current = false;
+    if (!turnedOn && (!companionExperiments.theWorld || isCompanionPairedWithAdmiral())) {
       companion.setEnabled(false);
+      return;
     }
-  }, [companion, companionEnabled, companionSettingsState, companionTheWorldLoaded, homeServerStore]);
+    syncingCompanionExperimentsRef.current = true;
+    const finish = (): void => {
+      syncingCompanionExperimentsRef.current = false;
+      const saved = getGlobalSettingsStoreState(homeServerStore ?? undefined).state?.experiments;
+      if (!saved?.theWorld || !saved.admiral) companion.setEnabled(false);
+    };
+    void setGlobalSettingsField(
+      "experiments",
+      { ...companionExperiments, theWorld: true, admiral: true },
+      homeServerStore ?? undefined,
+    ).then(finish, finish);
+  }, [companion, companionEnabled, companionExperiments, companionExperimentsSaving, homeServerStore]);
   const [undoServerKey, setUndoServerKey] = useState(activeServerKey);
   const [pendingUndos, setPendingUndos] = useState<readonly PendingUndo[]>([]);
   const [undoClock, setUndoClock] = useState(Date.now());

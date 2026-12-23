@@ -1,0 +1,271 @@
+import {
+  ADMIRAL_CHANNEL,
+  type AdmiralApproval,
+  type AdmiralDelegation,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { COMMODORE_CHANNEL, type CommodoreAsk, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import {
+  OBJECTIVE_CHANNEL,
+  PERSON_HOLD_TARGETS,
+  type Objective,
+  type ObjectiveEvent,
+} from "@fleet-console/protocol/features/objectives/shared/types";
+import { APPROVAL_CHANNEL, type ApprovalRequestView, type ApprovalSnapshot } from "@fleet-console/protocol/foundation/approval/contract";
+
+import type { CompanionNotice, CompanionNoticeKind } from "../shared/companion-types.js";
+
+/**
+ * 서버 한 대에서 사람을 기다리는 일을 제독의 소식으로 모은다.
+ *
+ * - 승인: 컴퓨터 사용, 사령관 설명 변경, 제독이 맡기려는 일.
+ * - 질문: 제독이 맡긴 일과 사람이 직접 시킨 일. 두 곳에 함께 있는 질문은 하나로 센다.
+ * - 검토: 사람에게 넘어온 목표. 실패한 위임도 여기에 넣되 오류로 구분한다.
+ *
+ * 이벤트가 전체 값을 싣고 오므로 조회는 붙은 직후 한 번만 하고, 조회 중 먼저 온 이벤트를 덮지 않는다.
+ */
+
+const HYDRATE_CONCURRENCY = 4;
+
+/** 문구를 붙이기 전의 소식. 서버 이름과 말은 화면이 붙인다. */
+export type RawCompanionNotice = Omit<CompanionNotice, "connectionId" | "server" | "title"> & {
+  readonly subject: "computer" | "description" | "launch" | "ask" | "review" | "failure";
+  /** 대상과 사유. 비면 종류만 보여 준다. */
+  readonly detail: string;
+};
+
+export interface CompanionNoticeCollector {
+  /** 이 서버의 제독이 켜졌을 때 사령관과 목표를 읽는다. 이미 읽었으면 하지 않는다. */
+  hydrate(): Promise<void>;
+  /** 연결이 끊겨 놓친 것이 있을 수 있다. 다음 `hydrate`에서 다시 읽는다. */
+  invalidate(): void;
+  isHydrated(): boolean;
+  /** `/admiral/state`를 읽기 시작한다. 돌려준 함수로 응답을 넣으면 그사이 온 이벤트를 그 위에 다시 얹는다. */
+  beginAdmiralState(): (state: unknown) => void;
+  /** 소식을 바꿨으면 true. */
+  handleEvent(name: string, data: unknown): boolean;
+  read(): readonly RawCompanionNotice[];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const oneLine = (value: unknown): string => typeof value === "string" ? value.replace(/\s+/gu, " ").trim() : "";
+const join = (...parts: readonly string[]): string => parts.filter(Boolean).join(" · ");
+
+const KIND_ORDER: Record<CompanionNoticeKind, number> = { approval: 0, ask: 1, review: 2 };
+
+/** 곧 끝나는 승인 → 승인 → 질문 → 검토. 같은 종류는 오래 기다린 것부터. */
+export function compareCompanionNotices(
+  a: Pick<CompanionNotice, "kind" | "expiresAt" | "at">,
+  b: Pick<CompanionNotice, "kind" | "expiresAt" | "at">,
+): number {
+  return KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
+    || (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) || a.at - b.at;
+}
+
+export function createCompanionNoticeCollector(
+  request: (path: string, body: unknown) => Promise<unknown>,
+): CompanionNoticeCollector {
+  let approvals: readonly ApprovalRequestView[] = [];
+  let launches: readonly AdmiralApproval[] = [];
+  let delegations = new Map<string, AdmiralDelegation>();
+  const names = new Map<string, string>();
+  const asks = new Map<string, readonly CommodoreAsk[]>();
+  const objectives = new Map<string, Objective>();
+  let hydration: Promise<void> | null = null;
+  let hydrated = false;
+  let generation = 0;
+  /** 조회하는 동안 이벤트로 먼저 바뀐 사령관 질문과 목표. */
+  let touched = new Set<string>();
+  let admiralEvents: Record<string, unknown>[] | null = null;
+
+  const setAsks = (commodoreId: string, value: unknown): void => {
+    const open = Array.isArray(value) ? (value as readonly CommodoreAsk[]).filter((ask) => isRecord(ask) && !ask.settled) : [];
+    if (open.length > 0) asks.set(commodoreId, open);
+    else asks.delete(commodoreId);
+  };
+
+  const setObjective = (objective: Objective): void => {
+    if (objective.removed || objective.archived) objectives.delete(objective.id);
+    else objectives.set(objective.id, objective);
+  };
+
+  const hydrateNow = async (): Promise<void> => {
+    const current = ++generation;
+    touched = new Set();
+    const list = await request("/api/v1/commodore/list", {});
+    if (current !== generation || !isRecord(list) || !Array.isArray(list.commodores)) return;
+    const rows = list.commodores.filter((row): row is Record<string, unknown> => isRecord(row) && typeof row.commodoreId === "string");
+    const ids = rows.map((row) => row.commodoreId as string);
+    names.clear();
+    for (const row of rows) names.set(row.commodoreId as string, oneLine(row.alias) || oneLine(row.label));
+    for (const id of [...asks.keys()]) if (!names.has(id)) asks.delete(id);
+    for (const [id, objective] of [...objectives]) if (!names.has(objective.commodoreId)) objectives.delete(id);
+
+    let complete = true;
+    const queue = [...ids];
+    const worker = async (): Promise<void> => {
+      for (let commodoreId = queue.shift(); commodoreId !== undefined; commodoreId = queue.shift()) {
+        const [view, board] = await Promise.all([
+          request("/api/v1/commodore/state", { commodoreId }),
+          request("/api/v1/objectives/state", { commodoreId }),
+        ]);
+        if (current !== generation) return;
+        if (!isRecord(view) || !isRecord(board)) complete = false;
+        if (isRecord(view) && isRecord(view.state) && !touched.has(commodoreId)) setAsks(commodoreId, view.state.asks);
+        if (isRecord(board) && Array.isArray(board.objectives)) {
+          for (const [id, objective] of [...objectives]) {
+            if (objective.commodoreId === commodoreId && !touched.has(id)) objectives.delete(id);
+          }
+          for (const objective of board.objectives as readonly Objective[]) {
+            if (isRecord(objective) && typeof objective.id === "string" && !touched.has(objective.id)) setObjective(objective);
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: HYDRATE_CONCURRENCY }, worker));
+    if (current === generation) hydrated = complete;
+  };
+
+  const applyState = (state: unknown): void => {
+    if (!isRecord(state)) return;
+    delegations = new Map((Array.isArray(state.delegations) ? state.delegations as readonly AdmiralDelegation[] : []).map((item) => [item.id, item]));
+    launches = Array.isArray(state.approvals) ? state.approvals as readonly AdmiralApproval[] : [];
+  };
+
+  const applyAdmiralEvent = (event: Record<string, unknown>): boolean => {
+    if (event.op === "state") applyState(event.state);
+    else if (event.op === "delegation" && isRecord(event.delegation) && typeof event.delegation.id === "string") {
+      delegations.set(event.delegation.id, event.delegation as unknown as AdmiralDelegation);
+    } else if (event.op === "tasks" && Array.isArray(event.tasks)) {
+      const kept = new Set(event.tasks.flatMap((task: { delegationIds?: readonly string[] }) => task?.delegationIds ?? []));
+      for (const id of [...delegations.keys()]) if (!kept.has(id)) delegations.delete(id);
+    } else if (event.op === "approvals" && Array.isArray(event.approvals)) launches = event.approvals as readonly AdmiralApproval[];
+    else return false;
+    return true;
+  };
+
+  const nameOf = (commodoreId: unknown): string => typeof commodoreId === "string" ? names.get(commodoreId) ?? "" : "";
+  const titleOf = (objectiveId: unknown): string =>
+    typeof objectiveId === "string" ? oneLine(objectives.get(objectiveId)?.title) : "";
+
+  return {
+    hydrate() {
+      if (hydrated) return Promise.resolve();
+      hydration ??= hydrateNow().catch(() => undefined).finally(() => { hydration = null; });
+      return hydration;
+    },
+
+    invalidate() {
+      generation += 1;
+      hydrated = false;
+      hydration = null;
+    },
+
+    isHydrated: () => hydrated,
+
+    beginAdmiralState() {
+      const events: Record<string, unknown>[] = [];
+      admiralEvents = events;
+      return (state) => {
+        if (admiralEvents === events) admiralEvents = null;
+        applyState(state);
+        for (const event of events) applyAdmiralEvent(event);
+      };
+    },
+
+    handleEvent(name, data) {
+      if (!isRecord(data)) return false;
+      if (name === APPROVAL_CHANNEL) {
+        const { requests } = data as Partial<ApprovalSnapshot>;
+        approvals = Array.isArray(requests) ? requests.filter((item) => item?.status === "pending" && typeof item.id === "string") : [];
+        return true;
+      }
+      if (name === ADMIRAL_CHANNEL) {
+        admiralEvents?.push(data);
+        return applyAdmiralEvent(data);
+      }
+      if (name === COMMODORE_CHANNEL) {
+        const event = data as unknown as CommodoreEvent;
+        if (event.op === "removing" || event.op === "removed") {
+          touched.add(event.commodoreId);
+          names.delete(event.commodoreId);
+          asks.delete(event.commodoreId);
+          for (const [id, objective] of [...objectives]) if (objective.commodoreId === event.commodoreId) objectives.delete(id);
+          return true;
+        }
+        if (event.op !== "state" || !isRecord(event.state)) return false;
+        names.set(event.commodoreId, oneLine(event.state.alias) || names.get(event.commodoreId) || "");
+        if (event.change === "asks" || event.change === "clear" || event.change === "created") {
+          touched.add(event.commodoreId);
+          setAsks(event.commodoreId, event.state.asks);
+        }
+        return true;
+      }
+      if (name === OBJECTIVE_CHANNEL) {
+        const event = data as unknown as ObjectiveEvent;
+        touched.add(event.objectiveId);
+        if (event.op === "remove") objectives.delete(event.objectiveId);
+        else if (event.objective) setObjective(event.objective);
+        else return false;
+        return true;
+      }
+      if (name === "objective:archived" || name === "objective:purged") {
+        const id = data.objectiveId ?? data.id;
+        return typeof id === "string" && objectives.delete(id);
+      }
+      return false;
+    },
+
+    read() {
+      const out: RawCompanionNotice[] = [];
+      for (const item of approvals) {
+        const payload = isRecord(item.payload) ? item.payload : {};
+        const computer = item.type === "computer.use";
+        if (computer && item.expiresAt === undefined) continue;
+        out.push({
+          kind: "approval",
+          subject: computer ? "computer" : "description",
+          id: item.id,
+          at: item.createdAt,
+          ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}),
+          detail: computer ? titleOf(payload.objectiveId) : nameOf(payload.targetId),
+        });
+      }
+      for (const item of launches) {
+        out.push({
+          kind: "approval", subject: "launch", id: item.id, at: item.at,
+          detail: join(oneLine(item.title), [...new Set(item.items.map((target) => oneLine(target.alias)))].filter(Boolean).join(", ")),
+        });
+      }
+      const seen = new Set<string>();
+      const pushAsk = (id: string, ask: { readonly id: string; readonly reason: string; readonly questions?: readonly { readonly text: string }[] }, name: string, at: number): void => {
+        if (seen.has(ask.id)) return;
+        seen.add(ask.id);
+        out.push({ kind: "ask", subject: "ask", id, at, detail: join(name, oneLine(ask.questions?.[0]?.text) || oneLine(ask.reason)) });
+      };
+      for (const item of delegations.values()) {
+        // 범위에서 뺀 위임의 질문은 제독이 아니라 그 사령관의 질문으로 센다.
+        if (item.excludedAt !== undefined) continue;
+        for (const ask of item.openAsks ?? []) {
+          pushAsk(`${item.id}:${ask.id}`, ask, oneLine(ask.commodoreAlias) || oneLine(item.commodoreAlias), item.updatedAt);
+        }
+        if (item.status === "failed" && item.needsAttention) {
+          out.push({
+            kind: "review", subject: "failure", tone: "error", id: item.id, at: item.updatedAt,
+            detail: join(oneLine(item.taskforceName) || oneLine(item.commodoreAlias), oneLine(item.objectiveTitle) || oneLine(item.request)),
+          });
+        }
+      }
+      for (const [commodoreId, open] of asks) {
+        for (const ask of open) pushAsk(`${commodoreId}:${ask.id}`, ask, nameOf(commodoreId), ask.at);
+      }
+      for (const objective of objectives.values()) {
+        const hold = PERSON_HOLD_TARGETS.map((target) => livePersonHold(objective, target)).find(Boolean);
+        if (!hold) continue;
+        out.push({ kind: "review", subject: "review", id: objective.id, at: hold.at, detail: join(nameOf(objective.commodoreId), oneLine(objective.title)) });
+      }
+      return out;
+    },
+  };
+}

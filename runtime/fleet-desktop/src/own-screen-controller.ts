@@ -234,15 +234,14 @@ export type OwnScreenCompanionPort = Pick<
   | "setEnabled"
   | "setShortcut"
   | "summonChat"
-  | "cycleAttention"
   | "setSnoozed"
-  | "gatherToEdge"
-  | "resetPositions"
+  | "resetPosition"
   | "setPreferences"
   | "selectDisplay"
   | "setPointerPassthrough"
-  | "selectCommodore"
-  | "saveActorPosition"
+  | "openChat"
+  | "setChatPlanning"
+  | "savePosition"
   | "closeChat"
   | "openMainWindow"
   | "setTheme"
@@ -775,7 +774,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         mainWindowVisible: true,
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         chatOpen: false,
-        selectedCommodoreId: null,
+        chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
@@ -788,7 +789,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         mainWindowVisible: true,
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         chatOpen: false,
-        selectedCommodoreId: null,
+        chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
@@ -797,8 +800,13 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "companion.selectCommodore": (args) => {
-      if (deps.companion) return deps.companion.selectCommodore(args);
+    "companion.openChat": (args) => {
+      if (deps.companion) return deps.companion.openChat(args);
+      return { ok: true as const };
+    },
+
+    "companion.setChatPlanning": ({ planning }) => {
+      if (deps.companion) return deps.companion.setChatPlanning(planning);
       return { ok: true as const };
     },
 
@@ -824,8 +832,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       }
     },
 
-    "companion.saveActorPosition": (args) => {
-      if (deps.companion) return deps.companion.saveActorPosition(args);
+    "companion.savePosition": (args) => {
+      if (deps.companion) return deps.companion.savePosition(args);
       return { ok: true as const };
     },
 
@@ -837,17 +845,14 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         mainWindowVisible: true,
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         chatOpen: false,
-        selectedCommodoreId: null,
+        chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
     "companion.summonChat": () => {
       if (deps.companion) return deps.companion.summonChat();
-      return { ok: true as const };
-    },
-
-    "companion.cycleAttention": () => {
-      if (deps.companion) return deps.companion.cycleAttention();
       return { ok: true as const };
     },
 
@@ -860,17 +865,14 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         mainWindowVisible: true,
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         chatOpen: false,
-        selectedCommodoreId: null,
+        chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
-    "companion.gatherToEdge": () => {
-      if (deps.companion) return deps.companion.gatherToEdge();
-      return { ok: true as const };
-    },
-
-    "companion.resetPositions": () => {
-      if (deps.companion) return deps.companion.resetPositions();
+    "companion.resetPosition": () => {
+      if (deps.companion) return deps.companion.resetPosition();
       return { ok: true as const };
     },
 
@@ -882,7 +884,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         mainWindowVisible: true,
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         chatOpen: false,
-        selectedCommodoreId: null,
+        chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
@@ -1039,7 +1043,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         homeConnectionId,
         workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
         chatOpen: false,
-        selectedCommodoreId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
@@ -1055,9 +1060,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         mainWindowVisible: true,
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         open: false,
-        commodoreId: null,
-        anchor: null,
-        displayLabel: null,
+        connectionId: null,
       };
     },
 

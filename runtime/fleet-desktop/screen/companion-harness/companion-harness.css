@@ -249,12 +249,6 @@ body,
   font-size: 12px;
 }
 
-.companion-harness-file-input {
-  width: 100%;
-  font-size: 11px;
-  color: var(--ch-text);
-}
-
 .companion-harness-btn-row {
   display: flex;
   flex-wrap: wrap;
@@ -366,12 +360,4 @@ body,
   border-radius: 4px;
   border: 1px solid var(--ch-border);
   background: var(--ch-surface);
-}
-
-.companion-harness-error {
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--ch-fail-bg);
-  color: var(--ch-fail-text);
-  font-size: 11px;
 }
