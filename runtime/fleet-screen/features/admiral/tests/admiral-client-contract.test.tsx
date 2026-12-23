@@ -10,6 +10,7 @@ import {
   ADMIRAL_TASK_RECENT_MS,
   DEFAULT_ADMIRAL_STYLE,
   EMPTY_ADMIRAL_RUN_TOTALS,
+  type AdmiralApproval,
   type AdmiralDelegation,
   type AdmiralEvent,
   type AdmiralStateView,
