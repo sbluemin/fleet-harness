@@ -23,6 +23,8 @@
   color: var(--admiral-stage-frost);
   font-family: var(--font-ui);
   word-break: keep-all;
+  /* 오른쪽 위 창 버튼에 내어 줄 폭. 무대가 창 오른쪽 끝에서 떨어진 만큼 덜 비우고, 창 버튼이 없는 화면에서는 0이다. */
+  --admiral-stage-caption-reserve: max(0px, var(--conversation-caption-reserve, 0px) - var(--conversation-split-right, 0px));
 }
 
 /* 좁은 폭의 화자 탭은 인물 옆이 아니라 발아래에 놓인다. */
@@ -496,6 +498,7 @@
   align-items: start;
   gap: 12px;
   padding: 14px 18px;
+  container: admiral-stage-helm / inline-size;
   pointer-events: none;
   transition: opacity 0.9s;
 }
@@ -572,6 +575,8 @@
   justify-self: end;
   display: flex;
   gap: 8px;
+  /* 줄 전체가 아니라 이 묶음만 비켜서, 자리가 남으면 제목은 무대 가운데에 그대로 선다. */
+  margin-right: var(--admiral-stage-caption-reserve);
 }
 
 .admiral-stage-icon {
@@ -1146,7 +1151,7 @@
 .admiral-stage-skip {
   position: absolute;
   z-index: 95;
-  right: 18px;
+  right: calc(18px + var(--admiral-stage-caption-reserve));
   top: 14px;
   min-height: 40px;
   padding: 8px 18px;
@@ -1732,6 +1737,13 @@
   50% {
     opacity: 0.4;
     transform: scale(0.8);
+  }
+}
+
+/* 창 버튼 자리를 비우고 나면 좁은 무대에서는 제목 자리가 모자란다. 그때만 단추를 아이콘으로 줄인다. */
+@container admiral-stage-helm (max-width: 700px) and style(--conversation-caption-reserve) and (not style(--conversation-caption-reserve: 0px)) {
+  .admiral-stage-helm-btn > span:not(.admiral-stage-icon) {
+    display: none;
   }
 }
 
