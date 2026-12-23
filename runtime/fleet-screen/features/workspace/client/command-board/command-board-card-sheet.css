@@ -94,6 +94,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+@supports (text-box: trim-both cap alphabetic) {
+  /* 글꼴마다 다른 줄 위아래 여백을 대칭으로 바꿔 꺾쇠와 맞추고 원래 줄 높이는 유지한다. */
+  .command-board-sheet-back .command-board-sheet-label {
+    text-box: trim-both cap alphabetic;
+    padding-block: calc((1lh - 1cap) / 2);
+  }
+}
 .command-board-sheet-body,
 .command-board-sheet-columns,
 .command-board-sheet-summary,
