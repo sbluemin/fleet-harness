@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 
-import type { CompanionNotice, CompanionNoticeKind, CompanionOverlayMarker, CompanionWorkArea } from "../shared/companion-types.js";
+import type { CompanionFinishedWork, CompanionNotice, CompanionNoticeKind, CompanionOverlayMarker, CompanionWorkArea } from "../shared/companion-types.js";
 import type { CompanionMessageKey } from "./i18n.js";
 
 const LIST_WIDTH_PX = 264;
@@ -173,6 +173,62 @@ export function CompanionNoticeList({ notices, marker, workArea, badgesBelow, lo
         </button>
       )}
     </div>
+  );
+}
+
+function FinishedGlyph({ failed }: { readonly failed: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={failed ? "M12 5v8M12 18.5v.1" : "M5 12.5l4.5 4.5L19 7.5"} />
+    </svg>
+  );
+}
+
+/** 막 끝난 일의 이름과 결과. 좌우로 잘리지 않게 작업 영역 안쪽으로 민다. */
+export function CompanionFinishedText({ work, centerPx, workArea, t, onOpen, onSeen }: {
+  readonly work: CompanionFinishedWork;
+  /** 가운데로 맞출 때의 중심. 이미 가장자리에 붙였으면 null. */
+  readonly centerPx: number | null;
+  readonly workArea: CompanionWorkArea;
+  readonly t: Translate<CompanionMessageKey>;
+  readonly onOpen: () => void;
+  readonly onSeen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`companion-overlay-nametag companion-finished${work.failed ? " is-failed" : ""}`}
+      data-companion-hit=""
+      data-companion-finished={work.id}
+      style={centerPx === null ? undefined : {
+        transform: `translateX(clamp(${EDGE_MARGIN_PX - centerPx}px + 50%, 0px, ${workArea.width - EDGE_MARGIN_PX - centerPx}px - 50%))`,
+      }}
+      onPointerEnter={onSeen}
+      onPointerDown={(event) => { if (event.button === 0) event.stopPropagation(); }}
+      onClick={onOpen}
+    >
+      <FinishedGlyph failed={work.failed} />
+      <span className="companion-finished-line">{work.title}</span>
+      <span className="companion-finished-state">{t(work.failed ? "companion.finished.failed" : "companion.finished.done")}</span>
+      {work.result && <span className="companion-finished-line companion-finished-result">{work.result}</span>}
+    </button>
+  );
+}
+
+/** 이름과 결과가 지나간 뒤 남는 표시. 몇 건이 끝나도 하나이고 세지 않는다. */
+export function CompanionFinishedMark({ t, onOpen }: { readonly t: Translate<CompanionMessageKey>; readonly onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      className="companion-overlay-nametag companion-finished-mark"
+      data-companion-hit=""
+      data-companion-finished-mark=""
+      aria-label={t("companion.finished.openAria")}
+      onPointerDown={(event) => { if (event.button === 0) event.stopPropagation(); }}
+      onClick={onOpen}
+    >
+      <FinishedGlyph failed={false} />
+    </button>
   );
 }
 

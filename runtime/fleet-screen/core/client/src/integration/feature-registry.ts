@@ -29,7 +29,7 @@ import { findAnyObjective } from "../../../../features/objectives/client/objecti
 import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { createTheWorldClient } from "../../../../features/the-world/client/index.js";
-import { onWorldExitToConsole, unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
+import { onWorldExitToConsole } from "../../../../features/the-world/client/world-store.js";
 import {
   clearCommandBoardWorldReturn,
   isCommandBoardOpen,
@@ -40,12 +40,6 @@ import { getConversationSurface } from "../../../../features/workspace/client/co
 import { closeStageView, getActiveStageViewId } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
-import {
-  isCompanionEntryGuidePending,
-  markCompanionEntryGuideSeen,
-  subscribeCompanionEntryGuide,
-} from "../runtime/companion-entry-guide.js";
-import { getScreenSlots, subscribeScreenRuntimeHost } from "../runtime/screen-runtime.js";
 const builtInPlugins = [quotaClient];
 import { expandedPaneSurface } from "../chrome/pane/expanded-pane-surface.js";
 
@@ -148,39 +142,6 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       }
     },
     closeCommandBoard: () => { suspendCommandBoardForWorld(); closeStageView(); },
-    desktopCompanion: {
-      isEnabled: () =>
-        getGlobalSettingsStoreState().state?.experiments.theWorld === true
-        && getScreenSlots()?.shell.companion?.enabled.get() === true,
-      subscribeEnabled: (listener) => {
-        let unsubSlot: (() => void) | null = null;
-        const bind = () => {
-          unsubSlot?.();
-          unsubSlot = getScreenSlots()?.shell.companion?.enabled.subscribe(listener) ?? null;
-        };
-        bind();
-        const unsubSettings = subscribeGlobalSettings(listener);
-        const unsubHost = subscribeScreenRuntimeHost(() => {
-          bind();
-          listener();
-        });
-        return () => {
-          unsubSlot?.();
-          unsubSlot = null;
-          unsubSettings();
-          unsubHost();
-        };
-      },
-      enter: () => {
-        if (getGlobalSettingsStoreState().state?.experiments.theWorld !== true) return;
-        markCompanionEntryGuideSeen();
-        unloadAllTheWorlds();
-        getScreenSlots()?.shell.companion?.enter();
-      },
-      isEntryGuidePending: isCompanionEntryGuidePending,
-      subscribeEntryGuidePending: subscribeCompanionEntryGuide,
-      dismissEntryGuide: markCompanionEntryGuideSeen,
-    },
     loadBridge: async () => {
       const bridge = await import("./world-bridge.js");
       return {

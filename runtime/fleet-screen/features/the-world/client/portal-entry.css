@@ -38,18 +38,6 @@
   padding-right: 32px;
 }
 
-.the-world-portal-line.has-companion-chip:hover > .the-world-portal-btn,
-.the-world-portal-line.has-companion-chip:focus-within > .the-world-portal-btn,
-.the-world-portal-line.has-companion-chip.is-companion-guide-open > .the-world-portal-btn {
-  padding-right: 84px;
-}
-
-.the-world-portal-line.has-companion-chip.has-rest-action:hover > .the-world-portal-btn,
-.the-world-portal-line.has-companion-chip.has-rest-action:focus-within > .the-world-portal-btn,
-.the-world-portal-line.has-companion-chip.has-rest-action.is-companion-guide-open > .the-world-portal-btn {
-  padding-right: 112px;
-}
-
 .the-world-portal-line.has-rest-action:has(.the-world-rest-btn:hover, .the-world-rest-btn:focus-visible) > .the-world-portal-btn {
   padding-right: 98px;
 }
@@ -60,7 +48,7 @@
   color: var(--text-primary);
 }
 
-/* 「더 월드」 행 우측 보조 액션 묶음(컴패니언 칩 · 초승달 「월드 재우기」 버튼) — 겹침 없이 한 줄에서 공존한다. */
+/* 「더 월드」 행 우측 보조 액션(초승달 「월드 재우기」 버튼). */
 .the-world-portal-actions {
   position: absolute;
   top: 50%;
@@ -70,88 +58,6 @@
   gap: 4px;
   transform: translateY(-50%);
   pointer-events: none;
-}
-
-/* 「더 월드」 행 끝의 데스크톱 컴패니언 진입 칩 — 무테 미니멀(border 없음, 평소 투명·숨김 → hover/focus-within 슬라이드+페이드). */
-.the-world-companion-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  max-width: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(4px);
-  transition:
-    opacity var(--duration-fast) var(--ease-spring) 60ms,
-    transform var(--duration-base) var(--ease-spring) 60ms,
-    max-width var(--duration-base) var(--ease-spring) 60ms,
-    padding var(--duration-base) var(--ease-spring) 60ms,
-    background var(--duration-fast) var(--ease-soft),
-    color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-companion-chip svg {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
-
-.the-world-portal-line:hover .the-world-companion-chip,
-.the-world-portal-line:focus-within .the-world-companion-chip,
-.the-world-portal-line.is-companion-guide-open .the-world-companion-chip {
-  opacity: 1;
-  max-width: 96px;
-  padding: 0 6px;
-  pointer-events: auto;
-  color: var(--text-secondary);
-  transform: translateX(0);
-}
-
-.the-world-portal-line.is-companion-guide-open .the-world-companion-chip {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--aurora) 42%, transparent);
-  transition-delay: 0ms;
-}
-
-/* 초승달 「월드 재우기」가 펼쳐질 때 컴패니언 칩이 자리를 부드럽게 양보해 좁은 사이드바에서도 겹침을 막는다. */
-.the-world-portal-actions:has(.the-world-rest-btn:hover, .the-world-rest-btn:focus-visible) .the-world-companion-chip {
-  opacity: 0;
-  max-width: 0;
-  padding: 0;
-  pointer-events: none;
-  transform: translateX(4px);
-  transition-delay: 0ms;
-}
-
-.the-world-companion-chip:hover {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-}
-
-.the-world-companion-chip:focus-visible {
-  opacity: 1;
-  max-width: 96px;
-  padding: 0 6px;
-  pointer-events: auto;
-  transform: translateX(0);
-  transition-delay: 0ms;
-  outline: none;
-  box-shadow: var(--focus-face);
-  color: var(--text-primary);
 }
 
 /* 「더 월드」 명시적 종료(초승달 글리프 + hover/focus 시 「월드 재우기」 문구 부드러운 노출). */
@@ -223,183 +129,16 @@
   box-shadow: var(--focus-face);
 }
 
-@media (hover: none) {
-  .the-world-portal-line.has-companion-chip > .the-world-portal-btn {
-    padding-right: 84px;
-  }
-  .the-world-portal-line.has-companion-chip.has-rest-action > .the-world-portal-btn {
-    padding-right: 112px;
-  }
-  .the-world-companion-chip {
-    opacity: 1;
-    max-width: 96px;
-    padding: 0 6px;
-    pointer-events: auto;
-    transform: translateX(0);
-  }
-}
-
 @media (forced-colors: active) {
-  .the-world-companion-chip:focus-visible,
   .the-world-rest-btn:focus-visible,
-  .the-world-rest-compact:focus-visible,
-  .the-world-companion-guide-btn:focus-visible,
-  .the-world-companion-guide-close:focus-visible {
+  .the-world-rest-compact:focus-visible {
     outline: 2px solid CanvasText;
     outline-offset: 2px;
   }
 }
 
-/* 최초 컴패니언 활성화 시 「더 월드」 행 옆에 뜨는 심리스 미니멀리즘 1회성 진입·복귀 안내 팝오버. */
-.the-world-companion-guide {
-  position: fixed;
-  width: 256px;
-  padding: 11px 12px 10px;
-  border-radius: var(--radius-lg);
-  background: var(--popover-face);
-  border: 1px solid var(--popover-rim);
-  box-shadow: var(--popover-shadow);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  animation: the-world-companion-guide-in var(--duration-base) var(--ease-spring);
-}
-
-.the-world-companion-guide-arrow {
-  position: absolute;
-  left: -5px;
-  width: 8px;
-  height: 8px;
-  transform: translateY(-50%) rotate(45deg);
-  background: var(--popover-face);
-  border-left: 1px solid var(--popover-rim);
-  border-bottom: 1px solid var(--popover-rim);
-  pointer-events: none;
-}
-
-.the-world-companion-guide-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.the-world-companion-guide-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  color: var(--text-primary);
-  letter-spacing: -0.005em;
-}
-
-.the-world-companion-guide-title svg {
-  color: var(--aurora);
-  flex: none;
-}
-
-.the-world-companion-guide-close {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  margin: -2px -4px -2px 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: var(--t-md);
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    background var(--duration-fast) var(--ease-soft),
-    color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-companion-guide-close:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.the-world-companion-guide-close:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.the-world-companion-guide-body {
-  margin: 0;
-  font-size: var(--t-xs);
-  line-height: 1.5;
-  color: var(--text-secondary);
-}
-
-.the-world-companion-guide-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-top: 2px;
-}
-
-.the-world-companion-guide-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 24px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition:
-    background var(--duration-fast) var(--ease-soft),
-    color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-companion-guide-btn:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.the-world-companion-guide-btn.is-primary {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-}
-
-.the-world-companion-guide-btn.is-primary:hover {
-  background: color-mix(in oklab, var(--aurora) 18%, var(--wash-selected));
-}
-
-.the-world-companion-guide-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-@keyframes the-world-companion-guide-in {
-  from {
-    opacity: 0;
-    transform: translateX(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .the-world-portal-btn,
-  .the-world-companion-chip,
-  .the-world-companion-guide,
-  .the-world-companion-guide-btn,
-  .the-world-companion-guide-close,
   .the-world-rest-btn,
   .the-world-rest-label-wrap,
   .the-world-rest-compact,

@@ -28,7 +28,10 @@ import {
   createFakeSlotValue,
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
-import { COMPANION_ENTRY_GUIDE_SEEN_KEY } from "../core/client/src/runtime/companion-entry-guide.js";
+import {
+  COMPANION_ENTRY_GUIDE_SEEN_KEY,
+  markCompanionEntryGuideSeen,
+} from "../core/client/src/runtime/companion-entry-guide.js";
 import {
   bindScreenSlotsForTest,
   bindScreenStorageForTest,
@@ -1101,7 +1104,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
   });
 });
 
-describe("PortalDockEntry Desktop Companion hover entry chip", () => {
+describe("PortalDockEntry world lifecycle and Rest World control", () => {
   let host: HTMLDivElement;
   let reactRoot: Root | null = null;
 
@@ -1123,7 +1126,7 @@ describe("PortalDockEntry Desktop Companion hover entry chip", () => {
     host.remove();
   });
 
-  function createPortalDeps(companion?: TheWorldCoreDeps["desktopCompanion"]): TheWorldCoreDeps {
+  function createPortalDeps(): TheWorldCoreDeps {
     return {
       isEnabled: () => true,
       subscribeEnabled: () => () => undefined,
@@ -1151,97 +1154,33 @@ describe("PortalDockEntry Desktop Companion hover entry chip", () => {
       openObjectiveInConsole: () => undefined,
       sendMessageToCommodore: async () => ({ ok: true }),
       sendMessageToObjective: async () => ({ ok: true }),
-      desktopCompanion: companion,
     };
   }
 
-  it("hides the chip while companion is disabled, reveals sibling chip on enable without entering, and keeps The World click independent", () => {
-    let companionEnabled = false;
-    const listeners = new Set<() => void>();
-    const enter = vi.fn();
-    const deps = createPortalDeps({
-      isEnabled: () => companionEnabled,
-      subscribeEnabled: (listener) => {
-        listeners.add(listener);
-        return () => { listeners.delete(listener); };
-      },
-      enter,
-    });
+  it("distinguishes closed/open/suspended highlight states, shows crescent Rest World without Companion chip, and unloads cleanly", () => {
+    const deps = createPortalDeps();
 
     reactRoot = createRoot(host);
     act(() => {
       reactRoot?.render(<PortalDockEntry deps={deps} locale="ko" />);
     });
 
-    // Disabled -> single The World button, no companion chip.
-    expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
-    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
-    expect(enter).not.toHaveBeenCalled();
-
-    // Enabling Desktop Companion only allows entry; it must NOT call enter() automatically.
-    act(() => {
-      companionEnabled = true;
-      for (const listener of listeners) listener();
-    });
-    const portalBtn = host.querySelector<HTMLButtonElement>(".the-world-portal-btn");
-    const chipBtn = host.querySelector<HTMLButtonElement>("[data-companion-entry-chip]");
-    expect(portalBtn).not.toBeNull();
-    expect(chipBtn).not.toBeNull();
-    // Sibling buttons (never nested <button> inside <button>).
-    expect(portalBtn?.contains(chipBtn)).toBe(false);
-    expect(enter).not.toHaveBeenCalled();
-
-    // Clicking the chip invokes enter() without entering The World.
-    act(() => {
-      chipBtn?.click();
-    });
-    expect(enter).toHaveBeenCalledTimes(1);
-    expect(getWorldStoreSnapshot().lifecycle).toBe("closed");
-
-    // Clicking The World button preserves original behavior without invoking enter().
-    act(() => {
-      portalBtn?.click();
-    });
-    expect(getWorldStoreSnapshot().lifecycle).not.toBe("closed");
-    expect(enter).toHaveBeenCalledTimes(1);
-
-    // Compact sidebar omits the sibling chip.
-    act(() => {
-      reactRoot?.render(<PortalDockEntry deps={deps} compact locale="ko" />);
-    });
-    expect(host.querySelector(".the-world-portal-compact")).not.toBeNull();
-    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
-    expect(host.querySelector("[data-world-rest-btn]")).not.toBeNull();
-  });
-
-  it("distinguishes closed/open/suspended highlight states, coexists crescent Rest World with Companion chip, and unloads cleanly on click or Companion entry", () => {
-    const enter = vi.fn();
-    const deps = createPortalDeps({
-      isEnabled: () => true,
-      subscribeEnabled: () => () => undefined,
-      enter,
-    });
-
-    reactRoot = createRoot(host);
-    act(() => {
-      reactRoot?.render(<PortalDockEntry deps={deps} locale="ko" />);
-    });
-
-    // Closed state: no crescent rest button, neutral state attribute.
+    // Closed state: no crescent rest button, no companion chip, neutral state attribute.
     const portalBtn = () => host.querySelector<HTMLButtonElement>(".the-world-portal-btn")!;
     expect(portalBtn().dataset.worldState).toBe("closed");
     expect(host.querySelector("[data-world-rest-btn]")).toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
 
-    // Enter The World -> foreground open/diving highlight + sibling crescent Rest World button coexisting with Companion chip.
+    // Enter The World -> foreground open/diving highlight + sibling crescent Rest World button.
     act(() => {
       portalBtn().click();
     });
     expect(portalBtn().dataset.worldState).toBe("open");
     expect(portalBtn().classList.contains("is-active")).toBe(true);
     const restBtn = host.querySelector<HTMLButtonElement>("[data-world-rest-btn]");
-    const chipBtn = host.querySelector<HTMLButtonElement>("[data-companion-entry-chip]");
     expect(restBtn).not.toBeNull();
-    expect(chipBtn).not.toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
     expect(portalBtn().contains(restBtn)).toBe(false);
     expect(restBtn?.textContent).toContain("월드 재우기");
 
@@ -1254,6 +1193,18 @@ describe("PortalDockEntry Desktop Companion hover entry chip", () => {
     expect(portalBtn().classList.contains("is-suspended")).toBe(true);
     expect(portalBtn().classList.contains("is-active")).toBe(false);
     expect(host.querySelector("[data-world-rest-btn]")).not.toBeNull();
+
+    // Compact sidebar keeps The World button and crescent Rest World button.
+    act(() => {
+      reactRoot?.render(<PortalDockEntry deps={deps} compact locale="ko" />);
+    });
+    expect(host.querySelector(".the-world-portal-compact")).not.toBeNull();
+    expect(host.querySelector("[data-world-rest-btn]")).not.toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+
+    act(() => {
+      reactRoot?.render(<PortalDockEntry deps={deps} locale="ko" />);
+    });
 
     // Clicking portal while suspended resumes without unloading (resumeDive === true).
     act(() => {
@@ -1269,17 +1220,6 @@ describe("PortalDockEntry Desktop Companion hover entry chip", () => {
     expect(getWorldStoreSnapshot().lifecycle).toBe("closed");
     expect(portalBtn().dataset.worldState).toBe("closed");
     expect(host.querySelector("[data-world-rest-btn]")).toBeNull();
-
-    // Entering Desktop Companion while The World is loaded unloads The World first.
-    act(() => {
-      portalBtn().click();
-    });
-    expect(getWorldStoreSnapshot().lifecycle).not.toBe("closed");
-    act(() => {
-      host.querySelector<HTMLButtonElement>("[data-companion-entry-chip]")?.click();
-    });
-    expect(getWorldStoreSnapshot().lifecycle).toBe("closed");
-    expect(enter).toHaveBeenCalledTimes(1);
 
     // Clean up for isolation
     unloadTheWorld();
@@ -1517,7 +1457,7 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     expect(host.querySelector("[data-companion-sub-row]")).toBeNull();
   });
 
-  it("gates PortalDockEntry row, hover chip, and desktopCompanion registry port across all (theWorld, companion) combinations", async () => {
+  it("gates PortalDockEntry row by theWorld without rendering any Companion chip across all (theWorld, companion) combinations", async () => {
     // Wait for any previous test's reduced-motion exit transition (180ms) to settle back to closed.
     await new Promise((resolve) => setTimeout(resolve, 220));
     const companion = createFakeCompanionControls(true);
@@ -1531,7 +1471,7 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     const portalEntry = registry.sidebarTopEntries.find((entry) => entry.id === "the-world:portal");
     expect(portalEntry).toBeDefined();
 
-    // World OFF + Companion ON -> neither The World row nor chip appears, and registry blocks entry.
+    // World OFF + Companion ON -> The World row does not appear.
     hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: false } }));
     reactRoot = createRoot(host);
     act(() => {
@@ -1549,19 +1489,14 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
     expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
 
-    // World ON + Companion ON -> The World row + sibling hover chip; chip enters Companion, row opens The World.
+    // World ON + Companion ON -> The World row visible, STILL no sidebar Companion chip or guide.
     act(() => {
       companion.enabledSlot.set(true);
     });
-    const portalBtn = host.querySelector<HTMLButtonElement>(".the-world-portal-btn");
-    const chipBtn = host.querySelector<HTMLButtonElement>("[data-companion-entry-chip]");
-    expect(portalBtn).not.toBeNull();
-    expect(chipBtn).not.toBeNull();
-    act(() => {
-      chipBtn?.click();
-    });
-    expect(companion.enterSpy).toHaveBeenCalledTimes(1);
-    expect(getWorldStoreSnapshot().lifecycle).toBe("closed");
+    expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
+    expect(companion.enterSpy).not.toHaveBeenCalled();
 
     // Non-Desktop shell (companion: null) + World ON -> row visible, no chip.
     cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, null)));
@@ -1572,12 +1507,11 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
   });
 
-  it("shows the one-time Desktop Companion entry/return guide on first activation, persists seen across re-enable and remount, and never exposes it on web", async () => {
+  it("shows the one-time Desktop Companion entry hint in Settings until marked seen, never renders a sidebar popover, and never exposes it on web", async () => {
     const companion = createFakeCompanionControls(false);
     const bundle = createFakeScreenSlots({ withStorage: true });
     const screenStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
     cleanups.push(() => {
-      document.documentElement.removeAttribute("data-modal-open");
       screenStorage.dispose();
     });
     cleanups.push(bindScreenStorageForTest(screenStorage));
@@ -1590,8 +1524,6 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     const settingsState = makeGlobalSettingsState({ experiments: { theWorld: true } });
     hydrateGlobalSettings(settingsState);
 
-    // 1. Simulate enabling Companion while Settings modal is open (data-modal-open set).
-    document.documentElement.setAttribute("data-modal-open", "");
     reactRoot = createRoot(host);
     act(() => {
       reactRoot?.render(
@@ -1604,44 +1536,34 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
     expect(host.querySelector("[data-companion-settings-entry-hint]")).toBeNull();
 
-    // Activate Companion for the first time inside Settings -> inline hint appears, sidebar popover waits for modal close.
+    // Activate Companion for the first time -> Settings inline hint appears; no sidebar popover or chip renders.
     act(() => {
       companion.enabledSlot.set(true);
     });
     const settingsHint = host.querySelector("[data-companion-settings-entry-hint]");
     expect(settingsHint).not.toBeNull();
+    expect(settingsHint?.textContent).toContain("데스크톱 컴패니언으로 전환");
+    expect(settingsHint?.textContent).toContain("Fleet Console");
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
     expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
-    expect(host.querySelector(".the-world-portal-line")?.classList.contains("is-companion-guide-open")).toBe(false);
 
-    // Close Settings modal -> sidebar entry/return guide appears immediately and reveals the Companion chip.
-    await act(async () => {
-      document.documentElement.removeAttribute("data-modal-open");
-      await Promise.resolve();
-    });
-    const guide = document.querySelector<HTMLElement>("[data-companion-entry-guide]");
-    expect(guide).not.toBeNull();
-    expect(host.querySelector(".the-world-portal-line")?.classList.contains("is-companion-guide-open")).toBe(true);
-    expect(guide?.textContent).toContain("Fleet Console");
-
-    // 2. Dismissing persists COMPANION_ENTRY_GUIDE_SEEN_KEY immediately to shell.storage.
+    // Marking seen (e.g. via mount-screen onEnter) persists COMPANION_ENTRY_GUIDE_SEEN_KEY immediately to shell.storage.
     act(() => {
-      guide?.querySelector<HTMLButtonElement>("[data-companion-guide-dismiss]")?.click();
+      markCompanionEntryGuideSeen();
     });
-    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
     expect(host.querySelector("[data-companion-settings-entry-hint]")).toBeNull();
     expect(bundle.slots.shell.storage?.get(COMPANION_ENTRY_GUIDE_SEEN_KEY)).toBe("1");
 
-    // Re-enabling Companion does NOT show the guide again.
+    // Re-enabling Companion does NOT show the hint again.
     act(() => {
       companion.enabledSlot.set(false);
     });
     act(() => {
       companion.enabledSlot.set(true);
     });
-    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
     expect(host.querySelector("[data-companion-settings-entry-hint]")).toBeNull();
 
-    // Remounting with the same persisted shell.storage (simulated Desktop restart) does NOT repeat the guide.
+    // Remounting with the same persisted shell.storage (simulated Desktop restart) does NOT repeat the hint.
     act(() => {
       reactRoot?.unmount();
     });
@@ -1650,28 +1572,11 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     cleanups.push(bindScreenStorageForTest(restartedStorage));
     reactRoot = createRoot(host);
     act(() => {
-      reactRoot?.render(<>{portalEntry?.render({ compact: false })}</>);
+      reactRoot?.render(<ExperimentsSection state={settingsState} saving={false} />);
     });
-    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
+    expect(host.querySelector("[data-companion-settings-entry-hint]")).toBeNull();
 
-    // 3. Clicking "Enter now" on a fresh first-time state enters Companion and persists seen.
-    bundle.slots.shell.storage?.set(COMPANION_ENTRY_GUIDE_SEEN_KEY, null);
-    const freshStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
-    cleanups.push(() => freshStorage.dispose());
-    cleanups.push(bindScreenStorageForTest(freshStorage));
-    act(() => {
-      reactRoot?.render(<>{portalEntry?.render({ compact: false })}</>);
-    });
-    const freshGuide = document.querySelector<HTMLElement>("[data-companion-entry-guide]");
-    expect(freshGuide).not.toBeNull();
-    act(() => {
-      freshGuide?.querySelector<HTMLButtonElement>("[data-companion-guide-enter]")?.click();
-    });
-    expect(companion.enterSpy).toHaveBeenCalledTimes(1);
-    expect(bundle.slots.shell.storage?.get(COMPANION_ENTRY_GUIDE_SEEN_KEY)).toBe("1");
-    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
-
-    // 4. Web / non-companion shell (companion: null) never shows the guide and never writes to storage.
+    // Web / non-companion shell (companion: null) never shows the hint and never writes to storage.
     bundle.slots.shell.storage?.set(COMPANION_ENTRY_GUIDE_SEEN_KEY, null);
     const webStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
     cleanups.push(() => webStorage.dispose());
@@ -2078,11 +1983,6 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
         read: () => ({ asks: [] }),
         subscribe: () => () => undefined,
         language: () => "ko",
-      },
-      desktopCompanion: {
-        isEnabled: () => true,
-        subscribeEnabled: () => () => undefined,
-        enter: vi.fn(),
       },
     } as unknown as TheWorldCoreDeps;
     act(() => {
