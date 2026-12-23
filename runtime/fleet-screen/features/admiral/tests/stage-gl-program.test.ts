@@ -6,7 +6,10 @@ function fakeGl(options: { readonly parallel: boolean; readonly framesToFinish?:
   const asked: string[] = [];
   const gl = {
     VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, LINK_STATUS: "link",
-    getExtension: () => {
+    getSupportedExtensions: () => (options.parallel ? ["KHR_parallel_shader_compile"] : []),
+    getContextAttributes: () => ({ powerPreference: "high-performance" }),
+    getExtension: (name: string) => {
+      if (name === "WEBGL_lose_context") return { loseContext: () => { asked.push("lose"); } };
       asked.push("extension");
       return options.parallel ? { COMPLETION_STATUS_KHR: "done" } : null;
     },
@@ -33,6 +36,27 @@ describe("linkStagePrograms", () => {
     expect(asked).toEqual(["start", "extension", "done", "done", "done", "link"]);
   });
 
+  it("prepares several programs one at a time in spare contexts before linking them where they are used", async () => {
+    frames();
+    const order: string[] = [];
+    let running = 0;
+    const getContext = vi.fn((_type: string, _attributes: unknown) => {
+      expect(running).toBe(0);
+      running += 1;
+      const spare = fakeGl({ parallel: true, framesToFinish: 1 });
+      const lose = { loseContext: () => { running -= 1; order.push(spare.asked.join(" ")); } };
+      const ask = spare.gl.getExtension.bind(spare.gl);
+      spare.gl.getExtension = ((name: string) => (name === "WEBGL_lose_context" ? lose : ask(name))) as typeof spare.gl.getExtension;
+      return spare.gl;
+    });
+    vi.stubGlobal("document", { createElement: () => ({ getContext }) });
+    const { gl, asked } = fakeGl({ parallel: true });
+    expect(await linkStagePrograms(gl, [["", ""], ["", ""]], () => true)).toHaveLength(2);
+    expect(order).toEqual(["start extension done done link", "start extension done done link"]);
+    expect(getContext).toHaveBeenCalledWith("webgl2", { powerPreference: "high-performance" });
+    expect(asked.slice(0, 3)).toEqual(["start", "start", "extension"]);
+  });
+
   it("starts every program before enabling the extension, so Chromium keeps them all in its disk cache", async () => {
     frames();
     const { gl, asked } = fakeGl({ parallel: true });
@@ -52,10 +76,10 @@ describe("linkStagePrograms", () => {
     frames();
     const { gl, asked, deleteProgram } = fakeGl({ parallel: true, framesToFinish: Infinity });
     let open = true;
-    const linking = linkStagePrograms(gl, [["", ""], ["", ""]], () => open);
+    const linking = linkStagePrograms(gl, [["", ""]], () => open);
     open = false;
     expect(await linking).toBeNull();
     expect(asked).not.toContain("link");
-    expect(deleteProgram).toHaveBeenCalledTimes(2);
+    expect(deleteProgram).toHaveBeenCalledOnce();
   });
 });

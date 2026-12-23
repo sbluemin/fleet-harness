@@ -178,7 +178,7 @@ const CUTIN_FADE_MS = 500;
 /** 컷인 뒤에서 출항 대형이 자리를 잡는 시간. */
 const CUTIN_FORM_MS = 850;
 
-/** 군항이 준비되기를 물이 찬 채로 기다리는 한도. */
+/** 밀물과 군항이 준비되기를 기다리는 한도. 둘을 합친 시간이다. */
 const SCENE_READY_LIMIT_MS = 15_000;
 const LAMP_POSITIONS = [0.06, 0.28, 0.5, 0.72, 0.94] as const;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
@@ -881,7 +881,8 @@ export function AdmiralStage({
         }
         await beat(560);
         if (cancelled) return;
-        await glReadyRef.current?.tide;
+        const limit = new Promise((resolve) => setTimeout(resolve, SCENE_READY_LIMIT_MS));
+        await Promise.race([glReadyRef.current?.tide, limit]);
         if (cancelled) return;
         // 1. 밀물이 대화 화면 위로 천천히 차오름(2.1s)
         sim.tide.level = 0;
@@ -890,7 +891,7 @@ export function AdmiralStage({
         await flood(1, 2.1, 0);
         if (cancelled) return;
         // 군항이 아직이면 물이 찬 채로 기다린다. 끝나지 않아도 연출은 이어 간다.
-        await Promise.race([glReadyRef.current?.scene, new Promise((resolve) => setTimeout(resolve, SCENE_READY_LIMIT_MS))]);
+        await Promise.race([glReadyRef.current?.scene, limit]);
         if (cancelled) return;
         // 2. 밀물 뒤에서 푸른 밤의 군항을 열고 640ms 머문 뒤 물이 빠짐(1.9s)
         setWorldRevealed(true);

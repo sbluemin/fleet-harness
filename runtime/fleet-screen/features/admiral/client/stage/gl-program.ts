@@ -6,6 +6,9 @@
  *
  * 확장은 모두 링크한 뒤에 켠다. 켠 뒤에 링크한 프로그램은 Chromium(Windows, 150에서 확인)의 디스크 캐시에
  * 남지 않아, 앱을 켤 때마다 처음부터 다시 준비하게 된다. 그래서 한 컨텍스트의 셰이더는 한 번에 맡긴다.
+ *
+ * 여럿을 한 번에 맡기면 코어가 적은 PC에서 화면이 끊긴다. 그래서 먼저 임시 컨텍스트에서 하나씩 준비해
+ * 캐시에 남기고, 쓸 컨텍스트에서는 그 결과를 읽는다.
  */
 const nextFrame = () => new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); });
 
@@ -13,6 +16,37 @@ export type StageProgramSource = readonly [vertex: string, fragment: string];
 
 /** 맡긴 순서대로 돌려준다. `alive`가 거짓이 되거나 컨텍스트를 잃으면 null. 셰이더가 틀렸으면 던진다. */
 export async function linkStagePrograms(
+  gl: WebGL2RenderingContext,
+  sources: readonly StageProgramSource[],
+  alive: () => boolean,
+): Promise<WebGLProgram[] | null> {
+  if (sources.length > 1 && gl.getSupportedExtensions()?.includes("KHR_parallel_shader_compile")) {
+    for (const source of sources) {
+      if (!alive() || gl.isContextLost()) return null;
+      await cacheProgram(gl, source, alive);
+    }
+  }
+  return linkTogether(gl, sources, alive);
+}
+
+/** 실패해도 넘어간다. 쓸 컨텍스트에서 다시 링크하며, 틀린 셰이더도 거기서 드러난다. */
+async function cacheProgram(gl: WebGL2RenderingContext, source: StageProgramSource, alive: () => boolean): Promise<void> {
+  let spare: WebGL2RenderingContext | null = null;
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    // 같은 그래픽카드를 써야 캐시가 맞는다.
+    spare = canvas.getContext("webgl2", gl.getContextAttributes() ?? undefined);
+    if (spare) await linkTogether(spare, [source], alive);
+  } catch {
+    // 아래에서 정리한다
+  } finally {
+    spare?.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+}
+
+async function linkTogether(
   gl: WebGL2RenderingContext,
   sources: readonly StageProgramSource[],
   alive: () => boolean,
