@@ -199,7 +199,6 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
     // 같은 보드 코드 한 곳을 공유한다 — 역할 서버는 자기 세션에만 토큰을 낸다(예약 등록·역할 승인).
     const commanderTools = createCommanderMcpTools(deps, store, launch, prStatus);
     const isCommander = (sessionId: string): boolean => store.findMember(sessionId) === null && store.find(sessionId) !== null;
-    const isSoloCommander = (sessionId: string): boolean => isCommander(sessionId) && store.find(sessionId)?.members.length === 0;
     registerCleanup(deps.registerMcp(FLEET_COMMANDER_MCP_SERVER, commanderTools, {
       admit: (caller) => caller.kind === "objectiveRecord" && isCommander(caller.objectiveId),
       refusal: "not_commander",
@@ -217,7 +216,6 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       dispose,
       listAll: store.all,
       isCommanderSession: isCommander,
-      isSoloCommander,
       isParticipantSession: (sessionId: string) => store.findMember(sessionId) !== null || store.find(sessionId) !== null,
       evidenceDirectory(sessionId: string): string | null {
         const objective = store.findMember(sessionId)?.objective ?? store.find(sessionId);

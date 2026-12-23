@@ -1193,7 +1193,7 @@ describe("console static and terminal ticket boundary", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
-  it("ignores retired opt-ins and blocks memory and subagents for restored Commanders and members", async () => {
+  it("ignores retired opt-ins, blocks auto-memory and limits subagents to Commanders on restore", async () => {
     const memory: (boolean | undefined)[] = [];
     const requests: import("@fleet-console/agent-runtime/claude").ClaudeSessionRequest[] = [];
     (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory = async (options: import("@fleet-console/agent-runtime/claude").ClaudeSdkOptions) => {
@@ -1260,7 +1260,7 @@ describe("console static and terminal ticket boundary", () => {
           claudeCodeCommodoreSubagents: { [ownerId]: true },
           claudeCodeCommodoreSystemPrompts: { [ownerId]: { mode: "off", body: "archived instructions" } },
         } }));
-        // 수행 방식을 저장한 단독 목표만 풀린다. commander-1은 값이 없는 옛 목표다.
+        // 구성원 유무가 다른 두 지휘관 모두 서브에이전트를 쓸 수 있다.
         storage.board.save(ownerId, { ...storage.board.list(ownerId).find(({ id }) => id === "solo-1")!, rank: 1, note: "", executionMode: "solo", missions: [] });
         storage.board.save(ownerId, {
           ...storage.board.list(ownerId).find(({ id }) => id === "commander-1")!,
@@ -1288,9 +1288,11 @@ describe("console static and terminal ticket boundary", () => {
     }
     expect(requests).toHaveLength(2);
     expect(memory).toEqual([false, false]);
+    expect(requests[0]!.disallowedTools).toContain("Workflow");
+    for (const tool of ["Agent", "Task"]) expect(requests[0]!.disallowedTools).not.toContain(tool);
+    expect(requests[1]!.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
     for (const request of requests) {
       expect(request.servedMcpServers?.some(({ name }) => name === "fleet-models")).toBe(false);
-      expect(request.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
       expect(request.systemPrompt).toEqual({ mode: "preset" });
       expect(request.disallowedTools).toContain("AskUserQuestion");
     }
