@@ -555,6 +555,8 @@
 
 .admiral-stage-title h1 {
   margin: 0;
+  /* 반각으로 좁힌 꺾쇠의 획은 글자 상자 밖으로 약 0.45em 나간다. 그만큼을 상자에 넣어야 옆 단추와의 간격이 지켜진다. */
+  padding-inline: 0.45em;
   font-family: var(--admiral-stage-disp);
   font-weight: var(--weight-bold);
   font-size: clamp(24px, 2.7vw, 36px);
