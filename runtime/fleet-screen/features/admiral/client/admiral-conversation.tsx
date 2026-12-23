@@ -63,7 +63,7 @@ import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { useAdmiralDraft } from "./admiral-draft.js";
 import { useAdmiralDecisionDock, type AdmiralDirectAsks } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
-import { LazyAdmiralComposerRing, LazyAdmiralStage } from "./admiral-stage-lazy.js";
+import { admiralStageComponent, LazyAdmiralComposerRing } from "./admiral-stage-lazy.js";
 import type { AdmiralComposerRingHandle, StageCrewInfo, StageSpeechBubble, StageWaitingStatus } from "./stage/index.js";
 import {
   ADMIRAL_CONNECTION_CHANGED,
@@ -621,11 +621,12 @@ function AdmiralClearButton({
 }
 
 /** 등장 연출은 무대가 뜰 때 정하고, 떠 있는 동안에는 바꾸지 않는다. 도중에 바뀌면 연출이 끊긴 채 멈춘다. */
-function PlanStage({ fresh, ...stage }: Omit<ComponentProps<typeof LazyAdmiralStage>, "skipEntry"> & { readonly fresh: boolean }) {
+function PlanStage({ fresh, ...stage }: Omit<ComponentProps<ReturnType<typeof admiralStageComponent>>, "skipEntry"> & { readonly fresh: boolean }) {
   const [skipEntry] = useState(!fresh);
+  const [Stage] = useState(admiralStageComponent);
   return (
     <Suspense fallback={null}>
-      <LazyAdmiralStage {...stage} skipEntry={skipEntry} />
+      <Stage {...stage} skipEntry={skipEntry} />
     </Suspense>
   );
 }
@@ -654,6 +655,21 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     if (!sending) draft.attachments.add(files, (file) => file.name.trim() ? file.name : compT("composer.attach.pasted"));
   };
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
+  // 입력칸은 대화와 무대 사이를 옮길 때 새로 만들어진다. 쓰던 중이었으면 초점도 옮겨, 그때 친 글자를 잃지 않는다.
+  const inputElementRef = useRef<HTMLElement | null>(null);
+  const carryInputFocusRef = useRef(false);
+  const attachInput = useCallback((handle: CommodoreReferenceInputHandle | null) => {
+    inputRef.current = handle;
+    if (!handle) {
+      carryInputFocusRef.current = inputElementRef.current !== null && inputElementRef.current === document.activeElement;
+      inputElementRef.current = null;
+      return;
+    }
+    inputElementRef.current = handle.getElement();
+    const free = document.activeElement === null || document.activeElement === document.body;
+    if (carryInputFocusRef.current && free) handle.focus({ preventScroll: true });
+    carryInputFocusRef.current = false;
+  }, []);
   const composingRef = useRef(false);
   const dockRef = useRef<HTMLElement | null>(null);
   const chatCapsuleRef = useRef<HTMLDivElement | null>(null);
@@ -694,7 +710,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
 
   useRegisterStageComposer({
     focus: () => {
-      if (sending) return false;
       return focusComposerDomElement(inputRef.current?.getElement() ?? null);
     },
     isFocused: () => {
@@ -961,6 +976,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     } else {
       chatRingRef.current?.pulseSend();
     }
+    // 보내는 동안에도 이어서 쓸 수 있게 먼저 비운다. 못 보내면 그사이 쓴 글 앞에 되돌린다.
+    draft.set(EMPTY_REFERENCE_VALUE);
     const ok = await sendAdmiralMessage(text, language, {
       references: draftValue.references.map(outgoingReference),
       attachmentIds: draft.attachments.ids(),
@@ -968,8 +985,12 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     });
     if (ok) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
+    } else {
       const rest = draft.read();
-      if (rest.text === draftValue.text && rest.references === draftValue.references) draft.set(EMPTY_REFERENCE_VALUE);
+      draft.set({
+        text: rest.text.trim() ? `${draftValue.text}\n${rest.text}` : draftValue.text,
+        references: [...draftValue.references, ...rest.references],
+      });
     }
     inputRef.current?.focus({ preventScroll: true });
   }, [activePlan, canOpenInlineStage, draft, draftValue, language, sending, snap.composing]);
@@ -1286,7 +1307,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
       <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={sending} />
       <ComposerAttachmentMenu t={ct} ct={compT} disabled={sending} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
       <CommodoreReferenceInput
-        ref={inputRef}
+        ref={attachInput}
         selectionMemory={draft.selectionMemory}
         onFiles={addFiles}
         isFile={isComposerAttachmentCandidate}
@@ -1297,7 +1318,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         slashOverrides={slashOverrides}
         className="fc-composer-input objectives-commodore-composer-input"
         value={draftValue}
-        disabled={sending}
         placeholder={sharedInputPlaceholder}
         ariaLabel={t("admiral.composer.aria")}
         testId="admiral-composer-input"

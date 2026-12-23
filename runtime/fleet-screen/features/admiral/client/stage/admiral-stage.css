@@ -56,6 +56,7 @@
   opacity: 1;
 }
 
+.admiral-stage-root.is-gl-pending .admiral-stage-world,
 .admiral-stage-root.is-no-gl .admiral-stage-world {
   background: var(--admiral-stage-nogl-bg);
 }
@@ -83,6 +84,11 @@
   width: 100%;
   height: 100%;
   display: block;
+}
+
+/* 군항을 준비하는 동안 빈 캔버스가 검게 보이지 않게 한다. */
+.admiral-stage-root.is-gl-pending .admiral-stage-scene {
+  opacity: 0;
 }
 
 /* ── 배 명판 ───────────────────────────────────────── */
