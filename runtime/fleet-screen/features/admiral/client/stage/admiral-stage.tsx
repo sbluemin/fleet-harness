@@ -882,7 +882,17 @@ export function AdmiralStage({
         await beat(560);
         if (cancelled) return;
         const limit = new Promise((resolve) => setTimeout(resolve, SCENE_READY_LIMIT_MS));
-        await Promise.race([glReadyRef.current?.tide, limit]);
+        // 건너뛰기를 누르면 준비를 기다리지 않는다. 군항은 준비되는 대로 나타난다.
+        const untilReady = (ready: Promise<unknown> | undefined) => new Promise<void>((resolve) => {
+          const done = () => {
+            sim.wakers.delete(done);
+            resolve();
+          };
+          if (sim.hurry) return done();
+          sim.wakers.add(done);
+          void Promise.race([ready, limit]).then(done);
+        });
+        await untilReady(glReadyRef.current?.tide);
         if (cancelled) return;
         // 1. 밀물이 대화 화면 위로 천천히 차오름(2.1s)
         sim.tide.level = 0;
@@ -891,7 +901,7 @@ export function AdmiralStage({
         await flood(1, 2.1, 0);
         if (cancelled) return;
         // 군항이 아직이면 물이 찬 채로 기다린다. 끝나지 않아도 연출은 이어 간다.
-        await Promise.race([glReadyRef.current?.scene, limit]);
+        await untilReady(glReadyRef.current?.scene);
         if (cancelled) return;
         // 2. 밀물 뒤에서 푸른 밤의 군항을 열고 640ms 머문 뒤 물이 빠짐(1.9s)
         setWorldRevealed(true);
