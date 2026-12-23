@@ -115,6 +115,7 @@ export interface CompanionChatWindowLike {
   isDestroyed(): boolean;
   isVisible(): boolean;
   isEnabled?(): boolean;
+  setOpacity?(opacity: number): void;
   isFocused(): boolean;
   getBounds(): CompanionBounds;
   setMinimumSize(width: number, height: number): void;
@@ -219,7 +220,7 @@ export interface CompanionController {
   setPointerPassthrough(passthrough: boolean): { readonly ok: true };
   openChat(input: CompanionOpenChatInput): { readonly ok: true };
   setChatPlanning(planning: boolean): { readonly ok: true };
-  /** 채팅 창이 처음 불러온 뒤 글을 받을 준비가 됐다. */
+  /** 새로 만든 채팅 창이 글을 받을 준비가 됐다. */
   chatReady(): { readonly ok: true };
   savePosition(position: CompanionSavedPosition): { readonly ok: true };
   listDisplays(): readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
@@ -564,10 +565,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatContents: BridgeWebContents | null = null;
   let detachChatBridge: (() => void) | null = null;
   let chatLoaded = false;
-  /** 새로 만든 채팅 창이 글을 받을 준비가 됐는지. 한 번 준비되면 숨겼다 다시 열어도 그대로다. */
-  let chatReady = false;
-  let chatReadyTimer: ReturnType<typeof setTimeout> | null = null;
-  let presentWhenReady: (() => void) | null = null;
+  /** 새로 만든 채팅 창을 투명하게 둔 동안에만 있다. */
+  let chatVeilTimer: ReturnType<typeof setTimeout> | null = null;
   let chatOpen = false;
   let chatConnectionId: string | null = null;
   let chatAnchor: CompanionAnchor | null = null;
@@ -1085,33 +1084,30 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     spaceChangedAt = Number.NEGATIVE_INFINITY;
   };
 
-  const forgetChatReady = (): void => {
-    chatReady = false;
-    presentWhenReady = null;
-    if (chatReadyTimer !== null) clearTimeout(chatReadyTimer);
-    chatReadyTimer = null;
+  /**
+   * 입력창이 생기기 전에 친 글은 사라진다. 그래서 새 창은 글을 받을 수 있을 때까지 투명하게 둔다.
+   * 띄우기를 미루지는 않는다. Windows에서는 앞 창이 되는 데도 시간이 걸려 그만큼 더 늦게 열린다.
+   */
+  const veilChat = (window: CompanionChatWindowLike): void => {
+    window.setOpacity?.(0);
+    chatVeilTimer = setTimeout(unveilChat, CHAT_READY_TIMEOUT_MS);
   };
 
-  const markChatReady = (): void => {
-    const present = presentWhenReady;
-    forgetChatReady();
-    chatReady = true;
-    present?.();
+  const unveilChat = (): void => {
+    if (chatVeilTimer === null) return;
+    clearTimeout(chatVeilTimer);
+    chatVeilTimer = null;
+    if (chatWindow && !chatWindow.isDestroyed()) chatWindow.setOpacity?.(1);
   };
-
-  /** 보이고 있거나, 준비되는 대로 보일 창. */
-  const isChatShowing = (): boolean => (
-    chatWindow !== null && !chatWindow.isDestroyed() && (chatWindow.isVisible() || presentWhenReady !== null)
-  );
 
   const destroyChatWindow = (): void => {
+    unveilChat();
     chatMayHoldDraft = false;
     const target = chatWindow;
     const contents = chatContents;
     chatWindow = null;
     chatContents = null;
     chatLoaded = false;
-    forgetChatReady();
     detachChatBridge?.();
     detachChatBridge = null;
     if (contents) {
@@ -1297,7 +1293,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const closeChatInternal = (emit = true, restoreFocus = true): void => {
     chatShowGeneration += 1;
-    presentWhenReady = null;
     clearPendingSelection();
     const wasOpen = chatOpen;
     const wasPlanning = chatPlanning;
@@ -1370,13 +1365,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatWindow.show();
       chatWindow.focus();
     };
-    // 갓 만든 창을 바로 보이면 입력창이 생기기 전에 친 글이 사라진다. 그동안 친 글은 쓰던 앱에 남는다.
-    const presentOnceReady = (): void => {
-      if (chatReady || deps.showChatInactive) present();
-      else presentWhenReady = present;
-    };
-    if (waitForFrontmostCapture !== null) void waitForFrontmostCapture.finally(presentOnceReady);
-    else presentOnceReady();
+    if (waitForFrontmostCapture !== null) void waitForFrontmostCapture.finally(present);
+    else present();
   };
 
   /** 다른 앱 뒤로 간 입안 창을 크기와 자리 그대로 앞으로 가져온다. */
@@ -1396,8 +1386,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatWindow = created;
       chatContents = createdContents;
       chatLoaded = false;
-      forgetChatReady();
-      chatReadyTimer = setTimeout(markChatReady, CHAT_READY_TIMEOUT_MS);
+      if (!deps.showChatInactive) veilChat(created);
 
       const bridge = deps.getBridge();
       detachChatBridge = bridge
@@ -1477,10 +1466,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
       created.once("closed", () => {
         if (chatWindow === created) {
+          unveilChat();
           chatWindow = null;
           chatContents = null;
           chatLoaded = false;
-          forgetChatReady();
           detachChatBridge?.();
           detachChatBridge = null;
           deps.onCloseSenderSockets?.(createdContents);
@@ -1494,7 +1483,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
       void created.loadURL(DESKTOP_COMPANION_CHAT_URL).catch((error: unknown) => {
         deps.log?.(`companion chat load failed: ${error instanceof Error ? error.message : String(error)}`);
-        if (chatWindow === created) markChatReady();
+        if (chatWindow === created) unveilChat();
       });
     } else {
       chatWindow.setBackgroundColor?.(resolveCompanionChatBackgroundColor(theme));
@@ -1618,7 +1607,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const summonChatInternal = (openMode?: "plan"): { readonly ok: true } => {
     if (!enabled || quitting || disposed) return { ok: true };
-    if (openMode === undefined && chatOpen && chatWindow && !chatWindow.isDestroyed() && (chatPlanning || isChatShowing())) {
+    if (openMode === undefined && chatOpen && chatWindow && !chatWindow.isDestroyed() && (chatPlanning || chatWindow.isVisible())) {
       if (chatBehind) bringPlanningToFront();
       else closeChatInternal(true);
       return { ok: true };
@@ -1983,7 +1972,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { ok: true };
       }
       clearPendingSelection();
-      const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && (chatPlanning || isChatShowing());
+      const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && (chatPlanning || chatWindow.isVisible());
       if (chatPlanning && hadOpenChat && (input.openMode === undefined || input.openMode === "plan") && targetConnectionId === chatConnectionId) {
         bringPlanningToFront();
         return { ok: true };
@@ -2044,7 +2033,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     chatReady(): { readonly ok: true } {
-      if (chatWindow && !chatReady) markChatReady();
+      unveilChat();
       return { ok: true };
     },
 
