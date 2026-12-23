@@ -5,6 +5,48 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.369.0] - 2026-12-23
+
+### fleet-console
+
+#### Added
+- Everything waiting for your decision now appears in Approvals with who is asking: Commodore questions, handed-over criteria, reviews and follow-ups, Admiral delegations and paused waves, and paused Taskforce discussions. Answer there or in the original conversation, and the item clears everywhere.
+- A small formation icon identifies Swarm objectives across the Console, including in conversations and archived results.
+- Add Swarm mode for Objectives so Commodores can run autonomous exploration and work through the shared folder without missions or evidence, then finish or promote a Swarm to a standard objective while preserving its shared folder, members, and conversation; downgrading to a pre-Swarm Console quarantines saved Swarm objectives as `.broken-*` files without automatic recovery.
+
+#### Changed
+- Unify Admiral delegations and operation plans into structured briefs (Goal, Context, Person's words, Constraints) with localized section headings and preserved line breaks in approval cards.
+- Admiral is always available. If you had turned it off, unsent delegations, upcoming waves and routines stay paused. Ask Admiral to resend individual requests, send the next wave from Operations or turn routines back on.
+- Commodores can add members even after an objective starts. Commanders assign missions and send messages, while you control changes to existing members and their removal.
+- When you approve a handoff in chat, Admiral now sends the request and tells you who received it. Admiral also acknowledges when you decline.
+
+#### Fixed
+- Keep stopped Objectives from waking their Commander on member failure or idle notices after a stop or Console restart while still preserving the member failure record until the Objective is resumed.
+- One-line results in the Operations panel no longer show Markdown symbols when a result is a list, table, link, or card.
+- Long questions and Admiral or Commodore replies on the operation planning stage now expand to fit available space instead of clipping or scrolling prematurely, without covering ships, characters, or launch controls.
+- Sound, Journal and Skip on Admiral's planning stage no longer sit under the window buttons on Windows, so clicking Journal opens it instead of maximizing the window.
+- Messages no longer fail with "Not signed in to Claude" when you are signed in but a slow or busy computer delays the sign-in check.
+- When you answer a question in the Admiral's chat, the reply and result now stay with the original operation.
+- The window no longer freezes for seconds while the Admiral's operation planning stage opens for the first time on Windows.
+- You can keep typing and attach files while a message to the Admiral is being sent. If sending fails, the message returns in front of what you typed since.
+
+### fleet-desktop
+
+#### Fixed
+- When you first plan an operation from the Companion chat on Windows, the window no longer freezes for seconds or loses what you type while the stage opens. The existing stutter remains when the ship nameplates first appear.
+
+### fleet-mobile
+
+#### Added
+- A formation icon identifies Swarm objectives across iOS and Android screens, and Swarm objective details hide unneeded planning actions and empty sections until promoted.
+
+#### Changed
+- Show structured Admiral delegation briefs with localized section headings in mobile approval cards, first-line summaries in delegation cards, and person's words and constraints in operation plan ship details.
+- Promote Admiral from Experiments to a permanent feature in iOS and Android apps and remove the Experiments section from Settings.
+
+#### Fixed
+- Keep status badges on a single line when objective cards in Android chat have long titles.
+
 ## [1.368.0] - 2026-12-23
 
 ### fleet-console
