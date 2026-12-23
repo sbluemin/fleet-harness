@@ -2,6 +2,8 @@
 
 ## Isolate the Console
 
+For before/after runs, [choose the comparison worktrees](../../git-worktree/references/baseline.md#create) before setting `W`.
+
 Keep fixture Theaters outside the checkout because even a nested Git repository can load ancestor instructions. A relative `cli.mjs` once started the main checkout after a directory change. Set `W` to the absolute target worktree root and keep the absolute `W`, `S` and `R` paths for later shells. For seeds that send turns or a message delivery check, include the [fake account setting](#fake-account-for-live-turns) when starting `serve`.
 
 ```bash
