@@ -1229,11 +1229,12 @@ export async function decideAdmiralApproval(id: string, approve: boolean): Promi
     return res;
   }
   // 중지·실패로 카드가 이미 돌아왔을 수 있다. 늦은 접수 응답으로 새 상태를 덮지 않는다.
-  const { repeated = false, ...state } = res.data;
-  if (snapshot.state !== before) return { ok: true, repeated };
+  const { repeated, ...state } = res.data;
+  const outcome = { ok: true, ...(repeated ? { repeated } : {}) } as const;
+  if (snapshot.state !== before) return outcome;
   update({ state, error: null });
   scheduleAutoSettleIfComplete(state);
-  return { ok: true, repeated };
+  return outcome;
 }
 
 /** 무대에 보일 오류. 서버를 바꿔 버린 요청은 지금 무대의 오류가 아니다. */
