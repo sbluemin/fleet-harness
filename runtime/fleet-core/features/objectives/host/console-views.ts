@@ -115,9 +115,9 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
     }
     const end = splitsPair(source, low) ? low - 1 : low;
     if (!fits(frame(end)) || (givenOffset < source.length && end <= givenOffset)) throw new ObjectiveStoreError("response_budget_exceeded");
-    if (reader && reader === objective.commodoreId && (section === "objective" || section === "missions" || section === "results" || section === "decisions")) {
+    if (reader && reader === objective.commodoreId && (section === "objective" || section === "missions" || section === "results" || section === "decisions" || section === "handoffs")) {
       confirmBoardRead(store, objective, { section, source, start: givenOffset, end,
-        rows: { missions: full.graph.missions, results: full.results ?? [], decisions: full.decisions ?? [] } });
+        rows: { handoffs: full.handoff ? [full.handoff] : [], missions: full.graph.missions, results: full.results ?? [], decisions: full.decisions ?? [] } });
     }
     return frame(end);
   };

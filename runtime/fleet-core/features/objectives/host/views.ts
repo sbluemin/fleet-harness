@@ -18,7 +18,7 @@ const withoutEmpty = <T extends Record<string, unknown>>(value: T): Partial<T> =
  * 결과물 한 건 — 모델이 가리키고 판단하는 데 쓰는 것만. 해시·크기·형식·저장 시각은 서버가 지키는 값이고, PR 의 host·owner·repo·number 는 url 에 있다.
  * PR 관측은 지금 상태 하나로, 조회가 실패했을 때만 마지막으로 확인한 상태를 함께 싣는다.
  */
-const resultView = (result: ObjectiveResult) => {
+export const resultView = (result: ObjectiveResult) => {
   const common = withoutEmpty({ id: result.id, kind: result.kind, label: result.label, note: result.note, sourceMissionId: result.sourceMissionId });
   if (result.kind === "evidence") return { ...common, name: result.name };
   if (result.kind === "artifact") return { ...common, url: result.url };

@@ -16,7 +16,7 @@ import { createObjectiveActions } from "./actions.js";
 import { createLaunchService, type LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { CONSULT_ANSWER_OMIT, CONSULT_ANSWER_SOURCE, decisionsChangedForConsult } from "../shared/consultations.js";
-import { COMMODORE_TIDY_PREFIX, MAX_CONTEXT, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
+import { COMMODORE_TIDY_PREFIX, MAX_CONTEXT, MAX_MISSION_TEXT, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
 import { memberAddSchema, memberLaunchSchema, followupSelectionSchema, patchObjectiveSchema, retroRefsInput } from "./schemas/types.js";
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { TASKFORCE_SHORT_REF } from "../../commodore/host/taskforce-refs.js";
@@ -193,6 +193,7 @@ const sessionDetailActions = {
     memberModel: memberLaunchSchema.shape.model.optional(), memberEffort: sessionEffort,
   }),
   promote: write({ context }),
+  extend: write({ context: remark, direct: z.boolean().optional().describe(`extend: start one mission (≤${MAX_MISSION_TEXT}), same criteria.`) }),
   plan: { ...detailActions.plan, input: detailActions.plan.input.extend(sessionLaunchFields) },
   commence: { ...detailActions.commence, input: detailActions.commence.input.extend(sessionLaunchFields) },
 };
@@ -231,10 +232,10 @@ const retrospectiveInput = z.object({
 // 매 턴 쓰는 사령관 스키마에는 UUID의 긴 정규식 대신 format만 싣는다. 검증은 공용 add와 같다.
 const addFields = listActions.add.input.shape;
 const sessionAddInput = listActions.add.input.extend({
-  theaterId: addFields.theaterId.describe("Required for add."),
-  note: addFields.note.describe("Request and purpose."),
+  theaterId: addFields.theaterId.describe("Required."),
+  note: addFields.note.describe("Brief."),
   attachmentIds: addFields.attachmentIds.meta({ items: { type: "string", format: "uuid" } })
-    .describe("Person or current mail images. Save before plan/steer."),
+    .describe("Save person/mail images before plan/steer."),
 });
 // 각 묶음의 이름·동작은 실행 경계에도 쓴다.
 const sessionActions = {
@@ -254,7 +255,7 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
 const sessionGroups = [
   boardGroup(BOARD_VIEW_TOOL, "Search includes archived objectives (limit 50 with query). Read by section. While running/background use read/evidence, never transcript unless stalled, member-failed or review. Idle permits it.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
-  boardGroup(BOARD_RUN_TOOL, "member_add mid-run OK. Models auto or fleet-models. hand_off only for all-idle stalls. Swarm skips missions. promote converts to standard.", ["add", "plan", "commence", "member_add", "steer", "stop", "compact", "extend", "promote", "hand_off"]),
+  boardGroup(BOARD_RUN_TOOL, "Auto or fleet-models. hand_off only if stalled idle. promote exits Swarm.", ["add", "plan", "commence", "member_add", "steer", "stop", "compact", "extend", "promote", "hand_off"]),
   boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. complete leaves unselected follow-ups open. To adopt them later, call complete with followups on the done objective, without reopening it.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
   boardGroup(BOARD_CONSULT_TOOL, "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Save reviewed rules only. No secrets, grants or exceptions. Edit with standingId + version.", ["consult_answer", "decision_update", "standing_list", "standing_save", "standing_revoke"]),
 ];
@@ -476,7 +477,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       const parsed = (bound ? sessionDetailTool : detailTool).parse(raw, filterOf(caller));
       if (!parsed.ok) return refusal(parsed);
       const call = parsed.call as DetailCall;
-      if ((call.action === "member_add" || call.action === "promote" || "retroRefs" in call) && (!bound || context.caller || (context.commodoreId !== undefined && context.commodoreId !== bound.commodoreId))) {
+      if ((call.action === "member_add" || call.action === "promote" || "retroRefs" in call || "direct" in call) && (!bound || context.caller || (context.commodoreId !== undefined && context.commodoreId !== bound.commodoreId))) {
         return refuse("permission_required");
       }
       try {
@@ -531,7 +532,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
             case "stop": return actions.stop(ref);
             case "hand_off": return actions.handOff(ref);
             case "compact": return actions.compact(ref);
-            case "extend": return actions.extend({ ...ref, context: call.context });
+            case "extend": return actions.extend({ ...ref, context: call.context, direct: call.direct });
             case "promote": return actions.promote({ ...ref, ...(call.context !== undefined ? { context: call.context } : {}), ...(context.signal ? { signal: context.signal } : {}) });
             case "followup_retry": return actions.followupRetry({ ...ref, batchId: call.batchId, candidateId: call.candidateId });
             case "followup_abandon": return actions.followupAbandon({ ...ref, batchId: call.batchId, candidateId: call.candidateId });

@@ -88,7 +88,7 @@ export interface LaunchService {
   /** 완료 기록과 Core 요청 의도를 저장한 뒤 지휘관 ID 하나로 보관을 요청한다. */
   complete(objectiveId: string, options?: LaunchOptions): Promise<Objective>;
   reopen(objectiveId: string, options?: LaunchOptions): Promise<Objective>;
-  extend(objectiveId: string, context: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string }>;
+  extend(objectiveId: string, context: string, options?: LaunchOptions & { direct?: boolean }): Promise<{ readonly objective: Objective; readonly objectiveId: string }>;
   /** Swarm 목표를 기존 목표 방식으로 승격하고 지휘관 프로세스를 교체한 뒤 구상 단계로 진입한다. */
   promote(objectiveId: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly notice?: string; readonly skippedRetroRefs?: readonly number[] }>;
   /**
@@ -1816,6 +1816,34 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     }));
   };
 
+  const commence = async (objectiveId: string, options?: LaunchOptions) => {
+    const language = languageOf(options);
+    let current = objective(objectiveId);
+    if (current.done) throw new ObjectiveStoreError("objective_done");
+    if (current.criteriaProposals.length) throw new ObjectiveStoreError("criteria_pending");
+    const notice = await openCommander(objectiveId, options);
+    // 따로 만든 Objective 도 지휘관이 될 수 있다.
+    rememberLanguage(objectiveId, language);
+    const direct = !current.planning && !current.commenced && !current.actionCounts?.plan && !current.actions?.some(action => action.kind === "plan");
+    // 개시는 구상을 끝내고 구성원을 먼저 대기 기동·재개한다.
+    if (current.planning) current = store.setPlanning(objectiveId, false);
+    if (current.criteriaOpen) current = store.setCriteriaOpen(objectiveId, false);
+    // 맡은 임무가 없는 구성원은 세우지 않는다 — 일 없이 떠 있는 세션을 만들지 않는다.
+    const failed = (await muster(objectiveId, assignedMembers)).flatMap((member) => (member.state === "failed" ? [{ id: member.id, role: member.role, error: member.error ?? "launch_failed" }] : []));
+    current = objective(objectiveId);
+    // 새 지휘관은 보드를 처음부터 읽는다 — 앞서 쌓인 변경 기록은 뜻이 없다.
+    const firstWake = neverStarted(objectiveId);
+    if (firstWake) current = store.setEdited(objectiveId, null);
+    const skipped = await sendDirective(current, options, direct, () =>
+      send(objectiveId, startTurn(current, language, options?.context, options?.actor), humanWords(options?.context), true, authoredWords(options?.context, "start", options?.actor)));
+    if (firstWake) announceStarted(objectiveId);
+    // 개시가 닿은 목표는 「진행 중」에 서고, 누가 개시했는지 남는다. 행위자를 받지 않은 호출은 사람의 것이다.
+    store.recordStage(objectiveId, "commenced", options?.actor ?? "human");
+    store.setStopped(objectiveId, false);
+    // 알림이 닿았을 때만 지운다 — 못 닿았으면 다음 시작이 다시 말한다.
+    return { objective: store.setEdited(objectiveId, null), objectiveId: objectiveId, failed, ...skipped, ...(notice ? { notice } : {}) };
+  };
+
   const service: LaunchService = {
     describe: () => ({ available: !!ctx.consoleControl }),
 
@@ -1970,10 +1998,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (service.busy(objectiveId)) throw new ObjectiveStoreError("objective_busy");
       const intent = current.done ? lifecycleIntent(objectiveId) : undefined;
       return claim(objectiveId, async () => {
-        store.extend(objectiveId, context, intent, options?.actor);
+        store.extend(objectiveId, context, intent, options?.actor, options?.direct);
         await applyObjectiveIntent(objectiveId);
-        return requestPlan(objectiveId, options, false);
-      }, "plan");
+        return options?.direct ? commence(objectiveId, { ...options, context }) : requestPlan(objectiveId, options, false);
+      }, options?.direct ? "start" : "plan");
     }),
 
     promote: (objectiveId, options) => orderedObjectiveRequest(objectiveId, async () => {
@@ -2037,7 +2065,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         try { await orderedObjectiveRequest(current.id, async () => {
           await applyObjectiveIntent(current.id);
           if (intent.extensionContext !== undefined) {
-            await claim(current.id, () => requestPlan(current.id, { actor: intent.by }, false), "plan");
+            if (intent.direct) await service.startCommander(current.id, { actor: intent.by, context: intent.extensionContext });
+            else await claim(current.id, () => requestPlan(current.id, { actor: intent.by }, false), "plan");
           }
         }); }
         catch (error) { console.warn(`[objectives] Objective request remains pending: ${error instanceof Error ? error.message : "unexpected_failure"}`); }
@@ -2109,33 +2138,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       return cancelNext(objectiveId, objectiveId, next);
     }),
 
-    startCommander: (objectiveId, options) => claim(objectiveId, async () => {
-      const language = languageOf(options);
-      let current = objective(objectiveId);
-      if (current.done) throw new ObjectiveStoreError("objective_done");
-      if (current.criteriaProposals.length) throw new ObjectiveStoreError("criteria_pending");
-      const notice = await openCommander(objectiveId, options);
-      // 따로 만든 Objective 도 지휘관이 될 수 있다.
-      rememberLanguage(objectiveId, language);
-      const direct = !current.planning && !current.commenced && !current.actionCounts?.plan && !current.actions?.some(action => action.kind === "plan");
-      // 개시는 구상을 끝내고 구성원을 먼저 대기 기동·재개한다.
-      if (current.planning) current = store.setPlanning(objectiveId, false);
-      if (current.criteriaOpen) current = store.setCriteriaOpen(objectiveId, false);
-      // 맡은 임무가 없는 구성원은 세우지 않는다 — 일 없이 떠 있는 세션을 만들지 않는다.
-      const failed = (await muster(objectiveId, assignedMembers)).flatMap((member) => (member.state === "failed" ? [{ id: member.id, role: member.role, error: member.error ?? "launch_failed" }] : []));
-      current = objective(objectiveId);
-      // 새 지휘관은 보드를 처음부터 읽는다 — 앞서 쌓인 변경 기록은 뜻이 없다.
-      const firstWake = neverStarted(objectiveId);
-      if (firstWake) current = store.setEdited(objectiveId, null);
-      const skipped = await sendDirective(current, options, direct, () =>
-        send(objectiveId, startTurn(current, language, options?.context, options?.actor), humanWords(options?.context), true, authoredWords(options?.context, "start", options?.actor)));
-      if (firstWake) announceStarted(objectiveId);
-      // 개시가 닿은 목표는 「진행 중」에 서고, 누가 개시했는지 남는다. 행위자를 받지 않은 호출은 사람의 것이다.
-      store.recordStage(objectiveId, "commenced", options?.actor ?? "human");
-      store.setStopped(objectiveId, false);
-      // 알림이 닿았을 때만 지운다 — 못 닿았으면 다음 시작이 다시 말한다.
-      return { objective: store.setEdited(objectiveId, null), objectiveId: objectiveId, failed, ...skipped, ...(notice ? { notice } : {}) };
-    }, "start"),
+    startCommander: (objectiveId, options) => claim(objectiveId, () => commence(objectiveId, options), "start"),
 
     resumeReservations(sessionId) {
       const scope = sessionId === undefined ? store.all() : [store.find(sessionId) ?? store.findMember(sessionId)?.objective].filter((entry): entry is Objective => !!entry);
