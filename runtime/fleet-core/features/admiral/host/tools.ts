@@ -456,10 +456,10 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     taskforceId: idSchema.optional(),
     mentions: z.array(idSchema).max(32).optional(),
     retryOf: idSchema.optional(),
-    goal: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.goal).refine(goalHeadlineOk, { message: "first line must be <=80 chars" }).optional().describe("Required (new): 1-line outcome (<=80), then optional work list"),
+    goal: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.goal).refine(goalHeadlineOk, { message: "first line must be <=80 chars" }).optional().describe("Required (new): 1-line outcome (<=80) + work list"),
     context: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.context).optional().describe("Required (new): why & decided; no verbatim chat"),
-    personWords: z.string().trim().max(DELEGATION_FIELD_LIMITS.personWords).optional().describe("Optional: exact short quote of person's words; never alter"),
-    constraints: z.string().trim().max(DELEGATION_FIELD_LIMITS.constraints).optional().describe("Optional: rules, deadline, fallback & verify-done"),
+    personWords: z.string().trim().max(DELEGATION_FIELD_LIMITS.personWords).optional().describe("Exact quote of person's final deciding words; omit only if none (routine)"),
+    constraints: z.string().trim().max(DELEGATION_FIELD_LIMITS.constraints).optional().describe("Rules, deadline, fallback & verify-done"),
     followUp: z.string().trim().min(1).max(DELEGATION_FIELD_LIMITS.followUp).optional().describe("1-2 line addition to existing target in open op; omit brief fields"),
     theaterId: idSchema.optional(),
     objectiveIds: z.array(idSchema).max(20).optional(),
@@ -470,7 +470,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Delegate under operation {title,description,emoji} or {id}. New: goal+context (+optional personWords, constraints). Open op + existing target: followUp only (active goes at once). Images: attachmentIds. {retryOf} resends (+followUp appends; +brief replaces). {shipId} sends waiting ship (+fields edits); separate=other work. {approvalId,drop?} settles.",
+    "Delegate under operation {title,description,emoji} or {id}. New: goal+context+personWords (exact final words, omit only if none)+constraints?. Open op + existing target: followUp only (active goes at once). Images: attachmentIds. {retryOf} resends (+followUp; +brief). {shipId} sends waiting ship (+fields edits); separate=other. {approvalId,drop?}.",
     z.object({
       operation: taskInputSchema.optional(),
       excludeIds,
@@ -502,7 +502,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       if ("taskId" in result) return okResult(operationKeys({ ...result }));
       return okResult(result.status === "awaiting_approval" ? { ...result, next: APPROVAL_NEXT + (result.ships ? SHIP_REPLACED : "") } : result);
     },
-    "new: {operation:{title,description,emoji}, delegations:[{commodoreId|taskforceId, goal(<=500, 1st line <=80), context(<=300), personWords?(<=300, exact quote), constraints?(<=400), theaterId?, objectiveIds?, attachmentIds?, separate?:true}]} | follow-up (existing target in open op): {operation:{id}, delegations:[{commodoreId|taskforceId, followUp(<=300)}]} (omit goal/context/personWords/constraints) | retry: {operation?:{id}, delegations:[{retryOf, followUp? | goal+context}]} | waiting ship: {operation?:{id}, delegations:[{shipId, ...overrides?}]} | approval: {approvalId, drop?:true}",
+    "new: {operation:{title,description,emoji}, delegations:[{commodoreId|taskforceId, goal(<=500, 1st line <=80), context(<=300), personWords(<=300, exact final deciding words; omit only if none), constraints?(<=400), theaterId?, objectiveIds?, attachmentIds?, separate?:true}]} | follow-up (existing target in open op): {operation:{id}, delegations:[{commodoreId|taskforceId, followUp(<=300)}]} (omit goal/context/personWords/constraints) | retry: {operation?:{id}, delegations:[{retryOf, followUp? | goal+context}]} | waiting ship: {operation?:{id}, delegations:[{shipId, ...overrides?}]} | approval: {approvalId, drop?:true}",
   );
 
   const planTool = makeTool(

@@ -334,12 +334,14 @@ describe("desktop companion Admiral", () => {
         return fake.socket;
       },
     };
+    const finished: Array<{ title: string }> = [];
     const source = createCompanionAdmiralSource({
       homeConnectionId: "home-1",
       connections: [
         { id: "home-1", kind: "home", label: "Home" }, { id: "remote-1", kind: "remote", label: "Lab PC" }, { id: "off-1", kind: "remote", label: "Off" },
       ],
       transport,
+      onWorkFinished: (work) => { finished.push({ title: work.title }); },
     });
     const list = () => source.getNotices().map(({ connectionId, kind, id }) => `${connectionId} ${kind} ${id}`);
     await vi.waitFor(() => expect(list()).toEqual([
@@ -359,6 +361,26 @@ describe("desktop companion Admiral", () => {
     push("objectives:objective", { op: "remove", commodoreId: "c1", objectiveId: "g1" });
     push("approval:state", { requests: [] });
     expect(list()).toEqual(["home-1 ask d1:shared", "remote-1 ask d2:far"]);
+
+    // Structured brief headings (# 목표 / # Goal) never leak into failure notices or finished-work titles.
+    push("admiral", {
+      op: "delegation",
+      delegation: {
+        id: "d-ko-fail", commodoreId: "c1", commodoreAlias: "Bori", status: "failed", needsAttention: true, updatedAt: 20,
+        request: "# 목표\n결제 오류 확인\n- 로그 점검\n\n# 배경\n지연 발생",
+      },
+    });
+    const koNotice = source.getNotices().find((n) => n.id === "d-ko-fail");
+    expect(koNotice?.title).toContain("결제 오류 확인");
+    expect(koNotice?.title).not.toContain("목표");
+    push("admiral", {
+      op: "delegation",
+      delegation: {
+        id: "d-en-done", commodoreId: "c1", commodoreAlias: "Bori", status: "completed", needsAttention: false, updatedAt: 25, completedAt: 25,
+        request: "# Goal\nFix auth refresh\n\n# Context\nUsers hit 401",
+      },
+    });
+    expect(finished.at(-1)?.title).toBe("Fix auth refresh");
     source.dispose();
   });
 

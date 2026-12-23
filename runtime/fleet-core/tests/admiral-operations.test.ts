@@ -329,7 +329,7 @@ describe("Admiral approval gate", () => {
       // 스키마를 읽지 않는 모델도 오류 한 번으로 맞는 이름을 안다.
       const expected = (await call({ operation: task, delegations: [{ commodoreId: "gull", message: "Fix the login bug" }] })).structuredContent.expected as string;
       expect(expected).toContain("goal(<=500, 1st line <=80), context(<=300)");
-      expect(expected).toContain("personWords?(<=300, exact quote)");
+      expect(expected).toContain("personWords(<=300, exact final deciding words; omit only if none)");
       expect(expected).toContain("followUp(<=300)");
       approvalId = (await call(request)).structuredContent.approvalId as string;
       expect(await call({ approvalId, drop: true })).toMatchObject({ isError: true, structuredContent: { error: "person_reply_required" } });
