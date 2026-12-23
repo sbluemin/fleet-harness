@@ -261,6 +261,7 @@ describe("Console account homes", () => {
     const starts = new Map<string, number>();
     const reads = new Map<string, number>();
     let consent = false;
+    let inconclusive = false;
     const active = new Set<string>();
     const leaks: string[] = [];
     let complete!: () => void;
@@ -281,6 +282,7 @@ describe("Console account homes", () => {
             if (args[0] === "--version") child.stdout.write("2.1.346\n");
             if (args[1] === "login") { signedIn.set(home, identity); child.stdout.write("visit: https://claude.com/fixture\n"); }
             if (args[1] === "logout") signedIn.delete(home);
+            if (args[1] === "status" && inconclusive) return finish(2);
             if (args[1] === "status") child.stdout.write(JSON.stringify({ loggedIn: signedIn.has(home), authMethod: signedIn.has(home) ? "claude.ai" : "none", email: `${signedIn.get(home)}@example.test` }));
             finish();
           });
@@ -385,6 +387,12 @@ describe("Console account homes", () => {
       // Usage consent covers the original identity, not whoever happens to be in its home now.
       consent = true;
       const handle = (await homes.collectors.listClaudeAccounts()).rows[0]!;
+      // A check without an answer is neither a sign-in nor a sign-out, and never retires the account.
+      inconclusive = true;
+      await expect(homes.resolve("claude")).rejects.toMatchObject({ code: "failed" });
+      expect(await homes.collectors.fetchClaude(handle)).toEqual({ status: "error" });
+      inconclusive = false;
+      expect(await homes.resolve("claude")).toEqual(subscription);
       signedIn.set(subscription.home, "other");
       expect(await homes.collectors.fetchClaude(handle)).toEqual({ status: "signed_out" });
       expect(await homes.claude.auth()).toMatchObject({ status: "signed_out", usageConnected: false });

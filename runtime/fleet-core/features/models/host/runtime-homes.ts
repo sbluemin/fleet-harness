@@ -151,7 +151,9 @@ export function createRuntimeHomes(deps: HomeDeps) {
   async function checkClaude(row: RuntimeAccount): Promise<CliAuthState> {
     const api = claudeFor(row);
     const state = await api.auth();
-    if (state.busy || !await pinned("claude", row)) return signedOut;
+    if (!await pinned("claude", row)) return signedOut;
+    // A login or logout in progress says nothing about the account yet.
+    if (state.busy) return { provider: "claude", status: "unknown", busy: state.busy, usageConnected: false };
     if (state.status === "signed_in" && row.identity && row.identity === api.identity()) return state;
     if (state.status === "signed_in" || state.status === "signed_out" || state.status === "other_auth") {
       await retire("claude", row);
@@ -197,7 +199,14 @@ export function createRuntimeHomes(deps: HomeDeps) {
     return checking.get(key);
   }
   async function verified(provider: AccountProvider, row: RuntimeAccount) {
-    return provider === "codex" ? !!await checkCodex(row) : (await checkClaude(row)).status === "signed_in";
+    if (provider === "codex") return !!await checkCodex(row);
+    let state = await checkClaude(row);
+    // A busy machine can outlast one probe. Try once more before reporting it.
+    if (state.code === "timeout") state = await checkClaude(row);
+    // Not being able to check is neither a sign-in nor a sign-out.
+    if (state.status === "missing" || state.status === "unsupported") throw new CliAuthError(state.status);
+    if (state.status === "unknown") throw new CliAuthError(state.busy ? "busy" : state.code ?? "failed");
+    return state.status === "signed_in";
   }
   const codexLogin = createLoginSessions();
   let activeClaude: ReturnType<typeof createCliAuth> | undefined;
@@ -362,7 +371,12 @@ export function createRuntimeHomes(deps: HomeDeps) {
       if (!row || row.needsLogin) throw new RuntimeError("authentication-required");
       const home = accountHome(provider, row);
       if (provider === "codex") await warm(provider, home);
-      if (!await verified(provider, row)) throw new RuntimeError("authentication-required");
+      const confirmed = await verified(provider, row).catch((error) => {
+        if (provider !== "claude" || !(error instanceof CliAuthError)) throw error;
+        // Callers already know both codes: a CLI that cannot run, and a session that could not open, which they may retry.
+        throw new RuntimeError("failed", error.code === "missing" || error.code === "unsupported" ? "agent_cli_unavailable" : "session_failed");
+      });
+      if (!confirmed) throw new RuntimeError("authentication-required");
       if (selected(await list(provider))?.connectionKey !== row.connectionKey) throw new RuntimeError("authentication-required");
       return { home, accountId: row.id };
     },
@@ -377,7 +391,9 @@ export function createRuntimeHomes(deps: HomeDeps) {
         const row = await pinned("claude", pin);
         if (!row) return { status: "signed_out" as const };
         const state = await checkClaude(row);
-        if (state.status !== "signed_in") return { status: "signed_out" as const };
+        // Keep the last reading: only a confirmed sign-out may discard it.
+        if (state.status === "signed_out") return { status: "signed_out" as const };
+        if (state.status !== "signed_in") return { status: "error" as const };
         if (!state.usageConnected) return { status: "not_connected" as const };
         const home = accountHome("claude", row);
         return fetchClaudeUsage({ credentials: {
