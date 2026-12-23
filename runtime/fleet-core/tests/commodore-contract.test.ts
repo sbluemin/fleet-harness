@@ -5178,9 +5178,15 @@ describe("commodore supervisor", () => {
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard);
+      // 구상 결과가 있어도 백그라운드 작업은 기다린다. 끝나면 두 번의 유휴 확인과 묶음 한 번이면 충분하다.
+      commanderActivity.set("o1", "background");
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard);
       commanderActivity.delete("o1");
-      await vi.advanceTimersByTimeAsync(settleWait * 2);
+      await vi.advanceTimersByTimeAsync(2 * SETTLE_CHECK_MS + COALESCE_MS + 10);
       expect(tokens().at(-1)).toEqual(["settled:1"]);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 1);
+      await vi.advanceTimersByTimeAsync(settleWait);
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 1);
       // 결정 이후 보드가 앞으로 가면 새 대기 항목은 여전히 그룹이 쉴 때 싣는다.
       commanderActivity.set("o1", "running");
