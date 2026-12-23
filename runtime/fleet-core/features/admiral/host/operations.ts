@@ -9,7 +9,7 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { imageByteLength } from "../../execution/host/agent/resident-attachments.js";
-import type { ApprovalLedger, HeldApproval } from "./approvals.js";
+import type { ApprovalLedger, ApprovalReply, HeldApproval } from "./approvals.js";
 import type { Crew } from "./crew.js";
 import { linkedIds, objectiveSummary, type DelegationMonitor } from "./delegations.js";
 import { isClearedDelegation, isClearedTask } from "./memory-search.js";
@@ -22,6 +22,7 @@ import { waveResults } from "./wave-results.js";
 
 /** 지금 도는 제독 턴. 도는 턴이 없으면 `kind`가 null이다. */
 export interface AdmiralTurn {
+  readonly reply?: ApprovalReply | undefined;
   readonly kind: "person" | "routine" | "answer" | "report" | null;
   readonly turnId?: string | undefined;
   /** 이 턴이 읽은 마지막 사람 메시지. */
@@ -499,7 +500,7 @@ export function createOperations(deps: OperationsDeps) {
     // 별개의 일이었으면 턴이 끝날 때 돌아온다. 한 말에서 나온 요청끼리는 서로 다른 일이라 함께 보인다.
     const { messageSeq } = turn;
     const replacing = turn.kind === "person" && messageSeq !== undefined
-      ? approvals.all().filter((old) => old.afterSeq < messageSeq).map((old) => old.id) : [];
+      ? approvals.all().filter((old) => old.afterSeq < messageSeq && !approvals.pending(old.id)).map((old) => old.id) : [];
     approvals.add({
       id, at: deps.now(), afterSeq: store.transcriptSeq(),
       ...(turn.kind === "person" && turn.messageSeq !== undefined ? { messageSeq: turn.messageSeq } : {}),
@@ -580,10 +581,13 @@ export function createOperations(deps: OperationsDeps) {
       const turn = deps.turn();
       // 입안 중인 작전은 사람의 개시로만 떠난다.
       if (turn.planId) throw new AdmiralRefusal("plan_turn");
+      // 카드로 시작한 턴은 그 답 하나만 처리한다. 다른 카드나 새 위임으로 바꿀 수 없다.
+      if (turn.reply && (!("approvalId" in input) || turn.reply.approvalId !== input.approvalId
+        || turn.reply.drop !== !!input.drop || approvals.pending(input.approvalId) !== turn.reply)) throw new AdmiralRefusal("approval_mismatch");
       if ("approvalId" in input) {
         const held = approvals.get(input.approvalId);
-        // 승인이든 거절이든 뜻은 제독이 판단하고, 서버는 승인 요청보다 뒤에 온 사람 말인지만 확인한다.
         if (turn.kind !== "person" || !turn.messageSeq || turn.messageSeq <= held.afterSeq) throw new AdmiralRefusal("person_reply_required");
+        if (!turn.reply && !approvals.canAnswerInChat(held.id, turn.messageSeq)) throw new AdmiralRefusal("approval_superseded");
         if (!input.drop) return approve(held.id, turn.turnId);
         decline(held.id);
         return { approvalId: held.id, status: "dropped" };
@@ -619,9 +623,11 @@ export function createOperations(deps: OperationsDeps) {
       if (!store.getTask(taskId)) throw new AdmiralRefusal("unknown_task");
       return sendWave(taskId, deps.turn());
     },
-    settleApproval(approvalId: string, approved: boolean): void {
-      if (approved) approve(approvalId);
-      else decline(approvalId);
+    /** 이미 사라진 대상 등은 기존 API에서 바로 알린다. 실제 전송 때도 다시 확인한다. */
+    checkApproval(approvalId: string, approve: boolean): HeldApproval {
+      const held = approvals.ready(approvalId);
+      if (approve) prepare(held, held.messageSeq, true);
+      return held;
     },
     /** 사람의 개시. 그 순간의 편성으로 1진을 보내고, 두 번 눌러도 한 번만 떠난다. */
     launch({ planId, rev }: { readonly planId: string; readonly rev: number }): { readonly taskId: string } {

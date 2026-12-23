@@ -33,6 +33,12 @@ const approvalSchema = z.object({
 }).refine((row) => row.delegationIds.length === row.delegations.length && row.shown.aliases.length === row.delegations.length);
 const fileSchema = z.object({ version: z.literal(1), approvals: z.array(approvalSchema) });
 
+export interface ApprovalReply {
+  readonly approvalId: string;
+  readonly drop: boolean;
+  readonly chatSeq?: number;
+}
+
 export type HeldApproval = z.output<typeof approvalSchema>;
 
 /** 사람의 승인을 기다리는 위임 묶음 — `admiral/approvals.json`. 승인하거나 버리면 사라진다. */
@@ -41,7 +47,10 @@ export function createApprovalLedger(deps: { readonly dataDir: string; readonly 
   let held: readonly HeldApproval[] = file.read()?.approvals ?? [];
   /** 지금 도는 턴이 새 요청으로 고쳐 쓰는 중일 수 있는 요청. 저장하지 않으므로 턴이 끝나거나 꺼지면 다시 보인다. */
   let revising: ReadonlySet<string> = new Set();
-  const visible = () => held.filter((row) => !revising.has(row.id));
+  // 카드 답은 해당 턴에서만 유효하다. 도구가 처리하기 전까지 원장은 건드리지 않는다.
+  const replies = new Map<string, ApprovalReply>();
+  let latestChatSeq = 0;
+  const visible = () => held.filter((row) => !revising.has(row.id) && !replies.has(row.id));
   const save = (next: readonly HeldApproval[], hidden = revising) => {
     file.write({ version: 1, approvals: [...next] });
     held = next;
@@ -69,6 +78,32 @@ export function createApprovalLedger(deps: { readonly dataDir: string; readonly 
       if (revising.has(row.id)) throw new AdmiralRefusal("approval_being_revised", { next: "Not sent: a newer request was made this turn. If that one replaces it, use drop: true. If not, it comes back after this turn, so say it still waits for approval." });
       return row;
     },
+    pending: (id: string) => replies.get(id),
+    reserve(reply: ApprovalReply): void {
+      replies.set(reply.approvalId, reply);
+      deps.changed();
+    },
+    release(reply: ApprovalReply): void {
+      if (replies.get(reply.approvalId) !== reply) return;
+      replies.delete(reply.approvalId);
+      if (held.some((row) => row.id === reply.approvalId)) deps.changed();
+    },
+    /** 아직 도구가 처리하지 않은 답을 다음 사람 말에 붙인다. 앞 턴은 같은 카드를 더는 처리하거나 풀 수 없다. */
+    followChat(seq: number): readonly ApprovalReply[] {
+      latestChatSeq = seq;
+      for (const [id, reply] of replies) replies.set(id, { ...reply, chatSeq: seq });
+      return [...replies.values()];
+    },
+    forChat(seq: number) {
+      return held.flatMap(({ id, shown }) => {
+        const reply = replies.get(id);
+        return reply?.chatSeq === seq ? [{ approvalId: id, title: shown.title, to: shown.aliases, drop: reply.drop }] : [];
+      });
+    },
+    canAnswerInChat(id: string, seq: number): boolean {
+      const reply = replies.get(id);
+      return reply ? reply.chatSeq === seq : seq >= latestChatSeq;
+    },
     /** `replacing`은 이 요청이 대신할 수 있는 앞 요청. 같은 쓰기에서 감춰 두 장이 함께 보이는 때가 없다. */
     add(row: HeldApproval, replacing: readonly string[] = []): void {
       if (held.length >= MAX_APPROVALS) throw new AdmiralRefusal("approval_limit", { limit: MAX_APPROVALS });
@@ -82,6 +117,7 @@ export function createApprovalLedger(deps: { readonly dataDir: string; readonly 
     },
     remove(approvalId: string): void {
       if (held.some((item) => item.id === approvalId)) save(held.filter((item) => item.id !== approvalId));
+      replies.delete(approvalId);
     },
   };
 }
