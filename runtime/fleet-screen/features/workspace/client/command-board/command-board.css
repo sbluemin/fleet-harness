@@ -3672,6 +3672,7 @@
 
 /* 검색어가 잘리지 않도록 일치한 글자에만 줄바꿈을 허용한다. */
 .command-board-match-title {
+  display: block;
   -webkit-line-clamp: unset;
 }
 

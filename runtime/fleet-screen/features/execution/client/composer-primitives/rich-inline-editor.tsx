@@ -138,8 +138,8 @@ function createInlineRefSpan(ref: ComposerInlineRef): HTMLSpanElement {
   span.title = ref.detail ?? ref.label;
 
   const iconSpan = document.createElement("span");
-  iconSpan.className = "fc-inline-ref-icon";
-  iconSpan.setAttribute("aria-hidden", "true");
+  iconSpan.className = "fc-inline-ref-marks";
+  iconSpan.style.display = "contents";
 
   const labelSpan = document.createElement("span");
   labelSpan.className = "fc-inline-ref-label";
@@ -453,7 +453,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       const next: IconSlot[] = [];
       let index = 0;
       for (const el of root.querySelectorAll<HTMLElement>(".fc-inline-ref")) {
-        const iconHost = el.querySelector<HTMLElement>(".fc-inline-ref-icon");
+        const iconHost = el.querySelector<HTMLElement>(".fc-inline-ref-marks");
         if (!iconHost) continue;
         const parsed = readInlineRefFromEl(el);
         next.push({ node: iconHost, ref: parsed, key: `${parsed.kind}:${parsed.id}:${index++}` });
@@ -1018,7 +1018,10 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
           const custom = renderRefIcon?.(slot.ref);
           const content = custom !== undefined ? custom : defaultRefIcon(slot.ref);
           const objective = slot.ref.kind === "objective" || slot.ref.kind === "peerObjective";
-          return createPortal(objective ? <><SwarmGlyph referenceId={slot.ref.id} />{content}</> : content, slot.node, slot.key);
+          return createPortal(<>
+            <span className="fc-inline-ref-icon" aria-hidden="true">{content}</span>
+            {objective && <SwarmGlyph referenceId={slot.ref.id} />}
+          </>, slot.node, slot.key);
         })}
       </>
     );
