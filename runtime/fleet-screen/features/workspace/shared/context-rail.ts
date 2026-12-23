@@ -91,7 +91,7 @@ export interface ContextRailExtraItem {
   /** 첫 보조 칩 앞에서 보이는 세션 묶음과 가로선으로 나눈다. */
   readonly separateFromSessions?: boolean;
   /** 호버·키보드 포커스 시 왼쪽에 뜨는 미리보기 말풍선. */
-  readonly bubbleTitle: string;
+  readonly bubbleTitle: ReactNode;
   readonly bubbleDetail?: string;
   /** 좌향 플라이아웃 카드 머리 제목·보조 문구. */
   readonly panelTitle: string;

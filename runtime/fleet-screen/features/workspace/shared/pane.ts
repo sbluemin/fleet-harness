@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ClientConsoleStateCapability } from "./console-state.js";
 import type { ClientNotificationsCapability } from "../../execution/shared/notification-ports.js";
 import type { ClientRailCapability } from "./navigation-ports.js";
@@ -308,6 +309,7 @@ export interface PaneSearchRequest {
  * '어느 Theater의 어느 페인을 어떤 params로 열고 포커스까지' 처리한다.
  */
 export interface PaneSearchResult {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly id: string;
   readonly title: string;
   readonly subtitle?: string;

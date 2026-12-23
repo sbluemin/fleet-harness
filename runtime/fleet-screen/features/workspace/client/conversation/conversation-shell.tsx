@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
@@ -1551,6 +1552,10 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
       return null;
     }
   })();
+  const standInMode = useSyncExternalStore(subscribeObjectiveOrFinished,
+    () => surfaceStandInId ? findAnyObjective(surfaceStandInId)?.executionMode : undefined, () => undefined);
+  const surfaceTitle = <><SwarmGlyph mode={standInMode} />{title}</>;
+
   const chipCommodoreId = (() => {
     if (surfaceStandInId === null || !descriptor.commodoreId) return null;
     try {
@@ -1612,7 +1617,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
         {surfaceHeaderConfig ? (
           <ConversationAvatarHeader
             config={surfaceHeaderConfig}
-            title={title}
+            title={surfaceTitle}
             controls={avatarHeaderControls}
             groupAriaLabel={t("conversation.pill.avatarGroupAria", { title })}
             takeover={pill.takeover}
@@ -1630,7 +1635,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
               {avatar
                 ? <KeyedAvatar avatarKey={avatar.key} role={avatar.role} state={avatar.state ?? "idle"} size={20} label={avatar.label} decorative className="conversation-pill-mark" />
                 : descriptor.mark ? <span className="conversation-pill-surface-mark" aria-hidden="true">{descriptor.mark()}</span> : null}
-              <span className="conversation-pill-title">{title}</span>
+              <span className="conversation-pill-title">{surfaceTitle}</span>
               {subtitle ? <span className="conversation-pill-sub">· {subtitle}</span> : null}
           </ConversationPill>
         )}
@@ -1899,7 +1904,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
         {clusterHeaderConfig ? (
           <ConversationAvatarHeader
             config={clusterHeaderConfig}
-            title={objectiveRecord.title}
+            title={<><SwarmGlyph mode={objectiveRecord.executionMode} />{objectiveRecord.title}</>}
             subtitle={bodyOwnerLabel ? <span className="conversation-pill-sub">› {bodyOwnerLabel}</span> : null}
             controls={worldQuestControl}
             groupAriaLabel={t("conversation.pill.avatarGroupAria", { title: objectiveRecord.title })}
@@ -1910,7 +1915,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
             lead={headerLeadChip}
             controls={worldQuestControl}>
               <ObjectiveAvatar objectiveRecord={objectiveRecord} state={objectiveMongleState} size={20} label={objectiveRecord.title} decorative className="conversation-pill-mark" />
-              <span className="conversation-pill-title">{objectiveRecord.title}</span>
+              <span className="conversation-pill-title"><SwarmGlyph mode={objectiveRecord.executionMode} />{objectiveRecord.title}</span>
               {bodyOwnerLabel ? <span className="conversation-pill-sub">› {bodyOwnerLabel}</span> : null}
               {memberCount > 0 ? (
                 <span className="conversation-pill-sub">· {t(memberCount === 1 ? "conversation.pill.members_one" : "conversation.pill.members_other", { count: memberCount })}</span>

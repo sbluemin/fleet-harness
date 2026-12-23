@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import {
   forwardRef,
   useCallback,
@@ -1016,7 +1017,8 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         {slots.map((slot) => {
           const custom = renderRefIcon?.(slot.ref);
           const content = custom !== undefined ? custom : defaultRefIcon(slot.ref);
-          return createPortal(content, slot.node, slot.key);
+          const objective = slot.ref.kind === "objective" || slot.ref.kind === "peerObjective";
+          return createPortal(objective ? <><SwarmGlyph referenceId={slot.ref.id} />{content}</> : content, slot.node, slot.key);
         })}
       </>
     );

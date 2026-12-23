@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Objective, Retrospective as ObjectiveRetrospective } from "@fleet-console/protocol/features/objectives/shared/types";
 
@@ -173,7 +174,7 @@ function AppliedRetrospectiveSource({
             title={resolved.title}
             onClick={() => onOpenSource(source.id)}
           >
-            <span className="command-board-sheet-retro-title">{resolved.title}</span>
+            <span className="command-board-sheet-retro-title"><SwarmGlyph mode={source.executionMode} />{resolved.title}</span>
             <ExternalGlyph />
           </button>
           {resolved.archived ? <span className="command-board-sheet-sec-meta">{t("commandBoard.sheet.retroRefsArchived")}</span> : null}

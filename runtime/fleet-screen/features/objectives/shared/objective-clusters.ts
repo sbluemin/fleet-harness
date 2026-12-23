@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ReactNode } from "react";
 import type { LocalizedText } from "@fleet-console/i18n";
 /** 구성원(단계)의 진행 — 세션 활동이 아니라 구조 안의 자리다. 막힘은 선행이 안 끝난 것, 열림은 시작을 기다리는 것. */
@@ -44,6 +45,7 @@ export interface ObjectiveCluster {
   /** 실행 기록이 아직 없는 목표도 UUID 소유자의 섹션에 선다. */
   readonly commodoreId?: string;
   /** 묶음의 제목(목표 제목) — 툴팁에 선다. */
+  readonly executionMode?: ExecutionMode | undefined;
   readonly title: string;
   /**
    * 뿌리(조율자) objectiveId. 뿌리는 구성원 목록에 들지 않는다. 아직 Objective 이 없는 묶음(시작 전 목표)은 뿌리가 없다 —
@@ -108,7 +110,7 @@ export interface ObjectiveClusterRow {
   readonly createdAt?: number;
   readonly activityAt?: number;
   /** 다른 목표의 후속으로 태어난 줄. `originTitle` 이 null 이면 원래 목표를 더는 찾을 수 없다. */
-  readonly followup?: { readonly originTitle: string | null };
+  readonly followup?: { readonly objectiveId?: string | undefined; readonly originTitle: string | null };
   /**
    * 둘째 줄의 출처 — 누가 이 줄을 더했고 누가 마지막으로 손댔는지, 한 토막씩. 호스트가 `followup` 뒤·`notes` 앞에 같은 크기로
    * 적는다. 사람(기본 주인)의 손은 플러그인이 넣을 때만 선다.
@@ -153,6 +155,7 @@ export type ObjectiveClusterRowSquare = "filled" | "hollow";
 
 
 export interface ObjectiveClusterRowProvenance {
+  readonly objectiveId?: string;
   readonly text: LocalizedText;
   /** `accent` 는 맡은 이의 brass 잉크(줄 메모의 `accent` 와 같다) — 맡은 이의 손은 글자색으로만 말한다. */
   readonly tone?: "accent";

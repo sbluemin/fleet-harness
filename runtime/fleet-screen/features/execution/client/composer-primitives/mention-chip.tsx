@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ReactNode } from "react";
 
 /**
@@ -91,7 +92,7 @@ export function MentionChip({ objectiveId, label, title, mark, tone, removeLabel
   const body = (
     <>
       {mark !== undefined ? <span className={MENTION_CHIP_MARK_CLASS} aria-hidden="true">{mark}</span> : null}
-      <span className={MENTION_CHIP_LABEL_CLASS}><span className={MENTION_CHIP_AT_CLASS}>@</span>{label}</span>
+      <span className={MENTION_CHIP_LABEL_CLASS}><SwarmGlyph referenceId={objectiveId} /><span className={MENTION_CHIP_AT_CLASS}>@</span>{label}</span>
       {removeLabel ? (
         <span
           role="button"

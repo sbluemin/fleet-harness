@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { SidebarCountBadge } from "../../../../core/client/src/chrome/sidebar-count-badge.js";
@@ -253,7 +254,7 @@ function ApprovalPeekChip() {
   const left = approvalSecondsLeft(peekItem.expiresAt, clock) ?? 0;
   const low = left <= LOW_SECONDS;
   const objectiveId = text(peekItem.payload.objectiveId);
-  const objectiveTitle = objectiveId ? state.objectiveRecords.find((record) => record.id === objectiveId)?.title : undefined;
+  const objective = state.objectiveRecords.find(record => record.id === objectiveId);
 
   return (
     <PopupPortal open mode="passive" interactive>
@@ -261,7 +262,7 @@ function ApprovalPeekChip() {
         <span className="approval-peek-dot" aria-hidden="true" />
         <span className="approval-peek-copy">
           <strong>{t("approval.peekUrgent")}</strong>
-          {objectiveTitle ? <span className="approval-peek-title"> · {objectiveTitle}</span> : null}
+          {objective?.title ? <span className="approval-peek-title"> · <SwarmGlyph mode={objective.executionMode} />{objective.title}</span> : null}
         </span>
         <span className="approval-peek-time num">{formatApprovalTime(left)}</span>
         <button

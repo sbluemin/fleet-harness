@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
@@ -362,7 +363,7 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
       <div className="the-world-th-card-top">
         <div className="the-world-th-card-main">
           <div className="the-world-th-card-title-row">
-            <span className="the-world-th-card-title">{item.title}</span>
+            <span className="the-world-th-card-title"><SwarmGlyph mode={item.executionMode} />{item.title}</span>
             {item.archived ? (
               <span className="the-world-th-badge is-closed">{t("objectiveArchived")}</span>
             ) : item.done ? (
@@ -596,7 +597,7 @@ const TrophyPrCard = memo(function TrophyPrCard({
             {pr.theaterLabel ? (
               <span className="the-world-th-theater-pill">{pr.theaterLabel}</span>
             ) : null}
-            <span className="the-world-th-meta-sep">{pr.objectiveTitle}</span>
+            <span className="the-world-th-meta-sep"><SwarmGlyph mode={pr.executionMode} />{pr.objectiveTitle}</span>
           </div>
         </div>
 
@@ -701,7 +702,7 @@ const TrophyEvidenceCard = memo(function TrophyEvidenceCard({
           ) : null}
         </div>
         <div className="the-world-th-card-meta">
-          <span className="the-world-th-meta-sep">{ev.objectiveTitle}</span>
+          <span className="the-world-th-meta-sep"><SwarmGlyph mode={ev.executionMode} />{ev.objectiveTitle}</span>
           {dimText ? <span className="the-world-th-code">{dimText}</span> : null}
           {ev.isImage ? <span className="the-world-th-code">{sizeText}</span> : null}
         </div>
@@ -765,7 +766,7 @@ const TrophyArtifactCard = memo(function TrophyArtifactCard({
             {artifact.theaterLabel ? (
               <span className="the-world-th-theater-pill">{artifact.theaterLabel}</span>
             ) : null}
-            <span className="the-world-th-meta-sep">{artifact.objectiveTitle}</span>
+            <span className="the-world-th-meta-sep"><SwarmGlyph mode={artifact.executionMode} />{artifact.objectiveTitle}</span>
           </div>
         </div>
         <div className="the-world-th-actions">
@@ -863,7 +864,7 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
           {fu.theaterLabel ? (
             <span className="the-world-th-theater-pill">{fu.theaterLabel}</span>
           ) : null}
-          <span className="the-world-th-meta-sep">{fu.objectiveTitle}</span>
+          <span className="the-world-th-meta-sep"><SwarmGlyph mode={fu.executionMode} />{fu.objectiveTitle}</span>
         </div>
       </div>
 
@@ -1029,7 +1030,7 @@ const TrophyFollowupBatchGroupCard = memo(function TrophyFollowupBatchGroupCard(
         <div className="the-world-th-card-main">
           <div className="the-world-th-card-title-row">
             <WorldIcon name="trophy" size={13} tone="moss" />
-            <span className="the-world-th-card-title">{group.objectiveTitle}</span>
+            <span className="the-world-th-card-title"><SwarmGlyph mode={group.executionMode} />{group.objectiveTitle}</span>
           </div>
           <div className="the-world-th-card-meta">
             <TrophyCommodoreOwner name={group.commodoreName} tone={ownerTone} />
@@ -2401,7 +2402,7 @@ function WorldTrophyHallInner({
                 <div className="the-world-th-preview-sub">
                   {previewItem.commodoreName}
                   {previewItem.theaterLabel ? ` · ${previewItem.theaterLabel}` : ""}
-                  {` · ${previewItem.objectiveTitle} · ${formatBytes(previewItem.bytes)}`}
+                   · <SwarmGlyph mode={previewItem.executionMode} />{previewItem.objectiveTitle} · {formatBytes(previewItem.bytes)}
                 </div>
               </div>
 

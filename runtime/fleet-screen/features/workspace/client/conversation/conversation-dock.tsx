@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, useViewportFit } from "@fleet-console/ui/react";
@@ -113,11 +114,12 @@ function PresenceActivityDetail({ activity, store }: { activity: PresenceActivit
     const peer = readCommodoreList(store).find(row => row.commodoreId === ref.conversationId);
     return peer && commodoreSectionLabel(peer, "").trim();
   }, () => undefined);
+  const mode = useSyncExternalStore(subscribe, () => ref?.kind === "objective" ? findAnyObjective(ref.objectiveId, store)?.executionMode ?? findObjective(ref.objectiveId, getServerConsoleState(store))?.executionMode : undefined, () => undefined);
   const target = ref && (name || t(`chrome.presence.target.${ref.kind}`));
   return (
     <span className="sidebar-emblem-presence-detail">
       <span>{t(presenceSurfaceLabelKey(activity.surface))}</span>
-      {target && <><span>{" · "}</span><bdi className="sidebar-emblem-presence-target">{target}</bdi></>}
+      {target && <><span>{" · "}</span><bdi className="sidebar-emblem-presence-target"><SwarmGlyph mode={mode} />{target}</bdi></>}
       <span>{` · ${t(presenceModeLabelKey(activity.mode))}`}</span>
     </span>
   );

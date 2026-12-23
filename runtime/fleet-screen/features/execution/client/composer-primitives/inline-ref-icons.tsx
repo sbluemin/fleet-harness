@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useState, type ReactNode } from "react";
 import type { ComposerRefIconKey, ComposerRefTone } from "./rich-editor-model.js";
 
@@ -195,6 +196,7 @@ export function ComposerPluginIcon({ iconUrl, fallback = "plugin" }: { readonly 
 }
 
 export interface InlineRefTokenProps {
+  readonly objectiveId?: string | undefined;
   readonly label: string;
   readonly tone?: ComposerRefTone;
   readonly icon?: ReactNode;
@@ -204,12 +206,12 @@ export interface InlineRefTokenProps {
 }
 
 /** 말풍선·정적 본문 속 무장식 인라인 참조 토큰 — @·배경·테두리·× 없이 16px 아이콘 + 색상 이름만 선다. */
-export function InlineRefToken({ label, tone = "blue", icon, title, ariaLabel, onActivate }: InlineRefTokenProps) {
+export function InlineRefToken({ objectiveId, label, tone = "blue", icon, title, ariaLabel, onActivate }: InlineRefTokenProps) {
   const className = `fc-inline-ref is-ref-${tone}`;
   const body = (
     <>
       {icon !== undefined ? <span className="fc-inline-ref-icon" aria-hidden="true">{icon}</span> : null}
-      <span className="fc-inline-ref-label">{label}</span>
+      <span className="fc-inline-ref-label"><SwarmGlyph referenceId={objectiveId} />{label}</span>
     </>
   );
   if (onActivate) {

@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
@@ -458,6 +459,7 @@ function TaskforceCompactObjectiveRow({
           >
             <span className="side-bar-cluster-row-head">
               <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
+              <SwarmGlyph mode={objective.executionMode} />
               <span className="side-bar-cluster-row-title-slot">
                 <SidebarToolUseTitle
                   text={title}

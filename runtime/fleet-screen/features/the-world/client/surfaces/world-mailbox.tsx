@@ -1,3 +1,5 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -44,6 +46,7 @@ export interface WorldMailboxItem {
   readonly commodoreTone: IdentityTone;
   readonly actorId?: string | undefined;
   readonly villageId?: string | undefined;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveId?: string | undefined;
   readonly mergedPrCount?: number | undefined;
   readonly openPrCount?: number | undefined;
@@ -373,6 +376,7 @@ export const WorldMailbox = memo(function WorldMailbox({
         item: {
           key: resolveMailboxMissionKey(mission),
           kind: "completed",
+          executionMode: mission.executionMode,
           title: mission.title,
           summary: mission.progressTotal > 0
             ? t("theWorld.mailbox.completedSummaryProgress", {
@@ -690,7 +694,7 @@ export const WorldMailbox = memo(function WorldMailbox({
                               ) : (
                                 <span className="the-world-tone-dot" data-tone={item.commodoreTone} />
                               )}
-                              <span className="the-world-mailbox-item-title">{item.title}</span>
+                              <span className="the-world-mailbox-item-title"><SwarmGlyph mode={item.executionMode} />{item.title}</span>
                               <span className={`the-world-mailbox-kind-pill is-${item.kind}`}>
                                 {t(item.kind === "completed" ? "theWorld.mailbox.kindCompleted" : "theWorld.mailbox.kindReport")}
                               </span>

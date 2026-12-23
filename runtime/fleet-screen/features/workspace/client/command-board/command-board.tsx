@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
@@ -2277,7 +2278,7 @@ export function CommandBoardStage() {
                                         <span className="command-board-triage-ask-name">{boardMatch(ask.commodoreName, query)}</span>
                                         {ask.objectiveTitle ? (
                                           <span className="command-board-triage-ask-obj" title={ask.objectiveTitle}>
-                                            {boardMatch(ask.objectiveTitle, query)}
+                                            <SwarmGlyph mode={ask.executionMode} />{boardMatch(ask.objectiveTitle, query)}
                                           </span>
                                         ) : null}
                                       </span>
@@ -2426,7 +2427,7 @@ export function CommandBoardStage() {
                       aria-label={t("commandBoard.move.targetAria", { title: pendingMoveItem.title })}
                       title={pendingMoveItem.title}
                     >
-                      @{pendingMoveItem.title}
+                      <SwarmGlyph mode={pendingMoveItem.objective.executionMode} />@{pendingMoveItem.title}
                     </span>
                   </div>
                   <p className="command-board-move-bar-desc">{t("commandBoard.move.guardDesc")}</p>
@@ -3018,7 +3019,7 @@ function CommandBoardCard({
           }
         }}
       >
-        {boardMatch(item.title, query)}
+        <SwarmGlyph mode={item.objective.executionMode} />{boardMatch(item.title, query)}
       </button>
       {query ? (
         <CardMatchContext title={item.title} note={item.note} owner={commodore.name} hideOwner={hideCommodore} query={query} />
@@ -3722,7 +3723,7 @@ function PersonHoldMoveModal({
             ) : null}
           </div>
           <div className="command-board-hold-target-row">
-            <span className="command-board-ref-chip" title={item.title}>@{item.title}</span>
+            <span className="command-board-ref-chip" title={item.title}><SwarmGlyph mode={item.objective.executionMode} />@{item.title}</span>
             <button
               type="button"
               className="command-board-link-btn"

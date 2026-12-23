@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ReactNode } from "react";
 import type { ConsoleRosterCommander, ConsoleRosterRun } from "@fleet-console/protocol/desktop/console-section";
 import { useT } from "../../../../core/client/src/i18n/index.js";
@@ -43,7 +44,7 @@ export function CommanderRosterRow({ commander, blocked, onOpen, avatar, showCom
           title={commander.title}
           onClick={(event) => { if (!blocked) onOpen(event.currentTarget); }}
         >
-          <span className="side-bar-cluster-row-head"><span className="side-bar-cluster-row-title">{commander.title}</span></span>
+          <span className="side-bar-cluster-row-head"><span className="side-bar-cluster-row-title"><SwarmGlyph mode={commander.executionMode} />{commander.title}</span></span>
         </button>
         {progress !== null || run !== null ? (
           <span className="side-bar-cluster-row-line" aria-hidden="true">

@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
 import * as React from "react";
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -131,7 +132,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
       dot: hasPersonHold,
       pressed: panelOpen,
       onPress: () => toggleCommanderObjectivePanel(isDrawerViewport),
-      bubbleTitle: liveObjective?.title || rootRecord.title || ct("commodore.tasks.goals"),
+      bubbleTitle: <><SwarmGlyph mode={liveObjective?.executionMode ?? rootRecord.executionMode} />{liveObjective?.title || rootRecord.title || ct("commodore.tasks.goals")}</>,
       bubbleDetail,
       panelTitle: ct("commodore.tasks.goals"),
       render: () => null,

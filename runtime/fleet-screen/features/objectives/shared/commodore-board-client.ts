@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ReactNode } from "react";
 import type { ConversationConsultReply } from "../../execution/shared/conversation/types.js";
 
@@ -17,6 +18,7 @@ export interface CommodoreBoardObjective {
   readonly commodoreId: string;
   readonly id: string;
   readonly theaterId: string;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly title: string;
   readonly createdAt: number;
   readonly done: object | null;

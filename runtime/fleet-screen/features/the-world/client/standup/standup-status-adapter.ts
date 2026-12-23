@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 
@@ -167,6 +168,7 @@ export interface StandupStatusPresentation {
 }
 
 export interface StandupReviewObjective {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveId: string;
   readonly title: string;
   readonly progressDone: number;
@@ -368,6 +370,7 @@ export function buildStandupEntries(params: {
     }
     reviewList.push({
       objectiveId: mission.objectiveId,
+      executionMode: mission.executionMode,
       title: mission.title,
       progressDone: mission.progressDone,
       progressTotal: mission.progressTotal,

@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -602,7 +603,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
         <div className="the-world-qb-card-main">
           <div className="the-world-qb-card-title-row">
             <span className="the-world-tone-dot" data-tone={mission.commodoreTone} />
-            <span className="the-world-qb-card-title">{mission.title}</span>
+            <span className="the-world-qb-card-title"><SwarmGlyph mode={mission.executionMode} />{mission.title}</span>
             {statusBadge ? (
               <span className={`the-world-qb-status-badge is-${kind}`}>
                 {statusBadge}

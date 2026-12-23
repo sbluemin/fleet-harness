@@ -1,3 +1,5 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useEffect, useRef, useState, type FormEvent } from "react";
@@ -38,6 +40,7 @@ import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons
 export type { WorldOperationFlagDeployInput };
 
 export interface WorldDistrictLinkedObjective {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly id: string;
   readonly title: string;
   readonly status?: string | undefined;
@@ -514,7 +517,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
             {obj.commodoreName}
           </span>
         ) : null}
-        <span className="the-world-district-objective-title">{obj.title}</span>
+        <span className="the-world-district-objective-title"><SwarmGlyph mode={obj.executionMode} />{obj.title}</span>
         {typeof obj.progressTotal === "number" && obj.progressTotal > 0 ? (
           <span className="the-world-district-objective-progress">
             {obj.progressDone ?? 0}/{obj.progressTotal}

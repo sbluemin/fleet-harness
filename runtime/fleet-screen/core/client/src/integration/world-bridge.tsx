@@ -539,6 +539,7 @@ function projectGroupEntries(
           actorRole: matched.role,
           actorTone: matched.tone,
           ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          executionMode: matched.executionMode ?? fallbackActor.executionMode,
           ...(objectiveTitle ? { objectiveTitle } : {}),
           ...(targetName ? { targetName } : {}),
           text: trimmed,
@@ -561,6 +562,7 @@ function projectGroupEntries(
           actorRole: senderActor.role,
           actorTone: senderActor.tone,
           ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          executionMode: senderActor.executionMode ?? fallbackActor.executionMode,
           ...(objectiveTitle ? { objectiveTitle } : {}),
           targetName: recipientNames || undefined,
           badge: entry.received
@@ -587,6 +589,7 @@ function projectGroupEntries(
           actorRole: speakerActor.role,
           actorTone: speakerActor.tone,
           ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          executionMode: speakerActor.executionMode ?? fallbackActor.executionMode,
           ...(objectiveTitle ? { objectiveTitle } : {}),
           badge: actionText,
           text: [targetText, entry.text.trim()].filter(Boolean).join(" — ") || actionText,
@@ -608,6 +611,7 @@ function projectGroupEntries(
           actorRole: recActor.role,
           actorTone: recActor.tone,
           ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          executionMode: recActor.executionMode ?? fallbackActor.executionMode,
           ...(objectiveTitle ? { objectiveTitle } : {}),
           badge: isEn ? "Watcher Notice" : "감시자 알림",
           text: entry.text.trim(),
@@ -629,6 +633,7 @@ function projectGroupEntries(
           actorRole: "member",
           actorTone: memActor.tone,
           ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          executionMode: memActor.executionMode ?? fallbackActor.executionMode,
           ...(objectiveTitle ? { objectiveTitle } : {}),
           badge: entry.kind === "member-joined"
             ? (isEn ? "Member Joined" : "구성원 합류")
@@ -655,6 +660,7 @@ function projectGroupEntries(
           actorRole: fallbackActor.role,
           actorTone: fallbackActor.tone,
           ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
+          executionMode: fallbackActor.executionMode,
           ...(objectiveTitle ? { objectiveTitle } : {}),
           targetName: fallbackActor.name,
           badge: isEn ? "Decision Reply" : "결정 응답",
@@ -1805,7 +1811,7 @@ function WorldObjectiveConversationHost({
   );
 }
 
-export function useObjectiveTitleInWorld(objectiveId: string | null): string | null {
+export function useObjectiveSummaryInWorld(objectiveId: string | null) {
   const consoleState = useConsoleState();
   const boardObjective = useSyncExternalStore(
     subscribeObjectiveOrFinished,
@@ -1813,9 +1819,9 @@ export function useObjectiveTitleInWorld(objectiveId: string | null): string | n
     () => null,
   );
   if (!objectiveId) return null;
-  return boardObjective?.title
-    ?? consoleState.objectiveRecords.find((record) => record.id === objectiveId)?.title
-    ?? consoleState.nestedObjectiveRecords.find((record) => record.id === objectiveId)?.title
+  return boardObjective
+    ?? consoleState.objectiveRecords.find((record) => record.id === objectiveId)
+    ?? consoleState.nestedObjectiveRecords.find((record) => record.id === objectiveId)
     ?? null;
 }
 
@@ -3407,6 +3413,7 @@ function compileTrophyObjectives(
         const prItem: WorldDeliverablePrItem = {
           id: res.id,
           objectiveId: obj.id,
+          executionMode: obj.executionMode,
           objectiveTitle: obj.title,
           commodoreId: obj.commodoreId,
           commodoreActorId: ownerActor?.id ?? null,
@@ -3442,6 +3449,7 @@ function compileTrophyObjectives(
           id: res.id,
           evidenceId: res.evidenceId,
           objectiveId: obj.id,
+          executionMode: obj.executionMode,
           objectiveTitle: obj.title,
           commodoreId: obj.commodoreId,
           commodoreActorId: ownerActor?.id ?? null,
@@ -3469,6 +3477,7 @@ function compileTrophyObjectives(
         const artItem: WorldDeliverableArtifactItem = {
           id: res.id,
           objectiveId: obj.id,
+          executionMode: obj.executionMode,
           objectiveTitle: obj.title,
           commodoreId: obj.commodoreId,
           commodoreActorId: ownerActor?.id ?? null,
@@ -3492,6 +3501,7 @@ function compileTrophyObjectives(
       id: fu.id,
       rev: fu.rev,
       objectiveId: obj.id,
+      executionMode: obj.executionMode,
       objectiveTitle: obj.title,
       objectiveDone: Boolean(obj.done),
       objectiveAwaitingReview: obj.awaitingReview,
@@ -3539,6 +3549,7 @@ function compileTrophyObjectives(
       }
       allFollowupBatchGroups.push({
         objectiveId: obj.id,
+        executionMode: obj.executionMode,
         objectiveTitle: obj.title,
         commodoreId: obj.commodoreId,
         commodoreActorId: ownerActor?.id ?? null,
@@ -3592,6 +3603,7 @@ function compileTrophyObjectives(
       const rawRetro = obj.handoff?.retrospective ?? null;
       trophyObjectives.push({
         objectiveId: obj.id,
+        executionMode: obj.executionMode,
         title: obj.title,
         commodoreId: obj.commodoreId,
         commodoreActorId: ownerActor?.id ?? null,
@@ -4151,6 +4163,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
         const summary: WorldQuestMissionSummary = {
           id: cluster.id,
           objectiveId,
+          executionMode: cluster.executionMode,
           title: cluster.title,
           commodoreId: cluster.commodoreId ?? null,
           commodoreActorId: ownerActor?.id ?? null,
@@ -4190,6 +4203,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
         completedMissions.push({
           id: `objective:${item.objectiveId}`,
           objectiveId: item.objectiveId,
+          executionMode: item.executionMode,
           title: item.title,
           commodoreId: item.commodoreId,
           commodoreActorId: item.commodoreActorId,

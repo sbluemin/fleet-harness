@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "./swarm-glyph.js";
 /**
  * 사람 차례 '결정 패킷(Decision Packet)' 연속 검토 모드.
  *
@@ -857,7 +858,7 @@ export function DecisionPacket({
                 className="objectives-packet-link-btn"
                 onClick={() => onOpenCardSheet(linkedObjective.id)}
               >
-                <span>{linkedObjective.title}</span>
+                <span><SwarmGlyph mode={linkedObjective.executionMode} />{linkedObjective.title}</span>
               </button>
             ) : <span />}
             <button
@@ -1001,7 +1002,7 @@ export function DecisionPacket({
             ) : null}
             <span className="objectives-packet-age">{formatRelativeAge(entry.updatedAt, language)}</span>
           </div>
-          <h4 className="objectives-packet-title">{objective?.title || entry.title}</h4>
+          <h4 className="objectives-packet-title"><SwarmGlyph mode={objective?.executionMode} referenceId={entry.id} />{objective?.title || entry.title}</h4>
           {noteText ? <p className="objectives-packet-brief">{noteText}</p> : null}
         </header>
 

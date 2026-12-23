@@ -322,7 +322,7 @@ export interface ConversationAvatarLeadTrigger {
 
 export interface ConversationAvatarHeaderProps {
   readonly config: ConversationAvatarHeaderConfig;
-  readonly title: string;
+  readonly title: ReactNode;
   readonly subtitle?: ReactNode;
   /** 이름 알약 오른쪽 컨트롤(태스크포스 프로필 수정·대화 폭 전환 등). */
   readonly controls?: ReactNode;

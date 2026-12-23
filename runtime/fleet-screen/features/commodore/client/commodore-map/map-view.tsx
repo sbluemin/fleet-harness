@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useContext, useEffect, useInsertionEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
@@ -1525,6 +1526,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                       className="commodore-map-tag"
                       data-hub={hub || undefined}
                     >
+                      <SwarmGlyph referenceId={node.objectiveId} />
                       {node.label}
                     </div>
                   );

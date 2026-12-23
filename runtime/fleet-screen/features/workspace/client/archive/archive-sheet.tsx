@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type AnimationEvent as ReactAnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
 import { isDomElement, PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
@@ -800,7 +801,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
                   disabled={isRestored || !!pending || busy}
                   onClick={(event) => select(cluster.rootId, event.shiftKey)}>
                   <span className="archive-sheet-check" aria-hidden="true">{isSelected ? "✓" : null}</span>
-                  <span className="archive-sheet-item-title" title={node.title}><Highlight text={node.title} query={query} /></span>
+                  <span className="archive-sheet-item-title" title={node.title}><SwarmGlyph mode={cluster.root.executionMode} /><Highlight text={node.title} query={query} /></span>
                   <span className="archive-sheet-item-meta" id={"archive-meta-" + cluster.rootId}>
                     <time title={fullDateFormat.format(archived)}>{day} {timeFormat.format(archived)}</time>
                     <span title={cluster.members.join(", ")}>{t(cluster.members.length === 1 ? "archive.oneSession" : "archive.sessionCount", { count: cluster.members.length })}</span>

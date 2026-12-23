@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { useEffect, useState, type CSSProperties } from "react";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 
@@ -163,7 +164,7 @@ export function CompanionNoticeList({ notices, marker, workArea, badgesBelow, lo
           <span className={`companion-notice-tag is-${notice.tone ?? notice.kind}`}>
             {t(notice.tone === "error" ? "companion.notice.kind.error" : `companion.notice.kind.${notice.kind}`)}
           </span>
-          <span className="companion-notice-text">{notice.title}</span>
+          <span className="companion-notice-text"><SwarmGlyph mode={notice.executionMode} />{notice.title}</span>
           {notice.expiresAt !== undefined && <span className="companion-notice-time">{formatRemaining(notice.expiresAt - now)}</span>}
         </button>
       ))}
@@ -208,7 +209,7 @@ export function CompanionFinishedText({ work, centerPx, workArea, t, onOpen, onS
       onClick={onOpen}
     >
       <FinishedGlyph failed={work.failed} />
-      <span className="companion-finished-line">{work.title}</span>
+      <span className="companion-finished-line"><SwarmGlyph mode={work.executionMode} />{work.title}</span>
       <span className="companion-finished-state">{t(work.failed ? "companion.finished.failed" : "companion.finished.done")}</span>
       {work.result && <span className="companion-finished-line companion-finished-result">{work.result}</span>}
     </button>

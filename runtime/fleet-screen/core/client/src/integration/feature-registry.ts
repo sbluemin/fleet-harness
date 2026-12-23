@@ -207,7 +207,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         hasCommodoreChatDraft: bridge.hasCommodoreChatDraftInWorld,
         subscribeCommodoreChatDraft: bridge.subscribeCommodoreChatDraftInWorld,
         renderActorConversation: bridge.renderActorConversation,
-        useObjectiveTitle: bridge.useObjectiveTitleInWorld,
+        useObjectiveSummary: bridge.useObjectiveSummaryInWorld,
         resolveObjectiveCommodoreId: bridge.resolveObjectiveCommodoreIdInWorld,
         renderCommodoreAsks: bridge.renderCommodoreAsks,
         useWorldAdmiralLive: bridge.useWorldAdmiralLive,

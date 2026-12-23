@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createElement, useMemo } from "react";
 import type {
   AdmiralCommodoreObjectiveSummary,
@@ -36,6 +37,7 @@ function cleanLabel(value?: string | null): string | null {
 }
 
 export interface NormalizedDelegationObjective {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveId: string;
   readonly commodoreId?: string;
   readonly title: string | null;
@@ -64,7 +66,7 @@ export function delegationRecoveryStatus(
 }
 
 export function delegationObjectives(
-  delegation: Pick<AdmiralDelegation, "objectives">,
+  delegation: Pick<AdmiralDelegation, "objectives" | "objectiveId" | "objectiveTitle" | "objectiveExecutionMode">,
 ): readonly NormalizedDelegationObjective[] {
   const out: NormalizedDelegationObjective[] = [];
   const seen = new Set<string>();
@@ -75,6 +77,7 @@ export function delegationObjectives(
       out.push({
         objectiveId: item.objectiveId,
         ...(item.commodoreId ? { commodoreId: item.commodoreId } : {}),
+        executionMode: item.executionMode,
         title: cleanLabel(item.title),
         status: item.status,
         ...(item.archived ? { archived: true } : {}),
@@ -83,6 +86,9 @@ export function delegationObjectives(
         updatedAt: item.updatedAt,
       });
     }
+  }
+  if (!out.length && delegation.objectiveId) {
+    out.push({ objectiveId: delegation.objectiveId, title: cleanLabel(delegation.objectiveTitle), executionMode: delegation.objectiveExecutionMode });
   }
   return out;
 }

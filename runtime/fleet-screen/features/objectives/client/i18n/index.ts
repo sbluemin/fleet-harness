@@ -2,6 +2,7 @@ import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { createTranslator } from "@fleet-console/i18n/translate";
 
 export const objectivesEn = {
+  "objectives.swarm": "Swarm objective",
   "objectives.panel.title": "Objectives",
   "objectives.state.fresh": "Not started",
   "objectives.state.planning": "planning",
@@ -550,6 +551,7 @@ export const objectivesEn = {
 };
 
 export const objectivesKo: Record<keyof typeof objectivesEn, string> = {
+  "objectives.swarm": "Swarm 목표",
   "objectives.panel.title": "목표",
   "objectives.state.fresh": "시작 전",
   "objectives.state.planning": "구상 중",

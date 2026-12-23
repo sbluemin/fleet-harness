@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
@@ -2071,7 +2072,7 @@ function CommodoreReportGoals({ report, owner, open, language }: {
             stateClassName={objective.state ? `group-chat-goal-state is-state-${objective.state}` : "group-chat-goal-state"}
             dataAttributes={objective.state ? { "data-goal-state": objective.state } : undefined}
             glyph={<ReportGoalGlyph />}
-            label={objective.title}
+            label={<><SwarmGlyph referenceId={objective.id} />{objective.title}</>}
             stateLabel={stateLabel}
             stateTone={active ? "active" : "default"}
             tone={toneOf(objectiveRecordAvatarKey(objective.id))}
@@ -2194,7 +2195,7 @@ function BoardActionLine({ entry, language, onOpenRecord, label }: {
       <span className="group-chat-line-act">{action}</span>
       {gist ? <>
         <span className="group-chat-line-sep" aria-hidden="true">·</span>
-        <span className="group-chat-line-excerpt" title={gist}>{gist}</span>
+        <span className="group-chat-line-excerpt" title={gist}><SwarmGlyph referenceId={entry.objectiveId} />{gist}</span>
       </> : null}
       {time ? <span className="group-chat-line-time">{time}</span> : null}
     </>
@@ -2264,7 +2265,7 @@ function BoardActionTargetLine({ entry, target, language, time, action, onOpenRe
       {name ? <>
         <span className="group-chat-line-sep" aria-hidden="true">·</span>
         {mark ? <span className="group-chat-line-target-mark" aria-hidden="true">{mark}</span> : null}
-        <span className="group-chat-line-target" data-objective-title={objectiveId} title={name}>{name}</span>
+        <span className="group-chat-line-target" data-objective-title={objectiveId} title={name}><SwarmGlyph referenceId={objectiveId} />{name}</span>
       </> : null}
       {status ? <>
         <span className="group-chat-line-sep" aria-hidden="true">·</span>

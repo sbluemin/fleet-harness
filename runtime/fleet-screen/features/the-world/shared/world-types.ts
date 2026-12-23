@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type {
   AdmiralStarState,
   AdmiralStyle,
@@ -172,6 +173,7 @@ export interface WorldChatFeedEntry {
   readonly actorRole: MongleRole;
   readonly actorTone: IdentityTone;
   readonly ownerCommodoreName?: string | undefined;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle?: string | undefined;
   readonly targetName?: string | undefined;
   readonly badge?: string | undefined;
@@ -496,6 +498,7 @@ export type WorldDeliverablePrErrorCode =
 export interface WorldDeliverablePrItem {
   readonly id: string;
   readonly objectiveId: string;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle: string;
   readonly commodoreId: string;
   readonly commodoreActorId: string | null;
@@ -521,6 +524,7 @@ export interface WorldDeliverableEvidenceItem {
   readonly id: string;
   readonly evidenceId: string;
   readonly objectiveId: string;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle: string;
   readonly commodoreId: string;
   readonly commodoreActorId: string | null;
@@ -546,6 +550,7 @@ export interface WorldDeliverableEvidenceItem {
 export interface WorldDeliverableArtifactItem {
   readonly id: string;
   readonly objectiveId: string;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle: string;
   readonly commodoreId: string;
   readonly commodoreActorId: string | null;
@@ -571,6 +576,7 @@ export interface WorldOpenFollowupItem {
   readonly id: string;
   readonly rev: number;
   readonly objectiveId: string;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle: string;
   readonly objectiveDone: boolean;
   readonly objectiveAwaitingReview: boolean;
@@ -598,6 +604,7 @@ export interface WorldTrophyRetrospective {
 }
 
 export interface WorldTrophyObjectiveItem {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveId: string;
   readonly title: string;
   readonly commodoreId: string;
@@ -650,6 +657,7 @@ export interface WorldFollowupBatchItemSummary {
 
 export interface WorldTrophyFollowupBatchGroup {
   readonly objectiveId: string;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle: string;
   readonly commodoreId: string;
   readonly commodoreActorId: string | null;
@@ -686,6 +694,7 @@ export interface WorldFollowupAdoptResult {
 }
 
 export interface WorldQuestMissionSummary {
+  readonly executionMode?: ExecutionMode | undefined;
   readonly id: string;
   readonly objectiveId: string | null;
   readonly title: string;
@@ -741,6 +750,7 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly ownerCommodoreName?: string | undefined;
   readonly objectiveId?: string | undefined;
   readonly rootObjectiveId?: string | undefined;
+  readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveTitle?: string | undefined;
   readonly missions?: readonly WorldMissionItem[] | undefined;
   readonly modelLabel?: string | undefined;

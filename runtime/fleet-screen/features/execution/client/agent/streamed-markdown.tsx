@@ -1,3 +1,6 @@
+import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
+import { createRoot } from "react-dom/client";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { useOpenUIEntityAvatarRenderer, useOpenUIOpenPort } from "./openui-boundary.js";
 import { bindChatLinkTooltip } from "./chat-link-tooltip.js";
 import { useMarkdownLinkResolver } from "./markdown-link-boundary.js";
@@ -168,6 +171,7 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
 }) {
   const inheritedResolveLink = useMarkdownLinkResolver();
   const openPort = useOpenUIOpenPort();
+  const server = useOptionalActiveServerStore();
   const renderEntityAvatar = useOpenUIEntityAvatarRenderer();
   const internalPort = /(?:objective|commodore):/i.test(text) ? openPort : null;
   const resolveLink = React.useMemo<RenderMarkdownOptions["resolveLink"]>(() => {
@@ -268,6 +272,25 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
     // 스트리밍 중의 오류 블록은 델타마다 되돌리지 않고, 확정 때는 최종 원문으로 한 번 다시 그린다.
     reconcileStreamedChildren(target, template.content, streaming);
   }, [manageDom, preserve, streaming, html]);
+  // 정제된 링크만 OpenUI 카드와 같이 독립 루트로 보강한다. 링크 본문과 활성화 처리는 그대로 둔다.
+  React.useLayoutEffect(() => {
+    if (!internalPort || !root.current || !html.includes('data-md-link-kind="objective"')) return;
+    const cleanup: (() => void)[] = [];
+    for (const anchor of root.current.querySelectorAll<HTMLAnchorElement>('a[data-md-link-kind="objective"]')) {
+      let id: unknown;
+      try { id = JSON.parse(anchor.dataset.mdLinkData ?? "{}").objectiveId; } catch { continue; }
+      if (typeof id !== "string" || !OBJECTIVE_MARKDOWN_HREF.test(`objective:${id}`)) continue;
+      const slot = anchor.ownerDocument.createElement("span");
+      anchor.prepend(slot);
+      const view = createRoot(slot);
+      view.render(<SwarmGlyph referenceId={id} server={server} language={language} />);
+      cleanup.push(() => {
+        slot.remove();
+        queueMicrotask(() => view.unmount());
+      });
+    }
+    return () => { for (const release of cleanup) release(); };
+  }, [html, internalPort, manageDom, server, language]);
   React.useEffect(() => {
     const target = root.current;
     if (!target) return;
@@ -309,8 +332,13 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
   React.useEffect(() => {
     const target = root.current;
     if (!target || !openui) return;
-    installOpenUIHydrator(target, openUIHydratorLabels(language), hasReply ? replyPort : null, openPort, hasDraft ? draftPort : null, renderEntityAvatar);
-  }, [openui, language, hasReply, replyPort, openPort, hasDraft, draftPort, renderEntityAvatar]);
+    installOpenUIHydrator(target, {
+      ...openUIHydratorLabels(language),
+      // OpenUI 카드는 독립 React 루트에서 그리므로 서버와 언어를 함께 넘긴다.
+      renderEntityPrefix: entity => entity.kind === "objective"
+        ? <SwarmGlyph referenceId={entity.id} server={server} language={language} /> : null,
+    }, hasReply ? replyPort : null, openPort, hasDraft ? draftPort : null, renderEntityAvatar);
+  }, [openui, language, hasReply, replyPort, openPort, hasDraft, draftPort, renderEntityAvatar, server]);
   React.useEffect(() => {
     const target = root.current;
     if (!target || !openui) return;
