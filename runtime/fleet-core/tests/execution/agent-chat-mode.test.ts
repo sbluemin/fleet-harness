@@ -130,7 +130,7 @@ describe("agent chat mode routes", () => {
     await vi.waitFor(() => expect(harness.sends.at(-1)).toBe("Begin the objective"));
     expect(harness.sdkOptions.at(-1)?.autoMemoryEnabled).toBe(false);
     await vi.waitFor(() => expect(readObjectiveLaunch(harness.objectiveRecord(commander)!).started).toBe(true));
-    expect(harness.openSession.mock.calls.at(-1)?.[0]).toMatchObject({ disallowedTools: expect.arrayContaining(["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "Agent", "Task"]) });
+    expect(harness.openSession.mock.calls.at(-1)?.[0]).toMatchObject({ disallowedTools: ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "SendMessage", "ListAgents", "Workflow"] });
     const member = (await harness.consoleControl.request(caller, { kind: "launch", commodoreId: "owner-1", theaterId: "theater-1", dormant: true, sessionName: "member" })).objectiveId;
     expect(harness.objectiveRecord(member)?.session).toMatchObject({ disableAutoMemory: true });
     await harness.consoleControl.request(caller, { kind: "send", objectiveId: member, text: "Start the mission" });
