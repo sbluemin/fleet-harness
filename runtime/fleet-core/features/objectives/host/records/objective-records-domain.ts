@@ -1,3 +1,4 @@
+import { isExecutionMode, type ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { OBJECTIVES_LAUNCH_SOURCE, readObjectiveLaunchSource } from "../../shared/records/launch-source.js";
 const EXECUTION_FIELDS = ["cwd", "session", "dormantBorn", "restoredDormant", "launchedBy", "consoleUse", "computerUse", "labelSource", "providerTitle", "objectiveLanguage"];
 // launchedBy는 소유·권한 검사에 쓰는 서버 전용 출처다. HTTP POST/PATCH 본문에서는 받지 않는다.
@@ -63,8 +64,10 @@ const FIXED_SENSITIVE_OBJECTIVE_FIELDS = new Set([
 export function createSanitizedOpDto(node: ObjectiveRecord, options: ObjectiveSanitizeOptions = {}): ObjectiveRecord {
   const keys = ["id", "commodoreId", "theaterId", "title", "order", "parentObjectiveId", "ts", "dormantBorn", "restoredDormant", "consoleUse", "computerUse", "labelSource", "session"];
   const fields = Object.fromEntries(keys.filter((key) => node[key] !== undefined).map((key) => [key, node[key]]));
+  const executionMode = isExecutionMode(node.executionMode) ? node.executionMode : undefined;
   const sensitive = new Set([...FIXED_SENSITIVE_OBJECTIVE_FIELDS, ...(options.sensitiveFields ?? [])]);
   return { ...sanitizeChildPayload(fields, sensitive, options),
+    ...(executionMode ? { executionMode } : {}),
     ...(node.sessions ? { sessions: node.sessions.map((child) => ({ ...sanitizeChildPayload(child, sensitive, options), id: child.id, ts: child.ts })) } : {}),
   } as ObjectiveRecord;
 }
@@ -317,6 +320,7 @@ export interface ObjectiveRecordsRouterDeps {
   // 요청도 함께 넘긴다 — 구독자가 어느 리스너에서 왔는지에 따라 받을 이벤트가 갈린다.
   readonly subscribeObjectiveSse?: (req: http.IncomingMessage, res: http.ServerResponse) => void;
   readonly sensitiveFields?: readonly string[];
+  readonly executionModeOf?: (objectiveId: string) => ExecutionMode | undefined;
   readonly resolveLaunchCatalog?: () => Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }>;
 }
 
@@ -484,7 +488,9 @@ async function handleItem(req: http.IncomingMessage, res: http.ServerResponse, i
 }
 
 function sanitizeObjectiveRecord(node: ObjectiveRecord, deps: ObjectiveRecordsRouterDeps): ObjectiveRecord {
-  return createSanitizedOpDto(node, { sensitiveFields: deps.sensitiveFields ?? [] });
+  const sanitized = createSanitizedOpDto(node, { sensitiveFields: deps.sensitiveFields ?? [] });
+  const executionMode = deps.executionModeOf?.(node.id) ?? sanitized.executionMode;
+  return executionMode && sanitized.executionMode !== executionMode ? { ...sanitized, executionMode } : sanitized;
 }
 
 function readRequestUrl(req: http.IncomingMessage): URL {

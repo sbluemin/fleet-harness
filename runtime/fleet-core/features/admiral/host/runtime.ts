@@ -2,6 +2,7 @@ import { buildAdmiralStartupContext, isClearedDelegation, isClearedTask, predate
 import { randomUUID } from "node:crypto";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createDelegationMonitor, linkedIds } from "./delegations.js";
 import { fallbackReport, maskSensitiveText, reportPrompt, type ReportBatch } from "./reports.js";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -253,6 +254,33 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     }
   };
 
+  const liveExecutionModes = (): ReadonlyMap<string, ExecutionMode> => {
+    const map = new Map<string, ExecutionMode>();
+    for (const objective of deps.objectives.listObjectives()) {
+      if (objective.executionMode) map.set(objective.objectiveId, objective.executionMode);
+    }
+    return map;
+  };
+  const projectDelegation = (row: AdmiralDelegation, modes: ReadonlyMap<string, ExecutionMode> = liveExecutionModes()): AdmiralDelegation => {
+    const objectives = row.objectives?.map((item) => {
+      const mode = modes.get(item.objectiveId);
+      const { executionMode: _stale, ...rest } = item;
+      return mode ? { ...rest, executionMode: mode } : rest;
+    });
+    const singleMode = row.objectiveId ? modes.get(row.objectiveId) : undefined;
+    const { objectiveExecutionMode: _staleSingle, ...base } = row;
+    return {
+      ...base,
+      ...(objectives ? { objectives } : {}),
+      ...(singleMode ? { objectiveExecutionMode: singleMode } : {}),
+    };
+  };
+  const projectDelegations = (rows: readonly AdmiralDelegation[]): readonly AdmiralDelegation[] => {
+    if (!rows.length) return [];
+    const modes = liveExecutionModes();
+    return rows.map((row) => projectDelegation(row, modes));
+  };
+
   const buildCommodoreSummaries = (): readonly AdmiralCommodoreSummary[] => {
     const delegations = deps.store.listDelegations();
     const archivedTaskIds = new Set(deps.store.listTasks().flatMap((task) => task.archivedAt !== undefined ? [task.id] : []));
@@ -262,6 +290,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         title: objective.title,
         status: objective.status,
         ...(objective.archived ? { archived: true } : {}),
+        ...(objective.executionMode ? { executionMode: objective.executionMode } : {}),
         missionsDone: objective.missionsDone,
         missionsTotal: objective.missionsTotal,
         updatedAt: objective.updatedAt,
@@ -381,7 +410,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       run: buildRunStatus(),
       routines: deps.store.listRoutines(),
       ...activity,
-      delegations: deps.store.listDelegations().filter((row) => visible.has(row.id)),
+      delegations: projectDelegations(deps.store.listDelegations().filter((row) => visible.has(row.id))),
       activity: deps.store.listActivity().filter((row) => row.delegationId && visible.has(row.delegationId)),
       commodores: buildCommodoreSummaries(),
       taskforces: buildTaskforceSummaries(),
@@ -479,10 +508,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     changed: (delegation) => {
       if (delegation.status === "completed") {
         for (const prior of deps.store.listDelegations()) {
-          if (prior.recoveredBy === delegation.id) emit({ op: "delegation", delegation: prior, star: computeStar() });
+          if (prior.recoveredBy === delegation.id) emit({ op: "delegation", delegation: projectDelegation(prior), star: computeStar() });
         }
       }
-      emit({ op: "delegation", delegation, star: computeStar() });
+      emit({ op: "delegation", delegation: projectDelegation(delegation), star: computeStar() });
       emitTasks();
       recordActivity({
         kind: delegation.openAsks?.length ? "commodore_ask" : delegation.needsAttention ? "delegation_attention"
@@ -605,7 +634,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   });
 
   const noteDelegation = (delegation: AdmiralDelegation, activity: { readonly kind: AdmiralActivityItem["kind"]; readonly title: string; readonly detail?: string }) => {
-    emit({ op: "delegation", delegation, star: computeStar() });
+    emit({ op: "delegation", delegation: projectDelegation(delegation), star: computeStar() });
     emitTasks();
     recordActivity({
       kind: activity.kind,
@@ -1193,26 +1222,36 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         || (item.commodoreId === event.commodoreId && closingDeadlines.has(item.id)));
     }
   });
-  // 목표별 마지막으로 본 보관 여부 — 보관·복원 전이에서만 스냅샷을 다시 방송한다.
+  // 목표별 마지막으로 본 보관 여부·수행 방식 — 전이에서만 스냅샷을 다시 방송한다.
   const archivedSeen = new Map<string, boolean>();
+  const modeSeen = new Map<string, ExecutionMode | undefined>();
+  for (const objective of deps.objectives.listObjectives()) modeSeen.set(objective.objectiveId, objective.executionMode);
   const unsubObjectives = deps.events.subscribe(OBJECTIVE_CHANNEL, (payload) => {
     const event = payload as ObjectiveEvent;
     if (!event) return;
     reconcile((item) => (item.commodoreId === event.commodoreId || item.targetKind === "taskforce") && linkedIds(item).includes(event.objectiveId), true);
     if (event.op === "remove" || event.objective?.removed) {
       archivedSeen.delete(event.objectiveId);
+      modeSeen.delete(event.objectiveId);
       return;
     }
     if (!event.objective || disposed) return;
     const archived = event.objective.archived === true;
     const seen = archivedSeen.get(event.objectiveId);
+    const mode = event.objective.executionMode;
+    const seenMode = modeSeen.get(event.objectiveId);
     archivedSeen.set(event.objectiveId, archived);
-    if (seen === archived) return;
-    // 끝난 위임 카드·보고 데이터도 최신 보관 여부를 싣는다. 추적은 그대로라 보고 턴은 깨우지 않는다.
+    modeSeen.set(event.objectiveId, mode);
+    const archivedChanged = seen !== archived;
+    const modeChanged = seenMode !== undefined && seenMode !== mode;
+    if (!archivedChanged && !modeChanged) return;
+    // 끝난 위임 카드·보고 데이터도 최신 보관·수행 방식을 싣는다. 추적은 그대로라 보고 턴은 깨우지 않는다.
     let synced = false;
-    for (const delegation of monitor.syncArchived(event.objectiveId)) {
-      emit({ op: "delegation", delegation, star: computeStar() });
-      synced = true;
+    if (archivedChanged) {
+      for (const delegation of monitor.syncArchived(event.objectiveId)) {
+        emit({ op: "delegation", delegation: projectDelegation(delegation), star: computeStar() });
+        synced = true;
+      }
     }
     if (synced) emitTasks();
     emit({ op: "state", state: buildStateView() });
@@ -1274,6 +1313,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   return {
     stateView: buildStateView,
+    projectDelegations,
     readStyle(): AdmiralStyleResponse {
       return deps.store.readStyle();
     },

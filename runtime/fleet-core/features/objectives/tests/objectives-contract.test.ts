@@ -1251,6 +1251,63 @@ describe("Objectives contract", () => {
     expect(legacy.savedObjective(old.id)).not.toHaveProperty("executionMode");
   });
 
+  it("reads swarm and unknown execution modes forward-compatibly and exposes live modes via /modes and palette-search", async () => {
+    const h = harness(() => "http://console.invalid", { solo: true });
+    const swarm = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Swarm Target" });
+    const future = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Future Target" });
+    const corrupt = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Corrupt Target" });
+    const setDiskMode = (id: string, value: unknown) => {
+      const file = h.objectiveFile(id);
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), executionMode: value }));
+    };
+    setDiskMode(swarm.id, "swarm");
+    setDiskMode(future.id, "future-v2");
+    setDiskMode(corrupt.id, 123);
+    const reloaded = h.restart();
+    // swarm 은 그대로 읽히고 구성원 추가·완료·보관 후에도 모드를 유지한다.
+    expect(reloaded.store.find(swarm.id)!.executionMode).toBe("swarm");
+    reloaded.store.memberAdd(swarm.id, { role: "scout", launch: SONNET }, "human");
+    expect(h.savedObjective(swarm.id)).toHaveProperty("executionMode", "swarm");
+    expect(reloaded.store.find(swarm.id)!.executionMode).toBe("swarm");
+    // 미지 미래 모드는 격리하지 않고 디스크 값을 보존하면서 보기에서만 members 로 폴백한다.
+    expect(reloaded.store.find(future.id)!.executionMode).toBe("members");
+    reloaded.store.patch(future.id, { note: "still intact" });
+    expect(h.savedObjective(future.id)).toHaveProperty("executionMode", "future-v2");
+    expect(fs.readdirSync(path.dirname(h.objectiveFile(future.id))).some((name) => name.includes(".broken-"))).toBe(false);
+    // 비문자열 등 손상 값은 기존대로 격리한다.
+    expect(fs.readdirSync(path.dirname(h.objectiveFile(corrupt.id))).some((name) => name.includes(".broken-"))).toBe(true);
+    // 완료·보관 후에도 /modes 와 palette-search 가 최신 모드를 유지해 돌려준다.
+    await reloaded.launch.complete(swarm.id);
+    await reloaded.launch.archive(swarm.id);
+    expect(reloaded.store.find(swarm.id)!.executionMode).toBe("swarm");
+    const routes = createObjectiveRoutes(h.ctx, reloaded.store, reloaded.launch);
+    const modesGet = async (ids: string[]) => {
+      let captured: { status: number; value: unknown } = { status: 0, value: null };
+      const writeJson = h.ctx.http.writeJson;
+      h.ctx.http.writeJson = ((_res: unknown, status: number, value: unknown) => { captured = { status, value }; }) as typeof writeJson;
+      try {
+        const qs = new URLSearchParams(ids.map((id): [string, string] => ["objectiveId", id])).toString();
+        await routes.find((entry) => entry.name === "modes")!.handler({ req: { method: "GET", url: `/?${qs}` } as never, res: {} as never, pathname: "modes" });
+      } finally { h.ctx.http.writeJson = writeJson; }
+      return captured;
+    };
+    expect(await modesGet([swarm.id, future.id, "missing-id"])).toEqual({
+      status: 200,
+      value: { modes: { [swarm.id]: "swarm", [future.id]: "members", "missing-id": null } },
+    });
+    expect((await modesGet([])).status).toBe(400);
+    expect((await modesGet(Array(101).fill(swarm.id))).status).toBe(400);
+    let palette: { status: number; value: unknown } = { status: 0, value: null };
+    const origWrite = h.ctx.http.writeJson;
+    const origRead = h.ctx.http.readJsonBody;
+    h.ctx.http.writeJson = ((_res: unknown, status: number, value: unknown) => { palette = { status, value }; }) as typeof origWrite;
+    h.ctx.http.readJsonBody = (async () => ({ commodoreId: "c1", query: "Swarm" })) as typeof origRead;
+    try {
+      await routes.find((entry) => entry.name === "palette-search")!.handler({ req: { method: "POST" } as never, res: {} as never, pathname: "palette-search" });
+    } finally { h.ctx.http.writeJson = origWrite; h.ctx.http.readJsonBody = origRead; }
+    expect(palette).toMatchObject({ status: 200, value: { objectives: [expect.objectContaining({ id: swarm.id, executionMode: "swarm", done: true, archived: true })] } });
+  });
+
   it("creates a pending objective and launches its Commander once on demand", async () => {
     const h = harness();
     const { ctx, store, events, launch, call, route, resultFile, objectiveRecords, objectiveRecordsHost, archivedObjectiveRecords, archiveCalls, accessCalls, sent, launches, objectiveFile, savedObjective, savedIds, objectivesDir, workspace, activity, interrupted, resumed, hostFault } = h;

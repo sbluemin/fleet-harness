@@ -109,9 +109,11 @@ describe("Objective archive persistence and deletion", () => {
       const h = createArchiveHarness(directory);
       h.objectiveRecords.create({ ...makeObjective("parent"), session: { harness: "claude-code", id: "provider-session" } });
       h.save();
+      let currentMode: "swarm" | "solo" = "swarm";
       const router = createObjectiveArchiveRouter({
         archive: h.archive, isAuthorized: () => false, readJsonBody: async () => null,
         sanitize: (node) => createSanitizedOpDto(node, { includeSessionNames: true }),
+        executionModeOf: (id) => (id === "parent" ? currentMode : undefined),
         writeJson: (res, status, body) => Object.assign(res, { status, body }),
       });
       const request = async (ids: string[], method = "GET") => {
@@ -123,7 +125,7 @@ describe("Objective archive persistence and deletion", () => {
       };
       const check = async (location: string) => {
         const response = await request(["parent", "missing", "parent"]);
-        const parent = { objectiveId: "parent", description: { location, rootObjectiveId: "parent" } };
+        const parent = { objectiveId: "parent", description: { location, rootObjectiveId: "parent", executionMode: currentMode, objectiveRecord: { executionMode: currentMode } } };
         expect(response).toMatchObject({ status: 200, body: { descriptions: [
           parent, { objectiveId: "missing", description: null }, parent,
         ] } });
@@ -132,6 +134,7 @@ describe("Objective archive persistence and deletion", () => {
       await check("active");
       const receipt = await h.archive.archive("parent");
       await check("archived");
+      currentMode = "solo";
       await h.archive.undoArchive(receipt);
       await check("active");
       expect((await request(["parent"], "POST")).status).toBe(405);

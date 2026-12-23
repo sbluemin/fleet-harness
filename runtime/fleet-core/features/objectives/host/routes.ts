@@ -20,7 +20,7 @@ import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { SHARED_FOLDER_LIMITS, type SharedFolderEntry, type SharedFolderKind, type SharedFolderList, type SharedFileChunk } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { ObjectiveArchiveError } from "../../workspace/host/objective-archive-storage.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { MAX_CONSULTATION_TEXT, MAX_CONTEXT, PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { MAX_CONSULTATION_TEXT, MAX_CONTEXT, OBJECTIVE_MODES_LIMIT, PERSON_HOLD_TARGETS, type ExecutionMode, type Objective, type ObjectiveModesResponse } from "@fleet-console/protocol/features/objectives/shared/types";
 import {
   OBJECTIVE_PHONE_HANDOFF_COMMODORE_NAME_MAX_LENGTH,
   OBJECTIVE_PHONE_HANDOFF_TITLE_MAX_LENGTH,
@@ -403,6 +403,26 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
 
   const objective = (value: Objective) => ({ objective: value });
 
+  // 목표 ID 목록으로 최신 수행 방식을 돌려주는 공통 경로 — 본문을 받지 않는 화면이 과거 기록·참조의 최신 모드를 읽는다.
+  const objectiveModes: RouteHandler = async ({ req, res }) => {
+    if (req.method !== "GET") { ctx.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+    if (!ctx.security.isTerminalAuthorized(req)) { ctx.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
+    const objectiveIds = query(req).getAll("objectiveId");
+    if (!objectiveIds.length || objectiveIds.length > OBJECTIVE_MODES_LIMIT || objectiveIds.some((id) => !id || id.length > 128)) {
+      ctx.http.writeJson(res, 400, { error: "invalid_request" });
+      return true;
+    }
+    try {
+      const modes: Record<string, ExecutionMode | null> = {};
+      for (const objectiveId of new Set(objectiveIds)) {
+        const found = store.find(objectiveId);
+        modes[objectiveId] = found && !found.removed ? (found.executionMode ?? "members") : null;
+      }
+      ctx.http.writeJson(res, 200, { modes } satisfies ObjectiveModesResponse);
+    } catch (error) { fail(res, error); }
+    return true;
+  };
+
   return [
     { name: "state", method: "POST", summary: "Read the objectives of a Commodore.", handler: json(z.object({ commodoreId: ids, language }), ({ commodoreId }) => { prStatus?.refresh(); return { objectives: store.list(commodoreId), launch: launch.describe() }; }) },
     // 완료는 보관하지 않는다 — 완료 목표 중 사람이 따로 보관해 /state 에서 빠진 것만 담는다. 폰 지휘관 목록 끝의 「보관한 완료 N」 접기가 그 목표들을 읽기 전용으로 다시 연다.
@@ -455,7 +475,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
       const open = store.list(commodoreId).filter((candidate) => !candidate.done && matches(candidate));
       const done = store.all().filter((candidate) => candidate.commodoreId === commodoreId && !!candidate.done && candidate.recorded !== false && matches(candidate)).sort((a, b) => (b.done?.at ?? 0) - (a.done?.at ?? 0));
       const hits = [...open, ...done].slice(0, limit ?? 20);
-      return { objectives: hits.map((candidate) => ({ id: candidate.id, title: candidate.title, ...(candidate.done ? { done: true } : {}), ...(candidate.archived ? { archived: true } : {}) })) };
+      return { objectives: hits.map((candidate) => ({ id: candidate.id, title: candidate.title, ...(candidate.executionMode ? { executionMode: candidate.executionMode } : {}), ...(candidate.done ? { done: true } : {}), ...(candidate.archived ? { archived: true } : {}) })) };
     }) },
     // 달성 기준 — 브리핑처럼 지휘관이 일하는 동안에도 받고, 지휘관이 있으면 「달성 기준」 편집으로 쌓여 스티어링이 알린다.
     { name: "criterion/add", method: "POST", summary: "Add a success criterion below the missions.", handler: json(objectiveRef.extend({ criterion: criterionAddSchema }), actions.criterionAdd) },
@@ -470,6 +490,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     { name: "result/file", method: "GET", summary: "Read preserved evidence by objectiveId and resultId; images are inline and documents are plain UTF-8 text.", handler: resultFile },
     { name: "attachment/add", method: "POST", summary: "Attach an image to an objective's brief (raw PNG/JPEG/WebP/GIF body, up to 10 MB, 20 per objective).", handler: attachmentAdd },
     { name: "attachment/file", method: "GET", summary: "Read an attached image by id.", handler: attachmentFile },
+    { name: "modes", method: "GET", summary: "Read the latest execution mode of objectives by repeated objectiveId, covering active, completed, archived, and pending objectives.", handler: objectiveModes },
     { name: "shared/list", method: "GET", summary: "Read an objective's shared folder file list (read-only).", handler: sharedList },
     { name: "shared/chunk", method: "GET", summary: "Read a bounded generation-checked chunk of a shared file.", handler: sharedChunk },
     { name: "shared/file", method: "GET", summary: "Read one file from an objective's shared folder by relative path (read-only).", handler: sharedFile },

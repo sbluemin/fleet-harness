@@ -1,6 +1,7 @@
 import type http from "node:http";
 import { OBJECTIVE_DESCRIPTIONS_LIMIT, OBJECTIVE_DESCRIPTIONS_PATH, type ObjectiveDescriptionsResponse } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ObjectiveAccessIntent, ObjectiveAccessResult, ObjectiveDescription, ObjectivePurgeConfirmation } from "@fleet-console/protocol/features/objectives/shared/records/archive";
+import { isExecutionMode, type ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { ObjectiveArchiveCoordinator } from "./objective-archive.js";
@@ -27,8 +28,19 @@ export function createObjectiveArchiveRouter(deps: {
   readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
   readonly sanitize: (objectiveRecord: ObjectiveRecord) => ObjectiveRecord;
+  readonly executionModeOf?: (objectiveId: string) => ExecutionMode | undefined;
 }) {
-  const description = (value: ObjectiveDescription | null) => value ? { ...value, objectiveRecord: deps.sanitize(value.objectiveRecord) } : null;
+  const description = (value: ObjectiveDescription | null): ObjectiveDescription | null => {
+    if (!value) return null;
+    const sanitized = deps.sanitize(value.objectiveRecord);
+    const executionMode = deps.executionModeOf?.(value.rootObjectiveId)
+      ?? (isExecutionMode(sanitized.executionMode) ? sanitized.executionMode : undefined);
+    return {
+      ...value,
+      objectiveRecord: executionMode && sanitized.executionMode !== executionMode ? { ...sanitized, executionMode } : sanitized,
+      ...(executionMode ? { executionMode } : {}),
+    };
+  };
   const access = (value: ObjectiveAccessResult) => ({ ...value, objectiveRecords: value.objectiveRecords.map(deps.sanitize) });
   return async ({ req, res, pathname }: { req: http.IncomingMessage; res: http.ServerResponse; pathname: string }): Promise<boolean> => {
     const descriptions = pathname === OBJECTIVE_DESCRIPTIONS_PATH;

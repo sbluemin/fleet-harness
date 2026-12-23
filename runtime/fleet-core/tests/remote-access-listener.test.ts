@@ -2255,7 +2255,9 @@ describe("console roster commanders", () => {
     const many = consoleRosterCommanders(Array.from({ length: 9 }, (_, index) => source({ id: `c${index}`, activityAt: index })));
     expect(many.commanders.map((row) => row.id)).toEqual(["c8", "c7", "c6", "c5", "c4", "c3", "c2", "c1"]);
     expect(many.moreCommanders).toBe(1);
-    expect(consoleRosterCommanders([source({ id: "face", look: { base: 4, tone: "teal" } })]).commanders[0]?.look).toEqual({ base: 4, tone: "teal" });
+    expect(consoleRosterCommanders([source({ id: "face", look: { base: 4, tone: "teal" }, executionMode: "swarm" })]).commanders[0]).toMatchObject({ look: { base: 4, tone: "teal" }, executionMode: "swarm" });
+    expect(isConsoleRosterSummary({ v: 1, commodores: [{ id: "commodore-1", name: "보리", look: null, run: "quiet", commanders: [{ id: "s1", title: "Swarm", done: 0, total: 0, run: "working", executionMode: "swarm" }] }], more: 0 })).toBe(true);
+    expect(isConsoleRosterSummary({ v: 1, commodores: [{ id: "commodore-1", name: "보리", look: null, run: "quiet", commanders: [{ id: "s1", title: "Bad", done: 0, total: 0, run: "working", executionMode: "invalid" }] }], more: 0 })).toBe(false);
     expect(consoleRosterLook(null)).toBeNull();
     expect(consoleRosterLook({ base: -1, tone: null })).toBeNull();
     expect(consoleRosterSections(undefined)).toEqual({});

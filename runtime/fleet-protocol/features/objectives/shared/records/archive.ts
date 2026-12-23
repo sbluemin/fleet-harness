@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "../execution-mode.js";
 import type { ObjectiveRecord } from "./types.js";
 
 /** 보관은 별도 저장소에 있다. 기본 Objective 목록과 get의 의미는 바꾸지 않는다. */
@@ -22,6 +23,8 @@ export interface ObjectiveDescription {
   readonly location: "active" | "archived";
   readonly rootObjectiveId: string;
   readonly archivedAt: number | null;
+  /** 최신 수행 방식 — 응답 시 실시간 투영되며 과거 보관 스냅샷에 고정하지 않는다. */
+  readonly executionMode?: ExecutionMode;
 }
 
 export interface ObjectiveArchiveReceipt {

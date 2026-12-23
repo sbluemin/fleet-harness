@@ -158,7 +158,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       }, commodoreId, sink),
       objective: (commodoreId, id) => {
         const objective = store.find(id);
-        return objective?.commodoreId === commodoreId ? { id: objective.id, commodoreId, title: objective.title, requestSource: objective.requestSource, ...(objective.removed ? { removed: true as const } : {}) } : null;
+        return objective?.commodoreId === commodoreId ? { id: objective.id, commodoreId, title: objective.title, ...(objective.executionMode ? { executionMode: objective.executionMode } : {}), requestSource: objective.requestSource, ...(objective.removed ? { removed: true as const } : {}) } : null;
       },
       memoryEvidence: (commodoreId, objectiveIds, options) => boardMemoryEvidence(store, commodoreId, objectiveIds, options),
       // 메모리 정리용 짧은 보드 요약 — 이 사령관 소유 기록만 읽는다. 진행 중 목표가 오래된 보관 목표에 밀리지 않게 먼저 담는다.
@@ -215,6 +215,10 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       board,
       dispose,
       listAll: store.all,
+      executionModeOf: (objectiveId: string) => {
+        const found = store.find(objectiveId);
+        return found && !found.removed ? found.executionMode : undefined;
+      },
       isCommanderSession: isCommander,
       isParticipantSession: (sessionId: string) => store.findMember(sessionId) !== null || store.find(sessionId) !== null,
       evidenceDirectory(sessionId: string): string | null {

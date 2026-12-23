@@ -1290,9 +1290,10 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const nextStatus = patch.status ?? current.status;
       const { completedAt: previousCompletedAt, ...base } = current;
       const completedAt = nextStatus === "completed" || nextStatus === "cancelled" ? (previousCompletedAt ?? at) : undefined;
+      const storedObjectives = patch.objectives?.map(({ executionMode: _liveMode, ...item }) => item);
       const next: AdmiralDelegation = {
         ...base,
-        ...(patch.objectives ? { objectives: patch.objectives } : {}),
+        ...(storedObjectives ? { objectives: storedObjectives } : {}),
         ...(patch.openAsks ? { openAsks: patch.openAsks } : {}),
         ...(patch.taskforceName !== undefined ? { taskforceName: patch.taskforceName, commodoreAlias: patch.taskforceName } : {}),
         ...(patch.taskforceMemberIds !== undefined ? { taskforceMemberIds: patch.taskforceMemberIds } : {}),

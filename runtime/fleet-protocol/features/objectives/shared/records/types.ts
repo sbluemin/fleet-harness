@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "../execution-mode.js";
 export * from "./archive.js";
 
 export interface ObjectiveGeometry {
@@ -31,6 +32,8 @@ export interface ObjectiveRecord {
   readonly title: string;
   /** 자식 조회·화면용 파생 뷰에만 있다. state.json의 최상위 Objective에는 저장하지 않는다. */
   readonly parentObjectiveId?: string;
+  /** 최신 수행 방식 — 응답 시 실시간 투영된다. */
+  readonly executionMode?: ExecutionMode;
   readonly ts: ObjectiveTimestamps;
 }
 

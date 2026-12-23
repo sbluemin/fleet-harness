@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "../../../objectives/shared/execution-mode.js";
 import type { ComposerToolReference } from "../../../execution/shared/conversation/references.js";
 import { AGENT_EFFORTS, type AgentEffort } from "../../../models/shared/models.js";
 import type { ExperimentAideSelection } from "../../../settings/shared/experiments.js";
@@ -475,5 +476,5 @@ export interface CommodoreStateView {
    * 사람에게 묻는 질문의 보조 — 서 있는 질문 수와, 질문이 가리키는 목표의 제목(보드에서 사라졌으면 null).
    * 질문·답 본문은 `state.asks` 다(물은 순서, settled 가 없으면 서 있다).
    */
-  readonly asks: { readonly open: number; readonly objectives: Readonly<Record<string, { readonly title: string } | null>> };
+  readonly asks: { readonly open: number; readonly objectives: Readonly<Record<string, { readonly title: string; readonly executionMode?: ExecutionMode } | null>> };
 }

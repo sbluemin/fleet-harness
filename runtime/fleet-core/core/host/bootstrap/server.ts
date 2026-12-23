@@ -1884,6 +1884,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     deleteObjective: (objectiveId): DeferredDeletionReceipt | null => deletionCoordinator.deleteObjective(objectiveId),
     isPendingDeletion: (objectiveId) => deletionCoordinator.hasPendingObjective(objectiveId),
     sensitiveFields: CORE_AGENT_SENSITIVE_FIELDS,
+    executionModeOf: (id) => objectives?.executionModeOf(id),
     resolveLaunchCatalog: resolveObjectiveCatalog,
     publishRenameEvent: (event) => consoleFeaturePorts.events.publish(OBJECTIVE_RENAMED_EVENT_CHANNEL, event),
     broadcastObjectiveChanged,
@@ -1940,7 +1941,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       }
     },
   });
-  const objectiveRecordArchiveRouter = createObjectiveArchiveRouter({ archive: objectiveRecordArchive, isAuthorized: isTerminalAuthorized, readJsonBody, writeJson, sanitize: (node) => sanitizeArchiveObjective(node, true) });
+  const objectiveRecordArchiveRouter = createObjectiveArchiveRouter({ archive: objectiveRecordArchive, isAuthorized: isTerminalAuthorized, readJsonBody, writeJson, sanitize: (node) => sanitizeArchiveObjective(node, true), executionModeOf: (id) => objectives?.executionModeOf(id) });
   const approvalRouter = createApprovalRouter({ core: approvals, isAuthorized: isTerminalAuthorized, readJsonBody, writeJson });
   routeRegistry.register(APPROVAL_LIST_PATH, (context) => context.pathname === APPROVAL_LIST_PATH ? approvalRouter(context) : false);
   routeRegistry.register(APPROVAL_ANSWER_PATH, (context) => context.pathname === APPROVAL_ANSWER_PATH ? approvalRouter(context) : false);
@@ -3116,7 +3117,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function broadcastObjectiveChanged(node: ObjectiveRecord): void {
     if (consoleEventSubscribers.size === 0) return;
     const sensitiveFields = CORE_AGENT_SENSITIVE_FIELDS;
-    const sanitized = createSanitizedOpDto(node, { sensitiveFields });
+    const base = createSanitizedOpDto(node, { sensitiveFields });
+    const executionMode = objectives?.executionModeOf(node.id) ?? base.executionMode;
+    const sanitized = executionMode && base.executionMode !== executionMode ? { ...base, executionMode } : base;
     broadcastConsoleEvent("objective:changed", { objectiveRecord: sanitized });
     // sessions·live 목록이 바뀌면 objective-use 스냅샷도 바뀐다 — 제목만 바뀐 patch 는 스킵이 흡수한다.
     scheduleObjectiveUseBroadcast();
@@ -3670,7 +3673,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
   function sanitizeArchiveObjective(node: ObjectiveRecord, includeSessionNames = false): ObjectiveRecord {
     const sensitiveFields = CORE_AGENT_SENSITIVE_FIELDS;
-    return createSanitizedOpDto(node, { sensitiveFields, includeSessionNames });
+    const base = createSanitizedOpDto(node, { sensitiveFields, includeSessionNames });
+    const executionMode = objectives?.executionModeOf(node.id) ?? base.executionMode;
+    return executionMode && base.executionMode !== executionMode ? { ...base, executionMode } : base;
   }
 
   function publishArchiveChanged(): void {
@@ -3872,6 +3877,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
               done: objective.missions.filter((mission) => mission.done).length, total: objective.missions.length,
               run: consoleRosterRun(personWaiting, activities), waiting: personWaiting || activities.some((activity) => activity === "awaiting"),
               look: face ? { base: face.base, tone: face.tone } : null,
+              ...(objective.executionMode ? { executionMode: objective.executionMode } : {}),
             });
           }
           return consoleRosterCommanders(sources);
@@ -4025,10 +4031,21 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         },
       });
       consoleAgentOwners.add("objectives");
+      const lastBroadcastMode = new Map<string, string | undefined>();
+      for (const board of objectives.listAll()) lastBroadcastMode.set(board.id, board.executionMode);
       featureCleanupCallbacks.add(consoleFeaturePorts.events.subscribe(OBJECTIVE_CHANNEL, payload => {
         const event = payload as ObjectiveEvent;
         if (event.op === "remove" || event.objective?.removed) {
+          lastBroadcastMode.delete(event.objectiveId);
           presenceHub.invalidateTarget(`objective:${event.objectiveId}`);
+          return;
+        }
+        const nextMode = event.objective?.executionMode;
+        const previousMode = lastBroadcastMode.get(event.objectiveId);
+        lastBroadcastMode.set(event.objectiveId, nextMode);
+        if (previousMode !== undefined && previousMode !== nextMode) {
+          const node = objectiveRecords.get(event.objectiveId);
+          if (node) broadcastObjectiveChanged(node);
         }
       }));
       releaseObjectivesBoard = commodore.host.registerBoard(objectives.board);

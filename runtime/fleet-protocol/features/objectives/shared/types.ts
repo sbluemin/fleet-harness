@@ -641,9 +641,15 @@ export interface PendingCommander {
   readonly effort?: string;
 }
 
-/** 수행 방식 — solo에서 첫 구성원을 더하면 members로 바뀐다. 구성원 유무는 명단으로 판단한다. */
-export const EXECUTION_MODES = ["solo", "members"] as const;
-export type ExecutionMode = (typeof EXECUTION_MODES)[number];
+import { EXECUTION_MODES, isExecutionMode, type ExecutionMode } from "./execution-mode.js";
+export { EXECUTION_MODES, isExecutionMode, type ExecutionMode };
+
+/** 목표 ID 목록으로 최신 수행 방식을 조회하는 공통 경로. 본문을 받지 않는 화면이 과거 기록·참조의 최신 모드를 읽는 데 쓴다. */
+export const OBJECTIVE_MODES_PATH = "/api/v1/objectives/modes";
+export const OBJECTIVE_MODES_LIMIT = 100;
+export interface ObjectiveModesResponse {
+  readonly modes: Readonly<Record<string, ExecutionMode | null>>;
+}
 
 export interface StoredObjective {
   /** 아직 지휘관 Objective 이 없다 — 첫 기동 때 제거한다. */
