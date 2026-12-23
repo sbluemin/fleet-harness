@@ -9,7 +9,7 @@ import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features
 export const STALL_CHECK_MS = 5 * 60_000;
 /** 그룹 대화의 대기 중을 보는 주기. */
 export const SETTLE_CHECK_MS = 2_000;
-/** 대기 중이 이만큼 이어져야 들어선 것으로 본다 — 구성원 보고와 지휘관 턴 시작 사이의 짧은 틈은 대기 중이 아니다. */
+/** 일반 그룹의 대기 확인 시간 — 구성원 보고와 지휘관 턴 시작 사이의 짧은 틈은 대기 중이 아니다. */
 export const SETTLE_MS = 10_000;
 /** 그룹이 아직 일하는데 지휘관이 이만큼 쉬면, 사령관 몫으로 막힌 항목(`BLOCKING_REASONS`)이 그룹의 대기 중을 기다리지 않고 깨운다. */
 export const BLOCK_MS = 60_000;
@@ -289,7 +289,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     }
   }));
 
-  // 그룹 대화의 대기 중 — 열린 목표에서 지휘관과 띄운 구성원이 모두 멈춰 `SETTLE_MS` 이어지면 들어선 것이다.
+  // 그룹 대화의 대기 중 — 열린 목표에서 지휘관과 띄운 구성원이 모두 멈춘 상태가 이어지면 들어선 것이다.
   // 들어설 때 한 번 깨운다: 같은 대기가 계속되는 동안은(서명과 대기 시작이 모두 같으면) 다시 깨우지 않고(그 뒤는 정체 판정이
   // 맡는다), 남은 일이 모두 사람 몫이면 깨우지 않는다. 중간에 일하고 다시 대기 중이 되면 서명이 같아도 새 사건으로 깨운다.
   // 대기 항목(기준·개시·결정·검토·후속·구성원 실패)과 단계 이동은 이 깨움의 보드 요약으로 실린다.
@@ -301,6 +301,8 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     const observe = deps.observe;
     const objectives = deps.objectives(runner.commodoreId);
     const at = now();
+    const pending: { objective: Objective; since: number; signature: string }[] = [];
+    let waitForReports = false;
     const open = new Set<string>();
     for (const objective of objectives) {
       if (objective.done || objective.removed) continue;
@@ -312,10 +314,21 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       if (!groupIdle(objective, observe)) { runner.idleSince.delete(objective.id); blocked(runner, objective, observe, at); continue; }
       const since = runner.idleSince.get(objective.id) ?? (seeded ? at - SETTLE_MS : at);
       runner.idleSince.set(objective.id, since);
-      if (at - since < SETTLE_MS) continue;
       const signature = boardSignature(objective);
       const last = runner.settled.get(objective.id);
       if (last?.signature === signature && last?.idleSince === since) continue;
+      // 구성원 보고가 끼지 않는 구상 결과·인계는 연속 두 번의 유휴 관측으로 확인한다. 이미 멈춰 확인 중인
+      // 다른 그룹의 보고는 함께 묶되, 일하는 중이거나 이미 들은 그룹 때문에 늦추지 않는다.
+      const planned = objective.planning && (objective.missions.length > 0 || objective.criteriaProposals.length > 0);
+      const quick = (objective.awaitingReview || planned)
+        && !objective.members.some((member) => member.sessionName !== null)
+        && !objective.consultations?.some((entry) => !entry.reply)
+        && (runner.selfWrites.get(objective.id) ?? 0) < at;
+      if (!quick && at - since < SETTLE_MS) waitForReports = true;
+      pending.push({ objective, since, signature });
+    }
+    for (const { objective, since, signature } of pending) {
+      if (at - since < (waitForReports ? SETTLE_MS : SETTLE_CHECK_MS)) continue;
       runner.settled.set(objective.id, { signature, idleSince: since });
       hearBlocked(runner, objective);
       // 사령관 자신이 막 쓴 보드는 제가 한 일이다 — 그 서명으로는 깨우지 않는다.
@@ -550,6 +563,15 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   cleanups.push(() => clearInterval(stallTimer));
 
   return {
+    stillIdle: (id) => {
+      const since = runner.idleSince.get(id);
+      if (since === undefined || since !== runner.settled.get(id)?.idleSince || !deps.observe) return false;
+      const objective = deps.reads ? deps.reads.find(id) : deps.objectives(commodoreId).find((row) => row.id === id);
+      if (objective && !objective.done && !objective.removed && groupIdle(objective, deps.observe)) return awaitsCommodore(objective, deps.observe);
+      // 다음 점검 전에 끝나는 짧은 재개도 새 대기 구간으로 센다.
+      runner.idleSince.delete(id);
+      return false;
+    },
     recount: (delegationId) => new Map(inboxDigest(forOwner(deps.objectives(commodoreId), delegationId), deps.observe)),
     scope: (pending, owner) => scopeOf(runner, pending, owner),
     empty: () => !hasOpen(deps.objectives(commodoreId)),
