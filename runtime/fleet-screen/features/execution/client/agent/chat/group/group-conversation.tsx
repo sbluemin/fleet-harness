@@ -2195,7 +2195,7 @@ function BoardActionLine({ entry, language, onOpenRecord, label }: {
       <span className="group-chat-line-act">{action}</span>
       {gist ? <>
         <span className="group-chat-line-sep" aria-hidden="true">·</span>
-        <span className="group-chat-line-excerpt" title={gist}><SwarmGlyph referenceId={entry.objectiveId} />{gist}</span>
+        <span className="group-chat-line-excerpt" title={gist}>{gist}</span>
       </> : null}
       {time ? <span className="group-chat-line-time">{time}</span> : null}
     </>

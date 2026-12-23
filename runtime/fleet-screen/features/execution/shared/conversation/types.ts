@@ -14,6 +14,8 @@ export type { GroupWriteResult };
 export type ConversationSpeakerKind = "human" | "commander" | "member" | "commodore" | "objectiveRecord";
 
 export interface ConversationSpeaker {
+  /** 이름에 목표 제목이 들어간 경우에만 제공한다. */
+  readonly objectiveExecutionMode?: import("@fleet-console/protocol/features/objectives/shared/types").ExecutionMode | undefined;
   readonly kind: ConversationSpeakerKind;
   readonly name: string;
   readonly objectiveId?: string;

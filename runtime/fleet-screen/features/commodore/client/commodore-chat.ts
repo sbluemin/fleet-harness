@@ -297,7 +297,7 @@ function withConsultations(t: T, out: readonly AgentConversationEntry[], commodo
   for (const objective of [...live, ...(finished ?? [])]) {
     if (seen.has(objective.id)) continue;
     seen.add(objective.id);
-    const commander: ConversationSpeaker = { kind: "commander", name: t("commodore.consult.commander", { title: objective.title }), objectiveId: objective.id };
+    const commander: ConversationSpeaker = { kind: "commander", name: t("commodore.consult.commander", { title: objective.title }), objectiveId: objective.id, objectiveExecutionMode: objective.executionMode };
     for (const consult of objective.consults ?? []) {
       const correlationId = `${objective.id}:${consult.id}`;
       if (clearedAt === null || consult.at > clearedAt) {

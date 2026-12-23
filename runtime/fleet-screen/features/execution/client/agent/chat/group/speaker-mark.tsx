@@ -128,7 +128,7 @@ export function SpeakerName({ speaker, className = "", avatarTone = false, secti
   const style = speakerNameStyle(tone);
   const classes = `group-chat-name${tone ? ` is-tone-${tone}` : ` is-${speaker.kind}`}${look ? " is-avatar-tone" : ""}${section ? " has-section" : ""}${className ? ` ${className}` : ""}`;
   // 칩은 이름 앞(왼쪽)에, 이름 안에 서서 이름의 지금 잉크(테마·TF 혼합 포함)를 그대로 읽는다.
-  const glyph = speaker.kind === "commander" && <SwarmGlyph referenceId={speaker.objectiveId} />;
+  const glyph = <SwarmGlyph mode={speaker.objectiveExecutionMode} referenceId={speaker.kind === "objectiveRecord" ? speaker.objectiveId : undefined} />;
   if (section) return <span className={classes} style={style}><span className="group-chat-section-tag" title={section}>{section}</span><span className="group-chat-name-text">{glyph}{speaker.name}</span></span>;
   return <span className={classes} style={style}>{glyph}{speaker.name}</span>;
 }
