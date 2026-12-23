@@ -3,6 +3,9 @@
 /* 제독 작전 입안 무대 · 입력창 계기 눈금/금줄.
    유채색은 모두 theme.css 의 --admiral-stage-* 토큰만 소비하며, 모든 선택자는 .admiral-stage* 또는 .admiral-sea* 로 스코핑한다. */
 
+/* 계산된 길이로 비교해야 아래 좁은 무대 규칙이 "실제로 비우는 폭이 0인가"를 물을 수 있다. */
+@property --admiral-stage-caption-reserve { syntax: "<length>"; inherits: true; initial-value: 0px; }
+
 .admiral-stage-root {
   --admiral-stage-disp: "Admiral Display", "Nanum Myeongjo", "AppleMyungjo", serif;
   position: absolute;
@@ -1741,7 +1744,7 @@
 }
 
 /* 창 버튼 자리를 비우고 나면 좁은 무대에서는 제목 자리가 모자란다. 그때만 단추를 아이콘으로 줄인다. */
-@container admiral-stage-helm (max-width: 700px) and style(--conversation-caption-reserve) and (not style(--conversation-caption-reserve: 0px)) {
+@container admiral-stage-helm (max-width: 700px) and (not style(--admiral-stage-caption-reserve: 0px)) {
   .admiral-stage-helm-btn > span:not(.admiral-stage-icon) {
     display: none;
   }
