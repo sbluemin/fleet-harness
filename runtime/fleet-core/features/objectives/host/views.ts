@@ -102,7 +102,7 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
           ...withoutEmpty({ by: mission.by, memberBy: mission.memberBy, extension: extensionOf(objective.extensions, mission.id, "mission") }),
           prerequisites: mission.prerequisites.map(nOf).filter((value) => value >= 1),
           ...(Object.keys(why).length ? { why } : {}),
-          ...(objective.executionMode === "solo" ? {} : { member: mission.member ? ((member) => member ? { id: member.id, role: member.role } : null)(objective.members.find((candidate) => candidate.id === mission.member)) : null }),
+          ...(objective.members.length === 0 ? {} : { member: mission.member ? ((member) => member ? { id: member.id, role: member.role } : null)(objective.members.find((candidate) => candidate.id === mission.member)) : null }),
           ...(mission.unplaced ? { unplaced: true } : {}),
           ...(mission.done ? {} : { ready: missionReady(objective.missions, mission) }),
           // 발주·수신 흔적 — 배정 뒤 지휘관의 말이 담당에게 닿은 시각과 담당이 그 일을 집어 든 시각(본문 없음). 「미발주」 오판을 막는다.

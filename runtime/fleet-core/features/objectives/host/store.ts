@@ -304,13 +304,13 @@ export interface ObjectiveStore {
   /** 사람이 이 임무의 기록을 모두 읽었다. 이미 읽었으면 쓰지 않는다. */
   missionSeen(objectiveId: string, missionId: string): Objective;
   missionRemove(objectiveId: string, missionId: string): Objective;
-  memberAdd(objectiveId: string, input: { readonly role: string; readonly brief?: string; readonly launch?: MemberLaunch }, by: ObjectiveActor): Objective;
-  memberPatch(objectiveId: string, memberId: string, patch: { readonly role?: string; readonly brief?: string | null; readonly launch?: MemberLaunch | null }, by?: "human" | "commander"): Objective;
+  memberAdd(objectiveId: string, input: { readonly role: string; readonly brief?: string; readonly launch?: MemberLaunch }, by: ObjectiveReviewer, markEdited?: boolean): Objective;
+  memberPatch(objectiveId: string, memberId: string, patch: { readonly role?: string; readonly brief?: string | null; readonly launch?: MemberLaunch | null }): Objective;
   /**
    * 띄운 구성원의 기동 기록 — 이번 턴 뒤 예약(next)·예약을 취소할 때 돌아갈 선택(launch). 사람의 편집이 아니라
    * 기동 경로의 사실이라 편집 기록을 쌓지 않는다. null 은 지운다.
    */
-  memberLaunchState(objectiveId: string, memberId: string, patch: { readonly next?: MemberNext | null; readonly launch?: MemberLaunch | null; readonly launchBy?: "human" | "commander" }): Objective;
+  memberLaunchState(objectiveId: string, memberId: string, patch: { readonly next?: MemberNext | null; readonly launch?: MemberLaunch | null; readonly launchBy?: StoredMember["launchBy"] }): Objective;
   /** 저장된 구성원 그대로 — 예약의 실행값·이전 선택처럼 화면 모양에 싣지 않는 값을 기동 경로가 읽는다. 없으면 null. */
   storedMember(objectiveId: string, memberId: string): StoredMember | null;
   /**
@@ -683,7 +683,7 @@ function compact(objective: StoredObjective): StoredObjective {
   if (!(objective.criteriaProposals?.length)) delete out.criteriaProposals;
   // 옛 구성원의 생성자(by)는 나중의 모델 칩 편집을 증명하지 못한다 — 출처 없는 선택은 사람의 것으로 보존한다.
   if (!objective.members?.length) delete out.members;
-  else out.members = objective.members.map((member) => ({ id: member.id, role: member.role, by: member.by, launchBy: member.launchBy === "commander" ? "commander" : "human",
+  else out.members = objective.members.map((member) => ({ id: member.id, role: member.role, by: member.by, launchBy: member.launchBy ?? "human",
     ...(member.brief ? { brief: member.brief } : {}), ...(member.launch ? { launch: member.launch } : {}),
     ...(member.next ? { next: member.next } : {}),
     // 구성원 수명 상태 — 재시작 뒤에도 실패·무보고 표시와 통지 중복 방지가 이어지도록 남긴다(메시지 본문은 싣지 않는다).
@@ -1809,19 +1809,23 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       return { ...stored, missions: stored.missions.filter((mission) => mission.id !== missionId).map((mission) => withoutEdge(mission, missionId)) };
     }),
 
-    memberAdd: (objectiveId, input, by) => update(objectiveId, (stored) => {
-      if (stored.executionMode === "solo") throw new ObjectiveStoreError("solo_objective");
+    memberAdd: (objectiveId, input, by, markEdited = false) => update(objectiveId, (stored) => {
       if ((stored.members?.length ?? 0) >= MAX_MEMBERS) throw new ObjectiveStoreError("too_many_members");
       const launch = canonicalStoredLaunch(input.launch);
-      return { ...stored, members: [...(stored.members ?? []), { id: randomUUID(), role: input.role.trim(), ...(input.brief ? { brief: input.brief } : {}), ...(launch ? { launch } : {}), launchBy: by === "commander" || input.launch === undefined ? "commander" : "human", by }] };
+      const member: StoredMember = {
+        id: randomUUID(), role: input.role.trim(), ...(input.brief ? { brief: input.brief } : {}),
+        ...(launch ? { launch } : {}), launchBy: typeof by === "object" && by.kind === "commodore" ? "commodore" : "human", by,
+      };
+      // 웹과 앱은 solo에서 구성원을 숨긴다. 다른 모드와 모드 없는 옛 목표는 그대로 둔다.
+      const next = { ...stored, ...(stored.executionMode === "solo" ? { executionMode: "members" as const } : {}), members: [...(stored.members ?? []), member] };
+      return markEdited ? editedStored(next, ["members"], by) : next;
     }),
-    memberPatch: (objectiveId, memberId, patch, by = "human") => update(objectiveId, (stored) => {
+    memberPatch: (objectiveId, memberId, patch) => update(objectiveId, (stored) => {
       if (!(stored.members ?? []).some((member) => member.id === memberId)) throw new ObjectiveStoreError("unknown_member");
       return { ...stored, members: stored.members!.map((member) => member.id === memberId ? {
         ...member, ...(patch.role !== undefined ? { role: patch.role.trim() } : {}),
         ...(patch.brief !== undefined ? { brief: patch.brief || undefined } : {}),
-        // 선택을 비우면 라우팅이고, 지휘관이 모델을 넘길 수 있는 자리다 — 사람의 보호 대상 선택으로 남기지 않는다.
-        ...(patch.launch !== undefined ? { launch: canonicalStoredLaunch(patch.launch ?? undefined), launchBy: patch.launch === null ? "commander" as const : by } : {}),
+        ...(patch.launch !== undefined ? { launch: canonicalStoredLaunch(patch.launch ?? undefined), launchBy: "human" as const } : {}),
       } : member) };
     }),
     memberLaunchState: (objectiveId, memberId, patch) => update(objectiveId, (stored) => {
@@ -1837,7 +1841,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     storedMember(objectiveId, memberId) {
       try {
         const member = (locate(objectiveId).stored.members ?? []).find((candidate) => candidate.id === memberId);
-        return member ? { ...member, launchBy: member.launchBy === "commander" ? "commander" : "human", ...(member.next ? { next: storedNext(member.next) ?? undefined } : {}) } : null;
+        return member ? { ...member, launchBy: member.launchBy ?? "human", ...(member.next ? { next: storedNext(member.next) ?? undefined } : {}) } : null;
       } catch { return null; }
     },
     commanderLaunchState: (objectiveId, patch) => update(objectiveId, (stored) => {
@@ -1881,20 +1885,15 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     plan: (objectiveId, input) => {
       const planned = update(objectiveId, (stored) => {
       if (input.criteria !== undefined && !stored.criteriaOpen) throw new ObjectiveStoreError("criteria_not_planning");
-      // 기준만 — 임무·구성원·충족 근거는 이 쓰기에서 바꾸지 않는다. 빈 호출과 명단만은 계획이 아니다.
+      // 기준만 — 임무·구성원·충족 근거는 이 쓰기에서 바꾸지 않는다. 빈 호출은 거절한다.
       const lineup = input.missions;
       if (lineup === undefined) {
-        if (input.criteria === undefined || input.members !== undefined) throw new ObjectiveStoreError("invalid_arguments");
+        if (input.criteria === undefined) throw new ObjectiveStoreError("invalid_arguments");
         return { ...stored, criteriaProposals: proposalsOf(stored, input.criteria) };
       }
       // 검증과 편성 변경은 한 번의 update 안에서 끝난다 — 실패하면 기준 제안도 임무도 바뀌지 않는다.
       const proposals = input.criteria === undefined ? stored.criteriaProposals : proposalsOf(stored, input.criteria);
-      if (input.members !== undefined && stored.executionMode === "solo") throw new ObjectiveStoreError("solo_objective");
-      if (input.members !== undefined && stored.members?.length) throw new ObjectiveStoreError("members_exist");
-      const members = input.members?.length ? input.members.map((member): StoredMember => {
-        const launch = canonicalStoredLaunch(member.launch);
-        return { id: randomUUID(), role: member.role, ...(member.brief ? { brief: member.brief } : {}), ...(launch ? { launch } : {}), launchBy: "commander", by: "commander" };
-      }) : stored.members ?? [];
+      const members = stored.members ?? [];
       const resolve = (reference: string | undefined): string | undefined => {
         if (!reference) return undefined;
         const byId = members.find((entry) => entry.id === reference);
@@ -1924,7 +1923,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const member = resolve(mission.member);
         return { id: freshIds[ix]!, ...(mission.title ? { title: mission.title } : {}), text: mission.text, prerequisites, ...(member ? { member, assignmentTs: now() } : {}) };
       });
-      return withoutMet({ ...stored, members, criteriaProposals: proposals, missions: [...kept.map((mission) => ({ ...mission, prerequisites: mission.prerequisites.filter((edge) => keptIds.has(edge.id)) })), ...fresh] });
+      return withoutMet({ ...stored, criteriaProposals: proposals, missions: [...kept.map((mission) => ({ ...mission, prerequisites: mission.prerequisites.filter((edge) => keptIds.has(edge.id)) })), ...fresh] });
       });
       if (input.missions?.some((mission) => mission.member)) assignmentNoted(objectiveId);
       return planned;

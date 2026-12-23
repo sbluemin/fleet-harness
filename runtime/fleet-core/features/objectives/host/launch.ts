@@ -126,14 +126,15 @@ export interface LaunchService {
    */
   muster(objectiveId: string): Promise<readonly MusterMember[]>;
   /**
-   * 사람·지휘관 경로의 구성원 수정. 지휘관은 사람의 기동 선택을 바꾸지 못한다.
+   * 사람이 화면에서 구성원을 수정한다.
    * 이미 띄운 구성원의 모델 선택은 곧바로(휴면·유휴) 또는 이번 턴 뒤(작업 중) 그 세션의 모델이 된다.
    */
-  memberPatched(objectiveId: string, memberId: string, patch: MemberPatchInput, by?: "human" | "commander"): Promise<Objective>;
+  memberPatched(objectiveId: string, memberId: string, patch: MemberPatchInput): Promise<Objective>;
   /** 필요하면 부모를 휴면 복원한 뒤 자식 세션을 즉시 삭제하고 명단에서 뺀다. */
   memberRemoved(objectiveId: string, memberId: string): Promise<{ readonly objective: Objective; readonly missionIds: readonly string[] }>;
   /** 지휘관 Objective 이 지금 일하고 있는가(running·background) — 그동안 사람의 편집은 허용된 것만 받는다. */
   busy(objectiveId: string): boolean;
+  notifyMemberAdded(objectiveId: string, memberId: string): Promise<"sent" | "deferred" | "failed">;
   /** 자문 회신 없이 남은 보드 결정을 지휘관에게 알린다. 세션이 없으면 false이고, 편집 표식은 다음 읽기가 말한다. */
   notifyDecisions(objectiveId: string): Promise<boolean>;
   /** 스티어링 — 지휘관에게 「바뀌었으니 보드를 다시 읽으라」는 한 줄을 보내고 쌓인 편집과 충족 판단을 비운다. */
@@ -430,7 +431,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const current = store.find(sessionId);
     const memberNotice = current ? interruptedMemberMissionsNotice(current, (id) => ctx.consoleControl?.isNextOpenFresh?.(id) ?? false, lang) : "";
     ctx.consoleControl?.consumeFreshNotice?.(sessionId);
-    return `${commanderFreshTurnNotice(sessionId, lang, memberNotice, current?.executionMode === "solo")}${text}`;
+    return `${commanderFreshTurnNotice(sessionId, lang, memberNotice, current?.members.length === 0)}${text}`;
   };
   const withOpenUIFeedback = (sessionId: string, text: string): string => {
     if (isSlashCommand(text)) return text;
@@ -719,7 +720,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       && (!observed || observed.activity === "idle" && observed.attention?.kind !== "input" && observed.attention?.kind !== "permission"
         && (!observed.output || observed.output.outcome === "unknown"));
   };
-  /** 개시가 세울 구성원 — 임무를 하나라도 맡은 구성원만. 맡은 일이 없는 구성원은 지휘관이 muster 로 부를 때 선다. */
+  /** 개시가 세울 구성원 — 임무를 하나라도 맡은 구성원만. 나머지는 첫 메시지에서 세운다. */
   const assignedMembers = (current: Objective): ReadonlySet<string> => new Set(current.missions.flatMap((mission) => mission.member ? [mission.member] : []));
   /** 세션 좌표의 모델·강도를 그대로 이 값으로 — 강도가 없으면 그 모델의 기본으로 뜨도록 지운다. */
   const withSessionPreset = (payload: Record<string, unknown>, preset: MemberPreset): Record<string, unknown> => {
@@ -1627,7 +1628,9 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         } else {
           const mustered = await muster(objectiveId, () => new Set([memberId]));
           // 라우팅이 모델을 주지 못한 구성원에게는 전달하지 않는다 — 조용히 미뤄 두지 않고 보낸 쪽에 그 사유를 돌려준다.
-          if (mustered.some((entry) => entry.id === memberId && entry.error === "gateway_models_unavailable")) throw routingUnavailable();
+          const failure = mustered.find((entry) => entry.id === memberId && entry.state === "failed");
+          if (failure?.error === "gateway_models_unavailable") throw routingUnavailable();
+          if (failure) throw new ObjectiveStoreError(failure.error ?? "launch_failed", undefined, { hint: "Message held. Consult the Commodore or reassign the mission." });
         }
       } catch (error) {
         if (holdableDelivery(error)) return "held";
@@ -1682,7 +1685,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const next = previous.catch(() => undefined).then(() => disposed ? undefined : run());
     const tracked = next.finally(() => { if (targetChain.get(targetId) === tracked) targetChain.delete(targetId); });
     targetChain.set(targetId, tracked);
-    return next;
+    return tracked;
   };
   const flushTarget = async (sessionId: string): Promise<void> => {
     const owner = store.find(sessionId) ?? store.findMember(sessionId)?.objective;
@@ -2119,25 +2122,17 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     planApplied: (objectiveId, plan) => store.plan(objectiveId, plan),
 
     muster,
-    memberPatched: (objectiveId, memberId, patch, by = "human") => orderedObjectiveRequest(objectiveId, async () => {
+    memberPatched: (objectiveId, memberId, patch) => orderedObjectiveRequest(objectiveId, async () => {
       const current = editableObjective(objectiveId);
       const member = current.members.find((member) => member.id === memberId);
       if (!member) throw new ObjectiveStoreError("unknown_member");
-      if (by === "commander" && patch.brief !== undefined) {
-        if (member.by !== "commander") throw new ObjectiveStoreError("member_person_added");
-        if (current.edited) throw new ObjectiveStoreError("board_changed");
-      }
-      // 카탈로그를 기다리는 동안 사람이 고를 수도 있다 — 같은 직렬화 경계에서 출처를 다시 확인하고, 거절할 세션은 깨우지 않는다.
       const before = store.storedMember(objectiveId, memberId)!;
-      if (by === "commander" && patch.launch !== undefined && before.launchBy !== "commander") {
-        throw new ObjectiveStoreError("member_launch_person_chosen", undefined, { reason: "The person's launch selection and legacy members without ownership are protected. Newly added members without a launch selection can be changed. Do not enlist a replacement to bypass this protection; use consult_ask if a change is needed." });
-      }
       // 같은 실행값·예약을 확정한 사람은 세션을 깨우거나 예약을 다시 걸지 않는다. 미기동 구성원은 저장 선택만 비교한다.
-      const reaffirmed = by === "human" && patch.launch !== undefined && matchingSelection(current, memberId, patch.launch, before);
+      const reaffirmed = patch.launch !== undefined && matchingSelection(current, memberId, patch.launch, before);
       if (patch.launch !== undefined && !reaffirmed && referenceNode(member.id)) await accessObjective(member.id);
       const latest = editableObjective(objectiveId);
       const keepSelection = reaffirmed && sameLaunch(before.launch, patch.launch);
-      let next = store.memberPatch(objectiveId, memberId, keepSelection ? { ...patch, launch: before.launch ?? null } : patch, by);
+      let next = store.memberPatch(objectiveId, memberId, keepSelection ? { ...patch, launch: before.launch ?? null } : patch);
       if (reaffirmed && reaffirmed.syncNext) {
         store.memberLaunchState(objectiveId, memberId, { next: reaffirmed.syncNext });
         watch(objectiveId, memberId);
@@ -2173,6 +2168,24 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     }),
 
     busy: (objectiveId) => working(objective(objectiveId).id),
+
+    async notifyMemberAdded(objectiveId, memberId) {
+      // 편성은 이미 저장됐다. 중단·검토·사람의 판단을 앞서지 않고 실패해도 추가를 다시 시키지 않는다.
+      const eligible = () => {
+        const board = store.find(objectiveId);
+        return !!board && canAutoContinue(board) && board.members.some(({ id }) => id === memberId);
+      };
+      try {
+        if (!eligible()) return "deferred";
+        const { role, brief } = objective(objectiveId).members.find(({ id }) => id === memberId)!;
+        const notice = ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko"
+          ? "사령관이 구성원을 추가했습니다. objective_read로 확인하고 맡길 일과 맥락을 member_message로 보내면 시작합니다."
+          : "The Commodore added a member. Check objective_read. Send their first task and context via member_message to start them.";
+        const text = notice + "\n" + JSON.stringify({ id: memberId, role, brief });
+        await requestSend(objectiveId, text, text, undefined, eligible);
+        return "sent";
+      } catch { return "failed"; }
+    },
 
     notifyDecisions: (objectiveId) => {
       const notice = decisionUpdateNotice();

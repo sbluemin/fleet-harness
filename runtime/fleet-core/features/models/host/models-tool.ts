@@ -1,11 +1,8 @@
 import type { EnabledModelsResponse } from "@fleet-console/models";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 
-/** 사령관·지휘관에게만 싣는 모델 서버 이름. 플러그인 등록 경로에서는 예약어다. */
+/** 사령관에게만 싣는 모델 서버 이름. 플러그인 등록 경로에서는 예약어다. */
 export const FLEET_MODELS_MCP_SERVER = "fleet-models";
-
-/** 지휘관이 받는 예약 서버의 instructions. 사령관은 `plan`/`commence`의 `commanderModel` 입력 설명에서 읽는다. */
-export const COMMANDER_MODELS_INSTRUCTIONS = "Omit member model and effort by default; Automatic model routing chooses them at muster. Specify a model from fleet-models models only when its missions need a specific one.";
 
 const MODELS_TOOL_DESCRIPTION =
   "Enabled models and allowed efforts for explicit selection. No quota data or ranking.";

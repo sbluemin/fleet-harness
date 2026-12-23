@@ -48,27 +48,21 @@ delegation-policy invariants below remain unchanged for compatibility.
 ## 2. Delegation Policy Surface
 
 Fleet contributes no host-routing prompt. Claude Code owns nested agents and Workflows.
-The `fleet-models` MCP server serves one tool, `models` (the enabled
-models and their allowed efforts, without quota data or ranking), only to
-Commodore sessions (an in-process group) and the Commanders of Objectives created with a
-member lineup (a reserved HTTP server whose token is issued, and whose calls are
-re-checked, only for them). New Objectives (`executionMode: "solo"`) have no members: what
-follows about members applies to older Objectives only.
-An objective's Commander model, when a Commodore first plans or commences it, and each
-member's model, at muster, are decided in this order: the model the person set (for that
-Commodore's Commanders, or for that member); a model the Commodore passes as
-`commanderModel`, or the Commander passes for the member, which must be in `models`;
-otherwise automatic routing, judged with the Commodore's own model and effort for a
-Commander and the Commander's for a member. A failed judgment takes the code rule's order,
-and when every enabled model is critical, the enabled model with the most quota left. The
-default is to pass no model. Only two texts say so, each once: the `commanderModel` input
-description a Commodore reads, and the `fleet-models` server instructions a Commander
-reads; the Commodore system prompt carries no model-selection sentence, and neither text
-repeats the fallback order. A Commander changes a member through `set_member_launch`,
-which still requires a model.
-Existing sessions apply a model selection when idle or after their current turn. The
-Commander cannot overwrite a person's chosen model; legacy selections without recorded
-ownership are conservatively protected as person-chosen.
+Only Commodore sessions receive the `fleet-models` group. It lists enabled models
+and efforts without quota or ranking. The Commodore can add a member before or during
+execution. Only the person can change or remove an existing member. A person's model
+selection takes precedence, including legacy selections without recorded ownership.
+The Commodore can specify an enabled model at initial launch or when adding a member.
+Omission uses automatic routing. A failed judgment uses the code rule's order.
+When every enabled model is critical, routing picks the enabled model with the
+most quota left. Existing sessions apply changes when idle or after the current turn.
+
+Commanders receive the same mission and messaging tools throughout a session.
+A running Commander receives a roster notice and sends the task and context in
+the first message. The host prepares assigned members at commencement and other
+members on first contact. On restore, the roster determines the role instructions.
+The first addition changes a stored `solo` to `members` so existing clients reveal
+the roster. Other modes and absent mode fields are preserved.
 
 `claudeCodeSystemPrompt` (`on` | `off`, default `on`) chooses whether a session loads
 Claude Code's own base prompt; `off` runs it without a system prompt. It is a per-Commodore

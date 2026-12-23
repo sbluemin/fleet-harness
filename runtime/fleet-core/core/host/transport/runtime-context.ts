@@ -16,7 +16,6 @@ export function createConsoleRuntimeContext(deps: {
   readonly catalog: ApiCatalogEntry[];
   readonly consoleControl?: import("../../../features/execution/host/console-control.js").ConsoleControl;
   readonly isCommanderSession?: (sessionId: string) => boolean;
-  readonly isSoloCommander?: (sessionId: string) => boolean;
 }): ConsoleRuntimeContext {
   const basePath = "/api/v1";
   const wsBasePath = "/api/v1/agent/ws";
@@ -30,7 +29,6 @@ export function createConsoleRuntimeContext(deps: {
     host: deps.host,
     consoleControl: deps.consoleControl,
     ...(deps.isCommanderSession ? { isCommanderSession: deps.isCommanderSession } : {}),
-    ...(deps.isSoloCommander ? { isSoloCommander: deps.isSoloCommander } : {}),
     dataDir: deps.dataDir,
     recordFailure: deps.recordFailure,
     agentOptions: deps.agentOptions,

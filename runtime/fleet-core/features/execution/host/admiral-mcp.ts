@@ -41,8 +41,6 @@ export interface ReservedAdmiralMcpRegistration {
   readonly alwaysLoad?: boolean;
   /** 세션의 주 에이전트만 부른다 — 그 세션이 띄운 서브에이전트의 호출은 실행 전에 거절한다. */
   readonly mainThreadOnly?: boolean;
-  /** `when`에 드는 호출자의 세션에는 같은 서버 이름으로 이 도구 목록을 대신 낸다. 호출자의 갈래는 세션 수명 동안 바뀌지 않아야 한다. */
-  readonly alternate?: { readonly when: (caller: ConsoleCaller) => boolean; readonly tools: readonly ConsoleMcpTool[] };
   /** MCP initialize 의 instructions — 이 서버를 받은 세션에만 실린다. */
   readonly instructions?: string;
 }
@@ -52,8 +50,6 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
   type ToolRunner = { readonly tool: ConsoleMcpTool; readonly run: (args: unknown, context: Parameters<ConsoleMcpTool["execute"]>[1]) => Promise<unknown> };
   type Registration = {
     manager: ReturnType<typeof createExecutorSessionManager>;
-    /** `reserved.alternate`의 도구 목록을 내는 관리자 — 같은 서버를 나눠 쓴다. */
-    alternate: ReturnType<typeof createExecutorSessionManager> | null;
     stop(): Promise<void>;
     /** 사령관에 묶어 내줄 수 있는 서버면 그 도구 — 실행은 서빙 경로와 같은 검증을 지난다. 아니면 null. */
     commodoreTools: readonly ToolRunner[] | null;
@@ -114,17 +110,12 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
         return registry;
       };
       const server = createServedMcpEndpoint({ transport, serverInfo: { name }, toolSnapshotStore: snapshotStore, ...(reserved?.instructions ? { instructions: reserved.instructions } : {}) });
-      const managerOf = (tools: readonly ConsoleMcpTool[]) => createExecutorSessionManager({ runtimes: [{ name, runtime: { registry: registryOf(tools), snapshotStore, server, onFailure: options.onFailure } }] });
-      const manager = managerOf(tools);
-      const alternate = reserved?.alternate ? managerOf(reserved.alternate.tools) : null;
-      const entry: Registration = { manager, alternate, stop: () => { controller.abort(); manager.cleanup(); alternate?.cleanup(); return server.stop(); }, commodoreTools: registration.commodoreScoped ? runners : null, reserved };
+      const manager = createExecutorSessionManager({ runtimes: [{ name, runtime: { registry: registryOf(tools), snapshotStore, server, onFailure: options.onFailure } }] });
+      const entry: Registration = { manager, stop: () => { controller.abort(); manager.cleanup(); return server.stop(); }, commodoreTools: registration.commodoreScoped ? runners : null, reserved };
       registrations.set(name, entry);
       return () => {
         if (registrations.get(name) !== entry) return;
         registrations.delete(name);
-        controller.abort();
-        manager.cleanup();
-        alternate?.cleanup();
         const closing = entry.stop();
         retiring.add(closing);
         void closing.then(() => retiring.delete(closing), () => {});
@@ -171,9 +162,7 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
           if (disposed) throw new Error("Admiral MCP host is disposed");
           if (labels.has(request.label.trim())) throw new Error("Admiral MCP session label already in use");
           // 예약 서버는 받는 호출자의 세션에만 토큰을 낸다 — 받지 않은 세션의 설정에는 그 서버가 실리지 않는다.
-          const caller = callerOf(request.label.trim());
-          const active = [...registrations.values()].filter((entry) => admitted(entry, request.label))
-            .map((entry) => entry.alternate && caller && entry.reserved!.alternate!.when(caller) ? entry.alternate : entry.manager);
+          const active = [...registrations.values()].filter((entry) => admitted(entry, request.label)).map((entry) => entry.manager);
           try {
             const tokens = active.flatMap((manager) => manager.issueSessionToken({ ...request, label: scopedLabel(request.label) }));
             labels.set(request.label.trim(), active);
@@ -200,7 +189,6 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
       disposed = true;
       const active = [...registrations.values()];
       registrations.clear();
-      for (const { manager, alternate } of active) { manager.cleanup(); alternate?.cleanup(); }
       const results = await Promise.allSettled([...retiring, ...active.map((entry) => entry.stop())]);
       retiring.clear();
       const errors = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");

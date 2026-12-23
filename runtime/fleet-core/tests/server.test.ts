@@ -61,19 +61,14 @@ vi.mock("../core/host/bootstrap/execution.js", async (importOriginal) => {
   } };
 });
 
-// The reserved MCP registration's release is one of the Console's feature cleanups; the hook runs in its place.
-vi.mock("../features/execution/host/admiral-mcp.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../features/execution/host/admiral-mcp.js")>();
-  return { ...actual, createAdmiralMcpHost: (...args: Parameters<typeof actual.createAdmiralMcpHost>) => {
-    const host = actual.createAdmiralMcpHost(...args);
-    return { ...host, registerReserved: (...reservedArgs: Parameters<typeof host.registerReserved>) => {
-      const release = host.registerReserved(...reservedArgs);
-      return () => {
-        let pending: void | Promise<void>;
-        try { pending = fleetAdmiralMock.cleanupHooks.get("feature")?.(); }
-        catch (error) { release(); throw error; }
-        return Promise.resolve(pending).then(() => release());
-      };
+// Exercise an actual feature cleanup awaited by Console shutdown.
+vi.mock("../features/quota/host/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../features/quota/host/index.js")>();
+  return { ...actual, createQuotaFeature: (...args: Parameters<typeof actual.createQuotaFeature>) => {
+    const feature = actual.createQuotaFeature(...args);
+    return { ...feature, dispose: () => {
+      feature.dispose();
+      return fleetAdmiralMock.cleanupHooks.get("feature")?.();
     } };
   } };
 });
@@ -820,9 +815,7 @@ describe("console agent observability", () => {
     try {
       const stopError = await fixture.server.stop().then(() => null, (error: unknown) => error);
       expect.soft(stopError).toBeNull();
-      // 예약 등록(게이트웨이·역할 서버)마다 release 가 hook 을 한 번씩 돌린다 — 전부 돌고 전부 같은 실패를 남긴다.
-      expect.soft(runs.length).toBeGreaterThanOrEqual(1);
-      expect.soft(new Set(runs)).toEqual(new Set(["throws"]));
+      expect.soft(runs).toEqual(["throws"]);
       expect.soft(fs.existsSync(fixture.lockFile)).toBe(false);
       expect.soft(warn.mock.calls.filter(([message]) => typeof message === "string" && message.startsWith("[fleet-console] Feature cleanup failed:"))).toHaveLength(1);
     } finally { warn.mockRestore(); fleetAdmiralMock.cleanupHooks.clear(); }
@@ -1200,7 +1193,7 @@ describe("console static and terminal ticket boundary", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
-  it("ignores retired opt-ins and blocks memory and subagents for restored Commanders and members", async () => {
+  it("ignores retired opt-ins, blocks auto-memory and limits subagents to Commanders on restore", async () => {
     const memory: (boolean | undefined)[] = [];
     const requests: import("@fleet-console/agent-runtime/claude").ClaudeSessionRequest[] = [];
     (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory = async (options: import("@fleet-console/agent-runtime/claude").ClaudeSdkOptions) => {
@@ -1267,7 +1260,7 @@ describe("console static and terminal ticket boundary", () => {
           claudeCodeCommodoreSubagents: { [ownerId]: true },
           claudeCodeCommodoreSystemPrompts: { [ownerId]: { mode: "off", body: "archived instructions" } },
         } }));
-        // 수행 방식을 저장한 단독 목표만 풀린다. commander-1은 값이 없는 옛 목표다.
+        // 구성원 유무가 다른 두 지휘관 모두 서브에이전트를 쓸 수 있다.
         storage.board.save(ownerId, { ...storage.board.list(ownerId).find(({ id }) => id === "solo-1")!, rank: 1, note: "", executionMode: "solo", missions: [] });
         storage.board.save(ownerId, {
           ...storage.board.list(ownerId).find(({ id }) => id === "commander-1")!,
@@ -1295,8 +1288,11 @@ describe("console static and terminal ticket boundary", () => {
     }
     expect(requests).toHaveLength(2);
     expect(memory).toEqual([false, false]);
+    expect(requests[0]!.disallowedTools).toContain("Workflow");
+    for (const tool of ["Agent", "Task"]) expect(requests[0]!.disallowedTools).not.toContain(tool);
+    expect(requests[1]!.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
     for (const request of requests) {
-      expect(request.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
+      expect(request.servedMcpServers?.some(({ name }) => name === "fleet-models")).toBe(false);
       expect(request.systemPrompt).toEqual({ mode: "preset" });
       expect(request.disallowedTools).toContain("AskUserQuestion");
     }

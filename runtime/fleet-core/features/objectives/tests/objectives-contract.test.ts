@@ -20,7 +20,7 @@ import { COMMANDER_REST_MS, criteriaSettleAdvice, inboxReasons, STALL_MS } from 
 import { createCommodoreBoardTools, createObjectiveConsoleTools, MAX_REMARK, MAX_TOOL_TITLE } from "../host/console-tools.js";
 import { createCommodoreBoardWatch, STALL_CHECK_MS, type StallNoticeSnapshot } from "../host/commodore-board.js";
 import { createLaunchService, recipientReplyTool } from "../host/launch.js";
-import { createCommanderMcpTools, createSoloCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES } from "../host/objective-tools.js";
+import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveStore } from "../host/store.js";
 import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_STEER_NOTICE_TEXT, MAX_STEER_NOTICES, MAX_TITLE, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -109,7 +109,7 @@ const documentContext = (commodoreId: string) => ({ commodoreId, legacyTheaterId
 
 /** 사람이 고른 구성원 모델 — 모델 없는 구성원은 띄우지 않으므로 띄울 구성원에는 이 선택을 준다. */
 const SONNET = { mode: "model" as const, model: "sonnet[1m]" };
-/** 지휘관이 구성원 모델을 확인하는 enabled-models — 루프백 origin 이 있는 harness 와 함께 쓴다. */
+/** 사령관이 구성원 모델을 확인하는 enabled-models — 루프백 origin 이 있는 harness 와 함께 쓴다. */
 const stubEnabledModels = () => vi.stubGlobal("fetch", async (url: string) => String(url).endsWith("/api/v1/models/enabled-models")
   ? Response.json({ models: [
       { model: "sonnet[1m]", fast: false, efforts: ["low"], summary: "Sonnet" },
@@ -280,7 +280,7 @@ title: input.title});
   };
   let watchQuiet: () => void = () => {};
   const store = createObjectiveStore({ documentContext, dirOf: (commodoreId) => (commodoreId === "c1" ? path.join(workspace, "objectives") : null), objectiveRecords: objectiveRecordsHost, emit: (event) => events.push(event), now: () => clock++, coordinates: (id) => chatCoordinates(id), advertisedTools: (id) => advertised.get(id) ?? null, observe: observeSession, ...(options?.reportQuietMs !== undefined ? { onAssignment: () => watchQuiet() } : {}) });
-  // 구성원 계약은 수행 방식 값이 없는 옛 목표의 것이다. 새 목표를 그대로 보려는 시험만 solo 를 준다.
+  // 기본 fixture는 수행 방식이 없는 옛 목표다. solo로 새 목표의 저장 형식도 확인한다.
   if (!options?.solo) {
     const adopt = store.adopt;
     store.adopt = (id, init, pending) => {
@@ -971,7 +971,7 @@ describe("Objectives contract", () => {
     // 사람이 고른 모델을 다시 비우면 라우팅이고, 지휘관이 모델을 넘길 수 있는 자리다 — 사람 보호로 남기지 않는다.
     await route("member/patch", { objectiveId: objective.id, memberId: unchosen.id, patch: { launch: SONNET } });
     await route("member/patch", { objectiveId: objective.id, memberId: unchosen.id, patch: { launch: null } });
-    expect(store.storedMember(objective.id, unchosen.id)).toMatchObject({ launch: undefined, launchBy: "commander" });
+    expect(store.storedMember(objective.id, unchosen.id)).toMatchObject({ launch: undefined, launchBy: "human" });
     // 옛 판의 라우팅 기록(구성원 route 선택·기동 근거, 지휘관 라우팅)은 오류 없이 선택 없음으로 읽는다.
     const legacy = JSON.parse(fs.readFileSync(objectiveFile(objective.id), "utf8")) as { commanderRouting?: true; members: { id: string; launch?: unknown; routed?: unknown }[] };
     legacy.commanderRouting = true;
@@ -1009,7 +1009,7 @@ describe("Objectives contract", () => {
     assign(racedMember.id);
     vi.stubGlobal("fetch", async (url: string) => {
       if (!String(url).endsWith("/api/v1/models/routing-assign")) return new Response("", { status: 404 });
-      store.memberPatch(objective.id, racedMember.id, { launch: { mode: "model", model: "opus[1m]", effort: "high" } }, "human");
+      store.memberPatch(objective.id, racedMember.id, { launch: { mode: "model", model: "opus[1m]", effort: "high" } });
       return Response.json({ decisions: [{ key: racedMember.id, model: "sonnet[1m]", effort: "low", via: "route", because: "fit" }] });
     });
     expect((await launch.muster(objective.id)).find((member) => member.id === racedMember.id)).toMatchObject({ state: "launched" });
@@ -1106,8 +1106,7 @@ describe("Objectives contract", () => {
     expect(commander()).toMatchObject({ model: "opus[1m]", effort: "high", started: false });
     expect(commander().next).toBeUndefined();
 
-    // 구성원의 사람 선택 보호는 그대로 유지된다.
-    expect((await call("set_member_launch", { objectiveId: objective.id, member: worker.id, mode: "model", model: "opus[1m]", effort: "high" }, objective.id)).structuredContent).toMatchObject({ error: "member_launch_person_chosen" });
+    expect(store.storedMember(objective.id, worker.id)?.launchBy).toBe("human");
 
     vi.useFakeTimers();
     try {
@@ -1213,23 +1212,43 @@ describe("Objectives contract", () => {
     expect(fallback.commander.next).toBeUndefined();
   });
 
-  it("runs a new objective without members and keeps the member lineup of an objective saved without a mode", async () => {
-    const h = harness(undefined, { solo: true });
+  it("adds a member to a running Commander through the Commodore and keeps the member lineup of an objective saved without a mode", async () => {
+    const h = harness(() => "http://console.invalid", { solo: true });
     const fresh = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Fresh" });
     expect(h.savedObjective(fresh.id)).toHaveProperty("executionMode", "solo");
-    expect(() => h.store.memberAdd(fresh.id, { role: "build", launch: SONNET }, "human")).toThrow("solo_objective");
-    expect(() => h.launch.planApplied(fresh.id, { missions: [{ title: "A", text: "a" }], members: [{ role: "build" }] })).toThrow("solo_objective");
-    expect((await h.route("member/add", { objectiveId: fresh.id, member: { role: "build" } })).status).toBeGreaterThanOrEqual(400);
+    const tools = createCommanderMcpTools(h.ctx, h.store, h.launch);
+    const run = toolForAction(createCommodoreBoardTools(h.ctx, h.store, h.launch, "c1"), "member_add");
+    const add = { action: "member_add", objectiveId: fresh.id, role: "build", context: "Compile", memberModel: "sonnet" };
+    const caller = { kind: "objectiveRecord" as const, objectiveId: fresh.id };
+    const context = { cwd: h.workspace };
+    expect(await h.consoleDetail.execute(add, { ...context, caller })).toMatchObject({ isError: true });
+    expect(await run.execute(add, { ...context, caller })).toMatchObject({ isError: true });
+    expect(await run.execute(add, { ...context, commodoreId: "c2" })).toMatchObject({ isError: true });
+    expect(await run.execute({ ...add, memberModel: undefined, memberEffort: "low" }, context)).toMatchObject({ isError: true });
     expect(h.store.find(fresh.id)!.members).toEqual([]);
-    // 단독 지휘관의 도구에는 구성원을 다루는 이름·입력·문구가 남지 않는다.
-    const solo = createSoloCommanderMcpTools(h.ctx, h.store, h.launch);
-    expect(solo.map((tool) => tool.name)).toEqual(FLEET_COMMANDER_TOOL_NAMES.filter((name) => !name.startsWith("member_")));
-    expect(JSON.stringify(solo.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })))).not.toMatch(/member/i);
+    stubEnabledModels();
+    await h.launch.startCommander(fresh.id);
+    h.activity.set(fresh.id, "running");
+    const send = tools.find(({ name }) => name === "member_message")!;
+    expect(await run.execute(add, context)).toMatchObject({ structuredContent: { ok: true, memberId: expect.any(String), notice: "sent" } });
+    const added = h.store.find(fresh.id)!.members[0]!;
+    expect(h.savedObjective(fresh.id)).toHaveProperty("executionMode", "members");
+    expect(h.sent.at(-1)?.text).toContain(added.id);
+    expect(h.objectiveRecords.has(added.id)).toBe(false);
+    expect(await send.execute({ to: added.id, text: "Start" }, { ...context, caller })).toMatchObject({ isError: false });
+    expect(h.sent.at(-1)?.objectiveId).toBe(added.id);
+    h.hostFault.sendError = "request_timeout";
+    expect(await run.execute({ ...add, role: "check" }, context)).toMatchObject({ structuredContent: { ok: true, notice: "failed" } });
+    const late = h.store.find(fresh.id)!.members[1]!;
+    h.hostFault.rejectModel = "sonnet[1m]";
+    expect(await send.execute({ to: late.id, text: "Verify" }, { ...context, caller })).toMatchObject({ structuredContent: { error: "gateway_model_not_enabled" } });
+    expect(h.store.find(fresh.id)!.members).toHaveLength(2);
     const legacy = harness();
     const old = await legacy.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Old" });
     expect(legacy.savedObjective(old.id)).not.toHaveProperty("executionMode");
     expect(legacy.store.find(old.id)!.executionMode).toBe("members");
     expect(legacy.store.memberAdd(old.id, { role: "build", launch: SONNET }, "human").members).toHaveLength(1);
+    expect(legacy.savedObjective(old.id)).not.toHaveProperty("executionMode");
   });
 
   it("creates a pending objective and launches its Commander once on demand", async () => {
@@ -1786,7 +1805,8 @@ describe("Objectives contract", () => {
     // 상한 값은 사람이 정했다 — 임무 50, 구성원 40.
     expect([MAX_MISSIONS, MAX_MEMBERS]).toEqual([50, 40]);
     expect(MAX_PREREQUISITES).toBe(MAX_MISSIONS);
-    expect((await call("enlist", { members: Array.from({ length: MAX_MEMBERS + 1 }, (_, index) => ({ role: `r${index}` })) }, commander)).structuredContent).toMatchObject({ error: "invalid_arguments" });
+    for (let i = 0; i < MAX_MEMBERS; i++) store.memberAdd(objective.id, { role: String(i) }, "human");
+    expect(() => store.memberAdd(objective.id, { role: "extra" }, "human")).toThrow("too_many_members");
   });
 
   it("accepts more than 40 missions through add_mission one at a time", async () => {
@@ -1800,7 +1820,7 @@ describe("Objectives contract", () => {
 
   it("lets only the objective's own Commander write, gives members read-only access and outsiders none, and keeps planning and the person's missions and assignments intact", async () => {
     const { ctx, store, call, launch, workspace, events, objectiveFile, objectiveRecords, objectiveRecordsHost, objectivesDir } = harness(() => "http://console.invalid");
-    // 지휘관의 구성원 모델은 enabled-models 로 확인한다. 모델이 있는 구성원의 소집은 라우팅을 부르지 않는다.
+    // 사령관의 구성원 모델은 enabled-models 로 확인한다. 모델이 있는 구성원의 소집은 라우팅을 부르지 않는다.
     const fetched: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
       fetched.push(url);
@@ -1824,32 +1844,16 @@ describe("Objectives contract", () => {
     expect(((await opened.find((tool) => tool.name === "read")!.execute({ objectiveId: objective.id }, { cwd: workspace, caller: { kind: "objectiveRecord", objectiveId: other } })) as { structuredContent: { error?: string; hint?: string } }).structuredContent).toMatchObject({ error: "invalid_arguments", hint: "objectiveId is no longer accepted. Call again without it." });
     expect((await call("read", {}, other)).structuredContent.objective).toMatchObject({ id: other });
     expect(store.find(objective.id)!.missions.map((mission) => mission.text)).toEqual(["one", "two"]);
-    // 구상 중에는 편성만 — 명단이 비었을 때만 지휘관이 구성원을 제안하고, 임무에 구성원을 표시한다.
-    // 모델을 빼면 launch 를 비워 라우팅으로 둔다. 그 명단을 지운 뒤 모델을 명시한 편성을 다시 쓴다. 임무 수행 쓰기와 구성원 기동은 거절된다.
+    // 지휘관은 기존 구성원에게 임무를 배정할 수 있지만 명단을 만들거나 지우지 못한다.
     store.setPlanning(objective.id, true);
     const lineup = { objectiveId: objective.id, missions: [{ title: "p1", text: "p1", member: "build" }, { title: "p2", text: "p2", prerequisites: [{ n: 1 }] }] };
-    const openRoster = await call("plan", { ...lineup, members: [{ role: "build", brief: "implements" }] }, commander);
-    expect(openRoster.isError).toBe(false);
-    expect(store.find(objective.id)!.members).toMatchObject([{ role: "build", launch: null }]);
-    store.memberRemove(objective.id, store.find(objective.id)!.members[0]!.id);
-    const planned = await call("plan", { ...lineup, members: [{ role: "build", brief: "implements", model: "sonnet" }] }, commander);
-    expect(planned.isError).toBe(false);
-    expect(planned.structuredContent).toMatchObject({ stored: { members: [{ role: "build", brief: "implements" }] } });
-    expect(store.find(objective.id)!.members).toMatchObject([{ role: "build", by: "commander", launch: { mode: "model", model: "sonnet[1m]" } }]);
+    expect((await call("plan", { ...lineup, members: [{ role: "build" }] }, commander)).structuredContent.error).toBe("invalid_arguments");
+    store.memberAdd(objective.id, { role: "build", brief: "implements", launch: SONNET }, "human");
+    expect((await call("plan", lineup, commander)).isError).toBe(false);
     expect((await call("complete_mission", { objectiveId: objective.id, n: 1, summary: ["early"] }, commander)).structuredContent.error).toBe("planning_only");
-    expect((await call("muster", { objectiveId: objective.id }, commander)).structuredContent.error).toBe("planning_only");
-    // 명단이 있으면 지휘관은 명단을 다시 쓰지 못한다(빈 명단으로 지우는 것도).
-    expect((await call("plan", { objectiveId: objective.id, missions: [{ title: "p3", text: "p3" }], members: [] }, commander)).structuredContent.error).toBe("members_exist");
-    // 명단이 선 뒤의 일손은 enlist 로 더한다 — 서브에이전트 호출을 대신하는 자리다.
-    const enlistedOpen = await call("enlist", { objectiveId: objective.id, members: [{ role: "open" }] }, commander);
-    expect(enlistedOpen.isError).toBe(false);
-    expect(store.find(objective.id)!.members.at(-1)).toMatchObject({ role: "open", launch: null });
-    store.memberRemove(objective.id, store.find(objective.id)!.members.at(-1)!.id);
-    expect((await call("enlist", { objectiveId: objective.id, members: [{ role: "review", model: "sonnet" }] }, commander)).structuredContent.members).toMatchObject([{ role: "review" }]);
-    expect(store.find(objective.id)!.members).toMatchObject([{ role: "build" }, { role: "review", by: "commander" }]);
+    expect((await call("plan", { ...lineup, members: [] }, commander)).structuredContent.error).toBe("invalid_arguments");
     store.setPlanning(objective.id, false);
-    const mustered = await call("muster", { objectiveId: objective.id }, commander);
-    const member = (mustered.structuredContent.members as { id: string; state: string }[])[0]!;
+    const member = (await launch.muster(objective.id))[0]!;
     expect(member.state).toBe("launched");
     expect(fetched.some((url) => url.includes("routing-assign"))).toBe(false);
     const addedMission = await call("add_mission", { objectiveId: objective.id, title: "  Build  ", text: "  padded  " }, commander);
@@ -2113,7 +2117,8 @@ describe("Objectives contract", () => {
     const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Ask", missions: [{ text: "ship" }] });
     await launch.requestPlan(objective.id);
     const commander = objective.id;
-    await call("plan", { objectiveId: commander, missions: [{ title: "ship", text: "ship", member: "build" }], members: [{ role: "build", model: "sonnet" }] }, commander);
+    store.memberAdd(commander, { role: "build", launch: SONNET }, "human");
+    await call("plan", { objectiveId: commander, missions: [{ title: "ship", text: "ship", member: "build" }] }, commander);
     store.setPlanning(commander, false);
     const member = store.find(commander)!.members[0]!.id;
     const missionId = store.find(commander)!.missions[0]!.id;
@@ -2241,9 +2246,10 @@ describe("Objectives contract", () => {
     const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Talk", missions: [{ text: "ship" }] });
     await launch.requestPlan(objective.id);
     const commander = objective.id;
-    await call("plan", { objectiveId: commander, missions: [{ title: "ship", text: "ship", member: "build" }], members: [{ role: "build", model: "sonnet" }] }, commander);
+    store.memberAdd(commander, { role: "build", launch: SONNET }, "human");
+    await call("plan", { objectiveId: commander, missions: [{ title: "ship", text: "ship", member: "build" }] }, commander);
     store.setPlanning(commander, false);
-    const member = ((await call("muster", { objectiveId: commander }, commander)).structuredContent.members as { id: string }[])[0]!.id;
+    const member = (await launch.muster(commander))[0]!.id;
     // 구성원에게는 말 그대로, 지휘관에게는 누구에게 말했는지와 그 말의 인용.
     const directId = randomUUID();
     const toMember = await route("commander/message", { objectiveId: commander, memberId: member, text: "  use option A  " }, { "x-fleet-client-send": directId });
@@ -2566,7 +2572,6 @@ describe("Objectives contract", () => {
     expect((await call("plan", { objectiveId: as }, as)).structuredContent.error).toBe("invalid_arguments");
     expect((await call("plan", { objectiveId: as, members: [{ role: "build" }] }, as)).structuredContent.error).toBe("invalid_arguments");
     expect(() => launch.planApplied(as, {})).toThrow("invalid_arguments");
-    expect(() => launch.planApplied(as, { members: [{ role: "build" }] })).toThrow("invalid_arguments");
     expect((await call("plan", { objectiveId: as, criteria: [{ revise: first.id, text: "commander rewrite" }] }, as)).isError).toBe(false);
     const proposalId = store.find(as)!.criteriaProposals[0]!.id;
     const personText = "나".repeat(300);
@@ -2858,7 +2863,7 @@ describe("Objectives contract", () => {
     const quota = { providers: { gemini: { status: "ok", windows: [
       { id: "weekly", usedPercent: 20 },
     ] } } };
-    // enabled-models — 지휘관이 고른 구성원 모델과 사령관이 넘긴 지휘관 모델은 이 목록으로 확인된 뒤 그대로 launch 설정값이 된다.
+    // enabled-models — 사령관이 고른 구성원 모델과 사령관이 넘긴 지휘관 모델은 이 목록으로 확인된 뒤 그대로 launch 설정값이 된다.
     const enabled = { models: [{ model: "sonnet[1m]", fast: false, efforts: ["low"], summary: "Sonnet" }] };
     const judged: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
@@ -2888,8 +2893,8 @@ describe("Objectives contract", () => {
     const run = boardTools.find((tool) => tool.name === "objective_run")!;
     expect(boardTools.map((tool) => tool.name).sort()).toEqual(["objective_consult", "objective_manage", "objective_review", "objective_run", "objective_view"]);
     const actions = boardTools.flatMap((tool) => tool.actionSchema!.available({ caller: "commodore" }));
-    expect(actions).toHaveLength(32);
-    expect(new Set(actions).size).toBe(32);
+    expect(actions).toHaveLength(33);
+    expect(new Set(actions).size).toBe(33);
     for (const { name, description, inputSchema } of boardTools) expect(JSON.stringify({ name, description, inputSchema }).length).toBeLessThan(2574);
     const board = async (args: Record<string, unknown>) => {
       const result = await commodore.execute(args, { cwd: workspace }) as { isError: boolean; structuredContent: Record<string, unknown> };
@@ -3005,36 +3010,16 @@ describe("Objectives contract", () => {
     const commanderBoard = (await command("read", {}, id)).objective as { attachments: { path: string }[] };
     expect(commanderBoard.attachments).toHaveLength(3);
     for (const attachment of commanderBoard.attachments) expect(fs.readFileSync(attachment.path)).toEqual(PNG);
-    // 지휘관이 편성과 기준을 제안한다 — 구성원 모델 제안은 카탈로그 안의 모델·강도만 받고, 거절되면 편성 전체가 남지 않는다.
+    // 사령관은 구상 중에도 지휘관을 깨우지 않고 역할과 검증된 모델을 지정한다.
     const lineup = { missions: [{ title: "verify", text: "verify", member: "worker" }], criteria: [{ text: "Output preserved" }, { text: "Decision applied" }] };
-    expect((await call("plan", { objectiveId: id, ...lineup, members: [{ role: "worker", model: "gemini--gemini-4-carbon" }] }, id)).structuredContent.error).toBe("model_not_in_gateway_models");
+    const worker = { action: "member_add", objectiveId: id, role: "worker", memberModel: "sonnet", memberEffort: "low" };
+    expect(await attachmentRefusal({ ...worker, memberModel: "gemini--gemini-4-carbon" })).toBe("model_not_in_gateway_models");
     expect(store.find(id)!.members).toEqual([]);
-    await command("plan", { ...lineup, missions: [...lineup.missions, { title: "review", text: "review", member: "reviewer" }], members: [{ role: "worker", model: "sonnet", effort: "low" }, { role: "reviewer", model: "sonnet" }] }, id);
-    // 맡은 일 없는 구성원만 지휘관이 거둔다 — 임무를 맡은 구성원과 사람이 더한 구성원은 남는다.
-    await command("enlist", { members: [{ role: "spare", model: "sonnet" }] }, id);
-    expect((await call("discharge", { objectiveId: id, member: "reviewer" }, id)).structuredContent.error).toBe("member_has_missions");
-    const handPicked = store.memberAdd(id, { role: "personal" }, "human").members.at(-1)!;
-    expect((await call("discharge", { objectiveId: id, member: handPicked.id }, id)).structuredContent.error).toBe("member_person_added");
-    expect((await call("set_member_brief", { member: handPicked.id, brief: "changed" }, id)).structuredContent.error).toBe("member_person_added");
-    store.memberRemove(id, handPicked.id);
-    await command("discharge", { member: "spare" }, id);
-    expect(store.find(id)!.members.map((member) => member.role)).toEqual(["worker", "reviewer"]);
-    // 개시 전에도 기존 구성원은 도구로 바뀐다 — 사람의 편집 흔적을 만들거나 지우지 않는다.
-    const beforeLaunchEdit = { edited: store.find(id)!.edited, actions: store.find(id)!.actions };
-    expect((await call("set_member_launch", { objectiveId: id, member: "worker", mode: "model", model: "gemini--gemini-4-carbon" }, id)).structuredContent.error).toBe("model_not_in_gateway_models");
-    expect((await call("set_member_launch", { objectiveId: id, member: "worker", mode: "model", model: "sonnet" }, "outsider")).structuredContent.error).toBe("not_participant");
-    await command("set_member_launch", { member: store.find(id)!.members[0]!.id, mode: "model", model: "sonnet", effort: "low" }, id);
-    expect(store.find(id)!.members[0]!.launch).toEqual({ mode: "model", model: "sonnet[1m]", effort: "low" });
-    expect({ edited: store.find(id)!.edited, actions: store.find(id)!.actions }).toEqual(beforeLaunchEdit);
-    expect(reloadObjective()!.members[0]!.launch).toEqual({ mode: "model", model: "sonnet[1m]", effort: "low" });
-    // 사람이 역할만 더한 새 구성원은 모델 선택을 맡긴다 — 생성 귀속은 사람이고, 소유는 저장·재읽기 뒤에도 지휘관이다.
-    expect((await route("member/add", { objectiveId: id, member: { role: "observer" } })).status).toBe(200);
-    const observer = store.find(id)!.members.at(-1)!;
-    expect(store.storedMember(id, observer.id)).toMatchObject({ by: "human", launchBy: "commander" });
-    await command("set_member_launch", { member: observer.id, mode: "model", model: "sonnet" }, id);
-    expect(store.find(id)!.members.at(-1)!.launch).toEqual({ mode: "model", model: "sonnet[1m]" });
-    expect(createObjectiveStore({ documentContext, dirOf: () => objectivesDir, commodoreIds: () => ["c1"], objectiveRecords: objectiveRecordsHost, emit: () => undefined }).storedMember(id, observer.id)).toMatchObject({ by: "human", launchBy: "commander" });
-    expect((await route("member/remove", { objectiveId: id, memberId: observer.id })).status).toBe(200);
+    expect(await board(worker)).toMatchObject({ ok: true, notice: "deferred" });
+    await board({ action: "member_add", objectiveId: id, role: "reviewer", memberModel: "sonnet" });
+    expect(reloadObjective()!.members[0]).toMatchObject({ by: actor, launch: { mode: "model", model: "sonnet[1m]", effort: "low" } });
+    await command("read", {}, id);
+    await command("plan", { ...lineup, missions: [...lineup.missions, { title: "review", text: "review", member: "reviewer" }] }, id);
     const beforeStart = (await board({ action: "read", objectiveId: id })).objective as { criteriaProposals: readonly { id: string }[] };
     expect((await board({ action: "list", view: "inbox" })).objectives).toContainEqual(expect.objectContaining({ id, reasons: ["criteria"] }));
     expect(beforeStart.criteriaProposals).toHaveLength(2);
@@ -3090,8 +3075,7 @@ describe("Objectives contract", () => {
     // 지침 정정은 기존 배정과 기동 설정을 보존하고 구성원이 읽는 명단에도 남는다.
     const assigned = store.find(id)!.members[0]!;
     const correction = { member: assigned.id, brief: "Check the revised scope" };
-    expect((await call("set_member_brief", correction, assigned.id)).structuredContent.error).toBe("not_commander");
-    await command("set_member_brief", correction, id);
+    expect((await route("member/patch", { objectiveId: id, memberId: assigned.id, patch: { brief: correction.brief } })).status).toBe(200);
     expect(reloadObjective()!.members[0]).toMatchObject({ id: assigned.id, brief: correction.brief, launch: assigned.launch });
     expect(await command("mine", {}, assigned.id)).toMatchObject({ member: { brief: correction.brief }, missions: [{ text: "verify" }] });
     // 구상 요청과 개시도 부른 손으로 남는다. 개시한 손은 행위 기록이 접혀도 commencedBy 로 남아 사이드바가 읽는다.
@@ -3108,7 +3092,7 @@ describe("Objectives contract", () => {
     expect(recoveredView.objective.members.find((m) => m.id === workerId)?.outcome).toBeUndefined();
     const recoveredState = (await route("state", { commodoreId: "c1" })).value as { objectives: readonly Objective[] };
     expect(recoveredState.objectives.find((o) => o.id === id)?.members.find((m) => m.id === workerId)?.outcome).toBeUndefined();
-    // 지휘관이 고른 구성원은 그 모델로 뜨고, 그 소집은 라우팅을 부르지 않는다. 앞서 거절된 지휘관 라우팅 한 건만 남아 있다.
+    // 사령관이 고른 구성원은 그 모델로 뜨고, 그 소집은 라우팅을 부르지 않는다. 앞서 거절된 지휘관 라우팅 한 건만 남아 있다.
     expect(objectiveRecords.get(workerId)!.session).toMatchObject({ model: "sonnet[1m]", effort: "low" });
     expect(judged).toHaveLength(1);
     // 떠 있는 채팅의 자식이 모델 변경을 거절하면 — 사람의 모델 칩(member/patch)은 코드만 답하고, 자식이 던진 원 예외는 사령관의 failedSwitches 와
@@ -3118,22 +3102,20 @@ describe("Objectives contract", () => {
     const cause = { message: `Provider refused the session: ${"원문 ".repeat(2_000)}END`, name: "Error", code: "seat_limit" };
     const beforeHostRefusal = store.storedMember(id, workerId)!;
     hostFault.coordinates = { ok: false, error: "coordinates_apply_failed", cause };
-    expect((await call("set_member_launch", { objectiveId: id, member: workerId, mode: "model", model: "sonnet", effort: "low" }, id)).structuredContent.error).toBe("coordinates_apply_failed");
-    expect(store.storedMember(id, workerId)).toMatchObject({ launch: beforeHostRefusal.launch, launchBy: "commander" });
-    hostFault.coordinates = { ok: false, error: "coordinates_apply_failed", cause };
     expect(await route("member/patch", { objectiveId: id, memberId: workerId, patch: { launch: { mode: "model", model: "opus[1m]", effort: "high" } } })).toMatchObject({ value: { error: "coordinates_apply_failed" } });
     expect(hostFault.coordinates).toBeNull();
+    expect(store.storedMember(id, workerId)).toMatchObject({ launch: beforeHostRefusal.launch, launchBy: "commodore" });
     expect(((await route("objective/get", { objectiveId: id })).value as { objective: Objective }).objective.members.find((m) => m.id === workerId)?.next).toEqual({ model: "opus[1m]", effort: "high", failed: "coordinates_apply_failed", cause });
     await route("member/next-cancel", { objectiveId: id, memberId: workerId });
     // 작업 중 도구 선택은 호스트의 턴 뒤 예약을 쓰며, 실행 중인 모델로 다시 고르면 그 예약을 거둔다.
     activity.set(workerId, "running");
-    await command("set_member_launch", { member: workerId, mode: "model", model: "opus", effort: "high" }, id);
+    expect((await route("member/patch", { objectiveId: id, memberId: workerId, patch: { launch: { mode: "model", model: "opus", effort: "high" } } })).status).toBe(200);
     expect(store.find(id)!.members.find((member) => member.id === workerId)).toMatchObject({ launch: { mode: "model", model: "opus[1m]", effort: "high" }, next: { model: "opus[1m]", effort: "high" } });
     expect(objectiveRecords.get(workerId)!.session).toMatchObject({ model: "sonnet[1m]", effort: "low" });
-    await command("set_member_launch", { member: workerId, mode: "model", model: "sonnet", effort: "low" }, id);
+    expect((await route("member/patch", { objectiveId: id, memberId: workerId, patch: { launch: { mode: "model", model: "sonnet", effort: "low" } } })).status).toBe(200);
     expect(hostChat.get(workerId)?.pending).toBeNull();
     // 사람의 같은 좌표 확정은 예약을 다시 걸지 않고 소유만 굳힌다 — 별칭도 같은 저장 선택이다.
-    await command("set_member_launch", { member: workerId, mode: "model", model: "opus", effort: "high" }, id);
+    expect((await route("member/patch", { objectiveId: id, memberId: workerId, patch: { launch: { mode: "model", model: "opus", effort: "high" } } })).status).toBe(200);
     const beforeReconfirm = store.storedMember(id, workerId)!;
     const hostBeforeReconfirm = structuredClone(hostChat.get(workerId));
     const coordinates = vi.spyOn(ctx.consoleControl!, "setCoordinates");
@@ -3156,17 +3138,15 @@ describe("Objectives contract", () => {
     expect((await route("member/next-cancel", { objectiveId: id, memberId: workerId })).status).toBe(200);
     expect(hostChat.get(workerId)?.pending).toBeNull();
     expect(store.storedMember(id, workerId)).toMatchObject({ launchBy: "human" });
-    // 취소하면 예약 전 선택(지휘관이 앞서 고른 실행 모델)으로 돌아간다.
+    // 취소하면 예약 전 선택(사령관이 앞서 고른 실행 모델)으로 돌아간다.
     expect(store.storedMember(id, workerId)?.launch).toEqual({ mode: "model", model: "sonnet[1m]", effort: "low" });
-    expect((await call("set_member_launch", { objectiveId: id, member: workerId, mode: "model", model: "sonnet" }, id)).structuredContent.error).toBe("member_launch_person_chosen");
     activity.set(workerId, "idle");
     hostChat.delete(workerId);
     // 사람이 고른 모델은 지휘관이 읽어 편집 표시를 거둬도, 재시작해도 보호가 남는다.
     await command("read", {}, id);
     const personSelection = store.storedMember(id, workerId)!;
     expect(personSelection.launchBy).toBe("human");
-    const protectedResult = await call("set_member_launch", { objectiveId: id, member: workerId, mode: "model", model: "sonnet", effort: "low" }, id);
-    expect(protectedResult.structuredContent).toMatchObject({ error: "member_launch_person_chosen", reason: expect.any(String) });
+    expect(await refusal(run, { ...worker, memberId: workerId })).toBe("invalid_arguments");
     expect(store.storedMember(id, workerId)).toEqual(personSelection);
     const reloadedStore = createObjectiveStore({ documentContext, dirOf: () => objectivesDir, commodoreIds: () => ["c1"], objectiveRecords: objectiveRecordsHost, emit: () => undefined });
     expect(reloadedStore.storedMember(id, workerId)?.launchBy).toBe("human");
@@ -3255,8 +3235,10 @@ describe("Objectives contract", () => {
     expect(await board({ action: "evidence", objectiveId: id, resultId })).toMatchObject({ text: "Verified output\n", nextOffset: null });
     const reviewed = (await board({ action: "read", objectiveId: id })).objective as { followups: readonly { id: string; rev: number }[] };
     const candidate = reviewed.followups[0]!;
+    expect(await refusal(run, worker)).toBe("awaiting_review");
     // 사람에게 넘긴 후속 선택은 빈 선택 완료로도 지나가지 못한다.
     await board({ action: "hand_to_person", objectiveId: id, target: "followup", reason: "Opening new objectives is the person's call" });
+    expect(await refusal(run, worker)).toBe("held_for_person");
     expect(await refusal(commodore, { action: "complete", objectiveId: id })).toBe("held_for_person");
     // 사람의 채택은 목표를 완료하지 않는다 — 고른 후보만 후속 목표가 되고, 열린 후보가 남은 넘김은 그대로 서 있다.
     const adopt = (title: string, batchId: string) => {
@@ -3273,10 +3255,11 @@ describe("Objectives contract", () => {
     await Promise.all([board(completeSelection), board(completeSelection)]);
     let nextId = "";
     await vi.waitFor(async () => {
-      const completed = (await board({ action: "read", objectiveId: id })).objective as { followupBatches: readonly { items: readonly { objectiveId: string; state: string }[] }[] };
-      expect(completed.followupBatches[1]!.items[0]!.state).toBe("created");
-      nextId = completed.followupBatches[1]!.items[0]!.objectiveId;
+      const completed = JSON.parse((await board({ action: "read", objectiveId: id, section: "followupBatches" })).text as string);
+      expect(completed[1]!.items[0]!.state).toBe("created");
+      nextId = completed[1]!.items[0]!.objectiveId;
     });
+    expect(await refusal(run, worker)).toBe("objective_done");
     const restarted = restart();
     const replay = createCommodoreBoardTools(ctx, restarted.store, restarted.launch, "c1").find((tool) => tool.name === "objective_review")!;
     expect((await replay.execute(completeSelection, { cwd: workspace }) as { structuredContent: unknown }).structuredContent).toMatchObject({ ok: true });
@@ -3834,7 +3817,7 @@ describe("Objectives contract", () => {
     const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Quiet", missions: [{ text: "report back" }] });
     await launch.requestPlan(objective.id);
     const commander = objective.id;
-    expect((await call("enlist", { objectiveId: objective.id, members: [{ role: "worker", model: "sonnet" }] }, commander)).isError).toBe(false);
+    store.memberAdd(commander, { role: "worker", launch: SONNET }, "human");
     const before = new Set(store.find(objective.id)!.missions.map((mission) => mission.id));
     activity.set(commander, "idle");
     const quietSends = () => sent.filter((entry) => entry.text.includes("No report for") || entry.text.includes("배정 후 보고 없이"));
@@ -3851,11 +3834,9 @@ describe("Objectives contract", () => {
       expect(quietSends()).toHaveLength(0);
       store.setPlanning(objective.id, false);
       store.recordStage(objective.id, "commenced");
-      const mustering = call("muster", { objectiveId: objective.id }, commander);
+      const mustering = launch.muster(objective.id);
       await vi.advanceTimersByTimeAsync(50);
-      const mustered = await mustering;
-      expect(mustered.isError).toBe(false);
-      const memberId = (mustered.structuredContent.members as { id: string }[])[0]!.id;
+      const memberId = (await mustering)[0]!.id;
       activity.set(memberId, "idle");
       await vi.advanceTimersByTimeAsync(1_000);
       expect(quietSends()).toHaveLength(0);
@@ -3936,7 +3917,7 @@ describe("Objectives contract", () => {
     const id = objective.id;
     await launch.requestPlan(id);
     activity.set(id, "idle");
-    expect((await call("enlist", { members: [{ role: "worker", model: "sonnet" }] }, id)).isError).toBe(false);
+    store.memberAdd(id, { role: "worker", launch: SONNET }, "human");
     const memberId = store.find(id)!.members[0]!.id;
     surfaces.set(memberId, "terminal");
     activity.set(memberId, "dormant");
@@ -4368,7 +4349,7 @@ describe("Objectives contract", () => {
     }
   });
 
-  it("splits role servers from one board implementation: commander 22, member 6", () => {
+  it("splits role servers from one board implementation: commander 16, member 6", () => {
     const { ctx, store, launch } = harness();
     const commander = createCommanderMcpTools(ctx, store, launch);
     const member = createMemberMcpTools(ctx, store, launch);
@@ -4376,8 +4357,8 @@ describe("Objectives contract", () => {
     // 역할 서버 이름 — 별칭 `fleet-objectives` 는 배선에서 제거됐다.
     expect(FLEET_COMMANDER_MCP_SERVER).toBe("fleet-commander");
     expect(FLEET_MEMBER_MCP_SERVER).toBe("fleet-member");
-    // 지휘관은 21개 전부, 구성원은 6개만 받는다. 목록은 원천 상수와 같은 순서로 같다.
-    expect(FLEET_COMMANDER_TOOL_NAMES).toHaveLength(21);
+    // 지휘관은 16개 전부, 구성원은 6개만 받는다. 목록은 원천 상수와 같은 순서로 같다.
+    expect(FLEET_COMMANDER_TOOL_NAMES).toHaveLength(16);
     expect(FLEET_MEMBER_TOOL_NAMES).toHaveLength(6);
     expect(commander.map((tool) => tool.name)).toEqual([...FLEET_COMMANDER_TOOL_NAMES]);
     expect(member.map((tool) => tool.name)).toEqual([...FLEET_MEMBER_TOOL_NAMES]);
@@ -4398,12 +4379,10 @@ describe("Objectives contract", () => {
     const commanderMessage = commander.find((tool) => tool.name === "member_message")!.description;
     const memberMessage = member.find((tool) => tool.name === "message_commander")!.description;
     expect(commanderMessage).not.toBe(memberMessage);
-    expect(commanderMessage).toContain("message_commander");
-    expect(commanderMessage).toContain("to: \"commander\"");
-    expect(commanderMessage).not.toContain("Send one message to the Commander");
+    expect(commander.filter(({ name }) => name.startsWith("member_")).map(({ name }) => name)).toEqual(["member_message"]);
     expect(memberMessage).toContain("to: \"commander\"");
     expect(memberMessage).not.toContain("to a roster member");
-    // 지휘관 전용 15개는 구성원 서버에 실리지 않는다 — 수신 자체가 없어 거절이 생기지 않는다. message 는 역할마다 이름이 다르다.
+    // 지휘관 전용 10개는 구성원 서버에 실리지 않는다 — 수신 자체가 없어 거절이 생기지 않는다. message 는 역할마다 이름이 다르다.
     for (const tool of commander) {
       if (tool.name === "member_message" || ([...FLEET_MEMBER_TOOL_NAMES] as readonly string[]).includes(tool.name)) continue;
       expect(member.some((entry) => entry.name === tool.name)).toBe(false);

@@ -146,13 +146,13 @@ function unavailableGuidance(runtime: CatalogModelRuntime, rawReason: string | u
   }
   if (rawReason === "Not installed") {
     return runtime === "antigravity"
-      ? { reason: "Antigravity CLI (agy) is not installed", hint: "Antigravity CLI (agy) is not installed on this machine; install agy or choose a model from fleet-models models." }
-      : { reason: "Claude Code CLI is not installed", hint: "Claude Code CLI is not installed on this machine; install claude or choose a model from fleet-models models." };
+      ? { reason: "Antigravity CLI (agy) is not installed", hint: "Antigravity CLI (agy) is not installed on this machine; install agy or choose another model." }
+      : { reason: "Claude Code CLI is not installed", hint: "Claude Code CLI is not installed on this machine; install claude or choose another model." };
   }
   if (rawReason === "Sign in required") {
     return runtime === "antigravity"
-      ? { reason: "Antigravity sign-in is required", hint: "Sign in to Antigravity (agy) or choose a model from fleet-models models." }
-      : { reason: "Claude sign-in is required", hint: "Sign in to Claude Code CLI or choose a model from fleet-models models." };
+      ? { reason: "Antigravity sign-in is required", hint: "Sign in to Antigravity (agy) or choose another model." }
+      : { reason: "Claude sign-in is required", hint: "Sign in to Claude Code CLI or choose another model." };
   }
   return { reason: rawReason };
 }
