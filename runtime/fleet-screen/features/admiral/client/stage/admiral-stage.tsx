@@ -1763,6 +1763,10 @@ export function AdmiralStage({
       style={{ "--admiral-stage-talk-top": `${talkTop}px` } as CSSProperties}
       data-testid="admiral-stage"
       aria-label={stageText(language, "stageAria")}
+      onMouseDown={(e) => {
+        // 입장 중에는 입력칸이 눌리지 않아 뒤의 무대가 눌린다. 그때 커서가 입력칸에서 빠지면 이어서 친 글이 사라진다.
+        if (phase === "entering" && !(e.target as Element).closest("button, a, input, textarea, select, [contenteditable], [tabindex]")) e.preventDefault();
+      }}
     >
       <div
         ref={worldRef}
