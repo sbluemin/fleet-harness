@@ -748,6 +748,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if ((code === "routine" || code === "mail") && runner.resident.retrying) { runner.resident.cancelRetry(); runner.nextWakeAt = undefined; clearCoalesce(runner); void runTurn(runner); }
       return;
     }
+    // 사람 메시지가 이미 기다리면 그 턴에 보고를 얹고, 묶음 타이머를 처음부터 다시 돌리지 않는다.
+    if (code === "settled" && runner.coalesce && runner.messages.length) return;
     scheduleTurn(runner);
   };
 
@@ -1355,9 +1357,17 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner.stopping || disposed) return;
     if (!canRun(runner.commodoreId)) return;
     if (runner.resident.inflight) { runner.queryWakePending = true; return runner.resident.inflight; }
+    // 보고를 묶는 동안 새 턴이나 백그라운드 작업이 시작되면 그 목표의 유휴 사유만 거둔다.
+    for (const [id, queue] of runner.boardWakes) {
+      if (queue.has("settled") && runner.board?.stillIdle?.(id) === false) {
+        queue.delete("settled");
+        if (!queue.size) runner.boardWakes.delete(id);
+      }
+    }
     if (!pendingSize(runner)) {
-      // 재시도를 기다리던 위임을 거둬 할 일이 없어졌다.
-      if (runner.phase === "retrying") { setPhase(runner, "idle"); scheduleRoutines(runner); scheduleIdleReclaim(runner); }
+      // 재시도를 기다리던 위임이나 유휴 사유를 거둬 할 일이 없어졌다.
+      if (runner.phase === "retrying") { setPhase(runner, "idle"); scheduleRoutines(runner); }
+      scheduleIdleReclaim(runner);
       return;
     }
     tfWaits.delete(runner.commodoreId);

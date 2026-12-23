@@ -5182,9 +5182,17 @@ describe("commodore supervisor", () => {
       commanderActivity.set("o1", "background");
       await vi.advanceTimersByTimeAsync(settleWait);
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard);
+      // 다른 목표가 계속 일해도 기다리지 않는다. 확인 중에 온 사람의 말은 원래 시각에 보고와 함께 간다.
+      objectives.push({ ...objectives[0]!, id: "working", planning: false, commenced: true, criteriaProposals: [] });
+      commanderActivity.set("working", "running");
       commanderActivity.delete("o1");
-      await vi.advanceTimersByTimeAsync(2 * SETTLE_CHECK_MS + COALESCE_MS + 10);
-      expect(tokens().at(-1)).toEqual(["settled:1"]);
+      await vi.advanceTimersByTimeAsync(SETTLE_CHECK_MS);
+      h.store.transcriptAppend("t1", { kind: "message", text: "Check the proposal." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(tokens().at(-1)).toEqual(["message", "settled:1"]);
+      expect(currentSession.sent.at(-1)).toContain("Check the proposal.");
+      objectives.pop();
+      commanderActivity.delete("working");
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 1);
       await vi.advanceTimersByTimeAsync(settleWait);
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 1);
@@ -5193,6 +5201,12 @@ describe("commodore supervisor", () => {
       Object.assign(objectives[0]!, { criteriaProposals: [{ id: "c2" }], boardUpdatedAt: Date.now() });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
       await vi.advanceTimersByTimeAsync(settleWait);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 1);
+      commanderActivity.delete("o1");
+      // 이미 묶음에 든 뒤 백그라운드 작업이 보이면 빈 턴을 열지 않고 실제 종료를 기다린다.
+      await vi.advanceTimersByTimeAsync(2 * SETTLE_CHECK_MS);
+      commanderActivity.set("o1", "background");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 1);
       commanderActivity.delete("o1");
       await vi.advanceTimersByTimeAsync(settleWait);

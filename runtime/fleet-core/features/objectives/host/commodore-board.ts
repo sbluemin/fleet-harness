@@ -301,14 +301,8 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     const observe = deps.observe;
     const objectives = deps.objectives(runner.commodoreId);
     const at = now();
-    // 구성원 보고가 끼지 않는 구상 결과·인계는 연속 두 번의 유휴 관측으로 확인한다. 다른 목표의 보고와 한 턴에
-    // 묶이던 것을 나누지 않도록 같은 보드에는 같은 시간을 쓴다. 자신의 쓰기 유예 중에는 서명을 일찍 소비하지 않는다.
-    const settleMs = objectives.every((row) => row.done || row.removed || row.hasSession === false || (
-      (row.awaitingReview || (row.planning && (row.missions.length > 0 || row.criteriaProposals.length > 0)))
-      && !row.members.some((member) => member.sessionName !== null)
-      && !row.consultations?.some((entry) => !entry.reply)
-      && (runner.selfWrites.get(row.id) ?? 0) < at
-    )) ? SETTLE_CHECK_MS : SETTLE_MS;
+    const pending: { objective: Objective; since: number; signature: string }[] = [];
+    let waitForReports = false;
     const open = new Set<string>();
     for (const objective of objectives) {
       if (objective.done || objective.removed) continue;
@@ -320,10 +314,21 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       if (!groupIdle(objective, observe)) { runner.idleSince.delete(objective.id); blocked(runner, objective, observe, at); continue; }
       const since = runner.idleSince.get(objective.id) ?? (seeded ? at - SETTLE_MS : at);
       runner.idleSince.set(objective.id, since);
-      if (at - since < settleMs) continue;
       const signature = boardSignature(objective);
       const last = runner.settled.get(objective.id);
       if (last?.signature === signature && last?.idleSince === since) continue;
+      // 구성원 보고가 끼지 않는 구상 결과·인계는 연속 두 번의 유휴 관측으로 확인한다. 이미 멈춰 확인 중인
+      // 다른 그룹의 보고는 함께 묶되, 일하는 중이거나 이미 들은 그룹 때문에 늦추지 않는다.
+      const planned = objective.planning && (objective.missions.length > 0 || objective.criteriaProposals.length > 0);
+      const quick = (objective.awaitingReview || planned)
+        && !objective.members.some((member) => member.sessionName !== null)
+        && !objective.consultations?.some((entry) => !entry.reply)
+        && (runner.selfWrites.get(objective.id) ?? 0) < at;
+      if (!quick && at - since < SETTLE_MS) waitForReports = true;
+      pending.push({ objective, since, signature });
+    }
+    for (const { objective, since, signature } of pending) {
+      if (at - since < (waitForReports ? SETTLE_MS : SETTLE_CHECK_MS)) continue;
       runner.settled.set(objective.id, { signature, idleSince: since });
       hearBlocked(runner, objective);
       // 사령관 자신이 막 쓴 보드는 제가 한 일이다 — 그 서명으로는 깨우지 않는다.
@@ -558,6 +563,15 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   cleanups.push(() => clearInterval(stallTimer));
 
   return {
+    stillIdle: (id) => {
+      const since = runner.idleSince.get(id);
+      if (since === undefined || since !== runner.settled.get(id)?.idleSince || !deps.observe) return false;
+      const objective = deps.reads ? deps.reads.find(id) : deps.objectives(commodoreId).find((row) => row.id === id);
+      if (objective && !objective.done && !objective.removed && groupIdle(objective, deps.observe)) return awaitsCommodore(objective, deps.observe);
+      // 다음 점검 전에 끝나는 짧은 재개도 새 대기 구간으로 센다.
+      runner.idleSince.delete(id);
+      return false;
+    },
     recount: (delegationId) => new Map(inboxDigest(forOwner(deps.objectives(commodoreId), delegationId), deps.observe)),
     scope: (pending, owner) => scopeOf(runner, pending, owner),
     empty: () => !hasOpen(deps.objectives(commodoreId)),

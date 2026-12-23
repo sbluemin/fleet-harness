@@ -44,6 +44,8 @@ export interface CommodoreWakeSink {
 
 /** 보드 의미·관측·자기 쓰기 판정의 수명은 어댑터가 소유한다. */
 export interface CommodoreBoardWatch {
+  /** 묶음 대기 중 다시 일한 그룹의 유휴 깨움만 거둔다. */
+  stillIdle?(objectiveId: string): boolean;
   recount(delegationId?: string): ReadonlyMap<CommodoreBoardWakeCode, number>;
   scope(pending: ReadonlyMap<string, readonly string[]>, delegationId?: string): CommodoreWakeScope | null;
   empty(): boolean;
