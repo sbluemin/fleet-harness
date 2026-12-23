@@ -323,7 +323,6 @@ export function noteAlive(targetStore?: ServerStore | null): void {
  * 횟수를 지우는 것은 성공 증거(noteAlive·성공 응답)뿐이다.
  */
 function noteReconnected(bucket: ObjectivesStateBucket, store: ServerStore | null): void {
-  if (store) referenceModes(store).refresh();
   const now = Date.now();
   if (bucket.degraded) bucket.degraded = { failures: bucket.degraded.failures, until: now };
   for (const [commodoreId, retry] of bucket.loadRetries) if (!retry.permanent) bucket.loadRetries.set(commodoreId, { ...retry, nextAt: now });
@@ -742,6 +741,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     if (!isStoreAllowedToRequest(activeStore)) return;
     const bucket = getBucket(activeStore);
     const capturedGeneration = bucket.generation;
+    if (activeStore) referenceModes(activeStore).refresh();
     const reconnectGen = ++bucket.reconnectGeneration;
     const cachedBoardIds = new Set<string>();
     for (const [commodoreId, state] of bucket.boards) {

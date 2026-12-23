@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, type MouseEventHandler } from "react";
+import { useId, useLayoutEffect, useRef, type MouseEventHandler, type ReactNode } from "react";
 
 import "./tool-use-title.css";
 
@@ -65,7 +65,7 @@ function syncWaveAnimations(crestEl: HTMLSpanElement, originTime: number): void 
 }
 
 export interface SidebarToolUseTitleProps {
-  readonly text: string;
+  readonly text: ReactNode;
   readonly toolUsing: boolean;
   readonly titleClassName: string;
   readonly boxClassName?: string;

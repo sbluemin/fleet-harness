@@ -563,9 +563,8 @@ function AdmiralCompactObjectiveRow({
           <span className="side-bar-cluster-row-head">
             <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
             <span className="side-bar-cluster-row-title-slot">
-              <SwarmGlyph mode={objective.executionMode} />
               <SidebarToolUseTitle
-                text={title}
+                text={<><SwarmGlyph mode={objective.executionMode} />{title}</>}
                 toolUsing={false}
                 titleClassName="side-bar-cluster-row-title"
               />

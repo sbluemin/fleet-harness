@@ -459,10 +459,9 @@ function TaskforceCompactObjectiveRow({
           >
             <span className="side-bar-cluster-row-head">
               <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
-              <SwarmGlyph mode={objective.executionMode} />
               <span className="side-bar-cluster-row-title-slot">
                 <SidebarToolUseTitle
-                  text={title}
+                  text={<><SwarmGlyph mode={objective.executionMode} />{title}</>}
                   toolUsing={false}
                   titleClassName="side-bar-cluster-row-title"
                 />

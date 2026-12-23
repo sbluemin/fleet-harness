@@ -281,7 +281,9 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
       try { id = JSON.parse(anchor.dataset.mdLinkData ?? "{}").objectiveId; } catch { continue; }
       if (typeof id !== "string" || !OBJECTIVE_MARKDOWN_HREF.test(`objective:${id}`)) continue;
       const slot = anchor.ownerDocument.createElement("span");
-      anchor.prepend(slot);
+      const icon = anchor.querySelector(":scope > .md-site-lead > .md-site-icon");
+      if (icon) icon.after(slot);
+      else anchor.prepend(slot);
       const view = createRoot(slot);
       view.render(<SwarmGlyph referenceId={id} server={server} language={language} />);
       cleanup.push(() => {

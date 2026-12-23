@@ -381,10 +381,11 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
   const handleTitleMouseDown = (event: MouseEvent<HTMLSpanElement>) => {
     if (event.button === 0 && pointerTypeRef.current !== "touch") event.preventDefault();
   };
+  const title = <><SwarmGlyph mode={layout.cluster.executionMode} />{layout.cluster.title}</>;
   const titleNode = compact ? (
     <span className="side-bar-cluster-row-title-slot">
       <SidebarToolUseTitle
-        text={layout.cluster.title}
+        text={title}
         toolUsing={toolUse !== null}
         titleClassName="side-bar-cluster-row-title"
         waveKey={layout.cluster.id}
@@ -392,7 +393,7 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
         onDoubleClick={renameOnTitleDoubleClick}
       />
     </span>
-  ) : <span className="side-bar-cluster-row-title" onMouseDown={handleTitleMouseDown} onDoubleClick={renameOnTitleDoubleClick}>{layout.cluster.title}</span>;
+  ) : <span className="side-bar-cluster-row-title" onMouseDown={handleTitleMouseDown} onDoubleClick={renameOnTitleDoubleClick}>{title}</span>;
   const compactProgress = compact && progress ? (
       <span className="side-bar-cluster-row-progress-static" aria-hidden="true">
         <ClusterRowProgressRing progress={progress} />
@@ -418,8 +419,7 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
   const mainContent = <>
     <span className="side-bar-cluster-row-head">
       {!rename.renaming && compactStatusChip}
-      <SwarmGlyph mode={layout.cluster.executionMode} />
-      {rename.renaming ? renameInput : titleNode}
+      {rename.renaming ? <><SwarmGlyph mode={layout.cluster.executionMode} />{renameInput}</> : titleNode}
       {headMeta.map((part) => <span key={part.key} className={["side-bar-cluster-row-lead", part.tone ? `is-${part.tone}` : ""].filter(Boolean).join(" ")} aria-hidden="true">{part.text}</span>)}
     </span>
     {renameLimitReached ? <span className="side-bar-cluster-row-rename-hint" role="status">{t("sidebar.chip.renameLimit", { max: MAX_TITLE })}</span> : null}
