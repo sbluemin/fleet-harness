@@ -38,6 +38,7 @@ import { ConversationDockHost, useConversationDockHeight } from "../../workspace
 import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
 import { admiralSummaryLine } from "./admiral-summary-line.js";
 import { resolveMongleLook, useAvatarBook } from "../../workspace/client/avatar-events.js";
+import { useCommodoreEffectiveHats } from "../../the-world/client/world-store.js";
 import { ChatInlineHeaderItem, ChatInlineHeaderRow, type ChatInlineHeaderStateTone } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
@@ -802,6 +803,11 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   const nav = useAdmiralNavigation();
   const stageHost = useContext(ConversationDockHost);
   const avatarBook = useAvatarBook();
+  const stageCommodoreIds = useMemo(
+    () => (state?.commodores ?? []).map((c) => c.commodoreId),
+    [state?.commodores],
+  );
+  const stageCommodoreHats = useCommodoreEffectiveHats(stageCommodoreIds);
   const stageCrew = useMemo(() => {
     const list: StageCrewInfo[] = [];
     for (const c of state?.commodores ?? []) {
@@ -812,6 +818,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         name: c.alias || c.label,
         base: look.base,
         tone: look.tone ?? mongleBase(look.base).tone,
+        hat: stageCommodoreHats[c.commodoreId] ?? null,
       });
     }
     for (const tf of state?.taskforces ?? []) {
@@ -827,7 +834,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
       });
     }
     return { list, byId: new Map(list.map((c) => [c.id, c] as const)) };
-  }, [avatarBook, state?.commodores, state?.taskforces]);
+  }, [avatarBook, stageCommodoreHats, state?.commodores, state?.taskforces]);
   const openUIOpen = useAdmiralOpenUIPort(language, nav);
   const decisionDock = useAdmiralDecisionDock({
     delegations,

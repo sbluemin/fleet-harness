@@ -27,6 +27,7 @@ import "./companion-chat.css";
 import type { DesktopCompanionMainWindowScreen, DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
 import { installCommodoreBoard } from "../../../../features/commodore/client/board.js";
 import { installTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
+import { connectWorldStoreEvents } from "../../../../features/the-world/client/world-store.js";
 import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { installAdmiralState, leaveAdmiralPlanStage, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
@@ -1127,6 +1128,7 @@ export function mountCompanionChat(
 
   cleanups.push(() => hostSnapshots.clear());
   cleanups.push(installCommodoreList(retainedEvents));
+  cleanups.push(connectWorldStoreEvents(retainedEvents));
   cleanups.push(installCommodoreState(commodoreDeps));
   cleanups.push(installTaskforces(commodoreDeps));
   cleanups.push(connectCommodoreConversation(commodoreDeps.conversation));
