@@ -18,6 +18,9 @@ const completionCommon = { label: label.optional(), note: note.optional() };
 const commonInput = { ...completionCommon, sourceMissionId: missionId.optional() };
 const url = z.string().trim().min(1).max(RESULT_LIMITS.url);
 
+const sourcePath = z.string().min(1).max(RESULT_LIMITS.sourcePath);
+export const completionFileSchema = z.union([sourcePath, z.object({ path: sourcePath, ...completionCommon }).strict()]);
+
 export const completionResultInputSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pr"), ...completionCommon, url }).strict(),
   z.object({ kind: z.literal("evidence"), ...completionCommon, evidenceId: id }).strict(),

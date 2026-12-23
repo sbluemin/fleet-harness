@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { LaunchService } from "./launch.js";
 import type { PrStatusService } from "./pr-status.js";
 import { RESULT_LIMITS } from "@fleet-console/protocol/features/objectives/shared/results";
-import { completionResultsSchema, resultPatchSchema } from "./schemas/results.js";
+import { completionFileSchema, completionResultsSchema, resultPatchSchema } from "./schemas/results.js";
 import { EvidenceError, readSharedEvidence } from "./evidence.js";
 import { inspectShared, isUnsafeSharedPath, listSharedFolder } from "./shared-folder.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
@@ -408,7 +408,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       z.object({ ...missionRef,
         summary: z.array(z.string().max(2000)).min(1).max(20).describe(`The stored record: 1–${MAX_RECORD_LINES} lines, conclusion first, each at most ${MAX_RECORD_LINE} characters.`),
         results: completionResultsSchema.optional().describe("GitHub PRs (observed), sealed evidenceIds or claude.ai Artifact links (not fetched)."),
-        files: z.array(z.string().min(1).max(RESULT_LIMITS.sourcePath)).max(RESULT_LIMITS.evidenceCount).optional(),
+        files: z.array(completionFileSchema).max(RESULT_LIMITS.evidenceCount).optional(),
         marks: z.array(z.object({ n: z.number().int().positive(), evidence: z.string().trim().min(1).max(MAX_RECORD_LINE) }).strict()).max(MAX_CRITERIA).optional(),
         retrospective: retrospectiveSchema.optional(),
       }).strict(),
@@ -428,11 +428,12 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
           if (objective.executionMode === "swarm") return refuse("swarm_no_evidence");
           const root = store.sharedDir(objective.commodoreId, objective.id);
           let bytes = 0;
-          for (const source of args.files) {
+          for (const entry of args.files) {
+            const { path: source, ...metadata } = typeof entry === "string" ? { path: entry } : entry;
             const file = await readSharedEvidence(path.isAbsolute(source) ? source : path.join(root, source), root, context.signal);
             bytes += file.bytes;
             if (bytes > RESULT_LIMITS.totalEvidenceBytes) return refuse("evidence_capacity");
-            files.push(file);
+            files.push({ file, metadata });
           }
           const current = participated(caller);
           if (!current || current.id !== objective.id || roleIn(current, caller)?.role !== "commander") return refuse("not_commander");

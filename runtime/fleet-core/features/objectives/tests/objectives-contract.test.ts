@@ -661,14 +661,23 @@ describe("Objectives contract", () => {
     const file = path.join(String(sharedDir), "check.txt");
     fs.writeFileSync(file, "passed");
     const retrospective = { wentWell: [{ point: "p", because: "b" }], fellShort: [{ point: "p", ifOnly: "i" }] };
-    const input = { n: 1, summary: ["shipped"], files: ["check.txt"], retrospective };
+    fs.writeFileSync(path.join(String(sharedDir), "build.log"), "built");
+    const files = ["check.txt", { path: "build.log", label: "Build", note: "Compiler output" }];
+    const input = { n: 1, summary: ["shipped"], files, retrospective };
     const marks = [{ n: 1, evidence: "built" }, { n: 2, evidence: "passed" }];
     const before = h.savedObjective(id);
+    expect((await call("complete_mission", { ...input, marks, files: [files[0], { path: "build.log", note: "two\nlines" }] }, id)).structuredContent.error).toBe("invalid_arguments");
     expect((await call("complete_mission", { ...input, marks: marks.slice(0, 1) }, id)).structuredContent.error).toBe("not_awaiting_handoff");
     expect(h.savedObjective(id)).toEqual(before);
     expect((await call("complete_mission", { ...input, marks }, id)).structuredContent).toMatchObject({ ok: true, awaitingReview: true });
     fs.writeFileSync(file, "changed");
     const review = store.find(id)!;
+    expect(review.results).toMatchObject([
+      { kind: "evidence", name: "check.txt" },
+      { kind: "evidence", name: "build.log", label: "Build", note: "Compiler output" },
+    ]);
+    expect(review.results[0]).not.toHaveProperty("label");
+    expect((await store.evidenceRead(id, review.results[1]!.id)).data.toString()).toBe("built");
     const result = review.results[0]!;
     expect((await store.evidenceRead(id, result.id)).data.toString()).toBe("passed");
     const wake = () => prepareWakeChanges(store, "c1", [review]);

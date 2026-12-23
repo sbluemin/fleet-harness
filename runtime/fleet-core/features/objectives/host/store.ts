@@ -310,7 +310,7 @@ export interface ObjectiveStore {
   setStopped(objectiveId: string, stopped: boolean): Objective;
   /** 지휘관의 완료 — 기록·완료·선택 결과물을 한 번에 저장한다. 결과물은 임무의 현재 연결로 남는다. */
   missionDone(objectiveId: string, missionId: string, lines: readonly string[], results?: readonly CompletionResultInput[], finish?: {
-    readonly files?: readonly EvidenceBytes[];
+    readonly files?: readonly { file: EvidenceBytes; metadata: Pick<CompletionResultInput, "label" | "note"> }[];
     readonly marks?: readonly { id: string; evidence: string }[];
     readonly retrospective?: Retrospective;
   }): Objective;
@@ -1881,7 +1881,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       }, false);
     },
 
-    missionDone: (objectiveId, missionId, lines, rawResults = [], finish) => sealBatch(objectiveId, objectiveId, finish?.files ?? [], (sealed) => update(objectiveId, (current) => {
+    missionDone: (objectiveId, missionId, lines, rawResults = [], finish) => sealBatch(objectiveId, objectiveId, finish?.files?.map(({ file }) => file) ?? [], (sealed) => update(objectiveId, (current) => {
       const stored = sealed.length ? { ...current, evidence: [...(current.evidence ?? []), ...sealed] } : current;
       if (finish?.marks?.length || finish?.retrospective) {
         if (stored.criteriaProposals?.length) throw new ObjectiveStoreError("criteria_pending");
@@ -1889,7 +1889,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       }
       if (stored.done) throw new ObjectiveStoreError("objective_done");
       const { at, mission } = missionOf(stored, missionId);
-      const parsed = completionResultsSchema.safeParse([...rawResults, ...sealed.map(({ evidenceId }) => ({ kind: "evidence", evidenceId }))]);
+      const parsed = completionResultsSchema.safeParse([...rawResults, ...sealed.map(({ evidenceId }, index) => ({ ...finish?.files?.[index]?.metadata, kind: "evidence", evidenceId }))]);
       if (!parsed.success) throw new ObjectiveStoreError("invalid_arguments");
       const identities = new Set<string>();
       const added = parsed.data.map((raw, index) => {
