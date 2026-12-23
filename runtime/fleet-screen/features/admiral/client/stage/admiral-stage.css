@@ -1449,6 +1449,14 @@
   margin: 0 0 10px;
 }
 
+/* 중간 이상 넓은 창에서 하단 독에 놓인 사람 말풍선이 좌우 제독·사령관 인물을 가리지 않게 인물 사이 폭만 쓴다. */
+.admiral-stage-mine--between-crew {
+  box-sizing: border-box;
+  max-width: none;
+  padding-left: var(--admiral-stage-mine-inset-l, 0px);
+  padding-right: var(--admiral-stage-mine-inset-r, 0px);
+}
+
 .admiral-stage-mine.is-centered {
   justify-content: center;
 }

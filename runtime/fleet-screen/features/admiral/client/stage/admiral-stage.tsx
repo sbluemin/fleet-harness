@@ -1691,6 +1691,9 @@ export function AdmiralStage({
   const hasMates = resolvedMateBubbles.length > 0;
   const starBubbleLeft = Math.round(geom.homeX + 90 * geom.starK);
   const mateBubbleRight = twoMates ? 256 : 168;
+  // 하단 독은 좌우 24px 안쪽 여백을 갖고 있어, 인물(제독·사령관) 실제 외곽선(170/270px) 밖 안전 구간을 그 기준에서 계산한다.
+  const dockMineInsetL = Math.max(0, starBubbleLeft - 24);
+  const dockMineInsetR = hasMates ? Math.max(0, (twoMates ? 272 : 172) - 24) : 0;
 
   const ringProgress = phase === "entering" ? 0 : computeStageMomentum(plan, talkCount);
   const ringWorking = Boolean(waiting || admiralSpeech?.streaming);
@@ -2729,7 +2732,15 @@ export function AdmiralStage({
       {/* 하단 독: 방금 한 말 + 빠른 답 + 입력창 슬롯 + 개시 단추 */}
       <div className="admiral-stage-dock">
         {lastUserText && !mineInTalk && !mineAboveStar ? (
-          <p className={`admiral-stage-mine${resolvedMateBubbles.length > 0 ? " is-centered" : ""}`}><span>{lastUserText}</span></p>
+          <p
+            className={`admiral-stage-mine${hasMates ? " is-centered" : ""}${!geom.narrow ? " admiral-stage-mine--between-crew" : ""}`}
+            style={!geom.narrow ? ({
+              "--admiral-stage-mine-inset-l": `${dockMineInsetL}px`,
+              "--admiral-stage-mine-inset-r": `${dockMineInsetR}px`,
+            } as CSSProperties) : undefined}
+          >
+            <span>{lastUserText}</span>
+          </p>
         ) : null}
         <div ref={composerBoxRef} className="admiral-stage-composer">
           <AdmiralComposerRing
