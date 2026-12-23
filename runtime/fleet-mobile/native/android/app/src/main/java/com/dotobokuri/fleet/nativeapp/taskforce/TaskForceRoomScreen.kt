@@ -1006,8 +1006,8 @@ private fun TaskForceLedgerItem(
               Text(ts, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
           }
+          val sessionEntries = LocalCommodoreSessionEntries.current
           if (entry.text.isNotBlank() || showRecipients || replySourceSeq(entry) != null) {
-            val sessionEntries = LocalCommodoreSessionEntries.current
             val imageLoader = attachmentTransport as? MarkdownImageLoader
             // Desktop taskforce: only a speaker who is a member of this room, resolved against that speaker's own
             // live Theaters — never another participant's or a first Theater.
@@ -1100,6 +1100,11 @@ private fun TaskForceLedgerItem(
           if (entry.actions.isNotEmpty() && speakerId != null) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
               entry.actions.forEach { action ->
+                val resolvedMode = sessionEntries?.resolveObjective?.invoke(speakerId, action.objectiveId)?.executionMode
+                val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+                  objectiveId = action.objectiveId,
+                  knownMode = resolvedMode,
+                )
                 Surface(
                   shape = RoundedCornerShape(12.dp),
                   color = palette.floatingSurface,
@@ -1107,8 +1112,9 @@ private fun TaskForceLedgerItem(
                   modifier = Modifier.clickable(role = Role.Button) { onOpenObjectiveDetail(speakerId, action.objectiveId) },
                 ) {
                   Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                      action.title.ifBlank { action.objectiveId },
+                    com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+                      title = action.title.ifBlank { action.objectiveId },
+                      isSwarm = isSwarm,
                       style = MaterialTheme.typography.labelMedium,
                       color = palette.primaryText,
                       maxLines = 1,

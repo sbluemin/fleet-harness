@@ -219,12 +219,18 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
 internal fun objectiveChange(data: JSONObject): ConversationEvent.Objective? {
   val owner = (data.opt("commodoreId") as? String)?.takeIf { it.isNotBlank() } ?: return null
   val id = (data.opt("objectiveId") as? String)?.takeIf { it.isNotBlank() } ?: return null
+  val op = data.opt("op") as? String
   val row = data.optJSONObject("objective")
-  val visible = data.opt("op") == "upsert" && row != null &&
+  val visible = op == "upsert" && row != null &&
     row.opt("id") == id && row.opt("commodoreId") == owner && row.isNull("removed") &&
     (row.isNull("archived") || row.opt("archived") == false) &&
     (row.isNull("recorded") || row.opt("recorded") == true)
-  return ConversationEvent.Objective(owner, id, hidden = !visible)
+  val executionMode = if (op == "remove") {
+    null
+  } else {
+    (row?.opt("executionMode") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+  }
+  return ConversationEvent.Objective(owner, id, hidden = !visible, executionMode = executionMode)
 }
 
 private fun ConsoleJSONResponse.checkedBody(): String {

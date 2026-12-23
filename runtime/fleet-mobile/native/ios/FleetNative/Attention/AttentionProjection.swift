@@ -74,7 +74,13 @@ final class AttentionProjection {
       let wait: AttentionObjective.Wait? = board.waitingParticipant.map {
         $0 == board.id ? .commander : .participant($0)
       }
-      return AttentionObjective(id: board.id, ownerId: board.commodoreId, title: board.title, wait: wait)
+      return AttentionObjective(
+        id: board.id,
+        ownerId: board.commodoreId,
+        title: board.title,
+        wait: wait,
+        executionMode: board.executionMode
+      )
     }
     let reviews = routes.compactMap { boardIndex[$0.id] }.filter { $0.needsReview || $0.hasPersonHold }
       .sorted { $0.precedesInReview($1, today: today) }
@@ -82,7 +88,9 @@ final class AttentionProjection {
       let review = board.review ?? ObjectiveReview(kind: .review, reason: nil)
       return AttentionFeedEntry(entryId: "objectives", itemId: board.id, title: board.title,
         detail: review.summary(ko: !english),
-        destination: .information(ownerId: board.commodoreId, objectiveId: board.id), kind: review.title(ko: !english))
+        destination: .information(ownerId: board.commodoreId, objectiveId: board.id),
+        kind: review.title(ko: !english),
+        objectiveId: board.id, objectiveExecutionMode: board.executionMode)
     }
     let askEntries = asks.map { selection in
       let r = selection.request
@@ -140,10 +148,15 @@ final class AttentionProjection {
     switch r.payload {
     case let .computer(id, _, _, _):
       result.objectiveTitle = titleFor(r)
+      result.objectiveId = id
+      result.objectiveExecutionMode = boards[id]?.executionMode
       result.requesterNames = boards[id]?.memberRoles ?? [:]
       result.requesterNames[id] = english ? "Commander" : "지휘관"
     case let .description(proposer, _, _, _): result.proposerName = names[proposer]
-    case .ask: result.objectiveTitle = titleFor(r)
+    case .ask:
+      result.objectiveTitle = titleFor(r)
+      result.objectiveId = r.questionObjectiveId
+      result.objectiveExecutionMode = r.questionObjectiveId.flatMap { boards[$0]?.executionMode }
     }
     return result
   }

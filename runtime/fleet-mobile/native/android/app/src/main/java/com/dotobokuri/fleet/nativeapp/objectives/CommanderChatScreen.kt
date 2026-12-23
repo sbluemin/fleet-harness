@@ -408,12 +408,14 @@ internal fun CommanderChatScreen(
           state = objective.commanderAvatarState(),
           role = MongleSpec.ROLE_COMMANDER,
         )
-        Text(
-          text = objective.title,
+        SwarmTitleText(
+          title = objective.title,
+          isSwarm = objective.isSwarm,
           style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
           color = palette.primaryText,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
+          korean = korean,
           modifier = Modifier.weight(1f),
         )
         if (uiState.activeWorkingCount > 0 && !readOnly) {
@@ -1109,12 +1111,15 @@ private fun CommanderChatTimelineRow(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               if (caption != null) {
-                Text(
-                  text = caption,
+                val originIsSwarm = rememberObjectiveIsSwarm(item.originObjectiveId)
+                SwarmTitleText(
+                  title = caption,
+                  isSwarm = originIsSwarm && !item.byLabel.isNullOrBlank(),
                   style = MaterialTheme.typography.labelSmall,
                   color = palette.mutedText,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
+                  korean = korean,
                   modifier = Modifier.weight(1f, fill = false),
                 )
               }

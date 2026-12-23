@@ -401,6 +401,7 @@ internal class ArchiveSearchSessionProvider internal constructor(
               isCommodoreRow = false,
               isDone = false,
               avatarObjectiveId = obj.id,
+              executionMode = obj.executionMode,
             ),
           )
         } else {
@@ -412,6 +413,7 @@ internal class ArchiveSearchSessionProvider internal constructor(
             updatedAt = record?.updatedAt ?: obj.boardUpdatedAt ?: obj.createdAt,
             face = face,
             avatarObjectiveId = obj.id,
+            executionMode = obj.executionMode ?: record?.executionMode,
           )
         }
       }

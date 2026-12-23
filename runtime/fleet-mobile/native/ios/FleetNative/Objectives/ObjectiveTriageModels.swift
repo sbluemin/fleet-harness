@@ -34,7 +34,29 @@ struct ObjectiveOpenAsk: Equatable, Sendable, Identifiable {
   let at: Double
   let reason: String
   let objectiveId: String?
+  let objectiveTitle: String?
+  let objectiveExecutionMode: String?
   let questions: [ObjectiveOpenAskQuestion]
+
+  init(
+    id: String,
+    commodoreId: String,
+    at: Double,
+    reason: String,
+    objectiveId: String?,
+    objectiveTitle: String? = nil,
+    objectiveExecutionMode: String? = nil,
+    questions: [ObjectiveOpenAskQuestion]
+  ) {
+    self.id = id
+    self.commodoreId = commodoreId
+    self.at = at
+    self.reason = reason
+    self.objectiveId = objectiveId
+    self.objectiveTitle = objectiveTitle
+    self.objectiveExecutionMode = objectiveExecutionMode
+    self.questions = questions
+  }
 
   var stepKey: String {
     ObjectiveTriageStep.askKey(commodoreId: commodoreId, askId: id)
@@ -77,8 +99,16 @@ enum ObjectiveAsksTransport {
       }
       let asks: [Ask]?
     }
+    struct AsksMeta: Decodable {
+      struct ObjectiveSummary: Decodable {
+        let title: String?
+        let executionMode: String?
+      }
+      let objectives: [String: ObjectiveSummary?]?
+    }
     let commodoreId: String
     let state: State
+    let asks: AsksMeta?
   }
 
   static func makeFetcher(session: ConsoleSessionHandle) -> ObjectiveAsksFetcher {
@@ -110,6 +140,7 @@ enum ObjectiveAsksTransport {
           envelope.commodoreId == expectedCommodoreId else {
       return nil
     }
+    let metaObjectives = envelope.asks?.objectives ?? [:]
     return (envelope.state.asks ?? []).compactMap { ask in
       guard ask.settled == nil,
             !ask.id.isEmpty,
@@ -117,12 +148,15 @@ enum ObjectiveAsksTransport {
             !questions.isEmpty else {
         return nil
       }
+      let summary = ask.objectiveId.flatMap { metaObjectives[$0] ?? nil }
       return ObjectiveOpenAsk(
         id: ask.id,
         commodoreId: expectedCommodoreId,
         at: ask.at ?? 0,
         reason: ask.reason ?? "",
         objectiveId: ask.objectiveId,
+        objectiveTitle: summary?.title,
+        objectiveExecutionMode: summary?.executionMode,
         questions: questions
       )
     }
@@ -143,6 +177,7 @@ struct ObjectiveTriageAskEntry: Equatable, Sendable, Identifiable {
   let ask: ObjectiveOpenAsk
   let commodoreName: String
   let objectiveTitle: String?
+  var objectiveExecutionMode: String? = nil
 
   var id: String { ask.stepKey }
 }
@@ -198,6 +233,7 @@ enum ObjectiveTriageQueue {
     filter: ObjectiveBoardFilter,
     commodoreName: (String) -> String,
     objectiveTitle: (String, String) -> String?,
+    objectiveExecutionMode: ((String, String) -> String?)? = nil,
     ignoreCommodoreFilter: Bool = false
   ) -> [ObjectiveTriageAskEntry] {
     guard !asks.isEmpty else { return [] }
@@ -215,7 +251,8 @@ enum ObjectiveTriageQueue {
       }
       guard seen.insert(ask.stepKey).inserted else { continue }
       let ownerName = commodoreName(ask.commodoreId)
-      let linkedTitle = ask.objectiveId.flatMap { objectiveTitle(ask.commodoreId, $0) }
+      let linkedTitle = ask.objectiveId.flatMap { objectiveTitle(ask.commodoreId, $0) } ?? ask.objectiveTitle
+      let linkedMode = ask.objectiveId.flatMap { objectiveExecutionMode?(ask.commodoreId, $0) } ?? ask.objectiveExecutionMode
       if !query.isEmpty {
         let matches =
           ask.oneLineSummary.lowercased().contains(query) ||
@@ -225,7 +262,12 @@ enum ObjectiveTriageQueue {
           ask.questions.contains { $0.text.lowercased().contains(query) }
         if !matches { continue }
       }
-      entries.append(ObjectiveTriageAskEntry(ask: ask, commodoreName: ownerName, objectiveTitle: linkedTitle))
+      entries.append(ObjectiveTriageAskEntry(
+        ask: ask,
+        commodoreName: ownerName,
+        objectiveTitle: linkedTitle,
+        objectiveExecutionMode: linkedMode
+      ))
     }
 
     return entries.sorted { lhs, rhs in
@@ -261,8 +303,14 @@ enum ObjectiveTriageQueue {
     let titleByKey = Dictionary(
       uniqueKeysWithValues: allObjectives.map { ($0.targetKey, $0.title) }
     )
+    let modeByKey = Dictionary(
+      uniqueKeysWithValues: allObjectives.map { ($0.targetKey, $0.executionMode) }
+    )
     let lookupTitle: (String, String) -> String? = { cid, oid in
       titleByKey[ObjectiveTargetKey(commodoreId: cid, objectiveId: oid)]
+    }
+    let lookupMode: (String, String) -> String? = { cid, oid in
+      modeByKey[ObjectiveTargetKey(commodoreId: cid, objectiveId: oid)] ?? nil
     }
 
     let unfilteredObjectives = selectTriageObjectives(allObjectives, today: today)
@@ -270,7 +318,8 @@ enum ObjectiveTriageQueue {
       allAsks,
       filter: ObjectiveBoardFilter(),
       commodoreName: commodoreName,
-      objectiveTitle: lookupTitle
+      objectiveTitle: lookupTitle,
+      objectiveExecutionMode: lookupMode
     )
     let unfilteredTotal = unfilteredObjectives.count + unfilteredAsks.count
 
@@ -288,6 +337,7 @@ enum ObjectiveTriageQueue {
       filter: filter,
       commodoreName: commodoreName,
       objectiveTitle: lookupTitle,
+      objectiveExecutionMode: lookupMode,
       ignoreCommodoreFilter: true
     )
 

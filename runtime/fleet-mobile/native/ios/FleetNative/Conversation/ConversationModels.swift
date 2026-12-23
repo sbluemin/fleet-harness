@@ -15,7 +15,7 @@ enum ConversationEvent: Sendable {
   case data(ConversationWireEvent)
   case taskForce(TaskForceEvent)
   case agentChanged(String)
-  case objective(commodoreId: String, objectiveId: String, hidden: Bool)
+  case objective(commodoreId: String, objectiveId: String, hidden: Bool, executionMode: String? = nil)
   case attention(ConversationAttentionEvent)
 }
 

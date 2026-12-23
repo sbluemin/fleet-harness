@@ -34,27 +34,30 @@ enum ObjectiveViewerTarget: Identifiable, Equatable {
 struct ObjectiveSharedFolderSectionView: View {
   let state: SharedFolderLoadState
   let strings: ObjectiveStrings
+  var showHeader: Bool = true
   let onRetry: () -> Void
   let onOpenEntry: (SharedFolderEntry) -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        Text(strings.sharedFolderTitle)
-          .fleetFont(.caption1, weight: .semibold)
-          .foregroundStyle(FleetPalette.secondary)
-        Spacer()
-        if case .loaded(let list) = state {
-          Text("\(list.entries.count)")
-            .fleetFont(.caption1)
-            .monospacedDigit()
+      if showHeader {
+        HStack {
+          Text(strings.sharedFolderTitle)
+            .fleetFont(.caption1, weight: .semibold)
             .foregroundStyle(FleetPalette.secondary)
+          Spacer()
+          if case .loaded(let list) = state {
+            Text("\(list.entries.count)")
+              .fleetFont(.caption1)
+              .monospacedDigit()
+              .foregroundStyle(FleetPalette.secondary)
+          }
         }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
       }
-      .padding(.horizontal, 16)
-      .padding(.bottom, 6)
-      .accessibilityElement(children: .combine)
-      .accessibilityAddTraits(.isHeader)
 
       switch state {
       case .loading:
@@ -88,17 +91,26 @@ struct ObjectiveSharedFolderSectionView: View {
 
       case .loaded(let list):
         if list.entries.isEmpty {
-          HStack(spacing: 10) {
-            Image(systemName: "folder")
-              .foregroundStyle(FleetPalette.secondary)
-              .accessibilityHidden(true)
-            Text(strings.sharedFolderEmpty)
+          if showHeader {
+            HStack(spacing: 10) {
+              Image(systemName: "folder")
+                .foregroundStyle(FleetPalette.secondary)
+                .accessibilityHidden(true)
+              Text(strings.sharedFolderEmpty)
+                .fleetFont(.footnote)
+                .foregroundStyle(FleetPalette.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .accessibilityIdentifier("objectiveSharedFolderEmpty")
+          } else {
+            Text(strings.noneLabel)
               .fleetFont(.footnote)
               .foregroundStyle(FleetPalette.secondary)
+              .padding(.horizontal, 16)
+              .padding(.vertical, 8)
+              .accessibilityIdentifier("objectiveSharedFolderEmpty")
           }
-          .padding(.horizontal, 16)
-          .padding(.vertical, 10)
-          .accessibilityIdentifier("objectiveSharedFolderEmpty")
         } else {
           if list.truncated {
             Text(strings.sharedFolderTruncated)
@@ -171,7 +183,7 @@ struct ObjectiveSharedFolderSectionView: View {
         }
       }
     }
-    .padding(.top, 12)
+    .padding(.top, showHeader ? 12 : 4)
     .padding(.bottom, 4)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("objectiveSharedFolderSection")

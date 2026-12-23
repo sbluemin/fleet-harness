@@ -18,7 +18,7 @@ extension EnvironmentValues {
 
 extension MobileHomeActiveObjective {
   var remoteControlBoard: RemoteControlNames.Board {
-    .init(id: id, commodoreId: commodoreId, title: title, roles: memberRoles)
+    .init(id: id, commodoreId: commodoreId, title: title, roles: memberRoles, executionMode: executionMode)
   }
 }
 
@@ -66,6 +66,8 @@ struct ComputerUseStopButton: View {
 /// One line that names who uses the computer, with an optional trailing action slot and failure notice.
 struct ComputerUseStrip<Action: View>: View {
   let name: String?
+  var objectiveMode: String? = nil
+  var objectiveReferenceId: String? = nil
   var errorMessage: String? = nil
   @ViewBuilder let action: () -> Action
 
@@ -76,12 +78,27 @@ struct ComputerUseStrip<Action: View>: View {
           .font(.caption.weight(.semibold))
           .foregroundStyle(FleetPalette.warn)
           .accessibilityHidden(true)
-        Text(RemoteControlStrings().usingComputer(name))
-          .font(.footnote.weight(.semibold))
-          .foregroundStyle(FleetPalette.text)
-          .lineLimit(2)
-          .truncationMode(.middle)
-          .frame(maxWidth: .infinity, alignment: .leading)
+        if let name, !name.isEmpty {
+          SwarmTitleView(
+            name,
+            mode: objectiveMode,
+            referenceId: objectiveReferenceId,
+            textStyle: .footnote,
+            suffix: " · \(RemoteControlStrings().usingComputer)"
+          )
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(FleetPalette.text)
+            .lineLimit(2)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          Text(RemoteControlStrings().usingComputer)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(FleetPalette.text)
+            .lineLimit(2)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
         action()
       }
       if let errorMessage, !errorMessage.isEmpty {
@@ -102,7 +119,14 @@ struct ComputerUseStrip<Action: View>: View {
 }
 
 extension ComputerUseStrip where Action == EmptyView {
-  init(name: String?) { self.init(name: name, errorMessage: nil) { EmptyView() } }
+  init(name: String?, objectiveMode: String? = nil, objectiveReferenceId: String? = nil) {
+    self.init(
+      name: name,
+      objectiveMode: objectiveMode,
+      objectiveReferenceId: objectiveReferenceId,
+      errorMessage: nil
+    ) { EmptyView() }
+  }
 }
 
 /// Renders one or more active computer-use operators with individual 1-tap stop buttons on full connections.
@@ -110,12 +134,17 @@ private struct ComputerUseOperatorStrip: View {
   let displayName: String?
   let store: RemoteControlStore?
   let operators: [RemoteControlNames.NamedOperator]
+  var names: RemoteControlNames? = nil
+  var fallbackObjectiveId: String? = nil
 
   var body: some View {
     let strings = RemoteControlStrings()
     if let store, store.canControl, operators.count == 1, let single = operators.first {
+      let objId = single.entry.objectiveId ?? fallbackObjectiveId
       ComputerUseStrip(
         name: single.name ?? displayName,
+        objectiveMode: names?.executionMode(for: objId),
+        objectiveReferenceId: objId,
         errorMessage: store.hasStopFailure(for: single.id) ? strings.stopFailed : nil
       ) {
         ComputerUseStopButton(store: store, target: single, multiple: false)
@@ -157,7 +186,11 @@ private struct ComputerUseOperatorStrip: View {
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("computerUseStrip")
     } else {
-      ComputerUseStrip(name: displayName)
+      ComputerUseStrip(
+        name: displayName,
+        objectiveMode: names?.executionMode(for: fallbackObjectiveId),
+        objectiveReferenceId: fallbackObjectiveId
+      )
     }
   }
 }
@@ -170,11 +203,22 @@ struct ComputerUseStatus: View {
   var body: some View {
     if let users {
       let displayName = users.isEmpty ? nil : users.joined(separator: ", ")
+      let objId = context.flatMap { $0.names.objectiveId(for: $0.store.computerUse) }
       if let context, context.isFullAccess, context.store.canControl {
         let operators = context.names.operators(of: context.store.computerUse)
-        ComputerUseOperatorStrip(displayName: displayName, store: context.store, operators: operators)
+        ComputerUseOperatorStrip(
+          displayName: displayName,
+          store: context.store,
+          operators: operators,
+          names: context.names,
+          fallbackObjectiveId: objId
+        )
       } else {
-        ComputerUseStrip(name: displayName)
+        ComputerUseStrip(
+          name: displayName,
+          objectiveMode: context?.names.executionMode(for: objId),
+          objectiveReferenceId: objId
+        )
       }
     }
   }
@@ -430,7 +474,13 @@ struct RemoteControlDock: View {
           if let users, !users.isEmpty { return users.joined(separator: ", ") }
           return commodoreName
         }()
-        ComputerUseOperatorStrip(displayName: stripName, store: store, operators: matchingOperators)
+        ComputerUseOperatorStrip(
+          displayName: stripName,
+          store: store,
+          operators: matchingOperators,
+          names: resolver,
+          fallbackObjectiveId: resolver.objectiveId(for: store.computerUse, commodoreId: commodoreId)
+        )
       }
     }
     .padding(.horizontal, 16)
@@ -461,6 +511,7 @@ struct RemoteControlDock: View {
         store: store,
         target: target,
         name: name(target),
+        objectiveMode: resolver.executionMode(for: target.objectiveId),
         stopOperator: stopOperator(for: target),
         isVisible: isCardVisible,
         onEnlarge: { enlargedScreenShare = target }
@@ -483,7 +534,13 @@ struct RemoteControlDock: View {
         if let users, !users.isEmpty { return users.joined(separator: ", ") }
         return commodoreName
       }()
-      ComputerUseOperatorStrip(displayName: stripName, store: store, operators: stripOperators)
+      ComputerUseOperatorStrip(
+        displayName: stripName,
+        store: store,
+        operators: stripOperators,
+        names: resolver,
+        fallbackObjectiveId: resolver.objectiveId(for: store.computerUse, commodoreId: commodoreId)
+      )
         .frame(height: height)
     }
   }
@@ -495,6 +552,7 @@ private struct ScreenShareCard: View {
   let store: RemoteControlStore
   let target: ScreenShareTarget
   let name: String?
+  var objectiveMode: String? = nil
   let stopOperator: RemoteControlNames.NamedOperator?
   let isVisible: Bool
   let onEnlarge: () -> Void
@@ -541,11 +599,25 @@ private struct ScreenShareCard: View {
       .accessibilityLabel(RemoteControlStrings().previewLabel)
 
       VStack(alignment: .leading, spacing: 3) {
-        Text(RemoteControlStrings().usingComputer(name))
-          .font(.footnote.weight(.semibold))
-          .foregroundStyle(FleetPalette.text)
-          .lineLimit(2)
-          .truncationMode(.middle) // A long name must not hide that the computer is in use.
+        if let name, !name.isEmpty {
+          SwarmTitleView(
+            name,
+            mode: objectiveMode,
+            referenceId: target.objectiveId,
+            textStyle: .footnote,
+            suffix: " · \(RemoteControlStrings().usingComputer)"
+          )
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(FleetPalette.text)
+            .lineLimit(2)
+            .truncationMode(.middle)
+        } else {
+          Text(RemoteControlStrings().usingComputer)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(FleetPalette.text)
+            .lineLimit(2)
+            .truncationMode(.middle)
+        }
         if let stopOperator, store.hasStopFailure(for: stopOperator.id) {
           Text(RemoteControlStrings().stopFailed)
             .font(.caption.weight(.medium))

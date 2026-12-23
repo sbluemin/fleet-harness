@@ -1027,9 +1027,10 @@ private struct ConversationRowView: View {
               }
               ConversationQuoteList(quotes: quotes, strings: strings, ink: accent.ink)
               if !leadTitle.isEmpty {
+                let leadRefId = lead?.openableObjectiveId ?? lead?.targetId
                 if let open = onOpenObjective, let objId = lead?.openableObjectiveId {
                   Button { open(objId) } label: {
-                    Text(verbatim: "@\(leadTitle)")
+                    SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .caption1, prefix: "@")
                       .fleetFont(.caption1, weight: .semibold)
                       .underline()
                       .foregroundStyle(accent.ink)
@@ -1038,7 +1039,7 @@ private struct ConversationRowView: View {
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("conversationObjectiveRef:\(objId)")
                 } else {
-                  Text(verbatim: "@\(leadTitle)")
+                  SwarmTitleView(leadTitle, referenceId: leadRefId, textStyle: .caption1, prefix: "@")
                     .fleetFont(.caption1, weight: .semibold)
                     .foregroundStyle(accent.ink)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -1101,7 +1102,12 @@ private struct ConversationRowView: View {
             if !objectives.isEmpty {
               VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(objectives.enumerated()), id: \.offset) { _, obj in
-                  let rowContent = Text(reportLine(obj))
+                  let rowContent = SwarmAttributedTitleView(
+                    reportLine(obj),
+                    plainTitle: obj.title,
+                    referenceId: obj.openableObjectiveId ?? (obj.id.isEmpty ? nil : obj.id),
+                    textStyle: .caption1
+                  )
                     .fleetFont(.caption1, weight: .semibold)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)

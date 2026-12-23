@@ -190,6 +190,12 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
   val resolvedObjective = if (target == OpenUiTarget.Objective && targetId.isNotEmpty()) {
     runCatching { block.ports.resolveObjective(targetId) }.getOrNull()
   } else null
+  val objectiveIsSwarm = if (target == OpenUiTarget.Objective && targetId.isNotEmpty()) {
+    com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+      objectiveId = targetId,
+      explicitMode = resolvedObjective?.executionMode,
+    )
+  } else false
   val cleanedTitle = title?.let { OpenUiText.withoutUuid(it) }?.takeIf { it.isNotBlank() && it != "…" }
   val shownTitle = cleanedTitle
     ?: resolvedCommodore?.title?.takeIf { it.isNotBlank() }
@@ -217,7 +223,13 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
       EntityAvatar("⊘")
       Column(Modifier.weight(1f)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-          BodyText(shownTitle, weight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+            title = OpenUiText.withoutUuid(shownTitle),
+            isSwarm = objectiveIsSwarm,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
           TagText(labels.unavailable)
         }
         shownSubtitle?.let { MutedText(it) }
@@ -253,7 +265,13 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
     }
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        BodyText(shownTitle, weight = FontWeight.Medium)
+        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+          title = OpenUiText.withoutUuid(shownTitle),
+          isSwarm = objectiveIsSwarm,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Medium,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
         shownBadge?.let { b ->
           val color = if (shownTone == null) MaterialTheme.colorScheme.onSurfaceVariant else toneColor(shownTone)
           Text(

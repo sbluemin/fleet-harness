@@ -437,7 +437,7 @@ struct ObjectiveRetroRefsSectionView: View {
             onOpenSource(sourceTarget)
           } label: {
             HStack(spacing: 4) {
-              Text(source.title)
+              SwarmTitleView(source.title, mode: source.executionMode, textStyle: .caption1)
                 .fleetFont(.caption1, weight: .semibold)
                 .foregroundStyle(FleetPalette.aurora)
                 .multilineTextAlignment(.leading)

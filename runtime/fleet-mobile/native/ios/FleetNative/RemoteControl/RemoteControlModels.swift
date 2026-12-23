@@ -209,6 +209,15 @@ struct RemoteControlNames {
     let commodoreId: String
     let title: String
     let roles: [String: String]
+    var executionMode: String? = nil
+
+    init(id: String, commodoreId: String, title: String, roles: [String: String], executionMode: String? = nil) {
+      self.id = id
+      self.commodoreId = commodoreId
+      self.title = title
+      self.roles = roles
+      self.executionMode = executionMode
+    }
   }
 
   struct NamedOperator: Equatable, Identifiable {
@@ -231,6 +240,17 @@ struct RemoteControlNames {
   }
 
   func commodore(_ id: String?) -> String? { id.flatMap { commodores[$0] } }
+
+  func executionMode(for objectiveId: String?) -> String? {
+    objectiveId.flatMap { boards[$0]?.executionMode }
+  }
+
+  /// Resolves the objective ID associated with an active computer-use state when a single objective is active.
+  func objectiveId(for use: ComputerUse, commodoreId: String? = nil) -> String? {
+    let ops = operators(of: use, commodoreId: commodoreId)
+    if let id = ops.first?.entry.objectiveId, !id.isEmpty { return id }
+    return use.objectiveIds.first { commodoreId == nil || boards[$0]?.commodoreId == commodoreId }
+  }
 
   /// The member who operates, else the objective, else the Commodore that owns it.
   func user(actor: String?, objectiveId: String?, commodoreId: String?) -> String? {

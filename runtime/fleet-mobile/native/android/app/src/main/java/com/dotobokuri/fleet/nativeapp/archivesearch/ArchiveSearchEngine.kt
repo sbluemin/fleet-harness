@@ -183,6 +183,7 @@ object ArchiveSearchEngine {
           commodoreId = conv.commodoreId,
           objectiveId = conv.objectiveId,
           avatarObjectiveId = conv.avatarObjectiveId,
+          executionMode = conv.executionMode,
         ),
       )
     }

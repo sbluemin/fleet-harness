@@ -15,6 +15,7 @@ struct CommodoreMapView: View {
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.commodoreDetailAvatarBook) private var avatarBook
+  @Environment(\.objectiveReferenceModes) private var referenceModes
 
   @State private var cache = CommodoreMapCache()
   @State private var picks: Set<CommodoreMapChip> = []
@@ -25,6 +26,8 @@ struct CommodoreMapView: View {
   @State private var selectedId: String?
   @State private var command = CommodoreMapStageCommand()
   @State private var legendOpen = false
+  @State private var swarmObjectiveIds: Set<String> = []
+  @State private var modeSubscriptions: [String: SwarmSubscriptionHolder] = [:]
   @FocusState private var searchFocused: Bool
 
   init(
@@ -88,7 +91,17 @@ struct CommodoreMapView: View {
     }
     .background(Color(.systemGroupedBackground).ignoresSafeArea())
     .environment(\.commodoreMapCoreColor, Color(cgColor: derived.layout.palette.core.cg()))
-    .onAppear { memory.start() }
+    .onAppear {
+      memory.start()
+      syncMapObjectiveModes(derived.fullGraph)
+    }
+    .onChange(of: derived.fullGraph.nodes.compactMap(\.objectiveId)) { _, _ in
+      syncMapObjectiveModes(derived.fullGraph)
+    }
+    .onDisappear {
+      for holder in modeSubscriptions.values { holder.cancel() }
+      modeSubscriptions.removeAll()
+    }
     .onChange(of: query) { _, _ in
       searchDetailOpen = false
       selectedId = nil
@@ -136,6 +149,32 @@ struct CommodoreMapView: View {
     }
   }
 
+  private func syncMapObjectiveModes(_ graph: CommodoreMapGraph) {
+    let ids = Set(graph.nodes.compactMap { $0.kind == .objective ? $0.objectiveId : nil })
+    for (id, holder) in modeSubscriptions where !ids.contains(id) {
+      holder.cancel()
+      modeSubscriptions.removeValue(forKey: id)
+      swarmObjectiveIds.remove(id)
+    }
+    guard let store = referenceModes else { return }
+    for id in ids where modeSubscriptions[id] == nil {
+      if ObjectiveExecutionMode.isSwarm(store.knownMode(for: id)) {
+        swarmObjectiveIds.insert(id)
+      }
+      let holder = SwarmSubscriptionHolder()
+      holder.replace(
+        store.subscribe(id) { nextMode in
+          if ObjectiveExecutionMode.isSwarm(nextMode) {
+            swarmObjectiveIds.insert(id)
+          } else {
+            swarmObjectiveIds.remove(id)
+          }
+        }
+      )
+      modeSubscriptions[id] = holder
+    }
+  }
+
   // MARK: Stage
 
   @ViewBuilder
@@ -159,6 +198,7 @@ struct CommodoreMapView: View {
           layout: derived.layout,
           visible: derived.visible,
           selection: canvasSelection(derived),
+          swarmObjectiveIds: swarmObjectiveIds,
           command: command,
           topInset: 58,
           strings: strings,

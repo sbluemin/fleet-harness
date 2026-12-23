@@ -35,6 +35,7 @@ internal sealed interface RetroSource {
     val archived: Boolean,
     val pairs: List<ObjectiveRetroPair>,
     val missing: Int,
+    val executionMode: String? = null,
   ) : RetroSource
 }
 
@@ -69,7 +70,14 @@ internal fun resolveRetroSource(
     val point = (entry.opt("point") as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
     ObjectiveRetroPair(point, (entry.opt("ifOnly") as? String).orEmpty())
   }
-  return RetroSource.Found(source.optString("title", id), source.optBoolean("archived"), pairs, refs.size - pairs.size)
+  val executionMode = (source.opt("executionMode") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+  return RetroSource.Found(
+    title = source.optString("title", id),
+    archived = source.optBoolean("archived"),
+    pairs = pairs,
+    missing = refs.size - pairs.size,
+    executionMode = executionMode,
+  )
 }
 
 @Composable
@@ -99,6 +107,10 @@ internal fun AppliedRetroSource(
         !session.isValid -> RetroSource.Missing
         response.status == 200 -> withContext(Dispatchers.Default) {
           resolveRetroSource(target, refs, JSONObject(response.body.decodeToString()).getJSONObject("objective"))
+        }.also { resolved ->
+          if (resolved is RetroSource.Found) {
+            session.objectiveReferenceModes.update(sourceId, resolved.executionMode)
+          }
         }
         response.status in 400..499 && response.status !in setOf(401, 408, 429) -> RetroSource.Missing
         else -> RetroSource.Failed
@@ -117,9 +129,13 @@ internal fun AppliedRetroSource(
       if (ko) "지난 회고를 불러오지 못했습니다." else "Couldn’t load the retrospective.", strings.retry,
     ) { retry++ }
     is RetroSource.Found -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Text(
-        result.title, Modifier.fillMaxWidth().clickable { onOpen(sourceId) }.padding(vertical = 8.dp),
-        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+      SwarmTitleText(
+        title = result.title,
+        isSwarm = isSwarmExecutionMode(result.executionMode),
+        modifier = Modifier.fillMaxWidth().clickable { onOpen(sourceId) }.padding(vertical = 8.dp),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        korean = ko,
       )
       if (result.archived) Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant) {
         Text(if (ko) "보관됨" else "Archived", Modifier.padding(6.dp), style = MaterialTheme.typography.labelSmall)

@@ -71,7 +71,7 @@ internal fun FollowupOriginBanner(origin: ObjectiveFollowupOrigin, strings: Obje
       if (origin.title == null) {
         Text(if (ko) "원본 목표가 삭제되었습니다." else "The original objective was deleted.")
       } else {
-        RelatedLink(origin.title) { open(origin.objectiveId) }
+        RelatedLink(origin.title, objectiveId = origin.objectiveId, korean = ko) { open(origin.objectiveId) }
       }
       origin.userImpact?.let { FollowupImpact(it, ko) }
     }
@@ -79,9 +79,22 @@ internal fun FollowupOriginBanner(origin: ObjectiveFollowupOrigin, strings: Obje
 }
 
 @Composable
-private fun RelatedLink(title: String, open: () -> Unit) {
+private fun RelatedLink(
+  title: String,
+  objectiveId: String? = null,
+  korean: Boolean = isSwarmLocaleKorean(),
+  open: () -> Unit,
+) {
+  val isSwarm = rememberObjectiveIsSwarm(objectiveId)
   Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-    Text(title, Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+    SwarmTitleText(
+      title = title,
+      isSwarm = isSwarm,
+      modifier = Modifier.weight(1f),
+      color = MaterialTheme.colorScheme.primary,
+      fontWeight = FontWeight.Medium,
+      korean = korean,
+    )
     Icon(Icons.Outlined.ChevronRight, contentDescription = null)
   }
 }
@@ -100,12 +113,13 @@ internal fun FollowupChoice(
   onToggle: (() -> Unit)?,
   onDiscard: (() -> Unit)? = null,
   onOpen: (() -> Unit)? = null,
+  createdObjectiveId: String? = null,
 ) {
   var expanded by rememberSaveable(candidate.id, candidate.rev) { mutableStateOf(false) }
   val hasDetails = candidate.brief != null || candidate.evidence.isNotEmpty()
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
     if (onOpen != null) {
-      RelatedLink(candidate.title, onOpen)
+      RelatedLink(candidate.title, objectiveId = createdObjectiveId, korean = strings.isKorean, open = onOpen)
     } else Row(
       Modifier.fillMaxWidth().then(
         if (onToggle != null) Modifier.heightIn(min = 48.dp)
@@ -208,9 +222,10 @@ internal fun DetailFollowupsSection(
             FollowupChoice(
               snapshot, strings, checked = false, enabled = false, onToggle = null,
               onOpen = createdId?.let { { onOpen(it) } },
+              createdObjectiveId = createdId,
             )
           } else if (createdId != null) {
-            RelatedLink(item.title) { onOpen(createdId) }
+            RelatedLink(item.title, objectiveId = createdId, korean = strings.isKorean) { onOpen(createdId) }
           } else {
             Text(item.title, style = MaterialTheme.typography.titleSmall)
           }

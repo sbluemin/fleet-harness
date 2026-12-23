@@ -20,7 +20,12 @@ sealed interface ConversationEvent {
   data object Opened : ConversationEvent
   data class Data(val json: String) : ConversationEvent
   data class AgentChanged(val sessionId: String) : ConversationEvent
-  data class Objective(val commodoreId: String, val objectiveId: String, val hidden: Boolean) : ConversationEvent
+  data class Objective(
+    val commodoreId: String,
+    val objectiveId: String,
+    val hidden: Boolean,
+    val executionMode: String? = null,
+  ) : ConversationEvent
   data class ApprovalState(val json: String) : ConversationEvent
   data class ObjectiveUseState(val json: String) : ConversationEvent
   data class ApprovalNotice(val json: String) : ConversationEvent

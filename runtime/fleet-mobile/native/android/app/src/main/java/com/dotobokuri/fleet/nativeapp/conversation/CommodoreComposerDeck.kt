@@ -54,6 +54,7 @@ internal fun buildCommodoreReferenceCandidates(
         ownerCommodoreId = currentCommodoreId,
         subtitle = obj.progressLabel,
         indented = true,
+        executionMode = obj.executionMode,
       ),
     )
   }
@@ -80,6 +81,7 @@ internal fun buildCommodoreReferenceCandidates(
           ownerCommodoreId = peer.id,
           subtitle = obj.progressLabel,
           indented = true,
+          executionMode = obj.executionMode,
         ),
       )
     }
@@ -309,6 +311,7 @@ internal fun buildCommodoreAtDeckSections(
         ownerCommodoreId = owner.id,
         subtitle = obj.progressLabel,
         indented = true,
+        executionMode = obj.executionMode,
       )
       val objTaken = objCandidate.key in takenKeys
       entityItems.add(
@@ -320,6 +323,7 @@ internal fun buildCommodoreAtDeckSections(
           indented = true,
           disabled = objTaken || totalFull || entityFull,
           checked = objTaken,
+          executionMode = obj.executionMode,
           icon = {
             MongleObjectiveAvatarView(
               objectiveId = obj.id,

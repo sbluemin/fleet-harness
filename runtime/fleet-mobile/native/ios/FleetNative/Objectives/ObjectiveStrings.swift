@@ -276,6 +276,8 @@ struct ObjectiveStrings: Sendable {
   var decisionsTitle: String { isKorean ? "결정 기록" : "Decisions" }
   var resultsTitle: String { isKorean ? "결과물" : "Results" }
   var sharedFolderTitle: String { isKorean ? "공유 폴더" : "Shared folder" }
+  var stoppedStatusLabel: String { isKorean ? "중지됨" : "Stopped" }
+  var noneLabel: String { isKorean ? "없음" : "None" }
   var retrospectiveTitle: String { isKorean ? "인계 회고" : "Retrospective" }
   var wentWellTitle: String { isKorean ? "잘한 점" : "Went well" }
   var fellShortTitle: String { isKorean ? "아쉬운 점" : "Fell short" }

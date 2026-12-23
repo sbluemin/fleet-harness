@@ -1647,7 +1647,12 @@ private struct ObjectiveRowView: View {
     HStack(alignment: .top, spacing: 6) {
       Button(action: onTap) {
         VStack(alignment: .leading, spacing: 6) {
-          Text(ObjectiveHighlightedText.make(objective.title, query: searchQuery))
+          SwarmAttributedTitleView(
+            ObjectiveHighlightedText.make(objective.title, query: searchQuery),
+            plainTitle: objective.title,
+            mode: objective.executionMode,
+            textStyle: .body
+          )
             .fleetFont(.body, weight: .semibold)
             .foregroundStyle(FleetPalette.text)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
@@ -1687,8 +1692,17 @@ private struct ObjectiveRowView: View {
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
           }
 
-          if objective.hasDueDate || objective.shouldShowRetroRefsBadge || objective.isArchived {
+          if objective.isStopped || objective.hasDueDate || objective.shouldShowRetroRefsBadge || objective.isArchived {
             HStack(spacing: 6) {
+              if objective.isStopped {
+                Text(strings.stoppedStatusLabel)
+                  .fleetFont(.caption2, weight: .semibold)
+                  .foregroundStyle(FleetPalette.secondary)
+                  .padding(.horizontal, 7)
+                  .padding(.vertical, 2)
+                  .background(MobileHomePalette.subtleFill, in: Capsule())
+              }
+
               if objective.hasDueDate, let due = objective.trimmedDueDate {
                 let short = ObjectiveDueDate.shortLabel(due)
                 Text(overdue ? strings.dueOverdueBadge(short) : strings.dueShortBadge(short))
@@ -1803,11 +1817,16 @@ private struct ObjectiveRowView: View {
   }
 
   private var accessibilityLabelText: String {
-    var parts = [objective.title, commodoreName]
+    var parts: [String] = []
+    if objective.isSwarm {
+      parts.append(SwarmGlyphStrings.accessibilityLabel(isKorean: strings.isKorean))
+    }
+    parts.append(objective.title)
+    parts.append(commodoreName)
     if let theaterLabel, !theaterLabel.isEmpty {
       parts.append(theaterLabel)
     }
-    parts.append(strings.flowColumnLabel(objective.flowColumn))
+    parts.append(objective.isStopped ? strings.stoppedStatusLabel : strings.flowColumnLabel(objective.flowColumn))
     if let review = objective.pendingReview {
       parts += [review.title(ko: strings.isKorean), review.summary(ko: strings.isKorean)]
     }

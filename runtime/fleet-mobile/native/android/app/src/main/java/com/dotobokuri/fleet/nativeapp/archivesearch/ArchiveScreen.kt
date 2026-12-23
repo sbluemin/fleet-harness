@@ -404,16 +404,21 @@ internal fun ArchiveRecordRow(
     border = BorderStroke(1.dp, borderColor),
   ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+      val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+        objectiveId = entry.rootObjectiveId,
+        explicitMode = entry.executionMode,
+      )
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         avatarSlots.ArchivedAvatar(targetId = entry.targetId, size = 32.dp)
-        Text(
-          text = matcher?.highlight(entry.title, palette) ?: AnnotatedString(entry.title),
+        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+          title = matcher?.highlight(entry.title, palette) ?: AnnotatedString(entry.title),
+          isSwarm = isSwarm,
           modifier = Modifier.weight(1f),
           color = palette.primaryText,
-          fontSize = 15.sp,
-          fontWeight = FontWeight.Medium,
+          style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium),
           maxLines = 3,
           overflow = TextOverflow.Ellipsis,
+          korean = strings.isKorean,
         )
         if (onOpenRestored == null && selected != null && canRestore) {
           Checkbox(checked = selected, onCheckedChange = { onToggle() }, enabled = enabled,
@@ -623,17 +628,22 @@ fun ArchivedFinishedSection(
                 targetId = item.avatarObjectiveId ?: item.objectiveId,
                 size = 40.dp,
               )
+              val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+                objectiveId = item.objectiveId,
+                explicitMode = item.executionMode,
+              )
               Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
               ) {
-                Text(
-                  text = item.title,
+                com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+                  title = item.title,
+                  isSwarm = isSwarm,
                   color = palette.primaryText,
-                  fontSize = 14.sp,
-                  fontWeight = FontWeight.Medium,
+                  style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
+                  korean = strings.isKorean,
                 )
                 Row(
                   verticalAlignment = Alignment.CenterVertically,

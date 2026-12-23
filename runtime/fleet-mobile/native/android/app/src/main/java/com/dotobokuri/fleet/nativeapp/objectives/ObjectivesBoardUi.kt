@@ -513,6 +513,7 @@ internal fun ObjectivesBrowserScreen(
               },
               progressLabel = obj.progressLabel,
               activityAt = obj.lastActivityAt,
+              executionMode = obj.executionMode,
             )
           }
         },
@@ -1003,7 +1004,7 @@ private fun ObjectiveFlatRow(
       .clickable(role = Role.Button, onClick = onClick)
       .semantics(mergeDescendants = true) {
         stateDescription = buildList {
-          add(strings.columnLabel(objective.boardColumn))
+          add(strings.statusLabel(objective))
           if (objective.hasLivePersonHold) add(strings.personTurnBadge)
           if (progressLabel != null) add(strings.missionsSummary(objective.missionsDoneCount, objective.missionsTotalCount))
         }.joinToString(", ")
@@ -1023,12 +1024,14 @@ private fun ObjectiveFlatRow(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
       ) {
-        Text(
-          text = highlightBoardText(objective.title, search),
+        SwarmTitleText(
+          title = highlightBoardText(objective.title, search),
+          isSwarm = objective.isSwarm,
           style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
           color = tokens.textPrimary,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
+          korean = strings.isKorean,
           modifier = Modifier.weight(1f),
         )
         if (onArchiveRecord != null) {
@@ -1072,6 +1075,7 @@ private fun ObjectiveFlatRow(
 
       val ko = strings.isKorean
       val badges = buildList {
+        if (objective.isStopped) add(strings.stoppedLabel)
         if (!objective.isDone && objective.hasBrief) add(if (ko) "브리핑" else "Brief")
         if (objective.showRetroCount) {
           val count = objective.retrospectiveRefs.size

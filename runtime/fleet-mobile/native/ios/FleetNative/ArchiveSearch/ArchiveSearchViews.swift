@@ -35,17 +35,21 @@ extension EnvironmentValues {
   @Entry var openLocalPalette: Binding<Bool>? = nil
 }
 
-private func highlighted(_ label: String, _ query: String) -> Text {
+private func highlightedAttributed(_ label: String, _ query: String) -> AttributedString {
+  var text = AttributedString(label)
   let tokens = PaletteMatch.tokens(query)
   guard !tokens.isEmpty, let match = PaletteMatch.match(label, tokens: tokens, partial: true),
-        !match.indices.isEmpty else { return Text(label) }
-  var text = AttributedString(label)
+        !match.indices.isEmpty else { return text }
   for (offset, index) in text.characters.indices.enumerated() where match.indices.contains(offset) {
     let next = text.characters.index(after: index)
     text[index..<next].backgroundColor = FleetPalette.settingsAccent.opacity(0.22)
     text[index..<next].inlinePresentationIntent = .stronglyEmphasized
   }
-  return Text(text)
+  return text
+}
+
+private func highlighted(_ label: String, _ query: String) -> Text {
+  Text(highlightedAttributed(label, query))
 }
 
 private struct PaletteShortcut: Identifiable {
@@ -274,7 +278,14 @@ struct GlobalSearchView: View {
                   }
                 } label: {
                   VStack(alignment: .leading, spacing: 4) {
-                    highlighted(row.title, store.globalQuery).font(.body.weight(.semibold))
+                    SwarmAttributedTitleView(
+                      highlightedAttributed(row.title, store.globalQuery),
+                      plainTitle: row.title,
+                      mode: row.executionMode,
+                      referenceId: row.id.objectiveId,
+                      textStyle: .body
+                    )
+                    .font(.body.weight(.semibold))
                     let name = store.data.commodores.first { $0.id == row.id.commodoreId }?.displayName
                     let status = row.archived ? strings.filterLabel(.archived) : strings.faceLabel(row.done ? .done : .idle)
                     Text([name, status].compactMap { $0 }.joined(separator: " · "))
@@ -348,7 +359,12 @@ struct GlobalSearchView: View {
               store.selectRecentCard(card, expectedGeneration: generation, expectedVisitID: visitID, requireVisit: true)
             } label: {
               VStack(alignment: .leading, spacing: 10) {
-                Text(card.title)
+                SwarmTitleView(
+                  card.title,
+                  mode: card.executionMode,
+                  referenceId: card.objectiveId,
+                  textStyle: .subheadline
+                )
                   .font(.subheadline.weight(.semibold))
                   .foregroundStyle(FleetPalette.text)
                   .lineLimit(2)
@@ -538,7 +554,13 @@ struct GlobalSearchView: View {
         )
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
-            highlighted(conversation.title, store.globalQuery)
+            SwarmAttributedTitleView(
+              highlightedAttributed(conversation.title, store.globalQuery),
+              plainTitle: conversation.title,
+              mode: conversation.executionMode,
+              referenceId: conversation.objectiveId,
+              textStyle: .body
+            )
               .font(.body.weight(.semibold))
               .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
@@ -586,7 +608,13 @@ struct GlobalSearchView: View {
         )
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
-            highlighted(cluster.title, store.globalQuery)
+            SwarmAttributedTitleView(
+              highlightedAttributed(cluster.title, store.globalQuery),
+              plainTitle: cluster.title,
+              mode: cluster.executionMode,
+              referenceId: cluster.objectiveId,
+              textStyle: .body
+            )
               .font(.body.weight(.semibold))
               .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
@@ -962,7 +990,13 @@ struct ArchiveRowsView: View {
               baseId: entry.avatarBaseId, tone: entry.avatarTone, role: "commander", state: "ended", activity: nil, size: 32
             ))
             VStack(alignment: .leading, spacing: 4) {
-              highlighted(entry.title, query)
+              SwarmAttributedTitleView(
+                highlightedAttributed(entry.title, query),
+                plainTitle: entry.title,
+                mode: entry.executionMode,
+                referenceId: entry.rootObjectiveId,
+                textStyle: .body
+              )
                 .font(.body.weight(.medium))
                 .foregroundStyle(FleetPalette.text)
                 .lineLimit(3)
@@ -1101,7 +1135,12 @@ struct ArchivedFinishedSectionView: View {
                     )
                   )
                   VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title)
+                    SwarmTitleView(
+                      item.title,
+                      mode: item.executionMode,
+                      referenceId: item.objectiveId,
+                      textStyle: .subheadline
+                    )
                       .font(.subheadline.weight(.medium))
                       .foregroundStyle(FleetPalette.text)
                       .lineLimit(1)

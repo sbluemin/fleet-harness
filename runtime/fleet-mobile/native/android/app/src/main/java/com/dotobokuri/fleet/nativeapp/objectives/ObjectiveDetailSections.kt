@@ -41,7 +41,7 @@ internal enum class DetailSection {
 
 @Composable
 internal fun rememberDetailFold(sessionKey: String, objective: ObjectiveItem, section: DetailSection, force: Boolean = false) =
-  rememberSaveable(sessionKey, objective.selectionKey, section, objective.boardColumn, force) {
+  rememberSaveable(sessionKey, objective.selectionKey, section, objective.boardColumn, objective.executionMode, force) {
     mutableStateOf(force || section.defaultOpen(objective))
   }
 

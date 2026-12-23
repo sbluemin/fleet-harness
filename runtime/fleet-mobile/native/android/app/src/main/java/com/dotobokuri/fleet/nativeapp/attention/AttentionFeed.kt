@@ -1,7 +1,13 @@
 package com.dotobokuri.fleet.nativeapp.attention
 
 /** Only a verified session wait belongs here. Board decisions and asks are distinct entries. */
-internal data class AttentionObjective(val id: String, val ownerId: String, val title: String, val wait: Wait?) {
+internal data class AttentionObjective(
+  val id: String,
+  val ownerId: String,
+  val title: String,
+  val wait: Wait?,
+  val executionMode: String? = null,
+) {
   sealed interface Wait {
     data object Commander : Wait
     data class Participant(val id: String) : Wait
@@ -18,6 +24,9 @@ internal data class AttentionFeedEntry(
   val ownerName: String? = null,
   val badgeLabel: String? = null,
   val isReview: Boolean = false,
+  val objectiveId: String? = null,
+  val objectiveTitle: String? = null,
+  val executionMode: String? = null,
 ) {
   val ownerId get() = when (destination) {
     is AttentionDestination.Commander -> destination.ownerId
@@ -40,7 +49,7 @@ internal class AttentionFeed(
     val rows = mutableListOf<AttentionRow>()
     val computer = if (english) "Computer use request" else "컴퓨터 사용 요청"
     val review = if (english) "Review approvals" else "승인 목록 보기"
-    val titles = objectives.associate { (it.ownerId to it.id) to it.title }
+    val objectivesByKey = objectives.associateBy { it.ownerId to it.id }
     val activeObjectives = mutableSetOf<Pair<String, String>>()
     // Either snapshot can arrive first. Deduplicate requests, but suppress waits by objective.
     for (request in approvals + uses) {
@@ -50,7 +59,8 @@ internal class AttentionFeed(
       if (use.expiresAt <= now || !seen.add(key)) continue
       val objective = request.ownerId to use.objectiveId
       activeObjectives.add(objective)
-      val title = titles[objective]?.takeIf { it.isNotBlank() }
+      val matchedObj = objectivesByKey[objective]
+      val title = matchedObj?.title?.takeIf { it.isNotBlank() }
       rows += AttentionRow(
         id = key,
         title = title ?: computer,
@@ -58,6 +68,9 @@ internal class AttentionFeed(
         expiresAt = use.expiresAt,
         destination = AttentionDestination.Approvals,
         ownerId = request.ownerId,
+        objectiveId = use.objectiveId,
+        objectiveTitle = title,
+        executionMode = matchedObj?.executionMode,
       )
     }
     rows.sortBy { it.expiresAt }
@@ -83,6 +96,9 @@ internal class AttentionFeed(
           ownerName = entry.ownerName,
           badgeLabel = entry.badgeLabel,
           isReview = entry.isReview,
+          objectiveId = entry.objectiveId,
+          objectiveTitle = entry.objectiveTitle,
+          executionMode = entry.executionMode,
         )
       }
     }
@@ -91,7 +107,17 @@ internal class AttentionFeed(
       if (item.wait == null || (item.ownerId to item.id) in activeObjectives) continue
       val key = "op:${item.id}"
       if (!seen.add(key)) continue
-      rows += AttentionRow(key, item.title, if (english) "Waiting for input" else "입력 대기", null, item.destination, ownerId = item.ownerId)
+      rows += AttentionRow(
+        id = key,
+        title = item.title,
+        detail = if (english) "Waiting for input" else "입력 대기",
+        expiresAt = null,
+        destination = item.destination,
+        ownerId = item.ownerId,
+        objectiveId = item.id,
+        objectiveTitle = item.title,
+        executionMode = item.executionMode,
+      )
     }
     return rows
   }

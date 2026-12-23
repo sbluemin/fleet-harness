@@ -100,6 +100,8 @@ struct ComposerDeckItem: Identifiable {
   var enabled = true
   var checked = false
   var opensMore = false
+  var isSwarm = false
+  var swarmReferenceId: String? = nil
   let icon: AnyView
   let action: () -> Void
 }
@@ -155,7 +157,13 @@ struct ComposerDeckView: View {
     Button(action: item.action) {
       HStack(spacing: 10) {
         item.icon
-        Text(item.label).font(.subheadline.weight(.medium)).lineLimit(1).layoutPriority(1)
+        SwarmTitleView(
+          item.label,
+          mode: item.isSwarm ? ObjectiveExecutionMode.swarm : nil,
+          referenceId: item.swarmReferenceId,
+          textStyle: .subheadline
+        )
+        .font(.subheadline.weight(.medium)).lineLimit(1).layoutPriority(1)
         if let detail = item.detail, !detail.isEmpty {
           Text(detail).font(.footnote).foregroundStyle(FleetPalette.secondary).lineLimit(1)
         }
@@ -204,6 +212,7 @@ struct ReferenceSuggestions<Avatar: View>: View {
 struct ReferenceTextView: UIViewRepresentable {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.objectiveReferenceModes) private var referenceModes
   @Binding var document: ComposerDocument
   var state: ReferenceEditorState?
   let candidates: [ComposerCandidate]
@@ -264,10 +273,12 @@ struct ReferenceTextView: UIViewRepresentable {
     let coordinator = context.coordinator
     let old = coordinator.parent
     coordinator.parent = self
+    coordinator.attachedView = view
+    coordinator.syncReferenceSubscriptions(for: document, store: referenceModes, candidates: candidates)
     view.accessibilityIdentifier = identifier
     view.accessibilityLabel = label
     if state == nil { view.accessibilityValue = document.serialized(names: [:]) }
-    if old.candidates != candidates || old.fontSize != fontSize || old.foreground != foreground || old.colorScheme != colorScheme {
+    if old.candidates != candidates || old.fontSize != fontSize || old.foreground != foreground || old.colorScheme != colorScheme || old.referenceModes !== referenceModes {
       coordinator.needsStyle = true
     }
     guard view.markedTextRange == nil else { return }
@@ -299,13 +310,30 @@ struct ReferenceTextView: UIViewRepresentable {
       let current = candidates.first { $0.id == chip.id }
       let stale = current == nil && state != nil
       let name = (current ?? chip).label + (stale ? " · " + staleLabel : "")
+      let chipMode = current?.executionMode
+        ?? chip.executionMode
+        ?? chip.reference?.objectiveId.flatMap { referenceModes?.knownMode(for: $0) }
+      let isSwarm = ObjectiveExecutionMode.isSwarm(chipMode)
       let attachment = ReferenceAttachment(data: nil, ofType: nil)
       attachment.candidate = chip
       let size = min(17, max(13, fontSize - 2))
+      let glyphSize: CGFloat = isSwarm ? size * SwarmGlyphDrawing.emSizeRatio : 0
+      let glyphExtra: CGFloat = isSwarm ? glyphSize + 3 : 0
       let width = ceil((name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]).width)
-      attachment.bounds = CGRect(x: 0, y: -5, width: min(width + 36, 164), height: size + 9)
+      attachment.bounds = CGRect(x: 0, y: -5, width: min(width + 36 + glyphExtra, 184), height: size + 9)
       let badge = HStack(spacing: 3) {
         Color.clear.frame(width: 16, height: 16)
+        if isSwarm {
+          SwarmGlyphShape()
+            .stroke(
+              style: StrokeStyle(
+                lineWidth: SwarmGlyphDrawing.strokeWidth(for: glyphSize),
+                lineCap: .round,
+                lineJoin: .round
+              )
+            )
+            .frame(width: glyphSize, height: glyphSize)
+        }
         Text(name).font(.system(size: size, weight: .semibold)).lineLimit(1)
       }
       .padding(.horizontal, 6)
@@ -335,9 +363,58 @@ struct ReferenceTextView: UIViewRepresentable {
     var parent: ReferenceTextView
     var rendered: ComposerDocument?
     var needsStyle = false
+    weak var attachedView: UITextView?
     private var updating = false
+    private var modeSubscriptions: [String: SwarmSubscriptionHolder] = [:]
+    private weak var subscribedStore: ObjectiveReferenceModesStore?
 
     init(_ parent: ReferenceTextView) { self.parent = parent }
+
+    deinit {
+      let holders = modeSubscriptions.values
+      for holder in holders {
+        Task { @MainActor in holder.cancel() }
+      }
+    }
+
+    func syncReferenceSubscriptions(
+      for document: ComposerDocument,
+      store: ObjectiveReferenceModesStore?,
+      candidates: [ComposerCandidate]
+    ) {
+      if subscribedStore !== store {
+        for holder in modeSubscriptions.values { holder.cancel() }
+        modeSubscriptions.removeAll()
+        subscribedStore = store
+      }
+      guard let store else { return }
+      var needed = Set<String>()
+      for chip in document.chips.values {
+        let current = candidates.first { $0.id == chip.id }
+        guard current?.executionMode == nil, chip.executionMode == nil,
+              let objId = chip.reference?.objectiveId, !objId.isEmpty else { continue }
+        needed.insert(objId)
+      }
+      for (id, holder) in modeSubscriptions where !needed.contains(id) {
+        holder.cancel()
+        modeSubscriptions.removeValue(forKey: id)
+      }
+      for id in needed where modeSubscriptions[id] == nil {
+        let holder = SwarmSubscriptionHolder()
+        holder.replace(
+          store.subscribe(id) { [weak self] _ in
+            guard let self, let view = self.attachedView, view.markedTextRange == nil else { return }
+            let doc = self.rendered ?? self.parent.document
+            if self.parent.state != nil {
+              self.restyle(doc, in: view)
+            } else {
+              self.render(doc, caret: 0, in: view)
+            }
+          }
+        )
+        modeSubscriptions[id] = holder
+      }
+    }
 
     static func snapshot(_ view: UITextView) -> ComposerDocument {
       let storage = view.textStorage

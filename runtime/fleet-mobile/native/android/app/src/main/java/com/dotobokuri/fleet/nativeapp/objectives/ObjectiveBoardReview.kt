@@ -26,6 +26,7 @@ internal data class BoardAsk(
   val objectiveTitle: String?,
   val reason: String,
   val questions: List<String>,
+  val executionMode: String? = null,
 ) {
   val summary get() = questions.firstOrNull()?.ifBlank { null } ?: reason
 }
@@ -45,11 +46,14 @@ internal fun parseBoardAsks(json: String, owner: String): List<BoardAsk> {
       val objectiveId = ask.opt("objectiveId") as? String
       val questions = ask.getJSONArray("questions")
       if (questions.length() == 0) continue
+      val meta = objectiveId?.let { titles?.optJSONObject(it) }
+      val executionMode = (meta?.opt("executionMode") as? String)?.trim()?.takeIf { it.isNotEmpty() }
       add(BoardAsk(
         id, owner, ask.getLong("at"), objectiveId,
-        objectiveId?.let { titles?.optJSONObject(it)?.opt("title") as? String },
+        meta?.opt("title") as? String,
         ask.optString("reason", "").trim(),
         List(questions.length()) { questions.getJSONObject(it).getString("text").trim() },
+        executionMode = executionMode,
       ))
     }
   }
@@ -108,12 +112,15 @@ internal fun projectBoard(
       .thenBy { it.activeDue }
       .thenByDescending { it.boardUpdatedAt ?: it.createdAt },
   )
-  val titles = visible.associate { it.selectionKey to it.title }
+  val byKey = visible.associateBy { it.selectionKey }
   val questions = if (filters.onlyDue || filters.onlyOverdue) emptyList() else asks
     .filter { it.owner in names }
     .map { ask ->
-      val title = ask.objectiveId?.let { titles[ObjectiveSelectionKey(ask.owner, it)] }
-      if (title == null) ask else ask.copy(objectiveTitle = title)
+      val boardObj = ask.objectiveId?.let { byKey[ObjectiveSelectionKey(ask.owner, it)] }
+      if (boardObj == null) ask else ask.copy(
+        objectiveTitle = boardObj.title,
+        executionMode = boardObj.executionMode ?: ask.executionMode,
+      )
     }
     .filter { ask ->
       query.isEmpty() || ask.reason.lowercase().contains(query) ||

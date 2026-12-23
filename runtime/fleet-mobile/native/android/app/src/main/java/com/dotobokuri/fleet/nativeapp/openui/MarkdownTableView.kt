@@ -46,6 +46,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode
+import com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveModesSnapshot
+import com.dotobokuri.fleet.nativeapp.objectives.swarmInlineContent
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 
 /**
@@ -91,12 +94,38 @@ internal fun MarkdownTableView(
   val bodyStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, color = ink)
   val headerStyle = bodyStyle.copy(fontWeight = FontWeight.Medium)
   val nowrapHeader = table.columnCount >= 4
-  val cells = remember(table.header, displayedRows, refs, codeBackground, linkColor, ports) {
+  val parsedCells = remember(table.header, displayedRows, refs) {
     (listOf(table.header) + displayedRows).map { row ->
-      row.map { cell ->
-        keepAll(parseInline(cell, refs, shortenBareUrls = true)).toAnnotated(codeBackground, linkColor, ports)
+      row.map { cell -> keepAll(parseInline(cell, refs, shortenBareUrls = true)) }
+    }
+  }
+  val tableObjectiveIds = remember(parsedCells) {
+    parsedCells.flatten().flatMap { cell ->
+      cell.spans.filter { it.style == InlineStyle.OBJECTIVE_LINK }
+        .mapNotNull { it.url?.let(::parseObjectiveLinkId) }
+    }.distinct()
+  }
+  val directModes = remember(tableObjectiveIds, ports) {
+    tableObjectiveIds.mapNotNull { id ->
+      runCatching { ports.resolveObjective(id)?.executionMode }.getOrNull()
+        ?.takeIf(String::isNotBlank)?.let { id to it }
+    }.toMap()
+  }
+  val fetchedModes = rememberObjectiveModesSnapshot(tableObjectiveIds.filter { it !in directModes })
+  val swarmObjectiveIds = remember(tableObjectiveIds, directModes, fetchedModes) {
+    tableObjectiveIds.filterTo(HashSet()) { id ->
+      isSwarmExecutionMode(directModes[id] ?: fetchedModes[id])
+    }
+  }
+  val cells = remember(parsedCells, codeBackground, linkColor, ports, swarmObjectiveIds, ko) {
+    parsedCells.map { row ->
+      row.map { parsed ->
+        parsed.toAnnotated(codeBackground, linkColor, ports, swarmObjectiveIds = swarmObjectiveIds, korean = ko)
       }
     }
+  }
+  val tableInlineContent = remember(swarmObjectiveIds, linkColor) {
+    if (swarmObjectiveIds.isEmpty()) emptyMap() else swarmInlineContent(linkColor)
   }
   val aligns = remember(table.align) {
     table.align.map {
@@ -153,6 +182,7 @@ internal fun MarkdownTableView(
                   text = text,
                   style = if (r == 0) headerStyle else bodyStyle,
                   textAlign = aligns.getOrElse(c) { TextAlign.Start },
+                  inlineContent = tableInlineContent,
                   modifier = Modifier.padding(start = if (c == 0) 0.dp else 6.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
                 )
               }

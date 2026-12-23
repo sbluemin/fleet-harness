@@ -376,6 +376,26 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
 
+  func objectiveModes(
+    endpoint: ConsoleEndpoint,
+    ids: [String],
+    request: RequestLifetime
+  ) async throws -> ConsoleJSONResponse {
+    guard let path = ObjectiveReferenceModesStore.modesPath(ids: ids) else {
+      throw ConsoleClientError.invalidRequest
+    }
+    let response = try await performRequest(
+      endpoint: endpoint,
+      method: "GET",
+      path: path,
+      includeOrigin: true,
+      body: nil,
+      request: request
+    )
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
   func uploadObjectiveAttachment(
     endpoint: ConsoleEndpoint,
     objectiveId: String,

@@ -201,9 +201,11 @@ internal fun ObjectiveDetailScreen(
   val coroutineScope = rememberCoroutineScope()
 
   val evidenceFold = foundObjective?.let { rememberDetailFold(sessionKey, it, DetailSection.EVIDENCE) }
-  LaunchedEffect(foundObjective?.id, foundObjective?.boardUpdatedAt, sessionKey, fileTransport, sharedReloadTick, evidenceFold?.value) {
-    if (evidenceFold?.value != true) return@LaunchedEffect
-    val obj = foundObjective
+  val shouldLoadSharedFolder = evidenceFold?.value == true ||
+    (foundObjective?.isSwarm == true && foundObjective.results.isEmpty())
+  LaunchedEffect(foundObjective?.id, foundObjective?.boardUpdatedAt, sessionKey, fileTransport, sharedReloadTick, shouldLoadSharedFolder) {
+    if (!shouldLoadSharedFolder) return@LaunchedEffect
+    val obj = foundObjective ?: return@LaunchedEffect
     val transport = fileTransport
     if (transport == null) {
       sharedFolderState = SharedFolderUiState.Loading
@@ -247,6 +249,17 @@ internal fun ObjectiveDetailScreen(
       if (!stillOpen) {
         pendingConfirm = null
         pendingDiscardFollowup = null
+      }
+    }
+  }
+
+  LaunchedEffect(foundObjective?.executionMode) {
+    if (foundObjective?.isSwarm == true) {
+      if (activeInputDialog == DetailInputKind.PLAN || activeInputDialog == DetailInputKind.EXTEND) {
+        activeInputDialog = null
+      }
+      if (pendingConfirm == DetailConfirmKind.HAND_OFF) {
+        pendingConfirm = null
       }
     }
   }
@@ -335,7 +348,7 @@ internal fun ObjectiveDetailScreen(
         },
         title = {
           Text(
-            text = foundObjective?.let { strings.detailPanelStatus(it.boardColumn) } ?: strings.title,
+            text = foundObjective?.let { strings.detailPanelStatus(it) } ?: strings.title,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -381,7 +394,8 @@ internal fun ObjectiveDetailScreen(
                   onDismissRequest = { overflowMenuOpen = false },
                 ) {
                   if (canMutate) {
-                    if (!foundObjective.isDone) {
+                    val allowedActions = foundObjective.allowedDetailActions()
+                    if (allowedActions.showEdit) {
                       DropdownMenuItem(
                         text = { Text(strings.editObjectiveAction) },
                         onClick = {
@@ -389,6 +403,8 @@ internal fun ObjectiveDetailScreen(
                           activeInputDialog = DetailInputKind.EDIT
                         },
                       )
+                    }
+                    if (allowedActions.showPlan) {
                       DropdownMenuItem(
                         text = { Text(if (foundObjective.commanderStarted) strings.replanAction else strings.planAction) },
                         enabled = !busy,
@@ -397,37 +413,37 @@ internal fun ObjectiveDetailScreen(
                           activeInputDialog = DetailInputKind.PLAN
                         },
                       )
-                      if (foundObjective.commanderStarted) {
-                        DropdownMenuItem(
-                          text = { Text(strings.steerAction) },
-                          onClick = {
-                            overflowMenuOpen = false
-                            activeInputDialog = DetailInputKind.STEER
-                          },
-                        )
-                      }
-                      if (foundObjective.awaitingHandoff) {
-                        DropdownMenuItem(
-                          text = { Text(strings.handOffAction) },
-                          enabled = !busy,
-                          onClick = {
-                            overflowMenuOpen = false
-                            pendingConfirm = DetailConfirmKind.HAND_OFF
-                          },
-                        )
-                      }
-                      if (foundObjective.awaitingReview && foundObjective.criteriaProposals.isEmpty() && !foundObjective.hasPendingEdits) {
-                        DropdownMenuItem(
-                          text = { Text(strings.completeAction) },
-                          enabled = !busy,
-                          onClick = {
-                            overflowMenuOpen = false
-                            pendingConfirm = DetailConfirmKind.COMPLETE
-                          },
-                        )
-                      }
                     }
-                    if (foundObjective.awaitingReview || foundObjective.isDone) {
+                    if (allowedActions.showSteer) {
+                      DropdownMenuItem(
+                        text = { Text(strings.steerAction) },
+                        onClick = {
+                          overflowMenuOpen = false
+                          activeInputDialog = DetailInputKind.STEER
+                        },
+                      )
+                    }
+                    if (allowedActions.showHandOff) {
+                      DropdownMenuItem(
+                        text = { Text(strings.handOffAction) },
+                        enabled = !busy,
+                        onClick = {
+                          overflowMenuOpen = false
+                          pendingConfirm = DetailConfirmKind.HAND_OFF
+                        },
+                      )
+                    }
+                    if (allowedActions.showComplete && foundObjective.criteriaProposals.isEmpty() && !foundObjective.hasPendingEdits) {
+                      DropdownMenuItem(
+                        text = { Text(strings.completeAction) },
+                        enabled = !busy,
+                        onClick = {
+                          overflowMenuOpen = false
+                          pendingConfirm = DetailConfirmKind.COMPLETE
+                        },
+                      )
+                    }
+                    if (allowedActions.showExtend) {
                       DropdownMenuItem(
                         text = { Text(strings.extendAction) },
                         enabled = !busy,
@@ -437,7 +453,7 @@ internal fun ObjectiveDetailScreen(
                         },
                       )
                     }
-                    if (foundObjective.isDone) {
+                    if (allowedActions.showReopen) {
                       DropdownMenuItem(
                         text = { Text(strings.reopenAction) },
                         enabled = !busy,
@@ -447,7 +463,7 @@ internal fun ObjectiveDetailScreen(
                         },
                       )
                     }
-                    if (!foundObjective.isDone && foundObjective.commanderStarted) {
+                    if (allowedActions.showStop) {
                       DropdownMenuItem(
                         text = { Text(strings.stopAction, color = MaterialTheme.colorScheme.error) },
                         onClick = {
@@ -821,11 +837,24 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
+            val swarmSharedOnly = objective.isSwarm && objective.results.isEmpty()
             if (objective.results.isNotEmpty() || fileTransport != null) {
               item(key = "evidence_header") {
+                val sharedCountMeta = if (swarmSharedOnly) {
+                  val loaded = sharedFolderState as? SharedFolderUiState.Loaded
+                  when {
+                    loaded == null -> null
+                    loaded.list.entries.isNotEmpty() -> loaded.list.entries.size.toString()
+                    !evidenceOpen -> if (strings.isKorean) "없음" else "None"
+                    else -> null
+                  }
+                } else null
                 DetailFoldHeader(
-                  if (strings.isKorean) "증거 · 공유 폴더" else "Evidence and shared folder",
-                  strings, evidenceOpen,
+                  if (swarmSharedOnly) strings.sectionSharedFolder
+                  else if (strings.isKorean) "증거 · 공유 폴더" else "Evidence and shared folder",
+                  strings,
+                  evidenceOpen,
+                  meta = sharedCountMeta,
                 ) { evidenceFold?.value = !evidenceOpen }
               }
             }
@@ -850,6 +879,12 @@ internal fun ObjectiveDetailScreen(
                   onRetry = { sharedReloadTick += 1 },
                   onOpenEntry = { entry ->
                     activeViewerTarget = ObjectiveViewerTarget.SharedFile(entry)
+                  },
+                  showHeader = !swarmSharedOnly,
+                  emptyText = if (swarmSharedOnly) {
+                    if (strings.isKorean) "없음" else "None"
+                  } else {
+                    strings.sharedFolderEmpty
                   },
                 )
               }
@@ -1350,10 +1385,12 @@ private fun DetailHeroHeader(
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     // Full non-truncated title (never duplicated in TopAppBar) so long titles remain completely accessible.
-    Text(
-      text = objective.title,
+    SwarmTitleText(
+      title = objective.title,
+      isSwarm = objective.isSwarm,
       style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
       color = MaterialTheme.colorScheme.onBackground,
+      korean = strings.isKorean,
       modifier = Modifier.semantics { heading() },
     )
 
@@ -1856,6 +1893,7 @@ private fun DetailActionBar(
   val isResume = objective.commanderStarted && !objective.planning
   val ready = !isMutating && !busy
   val canLaunch = ready && launchAvailable
+  val allowedActions = objective.allowedDetailActions()
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Row(
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1868,29 +1906,29 @@ private fun DetailActionBar(
           onClick = onCommanderChat,
         )
       }
-      if (!objective.isDone) {
-        if (!objective.awaitingReview) {
-          DetailActionButton(
-            if (isResume) strings.resumeAction else strings.commenceAction,
-            canLaunch && !hasProposals, primary = !objective.hasPendingEdits, onClick = onCommence,
-          )
-        }
-        if (objective.hasPendingEdits) {
-          DetailActionButton(
-            strings.steerAction, !isMutating && !hasProposals && launchAvailable, primary = true, onClick = onSteer,
-          )
-        }
-        DetailActionButton(if (objective.commanderStarted) strings.replanAction else strings.planAction, canLaunch, onClick = onPlan)
-        if (objective.awaitingHandoff) DetailActionButton(strings.handOffAction, ready, onClick = onHandOff)
-        if (objective.awaitingReview) {
-          DetailActionButton(
-            strings.completeAction, ready && !hasProposals && !objective.hasPendingEdits,
-            primary = !objective.hasPendingEdits, onClick = onComplete,
-          )
-        }
-        if (objective.commanderStarted) DetailActionButton(strings.stopAction, !isMutating, danger = true, onClick = onStop)
+      if (allowedActions.showCommenceOrResume) {
+        DetailActionButton(
+          if (isResume) strings.resumeAction else strings.commenceAction,
+          canLaunch && !hasProposals, primary = !objective.hasPendingEdits, onClick = onCommence,
+        )
       }
-      if (objective.awaitingReview || objective.isDone) {
+      if (!objective.isDone && objective.hasPendingEdits) {
+        DetailActionButton(
+          strings.steerAction, !isMutating && !hasProposals && launchAvailable, primary = true, onClick = onSteer,
+        )
+      }
+      if (allowedActions.showPlan) {
+        DetailActionButton(if (objective.commanderStarted) strings.replanAction else strings.planAction, canLaunch, onClick = onPlan)
+      }
+      if (allowedActions.showHandOff) DetailActionButton(strings.handOffAction, ready, onClick = onHandOff)
+      if (allowedActions.showComplete) {
+        DetailActionButton(
+          strings.completeAction, ready && !hasProposals && !objective.hasPendingEdits,
+          primary = !objective.hasPendingEdits, onClick = onComplete,
+        )
+      }
+      if (allowedActions.showStop) DetailActionButton(strings.stopAction, !isMutating, danger = true, onClick = onStop)
+      if (allowedActions.showExtend) {
         DetailActionButton(strings.extendAction, canLaunch, onClick = onExtend)
       }
     }

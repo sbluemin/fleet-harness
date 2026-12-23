@@ -219,6 +219,18 @@ data class ObjectiveHandoffItem(
   val by: ObjectiveActor = ObjectiveActor(if (byCommander) "commander" else "human"),
 )
 
+data class ObjectiveDetailActions(
+  val showPlan: Boolean,
+  val showHandOff: Boolean,
+  val showExtend: Boolean,
+  val showCommenceOrResume: Boolean,
+  val showSteer: Boolean,
+  val showComplete: Boolean,
+  val showStop: Boolean,
+  val showEdit: Boolean,
+  val showReopen: Boolean,
+)
+
 data class ObjectiveFollowupOrigin(
   val objectiveId: String,
   val title: String?,
@@ -304,7 +316,25 @@ data class ObjectiveItem(
   val executionMode: String? = null,
 ) {
   val isSolo: Boolean get() = executionMode == "solo"
+  val isSwarm: Boolean get() = isSwarmExecutionMode(executionMode)
   val isDone: Boolean get() = doneAt != null
+  val isStopped: Boolean get() = !isDone && !awaitingReview && stoppedAt != null
+
+  /**
+   * Board action visibility matching web `board-actions.tsx`:
+   * Swarm objectives omit Plan/Replan, Hand Off, and Extend while preserving all other actions.
+   */
+  fun allowedDetailActions(): ObjectiveDetailActions = ObjectiveDetailActions(
+    showPlan = !isDone && !isSwarm,
+    showHandOff = !isDone && awaitingHandoff && !isSwarm,
+    showExtend = (awaitingReview || isDone) && !isSwarm,
+    showCommenceOrResume = !isDone && !awaitingReview,
+    showSteer = !isDone && commanderStarted,
+    showComplete = !isDone && awaitingReview,
+    showStop = !isDone && commanderStarted,
+    showEdit = !isDone,
+    showReopen = isDone,
+  )
   val hasBrief: Boolean get() = note.isNotBlank() || attachments.isNotEmpty() || followupOrigin != null
   val showRetroCount: Boolean get() = !commenced && !isDone && retrospectiveRefs.isNotEmpty()
   val latestCompletedMission: String? get() = missions.asSequence().filter { it.done }

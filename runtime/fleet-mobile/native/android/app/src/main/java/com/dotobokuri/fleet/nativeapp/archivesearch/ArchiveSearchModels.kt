@@ -144,6 +144,7 @@ data class SearchableObjectiveConversation(
   val face: ObjectiveSearchFace = ObjectiveSearchFace.IDLE,
   val isCluster: Boolean = true,
   val avatarObjectiveId: String? = null,
+  val executionMode: String? = null,
 )
 
 data class SearchableFreshCluster(
@@ -156,6 +157,7 @@ data class SearchableFreshCluster(
   val isCommodoreRow: Boolean = false,
   val isDone: Boolean = false,
   val avatarObjectiveId: String? = null,
+  val executionMode: String? = null,
 ) {
   /** Eligible as a fresh (unstarted) objective result only when no root conversation exists, row is present, not a commodore row, and not done. */
   val isEligibleForSearch: Boolean
@@ -174,6 +176,7 @@ data class ArchivedRecordItem(
   val location: String? = null,
   val isIncomplete: Boolean = false,
   val avatarObjectiveId: String? = null,
+  val executionMode: String? = null,
 )
 
 data class ArchivedFinishedItem(
@@ -184,6 +187,7 @@ data class ArchivedFinishedItem(
   val completedAt: Long = 0L,
   val avatarObjectiveId: String? = null,
   val hasSession: Boolean = false,
+  val executionMode: String? = null,
 )
 
 sealed interface ArchiveSnapshotState {
@@ -243,6 +247,7 @@ sealed interface RecentSearchItem {
     val commodoreId: String,
     val objectiveId: String,
     val avatarObjectiveId: String?,
+    val executionMode: String? = null,
   ) : RecentSearchItem {
     override val destination: ArchiveSearchDestination
       get() = ArchiveSearchDestination.ObjectiveConversation(

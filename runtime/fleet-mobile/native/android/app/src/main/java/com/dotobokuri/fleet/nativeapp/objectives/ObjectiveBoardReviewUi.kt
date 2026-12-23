@@ -99,6 +99,12 @@ internal fun ReviewInbox(
           is BoardReview.Question -> entry.ask.objectiveTitle
           is BoardReview.Objective -> entry.item.primaryReviewReason
         }
+        val titleIsSwarm = entry is BoardReview.Objective && entry.item.isSwarm
+        val contextIsSwarm = if (entry is BoardReview.Question) {
+          rememberObjectiveIsSwarm(entry.ask.objectiveId, explicitMode = entry.ask.executionMode)
+        } else {
+          false
+        }
         Row(
           Modifier.fillMaxWidth().clickable(enabled = loaded) { select(index) }.padding(horizontal = 20.dp, vertical = 14.dp),
           verticalAlignment = Alignment.CenterVertically,
@@ -106,11 +112,23 @@ internal fun ReviewInbox(
           Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(highlightBoardText("$label · $owner", search), style = MaterialTheme.typography.labelMedium,
               color = MaterialTheme.colorScheme.primary)
-            Text(highlightBoardText(title, search), style = MaterialTheme.typography.titleMedium,
-              maxLines = if (entry is BoardReview.Question) 1 else 2, overflow = TextOverflow.Ellipsis)
-            if (!context.isNullOrBlank()) Text(highlightBoardText(context, search), maxLines = 2,
-              overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SwarmTitleText(
+              title = highlightBoardText(title, search),
+              isSwarm = titleIsSwarm,
+              style = MaterialTheme.typography.titleMedium,
+              maxLines = if (entry is BoardReview.Question) 1 else 2,
+              overflow = TextOverflow.Ellipsis,
+              korean = ko,
+            )
+            if (!context.isNullOrBlank()) SwarmTitleText(
+              title = highlightBoardText(context, search),
+              isSwarm = contextIsSwarm,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              korean = ko,
+            )
           }
           Icon(Icons.Outlined.ChevronRight, contentDescription = null)
         }
@@ -224,9 +242,17 @@ internal fun BoardReviewScreen(
         ) {
           if (current is BoardReview.Question) {
             val ask = current.ask
+            val askObjectiveSwarm = rememberObjectiveIsSwarm(ask.objectiveId, explicitMode = ask.executionMode)
             Text(names[current.owner].orEmpty(), color = MaterialTheme.colorScheme.primary)
             Text(ask.summary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            ask.objectiveTitle?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
+            ask.objectiveTitle?.let {
+              SwarmTitleText(
+                title = it,
+                isSwarm = askObjectiveSwarm,
+                style = MaterialTheme.typography.titleSmall,
+                korean = ko,
+              )
+            }
             if (ask.reason.isNotBlank() && ask.reason != ask.summary) Text(ask.reason)
             if (onTalk != null) Button(onClick = { onTalk(current.owner) }) { Text(strings.talkToOwner) }
           } else if (failedOwners.isNotEmpty()) {

@@ -600,6 +600,7 @@ struct AdmiralObjectiveSummary: Identifiable, Equatable, Hashable, Sendable {
   let missionsDone: Int
   let missionsTotal: Int
   let updatedAt: Int64
+  var executionMode: String? = nil
 
   var id: String { objectiveId }
   var isArchived: Bool { archived || status == "archived" }
@@ -641,6 +642,7 @@ struct AdmiralAskItem: Identifiable, Equatable, Hashable, Sendable {
   let ask: AdmiralOpenAsk
   let objectiveId: String?
   let objectiveTitle: String?
+  var objectiveExecutionMode: String? = nil
 
   var id: String { key }
 
@@ -671,6 +673,7 @@ struct AdmiralDelegation: Identifiable, Equatable, Hashable, Sendable {
   let theaterLabel: String?
   let objectiveId: String?
   let objectiveTitle: String?
+  var objectiveExecutionMode: String? = nil
   let request: String
   let fields: AdmiralDelegationFields?
   let status: AdmiralDelegationStatus
@@ -698,6 +701,7 @@ struct AdmiralDelegation: Identifiable, Equatable, Hashable, Sendable {
     theaterLabel: String?,
     objectiveId: String?,
     objectiveTitle: String?,
+    objectiveExecutionMode: String? = nil,
     request: String,
     fields: AdmiralDelegationFields? = nil,
     status: AdmiralDelegationStatus,
@@ -724,6 +728,7 @@ struct AdmiralDelegation: Identifiable, Equatable, Hashable, Sendable {
     self.theaterLabel = theaterLabel
     self.objectiveId = objectiveId
     self.objectiveTitle = objectiveTitle
+    self.objectiveExecutionMode = objectiveExecutionMode
     self.request = request
     self.fields = fields
     self.status = status
@@ -762,7 +767,8 @@ struct AdmiralDelegation: Identifiable, Equatable, Hashable, Sendable {
         commenced: status == .working,
         missionsDone: 0,
         missionsTotal: 0,
-        updatedAt: updatedAt
+        updatedAt: updatedAt,
+        executionMode: objectiveExecutionMode
       ),
     ]
   }
@@ -1038,16 +1044,19 @@ enum AdmiralProjections {
         let key = "\(delegation.id):\(ask.id)"
         guard seen.insert(key).inserted else { continue }
         let objectiveId = ask.objectiveId ?? delegation.objectiveId
-        let objectiveTitle = objectiveId.flatMap { oid in
-          delegation.allObjectives.first(where: { $0.objectiveId == oid })?.title
-        } ?? delegation.objectiveTitle
+        let matchedObj = objectiveId.flatMap { oid in
+          delegation.allObjectives.first(where: { $0.objectiveId == oid })
+        }
+        let objectiveTitle = matchedObj?.title ?? delegation.objectiveTitle
+        let objectiveExecutionMode = matchedObj?.executionMode ?? delegation.objectiveExecutionMode
         result.append(
           AdmiralAskItem(
             key: key,
             delegation: delegation,
             ask: ask,
             objectiveId: objectiveId,
-            objectiveTitle: objectiveTitle
+            objectiveTitle: objectiveTitle,
+            objectiveExecutionMode: objectiveExecutionMode
           )
         )
       }
@@ -1867,6 +1876,7 @@ enum AdmiralWire {
       theaterLabel: obj["theaterLabel"] as? String,
       objectiveId: obj["objectiveId"] as? String,
       objectiveTitle: obj["objectiveTitle"] as? String,
+      objectiveExecutionMode: obj["objectiveExecutionMode"] as? String,
       request: (obj["request"] as? String) ?? "",
       fields: decodeDelegationFields(obj["fields"]),
       status: status,
@@ -1896,7 +1906,8 @@ enum AdmiralWire {
       commenced: boolVal(obj["commenced"]) ?? false,
       missionsDone: intVal(obj["missionsDone"]) ?? 0,
       missionsTotal: intVal(obj["missionsTotal"]) ?? 0,
-      updatedAt: int64(obj["updatedAt"]) ?? 0
+      updatedAt: int64(obj["updatedAt"]) ?? 0,
+      executionMode: obj["executionMode"] as? String
     )
   }
 

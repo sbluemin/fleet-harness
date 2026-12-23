@@ -58,6 +58,7 @@ interface ObjectivesSessionBinding {
   val accessGrade: String
   val isValid: Boolean
   fun onInvalidate(cancel: () -> Unit): () -> Unit
+  fun updateReferenceMode(objectiveId: String, mode: String?) {}
 
   companion object {
     fun from(session: ConsoleSessionHandle): ObjectivesSessionBinding = object : ObjectivesSessionBinding {
@@ -67,6 +68,9 @@ interface ObjectivesSessionBinding {
       override val accessGrade: String get() = session.accessGrade
       override val isValid: Boolean get() = session.isValid
       override fun onInvalidate(cancel: () -> Unit): () -> Unit = session.onInvalidate(cancel)
+      override fun updateReferenceMode(objectiveId: String, mode: String?) {
+        session.objectiveReferenceModes.update(objectiveId, mode)
+      }
     }
   }
 }
@@ -194,6 +198,9 @@ internal suspend fun fetchDirectObjectiveFallback(
       try {
         val parsed = withContext(Dispatchers.Default) {
           ObjectivesResponseParser.parseDirectObjective(response.body, ObjectiveSelectionKey(owner, id))
+        }
+        if (parsed != null) {
+          session.objectiveReferenceModes.update(parsed.id, parsed.executionMode)
         }
         when {
           parsed == null -> DirectObjectiveFallbackResult.Missing
@@ -1092,6 +1099,9 @@ class ObjectivesBoardController(
         if (cId in activeCommodoreIds) {
           mergedMap[cId] = snap
           mergedFailed.remove(cId)
+          for (obj in snap.objectives) {
+            binding.updateReferenceMode(obj.id, obj.executionMode)
+          }
         }
       }
       for (cId in validFailed) {

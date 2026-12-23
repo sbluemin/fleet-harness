@@ -121,6 +121,7 @@ internal data class AttentionCardEntry(
   val targetLabel: String? = null,
   val proposerLabel: String? = null,
   val objectiveTitle: String? = null,
+  val objectiveExecutionMode: String? = null,
   val requestedByLabels: Map<String, String> = emptyMap(),
   val errorMessage: String? = null,
   val transitionGuardActive: Boolean = false,
@@ -147,6 +148,8 @@ internal data class AttentionBannerUiModel(
   val id: String,
   val title: String,
   val expiresAt: Long,
+  val executionMode: String? = null,
+  val objectiveId: String? = null,
 )
 
 @Immutable
@@ -283,12 +286,21 @@ internal fun AttentionPhoneSummarySection(
               }
             }
           }
-          Text(
-            text = displaySummary,
+          val topObjectiveSwarm = if (topRow.objectiveId != null || topRow.executionMode != null) {
+            com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+              objectiveId = topRow.objectiveId,
+              explicitMode = topRow.executionMode,
+            )
+          } else false
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+            fullText = displaySummary,
+            needle = topRow.objectiveTitle ?: topRow.title,
+            isSwarm = topObjectiveSwarm,
             color = palette.secondaryText,
-            fontSize = 13.sp,
+            style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            korean = strings.isKorean,
           )
         }
 
@@ -656,13 +668,21 @@ private fun AttentionListRowItem(
           )
         }
       }
-      Text(
-        text = row.title,
+      val rowObjectiveSwarm = if (row.objectiveId != null || row.executionMode != null) {
+        com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+          objectiveId = row.objectiveId,
+          explicitMode = row.executionMode,
+        )
+      } else false
+      com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+        fullText = row.title,
+        needle = row.objectiveTitle ?: row.title,
+        isSwarm = rowObjectiveSwarm,
         color = palette.primaryText,
-        fontSize = 15.sp,
-        fontWeight = FontWeight.SemiBold,
+        style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
+        korean = strings.isKorean,
       )
       Text(
         text = detailText,
@@ -866,13 +886,19 @@ internal fun AttentionRequestBanner(
           modifier = Modifier.weight(1f),
           verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          Text(
-            text = strings.bannerTitle(active.title),
+          val bannerIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+            objectiveId = active.objectiveId,
+            explicitMode = active.executionMode,
+          )
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+            fullText = strings.bannerTitle(active.title),
+            needle = active.title,
+            isSwarm = bannerIsSwarm && active.title.isNotBlank(),
             color = palette.primaryText,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            korean = strings.isKorean,
           )
           Text(
             text = timeCopy,
@@ -1080,6 +1106,7 @@ internal fun AttentionApprovalPanel(
                   errorMessage = question.errorMessage,
                   readOnly = state.readOnly,
                   objectiveTitle = question.objectiveTitle,
+                  objectiveExecutionMode = question.objectiveExecutionMode,
                   transitionGuardActive = locked,
                 )
               }
@@ -1272,15 +1299,22 @@ internal fun AttentionComputerCard(
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
           )
-          Text(
-            text = if (objectiveLabel != null) {
+          val computerObjectiveSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+            objectiveId = payload.objectiveId,
+            explicitMode = entry.objectiveExecutionMode,
+          )
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+            fullText = if (objectiveLabel != null) {
               strings.computerFrom(objectiveLabel)
             } else {
               strings.targetUnresolvedLabel
             },
+            needle = objectiveLabel,
+            isSwarm = objectiveLabel != null && computerObjectiveSwarm,
             color = if (objectiveLabel != null) palette.secondaryText else palette.mutedText,
-            fontSize = 13.sp,
+            style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
             softWrap = true,
+            korean = strings.isKorean,
           )
         }
 
@@ -1690,6 +1724,7 @@ internal fun AttentionQuestionCard(
   readOnly: Boolean = false,
   errorMessage: String? = null,
   objectiveTitle: String? = null,
+  objectiveExecutionMode: String? = null,
   clock: () -> Long = { System.currentTimeMillis() },
   strings: AttentionStrings = rememberAttentionStrings(),
   palette: AttentionPalette = rememberAttentionPalette(),
@@ -1769,12 +1804,19 @@ internal fun AttentionQuestionCard(
               modifier = Modifier.semantics { heading() },
             )
             if (cleanObjectiveTitle != null) {
-              Text(
-                text = "· $cleanObjectiveTitle",
+              val askObjectiveSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+                objectiveId = payload.objectiveId,
+                explicitMode = objectiveExecutionMode,
+              )
+              com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+                fullText = "· $cleanObjectiveTitle",
+                needle = cleanObjectiveTitle,
+                isSwarm = askObjectiveSwarm,
                 color = palette.mutedText,
-                fontSize = 13.sp,
+                style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                korean = strings.isKorean,
               )
             }
           }

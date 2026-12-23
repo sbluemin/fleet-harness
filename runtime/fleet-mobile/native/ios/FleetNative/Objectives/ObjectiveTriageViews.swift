@@ -205,7 +205,13 @@ struct ObjectiveTriageListView: View {
             Text("·")
               .fleetFont(.footnote)
               .foregroundStyle(FleetPalette.secondary)
-            Text(ObjectiveHighlightedText.make(title, query: searchQuery))
+            SwarmAttributedTitleView(
+              ObjectiveHighlightedText.make(title, query: searchQuery),
+              plainTitle: title,
+              mode: entry.objectiveExecutionMode,
+              referenceId: entry.ask.objectiveId,
+              textStyle: .footnote
+            )
               .fleetFont(.footnote)
               .foregroundStyle(FleetPalette.secondary)
               .lineLimit(1)
@@ -273,7 +279,12 @@ struct ObjectiveTriageListView: View {
           }
         }
 
-        Text(ObjectiveHighlightedText.make(objective.title, query: searchQuery))
+        SwarmAttributedTitleView(
+          ObjectiveHighlightedText.make(objective.title, query: searchQuery),
+          plainTitle: objective.title,
+          mode: objective.executionMode,
+          textStyle: .body
+        )
           .fleetFont(.body, weight: .semibold)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
@@ -606,7 +617,7 @@ struct ObjectiveDecisionPacketView: View {
           HStack(spacing: 6) {
             Image(systemName: "target")
               .font(.system(size: 12, weight: .medium))
-            Text(linkedObjective.title)
+            SwarmTitleView(linkedObjective.title, mode: linkedObjective.executionMode, textStyle: .footnote)
               .lineLimit(1)
             Image(systemName: "chevron.right")
               .font(.system(size: 11, weight: .semibold))
@@ -693,7 +704,7 @@ struct ObjectiveDecisionPacketView: View {
           }
         }
 
-        Text(objective.title)
+        SwarmTitleView(objective.title, mode: objective.executionMode, textStyle: .title3)
           .fleetFont(.title3, weight: .semibold)
           .foregroundStyle(FleetPalette.text)
           .fixedSize(horizontal: false, vertical: true)

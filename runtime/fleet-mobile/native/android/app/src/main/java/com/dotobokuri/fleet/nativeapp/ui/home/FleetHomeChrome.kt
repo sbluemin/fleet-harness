@@ -856,7 +856,9 @@ private fun HomeCommodoreObjectiveChip(
       Triple(if (isKorean) "대기" else "Idle", palette.tabIndicatorBg, palette.secondaryText)
   }
   val toneLabel = item.tone.label(isKorean)
+  val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(item.executionMode)
   val a11yText = buildList {
+    if (isSwarm) add(com.dotobokuri.fleet.nativeapp.objectives.swarmAccessibilityLabel(isKorean))
     add(item.title)
     if (showOwnerName) add(item.commodoreName)
     add(toneLabel)
@@ -895,12 +897,14 @@ private fun HomeCommodoreObjectiveChip(
           modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
       }
-      Text(
-        text = item.title,
+      com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+        title = item.title,
+        isSwarm = isSwarm,
         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
         color = palette.primaryText,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+        korean = isKorean,
         modifier = Modifier.weight(1f),
       )
       if (showOwnerName) {

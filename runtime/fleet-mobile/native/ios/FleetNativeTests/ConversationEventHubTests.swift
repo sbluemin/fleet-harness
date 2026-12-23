@@ -613,7 +613,7 @@ final class ConversationEventHubTests: XCTestCase {
     var received: [String] = []
     let stop = d.hub.subscribe("a") { event in
       if case .data(let value) = event { received.append(value.op + ":" + (d.reports.last ?? "")) }
-      if case .objective(_, let id, let hidden) = event { received.append("\(id):\(hidden)") }
+      if case .objective(_, let id, let hidden, _) = event { received.append("\(id):\(hidden)") }
     }
     let channel = "objectives:objective"
     try d.send(#"{"op":"remove","commodoreId":"b","objectiveId":"other"}"#, channel: channel)

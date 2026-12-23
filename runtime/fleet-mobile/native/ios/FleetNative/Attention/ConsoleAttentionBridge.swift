@@ -529,7 +529,7 @@ final class ConsoleAttentionHubBridge {
         }
       }
 
-    case let .objective(commodoreId, objectiveId, hidden):
+    case let .objective(commodoreId, objectiveId, hidden, _):
       updateObjectiveOwner(objectiveId: objectiveId, ownerId: hidden ? nil : commodoreId)
 
     case let .data(wire):

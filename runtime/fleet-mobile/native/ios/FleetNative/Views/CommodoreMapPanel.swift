@@ -258,7 +258,17 @@ struct CommodoreMapPanel<Avatar: View>: View {
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 8) {
           CommodoreMapSwatch(shape: shape)
-          Text(highlighted(node.label)).fleetFont(.subheadline).lineLimit(2)
+          if node.kind == .objective, let objId = node.objectiveId {
+            SwarmAttributedTitleView(
+              highlighted(node.label),
+              plainTitle: node.label,
+              referenceId: objId,
+              textStyle: .subheadline
+            )
+              .fleetFont(.subheadline).lineLimit(2)
+          } else {
+            Text(highlighted(node.label)).fleetFont(.subheadline).lineLimit(2)
+          }
           statusBadge(entry.flatMap(rowStatus))
           Spacer(minLength: 4)
           if let sub { Text(sub).fleetFont(.caption1).foregroundStyle(.secondary) }
@@ -325,7 +335,9 @@ struct CommodoreMapPanel<Avatar: View>: View {
     if !entry.sources.isEmpty {
       section(title: m.sourcesLabel) {
         ForEach(entry.sources) { source in
-          row(title: source.title, sub: s.goals, shape: .ring, status: nil) { onSelect("obj:\(source.objectiveId)") }
+          row(title: source.title, sub: s.goals, shape: .ring, status: nil, objectiveReferenceId: source.objectiveId) {
+            onSelect("obj:\(source.objectiveId)")
+          }
         }
       }
     }
@@ -424,8 +436,9 @@ struct CommodoreMapPanel<Avatar: View>: View {
   @ViewBuilder
   private func objectiveDetail(node: CommodoreMapNode, objectiveId: String) -> some View {
     let linked = MemoryProjection.entriesForSource(objectiveId: objectiveId, in: context.entries)
-    nav([crumbTop, Crumb(label: s.goals, target: nil), Crumb(label: node.label, target: nil)])
-    Text(node.label).fleetFont(.title3, weight: .bold).accessibilityAddTraits(.isHeader)
+    nav([crumbTop, Crumb(label: s.goals, target: nil), Crumb(label: node.label, target: nil, objectiveReferenceId: objectiveId)])
+    SwarmTitleView(node.label, referenceId: objectiveId, textStyle: .title3)
+      .fleetFont(.title3, weight: .bold).accessibilityAddTraits(.isHeader)
     Text(context.memoryStrings.sourceLead(linked.count)).fleetFont(.subheadline).foregroundStyle(.secondary)
     actionButton(context.memoryStrings.openConversation, id: "commodoreMapOpenObjective") { onOpenObjective(objectiveId) }
     entryRows(linked, sub: { context.memoryStrings.branchLabel($0.branch) })
@@ -438,6 +451,7 @@ struct CommodoreMapPanel<Avatar: View>: View {
   private struct Crumb {
     let label: String
     let target: CrumbTarget?
+    var objectiveReferenceId: String? = nil
   }
 
   private func nav(_ trail: [Crumb]) -> some View {
@@ -472,7 +486,11 @@ struct CommodoreMapPanel<Avatar: View>: View {
         case .node(let id):
           Button(crumb.label) { onSelect(id) }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
         case nil:
-          Text(crumb.label).foregroundStyle(.secondary)
+          if let refId = crumb.objectiveReferenceId {
+            SwarmTitleView(crumb.label, referenceId: refId, textStyle: .footnote).foregroundStyle(.secondary)
+          } else {
+            Text(crumb.label).foregroundStyle(.secondary)
+          }
         }
       }
     }
@@ -554,11 +572,23 @@ struct CommodoreMapPanel<Avatar: View>: View {
     }
   }
 
-  private func row(title: String, sub: String?, shape: CommodoreMapSwatch.Shape, status: MemoryStatusFilter?, action: @escaping () -> Void) -> some View {
+  private func row(
+    title: String,
+    sub: String?,
+    shape: CommodoreMapSwatch.Shape,
+    status: MemoryStatusFilter?,
+    objectiveReferenceId: String? = nil,
+    action: @escaping () -> Void
+  ) -> some View {
     Button(action: action) {
       HStack(spacing: 8) {
         CommodoreMapSwatch(shape: shape)
-        Text(title).fleetFont(.subheadline).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
+        if let objectiveReferenceId {
+          SwarmTitleView(title, referenceId: objectiveReferenceId, textStyle: .subheadline)
+            .fleetFont(.subheadline).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
+        } else {
+          Text(title).fleetFont(.subheadline).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
+        }
         statusBadge(status)
         Spacer(minLength: 4)
         if let sub, !sub.isEmpty { Text(sub).fleetFont(.caption1).foregroundStyle(.secondary).lineLimit(1) }

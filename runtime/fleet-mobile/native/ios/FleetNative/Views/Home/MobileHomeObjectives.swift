@@ -37,6 +37,9 @@ struct MobileHomeActiveObjective: Equatable, Sendable, Identifiable {
   var missionFraction: Double?
   var dueDate: String?
   var hasPersonHold = false
+  var executionMode: String? = nil
+
+  var isSwarm: Bool { ObjectiveExecutionMode.isSwarm(executionMode) }
 
   var waitsForPerson: Bool { tone == .awaiting || needsReview || hasPersonHold || waitingParticipant != nil }
 
@@ -126,6 +129,7 @@ private struct ObjectiveList: Decodable {
     let followups: [Followup]?
     let personHolds: [Hold]?
     let missions: [Mission]?
+    let executionMode: String?
 
     func remoteControlBoard(for owner: CommodoreSummary) -> RemoteControlNames.Board? {
       guard removed == nil, archived != true,
@@ -133,7 +137,13 @@ private struct ObjectiveList: Decodable {
       let roles = Dictionary(grouping: members ?? [], by: \.id).compactMapValues { participants in
         participants.count == 1 ? participants[0].role : nil
       }
-      return RemoteControlNames.Board(id: id, commodoreId: owner.id, title: title, roles: roles)
+      return RemoteControlNames.Board(
+        id: id,
+        commodoreId: owner.id,
+        title: title,
+        roles: roles,
+        executionMode: executionMode
+      )
     }
 
     func active(for owner: CommodoreSummary) -> MobileHomeActiveObjective? {
@@ -172,7 +182,8 @@ private struct ObjectiveList: Decodable {
         needsReview: awaiting,
         review: awaiting ? ObjectiveReview(kind: kind, reason: reason) : nil,
         missionFraction: missions.flatMap { $0.isEmpty ? nil : Double($0.filter(\.done).count) / Double($0.count) },
-        dueDate: due, hasPersonHold: !liveHolds.isEmpty
+        dueDate: due, hasPersonHold: !liveHolds.isEmpty,
+        executionMode: executionMode
       )
     }
   }
@@ -298,7 +309,7 @@ final class MobileHomeObjectivesStore: ObservableObject {
         guard let self, self.feedSessionKey == expectedKey else { return }
         switch event {
         case .agentChanged, .attention, .taskForce: break
-        case .objective(let commodoreId, let objectiveId, let hidden):
+        case .objective(let commodoreId, let objectiveId, let hidden, _):
           if hidden {
             self.removeHidden(commodoreId: commodoreId, objectiveId: objectiveId)
           }

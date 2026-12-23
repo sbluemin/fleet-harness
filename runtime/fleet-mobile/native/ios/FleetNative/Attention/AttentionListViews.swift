@@ -20,7 +20,14 @@ struct AttentionHomeSummaryView: View {
             AttentionCountBadge(count: counts.total, strings: strings)
           }
           if let first = rows.first {
-            Text([first.kind, first.title, first.detail].compactMap { $0 }.joined(separator: " · "))
+            SwarmTitleView(
+              first.title,
+              mode: first.objectiveExecutionMode,
+              referenceId: first.objectiveId,
+              textStyle: .footnote,
+              prefix: first.kind.map { "\($0) · " },
+              suffix: " · \(first.detail)"
+            )
               .font(.footnote)
               .lineLimit(2)
               .foregroundStyle(FleetPalette.secondary)
@@ -281,7 +288,12 @@ struct AttentionRowButton: View {
               .font(.caption.weight(.semibold))
               .foregroundStyle(row.isReview ? FleetPalette.apex : FleetPalette.warn)
           }
-          Text(row.title)
+          SwarmTitleView(
+            row.title,
+            mode: row.objectiveExecutionMode,
+            referenceId: row.objectiveId,
+            textStyle: .subheadline
+          )
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(FleetPalette.text)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)

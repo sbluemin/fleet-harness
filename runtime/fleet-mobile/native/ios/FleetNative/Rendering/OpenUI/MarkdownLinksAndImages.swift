@@ -9,11 +9,13 @@ struct ObjectiveLinkPreview: Equatable, Sendable {
   let title: String
   let subtitle: String?
   let badge: String?
+  let executionMode: String?
 
-  init(title: String, subtitle: String? = nil, badge: String? = nil) {
+  init(title: String, subtitle: String? = nil, badge: String? = nil, executionMode: String? = nil) {
     self.title = title
     self.subtitle = subtitle
     self.badge = badge
+    self.executionMode = executionMode
   }
 }
 

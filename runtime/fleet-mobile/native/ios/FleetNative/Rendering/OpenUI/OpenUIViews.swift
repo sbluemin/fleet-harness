@@ -656,6 +656,8 @@ extension EnvironmentValues {
 private struct OpenUIInertLabel: View {
   let title: String
   let subtitle: String?
+  var objectiveMode: String? = nil
+  var objectiveReferenceId: String? = nil
   let labels: OpenUILabels
   let fontSize: CGFloat
 
@@ -672,7 +674,13 @@ private struct OpenUIInertLabel: View {
       Image(systemName: "nosign").foregroundStyle(.secondary)
       VStack(alignment: .leading, spacing: 1) {
         HStack(spacing: 6) {
-          Text(verbatim: title).font(.system(size: fontSize * 0.82, weight: .semibold))
+          SwarmTitleView(
+            title,
+            mode: objectiveMode,
+            referenceId: objectiveReferenceId,
+            fontSize: fontSize * 0.82
+          )
+            .font(.system(size: fontSize * 0.82, weight: .semibold))
           Text(labels.unavailable).font(.system(size: fontSize * 0.72, weight: .medium)).foregroundStyle(.secondary)
             .padding(.horizontal, 6).padding(.vertical, 1)
             .background(OpenUIStyle.surface, in: Capsule())
@@ -713,13 +721,30 @@ private struct OpenUIEntityRow: View {
     }
   }
 
+  private var objectiveId: String? {
+    guard entity.target == .objective else { return nil }
+    let parts = entity.raw.split(separator: ":", maxSplits: 1)
+    guard parts.count == 2 else { return nil }
+    let id = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+    return id.isEmpty ? nil : id
+  }
+
   var body: some View {
     let kind = labels.targetLabel(entity.target)
     let preview = entityPreview
-    let title = entity.title ?? preview?.title ?? kind
-    let subtitle = entity.subtitle ?? preview.flatMap { $0.subtitle.isEmpty ? nil : $0.subtitle }
+    let objId = objectiveId
+    let objPreview = objId.flatMap { interaction.ports.resolveObjective?($0) }
+    let title = entity.title ?? preview?.title ?? objPreview?.title ?? kind
+    let subtitle = entity.subtitle ?? preview.flatMap { $0.subtitle.isEmpty ? nil : $0.subtitle } ?? objPreview?.subtitle
     if !OpenUIBlockController.canOpen(entity.raw, ports: interaction.ports) {
-      OpenUIInertLabel(title: title, subtitle: subtitle, labels: labels, fontSize: fontSize)
+      OpenUIInertLabel(
+        title: title,
+        subtitle: subtitle,
+        objectiveMode: objPreview?.executionMode,
+        objectiveReferenceId: objId,
+        labels: labels,
+        fontSize: fontSize
+      )
     } else {
       Button {
         controller.activate(.open(entity.raw), key: key, isFinal: interaction.isFinal, ports: interaction.ports) { openURL($0) }
@@ -741,7 +766,13 @@ private struct OpenUIEntityRow: View {
           }
           VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
-              Text(verbatim: title).font(.system(size: small, weight: .semibold)).foregroundStyle(.primary)
+              SwarmTitleView(
+                title,
+                mode: objPreview?.executionMode,
+                referenceId: objId,
+                fontSize: small
+              )
+                .font(.system(size: small, weight: .semibold)).foregroundStyle(.primary)
               if let badge = entity.badge {
                 Text(verbatim: badge).font(.system(size: small * 0.88, weight: .medium))
                   .foregroundStyle(OpenUIStyle.color(entity.tone))
@@ -1183,7 +1214,7 @@ struct MarkdownTableView: View {
   }
 
   private func cell(_ text: String, column: Int, header: Bool) -> some View {
-    MarkdownInlineText.text(text, ports: ports)
+    MarkdownInlineTextView(raw: text, ports: ports, fontSize: cellSize)
       .font(.system(size: cellSize, weight: header ? .medium : .regular))
       .multilineTextAlignment(textAlignment(column))
       .textSelection(.enabled)
@@ -1386,6 +1417,110 @@ private struct OpenUITableView: View {
   }
 }
 
+/// Renders inline Markdown with `SwarmGlyph` immediately before any `objective:<uuid>` link
+/// whose executionMode is `"swarm"` (direct via `ports.resolveObjective` or via `referenceModes`).
+private struct MarkdownInlineTextView: View {
+  let raw: String
+  let ports: OpenUIPorts
+  let fontSize: CGFloat
+
+  @Environment(\.objectiveReferenceModes) private var referenceModes
+  @Environment(\.displayScale) private var displayScale
+  @State private var subscribedModes: [String: String?] = [:]
+  @State private var subscriptions: [String: SwarmSubscriptionHolder] = [:]
+
+  var body: some View {
+    let parsed = parseAttributed()
+    let objIds = parsed.objectiveIdsNeedingLookup
+    composedText(from: parsed.attributed)
+      .onAppear { syncSubscriptions(ids: objIds) }
+      .onChange(of: objIds) { _, next in syncSubscriptions(ids: next) }
+      .onDisappear { cancelSubscriptions() }
+  }
+
+  private func parseAttributed() -> (attributed: AttributedString?, objectiveIdsNeedingLookup: [String]) {
+    guard raw.rangeOfCharacter(from: CharacterSet(charactersIn: "*_~`[]<&\\")) != nil
+            || raw.contains("@") || raw.contains("www.") || raw.contains("http")
+            || raw.lowercased().contains("objective:") else {
+      return (nil, [])
+    }
+    guard var attributed = MarkdownInline.attributed(raw, ports: ports) else {
+      return (nil, [])
+    }
+    var lookupIds: [String] = []
+    var seen = Set<String>()
+    for run in attributed.runs {
+      if run.link?.scheme == MarkdownFileRef.linkScheme {
+        attributed[run.range].underlineStyle = .single
+        attributed[run.range].foregroundColor = .accentColor
+      } else if let link = run.link,
+                let objId = MarkdownLinkClassifier.objectiveId(fromInternalURL: link),
+                ports.resolveObjective?(objId)?.executionMode == nil,
+                seen.insert(objId).inserted {
+        lookupIds.append(objId)
+      }
+    }
+    return (attributed, lookupIds)
+  }
+
+  private func composedText(from attributed: AttributedString?) -> Text {
+    guard let attributed else { return Text(verbatim: raw) }
+    var hasObjectiveLink = false
+    for run in attributed.runs {
+      if let link = run.link, MarkdownLinkClassifier.objectiveId(fromInternalURL: link) != nil {
+        hasObjectiveLink = true
+        break
+      }
+    }
+    guard hasObjectiveLink else { return Text(attributed) }
+
+    var result = Text(verbatim: "")
+    var lastLinkObjId: String? = nil
+    for run in attributed.runs {
+      let segment = AttributedString(attributed[run.range])
+      if let link = run.link, let objId = MarkdownLinkClassifier.objectiveId(fromInternalURL: link) {
+        if objId != lastLinkObjId {
+          let mode = ports.resolveObjective?(objId)?.executionMode
+            ?? (subscribedModes[objId] ?? referenceModes?.knownMode(for: objId))
+          if ObjectiveExecutionMode.isSwarm(mode) {
+            result = result + SwarmGlyphDrawing.inlineText(fontSize: fontSize, displayScale: displayScale)
+          }
+        }
+        lastLinkObjId = objId
+      } else {
+        lastLinkObjId = nil
+      }
+      result = result + Text(segment)
+    }
+    return result
+  }
+
+  private func syncSubscriptions(ids: [String]) {
+    let targetSet = Set(ids)
+    for (id, holder) in subscriptions where !targetSet.contains(id) {
+      holder.cancel()
+      subscriptions.removeValue(forKey: id)
+      subscribedModes.removeValue(forKey: id)
+    }
+    guard let store = referenceModes else { return }
+    for id in ids where subscriptions[id] == nil {
+      subscribedModes[id] = store.knownMode(for: id)
+      let holder = SwarmSubscriptionHolder()
+      holder.replace(
+        store.subscribe(id) { nextMode in
+          subscribedModes[id] = nextMode
+        }
+      )
+      subscriptions[id] = holder
+    }
+  }
+
+  private func cancelSubscriptions() {
+    for holder in subscriptions.values { holder.cancel() }
+    subscriptions.removeAll()
+  }
+}
+
 /// 인라인 서식(굵게·기울임·취소선·코드·안전한 링크·목표 링크·파일 좌표, `<br>` 줄바꿈). 해석에 실패하면 글자 그대로 둔다.
 enum MarkdownInlineText {
   private static let syntax = CharacterSet(charactersIn: "*_~`[]<&\\")
@@ -1558,7 +1693,7 @@ struct MarkdownBlocksView: View {
   }
 
   private func inline(_ text: String, size: CGFloat, weight: Font.Weight) -> some View {
-    MarkdownInlineText.text(text, ports: ports)
+    MarkdownInlineTextView(raw: text, ports: ports, fontSize: size)
       .font(.system(size: size, weight: weight))
       .lineSpacing(size * 0.25)
       .foregroundStyle(foreground)

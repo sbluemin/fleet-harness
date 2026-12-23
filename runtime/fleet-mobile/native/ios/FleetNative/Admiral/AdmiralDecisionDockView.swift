@@ -485,7 +485,13 @@ struct AdmiralDecisionDockView: View {
               .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
             if let title = item.objectiveTitle, !title.isEmpty {
-              Text("· \(title)")
+              SwarmTitleView(
+                title,
+                mode: item.objectiveExecutionMode,
+                referenceId: item.objectiveId,
+                textStyle: .caption2,
+                prefix: "· "
+              )
                 .fleetFont(.caption2)
                 .foregroundStyle(FleetPalette.secondary)
                 .lineLimit(1)
@@ -763,7 +769,15 @@ private struct AdmiralDecisionDetailSheet: View {
                     Button {
                       onOpenObjective(cid, oid)
                     } label: {
-                      Label(item.objectiveTitle ?? strings.openObjective, systemImage: "flag")
+                      HStack(spacing: 4) {
+                        Image(systemName: "flag")
+                        SwarmTitleView(
+                          item.objectiveTitle ?? strings.openObjective,
+                          mode: item.objectiveExecutionMode,
+                          referenceId: oid,
+                          textStyle: .caption1
+                        )
+                      }
                         .fleetFont(.caption1, weight: .semibold)
                         .foregroundStyle(FleetPalette.text)
                         .padding(.horizontal, 10)

@@ -179,12 +179,20 @@ final class ConsoleSessionHandle: Sendable {
   func invalidate() {
     lifetime.cancel()
     if accessGrade == .full { conversationEvents.handoffs.dismiss() }
+    _referenceModes?.reset()
     remoteControl.clear()
   }
   deinit { lifetime.cancel() }
 
   // Multiple windows and all chat screens share this login's single foreground connection.
   private(set) lazy var conversationEvents = CommodoreEventHub(session: self)
+  private var _referenceModes: ObjectiveReferenceModesStore?
+  var referenceModes: ObjectiveReferenceModesStore {
+    if let existing = _referenceModes { return existing }
+    let created = ObjectiveReferenceModesStore(session: self)
+    _referenceModes = created
+    return created
+  }
   // Every window shares one frame request per host window; the server keeps one per session.
   private(set) lazy var remoteControl = RemoteControlStore(transport: self)
 
@@ -315,6 +323,15 @@ final class ConsoleSessionHandle: Sendable {
 
   func readAdmiralStyle() async throws -> ConsoleJSONResponse {
     try await consoleRead(.admiralStyle)
+  }
+
+  func readObjectiveModes(ids: [String]) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.objectiveModes(endpoint: endpoint, ids: ids, request: request)
+    }
   }
 
   private func consoleRead(_ route: ConsoleReadRoute) async throws -> ConsoleJSONResponse {

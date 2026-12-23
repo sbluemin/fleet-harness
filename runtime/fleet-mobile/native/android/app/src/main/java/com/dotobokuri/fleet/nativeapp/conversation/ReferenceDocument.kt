@@ -28,6 +28,7 @@ data class ReferenceCandidate(
   val indented: Boolean = false,
   val disabled: Boolean = false,
   val disabledBadge: String? = null,
+  val executionMode: String? = null,
 ) {
   val key: String
     get() = when (kind) {

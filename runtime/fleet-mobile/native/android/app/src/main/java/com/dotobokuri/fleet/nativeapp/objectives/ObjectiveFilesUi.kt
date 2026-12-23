@@ -122,36 +122,40 @@ internal fun DetailSharedFolderSection(
   strings: ObjectivesStrings,
   onRetry: () -> Unit,
   onOpenEntry: (SharedFolderEntry) -> Unit,
+  showHeader: Boolean = true,
+  emptyText: String = strings.sharedFolderEmpty,
 ) {
   Column(
     modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-    Spacer(modifier = Modifier.height(6.dp))
-    val trailing = when (state) {
-      is SharedFolderUiState.Loaded -> state.list.entries.size.toString()
-      else -> null
-    }
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(top = 6.dp, bottom = 2.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Text(
-        text = strings.sectionSharedFolder,
-        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.semantics { heading() },
-      )
-      if (!trailing.isNullOrBlank()) {
+    if (showHeader) {
+      HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+      Spacer(modifier = Modifier.height(6.dp))
+      val trailing = when (state) {
+        is SharedFolderUiState.Loaded -> state.list.entries.size.toString()
+        else -> null
+      }
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
         Text(
-          text = trailing,
-          style = MaterialTheme.typography.labelMedium,
+          text = strings.sectionSharedFolder,
+          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.semantics { heading() },
         )
+        if (!trailing.isNullOrBlank()) {
+          Text(
+            text = trailing,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
       }
     }
 
@@ -219,7 +223,7 @@ internal fun DetailSharedFolderSection(
               modifier = Modifier.size(18.dp),
             )
             Text(
-              text = strings.sharedFolderEmpty,
+              text = emptyText,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

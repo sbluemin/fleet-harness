@@ -108,6 +108,7 @@ struct ConversationDecisionBar: View {
     return ConversationDecisionLine(
       kind: row.kind ?? strings.decisionKind, summary: summary(row), index: index, count: rows.count,
       isOpen: isOpen, stepDisabled: queue.submitting, strings: strings,
+      objectiveMode: row.objectiveExecutionMode, objectiveReferenceId: row.objectiveId,
       onStep: { move(from: index, by: $0) }, onToggle: { withAnimation(motion) { isOpen.toggle() } }
     ) {
       if !isOpen, let target = objectiveTarget(row), let objectiveStore {
@@ -184,6 +185,8 @@ struct ConversationDecisionLine<Trailing: View>: View {
   let isOpen: Bool
   let stepDisabled: Bool
   let strings: ConversationStrings
+  var objectiveMode: String? = nil
+  var objectiveReferenceId: String? = nil
   let onStep: (Int) -> Void
   let onToggle: () -> Void
   @ViewBuilder let trailing: () -> Trailing
@@ -198,7 +201,17 @@ struct ConversationDecisionLine<Trailing: View>: View {
       Button(action: onToggle) {
         HStack(spacing: 6) {
           Text(kind).foregroundStyle(FleetPalette.apex).fixedSize()
-          Text(isOpen ? strings.collapseDecision : summary).foregroundStyle(FleetPalette.text).lineLimit(1)
+          if isOpen {
+            Text(strings.collapseDecision).foregroundStyle(FleetPalette.text).lineLimit(1)
+          } else {
+            SwarmTitleView(
+              summary,
+              mode: objectiveMode,
+              referenceId: objectiveReferenceId,
+              textStyle: .caption1
+            )
+              .foregroundStyle(FleetPalette.text).lineLimit(1)
+          }
           Spacer(minLength: 0)
           Image(systemName: isOpen ? "chevron.down" : "chevron.up")
             .font(.caption2.weight(.semibold)).foregroundStyle(FleetPalette.tertiary)
@@ -333,7 +346,13 @@ private struct ConversationObjectiveDecisionCard: View {
         ConversationReferenceMark(reference: .objective(target.objectiveId), avatarBook: avatarBook, size: 28)
           .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
-          Text(row.title).fleetFont(.subheadline, weight: .semibold).foregroundStyle(FleetPalette.text)
+          SwarmTitleView(
+            row.title,
+            mode: objective?.executionMode ?? row.objectiveExecutionMode,
+            referenceId: target.objectiveId,
+            textStyle: .subheadline
+          )
+            .fleetFont(.subheadline, weight: .semibold).foregroundStyle(FleetPalette.text)
           Text(row.detail).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary)
         }
         Spacer(minLength: 0)

@@ -18,6 +18,7 @@ internal data class PaletteHit(
   val title: String,
   val done: Boolean,
   val archived: Boolean,
+  val executionMode: String? = null,
 )
 
 /** Do not replace, reorder or delay local rows, even if an owner returns stale metadata. */

@@ -137,13 +137,20 @@ internal fun ComputerStatus(
       Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-          Text(
-            using(user.name, ko),
-            Modifier.weight(1f),
+          val isSwarm = user.objectiveTitle != null && com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+            objectiveId = user.objectiveId,
+            explicitMode = user.executionMode,
+          )
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+            fullText = using(user.name, ko),
+            needle = user.objectiveTitle,
+            isSwarm = isSwarm,
+            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            korean = ko,
           )
           if (remoteActions != null && user.operatorId != null) {
             ComputerStopButton(
@@ -173,7 +180,7 @@ private sealed interface ConversationPreviewItem {
 
   data class Computer(
     val target: PreviewTarget,
-    val name: String?,
+    val user: ComputerUser,
     val operator: ComputerOperator?,
   ) : ConversationPreviewItem {
     override val stableKey: String = "computer:${target.id}"
@@ -216,11 +223,11 @@ internal fun ConversationComputer(session: ConsoleSessionHandle?, owner: String)
   val computerItems = targets.map { target ->
     // Prefer target.actor directly to avoid scalar cross-attribution when multiple operators share an objective.
     val actor = target.actor ?: state.use?.takeIf { it.operators == null && target.objectiveId in it.objectives }?.actor
-    val name = directory.user(actor, target.objectiveId, owner).name
+    val user = directory.user(actor, target.objectiveId, owner)
     val operator = state.operatorForTarget(target, directory)
     ConversationPreviewItem.Computer(
       target = target,
-      name = name,
+      user = user,
       operator = operator,
     )
   }
@@ -292,7 +299,7 @@ private fun ConversationPreviewCardSlot(
     is ConversationPreviewItem.Computer -> ComputerPreviewCard(
       session = session,
       target = item.target,
-      name = item.name,
+      user = item.user,
       operator = item.operator,
       isActivePage = isActivePage,
       indexBadge = indexBadge,
@@ -353,14 +360,21 @@ private fun ComputerIndicatorCard(
     Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-          text = using(user.name, ko),
+        val isSwarm = user.objectiveTitle != null && com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+          objectiveId = user.objectiveId,
+          explicitMode = user.executionMode,
+        )
+        com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+          fullText = using(user.name, ko),
+          needle = user.objectiveTitle,
+          isSwarm = isSwarm,
           modifier = Modifier.weight(1f, fill = false),
           fontWeight = FontWeight.SemiBold,
           style = MaterialTheme.typography.labelLarge,
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
+          korean = ko,
         )
         if (indexBadge != null) CarouselIndexPill(indexBadge)
       }
@@ -389,12 +403,13 @@ private fun ComputerIndicatorCard(
 private fun ComputerPreviewCard(
   session: ConsoleSessionHandle,
   target: PreviewTarget,
-  name: String?,
+  user: ComputerUser,
   operator: ComputerOperator?,
   isActivePage: Boolean,
   indexBadge: String?,
   remoteActions: RemoteActionsController?,
 ) {
+  val name = user.name
   val ko = isAppKorean()
   var expanded by remember { mutableStateOf(false) }
   var placed by remember { mutableStateOf(false) }
@@ -506,15 +521,22 @@ private fun ComputerPreviewCard(
         else Icon(Icons.Rounded.Computer, null, tint = Color.White)
       }
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val isSwarm = user.objectiveTitle != null && com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+          objectiveId = user.objectiveId,
+          explicitMode = user.executionMode,
+        )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text(
-            title,
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+            fullText = title,
+            needle = user.objectiveTitle,
+            isSwarm = isSwarm,
             modifier = Modifier.weight(1f, fill = false),
             fontWeight = FontWeight.SemiBold,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            korean = ko,
           )
           if (indexBadge != null) CarouselIndexPill(indexBadge)
         }
@@ -544,7 +566,20 @@ private fun ComputerPreviewCard(
   MarkdownLightboxPortal(expanded, { expanded = false }) { dismiss ->
     Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
       Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val lightboxSwarm = user.objectiveTitle != null && com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+          objectiveId = user.objectiveId,
+          explicitMode = user.executionMode,
+        )
+        com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+          fullText = title,
+          needle = user.objectiveTitle,
+          isSwarm = lightboxSwarm,
+          modifier = Modifier.weight(1f),
+          color = Color.White,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          korean = ko,
+        )
         if (remoteActions != null && operator != null) {
           ComputerStopButton(
             operatorId = operator.id,

@@ -334,6 +334,10 @@ private fun ColumnScope.CommodoreMapLoaded(
   }
 
   val density = LocalDensity.current
+  val mapObjectiveIds = remember(fullGraph) {
+    fullGraph.nodes.mapNotNull { it.objectiveId }
+  }
+  val objectiveModes = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveModesSnapshot(mapObjectiveIds)
   Box(
     Modifier
       .padding(horizontal = 12.dp)
@@ -359,6 +363,7 @@ private fun ColumnScope.CommodoreMapLoaded(
       palette = palette,
       onTap = { id -> selectNode(if (id == selectedId && (!searching || searchDetailOpen)) null else id) },
       modifier = Modifier.fillMaxSize(),
+      objectiveModes = objectiveModes,
     )
     Row(
       Modifier
@@ -479,6 +484,7 @@ private fun ColumnScope.CommodoreMapLoaded(
         entries = entries, now = now, query = query.trim(), statusFilter = statusFilter,
         onStatusFilter = { statusFilter = it }, onSelect = ::selectFromPanel, onClose = ::closePanel,
         crumbTop = if (searching) strings.searchBack(searchMatches.size) else name,
+        objectiveModes = objectiveModes,
       )
       val entry = panelNode?.ref?.let { ref -> entries.firstOrNull { it.ref == ref } }
       val nodeMemoryBranch = panelNode?.branch?.memory
@@ -755,12 +761,20 @@ private class PanelContext(
   val onSelect: (String) -> Unit,
   val onClose: () -> Unit,
   val crumbTop: String,
+  val objectiveModes: Map<String, String?> = emptyMap(),
 ) {
   fun branch(memory: MemoryBranch) = branchName(MapBranchKey.of(memory))
   fun status(entry: MemoryEntry) = CommodoreMapRules.rowStatus(entry, statusFilter, now)
+  fun isSwarmObjective(objectiveId: String?): Boolean =
+    com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(objectiveId?.let { objectiveModes[it] })
 }
 
-private class Crumb(val label: String, val target: String? = null, val home: Boolean = false)
+private class Crumb(
+  val label: String,
+  val target: String? = null,
+  val home: Boolean = false,
+  val isSwarm: Boolean = false,
+)
 
 @Composable
 private fun PanelNav(ctx: PanelContext, trail: List<Crumb>) {
@@ -769,11 +783,13 @@ private fun PanelNav(ctx: PanelContext, trail: List<Crumb>) {
       trail.forEachIndexed { index, crumb ->
         if (index > 0) Text(" / ", style = MaterialTheme.typography.labelMedium, color = ctx.ui.mutedText)
         val clickable = crumb.home || crumb.target != null
-        Text(
-          crumb.label,
+        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+          title = crumb.label,
+          isSwarm = crumb.isSwarm,
           style = MaterialTheme.typography.labelMedium,
           color = if (clickable) ctx.ui.secondaryText else ctx.ui.mutedText,
           maxLines = 1,
+          korean = ctx.strings.korean,
           modifier = if (clickable) {
             Modifier.clickable(role = Role.Button) { if (crumb.home) ctx.onClose() else ctx.onSelect(crumb.target!!) }
           } else {
@@ -797,11 +813,13 @@ private fun PanelNav(ctx: PanelContext, trail: List<Crumb>) {
 }
 
 @Composable
-private fun PanelTitle(ctx: PanelContext, text: AnnotatedString) {
-  Text(
-    text,
+private fun PanelTitle(ctx: PanelContext, text: AnnotatedString, isSwarm: Boolean = false) {
+  com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+    title = text,
+    isSwarm = isSwarm,
     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
     color = ctx.ui.primaryText,
+    korean = ctx.strings.korean,
     modifier = Modifier.semantics { heading() },
   )
 }
@@ -868,6 +886,7 @@ private fun EntryRow(
   active: Boolean = false,
   excerpt: AnnotatedString? = null,
   tag: String? = null,
+  isSwarm: Boolean = false,
   onOpen: () -> Unit,
 ) {
   Column(
@@ -881,7 +900,16 @@ private fun EntryRow(
   ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       NodeDot(ctx, branch, shape)
-      Text(title, style = MaterialTheme.typography.bodyMedium, color = ctx.ui.primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+      com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+        title = title,
+        isSwarm = isSwarm,
+        style = MaterialTheme.typography.bodyMedium,
+        color = ctx.ui.primaryText,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        korean = ctx.strings.korean,
+        modifier = Modifier.weight(1f, fill = false),
+      )
       RowBadge(ctx, status)
       Spacer(Modifier.weight(1f, fill = true).widthIn(min = 0.dp))
       if (!sub.isNullOrEmpty()) Text(sub, style = MaterialTheme.typography.labelSmall, color = ctx.ui.mutedText, maxLines = 1)
@@ -1078,6 +1106,7 @@ private fun SearchResultsPanel(
         ctx, ctx.highlight(node.label), sub, dotBranch, shape,
         status = entry?.let(ctx::status), active = id == activeId, excerpt = excerpt,
         tag = "commodore-map-result-$id",
+        isSwarm = node.kind == MapNodeKind.OBJECTIVE && ctx.isSwarmObjective(node.objectiveId),
       ) { ctx.onSelect(id) }
     }
   }
@@ -1128,7 +1157,15 @@ private fun MemoryDetailPanel(ctx: PanelContext, entry: MemoryEntry, onRequestRe
     PanelSection(ctx, ctx.memoryStrings.sourcesLabel) {
       Column {
         for (source in entry.sources) {
-          EntryRow(ctx, AnnotatedString(source.title), ctx.strings.goals, null, SwatchShape.RING, tag = "commodore-map-source-${source.objectiveId}") {
+          EntryRow(
+            ctx,
+            AnnotatedString(source.title),
+            ctx.strings.goals,
+            null,
+            SwatchShape.RING,
+            tag = "commodore-map-source-${source.objectiveId}",
+            isSwarm = ctx.isSwarmObjective(source.objectiveId),
+          ) {
             ctx.onSelect("obj:${source.objectiveId}")
           }
         }
@@ -1196,9 +1233,10 @@ private fun TopicPanel(ctx: PanelContext, branch: MemoryBranch, topic: String) {
 @Composable
 private fun ObjectivePanel(ctx: PanelContext, node: MapNode, onOpenObjective: (String) -> Unit) {
   val objectiveId = node.objectiveId ?: return
+  val isSwarm = ctx.isSwarmObjective(objectiveId)
   val linked = MemoryProjection.entriesForSource(objectiveId, ctx.entries)
-  PanelNav(ctx, listOf(Crumb(ctx.crumbTop, home = true), Crumb(ctx.strings.goals), Crumb(node.label)))
-  PanelTitle(ctx, AnnotatedString(node.label))
+  PanelNav(ctx, listOf(Crumb(ctx.crumbTop, home = true), Crumb(ctx.strings.goals), Crumb(node.label, isSwarm = isSwarm)))
+  PanelTitle(ctx, AnnotatedString(node.label), isSwarm = isSwarm)
   PanelText(ctx, AnnotatedString(ctx.memoryStrings.sourceLead(linked.size)), muted = true)
   MapPillButton(ctx.ui, ctx.memoryStrings.openObjectiveChat, { onOpenObjective(objectiveId) }, Modifier.testTag("commodore-map-open-objective"))
   MemoryRows(ctx, linked) { ctx.branch(it.branch) }

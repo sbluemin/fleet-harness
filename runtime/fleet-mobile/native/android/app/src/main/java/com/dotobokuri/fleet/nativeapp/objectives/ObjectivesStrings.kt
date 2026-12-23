@@ -91,6 +91,8 @@ data class ObjectivesStrings(
   val talkToOwner get() = if (isKorean) "사령관과 대화" else "Open commodore chat"
   val toList get() = if (isKorean) "목록으로" else "Back to list"
 
+  val stoppedLabel get() = if (isKorean) "중지됨" else "Stopped"
+
   fun columnLabel(column: ObjectiveBoardColumn): String = when (column) {
     ObjectiveBoardColumn.FRESH -> tabFresh
     ObjectiveBoardColumn.ACTIVE -> tabActive
@@ -98,8 +100,14 @@ data class ObjectivesStrings(
     ObjectiveBoardColumn.DONE -> tabDone
   }
 
+  fun statusLabel(objective: ObjectiveItem): String =
+    if (objective.isStopped) stoppedLabel else columnLabel(objective.boardColumn)
+
   fun detailPanelStatus(column: ObjectiveBoardColumn): String =
     "$title$affiliationSeparator${columnLabel(column)}"
+
+  fun detailPanelStatus(objective: ObjectiveItem): String =
+    "$title$affiliationSeparator${statusLabel(objective)}"
 
   fun prStateLabel(state: String): String = when (state) {
     "open" -> if (isKorean) "열림" else "Open"

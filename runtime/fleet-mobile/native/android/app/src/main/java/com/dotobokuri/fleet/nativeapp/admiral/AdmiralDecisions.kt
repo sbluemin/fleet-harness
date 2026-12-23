@@ -29,6 +29,7 @@ internal data class AdmiralAsk(
   val room: String,
   val payload: AttentionRequest.Payload.Ask,
   val objectiveTitle: String?,
+  val objectiveExecutionMode: String? = null,
 ) {
   val request = AttentionRequest(key.askId, owner, payload)
   val target get() = if (owner.isBlank() && room.isNotEmpty()) TASKFORCE + room else owner
@@ -60,13 +61,16 @@ internal fun collectAsks(rows: Collection<JSONObject>): List<AdmiralAsk> = build
       }
       if (key.askId.isBlank() || key.delegationId.isBlank() || questions.isEmpty()) continue
       val objectiveId = ask.str("objectiveId").ifBlank { row.str("objectiveId") }.ifBlank { null }
-      val title = row.rows("objectives").firstOrNull { it.str("objectiveId") == objectiveId }?.str("title")
-        ?: row.str("objectiveTitle").takeIf { row.str("objectiveId") == objectiveId }
+      val matchedGoal = row.rows("objectives").firstOrNull { it.str("objectiveId") == objectiveId }
+      val title = matchedGoal?.str("title")?.ifBlank { null }
+        ?: row.str("objectiveTitle").takeIf { it.isNotBlank() && row.str("objectiveId") == objectiveId }
+      val executionMode = matchedGoal?.str("executionMode")?.ifBlank { null }
+        ?: row.str("objectiveExecutionMode").takeIf { it.isNotBlank() && row.str("objectiveId") == objectiveId }
       add(AdmiralAsk(
         key, ask.str("commodoreId").ifBlank { row.str("commodoreId") },
         ask.str("commodoreAlias").ifBlank { row.str("commodoreAlias") },
         ask.str("taskforceId").ifBlank { row.str("taskforceId") },
-        AttentionRequest.Payload.Ask(ask.str("reason"), questions, objectiveId), title,
+        AttentionRequest.Payload.Ask(ask.str("reason"), questions, objectiveId), title, executionMode,
       ))
     }
   }
@@ -152,8 +156,17 @@ internal fun DecisionSheet(nav: AdmiralNavigation, selected: AskKey, choose: (As
           Text(ko.word("태스크포스 열기", "Open TaskForce"))
         }
         ask.payload.objectiveId?.let { id ->
+          val askObjIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+            objectiveId = id,
+            explicitMode = ask.objectiveExecutionMode,
+            knownMode = store.state.objective(id)?.row?.str("executionMode")?.ifEmpty { null },
+          )
           TextButton(onClick = { close(); nav.objective(ask.owner, id) }) {
-            Text(ask.objectiveTitle ?: ko.word("목표 보기", "Open objective"))
+            com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+              title = ask.objectiveTitle ?: ko.word("목표 보기", "Open objective"),
+              isSwarm = askObjIsSwarm,
+              korean = ko,
+            )
           }
         }
       }
@@ -175,6 +188,8 @@ internal fun DecisionSheet(nav: AdmiralNavigation, selected: AskKey, choose: (As
           onDecide = { rendered, decision -> if (rendered == selection) store.answer(ask, decision) },
           status = if (store.pending == ConsoleRoute.ADMIRAL_ANSWER_ASK) AttentionCardStatus.SUBMITTING else AttentionCardStatus.IDLE,
           readOnly = store.pending != null && store.pending != ConsoleRoute.ADMIRAL_ANSWER_ASK,
+          objectiveTitle = ask.objectiveTitle,
+          objectiveExecutionMode = ask.objectiveExecutionMode ?: ask.payload.objectiveId?.let { store.state.objective(it)?.row?.str("executionMode")?.ifEmpty { null } },
         )
       }
     }

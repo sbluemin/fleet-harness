@@ -417,6 +417,33 @@ internal class FleetRemoteClient(
     return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
   }
 
+  internal fun objectiveModes(
+    target: SavedConsole,
+    cookies: Map<String, String>,
+    ids: List<String>,
+    request: RequestLifetime,
+  ): ConsoleJSONResponse {
+    val cleanIds = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    require(cleanIds.isNotEmpty() && cleanIds.size <= com.dotobokuri.fleet.nativeapp.objectives.OBJECTIVE_MODES_LIMIT) {
+      "Invalid objective modes batch size: ${cleanIds.size}"
+    }
+    val query = cleanIds.joinToString("&") { id -> "objectiveId=${encodeUriComponent(id)}" }
+    val response = executeRaw(
+      target = target,
+      url = target.origin + "/api/v1/objectives/modes?$query",
+      method = "GET",
+      body = null,
+      contentType = null,
+      accept = "application/json",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = MAX_RESPONSE_BODY_BYTES,
+      request = request,
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
+  }
+
   override fun post(target: SavedConsole, cookies: Map<String, String>, route: ConsoleRoute,
                     body: ByteArray, clientSendId: UUID?, request: RequestLifetime): ConsoleJSONResponse {
     body.decodeToString(throwOnInvalidSequence = true)

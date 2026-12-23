@@ -125,7 +125,11 @@ struct AdmiralPlanView: View {
     for c in store.state?.commodores ?? [] {
       list.append(ComposerCandidate(.commodore(c.commodoreId), title: c.displayName))
       for obj in c.objectives where !obj.isArchived {
-        list.append(ComposerCandidate(.peerObjective(id: obj.objectiveId, commodoreId: c.commodoreId), title: obj.title))
+        list.append(ComposerCandidate(
+          .peerObjective(id: obj.objectiveId, commodoreId: c.commodoreId),
+          title: obj.title,
+          executionMode: obj.executionMode
+        ))
       }
     }
     for tf in store.state?.taskforces ?? [] {
@@ -1147,6 +1151,8 @@ private struct AdmiralPlanReferenceDeck: View {
             value: taken.contains(oRef.key) ? strings.deckTaken : nil,
             indented: true,
             enabled: document.canInsert(oRef),
+            isSwarm: ObjectiveExecutionMode.isSwarm(obj.executionMode),
+            swarmReferenceId: obj.executionMode == nil ? obj.objectiveId : nil,
             icon: AnyView(
               MongleAvatarView(
                 input: ObjectiveAvatarResolver.commanderInput(
@@ -1157,7 +1163,7 @@ private struct AdmiralPlanReferenceDeck: View {
               )
             )
           ) {
-            editor.select(ComposerCandidate(oRef, title: obj.title))
+            editor.select(ComposerCandidate(oRef, title: obj.title, executionMode: obj.executionMode))
           }
         )
       }

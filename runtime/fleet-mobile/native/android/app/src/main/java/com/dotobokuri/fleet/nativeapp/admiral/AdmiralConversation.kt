@@ -291,6 +291,7 @@ private fun messageSegments(text: String, references: List<JSONObject>): List<Co
         },
         openableObjectiveId = ref.str("id").takeIf { peer && isValidObjectiveId(it) },
         commodoreId = ref.str("commodoreId").ifEmpty { null },
+        executionMode = ref.str("executionMode").ifEmpty { null },
       ))
     }
   }
@@ -405,13 +406,19 @@ internal fun DelegationStrip(
         }
       }
       goals.forEach { goal ->
-        val owner = goalOwner(goal.str("objectiveId"), goal.str("commodoreId"))
+        val goalId = goal.str("objectiveId")
+        val owner = goalOwner(goalId, goal.str("commodoreId"))
         val total = goal.optInt("missionsTotal")
+        val goalIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+          objectiveId = goalId,
+          explicitMode = goal.str("executionMode").ifEmpty { null },
+          knownMode = store.state.objective(goalId)?.row?.str("executionMode")?.ifEmpty { null },
+        )
         if (total > 0) LinearProgressIndicator(
           progress = { (goal.optInt("missionsDone").toFloat() / total).coerceIn(0f, 1f) },
           modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
         )
-        TextButton(enabled = owner.isNotBlank(), onClick = { nav.objective(owner, goal.str("objectiveId")) }) {
+        TextButton(enabled = owner.isNotBlank(), onClick = { nav.objective(owner, goalId) }) {
           val goalStatus = when {
             goal.optBoolean("archived") -> objectiveStatusLabel("archived", ko)
             else -> objectiveStatusLabel(goal.str("status"), ko)
@@ -421,13 +428,27 @@ internal fun DelegationStrip(
             if (total > 0) add("${goal.optInt("missionsDone")}/$total")
             if (goalStatus != null) add(goalStatus)
           }
-          Text(parts.joinToString(" · "))
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+            title = parts.joinToString(" · "),
+            isSwarm = goalIsSwarm,
+            korean = ko,
+          )
         }
       }
       if (goals.isEmpty() && row.str("objectiveId").isNotEmpty()) {
-        val owner = goalOwner(row.str("objectiveId"), "")
-        TextButton(enabled = owner.isNotBlank(), onClick = { nav.objective(owner, row.str("objectiveId")) }) {
-          Text(row.str("objectiveTitle").ifEmpty { ko.word("목표 보기", "Open objective") })
+        val objId = row.str("objectiveId")
+        val owner = goalOwner(objId, "")
+        val singleIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+          objectiveId = objId,
+          explicitMode = row.str("objectiveExecutionMode").ifEmpty { null },
+          knownMode = store.state.objective(objId)?.row?.str("executionMode")?.ifEmpty { null },
+        )
+        TextButton(enabled = owner.isNotBlank(), onClick = { nav.objective(owner, objId) }) {
+          com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+            title = row.str("objectiveTitle").ifEmpty { ko.word("목표 보기", "Open objective") },
+            isSwarm = singleIsSwarm,
+            korean = ko,
+          )
         }
       }
       store.asks.filter { it.key.delegationId == id }.forEach { ask ->

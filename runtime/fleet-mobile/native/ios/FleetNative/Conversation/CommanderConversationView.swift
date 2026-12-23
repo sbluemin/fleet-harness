@@ -140,14 +140,22 @@ struct CommanderConversationView: View {
       HStack(spacing: 6) {
         CommanderSpeakerMark(speaker: .participant(store.objective.id), objective: store.objective, avatarBook: avatarBook, size: 24)
           .accessibilityHidden(true)
-        Text("\(strings.commander) · \(store.objective.title)")
+        SwarmTitleView(
+          store.objective.title,
+          mode: store.objective.executionMode,
+          textStyle: .subheadline,
+          prefix: "\(strings.commander) · "
+        )
           .fleetFont(.subheadline, weight: .semibold)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
           .truncationMode(.tail)
       }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel("\(strings.title), \(store.objective.title)")
+      .accessibilityLabel(
+        (store.objective.isSwarm ? "\(SwarmGlyphStrings.accessibilityLabel(isKorean: strings.isKorean)), " : "")
+          + "\(strings.title), \(store.objective.title)"
+      )
       .accessibilityAddTraits(.isHeader)
       .accessibilityIdentifier("commanderConversationTitle")
     }

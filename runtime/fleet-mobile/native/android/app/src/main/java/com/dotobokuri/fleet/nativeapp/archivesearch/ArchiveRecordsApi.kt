@@ -104,8 +104,14 @@ internal class ArchiveRecordsApi(
     request(ArchiveRecordsRequest.palette(owner, language, query), owner) { body, _ ->
       body.getJSONArray("objectives").objects().map { row ->
         require(row.isNull("commodoreId") || row.text("commodoreId") == owner)
-        PaletteHit(owner, checkedId(row.text("id")), row.text("title"),
-          done = row.opt("done") == true, archived = row.opt("archived") == true)
+        PaletteHit(
+          owner = owner,
+          id = checkedId(row.text("id")),
+          title = row.text("title"),
+          done = row.opt("done") == true,
+          archived = row.opt("archived") == true,
+          executionMode = row.optExecutionMode(),
+        )
       }
     }
 
@@ -114,8 +120,14 @@ internal class ArchiveRecordsApi(
       val owner = record.text("commodoreId")
       if (owner !in allowed || !record.isNull("parentObjectiveId")) return@mapNotNull null
       val id = checkedId(record.text("id"))
-      SearchableObjectiveConversation(owner, id, record.text("title"),
-        updatedAt = record.getJSONObject("ts").getLong("updatedAt"), avatarObjectiveId = id)
+      SearchableObjectiveConversation(
+        commodoreId = owner,
+        objectiveId = id,
+        title = record.text("title"),
+        updatedAt = record.getJSONObject("ts").getLong("updatedAt"),
+        avatarObjectiveId = id,
+        executionMode = record.optExecutionMode(),
+      )
     }
   }
 
@@ -130,8 +142,17 @@ internal class ArchiveRecordsApi(
       if (owner !in allowed) return@mapNotNull null
       val root = checkedId(entry.text("rootObjectiveId"))
       require(entry.text("location") == "archived" && record.matches(root, owner) && seen.add(root))
-      ArchivedRecordItem(root, root, owner, record.text("title"), theaterId = record.text("theaterId"),
-        archivedAt = entry.getLong("archivedAt"), location = "archived", avatarObjectiveId = root)
+      ArchivedRecordItem(
+        targetId = root,
+        rootObjectiveId = root,
+        commodoreId = owner,
+        title = record.text("title"),
+        theaterId = record.text("theaterId"),
+        archivedAt = entry.getLong("archivedAt"),
+        location = "archived",
+        avatarObjectiveId = root,
+        executionMode = record.optExecutionMode() ?: entry.optExecutionMode(),
+      )
     }
     ArchiveSnapshotState.Ready(revision, entries.size, entries)
   }
@@ -226,10 +247,21 @@ private fun JSONObject.matches(root: String, owner: String) =
 private fun JSONObject.isArchivedBy(owner: String) = text("commodoreId") == owner &&
   opt("archived") == true && isNull("removed") && (isNull("recorded") || opt("recorded") == true)
 
+private fun JSONObject.optExecutionMode(): String? =
+  (opt("executionMode") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
 private fun JSONObject.completion(owner: String): ArchivedFinishedItem? {
   if (!isArchivedBy(owner)) return null
   val done = optJSONObject("done") ?: return null
   val id = checkedId(text("id"))
-  return ArchivedFinishedItem(owner, id, text("title"), detail = opt("brief") as? String,
-    completedAt = done.getLong("at"), avatarObjectiveId = id, hasSession = opt("hasSession") == true)
+  return ArchivedFinishedItem(
+    commodoreId = owner,
+    objectiveId = id,
+    title = text("title"),
+    detail = opt("brief") as? String,
+    completedAt = done.getLong("at"),
+    avatarObjectiveId = id,
+    hasSession = opt("hasSession") == true,
+    executionMode = optExecutionMode(),
+  )
 }

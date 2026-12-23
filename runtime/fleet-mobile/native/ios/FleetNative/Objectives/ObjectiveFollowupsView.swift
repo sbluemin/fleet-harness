@@ -39,6 +39,7 @@ enum ObjectiveLinkText {
 struct ObjectiveFollowupOriginBanner: View {
   let origin: ObjectiveFollowupOrigin
   let resolvedLiveTitle: String?
+  var resolvedLiveMode: String? = nil
   let pairedConsoleOrigin: String?
   let strings: ObjectiveStrings
   let onOpenOrigin: (() -> Void)?
@@ -51,7 +52,13 @@ struct ObjectiveFollowupOriginBanner: View {
           HStack(spacing: 5) {
             Image(systemName: "arrow.turn.up.left")
               .font(.system(size: 11, weight: .semibold))
-            Text("\(strings.followupOriginLabel) · \(displayTitle)")
+            SwarmTitleView(
+              displayTitle,
+              mode: resolvedLiveMode,
+              referenceId: origin.objectiveId,
+              textStyle: .caption1,
+              prefix: "\(strings.followupOriginLabel) · "
+            )
               .lineLimit(2)
               .multilineTextAlignment(.leading)
             Image(systemName: "arrow.up.right")

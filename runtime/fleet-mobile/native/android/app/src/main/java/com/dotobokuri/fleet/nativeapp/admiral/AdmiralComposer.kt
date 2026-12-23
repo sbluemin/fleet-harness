@@ -44,8 +44,16 @@ private fun AdmiralNavigation.mentionableObjectives(): List<HomeActiveObjectiveI
   store.state.details.rows("commodores").flatMap { owner ->
     owner.rows("objectives").filter { it.str("status") == "open" && !it.optBoolean("archived") }.map { goal ->
       val total = goal.optInt("missionsTotal")
-      HomeActiveObjectiveItem(goal.str("objectiveId"), owner.str("commodoreId"), crewName(owner.str("commodoreId")), goal.str("title"),
-        HomeObjectiveTone.IDLE, if (total > 0) "${goal.optInt("missionsDone")}/$total" else null, goal.optLong("updatedAt"))
+      HomeActiveObjectiveItem(
+        id = goal.str("objectiveId"),
+        commodoreId = owner.str("commodoreId"),
+        commodoreName = crewName(owner.str("commodoreId")),
+        title = goal.str("title"),
+        tone = HomeObjectiveTone.IDLE,
+        progressLabel = if (total > 0) "${goal.optInt("missionsDone")}/$total" else null,
+        activityAt = goal.optLong("updatedAt"),
+        executionMode = goal.str("executionMode").ifEmpty { null },
+      )
     }
   }
 
