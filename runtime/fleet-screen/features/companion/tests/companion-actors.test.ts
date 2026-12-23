@@ -295,9 +295,15 @@ describe("desktop companion Admiral", () => {
     delegate("home-1", 2);
     expect(source.getAdmiral()).toMatchObject({ askCount: 2, admiralStarState: "attention" });
 
+    // Following another server shows that server's Admiral right away; nothing of the home one stays.
+    source.setServerConnectionId("remote-1");
+    expect(source.getAdmiral()).toMatchObject({ connectionId: "remote-1", askCount: 3 });
+    source.setServerConnectionId(null);
+    expect(source.getAdmiral()).toMatchObject({ connectionId: "home-1", askCount: 2 });
+
     sockets.get("home-1")!.push(`event: settings:experiments\ndata: ${JSON.stringify({ experiments: { admiral: false } })}\n\n`);
     expect(source.getAdmiral()).toBeNull();
-    expect(new Set(seen)).toEqual(new Set([null, "home-1"]));
+    expect(new Set(seen)).toEqual(new Set([null, "home-1", "remote-1"]));
     source.dispose();
   });
 
@@ -512,7 +518,7 @@ describe("desktop companion Admiral", () => {
             async request(_connectionId, path) {
               if (path === "/api/v1/settings/global") return Response.json({ experiments: { admiral: true } });
               if (path === "/api/v1/admiral/state") {
-                return Response.json({ star: { state: "working" }, delegations: [work("old", "completed"), work("a", "working"), work("b", "working"), work("c", "working")] });
+                return Response.json({ star: { state: "working" }, delegations: [work("old", "completed"), work("a", "working"), work("b", "working"), work("c", "working"), work("d", "working")] });
               }
               return Response.json({ commodores: [] });
             },
@@ -540,6 +546,12 @@ describe("desktop companion Admiral", () => {
       expect(onOpenChat.mock.lastCall![0]).toMatchObject({ connectionId: "home-1", notice: { kind: "review", id: "a" } });
       await act(async () => { mounted!.update({ chatOpen: true }); });
       await act(async () => { mounted!.update({ chatOpen: false }); });
+      expect(mark()).toBeNull();
+      // Nothing the previous server finished stays once the desktop follows another server.
+      await push(work("d", "completed", { completedAt: 4 }));
+      await wait(8_000);
+      expect(mark()).not.toBeNull();
+      await act(async () => { mounted!.update({ serverConnectionId: "wsl-1" }); });
       expect(mark()).toBeNull();
     } finally {
       await act(async () => { mounted?.unmount(); });

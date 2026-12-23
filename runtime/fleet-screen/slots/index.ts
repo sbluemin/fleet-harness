@@ -260,6 +260,8 @@ export interface DesktopCompanionControls {
   /** Whether Desktop Companion entry is allowed (enables the hover entry chip on The World row without launching immediately). */
   readonly enabled: SlotValue<boolean>;
   setEnabled(enabled: boolean): void;
+  /** The connection Desktop Companion follows: the Console chosen at startup. Null or absent means the home Console. */
+  readonly serverId?: SlotValue<string | null> | null;
   /** Enter Desktop Companion (minimizes Fleet Desktop to tray and activates the overlay). */
   enter(): void;
   /** Global summon/toggle shortcut state and update action (Desktop-only). */

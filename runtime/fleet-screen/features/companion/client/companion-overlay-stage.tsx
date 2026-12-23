@@ -220,6 +220,8 @@ interface OverlayContextMenuState {
 
 export interface CompanionOverlayMountState {
   readonly homeConnectionId: string | null;
+  /** 제독과 소식을 보일 서버. 없으면 집 서버다. */
+  readonly serverConnectionId?: string | null | undefined;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly workArea: CompanionWorkArea;
@@ -248,6 +250,7 @@ export interface CompanionOverlayStageProps extends CompanionOverlayMountState {
 export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const {
     homeConnectionId,
+    serverConnectionId = null,
     connections,
     displays,
     workArea,
@@ -516,6 +519,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
     const source = createCompanionAdmiralSource({
       homeConnectionId: initial.homeConnectionId,
+      serverConnectionId: initial.serverConnectionId,
       connections: initial.connections,
       transport: initial.transport,
       locale: initial.locale,
@@ -662,6 +666,15 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   useEffect(() => {
     sourceRef.current?.setHomeConnectionId(homeConnectionId);
   }, [homeConnectionId]);
+
+  const followedServerId = serverConnectionId ?? homeConnectionId;
+  const shownServerRef = useRef(followedServerId);
+  useEffect(() => {
+    sourceRef.current?.setServerConnectionId(serverConnectionId);
+    if (shownServerRef.current === followedServerId) return;
+    shownServerRef.current = followedServerId;
+    finishedRef.current.clear();
+  }, [serverConnectionId, followedServerId]);
 
   useEffect(() => {
     sourceRef.current?.setConnections(connections);

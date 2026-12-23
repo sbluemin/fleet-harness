@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { ExperimentalBadge, SettingsToggle } from "./preferences-context.js";
 import {
@@ -11,15 +11,16 @@ import {
 } from "./taskforce-highlight.js";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 
-import { setGlobalSettingsField } from "./global-settings-store.js";
+import { getGlobalSettingsStoreState, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "./global-settings-store.js";
 import { formatCompanionShortcutLabel } from "../../companion/shared/shortcut-label.js";
 import { Select } from "./select.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
+import { setCompanionEnableFailure, useCompanionEnableFailure } from "../../../core/client/src/runtime/companion-admiral-pairing.js";
 import { useCompanionEntryGuidePending } from "../../../core/client/src/runtime/companion-entry-guide.js";
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import type { DesktopCompanionControls } from "../../../slots/index.js";
 
 export function ExperimentsSection({ state, saving }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
@@ -68,12 +69,20 @@ const COMPANION_SHORTCUT_PRESETS: readonly string[] = [
 
 function DesktopCompanionRow({
   companion,
+  serverId,
+  serverName,
+  elsewhere,
   theWorldEnabled,
   saving,
   onEnableWithTheWorld,
   onTargetActiveChange,
 }: {
   readonly companion: DesktopCompanionControls;
+  /** 컴패니언이 따르는 서버. */
+  readonly serverId: string | null;
+  readonly serverName: string;
+  /** 따르는 서버를 지금 보고 있지 않다. 안내에 서버 이름을 붙인다. */
+  readonly elsewhere: boolean;
   readonly theWorldEnabled: boolean;
   readonly saving: boolean;
   readonly onEnableWithTheWorld?: () => void;
@@ -91,6 +100,8 @@ function DesktopCompanionRow({
   const locked = !theWorldEnabled;
   const checked = theWorldEnabled && enabled;
   const entryGuidePending = useCompanionEntryGuidePending();
+  const failure = useCompanionEnableFailure();
+  const failureReason = !enabled && failure?.serverId === serverId ? failure.reason : null;
   const desktopCompanionTarget = useExperimentRowFlash(useDesktopCompanionRowHighlight, takeDesktopCompanionRowHighlight);
   const rowRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -118,9 +129,15 @@ function DesktopCompanionRow({
               <p>{t("settings.desktopCompanion.help")}</p>
             </SettingsHelp>
           </p>
-          {locked ? (
+          {failureReason ? (
+            <p className="global-settings-help" data-companion-enable-failure={failureReason} role="alert">
+              {t(failureReason === "outdated" ? "settings.desktopCompanion.updateServer" : "settings.desktopCompanion.saveFailed", { server: serverName })}
+            </p>
+          ) : locked ? (
             <p className="global-settings-help" role="status">
-              {t("settings.desktopCompanion.requiresTheWorld")}
+              {elsewhere
+                ? t("settings.desktopCompanion.requiresTheWorldOn", { server: serverName })
+                : t("settings.desktopCompanion.requiresTheWorld")}
             </p>
           ) : checked && entryGuidePending ? (
             <p className="global-settings-help" data-companion-settings-entry-hint="" role="status">
@@ -147,6 +164,7 @@ function DesktopCompanionRow({
             ariaLabel={t("settings.desktopCompanion.title")}
             onChange={(next) => {
               if (!theWorldEnabled) return;
+              setCompanionEnableFailure(null);
               companion.setEnabled(next);
             }}
           />
@@ -203,13 +221,26 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
   const slots = useOptionalScreenSlots();
   const activeServer = useOptionalActiveServerStore();
   const companion = slots?.shell.companion ?? null;
-  const homeConnectionId = slots?.connections.home?.id ?? null;
-  const isHomeServer = homeConnectionId === null || activeServer === null || activeServer.id === homeConnectionId;
+  const runtime = useOptionalScreenRuntime();
+  // 스위치는 보고 있는 서버가 아니라 컴패니언이 따르는 서버의 설정을 따른다.
+  const companionServerId = useOptionalSlotValue(companion?.serverId ?? null, null) ?? slots?.connections.home?.id ?? null;
+  const showsCompanionServer = companionServerId === null || activeServer === null || activeServer.id === companionServerId;
+  const followedServer = companionServerId === null ? activeServer : runtime?.servers.get(companionServerId) ?? null;
+  const companionServer = showsCompanionServer ? null : followedServer;
+  const companionServerName = useOptionalSlotValue(followedServer?.connection.label ?? null, "");
+  const subscribeCompanionSettings = useCallback(
+    (listener: () => void) => (companionServer ? subscribeGlobalSettings(listener, companionServer) : () => undefined),
+    [companionServer],
+  );
+  const readCompanionSettings = useCallback(() => (companionServer ? getGlobalSettingsStoreState(companionServer) : null), [companionServer]);
+  const companionServerSettings = useSyncExternalStore(subscribeCompanionSettings, readCompanionSettings, readCompanionSettings);
+  const companionExperiments = showsCompanionServer ? experiments : companionServerSettings?.state?.experiments ?? null;
+  const companionSaving = showsCompanionServer ? saving : companionServerSettings?.savingFields.has("experiments") === true;
   const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
   const admiralTarget = useExperimentRowFlash(useAdmiralRowHighlight, takeAdmiralRowHighlight);
   const theWorldTarget = useExperimentRowFlash(useTheWorldRowHighlight, takeTheWorldRowHighlight);
   const [companionTargetActive, setCompanionTargetActive] = useState(false);
-  const highlightTheWorld = theWorldTarget || (!experiments.theWorld && companionTargetActive);
+  const highlightTheWorld = theWorldTarget || (showsCompanionServer && !experiments.theWorld && companionTargetActive);
 
   return (
     <>
@@ -253,7 +284,7 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
             ariaLabel={t("settings.theWorld.title")}
             onChange={(next) => {
               save({ ...experiments, theWorld: next });
-              if (!next && isHomeServer && companion?.enabled.get()) {
+              if (!next && showsCompanionServer && companion?.enabled.get()) {
                 companion.setEnabled(false);
               }
             }}
@@ -263,12 +294,21 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
       {companion ? (
         <DesktopCompanionRow
           companion={companion}
-          theWorldEnabled={experiments.theWorld}
-          saving={saving}
+          serverId={companionServerId}
+          serverName={companionServerName || "Fleet Console"}
+          elsewhere={!showsCompanionServer}
+          // 아직 읽지 못했으면 잠그지 않는다. 켜면 읽은 뒤 함께 켠다.
+          theWorldEnabled={companionExperiments?.theWorld ?? true}
+          saving={companionSaving}
           onEnableWithTheWorld={() => {
             void (async () => {
-              const ok = await setGlobalSettingsField("experiments", { ...experiments, theWorld: true });
-              if (!ok) return;
+              if (!companionExperiments) return;
+              setCompanionEnableFailure(null);
+              const ok = await setGlobalSettingsField("experiments", { ...companionExperiments, theWorld: true }, companionServer ?? undefined);
+              if (!ok) {
+                setCompanionEnableFailure({ serverId: companionServerId, reason: "save-failed" });
+                return;
+              }
               companion.setEnabled(true);
             })();
           }}
