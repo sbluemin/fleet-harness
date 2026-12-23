@@ -54,7 +54,11 @@ struct AdmiralActivitySheetView: View {
     if task.title.lowercased().contains(q) || task.description.lowercased().contains(q) { return true }
     for id in task.delegationIds {
       if let d = store.delegation(byId: id) {
-        if d.displayTargetName.lowercased().contains(q) || d.request.lowercased().contains(q) { return true }
+        if d.displayTargetName.lowercased().contains(q)
+          || d.request.lowercased().contains(q)
+          || (d.fields?.nonEmptySections.contains(where: { $0.value.lowercased().contains(q) }) ?? false) {
+          return true
+        }
         if d.allObjectives.contains(where: { $0.title.lowercased().contains(q) }) { return true }
       }
     }
@@ -866,21 +870,24 @@ private struct AdmiralOperationDetailView: View {
           .background(color.opacity(0.14), in: Capsule())
       }
 
-      if let summary = del.summary, !summary.isEmpty {
+      if let summary = del.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
         Text(strings.holdReasonText(summary))
           .fleetFont(.caption1)
           .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)
-      } else if let reason = del.attentionReason, !reason.isEmpty {
+      } else if let reason = del.attentionReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
         Text(strings.holdReasonText(reason))
           .fleetFont(.caption1)
           .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)
-      } else if !del.request.isEmpty {
-        Text(del.request)
-          .fleetFont(.caption1)
-          .foregroundStyle(FleetPalette.secondary)
-          .lineLimit(3)
+      } else {
+        let headline = AdmiralProjections.delegationHeadline(request: del.request, fields: del.fields)
+        if !headline.isEmpty {
+          Text(verbatim: headline)
+            .fleetFont(.caption1)
+            .foregroundStyle(FleetPalette.secondary)
+            .lineLimit(2)
+        }
       }
 
       HStack(spacing: 8) {

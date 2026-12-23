@@ -1098,6 +1098,28 @@ private fun PlanShipDetailSheet(
           }
         }
 
+        if (!ship.personWords.isNullOrBlank()) {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+              text = delegationFieldTitle("personWords", ko),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(text = ship.personWords.trim(), style = MaterialTheme.typography.bodyMedium)
+          }
+        }
+
+        if (!ship.constraints.isNullOrBlank()) {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+              text = delegationFieldTitle("constraints", ko),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(text = ship.constraints.trim(), style = MaterialTheme.typography.bodyMedium)
+          }
+        }
+
         if (!ship.fallback.isNullOrBlank()) {
           Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(

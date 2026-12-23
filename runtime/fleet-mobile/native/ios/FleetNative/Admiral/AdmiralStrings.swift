@@ -240,6 +240,15 @@ struct AdmiralStrings: Equatable, Sendable {
 
   // MARK: - #3737 Approvals, Command Mode, Recall, Planning, Waves, Hold
 
+  func delegationFieldTitle(_ key: AdmiralDelegationFieldKey) -> String {
+    switch key {
+    case .goal: return isKorean ? "목표" : "Goal"
+    case .context: return isKorean ? "배경" : "Context"
+    case .personWords: return isKorean ? "사람 원문" : "Person's words"
+    case .constraints: return isKorean ? "제약" : "Constraints"
+    }
+  }
+
   var approvalBadge: String { isKorean ? "승인 대기" : "Awaiting approval" }
   var approvalApprove: String { isKorean ? "승인하고 보내기" : "Approve & send" }
   var approvalReviewAndApprove: String { isKorean ? "내용 보고 승인" : "Review & approve" }

@@ -209,7 +209,7 @@ internal fun JudgmentDock(nav: AdmiralNavigation, accent: ConversationAccent, co
   }
   if (approvalSheet && approvals.isNotEmpty()) {
     ModalBottomSheet(onDismissRequest = { approvalSheet = false }) {
-      Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+      Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
         ApprovalCard(nav, accent, folded = false, Modifier.fillMaxWidth()) { approvalSheet = false }
       }
     }
@@ -263,7 +263,27 @@ private fun ApprovalCard(nav: AdmiralNavigation, accent: ConversationAccent, fol
               CrewAvatar(nav, target, name, 30.dp)
               Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Text(item.str("request"), style = MaterialTheme.typography.bodyMedium)
+                val sections = delegationFieldSections(item.optJSONObject("fields"), ko)
+                if (sections.isNotEmpty()) {
+                  Column(
+                    modifier = Modifier.padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    sections.forEach { (title, value) ->
+                      Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                          text = title,
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.Bold,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(text = value, style = MaterialTheme.typography.bodyMedium)
+                      }
+                    }
+                  }
+                } else {
+                  Text(item.str("request"), style = MaterialTheme.typography.bodyMedium)
+                }
               }
             }
           }

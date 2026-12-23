@@ -210,6 +210,53 @@ struct AdmiralCoordinates: Equatable, Sendable {
 
 // MARK: - #3737 Operations, Approvals, Waves, Hold, Planning, Recall
 
+struct AdmiralDelegationFields: Equatable, Hashable, Sendable {
+  let goal: String?
+  let context: String?
+  let personWords: String?
+  let constraints: String?
+
+  init(
+    goal: String? = nil,
+    context: String? = nil,
+    personWords: String? = nil,
+    constraints: String? = nil
+  ) {
+    self.goal = goal
+    self.context = context
+    self.personWords = personWords
+    self.constraints = constraints
+  }
+
+  func value(for key: AdmiralDelegationFieldKey) -> String? {
+    let raw: String?
+    switch key {
+    case .goal: raw = goal
+    case .context: raw = context
+    case .personWords: raw = personWords
+    case .constraints: raw = constraints
+    }
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+      return nil
+    }
+    return trimmed
+  }
+
+  var nonEmptySections: [(key: AdmiralDelegationFieldKey, value: String)] {
+    AdmiralDelegationFieldKey.allCases.compactMap { key in
+      guard let value = value(for: key) else { return nil }
+      return (key: key, value: value)
+    }
+  }
+}
+
+enum AdmiralDelegationFieldKey: String, CaseIterable, Equatable, Hashable, Sendable {
+  case goal
+  case context
+  case personWords
+  case constraints
+}
+
 struct AdmiralPlanShip: Identifiable, Equatable, Hashable, Sendable {
   let id: String
   let commodoreId: String?
@@ -217,9 +264,37 @@ struct AdmiralPlanShip: Identifiable, Equatable, Hashable, Sendable {
   let theaterId: String?
   let goal: String
   let items: [String]
+  let personWords: String?
+  let constraints: String?
   let why: String
   let wave: Int
   let fallback: String?
+
+  init(
+    id: String,
+    commodoreId: String?,
+    taskforceId: String?,
+    theaterId: String?,
+    goal: String,
+    items: [String],
+    personWords: String? = nil,
+    constraints: String? = nil,
+    why: String,
+    wave: Int,
+    fallback: String?
+  ) {
+    self.id = id
+    self.commodoreId = commodoreId
+    self.taskforceId = taskforceId
+    self.theaterId = theaterId
+    self.goal = goal
+    self.items = items
+    self.personWords = personWords
+    self.constraints = constraints
+    self.why = why
+    self.wave = wave
+    self.fallback = fallback
+  }
 
   var isTaskForce: Bool { taskforceId?.isEmpty == false }
 }
@@ -435,6 +510,23 @@ struct AdmiralApprovalItem: Identifiable, Equatable, Hashable, Sendable {
   let taskforceId: String?
   let alias: String
   let request: String
+  let fields: AdmiralDelegationFields?
+
+  init(
+    index: Int,
+    commodoreId: String?,
+    taskforceId: String?,
+    alias: String,
+    request: String,
+    fields: AdmiralDelegationFields? = nil
+  ) {
+    self.index = index
+    self.commodoreId = commodoreId
+    self.taskforceId = taskforceId
+    self.alias = alias
+    self.request = request
+    self.fields = fields
+  }
 
   var id: String { "\(index):\(commodoreId ?? taskforceId ?? alias)" }
   var isTaskForce: Bool { taskforceId?.isEmpty == false }
@@ -580,6 +672,7 @@ struct AdmiralDelegation: Identifiable, Equatable, Hashable, Sendable {
   let objectiveId: String?
   let objectiveTitle: String?
   let request: String
+  let fields: AdmiralDelegationFields?
   let status: AdmiralDelegationStatus
   let needsAttention: Bool
   let attentionReason: String?
@@ -593,6 +686,60 @@ struct AdmiralDelegation: Identifiable, Equatable, Hashable, Sendable {
   let createdAt: Int64
   let updatedAt: Int64
   let completedAt: Int64?
+
+  init(
+    id: String,
+    taskId: String,
+    targetKind: String,
+    taskforceId: String?,
+    taskforceName: String?,
+    commodoreId: String,
+    commodoreAlias: String,
+    theaterLabel: String?,
+    objectiveId: String?,
+    objectiveTitle: String?,
+    request: String,
+    fields: AdmiralDelegationFields? = nil,
+    status: AdmiralDelegationStatus,
+    needsAttention: Bool,
+    attentionReason: String?,
+    summary: String?,
+    latestReply: String?,
+    objectives: [AdmiralObjectiveSummary],
+    openAsks: [AdmiralOpenAsk],
+    retryOf: String?,
+    recoveredBy: String?,
+    excludedAt: Int64?,
+    createdAt: Int64,
+    updatedAt: Int64,
+    completedAt: Int64?
+  ) {
+    self.id = id
+    self.taskId = taskId
+    self.targetKind = targetKind
+    self.taskforceId = taskforceId
+    self.taskforceName = taskforceName
+    self.commodoreId = commodoreId
+    self.commodoreAlias = commodoreAlias
+    self.theaterLabel = theaterLabel
+    self.objectiveId = objectiveId
+    self.objectiveTitle = objectiveTitle
+    self.request = request
+    self.fields = fields
+    self.status = status
+    self.needsAttention = needsAttention
+    self.attentionReason = attentionReason
+    self.summary = summary
+    self.latestReply = latestReply
+    self.objectives = objectives
+    self.openAsks = openAsks
+    self.retryOf = retryOf
+    self.recoveredBy = recoveredBy
+    self.excludedAt = excludedAt
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+    self.completedAt = completedAt
+  }
 
   var isTaskForce: Bool { targetKind == "taskforce" || (taskforceId?.isEmpty == false) }
   var isExcluded: Bool { excludedAt != nil }
@@ -1185,6 +1332,8 @@ enum AdmiralProjections {
         || next.commodoreId != cur.commodoreId
         || next.taskforceId != cur.taskforceId
         || next.items != cur.items
+        || next.personWords != cur.personWords
+        || next.constraints != cur.constraints
         || next.fallback != cur.fallback {
         result.append(AdmiralPlanShipDiffItem(id: "chg-\(cur.id)", ship: next, kind: .changed))
       } else {
@@ -1232,6 +1381,44 @@ enum AdmiralProjections {
     }
 
     return nil
+  }
+
+  private static let goalHeadingOnlyPattern = try! NSRegularExpression(
+    pattern: #"^(?:#{1,6}\s*)?(?:goal|목표)\s*:?\s*$"#,
+    options: [.caseInsensitive]
+  )
+
+  private static let goalHeadingInlinePattern = try! NSRegularExpression(
+    pattern: #"^(?:#{1,6}\s*)?(?:goal|목표)\s*:\s*(.+)$"#,
+    options: [.caseInsensitive]
+  )
+
+  /// Mirrors `delegationHeadline` from `fleet-protocol`: picks the first body line of the task
+  /// without surfacing a `Goal` or `목표` heading.
+  static func delegationHeadline(request: String, fields: AdmiralDelegationFields? = nil) -> String {
+    if let goal = fields?.value(for: .goal) {
+      let firstLine = goal
+        .components(separatedBy: CharacterSet.newlines)
+        .first?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      if !firstLine.isEmpty { return firstLine }
+    }
+    let lines = request
+      .components(separatedBy: CharacterSet.newlines)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    guard let first = lines.first else { return "" }
+    let fullRange = NSRange(first.startIndex..<first.endIndex, in: first)
+    if let match = goalHeadingInlinePattern.firstMatch(in: first, options: [], range: fullRange),
+       match.numberOfRanges > 1,
+       let captureRange = Range(match.range(at: 1), in: first) {
+      let inlineText = String(first[captureRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !inlineText.isEmpty { return inlineText }
+    }
+    if goalHeadingOnlyPattern.firstMatch(in: first, options: [], range: fullRange) != nil {
+      return lines.count > 1 ? lines[1] : ""
+    }
+    return first
   }
 
   /// Extracts planning-scoped speech, last user text, and turn error from transcript + live stream.
@@ -1489,6 +1676,27 @@ enum AdmiralWire {
     return AdmiralCoordinates(model: model, effort: effort, speed: speed)
   }
 
+  static func decodeDelegationFields(_ raw: Any?) -> AdmiralDelegationFields? {
+    guard let obj = raw as? [String: Any] else { return nil }
+    let goal = trimmedOptionalString(obj["goal"])
+    let context = trimmedOptionalString(obj["context"])
+    let personWords = trimmedOptionalString(obj["personWords"])
+    let constraints = trimmedOptionalString(obj["constraints"])
+    guard goal != nil || context != nil || personWords != nil || constraints != nil else { return nil }
+    return AdmiralDelegationFields(
+      goal: goal,
+      context: context,
+      personWords: personWords,
+      constraints: constraints
+    )
+  }
+
+  static func trimmedOptionalString(_ raw: Any?) -> String? {
+    guard let text = raw as? String else { return nil }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+  }
+
   static func decodePlanShip(_ obj: [String: Any]) -> AdmiralPlanShip? {
     guard let id = obj["id"] as? String, !id.isEmpty else { return nil }
     return AdmiralPlanShip(
@@ -1498,6 +1706,8 @@ enum AdmiralWire {
       theaterId: obj["theaterId"] as? String,
       goal: (obj["goal"] as? String) ?? "",
       items: (obj["items"] as? [String]) ?? [],
+      personWords: trimmedOptionalString(obj["personWords"]),
+      constraints: trimmedOptionalString(obj["constraints"]),
       why: (obj["why"] as? String) ?? "",
       wave: intVal(obj["wave"]) ?? 1,
       fallback: obj["fallback"] as? String
@@ -1590,13 +1800,15 @@ enum AdmiralWire {
     let items: [AdmiralApprovalItem] = rawItems.enumerated().compactMap { idx, item in
       let alias = (item["alias"] as? String) ?? ""
       let request = (item["request"] as? String) ?? ""
-      guard !alias.isEmpty || !request.isEmpty else { return nil }
+      let fields = decodeDelegationFields(item["fields"])
+      guard !alias.isEmpty || !request.isEmpty || fields != nil else { return nil }
       return AdmiralApprovalItem(
         index: idx,
         commodoreId: item["commodoreId"] as? String,
         taskforceId: item["taskforceId"] as? String,
         alias: alias,
-        request: request
+        request: request,
+        fields: fields
       )
     }
     return AdmiralApproval(
@@ -1656,6 +1868,7 @@ enum AdmiralWire {
       objectiveId: obj["objectiveId"] as? String,
       objectiveTitle: obj["objectiveTitle"] as? String,
       request: (obj["request"] as? String) ?? "",
+      fields: decodeDelegationFields(obj["fields"]),
       status: status,
       needsAttention: boolVal(obj["needsAttention"]) ?? false,
       attentionReason: obj["attentionReason"] as? String,

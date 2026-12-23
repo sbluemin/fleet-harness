@@ -292,4 +292,56 @@ class Admiral3DAndLocalizationTest {
     assertEquals("Target is unavailable. Check the latest fleet roster.", localizePlanError("unknown_taskforce", ko = false))
     assertEquals("읽기 전용 연결에서는 이 동작을 실행할 수 없어요.", localizePlanError("monitoring_read_only", ko = true))
   }
+
+  @Test
+  fun formatsStructuredDelegationFieldsHeadlinesAndPlanShipFields() {
+    val full = JSONObject(
+      """{
+        "goal":"배포 확인\n- 체크 1\n- 체크 2",
+        "context":"정식 릴리스 전 확인\n두 번째 줄",
+        "personWords":"한국어 제목으로 보여 줘",
+        "constraints":"기존 서버 호환 유지"
+      }""",
+    )
+    assertEquals(
+      listOf(
+        "목표" to "배포 확인\n- 체크 1\n- 체크 2",
+        "배경" to "정식 릴리스 전 확인\n두 번째 줄",
+        "사람 원문" to "한국어 제목으로 보여 줘",
+        "제약" to "기존 서버 호환 유지",
+      ),
+      delegationFieldSections(full, ko = true),
+    )
+    assertEquals(
+      listOf("Goal", "Context", "Person's words", "Constraints"),
+      delegationFieldSections(full, ko = false).map { it.first },
+    )
+
+    val requiredOnly = JSONObject("""{"goal":"필수 목표","context":"필수 배경","personWords":"  ","constraints":""}""")
+    assertEquals(
+      listOf("목표" to "필수 목표", "배경" to "필수 배경"),
+      delegationFieldSections(requiredOnly, ko = true),
+    )
+
+    val malformed = JSONObject("""{"fields":["not","object"]}""")
+    assertTrue(delegationFieldSections(malformed.optJSONObject("fields"), ko = true).isEmpty())
+    val wrongTypes = JSONObject("""{"goal":123,"context":null}""")
+    assertTrue(delegationFieldSections(wrongTypes, ko = true).isEmpty())
+
+    assertEquals("할 일 첫 줄", delegationHeadline("# 목표\n다른 줄", JSONObject("""{"goal":"할 일 첫 줄\n- 세부"}""")))
+    assertEquals("Ship it", delegationHeadline("# Goal\nShip it\n- detail"))
+    assertEquals("출시 점검", delegationHeadline("# 목표\n출시 점검\n- 세부"))
+    assertEquals("Inline title", delegationHeadline("Goal: Inline title\n- detail"))
+    assertEquals("한 줄 제목", delegationHeadline("목표: 한 줄 제목\n- 세부"))
+    assertEquals("예전 요청 첫 줄", delegationHeadline("예전 요청 첫 줄\n둘째 줄"))
+    assertEquals("", delegationHeadline("  \n  "))
+
+    val ship = AdmiralPlanShip.parse(
+      JSONObject("""{"id":"s1","commodoreId":"c1","goal":"배 목표","items":["항목 1"],"personWords":"사람 원문\n둘째 줄","constraints":"제약 조건","why":"담당","wave":1}"""),
+    )
+    assertEquals("사람 원문\n둘째 줄", ship.personWords)
+    assertEquals("제약 조건", ship.constraints)
+    val changedShip = ship.copy(constraints = "바뀐 제약")
+    assertEquals(listOf(PlanShipDiffKind.CHANGED), computeOptionDiff(listOf(ship), listOf(changedShip)).map { it.kind })
+  }
 }
