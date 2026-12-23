@@ -130,7 +130,6 @@ enum FleetAppLanguage {
 enum DisplaySettingsField: String, CaseIterable, Equatable, Hashable, Sendable {
   case language
   case lightMotion
-  case admiralExperiment
 }
 
 struct DisplaySettingsValue: Equatable, Sendable {
@@ -152,13 +151,11 @@ struct DisplaySettingsValue: Equatable, Sendable {
 enum DisplaySettingsMutationPayload: Equatable, Sendable {
   case language(SettingsLanguagePreference)
   case lightMotion(Bool)
-  case admiralExperiment(Bool)
 
   var field: DisplaySettingsField {
     switch self {
     case .language: return .language
     case .lightMotion: return .lightMotion
-    case .admiralExperiment: return .admiralExperiment
     }
   }
 
@@ -169,8 +166,6 @@ enum DisplaySettingsMutationPayload: Equatable, Sendable {
       object = ["language": preference.rawValue]
     case .lightMotion(let enabled):
       object = ["lightMotion": enabled]
-    case .admiralExperiment(let enabled):
-      object = ["experiments": ["admiral": enabled]]
     }
     return try JSONSerialization.data(withJSONObject: object, options: [])
   }
@@ -179,25 +174,21 @@ enum DisplaySettingsMutationPayload: Equatable, Sendable {
 enum DisplaySettingsConfirmedField: Equatable, Sendable {
   case language(SettingsLanguagePreference)
   case lightMotion(Bool)
-  case admiralExperiment(Bool)
 }
 
 struct DecodedDisplaySettingsGet: Equatable, Sendable {
   let value: DisplaySettingsValue
   let languageProvided: Bool
   let lightMotionProvided: Bool
-  let admiralExperimentProvided: Bool
 
   init(
     value: DisplaySettingsValue,
     languageProvided: Bool,
-    lightMotionProvided: Bool,
-    admiralExperimentProvided: Bool = false
+    lightMotionProvided: Bool
   ) {
     self.value = value
     self.languageProvided = languageProvided
     self.lightMotionProvided = lightMotionProvided
-    self.admiralExperimentProvided = admiralExperimentProvided
   }
 }
 
@@ -246,15 +237,12 @@ enum DisplaySettingsCodec {
     }
 
     let admiralExperiment: Bool
-    let admiralExperimentProvided: Bool
     if let experimentsObj = object["experiments"] as? [String: Any],
        let rawAdmiral = experimentsObj["admiral"],
        let parsed = strictBool(rawAdmiral) {
       admiralExperiment = parsed
-      admiralExperimentProvided = true
     } else {
       admiralExperiment = false
-      admiralExperimentProvided = false
     }
 
     return DecodedDisplaySettingsGet(
@@ -264,8 +252,7 @@ enum DisplaySettingsCodec {
         admiralExperiment: admiralExperiment
       ),
       languageProvided: languageProvided,
-      lightMotionProvided: lightMotionProvided,
-      admiralExperimentProvided: admiralExperimentProvided
+      lightMotionProvided: lightMotionProvided
     )
   }
 
@@ -295,12 +282,6 @@ enum DisplaySettingsCodec {
         throw DisplaySettingsCodecError.invalidFieldType(.lightMotion)
       }
       return .lightMotion(parsed)
-    case .admiralExperiment:
-      guard let experimentsObj = stateObject["experiments"] as? [String: Any],
-            let parsed = strictBool(experimentsObj["admiral"]) else {
-        throw DisplaySettingsCodecError.invalidFieldType(.admiralExperiment)
-      }
-      return .admiralExperiment(parsed)
     }
   }
 

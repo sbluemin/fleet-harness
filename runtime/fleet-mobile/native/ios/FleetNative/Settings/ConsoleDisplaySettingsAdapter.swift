@@ -232,7 +232,18 @@ final class SettingsSessionEnvironment: ObservableObject {
         self?.displayStore.applyRemoteAdmiralExperiment(enabled)
       }
       stopQuotaModelWatch = activeValid.conversationEvents.watchQuotaAndModelEvents { [weak self] channel in
-        self?.extrasStore.handleLiveServerEvent(channel)
+        guard let self else { return }
+        self.extrasStore.handleLiveServerEvent(channel)
+        if channel == "reconnected" {
+          Task { [weak self] in
+            guard let self else { return }
+            if self.displayStore.loadStatus == .failed || self.displayStore.loadStatus == .idle {
+              await self.displayStore.loadIfNeeded()
+            } else {
+              await self.displayStore.refreshAdmiralExperimentQuietly()
+            }
+          }
+        }
       }
       extrasLoadTask = Task { [weak self] in
         guard let self else { return }
@@ -421,21 +432,6 @@ final class SettingsSessionEnvironment: ObservableObject {
       #endif
     }
 
-    let experimentsBody: SettingsSectionBodyProvider = { [weak self] _ in
-      #if os(iOS)
-      guard let self else { return AnyView(EmptyView()) }
-      return AnyView(
-        SettingsExperimentsDetailView(
-          appearanceStore: self.appearanceStore,
-          displayStore: self.displayStore,
-          deviceLocaleIdentifier: self.deviceLocaleIdentifier()
-        )
-      )
-      #else
-      return AnyView(EmptyView())
-      #endif
-    }
-
     let usageSummary = extrasStore.quotaSummaryLine(strings: strings)
     let usageSubtitle = usageSummary.map(MoreLocalizedText.init)
       ?? MoreLocalizedText(ko: "구독 한도 요약", en: "Subscription usage summary")
@@ -473,20 +469,6 @@ final class SettingsSessionEnvironment: ObservableObject {
         keywords: SettingsStrings.connectivityKeywords,
         isAuthorized: isAuthorizedFull,
         handler: .detail(phoneBody: connectivityBody, splitBody: connectivityBody)
-      ),
-      SettingsRegisteredSection(
-        id: "experiments",
-        group: .use,
-        order: 20,
-        title: strings.experimentsTitle,
-        value: displayStore.admiralExperimentProvided
-          ? (displayStore.admiralEnabled ? strings.experimentsAdmiralTitle : strings.experimentsOff)
-          : nil,
-        valueInline: true,
-        icon: .flask,
-        keywords: SettingsStrings.experimentsKeywords,
-        isAuthorized: isAuthorizedFull,
-        handler: .detail(phoneBody: experimentsBody, splitBody: experimentsBody)
       ),
       SettingsRegisteredSection(
         id: "whatsnew",

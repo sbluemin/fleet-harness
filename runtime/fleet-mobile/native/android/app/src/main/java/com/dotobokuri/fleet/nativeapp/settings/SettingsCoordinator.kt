@@ -105,7 +105,6 @@ data class SettingsUiState(
   val retryableFields: Set<DisplaySettingsField> = emptySet(),
   val canWriteLanguage: Boolean = false,
   val canWriteLightMotion: Boolean = false,
-  val canWriteAdmiralExperiment: Boolean = false,
   val usedLegacyMotionFallback: Boolean = false,
   val ownerEpoch: Long = 0L,
   val visitEpoch: Long = 0L,
@@ -201,12 +200,10 @@ class SettingsCoordinator(
     (displaySettingsPort as? SettingsConsoleExtrasPort)?.let { SettingsConsoleExtrasController(scope, it) }
 
   private var loadJob: Job? = null
-  private var admiralRefreshJob: Job? = null
   private var loadSeq: Long = 0L
   private val saveJobs: MutableMap<DisplaySettingsField, Job> = mutableMapOf()
   private var retryLanguageTarget: DisplayLanguagePreference? = null
   private var retryLightMotionTarget: Boolean? = null
-  private var retryAdmiralExperimentTarget: Boolean? = null
 
   private var returnOrigin: SettingsReturnOrigin? = null
   private var pendingDrawerOpen: PendingDrawerOpen? = null
@@ -346,7 +343,6 @@ class SettingsCoordinator(
       retryableFields = if (ownerChanged) emptySet() else current.retryableFields,
       canWriteLanguage = if (ownerChanged) false else current.canWriteLanguage,
       canWriteLightMotion = if (ownerChanged) false else current.canWriteLightMotion,
-      canWriteAdmiralExperiment = if (ownerChanged) false else current.canWriteAdmiralExperiment,
       usedLegacyMotionFallback = if (ownerChanged) false else current.usedLegacyMotionFallback,
       phoneActiveSectionId = if (phoneSectionStillValid) current.phoneActiveSectionId else null,
       phoneOpenedDirectDetail = if (phoneSectionStillValid) current.phoneOpenedDirectDetail else false,
@@ -447,7 +443,6 @@ class SettingsCoordinator(
           loadError = null,
           canWriteLanguage = parsed.languageWritable && !session.isReadOnly,
           canWriteLightMotion = parsed.lightMotionWritable && !session.isReadOnly,
-          canWriteAdmiralExperiment = parsed.admiralExperimentWritable && !session.isReadOnly,
           usedLegacyMotionFallback = parsed.usedLegacyMotionFallback,
         )
         parsed.state.admiralExperiment?.let { onAdmiralExperimentConfirmed?.invoke(it) }
@@ -468,7 +463,6 @@ class SettingsCoordinator(
           loadError = error.message ?: "load_failed",
           canWriteLanguage = false,
           canWriteLightMotion = false,
-          canWriteAdmiralExperiment = false,
           usedLegacyMotionFallback = false,
         )
       }
@@ -522,7 +516,7 @@ class SettingsCoordinator(
         val latest = _state.value
         val latestDisplay = latest.serverDisplaySettings ?: return@launch
         appearanceStore.saveConfirmedLanguage(ack.value)
-        // Commit ONLY the saved field (`language`); never overwrite `lightMotion` or `admiralExperiment`.
+        // Commit ONLY the saved field (`language`); never overwrite `lightMotion`.
         _state.value = latest.copy(
           serverDisplaySettings = latestDisplay.copy(language = ack.value),
           cachedConfirmedLanguage = ack.value,
@@ -628,143 +622,12 @@ class SettingsCoordinator(
     return true
   }
 
-  fun setAdmiralExperiment(
-    next: Boolean,
-    expectedVisitEpoch: Long? = null,
-  ): Boolean {
-    val current = _state.value
-    if (expectedVisitEpoch != null && expectedVisitEpoch != current.visitEpoch) return false
-    val resolved = ownerContext.resolveOwner() as? DisplayOwnerResolution.Resolved ?: return false
-    val session = resolved.session
-    if (!session.isWritableNow()) return false
-    if (current.isLoading || current.loadError != null || !current.canWriteAdmiralExperiment) return false
-    val display = current.serverDisplaySettings ?: return false
-    if (DisplaySettingsField.ADMIRAL_EXPERIMENT in current.savingFields) return false
-    if (display.admiralExperiment == next && DisplaySettingsField.ADMIRAL_EXPERIMENT !in current.fieldErrors) {
-      return false
-    }
-
-    val capturedEpoch = current.ownerEpoch
-    val capturedIsRegisteredHome = resolved.isRegisteredHome
-    val previousValue = display.admiralExperiment
-
-    retryAdmiralExperimentTarget = null
-    _state.value = current.copy(
-      serverDisplaySettings = display.copy(admiralExperiment = next),
-      savingFields = current.savingFields + DisplaySettingsField.ADMIRAL_EXPERIMENT,
-      fieldErrors = current.fieldErrors - DisplaySettingsField.ADMIRAL_EXPERIMENT,
-      retryableFields = current.retryableFields - DisplaySettingsField.ADMIRAL_EXPERIMENT,
-    )
-
-    val body = DisplaySettingsJsonCodec.encodeAdmiralExperimentPatch(next)
-    val job = scope.launch {
-      try {
-        val response = displaySettingsPort.putGlobalSettings(session, body)
-        val ack = DisplaySettingsJsonCodec.decodePutResponse(
-          status = response.status,
-          body = response.body,
-          expectedField = DisplaySettingsField.ADMIRAL_EXPERIMENT,
-        ) as PutFieldAck.AdmiralExperiment
-        if (!isStillCurrentOwner(capturedEpoch, session, capturedIsRegisteredHome, requireWritable = true)) {
-          return@launch
-        }
-        val latest = _state.value
-        val latestDisplay = latest.serverDisplaySettings ?: return@launch
-        // Commit ONLY the saved field (`admiralExperiment`); never overwrite `language` or `lightMotion`.
-        _state.value = latest.copy(
-          serverDisplaySettings = latestDisplay.copy(admiralExperiment = ack.value),
-          savingFields = latest.savingFields - DisplaySettingsField.ADMIRAL_EXPERIMENT,
-          fieldErrors = latest.fieldErrors - DisplaySettingsField.ADMIRAL_EXPERIMENT,
-          retryableFields = latest.retryableFields - DisplaySettingsField.ADMIRAL_EXPERIMENT,
-        )
-        onAdmiralExperimentConfirmed?.invoke(ack.value)
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (error: Throwable) {
-        if (!isStillCurrentOwner(capturedEpoch, session, capturedIsRegisteredHome, requireWritable = false)) {
-          return@launch
-        }
-        val latest = _state.value
-        val latestDisplay = latest.serverDisplaySettings ?: return@launch
-        retryAdmiralExperimentTarget = next
-        // Roll back ONLY `admiralExperiment`; preserve `language` and `lightMotion`.
-        _state.value = latest.copy(
-          serverDisplaySettings = latestDisplay.copy(admiralExperiment = previousValue),
-          savingFields = latest.savingFields - DisplaySettingsField.ADMIRAL_EXPERIMENT,
-          fieldErrors = latest.fieldErrors + (DisplaySettingsField.ADMIRAL_EXPERIMENT to (error.message ?: "save_failed")),
-          retryableFields = latest.retryableFields + DisplaySettingsField.ADMIRAL_EXPERIMENT,
-        )
-      } finally {
-        saveJobs.remove(DisplaySettingsField.ADMIRAL_EXPERIMENT)
-      }
-    }
-    saveJobs[DisplaySettingsField.ADMIRAL_EXPERIMENT] = job
-    return true
-  }
-
-  /** Applies a real-time `settings:experiments` update without clobbering an in-flight save. */
-  fun applyRemoteAdmiralExperiment(enabled: Boolean) {
-    val current = _state.value
-    if (DisplaySettingsField.ADMIRAL_EXPERIMENT in current.savingFields) return
-    val display = current.serverDisplaySettings ?: return
-    val writable = (ownerContext.resolveOwner() as? DisplayOwnerResolution.Resolved)?.session?.isWritableNow() == true
-    if (display.admiralExperiment == enabled && current.canWriteAdmiralExperiment == writable) return
-    _state.value = current.copy(
-      serverDisplaySettings = display.copy(admiralExperiment = enabled),
-      canWriteAdmiralExperiment = writable,
-    )
-  }
-
-  /**
-   * Quietly resyncs only `admiralExperiment` after a socket reconnect (`watchAdmiral` `frame == null`).
-   * Never touches other settings, never sets `loadError`, and never clobbers an in-flight save.
-   */
-  fun refreshAdmiralExperimentQuietly(): Job? {
-    val current = _state.value
-    if (DisplaySettingsField.ADMIRAL_EXPERIMENT in current.savingFields) return null
-    val resolved = ownerContext.resolveOwner() as? DisplayOwnerResolution.Resolved ?: return null
-    val session = resolved.session
-    if (!session.isReadableNow()) return null
-
-    val capturedEpoch = current.ownerEpoch
-    val capturedIsRegisteredHome = resolved.isRegisteredHome
-    admiralRefreshJob?.cancel()
-    val job = scope.launch {
-      try {
-        val response = displaySettingsPort.getGlobalSettings(session)
-        val parsed = DisplaySettingsJsonCodec.decodeGetResponse(response.status, response.body)
-        if (!isStillCurrentOwner(capturedEpoch, session, capturedIsRegisteredHome, requireWritable = false)) {
-          return@launch
-        }
-        val latest = _state.value
-        if (DisplaySettingsField.ADMIRAL_EXPERIMENT in latest.savingFields) return@launch
-        val latestDisplay = latest.serverDisplaySettings ?: return@launch
-        val nextAdmiral = parsed.state.admiralExperiment ?: return@launch
-        val nextWritable = parsed.admiralExperimentWritable && !session.isReadOnly
-        if (latestDisplay.admiralExperiment == nextAdmiral && latest.canWriteAdmiralExperiment == nextWritable) {
-          return@launch
-        }
-        _state.value = latest.copy(
-          serverDisplaySettings = latestDisplay.copy(admiralExperiment = nextAdmiral),
-          canWriteAdmiralExperiment = nextWritable,
-        )
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: Throwable) {
-        // Preserve current settings without surfacing a load error banner on reconnect sync.
-      }
-    }
-    admiralRefreshJob = job
-    return job
-  }
-
   fun retryField(
     field: DisplaySettingsField,
     expectedVisitEpoch: Long? = null,
   ): Boolean = when (field) {
     DisplaySettingsField.LANGUAGE -> retryLanguageTarget?.let { setLanguage(it, expectedVisitEpoch) } ?: false
     DisplaySettingsField.LIGHT_MOTION -> retryLightMotionTarget?.let { setLightMotion(it, expectedVisitEpoch) } ?: false
-    DisplaySettingsField.ADMIRAL_EXPERIMENT -> retryAdmiralExperimentTarget?.let { setAdmiralExperiment(it, expectedVisitEpoch) } ?: false
   }
 
   // ── Choice popup control ──
@@ -1465,13 +1328,10 @@ class SettingsCoordinator(
     loadSeq += 1L
     loadJob?.cancel()
     loadJob = null
-    admiralRefreshJob?.cancel()
-    admiralRefreshJob = null
     saveJobs.values.forEach { it.cancel() }
     saveJobs.clear()
     retryLanguageTarget = null
     retryLightMotionTarget = null
-    retryAdmiralExperimentTarget = null
   }
 
   private fun isStillCurrentOwner(

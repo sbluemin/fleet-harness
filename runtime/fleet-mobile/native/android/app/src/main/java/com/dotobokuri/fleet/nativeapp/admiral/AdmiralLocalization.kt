@@ -131,6 +131,16 @@ internal fun localizeKnownCode(raw: String, ko: Boolean): String? {
       ko.word("사령관 응답 중 오류가 발생했어요.", "The Commodore hit an error while responding.")
     "commodore_undelivered" ->
       ko.word("사령관에게 요청을 전달하지 못했어요.", "Couldn't deliver the request to the Commodore.")
+    "admiral_delivery_paused" ->
+      ko.word(
+        "제독이 꺼져 있어 보내지 못한 위임이에요. 다시 보내려면 제독에게 말해 주세요.",
+        "This request was not sent because Admiral was off. Ask Admiral to send it again.",
+      )
+    "admiral_wave_paused" ->
+      ko.word(
+        "제독이 꺼져 있어 멈춰 두었어요. 준비되면 다음 진을 보내세요.",
+        "Admiral was off. Send the next wave when you’re ready.",
+      )
     "budget_exceeded" ->
       ko.word("예산 한도를 초과했어요.", "Budget limit exceeded.")
     "rate_limited", "too_many_requests" ->

@@ -469,14 +469,56 @@ struct AdmiralStrings: Equatable, Sendable {
   }
 
   func holdReasonText(_ reason: String) -> String {
-    switch reason.trimmingCharacters(in: .whitespacesAndNewlines) {
+    switch reason.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "admiral_wave_paused":
+      return isKorean
+        ? "제독이 꺼져 있어 멈춰 두었어요. 준비되면 다음 진을 보내세요."
+        : "Admiral was off. Send the next wave when you’re ready."
+    case "admiral_delivery_paused":
+      return isKorean
+        ? "제독이 꺼져 있어 보내지 못한 위임이에요. 다시 보내려면 제독에게 말해 주세요."
+        : "This request was not sent because Admiral was off. Ask Admiral to send it again."
     case "delegation_cancelled": return isKorean ? "앞 진 위임이 취소되었어요" : "An earlier delegation was cancelled"
     case "commodore_unavailable": return isKorean ? "담당 사령관을 찾을 수 없어요" : "Commodore unavailable"
     case "taskforce_unavailable": return isKorean ? "태스크포스를 찾을 수 없어요" : "TaskForce unavailable"
     case "taskforce_chain_paused": return isKorean ? "태스크포스 대화가 일시 중지되었어요" : "TaskForce chain paused"
     case "taskforce_delivery_failed": return isKorean ? "태스크포스 전달에 실패했어요" : "TaskForce delivery failed"
+    case "objective_unavailable", "unknown_objective", "unknown_objectiverecord", "objective_removed":
+      return isKorean ? "목표를 찾을 수 없어요." : "Objective is unavailable."
+    case "objective_archived":
+      return isKorean ? "보관된 목표예요." : "This objective is archived."
+    case "objective_busy":
+      return isKorean ? "지휘관이 작업 중이에요. 턴이 끝난 뒤 다시 시도해 주세요." : "The Commander is working. Try again after the turn ends."
+    case "objective_working":
+      return isKorean ? "작업 중인 세션이 있어요. 보드에서 결과를 확인해 주세요." : "A session is working. Check its results on the board."
+    case "objective_done":
+      return isKorean ? "이미 완료된 목표예요." : "This objective is already complete."
     case "commodore_turn_failed", "turn_failed": return isKorean ? "앞 진 실행이 실패했어요" : "An earlier turn failed"
+    case "admiral_turn_failed", "admiral_turn_error":
+      return isKorean ? "제독이 응답하는 중 오류가 발생했어요." : "Admiral ran into an error while responding."
+    case "authentication-required", "authentication_required", "authentication_failed", "unauthorized", "agent_signed_out", "chat_cli_signed_out":
+      return isKorean
+        ? "로그인이 필요해요. 콘솔에서 에이전트 로그인 상태를 확인해 주세요."
+        : "Sign-in required. Check agent authentication in Console."
+    case "agent_cli_unavailable", "chat_cli_unavailable":
+      return isKorean
+        ? "선택한 모델의 에이전트 CLI를 쓸 수 없어요."
+        : "The agent CLI for the selected model is unavailable."
     case "commodore_undelivered": return isKorean ? "위임 전달에 실패했어요" : "Delegation could not be delivered"
+    case "approval_limit":
+      return isKorean
+        ? "승인 대기가 20건에 찼어요. 먼저 승인하거나 거절해 주세요."
+        : "Pending approvals reached the limit of 20. Approve or reject an existing one first."
+    case "budget_exceeded":
+      return isKorean ? "예산 한도를 초과했어요." : "Budget limit exceeded."
+    case "rate_limited", "too_many_requests":
+      return isKorean ? "요청이 너무 많아요. 잠시 후 다시 시도해 주세요." : "Too many requests. Try again shortly."
+    case "timeout", "timed_out":
+      return isKorean ? "응답 시간이 초과되었어요." : "The request timed out."
+    case "permission_required", "forbidden":
+      return isKorean ? "이 작업에는 권한이 필요해요." : "Permission is required for this action."
+    case "cancelled", "canceled":
+      return isKorean ? "요청이 취소되었어요." : "The request was cancelled."
     case "failed": return isKorean ? "실패" : "Failed"
     case "stopped": return isKorean ? "중지됨" : "Stopped"
     default: return reason

@@ -89,7 +89,7 @@ final class DisplaySettingsStore: ObservableObject {
   @Published private(set) var state: DisplaySettingsValue?
   @Published private(set) var languageProvided: Bool = false
   @Published private(set) var lightMotionProvided: Bool = false
-  @Published private(set) var admiralExperimentProvided: Bool = false
+  @Published private(set) var admiralExperiment: Bool?
   @Published private(set) var savingFields: Set<DisplaySettingsField> = []
   @Published private(set) var fieldErrors: [DisplaySettingsField: String] = [:]
   @Published private(set) var retryablePayloads: [DisplaySettingsField: DisplaySettingsMutationPayload] = [:]
@@ -99,7 +99,9 @@ final class DisplaySettingsStore: ObservableObject {
   @Published private(set) var ownerEpoch: UInt64 = 0
   private var boundSession: SettingsBoundSession?
   private var loadSequence: UInt64 = 0
+  private var admiralRevision: UInt64 = 0
   private var loadTask: Task<Void, Never>?
+  private var admiralRefreshTask: Task<Void, Never>?
   private var saveTasks: [DisplaySettingsField: Task<Void, Never>] = [:]
 
   init(transport: any DisplaySettingsTransportPort) {
@@ -108,13 +110,14 @@ final class DisplaySettingsStore: ObservableObject {
 
   deinit {
     loadTask?.cancel()
+    admiralRefreshTask?.cancel()
     for task in saveTasks.values { task.cancel() }
   }
 
   var isSaving: Bool { !savingFields.isEmpty }
 
   var latestError: String? {
-    fieldErrors[.language] ?? fieldErrors[.lightMotion] ?? fieldErrors[.admiralExperiment] ?? loadError
+    fieldErrors[.language] ?? fieldErrors[.lightMotion] ?? loadError
   }
 
   var isReadOnlyOwner: Bool {
@@ -139,20 +142,66 @@ final class DisplaySettingsStore: ObservableObject {
   }
 
   var admiralEnabled: Bool {
-    guard loadStatus == .ready, let state else { return false }
-    return state.admiralExperiment
+    admiralExperiment == true
   }
 
-  /// Applies a real-time `settings:experiments` WebSocket update without clobbering an in-flight save.
+  /// Applies a real-time `settings:experiments` WebSocket update for pre-promotion servers.
   func applyRemoteAdmiralExperiment(_ enabled: Bool) {
-    guard loadStatus == .ready, !savingFields.contains(.admiralExperiment) else { return }
-    if var current = state {
-      if current.admiralExperiment != enabled {
-        current.admiralExperiment = enabled
-        state = current
-      }
-      admiralExperimentProvided = true
+    guard let session = boundSession, session.canAccessDisplaySettings else { return }
+    admiralRevision &+= 1
+    admiralRefreshTask?.cancel()
+    admiralRefreshTask = nil
+    if admiralExperiment != enabled {
+      admiralExperiment = enabled
     }
+    if var current = state, current.admiralExperiment != enabled {
+      current.admiralExperiment = enabled
+      state = current
+    }
+  }
+
+  /// Quietly resyncs only `admiralExperiment` after a socket reconnect without disturbing
+  /// `loadStatus`, `loadError`, or other settings. Preserves the last confirmed value on failure
+  /// and ignores stale responses superseded by a newer socket update.
+  func refreshAdmiralExperimentQuietly() async {
+    guard let session = boundSession, session.canAccessDisplaySettings else { return }
+    admiralRefreshTask?.cancel()
+    let expectedEpoch = ownerEpoch
+    let expectedIdentity = session.identity
+    let expectedAdmiralRevision = admiralRevision
+    let task = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      do {
+        guard !Task.isCancelled, session.canAccessDisplaySettings else { return }
+        let response = try await self.transport.fetchGlobalSettings(session: session)
+        guard !Task.isCancelled,
+              self.isStillActiveSession(expectedIdentity, expectedEpoch: expectedEpoch),
+              self.admiralRevision == expectedAdmiralRevision else {
+          return
+        }
+        let decoded = try DisplaySettingsCodec.decodeGetResponse(
+          status: response.status,
+          body: response.body
+        )
+        guard !Task.isCancelled,
+              self.isStillActiveSession(expectedIdentity, expectedEpoch: expectedEpoch),
+              self.admiralRevision == expectedAdmiralRevision else {
+          return
+        }
+        let enabled = decoded.value.admiralExperiment
+        if self.admiralExperiment != enabled {
+          self.admiralExperiment = enabled
+        }
+        if var current = self.state, current.admiralExperiment != enabled {
+          current.admiralExperiment = enabled
+          self.state = current
+        }
+      } catch {
+        // Keep the last confirmed Admiral availability across transient reconnect read failures.
+      }
+    }
+    admiralRefreshTask = task
+    await task.value
   }
 
   var moreSnapshotLightMotion: Bool { appLightMotion ?? false }
@@ -178,7 +227,6 @@ final class DisplaySettingsStore: ObservableObject {
     switch field {
     case .language: return languageProvided
     case .lightMotion: return lightMotionProvided
-    case .admiralExperiment: return admiralExperimentProvided
     }
   }
 
@@ -228,6 +276,7 @@ final class DisplaySettingsStore: ObservableObject {
     let expectedIdentity = session.identity
     loadSequence &+= 1
     let expectedLoadSequence = loadSequence
+    let expectedAdmiralRevision = admiralRevision
     loadStatus = .loading
     loadError = nil
 
@@ -252,10 +301,15 @@ final class DisplaySettingsStore: ObservableObject {
               self.savingFields.isEmpty else {
           return
         }
-        self.state = decoded.value
+        var resolvedValue = decoded.value
+        if self.admiralRevision == expectedAdmiralRevision {
+          self.admiralExperiment = decoded.value.admiralExperiment
+        } else if let latestAdmiral = self.admiralExperiment {
+          resolvedValue.admiralExperiment = latestAdmiral
+        }
+        self.state = resolvedValue
         self.languageProvided = decoded.languageProvided
         self.lightMotionProvided = decoded.lightMotionProvided
-        self.admiralExperimentProvided = decoded.admiralExperimentProvided
         if decoded.languageProvided {
           FleetAppLanguage.recordConfirmedPreference(decoded.value.language)
         }
@@ -297,14 +351,6 @@ final class DisplaySettingsStore: ObservableObject {
   }
 
   @discardableResult
-  func setAdmiralExperiment(
-    _ enabled: Bool,
-    expectedEpoch: UInt64? = nil
-  ) async -> Bool {
-    await saveField(.admiralExperiment(enabled), expectedEpoch: expectedEpoch)
-  }
-
-  @discardableResult
   func retry(
     _ field: DisplaySettingsField,
     expectedEpoch: UInt64? = nil
@@ -336,13 +382,11 @@ final class DisplaySettingsStore: ObservableObject {
 
     let previousLanguage = currentState.language
     let previousLightMotion = currentState.lightMotion
-    let previousAdmiral = currentState.admiralExperiment
 
     var optimistic = currentState
     switch payload {
     case .language(let nextLanguage): optimistic.language = nextLanguage
     case .lightMotion(let nextLightMotion): optimistic.lightMotion = nextLightMotion
-    case .admiralExperiment(let nextAdmiral): optimistic.admiralExperiment = nextAdmiral
     }
     state = optimistic
     savingFields.insert(field)
@@ -376,7 +420,6 @@ final class DisplaySettingsStore: ObservableObject {
             merged.language = confirmedLanguage
             FleetAppLanguage.recordConfirmedPreference(confirmedLanguage)
           case .lightMotion(let confirmedLightMotion): merged.lightMotion = confirmedLightMotion
-          case .admiralExperiment(let confirmedAdmiral): merged.admiralExperiment = confirmedAdmiral
           }
           self.state = merged
         }
@@ -396,7 +439,6 @@ final class DisplaySettingsStore: ObservableObject {
           switch field {
           case .language: reverted.language = previousLanguage
           case .lightMotion: reverted.lightMotion = previousLightMotion
-          case .admiralExperiment: reverted.admiralExperiment = previousAdmiral
           }
           self.state = reverted
         }
@@ -417,8 +459,11 @@ final class DisplaySettingsStore: ObservableObject {
   ) {
     ownerEpoch &+= 1
     loadSequence &+= 1
+    admiralRevision &+= 1
     loadTask?.cancel()
     loadTask = nil
+    admiralRefreshTask?.cancel()
+    admiralRefreshTask = nil
     for task in saveTasks.values { task.cancel() }
     saveTasks.removeAll()
 
@@ -427,7 +472,7 @@ final class DisplaySettingsStore: ObservableObject {
     state = nil
     languageProvided = false
     lightMotionProvided = false
-    admiralExperimentProvided = false
+    admiralExperiment = nil
     FleetAppLanguage.clearSessionPreference()
     savingFields = []
     fieldErrors = [:]

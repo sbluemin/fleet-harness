@@ -839,26 +839,4 @@ struct SettingsStrings: Equatable, Sendable {
     "version", "update", "about", "console", "app",
     "버전", "업데이트", "정보", "콘솔", "앱",
   ]
-
-  // MARK: - Experiments
-
-  var experimentsTitle: String { isKorean ? "실험 기능" : "Experiments" }
-  var experimentsOn: String { isKorean ? "켜짐" : "On" }
-  var experimentsOff: String { isKorean ? "꺼짐" : "Off" }
-  var experimentsIntro: String {
-    isKorean
-      ? "골라서 켜는 시험 기능이에요. 바뀌거나 없어질 수 있어요."
-      : "Optional features that may change or be removed."
-  }
-  var experimentsAdmiralTitle: String { isKorean ? "제독" : "Admiral" }
-  var experimentsAdmiralDetail: String {
-    isKorean
-      ? "사령관과 함께 제독을 켜요. 제독에게 요청을 보내 각 사령관에게 라우팅하고 작전 패널에서 진행과 확인을 모아 볼 수 있으며, 사령관과 직접 대화할 수도 있어요."
-      : "Turns on Admiral alongside your Commodores. Message Admiral to route requests across Commodores and track progress in the operations panel, or message any Commodore directly."
-  }
-
-  static let experimentsKeywords: [String] = [
-    "experiments", "experiment", "admiral", "beta", "preview", "labs",
-    "실험", "실험 기능", "제독", "베타",
-  ]
 }

@@ -3,7 +3,7 @@ import XCTest
 @testable import FleetNative
 
 final class AdmiralContractTests: XCTestCase {
-  func testDisplaySettingsCodecDecodesAndEncodesAdmiralExperiment() throws {
+  func testDisplaySettingsCodecDecodesAdmiralExperimentReadOnly() throws {
     let getJson = Data("""
     {
       "language": "ko",
@@ -12,27 +12,101 @@ final class AdmiralContractTests: XCTestCase {
     }
     """.utf8)
     let decoded = try DisplaySettingsCodec.decodeGetResponse(status: 200, body: getJson)
-    XCTAssertTrue(decoded.admiralExperimentProvided)
     XCTAssertTrue(decoded.value.admiralExperiment)
 
-    let encoded = try DisplaySettingsMutationPayload.admiralExperiment(false).encodeSingleFieldJSON()
-    let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-    let exp = try XCTUnwrap(obj["experiments"] as? [String: Any])
-    XCTAssertEqual(exp["admiral"] as? Bool, false)
-
-    let putJson = Data("""
+    let disabledJson = Data("""
     {
-      "state": {
-        "experiments": { "admiral": false }
-      }
+      "language": "ko",
+      "lightMotion": false,
+      "experiments": { "admiral": false }
     }
     """.utf8)
-    let confirmed = try DisplaySettingsCodec.decodePutResponse(
+    let disabled = try DisplaySettingsCodec.decodeGetResponse(status: 200, body: disabledJson)
+    XCTAssertFalse(disabled.value.admiralExperiment)
+  }
+
+  @MainActor
+  func testDisplaySettingsStorePreservesAdmiralAcrossReloadFailureAndQuietRefresh() async throws {
+    final class SequencedTransport: DisplaySettingsTransportPort, @unchecked Sendable {
+      var responses: [Result<SettingsHTTPResponse, Error>]
+      var onFetch: ((Int) async -> Void)?
+      var fetchCount = 0
+      init(_ responses: [Result<SettingsHTTPResponse, Error>]) { self.responses = responses }
+      func fetchGlobalSettings(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
+        fetchCount += 1
+        let index = fetchCount
+        if let onFetch { await onFetch(index) }
+        return try responses.removeFirst().get()
+      }
+      func updateGlobalSettings(
+        session: SettingsBoundSession,
+        payload: DisplaySettingsMutationPayload
+      ) async throws -> SettingsHTTPResponse {
+        XCTFail("Admiral promotion must not write experiments")
+        return SettingsHTTPResponse(status: 500, body: Data())
+      }
+    }
+
+    let promoted = SettingsHTTPResponse(
       status: 200,
-      body: putJson,
-      expectedField: .admiralExperiment
+      body: Data(#"{"language":"ko","lightMotion":false,"experiments":{"admiral":true}}"#.utf8)
     )
-    XCTAssertEqual(confirmed, .admiralExperiment(false))
+    let offline = SettingsHTTPResponse(status: 503, body: Data(#"{"error":"offline"}"#.utf8))
+    let disabled = SettingsHTTPResponse(
+      status: 200,
+      body: Data(#"{"language":"ko","lightMotion":false,"experiments":{"admiral":false}}"#.utf8)
+    )
+    let transport = SequencedTransport([
+      .success(promoted),
+      .success(offline),
+      .success(offline),
+      .success(disabled),
+      .success(disabled),
+    ])
+    let store = DisplaySettingsStore(transport: transport)
+    let session = SettingsBoundSession(
+      identity: SettingsSessionIdentity(
+        consoleId: "c1",
+        accountKey: "a1",
+        sessionKey: "s1",
+        generation: 1,
+        accessGrade: .full
+      ),
+      isValid: { true }
+    )
+    store.syncOwner(homeRegistration: .unregistered, homeSession: nil, activeSession: session)
+    XCTAssertFalse(store.admiralEnabled)
+
+    await store.load()
+    XCTAssertEqual(store.loadStatus, .ready)
+    XCTAssertTrue(store.admiralEnabled)
+
+    // Subsequent settings read failure must not hide Admiral on a promoted server.
+    await store.load()
+    XCTAssertEqual(store.loadStatus, .failed)
+    XCTAssertTrue(store.admiralEnabled)
+
+    // Failed reconnect quiet refresh keeps the confirmed state without disturbing loadStatus.
+    await store.refreshAdmiralExperimentQuietly()
+    XCTAssertTrue(store.admiralEnabled)
+
+    // Pre-promotion server disabling Admiral propagates via quiet refresh.
+    await store.refreshAdmiralExperimentQuietly()
+    XCTAssertFalse(store.admiralEnabled)
+
+    // A socket update arriving while a reconnect refresh is in flight must not be overwritten by the stale GET.
+    transport.onFetch = { [weak store] index in
+      guard index == 5 else { return }
+      await MainActor.run {
+        store?.applyRemoteAdmiralExperiment(true)
+      }
+    }
+    await store.refreshAdmiralExperimentQuietly()
+    XCTAssertTrue(store.admiralEnabled)
+
+    // Revoking the owner clears Admiral immediately.
+    store.revokeCurrentOwner()
+    XCTAssertFalse(store.admiralEnabled)
   }
 
   func testCommodoreEnvelopeRoutesExperimentsAndAdmiralEvents() throws {
@@ -467,6 +541,29 @@ final class AdmiralContractTests: XCTestCase {
     XCTAssertFalse(AdmiralProjections.canShowPinnedLaunchButton(shipCount: 1, isKeyboardOpen: false, availableHeight: 500, isCompactVertical: true))
     XCTAssertFalse(AdmiralProjections.canShowPinnedLaunchButton(shipCount: 0, isKeyboardOpen: false, availableHeight: 600))
     XCTAssertEqual(AdmiralStrings(isKorean: true).errorMessage(code: "admiral_turn_failed", context: .plan), "제독이 응답하는 중 오류가 발생했어요.")
+    for code in ["admiral_wave_paused", "admiral_delivery_paused", "objective_archived", "objective_unavailable", "agent_signed_out", "chat_cli_unavailable"] {
+      XCTAssertNotEqual(AdmiralStrings(isKorean: true).holdReasonText(code), code, "Raw code leaked (ko): \(code)")
+      XCTAssertNotEqual(AdmiralStrings(isKorean: false).holdReasonText(code), code, "Raw code leaked (en): \(code)")
+    }
+    XCTAssertEqual(AdmiralStrings(isKorean: true).holdReasonText("사용자 안내 문구"), "사용자 안내 문구")
+
+    let pausedStateJson = Data("""
+    {
+      "routines": [
+        {"id":"r1","name":"Daily","task":"Check","schedule":{"kind":"daily","time":"09:00","days":[1]},"enabled":false,"pausedBy":"person","pausedOnPromotion":true,"createdAt":1,"updatedAt":2}
+      ],
+      "delegations": [
+        {"id":"d1","taskId":"t1","commodoreId":"c1","commodoreAlias":"C","request":"req","status":"failed","needsAttention":true,"attentionReason":"admiral_delivery_paused","tracking":{"delivery":"failed","outcome":"failed","issue":"stale_internal_issue"},"createdAt":1,"updatedAt":2},
+        {"id":"d2","taskId":"t1","commodoreId":"c1","commodoreAlias":"C","request":"req","status":"completed","needsAttention":false,"tracking":{"delivery":"delivered","outcome":"completed","issue":"stale_internal_issue"},"createdAt":1,"updatedAt":2}
+      ]
+    }
+    """.utf8)
+    let pausedState = try AdmiralWire.decodeStateView(from: pausedStateJson)
+    XCTAssertEqual(pausedState.routines.first?.id, "r1")
+    XCTAssertEqual(pausedState.routines.first?.enabled, false)
+    XCTAssertEqual(pausedState.routines.first?.pausedBy, "person")
+    XCTAssertEqual(pausedState.delegations.first(where: { $0.id == "d1" })?.attentionReason, "admiral_delivery_paused")
+    XCTAssertNil(pausedState.delegations.first(where: { $0.id == "d2" })?.attentionReason)
     XCTAssertEqual(AdmiralStrings(isKorean: true).errorMessage(code: "request_failed", context: .plan), "요청을 처리하지 못했어요.")
     XCTAssertEqual(AdmiralStrings(isKorean: false).errorMessage(code: "request_failed", context: .plan), "Could not process the request.")
     XCTAssertEqual(AdmiralStrings(isKorean: true).errorMessage(code: "unknown_internal_code", context: .plan), "입안 요청을 처리하지 못했어요.")

@@ -1144,7 +1144,7 @@ class SettingsContractTest {
   }
 
   @Test
-  fun builtInExperimentsSearchToggleAndQuietReconnectRefresh() = runBlocking {
+  fun builtInSettingsOmitsExperimentsAndReadsAdmiralFlagReadOnly() = runBlocking {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     try {
       val port = CombinedDisplayExtrasPort()
@@ -1166,50 +1166,22 @@ class SettingsContractTest {
       coordinator.extrasController?.syncSession(active)
       coordinator.loadDisplaySettings()?.join()
 
-      // Experiments section lives in USE group and matches 2-token KO/EN and single-token Admiral queries.
-      for (query in listOf("실험 제독", "Experiments Admiral", "Admiral")) {
+      val allRowIds = coordinator.projectList().groups.flatMap { it.rows }.map { it.id }
+      assertFalse("experiments" in allRowIds)
+      for (query in listOf("실험", "실험 기능", "Experiments", "Admiral")) {
         coordinator.updateSearchQuery(query)
-        val projected = coordinator.projectList()
-        assertTrue("Expected match for '$query'", projected.hasAnyResult)
-        val useGroup = projected.groups.firstOrNull { it.key == "use" }
-        assertNotNull("Expected USE group for '$query'", useGroup)
-        assertTrue(useGroup!!.rows.any { it.id == "experiments" })
+        assertFalse("Unexpected match for '$query'", coordinator.projectList().hasAnyResult)
       }
       coordinator.clearSearchQuery()
 
-      // Toggle Admiral via SettingsCoordinator updates state and notifies confirmed callback.
-      assertTrue(coordinator.setAdmiralExperiment(true))
+      assertEquals(listOf(false), confirmedAdmiral)
+      assertEquals(false, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
+
+      port.getHandler = { okJson("""{"language":"ko","lightMotion":false,"experiments":{"admiral":true}}""") }
+      coordinator.loadDisplaySettings()?.join()
       assertEquals(listOf(false, true), confirmedAdmiral)
       assertEquals(true, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
-
-      // Remote event updates Admiral state without clobbering.
-      coordinator.applyRemoteAdmiralExperiment(false)
-      assertEquals(false, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
-
-      // Reconnect quiet refresh updates only Admiral without overwriting other settings or surfacing loadError.
-      port.getHandler = { okJson("""{"language":"en","lightMotion":true,"experiments":{"admiral":true}}""") }
-      coordinator.refreshAdmiralExperimentQuietly()?.join()
-      assertEquals(true, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
-      assertEquals(DisplayLanguagePreference.KO, coordinator.state.value.serverDisplaySettings?.language)
-      assertEquals(false, coordinator.state.value.serverDisplaySettings?.lightMotion)
-      assertNull(coordinator.state.value.loadError)
-
-      // Failed reconnect quiet refresh preserves existing settings and keeps loadError null.
-      port.getHandler = {
-        DisplaySettingsHttpResponse(503, """{"error":"offline"}""".toByteArray(StandardCharsets.UTF_8))
-      }
-      coordinator.refreshAdmiralExperimentQuietly()?.join()
-      assertEquals(true, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
-      assertNull(coordinator.state.value.loadError)
-
-      // In-flight Admiral save must not be clobbered by a reconnect refresh.
-      val saveGate = CompletableDeferred<DisplaySettingsHttpResponse>()
-      port.putHandler = { _, _ -> saveGate.await() }
-      port.getHandler = { okJson("""{"language":"ko","lightMotion":false,"experiments":{"admiral":true}}""") }
-      assertTrue(coordinator.setAdmiralExperiment(false))
-      assertNull(coordinator.refreshAdmiralExperimentQuietly())
-      saveGate.complete(okJson("""{"state":{"experiments":{"admiral":false}}}"""))
-      assertEquals(false, coordinator.state.value.serverDisplaySettings?.admiralExperiment)
+      assertTrue(port.puts.isEmpty())
     } finally {
       scope.cancel()
     }
