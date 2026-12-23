@@ -221,6 +221,8 @@ function browserTargetSession(params: Record<string, unknown>): { readonly sessi
 }
 const sourceDirectory = path.dirname(fileURLToPath(import.meta.url));
 const isPackaged = app.isPackaged;
+// 백그라운드로 연 시험 앱도 창 표시나 진입 화면 전환 중의 WebContents.focus()로 전면에 올 수 있다.
+const startInactive = !isPackaged && process.platform === "darwin" && process.env.FLEET_E2E_DESKTOP_BACKGROUND === "1";
 const desktopResources = resolveDesktopResourcePaths(isPackaged);
 
 // 특권 앱 스킴 등록은 반드시 app.whenReady() 전에 호출해야 한다.
@@ -349,6 +351,7 @@ async function boot(): Promise<void> {
     try { window?.stack.removeVeil(view); } catch { /* 창이 먼저 닫혔다. */ }
     try { view.webContents.close(); } catch { /* 이미 닫힌 렌더러. */ }
     onStartupEntryDismissed?.();
+    if (startInactive) return;
     try { window?.consoleContents.focus(); } catch { /* 닫힌 창. */ }
   };
   let localConsoleOrigin: string | null = null;
@@ -2133,6 +2136,7 @@ async function boot(): Promise<void> {
     });
     ownScreenStreamPublisher = ownScreenRemoteStreamPublisher;
     const companionController = createCompanionController({
+      showChatInactive: startInactive,
       platform: process.platform,
       store: desktopState.companion,
       initialLocale: desktopState.locale.load() ?? entryLanguage,
@@ -2537,6 +2541,7 @@ async function boot(): Promise<void> {
     ownScreenCutoutsHook = () => ownScreenController.notifyCutoutsChanged();
 
     const launch = createLaunchController({
+      startInactive,
       createWindow: async () => {
         const initialWindow = resolveInitialWindow(
           desktopState.window.load(),
@@ -2713,7 +2718,7 @@ async function boot(): Promise<void> {
         createdWindow.stack.presentVeil(startupEntry);
         overlayRefresher?.applyOverlay(mainOverlay());
         await startupEntry.webContents.loadFile(desktopResources.entryPagePath);
-        startupEntry.webContents.focus();
+        if (!startInactive) startupEntry.webContents.focus();
         return createdWindow;
       },
       screenUrl: DESKTOP_SCREEN_ENTRY_URL,
@@ -2726,7 +2731,7 @@ async function boot(): Promise<void> {
           companionFocusReady = true;
           deliverCompanionFocus();
         } finally {
-          if (window && !window.isDestroyed()) startupEntry?.webContents.focus();
+          if (!startInactive && window && !window.isDestroyed()) startupEntry?.webContents.focus();
         }
       },
       dev: !isPackaged,

@@ -212,6 +212,7 @@ function createFakeChatWindow(initialBounds: CompanionBounds) {
     setAlwaysOnTop: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
     show: showCalls,
+    showInactive: showCalls,
     focus: focusCalls,
     blur: blurCalls,
     hide: hideCalls,
