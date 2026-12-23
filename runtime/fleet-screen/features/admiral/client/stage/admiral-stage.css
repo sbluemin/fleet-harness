@@ -3,6 +3,9 @@
 /* 제독 작전 입안 무대 · 입력창 계기 눈금/금줄.
    유채색은 모두 theme.css 의 --admiral-stage-* 토큰만 소비하며, 모든 선택자는 .admiral-stage* 또는 .admiral-sea* 로 스코핑한다. */
 
+/* 계산된 길이로 비교해야 아래 좁은 무대 규칙이 "실제로 비우는 폭이 0인가"를 물을 수 있다. */
+@property --admiral-stage-caption-reserve { syntax: "<length>"; inherits: true; initial-value: 0px; }
+
 .admiral-stage-root {
   --admiral-stage-disp: "Admiral Display", "Nanum Myeongjo", "AppleMyungjo", serif;
   position: absolute;
@@ -23,6 +26,8 @@
   color: var(--admiral-stage-frost);
   font-family: var(--font-ui);
   word-break: keep-all;
+  /* 오른쪽 위 창 버튼에 내어 줄 폭. 무대가 창 오른쪽 끝에서 떨어진 만큼 덜 비우고, 창 버튼이 없는 화면에서는 0이다. */
+  --admiral-stage-caption-reserve: max(0px, var(--conversation-caption-reserve, 0px) - var(--conversation-split-right, 0px));
 }
 
 /* 좁은 폭의 화자 탭은 인물 옆이 아니라 발아래에 놓인다. */
@@ -496,6 +501,7 @@
   align-items: start;
   gap: 12px;
   padding: 14px 18px;
+  container: admiral-stage-helm / inline-size;
   pointer-events: none;
   transition: opacity 0.9s;
 }
@@ -549,6 +555,8 @@
 
 .admiral-stage-title h1 {
   margin: 0;
+  /* 반각으로 좁힌 꺾쇠의 획은 글자 상자 밖으로 약 0.45em 나간다. 그만큼을 상자에 넣어야 옆 단추와의 간격이 지켜진다. */
+  padding-inline: 0.45em;
   font-family: var(--admiral-stage-disp);
   font-weight: var(--weight-bold);
   font-size: clamp(24px, 2.7vw, 36px);
@@ -572,6 +580,8 @@
   justify-self: end;
   display: flex;
   gap: 8px;
+  /* 줄 전체가 아니라 이 묶음만 비켜서, 자리가 남으면 제목은 무대 가운데에 그대로 선다. */
+  margin-right: var(--admiral-stage-caption-reserve);
 }
 
 .admiral-stage-icon {
@@ -1146,7 +1156,7 @@
 .admiral-stage-skip {
   position: absolute;
   z-index: 95;
-  right: 18px;
+  right: calc(18px + var(--admiral-stage-caption-reserve));
   top: 14px;
   min-height: 40px;
   padding: 8px 18px;
@@ -1732,6 +1742,13 @@
   50% {
     opacity: 0.4;
     transform: scale(0.8);
+  }
+}
+
+/* 창 버튼 자리를 비우고 나면 좁은 무대에서는 제목 자리가 모자란다. 그때만 단추를 아이콘으로 줄인다. */
+@container admiral-stage-helm (max-width: 700px) and (not style(--admiral-stage-caption-reserve: 0px)) {
+  .admiral-stage-helm-btn > span:not(.admiral-stage-icon) {
+    display: none;
   }
 }
 
