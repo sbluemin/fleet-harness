@@ -241,6 +241,7 @@ export type OwnScreenCompanionPort = Pick<
   | "setPointerPassthrough"
   | "openChat"
   | "setChatPlanning"
+  | "chatReady"
   | "savePosition"
   | "closeChat"
   | "openMainWindow"
@@ -807,6 +808,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.setChatPlanning": ({ planning }) => {
       if (deps.companion) return deps.companion.setChatPlanning(planning);
+      return { ok: true as const };
+    },
+
+    "companion.chatReady": () => {
+      if (deps.companion) return deps.companion.chatReady();
       return { ok: true as const };
     },
 

@@ -90,6 +90,7 @@ export interface CompanionChatBridgeClient {
     closeChat(): Promise<{ readonly ok: true }>;
     readonly openChat?: (args: { readonly connectionId: string }) => Promise<unknown>;
     readonly setChatPlanning?: (args: { readonly planning: boolean }) => Promise<unknown>;
+    readonly chatReady?: () => Promise<unknown>;
     readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
   };
@@ -417,6 +418,10 @@ export function resolveCompanionChatBridge(
     ? rawCompanion.setChatPlanning as CompanionChatBridgeClient["companion"]["setChatPlanning"]
     : undefined;
 
+  const chatReadyFn = typeof rawCompanion.chatReady === "function"
+    ? rawCompanion.chatReady as () => Promise<unknown>
+    : undefined;
+
   const openExternalFn = typeof rawCompanion.openExternal === "function"
     ? (rawCompanion.openExternal as (args: { readonly url: string }) => Promise<unknown>)
     : undefined;
@@ -471,6 +476,7 @@ export function resolveCompanionChatBridge(
         : () => Promise.reject(bridgeRejectionError("unknown_action")),
       ...(openChatFn ? { openChat: (args) => openChatFn(args) } : {}),
       ...(setChatPlanningFn ? { setChatPlanning: (args) => setChatPlanningFn(args) } : {}),
+      ...(chatReadyFn ? { chatReady: () => chatReadyFn() } : {}),
       ...(openMainWindowFn ? { openMainWindow: (args) => openMainWindowFn(args) } : {}),
       ...(openExternalFn ? { openExternal: (args) => openExternalFn(args) } : {}),
     },
@@ -947,6 +953,9 @@ export function mountDesktopCompanionChat(
     },
     onPlanning: (planning) => {
       void bridge.companion.setChatPlanning?.({ planning }).catch(() => undefined);
+    },
+    onReady: () => {
+      void bridge.companion.chatReady?.().catch(() => undefined);
     },
     ...(openChat ? {
       onSelectServer: (connectionId: string) => {

@@ -150,6 +150,8 @@ export interface CompanionChatOptions {
   readonly onClose: () => void;
   /** 입안 무대가 떴거나 걷혔다. 창을 넓히고 되돌릴 때다. */
   readonly onPlanning?: (planning: boolean) => void;
+  /** 글을 받을 준비가 됐거나, 받을 입력창이 없다고 정해졌다. 창을 처음 보일 때다. 여러 번 불릴 수 있다. */
+  readonly onReady?: () => void;
   readonly onOpenMainWindow: OpenMainWindow;
   /** 다른 서버의 제독으로 옮겨 달라고 했다. 받은 쪽이 `setTarget`으로 바꾼다. 없으면 바꿀 길이 없으므로 서버 줄을 세우지 않는다. */
   readonly onSelectServer?: (connectionId: string) => void;
@@ -513,6 +515,7 @@ function CompanionChatApp({
   openExternal,
   onClose,
   onPlanning,
+  onReady,
   onOpenMainWindow,
   onSelectServer,
 }: {
@@ -521,6 +524,7 @@ function CompanionChatApp({
   readonly openExternal: (url: string) => void;
   readonly onClose: () => void;
   readonly onPlanning: (planning: boolean) => void;
+  readonly onReady: (() => void) | undefined;
   readonly onOpenMainWindow: OpenMainWindow;
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
 }) {
@@ -625,6 +629,9 @@ function CompanionChatApp({
   const forgetNotice = useCallback(() => uiStore.update({ notice: null }), [uiStore]);
 
   const isTargetActive = activeServer !== null && (!ui.connectionId || activeServer.id === ui.connectionId);
+  useEffect(() => {
+    if (ui.open && !isTargetActive) onReady?.();
+  }, [isTargetActive, onReady, ui.open]);
 
   return (
     <OpenUIHttpsContext.Provider value={handleOpenUIHttps}>
@@ -652,6 +659,7 @@ function CompanionChatApp({
                 onNoticeShown={forgetNotice}
                 events={sseHub}
                 onPlanning={onPlanning}
+                onReady={onReady}
                 onOpenMainWindow={onOpenMainWindow}
                 onSelectServer={onSelectServer}
               />
@@ -683,6 +691,7 @@ function CompanionServerBody({
   onNoticeShown,
   events,
   onPlanning,
+  onReady,
   onOpenMainWindow,
   onSelectServer,
 }: {
@@ -696,6 +705,7 @@ function CompanionServerBody({
   readonly onNoticeShown: () => void;
   readonly events: CompanionChatEvents;
   readonly onPlanning: (planning: boolean) => void;
+  readonly onReady: (() => void) | undefined;
   readonly onOpenMainWindow: OpenMainWindow;
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
 }) {
@@ -735,7 +745,12 @@ function CompanionServerBody({
     },
   }), [onOpenMainWindow, onPlanning, connectionId]);
 
-  if (status === "closed" || status === "unauthorized" || status === "incompatible") {
+  const unreachable = status === "closed" || status === "unauthorized" || status === "incompatible";
+  useEffect(() => {
+    if (unreachable) onReady?.();
+  }, [onReady, unreachable]);
+
+  if (unreachable) {
     return (
       <section className="companion-chat-empty" data-companion-chat-state={status}>
         <p className="companion-chat-empty-title">{strings.disconnectedTitle}</p>
@@ -749,7 +764,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} composerNonce={composerNonce} leaveStageNonce={leaveStageNonce} notice={notice} onNoticeShown={onNoticeShown} server={store} events={events} onSelectServer={onSelectServer} navigation={navigation} />;
+  return <CompanionAdmiralChat key={store.id} language={locale} askNonce={askNonce} planNonce={planNonce} composerNonce={composerNonce} leaveStageNonce={leaveStageNonce} notice={notice} onNoticeShown={onNoticeShown} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} />;
 }
 
 /**
@@ -1170,6 +1185,7 @@ export function mountCompanionChat(
               openExternal={(url) => slots.shell.openExternal(url)}
               onClose={options.onClose}
               onPlanning={onPlanning}
+              onReady={options.onReady}
               onOpenMainWindow={options.onOpenMainWindow}
               onSelectServer={options.onSelectServer}
             />
