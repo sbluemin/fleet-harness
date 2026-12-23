@@ -7,6 +7,7 @@ The [shortcut](setup.md) checks an inspector port but doesn't enable it. To insp
 ```bash
 ln -s "$(command -v node)" "$R/pathbin/node"
 ln -s "$(command -v pnpm)" "$R/pathbin/pnpm"
+# For macOS focus or shortcut checks, insert --activate before the -- separator.
 node "$S/launch-owned-desktop.mjs" "$W" --console-dir "$R/console" --cdp-port "$CDP_PORT" --inspector-port "$INSPECTOR" -- \
   env -i HOME="$R/home" TMPDIR="$R/tmp" USER="$USER" LANG="$LANG" PATH="$R/pathbin:/usr/bin:/bin:/usr/sbin:/sbin" \
   FLEET_DATA_DIR="$R/root" FLEET_CONSOLE_DATA_DIR="$R/console" FLEET_DESKTOP_DATA_DIR="$R/desktop" FLEET_CONSOLE_NODE_PATH="$(command -v node)" \
