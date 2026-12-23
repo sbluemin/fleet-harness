@@ -95,6 +95,7 @@ final class AdmiralStore: ObservableObject {
   private var stopAdmiralWatch: (() -> Void)?
   private var isEnabled: Bool = false
   private var isConversationVisible: Bool = false
+  private var approvalsRevision: UInt64 = 0
   private var refreshTask: Task<Void, Never>?
   private var historyTask: Task<Void, Never>?
 
@@ -219,6 +220,7 @@ final class AdmiralStore: ObservableObject {
       refreshTask?.cancel()
       historyTask?.cancel()
       pausedPlanId = planning?.id ?? pausedPlanId
+      approvalsRevision &+= 1
       state = nil
       transcript = []
       hasMoreTranscript = false
@@ -699,6 +701,7 @@ final class AdmiralStore: ObservableObject {
     guard session.accessGrade == .full else { return AdmiralErrorPayload(code: "monitoring_read_only") }
     busyApprovalIds.insert(id)
     defer { busyApprovalIds.remove(id) }
+    let revisionBeforeRequest = approvalsRevision
     do {
       let body = try JSONSerialization.data(withJSONObject: [
         "id": id,
@@ -706,7 +709,8 @@ final class AdmiralStore: ObservableObject {
       ])
       let response = try await session.post(.admiralApproval, body: body)
       if (200..<300).contains(response.status) {
-        if var current = state {
+        // Keep a newer server approvals list received while this request was in flight.
+        if approvalsRevision == revisionBeforeRequest, var current = state {
           current.approvals.removeAll { $0.id == id }
           state = current
         }
@@ -714,7 +718,9 @@ final class AdmiralStore: ObservableObject {
       }
       let err = AdmiralWire.decodeErrorPayload(from: response.body)
         ?? AdmiralErrorPayload(code: "HTTP \(response.status)")
-      if err.code == "unknown_approval", var current = state {
+      if err.code == "unknown_approval",
+         approvalsRevision == revisionBeforeRequest,
+         var current = state {
         current.approvals.removeAll { $0.id == id }
         state = current
       }
@@ -1088,6 +1094,7 @@ final class AdmiralStore: ObservableObject {
         if let starObj = obj["star"] as? [String: Any] {
           current.star = AdmiralWire.decodeStarStatus(starObj)
         }
+        approvalsRevision &+= 1
         state = current
       }
     case "plan":
@@ -1293,6 +1300,7 @@ final class AdmiralStore: ObservableObject {
   private func applyStateView(_ decoded: AdmiralStateView) {
     syncPlanStage(from: planning?.id ?? pausedPlanId, to: decoded.planning?.id)
     pausedPlanId = nil
+    approvalsRevision &+= 1
     state = decoded
     if decoded.command == .full { composingPlan = false }
     style = decoded.style

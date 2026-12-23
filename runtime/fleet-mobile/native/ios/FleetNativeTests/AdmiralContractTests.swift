@@ -612,4 +612,189 @@ final class AdmiralContractTests: XCTestCase {
     XCTAssertNil(store.planning)
     XCTAssertFalse(store.isPlanStageOpen)
   }
+
+  @MainActor
+  func testAdmiralStoreSettleApprovalPreservesRestoredCardOnLateResponse() async throws {
+    let gate = ApprovalRequestGate()
+    let transport = FakeAdmiralApprovalTransport(gate: gate)
+    let session = ConsoleSessionHandle(
+      activeConsoleId: "c-console",
+      accountKey: "acct-1",
+      sessionKey: "sess-full",
+      accessGrade: .full,
+      endpoint: ConsoleEndpoint(
+        origin: "https://127.0.0.1:44321",
+        hostname: "127.0.0.1",
+        port: 44321,
+        label: "Test",
+        fingerprint: String(repeating: "C", count: 64)
+      ),
+      client: transport,
+      onUnauthorized: { _ in }
+    )
+    let store = AdmiralStore(session: session)
+
+    func makeApprovalObject(id: String) -> [String: Any] {
+      [
+        "id": id,
+        "at": 5800,
+        "title": "위임 승인",
+        "description": "확인",
+        "emoji": "🛡️",
+        "items": [
+          ["commodoreId": "c1", "alias": "지안", "request": "확인해 주세요."],
+        ],
+      ]
+    }
+
+    func makeStateObject(approvals: [[String: Any]]) -> [String: Any] {
+      [
+        "reportLevel": "milestones",
+        "lastAcknowledgedAt": 0,
+        "historyCount": 0,
+        "enabled": true,
+        "language": "ko",
+        "defaults": ["model": "opus[1m]", "effort": "high"],
+        "star": ["state": "attention", "activeTasks": 0, "attentionCount": approvals.count, "updatedAt": 1],
+        "run": ["phase": "idle", "totals": ["sessions": 0, "costUsd": 0, "actions": 0, "delegations": 0]],
+        "approvals": approvals,
+        "routines": [],
+        "tasks": [],
+        "delegations": [],
+        "commodores": [],
+        "taskforces": [],
+        "clearedThrough": 0,
+        "updatedAt": 1,
+      ]
+    }
+
+    // 1. Delayed response: approve -> restore via "approvals" event -> late 200 must keep restored card.
+    store.applyEventObject(op: "state", obj: ["state": makeStateObject(approvals: [makeApprovalObject(id: "appr-1")])])
+    XCTAssertEqual(store.approvals.map(\.id), ["appr-1"])
+
+    let lateApproveTask = Task { await store.settleApproval(id: "appr-1", approve: true) }
+    await gate.waitUntilBlocked()
+    XCTAssertTrue(store.busyApprovalIds.contains("appr-1"))
+
+    store.applyEventObject(op: "approvals", obj: ["approvals": []])
+    XCTAssertTrue(store.approvals.isEmpty)
+    store.applyEventObject(op: "approvals", obj: ["approvals": [makeApprovalObject(id: "appr-1")]])
+    XCTAssertEqual(store.approvals.map(\.id), ["appr-1"])
+
+    await gate.resume(with: ConsoleJSONResponse(status: 200, body: Data("{}".utf8)))
+    let lateApproveErr = await lateApproveTask.value
+    XCTAssertNil(lateApproveErr)
+    XCTAssertEqual(store.approvals.map(\.id), ["appr-1"])
+
+    // 2. State reload during in-flight request: late unknown_approval must also keep newer state's card.
+    let lateUnknownTask = Task { await store.settleApproval(id: "appr-1", approve: true) }
+    await gate.waitUntilBlocked()
+    store.applyEventObject(op: "state", obj: ["state": makeStateObject(approvals: [makeApprovalObject(id: "appr-1")])])
+    await gate.resume(with: ConsoleJSONResponse(status: 404, body: Data(#"{"error":"unknown_approval"}"#.utf8)))
+    let lateUnknownErr = await lateUnknownTask.value
+    XCTAssertEqual(lateUnknownErr?.code, "unknown_approval")
+    XCTAssertEqual(store.approvals.map(\.id), ["appr-1"])
+
+    // 3. Normal approve and decline with no intervening approvals update remove cards immediately.
+    transport.useGate = false
+    transport.immediateResponse = ConsoleJSONResponse(status: 200, body: Data("{}".utf8))
+    store.applyEventObject(
+      op: "state",
+      obj: ["state": makeStateObject(approvals: [makeApprovalObject(id: "appr-ok"), makeApprovalObject(id: "appr-no")])]
+    )
+
+    let okErr = await store.settleApproval(id: "appr-ok", approve: true)
+    XCTAssertNil(okErr)
+    XCTAssertEqual(store.approvals.map(\.id), ["appr-no"])
+
+    let declineErr = await store.settleApproval(id: "appr-no", approve: false)
+    XCTAssertNil(declineErr)
+    XCTAssertTrue(store.approvals.isEmpty)
+    XCTAssertEqual(transport.recordedRequests.suffix(2).map(\.approve), [true, false])
+
+    // 4. Normal unknown_approval with no intervening approvals update still removes the stale card.
+    transport.immediateResponse = ConsoleJSONResponse(status: 404, body: Data(#"{"error":"unknown_approval"}"#.utf8))
+    store.applyEventObject(op: "state", obj: ["state": makeStateObject(approvals: [makeApprovalObject(id: "appr-stale")])])
+    let staleErr = await store.settleApproval(id: "appr-stale", approve: true)
+    XCTAssertEqual(staleErr?.code, "unknown_approval")
+    XCTAssertTrue(store.approvals.isEmpty)
+  }
+}
+
+private actor ApprovalRequestGate {
+  private var blockedWaiter: CheckedContinuation<Void, Never>?
+  private var responseWaiter: CheckedContinuation<ConsoleJSONResponse, Never>?
+  private var isBlocked = false
+
+  func suspendForResponse() async -> ConsoleJSONResponse {
+    isBlocked = true
+    blockedWaiter?.resume()
+    blockedWaiter = nil
+    return await withCheckedContinuation { continuation in
+      responseWaiter = continuation
+    }
+  }
+
+  func waitUntilBlocked() async {
+    guard !isBlocked else { return }
+    await withCheckedContinuation { continuation in
+      blockedWaiter = continuation
+    }
+  }
+
+  func resume(with response: ConsoleJSONResponse) {
+    isBlocked = false
+    responseWaiter?.resume(returning: response)
+    responseWaiter = nil
+  }
+}
+
+private final class FakeAdmiralApprovalTransport: ConsoleTransportClient, @unchecked Sendable {
+  struct RecordedApprovalRequest: Sendable {
+    let id: String
+    let approve: Bool
+  }
+
+  private let lock = NSLock()
+  private let gate: ApprovalRequestGate
+  var pairingSecret: String?
+  var useGate = true
+  var immediateResponse = ConsoleJSONResponse(status: 200, body: Data("{}".utf8))
+  private var _recordedRequests: [RecordedApprovalRequest] = []
+  var recordedRequests: [RecordedApprovalRequest] { lock.withLock { _recordedRequests } }
+
+  init(gate: ApprovalRequestGate) {
+    self.gate = gate
+  }
+
+  func restorePairing(_ secret: String) throws { pairingSecret = secret }
+  func join(target: AccessTarget, deviceName: String) async throws -> ConsoleAccessGrade? { .full }
+  func resume(endpoint: ConsoleEndpoint, deviceName: String) async throws -> ConsoleAccessGrade? { .full }
+  func fetchCommodores(endpoint: ConsoleEndpoint) async throws -> CommodoreListResponse {
+    CommodoreListResponse(commodores: [], order: nil)
+  }
+  func fetchRoster(endpoint: ConsoleEndpoint) async throws -> [CommodoreSummary] { [] }
+  func fetchAvatars(endpoint: ConsoleEndpoint) async throws -> [String: MongleLook] { [:] }
+  func resetSession() {}
+
+  func post(
+    endpoint: ConsoleEndpoint,
+    route: ConsoleRoute,
+    body: Data,
+    clientSendId: UUID?,
+    request: RequestLifetime
+  ) async throws -> ConsoleJSONResponse {
+    XCTAssertEqual(route, .admiralApproval)
+    XCTAssertNil(clientSendId)
+    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+    let id = try XCTUnwrap(json["id"] as? String)
+    let approve = try XCTUnwrap(json["approve"] as? Bool)
+    lock.withLock {
+      _recordedRequests.append(RecordedApprovalRequest(id: id, approve: approve))
+    }
+    if useGate {
+      return await gate.suspendForResponse()
+    }
+    return immediateResponse
+  }
 }
