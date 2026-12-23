@@ -477,10 +477,10 @@ export function createMemberMcpTools(ctx: ObjectivesFeatureDeps, store: Objectiv
   return withAntigravitySchemas(renamedTools(withRoleDescriptions(createObjectiveMcpTools(ctx, store, launch, prStatus).filter((tool) => allowed.has(tool.name)), MINE_MEMBER_ROLE, MESSAGE_MEMBER_DESCRIPTION), MEMBER_TOOL_RENAMES));
 }
 
-const SWARM_MINE_DESCRIPTION = "Your Swarm role, board, shared folder files, and steer notices. Work autonomously via shared_dir without missions or evidence. Call swarm_report when results are ready or Commodore judgment is needed. Never ask the person directly; use consult_ask.";
+const SWARM_MINE_DESCRIPTION = "Your Swarm role, board, shared files and steer notices. Never ask the person directly. Use consult_ask.";
 const SWARM_READ_DESCRIPTION = `Swarm board, brief, images, roster, shared files, swarmReport, consultations, and steer notices. ${DECISIONS_ON_BOARD}`;
-const SWARM_SHARED_DIR_DESCRIPTION = "The Swarm objective's shared folder root. Store outputs here and cite relative paths in swarm_report.";
-const SWARM_REPORT_DESCRIPTION = `Report Swarm findings to the Commodore and enter review. Summary is 1–${MAX_RECORD_LINES} lines (each <= ${MAX_RECORD_LINE} chars). files are relative paths under shared_dir.`;
+const SWARM_SHARED_DIR_DESCRIPTION = "Shared folder root. Store outputs here.";
+const SWARM_REPORT_DESCRIPTION = "Submit findings for review when results are ready or Commodore judgment is needed.";
 
 /**
  * `fleet-swarm-commander` 서버용 — 임무·기준·증거·인계 도구를 뺀 Swarm 지휘관 전용 7개 도구.
@@ -567,7 +567,7 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
   const swarmReportSchema = z.object({
     summary: z.array(z.string().max(2000)).min(1).max(20).describe(`1–${MAX_RECORD_LINES} lines, conclusion first, each at most ${MAX_RECORD_LINE} characters.`),
     files: z.array(z.string().min(1).max(1024)).max(MAX_SWARM_REPORT_FILES).optional().describe("Relative paths under shared_dir pointing to existing output files."),
-    recommendation: z.enum(SWARM_REPORT_RECOMMENDATIONS).optional().describe("Suggested next step: finish, continue, or promote."),
+    recommendation: z.enum(SWARM_REPORT_RECOMMENDATIONS).optional().describe("Suggested next step."),
   }).strict();
 
   const tools: readonly ConsoleMcpTool[] = [
@@ -584,7 +584,6 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
     byName.get("search")!,
     makeTool("shared_dir", SWARM_SHARED_DIR_DESCRIPTION, z.object({}).strict(), (_args, objective) => text({
       root: store.sharedDir(objective.commodoreId, objective.id),
-      note: "Store Swarm outputs here and reference relative paths in swarm_report.",
     })),
     { ...byName.get("message")!, description: MESSAGE_COMMANDER_DESCRIPTION },
     makeTool("consult_ask", CONSULT_ASK_DESCRIPTION, z.object({ question: z.string().min(1).max(MAX_CONSULTATION_TEXT) }).strict(), (args, objective) => {
