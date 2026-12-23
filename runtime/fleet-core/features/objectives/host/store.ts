@@ -1155,7 +1155,26 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     try { return run(); }
     catch (error) { if (error instanceof ResultValidationError) throw new ObjectiveStoreError(error.code); throw error; }
   };
-  const makeResult = (objectiveId: string, input: ResultInput, previous?: ObjectiveResult): ObjectiveResult => {
+  const linkedEvidenceIds = (stored: StoredObjective) => new Set((stored.results ?? []).flatMap((entry) => entry.kind === "evidence" ? [entry.evidenceId] : []));
+  const unknownEvidence = (stored: StoredObjective, evidenceId: string, resultIndex?: number) => {
+    const linked = linkedEvidenceIds(stored);
+    const cutoff = now() - RESULT_LIMITS.pendingEvidenceTtlMs;
+    // 끝마디만 잘못 옮겼을 때도 후보가 상한 밖으로 밀리지 않게 한다. 첨부에는 여전히 전체 ID가 필요하다.
+    const prefix = evidenceId.slice(0, evidenceId.lastIndexOf("-") + 1);
+    const pendingEvidence = (stored.evidence ?? [])
+      .filter((entry) => !linked.has(entry.evidenceId) && entry.capturedAt >= cutoff)
+      .sort((a, b) => Number(b.evidenceId.startsWith(prefix)) - Number(a.evidenceId.startsWith(prefix)) || b.capturedAt - a.capturedAt)
+      .slice(0, 5)
+      .map(({ name, evidenceId }) => ({ name, evidenceId }));
+    return new ObjectiveStoreError("unknown_evidence", undefined, {
+      ...(resultIndex === undefined ? {} : { resultIndex }),
+      hint: resultIndex === undefined
+        ? "Check patch.evidenceId against result_seal. Nothing changed."
+        : `Check results[${resultIndex}].evidenceId against result_seal. Nothing attached. Retry the full batch.`,
+      ...(pendingEvidence.length ? { pendingEvidence } : {}),
+    });
+  };
+  const makeResult = (objectiveId: string, input: ResultInput, { previous, resultIndex }: { previous?: ObjectiveResult; resultIndex?: number }): ObjectiveResult => {
     const at = now();
     const common = { id: previous?.id ?? randomUUID(), createdAt: previous?.createdAt ?? at, updatedAt: at,
       ...(input.label ? { label: input.label } : {}), ...(input.note ? { note: input.note } : {}), ...(input.sourceMissionId ? { sourceMissionId: input.sourceMissionId } : {}) };
@@ -1169,7 +1188,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
           : (() => {
             const { commodoreId, stored } = locate(objectiveId);
             const sealed = stored.evidence?.find((entry) => entry.evidenceId === input.evidenceId);
-            if (!sealed) return null;
+            if (!sealed) throw unknownEvidence(stored, input.evidenceId, resultIndex);
             const attached = stored.results?.some((entry) => entry.kind === "evidence" && entry.evidenceId === sealed.evidenceId);
             if (!attached && now() - sealed.capturedAt > RESULT_LIMITS.pendingEvidenceTtlMs) throw new ObjectiveStoreError("evidence_expired");
             const file = evidenceFile(commodoreId, objectiveId, sealed);
@@ -1179,7 +1198,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
             const { ownerObjectiveId: _owner, ...metadata } = sealed;
             return metadata;
           })();
-        if (!metadata) throw new ObjectiveStoreError("unknown_evidence");
         const parsed = evidenceMetadataSchema.safeParse(metadata);
         if (!parsed.success || parsed.data.evidenceId !== input.evidenceId) throw new ObjectiveStoreError("invalid_evidence");
         return { ...common, kind: "evidence", ...parsed.data };
@@ -1211,7 +1229,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     // 링크를 따라가지 않고 부재만 확인한다. 고아 파일이 있을 수 있는 디렉터리는 그대로 검사한다.
     if (!stored.evidence?.length && !fs.lstatSync(recordDir, { throwIfNoEntry: false })?.isSymbolicLink()
       && !fs.lstatSync(path.join(recordDir, "evidence"), { throwIfNoEntry: false })) return;
-    const linked = new Set((stored.results ?? []).flatMap((entry) => entry.kind === "evidence" ? [entry.evidenceId] : []));
+    const linked = linkedEvidenceIds(stored);
     const retained = (stored.evidence ?? []).filter((entry) => linked.has(entry.evidenceId) || now() - entry.capturedAt <= RESULT_LIMITS.pendingEvidenceTtlMs);
     if (retained.length !== (stored.evidence ?? []).length) {
       update(objectiveId, (current) => ({ ...current, evidence: retained }), false);
@@ -1779,15 +1797,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const identity = resultIdentity(input);
         if (identities.has(identity)) throw new ObjectiveStoreError("result_exists");
         identities.add(identity);
-        try {
-          return resultChecked(() => makeResult(objectiveId, input));
-        } catch (error) {
-          if (!(error instanceof ObjectiveStoreError) || error.code !== "unknown_evidence") throw error;
-          throw new ObjectiveStoreError(error.code, undefined, {
-            resultIndex: index,
-            hint: `Check results[${index}].evidenceId against this objective's original result_seal response. Nothing was attached. Retry the full batch with the original IDs.`,
-          });
-        }
+        return resultChecked(() => makeResult(objectiveId, input, { resultIndex: index }));
       });
       const results = added.length ? checkedResults([...(stored.results ?? []), ...added]) : stored.results;
       const records = mission.records ?? [];
@@ -2050,7 +2060,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const previous = stored.results?.find((entry) => entry.id === resultId);
         if (!previous) throw new ObjectiveStoreError("unknown_result");
         const input = resultChecked(() => patchedResultInput(previous, patch));
-        const changed = resultChecked(() => makeResult(objectiveId, input, previous));
+        const changed = resultChecked(() => makeResult(objectiveId, input, { previous }));
         assertResultTarget(stored, changed, previous);
         const retired = previous.kind === "evidence" && changed.kind === "evidence" && previous.evidenceId !== changed.evidenceId ? previous.evidenceId : null;
         return { ...stored, ...(retired ? { evidence: stored.evidence?.filter((entry) => entry.evidenceId !== retired) } : {}), results: checkedResults(stored.results!.map((entry) => entry.id === resultId ? changed : entry)) };
@@ -2097,7 +2107,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const { commodoreId, stored } = locate(objectiveId);
       if (stored.done) throw new ObjectiveStoreError("objective_done");
       const manifest = stored.evidence ?? [];
-      const linked = new Set((stored.results ?? []).flatMap((entry) => entry.kind === "evidence" ? [entry.evidenceId] : []));
+      const linked = linkedEvidenceIds(stored);
       if (manifest.filter((entry) => !linked.has(entry.evidenceId)).length >= RESULT_LIMITS.pendingEvidence || manifest.reduce((sum, entry) => sum + entry.bytes, 0) + input.data.length > RESULT_LIMITS.totalEvidenceBytes) throw new ObjectiveStoreError("evidence_capacity");
       const { data, ...details } = input;
       const parsed = storedEvidenceSchema.safeParse({ ...details, evidenceId: randomUUID(), capturedAt: now(), ownerObjectiveId });
