@@ -44,6 +44,7 @@ import {
 import { commodoreRoutineSchema, routineInputSchema } from "../../commodore/host/schemas/types.js";
 import {
   deriveAdmiralTask,
+  isDelegationActive,
   isDelegationHistory,
   isDelegationUnresolved,
   isExistingTaskRef,
@@ -212,6 +213,7 @@ const admiralRoutineSchema = commodoreRoutineSchema.extend({ pausedOnPromotion: 
 
 export interface AdmiralStoreOptions {
   readonly pauseOnStartup?: boolean;
+  readonly refreshAskRoutes?: (commodoreId: string) => void;
   readonly consoleDataDir: string;
   readonly now?: () => number;
 }
@@ -491,7 +493,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     writeFileAtomic(stateFile, JSON.stringify(merged, null, 2));
   };
 
-  const persistLedger = () => {
+  const persistLedger = (exclusion?: ScopeExclusion) => {
     if (unreadable.has(tasksFile)) throw new Error("admiral_ledger_unreadable");
     cachedTasks = null;
     const at = now();
@@ -555,6 +557,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       tasksFile,
       JSON.stringify({ version: STATE_VERSION, tasks, delegations, tracking: Object.fromEntries(tracking) }, null, 2),
     );
+    // 제외는 실행을 멈추지 않는다. 질문 변경 방송이 원장을 다시 읽으므로 같은 쓰기의 새 위임 전달까지 마친 뒤 갱신한다.
+    if (exclusion) {
+      const owners = new Set(delegations.filter((row) => exclusion.ids.includes(row.id) && row.targetKind !== "taskforce").map((row) => row.commodoreId));
+      queueMicrotask(() => { for (const id of owners) options.refreshAskRoutes?.(id); });
+    }
   };
 
   // 미완료 위임을 태스크 범위에서 뺀다. 실행은 취소하지 않고 이력은 남기며, 같은 쓰기에서 주의·질문·미전달 알림을 해제한다.
@@ -729,8 +736,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       && !item.openAsks?.length && saved?.outcome === "blocked" && !saved.pendingTurn;
   };
 
-  const persistDelegations = (count: number, at: number) => {
-    persistLedger();
+  const persistDelegations = (count: number, at: number, exclusion?: ScopeExclusion) => {
+    persistLedger(exclusion);
     persistState({
       ...state,
       runTotals: { ...state.runTotals, delegations: state.runTotals.delegations + count },
@@ -1003,7 +1010,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         updatedAt: at,
       };
       tasks[index] = updated;
-      persistLedger();
+      persistLedger(exclusion);
       return deriveAdmiralTask(updated, delegations);
     },
     archiveTask(taskId: string, archived: boolean): AdmiralTask {
@@ -1131,13 +1138,26 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     listDelegations(): readonly AdmiralDelegation[] {
       return [...delegations].sort((a, b) => b.updatedAt - a.updatedAt);
     },
+    /** 현재 맡은 턴, 같은 작전의 최근 인수자 순이다. 작업을 맡은 작전이 하나로 정해지지 않으면 직접 대화에 둔다. */
+    delegationFor(commodoreId: string, objectiveId?: string, origin?: string, turn?: string): string | undefined {
+      const live = (item: AdmiralDelegation) => item.commodoreId === commodoreId && item.targetKind !== "taskforce"
+        && isDelegationActive(item) && !tracking.get(item.id)?.delivery;
+      if (turn && delegations.some((item) => item.id === turn && live(item))) return turn;
+      if (!objectiveId && !origin) return undefined;
+      const source = origin && delegations.find((item) => item.id === origin && item.commodoreId === commodoreId);
+      const candidates = delegations.filter((item) => live(item) && (item.id === origin
+        || (objectiveId && item.objectives?.some((row) => row.objectiveId === objectiveId))));
+      const same = source && candidates.findLast((item) => item.taskId === source.taskId);
+      if (same) return same.id;
+      return candidates.every((item) => item.taskId === candidates[0]?.taskId) ? candidates.at(-1)?.id : undefined;
+    },
     getDelegation(id: string): AdmiralDelegation | null {
       return delegations.find((item) => item.id === id) ?? null;
     },
     createDelegation(input: CreateAdmiralDelegationInput): AdmiralDelegation {
       const at = now();
       const delegation = insertDelegation(input, at);
-      persistDelegations(1, at);
+      persistDelegations(1, at, input.exclusion);
       return delegation;
     },
     /**
@@ -1174,7 +1194,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           tracking.set(delegation.id, { ...tracking.get(delegation.id), delivery: "pending" });
           return delegation;
         });
-        persistDelegations(claimed.length, at);
+        persistDelegations(claimed.length, at, exclusion);
         return claimed;
       } catch (error) {
         ({ tasks, delegations } = previous);

@@ -146,7 +146,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
 
     // 사령관은 Console feature다. 보드 의미와 도구만 명시 계약으로 건넨다.
     const board: CommodoreBoardAdapter = {
-      tools: (commodoreId, turn) => createCommodoreBoardTools(deps, store, launch, commodoreId, turn.readAttachments, turn.isPersonSource, turn.resolveTaskforceId, stallNoticesFor(commodoreId)),
+      tools: (commodoreId, turn) => createCommodoreBoardTools(deps, store, launch, commodoreId, turn.readAttachments, turn.isPersonSource, turn.resolveTaskforceId, stallNoticesFor(commodoreId), turn.delegationId),
       watch: (commodoreId, sink) => createCommodoreBoardWatch({
         reads: store,
         objectives: (id) => store.list(id),
@@ -158,7 +158,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       }, commodoreId, sink),
       objective: (commodoreId, id) => {
         const objective = store.find(id);
-        return objective?.commodoreId === commodoreId ? { id: objective.id, commodoreId, title: objective.title, ...(objective.removed ? { removed: true as const } : {}) } : null;
+        return objective?.commodoreId === commodoreId ? { id: objective.id, commodoreId, title: objective.title, requestSource: objective.requestSource, ...(objective.removed ? { removed: true as const } : {}) } : null;
       },
       memoryEvidence: (commodoreId, objectiveIds, options) => boardMemoryEvidence(store, commodoreId, objectiveIds, options),
       // 메모리 정리용 짧은 보드 요약 — 이 사령관 소유 기록만 읽는다. 진행 중 목표가 오래된 보관 목표에 밀리지 않게 먼저 담는다.

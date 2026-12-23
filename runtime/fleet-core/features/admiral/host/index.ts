@@ -29,6 +29,10 @@ export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
 export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
   const store = createAdmiralStore({
     consoleDataDir: deps.consoleDataDir,
+    refreshAskRoutes: (id) => {
+      try { deps.commodores.refreshAskRoutes?.(id); }
+      catch (error) { deps.recordFailure?.("admiral_ask_route_failed", error); }
+    },
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.finishInitialPause ? { pauseOnStartup: true } : {}),
   });

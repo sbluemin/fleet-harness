@@ -36,7 +36,7 @@ import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { createConsoleIsolatedAgentHost, createConsoleResidentAgentHost, type ConsoleResidentAgentDeps } from "../../execution/host/agent/console-resident.js";
 import { createCommodoreRoutes, commodoreActive } from "./routes.js";
-import { createCommodoreStore } from "./store.js";
+import { commodoreChatState, createCommodoreStore, type DelegationRoute } from "./store.js";
 import { createTaskforceFeature } from "./taskforce/index.js";
 import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommodoreMessenger, type ForwardedImage } from "./messaging.js";
 import { createAdmiralMailbox, type AdmiralQuery, type AdmiralQueryInbox } from "./admiral-query.js";
@@ -102,6 +102,7 @@ export interface CommodoreFeatureDeps {
  */
 export function commodoreScreenEvent(payload: unknown): unknown | null {
   const event = payload as CommodoreEvent | null;
+  if (event?.op === "state") return { ...event, state: commodoreChatState(event.state) };
   if (event?.op === "transcript" && isAdmiralDelegationEntry(event.entry)) return null;
   if (event?.op === "live" && isAdmiralDelegationEntry(event.live)) return null;
   return payload;
@@ -127,7 +128,8 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     executable: deps.agent.resolveExecutablePath,
     ...(deps.processes ? { processes: deps.processes } : {}),
   });
-  const store = createCommodoreStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit });
+  let route: DelegationRoute | undefined;
+  const store = createCommodoreStore({ route: (...args) => route?.(...args), dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit });
   // 승인 채널은 조립이 이미 열었다. 여기서는 타입만 등록하고, 퇴역한 정보 제안 대기분은 조용히 정리한다.
   let proposals: DescriptionProposalBinding | null = null;
   let noteProposal = (_commodoreId: string, _kind: "description-proposal", _outcome: string) => {};
@@ -391,7 +393,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         const memberOf = layout.sections.length > 0 ? layout.membership[id] : undefined;
         const section = memberOf && layout.sections.some((item) => item.id === memberOf) ? memberOf : undefined;
         return { id, name: name.replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 120), look: deps.rosterLookOf?.(id) ?? null,
-          run: supervisor.status(id)?.phase === "turn" ? "working" : state?.asks?.some((ask) => !ask.settled) ? "waiting" : "quiet",
+          run: supervisor.status(id)?.phase === "turn" ? "working" : state?.asks?.some((ask) => !ask.admiralDelegationId && !ask.settled) ? "waiting" : "quiet",
           ...(section ? { section } : {}),
           ...(preview ? { preview } : {}),
           ...(commanders.length > 0 ? { commanders } : {}),
@@ -453,7 +455,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     sidebarFacts: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => ({
       id, name: store.read(id)?.alias || ownership.theaterSummaries(id).find((theater) => theater.label)?.label || "Commodore",
       phase: supervisor.status(id)?.phase ?? "idle", step: supervisor.status(id)?.step ?? null,
-      asks: store.read(id)?.asks?.filter((ask) => !ask.settled).length ?? 0,
+      asks: store.read(id)?.asks?.filter((ask) => !ask.admiralDelegationId && !ask.settled).length ?? 0,
       preview: consoleRosterPreview(store.transcriptLast(id, "commodore")?.text) ?? "",
     })),
     /** 사이드바 순서대로의 사령관 id — 전역 브라우저가 사령관 스페이스를 같은 순서로 늘어놓는다. TaskForce 는 빠진다. */
@@ -477,7 +479,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           label: theater.label,
         }));
         const run = supervisor.status(id);
-        const openAsks = (state?.asks ?? []).filter((ask) => !ask.settled).map((ask) => ({
+        const openAsks = (state?.asks ?? []).filter((ask) => !ask.settled && (ask.admiralDelegationId || ask.taskforceId)).map((ask) => ({
           id: ask.id,
           ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
           ...(ask.taskforceId ? { taskforceId: ask.taskforceId } : {}),
@@ -522,6 +524,11 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       },
       /** 제독의 읽기 전용 질문 — 사령관 본체가 1:1 기록을 남기지 않는 별도 턴에서 답한다. */
       askCommodore: (commodoreId: string, query: AdmiralQuery) => admiralMailbox.ask(commodoreId, query),
+      refreshAskRoutes: (id: string) => store.refreshAskRoutes(id),
+      connectDelegations: (resolve: DelegationRoute) => {
+        route = resolve;
+        return () => { if (route === resolve) route = undefined; };
+      },
       connectQueryInbox: (inbox: AdmiralQueryInbox) => admiralMailbox.connect(inbox),
       cancelAsk: (commodoreId: string, queryId: string) => admiralMailbox.cancel(commodoreId, queryId),
       recallDelegation: (commodoreId: string, delegationId: string, messageSeq?: number) =>
@@ -556,7 +563,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
               ? { kind: entry.kind, seq: entry.seq, at: entry.at, admiralDelegationId: entry.admiralDelegationId, outcome: entry.outcome, error: entry.error, detail: entry.detail }
               : { kind: entry.kind, seq: entry.seq, at: entry.at, admiralDelegationId: entry.admiralDelegationId, text: entry.text });
         const run = supervisor.status(commodoreId);
-        const openAsks = (state.asks ?? []).filter((ask) => !ask.settled).map((ask) => ({
+        const openAsks = (state.asks ?? []).filter((ask) => !ask.settled && (ask.admiralDelegationId || ask.taskforceId)).map((ask) => ({
           id: ask.id,
           ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
           ...(ask.taskforceId ? { taskforceId: ask.taskforceId } : {}),
@@ -578,6 +585,8 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           step: run?.step ?? null,
           acceptsMessage: supervisor.acceptsMessage(commodoreId),
           openAsks,
+          answerPending: !!options?.delegationId && state.asks?.some((ask) => ask.admiralDelegationId === options.delegationId
+            && ask.settled?.outcome === "answered" && ask.readAt === undefined) === true,
           entries,
           theaters: ownership.theaterSummaries(commodoreId).map((theater) => ({ theaterId: theater.theaterId, label: theater.label })),
         };

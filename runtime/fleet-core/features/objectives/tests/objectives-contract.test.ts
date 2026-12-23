@@ -2585,7 +2585,8 @@ describe("Objectives contract", () => {
 
   it("admits observable follow-ups and creates records once after hand-off without launching their Objectives", async () => {
     const { ctx, store, route, call, launch, launches, objectiveRecords, savedObjective, objectiveFile, restart, workspace, objectivesDir, objectiveRecordsHost } = harness();
-    const source = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Source", missions: [{ text: "fix" }] });
+    const requestSource = { kind: "admiral" as const, delegationId: randomUUID() };
+    const source = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Source", requestSource, missions: [{ text: "fix" }] });
     await launch.requestPlan(source.id);
     const missionId = store.find(source.id)!.missions[0]!.id;
     store.missionDone(source.id, missionId, ["fixed"]);
@@ -2625,7 +2626,7 @@ describe("Objectives contract", () => {
     await vi.waitFor(() => expect(store.find(source.id)!.followupBatches[0]!.items[0]!.state).toBe("created"));
     const targetId = store.list("c1").find((entry) => entry.origin?.candidateId === candidate.id)!.id;
     expect(store.find(source.id)!.followupBatches[0]!.items[0]!.objectiveId).toBe(targetId);
-    expect(store.find(targetId)).toMatchObject({ title: "Next", note: "Next brief", criteria: [], commander: { started: false }, origin: { objectiveId: source.id, candidateId: candidate.id, userImpact: "Users see the next step" } });
+    expect(store.find(targetId)).toMatchObject({ requestSource, title: "Next", note: "Next brief", criteria: [], commander: { started: false }, origin: { objectiveId: source.id, candidateId: candidate.id, userImpact: "Users see the next step" } });
     expect(savedObjective(targetId)).toHaveProperty("title", "Next");
     expect(objectiveRecords.has(targetId)).toBe(false);
     expect(launches).toHaveLength(1);
@@ -2881,7 +2882,8 @@ describe("Objectives contract", () => {
       if (/^T\d+$/.test(refOrId)) throw Object.assign(new Error("stale_taskforce_ref"), { code: "stale_taskforce_ref", details: { taskforces: [{ taskforceId: "T1", name: "TF", members: [] }] } });
       return refOrId;
     };
-    const boardTools = createCommodoreBoardTools(ctx, store, launch, "c1", readAttachments, undefined, resolveTaskforceId);
+    let delegationId: string | undefined;
+    const boardTools = createCommodoreBoardTools(ctx, store, launch, "c1", readAttachments, undefined, resolveTaskforceId, undefined, () => delegationId);
     const commodore = boardCalls(boardTools);
     const run = boardTools.find((tool) => tool.name === "objective_run")!;
     expect(boardTools.map((tool) => tool.name).sort()).toEqual(["objective_consult", "objective_manage", "objective_review", "objective_run", "objective_view"]);
@@ -2934,7 +2936,11 @@ describe("Objectives contract", () => {
     expect((await board({ action: "list", view: "all" })).objectives).toContainEqual(expect.objectContaining({ id, addedBy: actor, requestSource }));
     const reloadObjective = () => createObjectiveStore({ documentContext, dirOf: () => objectivesDir, commodoreIds: () => ["c1"], objectiveRecords: objectiveRecordsHost, emit: () => undefined }).find(id);
     expect(reloadObjective()).toMatchObject({ addedBy: actor, requestSource, origin: null, dueDate: "2026-10-31", attachments: [expect.objectContaining({ n: 1, type: "image/png", bytes: PNG.length })] });
-    // 같은 호출자가 이어 만든 개인 요청은 직전 TF에 귀속되지 않는다. 기존 파일의 부재도 직접 출처로 추정하지 않는다.
+    delegationId = randomUUID();
+    const delegated = await board({ action: "add", theaterId: "t1", title: "Delegated", requestSource: { kind: "direct" } });
+    expect(store.find(delegated.objectiveId as string)?.requestSource).toEqual({ kind: "admiral", delegationId });
+    delegationId = undefined;
+    // 같은 호출자가 이어 만든 개인 요청은 직전 위임에 귀속되지 않는다. 기존 파일의 부재도 직접 출처로 추정하지 않는다.
     const direct = await board({ action: "add", theaterId: "t1", title: "Personal request" });
     expect(direct).toMatchObject({ stored: { requestSource: { kind: "direct" } } });
     const directFile = path.join(objectivesDir, direct.objectiveId as string, "objective.json");

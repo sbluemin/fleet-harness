@@ -4,6 +4,8 @@
 
 Resolve the requested revision once. A moving ref can otherwise give two different “before” builds. Fetch the intended ref if missing. Use a fresh path as in [Git Worktree](../SKILL.md) and account for [Windows paths](windows.md) first.
 
+For Console comparisons, build each revision in its own checkout. Copying `dist` to `dist-base` preserved the server code in `dist-base/cli.mjs`, but after a rebuild it served the new UI from the same package's `dist/client`. If another task can advance a shared checkout, pin the “after” commit in a second detached worktree too. [Check the served asset](../../console-e2e/references/setup.md#read-the-lock-without-the-token) on each side.
+
 ```sh
 git rev-parse --verify --end-of-options '<revision>^{commit}'
 git -c core.logAllRefUpdates=true worktree add --detach <path> <resolved-sha>

@@ -1142,6 +1142,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     scheduleReports();
     operations.settleWaves();
   };
+  const disconnectDelegations = deps.commodores.connectDelegations?.((...args) =>
+    !disposed ? deps.store.delegationFor(...args) : undefined);
   const unsubCommodore = deps.events.subscribe(COMMODORE_CHANNEL, (payload) => {
     if (!payload || typeof payload !== "object") return;
     if ("taskforceId" in payload) {
@@ -1440,6 +1442,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       clearClosingTimer();
       archivedSeen.clear();
       questions?.dispose();
+      disconnectDelegations?.();
       unsubCommodore();
       unsubObjectives();
       clearQueue();

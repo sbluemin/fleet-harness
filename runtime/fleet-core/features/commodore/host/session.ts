@@ -6,7 +6,7 @@ import { catalogModelRuntime, type ModelSpeedChoice } from "@fleet-console/model
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { createChatStepReporter, type ChatStepReporter } from "../../execution/host/agent/chat-step.js";
 import { createResidentEvents, residentToolName } from "../../execution/host/agent/resident-events.js";
-import type { CommodoreToolTheater } from "./tools.js";
+import type { CommodoreToolTheater, CommodoreToolsOptions } from "./tools.js";
 import type { AgentContextBreakdown, AgentEffort, AgentEvent, AgentInputBlock, AgentUsage } from "../../execution/shared/agent.js";
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
 import type { McpServerTools } from "../../execution/shared/admiral-mcp.js";
@@ -56,7 +56,7 @@ export interface CommodoreSessionOptions {
   /** 세션을 여는 순간 이 사령관이 고른 플러그인 — 로컬 경로와 호스트가 대신 여는 MCP 선언. */
   readonly plugins?: () => readonly ResolvedPlugin[];
   /** 이 Theater 의 목표 — 사람에게 묻는 질문이 가리킬 목표를 확인한다. */
-  readonly objective?: (objectiveId: string) => { readonly id: string; readonly title: string } | null;
+  readonly objective?: CommodoreToolsOptions["objective"];
   /** 턴 중 라이브 사건 — 저장하지 않고 방송만 한다. */
   readonly onLive?: (event: CommodoreLiveEvent) => void;
   /**
@@ -684,7 +684,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; pendingExplicitReport = undefined; activeTextReport = undefined; pendingBoardObjectives.length = 0; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; events.reset(); toolErrors.clear(); observedBoardResults.length = 0; createdCommodores.length = 0; steeredMeta.clear();
       const turnId = input.turnId ?? `t_${randomUUID()}`;
       const inferredSource: CommodoreTurnSource = input.source ?? inferTurnSource(input);
-      const canLinkReport = inferredSource === "wake" && !input.hasNonObjectiveWake && !quietText && !!input.scope?.woke.length;
+      const canLinkReport = !input.admiralDelegationId && inferredSource === "wake" && !input.hasNonObjectiveWake && !quietText && !!input.scope?.woke.length;
       reportFilter = new ReportLine(
         canLinkReport ? new Set(input.scope!.woke.map((item) => item.id)) : new Set(),
         options.objective,

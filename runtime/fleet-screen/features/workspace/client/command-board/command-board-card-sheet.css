@@ -55,10 +55,10 @@
   }
 }
 
-/* 플로우의 상태 이동이 표시될 때는 뒤로 버튼과 제목을 첫 줄에 둔다. */
+/* 좁은 플로우에서는 제목 버튼이 첫 줄을 쓰고 상태 이동은 다음 줄에 둔다. */
 @container objective-detail (max-width: 420px) {
   .command-board-sheet[data-detail-host="flow"] .command-board-sheet-topbar .command-board-sheet-title {
-    flex-basis: calc(100% - 28px - var(--space-1));
+    flex-basis: 100%;
   }
 }
 
@@ -66,12 +66,40 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--text-primary);
   font-size: var(--t-base);
   font-weight: var(--weight-medium);
+}
+.command-board-sheet-back {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.command-board-sheet-back svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.command-board-sheet-back:is(:hover, :focus-visible) {
+  background: var(--wash-hover);
+}
+.command-board-sheet-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@supports (text-box: trim-both cap alphabetic) {
+  /* 글꼴마다 다른 줄 위아래 여백을 대칭으로 바꿔 꺾쇠와 맞추고 원래 줄 높이는 유지한다. */
+  .command-board-sheet-back .command-board-sheet-label {
+    text-box: trim-both cap alphabetic;
+    padding-block: calc((1lh - 1cap) / 2);
+  }
 }
 .command-board-sheet-body,
 .command-board-sheet-columns,

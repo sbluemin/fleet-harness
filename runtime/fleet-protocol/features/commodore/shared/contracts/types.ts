@@ -376,7 +376,7 @@ export type CommodoreTranscriptEntry =
   /** 사령관이 사람에게 물었다 — 질문·선택지 이름·사유·가리킨 목표. 답은 `ask-answered` 줄이 잇는다. */
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "ask"; readonly askId: string; readonly reason: string; readonly questions: readonly CommodoreAskLine[]; readonly objective?: { readonly id: string; readonly title: string } }
   /** 사람이 답했다 — 질문마다 고른 선택지 이름과 직접 쓴 말. */
-  | CommodoreTranscriptBase & { readonly kind: "ask-answered"; readonly askId: string; readonly answers: readonly { readonly question: string; readonly selected: readonly string[]; readonly text: string }[] };
+  | CommodoreTranscriptBase & { readonly admiralDelegationId?: string; readonly kind: "ask-answered"; readonly askId: string; readonly answers: readonly { readonly question: string; readonly selected: readonly string[]; readonly text: string }[] };
 
 /** 기록의 질문 한 줄 — 선택지는 이름만. */
 export interface CommodoreAskLine {
@@ -431,10 +431,9 @@ export type CommodoreLiveEvent =
 /**
  * 제독 위임 턴의 줄·라이브 사건인가 — 위임 요청(`message`)과 그 턴의 깨움·글·생각·도구·결과·라이브.
  * 원장에는 그대로 남아 제독의 읽기·추적·답 폴백이 쓰고, 사람의 1:1 대화(기록 읽기·실시간 사건·미리보기·미읽음)에만 싣지 않는다.
- * 사람에게 결정을 묻는 `ask` 줄은 사람이 답해야 하므로 남긴다.
+ * 위임의 질문과 답도 원래 작전에서만 보여 준다.
  */
 export function isAdmiralDelegationEntry(entry: CommodoreTranscriptEntry | CommodoreLiveEvent): boolean {
-  if (entry.kind === "ask") return false;
   return "admiralDelegationId" in entry && typeof entry.admiralDelegationId === "string" && entry.admiralDelegationId.trim() !== "";
 }
 
