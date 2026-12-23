@@ -260,6 +260,7 @@ describe("Console account homes", () => {
     const signedIn = new Map<string, string>();
     const starts = new Map<string, number>();
     const reads = new Map<string, number>();
+    let codexRefreshes = 0;
     let consent = false;
     let inconclusive = false;
     const active = new Set<string>();
@@ -310,6 +311,10 @@ describe("Console account homes", () => {
           else if (method === "account/logout") { signedIn.delete(home); result = {}; }
           else if (method === "account/rateLimits/read") {
             reads.set(home, (reads.get(home) ?? 0) + 1);
+            if (codexRefreshes > 0) {
+              codexRefreshes--;
+              fs.appendFileSync(path.join(home, "auth.json"), "x");
+            }
             result = { accountId: signedIn.get(home), rateLimits: { primary: { usedPercent: signedIn.get(home) === "workspace-1" ? 20 : 70 } } };
           }
           else throw new Error("unexpected CLI command");
@@ -334,6 +339,14 @@ describe("Console account homes", () => {
       const summary = await quota.getSummary();
       expect(summary.providers.codex.windows?.[0]?.usedPercent).toBe(20);
       expect(summary.codexAccounts?.rows[1]?.quota.windows?.[0]?.usedPercent).toBe(70);
+      // A moving auth file proves neither identity nor sign-out. Keep the last reading.
+      codexRefreshes = Infinity;
+      fs.appendFileSync(path.join(one.home, "auth.json"), "x");
+      await expect(homes.resolve("codex")).rejects.toMatchObject({ code: "failed", message: "session_failed" });
+      const stale = await quota.getSummary({ forceProvider: "codex" });
+      expect(stale.providers.codex).toMatchObject({ status: "stale", windows: [{ usedPercent: 20 }] });
+      codexRefreshes = 0;
+      expect(await homes.resolve("codex")).toEqual(one);
       const id = summary.codexAccounts!.rows[1]!.id;
       const revision = homes.revision("codex");
       await homes.codex.select(id);
@@ -349,15 +362,16 @@ describe("Console account homes", () => {
       starts.clear();
       reads.clear();
       homes = open();
+      codexRefreshes = 1;
       const concurrent = await Promise.all(Array.from({ length: 3 }, () => Promise.all([homes.resolve("codex"), homes.resolve("antigravity")])));
       const [two, agy] = concurrent[0]!;
       expect(two.accountId).toBe(id);
       expect(two.home).not.toBe(one.home);
       expect(agy.home).toBe(path.join(dataDir, "agent-runtime", "antigravity", ".gemini"));
       expect(starts.get(agy.home)).toBe(1);
-      expect(starts.get(two.home)).toBe(2); // warm-up and one shared identity check
+      expect(starts.get(two.home)).toBe(3); // warm-up, shared identity check and one shared retry
       expect(await homes.resolve("codex")).toEqual(two);
-      expect(reads.get(two.home)).toBe(1);
+      expect(reads.get(two.home)).toBe(2);
       expect(await homes.resolve("claude")).toEqual(subscription);
       expect(leaks).toEqual([]);
       await homes.codex.logout(id);
