@@ -610,6 +610,10 @@
   transition: background-color 0.2s;
 }
 
+.admiral-stage-title-btn--aim {
+  padding: 0 4px;
+}
+
 .admiral-stage-title-btn:hover {
   background: var(--admiral-stage-glass-hover);
 }
@@ -1879,7 +1883,8 @@
 
 /* 좁은 무대에서만 부제를 한 줄로 제한해 배 이름판 위 하늘을 지킨다. 넓은 무대는 기존처럼 제한하지 않는다. */
 @container admiral-stage-helm (max-width: 700px) {
-  .admiral-stage-title p {
+  .admiral-stage-title p:not(:has(> .admiral-stage-title-btn)),
+  .admiral-stage-title p > .admiral-stage-title-btn {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 1;

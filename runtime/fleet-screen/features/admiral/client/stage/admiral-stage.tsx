@@ -1983,8 +1983,9 @@ export function AdmiralStage({
       }
 
       const aim = titleAimRef.current;
+      const aimTarget = aim?.querySelector<HTMLElement>(".admiral-stage-title-btn") ?? aim;
       const headingClamped = headingTarget.scrollHeight > headingTarget.clientHeight + 2;
-      const aimClamped = aim ? aim.scrollHeight > aim.clientHeight + 2 : false;
+      const aimClamped = aimTarget ? aimTarget.scrollHeight > aimTarget.clientHeight + 2 : false;
       const nextTruncated = Boolean(fullTitle || planAimLine) && (headingClamped || aimClamped);
       setTitleTruncated((prev) => (prev === nextTruncated ? prev : nextTruncated));
       if (!nextTruncated) setTitlePopoverOpen(false);
@@ -2276,7 +2277,27 @@ export function AdmiralStage({
               </button>
             ) : fullTitle}
           </h1>
-          {planAimLine ? <p ref={titleAimRef}>{planAimLine}</p> : null}
+          {planAimLine ? (
+            <p ref={titleAimRef}>
+              {titleTruncated && !fullTitle ? (
+                <button
+                  ref={titleTriggerRef}
+                  type="button"
+                  className="admiral-stage-title-btn admiral-stage-title-btn--aim"
+                  aria-expanded={titlePopoverOpen}
+                  aria-controls={titlePopoverOpen ? titlePopoverId : undefined}
+                  aria-label={stageText(language, "titleExpandAria", { title: planAimLine })}
+                  onClick={() => {
+                    setSelectedShipId(null);
+                    setJournalOpen(false);
+                    setTitlePopoverOpen((open) => !open);
+                  }}
+                >
+                  {planAimLine}
+                </button>
+              ) : planAimLine}
+            </p>
+          ) : null}
         </div>
 
         <div className="admiral-stage-helm-tools">
