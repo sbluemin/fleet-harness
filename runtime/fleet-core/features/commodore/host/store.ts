@@ -178,6 +178,12 @@ function keptAsks(asks: readonly CommodoreAsk[]): CommodoreAsk[] {
   return asks.filter((ask) => !dropped.has(ask.id));
 }
 
+/** 제독은 원본을 읽고 사령관 대화는 직접·단체방 질문만 읽는다. */
+export function commodoreChatState(state: CommodoreState): CommodoreState {
+  return state.asks?.some((ask) => ask.admiralDelegationId)
+    ? { ...state, asks: state.asks.filter((ask) => !ask.admiralDelegationId) } : state;
+}
+
 /** 기록에 싣는 답 — 질문 원문, 고른 선택지 이름, 직접 쓴 말. */
 export function askAnswerLines(ask: CommodoreAsk): { readonly question: string; readonly selected: readonly string[]; readonly text: string }[] {
   return (ask.settled?.answers ?? []).map((answer) => {
@@ -899,7 +905,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       }
       const answered: CommodoreAsk = { ...ask, settled: { at: now(), by: "human", outcome: "answered", answers } };
       const state = commit(commodoreId, { ...current, asks: keptAsks((current.asks ?? []).map((entry) => (entry.id === askId ? answered : entry))) }, "asks");
-      append(commodoreId, { kind: "ask-answered", askId, answers: askAnswerLines(answered) });
+      append(commodoreId, { kind: "ask-answered", ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}), askId, answers: askAnswerLines(answered) });
       return { state, ask: answered, repeated: false };
     },
     askRead(commodoreId, askIds) {

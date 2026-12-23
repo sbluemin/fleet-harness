@@ -2881,7 +2881,8 @@ describe("Objectives contract", () => {
       if (/^T\d+$/.test(refOrId)) throw Object.assign(new Error("stale_taskforce_ref"), { code: "stale_taskforce_ref", details: { taskforces: [{ taskforceId: "T1", name: "TF", members: [] }] } });
       return refOrId;
     };
-    const boardTools = createCommodoreBoardTools(ctx, store, launch, "c1", readAttachments, undefined, resolveTaskforceId);
+    let delegationId: string | undefined;
+    const boardTools = createCommodoreBoardTools(ctx, store, launch, "c1", readAttachments, undefined, resolveTaskforceId, undefined, () => delegationId);
     const commodore = boardCalls(boardTools);
     const run = boardTools.find((tool) => tool.name === "objective_run")!;
     expect(boardTools.map((tool) => tool.name).sort()).toEqual(["objective_consult", "objective_manage", "objective_review", "objective_run", "objective_view"]);
@@ -2934,7 +2935,11 @@ describe("Objectives contract", () => {
     expect((await board({ action: "list", view: "all" })).objectives).toContainEqual(expect.objectContaining({ id, addedBy: actor, requestSource }));
     const reloadObjective = () => createObjectiveStore({ documentContext, dirOf: () => objectivesDir, commodoreIds: () => ["c1"], objectiveRecords: objectiveRecordsHost, emit: () => undefined }).find(id);
     expect(reloadObjective()).toMatchObject({ addedBy: actor, requestSource, origin: null, dueDate: "2026-10-31", attachments: [expect.objectContaining({ n: 1, type: "image/png", bytes: PNG.length })] });
-    // 같은 호출자가 이어 만든 개인 요청은 직전 TF에 귀속되지 않는다. 기존 파일의 부재도 직접 출처로 추정하지 않는다.
+    delegationId = randomUUID();
+    const delegated = await board({ action: "add", theaterId: "t1", title: "Delegated", requestSource: { kind: "direct" } });
+    expect(store.find(delegated.objectiveId as string)?.requestSource).toEqual({ kind: "admiral", delegationId });
+    delegationId = undefined;
+    // 같은 호출자가 이어 만든 개인 요청은 직전 위임에 귀속되지 않는다. 기존 파일의 부재도 직접 출처로 추정하지 않는다.
     const direct = await board({ action: "add", theaterId: "t1", title: "Personal request" });
     expect(direct).toMatchObject({ stored: { requestSource: { kind: "direct" } } });
     const directFile = path.join(objectivesDir, direct.objectiveId as string, "objective.json");

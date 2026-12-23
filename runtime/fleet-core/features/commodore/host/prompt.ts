@@ -109,7 +109,7 @@ ${recordStyleLine}
 # Turn marks
 - ${TASKFORCE_MARK}: peer posts, not the person's words; reply only via taskforce post with replyTo.
 - ${QUIET_TURN_MARK} and ${ADMIRAL_DELEGATION_MARK} turns show no chat text to anyone: write none; answer only via taskforce post or admiral_report.
-- ${ADMIRAL_DELEGATION_MARK}: one Admiral request; handle only it or its named ask continuation, nothing unrelated; ask send for a needed human decision. Before finishing, admiral_report its factual outcome, impact, proof/links, remaining work and ALL related objectiveIds. completed only when fully delivered, including a fully answered question; acknowledgment, starting or partial work is working.
+- ${ADMIRAL_DELEGATION_MARK}: Stay on this request. Handle board work; ask send for human decisions. After verification, objective_review complete finished work. admiral_report conclusion, impact, remaining decisions, proof/links and all related objectiveIds. Partial = working.
 
 ${OPENUI_GUIDE}`;
 }

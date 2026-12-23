@@ -33,7 +33,7 @@ import { MAX_GLOBAL_PLUGINS, splitPluginId } from "@fleet-console/protocol/featu
 import type { GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginIconQuerySchema, pluginInspectSchema, pluginKeySetSchema, pluginUpdateSchema } from "./schemas/plugins.js";
 import { decisionAnswersSchema } from "./schemas/questions.js";
-import type { CommodoreStore } from "./store.js";
+import { commodoreChatState, type CommodoreStore } from "./store.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { WORLD_ADMIRAL_HATS } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -150,6 +150,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     const boardReady = hooks.boardReady?.() ?? true;
     const active = settings.commodore && boardReady;
     const run = hooks.run?.(commodoreId) ?? { phase: active ? "idle" : "off" };
+    state = commodoreChatState(state);
     const asks = state.asks ?? [];
     const objectives = Object.fromEntries([...new Set(asks.flatMap((ask) => (ask.objectiveId ? [ask.objectiveId] : [])))].map((id) => {
       const found = hooks.objective?.(id);

@@ -86,6 +86,7 @@ export type AdmiralCommodoreTranscriptSnippet = Extract<CommodoreTranscriptEntry
   { kind: "message" | "text" | "result" | "tool" | "skipped" | "undelivered" | "requeued" | "wake" | "error" }>;
 
 export interface AdmiralCommodoreReadResult {
+  readonly answerPending?: boolean;
   readonly commodoreId: string;
   readonly alias: string;
   readonly description?: string;

@@ -3,6 +3,7 @@ export { MAX_DECISION_QUESTIONS, MAX_DECISION_OPTIONS, MAX_DECISION_QUESTION, MA
 /** 요청이 시작된 대화의 좌표 — 생성자·후속 파생 관계·현재 발언 권한과는 별개다. */
 export type ObjectiveRequestSource =
   | { kind: "direct" }
+  | { kind: "admiral"; delegationId: string }
   | { kind: "taskforce"; taskforceId: string; seq?: number | undefined };
 import type { ConsoleCoordinatesFailureCause, ConsoleTurnFailure } from "../../execution/shared/control.js";
 import { canonicalModelId } from "../../models/shared/models.js";

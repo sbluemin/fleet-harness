@@ -7,6 +7,9 @@ import { createCommodoreManagementTools } from "../features/commodore/host/conso
 import { appendAdmiralDelegation, createCommodoreMessenger, type CommodoreMessageTurn } from "../features/commodore/host/messaging.js";
 import { createCommodoreStore, type CommodoreStore } from "../features/commodore/host/store.js";
 import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
+import { createAdmiralStore } from "../features/admiral/host/store.js";
+import { createDelegationMonitor } from "../features/admiral/host/delegations.js";
+import type { CommodoreWakeSink } from "../features/objectives/shared/commodore-board.js";
 import type { ConsoleResidentOptions } from "../features/execution/host/agent/console-resident.js";
 
 const GULL = "11111111-1111-4111-8111-111111111111";
@@ -37,12 +40,21 @@ function harbor() {
     createCommodoreMessenger({ store, acceptsMessage: () => true, assertWritable: () => undefined })(from, input, turn);
   store = createCommodoreStore({ dirOf, theatersOf: () => [], theaterIdsOf: () => [], commodoreIds: () => [GULL, HERON], emit: () => undefined } as Parameters<typeof createCommodoreStore>[0]);
   store.setAlias(GULL, "Gull"); store.setAlias(HERON, "Heron");
+  let board!: CommodoreWakeSink;
+  const sources = new Map<string, string>();
   const start = () => createCommodoreSupervisor({
     store, cwd: dirOf, theaterIds: () => [], theater: () => null, emit: () => undefined,
     experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
     board: () => ({
-      tools: () => [], objective: () => null,
-      watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }),
+      tools: () => [], objective: (commodoreId, id) => ({
+        commodoreId, id, title: id, requestSource: sources.has(id)
+          ? { kind: "admiral" as const, delegationId: sources.get(id)! } : { kind: "direct" as const },
+      }),
+      watch: (id, sink) => {
+        if (id === GULL) board = sink;
+        return { dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null,
+          brief: (ids) => ({ text: ids.join(", "), acknowledge() {} }), attribute: (tool) => tool };
+      },
     }),
     managementTools: (id, turn) => createCommodoreManagementTools({ stopping: turn.stopping, list: () => [], create: () => { throw new Error("unused"); }, message: (input) => send(id, input, turn) }),
     agent: { createSession: async (options: ConsoleResidentOptions) => {
@@ -71,7 +83,8 @@ function harbor() {
   const tick = () => vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
   const last = (who: string) => turns.findLast((turn) => turn.who === who)!;
   return {
-    store, turns, tick, last, send,
+    store, turns, tick, last, send, root, sources,
+    consult: (objectiveId: string) => board.wake("consultation", { objectiveId, detail: objectiveId }),
     get supervisor() { return supervisor; },
     async restart() { await supervisor.dispose(); supervisor = start(); supervisor.sync("restart"); await tick(); },
     results: () => store.transcriptRead(GULL, { limit: 100 }).entries.flatMap((entry) => entry.kind === "result" ? [[entry.admiralDelegationId, entry.outcome, entry.delegationReport?.status]] : []),
@@ -190,4 +203,64 @@ describe("a peer's answer to a delegated Commodore", () => {
     expect(bay.results()).toEqual([["d1", "ok", "working"], ["d1", "error", undefined], ["d1", "ok", "completed"]]);
     await bay.supervisor.dispose();
   });
+});
+
+it("returns the decision from an objective wake to its Admiral operation, apart from direct work", async () => {
+  const bay = harbor();
+  const store = createAdmiralStore({ consoleDataDir: bay.root });
+  const row = { objectiveId: "pier", title: "Pier", commodoreId: GULL, status: "open" as "open" | "done", missionsDone: 0, missionsTotal: 1, criteriaTotal: 0, criteriaMet: 0, updatedAt: Date.now() };
+  const order = store.createDelegation({ task: { title: "Pier", description: "Choose a berth", emoji: "⚓" },
+    commodoreId: GULL, commodoreAlias: "Gull", request: "Choose a berth", objectives: [row], status: "working" });
+  const monitor = createDelegationMonitor({
+    store, objectives: { listObjectives: () => [row] }, changed() {},
+    commodores: {
+      listCommodores: () => [], dispatchToCommodore: () => { throw new Error("unused"); },
+      readCommodore: () => ({ commodoreId: GULL, alias: "Gull", phase: "idle", acceptsMessage: true, theaters: [],
+        openAsks: (bay.store.read(GULL)?.asks ?? []).filter((ask) => !ask.settled),
+        answerPending: bay.store.read(GULL)?.asks?.some((ask) => ask.settled?.outcome === "answered" && !ask.readAt),
+        entries: bay.store.delegationEntries(GULL, order.id, 0).filter((entry) => entry.kind === "result" || entry.kind === "wake"),
+      }),
+      answerCommodoreAsk: (id, askId, answers) => ({ askId, repeated: bay.store.askAnswer(id, askId, answers).repeated }),
+    },
+  });
+  bay.sources.set("pier", order.id);
+  bay.supervisor.sync();
+  bay.sources.set("dock", "other");
+  bay.consult("pier");
+  bay.consult("dock");
+  bay.consult("direct");
+  await bay.tick();
+  const turn = bay.last("Gull");
+  expect(turn.prompt).toContain("pier");
+  expect(turn.prompt).not.toMatch(/dock|direct/);
+  expect((await turn.call("ask", { action: "send", objectiveId: "pier", reason: "Choose", questions: [{ header: "Berth", text: "Which berth?", options: [{ label: "North" }, { label: "South" }] }] })).isError).toBeFalsy();
+  await turn.finish();
+  const other = bay.last("Gull");
+  expect(other.prompt).toContain("dock");
+  expect(other.prompt).not.toMatch(/pier|direct/);
+  await other.finish();
+  const direct = bay.last("Gull");
+  expect(direct.prompt).toContain("direct");
+  expect(direct.prompt).not.toMatch(/pier|dock/);
+  await direct.finish();
+  expect(bay.results().map(([id]) => id)).toEqual([order.id, "other", undefined]);
+  const ask = monitor.refresh(order).openAsks[0]!;
+  monitor.answer({ delegationId: order.id, askId: ask.id, answers: [{ questionId: ask.questions[0]!.id, selectedOptionIds: [], text: "North" }] });
+  await bay.tick();
+  // 답을 읽는 턴보다 목표 완료가 먼저 와도 위임을 닫거나 완료 소식을 두 번 내지 않는다.
+  row.status = "done";
+  expect(monitor.refresh(order, true).delegation.status).toBe("working");
+  expect(store.tracking(order.id).pending).toBeUndefined();
+  const reply = bay.last("Gull");
+  expect(reply.prompt).toContain("answered");
+  await reply.call("admiral_report", { status: "completed", summary: "North booked" });
+  await reply.finish();
+  expect(bay.results().at(-1)).toEqual([order.id, "ok", "completed"]);
+  expect(bay.store.transcriptRead(GULL, { person: true }).entries.filter((entry) => entry.kind === "ask" || entry.kind === "ask-answered")).toEqual([]);
+  expect(monitor.refresh(order).delegation).toMatchObject({ status: "completed", summary: "North booked" });
+  const token = store.tracking(order.id).pending;
+  expect(token).toBeTruthy();
+  monitor.refresh(order);
+  expect(store.tracking(order.id).pending).toBe(token);
+  await bay.supervisor.dispose();
 });

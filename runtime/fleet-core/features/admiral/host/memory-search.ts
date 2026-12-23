@@ -21,7 +21,6 @@ import {
   searchFingerprint,
 } from "../../commodore/host/memory-search.js";
 import type {
-  AdmiralCommodoreOpenAsk,
   AdmiralCommodorePort,
   AdmiralCommodoreTranscriptSnippet,
   AdmiralObjectiveDetail,
@@ -175,25 +174,6 @@ export function partitionDelegationEvidence(
     verified.push(item);
   }
   return { verified, unconfirmedCount };
-}
-
-/**
- * 사령관의 openAsks 중 이 위임과 무관한 질문은 제외한다.
- * 위임 키가 우선이다. 키 없는 질문은 검증된 목표에서만 찾고, 무목표 추정은 이전 형식에만 적용한다.
- */
-export function filterRelevantOpenAsks(
-  openAsks: readonly AdmiralCommodoreOpenAsk[],
-  delegation: AdmiralDelegation,
-  verifiedObjectiveIds: ReadonlySet<string>,
-  allDelegations: readonly AdmiralDelegation[],
-): readonly AdmiralCommodoreOpenAsk[] {
-  const activeForCommodore = allDelegations.filter((d) => d.commodoreId === delegation.commodoreId && isActiveDelegation(d));
-  const isSoleActive = isActiveDelegation(delegation) && activeForCommodore.length === 1 && activeForCommodore[0]?.id === delegation.id;
-  return openAsks.filter((ask) => {
-    if (ask.admiralDelegationId) return ask.admiralDelegationId === delegation.id;
-    if (ask.objectiveId) return verifiedObjectiveIds.has(ask.objectiveId);
-    return !delegation.objectives && isSoleActive;
-  });
 }
 
 export function readDelegationWindow(port: AdmiralCommodorePort, delegation: AdmiralDelegation) {
@@ -743,7 +723,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
     );
 
     const relevantOpenAsks = liveRead
-      ? filterRelevantOpenAsks(liveRead.openAsks, delegation, verifiedObjectiveIds, allDelegations)
+      ? liveRead.openAsks.filter((ask) => ask.admiralDelegationId === delegation.id)
       : [];
 
     const confirmedLatestReply = bounded.status === "confirmed"
@@ -847,9 +827,7 @@ export function buildAdmiralStartupContext(
         || ask.admiralDelegationId === d.id
         || (!!ask.objectiveId && d.objectives?.some((row) => row.objectiveId === ask.objectiveId))
       ))
-      || (d.commodoreId === c.commodoreId && (ask.admiralDelegationId
-        ? d.id === ask.admiralDelegationId
-        : !!ask.objectiveId && d.objectives?.some((row) => row.objectiveId === ask.objectiveId))),
+      || (d.commodoreId === c.commodoreId && d.id === ask.admiralDelegationId),
     )).map((ask) => ({ commodoreAlias: c.alias ?? c.label, askId: ask.id, reason: ask.reason })),
   );
 

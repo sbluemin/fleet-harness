@@ -205,7 +205,7 @@ export const commodoreTranscriptEntrySchema = z.discriminatedUnion("kind", [
   z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("ask"), askId: ids, reason: z.string().max(MAX_ASK_REASON),
     questions: z.array(z.object({ text: z.string().max(MAX_DECISION_QUESTION), options: z.array(z.string().max(MAX_DECISION_LABEL)).max(MAX_DECISION_OPTIONS), multiSelect: z.boolean() }).strict()).min(1).max(MAX_DECISION_QUESTIONS),
     objective: z.object({ id: ids, title: z.string().max(200) }).strict().optional() }).strict(),
-  z.object({ ...transcriptBase, kind: z.literal("ask-answered"), askId: ids,
+  z.object({ ...transcriptBase, kind: z.literal("ask-answered"), admiralDelegationId: ids.optional(), askId: ids,
     answers: z.array(z.object({ question: z.string().max(MAX_DECISION_QUESTION), selected: z.array(z.string().max(MAX_DECISION_LABEL)).max(MAX_DECISION_OPTIONS), text: z.string().max(MAX_DECISION_ANSWER) }).strict()).min(1).max(MAX_DECISION_QUESTIONS) }).strict(),
 ]);
 
