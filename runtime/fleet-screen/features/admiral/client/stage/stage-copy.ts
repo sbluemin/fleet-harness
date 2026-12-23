@@ -6,6 +6,8 @@ import type { AdmiralLanguage } from "../i18n.js";
 
 const KO = {
   stageAria: "작전 입안 무대",
+  titleExpandAria: "{title}, 전체 제목 보기",
+  titlePopoverAria: "작전 제목 전체",
   leave: "대화로",
   sound: "소리",
   journal: "일지",
@@ -79,6 +81,8 @@ const KO = {
 
 const EN: Record<keyof typeof KO, string> = {
   stageAria: "Operation planning stage",
+  titleExpandAria: "{title}, show full title",
+  titlePopoverAria: "Full operation title",
   leave: "Back to chat",
   sound: "Sound",
   journal: "Log",
