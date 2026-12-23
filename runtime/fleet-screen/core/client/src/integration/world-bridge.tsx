@@ -3666,7 +3666,7 @@ function buildLiveTrophySignature(objectives: readonly Objective[]): string {
     if (isDone) {
       for (const m of obj.missions) if (m.done) mDone += 1;
     }
-    sig += `${obj.id}|${obj.commodoreId}|${obj.theaterId}|${obj.title}|${doneAt}|${obj.boardUpdatedAt}|${obj.createdAt}|${obj.archived ? 1 : 0}|${obj.awaitingReview ? 1 : 0}|${mDone}/${obj.missions.length}|`;
+    sig += `${obj.id}|${obj.commodoreId}|${obj.theaterId}|${obj.title}|${obj.executionMode ?? ""}|${doneAt}|${obj.boardUpdatedAt}|${obj.createdAt}|${obj.archived ? 1 : 0}|${obj.awaitingReview ? 1 : 0}|${mDone}/${obj.missions.length}|`;
     for (const res of obj.results) {
       if (res.kind === "pr") {
         const errCode = res.observation.state === "error" ? res.observation.error.code : "";
