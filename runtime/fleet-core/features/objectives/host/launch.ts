@@ -2000,7 +2000,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       return claim(objectiveId, async () => {
         store.extend(objectiveId, context, intent, options?.actor, options?.direct);
         await applyObjectiveIntent(objectiveId);
-        return options?.direct ? commence(objectiveId, { ...options, context }) : requestPlan(objectiveId, options, false);
+        return options?.direct ? commence(objectiveId, { actor: options.actor, language: options.language }) : requestPlan(objectiveId, options, false);
       }, options?.direct ? "start" : "plan");
     }),
 
@@ -2065,7 +2065,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         try { await orderedObjectiveRequest(current.id, async () => {
           await applyObjectiveIntent(current.id);
           if (intent.extensionContext !== undefined) {
-            if (intent.direct) await service.startCommander(current.id, { actor: intent.by, context: intent.extensionContext });
+            if (intent.direct) await service.startCommander(current.id, { actor: intent.by });
             else await claim(current.id, () => requestPlan(current.id, { actor: intent.by }, false), "plan");
           }
         }); }

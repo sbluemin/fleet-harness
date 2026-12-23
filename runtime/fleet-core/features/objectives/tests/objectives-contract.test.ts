@@ -682,11 +682,22 @@ describe("Objectives contract", () => {
     const extend = () => board.execute({ action: "extend", objectiveId: id, context: "small addition", direct: true }, { cwd: h.workspace });
     await launch.complete(id);
     await extend();
+    expect(h.sent.at(-1)?.text).not.toContain("small addition");
     const round = store.find(id)!;
     expect(round).toMatchObject({ planning: false, extensionActive: true, awaitingHandoff: false, extensions: [{ previousHandoff: { retrospective } }] });
     expect(round.missions.map((m) => [m.text, m.done])).toEqual([["ship", true], ["small addition", false]]);
     expect(round.criteria.map((c) => c.met)).toEqual(["built", "passed"]);
     expect(round.actionCounts).toMatchObject({ extend: 1, commence: 2 });
+    // 복원 후 세션 접근이 실패해도 추가한 한 임무만 개시하면 된다.
+    store.missionDone(id, round.missions.at(-1)!.id, ["done"]);
+    store.handOff(id, { by: "commander", retrospective });
+    vi.spyOn(h.objectiveRecordsHost, "access").mockRejectedValueOnce(new Error("chat_unavailable"));
+    expect(await extend()).toMatchObject({ isError: true });
+    const waiting = store.find(id)!;
+    expect(waiting).toMatchObject({ planning: true, extensionActive: true });
+    expect(inboxReasons(waiting, { observe: () => ({ activity: "idle", lifecycle: "live" }) })).toContain("planned");
+    expect(await board.execute({ action: "commence", objectiveId: id }, { cwd: h.workspace })).toMatchObject({ isError: false });
+    expect(store.find(id)!.missions.filter(mission => !mission.done)).toHaveLength(1);
   });
 
   // 사령관이 검토를 사람에게 넘기면 사람은 한마디와 함께 확장해 계속 진행을 전달한다 — 새 API 없이 /objective/extend 가 그 경로다.
