@@ -14,9 +14,9 @@ For a feature-level product change check `.changelog.d/AGENTS.md`, pending fragm
 
 ## Publish the actual diff
 
-Before the first push, the [path lookup](../../git-worktree/references/create.md#before-the-first-edit) also covers the committed diff. Replace its first line with `git diff --name-only -z --no-renames origin/canary...HEAD |` to include both sides of moves. Apply the root `AGENTS.md` test admission policy to new tests.
+Before the first push, the [path lookup](../../git-worktree/references/create.md#before-the-first-edit) also covers the committed diff. Replace its first line with `git diff --name-only -z --no-renames origin/canary...HEAD |` to include both sides of moves. Apply the root `AGENTS.md` test admission policy to new tests. In [#3359](https://github.com/sbluemin/fleet-harness/pull/3359#discussion_r4937231724), trimming 12 tests to two storage-integrity cases after review cost another commit and CI run.
 
-To run PR Impact locally, use the committed change in a clean worktree based on the fetched canary:
+Separate CI runs caught an unclassified subscriber store in `local-date.ts` and a Core dispatch path missing from the API catalog. To run PR Impact locally, use the committed change in a clean worktree based on the fetched canary.
 
 ```sh
 base=$(git rev-parse origin/canary) && git merge-base --is-ancestor "$base" HEAD &&
