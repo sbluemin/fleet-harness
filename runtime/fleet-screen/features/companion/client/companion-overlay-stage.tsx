@@ -805,6 +805,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
               <div {...noticeHover}>
                 <CompanionFinishedText
                   key={finished.current.id}
+                  locale={resolveCompanionLocale(locale)}
                   work={finished.current}
                   centerPx={markerLayout.edgeX === "center" ? marker.xRatio * workArea.width : null}
                   workArea={workArea}
