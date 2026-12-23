@@ -379,7 +379,10 @@ export function AdmiralStage({
   const cardOpen = selectedShipId !== null && plan.ships.some((s) => s.id === selectedShipId);
   useLayoutEffect(() => {
     if (!pendingView || cardOpen) return;
-    refocusShipRef.current ||= Boolean(document.activeElement?.closest(".admiral-stage-ship"));
+    const focused = document.activeElement;
+    refocusShipRef.current = !focused || focused === document.body
+      ? refocusShipRef.current
+      : focused.closest(".admiral-stage-ship") !== null;
     setFleetView(pendingView);
     setPendingView(null);
   }, [cardOpen, pendingView]);
@@ -400,6 +403,7 @@ export function AdmiralStage({
   }, [shownWave]);
 
   const chooseFleetView = (view: FleetView) => {
+    refocusShipRef.current = false;
     setPendingView(null);
     setFleetView(view);
   };
@@ -1770,8 +1774,15 @@ export function AdmiralStage({
             <button
               key={ship.id}
               ref={(el) => {
-                if (el) shipDomMapRef.current.set(ship.id, el);
-                else shipDomMapRef.current.delete(ship.id);
+                // 초점이 있던 배가 다른 진으로 옮겨져 사라지면, 사라지기 직전에 그 사실을 남긴다.
+                const focused = document.activeElement;
+                if (el) {
+                  shipDomMapRef.current.set(ship.id, el);
+                  if (focused === el) refocusShipRef.current = false;
+                } else {
+                  if (focused && focused === shipDomMapRef.current.get(ship.id)) refocusShipRef.current = true;
+                  shipDomMapRef.current.delete(ship.id);
+                }
               }}
               type="button"
               className={`admiral-stage-ship is-awake${isFocus ? " is-focus" : ""}${isHeard ? " is-heard" : ""}${isDim ? " is-dim" : ""}`}
