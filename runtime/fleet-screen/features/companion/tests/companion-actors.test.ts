@@ -487,6 +487,67 @@ describe("desktop companion Admiral", () => {
     }
   });
 
+  it("names each finished delegation in turn, leaves one mark when nobody looked, and clears it once the chat opens", async () => {
+    vi.useFakeTimers();
+    const container = document.body.appendChild(document.createElement("div"));
+    const socket = createFakeCompanionEventsSocket();
+    const onOpenChat = vi.fn();
+    const work = (id: string, status: string, extra: object = {}) => ({
+      id, taskId: "t", commodoreId: "c", commodoreAlias: "Bori", request: "", objectiveTitle: `Goal ${id}`, status, needsAttention: false, createdAt: 1, updatedAt: 1, ...extra,
+    });
+    const push = (delegation: object) => act(async () => {
+      socket.push(`event: admiral\ndata: ${JSON.stringify({ op: "delegation", delegation, star: { state: "working" } })}\n\n`);
+    });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const text = () => container.querySelector("[data-companion-finished]")?.textContent ?? null;
+    const mark = () => container.querySelector<HTMLButtonElement>("[data-companion-finished-mark]");
+    let mounted: ReturnType<typeof mountCompanionOverlay> | undefined;
+    try {
+      await act(async () => {
+        mounted = mountCompanionOverlay(container, {
+          homeConnectionId: "home-1", workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 },
+          visible: true, theme: "dark", locale: "en", chatOpen: false,
+        }, {
+          transport: {
+            async request(_connectionId, path) {
+              if (path === "/api/v1/settings/global") return Response.json({ experiments: { admiral: true } });
+              if (path === "/api/v1/admiral/state") {
+                return Response.json({ star: { state: "working" }, delegations: [work("old", "completed"), work("a", "working"), work("b", "working"), work("c", "working")] });
+              }
+              return Response.json({ commodores: [] });
+            },
+            async openEventsSocket() { return socket.socket; },
+          },
+          callbacks: { onOpenChat },
+          initialRoamDelayMs: 60_000,
+        });
+      });
+      await wait(100);
+      expect(text()).toBeNull();
+      await push(work("a", "completed", { completedAt: 2, summary: "- Fixed in [PR 12](https://example.test/12)\n- **Merged**" }));
+      await push(work("b", "completed", { completedAt: 3 }));
+      expect(text()).toBe("Goal aDoneFixed in PR 12 · Merged");
+      await wait(8_000);
+      expect(text()).toBe("Goal bDone");
+      expect(mark()).toBeNull();
+      await wait(8_000);
+      expect(text()).toBeNull();
+      // A failure keeps its own badge, so it adds no second mark; the one left still opens what finished.
+      await push(work("c", "failed", { needsAttention: true, attentionReason: "Tests failed" }));
+      expect(text()).toBe("Goal cFailedTests failed");
+      await wait(8_000);
+      await act(async () => { mark()!.click(); });
+      expect(onOpenChat.mock.lastCall![0]).toMatchObject({ connectionId: "home-1", notice: { kind: "review", id: "b" } });
+      await act(async () => { mounted!.update({ chatOpen: true }); });
+      await act(async () => { mounted!.update({ chatOpen: false }); });
+      expect(mark()).toBeNull();
+    } finally {
+      await act(async () => { mounted?.unmount(); });
+      container.remove();
+      vi.useRealTimers();
+    }
+  });
+
   it("separates click from drag, stays exactly where it is dropped, and restores that place", () => {
     const clock = createFakeClock();
     const { adapter } = createMockRendererAdapter();

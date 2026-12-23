@@ -2,6 +2,7 @@ import {
   ADMIRAL_CHANNEL,
   type AdmiralApproval,
   type AdmiralDelegation,
+  type AdmiralTask,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { COMMODORE_CHANNEL, type CommodoreAsk, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
@@ -47,6 +48,11 @@ export interface CompanionNoticeCollector {
   read(): readonly RawCompanionNotice[];
 }
 
+/** 막 끝난 위임. `live`가 아니면 보지 못한 사이에 끝난 것을 다시 읽고 알았다. */
+export type FinishedDelegationListener = (delegation: AdmiralDelegation, taskTitle: string, live: boolean) => void;
+
+const isFinished = (item: AdmiralDelegation): boolean => item.status === "completed" || item.status === "failed";
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const oneLine = (value: unknown): string => typeof value === "string" ? value.replace(/\s+/gu, " ").trim() : "";
@@ -65,10 +71,16 @@ export function compareCompanionNotices(
 
 export function createCompanionNoticeCollector(
   request: (path: string, body: unknown) => Promise<unknown>,
+  onFinished?: FinishedDelegationListener,
 ): CompanionNoticeCollector {
   let approvals: readonly ApprovalRequestView[] = [];
   let launches: readonly AdmiralApproval[] = [];
   let delegations = new Map<string, AdmiralDelegation>();
+  let taskTitles = new Map<string, string>();
+  /** 처음 읽은 상태에서 이미 끝나 있던 일은 알리지 않는다. */
+  let hasBaseline = false;
+  /** 알린 위임과 그 결과. 늦게 온 응답이 상태를 되돌렸다 다시 얹어도 한 번만 알린다. */
+  const announced = new Map<string, string>();
   const names = new Map<string, string>();
   const asks = new Map<string, readonly CommodoreAsk[]>();
   const objectives = new Map<string, Objective>();
@@ -127,17 +139,43 @@ export function createCompanionNoticeCollector(
     if (current === generation) hydrated = complete;
   };
 
-  const applyState = (state: unknown): void => {
+  const setTaskTitles = (tasks: unknown): void => {
+    if (!Array.isArray(tasks)) return;
+    taskTitles = new Map((tasks as readonly AdmiralTask[]).map((task) => [task.id, oneLine(task.title)]));
+  };
+
+  const noteFinished = (item: AdmiralDelegation, live: boolean): void => {
+    const outcome = `${item.status}:${item.completedAt ?? ""}`;
+    if (!isFinished(item)) {
+      // 새 소식이 다시 일하는 중이라고 하면 다음에 끝날 때 또 알린다. 다시 읽은 응답은 늦은 것일 수 있다.
+      if (live) announced.delete(item.id);
+      return;
+    }
+    if (announced.get(item.id) === outcome) return;
+    const before = delegations.get(item.id);
+    announced.set(item.id, outcome);
+    if (!hasBaseline || item.excludedAt !== undefined || (before && before.status === item.status)) return;
+    onFinished?.(item, taskTitles.get(item.taskId) ?? "", live);
+  };
+
+  const applyState = (state: unknown, live: boolean): void => {
     if (!isRecord(state)) return;
-    delegations = new Map((Array.isArray(state.delegations) ? state.delegations as readonly AdmiralDelegation[] : []).map((item) => [item.id, item]));
+    setTaskTitles(state.tasks);
+    const next = Array.isArray(state.delegations) ? state.delegations as readonly AdmiralDelegation[] : [];
+    for (const item of next) noteFinished(item, live);
+    hasBaseline = true;
+    delegations = new Map(next.map((item) => [item.id, item]));
     launches = Array.isArray(state.approvals) ? state.approvals as readonly AdmiralApproval[] : [];
   };
 
-  const applyAdmiralEvent = (event: Record<string, unknown>): boolean => {
-    if (event.op === "state") applyState(event.state);
+  const applyAdmiralEvent = (event: Record<string, unknown>, live: boolean): boolean => {
+    if (event.op === "state") applyState(event.state, live);
     else if (event.op === "delegation" && isRecord(event.delegation) && typeof event.delegation.id === "string") {
-      delegations.set(event.delegation.id, event.delegation as unknown as AdmiralDelegation);
+      const delegation = event.delegation as unknown as AdmiralDelegation;
+      noteFinished(delegation, live);
+      delegations.set(delegation.id, delegation);
     } else if (event.op === "tasks" && Array.isArray(event.tasks)) {
+      setTaskTitles(event.tasks);
       const kept = new Set(event.tasks.flatMap((task: { delegationIds?: readonly string[] }) => task?.delegationIds ?? []));
       for (const id of [...delegations.keys()]) if (!kept.has(id)) delegations.delete(id);
     } else if (event.op === "approvals" && Array.isArray(event.approvals)) launches = event.approvals as readonly AdmiralApproval[];
@@ -169,8 +207,8 @@ export function createCompanionNoticeCollector(
       admiralEvents = events;
       return (state) => {
         if (admiralEvents === events) admiralEvents = null;
-        applyState(state);
-        for (const event of events) applyAdmiralEvent(event);
+        applyState(state, false);
+        for (const event of events) applyAdmiralEvent(event, false);
       };
     },
 
@@ -183,7 +221,7 @@ export function createCompanionNoticeCollector(
       }
       if (name === ADMIRAL_CHANNEL) {
         admiralEvents?.push(data);
-        return applyAdmiralEvent(data);
+        return applyAdmiralEvent(data, true);
       }
       if (name === COMMODORE_CHANNEL) {
         const event = data as unknown as CommodoreEvent;

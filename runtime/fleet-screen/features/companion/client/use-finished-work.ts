@@ -1,0 +1,83 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { CompanionFinishedWork } from "../shared/companion-types.js";
+
+const TEXT_MS = 8_000;
+/** 커서가 글 위에 머무는 동안에는 이 간격으로 떠났는지 다시 본다. */
+const HOVER_RECHECK_MS = 300;
+/** 한꺼번에 많이 끝나도 여기까지만 하나씩 말하고, 나머지는 표시 하나로 남긴다. */
+const MAX_IN_TURN = 3;
+
+export interface FinishedWorkView {
+  /** 지금 이름과 결과를 보여 줄 일. */
+  readonly current: CompanionFinishedWork | null;
+  /** 글이 지나간 뒤 표시를 누르면 열 일. */
+  readonly passed: CompanionFinishedWork | null;
+  add(work: CompanionFinishedWork, live: boolean): void;
+  /** 사람이 지금 글을 봤다. 이 글은 지나간 뒤 표시를 남기지 않는다. */
+  markSeen(): void;
+  /** 채팅을 열었거나 다른 곳에서 확인했다. */
+  clear(): void;
+}
+
+/** 끝난 일을 하나씩 차례로 말하고, 보지 못한 것이 있으면 표시 하나만 남긴다. `muted`인 동안 온 것은 이미 보고 있는 것이다. */
+export function useFinishedWork({ visible, muted, isPointerOnText }: {
+  readonly visible: boolean;
+  readonly muted: boolean;
+  readonly isPointerOnText: () => boolean;
+}): FinishedWorkView {
+  const [queue, setQueue] = useState<readonly CompanionFinishedWork[]>([]);
+  const [passed, setPassed] = useState<CompanionFinishedWork | null>(null);
+  const seen = useRef(false);
+  const latest = useRef({ visible, muted, isPointerOnText });
+  latest.current = { visible, muted, isPointerOnText };
+  const queueRef = useRef(queue);
+
+  const replaceQueue = useCallback((next: readonly CompanionFinishedWork[]): void => {
+    queueRef.current = next;
+    setQueue(next);
+  }, []);
+  /** 실패는 배지가 남으므로 표시를 남기지 않는다. */
+  const leaveMark = useCallback((works: readonly CompanionFinishedWork[]): void => {
+    const last = works.filter((work) => !work.failed).at(-1);
+    if (last) setPassed(last);
+  }, []);
+  const clear = useCallback((): void => {
+    replaceQueue([]);
+    setPassed(null);
+  }, [replaceQueue]);
+  const add = useCallback((work: CompanionFinishedWork, live: boolean): void => {
+    if (latest.current.muted) return;
+    if (!live || !latest.current.visible || queueRef.current.length >= MAX_IN_TURN) leaveMark([work]);
+    else replaceQueue([...queueRef.current, work]);
+  }, [leaveMark, replaceQueue]);
+  const markSeen = useCallback((): void => { seen.current = true; }, []);
+
+  const current = queue[0] ?? null;
+  useEffect(() => {
+    if (!current) return undefined;
+    seen.current = false;
+    let timer = window.setTimeout(function pass() {
+      if (latest.current.isPointerOnText()) {
+        seen.current = true;
+        timer = window.setTimeout(pass, HOVER_RECHECK_MS);
+        return;
+      }
+      if (!seen.current) leaveMark([current]);
+      replaceQueue(queueRef.current.slice(1));
+    }, TEXT_MS);
+    return () => window.clearTimeout(timer);
+  }, [current, leaveMark, replaceQueue]);
+
+  useEffect(() => {
+    if (muted) clear();
+  }, [clear, muted]);
+  useEffect(() => {
+    if (visible || queueRef.current.length === 0) return;
+    // 숨은 동안 글만 혼자 흐르지 않게 하고, 다시 나왔을 때 표시로 알린다.
+    leaveMark(queueRef.current);
+    replaceQueue([]);
+  }, [leaveMark, replaceQueue, visible]);
+
+  return { current, passed, add, markSeen, clear };
+}

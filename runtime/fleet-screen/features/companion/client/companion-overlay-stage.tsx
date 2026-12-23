@@ -14,6 +14,7 @@ import {
   type CompanionBehaviorPreferences,
   type CompanionBehaviorPreferencesPatch,
   type CompanionConnectionDescriptor,
+  type CompanionFinishedWork,
   type CompanionDisplayDescriptor,
   type CompanionHostTransport,
   type CompanionMotionMode,
@@ -34,14 +35,17 @@ import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./com
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 import { formatCompanionShortcutLabel } from "../shared/shortcut-label.js";
 import { WorldIcon } from "../../the-world/client/surfaces/world-icons.js";
-import { CompanionNoticeBadges, CompanionNoticeList } from "./companion-notice-view.js";
+import { CompanionFinishedMark, CompanionFinishedText, CompanionNoticeBadges, CompanionNoticeList } from "./companion-notice-view.js";
 import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
+import { useFinishedWork } from "./use-finished-work.js";
 
 const OVERLAY_MARKER_EDGE_MARGIN_PX = 8;
 const OVERLAY_MARKER_EDGE_ALIGN_ZONE_PX = 76;
 const OVERLAY_MARKER_EDGE_RATIO_ZONE = 0.08;
 const OVERLAY_MARKER_HEAD_ANCHOR_OFFSET_PX = 14;
 const OVERLAY_MARKER_TOP_FLIP_ZONE_PX = 54;
+/** 두 줄 글과 배지가 함께 들어가는 높이. */
+const OVERLAY_MARKER_TALL_TOP_FLIP_ZONE_PX = 76;
 const OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE = 0.07;
 const OVERLAY_MARKER_ABOVE_MIN_TOP_PX = 26;
 const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
@@ -144,6 +148,7 @@ export interface CompanionOverlayMarkerLayout {
 export function computeOverlayMarkerLayout(
   marker: Pick<CompanionOverlayMarker, "xRatio" | "yRatio" | "footYRatio">,
   workArea: Pick<CompanionWorkArea, "width" | "height">,
+  tall = false,
 ): CompanionOverlayMarkerLayout {
   const width = Math.max(1, workArea.width);
   const height = Math.max(1, workArea.height);
@@ -159,7 +164,7 @@ export function computeOverlayMarkerLayout(
     edgeX = "right";
   }
 
-  const edgeY: "above" | "below" = (yPx < OVERLAY_MARKER_TOP_FLIP_ZONE_PX || clampedYRatio < OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE)
+  const edgeY: "above" | "below" = (yPx < (tall ? OVERLAY_MARKER_TALL_TOP_FLIP_ZONE_PX : OVERLAY_MARKER_TOP_FLIP_ZONE_PX) || clampedYRatio < OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE)
     ? "below"
     : "above";
 
@@ -192,12 +197,13 @@ function isOverHitTarget(
   surface: Element | null,
   pointer: { readonly x: number; readonly y: number } | null,
   workArea: Pick<CompanionWorkArea, "width" | "height">,
+  selector = "[data-companion-hit]",
 ): boolean {
   const area = surface?.getBoundingClientRect();
   if (!surface?.parentElement || pointer === null || !area?.width || !area.height) return false;
   const x = area.left + (pointer.x * area.width) / workArea.width;
   const y = area.top + (pointer.y * area.height) / workArea.height;
-  return [...surface.parentElement.querySelectorAll("[data-companion-hit]")].some((target) => {
+  return [...surface.parentElement.querySelectorAll(selector)].some((target) => {
     const r = target.getBoundingClientRect();
     return x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3;
   });
@@ -296,15 +302,26 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const [notices, setNotices] = useState<readonly CompanionNotice[]>([]);
   /** 몸과 목록 사이의 빈틈을 지나는 동안 닫히지 않게 조금 늦게 닫는다. */
   const [listOpen, setListOpen] = useState(false);
+  const finished = useFinishedWork({
+    visible,
+    muted: chatOpen,
+    isPointerOnText: () => isOverHitTarget(
+      surfaceRef.current, runtimeRef.current?.getPointer() ?? null, latestPropsRef.current.workArea, "[data-companion-finished]",
+    ),
+  });
+  const finishedRef = useRef(finished);
+  finishedRef.current = finished;
+  const speaks = finished.current !== null;
   const markerHovered = marker?.isHovered === true;
   useEffect(() => {
-    if (markerHovered) {
+    // 끝난 일을 말하는 동안에는 목록이 그 글을 덮지 않는다.
+    if (markerHovered && !speaks) {
       setListOpen(true);
       return undefined;
     }
     const timer = window.setTimeout(() => setListOpen(false), NOTICE_LIST_CLOSE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [markerHovered]);
+  }, [markerHovered, speaks]);
   const hasMarker = marker !== null;
   // 커서 밑에서 사라진 배지나 목록은 떠났다고 알리지 않는다. 그대로 두면 커서가 움직이지 않는 동안에도 뒤 창의 클릭을 막는다.
   useLayoutEffect(() => {
@@ -312,7 +329,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     if (runtime && !isOverHitTarget(surfaceRef.current, runtime.getPointer(), latestPropsRef.current.workArea)) {
       runtime.setBadgeHovering(false);
     }
-  }, [hasMarker, listOpen, notices]);
+  }, [finished.current, finished.passed, hasMarker, listOpen, notices]);
   const [contextMenu, setContextMenu] = useState<OverlayContextMenuState | null>(null);
   const [displaysOpen, setDisplaysOpen] = useState(false);
   const [submenuPos, setSubmenuPos] = useState<{ readonly leftPx: number; readonly topPx: number } | null>(null);
@@ -335,6 +352,12 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       setShowsReportReady(false);
     };
   }, [isReportReady]);
+
+  const showsReport = isReportReady && showsReportReady && notices.length === 0 && !speaks;
+  const showsMark = finished.passed !== null && !speaks && !showsReport;
+  useEffect(() => {
+    runtimeRef.current?.setShowsFinished(speaks || showsMark);
+  }, [showsMark, speaks]);
 
   const closeContextMenu = (): void => {
     displaysOpenedByHoverAt.current = null;
@@ -497,7 +520,12 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       transport: initial.transport,
       locale: initial.locale,
       visible: initial.visible,
-      onAdmiralChanged: runtime.syncAdmiral,
+      onAdmiralChanged: (admiral) => {
+        runtime.syncAdmiral(admiral);
+        // 끝난 일이 남아 있는데 평소로 돌아갔으면 다른 곳에서 확인한 것이다.
+        if (admiral?.admiralStarState === "idle" && sourceRef.current) finishedRef.current.clear();
+      },
+      onWorkFinished: (work, live) => finishedRef.current.add(work, live),
       onNoticesChanged: (next) => {
         runtime.setNotices(next);
         setNotices(next);
@@ -719,12 +747,17 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       <span className="companion-overlay-menu-check" aria-hidden="true">{preferences[key] ? "✓" : ""}</span>
     </button>
   );
-  const markerLayout = marker ? computeOverlayMarkerLayout(marker, workArea) : null;
+  const markerLayout = marker ? computeOverlayMarkerLayout(marker, workArea, speaks) : null;
   const openNotice = (notice: CompanionNotice): void => {
     closeContextMenu();
     setListOpen(false);
     runtimeRef.current?.setBadgeHovering(false);
     runtimeRef.current?.openChat(notice);
+  };
+  const openFinished = (work: CompanionFinishedWork): void => {
+    closeContextMenu();
+    runtimeRef.current?.setBadgeHovering(false);
+    runtimeRef.current?.openChat({ kind: "review", id: work.id, connectionId: work.connectionId });
   };
   const noticeHover = {
     onPointerEnter: () => runtimeRef.current?.setBadgeHovering(true),
@@ -755,7 +788,19 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             data-edge-y={markerLayout.edgeY}
             style={markerLayout.style}
           >
-            {isReportReady && showsReportReady && notices.length === 0 ? (
+            {finished.current ? (
+              <div {...noticeHover}>
+                <CompanionFinishedText
+                  key={finished.current.id}
+                  work={finished.current}
+                  centerPx={markerLayout.edgeX === "center" ? marker.xRatio * workArea.width : null}
+                  workArea={workArea}
+                  t={t}
+                  onOpen={() => openFinished(finished.current!)}
+                  onSeen={finished.markSeen}
+                />
+              </div>
+            ) : showsReport ? (
               <span className="companion-overlay-nametag is-report-ready" data-companion-report-ready="">
                 <WorldIcon name="confetti" size={11} />
                 <span className="companion-overlay-nametag-text">{t("companion.reportReady")}</span>
@@ -765,13 +810,14 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
                 <span className="companion-overlay-nametag-text">{marker.name}</span>
               </span>
             )}
-            {notices.length > 0 && (
-              <div {...noticeHover}>
-                <CompanionNoticeBadges notices={notices} actorSizePx={marker.actorSizePx} t={t} onOpen={openNotice} />
+            {(showsMark || notices.length > 0) && (
+              <div className="companion-overlay-marks" {...noticeHover}>
+                {showsMark && <CompanionFinishedMark t={t} onOpen={() => openFinished(finished.passed!)} />}
+                {notices.length > 0 && <CompanionNoticeBadges notices={notices} actorSizePx={marker.actorSizePx} t={t} onOpen={openNotice} />}
               </div>
             )}
           </div>
-          {listOpen && notices.length > 0 && (
+          {listOpen && !speaks && notices.length > 0 && (
             <div {...noticeHover}>
               <CompanionNoticeList
                 notices={notices}

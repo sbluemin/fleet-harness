@@ -26,11 +26,13 @@ import {
   type WorldAdmiralSnapshot,
 } from "../../the-world/shared/world-admiral-actor.js";
 import { compareCompanionNotices, createCompanionNoticeCollector, type CompanionNoticeCollector } from "./companion-notices.js";
-import { getCompanionT } from "./i18n.js";
+import { admiralSummaryLine } from "../../admiral/client/admiral-summary-line.js";
+import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
 import {
   type CompanionAdmiralSpec,
   type CompanionConnectionDescriptor,
   type CompanionConnectionKind,
+  type CompanionFinishedWork,
   type CompanionHostTransport,
   type CompanionNotice,
 } from "../shared/companion-types.js";
@@ -63,6 +65,8 @@ export interface CompanionAdmiralSourceOptions {
   readonly onAdmiralChanged?: ((admiral: CompanionAdmiralSpec | null) => void) | undefined;
   /** 제독이 켜진 모든 서버의 소식. 급한 순서다. */
   readonly onNoticesChanged?: ((notices: readonly CompanionNotice[]) => void) | undefined;
+  /** 홈 제독이 맡긴 일이 하나 끝날 때마다. `live`가 아니면 보지 못한 사이에 끝났다. */
+  readonly onWorkFinished?: ((work: CompanionFinishedWork, live: boolean) => void) | undefined;
   readonly onAvatarFuzzChanged?: ((fuzz: number) => void) | undefined;
 }
 
@@ -437,7 +441,22 @@ export function createCompanionAdmiralSource(
         descriptor,
         admiral: undefined,
         admiralChanges: undefined,
-        notices: createCompanionNoticeCollector((path, body) => requestJson(descriptor.id, path, body)),
+        notices: createCompanionNoticeCollector(
+          (path, body) => requestJson(descriptor.id, path, body),
+          (item, taskTitle, live) => {
+            if (descriptor.id !== homeBucket()?.descriptor.id) return;
+            const language = resolveCompanionLocale(locale);
+            const line = (text: string | undefined) => admiralSummaryLine(text, language);
+            const failed = item.status === "failed";
+            options.onWorkFinished?.({
+              connectionId: descriptor.id,
+              id: item.id,
+              failed,
+              title: line(item.objectiveTitle) || taskTitle || line(item.request) || item.commodoreAlias,
+              result: (failed && line(item.attentionReason)) || line(item.summary) || line(item.latestReply),
+            }, live);
+          },
+        ),
         settingsFetchSeq: 0,
         eventsSocket: null,
         eventsOpenSeq: 0,
