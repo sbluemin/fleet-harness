@@ -49,6 +49,7 @@ import {
 /** 요청이 시작된 대화의 좌표 — 생성자·후속 파생 관계·현재 발언 권한과는 별개다. */
 export const objectiveRequestSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("direct") }).strict(),
+  z.object({ kind: z.literal("admiral"), delegationId: z.string().min(1).max(128) }).strict(),
   z.object({ kind: z.literal("taskforce"), taskforceId: taskforceIdSchema, seq: z.number().int().positive().safe().optional() }).strict(),
 ]);
 

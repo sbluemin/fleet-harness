@@ -109,7 +109,7 @@ const listActions = {
     archived: { kind: "read", input: z.object({ ...rows, archivedBefore: z.number().int().min(0).optional().describe("Exclusive archive-time cutoff (epoch ms); newest first.") }) },
     // 목표를 하나씩 열지 않고 기록(보관 포함)에서 찾는다. 지휘관·구성원의 objective_search 와 같은 핵심·같은 입력. searchInputShape 은 지휘관·구성원 서버와 공유하므로 그대로 둔다.
     search: { kind: "read", input: z.object({ ...scope, ...searchInputShape }) },
-    add: { kind: "write", input: z.object({ ...scope, theaterId: ids.optional().describe("Theater for the new objective; required for a Commodore caller."), title: toolTitle, dueDate: dueDate.optional(), attachmentIds, requestSource: toolRequestSourceSchema.optional().describe("direct (default), or taskforce with id and starting seq."), note: z.string().max(20_000).optional().describe("The brief: request and purpose. Missions, method and evidence come from the plan.") }) },
+    add: { kind: "write", input: z.object({ ...scope, theaterId: ids.optional().describe("Theater for the new objective; required for a Commodore caller."), title: toolTitle, dueDate: dueDate.optional(), attachmentIds, requestSource: toolRequestSourceSchema.optional().describe("Automatic. For TaskForce, give id and starting seq."), note: z.string().max(20_000).optional().describe("The brief: request and purpose. Missions, method and evidence come from the plan.") }) },
     archive: { kind: "write", input: z.object({ objectiveIds: tidyIds, reason }) },
     remove: { kind: "write", input: z.object({ objectiveIds: tidyIds, reason }) },
     merge: { kind: "write", input: z.object({ into: ids.describe("Target receiving brief and criteria."), from: tidyIds.describe("Unstarted incomplete objectives. Sources stay only in the target record; no independent restore."), reason }) },
@@ -270,7 +270,7 @@ export function createObjectiveConsoleTools(ctx: ObjectivesFeatureDeps, store: O
 }
 
 /** 호스트가 호출자를 넣지 않는 사령관 전용 보드 도구. 소유 UUID는 호스트가 고정하고 생성 장소는 별도로 받는다. */
-export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, commodoreId: string, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"], resolveTaskforceId?: CommodoreTurnBindings["resolveTaskforceId"], stallNotices?: ReadonlyMap<string, StallNoticeSnapshot>): readonly ConsoleMcpTool[] {
+export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, commodoreId: string, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"], resolveTaskforceId?: CommodoreTurnBindings["resolveTaskforceId"], stallNotices?: ReadonlyMap<string, StallNoticeSnapshot>, delegationId?: CommodoreTurnBindings["delegationId"]): readonly ConsoleMcpTool[] {
   // 호스트와 플러그인 번들은 오류 클래스도 따로 갖는다 — 공개 포트의 거절을 보드 오류로 옮겨 코드·힌트를 보존한다.
   const read: CommodoreAttachmentReader | undefined = readAttachments ? (ids) => {
     try { return readAttachments(ids); }
@@ -288,11 +288,11 @@ export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: Obj
       throw error;
     }
   } : undefined;
-  return createBoardTools(ctx, store, launch, { kind: "commodore", commodoreId }, read, isPersonSource, resolveTaskforce, stallNotices);
+  return createBoardTools(ctx, store, launch, { kind: "commodore", commodoreId }, read, isPersonSource, resolveTaskforce, stallNotices, delegationId);
 }
 type CommodoreCaller = { readonly kind: "commodore"; readonly commodoreId: string };
 type BoardCaller = ConsoleCaller | CommodoreCaller;
-function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, bound?: CommodoreCaller, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"], resolveTaskforceId?: CommodoreTurnBindings["resolveTaskforceId"], stallNotices?: ReadonlyMap<string, StallNoticeSnapshot>): readonly ConsoleMcpTool[] {
+function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, bound?: CommodoreCaller, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"], resolveTaskforceId?: CommodoreTurnBindings["resolveTaskforceId"], stallNotices?: ReadonlyMap<string, StallNoticeSnapshot>, delegationId?: CommodoreTurnBindings["delegationId"]): readonly ConsoleMcpTool[] {
   const resolveTaskforce = (refOrId: string): string => {
     if (!TASKFORCE_SHORT_REF.test(refOrId)) return refOrId;
     if (!resolveTaskforceId) throw new ObjectiveStoreError("unknown_taskforce");
@@ -434,9 +434,11 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         // 목표는 제목과 브리핑, 선택 기한으로 태어난다 — 달성 기준·임무·구성원은 지휘관의 구상이 제안한다. AI 생성 표시는 목표의 addedBy 로 남는다.
         const inherited = caller?.kind === "objectiveRecord" ? ctx.objectiveRecords.get(caller.objectiveId)?.theaterId : undefined;
         const specified = call.theaterId !== undefined;
-        const requestSource = call.requestSource?.kind === "taskforce"
-          ? { ...call.requestSource, taskforceId: resolveTaskforce(call.requestSource.taskforceId) }
-          : call.requestSource;
+        const owner = delegationId?.();
+        const requestSource = owner ? { kind: "admiral" as const, delegationId: owner }
+          : call.requestSource?.kind === "taskforce"
+            ? { ...call.requestSource, taskforceId: resolveTaskforce(call.requestSource.taskforceId) }
+            : call.requestSource;
         const objective = await launch.create({
           commodoreId, theaterId: call.theaterId ?? inherited ?? "", theaterIdSpecified: specified, title: call.title, requestSource, attachments: briefAttachments(call.attachmentIds), ...(call.note ? { note: call.note } : {}), ...(call.dueDate !== undefined ? { dueDate: call.dueDate } : {}),
           ...(caller?.kind === "objectiveRecord" ? { addedBy: caller.objectiveId } : caller?.kind === "commodore" ? { addedBy: caller } : {}),

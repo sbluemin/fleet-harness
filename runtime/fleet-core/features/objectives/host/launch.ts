@@ -1179,6 +1179,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         const created = existing ?? await service.create({
           commodoreId: source.commodoreId, cwd: ctx.paths.resolveObjectivePath?.(source.id) ?? store.pending(source.id)?.cwd, theaterId: source.theaterId, title: entry.snapshot.title,
           note: entry.snapshot.brief, addedBy: objectiveId,
+          ...(source.requestSource ? { requestSource: source.requestSource } : {}),
           origin: { objectiveId, candidateId, batchId, userImpact: entry.snapshot.userImpact, evidence: entry.snapshot.evidence }, objectiveId: id,
         }, { language: batch.launch.language, actor: batch.by });
         if (!store.find(objectiveId)) {

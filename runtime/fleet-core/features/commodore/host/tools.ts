@@ -1,3 +1,5 @@
+import { objectiveDelegation } from "../../objectives/shared/commodore-board.js";
+import type { ObjectiveRequestSource } from "@fleet-console/protocol/features/objectives/shared/types";
 import { nextRoutineAt } from "../../execution/host/agent/resident-routines.js";
 
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
@@ -42,7 +44,7 @@ export interface CommodoreToolsOptions {
   readonly theaterRoot: string;
   readonly store: CommodoreStore;
   /** 이 Theater 의 목표 — 질문이 가리킬 목표를 확인한다. 없으면 목표를 가리키는 질문을 받지 않는다. */
-  readonly objective?: (objectiveId: string) => { readonly id: string; readonly title: string } | null;
+  readonly objective?: (objectiveId: string) => { readonly id: string; readonly title: string; readonly requestSource?: ObjectiveRequestSource | null } | null;
   readonly now?: () => number;
   /**
    * 속한 TaskForce 원장 — 판단 턴의 말하기와 conversation의 읽기에 닿는다.
@@ -300,12 +302,15 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
         if (call.action === "send") {
           const objective = call.objectiveId ? options.objective?.(call.objectiveId) ?? null : null;
           if (call.objectiveId && !objective) throw new Error("unknown_objective");
-          const turnMeta = options.turnMeta?.();
+          const turn = options.turnMeta?.();
+          const owner = turn?.taskforceId ? undefined
+            : options.store.route(options.commodoreId, objective?.id, objectiveDelegation(objective), turn?.admiralDelegationId);
+          const turnMeta = { ...turn, admiralDelegationId: owner };
           const { ask: created, reused } = options.store.askAdd(options.commodoreId, {
             questions: call.questions, reason: call.reason,
             ...(call.blockingMissionId ? { blockingMissionId: call.blockingMissionId } : {}),
             objective: objective ? { id: objective.id, title: objective.title } : null,
-            ...(turnMeta ? { turnMeta } : {}),
+            turnMeta,
           });
           return text({ askId: created.id, reused, open: openCount() });
         }
@@ -525,7 +530,7 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     const { $schema: _drop, ...inputSchema } = z.toJSONSchema(delegationReportSchema, { target: "draft-7" });
     tools.push({
       name: "admiral_report",
-      description: "Only during an Admiral delegation, report the actual outcome of this request. Include all and only its Objective IDs. Never mark partial work completed.",
+      description: "Admiral only. Include exactly the related Objective IDs. Report completed only after delivery and closing finished Objectives.",
       inputSchema,
       async execute(raw) {
         if (!options.turnMeta?.()?.admiralDelegationId) return refuse("no_active_delegation");

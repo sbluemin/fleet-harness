@@ -9,7 +9,6 @@ import { pairedCliFailureError } from "@fleet-console/protocol/features/commodor
 import type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPort } from "./ports.js";
 import { maskAttentionReason, maskSensitiveText } from "./reports.js";
 import type { AdmiralStore, DelegationTracking } from "./store.js";
-import { isDelegationHistory } from "./tasks.js";
 
 export function linkedIds(item: AdmiralDelegation): string[] {
   return item.objectives?.map((row) => row.objectiveId) ?? [];
@@ -439,12 +438,7 @@ export function createDelegationMonitor(deps: {
     if (latestReply) latestReply = maskSensitiveText(latestReply).slice(0, 2000);
     if (issue) issue = maskAttentionReason(issue);
     const objectives = [...ids].flatMap((id) => owned.get(id) ?? []);
-    const openAsks = (read?.openAsks ?? []).filter((ask) => ask.admiralDelegationId
-      ? ask.admiralDelegationId === item.id
-      : !!ask.objectiveId && ids.has(ask.objectiveId)
-        && !store.listDelegations().some((other) => other.id !== item.id && other.commodoreId === item.commodoreId
-          && other.status !== "completed" && other.status !== "cancelled" && !isDelegationHistory(other) && linkedIds(other).includes(ask.objectiveId!))
-    ).map(visibleAsk);
+    const openAsks = (read?.openAsks ?? []).filter((ask) => ask.admiralDelegationId === item.id).map(visibleAsk);
     const snapshot = (delegation: AdmiralDelegation) => ({
       delegation, commodorePhase: read?.phase ?? "off", openAsks, replies, objectives,
     });
@@ -500,7 +494,7 @@ export function createDelegationMonitor(deps: {
       : outcome === "failed" ? "failed"
       : outcome === "blocked" && !allDone && !item.openAsks?.length ? "waiting_input"
       : awaitingClosingUntil !== undefined ? "working"
-      : !pendingTurn && (ids.size ? objectiveFinished : outcome === "completed") ? "completed"
+      : !pendingTurn && !read.answerPending && (ids.size ? objectiveFinished : outcome === "completed") ? "completed"
       : !outcome && !pendingTurn && item.status === "queued" ? "queued" : "working";
     const needsAttention = status === "failed" || status === "waiting_input";
     const attentionReason = !needsAttention ? null : asking?.reason ?? (!read ? "commodore_unavailable"
@@ -567,8 +561,8 @@ export function createDelegationMonitor(deps: {
     // 취소로 다음 진이 멈추거나, 멈춘 배가 기다리던 결과가 나오면 사람이 정해야 하는 일이다. 결과 보고를 끈 수준에서도 알린다.
     const needsPerson = terminal && (status === "cancelled" ? !!store.waves(item.taskId) : freesStranded(item));
     const trigger: AdmiralReportLevel | undefined = (needsAttention && attentionChanged) || needsPerson ? "attention_only"
-      : terminal || (newlyDone && awaitingClosingUntil === undefined) ? "outcomes"
-      : settledAsk ? undefined
+      : terminal || (newlyDone && !allDone && awaitingClosingUntil === undefined) ? "outcomes"
+      : settledAsk || allDone ? undefined
       : replyChanged || milestoneChanged || recovered ? "milestones"
       : detailed ? "detailed" : undefined;
     const important = trigger && ADMIRAL_REPORT_LEVELS.indexOf(trigger) <= ADMIRAL_REPORT_LEVELS.indexOf(level);

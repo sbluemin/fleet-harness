@@ -86,6 +86,7 @@ export type AdmiralCommodoreTranscriptSnippet = Extract<CommodoreTranscriptEntry
   { kind: "message" | "text" | "result" | "tool" | "skipped" | "undelivered" | "requeued" | "wake" | "error" }>;
 
 export interface AdmiralCommodoreReadResult {
+  readonly answerPending?: boolean;
   readonly commodoreId: string;
   readonly alias: string;
   readonly description?: string;
@@ -122,6 +123,8 @@ export interface AdmiralCommodorePort {
     readonly commodoreId: string;
     readonly commodoreAlias: string;
   };
+  refreshAskRoutes?(commodoreId: string): void;
+  connectDelegations?(route: (commodoreId: string, objectiveId?: string, origin?: string, turn?: string) => string | undefined): () => void;
   connectQueryInbox?(inbox: AdmiralQueryInbox): () => void;
   /** 답을 더는 기다리지 않는 질문을 끊는다. 줄에 있으면 빼고, 답하는 중이면 그 턴만 멈춘다. */
   cancelAsk?(commodoreId: string, queryId: string): void;

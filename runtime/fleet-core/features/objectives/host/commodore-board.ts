@@ -1,3 +1,4 @@
+import { objectiveDelegation } from "../shared/commodore-board.js";
 import type { CommodoreBoardWakeCode, CommodoreBoardWatch, CommodoreTurnBindings, CommodoreWakeScope, CommodoreWakeSink } from "../shared/commodore-board.js";
 import type { ObjectiveStore } from "./store.js";
 import { prepareWakeChanges } from "./wake-changes.js";
@@ -171,8 +172,10 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   const forgetStatus = (_runner: Runner, objectiveId: string) => sink.forget(objectiveId);
   const publish = (runner: Runner) => sink.stalledChanged([...runner.stalledReported]);
   /** 이번 턴의 보드 범위 — 보드 대기 코드는 지금 그 이유를 가진 목표, 상태·정체는 모인 목표. */
-  const scopeOf = (runner: Runner, pending: ReadonlyMap<string, readonly string[]>) => {
-    const objectives = deps.objectives(runner.commodoreId);
+  const ownerOf = (row?: Objective) => row && sink.delegationFor?.(row.id, objectiveDelegation(row));
+  const forOwner = (objectives: readonly Objective[], owner?: string) => objectives.filter((row) => ownerOf(row) === owner);
+  const scopeOf = (runner: Runner, pending: ReadonlyMap<string, readonly string[]>, delegationId?: string) => {
+    const objectives = forOwner(deps.objectives(runner.commodoreId), delegationId);
     const woke = new Map<string, Set<string>>();
     const add = (id: string, code: string) => { let codes = woke.get(id); if (!codes) woke.set(id, codes = new Set()); codes.add(code); };
     for (const [code, ids] of pending) {
@@ -203,7 +206,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     const current = waitingKeys(objectives, deps.observe);
     const fresh = [...current].filter((key) => !runner.seen.has(key));
     runner.seen = current;
-    const freshCodes = new Set<WakeCode>();
+    const digests = new Map<string | undefined, Map<WakeCode, number>>();
     const settled: { code: WakeCode; id: string; detail: string }[] = [];
     for (const key of fresh) {
       const [head, ...rest] = key.split(":");
@@ -213,11 +216,16 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
         const id = rest[0]!;
         wake(runner, "consultation", { objectiveId: id, detail: rest[1] ?? id });
         heard(runner, objectives, id);
-      } else if (immediate(head as WakeCode, objectives.find((objective) => objective.id === rest[0]))) freshCodes.add(head as WakeCode);
-    }
-    if (freshCodes.size) {
-      const digest = new Map(inboxDigest(objectives, deps.observe));
-      for (const code of freshCodes) wake(runner, code, { count: digest.get(code) ?? 1 });
+      } else {
+        const objective = objectives.find((row) => row.id === rest[0]);
+        if (!objective || !immediate(head as WakeCode, objective)) continue;
+        const owner = ownerOf(objective);
+        // 지금은 같은 출처여도 턴이 열리기 전에 한 목표만 다시 맡길 수 있다.
+        let digest = digests.get(owner);
+        if (!digest) digests.set(owner, digest = new Map(inboxDigest(forOwner(objectives, owner), deps.observe)));
+        const code = head as WakeCode;
+        wake(runner, code, { objectiveId: objective.id, count: digest.get(code) ?? 1 });
+      }
     }
     // 사람이 넘겨받은 항목을 끝냈다 — 그 목표와 대상을 깨움 문장과 범위 줄에 남긴다.
     for (const entry of settled) { wake(runner, entry.code, { bump: true, detail: entry.detail, objectiveId: entry.id }); heard(runner, objectives, entry.id); }
@@ -355,11 +363,11 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   });
 
   /** 이번 턴의 보드 요약 — 깨운 목표의 지금 자리와 지난 턴 뒤 이동, 그리고 깨우지 않은 목표의 이동. 이동 기록은 여기서 비운다. */
-  const briefOf = (runner: Runner, ids: readonly string[], scope?: CommodoreWakeScope | null) => {
+  const briefOf = (runner: Runner, ids: readonly string[], scope?: CommodoreWakeScope | null, delegationId?: string) => {
     const objectives = deps.objectives(runner.commodoreId);
     const byId = new Map(objectives.map((objective) => [objective.id, objective]));
     const at = now();
-    const woke = [...new Set(ids)].filter((id) => byId.has(id));
+    const woke = [...new Set(delegationId && scope ? scope.woke.map((item) => item.id) : ids)].filter((id) => byId.has(id));
     const wokeForStall = new Set(scope
       ? scope.woke.filter((item) => item.codes.includes("stalled")).map((item) => item.id)
       : woke.filter((id) => stallNotices.has(id)));
@@ -384,8 +392,8 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       runner.moves.delete(id);
     }
     if (woke.length > BRIEF_OBJECTIVES) { lines.push(`- and ${woke.length - BRIEF_OBJECTIVES} more (read the board)`); for (const id of woke.slice(BRIEF_OBJECTIVES)) runner.moves.delete(id); }
-    const others = [...runner.moves].filter(([, moves]) => moves.length);
-    runner.moves.clear();
+    const others = [...runner.moves].filter(([id, moves]) => moves.length && ownerOf(byId.get(id)) === delegationId);
+    for (const [id] of others) runner.moves.delete(id);
     const otherLines = others.slice(0, BRIEF_OBJECTIVES).map(([id, moves]) => `- ${id}${byId.has(id) ? ` "${byId.get(id)!.title}"` : ""}: ${moves.join("; ")}\n  requestSource: ${JSON.stringify(byId.get(id)?.requestSource ?? null)}`);
     if (others.length > BRIEF_OBJECTIVES) otherLines.push(`- and ${others.length - BRIEF_OBJECTIVES} more`);
     // 대기 수만 온 경우에도 해당 목표의 변경분은 싣되 기존 상태 요약은 늘리지 않는다.
@@ -538,10 +546,10 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   cleanups.push(() => clearInterval(stallTimer));
 
   return {
-    recount: () => new Map(inboxDigest(deps.objectives(commodoreId), deps.observe)),
-    scope: (pending) => scopeOf(runner, pending),
+    recount: (delegationId) => new Map(inboxDigest(forOwner(deps.objectives(commodoreId), delegationId), deps.observe)),
+    scope: (pending, owner) => scopeOf(runner, pending, owner),
     empty: () => !hasOpen(deps.objectives(commodoreId)),
-    brief: (ids, scope) => briefOf(runner, ids, scope),
+    brief: (ids, scope, owner) => briefOf(runner, ids, scope, owner),
     attribute: (tool, turn) => selfAttributed(runner, tool, turn),
     dispose: () => { disposed = true; for (const cleanup of cleanups.splice(0)) cleanup(); },
   };

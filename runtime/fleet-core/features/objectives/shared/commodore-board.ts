@@ -1,3 +1,4 @@
+import type { ObjectiveRequestSource } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { AttachmentHost } from "../../execution/shared/agent.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { CommodoreScopeItem } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -9,7 +10,13 @@ export interface CommodoreWakeScope {
   readonly woke: readonly CommodoreScopeItem[];
 }
 
+/** 생성 당시 출처. 실제 수신처는 현재 위임 원장으로 정한다. */
+export function objectiveDelegation(objective?: { readonly requestSource?: ObjectiveRequestSource | null } | null) {
+  return objective?.requestSource?.kind === "admiral" ? objective.requestSource.delegationId : undefined;
+}
+
 export interface CommodoreTurnBindings {
+  readonly delegationId?: () => string | undefined;
   readonly isPersonSource?: (anchor: { readonly source: string; readonly seq: number }) => boolean;
   /** 세션 짧은 TF 참조(예: T1)를 원 UUID로 해석한다. 낡거나 권한이 바뀐 참조면 예외로 거절한다. */
   readonly resolveTaskforceId?: (refOrId: string) => string;
@@ -22,6 +29,7 @@ export interface CommodoreTurnBindings {
 }
 
 export interface CommodoreWakeSink {
+  delegationFor?(objectiveId: string, origin?: string): string | undefined;
   /** 실험 기능이 꺼지면 보드 감시와 지휘관 정체 통지를 멈춘다. */
   automatic(): boolean;
   wake(code: CommodoreBoardWakeCode, input?: { readonly count?: number; readonly bump?: boolean; readonly detail?: string; readonly objectiveId?: string }): void;
@@ -36,14 +44,14 @@ export interface CommodoreWakeSink {
 
 /** 보드 의미·관측·자기 쓰기 판정의 수명은 어댑터가 소유한다. */
 export interface CommodoreBoardWatch {
-  recount(): ReadonlyMap<CommodoreBoardWakeCode, number>;
-  scope(pending: ReadonlyMap<string, readonly string[]>): CommodoreWakeScope | null;
+  recount(delegationId?: string): ReadonlyMap<CommodoreBoardWakeCode, number>;
+  scope(pending: ReadonlyMap<string, readonly string[]>, delegationId?: string): CommodoreWakeScope | null;
   empty(): boolean;
   /**
    * 이번 턴에 모델이 읽을 보드 요약 — 깨운 목표마다 단계·임무·대기·그룹 활동과 지난 턴 뒤의 단계 이동, 그리고 깨우지 않은 목표의
    * 단계 이동. 이동 기록은 이 호출이 비운다. 집계형 깨움을 포함한 변경분은 성공한 턴에서만 확인한다.
    */
-  brief(objectiveIds: readonly string[], scope?: CommodoreWakeScope | null): { text: string; acknowledge(): void } | null;
+  brief(objectiveIds: readonly string[], scope?: CommodoreWakeScope | null, delegationId?: string): { text: string; acknowledge(): void } | null;
   attribute(tool: ConsoleMcpTool, turn: CommodoreTurnBindings): ConsoleMcpTool;
   dispose(): void;
 }
@@ -76,7 +84,7 @@ export interface CommodoreBoardMemorySummaryItem {
 export interface CommodoreBoardAdapter {
   tools(commodoreId: string, turn: CommodoreTurnBindings): readonly ConsoleMcpTool[];
   watch(commodoreId: string, sink: CommodoreWakeSink): CommodoreBoardWatch;
-  objective(commodoreId: string, id: string): { readonly id: string; readonly commodoreId: string; readonly title: string; readonly removed?: true } | null;
+  objective(commodoreId: string, id: string): { readonly id: string; readonly commodoreId: string; readonly title: string; readonly requestSource?: ObjectiveRequestSource | null; readonly removed?: true } | null;
   /** 메모리 정리 재확인용 보드 근거 읽기 — 요청한 목표 id(및 선택적 최근 목표) 중 이 사령관 소유 목표만 제한된 요약으로 돌려준다. */
   memoryEvidence?(commodoreId: string, objectiveIds: readonly string[], options?: { readonly recentLimit?: number }): readonly CommodoreBoardMemoryEvidence[];
   /**
