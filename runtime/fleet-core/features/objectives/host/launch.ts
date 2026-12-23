@@ -17,7 +17,7 @@ import { OBJECTIVES_LAUNCH_SOURCE } from "../shared/records/launch-source.js";
 import { consultationNotice, decisionUpdateNotice, decisionsChangedForConsult } from "../shared/consultations.js";
 import { createModelCatalog } from "./catalog.js";
 import { commanderRoutingPrompt, memberRoutingPrompt, ROUTING_ASSIGN_MAX_ITEMS, ROUTING_ASSIGN_MAX_PROMPT_SUM } from "./routing-prompt.js";
-import { COMMANDER_TOOL_RENAMES, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, MEMBER_TOOL_RENAMES } from "./objective-tools.js";
+import { COMMANDER_TOOL_RENAMES, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, FLEET_SWARM_COMMANDER_MCP_SERVER, MEMBER_TOOL_RENAMES, SWARM_COMMANDER_TOOL_RENAMES } from "./objective-tools.js";
 import { checkedCriteria, lacksReportTool, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "./store.js";
 import { describeQuietMission, expectsReport, memberFailureReason, objectiveUnderway, quietElapsed, quietSince, REPORT_QUIET_MS } from "@fleet-console/protocol/features/objectives/shared/signals";
 import { COMMANDER_PRESET, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMember, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -89,6 +89,8 @@ export interface LaunchService {
   complete(objectiveId: string, options?: LaunchOptions): Promise<Objective>;
   reopen(objectiveId: string, options?: LaunchOptions): Promise<Objective>;
   extend(objectiveId: string, context: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string }>;
+  /** Swarm 목표를 기존 목표 방식으로 승격하고 지휘관 프로세스를 교체한 뒤 구상 단계로 진입한다. */
+  promote(objectiveId: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly notice?: string; readonly skippedRetroRefs?: readonly number[] }>;
   /**
    * Console 이 다시 선 뒤 진행 중이던 목표를 잇는다 — 지휘관에게 보드를 다시 읽고 이어 가라는 턴을 보낸다. 사람이 멈춘 목표, 구상·검토·
    * 결정·기준 대기는 건드리지 않는다. 잇지 못한 목표는 사령관이 알도록 남긴다(`takeResumeFailures`).
@@ -216,7 +218,9 @@ const ROUTING_ASSIGN_PATH = "/api/v1/models/routing-assign";
 const ROUTING_TIMEOUT_MS = 45_000;
 /** 받는 세션의 답장 도구 — 받는 이가 지휘관이면 member_message, 구성원이면 message_commander. 광고명 단일 진실원천에서 찾고, 없으면 바로 실패한다. */
 export function recipientReplyTool(server: string): string {
-  const renames = server === FLEET_COMMANDER_MCP_SERVER ? COMMANDER_TOOL_RENAMES : server === FLEET_MEMBER_MCP_SERVER ? MEMBER_TOOL_RENAMES : null;
+  const renames = server === FLEET_COMMANDER_MCP_SERVER ? COMMANDER_TOOL_RENAMES
+    : server === FLEET_SWARM_COMMANDER_MCP_SERVER ? SWARM_COMMANDER_TOOL_RENAMES
+      : server === FLEET_MEMBER_MCP_SERVER ? MEMBER_TOOL_RENAMES : null;
   const name = renames?.["message"];
   if (!name) throw new Error(`Objective reply tool missing: ${server}`);
   return name;
@@ -429,9 +433,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     }
     const lang = ctx.objectiveRecords.get(sessionId)?.objectiveLanguage === "ko" ? "ko" : "en";
     const current = store.find(sessionId);
-    const memberNotice = current ? interruptedMemberMissionsNotice(current, (id) => ctx.consoleControl?.isNextOpenFresh?.(id) ?? false, lang) : "";
+    const swarm = current?.executionMode === "swarm";
+    const memberNotice = current && !swarm ? interruptedMemberMissionsNotice(current, (id) => ctx.consoleControl?.isNextOpenFresh?.(id) ?? false, lang) : "";
     ctx.consoleControl?.consumeFreshNotice?.(sessionId);
-    return `${commanderFreshTurnNotice(sessionId, lang, memberNotice, current?.members.length === 0)}${text}`;
+    return `${commanderFreshTurnNotice(sessionId, lang, memberNotice, current?.members.length === 0, swarm)}${text}`;
   };
   const withOpenUIFeedback = (sessionId: string, text: string): string => {
     if (isSlashCommand(text)) return text;
@@ -711,7 +716,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     && current.stoppedAt === null && !stopping.has(current.id) && !current.awaitingReview && !current.criteriaProposals.length
     && !current.personHolds.some((hold) => livePersonHold(current, hold.target));
   const resumable = (current: Objective): boolean => canAutoContinue(current)
-    && (current.missions.some((mission) => !mission.done) || current.awaitingHandoff);
+    && (current.executionMode === "swarm" || current.missions.some((mission) => !mission.done) || current.awaitingHandoff);
   const canRestart = (objectiveId: string): boolean => {
     const current = store.find(objectiveId);
     const observed = ctx.consoleControl?.observe(objectiveId);
@@ -1219,6 +1224,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const language = languageOf(options);
     let current = objective(objectiveId);
     if (current.done) throw new ObjectiveStoreError("objective_done");
+    if (current.executionMode === "swarm") throw new ObjectiveStoreError("swarm_no_plan", undefined, { hint: "Swarm objectives run without missions or criteria. Use commence to start, or promote to switch to a standard objective." });
     const notice = await openCommander(objectiveId, options);
     rememberLanguage(objectiveId, language);
     store.recordStage(objectiveId, "planned");
@@ -1418,7 +1424,9 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         const dispatchAt = store.memberDispatch(sessionId)?.at ?? -1;
         const repliedAt = store.memberDelivered(sessionId) ?? -1;
         const idleKey = `${dispatchAt}:${generation ?? ""}:${revision}`;
-        if (outcome !== "failed" && !silent && dispatchAt >= 0 && repliedAt < dispatchAt && idleNotified.get(sessionId) !== idleKey) {
+        // 멈춘 목표는 구성원 실패·유휴 알림으로 지휘관을 다시 깨우지 않는다 — 실패 기록만 남긴다.
+        const stopped = current.stoppedAt !== null || stopping.has(objectiveId);
+        if (outcome !== "failed" && !silent && !stopped && dispatchAt >= 0 && repliedAt < dispatchAt && idleNotified.get(sessionId) !== idleKey) {
           idleNotified.set(sessionId, idleKey);
           const idle = language === "ko"
             ? `구성원 「${member.role}」(${member.id})의 턴이 ${outcome}으로 끝났고, 그 발주 이후 지휘관에게 온 메시지는 없다.`
@@ -1427,13 +1435,15 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         }
         if (outcome === "failed") {
           const failure = store.settleMemberFailure(sessionId, observation.output.failure ?? { error: "unknown" })!;
-          const notice = memberFailureTurn(current, member, failure, language);
-          void requestSend(objectiveId, notice, notice).catch((error: unknown) => {
-            // 늦은 거절이 다음 턴·회복·제거 이후의 실패 상태를 덮지 않는다. 좌표는 되돌리지 않는다.
-            if (disposed || !sameTurn(store.memberTurn(sessionId), turn)) return;
-            store.recordMemberNotificationFailure(sessionId, notificationFailureOf(error));
-            store.refresh(objectiveId);
-          });
+          if (!stopped) {
+            const notice = memberFailureTurn(current, member, failure, language);
+            void requestSend(objectiveId, notice, notice).catch((error: unknown) => {
+              // 늦은 거절이 다음 턴·회복·제거 이후의 실패 상태를 덮지 않는다. 좌표는 되돌리지 않는다.
+              if (disposed || !sameTurn(store.memberTurn(sessionId), turn)) return;
+              store.recordMemberNotificationFailure(sessionId, notificationFailureOf(error));
+              store.refresh(objectiveId);
+            });
+          }
           changed = true;
         } else if (store.memberFailure(sessionId)) {
           store.settleMemberFailure(sessionId, null);
@@ -1644,14 +1654,18 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     // 레코드 표식은 이 빌드의 create/createChild 전부(UI 런처·채팅·터미널·구성원)에 있다. channelTold 는 그 표식이 없는 예전 세션에 안내를 한 번 보낸 뒤의 기록이다.
     const told = store.channelTold(objectiveId, targetId) || messageChannelKnown(ctx.objectiveRecords.get(targetId));
     const body = message.text;
-    const memberRole = memberId !== null ? store.find(objectiveId)?.members.find((m) => m.id === memberId)?.role ?? "member" : null;
+    const ownerBoard = store.find(objectiveId);
+    const swarm = ownerBoard?.executionMode === "swarm";
+    const memberRole = memberId !== null ? ownerBoard?.members.find((m) => m.id === memberId)?.role ?? "member" : null;
     const isMemberFresh = memberId !== null && memberRole !== null && ctx.consoleControl?.isNextOpenFresh?.(targetId) === true;
     const freshNotice = isMemberFresh && memberRole !== null
-      ? memberFreshTurnNotice(objectiveId, memberRole, ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "ko" : "en")
+      ? memberFreshTurnNotice(objectiveId, memberRole, ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "ko" : "en", swarm)
       : "";
     if (isMemberFresh) ctx.consoleControl?.consumeFreshNotice?.(targetId);
-    // 받는 세션의 역할 서버 — 지휘관은 fleet-commander, 구성원은 fleet-member.
-    const roleServer = memberId === null ? FLEET_COMMANDER_MCP_SERVER : FLEET_MEMBER_MCP_SERVER;
+    // 받는 세션의 역할 서버 — 일반 지휘관은 fleet-commander, Swarm 지휘관은 fleet-swarm-commander, 구성원은 fleet-member.
+    const roleServer = memberId === null
+      ? (swarm ? FLEET_SWARM_COMMANDER_MCP_SERVER : FLEET_COMMANDER_MCP_SERVER)
+      : FLEET_MEMBER_MCP_SERVER;
     const text = relayModelText(message.from, speaker.title, message.messageId, message.replyTo, body, told ? null : channelNotice(ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "ko" : "en", roleServer), roleServer);
     try {
       await control().request({
@@ -1674,6 +1688,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
    */
   const canRetry = (current: Objective, message: { readonly to: ObjectiveMessageParty }): boolean => {
     if (current.archived || current.removed) return false;
+    if (current.stoppedAt !== null || stopping.has(current.id)) return false;
     const to = message.to;
     if (to.kind === "commander") return true;
     return !current.done && current.members.some((member) => member.id === to.memberId);
@@ -1772,10 +1787,14 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     quietTimer.unref?.();
   };
 
-  /** 기동·소집 중이거나 지휘관이 일하는 중인 목표의 완료를 거절한다. */
+  /** 기동·소집 중이거나 지휘관이 일하는 중인 목표(Swarm은 일하는 구성원 포함)의 완료를 거절한다. */
   const assertCompletable = (id: string) => {
     assertIdle(id);
     if (working(id)) throw new ObjectiveStoreError("objective_busy");
+    const current = store.find(id);
+    if (current?.executionMode === "swarm" && current.members.some((member) => working(member.id))) {
+      throw new ObjectiveStoreError("objective_busy");
+    }
   };
   /** 진행 중 턴·백그라운드 작업·입력/권한 대기가 남아 있는 세션은 완료 회수에서 끊지 않는다. */
   const sessionProtected = (sessionId: string): boolean => {
@@ -1947,12 +1966,32 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
 
     extend: (objectiveId, context, options) => orderedObjectiveRequest(objectiveId, async () => {
       const current = objective(objectiveId);
+      if (current.executionMode === "swarm") throw new ObjectiveStoreError("swarm_no_extend", undefined, { hint: "Use steer to continue a Swarm or promote to switch to a standard objective." });
       if (service.busy(objectiveId)) throw new ObjectiveStoreError("objective_busy");
       const intent = current.done ? lifecycleIntent(objectiveId) : undefined;
       return claim(objectiveId, async () => {
         store.extend(objectiveId, context, intent, options?.actor);
         await applyObjectiveIntent(objectiveId);
         return requestPlan(objectiveId, options, false);
+      }, "plan");
+    }),
+
+    promote: (objectiveId, options) => orderedObjectiveRequest(objectiveId, async () => {
+      const current = objective(objectiveId);
+      if (current.executionMode !== "swarm") throw new ObjectiveStoreError("not_swarm");
+      if (current.done) throw new ObjectiveStoreError("objective_done");
+      if (current.archived || current.removed) throw new ObjectiveStoreError("objective_archived");
+      assertIdle(objectiveId);
+      if (working(objectiveId) || current.members.some((member) => working(member.id))) {
+        throw new ObjectiveStoreError("objective_busy");
+      }
+      return claim(objectiveId, async () => {
+        const actor = options?.actor ?? "human";
+        const reviewer = actor === "commander" ? "human" : actor;
+        store.promote(objectiveId, reviewer, options?.context);
+        // 지휘관 자식 프로세스만 교체해 다음 턴(requestPlan)이 fleet-commander(16도구)를 받게 한다. 대화 원장은 보존된다.
+        try { await ctx.consoleControl?.disposeChat?.(objectiveId); } catch { /* 세션이 아직 없으면 무시 */ }
+        return requestPlan(objectiveId, options, true);
       }, "plan");
     }),
 
@@ -2210,7 +2249,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const delivered = store.find(objectiveId);
       store.setStopped(objectiveId, false);
       if ((delivered?.edited?.at ?? null) === reportedEditAt) store.setEdited(objectiveId, null);
-      if (delivered && !delivered.done && !delivered.criteriaOpen) store.setCriteriaOpen(objectiveId, true);
+      if (delivered && !delivered.done && !delivered.criteriaOpen && delivered.executionMode !== "swarm") store.setCriteriaOpen(objectiveId, true);
       // 지휘관이 다시 일하므로 앞선 충족 판단(곧 검토 대기)도 거둔다. 멈춘 뒤라면 보고 기대도 되살아난다.
       return store.clearMet(objectiveId, options?.actor ?? "human", options?.context);
     },

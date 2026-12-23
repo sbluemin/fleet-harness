@@ -1018,6 +1018,7 @@ const ORIGIN_SECTION_ORDER: readonly OriginSection[] = ["fleet", "fleet_plugin",
 const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
   "fleet-commodore",
   "fleet-commander",
+  "fleet-swarm-commander",
   "fleet-member",
   "fleet-browser",
   "fleet-chrome",

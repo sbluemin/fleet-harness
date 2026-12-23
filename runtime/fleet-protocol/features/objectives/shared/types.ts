@@ -651,6 +651,19 @@ export interface ObjectiveModesResponse {
   readonly modes: Readonly<Record<string, ExecutionMode | null>>;
 }
 
+export const SWARM_REPORT_RECOMMENDATIONS = ["finish", "continue", "promote"] as const;
+export type SwarmReportRecommendation = (typeof SWARM_REPORT_RECOMMENDATIONS)[number];
+export const MAX_SWARM_REPORT_FILES = 20;
+
+/** Swarm 지휘관이 사령관에게 올리는 결과 보고. `awaitingReview` 의 원천이다. */
+export interface SwarmReport {
+  readonly at: number;
+  readonly by: "commander" | ObjectiveReviewer;
+  readonly summary: readonly string[];
+  readonly files: readonly string[];
+  readonly recommendation?: SwarmReportRecommendation;
+}
+
 export interface StoredObjective {
   /** 아직 지휘관 Objective 이 없다 — 첫 기동 때 제거한다. */
   readonly pending?: true;
@@ -725,6 +738,10 @@ export interface StoredObjective {
   readonly extensionActive?: true;
   /** 인계 기록 — 있으면 인계 대기를 지나 검토 대기다. */
   readonly handoff?: StoredHandoff;
+  /** Swarm 지휘관의 결과 보고 — 있으면 Swarm 검토 대기다. steer·commence·promote 가 거둔다. */
+  readonly swarmReport?: SwarmReport;
+  /** Swarm에서 기존 목표 방식으로 승격된 시각(ms). */
+  readonly promotedAt?: number;
   /** 전달 전 참조는 보드에 공개하지 않는다. 확정한 빈 배열은 예산 등으로 한 건도 전달되지 않았다는 뜻이다. */
   readonly pendingRetrospectiveRefs?: readonly RetrospectiveRef[];
   readonly retrospectiveRefs?: readonly RetrospectiveRef[];
@@ -911,6 +928,10 @@ export interface Objective {
   readonly awaitingReview: boolean;
   /** 인계 기록 — 검토 대기와 완료된 목표에 남는다. 사람이 넘겼으면 retrospective 가 null. */
   readonly handoff: ObjectiveHandoff | null;
+  /** Swarm 결과 보고 — Swarm 검토 대기와 완료된 Swarm 목표에 남는다. */
+  readonly swarmReport?: SwarmReport | null;
+  /** Swarm에서 기존 목표로 승격된 시각(ms). */
+  readonly promotedAt?: number | null;
   /** 지휘관에게 실제로 전달한 회고만 담는다. */
   readonly retrospectiveRefs?: readonly RetrospectiveRef[];
   readonly extensions: readonly ObjectiveExtension[];
@@ -1040,16 +1061,17 @@ export function recordLines(summary: readonly string[]): readonly string[] | nul
 }
 
 /** 할 일이 끝났다 — 임무가 하나 이상 있고 모두 끝났으며, 기준 제안이 없고 달성 기준이 모두 충족으로 표시됐다. 완료 여부는 보지 않는다. */
-export function settled(objective: Pick<StoredObjective, "missions" | "criteria" | "criteriaProposals">): boolean {
+export function settled(objective: Pick<StoredObjective, "missions" | "criteria" | "criteriaProposals" | "executionMode">): boolean {
+  if (objective.executionMode === "swarm") return false;
   if (objective.missions.length === 0 || objective.criteriaProposals?.length) return false;
   return objective.missions.every((mission) => mission.done) && (objective.criteria ?? []).every((criterion) => !!criterion.met);
 }
 
-type ReviewShape = Pick<StoredObjective, "done" | "missions" | "criteria" | "criteriaProposals" | "handoff" | "planning" | "extensionActive">;
+type ReviewShape = Pick<StoredObjective, "done" | "missions" | "criteria" | "criteriaProposals" | "handoff" | "planning" | "extensionActive" | "executionMode" | "swarmReport">;
 /** 인계 대기 — 끝나지 않은 목표의 할 일이 끝났고, 아직 아무도 검토로 넘기지 않았다. */
-export const awaitingHandoff = (objective: ReviewShape): boolean => !objective.done && !(objective.planning && objective.extensionActive) && !objective.handoff && settled(objective);
-/** 검토 대기 — 끝나지 않은 목표의 할 일이 끝났고 인계 기록이 있다. */
-export const awaitingReview = (objective: ReviewShape): boolean => !objective.done && !!objective.handoff && settled(objective);
+export const awaitingHandoff = (objective: ReviewShape): boolean => objective.executionMode !== "swarm" && !objective.done && !(objective.planning && objective.extensionActive) && !objective.handoff && settled(objective);
+/** 검토 대기 — 일반 목표는 할 일이 끝나고 인계 기록이 있으며, Swarm 목표는 지휘관 보고(`swarmReport`)가 있다. */
+export const awaitingReview = (objective: ReviewShape): boolean => !objective.done && (objective.executionMode === "swarm" ? !!objective.swarmReport : !!objective.handoff && settled(objective));
 
 /**
  * 인계 기록의 유효성 — 기록은 할 일이 끝난 동안에만 뜻이 있다. 끝나지 않은 목표에서 그 조건이 깨졌으면 기록을 거둔다

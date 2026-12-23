@@ -380,7 +380,11 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       const theirs = reasons.filter((reason) => heldForPerson(objective, reason)).map((reason) => REASON_WORDS[reason]);
       lines.push(`- ${objective.id} "${objective.title}"`);
       lines.push(`  requestSource: ${JSON.stringify(objective.requestSource ?? null)}`);
-      lines.push(`  status: ${STATUS_WORDS[objectiveStatus(objective)]}${objective.missions.length ? ` · missions ${done}/${objective.missions.length} done` : " · no missions"}`);
+      lines.push(`  status: ${STATUS_WORDS[objectiveStatus(objective)]}${objective.executionMode === "swarm" ? " · swarm" : objective.missions.length ? ` · missions ${done}/${objective.missions.length} done` : " · no missions"}`);
+      if (objective.swarmReport) {
+        const rec = objective.swarmReport.recommendation ? `, recommendation: ${objective.swarmReport.recommendation}` : "";
+        lines.push(`  swarmReport: ${JSON.stringify(objective.swarmReport.summary)} (files: ${objective.swarmReport.files.length}${rec})`);
+      }
       if (mine.length) lines.push(`  waits on you: ${mine.join(", ")}`);
       if (theirs.length) lines.push(`  waits on the person: ${theirs.join(", ")}`);
       const stall = stallLine(objective, deps.observe, stallNotices.get(id), wokeForStall.has(id), at);
@@ -637,6 +641,7 @@ function inboxDigest(objectives: readonly Objective[], observe?: BoardObserver):
  * 사람에게 넘긴 항목을 기다리며 멈춘 그룹은 사람의 몫이다.
  */
 function awaitsCommodore(objective: Objective, observe: BoardObserver): boolean {
+  if (objective.executionMode === "swarm" && objective.stoppedAt !== null) return false;
   if (waitingReasons(objective, observe).some((reason) => !heldForPerson(objective, reason))) return true;
   if ((objective.personHolds ?? []).some((hold) => livePersonHold(objective, hold.target))) return false;
   return objective.planning || objective.commenced;
@@ -695,5 +700,5 @@ function groupLine(objective: Objective, observe: BoardObserver | undefined, idl
 const boardSignature = (objective: Objective): string => {
   // 구성원 실패 기록은 보드 시계를 옮기지 않는다 — 확인하지 않은 실패와 그 연속 횟수를 서명에 넣어 새 실패가 다시 깨우게 한다.
   const failures = objective.members.flatMap((member) => (member.failure && !member.failure.acknowledged ? [`${member.id}:${member.failure.consecutiveFailures}`] : []));
-  return `${objective.boardUpdatedAt ?? objective.createdAt}${failures.length ? `|${failures.join(",")}` : ""}`;
+  return `${objective.executionMode ?? "members"}|${objective.swarmReport?.at ?? ""}|${objective.boardUpdatedAt ?? objective.createdAt}${failures.length ? `|${failures.join(",")}` : ""}`;
 };

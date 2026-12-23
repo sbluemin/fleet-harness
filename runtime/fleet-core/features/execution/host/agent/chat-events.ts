@@ -1780,7 +1780,7 @@ function relayExcerpt(kind: "message" | "result", raw: string, lines: number, op
 
 /** 목표 message 도구. 그룹 전언, 휴면 이력 필터가 이 이름들을 본다. 옛 `fleet-objectives` 이름도 과거 전사 표시를 위해 알아본다. */
 export const OBJECTIVE_MESSAGE_TOOL = "mcp__fleet-objectives__message";
-export const OBJECTIVE_MESSAGE_TOOLS: ReadonlySet<string> = new Set([OBJECTIVE_MESSAGE_TOOL, "mcp__fleet-commander__member_message", "mcp__fleet-member__message_commander"]);
+export const OBJECTIVE_MESSAGE_TOOLS: ReadonlySet<string> = new Set([OBJECTIVE_MESSAGE_TOOL, "mcp__fleet-commander__member_message", "mcp__fleet-swarm-commander__member_message", "mcp__fleet-member__message_commander"]);
 /** `launch.ts` 의 세션 이름. 도구 요약에는 올리지 않는다. */
 const SESSION_NAME_SHAPED = /^objective-[0-9a-f]{6}-(?:cmdr|member-\d+)$/i;
 const ROSTER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

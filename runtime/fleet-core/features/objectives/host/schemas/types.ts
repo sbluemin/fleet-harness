@@ -27,13 +27,17 @@ import {
   MAX_OBJECTIVE_ACTIONS,
   MAX_PERSON_HOLD_REASON,
   MAX_PREREQUISITES,
+  MAX_RECORD_LINE,
+  MAX_RECORD_LINES,
   MAX_RETRO_PAIRS,
   MAX_RETRO_TEXT,
   MAX_ROLE,
   MAX_STEER_NOTICE_TEXT,
   MAX_STEER_NOTICES,
+  MAX_SWARM_REPORT_FILES,
   MAX_TITLE,
   PERSON_HOLD_TARGETS,
+  SWARM_REPORT_RECOMMENDATIONS,
   type CriterionProposalInput,
   type FollowupBodyInput,
   type FollowupReviseInput,
@@ -223,6 +227,15 @@ export const storedConsultationsSchema = z.array(z.object({
   ]).optional(),
   delivery: z.object({ state: z.enum(["pending", "sending", "submitted", "uncertain"]), at: z.number().optional() }).strict().optional(),
 }).strict());
+
+/** 저장된 Swarm 보고 — 모양이 어긋나면 다른 손상과 같이 파일을 비켜 둔다. */
+export const storedSwarmReportSchema = z.object({
+  at: z.number().finite(),
+  by: objectiveActorSchema,
+  summary: z.array(z.string().min(1).max(MAX_RECORD_LINE)).min(1).max(MAX_RECORD_LINES),
+  files: z.array(z.string().min(1).max(1024)).max(MAX_SWARM_REPORT_FILES),
+  recommendation: z.enum(SWARM_REPORT_RECOMMENDATIONS).optional(),
+}).strict();
 
 type AssertSame<SchemaOut, Protocol> = [SchemaOut] extends [Protocol]
   ? [Protocol] extends [SchemaOut] ? true : never

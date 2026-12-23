@@ -13,14 +13,14 @@ import { z } from "zod";
 import { createDurableJsonStore } from "@fleet-console/infra";
 import { sanitizeDurableConsoleState } from "../../workspace/host/durable-state.js";
 import { createObjectiveStorage } from "../host/storage.js";
-import { createObjectivesFeature, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER } from "../host/index.js";
+import { createObjectivesFeature, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, FLEET_SWARM_COMMANDER_MCP_SERVER } from "../host/index.js";
 import { boardMemoryEvidence, boardMemorySummary } from "../host/memory-board.js";
 import { imageInfo } from "../host/attachments.js";
-import { COMMANDER_REST_MS, criteriaSettleAdvice, inboxReasons, STALL_MS } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { COMMANDER_REST_MS, criteriaSettleAdvice, inboxReasons, objectiveStatus, STALL_MS, stallGate } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { createCommodoreBoardTools, createObjectiveConsoleTools, MAX_REMARK, MAX_TOOL_TITLE } from "../host/console-tools.js";
 import { createCommodoreBoardWatch, STALL_CHECK_MS, type StallNoticeSnapshot } from "../host/commodore-board.js";
 import { createLaunchService, recipientReplyTool } from "../host/launch.js";
-import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES } from "../host/objective-tools.js";
+import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, createSwarmCommanderMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES, FLEET_SWARM_COMMANDER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveStore } from "../host/store.js";
 import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_STEER_NOTICE_TEXT, MAX_STEER_NOTICES, MAX_TITLE, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -2962,9 +2962,9 @@ describe("Objectives contract", () => {
     const run = boardTools.find((tool) => tool.name === "objective_run")!;
     expect(boardTools.map((tool) => tool.name).sort()).toEqual(["objective_consult", "objective_manage", "objective_review", "objective_run", "objective_view"]);
     const actions = boardTools.flatMap((tool) => tool.actionSchema!.available({ caller: "commodore" }));
-    expect(actions).toHaveLength(33);
-    expect(new Set(actions).size).toBe(33);
-    for (const { name, description, inputSchema } of boardTools) expect(JSON.stringify({ name, description, inputSchema }).length).toBeLessThan(2574);
+    expect(actions).toHaveLength(34);
+    expect(new Set(actions).size).toBe(34);
+    for (const { name, description, inputSchema } of boardTools) expect(JSON.stringify({ name, description, inputSchema }).length).toBeLessThan(2740);
     const board = async (args: Record<string, unknown>) => {
       const result = await commodore.execute(args, { cwd: workspace }) as { isError: boolean; structuredContent: Record<string, unknown> };
       expect(result.isError).toBe(false);
@@ -4987,5 +4987,216 @@ describe("Objectives contract", () => {
     expect(clipped).toHaveLength(1);
     expect(clipped[0]!.text.length).toBe(MAX_STEER_NOTICE_TEXT);
     expect(clipped[0]!.text.endsWith("…")).toBe(true);
+  });
+
+  it("runs Swarm mode through shared folder, blocks completion while a member works, stops cleanly, and promotes preserving shared folder, members, and conversation", async () => {
+    const h = harness(() => "http://console.invalid", { solo: true, commodoreCommander: () => ({ model: "opus[1m]", effort: "high" }) });
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (String(url).endsWith("/api/v1/models/enabled-models")) {
+        return Response.json({ models: [
+          { model: "sonnet[1m]", fast: false, efforts: ["low", "high"], summary: "Sonnet" },
+          { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
+        ] });
+      }
+      if (String(url).endsWith("/api/v1/objectives/records/catalog")) {
+        return Response.json({ plugins: [{ id: "agent", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
+          { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
+          { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }, { id: "high", label: "HIGH", launch: { effort: "high" } }] },
+        ] }] }] }] });
+      }
+      return new Response("", { status: 404 });
+    });
+    const commodoreTools = createCommodoreBoardTools(h.ctx, h.store, h.launch, "c1");
+    const runTool = commodoreTools.find((tool) => tool.name === "objective_run")!;
+    const viewTool = commodoreTools.find((tool) => tool.name === "objective_view")!;
+    const reviewTool = commodoreTools.find((tool) => tool.name === "objective_review")!;
+    const execCommodore = async (tool: ConsoleMcpTool, args: Record<string, unknown>) =>
+      await tool.execute(args, { cwd: h.workspace, commodoreId: "c1" }) as { isError: boolean; structuredContent: Record<string, unknown> };
+
+    const swarmTools = createSwarmCommanderMcpTools(h.ctx, h.store, h.launch);
+    const memberTools = createMemberMcpTools(h.ctx, h.store, h.launch);
+    expect(swarmTools.map((tool) => tool.name)).toEqual([...FLEET_SWARM_COMMANDER_TOOL_NAMES]);
+    // Verify Swarm Commander schemas contain no \u escapes that break agy tool registration.
+    expect(JSON.stringify(swarmTools.map((tool) => tool.inputSchema))).not.toContain("\\u00");
+    expect(recipientReplyTool(FLEET_SWARM_COMMANDER_MCP_SERVER)).toBe("member_message");
+
+    const callSwarm = async (name: string, args: Record<string, unknown>, callerId: string) =>
+      await swarmTools.find((tool) => tool.name === name)!.execute(args, { cwd: h.workspace, caller: { kind: "objectiveRecord", objectiveId: callerId } }) as { isError: boolean; structuredContent: Record<string, unknown> };
+    const callMember = async (name: string, args: Record<string, unknown>, callerId: string) =>
+      await memberTools.find((tool) => tool.name === name)!.execute(args, { cwd: h.workspace, caller: { kind: "objectiveRecord", objectiveId: callerId } }) as { isError: boolean; structuredContent: Record<string, unknown> };
+
+    // 1. Commodore creates Swarm objective, adds member (executionMode stays "swarm"), plan is refused, commence starts.
+    const added = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Swarm explore", executionMode: "swarm", note: "Explore freely" });
+    expect(added.isError).toBe(false);
+    const id = String(added.structuredContent.objectiveId);
+    expect(h.store.find(id)?.executionMode).toBe("swarm");
+    expect(objectiveStatus(h.store.find(id)!)).toBe("pending");
+
+    const addedMember = await execCommodore(runTool, { action: "member_add", objectiveId: id, role: "Scout", context: "Check logs", memberModel: "sonnet[1m]" });
+    expect(addedMember.isError).toBe(false);
+    const memberId = String(addedMember.structuredContent.memberId);
+    expect(h.store.find(id)?.executionMode).toBe("swarm");
+
+    expect(await execCommodore(runTool, { action: "plan", objectiveId: id })).toMatchObject({ isError: true, structuredContent: { error: "swarm_no_plan" } });
+    const commenced = await execCommodore(runTool, { action: "commence", objectiveId: id });
+    expect(commenced).toMatchObject({ isError: false });
+    expect(h.store.find(id)?.commenced).toBe(true);
+    expect(objectiveStatus(h.store.find(id)!)).toBe("running");
+    expect(stallGate(h.store.find(id)!)).toBe(true);
+
+    // 2. Shared folder + member relay (no dispatch cap) + member result_seal refusal.
+    const sharedDirRes = await callSwarm("shared_dir", {}, id);
+    expect(sharedDirRes.isError).toBe(false);
+    const sharedRoot = String(sharedDirRes.structuredContent.root);
+    fs.writeFileSync(path.join(sharedRoot, "findings.md"), "# Findings\nResult ok\n", "utf8");
+
+    const relayed = await callSwarm("member_message", { to: memberId, text: "Inspect findings" }, id);
+    expect(relayed.isError).toBe(false);
+
+    const memberMine = await callMember("objective_mine", {}, memberId);
+    expect(memberMine.isError).toBe(false);
+    expect(memberMine.structuredContent.mode).toBe("swarm");
+    expect(memberMine.structuredContent).not.toHaveProperty("missions");
+    expect(memberMine.structuredContent.sharedDir).toBe(sharedRoot);
+
+    const sealBlocked = await callMember("result_seal", { path: "findings.md" }, memberId);
+    expect(sealBlocked).toMatchObject({ isError: true, structuredContent: { error: "swarm_no_evidence" } });
+
+    // 3. swarm_report rejects unsafe/missing files, reports workingMembers when member is active, and blocks complete while busy.
+    expect(await callSwarm("swarm_report", { summary: ["Bad path"], files: ["../secret.txt"] }, id))
+      .toMatchObject({ isError: true, structuredContent: { error: "invalid_shared_file" } });
+    expect(await callSwarm("swarm_report", { summary: ["Missing"], files: ["nope.md"] }, id))
+      .toMatchObject({ isError: true, structuredContent: { error: "invalid_shared_file" } });
+
+    h.activity.set(id, "idle");
+    h.activity.set(memberId, "running");
+    const reported = await callSwarm("swarm_report", { summary: ["Found root cause", "See findings.md"], files: ["findings.md"], recommendation: "finish" }, id);
+    expect(reported.isError).toBe(false);
+    expect(reported.structuredContent.awaitingReview).toBe(true);
+    expect(reported.structuredContent.workingMembers).toEqual([{ id: memberId, role: "Scout" }]);
+    expect(h.store.find(id)?.awaitingHandoff).toBe(false);
+    expect(h.store.find(id)?.awaitingReview).toBe(true);
+    expect(objectiveStatus(h.store.find(id)!)).toBe("review");
+
+    // Commodore cannot complete Swarm while member is still working.
+    expect(await execCommodore(reviewTool, { action: "complete", objectiveId: id }))
+      .toMatchObject({ isError: true, structuredContent: { error: "objective_busy" } });
+
+    // Commodore reads shared section (root + entries, no shared_file tool).
+    const sharedSection = await execCommodore(viewTool, { action: "read", objectiveId: id, section: "shared" });
+    expect(sharedSection.isError).toBe(false);
+    const sharedPayload = JSON.parse(String(sharedSection.structuredContent.text)) as { root: string; entries: { path: string }[] };
+    expect(sharedPayload.root).toBe(sharedRoot);
+    expect(sharedPayload.entries.map((entry) => entry.path)).toEqual(["findings.md"]);
+
+    // 4. Steer clears swarmReport; stop sets stoppedAt and suppresses stallGate.
+    const steered = await execCommodore(runTool, { action: "steer", objectiveId: id, context: "Dig deeper" });
+    expect(steered.isError).toBe(false);
+    expect(h.store.find(id)?.awaitingReview).toBe(false);
+    expect(h.store.find(id)?.swarmReport).toBeUndefined();
+
+    await h.launch.stop(id);
+    expect(h.store.find(id)?.stoppedAt).not.toBeNull();
+    expect(stallGate(h.store.find(id)!)).toBe(false);
+
+    // 5. Promote refused while member works, succeeds when idle, preserves shared/members, disposes Commander chat, enters planning.
+    h.activity.set(id, "idle");
+    h.activity.set(memberId, "running");
+    expect(await execCommodore(runTool, { action: "promote", objectiveId: id }))
+      .toMatchObject({ isError: true, structuredContent: { error: "objective_busy" } });
+
+    h.activity.set(memberId, "idle");
+    h.disposeChatCalls.length = 0;
+    h.markedFresh.length = 0;
+    const promoted = await execCommodore(runTool, { action: "promote", objectiveId: id, context: "Formalize findings" });
+    expect(promoted.isError).toBe(false);
+    const afterPromote = h.store.find(id)!;
+    expect(afterPromote.executionMode).toBe("members");
+    expect(afterPromote.promotedAt).toBeTypeOf("number");
+    expect(afterPromote.planning).toBe(true);
+    expect(afterPromote.criteriaOpen).toBe(true);
+    expect(afterPromote.members.map((member) => member.id)).toEqual([memberId]);
+    expect(fs.existsSync(path.join(sharedRoot, "findings.md"))).toBe(true);
+    expect(h.disposeChatCalls).toEqual([{ objectiveId: id }]);
+    expect(h.markedFresh).toEqual([]);
+    expect(h.sent.at(-1)?.text).toContain("Promoted from Swarm");
+
+    // After promotion, standard result_seal works for the member again.
+    const sealed = await callMember("result_seal", { path: "findings.md" }, memberId);
+    expect(sealed.isError).toBe(false);
+    expect(sealed.structuredContent.evidenceId).toBeTruthy();
+
+    // Promoting a solo Swarm (no members) transitions to "solo".
+    const soloSwarm = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Solo swarm", executionMode: "swarm" });
+    const soloId = String(soloSwarm.structuredContent.objectiveId);
+    const promotedSolo = await execCommodore(runTool, { action: "promote", objectiveId: soloId });
+    expect(promotedSolo.isError).toBe(false);
+    expect(h.store.find(soloId)?.executionMode).toBe("solo");
+
+    // Completed Swarm finishes cleanly when idle.
+    const finishSwarm = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Finish swarm", executionMode: "swarm" });
+    const finishId = String(finishSwarm.structuredContent.objectiveId);
+    await execCommodore(runTool, { action: "commence", objectiveId: finishId });
+    h.activity.set(finishId, "idle");
+    await callSwarm("swarm_report", { summary: ["All done"], recommendation: "finish" }, finishId);
+    const finished = await execCommodore(reviewTool, { action: "complete", objectiveId: finishId });
+    expect(finished.isError).toBe(false);
+    expect(h.store.find(finishId)?.done).toBeTruthy();
+    expect(h.store.find(finishId)?.executionMode).toBe("swarm");
+  });
+
+  it("keeps stopped objectives (normal and Swarm) from waking their Commander on member failure or idle notices across restart until resumed", async () => {
+    for (const mode of ["members", "swarm"] as const) {
+      const h = harness(() => "http://console.invalid", { solo: true });
+      const created = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: `Stop guard ${mode}`, ...(mode === "swarm" ? { executionMode: "swarm" } : {}) });
+      const id = created.id;
+      const withMember = h.store.memberAdd(id, { role: "Worker", launch: { mode: "model", model: "sonnet[1m]" } }, { kind: "commodore", commodoreId: "c1" });
+      const memberId = withMember.members[0]!.id;
+      if (mode === "members") h.store.missionAdd(id, { title: "Check", text: "Check repo" });
+      await h.launch.startCommander(id);
+      await h.launch.relay(id, memberId, "Start working");
+      h.activity.set(id, "running");
+      h.activity.set(memberId, "running");
+      await h.launch.stop(id);
+      expect(h.store.find(id)?.stoppedAt).not.toBeNull();
+      h.launch.dispose();
+
+      // Simulate Console restart on the same dataDir.
+      const after = h.restart();
+      h.activity.set(id, "idle");
+      h.activity.set(memberId, "idle");
+      after.launch.watchLiveOutcomes();
+      await after.launch.resumeInProgress();
+
+      const sentBefore = h.sent.length;
+      // Stale member failure after restart: failure record is stored, Commander is NOT woken.
+      h.outcomes.set(memberId, "failed");
+      h.outputDetails.set(memberId, { revision: 1, failure: { error: "unknown", last_assistant_message: "" } });
+      h.emitTurnEnd(memberId);
+      await Promise.resolve();
+      expect(after.store.find(id)?.stoppedAt).not.toBeNull();
+      expect(after.store.find(id)?.members[0]?.failure).toMatchObject({ error: "unknown", consecutiveFailures: 1 });
+      expect(h.sent).toHaveLength(sentBefore);
+
+      // Member idle turn without reply while stopped: Commander is still NOT woken.
+      h.outcomes.set(memberId, "succeeded");
+      h.outputDetails.set(memberId, { revision: 2 });
+      h.emitTurnEnd(memberId);
+      await Promise.resolve();
+      expect(h.sent).toHaveLength(sentBefore);
+
+      // After an explicit message clears stoppedAt, a subsequent member failure notifies the Commander again.
+      await after.launch.message(id, null, "Resume work");
+      expect(after.store.find(id)?.stoppedAt).toBeNull();
+      const sentAfterResume = h.sent.length;
+      h.outcomes.set(memberId, "failed");
+      h.outputDetails.set(memberId, { revision: 3, failure: { error: "server_error", last_assistant_message: "boom" } });
+      h.emitTurnEnd(memberId);
+      await Promise.resolve();
+      expect(h.sent.length).toBeGreaterThan(sentAfterResume);
+      expect(h.sent.at(-1)?.objectiveId).toBe(id);
+      expect(h.sent.at(-1)?.text).toContain(memberId);
+      after.launch.dispose();
+    }
   });
 });
