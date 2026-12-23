@@ -1,6 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 
 import type { WorldLifecycleState } from "../../shared/world-types.js";
 import type { TheWorldCoreDeps } from "../deps.js";
@@ -81,25 +81,6 @@ function CrescentMoonGlyph({ size = 13 }: { readonly size?: number }) {
       aria-hidden="true"
     >
       <path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.8 5.8 0 1 0 6.8 6.8Z" />
-    </svg>
-  );
-}
-
-function DesktopCompanionGlyph() {
-  return (
-    <svg
-      width={12}
-      height={12}
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.4}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="1.6" y="2.3" width="10.8" height="7.4" rx="1.6" />
-      <path d="M5 12h4M7 9.7V12" />
     </svg>
   );
 }
@@ -193,115 +174,8 @@ function PortalDockEntryContent({
   const worldForeground = isWorldForegroundLifecycle(lifecycle);
   const worldSuspended = lifecycle === "suspended";
   const worldStateAttr = worldForeground ? "open" : worldSuspended ? "suspended" : "closed";
-  const companionPort = deps.desktopCompanion ?? null;
-  const subscribeCompanion = useCallback(
-    (listener: () => void) => (companionPort ? companionPort.subscribeEnabled(listener) : () => undefined),
-    [companionPort],
-  );
-  const readCompanionEnabled = useCallback(
-    () => (companionPort ? companionPort.isEnabled() : false),
-    [companionPort],
-  );
-  const companionEnabled = useSyncExternalStore(subscribeCompanion, readCompanionEnabled, readCompanionEnabled);
-  const subscribeEntryGuide = useCallback(
-    (listener: () => void) =>
-      companionPort?.subscribeEntryGuidePending
-        ? companionPort.subscribeEntryGuidePending(listener)
-        : () => undefined,
-    [companionPort],
-  );
-  const readEntryGuidePending = useCallback(
-    () => (companionPort?.isEntryGuidePending ? companionPort.isEntryGuidePending() : false),
-    [companionPort],
-  );
-  const entryGuidePending = useSyncExternalStore(
-    subscribeEntryGuide,
-    readEntryGuidePending,
-    readEntryGuidePending,
-  );
-  const portalLineRef = useRef<HTMLDivElement>(null);
   const compactRestTriggerRef = useRef<HTMLButtonElement>(null);
   const [compactRestTip, setCompactRestTip] = useState<DOMRect | null>(null);
-  const companionGuideEligible = !compact && companionEnabled && companionPort !== null && entryGuidePending && !worldForeground;
-  const [blockingModalOpen, setBlockingModalOpen] = useState<boolean>(() =>
-    typeof document !== "undefined" && document.documentElement.hasAttribute("data-modal-open"),
-  );
-  useEffect(() => {
-    if (!companionGuideEligible || typeof document === "undefined") {
-      setBlockingModalOpen(false);
-      return undefined;
-    }
-    const root = document.documentElement;
-    const sync = () => {
-      setBlockingModalOpen(root.hasAttribute("data-modal-open"));
-    };
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(root, { attributes: true, attributeFilter: ["data-modal-open"] });
-    return () => observer.disconnect();
-  }, [companionGuideEligible]);
-  const modalOpenNow = typeof document !== "undefined" && document.documentElement.hasAttribute("data-modal-open");
-  const showEntryGuide = companionGuideEligible && !blockingModalOpen && !modalOpenNow;
-  const [guideAnchor, setGuideAnchor] = useState<{
-    readonly left: number;
-    readonly top: number;
-    readonly arrowTop: number;
-  } | null>(null);
-
-  useLayoutEffect(() => {
-    if (!showEntryGuide) {
-      setGuideAnchor(null);
-      return undefined;
-    }
-    const update = () => {
-      const el = portalLineRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
-      const vh = typeof window !== "undefined" ? window.innerHeight : 800;
-      const cardWidth = 256;
-      const cardEstimatedHeight = 128;
-      const left = Math.max(8, Math.min(rect.right + 10, vw - cardWidth - 8));
-      const top = Math.max(8, Math.min(rect.top - 6, vh - cardEstimatedHeight - 8));
-      const rowCenterY = rect.top + rect.height / 2;
-      const arrowTop = Math.max(12, Math.min(40, rowCenterY - top));
-      setGuideAnchor({ left, top, arrowTop });
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    const ro = typeof ResizeObserver !== "undefined" && portalLineRef.current
-      ? new ResizeObserver(update)
-      : null;
-    if (ro && portalLineRef.current) ro.observe(portalLineRef.current);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      ro?.disconnect();
-    };
-  }, [showEntryGuide]);
-
-  const handleDismissGuide = useCallback(() => {
-    companionPort?.dismissEntryGuide?.();
-  }, [companionPort]);
-
-  const handleEnterCompanion = useCallback(() => {
-    companionPort?.dismissEntryGuide?.();
-    unloadTheWorld();
-    companionPort?.enter();
-  }, [companionPort]);
-
-  useEffect(() => {
-    if (!showEntryGuide || typeof document === "undefined") return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      if (document.documentElement.hasAttribute("data-modal-open")) return;
-      event.preventDefault();
-      handleDismissGuide();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [showEntryGuide, handleDismissGuide]);
 
   const t = getPortalT(locale ?? deps.commodore.language());
 
@@ -385,7 +259,6 @@ function PortalDockEntryContent({
     );
   }
 
-  const showCompanion = companionEnabled && companionPort !== null;
   const portalButton = (
     <button
       type="button"
@@ -404,100 +277,33 @@ function PortalDockEntryContent({
     </button>
   );
 
-  if (!showCompanion && !worldLoaded) {
+  if (!worldLoaded) {
     return portalButton;
   }
 
   return (
     <div
-      ref={portalLineRef}
-      className={`the-world-portal-line${showCompanion ? " has-companion-chip" : ""}${worldLoaded ? " has-rest-action" : ""}${showEntryGuide ? " is-companion-guide-open" : ""}`}
+      className="the-world-portal-line has-rest-action"
       data-world-state={worldStateAttr}
     >
       {portalButton}
       <div className="the-world-portal-actions">
-        {showCompanion ? (
-          <button
-            type="button"
-            className="the-world-companion-chip"
-            data-companion-entry-chip=""
-            title={t("portal.companionTitle")}
-            aria-label={t("portal.companionAria")}
-            onClick={handleEnterCompanion}
-          >
-            <DesktopCompanionGlyph />
-            <span className="the-world-companion-chip-label">{t("portal.companionLabel")}</span>
-          </button>
-        ) : null}
-        {worldLoaded ? (
-          <button
-            type="button"
-            className="the-world-rest-btn"
-            data-world-rest-btn=""
-            title={t("portal.restTitle")}
-            aria-label={t("portal.restAria")}
-            onClick={handleRestWorld}
-          >
-            <span className="the-world-rest-icon" aria-hidden="true">
-              <CrescentMoonGlyph size={13} />
-            </span>
-            <span className="the-world-rest-label-wrap">
-              <span className="the-world-rest-label">{t("portal.restLabel")}</span>
-            </span>
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className="the-world-rest-btn"
+          data-world-rest-btn=""
+          title={t("portal.restTitle")}
+          aria-label={t("portal.restAria")}
+          onClick={handleRestWorld}
+        >
+          <span className="the-world-rest-icon" aria-hidden="true">
+            <CrescentMoonGlyph size={13} />
+          </span>
+          <span className="the-world-rest-label-wrap">
+            <span className="the-world-rest-label">{t("portal.restLabel")}</span>
+          </span>
+        </button>
       </div>
-      {showEntryGuide && guideAnchor ? (
-        <PopupPortal open mode="passive" interactive onPassiveEscape={handleDismissGuide}>
-          <aside
-            className="the-world-companion-guide"
-            data-companion-entry-guide=""
-            role="region"
-            aria-label={t("portal.companionGuideTitle")}
-            style={{ left: guideAnchor.left, top: guideAnchor.top }}
-          >
-            <span
-              className="the-world-companion-guide-arrow"
-              aria-hidden="true"
-              style={{ top: guideAnchor.arrowTop }}
-            />
-            <div className="the-world-companion-guide-head">
-              <span className="the-world-companion-guide-title">
-                <DesktopCompanionGlyph />
-                <span>{t("portal.companionGuideTitle")}</span>
-              </span>
-              <button
-                type="button"
-                className="the-world-companion-guide-close"
-                data-companion-guide-close=""
-                aria-label={t("portal.companionGuideCloseAria")}
-                onClick={handleDismissGuide}
-              >
-                ×
-              </button>
-            </div>
-            <p className="the-world-companion-guide-body">{t("portal.companionGuideBody")}</p>
-            <div className="the-world-companion-guide-actions">
-              <button
-                type="button"
-                className="the-world-companion-guide-btn is-primary"
-                data-companion-guide-enter=""
-                onClick={handleEnterCompanion}
-              >
-                {t("portal.companionGuideEnter")}
-              </button>
-              <button
-                type="button"
-                className="the-world-companion-guide-btn"
-                data-companion-guide-dismiss=""
-                onClick={handleDismissGuide}
-              >
-                {t("portal.companionGuideDismiss")}
-              </button>
-            </div>
-          </aside>
-        </PopupPortal>
-      ) : null}
     </div>
   );
 }
