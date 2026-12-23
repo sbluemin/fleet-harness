@@ -173,21 +173,26 @@ export function createRuntimeHomes(deps: HomeDeps) {
   const checking = new Map<string, ReturnType<typeof inspectCodex>>();
   async function inspectCodex(row: RuntimeAccount) {
     const home = accountHome("codex", row);
-    const before = stamp(home);
-    const result = await withCodex(row, async (cli) => {
-      const user = await cli.account();
-      if (!user || !row.email || row.email.toLowerCase() !== user.email?.toLowerCase()) return;
-      const rates = await cli.rates();
-      if (row.identity && rates.identity === row.identity) return rates.quota;
-    });
-    if (!result) {
-      await retire("codex", row);
-      return;
+    // Share the retry with all callers. A refresh can invalidate even a negative answer.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = stamp(home);
+      const result = await withCodex(row, async (cli) => {
+        const user = await cli.account();
+        if (!user || !row.email || row.email.toLowerCase() !== user.email?.toLowerCase()) return;
+        const rates = await cli.rates();
+        if (row.identity && rates.identity === row.identity) return rates.quota;
+      });
+      if (!await pinned("codex", row)) return;
+      const after = stamp(home);
+      if (before !== after) continue;
+      if (!result) {
+        await retire("codex", row);
+        return;
+      }
+      if (after) verifiedCodex.set(row.connectionKey, after);
+      return result;
     }
-    const after = stamp(home);
-    if (before !== after || !await pinned("codex", row)) return;
-    if (after) verifiedCodex.set(row.connectionKey, after);
-    return result;
+    return { status: "error" as const };
   }
   async function checkCodex(row: RuntimeAccount, quota = false) {
     const key = row.connectionKey;
@@ -199,7 +204,11 @@ export function createRuntimeHomes(deps: HomeDeps) {
     return checking.get(key);
   }
   async function verified(provider: AccountProvider, row: RuntimeAccount) {
-    if (provider === "codex") return !!await checkCodex(row);
+    if (provider === "codex") {
+      const result = await checkCodex(row);
+      if (result?.status === "error") throw new CliAuthError("status_changed");
+      return result?.status === "ok";
+    }
     let state = await checkClaude(row);
     // A busy machine can outlast one probe. Try once more before reporting it.
     if (state.code === "timeout") state = await checkClaude(row);
@@ -372,7 +381,7 @@ export function createRuntimeHomes(deps: HomeDeps) {
       const home = accountHome(provider, row);
       if (provider === "codex") await warm(provider, home);
       const confirmed = await verified(provider, row).catch((error) => {
-        if (provider !== "claude" || !(error instanceof CliAuthError)) throw error;
+        if (!(error instanceof CliAuthError) || (provider === "codex" && error.code !== "status_changed")) throw error;
         // Callers already know both codes: a CLI that cannot run, and a session that could not open, which they may retry.
         throw new RuntimeError("failed", error.code === "missing" || error.code === "unsupported" ? "agent_cli_unavailable" : "session_failed");
       });
