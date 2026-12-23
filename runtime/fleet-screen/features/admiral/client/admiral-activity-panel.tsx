@@ -19,7 +19,6 @@ import { AdmiralAutoReportHeader } from "./admiral-conversation.js";
 import { OpenUIEntityAvatarContext, OpenUIPluginBoundary } from "../../execution/client/agent/openui-boundary.js";
 import { renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
 import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
-import { stripMarkdownToPlainText } from "../../execution/client/agent/chat/group/commander-flow-virtual.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
 import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
@@ -74,7 +73,8 @@ import {
   useAdmiralSnapshot,
   type AdmiralActivitySectionKey,
 } from "./admiral-state.js";
-import { formatAdmiralAttentionReason, formatAdmiralRelativeTime, getAdmiralT, plainAdmiralText, type AdmiralLanguage } from "./i18n.js";
+import { formatAdmiralAttentionReason, formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import { admiralSummaryLine, admiralSummaryLines } from "./admiral-summary-line.js";
 import { delegationObjectives, delegationRecoveryStatus } from "./openui-ports.js";
 
 export interface AdmiralActivityPanelProps {
@@ -464,11 +464,10 @@ function taskConclusion(branches: readonly TaskCommodoreBranch[], language: Admi
   const latest = branches.flatMap((branch) => branch.results)
     .filter((result) => !result.excluded && !result.recovered && result.status === "completed")
     .sort((a, b) => b.at - a.at)[0];
-  const report = latest?.summary || latest?.latestReply || "";
-  const lines = stripMarkdownToPlainText(plainAdmiralText(report, language))
-    .split(/\n| · /).map((line) => line.trim()).filter(Boolean);
+  const summary = admiralSummaryLines(latest?.summary, language);
+  const lines = summary.length > 0 ? summary : admiralSummaryLines(latest?.latestReply, language);
   return lines.find((line) => /병합|머지|변경\s*없|\bmerged?\b|\bno changes?\b/i.test(line))
-    ?? lines[0] ?? getAdmiralT(language)("admiral.rail.taskStatus.completed");
+    ?? (lines.join(" · ") || getAdmiralT(language)("admiral.rail.taskStatus.completed"));
 }
 
 function taskDotClass(task: AdmiralTask, attention: boolean, branches: readonly TaskCommodoreBranch[]): string {
@@ -1303,7 +1302,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     const upcomingWaves = groupUpcomingWaves(task.upcoming);
 
     const renderReport = (report: (typeof reports)[number], index: number) => {
-      const preview = stripMarkdownToPlainText(report.text.split("```")[0] ?? "").trim();
+      const preview = admiralSummaryLine(report.text.split("```")[0], language);
       const number = reports.length - index;
       return (
         // 최신 보고는 스트림의 펼침 상태를 잇고 같은 턴의 이전 본문들은 개별 기록으로 구분한다.
@@ -1401,9 +1400,9 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
               const directPreview = branch.objectives.length === 0
                 ? (branch.allExcluded
                   ? t("admiral.status.excluded")
-                  : (formatAdmiralAttentionReason(branch.attentionReason, language)
-                    || formatAdmiralAttentionReason(branch.directSummary, language)
-                    || formatAdmiralAttentionReason(branch.latestReply, language)
+                  : (admiralSummaryLine(branch.attentionReason, language)
+                    || admiralSummaryLine(branch.directSummary, language)
+                    || admiralSummaryLine(branch.latestReply, language)
                     || delegationStatusLabel(branch.status, language)))
                 : null;
               return (
@@ -1465,9 +1464,9 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                     ) : directPreview ? (
                       <span
                         className="admiral-task-direct-preview"
-                        title={stripMarkdownToPlainText(directPreview)}
+                        title={directPreview}
                       >
-                        {stripMarkdownToPlainText(directPreview)}
+                        {directPreview}
                       </span>
                     ) : null}
                   </div>
