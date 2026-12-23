@@ -8,8 +8,24 @@ git -C <root> worktree add -b <topic> <path> origin/canary
 cd <path> && pnpm install --frozen-lockfile
 ```
 
-A second build raced the workspace build in `postinstall` and forced a reinstall. Even if `node_modules` is present, let the install command finish successfully before starting a build or test in that tree.
+Wait for install to finish successfully before building or testing. The workspace build in `postinstall` can still be running when `node_modules` appears.
 
 `worktree add` creates the checkout even if installation later fails. Fix the install there; linking files from the main checkout mixes builds. Anchor every edit, background job and check to that absolute path. Check main status for stray edits if a command ran elsewhere.
 
 The initial upstream can be `origin/canary`. Name the destination on first push: `git push -u origin HEAD:<topic>`.
+
+## Before the first edit
+
+From the worktree root, pass repo-relative files (even new ones) or directories ending in `/`. This walks only their ancestors and handles Git's NUL-separated paths, including spaces. Read the root instructions first, then the matching children.
+
+```sh
+printf '%s\0' runtime/fleet-screen/features/the-world/ |
+while IFS= read -r -d '' file; do
+  file=${file#./}
+  while [[ $file == */* ]]; do
+    file=${file%/*}
+    if [[ -f "$file/AGENTS.md" ]]; then printf '%s\n' "$file/AGENTS.md"; fi
+  done
+  echo AGENTS.md
+done | sort -u
+```

@@ -124,6 +124,7 @@ export interface CompanionChatWindowLike {
     options?: { readonly visibleOnFullScreen?: boolean; readonly skipTransformProcessType?: boolean },
   ): void;
   show(): void;
+  showInactive(): void;
   focus(): void;
   blur(): void;
   hide(): void;
@@ -169,6 +170,7 @@ export interface CompanionControllerDeps {
     askId?: string,
   ) => void | Promise<unknown>;
   readonly getMainWindowBounds?: () => CompanionBounds | null;
+  readonly showChatInactive?: boolean;
   /** macOS: 보이는 Space가 바뀔 때마다 알린다. 전체 화면 앱으로 옮긴 것도 포함한다. */
   readonly subscribeActiveSpace?: (listener: () => void) => () => void;
   /** macOS: 채팅 창을 열기 직전의 전면 외부 앱 PID를 기록한다(`app.hide()` 회귀 없이 포커스 복원). 비동기 반환도 허용한다. */
@@ -1275,7 +1277,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     resetChatSelection();
     if (chatWindow && !chatWindow.isDestroyed()) {
       setChatBackgroundThrottling(chatWindow, true);
-      if (restoreFocus && wasOpen) {
+      if (!deps.showChatInactive && restoreFocus && wasOpen) {
         try {
           if (platform !== "win32") {
             chatWindow.blur();
@@ -1329,6 +1331,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         || !chatWindow
         || chatWindow.isDestroyed()
       ) {
+        return;
+      }
+      if (deps.showChatInactive) {
+        chatWindow.showInactive();
         return;
       }
       // macOS에서는 패널이라 앱을 활성화하지 않고 키보드만 받는다. 쓰던 앱은 활성인 채로 남는다.
@@ -1417,7 +1423,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         // 첫 선택·로드 중 재선택 경합 보완: 부트스트랩 이후 변경된 최신 선택 대상을 즉시 재전달한다.
         emitStateChanged();
         emitChatTargetChanged();
-        if (chatOpen && !quitting && !disposed && created.isVisible()) {
+        if (!deps.showChatInactive && chatOpen && !quitting && !disposed && created.isVisible()) {
           created.focus();
         }
       });
@@ -1491,7 +1497,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const captureFrontmostAppNonBlocking = (): void => {
-    if (platform !== "darwin" || !deps.captureFrontmostApp) return;
+    if (deps.showChatInactive || platform !== "darwin" || !deps.captureFrontmostApp) return;
     try {
       const result = deps.captureFrontmostApp();
       if (typeof result === "number") {
@@ -1515,7 +1521,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   // 캐시가 신선하거나 이미 호버 중 캡처된 경우 동기(null)로 통과하고, 미스 시에만
   // 짧은 타임아웃 가드된 조회가 끝난 뒤 채팅창을 활성화한다.
   const captureFrontmostBeforeActivate = (): Promise<void> | null => {
-    if (platform !== "darwin" || !deps.captureFrontmostApp || previousFrontAppPid !== null) {
+    if (deps.showChatInactive || platform !== "darwin" || !deps.captureFrontmostApp || previousFrontAppPid !== null) {
       return null;
     }
     try {

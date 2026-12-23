@@ -56,7 +56,7 @@ export interface DesktopShellWindow {
   /** launch-controller 호환 — consoleContents 와 같다. */
   readonly webContents: WebContents;
   isDestroyed(): boolean;
-  show(): void;
+  show(inactive?: boolean): void;
   hide(): void;
   focus(): void;
   isMinimized(): boolean;
@@ -215,7 +215,7 @@ export function createDesktopShellWindow(base: BaseWindow, consoleView: WebConte
     stack,
     get webContents() { return consoleContents; },
     isDestroyed: () => base.isDestroyed(),
-    show: () => base.show(),
+    show: (inactive) => inactive ? base.showInactive() : base.show(),
     hide: () => base.hide(),
     focus: () => base.focus(),
     isMinimized: () => base.isMinimized(),
