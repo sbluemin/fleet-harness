@@ -5,6 +5,32 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.368.0] - 2026-12-23
+
+### fleet-console
+
+#### Added
+- Read and edit every ship in a large operation plan on a narrow screen by switching between waves on the quay.
+
+#### Fixed
+- Result summaries next to handed-off work in the Admiral chat no longer show raw Markdown links and symbols.
+- After you close the image picker in the Admiral or Commodore chat without choosing a file, you can keep typing right away.
+
+### fleet-desktop
+
+#### Added
+- The Companion now tells you each time something you handed off finishes. Its name and result appear above the Admiral for a moment, then a small check mark stays until you open the chat. Click either one to see that operation.
+
+#### Changed
+- Removed the Desktop Companion entry button and first-time popover from The World sidebar row; enter Desktop Companion by closing the main window or from the app or tray menu.
+- On Windows, Desktop Companion now follows the Console you start with. If you start with WSL, the Admiral, badges and chat on your desktop come from WSL.
+
+#### Fixed
+- Desktop Companion no longer turns itself back off when you start with WSL and Fleet Console on this computer is an older version.
+- If Desktop Companion cannot be turned on, Settings now tells you which Console to update or that the setting was not saved.
+- The first letters you type right after opening the Companion chat for the first time no longer go missing. The chat now appears once it is ready for typing.
+- After you close the image picker in the Companion chat without choosing a file, you can keep typing right away.
+
 ## [1.367.0] - 2026-12-23
 
 ### fleet-console
