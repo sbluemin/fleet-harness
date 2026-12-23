@@ -53,16 +53,16 @@ import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-se
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
-import { createApprovalLedger } from "./approvals.js";
+import { createApprovalLedger, type ApprovalReply } from "./approvals.js";
 import { createCrew } from "./crew.js";
 import { createOperations, type AdmiralTurn } from "./operations.js";
 import { createPlanLedger, type AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
-import { approvalsNote, outsidePlanNote, planCrewNote, planTurnNote, strandedNote, wavesNote } from "./turn-notes.js";
+import { approvalReplyNote, approvalsNote, outsidePlanNote, planCrewNote, planTurnNote, strandedNote, wavesNote } from "./turn-notes.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
 import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
-import { createAdmiralPluginTool, createAdmiralTools } from "./tools.js";
+import { createAdmiralPluginTool, createAdmiralTools, errorResult } from "./tools.js";
 import { createCommodoreQuestions, type CommodoreQuestions } from "./commodore-questions.js";
 
 interface AdmiralSession extends ConsoleResidentSession {
@@ -147,6 +147,7 @@ interface PendingTurn {
   readonly planId?: string;
   /** 사람이 눌러 이미 편성에 반영된 답. */
   readonly taken?: AdmiralPlanOption;
+  readonly reply?: ApprovalReply;
   readonly sourceMessageSeq?: number;
   readonly images?: AdmiralMessageImages;
   readonly done?: (delivered: boolean) => void;
@@ -171,6 +172,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let activeTurnId: string | undefined;
   let activeSourceMessageSeq: number | undefined;
   let activeOrigin: PendingTurn["origin"] = "person";
+  let activeReply: ApprovalReply | undefined;
   let activePlanId: string | undefined;
   /** 입안이 끝나 이 턴만 거둔다. 사람의 중지와 달리 다른 대기 턴은 그대로 이어진다. */
   let turnAborted = false;
@@ -520,7 +522,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   const currentTurn = (): AdmiralTurn => ({
     kind: !turnActive ? null : activeReport.length ? "report" : activeOrigin,
-    turnId: activeTurnId, messageSeq: activeSourceMessageSeq, planId: activePlanId,
+    reply: activeReply, turnId: activeTurnId, messageSeq: activeSourceMessageSeq, planId: activePlanId,
   });
   let assembled = false;
   const operations = createOperations({
@@ -692,6 +694,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (event.kind === "tool-start" || event.kind === "tool-end" || event.kind === "text") replaySafe = false;
       switch (event.kind) {
         case "text":
+          // 카드 턴의 확인은 실제 처리 뒤에만 보여 준다. 도구를 생략한 성공 문구도 남기지 않는다.
+          if (activeReply && approvals.all().some((row) => row.id === activeReply?.approvalId)) return;
           if (turnActive && !outdatedReport()) {
             flushThinking();
             textBuffer += event.text;
@@ -758,6 +762,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
             ...tool,
             execute(args, context) {
               replaySafe = false;
+              if (activeReply && tool.name !== "admiral_delegate") return Promise.resolve(errorResult("approval_only"));
               return tool.execute(args, context);
             },
           })),
@@ -782,12 +787,13 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   /** 개시하거나 접어서 끊긴 입안 턴이다. 사람이 멈춘 것이 아니므로 대화에 중지했다고 남기지 않는다. */
   const endAborted = (): undefined => { phase = "idle"; };
 
-  const runSingleTurn = async (turn: Pick<PendingTurn, "prompt" | "human" | "origin" | "sourceMessageSeq" | "images" | "planId" | "taken">, batch: ReportBatch = []) => {
+  const runSingleTurn = async (turn: PendingTurn, batch: ReportBatch = []) => {
     const { prompt: promptText, human, sourceMessageSeq, images } = turn;
     const turnId = `adm_${randomUUID()}`;
     replaySafe = true;
     turnAborted = false;
     activeOrigin = turn.origin;
+    activeReply = turn.reply;
     // 묻는 사이 입안이 접혔거나 떠났으면 더는 입안 턴이 아니다.
     activePlanId = turn.planId && plans.read()?.id === turn.planId ? turn.planId : undefined;
     activeTurnId = turnId;
@@ -886,6 +892,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         appendTranscript({ kind: "result", outcome: "cancelled", turnId });
         return;
       }
+      if (!summary.error && turn.reply && approvals.pending(turn.reply.approvalId) === turn.reply) {
+        throw new Error("approval_not_processed");
+      }
       if (summary.error) {
         phase = "error";
         lastError = summary.error.code;
@@ -970,6 +979,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       pages.clear();
       activeTurnId = undefined;
       activeSourceMessageSeq = undefined;
+      activeReply = undefined;
       activePlanId = undefined;
       turnAborted = false;
       approvals.settleRevision();
@@ -1001,6 +1011,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       return;
     }
 
+    if (next.reply && approvals.pending(next.reply.approvalId) !== next.reply) return;
     let delivered = false;
     let retained = false;
     try {
@@ -1303,6 +1314,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         entry = appendTranscript({ kind: "message", text, references, ...stage() });
       }
       if (planId) plans.noteMessage(planId, entry.seq);
+      else approvals.reconsider(entry.seq);
       // 이미지는 별도 턴에서 보낸다. 뒤따르는 설명이 대기 중인 이미지보다 먼저 전달되지 않도록 한다.
       enqueuePerson({ prompt, human: true, origin: "person", sourceMessageSeq: entry.seq, ...(images ? { images } : {}), ...(planId ? { planId } : {}) }, !images);
       return { entry, star: computeStar(), run: buildRunStatus() };
@@ -1364,7 +1376,22 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       return state;
     },
     settleApproval(id: string, approve: boolean): AdmiralStateView {
-      operations.settleApproval(id, approve);
+      if (stopping || disposed) throw new AdmiralRefusal("admiral_stopping");
+      const reply = { approvalId: id, drop: !approve };
+      const pending = approvals.pending(id);
+      if (pending) {
+        if (pending.drop !== reply.drop) throw new AdmiralRefusal("approval_pending");
+        return buildStateView();
+      }
+      const { shown } = operations.checkApproval(id, approve);
+      const label = deps.store.readState().language === "ko" ? (approve ? "승인" : "거절") : (approve ? "Approve" : "Decline");
+      const entry = appendTranscript({ kind: "message", text: `${label} · ${shown.title} (${shown.aliases.join(", ")})` });
+      approvals.reserve(reply);
+      // 사람의 답이지만 자유 대화와 섞지 않는다. 중지·오류·도구 누락 때도 카드를 돌려준다.
+      enqueuePerson({
+        prompt: approvalReplyNote(reply, shown.aliases), human: false, origin: "person", reply,
+        sourceMessageSeq: entry.seq, done: () => approvals.release(reply),
+      }, false);
       return buildStateView();
     },
     /** 사람의 편집. 제안한 답을 골랐으면 그 말을 대화에 남기고, 제독이 이어서 말할 입안 턴을 건다. */

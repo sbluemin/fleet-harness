@@ -141,6 +141,13 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
       if (failure) throw failure;
       expect(acted).toBe(true);
     },
+    async decide(id: string, approve: boolean) {
+      let result;
+      script.push(async () => { result = await this.tool("admiral_delegate", { approvalId: id, ...(!approve ? { drop: true } : {}) }); });
+      expect((await post("approval", { id, approve })).status).toBe(200);
+      await host.runtime.waitForIdle();
+      expect(result).toMatchObject({ isError: false });
+    },
     delegate: (input: DelegateInput): DelegateResult => host.runtime.delegate(input),
     tool: async (name: string, input: unknown) => await tools.find((tool) => tool.name === name)!.execute(input, { cwd: dir }) as { isError?: boolean; structuredContent: Record<string, unknown> },
     /** 에이전트 앞단의 MCP 관문이 도구보다 먼저 하는 검사. 여기서 막히면 도구가 쓰임을 알려 줄 수 없다. */
@@ -206,12 +213,77 @@ describe("Admiral approval gate", () => {
     bay.roster.delete("heron");
     expect(await bay.post("approval", { id, approve: true })).toMatchObject({ status: 404, body: { error: "unknown_commodore", commodoreId: "heron" } });
     expect(bay.sent).toHaveLength(1);
-    expect((await bay.post("approval", { id, approve: false })).body.approvals).toEqual([]);
+    await bay.decide(id, false);
+    expect(bay.state().approvals).toEqual([]);
 
     // 전권 위임은 묻지 않는다.
     expect((await bay.post("command", { mode: "full" })).body.command).toBe("full");
     await bay.say("Just do it", () => { bay.delegate({ task: { ...task, title: "Now" }, delegations: [{ commodoreId: "tern", request: "C" }] }); });
     expect(last(bay.sent).text).toBe("C");
+  });
+
+  it("queues only the clicked decision, even across competing replies, and restores unprocessed cards", async () => {
+    const bay = harbor();
+    await bay.settle();
+    await bay.say("Two requests", () => {
+      for (const request of ["A", "B"]) bay.delegate({ task, delegations: [{ commodoreId: "gull", request }] });
+    });
+    const [first, second] = bay.state().approvals!.map((row) => row.id);
+    const click = (approve = true) => bay.post("approval", { id: second, approve });
+    const call = (approvalId: string, drop = false) => bay.tool("admiral_delegate", { approvalId, ...(drop ? { drop: true } : {}) });
+    // 다른 턴이 끝나기 전 두 기기에서 같은 카드에 답한다.
+    let finish!: () => void;
+    bay.script.push(() => new Promise<void>((resolve) => { finish = resolve; }));
+    bay.host.runtime.sendMessage("Status?");
+    await bay.settle();
+    expect((await click()).body.approvals).toMatchObject([{ id: first }]);
+    expect((await click()).status).toBe(200);
+    expect((await click(false)).status).toBe(409);
+    expect((await call(second!)).isError).toBe(true);
+    expect(bay.sent).toEqual([]);
+    const errors: boolean[] = [];
+    bay.script.push(async () => {
+      for (const result of [await call(first!), await call(second!, true),
+        await bay.tool("admiral_delegate", { operation: task, delegations: [{ commodoreId: "tern", request: "C" }] }),
+        await call(second!), await call(second!)]) errors.push(!!result.isError);
+    });
+    finish();
+    await bay.host.runtime.waitForIdle();
+    expect(errors).toEqual([true, true, true, false, true]);
+    expect(last(bay.prompts)).toContain(second);
+    expect(last(bay.prompts)).not.toContain(first);
+    expect(bay.sent.map((item) => item.text)).toEqual(["B"]);
+
+    // 도구를 부르지 않고 끝내도 성공이 아니다. 재시작 후 카드를 다시 눌러 거절할 수 있다.
+    await bay.post("approval", { id: first, approve: true });
+    await bay.host.runtime.waitForIdle();
+    expect(bay.state()).toMatchObject({ run: { phase: "error" }, approvals: [{ id: first }] });
+    await bay.restart();
+    await bay.decide(first!, false);
+    expect(bay.state().approvals).toEqual([]);
+    expect(bay.sent).toHaveLength(1);
+  });
+
+  it("lets a newer chat refusal supersede an unconsumed button approval", async () => {
+    const bay = harbor();
+    await bay.settle();
+    await bay.say("Fix login", () => { bay.delegate({ task, delegations: [{ commodoreId: "gull", request: "Fix" }] }); });
+    const { id } = last(bay.state().approvals!);
+    let resume!: () => void;
+    let stale;
+    bay.script.push(async () => {
+      await new Promise<void>((resolve) => { resume = resolve; });
+      stale = await bay.tool("admiral_delegate", { approvalId: id });
+    });
+    await bay.post("approval", { id, approve: true });
+    await bay.settle();
+    bay.script.push(async () => { await bay.tool("admiral_delegate", { approvalId: id, drop: true }); });
+    bay.host.runtime.sendMessage("Actually no");
+    resume();
+    await bay.host.runtime.waitForIdle();
+    expect(stale).toMatchObject({ isError: true });
+    expect(bay.state().approvals).toEqual([]);
+    expect(bay.sent).toEqual([]);
   });
 
   it("lets the person refuse or approve in words through the tool, only after the request was made", async () => {
@@ -263,7 +335,7 @@ describe("Admiral approval gate", () => {
     // 한 말에서 나온 두 요청은 같은 상대여도 서로 다른 일이다.
     await bay.say("Look at the logs and tidy the docs", () => { hold("Read the logs"); hold("Tidy the docs"); });
     expect(cards()).toEqual(["Read the logs", "Tidy the docs"]);
-    await bay.post("approval", { id: ids.pop(), approve: false });
+    await bay.decide(ids.pop()!, false);
 
     await bay.say("Read the alerts too", async () => {
       hold("Read the logs and the alerts");
@@ -281,7 +353,7 @@ describe("Admiral approval gate", () => {
     await bay.say("And the metrics", () => { hold("Read the logs, alerts and metrics"); expect(cards()).toHaveLength(1); });
     expect(cards()).toEqual(["Read the logs and the alerts", "Read the logs, alerts and metrics"]);
     expect(last(bay.published.filter((event) => event.op === "approvals"))).toMatchObject({ approvals: [{ id: ids[1] }, { id: ids[2] }], star: { attentionCount: 2 } });
-    await bay.post("approval", { id: ids[1], approve: false });
+    await bay.decide(ids[1]!, false);
 
     // 받는 사령관을 바꿔 다시 청해도 옛 카드와 함께 나갈 수 없다.
     await bay.say("Give it to Tern instead", async () => {
@@ -299,7 +371,7 @@ describe("Admiral approval gate", () => {
       expect(bay.state().approvals!.map((row) => row.id)).toEqual([ids[4]]);
     });
     expect(bay.state().approvals!.map((row) => row.id)).toEqual([ids[3], ids[4]]);
-    for (const id of ids.slice(3)) expect((await bay.post("approval", { id, approve: true })).status).toBe(200);
+    for (const id of ids.slice(3)) await bay.decide(id, true);
     expect(bay.sent.map(({ to, text }) => [to, text])).toEqual([["tern", "Read the logs, alerts and metrics"], ["heron", "Tidy the docs"]]);
   });
 
@@ -322,11 +394,11 @@ describe("Admiral approval gate", () => {
       expect(bay.delegate(change)).toMatchObject(held);
     });
     expect(bay.sent.map(({ to, text }) => [to, text])).toEqual([["gull", "Center the tabs"], ["gull", "Keep the tabs left"]]);
-    for (const { id } of bay.state().approvals!) await bay.post("approval", { id, approve: false });
+    for (const { id } of bay.state().approvals!) await bay.decide(id, false);
 
     // 사람 말로 시작하지 않은 턴과 끝난 일은 면제하지 않는다.
     expect(bay.delegate(change)).toMatchObject({ status: "awaiting_approval" });
-    await bay.post("approval", { id: last(bay.state().approvals!).id, approve: false });
+    await bay.decide(last(bay.state().approvals!).id, false);
     for (const { id } of [...bay.sent]) bay.report(id, "completed");
     await bay.host.runtime.waitForIdle();
     await bay.say("And make them bold", () => { expect(bay.delegate(change)).toMatchObject({ status: "awaiting_approval" }); });
@@ -454,7 +526,7 @@ describe("Admiral operation planning", () => {
     });
     // 승인을 기다리는 동안 이름이 바뀌어도 승인한 상대에게 간다. 이름이 겹치면 번호와 함께 되묻는다.
     Object.assign(bay.labels, { tern: "Gull", heron: "Lark" });
-    await bay.post("approval", { id: bay.state().approvals![0]!.id, approve: true });
+    await bay.decide(bay.state().approvals![0]!.id, true);
     expect(last(bay.sent).to).toBe("heron");
     await bay.say("Ask Gull", async () => {
       expect(await call("admiral_read_commodore", { commodoreId: "Gull" })).toMatchObject({
@@ -584,7 +656,7 @@ describe("Admiral operation waves", () => {
     // 고친 요청이 승인을 기다리는 동안 앞 진이 끝나도 옛 편성으로 먼저 떠나지 않는다.
     bay.report(lead, "completed");
     expect(bay.sent).toHaveLength(1);
-    expect((await bay.post("approval", { id: bay.state().approvals![0]!.id, approve: true })).status).toBe(200);
+    await bay.decide(bay.state().approvals![0]!.id, true);
     expect(bay.host.store.getTask(first)?.upcoming).toBeUndefined();
     await bay.restart();
     expect(bay.sent.map((row) => row.to)).toEqual(["gull", "tern"]);
@@ -645,7 +717,7 @@ describe("Admiral operation waves", () => {
       bay.report(notice, "blocked", { summary: "No result to write from" });
       expect(bay.delegate({ delegations: [{ retryOf: notice }] })).toMatchObject({ status: "awaiting_approval" });
     });
-    await bay.post("approval", { id: bay.state().approvals![0]!.id, approve: false });
+    await bay.decide(bay.state().approvals![0]!.id, false);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(reports().some((prompt) => prompt.includes('"stranded"'))).toBe(false);
 

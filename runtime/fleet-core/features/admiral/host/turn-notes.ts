@@ -1,4 +1,5 @@
 import type { AdmiralApproval, AdmiralPlan, AdmiralPlanOption, AdmiralPlanShip, AdmiralTask } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { ApprovalReply } from "./approvals.js";
 import type { AdmiralCommodoreRecord, AdmiralTaskforceRecord } from "./ports.js";
 import type { StrandedShip } from "./store.js";
 import { preview } from "./tool-pages.js";
@@ -74,8 +75,13 @@ export function strandedNote(ships: readonly StrandedShip[]): string {
     + '\nThey do not resume by themselves. Only if the person agrees to pass the result on, call admiral_delegate {"delegations":[{"retryOf":"<delegationId>"}]} and nothing more: the same orders go out again with the result attached.';
 }
 
+/** 사람이 누른 답 하나만 싣는다. 원문은 도구가 원장에서 꺼낸다. */
+export function approvalReplyNote({ approvalId, drop }: ApprovalReply, aliases: readonly string[]): string {
+  return `Person ${drop ? "declined" : "approved"} for ${JSON.stringify(aliases)}. Call only admiral_delegate ${JSON.stringify(drop ? { approvalId, drop } : { approvalId })}, then briefly confirm the result by name.`;
+}
+
 /** 사람의 승인을 기다리는 위임. */
 export function approvalsNote(approvals: readonly AdmiralApproval[]): string {
   return "Awaiting the person's approval: " + JSON.stringify(approvals.map(({ id, title, items }) => ({ approvalId: id, title, to: items.map((item) => item.alias) })))
-    + "\nOnly if this message clearly agrees, call admiral_delegate with that approvalId; if it clearly refuses, add drop:true. On hesitation or \"wait\" leave it. If it could mean more than one, ask which.";
+    + "\nOnly on clear consent here call admiral_delegate({approvalId}); add drop:true for refusal. Then briefly confirm by name. Wait on hesitation; clarify ambiguity.";
 }
