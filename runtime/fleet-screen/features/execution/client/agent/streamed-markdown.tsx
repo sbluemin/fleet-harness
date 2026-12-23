@@ -262,21 +262,21 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
   const manageDom = streaming || preserve || streamedDom.current;
   React.useLayoutEffect(() => {
     const target = root.current;
-    if (!manageDom || !target) return;
-    if (streaming) streamedDom.current = true;
-    if (preserve) preserved.current = true;
-    // renderMarkdown의 sanitize와 기존 후처리를 통과한 출력만 파싱한다. 새로운 HTML 입력 경로는 없다.
-    const template = target.ownerDocument.createElement("template");
-    template.innerHTML = html;
-    // 확정도 같은 맞춤이다. 정제 결과가 권위이고, 같은 원문으로 이미 그린 다이어그램만 그 자리에 남긴다.
-    // 스트리밍 중의 오류 블록은 델타마다 되돌리지 않고, 확정 때는 최종 원문으로 한 번 다시 그린다.
-    reconcileStreamedChildren(target, template.content, streaming);
-  }, [manageDom, preserve, streaming, html]);
-  // 정제된 링크만 OpenUI 카드와 같이 독립 루트로 보강한다. 링크 본문과 활성화 처리는 그대로 둔다.
-  React.useLayoutEffect(() => {
-    if (!internalPort || !root.current || !html.includes('data-md-link-kind="objective"')) return;
+    if (!target) return;
+    if (manageDom) {
+      if (streaming) streamedDom.current = true;
+      if (preserve) preserved.current = true;
+      // renderMarkdown의 sanitize와 기존 후처리를 통과한 출력만 파싱한다. 새로운 HTML 입력 경로는 없다.
+      const template = target.ownerDocument.createElement("template");
+      template.innerHTML = html;
+      // 확정도 같은 맞춤이다. 정제 결과가 권위이고, 같은 원문으로 이미 그린 다이어그램만 그 자리에 남긴다.
+      // 스트리밍 중의 오류 블록은 델타마다 되돌리지 않고, 확정 때는 최종 원문으로 한 번 다시 그린다.
+      reconcileStreamedChildren(target, template.content, streaming);
+    }
+    // 확정 순간 HTML이 그대로여도 위 맞춤은 링크 슬롯을 걷는다. 맞춘 직후 같은 효과에서 다시 꽂는다.
+    if (!internalPort || !html.includes('data-md-link-kind="objective"')) return;
     const cleanup: (() => void)[] = [];
-    for (const anchor of root.current.querySelectorAll<HTMLAnchorElement>('a[data-md-link-kind="objective"]')) {
+    for (const anchor of target.querySelectorAll<HTMLAnchorElement>('a[data-md-link-kind="objective"]')) {
       let id: unknown;
       try { id = JSON.parse(anchor.dataset.mdLinkData ?? "{}").objectiveId; } catch { continue; }
       if (typeof id !== "string" || !OBJECTIVE_MARKDOWN_HREF.test(`objective:${id}`)) continue;
@@ -292,7 +292,7 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
       });
     }
     return () => { for (const release of cleanup) release(); };
-  }, [html, internalPort, manageDom, server, language]);
+  }, [html, internalPort, manageDom, preserve, streaming, server, language]);
   React.useEffect(() => {
     const target = root.current;
     if (!target) return;
