@@ -5,7 +5,7 @@
  * 기존 제품 셰이더(`ADMIRAL_VERT_SRC`/`ADMIRAL_FRAG_SRC`)와 공유 스타일(`hat`/`tone`/`cape`)을
  * 그대로 사용해 최대 680px까지 선명하게 그린다. WebGL2 불가 시 2D 캔버스 폴백으로 전환한다.
  */
-import { linkStageProgram } from "./gl-program.js";
+import { linkStagePrograms } from "./gl-program.js";
 import type { AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   ADMIRAL_CAPE_CODE,
@@ -138,7 +138,7 @@ export function createStageHeroAdmiral(canvas: HTMLCanvasElement, options?: { re
     let linked: WebGLProgram | null = null;
     try {
       await after;
-      if (alive()) linked = await linkStageProgram(ctx, ADMIRAL_VERT_SRC, ADMIRAL_FRAG_SRC, alive);
+      if (alive()) linked = (await linkStagePrograms(ctx, [[ADMIRAL_VERT_SRC, ADMIRAL_FRAG_SRC]], alive))?.[0] ?? null;
     } catch {
       // 아래에서 준비하지 못한 것으로 다룬다
     }

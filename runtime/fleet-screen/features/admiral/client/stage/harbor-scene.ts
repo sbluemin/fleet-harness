@@ -5,7 +5,7 @@
  * 그리는 순서: 하늘과 바다 → 먼 배부터(반영·연기·선체·포말) → 부두 → 대기(안개·해무리·탐조등·예포·비네트).
  * 다크(uDay=0)는 밤 항구에서 일출, 라이트(uDay=1)는 해무 낀 아침 바다에서 해가 구름을 가른다.
  */
-import { linkStageProgram } from "./gl-program.js";
+import { linkStagePrograms } from "./gl-program.js";
 import { FLEET_SHIP_H, FLEET_SHIP_W, FLEET_SHIP_WL, getFleetSheets } from "./fleet-art.js";
 
 const HEAD_GLSL = `#version 300 es
@@ -242,9 +242,7 @@ interface CompiledProgram {
   readonly use: (uniforms: Readonly<Record<string, UniformValue>>) => void;
 }
 
-async function buildProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string, alive: () => boolean): Promise<CompiledProgram | null> {
-  const program = await linkStageProgram(gl, vsSrc, fsSrc, alive);
-  if (!program) return null;
+function readProgram(gl: WebGL2RenderingContext, program: WebGLProgram): CompiledProgram {
   const uniforms: Record<string, UniformEntry> = {};
   const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
   for (let i = 0; i < count; i += 1) {
@@ -386,16 +384,12 @@ export function createHarborScene(
     gl = created.gl;
     vao = created.vao;
     const ctx = created.gl;
-    const built: CompiledProgram[] = [];
     try {
       await after;
-      for (const [vs, fs] of [
+      const linked = alive() ? await linkStagePrograms(ctx, [
         [FULL_VS, BACK_FS], [QUAD_VS, SHIP_FS], [QUAD_VS, FOAM_FS], [QUAD_VS, SMOKE_FS], [FULL_VS, QUAY_FS], [FULL_VS, ATMO_FS],
-      ] as const) {
-        const next = alive() ? await buildProgram(ctx, vs, fs, alive) : null;
-        if (!next) return false;
-        built.push(next);
-      }
+      ], alive) : null;
+      if (!linked) return false;
       const sheets = getFleetSheets();
       tex = ctx.createTexture();
       ctx.bindTexture(ctx.TEXTURE_2D_ARRAY, tex);
@@ -409,7 +403,7 @@ export function createHarborScene(
       ctx.texParameteri(ctx.TEXTURE_2D_ARRAY, ctx.TEXTURE_WRAP_T, ctx.CLAMP_TO_EDGE);
       ctx.enable(ctx.BLEND);
       ctx.blendFunc(ctx.ONE, ctx.ONE_MINUS_SRC_ALPHA);
-      const [back, ship, foam, smoke, quay, atmo] = built as [CompiledProgram, CompiledProgram, CompiledProgram, CompiledProgram, CompiledProgram, CompiledProgram];
+      const [back, ship, foam, smoke, quay, atmo] = linked.map((program) => readProgram(ctx, program)) as [CompiledProgram, CompiledProgram, CompiledProgram, CompiledProgram, CompiledProgram, CompiledProgram];
       programs = { back, ship, foam, smoke, quay, atmo };
       return true;
     } catch {
@@ -589,7 +583,8 @@ export function createTideOverlay(canvas: HTMLCanvasElement): TideOverlayHandle 
   let pending = gl !== null;
   const ready = (async () => {
     try {
-      if (gl) prog = await buildProgram(gl, FULL_VS, TIDE_FS, () => !disposed);
+      const linked = gl ? await linkStagePrograms(gl, [[FULL_VS, TIDE_FS]], () => !disposed) : null;
+      if (gl && linked) prog = readProgram(gl, linked[0]!);
     } catch {
       gl = null;
     }
