@@ -158,6 +158,8 @@ export interface CompanionControllerDeps {
   readonly initialLocale: string;
   readonly initialTheme: "dark" | "light";
   readonly initialHomeConnectionId: string | null;
+  /** 시작할 때 고른 서버. 집이거나 고르지 않았으면 `null`이다. */
+  readonly initialStartupConnectionId?: string | null;
   readonly initialConnections?: readonly CompanionConnectionDescriptor[];
   readonly initialMainWindowVisible?: boolean;
   readonly displays: CompanionDisplaySource;
@@ -230,6 +232,8 @@ export interface CompanionController {
   isChatWebContents(contents: unknown): boolean;
   setMainWindowVisible(visible: boolean): void;
   setHomeConnectionId(connectionId: string | null): void;
+  /** 시작 서버를 바꾼다. 제독, 소식, 채팅이 모두 이 서버를 따른다. `null`이면 집 서버다. */
+  setStartupConnectionId(connectionId: string | null): void;
   setConnections(connections: readonly CompanionConnectionDescriptor[]): void;
   setTheme(theme: "dark" | "light"): void;
   setLocale(locale: string): void;
@@ -409,6 +413,7 @@ function sameWorkArea(a: CompanionWorkArea, b: CompanionWorkArea): boolean {
 function normalizeCompanionConnections(
   raw: readonly CompanionConnectionDescriptor[] | undefined,
   homeConnectionId: string | null,
+  startup: CompanionConnectionDescriptor | null = null,
 ): readonly CompanionConnectionDescriptor[] {
   const seen = new Set<string>();
   const list: CompanionConnectionDescriptor[] = [];
@@ -430,7 +435,10 @@ function normalizeCompanionConnections(
   }
   if (homeConnectionId && isValidConnectionId(homeConnectionId) && !seen.has(homeConnectionId)) {
     list.unshift({ id: homeConnectionId, kind: "home", label: "Home" });
+    seen.add(homeConnectionId);
   }
+  // 따르는 WSL이 멈춰 목록에서 빠져도 제독을 거두지 않는다. 집 서버가 끊겼을 때와 같다.
+  if (startup && isValidConnectionId(startup.id) && !seen.has(startup.id)) list.push(startup);
   return list;
 }
 
@@ -483,10 +491,20 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let locale = deps.initialLocale;
   let theme: "dark" | "light" = deps.initialTheme;
   let homeConnectionId = deps.initialHomeConnectionId;
-  let connections: readonly CompanionConnectionDescriptor[] = normalizeCompanionConnections(
-    deps.initialConnections,
+  let startupConnectionId = deps.initialStartupConnectionId ?? null;
+  const serverConnectionId = (): string | null => startupConnectionId ?? homeConnectionId;
+  let connections: readonly CompanionConnectionDescriptor[] = [];
+  const mergeConnections = (
+    next: readonly CompanionConnectionDescriptor[] | undefined,
+  ): readonly CompanionConnectionDescriptor[] => normalizeCompanionConnections(
+    next,
     homeConnectionId,
+    startupConnectionId === null
+      ? null
+      : connections.find((entry) => entry.id === startupConnectionId)
+        ?? { id: startupConnectionId, kind: "wsl", label: "WSL" },
   );
+  connections = mergeConnections(deps.initialConnections);
   let mainWindowVisible = deps.initialMainWindowVisible ?? true;
 
   const resolveAllowedConnectionId = (requested?: string | null): string | null => {
@@ -498,8 +516,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       return null;
     }
-    if (homeConnectionId !== null && isValidConnectionId(homeConnectionId)) {
-      return homeConnectionId;
+    const server = serverConnectionId();
+    if (server !== null && isValidConnectionId(server)) {
+      return server;
     }
     return connections[0]?.id ?? null;
   };
@@ -816,6 +835,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     paused: powerPaused,
     mainWindowVisible,
     homeConnectionId,
+    serverConnectionId: serverConnectionId(),
     connections,
     displays: listDisplaysInternal(),
     chatOpen,
@@ -829,7 +849,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const currentChatTarget = (): CompanionChatTarget => ({
     open: chatOpen,
-    connectionId: chatConnectionId ?? homeConnectionId,
+    connectionId: chatConnectionId ?? serverConnectionId(),
     ...(chatOpenAsk ? { openAsk: true } : {}),
     ...(chatOpenMode !== undefined ? { openMode: chatOpenMode } : {}),
     ...(chatNotice !== undefined ? { notice: chatNotice } : {}),
@@ -1768,6 +1788,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         paused: powerPaused,
         mainWindowVisible,
         homeConnectionId,
+        serverConnectionId: serverConnectionId(),
         connections,
         displays: listDisplaysInternal(),
         workArea,
@@ -2066,7 +2087,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     async openMainWindow(input?: CompanionOpenMainWindowInput) {
       const targetConnectionId = input?.connectionId !== undefined
         ? resolveAllowedConnectionId(input.connectionId)
-        : (chatConnectionId ?? homeConnectionId);
+        : (chatConnectionId ?? serverConnectionId());
       if (input?.connectionId !== undefined && targetConnectionId === null) {
         deps.log?.(`companion openMainWindow rejected disallowed connectionId=${input.connectionId}`);
         return { ok: true };
@@ -2121,7 +2142,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     setHomeConnectionId(connectionId: string | null): void {
       if (homeConnectionId === connectionId) return;
       homeConnectionId = connectionId;
-      connections = normalizeCompanionConnections(connections, homeConnectionId);
+      connections = mergeConnections(connections);
+      emitStateChanged();
+      if (chatOpen) {
+        emitChatTargetChanged();
+      }
+    },
+
+    setStartupConnectionId(connectionId: string | null): void {
+      const next = connectionId === homeConnectionId ? null : connectionId;
+      if (startupConnectionId === next) return;
+      startupConnectionId = next;
+      connections = mergeConnections(connections);
       emitStateChanged();
       if (chatOpen) {
         emitChatTargetChanged();
@@ -2129,7 +2161,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     setConnections(nextConnections: readonly CompanionConnectionDescriptor[]): void {
-      const normalized = normalizeCompanionConnections(nextConnections, homeConnectionId);
+      const normalized = mergeConnections(nextConnections);
       if (sameCompanionConnections(connections, normalized)) return;
       connections = normalized;
       emitStateChanged();

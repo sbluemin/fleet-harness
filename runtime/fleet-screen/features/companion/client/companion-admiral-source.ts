@@ -56,6 +56,8 @@ const NOTICE_EVENTS: ReadonlySet<string> = new Set([
 
 export interface CompanionAdmiralSourceOptions {
   readonly homeConnectionId: string | null;
+  /** 바탕화면에 제독을 세울 서버. 없으면 집 서버다. */
+  readonly serverConnectionId?: string | null | undefined;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly transport: CompanionHostTransport;
   readonly locale?: string | undefined;
@@ -65,19 +67,20 @@ export interface CompanionAdmiralSourceOptions {
   readonly onAdmiralChanged?: ((admiral: CompanionAdmiralSpec | null) => void) | undefined;
   /** 제독이 켜진 모든 서버의 소식. 급한 순서다. */
   readonly onNoticesChanged?: ((notices: readonly CompanionNotice[]) => void) | undefined;
-  /** 홈 제독이 맡긴 일이 하나 끝날 때마다. `live`가 아니면 보지 못한 사이에 끝났다. */
+  /** 바탕화면에 선 제독이 맡긴 일이 하나 끝날 때마다. `live`가 아니면 보지 못한 사이에 끝났다. */
   readonly onWorkFinished?: ((work: CompanionFinishedWork, live: boolean) => void) | undefined;
   readonly onAvatarFuzzChanged?: ((fuzz: number) => void) | undefined;
 }
 
 export interface CompanionAdmiralSource {
-  /** 바탕화면에 두는 홈 서버의 제독. 꺼져 있거나 아직 모르면 null. */
+  /** 바탕화면에 두는 제독. 시작 서버의 것이다. 꺼져 있거나 아직 모르면 null. */
   getAdmiral(): CompanionAdmiralSpec | null;
-  /** 홈의 설정과 첫 질문 스냅숏을 모두 받아 제독이 있는지, 질문이 있는지 확정됐는가. */
+  /** 제독을 보일 서버의 설정과 첫 질문 스냅숏을 모두 받아 제독이 있는지, 질문이 있는지 확정됐는가. */
   isSettled(): boolean;
   getNotices(): readonly CompanionNotice[];
   getAvatarFuzz(): number;
   setHomeConnectionId(connectionId: string | null): void;
+  setServerConnectionId(connectionId: string | null): void;
   setConnections(connections: readonly CompanionConnectionDescriptor[] | undefined): void;
   setLocale(locale: string): void;
   setVisible(visible: boolean): void;
@@ -134,6 +137,7 @@ export function createCompanionAdmiralSource(
     typeof options.homeConnectionId === "string" && options.homeConnectionId.trim().length > 0
       ? options.homeConnectionId.trim()
       : null;
+  let serverConnectionId = options.serverConnectionId ?? null;
   let explicitConnections: readonly CompanionConnectionDescriptor[] | undefined = options.connections;
   let locale = options.locale ?? "ko";
   let visible = options.visible ?? true;
@@ -154,6 +158,10 @@ export function createCompanionAdmiralSource(
     return ordered.find((bucket) => bucket.descriptor.id === homeConnectionId)
       ?? ordered.find((bucket) => bucket.descriptor.kind === "home");
   };
+
+  /** 제독을 보일 서버. 솜결은 이 기기의 표시 설정이라 늘 집 서버에서 읽는다. */
+  const mainBucket = (): ConnectionBucket | undefined =>
+    serverConnectionId === null ? homeBucket() : buckets.get(serverConnectionId) ?? undefined;
 
   const clearReconnectTimer = (bucket: ConnectionBucket): void => {
     if (bucket.reconnectTimer === null) return;
@@ -181,12 +189,12 @@ export function createCompanionAdmiralSource(
   };
 
   const emitAdmiral = (): void => {
-    const home = homeBucket();
-    currentAdmiral = home?.admiral
+    const main = mainBucket();
+    currentAdmiral = main?.admiral
       ? {
-          ...projectWorldAdmiralActor(home.admiral),
+          ...projectWorldAdmiralActor(main.admiral),
           name: getCompanionT(locale)("companion.admiral"),
-          connectionId: home.descriptor.id,
+          connectionId: main.descriptor.id,
         }
       : null;
     options.onAdmiralChanged?.(currentAdmiral);
@@ -201,7 +209,7 @@ export function createCompanionAdmiralSource(
       if (!bucket?.admiral) continue;
       const own = {
         connectionId: id,
-        server: bucket === homeBucket() ? null : bucket.descriptor.label || id,
+        server: bucket === mainBucket() ? null : bucket.descriptor.label || id,
       };
       const items = bucket.notices.read();
       for (const { subject, detail, ...item } of items) {
@@ -444,7 +452,7 @@ export function createCompanionAdmiralSource(
         notices: createCompanionNoticeCollector(
           (path, body) => requestJson(descriptor.id, path, body),
           (item, taskTitle, live) => {
-            if (descriptor.id !== homeBucket()?.descriptor.id) return;
+            if (descriptor.id !== mainBucket()?.descriptor.id) return;
             const language = resolveCompanionLocale(locale);
             const line = (text: string | undefined) => admiralSummaryLine(text, language);
             const failed = item.status === "failed";
@@ -492,9 +500,9 @@ export function createCompanionAdmiralSource(
     },
 
     isSettled() {
-      const home = homeBucket();
+      const main = mainBucket();
       // 활성 직후 기본 포즈가 먼저 보여도 첫 질문 스냅숏까지 기다린 뒤 여는 방식을 정한다.
-      return home === undefined || (home.admiral !== undefined && home.admiralChanges?.fullState !== false);
+      return main === undefined || (main.admiral !== undefined && main.admiralChanges?.fullState !== false);
     },
 
     getNotices() {
@@ -510,6 +518,12 @@ export function createCompanionAdmiralSource(
       if (normalized === homeConnectionId) return;
       homeConnectionId = normalized;
       reconcileConnections();
+    },
+
+    setServerConnectionId(nextId) {
+      if (nextId === serverConnectionId) return;
+      serverConnectionId = nextId;
+      emitAdmiral();
     },
 
     setConnections(nextConnections) {

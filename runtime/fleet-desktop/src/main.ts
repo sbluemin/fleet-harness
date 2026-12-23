@@ -2098,6 +2098,11 @@ async function boot(): Promise<void> {
       log: (message) => logger.info(message),
     });
     ownScreenStreamPublisher = ownScreenRemoteStreamPublisher;
+    // 컴패니언은 시작할 때 고른 서버를 따른다. 등록이 사라졌거나 고르지 않았으면 집 서버다.
+    const startupConnectionId = (): string | null => {
+      const key = wslConsoles ? desktopState.startupConsole.load() : null;
+      return key && key !== HOME_CONNECTION_ID ? ownScreenRegistry.findByManagedKey(key)?.id ?? null : null;
+    };
     const companionController = createCompanionController({
       showChatInactive: startInactive,
       platform: process.platform,
@@ -2105,6 +2110,7 @@ async function boot(): Promise<void> {
       initialLocale: desktopState.locale.load() ?? entryLanguage,
       initialTheme: initialCompanionTheme,
       initialHomeConnectionId: ownScreenRegistry.homeId(),
+      initialStartupConnectionId: startupConnectionId(),
       initialConnections: toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       initialMainWindowVisible: true,
       displays: createElectronCompanionDisplaySource(screen),
@@ -2284,7 +2290,10 @@ async function boot(): Promise<void> {
             if (!connection || connection.origin !== origin) throw new Error("wsl_startup_unavailable");
             return connection.id;
           },
-          remember: (key) => desktopState.startupConsole.save(key),
+          remember: (key) => {
+            desktopState.startupConsole.save(key);
+            companionController.setStartupConnectionId(startupConnectionId());
+          },
         });
       } catch {
         logger.info("Could not load Windows startup choices");
@@ -2386,6 +2395,7 @@ async function boot(): Promise<void> {
     ownScreenUpdateEmitHook = (state) => { screenBridge?.emit("updates.stateChanged", state); };
     const unsubOwnScreenRegistry = ownScreenRegistry.subscribe(() => {
       companionController.setHomeConnectionId(ownScreenRegistry.homeId());
+      companionController.setStartupConnectionId(startupConnectionId());
       companionController.setConnections(
         toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       );
