@@ -354,15 +354,19 @@ export function CommandBoardCardSheet(props: CommandBoardCardSheetProps) {
     return () => { active = false; };
   }, [objectiveId]);
   if (!objective || objective.removed) {
-    return <div className="command-board-sheet" data-command-board-sheet={objectiveId} data-detail-host={item ? "flow" : hideBack ? "commander" : "commodore"}>
-      <header className="command-board-sheet-topbar">
-        {!hideBack ? (
-          <button type="button" className="command-board-icon-btn" onClick={onClose} aria-label={backLabel ?? t("commandBoard.sheet.back")} title={backLabel}><ChevronGlyph direction="left" /></button>
-        ) : null}
-        <span role="status" className="command-board-sheet-title">{failed || objective?.removed ? t("commandBoard.sheet.unavailable") : getT(language)("objectives.results.loading")}</span>
-        {headerAction}
-      </header>
-    </div>;
+    return (
+      <CommandBoardSheetFrame
+        sheetId={objectiveId}
+        detailHost={item ? "flow" : hideBack ? "commander" : "commodore"}
+        title={failed || objective?.removed ? t("commandBoard.sheet.unavailable") : getT(language)("objectives.results.loading")}
+        status
+        hideBack={hideBack}
+        backLabel={backLabel ?? t(item ? "commandBoard.returnToBoardAria" : "commandBoard.sheet.back")}
+        backTitle={backLabel}
+        onClose={onClose}
+        topbarActions={headerAction}
+      />
+    );
   }
   return <ObjectiveDetailBody {...props} objective={objective} />;
 }
@@ -549,7 +553,8 @@ export interface CommandBoardSheetFrameProps {
   readonly topbarActions?: ReactNode;
   readonly rootRef?: RefObject<HTMLDivElement | null>;
   readonly testId?: string;
-  readonly children: ReactNode;
+  readonly status?: boolean;
+  readonly children?: ReactNode;
 }
 
 /**
@@ -568,8 +573,12 @@ export function CommandBoardSheetFrame({
   topbarActions,
   rootRef,
   testId,
+  status = false,
   children,
 }: CommandBoardSheetFrameProps) {
+  const Heading = status ? "div" : "h2";
+  const backId = useId();
+  const label = <span id={`${backId}-label`} className="command-board-sheet-label" title={title}>{title}</span>;
   return (
     <div
       ref={rootRef}
@@ -580,20 +589,24 @@ export function CommandBoardSheetFrame({
       style={accent}
     >
       <header className="command-board-sheet-topbar">
-        {!hideBack ? (
-          <button
-            type="button"
-            ref={backRef}
-            data-detail-back=""
-            className="command-board-icon-btn"
-            onClick={onClose}
-            aria-label={backLabel}
-            title={backTitle}
-          >
-            <ChevronGlyph direction="left" />
-          </button>
-        ) : null}
-        <h2 className="command-board-sheet-title" title={title}>{title}</h2>
+        <Heading className="command-board-sheet-title" role={status ? "status" : undefined}>
+          {hideBack ? label : (
+            <button
+              type="button"
+              ref={backRef}
+              data-detail-back=""
+              className="command-board-sheet-back"
+              onClick={onClose}
+              id={backId}
+              aria-label={backLabel}
+              aria-labelledby={`${backId}-label ${backId}`}
+              title={backTitle}
+            >
+              <ChevronGlyph direction="left" />
+              {label}
+            </button>
+          )}
+        </Heading>
         {topbarActions}
       </header>
       {children}
