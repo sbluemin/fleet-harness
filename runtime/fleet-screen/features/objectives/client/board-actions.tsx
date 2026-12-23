@@ -78,6 +78,17 @@ interface ChooseInput {
 /** 지금 상태의 주행동과, 함께 성립하는 것. 제안이 남아 잠긴 개시·스티어링은 gated 가 말한다(주행동은 「다시 구상」). */
 function choose(props: ChooseInput): { readonly primary: IntentKey | null; readonly alts: readonly IntentKey[]; readonly gated?: true } {
   const { objective, working, commanderAwaiting, memberAwaiting } = props;
+  if (objective.executionMode === "swarm") {
+    if (objective.done) return { primary: null, alts: [] };
+    const started = objective.commander.started;
+    const edited = started && (objective.edited?.kinds.length ?? 0) > 0;
+    if (commanderAwaiting) return { primary: "decide", alts: [] };
+    if (working) return edited ? { primary: "steer", alts: ["stop"] } : { primary: "stop", alts: [] };
+    if (memberAwaiting) return { primary: "decideMember", alts: [] };
+    if (objective.awaitingReview) return edited ? { primary: "steer", alts: [] } : { primary: "complete", alts: [] };
+    if (started) return edited ? { primary: "steerIdle", alts: [] } : { primary: "resume", alts: [] };
+    return { primary: "start", alts: [] };
+  }
   if (objective.done) return { primary: "extend", alts: [] };
   const started = objective.commander.started;
   // 한 번도 깨지 않은 지휘관은 보드를 처음부터 읽는다 — 그 전의 편집은 알릴 것이 아니다.

@@ -281,9 +281,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
     : null;
   const hasCriteriaSection = objective.criteria.length > 0 || objective.criteriaProposals.length > 0;
   const hasMembersSection = objective.executionMode !== "solo" && (!objective.done || objective.members.length > 0);
-  return (
-    <div className="objectives-fresh-conversation" style={accent}>
-      <MissionDockSplit language={language} renderMissionGraph={(direction, controls) => <MissionDockGraph objective={objective} direction={direction} controls={controls} language={language} />}>
+  const startBody = (
         <div className="objectives-fresh-start">
           <header className="objectives-fresh-header">
             <div className="objectives-fresh-head-row">
@@ -392,7 +390,14 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
             </section>
           ) : null}
         </div>
-      </MissionDockSplit>
+  );
+  return (
+    <div className="objectives-fresh-conversation" style={accent}>
+      {objective.executionMode === "swarm" && objective.missions.length === 0 ? startBody : (
+        <MissionDockSplit language={language} renderMissionGraph={(direction, controls) => <MissionDockGraph objective={objective} direction={direction} controls={controls} language={language} />}>
+          {startBody}
+        </MissionDockSplit>
+      )}
       {/* 입력창은 호스트의 그룹 입력창이다 — 시작 전에는 구상·개시, 완료한 목표는 지휘관에게 가는 말과 범위 넓히기 칩을 받는다(보드 동작 계약). */}
       {composer ? composer() : objective.archived ? null : (
         <footer className="objectives-fresh-foot">

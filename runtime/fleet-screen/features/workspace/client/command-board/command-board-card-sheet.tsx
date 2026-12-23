@@ -2012,6 +2012,7 @@ function ObjectiveDetailBody({
           </FoldSection>
 
           {/* ② 달성 기준 — 한 줄 행. 보조 내용이 있는 행만 펼친다. 제안·보류 상자는 접혀도 보인다. */}
+          {objective.executionMode === "swarm" && criteria.length === 0 && criteriaProposals.length === 0 && !criteriaHold ? null : (
           <FoldSection ref={presence?.anchor} section="criteria" glyph={<ChecklistGlyph />} title={ot("objectives.criteria.title")}
             meta={criteriaProposals.length === 0 && criteria.length > 0 ? (
               <span className="command-board-sheet-sec-meta">
@@ -2094,8 +2095,10 @@ function ObjectiveDetailBody({
               </>
             ) : null}
           </FoldSection>
+          )}
 
           {/* ③ 임무 — 한 줄 행. 기본은 진행 중 임무만 펼친다. */}
+          {objective.executionMode === "swarm" && missions.length === 0 ? null : (
           <FoldSection ref={presence?.anchor} section="missions" glyph={<MissionsGlyph />} title={ot("objectives.missions.title")}
             meta={missions.length > 0 ? (
               <span className="command-board-sheet-sec-meta">
@@ -2116,9 +2119,10 @@ function ObjectiveDetailBody({
               {missions.map(renderMissionCard)}
             </ul>
           </FoldSection>
+          )}
 
           {/* ⑥ 증거 · 공유 폴더 — 묶음마다 3개 + 외 N개. 유형 묶음·별도 창·인라인 미리보기는 그대로. */}
-          <FoldSection ref={presence?.anchor} section="evidence" glyph={<AttachmentGlyph />} title={t("commandBoard.sheet.evidenceShared")}
+          <FoldSection ref={presence?.anchor} section="evidence" glyph={<AttachmentGlyph />} title={objective.executionMode === "swarm" && results.length === 0 ? ot("objectives.shared.title") : t("commandBoard.sheet.evidenceShared")}
             meta={evidenceTotalCount > 0 ? <span className="command-board-sheet-sec-meta">{evidenceTotalCount}</span> : undefined}
             tools={results.length > 0 ? (
               <button
@@ -2133,6 +2137,7 @@ function ObjectiveDetailBody({
             empty={evidenceEmpty} noneLabel={noneLabel} open={sectionOpen("evidence")} onToggle={() => toggleSection("evidence")}
             bodyClassName="is-evidence">
             {/* 봉인 증거 · 결과물 */}
+            {objective.executionMode === "swarm" && results.length === 0 ? null : (
             <div className="command-board-sheet-subblock">
               {results.length > 0 ? (
                 <>
@@ -2148,10 +2153,15 @@ function ObjectiveDetailBody({
                 </div>
               )}
             </div>
+            )}
 
             {/* 공유 폴더 */}
             <div className="command-board-sheet-subblock">
-              {sharedFolder.list !== null && !sharedFolder.failed && sharedGroups.length === 0 ? (
+              {objective.executionMode === "swarm" && results.length === 0 ? (
+                sharedFolder.list?.truncated ? (
+                  <div className="command-board-sheet-subhead">{ot("objectives.shared.truncated")}</div>
+                ) : null
+              ) : sharedFolder.list !== null && !sharedFolder.failed && sharedGroups.length === 0 ? (
                 <div className="command-board-sheet-subhead is-none">
                   <span>{ot("objectives.shared.title")}</span>
                   <span className="command-board-sheet-subhead-none">{noneLabel}</span>
@@ -2182,6 +2192,7 @@ function ObjectiveDetailBody({
           </FoldSection>
 
           {/* ⑦ 후속 · 회고 — 사람 차례 후속 상자는 접혀도 보인다. */}
+          {objective.executionMode === "swarm" && followupEmpty && !followupHold ? null : (
           <FoldSection ref={presence?.anchor} section="followup" glyph={<RetroGlyph />} title={t("commandBoard.sheet.followupRetro")}
             tools={followupHold ? (
               <span className="command-board-sheet-badge is-warn">{t("commandBoard.sheet.personTurn")}</span>
@@ -2244,6 +2255,7 @@ function ObjectiveDetailBody({
               </div>
             ) : null}
           </FoldSection>
+          )}
         </div>
       </div>
       <CommandBoardConversationDrawer objective={objective} language={language} onDispatch={onDispatch} boundaryRef={sheetRootRef}

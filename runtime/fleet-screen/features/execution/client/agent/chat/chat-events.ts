@@ -1713,7 +1713,7 @@ export function agentChatMcpCall(name: string | undefined): { readonly server: s
 
 /** 목표 message 도구. 그룹 대화는 이 줄을 전언으로 읽는다. 옛 `fleet-objectives` 이름도 과거 전사 표시를 위해 알아본다. */
 export const OBJECTIVE_MESSAGE_TOOL = "mcp__fleet-objectives__message";
-export const OBJECTIVE_MESSAGE_TOOLS: ReadonlySet<string> = new Set([OBJECTIVE_MESSAGE_TOOL, "mcp__fleet-commander__member_message", "mcp__fleet-member__message_commander"]);
+export const OBJECTIVE_MESSAGE_TOOLS: ReadonlySet<string> = new Set([OBJECTIVE_MESSAGE_TOOL, "mcp__fleet-commander__member_message", "mcp__fleet-swarm-commander__member_message", "mcp__fleet-member__message_commander"]);
 
 /**
  * 기동 세션 이름(`objective-xxxxxx-cmdr`, `objective-xxxxxx-member-N`).

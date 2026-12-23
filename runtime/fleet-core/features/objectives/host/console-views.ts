@@ -3,6 +3,7 @@ import type { ObjectivesFeatureDeps } from "./deps.js";
 
 import { livePersonHold, type BoardObserver } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { objectiveStallView, type StallNoticeSnapshot } from "./commodore-board.js";
+import { listSharedFolder } from "./shared-folder.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createBoardViews } from "./views.js";
@@ -10,7 +11,7 @@ import { confirmBoardRead } from "./wake-changes.js";
 
 /** 토큰 수의 환산값이 아니라 파일 fallback을 피하기 위한 Console 도구의 직렬화 예산이다. */
 const RESPONSE_BYTES = 8_000;
-export const OBJECTIVE_READ_SECTIONS = ["objective", "brief", "criteria", "missions", "members", "results", "decisions", "consultations", "handoffs", "extensions", "actions", "followups", "criteriaProposals", "followupBatches", "sessions"] as const;
+export const OBJECTIVE_READ_SECTIONS = ["objective", "brief", "criteria", "missions", "members", "results", "shared", "decisions", "consultations", "handoffs", "extensions", "actions", "followups", "criteriaProposals", "followupBatches", "sessions"] as const;
 export type ObjectiveReadSection = typeof OBJECTIVE_READ_SECTIONS[number];
 type Row = Record<string, unknown> & { readonly id: string; readonly title: string };
 const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8") <= RESPONSE_BYTES;
@@ -66,7 +67,7 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
       decisionCount: objective.decisions.length, extensionCount: objective.extensions.length, actionCounts: objective.actionCounts,
       reopenCount: history.reopenCount, rework: history.rework };
   };
-  const detailRead = (objective: Objective, section?: ObjectiveReadSection, givenOffset = 0) => {
+  const detailRead = async (objective: Objective, section?: ObjectiveReadSection, givenOffset = 0) => {
     // 사람에게 넘긴 항목 — 서 있는 것만. 사령관은 이 항목에 답하지 못한다.
     const personHolds = objective.personHolds.filter((hold) => livePersonHold(objective, hold.target) === hold);
     const stall = objectiveStallView(objective, observe, stallNotice?.(objective.id), now());
@@ -90,6 +91,12 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
       case "objective": value = full; break;
       case "brief": value = objective.note; break;
       case "missions": value = full.graph.missions; break;
+      case "shared": {
+        const root = store.sharedDir(objective.commodoreId, objective.id);
+        const list = await listSharedFolder(root);
+        value = { root, entries: list.entries, ...(list.truncated ? { truncated: true } : {}) };
+        break;
+      }
       case "handoffs": value = views.historyView(objective).handoffs; break;
       case "sessions": value = views.sessions(objective); break;
       default: value = full[section as keyof typeof full] ?? []; break;

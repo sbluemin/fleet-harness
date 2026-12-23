@@ -33,9 +33,13 @@ import {
   storedPersonHoldSchema,
   storedRetrospectiveRefs,
   storedSteerNoticesSchema,
+  storedSwarmReportSchema,
 } from "./schemas/types.js";
 import {
   isExecutionMode,
+  type ExecutionMode,
+  type SwarmReport,
+  type SwarmReportRecommendation,
   MAX_CRITERIA,
   MAX_OBJECTIVE_ACTIONS,
   type ObjectiveActor, type ObjectiveReviewer, type ObjectiveAction,
@@ -173,6 +177,7 @@ export interface ObjectiveInit {
   readonly by?: ObjectiveActor;
   readonly addedBy?: StoredObjective["addedBy"];
   readonly requestSource?: StoredObjective["requestSource"];
+  readonly executionMode?: ExecutionMode;
   /** 후속으로 태어난 목표 — 원본 목표·후보·배치와 근거. */
   readonly origin?: StoredOrigin;
 }
@@ -288,6 +293,10 @@ export interface ObjectiveStore {
   acknowledgeObjectiveIntent(objectiveId: string, requestId: string): void;
   /** 인계 대기의 목표를 검토 대기로 넘긴다 — 인계 기록을 남긴다. 지휘관은 회고와 함께, 사람은 회고 없이. */
   handOff(objectiveId: string, input: { readonly by: "commander"; readonly retrospective: Retrospective } | { readonly by: ObjectiveReviewer }): Objective;
+  /** Swarm 지휘관의 결과 보고를 저장해 검토 대기로 넘긴다. */
+  swarmReport(objectiveId: string, input: { readonly by: "commander" | ObjectiveReviewer; readonly summary: readonly string[]; readonly files: readonly string[]; readonly recommendation?: SwarmReportRecommendation }): Objective;
+  /** Swarm 목표를 기존 목표 방식(구성원 유무에 따라 members 또는 solo)으로 승격한다. */
+  promote(objectiveId: string, by: ObjectiveReviewer, context?: string): Objective;
   /** `unplaced` — 사람이 선행 없이 더한 임무는 미분류로 들어간다(지휘관이 자리를 잡는다). */
   missionAdd(objectiveId: string, input: MissionAddInput, options?: { readonly unplaced?: boolean; readonly by?: ObjectiveActor }): Objective;
   missionPatch(objectiveId: string, missionId: string, input: MissionPatchInput, options?: { readonly by?: ObjectiveActor }): Objective;
@@ -581,6 +590,8 @@ function readObjective(dir: string, segment: string, commodoreId: string, suppli
       if (results.data.some((entry) => entry.kind === "evidence" && !manifest.some((file) => file.evidenceId === entry.evidenceId && file.sha256 === entry.sha256 && file.bytes === entry.bytes && file.mediaType === entry.mediaType))) throw new ObjectiveStoreError("invalid_stored_evidence");
       if (!storedDecisionFieldsSchema.safeParse({ decisions: parsed.decisions ?? [] }).success) throw new ObjectiveStoreError("invalid_stored_decisions");
       if (parsed.consultations !== undefined && !storedConsultationsSchema.safeParse(parsed.consultations).success) throw new ObjectiveStoreError("invalid_stored_consultations");
+      if (parsed.swarmReport !== undefined && !storedSwarmReportSchema.safeParse(parsed.swarmReport).success) throw new ObjectiveStoreError("invalid_stored_swarm_report");
+      if (parsed.promotedAt !== undefined && (typeof parsed.promotedAt !== "number" || !Number.isFinite(parsed.promotedAt) || parsed.promotedAt < 0)) throw new ObjectiveStoreError("invalid_stored_board_time");
       // 후속 본문은 strict 로 검사하지 않는다. 옛 criteria 는 후보를 지우지 않고 키만 버린다. 목표 자신의 criteria 는 남긴다.
       dropLegacyFollowupCriteria(parsed);
       // 넘김은 어긋난 항목만 버린다 — 대상마다 마지막 하나.
@@ -890,6 +901,8 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       awaitingHandoff: awaitingHandoff(stored),
       awaitingReview: awaitingReview(stored),
       handoff: stored.handoff ? { by: stored.handoff.by, at: stored.handoff.at, retrospective: stored.handoff.by === "commander" ? stored.handoff.retrospective : null } : null,
+      ...(stored.swarmReport ? { swarmReport: { ...stored.swarmReport, summary: [...stored.swarmReport.summary], files: [...stored.swarmReport.files] } } : {}),
+      ...(stored.promotedAt !== undefined ? { promotedAt: stored.promotedAt } : {}),
       extensions: (stored.extensions ?? []).map((round) => ({ ...round, by: round.by ?? "human" })),
       extensionActive: stored.extensionActive === true,
       criteria: (stored.criteria ?? []).map((criterion) => ({ ...criterion })),
@@ -1452,7 +1465,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         ...(init.today ? { today: true as const } : {}),
         ...(init.addedBy ? { addedBy: init.addedBy } : {}),
         requestSource: objectiveRequestSourceSchema.parse(init.requestSource ?? { kind: "direct" }),
-        executionMode: "solo",
+        executionMode: init.executionMode ?? "solo",
         ...(init.origin ? { origin: init.origin } : {}),
         ...(criteriaTexts.length ? { criteria: criteriaTexts.map((text) => ({ id: randomUUID(), text, by: init.by ?? "human" })) } : {}),
         enlisted: true,
@@ -1702,6 +1715,35 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const handoff: StoredHandoff = input.by === "commander" ? { by: "commander", at, retrospective: input.retrospective } : { by: input.by, at };
       return { ...action(stored, input.by, "hand-off", { handoff }), extensionActive: undefined, handoff };
     }),
+    swarmReport: (objectiveId, input) => update(objectiveId, (stored) => {
+      if (stored.removed) throw new ObjectiveStoreError("objective_removed");
+      if (stored.done) throw new ObjectiveStoreError("objective_done");
+      if (stored.executionMode !== "swarm") throw new ObjectiveStoreError("not_swarm");
+      const report: SwarmReport = {
+        at: now(),
+        by: input.by,
+        summary: [...input.summary],
+        files: [...input.files],
+        ...(input.recommendation ? { recommendation: input.recommendation } : {}),
+      };
+      return { ...stored, swarmReport: report };
+    }),
+    promote: (objectiveId, by, context) => update(objectiveId, (stored) => {
+      if (stored.removed) throw new ObjectiveStoreError("objective_removed");
+      if (stored.done) throw new ObjectiveStoreError("objective_done");
+      if (stored.executionMode !== "swarm") throw new ObjectiveStoreError("not_swarm");
+      const executionMode: ExecutionMode = (stored.members?.length ?? 0) > 0 ? "members" : "solo";
+      const trimmed = context?.trim();
+      const { swarmReport: _report, stoppedAt: _stopped, ...rest } = stored;
+      return {
+        ...rest,
+        executionMode,
+        promotedAt: now(),
+        planning: true,
+        criteriaOpen: true,
+        ...(trimmed ? { planRequest: trimmed, planRequestBy: by } : {}),
+      };
+    }),
 
     missionAdd: (objectiveId, input, addOptions) => {
       const added = update(objectiveId, (stored) => {
@@ -1943,7 +1985,8 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     setPlanning: (objectiveId, planning) => update(objectiveId, (stored) => (!!stored.planning === planning ? stored : { ...stored, planning: planning ? true as const : undefined })),
     recordStage: (objectiveId, stage, by) => update(objectiveId, (stored) => {
       const commenced = stage === "commenced" || stored.commenced === true;
-      const staged = stored.enlisted === true && commenced === (stored.commenced === true) ? stored : { ...stored, enlisted: true, ...(commenced ? { commenced: true as const } : {}) };
+      const base = stage === "commenced" && stored.swarmReport ? (({ swarmReport: _report, ...rest }) => rest)(stored) : stored;
+      const staged = base.enlisted === true && commenced === (base.commenced === true) ? base : { ...base, enlisted: true, ...(commenced ? { commenced: true as const } : {}) };
       if (!by) return staged;
       return stage === "commenced" ? { ...action(staged, by, "commence"), commencedBy: by } : action(staged, by, "plan");
     }),
@@ -1977,7 +2020,8 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     }),
     setCriteriaOpen: (objectiveId, open) => update(objectiveId, (stored) => (!!stored.criteriaOpen === open ? stored : { ...stored, criteriaOpen: open ? true as const : undefined })),
     clearMet: (objectiveId, by, steerContext) => update(objectiveId, (stored) => {
-      const base = by ? action(stored, by, "steer") : stored;
+      const cleared = stored.swarmReport ? (({ swarmReport: _report, ...rest }) => rest)(stored) : stored;
+      const base = by ? action(cleared, by, "steer") : cleared;
       const trimmed = steerContext?.trim();
       if (!by || !trimmed) return withoutMet(base);
       const clipped = trimmed.length <= MAX_STEER_NOTICE_TEXT ? trimmed : (() => {

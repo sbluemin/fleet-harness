@@ -107,7 +107,7 @@ const listActions = {
     archived: { kind: "read", input: z.object({ ...rows, archivedBefore: z.number().int().min(0).optional().describe("Exclusive archive-time cutoff (epoch ms); newest first.") }) },
     // 목표를 하나씩 열지 않고 기록(보관 포함)에서 찾는다. 지휘관·구성원의 objective_search 와 같은 핵심·같은 입력. searchInputShape 은 지휘관·구성원 서버와 공유하므로 그대로 둔다.
     search: { kind: "read", input: z.object({ ...scope, ...searchInputShape }) },
-    add: { kind: "write", input: z.object({ ...scope, theaterId: ids.optional().describe("Theater for the new objective; required for a Commodore caller."), title: toolTitle, dueDate: dueDate.optional(), attachmentIds, requestSource: toolRequestSourceSchema.optional().describe("Automatic. For TaskForce, give id and starting seq."), note: z.string().max(20_000).optional().describe("The brief: request and purpose. Missions, method and evidence come from the plan.") }) },
+    add: { kind: "write", input: z.object({ ...scope, theaterId: ids.optional().describe("Theater for the new objective; required for a Commodore caller."), title: toolTitle, dueDate: dueDate.optional(), executionMode: z.enum(["swarm"]).optional(), attachmentIds, requestSource: toolRequestSourceSchema.optional().describe("Automatic. For TaskForce, give id and starting seq."), note: z.string().max(20_000).optional().describe("The brief: request and purpose. Missions, method and evidence come from the plan.") }) },
     archive: { kind: "write", input: z.object({ objectiveIds: tidyIds, reason }) },
     remove: { kind: "write", input: z.object({ objectiveIds: tidyIds, reason }) },
     merge: { kind: "write", input: z.object({ into: ids.describe("Target receiving brief and criteria."), from: tidyIds.describe("Unstarted incomplete objectives. Sources stay only in the target record; no independent restore."), reason }) },
@@ -192,6 +192,7 @@ const sessionDetailActions = {
     role: memberAddSchema.shape.role, context: memberAddSchema.shape.brief,
     memberModel: memberLaunchSchema.shape.model.optional(), memberEffort: sessionEffort,
   }),
+  promote: write({ context }),
   plan: { ...detailActions.plan, input: detailActions.plan.input.extend(sessionLaunchFields) },
   commence: { ...detailActions.commence, input: detailActions.commence.input.extend(sessionLaunchFields) },
 };
@@ -253,7 +254,7 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
 const sessionGroups = [
   boardGroup(BOARD_VIEW_TOOL, "Search includes archived objectives (limit 50 with query). Read by section. While running/background use read/evidence, never transcript unless stalled, member-failed or review. Idle permits it.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
-  boardGroup(BOARD_RUN_TOOL, "member_add mid-run OK. Models auto or fleet-models. hand_off only for all-idle stalls.", ["add", "plan", "commence", "member_add", "steer", "stop", "compact", "extend", "hand_off"]),
+  boardGroup(BOARD_RUN_TOOL, "member_add mid-run OK. Models auto or fleet-models. hand_off only for all-idle stalls. executionMode:\"swarm\" skips missions; promote converts Swarm to standard.", ["add", "plan", "commence", "member_add", "steer", "stop", "compact", "extend", "promote", "hand_off"]),
   boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. complete leaves unselected follow-ups open. To adopt them later, call complete with followups on the done objective, without reopening it.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
   boardGroup(BOARD_CONSULT_TOOL, "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Save reviewed rules only. No secrets, grants or exceptions. Edit with standingId + version.", ["consult_answer", "decision_update", "standing_list", "standing_save", "standing_revoke"]),
 ];
@@ -443,11 +444,11 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
             ? { ...call.requestSource, taskforceId: resolveTaskforce(call.requestSource.taskforceId) }
             : call.requestSource;
         const objective = await launch.create({
-          commodoreId, theaterId: call.theaterId ?? inherited ?? "", theaterIdSpecified: specified, title: call.title, requestSource, attachments: briefAttachments(call.attachmentIds), ...(call.note ? { note: call.note } : {}), ...(call.dueDate !== undefined ? { dueDate: call.dueDate } : {}),
+          commodoreId, theaterId: call.theaterId ?? inherited ?? "", theaterIdSpecified: specified, title: call.title, requestSource, attachments: briefAttachments(call.attachmentIds), ...(call.executionMode ? { executionMode: call.executionMode } : {}), ...(call.note ? { note: call.note } : {}), ...(call.dueDate !== undefined ? { dueDate: call.dueDate } : {}),
           ...(caller?.kind === "objectiveRecord" ? { addedBy: caller.objectiveId } : caller?.kind === "commodore" ? { addedBy: caller } : {}),
         }, { language: language(caller), ...(actorOf(caller) ? { actor: actorOf(caller)! } : {}) });
         const kept = store.find(objective.id) ?? objective;
-        return text({ ok: true, objectiveId: objective.id, stored: { title: kept.title, dueDate: kept.dueDate, requestSource: kept.requestSource, ...(kept.note ? { note: storedText(kept.note) } : {}), ...(call.attachmentIds ? { attachments: kept.attachments } : {}) } });
+        return text({ ok: true, objectiveId: objective.id, stored: { title: kept.title, dueDate: kept.dueDate, requestSource: kept.requestSource, ...(call.executionMode ? { executionMode: kept.executionMode } : {}), ...(kept.note ? { note: storedText(kept.note) } : {}), ...(call.attachmentIds ? { attachments: kept.attachments } : {}) } });
       } catch (error) {
         if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(hints[error.code] ? { hint: hints[error.code] } : {}), ...error.details });
         return refuse("objectives_failed");
@@ -475,12 +476,12 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       const parsed = (bound ? sessionDetailTool : detailTool).parse(raw, filterOf(caller));
       if (!parsed.ok) return refusal(parsed);
       const call = parsed.call as DetailCall;
-      if ((call.action === "member_add" || "retroRefs" in call) && (!bound || context.caller || (context.commodoreId !== undefined && context.commodoreId !== bound.commodoreId))) {
+      if ((call.action === "member_add" || call.action === "promote" || "retroRefs" in call) && (!bound || context.caller || (context.commodoreId !== undefined && context.commodoreId !== bound.commodoreId))) {
         return refuse("permission_required");
       }
       try {
         const current = scoped(call.objectiveId);
-        if (call.action === "read") return text(detailRead(current, call.section, call.offset));
+        if (call.action === "read") return text(await detailRead(current, call.section, call.offset));
         if (call.action === "evidence") {
           const { data, metadata } = await store.evidenceRead(current.id, call.resultId);
           // 비동기 파일 읽기 뒤에도 같은 Theater에 속한 결과인지 확인한다.
@@ -511,7 +512,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
               if (hold) throw new ObjectiveStoreError("held_for_person", undefined, { target: hold.target, reason: hold.reason });
               if (board.archived || board.removed) throw new ObjectiveStoreError("objective_archived", undefined, { hint: "Restore first." });
               if (board.done) throw new ObjectiveStoreError("objective_done", undefined, { hint: "Reopen first." });
-              if (board.awaitingReview) throw new ObjectiveStoreError("awaiting_review", undefined, { hint: "Extend first." });
+              if (board.awaitingReview) throw new ObjectiveStoreError("awaiting_review", undefined, { hint: board.executionMode === "swarm" ? "Steer or promote first." : "Extend first." });
               const { objective } = actions.memberAdd({ ...ref, member: {
                 role: call.role, ...(call.context ? { brief: call.context } : {}), ...(choice ? { launch: { mode: "model", ...choice } } : {}),
               } });
@@ -531,6 +532,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
             case "hand_off": return actions.handOff(ref);
             case "compact": return actions.compact(ref);
             case "extend": return actions.extend({ ...ref, context: call.context });
+            case "promote": return actions.promote({ ...ref, ...(call.context !== undefined ? { context: call.context } : {}), ...(context.signal ? { signal: context.signal } : {}) });
             case "followup_retry": return actions.followupRetry({ ...ref, batchId: call.batchId, candidateId: call.candidateId });
             case "followup_abandon": return actions.followupAbandon({ ...ref, batchId: call.batchId, candidateId: call.candidateId });
             case "followup_discard": {
@@ -697,7 +699,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         const stall = objectiveStallView(objective, observeBoard, stallNotices?.get(objective.id), now);
         return reasons.length ? [{ ...rowView(objective), reasons, awaits: inboxAwaits(objective, reasons), ...(holds.length ? { personHolds: holds } : {}), ...(stall ? { stall } : {}), boardUpdatedAt: objective.boardUpdatedAt, sessions: sessions(objective),
           criteriaProposals: objective.criteriaProposals,
-          handoff: objective.handoff, followups: objective.followups.filter((candidate) => candidate.state === "open"),
+          handoff: objective.handoff, ...(objective.swarmReport ? { swarmReport: objective.swarmReport } : {}), followups: objective.followups.filter((candidate) => candidate.state === "open"),
           followupBatches: objective.followupBatches.filter((batch) => batch.items.some((item) => item.state === "failed" || item.state === "confirming")),
         }] : [];
       }));
@@ -729,10 +731,11 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       surface: {
         panelId: "objectives",
         describe: (args) => {
-          if (args.action === "edit" || args.action === "member_add") {
+          if (args.action === "edit" || args.action === "member_add" || args.action === "promote") {
             const found = typeof args.objectiveId === "string" ? store.find(args.objectiveId) : null;
             const theaterId = found?.theaterId ?? "";
-            return { theaterId, summary: `${args.action === "edit" ? "목표 편집" : "구성원 추가"} 「${short(found?.title ?? "")}」`, gesture: "press", view: "objective", ...(found ? { path: found.id } : {}), ...rowAt(found?.id, theaterId) };
+            const label = args.action === "edit" ? "목표 편집" : args.action === "member_add" ? "구성원 추가" : "Swarm 승격";
+            return { theaterId, summary: `${label} 「${short(found?.title ?? "")}」`, gesture: "press", view: "objective", ...(found ? { path: found.id } : {}), ...rowAt(found?.id, theaterId) };
           }
           return list.surface?.describe?.(args) ?? detail.surface?.describe?.(args) ?? null;
         },

@@ -130,6 +130,7 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
       return objective(await launch.completeWithFollowups(body.objectiveId, batch, options(body)));
     }), true, (body: CompleteAction) => (body.undone ? [] : ["followup"]))),
     extend: holding(() => ["review"], unlessBusy((body: Ref & { context: string }) => launch.extend(body.objectiveId, body.context, options(body)))),
+    promote: holding(() => ["review"], (body: ContextRef) => launch.promote(body.objectiveId, options(body))),
     handOff: unlessBusy(({ objectiveId }: Ref) => objective(store.handOff(objectiveId, { by: actor }))),
     // 새 구상은 기준 제안을 갈아 끼운다 — 사람에게 넘긴 제안이 서 있는 동안 사령관은 청하지 못한다.
     plan: holding(() => ["criteria"], unlessBusy((body: ContextRef) => {

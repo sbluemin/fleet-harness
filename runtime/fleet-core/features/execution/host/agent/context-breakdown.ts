@@ -22,6 +22,7 @@ const CONTEXT_UNSPENT: ReadonlySet<string> = new Set([CONTEXT_RESERVED_NAME, "Fr
 const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
   "fleet-commodore",
   "fleet-commander",
+  "fleet-swarm-commander",
   "fleet-member",
   "fleet-browser",
   "fleet-chrome",
