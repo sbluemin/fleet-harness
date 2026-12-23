@@ -151,7 +151,7 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
       launch.adoptFollowups(body.objectiveId, { batchId: body.batchId, followups: body.followups }, options(body)).then(objective)),
     followupRetry: ({ objectiveId, batchId, candidateId }: Ref & { batchId: string; candidateId: string }) => objective(launch.retryFollowup(objectiveId, batchId, candidateId)),
     followupAbandon: ({ objectiveId, batchId, candidateId }: Ref & { batchId: string; candidateId: string }) => objective(store.followupAbandon(objectiveId, batchId, candidateId)),
-    memberAdd: steerable(() => true, ({ objectiveId, member }: Ref & { member: { role: string; brief?: string; launch?: MemberLaunch } }) => edited(objectiveId, ["members"], () => store.memberAdd(objectiveId, member, actor))),
+    memberAdd: steerable(() => true, ({ objectiveId, member }: Ref & { member: { role: string; brief?: string; launch?: MemberLaunch } }) => objective(store.memberAdd(objectiveId, member, actor, true))),
     memberPatch: steerable(() => true, ({ objectiveId, memberId, patch }: Ref & { memberId: string; patch: MemberPatchInput }) => {
       const reservation = only(patch, ["launch"]) && !!(ctx.objectiveRecords.describe ? ctx.objectiveRecords.describe(memberId) : ctx.objectiveRecords.get(memberId));
       return edited(objectiveId, reservation ? [] : ["members"], () => launch.memberPatched(objectiveId, memberId, patch));

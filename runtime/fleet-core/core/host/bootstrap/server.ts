@@ -67,7 +67,7 @@ import { adoptLegacyWorkspaces, ensureWorkspaceDirectory, getFleetDataDir, withD
 import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
-import { COMMANDER_MODELS_INSTRUCTIONS, createCatalogModelsTool, FLEET_MODELS_MCP_SERVER } from "../../../features/models/host/models-tool.js";
+import { createCatalogModelsTool, FLEET_MODELS_MCP_SERVER } from "../../../features/models/host/models-tool.js";
 import { createModelRosterHost } from "../../../features/models/host/model-roster.js";
 import { createConsoleControl } from "../../../features/execution/host/console-control.js";
 import { createAdmiralMcpHost } from "../../../features/execution/host/admiral-mcp.js";
@@ -4029,15 +4029,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         },
       });
       consoleAgentOwners.add("objectives");
-      // 구성원 세션에는 토큰을 내지 않고, 직접 불러도 실행 전에 거절한다.
-      const objectivesFeature = objectives;
-      featureCleanupCallbacks.add(pluginMcp.registerReserved(FLEET_MODELS_MCP_SERVER, [catalogModelsTool], {
-        // 구성원의 모델을 고르는 데만 쓰인다. 단독 목표의 지휘관에게는 내지 않는다.
-        admit: (caller) => caller.kind === "objectiveRecord" && objectivesFeature.isCommanderSession(caller.objectiveId) && !objectivesFeature.isSoloCommander(caller.objectiveId),
-        refusal: "not_commander",
-        alwaysLoad: true,
-        instructions: COMMANDER_MODELS_INSTRUCTIONS,
-      }));
       featureCleanupCallbacks.add(consoleFeaturePorts.events.subscribe(OBJECTIVE_CHANNEL, payload => {
         const event = payload as ObjectiveEvent;
         if (event.op === "remove" || event.objective?.removed) {

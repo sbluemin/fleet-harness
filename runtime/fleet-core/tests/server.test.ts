@@ -61,19 +61,14 @@ vi.mock("../core/host/bootstrap/execution.js", async (importOriginal) => {
   } };
 });
 
-// The reserved MCP registration's release is one of the Console's feature cleanups; the hook runs in its place.
-vi.mock("../features/execution/host/admiral-mcp.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../features/execution/host/admiral-mcp.js")>();
-  return { ...actual, createAdmiralMcpHost: (...args: Parameters<typeof actual.createAdmiralMcpHost>) => {
-    const host = actual.createAdmiralMcpHost(...args);
-    return { ...host, registerReserved: (...reservedArgs: Parameters<typeof host.registerReserved>) => {
-      const release = host.registerReserved(...reservedArgs);
-      return () => {
-        let pending: void | Promise<void>;
-        try { pending = fleetAdmiralMock.cleanupHooks.get("feature")?.(); }
-        catch (error) { release(); throw error; }
-        return Promise.resolve(pending).then(() => release());
-      };
+// Exercise an actual feature cleanup awaited by Console shutdown.
+vi.mock("../features/quota/host/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../features/quota/host/index.js")>();
+  return { ...actual, createQuotaFeature: (...args: Parameters<typeof actual.createQuotaFeature>) => {
+    const feature = actual.createQuotaFeature(...args);
+    return { ...feature, dispose: () => {
+      feature.dispose();
+      return fleetAdmiralMock.cleanupHooks.get("feature")?.();
     } };
   } };
 });
@@ -820,9 +815,7 @@ describe("console agent observability", () => {
     try {
       const stopError = await fixture.server.stop().then(() => null, (error: unknown) => error);
       expect.soft(stopError).toBeNull();
-      // 예약 등록(게이트웨이·역할 서버)마다 release 가 hook 을 한 번씩 돌린다 — 전부 돌고 전부 같은 실패를 남긴다.
-      expect.soft(runs.length).toBeGreaterThanOrEqual(1);
-      expect.soft(new Set(runs)).toEqual(new Set(["throws"]));
+      expect.soft(runs).toEqual(["throws"]);
       expect.soft(fs.existsSync(fixture.lockFile)).toBe(false);
       expect.soft(warn.mock.calls.filter(([message]) => typeof message === "string" && message.startsWith("[fleet-console] Feature cleanup failed:"))).toHaveLength(1);
     } finally { warn.mockRestore(); fleetAdmiralMock.cleanupHooks.clear(); }
@@ -1296,6 +1289,7 @@ describe("console static and terminal ticket boundary", () => {
     expect(requests).toHaveLength(2);
     expect(memory).toEqual([false, false]);
     for (const request of requests) {
+      expect(request.servedMcpServers?.some(({ name }) => name === "fleet-models")).toBe(false);
       expect(request.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
       expect(request.systemPrompt).toEqual({ mode: "preset" });
       expect(request.disallowedTools).toContain("AskUserQuestion");

@@ -17,7 +17,7 @@ import { createLaunchService, type LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { CONSULT_ANSWER_OMIT, CONSULT_ANSWER_SOURCE, decisionsChangedForConsult } from "../shared/consultations.js";
 import { COMMODORE_TIDY_PREFIX, MAX_CONTEXT, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
-import { followupSelectionSchema, patchObjectiveSchema, retroRefsInput } from "./schemas/types.js";
+import { memberAddSchema, memberLaunchSchema, followupSelectionSchema, patchObjectiveSchema, retroRefsInput } from "./schemas/types.js";
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { TASKFORCE_SHORT_REF } from "../../commodore/host/taskforce-refs.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
@@ -30,9 +30,7 @@ import { searchInputShape, searchObjectives, retrospectivePage } from "./search.
  * 사령관 세션은 두 도구의 action을 성격별 보드 도구로 `fleet-commodore` 에 싣는다.
  * 호출자는 행위의 귀속과 사령관의 Theater 경계만 가른다.
  *
- * 목표는 제목과 브리핑, 선택 기한으로 태어난다 — 임무·달성 기준·구성원(모델 포함)은 지휘관의 구상에서 나오고, 기준은 지휘관의 제안을
- * 승인·거절해 바뀐다. 두 도구가 쓰는 것은 목표의 행위(구상·개시·스티어링·중단·결정 응답·기준 제안 판단·검토로 인계·완료·확장)와
- * 제목·브리핑·기한 편집뿐이다. 메시지는 사람·Objective·플러그인 호출자의 발화이고, 사령관의 첨언은 스티어링이다.
+ * 임무와 기준은 지휘관이 제안한다. 사령관 세션은 구성원을 추가하고 지휘관에게 스티어링으로 말을 건넨다.
  * 지휘관에게 건네는 말은 짧은 첨언으로 상한을 둔다.
  */
 
@@ -126,7 +124,7 @@ const target = { objectiveId: ids };
 const write = <S extends z.ZodRawShape>(shape: S) => ({ kind: "write" as const, input: z.object({ ...target, ...shape }) });
 const followupTarget = { batchId: ids, candidateId: ids };
 /**
- * 목표 화면 — 목표의 행위와 제목·브리핑·기한 편집. 임무·달성 기준·구성원은 지휘관의 구상이 정하고(기준은 제안·승인), 이 화면은 그것을 쓰지 않는다.
+ * 목표 화면 — 목표의 행위와 제목·브리핑·기한 편집. 임무·달성 기준은 지휘관의 구상이 정하고(기준은 제안·승인), 이 화면은 그것을 쓰지 않는다.
  * 전사는 목표가 무언가를 기다리거나 일하는 세션이 없을 때만 연다(objective_working).
  */
 /** 목표 화면의 action — `console_objectives_detail`와 사령관 보드가 같은 정의를 쓴다. */
@@ -181,14 +179,19 @@ const detailSpec = {
 } as const;
 const detailTool = defineConsoleTool(detailSpec);
 // 공용 상세 도구에는 회고 인자를 광고하지도 받지도 않는다.
+const sessionEffort = z.string().trim().min(1).max(32).optional();
 const sessionLaunchFields = {
-  context: z.string().max(MAX_CONTEXT).optional().describe(`Plan/commence max ${MAX_CONTEXT} chars, steer/extend ${MAX_REMARK}.`),
-  commanderModel: commanderModelInput.describe("First launch from fleet-models or omit to route. Session/person settings win."),
-  commanderEffort: commanderEffortInput.describe("From commanderModel efforts, else default."),
+  context: z.string().max(MAX_CONTEXT).optional().describe(`member_add brief ${memberAddSchema.shape.brief.unwrap().maxLength}, steer/extend ${MAX_REMARK}, else ${MAX_CONTEXT}.`),
+  commanderModel: commanderModelInput.describe("First launch. Session/person wins."),
+  commanderEffort: sessionEffort,
   retroRefs: retroRefsInput,
 };
 const sessionDetailActions = {
   ...detailActions,
+  member_add: write({
+    role: memberAddSchema.shape.role, context: memberAddSchema.shape.brief,
+    memberModel: memberLaunchSchema.shape.model.optional(), memberEffort: sessionEffort,
+  }),
   plan: { ...detailActions.plan, input: detailActions.plan.input.extend(sessionLaunchFields) },
   commence: { ...detailActions.commence, input: detailActions.commence.input.extend(sessionLaunchFields) },
 };
@@ -228,9 +231,9 @@ const retrospectiveInput = z.object({
 const addFields = listActions.add.input.shape;
 const sessionAddInput = listActions.add.input.extend({
   theaterId: addFields.theaterId.describe("Required for add."),
-  note: addFields.note.describe("Brief with request and purpose. Plan separately."),
+  note: addFields.note.describe("Request and purpose."),
   attachmentIds: addFields.attachmentIds.meta({ items: { type: "string", format: "uuid" } })
-    .describe("Image IDs from person (1:1/TaskForce) or this turn's mail. Save before plan/steer."),
+    .describe("Person or current mail images. Save before plan/steer."),
 });
 // 각 묶음의 이름·동작은 실행 경계에도 쓴다.
 const sessionActions = {
@@ -250,7 +253,7 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
 const sessionGroups = [
   boardGroup(BOARD_VIEW_TOOL, "Search includes archived objectives (limit 50 with query). Read by section. While running/background use read/evidence, never transcript unless stalled, member-failed or review. Idle permits it.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
-  boardGroup(BOARD_RUN_TOOL, "Direct objectives. hand_off only for all-idle stalls.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
+  boardGroup(BOARD_RUN_TOOL, "member_add mid-run OK. Models auto or fleet-models. hand_off only for all-idle stalls.", ["add", "plan", "commence", "member_add", "steer", "stop", "compact", "extend", "hand_off"]),
   boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. complete leaves unselected follow-ups open. To adopt them later, call complete with followups on the done objective, without reopening it.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
   boardGroup(BOARD_CONSULT_TOOL, "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Save reviewed rules only. No secrets, grants or exceptions. Edit with standingId + version.", ["consult_answer", "decision_update", "standing_list", "standing_save", "standing_revoke"]),
 ];
@@ -431,7 +434,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         }
         if (!commodoreId) return refuse("commodore_required");
         if (caller?.kind === "objectiveRecord" && !spend(addBudget, callerKey(caller), MAX_ADD_PER_TURN)) return refuse("budget_exceeded", { limit: MAX_ADD_PER_TURN, hint: hints.budget_exceeded });
-        // 목표는 제목과 브리핑, 선택 기한으로 태어난다 — 달성 기준·임무·구성원은 지휘관의 구상이 제안한다. AI 생성 표시는 목표의 addedBy 로 남는다.
+        // 목표는 제목과 브리핑, 선택 기한으로 태어난다 — 달성 기준·임무는 지휘관의 구상이 제안한다. AI 생성 표시는 목표의 addedBy 로 남는다.
         const inherited = caller?.kind === "objectiveRecord" ? ctx.objectiveRecords.get(caller.objectiveId)?.theaterId : undefined;
         const specified = call.theaterId !== undefined;
         const owner = delegationId?.();
@@ -472,7 +475,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       const parsed = (bound ? sessionDetailTool : detailTool).parse(raw, filterOf(caller));
       if (!parsed.ok) return refusal(parsed);
       const call = parsed.call as DetailCall;
-      if ("retroRefs" in call && (!bound || context.caller || (context.commodoreId !== undefined && context.commodoreId !== bound.commodoreId))) {
+      if ((call.action === "member_add" || "retroRefs" in call) && (!bound || context.caller || (context.commodoreId !== undefined && context.commodoreId !== bound.commodoreId))) {
         return refuse("permission_required");
       }
       try {
@@ -499,6 +502,23 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         if (call.action === "complete" && call.batchId !== undefined && call.followups === undefined) return refuse("invalid_arguments", { issues: [{ path: ["followups"], code: "invalid_type" }] });
         const result = await (async () => {
           switch (call.action) {
+            case "member_add": {
+              if (!call.memberModel && call.memberEffort) throw new ObjectiveStoreError("effort_requires_model");
+              const choice = call.memberModel ? await modelCatalog.checkProposal({ model: call.memberModel, effort: call.memberEffort }, context.signal) : null;
+              // 모델 확인 중 목표가 옮겨지거나 사람이 판단을 맡았을 수 있다.
+              const board = scoped(current.id);
+              const hold = board.personHolds.find(({ target }) => livePersonHold(board, target));
+              if (hold) throw new ObjectiveStoreError("held_for_person", undefined, { target: hold.target, reason: hold.reason });
+              if (board.archived || board.removed) throw new ObjectiveStoreError("objective_archived", undefined, { hint: "Restore first." });
+              if (board.done) throw new ObjectiveStoreError("objective_done", undefined, { hint: "Reopen first." });
+              if (board.awaitingReview) throw new ObjectiveStoreError("awaiting_review", undefined, { hint: "Extend first." });
+              const { objective } = actions.memberAdd({ ...ref, member: {
+                role: call.role, ...(call.context ? { brief: call.context } : {}), ...(choice ? { launch: { mode: "model", ...choice } } : {}),
+              } });
+              const memberId = objective.members.at(-1)!.id;
+              const notice = await launch.notifyMemberAdded(board.id, memberId);
+              return { objective, memberId, notice };
+            }
             case "plan": return actions.plan({ ...ref, ...(call.context !== undefined ? { context: call.context } : {}), ...commanderCall(call, context.signal) });
             case "commence": return actions.commence({ ...ref, ...(call.context !== undefined ? { context: call.context } : {}), ...commanderCall(call, context.signal) });
             case "criteria_approve": return call.proposalId === "all" ? actions.approveAll(ref) : actions.approve({ ...ref, proposalId: call.proposalId });
@@ -709,10 +729,10 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       surface: {
         panelId: "objectives",
         describe: (args) => {
-          if (typeof args.action === "string" && args.action === "edit") {
+          if (args.action === "edit" || args.action === "member_add") {
             const found = typeof args.objectiveId === "string" ? store.find(args.objectiveId) : null;
             const theaterId = found?.theaterId ?? "";
-            return { theaterId, summary: `목표 편집 「${short(found?.title ?? "")}」`, gesture: "press", view: "objective", ...(found ? { path: found.id } : {}), ...rowAt(found?.id, theaterId) };
+            return { theaterId, summary: `${args.action === "edit" ? "목표 편집" : "구성원 추가"} 「${short(found?.title ?? "")}」`, gesture: "press", view: "objective", ...(found ? { path: found.id } : {}), ...rowAt(found?.id, theaterId) };
           }
           return list.surface?.describe?.(args) ?? detail.surface?.describe?.(args) ?? null;
         },
@@ -754,7 +774,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         }
         if (action === "list") return executeSessionList(raw, context);
         if (action === "edit") return executeSessionEdit(raw, context);
-        return (Object.hasOwn(detailActions, action) ? detail : list).execute(raw, context);
+        return (Object.hasOwn(sessionDetailActions, action) ? detail : list).execute(raw, context);
       },
     }, boundFilter), name }));
   }

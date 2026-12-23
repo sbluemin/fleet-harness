@@ -7,7 +7,7 @@ import { createCommodoreBoardWatch, type StallNoticeSnapshot } from "./commodore
 import { createCommodoreBoardTools } from "./console-tools.js";
 import { boardMemoryEvidence, boardMemorySummary } from "./memory-board.js";
 import { createLaunchService } from "./launch.js";
-import { createCommanderMcpTools, createSoloCommanderMcpTools, createMemberMcpTools, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER } from "./objective-tools.js";
+import { createCommanderMcpTools, createMemberMcpTools, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER } from "./objective-tools.js";
 import { createGhPrLookup, createPrStatusService, type PrStatusService } from "./pr-status.js";
 import { createObjectiveRoutes } from "./routes.js";
 import { createObjectiveStore } from "./store.js";
@@ -199,13 +199,12 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
     // 같은 보드 코드 한 곳을 공유한다 — 역할 서버는 자기 세션에만 토큰을 낸다(예약 등록·역할 승인).
     const commanderTools = createCommanderMcpTools(deps, store, launch, prStatus);
     const isCommander = (sessionId: string): boolean => store.findMember(sessionId) === null && store.find(sessionId) !== null;
-    const isSoloCommander = (sessionId: string): boolean => isCommander(sessionId) && store.find(sessionId)?.executionMode === "solo";
+    const isSoloCommander = (sessionId: string): boolean => isCommander(sessionId) && store.find(sessionId)?.members.length === 0;
     registerCleanup(deps.registerMcp(FLEET_COMMANDER_MCP_SERVER, commanderTools, {
       admit: (caller) => caller.kind === "objectiveRecord" && isCommander(caller.objectiveId),
       refusal: "not_commander",
       alwaysLoad: true,
       mainThreadOnly: true,
-      alternate: { when: (caller) => caller.kind === "objectiveRecord" && isSoloCommander(caller.objectiveId), tools: createSoloCommanderMcpTools(deps, store, launch, prStatus) },
     }));
     registerCleanup(deps.registerMcp(FLEET_MEMBER_MCP_SERVER, createMemberMcpTools(deps, store, launch, prStatus), {
       admit: (caller) => caller.kind === "objectiveRecord" && store.findMember(caller.objectiveId) !== null,

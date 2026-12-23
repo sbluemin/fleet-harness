@@ -220,8 +220,8 @@ export interface StoredMember {
   readonly role: string;
   readonly brief?: string;
   readonly launch?: MemberLaunch;
-  /** 기동 선택의 편집 권한 — launch 없이 새로 추가하면 commander, 명시한 사람 선택은 human. 출처 없는 옛 저장분은 human으로 보호한다. */
-  readonly launchBy?: "human" | "commander";
+  /** 기동 선택의 출처. 출처 없는 옛 저장분은 human으로 보호한다. */
+  readonly launchBy?: "human" | "commander" | "commodore";
   /** 옛 저장값의 참고 모델 — launch로 승격하지 않고 기존 라우팅 판단에만 싣는다. 새 편성은 launch를 쓴다. */
   readonly proposal?: MemberProposal;
   readonly by: ObjectiveActor;
@@ -641,7 +641,7 @@ export interface PendingCommander {
   readonly effort?: string;
 }
 
-/** 수행 방식 — 새 목표는 늘 solo 다(지휘관이 자기 CLI의 서브에이전트로 혼자 수행). members 는 구성원을 편성하던 옛 목표에만 남는다. */
+/** 수행 방식 — solo에서 첫 구성원을 더하면 members로 바뀐다. 구성원 유무는 명단으로 판단한다. */
 export const EXECUTION_MODES = ["solo", "members"] as const;
 export type ExecutionMode = (typeof EXECUTION_MODES)[number];
 
@@ -1252,11 +1252,6 @@ export interface PlanInput {
     text: string;
     prerequisites?: { n?: number | undefined; missionId?: string | undefined; why?: string | undefined }[] | undefined;
     member?: string | undefined;
-  }[] | undefined;
-  members?: {
-    role: string;
-    brief?: string | undefined;
-    launch?: { mode: "model"; model: string; effort?: string | undefined } | undefined;
   }[] | undefined;
   criteria?: CriterionProposalInput[] | undefined;
 }

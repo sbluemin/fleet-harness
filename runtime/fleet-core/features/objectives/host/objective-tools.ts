@@ -6,7 +6,6 @@ import path from "node:path";
 
 import { z } from "zod";
 
-import { createModelCatalog } from "./catalog.js";
 import type { LaunchService } from "./launch.js";
 import type { PrStatusService } from "./pr-status.js";
 import { RESULT_LIMITS } from "@fleet-console/protocol/features/objectives/shared/results";
@@ -15,8 +14,8 @@ import { EvidenceError, readSharedEvidence } from "./evidence.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { linkedRetrospective, searchInputShape, searchObjectives } from "./search.js";
 import { CONSULT_ASK_DESCRIPTION } from "../shared/consultations.js";
-import { MAX_CRITERION_TEXT, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_ROLE, MAX_SHORT_INPUT, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
-import { criterionProposalSchema, followupBodySchema, followupReviseSchema, memberBriefSchema, missionTextSchema, missionTitleSchema, retrospectiveSchema } from "./schemas/types.js";
+import { MAX_CRITERION_TEXT, MAX_MISSIONS, MAX_PREREQUISITES, MAX_SHORT_INPUT, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
+import { criterionProposalSchema, followupBodySchema, followupReviseSchema, missionTextSchema, missionTitleSchema, retrospectiveSchema } from "./schemas/types.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 
 /**
@@ -35,21 +34,11 @@ const missionRef = { missionId: ids.optional(), n: z.number().int().min(1).optio
 /** 선행 한 칸 — 번호 n 이나 missionId, 그리고 이유. */
 const prerequisiteRef = z.object({ n: z.number().int().min(1).optional(), missionId: ids.optional(), why: z.string().max(MAX_SHORT_INPUT).optional() }).strict();
 const memberReference = z.string().trim().min(1).max(128);
-/** 구성원 한 명의 편성 — 역할·짧은 소개. model 은 선택 입력이고, 없으면 라우팅이다. */
-const rosterMember = z.object({
-  role: z.string().trim().min(1).max(MAX_ROLE),
-  brief: memberBriefSchema.optional(),
-  model: z.string().trim().min(1).max(128).optional(),
-  effort: z.string().trim().min(1).max(32).optional(),
-}).strict().check((ctx) => {
-  if (ctx.value.effort !== undefined && ctx.value.model === undefined) ctx.issues.push({ code: "custom", input: ctx.value, message: "effort_requires_model", path: ["model"] });
-});
-const launchModelInput = z.string().trim().min(1).max(128);
-const BOARD_REFERENCES = "Text already on the board is referred to by missionId, criterion n or id, and decision id, not typed again.";
+const BOARD_REFERENCES = "Reference existing missions/decisions by ID, criteria by n or ID.";
 const PLANNING_ONLY = "The objective is in planning: its lineup can change, but missions are not carried out and members are not launched until the person commences.";
-const BOARD_CHANGED = "The person edited the objective after your last read.";
+const BOARD_CHANGED = "The board changed since your last read.";
 /** read·mine 설명의 한 줄 — 보드 결정은 사령관만 남긴다. */
-const DECISIONS_ON_BOARD = "Only the Commodore records board decisions. They survive reruns but grant no tool permissions and do not mark criteria met.";
+const DECISIONS_ON_BOARD = "Commodore decisions persist across reruns but grant no permissions or criterion credit.";
 /** 진행 중 세션이 옛 objectiveId 입력을 넣었을 때 — 그 키는 더 받지 않으며, 빼고 다시 부른다. */
 const OBJECTIVE_ID_DROPPED = "objectiveId is no longer accepted. Call again without it.";
 const RETROSPECTIVE_FORMAT = `A retrospective is wentWell: 1–${MAX_RETRO_PAIRS} {point, because} and fellShort: 1–${MAX_RETRO_PAIRS} {point, ifOnly}, each field one line of at most ${MAX_RETRO_TEXT} characters.`;
@@ -57,12 +46,11 @@ const RETROSPECTIVE_FORMAT = `A retrospective is wentWell: 1–${MAX_RETRO_PAIRS
 /**
  * `objective_mine` 설명 — 공통 문장에 역할 서버별 기본 역할을 덧붙여 싣는다. '프롬프트 자문'을 거친 문구다.
  */
-const MINE_COMMON = "An objective organizes a brief, success criteria and missions on one board. Returns your role and the board as that role sees it. planning: true means the person requested a lineup, not execution. Notices quote words the person added during work.";
-const MINE_COMMANDER_ROLE = "Plan and lead the objective through hand-off. Only the Commander changes the board through fleet-commander. Size the member lineup to the objective's scale; prioritize parallel missions wherever dependencies allow. Own verification of the work; the Commodore evaluates the outcome. Enlist review-only members only when necessary for this objective, not as a routine extra layer. Never ask the person directly; use consult_ask for decisions beyond your authority.";
-const MINE_SOLO_ROLE = "Plan and carry out the objective through hand-off; only you change its board. Subagents, if you use them, cannot use the board: verify and record their results yourself. The Commodore evaluates the outcome. Never ask the person directly; use consult_ask for decisions beyond your authority.";
+const MINE_COMMON = "Your role and board. planning means plan only. Notices quote the person.";
+const MINE_COMMANDER_ROLE = "Lead through hand-off. Only you edit the board. Verify and record subagent results yourself. The Commodore evaluates. Ask via consult_ask, never ask the person directly.";
 const MINE_MEMBER_ROLE = "Carry out your assigned missions and report to the Commander with message_commander. The board is read-only to you; you may seal evidence. Never ask the person directly; take needed decisions and directives that seem reversed or unreadable to the Commander first.";
 const MESSAGE_DELIVERY = "Delivery is queued across relaunches and permission prompts; nothing is dropped. SendMessage and ListAgents are not a channel.";
-const MESSAGE_COMMANDER_DESCRIPTION = `Send one message from the Commander to a roster member by id or role (not session name). Members do not have member_message; they report to the Commander with fleet-member's message_commander (to: "commander"). ${MESSAGE_DELIVERY}`;
+const MESSAGE_COMMANDER_DESCRIPTION = "Message a member by id or role. First send starts work. Include context. Held messages queue.";
 const MESSAGE_MEMBER_DESCRIPTION = `Send one message or report from a member to the Commander (to: "commander"). Members cannot message other members. ${MESSAGE_DELIVERY}`;
 /** 역할 서버가 싣는 `mine`·`message` 설명을 그 역할에 맞게 나눈다. */
 const withRoleDescriptions = (tools: readonly ConsoleMcpTool[], mineRole: string, messageDescription: string): readonly ConsoleMcpTool[] =>
@@ -93,12 +81,7 @@ export const COMMANDER_TOOL_RENAMES: Readonly<Record<string, string>> = {
   add_mission: "mission_add",
   place_mission: "mission_place",
   consult_ask: "consult_ask",
-  enlist: "member_enlist",
-  set_member_brief: "member_set_brief",
-  set_member_launch: "member_set_launch",
   message: "member_message",
-  muster: "member_muster",
-  discharge: "member_discharge",
   complete_mission: "mission_complete",
   followup: "followup",
   hand_off: "hand_off",
@@ -122,27 +105,26 @@ const renamedTools = (tools: readonly ConsoleMcpTool[], renames: Readonly<Record
 
 /**
  * `fleet-commander` 확정 목록 — 브리프의 `objective_transcript` 는 지휘관 MCP에 구현이 없고,
- * `consult_ask` 를 포함한 21개를 싣는다. 옛 이름은 `COMMANDER_TOOL_RENAMES` 에 둔다.
+ * `consult_ask` 를 포함한 16개를 싣는다. 옛 이름은 `COMMANDER_TOOL_RENAMES` 에 둔다.
  * 구성원 서버에는 `consult_ask` 를 싣지 않는다.
  */
 export const FLEET_COMMANDER_TOOL_NAMES = [
   "objective_mine", "objective_read", "objective_search", "evidence_dir", "result_seal",
   "result_update", "result_detach", "plan_propose", "mission_add", "mission_place",
-  "consult_ask", "member_enlist", "member_set_brief", "member_set_launch",
-  "member_message", "member_muster", "member_discharge", "mission_complete", "followup", "hand_off", "criterion_mark",
+  "consult_ask",
+  "member_message", "mission_complete", "followup", "hand_off", "criterion_mark",
 ] as const;
 
 /**
  * `fleet-member` 확정 목록 — 브리프의 구성원 6개와 일치한다. 옛 이름은 `MEMBER_TOOL_RENAMES` 에 둔다.
  * 실행 권한은 그대로다: 사람 결정(같은 사령관 기록 읽기라 위험이 낮다)으로 `objective_search` 는
- * 구성원도 같은 소유자의 기록을 읽는다. 명시적 근거 회고는 지휘관만 조회한다. 지휘관 전용 15개는 서버에 아예 실리지 않아 수신거절이 생기지 않는다.
+ * 구성원도 같은 소유자의 기록을 읽는다. 명시적 근거 회고는 지휘관만 조회한다. 지휘관 전용 10개는 서버에 아예 실리지 않아 수신거절이 생기지 않는다.
  */
 export const FLEET_MEMBER_TOOL_NAMES = [
   "objective_mine", "objective_read", "objective_search", "evidence_dir", "result_seal", "message_commander",
 ] as const;
 
-/** `solo` 는 구성원이 없는 목표의 지휘관에게 낼 문구와 입력이다. 동작은 같은 보드 코드다. */
-export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService, solo = false): readonly ConsoleMcpTool[] {
+export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   const { objectiveView: boardView } = createBoardViews(ctx, store);
   const objectiveView = (objective: Objective) => { prStatus?.refresh(objective.id); return boardView(store.find(objective.id) ?? objective); };
   /** 쓰기 응답은 확인과 새로 생긴 가리킴만 — 보드 전체는 read·mine 이 준다. 결과물이 바뀌면 PR 관측만 앞당긴다. */
@@ -150,11 +132,6 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
   const storedMission = (objectiveId: string, missionId: string) => {
     const stored = store.find(objectiveId)?.missions.find((entry) => entry.id === missionId);
     return stored ? { stored: { ...(stored.title ? { title: storedText(stored.title) } : {}), text: storedText(stored.text) } } : {};
-  };
-  const find = (objectiveId: string): Objective => {
-    const objective = store.find(objectiveId);
-    if (!objective) throw new ObjectiveStoreError("unknown_objective");
-    return objective;
   };
   /**
    * 지휘관의 번호표 — 마지막으로 읽은(read·mine·plan) 편성 순의 missionId. 임무를 더하거나 선행을 바꾸면 편성 순이 다시 서지만,
@@ -258,19 +235,9 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       }
     },
   });
-  const modelCatalog = createModelCatalog(ctx);
-  /** 지휘관의 구성원 편성 — 모델이 오면 enabled-models로 확인해 launch에 저장하고, 없으면 launch를 비운다. 목록은 한 번만 읽는다. */
-  const rosterOf = async (members: readonly z.output<typeof rosterMember>[], signal: AbortSignal | undefined) => {
-    const listed = members.some((member) => member.model !== undefined);
-    const loadout = listed ? await modelCatalog.enabledModels(signal) : null;
-    return Promise.all(members.map(async ({ model, effort, ...member }) => {
-      if (model === undefined) return member;
-      return { ...member, launch: { mode: "model" as const, ...await modelCatalog.checkProposal({ model, effort }, signal, loadout) } };
-    }));
-  };
   /** 쓰기의 문 — 지휘관만. 담당에게는 읽기 전용임을, 밖의 Objective 에게는 참여자가 아님을 말한다. */
   const commanderTool = <S extends z.ZodObject>(name: string, description: string, schema: S, run: (args: z.output<S>, objective: Objective, caller: ConsoleCaller, context: Parameters<ConsoleMcpTool["execute"]>[1]) => Promise<unknown> | unknown) =>
-    tool(name, `Commander only. ${description}`, schema, (args, caller, context) => {
+    tool(name, description, schema, (args, caller, context) => {
       const objective = boundObjective(caller);
       if (!objective) return refuse("not_participant");
       const role = roleIn(objective, caller);
@@ -279,22 +246,14 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       return run(args, objective, caller!, context);
     });
 
-  // 임무가 있으면 편성이다. 기준만이면 임무·명단을 받지 않는다. 둘 다 없거나 명단만이면 거절한다.
-  /** 단독 목표의 입력에서 `member` 칸을 뺀다 — 처리는 그 칸이 비어 온 것과 같다. */
-  const withoutMember = <S extends z.ZodRawShape>(shape: S & { member: z.ZodType }): S => {
-    const { member: _member, ...rest } = shape;
-    return (solo ? rest : shape) as unknown as S;
-  };
-  const plannedMission = z.object(withoutMember({ title: missionTitleSchema, text: missionTextSchema, prerequisites: z.array(z.object({ n: z.number().int().min(1).optional(), missionId: ids.optional(), why: z.string().max(MAX_SHORT_INPUT).optional() })).max(MAX_PREREQUISITES).optional(), member: memberReference.optional() })).strict();
-  const planMembers = { members: z.array(rosterMember).max(MAX_MEMBERS).optional() };
+  // 임무나 기준 중 하나는 있어야 한다.
+  const plannedMission = z.object({ title: missionTitleSchema, text: missionTextSchema, prerequisites: z.array(z.object({ n: z.number().int().min(1).optional(), missionId: ids.optional(), why: z.string().max(MAX_SHORT_INPUT).optional() })).max(MAX_PREREQUISITES).optional(), member: memberReference.optional() }).strict();
   const planArgs = z.object({
     missions: z.array(plannedMission).min(1).max(MAX_MISSIONS).optional(),
-    ...(solo ? {} as typeof planMembers : planMembers),
     criteria: z.array(criterionProposalSchema).max(MAX_CRITERIA).optional(),
   }).strict().check((ctx) => {
     const value = ctx.value;
     if (value.missions === undefined && value.criteria === undefined) ctx.issues.push({ code: "custom", input: value, message: "plan_requires_missions_or_criteria", path: ["missions"] });
-    if (value.missions === undefined && value.members !== undefined) ctx.issues.push({ code: "custom", input: value, message: "roster_requires_missions", path: ["members"] });
   });
 
   return [
@@ -312,7 +271,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       if (!own) return refuse("not_participant");
       return text({ role: "commander", objectiveId: own.id, objective: readView(own, caller, context.sessionLabel) });
     }),
-    tool("read", `The objective as it stands: brief, images, ${solo ? "" : "roster, "}missions, readiness, records, success criteria, and ${solo ? "" : "(for the Commander) "}steer notices${solo ? "" : " — only for the objective this session commands or belongs to"}. Mission numbers n follow the Commander's latest read; missionIds never change. Extension rounds are marked on the missions and criteria they added. Board-changing tools return only what they created. ${DECISIONS_ON_BOARD}`, z.object({}).strict(), (_args, caller, context) => {
+    tool("read", `Board, brief, images, roster, records and steer notices. Mission n follows your latest read. IDs persist. Writes return changes only. ${DECISIONS_ON_BOARD}`, z.object({}).strict(), (_args, caller, context) => {
       const objective = participated(caller);
       if (!objective) return refuse("not_participant");
       return text({ objective: readView(objective, caller, context.sessionLabel) });
@@ -354,12 +313,9 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     commanderTool("detach_result", "Remove a result and its mission link. The evidenceId becomes unavailable; source file, PR, Artifact, records and completion states are unchanged.",
       z.object({ resultId: ids }).strict(),
       ({ resultId }, objective) => { store.resultRemove(objective.id, resultId); return text({ ok: true }); }),
-    commanderTool("plan", `Replace uncommitted open missions. Requires missions or criteria. Keep entries concise without dropping requirements. Maximum characters per field: mission title ${missionTitleSchema.maxLength}, text ${missionTextSchema.maxLength}, ${solo ? "" : `member brief ${memberBriefSchema.maxLength}, `}criterion text ${MAX_CRITERION_TEXT}. Missions that stay (finished, recorded${solo ? "" : ", person-assigned"} or person-added) are referenced by missionId; restating one is refused as mission_kept. Prerequisites are numbers n over this plan's own missions, or the missionId of a mission that stays${solo ? "" : "; member is a roster id or role, none means the Commander"}. A lineup changing repository files ends with a base-branch merge via PR, review and checks.${solo ? "" : " members is accepted only while the roster is empty; member_enlist adds members later."} criteria replaces all pending proposals, [] withdraws them, omission keeps them; omit missions to submit criteria only. State one outcome the person can verify per criterion; put verification steps in missions. A conditional criterion states its premise and the evidence that stands when it fails. Proposals need the person's approval and block commencement and steering until resolved. A plan on an edited board is refused as board_changed. ${BOARD_REFERENCES}`,
+    commanderTool("plan", `Replace open missions or propose criteria. Title ≤${missionTitleSchema.maxLength}, text ≤${missionTextSchema.maxLength}, criterion ≤${MAX_CRITERION_TEXT}. Keep requirements concise. Reference finished, recorded, person-added or person-assigned missions by missionId without repeating them. Prerequisites use this plan's n or a kept missionId. Member = roster id/role, omitted = you. End repository changes with PR, review, checks and base merge. Criteria replace pending proposals ([] withdraws, omission keeps). One verifiable outcome each. Put checks in missions. Conditional criteria state premise and fallback evidence. Proposals block commencement and steering pending approval. Reread on board_changed. ${BOARD_REFERENCES}`,
       planArgs,
-      async (args, before, _caller, context) => {
-        // 모델 제안을 먼저 확인한다 — 카탈로그를 읽는 동안 보드가 바뀌었을 수 있으니 판정은 다시 읽은 보드로 한다.
-        const roster = args.members ? await rosterOf(args.members, context.signal) : undefined;
-        const objective = find(before.id);
+      (args, objective) => {
         if (args.criteria !== undefined && !objective.criteriaOpen) return refuse("criteria_not_planning");
         if (objective.edited) return refuse("board_changed", { hint: BOARD_CHANGED });
         // 완료·미분류·기록이 있는 임무를 같은 문구로 다시 만들면 보드에 두 벌이 선다.
@@ -367,17 +323,16 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const missions = args.missions;
         const repeated = missions === undefined ? [] : objective.missions.filter((mission) => (mission.done || mission.unplaced || (mission.by !== undefined && mission.by !== "commander") || mission.records.length > 0 || (mission.memberBy !== undefined && mission.memberBy !== "commander")) && missions.some((planned) => same(planned.text) === same(mission.text)));
         if (repeated.length > 0) return refuse("mission_kept", { kept: repeated.map((mission) => ({ missionId: mission.id, ...(mission.title ? { title: mission.title } : {}), text: mission.text, ...(mission.unplaced ? { unplaced: true } : {}) })), hint: "These missions already stay on the board and are referenced by missionId." });
-        const planned = launch.planApplied(objective.id, { ...(missions !== undefined ? { missions } : {}), ...(roster ? { members: roster } : {}), ...(args.criteria !== undefined ? { criteria: args.criteria } : {}) });
+        const planned = launch.planApplied(objective.id, { ...(missions !== undefined ? { missions } : {}), ...(args.criteria !== undefined ? { criteria: args.criteria } : {}) });
         renumber(planned);
         const stored = store.find(objective.id) ?? planned;
         return text({ ok: true, missions: stored.missions.map((mission, index) => ({ n: index + 1, missionId: mission.id, ...(mission.title ? { title: storedText(mission.title) } : {}), text: storedText(mission.text) })),
-          ...(args.criteria !== undefined || args.members ? { stored: {
-            ...(args.criteria !== undefined ? { criteria: stored.criteriaProposals.map(({ id, kind, target, text: proposed, reason }) => ({ id, kind, ...(target ? { target } : {}), ...(proposed !== undefined ? { text: storedText(proposed) } : {}), ...(reason ? { reason: storedText(reason) } : {}) })) } : {}),
-            ...(args.members ? { members: stored.members.map(({ id, role, brief, launch }) => ({ id, role, ...(brief ? { brief: storedText(brief) } : {}), launch })) } : {}),
+          ...(args.criteria !== undefined ? { stored: {
+            criteria: stored.criteriaProposals.map(({ id, kind, target, text: proposed, reason }) => ({ id, kind, ...(target ? { target } : {}), ...(proposed !== undefined ? { text: storedText(proposed) } : {}), ...(reason ? { reason: storedText(reason) } : {}) })),
           } } : {}) });
       }),
-    commanderTool("add_mission", `Add a mission — title (max ${missionTitleSchema.maxLength} chars), text (max ${missionTextSchema.maxLength} chars), prerequisites (each an n or missionId on the board, with optional why)${solo ? "" : ", and optionally its member by roster id or role; none means the Commander"}. A mission added without prerequisites is ready at once. The returned n is its number until the Commander's next read. ${BOARD_REFERENCES}`,
-      z.object(withoutMember({ title: missionTitleSchema, text: missionTextSchema, prerequisites: z.array(prerequisiteRef).max(MAX_PREREQUISITES).optional(), member: memberReference.optional() })).strict(),
+    commanderTool("add_mission", `Add a mission. Prerequisites use n or missionId. Omit for ready. Optional member id or role. Returned n lasts until next read. ${BOARD_REFERENCES}`,
+      z.object({ title: missionTitleSchema, text: missionTextSchema, prerequisites: z.array(prerequisiteRef).max(MAX_PREREQUISITES).optional(), member: memberReference.optional() }).strict(),
       (args, objective) => {
         const prerequisites = prerequisitesOf(objective, args.prerequisites ?? []);
         const known = numbered.get(objective.id);
@@ -388,9 +343,8 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         numbered.set(objective.id, [...known, mission.id]);
         return text({ ok: true, missionId: mission.id, n: known.length + 1, ...storedMission(objective.id, mission.id) });
       }),
-    commanderTool("place_mission", solo ? "Replace an open mission's prerequisites ([] makes it ready). Missions the person added stay unready until placed."
-      : "Replace an open mission's prerequisites ([] makes it ready), and optionally set its member (null means the Commander). A member the person chose stays, and missions the person added stay unready until placed.",
-      z.object(withoutMember({ ...missionRef, prerequisites: z.array(z.union([z.number().int().min(1), prerequisiteRef])).max(MAX_PREREQUISITES), member: memberReference.nullable().optional() })).strict(),
+    commanderTool("place_mission", "Set prerequisites ([] ready) and optional member (null clears). Person assignments stay. Place person-added missions before work.",
+      z.object({ ...missionRef, prerequisites: z.array(z.union([z.number().int().min(1), prerequisiteRef])).max(MAX_PREREQUISITES), member: memberReference.nullable().optional() }).strict(),
       (args, objective) => {
         const target = missionOf(objective, args);
         if (target.done) return refuse("mission_done");
@@ -411,35 +365,6 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const placed = store.consultAsk(objective.id, { question: args.question, ...(args.missionId ? { missionId: args.missionId } : {}) });
         return text({ ok: true, consultId: placed.consultation.id });
       }),
-    commanderTool("enlist", `Add members to the roster, each a role and an optional brief (max ${memberBriefSchema.maxLength} chars). A new member has no session until mustered. The person's launch selections are protected; do not enlist a replacement to bypass them — use consult_ask instead.`,
-      z.object({ members: z.array(rosterMember).min(1).max(MAX_MEMBERS) }).strict(),
-      async ({ members }, before, _caller, context) => {
-        // 모델 제안을 모두 확인한 뒤에 더한다 — 한 명이라도 거절되면 아무도 더하지 않는다.
-        const roster = await rosterOf(members, context.signal);
-        const objective = find(before.id);
-        // 한 명씩 저장하므로 상한을 넘길 요청은 아무도 더하기 전에 거절한다 — 일부만 남은 채 실패로 답하지 않는다.
-        if (objective.members.length + members.length > MAX_MEMBERS) return refuse("too_many_members");
-        const existing = new Set(objective.members.map((member) => member.id));
-        let current = objective;
-        for (const member of roster) current = store.memberAdd(objective.id, member, "commander");
-        return text({ ok: true, members: current.members.filter((member) => !existing.has(member.id)).map((member) => ({ id: member.id, role: member.role, launch: member.launch })) });
-      }),
-    commanderTool("set_member_brief", `Correct a Commander-added member's roster brief by id or role (max ${memberBriefSchema.maxLength} chars), including during planning. Preserves assignments and launch settings. Does not message or wake the member.`,
-      z.object({ member: memberReference, brief: memberBriefSchema.trim().min(1) }).strict(),
-      async ({ member, brief }, objective) => {
-        const memberId = resolveMember(objective, member);
-        const updated = await launch.memberPatched(objective.id, memberId, { brief }, "commander");
-        return text({ ok: true, memberId, brief: updated.members.find((entry) => entry.id === memberId)!.brief });
-      }),
-    commanderTool("set_member_launch", "Change an existing member's launch by id or role, also while planning. Use a model and optional effort from fleet-models models. The change applies at once when idle, after the running turn when busy, or as saved coordinates without an SDK child. Host refusals keep the previous selection. A member with a person-chosen model — including a same-value confirmation — and legacy members without ownership cannot be changed (member_launch_person_chosen).",
-      z.object({ member: memberReference, mode: z.literal("model"), model: launchModelInput, effort: rosterMember.shape.effort }).strict(),
-      async ({ member, model, effort }, before, _caller, context) => {
-        const memberId = resolveMember(find(before.id), member);
-        const [proposal] = await rosterOf([{ role: "member", model, effort }], context.signal);
-        if (!proposal || !("launch" in proposal) || !proposal.launch) throw new ObjectiveStoreError("gateway_models_unavailable");
-        const updated = await launch.memberPatched(before.id, memberId, { launch: proposal.launch }, "commander");
-        return text({ ok: true, memberId, launch: updated.members.find((entry) => entry.id === memberId)!.launch });
-      }),
     tool("message", `Send one message to the Commander (to: "commander") or, for the Commander, to a roster member by id or role. Delivery is queued across relaunches and permission prompts; nothing is dropped. SendMessage and ListAgents are not a channel. Addresses are roster ids and roles, not session names.`,
       z.object({
         to: memberReference,
@@ -453,24 +378,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const sent = await launch.relay(caller.objectiveId, args.to, args.text, { ...(args.replyTo ? { replyTo: args.replyTo } : {}) });
         return text({ messageId: sent.messageId, to: sent.to, delivery: sent.delivery });
       }),
-    commanderTool("muster", "Prepare every roster member: absent members launch waiting for a first message, and dormant terminal members resume their session. Preparation starts no member task turn; routing may make a paid model call. A member knows only what it has been sent and what it has read, so the first message to each member carries its context; its results reach the board only via its message_commander report and the Commander's mission_complete. Refused members come back as failed with the host's error code; the others proceed.",
-      z.object({}).strict(),
-      async (_args, objective) => {
-        if (objective.planning) return refuse("planning_only", { hint: PLANNING_ONLY });
-        return text({ members: (await launch.muster(objective.id)).map(({ objectiveId: _objectiveId, ...member }) => member) });
-      }),
-    // 맡은 일 없이 남은 구성원을 지휘관이 거둔다 — 사람이 더한 구성원과 임무를 맡은(맡았던) 구성원은 사람의 몫으로 남긴다.
-    commanderTool("discharge", "Remove a member that has no mission from the roster, named by id or role; its session ends. Refused for a member with missions (member_has_missions) or one the person added (member_person_added).",
-      z.object({ member: memberReference }).strict(),
-      async ({ member }, before) => {
-        const objective = find(before.id);
-        const memberId = resolveMember(objective, member);
-        if (objective.members.find((candidate) => candidate.id === memberId)?.by === "human") return refuse("member_person_added");
-        if (objective.missions.some((mission) => mission.member === memberId)) return refuse("member_has_missions");
-        await launch.memberRemoved(before.id, memberId);
-        return text({ ok: true, memberId });
-      }),
-    commanderTool("complete_mission", `Mark a mission done with a text record and optional results the person can open: PR URLs, sealed files, or Artifact links. Use the latest n issued for this mission in this Console run. If you don't have one, call objective_read or pass missionId directly. A file merely mentioned in the summary is not attached; results link to this mission, not to a record. Completing again appends a record. At most ${RESULT_LIMITS.count} results per objective, including ${RESULT_LIMITS.evidenceCount} evidence files up to ${RESULT_LIMITS.totalEvidenceBytes / 1024 / 1024} MiB total. Results alone do not mark a success criterion met.`,
+    commanderTool("complete_mission", `Complete by missionId or latest n (reread after restart). Repeating appends a record. Attach results explicitly to this mission. Objective limits: ${RESULT_LIMITS.count} results, including ${RESULT_LIMITS.evidenceCount} files totaling ${RESULT_LIMITS.totalEvidenceBytes / 1024 / 1024} MiB. Mark criteria separately.`,
       z.object({ ...missionRef,
         summary: z.array(z.string().max(2000)).min(1).max(20).describe(`The stored record: 1–${MAX_RECORD_LINES} lines, conclusion first, each at most ${MAX_RECORD_LINE} characters.`),
         results: completionResultsSchema.optional().describe("Optional new results: github.com PR URLs, evidenceIds sealed for this objective, or claude.ai Artifact links. PR status is server-observed. Artifact links are not fetched and keep no copy."),
@@ -500,7 +408,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         return text({ ok: true, id: args.withdraw!.id });
       }),
     // 회고 형식이 어긋나면 invalid_arguments 대신 형식을 말하는 거절로 — 입력 스키마는 모델에게 온전한 모양을 보인다.
-    { ...commanderTool("hand_off", `Hand an objective awaiting board review with ${solo ? "your retrospective" : "a retrospective: the Commander's synthesis of the members' retrospectives and its own"}. ${RETROSPECTIVE_FORMAT} because and ifOnly point at instructions, skills, tools or approaches. The retrospective is a record, not work, and a hand-off needs no minimum follow-up count. Unless the brief or the person explicitly waives it, changed repository files are handed off only after their PR, review, checks and base-branch merge. It needs every mission done and every criterion met; otherwise not_awaiting_handoff names what is open.`,
+    { ...commanderTool("hand_off", `Hand off after every mission and criterion, or see not_awaiting_handoff. Synthesize your and any members' retrospectives. ${RETROSPECTIVE_FORMAT} Point because/ifOnly at instructions, skills, tools or approaches. No follow-ups required. Repository changes require PR, review, checks and base merge unless explicitly waived by brief or person.`,
       z.object({ retrospective: z.unknown() }).strict(),
       (args, objective) => {
         if (objective.criteriaProposals.length) return refuse("criteria_pending");
@@ -527,25 +435,16 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
 }
 
 /**
- * `fleet-commander` 서버용 — 같은 보드 코드 한 곳을 공유한다. 지휘관은 21개 전부를 받는다.
+ * `fleet-commander` 서버용 — 같은 보드 코드 한 곳을 공유한다. 지휘관은 16개 전부를 받는다.
  * 구성원 전용 필터는 구성원 서버 임무에서 같은 원천으로 가른다.
  */
 export function createCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   return withAntigravitySchemas(renamedTools(withRoleDescriptions(createObjectiveMcpTools(ctx, store, launch, prStatus), MINE_COMMANDER_ROLE, MESSAGE_COMMANDER_DESCRIPTION), COMMANDER_TOOL_RENAMES));
 }
 
-/** 구성원을 다루는 도구 — 단독 목표의 지휘관에게는 싣지 않는다. */
-const MEMBER_MANAGEMENT_TOOLS: ReadonlySet<string> = new Set(["enlist", "set_member_brief", "set_member_launch", "message", "muster", "discharge"]);
-
-/** 단독 목표의 지휘관이 `fleet-commander` 이름으로 받는 목록 — 같은 보드 코드에서 구성원을 다루는 도구·입력·문구만 뺀다. */
-export function createSoloCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
-  const tools = createObjectiveMcpTools(ctx, store, launch, prStatus, true).filter((tool) => !MEMBER_MANAGEMENT_TOOLS.has(tool.name));
-  return withAntigravitySchemas(renamedTools(withRoleDescriptions(tools, MINE_SOLO_ROLE, ""), COMMANDER_TOOL_RENAMES));
-}
-
 /**
  * `fleet-member` 서버용 — 같은 보드 코드 한 곳을 공유한다. 구성원 6개만 싣고,
- * 지휘관 전용 15개는 서버에 두지 않는다(실행 거절이 아니라 수신 자체가 없다). 권한 검사는 그대로다.
+ * 지휘관 전용 10개는 서버에 두지 않는다(실행 거절이 아니라 수신 자체가 없다). 권한 검사는 그대로다.
  */
 export function createMemberMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   const allowed = new Set<string>(Object.keys(MEMBER_TOOL_RENAMES));
@@ -581,7 +480,7 @@ export function handoffPrompt(objective: Objective): string {
     `${RETROSPECTIVE_FORMAT} Before calling hand_off, shorten any overlong point, because or ifOnly, including text copied from a draft. Leave room under the limit when unsure.`,
     `Only follow-up candidates carry beyond this objective; mission records and messages end with it, so a finding that is not a candidate reaches no later objective. ${handoffInventory(objective)} A hand-off with no follow-up candidates is valid.`,
     members
-      ? "The hand-off step: the Commander requests each member's retrospective with member_message (members reply via message_commander), gathers them, and synthesizes them with its own into the retrospective that hand_off carries. Members also report the worktrees, branches and isolated processes they created for this objective and whether they are still in use. Before hand_off, the Commander removes those it has confirmed as this objective's that no session still uses, except one holding unmerged work the person has not authorized discarding; it records why each kept one stays. One only its creator may remove goes back to that member. Resources of other sessions or objectives, or of uncertain ownership, stay untouched. member_muster prepares chat members and resumes dormant terminal members."
+      ? "The hand-off step: the Commander requests each member's retrospective with member_message (members reply via message_commander), gathers them, and synthesizes them with its own into the retrospective that hand_off carries. Members also report the worktrees, branches and isolated processes they created for this objective and whether they are still in use. Before hand_off, the Commander removes those it has confirmed as this objective's that no session still uses, except one holding unmerged work the person has not authorized discarding; it records why each kept one stays. One only its creator may remove goes back to that member. Resources of other sessions or objectives, or of uncertain ownership, stay untouched."
       : "The hand-off step: the Commander writes the retrospective that hand_off carries.",
   ].join("\n\n");
 }

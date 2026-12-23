@@ -46,12 +46,12 @@ const visualBlocks = `\n\n${OPENUI_GUIDE}`;
  * 쓰지 말라는 뜻으로 읽으면 사람이 개시 전에 계획을 보지 못한다. 사람이 함께 준 맥락이 있으면 그 아래 인용으로.
  */
 export function planTurn(objective: Objective, language: PromptLanguage, by: ObjectiveActor = "human"): string {
-  const word = objective.executionMode === "solo" ? (language === "ko"
+  const word = objective.members.length === 0 ? (language === "ko"
     ? `목표 \`${objective.id}\` 을 구상하세요 — 임무와 선행을 보드에 올리고, 임무는 수행하지 마세요.`
     : `Plan objective \`${objective.id}\` — lay the missions and their prerequisites out on the board; do not carry out any mission.`)
     : language === "ko"
-    ? `목표 \`${objective.id}\` 을 구상하세요 — 편성(구성원·임무·선행·담당)을 보드에 올리고, 임무는 수행하지 마세요.`
-    : `Plan objective \`${objective.id}\` — lay the lineup (members, missions, prerequisites and assignments) out on the board; do not carry out any mission.`;
+    ? `목표 \`${objective.id}\` 을 구상하세요 — 임무·선행·담당을 보드에 올리고, 임무는 수행하지 마세요.`
+    : `Plan objective \`${objective.id}\` — lay missions, prerequisites and assignments out on the board; do not carry out any mission.`;
   const annotated = objective.criteriaProposals.filter((proposal) => !!proposal.annotation);
   const annotators = actorsName(annotated.map((proposal) => proposal.annotationBy ?? "human"), language);
   const notice = annotated.length ? (language === "ko" ? ` 제안 ${annotated.length}건에 ${annotators}의 어노테이션이 있습니다 — 보드에서 읽으세요.` : ` ${annotated.length} proposals have annotations from ${annotators} — read them on the board.`) : "";
@@ -196,7 +196,7 @@ export function commanderRestTurn(objective: Objective, facts: { readonly roles:
  * 재시작 이어가기 — Console 이 다시 서며 진행 중이던 턴이 끊겼을 수 있다는 사실만 싣는다. 무엇을 이어 할지는 지휘관이 보드에서 정한다.
  */
 export function restartTurn(objective: Objective, language: PromptLanguage, options?: { readonly fresh?: boolean; readonly memberMissionsNotice?: string }): string {
-  if (objective.executionMode === "solo") return language === "ko"
+  if (objective.members.length === 0) return language === "ko"
     ? `목표 \`${objective.id}\`: Console 이 다시 시작돼 진행 중이던 턴이 끊겼을 수 있습니다. ${options?.fresh ? `새 세션으로 열렸습니다(역할: 지휘관). ${soloFresh(language)}` : "`fleet-commander` 로 보드를 다시 읽고 이어서 진행하세요."}`
     : `Objective \`${objective.id}\`: Console restarted, so a turn in progress may have been cut off. ${options?.fresh ? `Opened as a fresh session (role: commander). ${soloFresh(language)}` : "Read the board again with `fleet-commander` and continue."}`;
   if (options?.fresh) {

@@ -20,7 +20,6 @@ import {
   MAX_FOLLOWUP_NOTE,
   MAX_FOLLOWUP_SUMMARY,
   MAX_FOLLOWUPS,
-  MAX_MEMBERS,
   MAX_MISSION_TEXT,
   MAX_MISSION_TITLE,
   MAX_MISSIONS,
@@ -138,8 +137,6 @@ export const planSchema = z.object({
     /** 구성원 id 또는 역할 이름. 없으면 지휘관 직접. */
     member: ids.optional(),
   })).min(1).max(MAX_MISSIONS).optional(),
-  /** 지휘관이 짠 구성원 — candidates로 확인한 모델을 launch에 저장한다. */
-  members: z.array(memberAddSchema.pick({ role: true, brief: true, launch: true })).max(MAX_MEMBERS).optional(),
   criteria: z.array(criterionProposalSchema).max(MAX_CRITERIA).optional(),
 }).strict();
 
@@ -167,7 +164,7 @@ export const storedRetrospectiveRefs = z.array(retrospectiveRef).max(MAX_RETROSP
 export const retroRefsInput = z.array(retrospectiveRef.extend({
   // 밀리초보다 정밀한 시각은 Date.parse가 조용히 자른다. 광고에는 긴 정규식을 빼고 date-time만 남긴다.
   handoffAt: z.iso.datetime({ offset: true }).refine(value => Date.parse(value) >= 0 && !/\.\d{4}/.test(value)).meta({ pattern: undefined }),
-})).max(MAX_RETROSPECTIVE_REFS).optional().describe("Use only the first retrospectives page. Copy handoffAt and index for clear matches. Omit if unsure.");
+})).max(MAX_RETROSPECTIVE_REFS).optional().describe("Clear matches on retrospectives page 1 only. Copy handoffAt and index.");
 const storedHandoffSchema = z.union([
   z.object({ by: objectiveReviewerSchema, at: z.number().finite() }).strict(),
   z.object({ by: z.literal("commander"), at: z.number().finite(), retrospective: retrospectiveSchema }).strict(),

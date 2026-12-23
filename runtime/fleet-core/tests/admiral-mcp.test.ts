@@ -71,7 +71,7 @@ describe("Admiral MCP registry", () => {
     }
   });
 
-  it("serves the reserved fleet-models server only to admitted callers and refuses others before the tool runs", async () => {
+  it("serves the reserved fleet-commander server only to admitted callers and refuses others before the tool runs", async () => {
     let origin = "";
     const transport = createMcpHttpTransport(() => origin);
     const listener = http.createServer((req, res) => { if (!transport.handle(req, res)) { res.writeHead(404); res.end(); } });
@@ -83,14 +83,13 @@ describe("Admiral MCP registry", () => {
     const tool = { name: "candidates", description: "candidates", inputSchema: { type: "object", properties: {} },
       execute: async () => { runs += 1; return { content: [{ type: "text", text: "{\"candidates\":[]}" }], isError: false }; } };
     // 예약 이름은 플러그인 등록 경로로 열리지 않는다.
-    expect(() => mcp.register("fleet-models", [tool])).toThrow("Invalid Admiral MCP name");
-    mcp.registerReserved("fleet-models", [tool], { admit: (caller) => caller.kind === "objectiveRecord" && commanders.has(caller.objectiveId), refusal: "not_commander", alwaysLoad: true, mainThreadOnly: true, instructions: "commander only",
-      alternate: { when: (caller) => caller.kind === "objectiveRecord" && caller.objectiveId === "obj-2", tools: [{ ...tool, name: "narrow" }] } });
+    expect(() => mcp.register("fleet-commander", [tool])).toThrow("Invalid Admiral MCP name");
+    mcp.registerReserved("fleet-commander", [tool], { admit: (caller) => caller.kind === "objectiveRecord" && commanders.has(caller.objectiveId), refusal: "not_commander", alwaysLoad: true, mainThreadOnly: true, instructions: "commander only" });
     mcp.register("fleet-demo", [{ ...tool, name: "demo" }]);
     const session = mcp.connect();
     try {
       const endpoint = await session.getEndpoint();
-      expect(endpoint.servers).toEqual([expect.objectContaining({ name: "fleet-models", alwaysLoad: true }), expect.not.objectContaining({ alwaysLoad: true })]);
+      expect(endpoint.servers).toEqual([expect.objectContaining({ name: "fleet-commander", alwaysLoad: true }), expect.not.objectContaining({ alwaysLoad: true })]);
       // 구성원 세션에는 토큰이 없어 설정에 서버가 실리지 않는다. 다른 서버에 발급된 토큰은 initialize 부터 거절되고 지침도 보이지 않는다.
       const member = session.issueSessionToken({ label: "chat:member-1", cwd: "/m" });
       expect(member.map((entry) => entry.name)).toEqual(["fleet-demo"]);
@@ -107,15 +106,6 @@ describe("Admiral MCP registry", () => {
       for (const meta of [{ "x-codex-turn-metadata": { thread_id: "sub", parent_thread_id: "main" } }, { "antigravity.google/parent_conversation_id": "main" }]) {
         expect(await call(meta)).toMatchObject({ isError: true, structuredContent: { error: "subagent_not_allowed" } });
       }
-      expect(runs).toBe(1);
-      // 갈래가 다른 호출자는 같은 서버에서 자기 목록만 보고 부른다.
-      commanders.add("obj-2");
-      const [other] = session.issueSessionToken({ label: "chat:obj-2", cwd: "/c" });
-      expect(other!.name).toBe("fleet-models");
-      const rpc = async (token: string, method: string, params: unknown) => await (await fetch(endpoint.servers[0]!.url, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json() as { result?: { tools?: { name: string }[] }; error?: unknown };
-      expect((await rpc(other!.token, "tools/list", {})).result!.tools!.map(({ name }) => name)).toEqual(["narrow"]);
-      expect((await rpc(commander!.token, "tools/list", {})).result!.tools!.map(({ name }) => name)).toEqual(["candidates"]);
-      expect((await rpc(other!.token, "tools/call", { name: "candidates", arguments: {} })).error).toBeDefined();
       expect(runs).toBe(1);
       // 발급 뒤 받지 않게 된 호출자는 실행 때 다시 막힌다 — 도구는 돌지 않는다.
       commanders.delete("obj-1");
