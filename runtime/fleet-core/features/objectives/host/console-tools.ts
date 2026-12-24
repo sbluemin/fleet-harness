@@ -246,8 +246,8 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
 const sessionGroups = [
   boardGroup(BOARD_VIEW_TOOL, "Search includes archived objectives (limit 50 with query). Read by section. While running/background use read/evidence, never transcript unless stalled, member-failed or review. Idle permits it.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
-  boardGroup(BOARD_RUN_TOOL, "Auto or fleet-models. hand_off only if stalled idle. promote exits Swarm.", ["add", "plan", "commence", "member_add", "steer", "stop", "compact", "extend", "promote", "hand_off"]),
-  boardGroup(BOARD_REVIEW_TOOL, "complete leaves unselected follow-ups open. Adopt later with complete and followups without reopening.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
+  boardGroup(BOARD_RUN_TOOL, "New objectives start in Swarm (Commander alone). Auto or fleet-models. hand_off only if stalled idle. promote exits Swarm mid-way.", ["add", "plan", "commence", "member_add", "steer", "stop", "compact", "extend", "promote", "hand_off"]),
+  boardGroup(BOARD_REVIEW_TOOL, "complete promotes reviewed Swarm into a finished objective; leaves unselected follow-ups open. Adopt later with complete and followups without reopening.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
   boardGroup(BOARD_CONSULT_TOOL, "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Save reviewed rules only. No secrets, grants or exceptions. Edit with standingId + version.", ["consult_answer", "decision_update", "standing_list", "standing_save", "standing_revoke"]),
 ];
 /** `console_` 표식의 행위 낱말 — 내부 action 이름을 보이지 않는다. 쓰기 action 이 늘면 타입이 여기 낱말을 요구한다. */
@@ -450,12 +450,13 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
           : call.requestSource?.kind === "taskforce"
             ? { ...call.requestSource, taskforceId: resolveTaskforce(call.requestSource.taskforceId) }
             : call.requestSource;
+        const executionMode = call.executionMode ?? "swarm";
         const objective = await launch.create({
-          commodoreId, theaterId: call.theaterId ?? inherited ?? "", theaterIdSpecified: specified, title: call.title, requestSource, attachments: briefAttachments(call.attachmentIds), ...(call.executionMode ? { executionMode: call.executionMode } : {}), ...(call.note ? { note: call.note } : {}), ...(call.dueDate !== undefined ? { dueDate: call.dueDate } : {}),
+          commodoreId, theaterId: call.theaterId ?? inherited ?? "", theaterIdSpecified: specified, title: call.title, requestSource, attachments: briefAttachments(call.attachmentIds), executionMode, ...(call.note ? { note: call.note } : {}), ...(call.dueDate !== undefined ? { dueDate: call.dueDate } : {}),
           ...(caller?.kind === "objectiveRecord" ? { addedBy: caller.objectiveId } : caller?.kind === "commodore" ? { addedBy: caller } : {}),
         }, { language: language(caller), ...(actorOf(caller) ? { actor: actorOf(caller)! } : {}) });
         const kept = store.find(objective.id) ?? objective;
-        return text({ ok: true, objectiveId: objective.id, stored: { title: kept.title, dueDate: kept.dueDate, requestSource: kept.requestSource, ...(call.executionMode ? { executionMode: kept.executionMode } : {}), ...(kept.note ? { note: storedText(kept.note) } : {}), ...(call.attachmentIds ? { attachments: kept.attachments } : {}) } });
+        return text({ ok: true, objectiveId: objective.id, stored: { title: kept.title, dueDate: kept.dueDate, requestSource: kept.requestSource, executionMode: kept.executionMode, ...(kept.note ? { note: storedText(kept.note) } : {}), ...(call.attachmentIds ? { attachments: kept.attachments } : {}) } });
       } catch (error) {
         if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(hints[error.code] ? { hint: hints[error.code] } : {}), ...error.details });
         return refuse("objectives_failed");

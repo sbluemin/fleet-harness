@@ -1368,10 +1368,7 @@ describe("Objectives contract", () => {
     expect(fs.readdirSync(path.dirname(h.objectiveFile(future.id))).some((name) => name.includes(".broken-"))).toBe(false);
     // 비문자열 등 손상 값은 기존대로 격리한다.
     expect(fs.readdirSync(path.dirname(h.objectiveFile(corrupt.id))).some((name) => name.includes(".broken-"))).toBe(true);
-    // 완료·보관 후에도 /modes 와 palette-search 가 최신 모드를 유지해 돌려준다.
-    await reloaded.launch.complete(swarm.id);
-    await reloaded.launch.archive(swarm.id);
-    expect(reloaded.store.find(swarm.id)!.executionMode).toBe("swarm");
+    // 완료 전 Swarm 과 완료 후 승격된 모드(members)를 /modes 가 최신 값으로 돌려준다.
     const routes = createObjectiveRoutes(h.ctx, reloaded.store, reloaded.launch);
     const modesGet = async (ids: string[]) => {
       let captured: { status: number; value: unknown } = { status: 0, value: null };
@@ -1387,6 +1384,13 @@ describe("Objectives contract", () => {
       status: 200,
       value: { modes: { [swarm.id]: "swarm", [future.id]: "members", "missing-id": null } },
     });
+    await reloaded.launch.complete(swarm.id);
+    await reloaded.launch.archive(swarm.id);
+    expect(reloaded.store.find(swarm.id)!.executionMode).toBe("members");
+    expect(await modesGet([swarm.id, future.id, "missing-id"])).toEqual({
+      status: 200,
+      value: { modes: { [swarm.id]: "members", [future.id]: "members", "missing-id": null } },
+    });
     expect((await modesGet([])).status).toBe(400);
     expect((await modesGet(Array(101).fill(swarm.id))).status).toBe(400);
     let palette: { status: number; value: unknown } = { status: 0, value: null };
@@ -1397,7 +1401,7 @@ describe("Objectives contract", () => {
     try {
       await routes.find((entry) => entry.name === "palette-search")!.handler({ req: { method: "POST" } as never, res: {} as never, pathname: "palette-search" });
     } finally { h.ctx.http.writeJson = origWrite; h.ctx.http.readJsonBody = origRead; }
-    expect(palette).toMatchObject({ status: 200, value: { objectives: [expect.objectContaining({ id: swarm.id, executionMode: "swarm", done: true, archived: true })] } });
+    expect(palette).toMatchObject({ status: 200, value: { objectives: [expect.objectContaining({ id: swarm.id, executionMode: "members", done: true, archived: true })] } });
   });
 
   it("creates a pending objective and launches its Commander once on demand", async () => {
@@ -2908,9 +2912,9 @@ describe("Objectives contract", () => {
     expect(disposed).toHaveLength(disposedBeforeArchive);
     expect(reloaded.find(shelvedId)).toMatchObject({ hasSession: true, commander: { started: false } });
     expect(reloaded.find(shelvedId)!.commander).not.toHaveProperty("model");
-    expect((await again({ action: "plan", objectiveId: shelvedId })).structuredContent).toMatchObject({ error: "gateway_models_unavailable", hint: "Automatic model routing could not assign a model." });
+    expect((await again({ action: "commence", objectiveId: shelvedId })).structuredContent).toMatchObject({ error: "gateway_models_unavailable", hint: "Automatic model routing could not assign a model." });
     expect(reloaded.find(shelvedId)!.commander).not.toHaveProperty("model");
-    expect((await again({ action: "plan", objectiveId: shelvedId, commanderModel: "opus[1m]", commanderEffort: "high" })).structuredContent).toMatchObject({ ok: true });
+    expect((await again({ action: "commence", objectiveId: shelvedId, commanderModel: "opus[1m]", commanderEffort: "high" })).structuredContent).toMatchObject({ ok: true });
     expect(objectiveRecords.get(shelvedId)!.session).toMatchObject({ model: "opus[1m]", effort: "high" });
     // 사람이 사령관 설정에 명시한 모델은 후보에서 빠져도 실행 카탈로그에 있으면 구상·개시가 그 모델로 기동한다. 호출이 넘긴 값은 버린다.
     configured = { model: "opus[1m]", effort: "high", speed: "fast" };
@@ -2919,7 +2923,7 @@ describe("Objectives contract", () => {
     expect(person.structuredContent).toMatchObject({ ok: true });
     const personId = person.structuredContent.objectiveId as string;
     expect(reloaded.find(personId)!.commander).not.toHaveProperty("model");
-    expect((await again({ action: "plan", objectiveId: personId, commanderModel: "not-a-model", commanderEffort: "low" })).structuredContent).toMatchObject({ ok: true, notice: "Supplied model/effort ignored; using person's Commander setting." });
+    expect((await again({ action: "commence", objectiveId: personId, commanderModel: "not-a-model", commanderEffort: "low" })).structuredContent).toMatchObject({ ok: true, notice: "Supplied model/effort ignored; using person's Commander setting." });
     expect(objectiveRecords.get(personId)!.session).toMatchObject({ model: "opus[1m]", effort: "high", modelSpeed: { model: "opus[1m]", speed: "fast" } });
     const editPerson = await again({ action: "edit", objectiveId: personId, commanderModel: "sonnet[1m]" });
     expect(editPerson.structuredContent).toMatchObject({ ok: true, stored: { commanderModel: "sonnet[1m]", commanderEffort: "high" } });
@@ -2943,7 +2947,7 @@ describe("Objectives contract", () => {
     const routed = await again({ action: "add", theaterId: "t1", title: "Routed" });
     const routedId = routed.structuredContent.objectiveId as string;
     const asked = routingBodies.length;
-    expect((await again({ action: "plan", objectiveId: routedId })).structuredContent).toMatchObject({ ok: true });
+    expect((await again({ action: "commence", objectiveId: routedId })).structuredContent).toMatchObject({ ok: true });
     expect(objectiveRecords.get(routedId)!.session).toMatchObject({ model: "sonnet[1m]", effort: "low" });
     expect(JSON.parse(routingBodies[asked] ?? "{}")).toMatchObject({ objectiveId: routedId, judge, items: [expect.objectContaining({ key: routedId })] });
     expect(launches).toHaveLength(beforeRoute + 1);
@@ -2951,17 +2955,17 @@ describe("Objectives contract", () => {
     const switching = await again({ action: "add", theaterId: "t1", title: "Switching judge" });
     const switchingId = switching.structuredContent.objectiveId as string;
     switchJudge = true;
-    expect((await again({ action: "plan", objectiveId: switchingId })).structuredContent.error).toBe("gateway_models_unavailable");
+    expect((await again({ action: "commence", objectiveId: switchingId })).structuredContent.error).toBe("gateway_models_unavailable");
     expect(objectiveRecords.has(switchingId)).toBe(false);
     switchJudge = false;
-    expect((await again({ action: "plan", objectiveId: switchingId })).structuredContent).toMatchObject({ ok: true });
+    expect((await again({ action: "commence", objectiveId: switchingId })).structuredContent).toMatchObject({ ok: true });
     expect(JSON.parse(routingBodies.at(-1)!)).toMatchObject({ judge: { model: "antigravity--gemini-4-neon", effort: "low" } });
     // 세션이 없으면 해석된 좌표로 묻고, 지휘관 모델로는 돌아가지 않는다.
     running = null;
     const fallback = await again({ action: "add", theaterId: "t1", title: "Coordinates" });
     const fallbackId = fallback.structuredContent.objectiveId as string;
     const askedCoordinates = routingBodies.length;
-    expect((await again({ action: "plan", objectiveId: fallbackId })).structuredContent).toMatchObject({ ok: true });
+    expect((await again({ action: "commence", objectiveId: fallbackId })).structuredContent).toMatchObject({ ok: true });
     const coordinatesBody = JSON.parse(routingBodies[askedCoordinates] ?? "{}") as { commander?: unknown };
     expect(coordinatesBody).toMatchObject({ objectiveId: fallbackId, judge: coordinates, items: [expect.objectContaining({ key: fallbackId })] });
     expect(coordinatesBody).not.toHaveProperty("commander");
@@ -5098,16 +5102,26 @@ describe("Objectives contract", () => {
     expect(promotedSolo.isError).toBe(false);
     expect(h.store.find(soloId)?.executionMode).toBe("solo");
 
-    // Completed Swarm finishes cleanly when idle.
-    const finishSwarm = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Finish swarm", executionMode: "swarm" });
+    // Default add starts in Swarm, and completing a reviewed Swarm promotes its report and shared files into the finished objective without replanning.
+    const finishSwarm = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Finish swarm" });
+    expect(finishSwarm.structuredContent.stored).toMatchObject({ executionMode: "swarm" });
     const finishId = String(finishSwarm.structuredContent.objectiveId);
     await execCommodore(runTool, { action: "commence", objectiveId: finishId });
     h.activity.set(finishId, "idle");
-    await callSwarm("swarm_report", { summary: ["All done"], recommendation: "finish" }, finishId);
+    const finishShared = h.store.sharedDir("c1", finishId);
+    fs.writeFileSync(path.join(finishShared, "summary.md"), "# Verified\nAll tests pass.\n");
+    await callSwarm("swarm_report", { summary: ["All done"], files: ["summary.md"], recommendation: "finish" }, finishId);
     const finished = await execCommodore(reviewTool, { action: "complete", objectiveId: finishId });
     expect(finished.isError).toBe(false);
-    expect(h.store.find(finishId)?.done).toBeTruthy();
-    expect(h.store.find(finishId)?.executionMode).toBe("swarm");
+    const doneObj = h.store.find(finishId)!;
+    expect(doneObj.done).toBeTruthy();
+    expect(doneObj.executionMode).toBe("solo");
+    expect(doneObj.promotedAt).toBeTypeOf("number");
+    expect(doneObj.swarmReport).toBeUndefined();
+    expect(doneObj.missions).toHaveLength(1);
+    expect(doneObj.missions[0]).toMatchObject({ done: true, records: [{ lines: ["All done"] }] });
+    expect(doneObj.results).toHaveLength(1);
+    expect(doneObj.results[0]).toMatchObject({ kind: "evidence", label: "summary.md", sourceMissionId: doneObj.missions[0]!.id });
   });
 
   it("keeps stopped objectives (normal and Swarm) from waking their Commander on member failure or idle notices across restart until resumed", async () => {

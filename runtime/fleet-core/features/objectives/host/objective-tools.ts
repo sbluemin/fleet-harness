@@ -584,7 +584,7 @@ export function createMemberMcpTools(ctx: ObjectivesFeatureDeps, store: Objectiv
 const SWARM_MINE_DESCRIPTION = "Your Swarm role, board, shared files and steer notices. Never ask the person directly. Use consult_ask.";
 const SWARM_READ_DESCRIPTION = `Swarm board including swarmReport, consultations and steer notices. ${DECISIONS_ON_BOARD}`;
 const SWARM_SHARED_DIR_DESCRIPTION = "Shared output directory.";
-const SWARM_REPORT_DESCRIPTION = "Submit findings for review when results are ready or Commodore judgment is needed.";
+const SWARM_REPORT_DESCRIPTION = "Submit findings for review when results are ready or Commodore judgment is needed. State what changed and how it was verified.";
 
 /**
  * `fleet-swarm-commander` 서버용 — 임무·기준·증거·인계 도구를 뺀 Swarm 지휘관 전용 7개 도구.

@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
+import path from "node:path";
 
 import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTurnEnd, ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";
+import { readSharedEvidence, type EvidenceBytes } from "./evidence.js";
 import { toolReferencePrompt, toolReferenceTitle } from "../../execution/host/composer-tools.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES, type ComposerContextReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
@@ -1964,8 +1966,25 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const current = objective(objectiveId);
       const wasDone = !!current.done;
       if (!wasDone) assertCompletable(objectiveId);
+      const swarmEvidence: { file: EvidenceBytes; label: string }[] = [];
+      if (!wasDone && current.executionMode === "swarm" && current.swarmReport?.files.length) {
+        const sharedRoot = store.sharedPath(current.commodoreId, objectiveId);
+        if (sharedRoot) {
+          const remaining = store.evidenceRemaining(objectiveId);
+          let bytesBudget = remaining.bytes;
+          for (const rel of current.swarmReport.files) {
+            if (swarmEvidence.length >= remaining.files) break;
+            try {
+              const file = await readSharedEvidence(path.join(sharedRoot, rel), sharedRoot);
+              if (file.bytes > bytesBudget) continue;
+              bytesBudget -= file.bytes;
+              swarmEvidence.push({ file, label: rel });
+            } catch { /* 비증거 형식이거나 누락된 파일은 건너뛰고 완료를 막지 않는다. */ }
+          }
+        }
+      }
       // 완료는 지휘관 Objective 을 보관하지 않는다 — 사람·사령관 완료 모두 제자리에 남고, 보관은 사람이 따로 한다.
-      const completed = store.complete(objectiveId, options?.actor);
+      const completed = store.complete(objectiveId, options?.actor, swarmEvidence.length ? { swarmEvidence } : undefined);
       forgetOutcome(objectiveId);
       if (!wasDone) await disposeCompletedChats(completed);
       return objective(objectiveId);

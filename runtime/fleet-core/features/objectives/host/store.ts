@@ -283,7 +283,7 @@ export interface ObjectiveStore {
   recordMemberNotificationFailure(memberId: string, failure: NonNullable<ObjectiveMemberFailure["notificationFailure"]>, signal?: "failure" | "unreported"): void;
   /** 지휘관 Objective 이 복원 불가로 사라졌다 — 레코드와 첨부를 지운다. 담당이었다면 그 임무의 연결을 푼다. */
   forget(objectiveId: string): void;
-  complete(objectiveId: string, by?: ObjectiveActor): Objective;
+  complete(objectiveId: string, by?: ObjectiveActor, completeOptions?: { readonly swarmEvidence?: readonly { readonly file: EvidenceBytes; readonly label: string }[] }): Objective;
   reopen(objectiveId: string, lifecycleIntent?: StoredObjective["lifecycleIntent"], by?: ObjectiveActor): Objective;
   /** 완료 복원은 의도만 먼저 쓰고, 호스트가 복원한 뒤 회차를 시작한다. */
   extend(objectiveId: string, context: string, lifecycleIntent?: StoredObjective["lifecycleIntent"], by?: ObjectiveActor, direct?: boolean): Objective;
@@ -1710,13 +1710,68 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
 
 
     // 완료는 상태이지 연결 해제가 아니다 — 담당 연결은 그대로 남아 묶음·이동이 살아 있다.
-    complete: (objectiveId, by = "human") => update(objectiveId, (stored) => {
-      if (stored.done) return stored;
-      // 인계 대기는 넘기기를 거쳐야 완료된다. 남은 후보가 있으면 고르지 않은 완료도 후보 검토의 경계를 지난다 —
-      // 그 밖의(진행 중이며 후보가 없는) 목표의 완료는 지금 그대로다.
-      if (awaitingHandoff(stored) || (stored.followups ?? []).some((candidate) => candidate.state === "open")) assertReviewable(stored);
-      return { ...action(withoutDecisionRequest(stored), by, "complete"), done: { at: now(), by }, planning: undefined, criteriaOpen: undefined, extensionActive: undefined, lifecycleIntent: undefined };
-    }),
+    complete: (objectiveId, by = "human", completeOptions) => {
+      const incoming = completeOptions?.swarmEvidence ?? [];
+      const finishComplete = (stored: StoredObjective, sealed: readonly NonNullable<StoredObjective["evidence"]>[number][]): StoredObjective => {
+        if (stored.done) return stored;
+        // 인계 대기는 넘기기를 거쳐야 완료된다. 남은 후보가 있으면 고르지 않은 완료도 후보 검토의 경계를 지난다 —
+        // 그 밖의(진행 중이며 후보가 없는) 목표의 완료는 지금 그대로다.
+        if (awaitingHandoff(stored) || (stored.followups ?? []).some((candidate) => candidate.state === "open")) assertReviewable(stored);
+        const completedAt = now();
+        if (stored.executionMode === "swarm") {
+          const executionMode: ExecutionMode = (stored.members?.length ?? 0) > 0 ? "members" : "solo";
+          const report = stored.swarmReport;
+          const withEvidence = sealed.length ? { ...stored, evidence: [...(stored.evidence ?? []), ...sealed] } : stored;
+          let missions = withEvidence.missions;
+          let sourceMissionId: string | undefined;
+          if (report && missions.length === 0) {
+            sourceMissionId = randomUUID();
+            const title = (options.objectiveRecords.get(objectiveId)?.title ?? withEvidence.note.split("\n")[0] ?? "Swarm").trim().slice(0, 60) || "Swarm";
+            const summaryMission: StoredMission = {
+              id: sourceMissionId,
+              title,
+              text: withEvidence.note.trim() || title,
+              prerequisites: [],
+              done: true,
+              records: [{ id: randomUUID(), at: report.at, lines: [...report.summary] }],
+              seen: 0,
+            };
+            missions = [summaryMission];
+          }
+          const addedResults = sealed.map((entry, index) => {
+            const label = incoming[index]?.label;
+            const input = resultChecked(() => checkedResultInput({
+              kind: "evidence",
+              evidenceId: entry.evidenceId,
+              ...(label ? { label: label.slice(0, RESULT_LIMITS.label) } : {}),
+              ...(sourceMissionId ? { sourceMissionId } : {}),
+            }));
+            return resultChecked(() => makeResult(withEvidence, input, { resultIndex: index }));
+          });
+          const results = addedResults.length ? checkedResults([...(withEvidence.results ?? []), ...addedResults]) : withEvidence.results;
+          const { swarmReport: _report, stoppedAt: _stopped, ...rest } = withEvidence;
+          return {
+            ...action(withoutDecisionRequest({
+              ...rest,
+              executionMode,
+              promotedAt: withEvidence.promotedAt ?? completedAt,
+              missions,
+              ...(results ? { results } : {}),
+            }), by, "complete"),
+            done: { at: completedAt, by },
+            planning: undefined,
+            criteriaOpen: undefined,
+            extensionActive: undefined,
+            lifecycleIntent: undefined,
+          };
+        }
+        return { ...action(withoutDecisionRequest(stored), by, "complete"), done: { at: completedAt, by }, planning: undefined, criteriaOpen: undefined, extensionActive: undefined, lifecycleIntent: undefined };
+      };
+      if (incoming.length > 0) {
+        return sealBatch(objectiveId, objectiveId, incoming.map(({ file }) => file), (sealed) => update(objectiveId, (stored) => finishComplete(stored, sealed)));
+      }
+      return update(objectiveId, (stored) => finishComplete(stored, []));
+    },
     reopen: (objectiveId, lifecycleIntent, by = "human") => update(objectiveId, (stored) => (stored.done ? { ...action(stored, by, "reopen"), done: undefined, lifecycleIntent } : stored)),
     extend: (objectiveId, context, lifecycleIntent, by = "human", direct) => update(objectiveId, (stored) => {
       const next = extended(stored, context, by, direct);
