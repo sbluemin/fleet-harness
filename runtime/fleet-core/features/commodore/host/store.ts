@@ -102,8 +102,9 @@ export interface CommodoreStore {
   routineRemove(commodoreId: string, routineId: string, actor: "person" | "commodore"): CommodoreState;
   routinesRun(commodoreId: string, routineIds: readonly string[]): CommodoreState;
   routineNoticesRead(commodoreId: string, noticeIds: readonly string[]): void;
-  /** 하던 일을 적거나 `errandId` 로 고친다. 고칠 때 링크를 생략하면 있던 링크를 지킨다. */
-  errandSave(commodoreId: string, input: Omit<CommodoreErrand, "id">, errandId?: string): CommodoreErrand;
+  /** 하던 일을 적거나 `errandId` 로 고친다. 고칠 때 링크를 생략하면 있던 링크를 지킨다. 위임은 처음 적을 때만 남긴다. */
+  errandSave(commodoreId: string, input: Omit<CommodoreErrand, "id" | "admiralDelegationId">, errandId?: string, admiralDelegationId?: string): CommodoreErrand;
+  /** 끝낸 일을 지운다. 같은 위임의 하던 일이 더 없으면 그 위임에 완료를 남긴다. */
   errandDone(commodoreId: string, errandId: string): void;
   /** 하던 일이 남은 채 사람이 턴을 멈췄는지 남긴다(`errandsHeld`). */
   errandsHold(commodoreId: string, held: boolean): void;
@@ -586,7 +587,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const ids = new Set(noticeIds);
       commit(commodoreId, { ...current, routineNotices: (current.routineNotices ?? []).filter((n) => !ids.has(n.id)) }, "routines");
     },
-    errandSave(commodoreId, input, errandId) {
+    errandSave(commodoreId, input, errandId, admiralDelegationId) {
       const current = load(commodoreId);
       const errands = current.errands ?? [];
       const existing = errandId === undefined ? undefined : errands.find((item) => item.id === errandId);
@@ -595,8 +596,9 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const parsed = errandInputSchema.safeParse(input);
       if (!parsed.success) throw new CommodoreStoreError("invalid_request");
       const link = parsed.data.link ?? existing?.link;
+      const origin = existing ? existing.admiralDelegationId : admiralDelegationId;
       // 모델이 매번 되받아 쓰는 id 라 짧게 둔다.
-      const errand: CommodoreErrand = { id: existing?.id ?? `e_${randomUUID().slice(0, 8)}`, title: parsed.data.title, next: parsed.data.next, ...(link ? { link } : {}) };
+      const errand: CommodoreErrand = { id: existing?.id ?? `e_${randomUUID().slice(0, 8)}`, title: parsed.data.title, next: parsed.data.next, ...(link ? { link } : {}), ...(origin ? { admiralDelegationId: origin } : {}) };
       if (existing && isDeepStrictEqual(existing, errand)) return existing;
       commit(commodoreId, { ...current, errands: existing ? errands.map((item) => item.id === errand.id ? errand : item) : [...errands, errand] }, "errands");
       return errand;
@@ -604,8 +606,21 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     errandDone(commodoreId, errandId) {
       const current = load(commodoreId);
       const errands = current.errands ?? [];
-      if (!errands.some((item) => item.id === errandId)) throw new CommodoreStoreError("unknown_errand");
-      commit(commodoreId, { ...current, errands: errands.filter((item) => item.id !== errandId) }, "errands");
+      const done = errands.find((item) => item.id === errandId);
+      if (!done) throw new CommodoreStoreError("unknown_errand");
+      const rest = errands.filter((item) => item.id !== errandId);
+      const origin = done.admiralDelegationId;
+      if (origin && !rest.some((item) => item.admiralDelegationId === origin)) {
+        // 이미 완료로 보고한 위임의 답을 제목만으로 덮지 않는다. 거둔 위임은 제독의 원장이 거른다.
+        const last = readForRecovery(commodoreId, true).findLast((entry) => (entry.kind === "result" || entry.kind === "delegation-report") && entry.admiralDelegationId === origin);
+        if (!(last && "delegationReport" in last && last.delegationReport?.status === "completed")) {
+          // 제목은 기다리던 때의 말("병합 대기")이라, 끝났다고 문장으로 적지 않으면 아직 남은 일로 읽힌다.
+          const finished = current.language === "ko" ? `"${done.title}" 일을 끝까지 마쳤습니다.` : `Finished everything in "${done.title}".`;
+          // 지우기 전에 남긴다. 사이에 꺼지면 하던 일이 남아 다시 끝낼 수 있고, 완료를 잃지 않는다.
+          append(commodoreId, { kind: "delegation-report", admiralDelegationId: origin, delegationReport: { status: "completed", summary: [finished, done.link].filter(Boolean).join("\n") } });
+        }
+      }
+      commit(commodoreId, { ...current, errands: rest }, "errands");
     },
     errandsHold(commodoreId, held) {
       const { errandsHeld = false, ...current } = load(commodoreId);
@@ -809,7 +824,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     },
     unfinishedDelegation(commodoreId, delegationId) {
       const entries = readForRecovery(commodoreId, true);
-      const result = entries.findLast((entry) => entry.kind === "result" && entry.admiralDelegationId === delegationId);
+      const result = entries.findLast((entry) => (entry.kind === "result" || entry.kind === "delegation-report") && entry.admiralDelegationId === delegationId);
       if (result?.kind !== "result" || result.outcome === "cancelled") return null;
       const status = result.outcome === "ok" ? result.delegationReport?.status : undefined;
       if (status === "completed" || status === "failed") return null;

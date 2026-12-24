@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Translate } from "@fleet-console/i18n";
-import { MAX_ROLE, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
+import { MAX_ROLE, type Objective, type ObjectiveMember, type ObjectiveSubagents } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
 import { ToolbarTipLayer } from "../../../core/client/src/chrome/toolbar/toolbar-tip.js";
@@ -25,6 +25,23 @@ function MemberMark({ objective, member, objectiveRecordState, still, size }: { 
  */
 function CommanderMark({ objective, objectiveRecordState, size }: { objective: Objective; objectiveRecordState: (objectiveId: string) => string; size?: number }) {
   return <ObjectiveAvatar objectiveId={objective.id} role="commander" state={commanderMongleState(objective, objectiveRecordState(objective.id))} {...(size ? { size } : {})} />;
+}
+
+/** 부른 서브에이전트 — 호출 사실만 읽는 줄이다. 누를 것이 없고, 구성원과 헷갈리지 않게 아바타·모델도 없다. 상태는 CLI 가 알려 준 때만 선다. */
+function SubagentLines({ role, subagents, t }: { readonly role: string; readonly subagents: ObjectiveSubagents | undefined; readonly t: T }) {
+  if (!subagents) return null;
+  const rest = subagents.total - subagents.shown.length;
+  return <ul className="objectives-subagents" aria-label={t("objectives.subagents.aria", { role })}>
+    {subagents.shown.map((call, index) => {
+      const name = call.label ?? call.agent;
+      return <li key={`${call.at}:${index}`}>
+        <span className="objectives-subagent-word">{t("objectives.subagents.word")}</span>
+        {name ? <span className="objectives-subagent-name" title={name}>{name}</span> : null}
+        {call.state ? <span className={`objectives-subagent-state is-${call.state}`}>{t(`objectives.subagents.${call.state}`)}</span> : null}
+      </li>;
+    })}
+    {rest > 0 ? <li>{t("objectives.subagents.more", { count: rest })}</li> : null}
+  </ul>;
 }
 
 const COMMANDER_SLOT_ID = "__commander__";
@@ -208,6 +225,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
         </div>
         <NextModelBubble role={t("objectives.commander.title")} reserved={commanderReserved} failure={commanderFailure} applied={commanderApplied} touchable={touchable} rows={rows} labels={labels} t={t} onCancel={cancelCommanderNext} />
       </div>
+      <SubagentLines role={t("objectives.commander.title")} subagents={objective.commander.subagents} t={t} />
       {commanderHasSession && commanderNext?.failed && commanderNext.cause ? <NextFailureDetails cause={commanderNext.cause} t={t} /> : null}
       {fault?.id === COMMANDER_SLOT_ID && !commanderPicked ? <p className="objectives-member-note is-error" role="alert">{hasLaunchReason(fault.code) ? launchReason(t, fault.code) : t("objectives.toast.failed", { code: fault.code })}</p> : null}
     </div>
@@ -254,6 +272,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
           <NextModelBubble role={member.role} reserved={reserved} failure={failure} applied={appliedTo !== null} touchable={touchable} rows={rows} labels={labels} t={t} onCancel={() => cancelNext(member)} />
           {touchable ? <button type="button" className="objectives-glyph objectives-member-remove" title={t("objectives.members.remove")} aria-label={t("objectives.members.removeAria", { role: member.role })} onClick={() => remove(member)}><TrashGlyph /></button> : null}
         </div>
+        <SubagentLines role={member.role} subagents={member.subagents} t={t} />
         {member.failure ? <details className="objectives-member-note is-error objectives-member-failure">
           <summary>{noteOf("failure")?.text}</summary>
           <p>{t("objectives.members.failureData")}</p>

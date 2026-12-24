@@ -11,7 +11,7 @@ import type { AgentOptionsService } from "@fleet-console/infra";
 import type { ConsoleCaller, ConsoleCoordinatesResult } from "@fleet-console/protocol/features/execution/shared/control";
 import { sessionRuntime } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import { ConsoleControlError } from "../console-control.js";
-import { readObjectiveLaunch, type ObjectiveGeometry, type ObjectiveLaunchKind, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { readObjectiveLaunch, readSubagentCalls, type ObjectiveGeometry, type ObjectiveLaunchKind, type ObjectiveRecord, type ObjectiveRecordPatchInput } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { registerRouter } from "../context.js";
 import type { ConsoleRuntimeContext } from "../context.js";
 import type { AgentChatTransport } from "./chat-transport.js";
@@ -1521,6 +1521,13 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
           ctx.host.objectiveRecords.patch(node.id, { ...current, session: { ...(session as Record<string, unknown>), startedAt: new Date().toISOString() } });
         },
         onTurnEnd: (output) => ctx.consoleControl?.reportTurnEnd(node.id, output),
+        subagentCalls: {
+          initial: readSubagentCalls(ctx.host.objectiveRecords.get(node.id)),
+          report: (subagentCalls) => {
+            // 보관·삭제가 진행 중이면 레코드를 쓸 수 없다. 표시용 기록이라 실행을 막지 않고 버린다.
+            try { if (ctx.host.objectiveRecords.get(node.id)) ctx.host.objectiveRecords.patch(node.id, { subagentCalls }); } catch { /* 위와 같다 */ }
+          },
+        },
         // 채팅 자식의 cwd도 같은 이유로 세션이 직접 알린다 — "지금 어디" 축이 두 얼굴에서 같이 따라간다.
         onCwdChanged: (nextCwd) => workspaceContext.observe(node.id, node.theaterId, nextCwd),
         reportActivity: (working) => {

@@ -196,6 +196,13 @@ export type RuntimeEvent = { readonly sequence: number } & (
       readonly steps?: readonly RuntimeTaskStep[] }
   /** Optional: the complete list of live tasks (replaces any previous list). */
   | { readonly kind: "tasks"; readonly tasks: readonly { readonly taskId: string; readonly taskKind?: "agent" | "shell" | "workflow" | "other" }[] }
+  /**
+   * Optional: a subagent this session itself called, for a runtime that reports no `task` for it. `running` and `ended`
+   * appear only when the CLI said so; `refused` takes back a call that never started. It does not claim background work.
+   */
+  | { readonly kind: "subagent"; readonly id: string; readonly phase: "called"; readonly label?: string; readonly agent?: string; readonly running?: true }
+  | { readonly kind: "subagent"; readonly id: string; readonly phase: "ended"; readonly outcome: "success" | "failed" | "cancelled" }
+  | { readonly kind: "subagent"; readonly id: string; readonly phase: "refused" }
   /** Optional: what the session advertised to the model (tool names, skill names). */
   | { readonly kind: "inventory"; readonly tools?: readonly string[]; readonly skills?: readonly string[] }
   /** Optional: the provider dropped the conversation context (a clear). */

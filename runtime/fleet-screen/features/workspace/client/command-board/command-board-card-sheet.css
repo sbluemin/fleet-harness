@@ -146,6 +146,9 @@
 .command-board-sheet .objectives-member:hover {
   background: var(--wash-hover);
 }
+/* 시트의 구성원 줄은 좌우 여백이 달라 글자 축도 다르다 — 표식 칸과 그 사이만큼 들인다. */
+.command-board-sheet .objectives-subagents { padding: 0 0 7px 40px; }
+.command-board-sheet .objectives-members.is-compact .objectives-subagents { padding: 0 0 4px 34px; }
 .command-board-sheet-context-head {
   display: flex;
   align-items: center;

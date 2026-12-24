@@ -151,9 +151,14 @@ export function replacementNote(summary: readonly string[]): string {
   return ["This is a replacement session. Summary of your recent actions (everything else you read again from the tools):", ...summary.map((line) => `- ${line}`)].join("\n");
 }
 
+/** 모델에 보이는 하던 일. 출처 위임은 콘솔만 안다. */
+export function errandView({ admiralDelegationId: _origin, ...errand }: CommodoreErrand): CommodoreErrand {
+  return errand;
+}
+
 /** 새 세션 첫 턴 머리에 한 번 싣는 하던 일 목록. */
 export function errandNote(errands: readonly CommodoreErrand[]): string {
-  return [`Your unfinished errands (continue them; ${ERRAND_TOOL} done when finished):`, ...errands.map((errand) => `- ${JSON.stringify(errand)}`)].join("\n");
+  return [`Your unfinished errands (continue them; ${ERRAND_TOOL} done when finished):`, ...errands.map((errand) => `- ${JSON.stringify(errandView(errand))}`)].join("\n");
 }
 
 /** 제독 위임 본문 — 사람의 말 머리 없이 인용만 싣는다. 위임 표식은 깨움 줄에 있다. */

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { MAX_DECISION_QUESTIONS, ownAnswer } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
 import { decisionQuestionSchema } from "./schemas/questions.js";
 import { commodoreSessionToolName, ERRAND_TOOL } from "@fleet-console/protocol/features/commodore/shared/tool-names";
+import { errandView } from "./prompt.js";
 import { parseFail, refuse, text } from "./tool-results.js";
 import { MAX_MEMORY_BODY, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_LINKS, MAX_MEMORY_SOURCES, MAX_MEMORY_TITLE, memoryBranchSchema, memoryRefSchema, type MemoryEntry, type MemorySource } from "./memory.js";
 import { memorySearchInputSchema, searchCommodoreLedger, type MemorySearchTaskforce } from "./memory-search.js";
@@ -382,10 +383,10 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
         const call = parsed.call;
         if (call.action === "save") {
           const { action: _dispatched, errandId, ...input } = call;
-          return text({ errandId: options.store.errandSave(options.commodoreId, input, errandId).id });
+          return text({ errandId: options.store.errandSave(options.commodoreId, input, errandId, options.turnMeta?.()?.admiralDelegationId).id });
         }
         if (call.action === "done") options.store.errandDone(options.commodoreId, call.errandId);
-        return text({ errands: state().errands ?? [] });
+        return text({ errands: (state().errands ?? []).map(errandView) });
       } catch (error) { return fail(error); }
     },
   }, caller));

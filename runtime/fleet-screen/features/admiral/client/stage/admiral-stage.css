@@ -524,6 +524,7 @@
   color: var(--admiral-stage-frost);
   font-size: var(--t-base);
   font-weight: var(--weight-medium);
+  white-space: nowrap;
 }
 
 .admiral-stage-helm-btn:hover {
@@ -1226,63 +1227,57 @@
   background: var(--admiral-stage-key-hover);
 }
 
-.admiral-stage-journal-foot {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--admiral-stage-hair);
-  display: flex;
-  justify-content: flex-end;
+.admiral-stage-cancel {
+  right: 18px;
+  width: 320px;
+  max-width: calc(100% - 24px);
 }
 
-.admiral-stage-journal-close-plan {
-  min-height: 32px;
-  padding: 4px 12px;
-  border-radius: 5px;
-  background: var(--admiral-stage-hair-soft);
+.admiral-stage-cancel strong {
+  font-weight: var(--weight-medium);
+  color: var(--admiral-stage-strong);
+}
+
+.admiral-stage-cancel p {
+  margin: 4px 0 0;
+  font-size: var(--t-md);
   color: var(--admiral-stage-mid);
+}
+
+.admiral-stage-cancel-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.admiral-stage-cancel-keep,
+.admiral-stage-cancel-confirm {
+  min-height: 36px;
+  padding: 4px 13px;
+  border-radius: 5px;
+  background: var(--admiral-stage-key);
+  color: var(--admiral-stage-strong);
   font-size: var(--t-md);
   font-weight: var(--weight-medium);
 }
 
-.admiral-stage-journal-close-plan:hover {
-  background: var(--admiral-stage-hair);
-  color: var(--admiral-stage-strong);
+.admiral-stage-cancel-keep:hover {
+  background: var(--admiral-stage-key-hover);
 }
 
-.admiral-stage-journal-close-plan:focus-visible {
-  box-shadow: var(--admiral-stage-focus);
-}
-
-.admiral-stage-journal-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  font-size: var(--t-md);
-  color: var(--admiral-stage-strong);
-}
-
-.admiral-stage-journal-confirm-acts {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.admiral-stage-journal-close-confirm {
-  min-height: 32px;
-  padding: 4px 12px;
-  border-radius: 5px;
+.admiral-stage-cancel-confirm {
   background: var(--admiral-stage-sail-bottom);
   color: var(--admiral-stage-sail-ink);
-  font-size: var(--t-md);
   font-weight: var(--weight-bold);
 }
 
-.admiral-stage-journal-close-confirm:hover {
+.admiral-stage-cancel-confirm:hover {
   background: var(--admiral-stage-sail-top);
 }
 
-.admiral-stage-journal-close-confirm:focus-visible {
+.admiral-stage-cancel-keep:focus-visible,
+.admiral-stage-cancel-confirm:focus-visible {
   box-shadow: var(--admiral-stage-focus);
 }
 
@@ -1906,14 +1901,28 @@
     --admiral-stage-title-lines: 2;
   }
 
+  .admiral-stage-helm-btn {
+    padding-inline: 8px;
+  }
+
+  .admiral-stage-helm-tools {
+    gap: 4px;
+  }
+
   .admiral-stage-title-popover {
     inset-inline: 10px;
     max-width: calc(100% - 20px);
   }
 }
 
-/* 창 버튼 자리를 비우고 나면 좁은 무대에서는 제목 자리가 모자란다. 그때만 단추를 아이콘으로 줄인다. */
-@container admiral-stage-helm (max-width: 700px) and (not style(--admiral-stage-caption-reserve: 0px)) {
+/* 넓지 않은 무대에서는 제목 자리가 모자란다. 소리 단추부터, 더 좁으면 모두 아이콘으로 줄인다. */
+@container admiral-stage-helm (max-width: 1100px) {
+  .admiral-stage-sound > span:not(.admiral-stage-icon) {
+    display: none;
+  }
+}
+
+@container admiral-stage-helm (max-width: 700px) {
   .admiral-stage-helm-btn > span:not(.admiral-stage-icon) {
     display: none;
   }

@@ -27,7 +27,7 @@ export function planRoster({ ships, aside }: AdmiralPlan) {
 const PLAN_GUIDE = [
   "[Planning stage] Shape this operation by talking freely; no forms. The person launches by holding Launch (작전 개시). You cannot launch or delegate; never say it has launched.",
   "- Move the stage first: one admiral_plan call with all edits/options, then speak. Ships change via edits ({op:\"add\",...}); target by shipId or sole commodoreId (even added in the same call). Draft on the first message: short name, aim, and ships. One ship = one Commodore/TaskForce; goal = 1-line nameplate (<=80), items = work verbatim under Goal (<=500), personWords = exact final words (omit only if none), constraints = rules/verify-done, why = fit (not sent). Later wave only when it needs an earlier result; in Korean say 1진, 2진.",
-  "- Apply every instruction: drop=remove, hold=later/undecided, recall=restore, set=edit/reassign, undo=revert last move. Focusing on one thing drops the rest. Dates go in due; dates and reasons are not items.",
+  "- Apply every instruction: drop=remove (drop a ship already aside to erase it), hold=later/undecided, recall=restore, set=edit/reassign, undo=revert last move. Calling off the whole operation = admiral_plan {cancel:true}, never drops. Focusing on one thing drops the rest. Dates go in due; dates and reasons are not items.",
   "- If ambiguous across ships or meanings, change nothing; state what you understood and ask in one line.",
   "- When unsure, call admiral_ask_commodore: one short question across the deck (person sees both). Lead with the working path, then what settles it; never lead or end on doubt. Never state a guess as fact.",
   "- End with a question -> include 2-3 likely options (recommended first) with their edits. No question, no options.",
@@ -53,7 +53,7 @@ export function planTurnNote(plan: AdmiralPlan, taken?: AdmiralPlanOption): stri
 
 /** 입안 중이지만 무대 밖에서 온 말. */
 export function outsidePlanNote(plan: AdmiralPlan): string {
-  return `An operation${plan.name ? ` "${plan.name}"` : ""} is being planned on the Console stage; admiral_plan({}) only reads it here. If this message seems meant for it, ask the person to continue there.`;
+  return `An operation${plan.name ? ` "${plan.name}"` : ""} is being planned on the Console stage; here admiral_plan only reads it ({}) or, when the person calls off this plan, discards it ({cancel:true}). For other changes, ask them to continue there.`;
 }
 
 /** 개시했지만 아직 떠나지 않은 진. 말로 보내 달라고 할 때 새 위임으로 되풀이하지 않게 길을 함께 준다. */

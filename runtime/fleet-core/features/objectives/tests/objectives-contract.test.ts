@@ -25,6 +25,7 @@ import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveStore } from "../host/store.js";
 import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_STEER_NOTICE_TEXT, MAX_STEER_NOTICES, MAX_TITLE, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { prepareWakeChanges } from "../host/wake-changes.js";
+import { boardFromDocument, documentFromBoard, documentFromObjective, objectiveRecordFromDocument } from "../host/storage-codec.js";
 import { createBoardViews } from "../host/views.js";
 import { RESULT_LIMITS, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/results";
 import { createGhPrLookup, createPrStatusService } from "../host/pr-status.js";
@@ -5191,5 +5192,27 @@ describe("Objectives contract", () => {
       expect(h.sent.at(-1)?.text).toContain(memberId);
       after.launch.dispose();
     }
+  });
+
+  it("keeps called subagents through a board save and a restart, never as still running, and out of what agents read", () => {
+    const h = harness();
+    const id = h.add("crew").id;
+    const calls = { total: 5, recent: [
+      { id: "a", at: 1, label: "Old", state: "completed" as const }, { id: "b", at: 2, label: "Unknown" },
+      { id: "c", at: 3, label: "Busy", state: "running" as const }, { id: "d", at: 4, label: "Newest" },
+    ], older: ["z"] };
+    h.objectiveRecordsHost.patch(id, { subagentCalls: calls });
+    h.activity.set(id, "running");
+    h.chatGenerations.set(id, "live");
+    expect(h.store.find(id)!.commander.subagents).toEqual({ total: 5, shown: [{ at: 3, label: "Busy", state: "running" }, { at: 4, label: "Newest" }, { at: 2, label: "Unknown" }] });
+    // A new process has no session yet, so nothing vouches for "running" any more.
+    h.chatGenerations.delete(id);
+    expect(h.store.find(id)!.commander.subagents!.shown.map((call) => call.state)).toEqual([undefined, undefined, undefined]);
+    expect(JSON.stringify([createBoardViews(h.ctx, h.store).objectiveView(h.store.find(id)!), createBoardViews(h.ctx, h.store).sessions(h.store.find(id)!)])).not.toMatch(/subagent|Newest/i);
+
+    const context = documentContext("c1");
+    const saved = documentFromObjective(h.objectiveRecords.get(id)! as never);
+    const boardSaved = documentFromBoard(boardFromDocument(saved, context), saved);
+    expect(objectiveRecordFromDocument(boardSaved, context).subagentCalls).toEqual(calls);
   });
 });

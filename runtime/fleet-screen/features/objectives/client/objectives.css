@@ -243,6 +243,15 @@ span.objectives-row-main { cursor: default; }
 .objectives-member-meta .objectives-launch > .fc-coord-trigger-model.is-removed { display: none; }
 .objectives-member-status { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--weight-regular) var(--t-xs)/1.4 var(--font-ui); color: var(--text-secondary); }
 .objectives-member-slot { display: contents; }
+/* 부른 서브에이전트 — 글자 축(62px)에서 시작하는 작은 읽기 줄. 상태 색은 실행 중과 실패에만 쓴다. */
+.objectives-subagents { display: grid; gap: 2px; margin: 0; padding: 0 14px 7px 62px; list-style: none; color: var(--text-tertiary); font: var(--weight-regular) var(--t-xs)/1.45 var(--font-ui); }
+.objectives-subagents > li { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding-left: 14px; position: relative; }
+.objectives-subagents > li::before { content: ""; position: absolute; left: 2px; top: 0; width: 7px; height: 0.72em; border-left: 1px solid var(--surface-rim-strong); border-bottom: 1px solid var(--surface-rim-strong); }
+.objectives-subagent-word, .objectives-subagent-state { flex: none; }
+.objectives-subagent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+.objectives-subagent-state.is-running { color: var(--warn-ink); }
+.objectives-subagent-state.is-failed { color: var(--coral); }
+.objectives-members.is-compact .objectives-subagents { padding: 0 8px 4px 42px; }
 /* 컴팩트 명단(우측 사이드바 펼침) — 아바타·역할·모델·상태 한 줄. 설명은 hover 말풍선이 말한다. 가리킨 면은 행에 꼭 맞는다. */
 .objectives-members.is-compact { padding: 2px 0; border-top: 0; }
 .objectives-members.is-compact .objectives-member { grid-template-columns: 22px minmax(0, max-content) minmax(0, 1fr); grid-template-areas: "mark name meta"; gap: 0 10px; min-height: 30px; padding: 3px 8px 3px 10px; border-radius: var(--radius-xs); }

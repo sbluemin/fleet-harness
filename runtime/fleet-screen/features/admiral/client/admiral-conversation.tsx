@@ -1355,7 +1355,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   const handleStageClosePlan = useCallback(() => {
     if (!activePlan) return;
     setPreviewShips(null);
-    void closeAdmiralPlan(activePlan.id);
+    void closeAdmiralPlan(activePlan.id).then((closed) => { if (closed) focusAdmiralComposer(); });
   }, [activePlan]);
 
   const handleDraftChange = useCallback((next: CommodoreReferenceValue) => {

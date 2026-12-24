@@ -241,6 +241,8 @@ export class CodexSession implements RuntimeSession {
     if (id !== undefined) { this.answer(method, params, id); return; }
     if (!sameThread) return;
     if (method === "thread/closed") { this.wire.end(); return; }
+    // A subagent can finish between turns, so its rows are read before the turn gate.
+    if (method === "item/started" || method === "item/completed") this.subagent(object(params.item), method === "item/completed");
     if (!turn?.wireId) return;
     const turnId = turn.request.id;
     if ((params.turnId ?? object(params.turn).id) !== turn.wireId) return;
@@ -316,6 +318,34 @@ export class CodexSession implements RuntimeSession {
     this.outputTokens = output;
     this.context = { windowTokens, compactAtTokens: Math.min(windowTokens, this.options.compactAt), ...(usedTokens === undefined ? {} : { usedTokens }) };
     this.emit({ kind: "context", usage: this.context });
+  }
+
+  /**
+   * Codex names a subagent by its thread. Current versions report `subAgentActivity` rows; older ones a `collabAgentToolCall`
+   * whose spawn says nothing reliable about the agent's later state, so that one is only counted as called.
+   */
+  private subagent(item: Fields, done: boolean): void {
+    if (item.type === "subAgentActivity") {
+      const id = text(item.agentThreadId);
+      if (!id) return;
+      if (item.kind === "started") {
+        const label = text(item.agentPath)?.split("/").filter(Boolean).at(-1);
+        this.emit({ kind: "subagent", id, phase: "called", ...(label ? { label } : {}), running: true });
+      } else if (item.kind === "completed") this.emit({ kind: "subagent", id, phase: "ended", outcome: "success" });
+      else if (item.kind === "interrupted") this.emit({ kind: "subagent", id, phase: "ended", outcome: "cancelled" });
+      return;
+    }
+    if (item.type !== "collabAgentToolCall" || !done) return;
+    if (item.tool === "spawnAgent" && item.status === "completed") {
+      const id = text(array(item.receiverThreadIds)[0]) ?? text(item.id);
+      const label = text(item.prompt);
+      if (id) this.emit({ kind: "subagent", id, phase: "called", ...(label ? { label } : {}) });
+    }
+    for (const [id, state] of Object.entries(object(item.agentsStates))) {
+      const status = object(state).status;
+      const outcome = status === "completed" ? "success" as const : status === "errored" ? "failed" as const : status === "interrupted" || status === "shutdown" ? "cancelled" as const : undefined;
+      if (outcome) this.emit({ kind: "subagent", id, phase: "ended", outcome });
+    }
   }
 
   private item(turn: Turn, item: Fields, done: boolean): void {

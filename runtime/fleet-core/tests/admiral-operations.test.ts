@@ -82,6 +82,8 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
   let cancelTurn: (() => void) | undefined;
   const writes: { status: number; body: unknown }[] = [];
   let body: unknown = {};
+  let steering = false;
+  const steered: string[] = [];
   const start = (finishInitialPause?: () => void) => createAdmiralFeature({
     ...(finishInitialPause ? { finishInitialPause } : {}),
     consoleDataDir: dir, events, commodores, objectives: { listObjectives: () => objectives },
@@ -97,10 +99,12 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
             const cancelled = new Promise<"cancelled">((resolve) => { cancelTurn = () => resolve("cancelled"); });
             const outcome = await Promise.race([cancelled, Promise.resolve(script.shift()?.(prompt)).then(() => "done" as const)]);
             if (outcome === "cancelled") { options.onEvent?.({ kind: "cancelled" }); return; }
+            // 건네받고도 읽지 못한 말은 턴이 끝날 때 돌려준다.
+            for (const id of steered.splice(0)) options.onEvent?.({ kind: "input-cancelled", id });
             options.onEvent?.({ kind: "text", text: "Aye." });
             options.onEvent?.({ kind: "result", isError: false, source: "message" });
           },
-          steer: () => false,
+          steer: (_input, id) => { if (steering) steered.push(id); return steering; },
           cancel: () => cancelTurn?.(),
           dispose: async () => undefined,
         };
@@ -132,6 +136,8 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
     },
     get host() { return host; },
     state: () => host.runtime.stateView(),
+    /** 도는 턴이 이어 온 말을 건네받게 한다. */
+    steer(on: boolean) { steering = on; },
     /** 사람 말 하나와, 그 턴에서 제독이 할 일. */
     async say(text: string, act?: (prompt: string) => void | Promise<void>, plan?: true) {
       // 턴 안의 단언 실패는 런타임이 턴 오류로 삼킨다. 붙들었다가 밖에서 다시 던진다.
@@ -531,6 +537,61 @@ describe("Admiral operation planning", () => {
     expect((await bay.post("planUndo", { planId: changed.id })).body.planning).toMatchObject({ rev: 4, ships: changed.ships, aside: changed.aside });
     expect((await bay.post("planUndo", { planId: changed.id, moveId: changed.moves[0]!.id })).body.planning).toMatchObject({ rev: 5, ships: drafted.ships, moves: [] });
     expect((await bay.post("planUndo", { planId: changed.id })).status).toBe(409);
+
+    // 보류한 배를 또 내리면 곁에도 남지 않는다. 되돌리면 보류한 채로 돌아온다.
+    await bay.say("Hold Tern", async () => { await revise({ edits: [{ op: "hold", shipId: "s2" }] }); }, true);
+    await bay.say("Remove Tern", async () => { expect(await revise({ edits: [{ op: "drop", shipId: "s2" }] })).toMatchObject({ aside: [] }); }, true);
+    expect((await bay.post("planUndo", { planId: changed.id })).body.planning).toMatchObject({ ships: [{ id: "s1" }], aside: [{ id: "s2" }] });
+  });
+
+  it("calls the plan off only when the person asks, from the stage or the chat, and leaves launched work alone", async () => {
+    const bay = harbor();
+    await bay.settle();
+    const cancel = async () => (await bay.tool("admiral_plan", { cancel: true })).structuredContent;
+    const draft = async (goal: string) => {
+      await bay.say(goal, () => { bay.host.runtime.revisePlan({ edits: [ship("gull", goal)] }); }, true);
+      return bay.state().planning!;
+    };
+    const sailed = await draft("Login");
+    const { taskId } = (await bay.post<{ taskId: string }>("planLaunch", { planId: sailed.id, rev: sailed.rev })).body;
+    await bay.host.runtime.waitForIdle();
+
+    // 무대에서 한 말. 답은 대화에 남고, 그사이 보낸 말도 잃지 않는다.
+    const first = await draft("Docs");
+    await bay.say("Cancel this operation", async () => {
+      bay.host.runtime.sendMessage("Then what is left?", "en", undefined, [], true);
+      expect(await cancel()).toEqual({ cancelled: true });
+      expect(await cancel()).toMatchObject({ error: "unknown_plan" });
+    }, true);
+    expect(last(bay.prompts)).toContain("Then what is left?");
+    expect(bay.state().planning).toBeUndefined();
+    expect(bay.host.store.transcriptRead().entries.findLast((entry) => entry.kind === "text")).not.toHaveProperty("planId");
+    await bay.restart();
+    expect(bay.state().planning).toBeUndefined();
+
+    // 대화에서 한 말. 그 턴이 본 적 없는 새 입안은 건드리지 않는다.
+    const second = await draft("Events");
+    expect(second.id).not.toBe(first.id);
+    await bay.say("Cancel the plan", async () => {
+      expect((await bay.post("planClose", { planId: second.id })).status).toBe(200);
+      bay.host.runtime.sendMessage("Start over", "en", undefined, [], true);
+      expect(await cancel()).toMatchObject({ error: "unknown_plan" });
+    });
+    expect(bay.state().planning).toMatchObject({ aim: "Start over" });
+    // 도는 턴에 건넸다가 읽히지 않고 돌아온 말도 잃지 않는다.
+    bay.steer(true);
+    await bay.say("Cancel the plan", async () => {
+      bay.host.runtime.sendMessage("And after that?", "en", undefined, [], true);
+      expect(await cancel()).toEqual({ cancelled: true });
+    }, true);
+    bay.steer(false);
+    expect(last(bay.prompts)).toContain("And after that?");
+    expect(bay.state().planning).toBeUndefined();
+    await draft("Harbor");
+    await bay.say("Cancel the plan", async () => { expect(await cancel()).toEqual({ cancelled: true }); });
+    expect(bay.state().planning).toBeUndefined();
+    expect(bay.host.store.getTask(taskId)).toMatchObject({ status: "active" });
+    expect(bay.sent.map((row) => row.to)).toEqual(["gull"]);
   });
 
   it("takes a Commodore by exact name, keeps only the id, and names the crew when a reference is wrong", async () => {
@@ -976,6 +1037,77 @@ describe("Admiral operation waves", () => {
     expect(byGoal(bay, "Uno").status).toBe("cancelled");
     expect(bay.sent).toHaveLength(2);
     expect(bay.host.store.pendingReports()).toEqual([]);
+  });
+
+  it("completes the delegation an errand came from, whichever turn finishes it", async () => {
+    const commodoreDir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-errand-"));
+    dirs.push(commodoreDir);
+    let bay!: Harbor;
+    const open = () => createCommodoreStore({
+      dirOf: () => commodoreDir, theatersOf: () => [], theaterIdsOf: () => [], emit: (event) => bay?.events.publish(COMMODORE_CHANNEL, event),
+    });
+    let store = open();
+    store.setAlias("gull", "Gull");
+    bay = harbor(undefined, {
+      dispatchToCommodore: (id, text, delegationId) => {
+        const { seq, at } = store.transcriptAppend("gull", { kind: "message", text, admiralDelegationId: delegationId });
+        return { commodoreId: id, commodoreAlias: "Gull", seq, at };
+      },
+      readCommodore: (id, options) => ({
+        commodoreId: id, alias: "Gull", phase: "idle", acceptsMessage: true, openAsks: [], theaters: [],
+        errandOpen: !!store.read("gull")!.errands?.some((row) => row.admiralDelegationId === options?.delegationId),
+        entries: options?.stateOnly ? [] : store.delegationEntries("gull", options!.delegationId!, options!.afterSeq ?? 0) as never,
+      }),
+    });
+    const turn = (id: string, act: () => void, report?: "working" | "completed") => {
+      const meta = { admiralDelegationId: id, turnId: `t-${id}-${Math.random()}` };
+      store.transcriptAppend("gull", { kind: "wake", ...meta, reasons: ["message"] });
+      act();
+      store.transcriptAppend("gull", { kind: "result", ...meta, outcome: "ok", ...(report ? { delegationReport: { status: report, summary: `${report} report` } } : {}) });
+    };
+    const errand = (id: string, title: string) => store.errandSave("gull", { title, next: "Merge", link: "https://example.com/pull/1" }, undefined, id).id;
+    const row = (goal: string) => byGoal(bay, goal);
+    const goals = ["Restarted", "Mixed", "Same turn", "Recalled", "With objective"];
+    const tasks: Record<string, string> = {};
+    for (const goal of goals) tasks[goal] = await launch(bay, [ship("gull", goal)]);
+    const ids = Object.fromEntries(goals.map((goal) => [goal, row(goal).id])) as Record<string, string>;
+    const errands: Record<string, string> = {};
+    for (const goal of goals) turn(ids[goal]!, () => { errands[goal] = errand(ids[goal]!, `${goal} PR`); }, "working");
+    let second = "";
+    turn(ids.Mixed!, () => { second = errand(ids.Mixed!, "Second PR"); }, "working");
+    expect(goals.map((goal) => row(goal).status)).toEqual(goals.map(() => "working"));
+
+    // 재기동한 뒤 위임이 없는 턴에서 끝내도 그 위임이 끝난다. 고쳐 적어도 출처를 지킨다.
+    store.errandSave("gull", { title: "Restarted PR", next: "Merge now" }, errands.Restarted);
+    await bay.restart(() => { store = open(); });
+    store.errandDone("gull", errands.Restarted!);
+    expect(row("Restarted")).toMatchObject({ status: "completed", latestReply: expect.stringContaining("Restarted PR") });
+    // 다른 위임의 턴에서 끝낸 일은 그 턴의 위임이 아니라 출처 위임에 간다. 남은 하던 일이 있으면 아직이다.
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", errands.Mixed!); }, "working");
+    expect(row("Mixed").status).toBe("working");
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", second); }, "working");
+    expect([row("Mixed").status, row("Same turn").status]).toEqual(["completed", "working"]);
+    // 자기 턴에서 보고 없이 끝내도 끝난 것이고, 직접 보고했으면 그 보고를 따른다.
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", errands["Same turn"]!); }, "working");
+    expect(row("Same turn").status).toBe("working");
+    let last = "";
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", errand(ids["Same turn"]!, "Next PR")); last = errand(ids["Same turn"]!, "Last PR"); });
+    expect(row("Same turn").status).toBe("working");
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", last); });
+    expect(row("Same turn")).toMatchObject({ status: "completed" });
+    // 맡은 목표가 끝나도 하던 일이 남았으면 기다린다.
+    const board = { objectiveId: "obj", commodoreId: "gull", title: "Board", status: "open", archived: false, commenced: true, missionsDone: 1, missionsTotal: 1, criteriaTotal: 0, criteriaMet: 0, updatedAt: Date.now() } as { -readonly [K in keyof AdmiralObjectiveDetail]: AdmiralObjectiveDetail[K] };
+    bay.objectives.push(board);
+    store.transcriptAppend("gull", { kind: "tool", admiralDelegationId: ids["With objective"]!, turnId: "t-add", name: "objective_manage", action: "add", ok: true, objectiveId: "obj" });
+    board.status = "done";
+    bay.events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId: "gull", objectiveId: "obj" });
+    expect(row("With objective").status).toBe("working");
+    store.errandDone("gull", errands["With objective"]!);
+    expect(row("With objective").status).toBe("completed");
+    // 거둔 위임은 되살아나지 않는다.
+    await bay.post<AdmiralRecallResult>("recall", { taskId: tasks.Recalled });
+    store.errandDone("gull", errands.Recalled!);
+    expect(row("Recalled").status).toBe("cancelled");
   });
 
   it("waits for the Commodore's objective-closing turn and carries only objective-linked closing text, without waiting forever", async () => {

@@ -269,11 +269,13 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
           resolveTarget(waiting);
           aside = aside.filter((row) => row !== waiting);
           ships = [...ships, waiting];
-        } else {
-          if (!sailing) return;
+        } else if (sailing) {
           ships = ships.filter((row) => row !== sailing);
           aside = [...aside, sailing];
-        }
+        } else if (change.op === "drop") {
+          // 이미 곁에 둔 배를 또 내리면 완전히 뺀다. 되돌리기로는 돌아온다.
+          aside = aside.filter((row) => row !== waiting);
+        } else return;
         const kind = change.op === "recall" ? "recalled" : change.op === "drop" ? "dropped" : "held";
         words.push(() => ({ kind, name: nameOf(ship) }));
         return;
@@ -497,7 +499,7 @@ export function createPlanLedger(deps: PlanLedgerDeps) {
       const consults = record.plan.consults.map((row) => row.id === id ? { ...row, ...outcome } : row);
       commit({ ...record, plan: { ...record.plan, consults, updatedAt: deps.now() } });
     },
-    /** 접거나 개시한 입안을 비운다. 파일은 남긴다. */
+    /** 취소하거나 개시한 입안을 비운다. 파일은 남긴다. */
     close(planId: string): void {
       open(planId);
       commit(null);
