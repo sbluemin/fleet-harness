@@ -363,12 +363,18 @@ internal class AdmiralStore(
     if (code == "admiral_disabled") experiment(false) else error = code ?: "request_failed"
   }
 
-  fun send(plan: Boolean = false) = send(draft.serializeCommodoreMessage(), fromComposer = true, plan = plan)
+  fun send(plan: Boolean = false) = send(draft.serializeCommodoreMessage(), fromComposer = true, plan = plan,
+    withoutOperations = draft.serializeCommodoreMessage(operationsAsText = true))
 
   fun send(text: String, plan: Boolean = false) =
     send(text.replace(REFERENCE_MARK.toString(), "").trim() to emptyList(), fromComposer = false, plan = plan)
 
-  private fun send(outgoing: Pair<String, List<CommodoreOutgoingReference>>, fromComposer: Boolean, plan: Boolean) {
+  private fun send(
+    outgoing: Pair<String, List<CommodoreOutgoingReference>>,
+    fromComposer: Boolean,
+    plan: Boolean,
+    withoutOperations: Pair<String, List<CommodoreOutgoingReference>>? = null,
+  ) {
     val (message, references) = outgoing
     if (message.isEmpty() || message.length > MAX_MESSAGE || pending != null || enabled != true || !session.isValid) return
     if (!requireFullAccess(onPlan = plan)) return
@@ -388,7 +394,16 @@ internal class AdmiralStore(
         if (references.isNotEmpty()) body.put("references", admiralReferences(references))
         if (fromComposer && attachments.items.value.map { it.uploadedId } != ids) throw AdmiralFailure("attachment_changed")
         val version = revision
-        val receipt = post(ConsoleRoute.ADMIRAL_MESSAGE, body)
+        val receipt = try {
+          post(ConsoleRoute.ADMIRAL_MESSAGE, body)
+        } catch (e: AdmiralFailure) {
+          // A Console without operation references refuses the whole message before storing it. Send it once more with their titles.
+          if (withoutOperations == null || e.code != "invalid_request" || references.none { it is CommodoreOutgoingReference.Operation }) throw e
+          val (plainText, plainReferences) = withoutOperations
+          body.put("text", plainText).remove("references")
+          if (plainReferences.isNotEmpty()) body.put("references", admiralReferences(plainReferences))
+          post(ConsoleRoute.ADMIRAL_MESSAGE, body)
+        }
         if (version == revision) state = state.copy(
           run = receipt.optJSONObject("run") ?: state.run,
           star = receipt.optJSONObject("star") ?: state.star,

@@ -13,12 +13,14 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
@@ -134,9 +136,17 @@ internal fun ReferenceCandidateAvatar(
         size = size,
       )
     }
+    ReferenceCandidateKind.OPERATION -> OperationEmoji(candidate.emoji.orEmpty(), size)
     ReferenceCandidateKind.PLUGIN -> {
       DeckIconBadge(Icons.Outlined.Extension, size, MaterialTheme.colorScheme.primary)
     }
+  }
+}
+
+@Composable
+internal fun OperationEmoji(emoji: String, size: Dp) {
+  Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+    Text(emoji, fontSize = with(LocalDensity.current) { (size * 0.72f).toSp() }, maxLines = 1, softWrap = false)
   }
 }
 

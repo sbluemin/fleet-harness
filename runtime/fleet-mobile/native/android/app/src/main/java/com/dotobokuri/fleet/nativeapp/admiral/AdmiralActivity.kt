@@ -161,10 +161,7 @@ internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (As
       .sortedWith(compareByDescending<Operation> { it.task.optLong("createdAt") }.thenBy { it.id })
   }
   val rows = remember(all, now) {
-    all.filter { row ->
-      !row.task.has("archivedAt") && (row.section != Section.RECENT ||
-        !row.task.has("completedAt") || row.task.optLong("completedAt") + 86_400_000L > now)
-    }
+    all.filter { it.visibleByDefault(now) }
   }
   LaunchedEffect(rows) {
     val expiry = rows.filter { it.section == Section.RECENT && it.task.has("completedAt") }

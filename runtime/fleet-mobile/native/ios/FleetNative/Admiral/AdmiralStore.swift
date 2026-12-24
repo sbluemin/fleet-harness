@@ -342,6 +342,7 @@ final class AdmiralStore: ObservableObject {
   func sendMessage(
     text: String,
     references: [ComposerReference] = [],
+    withoutOperations: (text: String, references: [ComposerReference])? = nil,
     attachmentIds: [String] = [],
     plan: Bool = false
   ) async -> Bool {
@@ -376,8 +377,14 @@ final class AdmiralStore: ObservableObject {
       if plan {
         payload["plan"] = true
       }
-      let body = try JSONSerialization.data(withJSONObject: payload)
-      let response = try await session.post(.admiralMessage, body: body)
+      var response = try await session.post(.admiralMessage, body: JSONSerialization.data(withJSONObject: payload))
+      // A Console without operation references refuses the whole message before storing it. Send it once more with their titles.
+      if response.status == 400, let plain = withoutOperations, references.contains(where: \.isOperation),
+         AdmiralWire.decodeErrorCode(from: response.body) == "invalid_request" {
+        payload["text"] = plain.text
+        payload["references"] = plain.references.isEmpty ? nil : plain.references.map(\.wire)
+        response = try await session.post(.admiralMessage, body: JSONSerialization.data(withJSONObject: payload))
+      }
       guard (200..<300).contains(response.status) else {
         let errPayload = AdmiralWire.decodeErrorPayload(from: response.body)
         let msg = AdmiralStrings().errorMessage(
@@ -991,6 +998,15 @@ final class AdmiralStore: ObservableObject {
       self.historyLoading = false
       self.historyLoadingMore = false
     }
+  }
+
+  /// One page of matches for the composer's `@` list, which keeps its own results apart from the activity search.
+  func findOperations(query: String) async -> AdmiralTaskHistoryPage? {
+    guard let session, session.isValid, session.accessGrade == .full,
+          let body = try? JSONSerialization.data(withJSONObject: ["query": query]),
+          let response = try? await session.post(.admiralTaskHistory, body: body),
+          (200..<300).contains(response.status) else { return nil }
+    return try? AdmiralWire.decodeTaskHistoryPage(from: response.body)
   }
 
   func delegation(byId id: String) -> AdmiralDelegation? {

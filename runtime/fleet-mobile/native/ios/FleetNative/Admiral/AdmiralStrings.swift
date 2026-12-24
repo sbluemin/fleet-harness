@@ -199,7 +199,9 @@ struct AdmiralStrings: Equatable, Sendable {
   }
 
   // Composer `@` / `/` deck strings
-  var deckCommodores: String { isKorean ? "사령관 · 목표" : "Commodores & Objectives" }
+  var deckOperations: String { isKorean ? "작전" : "Operations" }
+  var deckPastOperations: String { isKorean ? "지난 작전" : "Past operations" }
+  var deckSearchAll: String { isKorean ? "입력하면 전체 검색" : "Type to search all" }
   var deckTaskforces: String { isKorean ? "태스크포스" : "TaskForces" }
   var deckCommands: String { isKorean ? "명령" : "Commands" }
   var deckSettings: String { isKorean ? "제독 설정" : "Admiral settings" }
@@ -547,6 +549,10 @@ struct AdmiralStrings: Equatable, Sendable {
       return isKorean
         ? "승인 대기가 20건에 찼어요. 먼저 승인하거나 거절해 주세요."
         : "Pending approvals reached the limit of 20. Approve or reject an existing one first."
+    case "unknown_operation":
+      return isKorean
+        ? "멘션한 작전을 찾을 수 없어요. 멘션을 지우고 다시 보내 주세요."
+        : "The mentioned operation is no longer available. Remove it and send again."
     case "unknown_approval":
       return isKorean
         ? "이미 처리된 승인 요청이에요."

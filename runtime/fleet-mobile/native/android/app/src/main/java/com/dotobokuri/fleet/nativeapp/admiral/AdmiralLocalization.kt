@@ -92,6 +92,8 @@ internal fun localizeKnownCode(raw: String, ko: Boolean): String? {
   return when (code) {
     "approval_limit" -> ko.word("승인 대기가 20건에 찼어요. 먼저 승인하거나 거절해 주세요.",
       "Pending approvals reached the limit of 20. Approve or reject an existing one first.")
+    "unknown_operation" -> ko.word("멘션한 작전을 찾을 수 없어요. 멘션을 지우고 다시 보내 주세요.",
+      "The mentioned operation is no longer available. Remove it and send again.")
     "unknown_approval" -> ko.word("이미 처리된 승인 요청이에요.", "This approval request was already handled.")
     "approval_target_missing" -> ko.word("대상이 사라져 위임을 보내지 못했어요. 카드를 확인해 주세요.",
       "One of the targets is no longer available, so nothing was sent.")

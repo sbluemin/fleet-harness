@@ -44,6 +44,9 @@ internal fun JSONObject.putCommodoreReferences(references: List<CommodoreOutgoin
       is CommodoreOutgoingReference.Commodore -> array.put(
         JSONObject().put("kind", "commodore").put("id", ref.id),
       )
+      is CommodoreOutgoingReference.Operation -> array.put(
+        JSONObject().put("kind", "operation").put("id", ref.id),
+      )
       is CommodoreOutgoingReference.Plugin -> array.put(
         JSONObject().put("kind", "plugin").put("id", ref.id),
       )

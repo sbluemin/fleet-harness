@@ -10,6 +10,8 @@ enum class ReferenceCandidateKind {
   OBJECTIVE,
   PEER_OBJECTIVE,
   COMMODORE,
+  /** Admiral only. */
+  OPERATION,
   PLUGIN,
 }
 
@@ -29,17 +31,20 @@ data class ReferenceCandidate(
   val disabled: Boolean = false,
   val disabledBadge: String? = null,
   val executionMode: String? = null,
+  val emoji: String? = null,
 ) {
   val key: String
     get() = when (kind) {
       ReferenceCandidateKind.COMMODORE -> id
       ReferenceCandidateKind.OBJECTIVE -> "objective:$id"
       ReferenceCandidateKind.PEER_OBJECTIVE -> "peerObjective:${ownerCommodoreId.orEmpty()}:$id"
+      ReferenceCandidateKind.OPERATION -> "operation:$id"
       ReferenceCandidateKind.PLUGIN -> "plugin:$id"
     }
 
   val isEntity: Boolean
     get() = kind == ReferenceCandidateKind.COMMODORE ||
+      kind == ReferenceCandidateKind.OPERATION ||
       kind == ReferenceCandidateKind.OBJECTIVE ||
       kind == ReferenceCandidateKind.PEER_OBJECTIVE
 }
@@ -51,6 +56,7 @@ sealed interface CommodoreOutgoingReference {
   data class OwnedObjective(val id: String) : CommodoreOutgoingReference
   data class PeerObjective(val id: String, val commodoreId: String) : CommodoreOutgoingReference
   data class Commodore(val id: String) : CommodoreOutgoingReference
+  data class Operation(val id: String) : CommodoreOutgoingReference
   data class Plugin(val id: String) : CommodoreOutgoingReference
 }
 
@@ -75,15 +81,18 @@ data class ReferenceDocument(
   /**
    * Serializes a 1:1 Commodore message: keeps inline U+FFFC markers at valid chip positions
    * in exact order alongside the matching outgoing `references` payload.
+   * A Console that predates operation references refuses them; [operationsAsText] spells those out.
    */
-  fun serializeCommodoreMessage(): Pair<String, List<CommodoreOutgoingReference>> {
+  fun serializeCommodoreMessage(operationsAsText: Boolean = false): Pair<String, List<CommodoreOutgoingReference>> {
     val refs = ArrayList<CommodoreOutgoingReference>(chips.size)
     val sb = StringBuilder(value.text.length)
     value.text.forEachIndexed { index, char ->
       if (char == REFERENCE_MARK) {
         val chip = chips[index]
         val outgoing = chip?.toOutgoingReference()
-        if (outgoing != null) {
+        if (operationsAsText && outgoing is CommodoreOutgoingReference.Operation) {
+          sb.append('@').append(chip.name)
+        } else if (outgoing != null) {
           sb.append(REFERENCE_MARK)
           refs.add(outgoing)
         }
@@ -236,5 +245,6 @@ private fun ReferenceCandidate.toOutgoingReference(): CommodoreOutgoingReference
     CommodoreOutgoingReference.PeerObjective(id, it)
   }
   ReferenceCandidateKind.COMMODORE -> CommodoreOutgoingReference.Commodore(id)
+  ReferenceCandidateKind.OPERATION -> CommodoreOutgoingReference.Operation(id)
   ReferenceCandidateKind.PLUGIN -> CommodoreOutgoingReference.Plugin(id)
 }
