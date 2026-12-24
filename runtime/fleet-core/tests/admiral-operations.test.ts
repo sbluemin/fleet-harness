@@ -82,6 +82,8 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
   let cancelTurn: (() => void) | undefined;
   const writes: { status: number; body: unknown }[] = [];
   let body: unknown = {};
+  let steering = false;
+  const steered: string[] = [];
   const start = (finishInitialPause?: () => void) => createAdmiralFeature({
     ...(finishInitialPause ? { finishInitialPause } : {}),
     consoleDataDir: dir, events, commodores, objectives: { listObjectives: () => objectives },
@@ -97,10 +99,12 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
             const cancelled = new Promise<"cancelled">((resolve) => { cancelTurn = () => resolve("cancelled"); });
             const outcome = await Promise.race([cancelled, Promise.resolve(script.shift()?.(prompt)).then(() => "done" as const)]);
             if (outcome === "cancelled") { options.onEvent?.({ kind: "cancelled" }); return; }
+            // 건네받고도 읽지 못한 말은 턴이 끝날 때 돌려준다.
+            for (const id of steered.splice(0)) options.onEvent?.({ kind: "input-cancelled", id });
             options.onEvent?.({ kind: "text", text: "Aye." });
             options.onEvent?.({ kind: "result", isError: false, source: "message" });
           },
-          steer: () => false,
+          steer: (_input, id) => { if (steering) steered.push(id); return steering; },
           cancel: () => cancelTurn?.(),
           dispose: async () => undefined,
         };
@@ -132,6 +136,8 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
     },
     get host() { return host; },
     state: () => host.runtime.stateView(),
+    /** 도는 턴이 이어 온 말을 건네받게 한다. */
+    steer(on: boolean) { steering = on; },
     /** 사람 말 하나와, 그 턴에서 제독이 할 일. */
     async say(text: string, act?: (prompt: string) => void | Promise<void>, plan?: true) {
       // 턴 안의 단언 실패는 런타임이 턴 오류로 삼킨다. 붙들었다가 밖에서 다시 던진다.
@@ -572,6 +578,16 @@ describe("Admiral operation planning", () => {
       expect(await cancel()).toMatchObject({ error: "unknown_plan" });
     });
     expect(bay.state().planning).toMatchObject({ aim: "Start over" });
+    // 도는 턴에 건넸다가 읽히지 않고 돌아온 말도 잃지 않는다.
+    bay.steer(true);
+    await bay.say("Cancel the plan", async () => {
+      bay.host.runtime.sendMessage("And after that?", "en", undefined, [], true);
+      expect(await cancel()).toEqual({ cancelled: true });
+    }, true);
+    bay.steer(false);
+    expect(last(bay.prompts)).toContain("And after that?");
+    expect(bay.state().planning).toBeUndefined();
+    await draft("Harbor");
     await bay.say("Cancel the plan", async () => { expect(await cancel()).toEqual({ cancelled: true }); });
     expect(bay.state().planning).toBeUndefined();
     expect(bay.host.store.getTask(taskId)).toMatchObject({ status: "active" });

@@ -617,10 +617,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     activePlanId = undefined;
     plans.close(plan.id);
     // 취소를 부탁한 뒤 이어 보낸 말은 버리지 않고 평소 대화로 받는다.
-    pendingQueue.forEach((item, index) => {
+    const released = (item: PendingTurn): PendingTurn => {
       const { planId, ...rest } = item;
-      if (planId === plan.id && item.human && !item.taken) pendingQueue[index] = rest;
-    });
+      return planId === plan.id && item.human && !item.taken ? rest : item;
+    };
+    pendingQueue.forEach((item, index) => { pendingQueue[index] = released(item); });
+    for (const [id, item] of resident.hosted) resident.hosted.set(id, released(item));
     foldPlanTurns(plan.id);
   };
 
