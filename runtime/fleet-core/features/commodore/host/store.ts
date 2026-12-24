@@ -31,8 +31,8 @@ import { migrateCommodoreState } from "./state-migration.js";
 import type { CommodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { pairedCliFailureError, unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, isAdmiralDelegationEntry, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreWorldState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { commodoreStateSchema, commodoreTranscriptEntrySchema, routineInputSchema } from "./schemas/types.js";
+import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, isAdmiralDelegationEntry, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreErrand, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ERRANDS, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreWorldState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreStateSchema, commodoreTranscriptEntrySchema, errandInputSchema, routineInputSchema } from "./schemas/types.js";
 
 /**
  * 사령관 상태 저장소 — Console 데이터의 `commodore/<UUID>/` 하나.
@@ -102,6 +102,11 @@ export interface CommodoreStore {
   routineRemove(commodoreId: string, routineId: string, actor: "person" | "commodore"): CommodoreState;
   routinesRun(commodoreId: string, routineIds: readonly string[]): CommodoreState;
   routineNoticesRead(commodoreId: string, noticeIds: readonly string[]): void;
+  /** 하던 일을 적거나 `errandId` 로 고친다. 고칠 때 링크를 생략하면 있던 링크를 지킨다. */
+  errandSave(commodoreId: string, input: Omit<CommodoreErrand, "id">, errandId?: string): CommodoreErrand;
+  errandDone(commodoreId: string, errandId: string): void;
+  /** 하던 일이 남은 채 사람이 턴을 멈췄는지 남긴다(`errandsHeld`). */
+  errandsHold(commodoreId: string, held: boolean): void;
   /** 본문이 그대로면 rev 도 그대로다 — 같은 설명을 다시 저장해 사령관을 깨우지 않는다. `wake: false` 는 저장·방송하되 사령관 깨움만 건너뛴다. */
   setDescription(commodoreId: string, text: string, options?: { readonly wake?: boolean }): CommodoreState;
   setCoordinates(commodoreId: string, coordinates: CommodoreCoordinates | null): CommodoreState;
@@ -581,6 +586,32 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const ids = new Set(noticeIds);
       commit(commodoreId, { ...current, routineNotices: (current.routineNotices ?? []).filter((n) => !ids.has(n.id)) }, "routines");
     },
+    errandSave(commodoreId, input, errandId) {
+      const current = load(commodoreId);
+      const errands = current.errands ?? [];
+      const existing = errandId === undefined ? undefined : errands.find((item) => item.id === errandId);
+      if (errandId !== undefined && !existing) throw new CommodoreStoreError("unknown_errand");
+      if (!existing && errands.length >= MAX_ERRANDS) throw new CommodoreStoreError("errand_limit");
+      const parsed = errandInputSchema.safeParse(input);
+      if (!parsed.success) throw new CommodoreStoreError("invalid_request");
+      const link = parsed.data.link ?? existing?.link;
+      // 모델이 매번 되받아 쓰는 id 라 짧게 둔다.
+      const errand: CommodoreErrand = { id: existing?.id ?? `e_${randomUUID().slice(0, 8)}`, title: parsed.data.title, next: parsed.data.next, ...(link ? { link } : {}) };
+      if (existing && isDeepStrictEqual(existing, errand)) return existing;
+      commit(commodoreId, { ...current, errands: existing ? errands.map((item) => item.id === errand.id ? errand : item) : [...errands, errand] }, "errands");
+      return errand;
+    },
+    errandDone(commodoreId, errandId) {
+      const current = load(commodoreId);
+      const errands = current.errands ?? [];
+      if (!errands.some((item) => item.id === errandId)) throw new CommodoreStoreError("unknown_errand");
+      commit(commodoreId, { ...current, errands: errands.filter((item) => item.id !== errandId) }, "errands");
+    },
+    errandsHold(commodoreId, held) {
+      const { errandsHeld = false, ...current } = load(commodoreId);
+      const next = held && !!current.errands?.length;
+      if (next !== errandsHeld) commit(commodoreId, next ? { ...current, errandsHeld: true } : current, "errands");
+    },
     setDescription(commodoreId, text, options) {
       if (text.length > MAX_DESCRIPTION) throw new CommodoreStoreError("invalid_request");
       const current = load(commodoreId);
@@ -792,7 +823,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const afterAt = options?.afterAt ?? 0;
       const entries = readForRecovery(commodoreId, true).filter((entry) => entry.seq > floor && entry.at >= afterAt);
       const allowed = new Set(objectiveIds);
-      const nonObjectiveWake = new Set(["message", "mail", "routine", "description", "description-proposal", "taskforce", "empty"]);
+      const nonObjectiveWake = new Set(["message", "mail", "routine", "description", "description-proposal", "taskforce", "empty", "errands"]);
       const replies: Record<string, string> = {};
       const settled: string[] = [];
 

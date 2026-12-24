@@ -2689,7 +2689,7 @@ describe("commodore session", () => {
     expect(options.workspace?.additionalDirectories).toEqual([theaterRoot]);
     expect(options.workspace?.mcpServers).toBeUndefined();
     expect(options.systemPrompt).not.toContain("project skills of the Theaters you had");
-    expect(options.tools!.custom!.map((group) => [group.name, group.tools.map((tool) => tool.name)])).toEqual([["fleet-commodore", ["description", "memory", "conversation", "ask", "routines", "taskforce", "admiral_report", "console_objectives", "console_objectives_detail"]]]);
+    expect(options.tools!.custom!.map((group) => [group.name, group.tools.map((tool) => tool.name)])).toEqual([["fleet-commodore", ["description", "memory", "conversation", "ask", "routines", "errand", "taskforce", "admiral_report", "console_objectives", "console_objectives_detail"]]]);
     expect(stub.sent).toHaveLength(1);
     expect(stub.sent[0]).toMatch(/^\[wake \d\d:\d\d · prompt v\d+\] description changed \(rev 1\)\.\n\nYour fleet-memory is empty\.\n\nCurrent added Theaters: \[\{"theaterId":"th1","label":"fleet-harness","root":".+"\},\{"theaterId":"th2","label":"gone","available":false\}\]\n\nCurrent alias: none\. You have no alias for this turn\.$/);
 
@@ -2740,6 +2740,14 @@ describe("commodore session", () => {
     expect((await call("routines", { action: "list" })).structuredContent).toMatchObject({ routines: [{ id: routineId, nextRunAt: expect.any(Number) }] });
     expect((await call("routines", { action: "remove", routineId, reason: "Finished" })).isError).toBe(false);
     expect(h.store.read("t1")?.routines).toEqual([]);
+
+    // 하던 일 — 고쳐 적을 때 링크를 지키고, 화면이 여는 주소는 http(s)만 받는다. 끝내면 사라진다.
+    const { errandId } = (await call("errand", { action: "save", title: "Merge the fix", next: "Wait for checks", link: "https://example.com/pull/1" })).structuredContent;
+    expect((await call("errand", { action: "save", title: "Bad link", next: "Open", link: "javascript:alert(1)" })).isError).toBe(true);
+    await call("errand", { action: "save", errandId, title: "Merge the fix", next: "Merge" });
+    expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => {} }).read("t1")?.errands).toEqual([{ id: errandId, title: "Merge the fix", next: "Merge", link: "https://example.com/pull/1" }]);
+    expect((await call("errand", { action: "done", errandId })).structuredContent).toEqual({ errands: [] });
+    expect((await call("errand", { action: "done", errandId })).structuredContent).toMatchObject({ error: "unknown_errand" });
 
     // fleet-memory — 사령관 도구로만 쓰고, 다음 깨움부터 인덱스가 턴에 실린다. 출처는 이 Theater 보드의 목표만 받는다.
     expect((await call("memory", { action: "save", branch: "quality", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource.", sourceObjectiveIds: ["elsewhere"] })).structuredContent).toMatchObject({ error: "unknown_objective" });
@@ -4607,13 +4615,49 @@ describe("commodore supervisor", () => {
       expect(lines().at(-1)).toBe(`requeued:${cut.seq}`);
       expect(sessions.at(-1)!.sent.at(-1)).toContain("Recheck the roster.");
       sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
-      // Clear 는 남은 대화를 버린다 — 다음 세션은 새 대화다.
+      // 하던 일은 Clear 뒤에도 남는다. Clear 는 깨우지 않고, 새 대화의 첫 턴에만 목록을 싣는다.
+      const errand = h.store.errandSave("t1", { title: "Merge the fix", next: "Wait for checks" });
       await supervisor.clear("t1");
+      const cleared = sessions.length;
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(cleared);
+      // Clear 는 남은 대화를 버린다 — 다음 세션은 새 대화다.
       h.store.transcriptAppend("t1", { kind: "message", text: "After clear." });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(sessions.at(-1)!.sent[0]).not.toContain("board actions");
-      sessions.at(-1)!.finish();
-      await vi.advanceTimersByTimeAsync(10);
+      expect(sessions.at(-1)!.sent[0]).toContain(errand.id);
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      h.store.transcriptAppend("t1", { kind: "message", text: "Same session." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions.at(-1)!.sent.at(-1)).toContain("Same session.");
+      expect(sessions.at(-1)!.sent.at(-1)).not.toContain(errand.id);
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      await supervisor.dispose();
+
+      // 하던 일이 남았으면 재기동이 깨운다. 사람이 멈춘 사령관은 깨우지 않고, 그 뒤 새 턴이 서면 다시 깨운다.
+      const errandSessions = sessions.length;
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(errandSessions + 1);
+      expect(sessions.at(-1)!.sent[0]).toContain("Console restarted with 1 unfinished errand");
+      expect(sessions.at(-1)!.sent[0]).toContain(errand.id);
+      await supervisor.stopTurn("t1");
+      await supervisor.dispose();
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(errandSessions + 1);
+      h.store.transcriptAppend("t1", { kind: "message", text: "Go on." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      await supervisor.dispose(); // 종료로 끊긴 턴은 사람이 멈춘 것이 아니다.
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(errandSessions + 3);
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      h.store.errandDone("t1", errand.id);
+      await supervisor.dispose();
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(errandSessions + 3);
       await supervisor.dispose();
 
       // 재기동 당시 진행·구상·인계 대기·기준 미충족(임무 완료)만 남은 목표는 스스로 잇는다. 시간이 지나거나 live 로 복원된 것만으로는 깨우지 않는다.

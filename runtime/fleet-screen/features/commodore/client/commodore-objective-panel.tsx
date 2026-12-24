@@ -1020,6 +1020,7 @@ export function CommodoreObjectivePanel({
   }, [commodoreId, panelState.expandedObjectiveId]);
 
   const hasAnyRows = totalCount > 0;
+  const errands = view?.state.errands ?? [];
   // 상세 진입 페이드가 끝난 뒤에는 inert 목록 본문과 아바타 마운트를 내려 반복 렌더를 줄이고,
   // 목록 복귀 시에는 같은 커밋에서 즉시 마운트해 최신 상태·스크롤·포커스를 복원한다.
   const detailOpen = expandedId !== null;
@@ -1270,6 +1271,29 @@ export function CommodoreObjectivePanel({
                       ) : null}
                     </>
                   )}
+                  {errands.length > 0 ? (
+                    <section className="commodore-objective-panel-errands" aria-label={t("commodore.panel.errands")}>
+                      <h3 className="commodore-objective-panel-errands-title">{t("commodore.panel.errands")}</h3>
+                      <ul>
+                        {errands.map((errand) => {
+                          const line = (
+                            <>
+                              <span className="commodore-objective-panel-errand-title">{errand.title}</span>
+                              <span className="commodore-objective-panel-errand-next">{errand.next}</span>
+                            </>
+                          );
+                          const full = `${errand.title}\n${errand.next}`;
+                          return (
+                            <li key={errand.id}>
+                              {errand.link
+                                ? <a className="commodore-objective-panel-errand" href={errand.link} target="_blank" rel="noopener noreferrer" title={full}>{line}<span className="commodore-objective-panel-errand-link" aria-hidden="true">↗</span></a>
+                                : <div className="commodore-objective-panel-errand" title={full}>{line}</div>}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  ) : null}
                 </div>
               ) : null}
             </div>

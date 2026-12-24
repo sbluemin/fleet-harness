@@ -163,7 +163,7 @@ type Phase = CommodoreRunStatus["phase"];
  * 깨움 이유 코드 — 기록에는 `code` 또는 `code:N` 토큰으로 남고(화면이 로케일로 옮긴다), 모델에게는 영어 문장으로 간다.
  * 수가 붙는 코드는 절대값(지금 그 상태인 목표 수)이다.
  */
-export type WakeCode = "settled" | "routine" | "description" | "description-proposal" | "message" | "mail" | "taskforce" | "status" | "decision" | "review" | "criteria" | "pending" | "planned" | "followup" | "followup-failed" | "member-failed" | "stalled" | "empty" | "restart" | "started" | "retry" | "rotated" | "answered" | "returned" | "resume-failed" | "consultation";
+export type WakeCode = "settled" | "routine" | "description" | "description-proposal" | "message" | "mail" | "taskforce" | "status" | "decision" | "review" | "criteria" | "pending" | "planned" | "followup" | "followup-failed" | "member-failed" | "stalled" | "empty" | "restart" | "started" | "retry" | "rotated" | "answered" | "returned" | "resume-failed" | "consultation" | "errands";
 
 const STATUS_DETAILS = 8;
 /** 제독이 거둔 위임의 `skipped` 사유. */
@@ -189,7 +189,7 @@ const QUIET_OK_REASONS: ReadonlySet<WakeCode> = new Set<WakeCode>(["taskforce", 
 /** 세션 수명주기 표식 — 단독 깨움 원인이 아니므로 사람 입력 전용 턴의 기원(`human`)을 `mixed`로 바꾸지 않는다. */
 const SESSION_LIFECYCLE_CODES: ReadonlySet<WakeCode> = new Set<WakeCode>(["rotated", "restart", "started", "retry"]);
 /** 목표 단위에 매이지 않는 깨움 — 함께 묶이면 단일 목표 `threadObjectiveId` 귀속을 보류한다. */
-const NON_OBJECTIVE_WAKE_CODES: ReadonlySet<WakeCode> = new Set<WakeCode>(["mail", "routine", "description", "description-proposal", "taskforce", "empty"]);
+const NON_OBJECTIVE_WAKE_CODES: ReadonlySet<WakeCode> = new Set<WakeCode>(["mail", "routine", "description", "description-proposal", "taskforce", "empty", "errands"]);
 
 /** 깨움 문장의 질문 가리킴 — 첫 질문 앞부분. 답은 asks 도구에 있다. */
 const askDetail = (question: string) => `your question "${question.length > 60 ? `${question.slice(0, 59)}…` : question}" (read asks)`;
@@ -229,6 +229,7 @@ function wakeSentence(code: WakeCode, reason: PendingReason): string {
     case "stalled": return `${plural("stalled objective")}${tail}`;
     case "empty": return "the board has no open objective you operate";
     case "restart": return "Console restarted";
+    case "errands": return `Console restarted with ${plural("unfinished errand")} of yours`;
     case "resume-failed": return `${plural("objective")} could not continue on its own${tail}`;
     case "started": return "autonomous operation started";
     case "retry": return "retry requested by the person";
@@ -310,6 +311,8 @@ interface Runner extends ResidentContext {
   recentActions: string[];
   /** 실제 첫 턴까지 붙든다 — 보드 사유가 사라져 방금 연 세션이 쉬어도 요약을 잃지 않는다. */
   replacementSummary?: readonly string[];
+  /** 새 세션이 하던 일 목록을 아직 받지 않았다. 요약과 같은 턴에 한 번 싣는다. Clear 뒤 요약이 없어도 싣는다. */
+  errandsUnseen: boolean;
   /** 세션 교대에도 유지하는 모델 전용 일회성 진단 — 원장·상태에는 싣지 않는다. */
   openUIFeedback?: string;
   board: CommodoreBoardWatch | null;
@@ -890,6 +893,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     runner.resident.opened(session, { model: coordinates.model, effort: coordinates.effort, speed: coordinates.speed?.speed, language, accountRevision });
     runner.sessionFirstTurn = true;
     runner.replacementSummary = runner.recentActions.length ? runner.recentActions.slice(-RECENT_ACTIONS) : undefined;
+    runner.errandsUnseen = true;
     runner.contextWindow = coordinates.contextWindow;
     // 미터 표시 — 덮지 않은 창(null)은 모델 기본 지점(창 − 33k)을 보여준다. 카탈로그 모델은 첫 턴 사용량이 실제 지점으로 바로잡는다.
     runner.compactAt = compactAt ?? coordinates.contextWindow - CLAUDE_AUTO_COMPACT_RESERVE;
@@ -902,10 +906,18 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     return session;
   };
 
+  /** 저장 실패가 턴이나 중지를 막지 않는다. */
+  const holdErrands = (commodoreId: string, held: boolean) => {
+    try { deps.store.errandsHold(commodoreId, held); }
+    catch (error) { console.warn(`[objectives] commodore errand hold failed: ${error instanceof Error ? error.message : String(error)}`); }
+  };
+
   const firstTurnSummary = (runner: Runner) => {
     const summary = runner.replacementSummary;
     runner.replacementSummary = undefined;
-    return summary ? { replacementSummary: summary } : {};
+    const errands = runner.errandsUnseen ? deps.store.read(runner.commodoreId)?.errands : undefined;
+    runner.errandsUnseen = false;
+    return { ...(summary ? { replacementSummary: summary } : {}), ...(errands?.length ? { errands } : {}) };
   };
 
   /**
@@ -1656,6 +1668,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         const openUIFeedback = admiralDelegationId ? undefined : runner.openUIFeedback;
         if (!admiralDelegationId) runner.openUIFeedback = undefined;
         runner.sessionFirstTurn = false;
+        holdErrands(runner.commodoreId, false);
         runner.tfJudgedSeqs = tfJudgedSeqs;
         for (const [tfId, seqs] of tfJudgedSeqs) {
           if (seqs.length) judgingAdd(tfId, runner.commodoreId, seqs.at(-1)!, true);
@@ -1918,7 +1931,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), boardWakes: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, queryActive: false, activeQuery: null, turnDelegation: null, sessionFirstTurn: false, errandsUnseen: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), boardWakes: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     if (reason === "restart") runner.resident.rotateNext = "restarted";
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
@@ -1934,7 +1947,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     scheduleRoutines(runner);
     // 끊긴 빈 보드 알림은 Clear 뒤에도 다시 낸다 — 감시는 기동 때의 빈 보드를 들은 것으로 두므로 여기서 놓치면 다시 오지 않는다.
     if (unheard?.empty && runner.board?.empty()) wake(runner, "empty");
-    // Clear 뒤에는 기존 기록을 되살리지 않는다. 재시작 자체는 깨움 이유가 아니다.
+    // 재시작 자체는 깨움 이유가 아니다. 하던 일이 남았을 때만 깨운다 — 사람이 턴을 멈춘 뒤 새 턴이 없었으면 멈춘 채로 둔다.
+    // Clear 로는 깨우지 않는다. 목록은 저장소에 남아 다음 세션 첫 턴에 실린다.
+    const state = reason === "restart" ? deps.store.read(commodoreId) : null;
+    if (state?.errands?.length && !state.errandsHeld) wake(runner, "errands", { count: state.errands.length });
+    // Clear 뒤에는 기존 기록을 되살리지 않는다.
     if (!wakeImmediately) { if (reason === "message") requeueUndelivered(runner); return; }
     requeueUndelivered(runner);
     requeueMail(runner);
@@ -2311,6 +2328,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (!runner.turnStopRequested) {
         runner.turnStopRequested = true;
         runner.postStopMessageArrived = false;
+        holdErrands(commodoreId, true);
         runner.resident.cancel();
       }
       await runner.resident.inflight;
