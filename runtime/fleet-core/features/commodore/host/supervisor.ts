@@ -1597,7 +1597,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         ...(replied ? [`This continues an unfinished Admiral request with a Commodore's answer to what you asked for it. Finish that request and admiral_report. The request: ${JSON.stringify(replied.request)}`] : [])];
       const scope = boardWatch?.scope(new Map(pending.map(([code, reason]) => [code, [...(reason.ids?.keys() ?? [])]])), boardOwner);
       // 깨운 목표(대기 중·정체·맡김)의 보드 요약과 깨우지 않고 모은 단계 이동 — 모델이 이 턴에 읽는다.
-      const brief = boardWatch?.brief([...new Set(pending.flatMap(([, reason]) => [...(reason.ids?.keys() ?? [])]))], scope, boardOwner);
+      const brief = boardWatch?.brief([...new Set(pending.flatMap(([, reason]) => [...(reason.ids?.keys() ?? [])]))],
+        scope, boardOwner, batch.get("consultation")?.ids);
       const board = brief?.text;
       const turnId = `t_${randomUUID()}`;
       const hasHumanMessages = messages.length > 0;
