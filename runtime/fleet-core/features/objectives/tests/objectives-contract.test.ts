@@ -583,7 +583,17 @@ describe("Objectives contract", () => {
     expect(store.find(id)!.missions.map((mission) => mission.id)).toEqual(keptMissions);
     expect(store.find(id)!.criteria.map((criterion) => criterion.met ?? null)).toEqual(keptMet);
     expect(store.find(id)!.criteriaProposals).toEqual([expect.objectContaining({ kind: "add", text: "added without a lineup" })]);
-    expect((await call("plan", { missions: [{ title: "first extension", text: "first extension" }], criteria: [{ recheck: original.criteria[1]!.id, reason: "scope changed" }, { text: "new criterion" }] })).isError).toBe(false);
+    const plan = await call("plan", { missions: [{ title: "first extension", text: "first extension", prerequisites: [{ missionId: human.id }] }], criteria: [{ recheck: original.criteria[1]!.id, reason: "scope changed" }, { text: "new criterion" }] });
+    expect(plan.isError).toBe(false);
+    expect(plan.structuredContent.missions).toMatchObject([{ n: 1, prerequisites: [] }, { n: 2, missionId: human.id, prerequisites: [1] }, { n: 3, prerequisites: [2] }]);
+    const board = (await call("read", {})).structuredContent.objective;
+    expect(board).toMatchObject({
+      extensionRound: 1, pendingApproval: 2,
+      graph: { missions: [{ done: true }, { missionId: human.id, prerequisites: [1] }, { title: "first extension", prerequisites: [2] }] },
+      criteria: [{ n: 1, met: true }, { n: 2, id: original.criteria[1]!.id, met: true }],
+      missionDetailsByN: { 2: { text: "human addition" } },
+      criterionDetailsByN: { 2: { text: "recheck", evidence: "original evidence" } },
+    });
     expect(store.find(id)!.missions.some((mission) => mission.id === human.id && !mission.unplaced)).toBe(true);
     expect(store.find(id)!.criteria.map((criterion) => criterion.met)).toEqual(["original evidence", "original evidence"]);
     expect(store.find(id)!.extensions[0]!.previousHandoff).toEqual(completed.handoff && { by: "commander", at: completed.handoff.at, retrospective });
@@ -666,6 +676,10 @@ describe("Objectives contract", () => {
     const input = { n: 1, summary: ["shipped"], files, retrospective };
     const marks = [{ n: 1, evidence: "built" }, { n: 2, evidence: "passed" }];
     const before = h.savedObjective(id);
+    fs.writeFileSync(path.join(String(sharedDir), "unsupported.csv"), "a,b");
+    const rejected = await call("complete_mission", { ...input, marks, files: [files[0], "unsupported.csv"] }, id);
+    expect(rejected.structuredContent).toMatchObject({ error: "evidence_type", fileNumber: 2, hint: expect.stringContaining(".txt") });
+    expect(h.savedObjective(id)).toEqual(before);
     expect((await call("complete_mission", { ...input, marks, files: [files[0], { path: "build.log", note: "two\nlines" }] }, id)).structuredContent.error).toBe("invalid_arguments");
     expect((await call("complete_mission", { ...input, marks: marks.slice(0, 1) }, id)).structuredContent.error).toBe("not_awaiting_handoff");
     expect(h.savedObjective(id)).toEqual(before);
