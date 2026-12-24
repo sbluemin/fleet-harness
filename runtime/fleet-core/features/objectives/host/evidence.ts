@@ -7,6 +7,7 @@ import { attachmentName, imageInfo } from "./attachments.js";
 import { RESULT_LIMITS, type EvidenceMetadata } from "@fleet-console/protocol/features/objectives/shared/results";
 
 export const EVIDENCE_EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "text/plain": "txt" } as const;
+export const TEXT_EVIDENCE_EXTENSIONS = [".md", ".txt", ".log", ".json"];
 export class EvidenceError extends Error {
   constructor(readonly code: string, readonly reason?: string) { super(code); }
 }
@@ -21,7 +22,7 @@ const equalFile = (a: fs.BigIntStats, b: fs.BigIntStats) => a.dev === b.dev && a
 function metadata(data: Buffer, filePath: string): Omit<EvidenceBytes, "data"> {
   const image = imageInfo(data);
   if (image) return { name: attachmentName(path.basename(filePath), image.type), mediaType: image.type, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex"), ...(image.width ? { width: image.width } : {}), ...(image.height ? { height: image.height } : {}) };
-  if (![".md", ".txt", ".log", ".json"].includes(path.extname(filePath).toLowerCase())) throw new EvidenceError("evidence_type");
+  if (!TEXT_EVIDENCE_EXTENSIONS.includes(path.extname(filePath).toLowerCase())) throw new EvidenceError("evidence_type");
   if (data.length > RESULT_LIMITS.textBytes) throw new EvidenceError("evidence_too_large");
   let text: string;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(data); }

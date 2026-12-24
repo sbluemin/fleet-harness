@@ -9,8 +9,8 @@ import { z } from "zod";
 import type { LaunchService } from "./launch.js";
 import type { PrStatusService } from "./pr-status.js";
 import { RESULT_LIMITS } from "@fleet-console/protocol/features/objectives/shared/results";
-import { completionResultsSchema, resultPatchSchema } from "./schemas/results.js";
-import { EvidenceError, readSharedEvidence } from "./evidence.js";
+import { completionFileSchema, missionResults, missionResultsSchema, resultPatchSchema } from "./schemas/results.js";
+import { EvidenceError, readSharedEvidence, TEXT_EVIDENCE_EXTENSIONS } from "./evidence.js";
 import { inspectShared, isUnsafeSharedPath, listSharedFolder } from "./shared-folder.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { linkedRetrospective, searchInputShape, searchObjectives } from "./search.js";
@@ -182,6 +182,28 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     if (!byRole[0]) throw new ObjectiveStoreError("unknown_member");
     return byRole[0].id;
   };
+  // 확장 지휘관에게만 짧은 편성과 승인 상태를 먼저 보인다. 긴 본문과 근거는 같은 번호로 한 번만 싣는다.
+  const extensionView = (view: ReturnType<typeof boardView>) => {
+    const { graph, criteria, criteriaProposals, ...rest } = view;
+    const missionDetailsByN: Record<number, unknown> = {};
+    const missions = graph.missions.map(({ n, missionId, title, done, prerequisites, ...detail }) => {
+      missionDetailsByN[n] = detail;
+      return { n, missionId, ...(title ? { title } : {}), done, prerequisites };
+    });
+    const criterionDetailsByN: Record<number, unknown> = {};
+    const status = criteria?.map(({ n, id, met, ...detail }) => {
+      criterionDetailsByN[n] = { ...detail, ...(met ? { evidence: met } : {}) };
+      return { n, id, met: !!met };
+    });
+    return {
+      extensionRound: view.extensions?.at(-1)?.n,
+      pendingApproval: criteriaProposals?.length ?? 0,
+      graph: { ...graph, missions },
+      ...(status ? { criteria: status } : {}),
+      ...(criteriaProposals ? { criteriaProposals } : {}),
+      ...rest, missionDetailsByN, ...(status ? { criterionDetailsByN } : {}),
+    };
+  };
   /**
    * 지휘관이 제 목표를 읽었다 — 그 뒤의 계획·충족 판단은 사람의 변경을 다시 막지 않는다.
    * 지휘관의 첫 조회·변경분에만 `objective.commanderContext` 를 덧붙이고, 스티어링 공지(`notices`)는 지휘관에게만 노출한다(구성원·빈 값에는 생략).
@@ -199,7 +221,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       text: notice.text,
     }));
     return {
-      ...view,
+      ...(read.extensionActive ? extensionView(view) : view),
       ...(notices.length ? { notices } : {}),
       ...(context ? { commanderContext: context } : {}),
     };
@@ -350,9 +372,13 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const repeated = missions === undefined ? [] : objective.missions.filter((mission) => (mission.done || mission.unplaced || (mission.by !== undefined && mission.by !== "commander") || mission.records.length > 0 || (mission.memberBy !== undefined && mission.memberBy !== "commander")) && missions.some((planned) => same(planned.text) === same(mission.text)));
         if (repeated.length > 0) return refuse("mission_kept", { kept: repeated.map((mission) => ({ missionId: mission.id, ...(mission.title ? { title: mission.title } : {}), text: mission.text, ...(mission.unplaced ? { unplaced: true } : {}) })), hint: "These missions already stay on the board and are referenced by missionId." });
         const planned = launch.planApplied(objective.id, { ...(missions !== undefined ? { missions } : {}), ...(args.criteria !== undefined ? { criteria: args.criteria } : {}) });
-        renumber(planned);
         const stored = store.find(objective.id) ?? planned;
-        return text({ ok: true, missions: stored.missions.map((mission, index) => ({ n: index + 1, missionId: mission.id, ...(mission.title ? { title: storedText(mission.title) } : {}), text: storedText(mission.text) })),
+        renumber(stored);
+        const ids = numbering(stored);
+        return text({ ok: true, missions: stored.missions.map((mission, index) => ({
+          n: index + 1, missionId: mission.id, prerequisites: mission.prerequisites.map(id => ids.indexOf(id) + 1).filter(n => n > 0),
+          ...(mission.title ? { title: storedText(mission.title) } : {}), text: storedText(mission.text),
+        })),
           ...(args.criteria !== undefined ? { stored: {
             criteria: stored.criteriaProposals.map(({ id, kind, target, text: proposed, reason }) => ({ id, kind, ...(target ? { target } : {}), ...(proposed !== undefined ? { text: storedText(proposed) } : {}), ...(reason ? { reason: storedText(reason) } : {}) })),
           } } : {}) });
@@ -407,8 +433,8 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     commanderTool("complete_mission", `Complete by missionId or latest n. Repeating appends a record. Batch files (sharedDir paths to seal and attach), marks and final retrospective (hands off for review under hand_off rules) in one write. Limit ${RESULT_LIMITS.count} results, ${RESULT_LIMITS.evidenceCount} files, ${RESULT_LIMITS.totalEvidenceBytes / 1024 / 1024} MiB per objective.`,
       z.object({ ...missionRef,
         summary: z.array(z.string().max(2000)).min(1).max(20).describe(`The stored record: 1–${MAX_RECORD_LINES} lines, conclusion first, each at most ${MAX_RECORD_LINE} characters.`),
-        results: completionResultsSchema.optional().describe("GitHub PRs (observed), sealed evidenceIds or claude.ai Artifact links (not fetched)."),
-        files: z.array(z.string().min(1).max(RESULT_LIMITS.sourcePath)).max(RESULT_LIMITS.evidenceCount).optional(),
+        results: missionResultsSchema.optional().describe("GitHub PRs (observed), sealed evidenceIds or claude.ai Artifact links (not fetched)."),
+        files: z.array(completionFileSchema).max(RESULT_LIMITS.evidenceCount).optional(),
         marks: z.array(z.object({ n: z.number().int().positive(), evidence: z.string().trim().min(1).max(MAX_RECORD_LINE) }).strict()).max(MAX_CRITERIA).optional(),
         retrospective: retrospectiveSchema.optional(),
       }).strict(),
@@ -417,6 +443,8 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const target = missionOf(objective, args);
         const lines = recordLines(args.summary);
         if (!lines) return refuse("summary_format", { hint: `A record is 1–${MAX_RECORD_LINES} lines, each at most ${MAX_RECORD_LINE} characters.` });
+        const results = missionResults(args.results ?? []);
+        if (!results) return refuse("invalid_arguments");
         const marks = args.marks?.map(({ n, evidence }) => {
           const criterion = objective.criteria[n - 1];
           if (!criterion) throw new ObjectiveStoreError("unknown_criterion");
@@ -428,17 +456,23 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
           if (objective.executionMode === "swarm") return refuse("swarm_no_evidence");
           const root = store.sharedDir(objective.commodoreId, objective.id);
           let bytes = 0;
-          for (const source of args.files) {
-            const file = await readSharedEvidence(path.isAbsolute(source) ? source : path.join(root, source), root, context.signal);
+          for (const entry of args.files) {
+            const { path: source, ...metadata } = typeof entry === "string" ? { path: entry } : entry;
+            let file;
+            try { file = await readSharedEvidence(path.isAbsolute(source) ? source : path.join(root, source), root, context.signal); }
+            catch (error) {
+              if (!(error instanceof EvidenceError) || error.code !== "evidence_type") throw error;
+              return refuse(error.code, { fileNumber: files.length + 1, hint: `Nothing saved. Use UTF-8 text (${TEXT_EVIDENCE_EXTENSIONS.join(", ")}) or valid images (.png, .jpg, .jpeg, .webp, .gif).` });
+            }
             bytes += file.bytes;
             if (bytes > RESULT_LIMITS.totalEvidenceBytes) return refuse("evidence_capacity");
-            files.push(file);
+            files.push({ file, metadata });
           }
           const current = participated(caller);
           if (!current || current.id !== objective.id || roleIn(current, caller)?.role !== "commander") return refuse("not_commander");
           if (current.planning || current.executionMode === "swarm" || current.boardUpdatedAt !== objective.boardUpdatedAt) return refuse("board_changed", { hint: BOARD_CHANGED });
         }
-        const done = store.missionDone(objective.id, target.id, lines, args.results, { files, marks, retrospective: args.retrospective });
+        const done = store.missionDone(objective.id, target.id, lines, results, { files, marks, retrospective: args.retrospective });
         const resultIds = done.results.slice(objective.results.length).map((result) => result.id);
         if (resultIds.length) prStatus?.refresh(objective.id);
         // 마지막 임무를 마쳤다 — 인계 대기로 넘어갔으면 인계를, 아니면 달성 기준을 스스로 다시 따지게 한다. 이미 넘긴 목표에는 붙이지 않는다.
