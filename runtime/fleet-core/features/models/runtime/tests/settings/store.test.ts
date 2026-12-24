@@ -323,27 +323,27 @@ describe("models settings store", () => {
 
   it("limits only automatic commanders to enabled recommended efforts and falls back when none qualify", async () => {
     const astra = "codex--gpt-6.3-astra";
-    const sol = "codex--gpt-6.2-sol";
+    const luna = "codex--gpt-6-luna";
     const items = [{ key: "task", prompt: "A small edit" }];
-    const exposure = resolveModelPoolSelection({ version: 1, models: [{ id: sol }, { id: astra }] });
+    const exposure = resolveModelPoolSelection({ version: 1, models: [{ id: luna }, { id: astra }] });
     const requests: Parameters<ModelRoutingBatchOptions["choose"]>[0][] = [];
     const choose: ModelRoutingBatchOptions["choose"] = async (input) => {
       requests.push(input);
       return { t0: { seat: "c0", difficulty: "low" } };
     };
-    const commander = { model: astra, effort: "high" };
+    const commander = { model: astra, effort: "medium" };
     const [lead] = await decideModelRoutingBatch(items, exposure, { target: "commander", choose });
     expect(lead).toMatchObject({ ...commander, via: "route" });
     expect(requests[0]?.criteria).toEqual({ c0: astra });
     expect(requests[0]?.state.model_pool).toMatchObject({
-      models: [{ modelId: astra, efforts: ["high", "xhigh"], scores: [58, 59] }],
+      models: [{ modelId: astra, efforts: ["medium", "high", "xhigh"], scores: [54, 58, 59] }],
     });
 
     await decideModelRoutingBatch(items, exposure, { target: "member", commanderAssignment: commander, choose });
     expect(requests[1]?.state).toMatchObject({ commanderAssignment: commander, model_pool: buildModelLoadout(exposure) });
 
     // MAX만 추천 점수에 도달하는 설정에서는 일반 후보를 그대로 보낸다.
-    const limited = { ...exposure, effortExposure: { [astra]: ["low", "medium", "max"] as const } };
+    const limited = { ...exposure, effortExposure: { [astra]: ["low", "max"] as const } };
     await decideModelRoutingBatch(items, limited, { target: "commander", choose });
     expect(requests[2]?.state.model_pool).toEqual(buildModelLoadout(limited));
   });
