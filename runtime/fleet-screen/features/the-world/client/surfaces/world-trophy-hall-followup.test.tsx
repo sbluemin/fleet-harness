@@ -236,7 +236,6 @@ function makeQuestBoardData(): WorldQuestBoardData {
           evidences: [],
           artifacts: [],
           openFollowups: [],
-          retrospective: null,
         },
       ],
       prs: [],

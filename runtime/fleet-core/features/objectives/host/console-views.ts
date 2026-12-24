@@ -65,7 +65,7 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
   const historyView = (objective: Objective): Row => {
     const history = views.historyView(objective);
     return { ...rowView(objective), completed: objective.done, boardUpdatedAt: objective.boardUpdatedAt,
-      handoffCount: history.handoffs.length, handoffs: history.handoffs.slice(-1).map((handoff) => ({ by: handoff.by, at: handoff.at, hasRetrospective: "retrospective" in handoff && !!handoff.retrospective })),
+      handoffCount: history.handoffs.length, handoffs: history.handoffs.slice(-1).map((handoff) => ({ by: handoff.by, at: handoff.at })),
       decisionCount: objective.decisions.length, extensionCount: objective.extensions.length, actionCounts: objective.actionCounts,
       reopenCount: history.reopenCount, rework: history.rework };
   };

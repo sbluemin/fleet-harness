@@ -795,17 +795,10 @@ struct ObjectiveDecisionPacketView: View {
         }
       }
 
-      // 3. Retrospective & Decisions section (when present)
-      if objective.handoff != nil || !objective.decisions.isEmpty {
-        packetSection(title: strings.triageRetroSection) {
-          VStack(alignment: .leading, spacing: 10) {
-            if let retro = objective.handoff?.retrospective, !retro.isEmpty {
-              retrospectiveSummaryBlock(retro)
-            }
-            if !objective.decisions.isEmpty {
-              decisionsSummaryBlock(objective.decisions)
-            }
-          }
+      // 3. Decisions section (when present)
+      if !objective.decisions.isEmpty {
+        packetSection(title: strings.triageDecisionsSection) {
+          decisionsSummaryBlock(objective.decisions)
         }
       }
 
@@ -964,24 +957,6 @@ struct ObjectiveDecisionPacketView: View {
           .foregroundStyle(FleetPalette.aurora)
         }
         .buttonStyle(.plain)
-      }
-    }
-  }
-
-  private func retrospectiveSummaryBlock(_ retro: ObjectiveRetrospective) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text(strings.retrospectiveTitle)
-        .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(FleetPalette.text)
-      ForEach(Array(retro.wentWell.prefix(2).enumerated()), id: \.offset) { _, pair in
-        Text("+ \(pair.point)")
-          .fleetFont(.footnote)
-          .foregroundStyle(FleetPalette.positive)
-      }
-      ForEach(Array(retro.fellShort.prefix(2).enumerated()), id: \.offset) { _, pair in
-        Text("− \(pair.point)")
-          .fleetFont(.footnote)
-          .foregroundStyle(FleetPalette.coral)
       }
     }
   }

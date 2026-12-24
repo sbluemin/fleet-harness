@@ -117,7 +117,7 @@ struct ObjectiveStrings: Sendable {
   }
   var triageReasonSection: String { isKorean ? "대기 사유" : "Why it's waiting" }
   var triageContextSection: String { isKorean ? "임무 · 기준 · 결과물" : "Missions · Criteria · Results" }
-  var triageRetroSection: String { isKorean ? "회고 · 결정 기록" : "Retrospective · Decisions" }
+  var triageDecisionsSection: String { isKorean ? "결정 기록" : "Decisions" }
   var triageActionSection: String { isKorean ? "바로 결정" : "Decision" }
   var triageOverdueKind: String { isKorean ? "기한 지남" : "Overdue" }
   var triageAttentionKind: String { isKorean ? "확인 필요" : "Needs attention" }
@@ -278,9 +278,6 @@ struct ObjectiveStrings: Sendable {
   var sharedFolderTitle: String { isKorean ? "공유 폴더" : "Shared folder" }
   var stoppedStatusLabel: String { isKorean ? "중지됨" : "Stopped" }
   var noneLabel: String { isKorean ? "없음" : "None" }
-  var retrospectiveTitle: String { isKorean ? "인계 회고" : "Retrospective" }
-  var wentWellTitle: String { isKorean ? "잘한 점" : "Went well" }
-  var fellShortTitle: String { isKorean ? "아쉬운 점" : "Fell short" }
   var commanderRole: String { isKorean ? "지휘관" : "Commander" }
   var commanderBrief: String {
     isKorean ? "임무를 조율하고 결과를 종합합니다." : "Coordinates missions and synthesizes results."
@@ -551,7 +548,7 @@ struct ObjectiveStrings: Sendable {
     isKorean ? "후보는 생성 전에 수정하지 않고 선택하거나 폐기합니다." : "Select or discard candidates as-is before creation."
   }
   var followupOpenCreatedObjective: String { isKorean ? "목표 열기" : "Open objective" }
-  var followupSectionTitle: String { isKorean ? "회고 · 후속 후보" : "Retrospective & follow-ups" }
+  var followupSectionTitle: String { isKorean ? "후속 후보" : "Follow-ups" }
   var evidenceSectionTitle: String { isKorean ? "증거 · 공유 폴더" : "Evidence & shared folder" }
   var completeSheetSubtitle: String {
     isKorean
@@ -670,7 +667,7 @@ struct ObjectiveStrings: Sendable {
   }
   var handOffConfirmTitle: String { isKorean ? "검토 대기로 넘길까요?" : "Hand off to review?" }
   var handOffConfirmMessage: String {
-    isKorean ? "회고 없이 검토 대기 상태로 넘깁니다." : "Moves the objective to review without a retrospective."
+    isKorean ? "검토 대기 상태로 넘깁니다." : "Moves the objective to review."
   }
   var archiveConfirmTitle: String { isKorean ? "목표를 보관할까요?" : "Archive this objective?" }
   var archiveConfirmMessage: String {
@@ -865,14 +862,10 @@ struct ObjectiveStrings: Sendable {
     return isKorean ? "파일을 불러오지 못했어요." : "Couldn't load file."
   }
 
-  // MARK: - Stage 4: Board Density, Create Launch Mode, Due Date, Attachments, File Nav, Retro Refs
+  // MARK: - Stage 4: Board Density, Create Launch Mode, Due Date, Attachments, File Nav
 
   func latestCompletedMissionLine(_ title: String) -> String {
     isKorean ? "최근 완료 · \(title)" : "Last completed · \(title)"
-  }
-
-  func retroRefsCountBadge(_ count: Int) -> String {
-    isKorean ? "지난 아쉬움 \(count)" : "\(count) past lessons"
   }
 
   var rowHasBriefLabel: String {
@@ -997,63 +990,7 @@ struct ObjectiveStrings: Sendable {
     }
   }
 
-  var retroRefsSectionTitle: String {
-    isKorean ? "반영된 지난 아쉬움" : "Applied past lessons"
-  }
-
-  var retroRefsLoading: String {
-    isKorean ? "출처 목표를 불러오는 중…" : "Loading source objective…"
-  }
-
-  var retroRefsSourceMissing: String {
-    isKorean ? "출처 목표를 찾을 수 없어요." : "Source objective could not be found."
-  }
-
-  func retroRefsPartialMissing(_ count: Int) -> String {
-    isKorean ? "원문 \(count)건을 찾지 못했어요." : "\(count) referenced item(s) could not be found."
-  }
-
-  var retroRefsArchivedBadge: String {
+  var archivedBadge: String {
     isKorean ? "보관됨" : "Archived"
-  }
-
-  var retroRefsEmptySource: String {
-    isKorean ? "일치하는 아쉬움 기록이 없어요." : "No matching retrospective items found."
-  }
-
-  func handoffNoRetrospectiveNotice(by actor: ObjectiveActor?) -> String {
-    guard let actor else {
-      return isKorean ? "지휘관이 회고를 남기지 않았어요." : "Commander handed off without a retrospective."
-    }
-    switch actor {
-    case .commander:
-      return isKorean ? "지휘관이 회고를 남기지 않았어요." : "Commander handed off without a retrospective."
-    case .human:
-      return isKorean ? "사람이 회고 없이 인계했어요." : "Handed off by a person without a retrospective."
-    case .commodore:
-      return isKorean ? "사령관이 회고 없이 인계했어요." : "Handed off by the commodore without a retrospective."
-    case .objectiveRecord(_, let title):
-      if let title, !title.isEmpty {
-        return isKorean ? "「\(title)」에서 회고 없이 인계했어요." : "Handed off from \"\(title)\" without a retrospective."
-      }
-      return isKorean ? "회고 없이 인계했어요." : "Handed off without a retrospective."
-    }
-  }
-
-  func handoffActorSubtitle(by actor: ObjectiveActor?) -> String? {
-    guard let actor else { return nil }
-    switch actor {
-    case .commander:
-      return nil
-    case .human:
-      return isKorean ? "인계자 · 사람" : "Handed off by person"
-    case .commodore:
-      return isKorean ? "인계자 · 사령관" : "Handed off by commodore"
-    case .objectiveRecord(_, let title):
-      if let title, !title.isEmpty {
-        return isKorean ? "인계자 · \(title)" : "Handed off by \(title)"
-      }
-      return nil
-    }
   }
 }

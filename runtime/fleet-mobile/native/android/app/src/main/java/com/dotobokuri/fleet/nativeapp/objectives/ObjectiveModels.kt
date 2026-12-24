@@ -44,7 +44,6 @@ data class CreationProgress(val id: String, val title: String, val note: String?
 data class DueDateChange(val date: String?)
 
 data class ObjectiveAttachment(val id: String, val number: Int, val name: String, val type: String)
-data class RetrospectiveRef(val sourceObjectiveId: String, val handoffAt: Long, val index: Int)
 
 class ObjectiveActionException(
   val serverCode: String? = null,
@@ -206,16 +205,9 @@ sealed interface ObjectiveResultItem {
   ) : ObjectiveResultItem
 }
 
-data class ObjectiveRetroPair(
-  val point: String,
-  val aside: String,
-)
-
 data class ObjectiveHandoffItem(
   val byCommander: Boolean,
   val at: Long,
-  val wentWell: List<ObjectiveRetroPair>,
-  val fellShort: List<ObjectiveRetroPair>,
   val by: ObjectiveActor = ObjectiveActor(if (byCommander) "commander" else "human"),
 )
 
@@ -311,7 +303,6 @@ data class ObjectiveItem(
   val followupBatchItems: List<ObjectiveFollowupBatchItem> = emptyList(),
   val followupOrigin: ObjectiveFollowupOrigin? = null,
   val attachments: List<ObjectiveAttachment> = emptyList(),
-  val retrospectiveRefs: List<RetrospectiveRef> = emptyList(),
   /** `solo` objectives have no members. Null on objectives created before the mode was stored. */
   val executionMode: String? = null,
 ) {
@@ -336,7 +327,6 @@ data class ObjectiveItem(
     showReopen = isDone,
   )
   val hasBrief: Boolean get() = note.isNotBlank() || attachments.isNotEmpty() || followupOrigin != null
-  val showRetroCount: Boolean get() = !commenced && !isDone && retrospectiveRefs.isNotEmpty()
   val latestCompletedMission: String? get() = missions.asSequence().filter { it.done }
     .mapNotNull { mission -> mission.records.maxOfOrNull { it.at }?.let { it to mission.displayTitle } }
     .maxByOrNull { it.first }?.second
@@ -686,7 +676,6 @@ object ObjectivesResponseParser {
       followups = followups,
       followupBatchItems = followupBatchItems,
       attachments = parseAttachments(obj.optJSONArray("attachments")),
-      retrospectiveRefs = parseRetroRefs(obj.optJSONArray("retrospectiveRefs")),
       followupOrigin = obj.optJSONObject("origin")?.let { origin ->
         origin.optStringNonBlank("objectiveId")?.let { source ->
           ObjectiveFollowupOrigin(source, origin.optStringNonBlank("title"), origin.optStringNonBlank("userImpact"))
@@ -704,17 +693,6 @@ object ObjectivesResponseParser {
       val type = item.optStringNonBlank("type") ?: continue
       if (type !in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) continue
       add(ObjectiveAttachment(id, item.optInt("n", index + 1), item.optStringNonBlank("name") ?: id, type))
-    }
-  }
-
-  private fun parseRetroRefs(array: JSONArray?): List<RetrospectiveRef> = buildList {
-    if (array == null) return@buildList
-    for (index in 0 until array.length()) {
-      val ref = array.optJSONObject(index) ?: continue
-      val id = ref.optStringNonBlank("sourceObjectiveId") ?: continue
-      val at = ref.optNullableLong("handoffAt") ?: continue
-      val pair = ref.optInt("index", -1)
-      if (pair >= 0) add(RetrospectiveRef(id, at, pair))
     }
   }
 
@@ -1004,28 +982,11 @@ object ObjectivesResponseParser {
     if (obj == null) return null
     val at = obj.optLong("at", 0L)
     val byCommander = obj.opt("by") == "commander"
-    val retro = obj.optJSONObject("retrospective")
-    val wentWell = parseRetroPairs(retro?.optJSONArray("wentWell"), asideKey = "because")
-    val fellShort = parseRetroPairs(retro?.optJSONArray("fellShort"), asideKey = "ifOnly")
     return ObjectiveHandoffItem(
       byCommander = byCommander,
       by = obj.actor("by"),
       at = at,
-      wentWell = wentWell,
-      fellShort = fellShort,
     )
-  }
-
-  private fun parseRetroPairs(array: JSONArray?, asideKey: String): List<ObjectiveRetroPair> {
-    if (array == null) return emptyList()
-    val result = ArrayList<ObjectiveRetroPair>(array.length())
-    for (i in 0 until array.length()) {
-      val item = array.optJSONObject(i) ?: continue
-      val point = item.optStringNonBlank("point") ?: continue
-      val aside = item.optStringNonBlank(asideKey) ?: ""
-      result.add(ObjectiveRetroPair(point = point, aside = aside))
-    }
-    return result
   }
 
   private fun parseLivePersonHolds(

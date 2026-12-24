@@ -54,11 +54,6 @@ export function actorDid(t: T, actor: ObjectiveActor | undefined, verb: ActorVer
   return t(`objectives.actor.did.${verb}`, { who: actorSubject(t, actor) });
 }
 
-/** 회고 없이 넘긴 손 — 사람이면 지금 문구, 아니면 그 손을 적는다. */
-export function handedOffWithoutRetro(t: T, actor: ObjectiveActor): string {
-  return actorKind(actor) === "human" ? t("objectives.retro.byHuman") : t("objectives.retro.byActor", { who: actorSubject(t, actor) });
-}
-
 /** 기준을 받아들인 마지막 행위 — 추가 제안은 같은 글로, 고침 제안은 대상 id 로 기준과 잇는다. */
 export function criterionApproval(objective: Objective, criterion: { readonly id: string; readonly text: string }): ObjectiveActor | undefined {
   const actions = objective.actions ?? [];

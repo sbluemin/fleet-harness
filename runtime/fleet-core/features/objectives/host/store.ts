@@ -1,6 +1,5 @@
 import { boardFromDocument, documentFromBoard, documentFromObjective, type ObjectiveDocument } from "./storage-codec.js";
 import { createCommanderContext, type CommanderContext } from "./commander-context.js";
-import { maskBoardText } from "./memory-board.js";
 import { createStandingDecisions } from "./standing-decisions.js";
 import type { ObjectiveBoardStorage } from "./storage.js";
 import { wakeReadSchema, type WakeReadState } from "./wake-changes.js";
@@ -31,7 +30,6 @@ import {
   storedDecisionFieldsSchema,
   storedExtensionsSchema,
   storedPersonHoldSchema,
-  storedRetrospectiveRefs,
   storedSteerNoticesSchema,
   storedSwarmReportSchema,
 } from "./schemas/types.js";
@@ -89,7 +87,6 @@ import {
   type MissionPatchInput,
   type StoredEdge,
   type StoredObjective,
-  type RetrospectiveRef,
   type PendingCommander,
   type StoredRecord,
   type StoredMission,
@@ -102,7 +99,6 @@ import {
   type StoredFollowupBatch,
   type StoredFollowupItem,
   type StoredOrigin,
-  type Retrospective,
   type Decision,
   MAX_COMMODORE_WHY,
   MAX_DECISION_ANSWER,
@@ -216,7 +212,6 @@ export interface ObjectivePatch {
 }
 
 export interface ObjectiveStore {
-  prepareRetrospectives(objective: Objective, refs: readonly RetrospectiveRef[]): { skippedRetroRefs: number[]; rollback?: () => void };
   readCommanderContext(objective: Objective, sessionLabel?: string): CommanderContext | undefined;
   standingDecisions(objectiveId: string): readonly { readonly id: string; readonly text: string }[];
   manageStanding: ReturnType<typeof createStandingDecisions>["manageStanding"];
@@ -291,8 +286,8 @@ export interface ObjectiveStore {
   extend(objectiveId: string, context: string, lifecycleIntent?: StoredObjective["lifecycleIntent"], by?: ObjectiveActor, direct?: boolean): Objective;
   lifecycleIntent(objectiveId: string): StoredObjective["lifecycleIntent"];
   acknowledgeObjectiveIntent(objectiveId: string, requestId: string): void;
-  /** 인계 대기의 목표를 검토 대기로 넘긴다 — 인계 기록을 남긴다. 지휘관은 회고와 함께, 사람은 회고 없이. */
-  handOff(objectiveId: string, input: { readonly by: "commander"; readonly retrospective: Retrospective } | { readonly by: ObjectiveReviewer }): Objective;
+  /** 인계 대기의 목표를 검토 대기로 넘긴다 — 인계 기록을 남긴다. */
+  handOff(objectiveId: string, input: { readonly by: ObjectiveActor }): Objective;
   /** Swarm 지휘관의 결과 보고를 저장해 검토 대기로 넘긴다. */
   swarmReport(objectiveId: string, input: { readonly by: "commander" | ObjectiveReviewer; readonly summary: readonly string[]; readonly files: readonly string[]; readonly recommendation?: SwarmReportRecommendation }): Objective;
   /** Swarm 목표를 기존 목표 방식(구성원 유무에 따라 members 또는 solo)으로 승격한다. */
@@ -312,7 +307,7 @@ export interface ObjectiveStore {
   missionDone(objectiveId: string, missionId: string, lines: readonly string[], results?: readonly CompletionResultInput[], finish?: {
     readonly files?: readonly { file: EvidenceBytes; metadata: Pick<CompletionResultInput, "label" | "note"> }[];
     readonly marks?: readonly { id: string; evidence: string }[];
-    readonly retrospective?: Retrospective;
+    readonly handOff?: boolean;
   }): Objective;
   /** 사람이 이 임무의 기록을 모두 읽었다. 이미 읽었으면 쓰지 않는다. */
   missionSeen(objectiveId: string, missionId: string): Objective;
@@ -578,9 +573,6 @@ function readObjective(dir: string, segment: string, commodoreId: string, suppli
       if (parsed.actions !== undefined && (!Array.isArray(parsed.actions) || parsed.actions.some((action) => !objectiveActionSchema.safeParse(action).success))) throw new ObjectiveStoreError("invalid_stored_actions");
       if (parsed.actionCounts !== undefined && (!parsed.actionCounts || typeof parsed.actionCounts !== "object" || Object.entries(parsed.actionCounts).some(([kind, count]) => !objectiveActionSchema.shape.kind.safeParse(kind).success || !Number.isSafeInteger(count) || count! < 0))) throw new ObjectiveStoreError("invalid_stored_actions");
       if (parsed.steerNotices !== undefined && !storedSteerNoticesSchema.safeParse(parsed.steerNotices).success) throw new ObjectiveStoreError("invalid_stored_steer_notices");
-      for (const refs of [parsed.retrospectiveRefs, parsed.pendingRetrospectiveRefs]) {
-        if (refs !== undefined && !storedRetrospectiveRefs.safeParse(refs).success) throw new ObjectiveStoreError("invalid_stored_retrospective_refs");
-      }
       const extensions = storedExtensionsSchema.safeParse(parsed.extensions ?? []);
       if (!extensions.success || (parsed.extensionActive !== undefined && (parsed.extensionActive !== true || !extensions.data.length || parsed.done || parsed.handoff))) throw new ObjectiveStoreError("invalid_stored_extensions");
       const results = storedResultsSchema.safeParse(parsed.results === undefined ? [] : parsed.results);
@@ -888,7 +880,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       attachments: stored.attachments ?? [],
       results: stored.results ?? [],
       ...(stored.planRequest ? { planRequest: stored.planRequest, planRequestBy: stored.planRequestBy ?? "human" } : {}),
-      ...(stored.retrospectiveRefs?.length ? { retrospectiveRefs: stored.retrospectiveRefs } : {}),
       planning: stored.planning === true,
       criteriaOpen: stored.criteriaOpen === true,
       ...(stored.edited ? { edited: stored.edited } : {}),
@@ -898,17 +889,17 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       requestSource: stored.requestSource ?? null,
       executionMode: isExecutionMode(stored.executionMode) ? stored.executionMode : "members",
       done: stored.done ? { ...stored.done, by: stored.done.by ?? "human" } : null,
-      actions: stored.actions ?? [],
+      actions: (stored.actions ?? []).map((entry) => entry.handoff ? { ...entry, handoff: { by: entry.handoff.by, at: entry.handoff.at } } : entry),
       memberHistory: stored.memberHistory ?? [],
       actionCounts: stored.actionCounts ?? {},
       boardUpdatedAt: stored.boardUpdatedAt ?? node?.ts.createdAt ?? pending!.createdAt,
       stoppedAt: stored.stoppedAt ?? null,
       awaitingHandoff: awaitingHandoff(stored),
       awaitingReview: awaitingReview(stored),
-      handoff: stored.handoff ? { by: stored.handoff.by, at: stored.handoff.at, retrospective: stored.handoff.by === "commander" ? stored.handoff.retrospective : null } : null,
+      handoff: stored.handoff ? { by: stored.handoff.by, at: stored.handoff.at } : null,
       ...(stored.swarmReport ? { swarmReport: { ...stored.swarmReport, summary: [...stored.swarmReport.summary], files: [...stored.swarmReport.files] } } : {}),
       ...(stored.promotedAt !== undefined ? { promotedAt: stored.promotedAt } : {}),
-      extensions: (stored.extensions ?? []).map((round) => ({ ...round, by: round.by ?? "human" })),
+      extensions: (stored.extensions ?? []).map((round) => ({ ...round, by: round.by ?? "human", previousHandoff: round.previousHandoff ? { by: round.previousHandoff.by, at: round.previousHandoff.at } : null })),
       extensionActive: stored.extensionActive === true,
       criteria: (stored.criteria ?? []).map((criterion) => ({ ...criterion })),
       criteriaProposals: (stored.criteriaProposals ?? []).map((proposal) => ({ ...proposal })),
@@ -1297,7 +1288,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
   const handedOff = (stored: StoredObjective, input: Parameters<ObjectiveStore["handOff"]>[1]): StoredObjective => {
     if (!awaitingHandoff(stored)) throw new ObjectiveStoreError("not_awaiting_handoff");
     const at = now();
-    const handoff: StoredHandoff = input.by === "commander" ? { by: "commander", at, retrospective: input.retrospective } : { by: input.by, at };
+    const handoff: StoredHandoff = { by: input.by, at };
     return { ...action(stored, input.by, "hand-off", { handoff }), extensionActive: undefined, handoff };
   };
 
@@ -1395,53 +1386,11 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
   };
   const commanderContext = createCommanderContext();
   const generation = (id: string) => options.observe?.(id)?.generation ?? "";
-  // 소유자의 캐시 안에서만 원문을 찾는다. 보관은 허용하되 삭제·재개·재인계한 원문은 쓰지 않는다.
-  const lessons = (target: Objective, refs: readonly RetrospectiveRef[], skipped?: number[]) => {
-    const owner = load(target.commodoreId);
-    const seen = new Set<string>();
-    return refs.flatMap((ref, position) => {
-      const source = owner.get(ref.sourceObjectiveId);
-      const handoff = source?.handoff;
-      const item = handoff?.by === "commander" && handoff.at === ref.handoffAt ? handoff.retrospective?.fellShort?.[ref.index] : undefined;
-      const text = typeof item?.ifOnly === "string" ? maskBoardText(item.ifOnly) : "";
-      const key = JSON.stringify([ref.sourceObjectiveId, ref.index]);
-      if (!source?.done || source.removed || source.id === target.id || !text || seen.has(key) || (!source.pending && !objectiveNode(target.commodoreId, source.id))) {
-        skipped?.push(position);
-        return [];
-      }
-      seen.add(key);
-      return [{ ref, text }];
-    });
-  };
 
   const store: ObjectiveStore = {
-    prepareRetrospectives(objective, refs) {
-      const { id } = objective;
-      const { stored } = locate(id);
-      if (stored.retrospectiveRefs || commanderContext.hasRead(id, generation(id))) {
-        return { skippedRetroRefs: refs.map((_, position) => position) };
-      }
-      const skippedRetroRefs: number[] = [];
-      const selected = lessons(objective, refs, skippedRetroRefs).map(entry => entry.ref);
-      const previous = stored.pendingRetrospectiveRefs;
-      const pending = selected.length ? selected : undefined;
-      if (isDeepStrictEqual(previous, pending)) return { skippedRetroRefs };
-      update(id, current => ({ ...current, pendingRetrospectiveRefs: pending }), false);
-      // 전송 도중 조회가 끝났으면 실패가 그 확정을 되돌리지 않는다.
-      return { skippedRetroRefs, rollback: () => update(id, current =>
-        !current.retrospectiveRefs && current.pendingRetrospectiveRefs === pending
-          ? { ...current, pendingRetrospectiveRefs: previous } : current, false) };
-    },
     readCommanderContext(objective, sessionLabel) {
       const { id } = objective;
-      const { stored } = locate(id);
-      const refs = stored.retrospectiveRefs ?? stored.pendingRetrospectiveRefs;
-      return commanderContext.read(id, generation(id), sessionLabel ?? "", store.standingDecisions(id),
-        () => refs?.length ? lessons(objective, refs) : [],
-        delivered => {
-          if (stored.retrospectiveRefs || !stored.pendingRetrospectiveRefs) return;
-          update(id, current => ({ ...current, pendingRetrospectiveRefs: undefined, retrospectiveRefs: delivered }), false);
-        });
+      return commanderContext.read(id, generation(id), sessionLabel ?? "", store.standingDecisions(id));
     },
     wakeReads(objective) {
       try {
@@ -1883,7 +1832,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
 
     missionDone: (objectiveId, missionId, lines, rawResults = [], finish) => sealBatch(objectiveId, objectiveId, finish?.files?.map(({ file }) => file) ?? [], (sealed) => update(objectiveId, (current) => {
       const stored = sealed.length ? { ...current, evidence: [...(current.evidence ?? []), ...sealed] } : current;
-      if (finish?.marks?.length || finish?.retrospective) {
+      if (finish?.marks?.length) {
         if (stored.criteriaProposals?.length) throw new ObjectiveStoreError("criteria_pending");
         if (stored.edited) throw new ObjectiveStoreError("board_changed");
       }
@@ -1908,7 +1857,10 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const seen = Math.max(0, Math.min(mission.seen ?? 0, records.length) - (records.length + 1 - kept.length));
       let next = replaceMission({ ...stored, results }, at, { ...mission, done: true, records: kept, seen });
       for (const mark of finish?.marks ?? []) next = marked(next, mark.id, mark.evidence);
-      return finish?.retrospective ? handedOff(next, { by: "commander", retrospective: finish.retrospective }) : next;
+      // 기준이나 임무가 남았거나 보드·제안 대기가 있을 때 handOff: true가 와도 임무 기록은 저장하고 인계만 건너뛴다.
+      return finish?.handOff && !next.criteriaProposals?.length && !next.edited && awaitingHandoff(next)
+        ? handedOff(next, { by: "commander" })
+        : next;
     })),
 
     missionSeen: (objectiveId, missionId) => update(objectiveId, (stored) => {

@@ -3600,7 +3600,6 @@ function compileTrophyObjectives(
       for (const m of obj.missions) {
         if (m.done) progressDone += 1;
       }
-      const rawRetro = obj.handoff?.retrospective ?? null;
       trophyObjectives.push({
         objectiveId: obj.id,
         executionMode: obj.executionMode,
@@ -3622,9 +3621,6 @@ function compileTrophyObjectives(
         evidences,
         artifacts,
         openFollowups: objOpenFollowups,
-        retrospective: rawRetro
-          ? { wentWell: rawRetro.wentWell, fellShort: rawRetro.fellShort }
-          : null,
       });
     }
   }
@@ -3696,10 +3692,6 @@ function buildLiveTrophySignature(objectives: readonly Objective[]): string {
     }
     if (history) {
       sig += `h:${history.batches}/${history.created}/${history.deleted}/${history.abandoned};`;
-    }
-    const retro = obj.handoff?.retrospective;
-    if (retro) {
-      sig += `r:${retro.wentWell.map((e) => `${e.point}|${e.because}`).join(",")}/${retro.fellShort.map((e) => `${e.point}|${e.ifOnly}`).join(",")};`;
     }
     sig += "\n";
   }

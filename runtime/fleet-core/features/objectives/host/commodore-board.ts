@@ -547,7 +547,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       if (next.status === "review" && commanderWorking(deps.observe, objective.id)) continue;
       runner.statuses.set(objective.id, next);
       if (runner.selfWrites.has(objective.id)) continue;
-      // 임무가 끝나 인계를 기다리는 단계는 지휘관의 몫이다(회고를 모아 인계한다) — 사령관은 검토 대기나 정체로 깨운다.
+      // 임무가 끝나 인계를 기다리는 단계는 지휘관의 몫이다(후속 정리 뒤 인계한다) — 사령관은 검토 대기나 정체로 깨운다.
       if (next.status === "missions-done") continue;
       if (previous === undefined && createdHere(objective)) continue;
       const move = `${STATUS_WORDS[previous?.status ?? "new"]} → ${STATUS_WORDS[next.status]}`;

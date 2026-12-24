@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { maskBoardText } from "./memory-board.js";
 
-import { MAX_RETRO_PAIRS, type Objective, type Retrospective } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
  * 보드 검색 — 사령관(`fleet-commodore` objective search)과 지휘관·구성원(`fleet-commander`·`fleet-member` objective_search)이 같은 입력과 같은 함수로 부른다.
@@ -9,10 +8,10 @@ import { MAX_RETRO_PAIRS, type Objective, type Retrospective } from "@fleet-cons
  * 단어는 모두(AND) 부분 문자열로 들어 있어야 하며, 목표 하나에 대표 칸 하나를 최신순·결정적으로 돌려준다. 자세한 것은 read 로 읽는다.
  */
 
-export const SEARCH_PARTS = ["title", "brief", "mission", "criteria", "decision", "remark", "handoff", "ref", "followup"] as const;
+export const SEARCH_PARTS = ["title", "brief", "mission", "criteria", "decision", "remark", "ref", "followup"] as const;
 export type SearchPart = typeof SEARCH_PARTS[number];
 /** 제목은 모든 결과에 따로 실리므로 동점이면 본문을 보여 준다. */
-const PART_PRIORITY: readonly SearchPart[] = ["decision", "handoff", "criteria", "mission", "remark", "ref", "followup", "brief", "title"];
+const PART_PRIORITY: readonly SearchPart[] = ["decision", "criteria", "mission", "remark", "ref", "followup", "brief", "title"];
 export const SEARCH_STATUSES = ["open", "done", "archived", "any"] as const;
 type SearchStatus = Exclude<typeof SEARCH_STATUSES[number], "any">;
 
@@ -84,13 +83,6 @@ function cellsOf(objective: Objective): readonly Cell[] {
   for (const round of objective.extensions) add("remark", `extension ${round.n}`, round.context, round.at);
   for (const hold of objective.personHolds) add("remark", `hand to person (${hold.target})`, hold.reason, hold.at);
   add("remark", "removal reason", objective.removed?.reason);
-  const retrospective = (where: string, handoff: { readonly at: number; readonly retrospective?: Retrospective | null } | null | undefined) => {
-    if (!handoff?.retrospective) return;
-    const { wentWell, fellShort } = handoff.retrospective;
-    add("handoff", where, [...wentWell.map((pair) => `${pair.point} — ${pair.because}`), ...fellShort.map((pair) => `${pair.point} — ${pair.ifOnly}`)].join("\n"), handoff.at);
-  };
-  retrospective("handoff", objective.handoff);
-  for (const round of objective.extensions) retrospective(`handoff before extension ${round.n}`, round.previousHandoff);
   for (const result of objective.results) {
     const ref = result.kind === "pr" ? `PR #${result.number} ${result.url}` : result.kind === "artifact" ? result.url : result.name;
     add("ref", result.kind, [ref, result.label, result.note].filter(Boolean).join(" "), result.createdAt);
@@ -184,76 +176,4 @@ export function searchObjectives(objectives: readonly Objective[], input: Search
     hits.push(hit);
   }
   return frame(hits);
-}
-
-// 브리핑의 독립된 ‘근거 목표 UUID, UUID.’ 문장만 인용이다. 자유 검색이나 임무 본문은 근거가 아니다.
-const citedGoals = /(?:^|[.!?。][ \t]+)근거 목표[ \t]+([0-9a-f-]{36}(?:[ \t]*,[ \t]*[0-9a-f-]{36})*)[ \t]*(?=[.。](?:\s|$)|$)/gim;
-const goalId = z.string().uuid();
-
-function citesGoal(target: Objective, id: string): boolean {
-  if (target.removed || target.merged.length || target.id === id || !goalId.safeParse(id).success) return false;
-  // 첨부만 바꿔도 note 편집이다. 마지막 편집자로 원문 작성자를 대체하지 않고 이력이 잘렸으면 닫는다.
-  const creator = target.addedBy;
-  if (creator && (!("kind" in creator) || creator.commodoreId !== target.commodoreId)) return false;
-  const edits = (target.actions ?? []).filter(action => action.kind === "edit");
-  if (edits.length !== (target.actionCounts?.edit ?? 0)) return false;
-  for (const { by, kinds } of edits) {
-    if (kinds && !kinds.includes("note")) continue;
-    if (by !== "human" && !(typeof by === "object" && by.kind === "commodore" && by.commodoreId === target.commodoreId)) return false;
-  }
-  for (const [, list] of target.note.matchAll(citedGoals)) {
-    const ids = list!.toLowerCase().split(/[ \t]*,[ \t]*/);
-    if (ids.includes(id) && ids.every(value => goalId.safeParse(value).success)) return true;
-  }
-  return false;
-}
-
-/** 지휘관이 지정한 근거 하나만 조회한다. 연결 여부와 원본 상태는 실패 응답으로 구별하지 않는다. */
-export function linkedRetrospective(target: Objective, query: string, find: (id: string) => Objective | null) {
-  const id = query.toLowerCase();
-  if (!citesGoal(target, id)) return null;
-  const source = find(id);
-  const handoff = source?.handoff;
-  if (!source?.done || source.removed || handoff?.by !== "commander" || !handoff.retrospective) return null;
-  const { wentWell, fellShort } = handoff.retrospective;
-  return {
-    sourceObjectiveId: id, handoffAt: new Date(handoff.at).toISOString(),
-    retrospective: {
-      wentWell: wentWell.map(({ point, because }) => ({ point: maskBoardText(point), because: maskBoardText(because) })),
-      fellShort: fellShort.map(({ point, ifOnly }) => ({ point: maskBoardText(point), ifOnly: maskBoardText(ifOnly) })),
-    },
-  };
-}
-
-/** 사령관만 쓰는 회고 후보. 인계 하나를 쪼개지 않고 원문 위치를 보존한다. */
-export function retrospectivePage(objectives: readonly Objective[], input: Pick<SearchInput, "cursor" | "limit">) {
-  const eligible = objectives.flatMap(({ id, title, done, handoff, removed }) => {
-    if (removed || !done || handoff?.by !== "commander" || !handoff.retrospective?.fellShort.length) return [];
-    return [{ id, title, completedAt: done.at, at: handoff.at, pairs: handoff.retrospective.fellShort }];
-  }).sort((a, b) => b.completedAt - a.completedAt || a.id.localeCompare(b.id));
-  const limit = Math.min(input.limit ?? 10, 10);
-  type Source = { sourceObjectiveId: string; title: string; handoffAt: string; items: { index: number; ifOnly: string }[] };
-  const hits: Source[] = [];
-  let offset = Math.min(Number(input.cursor ?? 0), eligible.length);
-  const page = (entries: Source[], end: number) => ({
-    hits: entries,
-    nextCursor: end < eligible.length ? String(end) : null,
-    ...(end < eligible.length ? { guidance: "For retroRefs use only this page. Do not search or read further. Omit retroRefs if no clear match." } : {}),
-  });
-  for (; offset < eligible.length && hits.length < limit; offset++) {
-    const source = eligible[offset]!;
-    const items = source.pairs.slice(0, MAX_RETRO_PAIRS).flatMap(({ ifOnly }, index) => {
-      const text = maskBoardText(ifOnly);
-      return text ? [{ index, ifOnly: text }] : [];
-    });
-    if (!items.length) continue;
-    const entry = { sourceObjectiveId: source.id, title: maskBoardText(source.title), handoffAt: new Date(source.at).toISOString(), items };
-    if (Buffer.byteLength(JSON.stringify(page([...hits, entry], offset + 1))) > RESPONSE_BYTES) {
-      // 크기 제한을 벗어난 옛 기록 하나가 다음 쪽을 막지 않게 한다.
-      if (!hits.length) continue;
-      break;
-    }
-    hits.push(entry);
-  }
-  return page(hits, offset);
 }

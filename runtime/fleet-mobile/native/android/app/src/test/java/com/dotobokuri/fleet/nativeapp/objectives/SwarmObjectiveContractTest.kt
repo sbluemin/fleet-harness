@@ -108,7 +108,7 @@ class SwarmObjectiveContractTest {
   }
 
   @Test
-  fun decodesExecutionModeAcrossHomeBoardReviewRetroWsArchiveAndAdmiral() = runBlocking {
+  fun decodesExecutionModeAcrossHomeBoardReviewWsArchiveAndAdmiral() = runBlocking {
     val objId = "11111111-1111-4111-8111-111111111111"
     val stateJson = """
       {
@@ -160,33 +160,6 @@ class SwarmObjectiveContractTest {
     """.trimIndent()
     val asks = parseBoardAsks(askJson, "cmd-1")
     assertEquals("swarm", asks.single().executionMode)
-
-    // RetroSource parsing
-    val retroObj = JSONObject(
-      """
-      {
-        "id": "$objId",
-        "commodoreId": "cmd-1",
-        "title": "Past swarm goal",
-        "archived": false,
-        "executionMode": "swarm",
-        "handoff": {
-          "by": "commander",
-          "at": 100,
-          "retrospective": {
-            "fellShort": [{"point": "Missed check", "ifOnly": "Run check earlier"}]
-          }
-        }
-      }
-      """.trimIndent(),
-    )
-    val retro = resolveRetroSource(
-      ObjectiveSelectionKey("cmd-1", "22222222-2222-4222-8222-222222222222"),
-      listOf(RetrospectiveRef(sourceObjectiveId = objId, handoffAt = 100L, index = 0)),
-      retroObj,
-    )
-    assertTrue(retro is RetroSource.Found)
-    assertEquals("swarm", (retro as RetroSource.Found).executionMode)
 
     // WS objectives:objective event parsing (upsert & remove)
     val wsUpsert = objectiveChange(

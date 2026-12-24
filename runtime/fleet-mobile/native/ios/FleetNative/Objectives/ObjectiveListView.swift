@@ -1692,7 +1692,7 @@ private struct ObjectiveRowView: View {
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
           }
 
-          if objective.isStopped || objective.hasDueDate || objective.shouldShowRetroRefsBadge || objective.isArchived {
+          if objective.isStopped || objective.hasDueDate || objective.isArchived {
             HStack(spacing: 6) {
               if objective.isStopped {
                 Text(strings.stoppedStatusLabel)
@@ -1716,17 +1716,8 @@ private struct ObjectiveRowView: View {
                   )
               }
 
-              if objective.shouldShowRetroRefsBadge {
-                Text(strings.retroRefsCountBadge(objective.retrospectiveRefs.count))
-                  .fleetFont(.caption2, weight: .medium)
-                  .foregroundStyle(FleetPalette.secondary)
-                  .padding(.horizontal, 7)
-                  .padding(.vertical, 2)
-                  .background(MobileHomePalette.subtleFill, in: Capsule())
-              }
-
               if objective.isArchived {
-                Text(strings.retroRefsArchivedBadge)
+                Text(strings.archivedBadge)
                   .fleetFont(.caption2, weight: .medium)
                   .foregroundStyle(FleetPalette.secondary)
                   .padding(.horizontal, 7)

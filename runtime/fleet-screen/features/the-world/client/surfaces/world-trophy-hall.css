@@ -695,7 +695,7 @@
   overflow-wrap: anywhere;
 }
 
-/* ── 완료 목표 카드 & 회고 접힘 ─────────────────────────────────── */
+/* ── 완료 목표 카드 ─────────────────────────────────────────────── */
 
 .the-world-th-pill-row {
   display: flex;
@@ -704,15 +704,7 @@
   gap: 5px;
 }
 
-.the-world-th-retro {
-  border-top: 1px solid var(--th-border-subtle);
-  padding-top: var(--space-2);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.the-world-th-retro-toggle {
+.the-world-th-detail-toggle {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
@@ -728,55 +720,9 @@
   cursor: pointer;
 }
 
-.the-world-th-retro-toggle:hover {
+.the-world-th-detail-toggle:hover {
   background: var(--th-chip);
   color: var(--th-ink-strong);
-}
-
-.the-world-th-retro-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.the-world-th-retro-col {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: var(--space-2);
-  border-radius: var(--radius-xs);
-  background: var(--th-field);
-  border: 1px solid var(--th-border-subtle);
-}
-
-.the-world-th-retro-heading {
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  color: var(--th-ink);
-}
-
-.the-world-th-retro-heading.is-well {
-  color: var(--th-working-ink);
-}
-
-.the-world-th-retro-heading.is-short {
-  color: var(--th-attention-ink);
-}
-
-.the-world-th-retro-list {
-  margin: 0;
-  padding-left: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--t-xs);
-  color: var(--th-ink-strong);
-}
-
-.the-world-th-retro-detail {
-  display: block;
-  font-size: var(--t-2xs);
-  color: var(--th-ink-muted);
 }
 
 /* ── 봉인 결과물 그리드 ─────────────────────────────────────────── */
@@ -1224,12 +1170,4 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-
-/* ── 반응형 좁은 폭 대응 ────────────────────────────────────────── */
-
-@media (max-width: 720px) {
-  .the-world-th-retro-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }

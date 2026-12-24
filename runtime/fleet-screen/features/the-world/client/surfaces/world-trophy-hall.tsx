@@ -322,8 +322,6 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
   ownerTone,
   language,
   t,
-  retroOpen,
-  onToggleRetro,
   onWarpToVillage,
   onVisitCommodore,
   onOpenDialogue,
@@ -335,16 +333,12 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
   readonly ownerTone: WorldActorSpec["tone"];
   readonly language: "en" | "ko";
   readonly t: TrophyTranslate;
-  readonly retroOpen: boolean;
-  readonly onToggleRetro: (objectiveId: string) => void;
   readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onOpenDetail: TrophyOpenDetailFn;
   readonly onClose: () => void;
 }) {
-  const retro = item.retrospective;
-  const retroCount = retro ? retro.wentWell.length + retro.fellShort.length : 0;
   const dateText = formatShortDate(item.doneAt ?? item.activityAt, language);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
@@ -495,58 +489,6 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
             <span className="the-world-th-badge is-warn">
               {t("objectiveFollowupPill", { count: item.openFollowups.length })}
             </span>
-          ) : null}
-        </div>
-      ) : null}
-
-      {retro && retroCount > 0 ? (
-        <div className="the-world-th-retro">
-          <button
-            type="button"
-            className="the-world-th-retro-toggle"
-            aria-expanded={retroOpen}
-            onClick={() => onToggleRetro(item.objectiveId)}
-          >
-            <WorldIcon name={retroOpen ? "chevronUp" : "chevronDown"} size={12} tone="brass" />
-            <span>{t("objectiveRetroToggle", { count: retroCount })}</span>
-          </button>
-          {retroOpen ? (
-            <div className="the-world-th-retro-grid">
-              {retro.wentWell.length > 0 ? (
-                <div className="the-world-th-retro-col">
-                  <span className="the-world-th-retro-heading is-well">{t("objectiveRetroWell")}</span>
-                  <ul className="the-world-th-retro-list">
-                    {retro.wentWell.map((entry, idx) => (
-                      <li key={idx}>
-                        <span>{entry.point}</span>
-                        {entry.because ? (
-                          <span className="the-world-th-retro-detail">
-                            {t("objectiveRetroBecause")}: {entry.because}
-                          </span>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-              {retro.fellShort.length > 0 ? (
-                <div className="the-world-th-retro-col">
-                  <span className="the-world-th-retro-heading is-short">{t("objectiveRetroShort")}</span>
-                  <ul className="the-world-th-retro-list">
-                    {retro.fellShort.map((entry, idx) => (
-                      <li key={idx}>
-                        <span>{entry.point}</span>
-                        {entry.ifOnly ? (
-                          <span className="the-world-th-retro-detail">
-                            {t("objectiveRetroIfOnly")}: {entry.ifOnly}
-                          </span>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-            </div>
           ) : null}
         </div>
       ) : null}
@@ -872,7 +814,7 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
         <div>
           <button
             type="button"
-            className="the-world-th-retro-toggle"
+            className="the-world-th-detail-toggle"
             aria-expanded={isExpanded}
             onClick={() => onToggleExpand(key)}
           >
@@ -1181,7 +1123,6 @@ function WorldTrophyHallInner({
   const [selectedTheaterId, setSelectedTheaterId] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const deferredSearchQuery = useDeferredValue(searchQuery);
-  const [expandedRetroIds, setExpandedRetroIds] = useState<Readonly<Record<string, boolean>>>({});
   const [expandedFollowupIds, setExpandedFollowupIds] = useState<Readonly<Record<string, boolean>>>({});
   const [followupActions, setFollowupActions] = useState<Readonly<Record<string, FollowupActionState>>>({});
   const [followupRetryErrors, setFollowupRetryErrors] = useState<Readonly<Record<string, string>>>({});
@@ -1219,13 +1160,6 @@ function WorldTrophyHallInner({
     playDistrictSelect();
     setPreviewPlain(false);
     setPreviewItem(ev);
-  }, []);
-
-  const handleToggleRetro = useCallback((objectiveId: string) => {
-    setExpandedRetroIds((prev) => ({
-      ...prev,
-      [objectiveId]: !prev[objectiveId],
-    }));
   }, []);
 
   const handleToggleFollowup = useCallback((key: string) => {
@@ -1330,12 +1264,6 @@ function WorldTrophyHallInner({
           ...item.evidences.flatMap((ev) => [ev.name, ev.label, ev.note]),
           ...item.artifacts.flatMap((art) => [art.label, art.note, art.url]),
           ...item.openFollowups.flatMap((fu) => [fu.title, fu.summary, fu.userImpact, fu.brief]),
-          ...(item.retrospective
-            ? [
-                ...item.retrospective.wentWell.flatMap((e) => [e.point, e.because]),
-                ...item.retrospective.fellShort.flatMap((e) => [e.point, e.ifOnly]),
-              ]
-            : []),
         ]),
       ),
     [allObjectives],
@@ -2065,8 +1993,6 @@ function WorldTrophyHallInner({
                   ownerTone={actor?.tone ?? item.commodoreTone}
                   language={language}
                   t={t}
-                  retroOpen={Boolean(expandedRetroIds[item.objectiveId])}
-                  onToggleRetro={handleToggleRetro}
                   onWarpToVillage={onWarpToVillage}
                   onVisitCommodore={onVisitCommodore}
                   onOpenDialogue={onOpenDialogue}

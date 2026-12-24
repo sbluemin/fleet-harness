@@ -5,8 +5,7 @@ import SwiftUI
 /// Always looks up the objective live from the current board by `(commodoreId, objectiveId)` pair.
 /// Mirrors the mobile info panel layout: flat header (single full title, flow status, affiliation,
 /// commander-inclusive crew count, distinct mission/criteria counts), thin hairline dividers,
-/// neutral brief (3-line collapse) + single criteria meter, criteria, missions, decisions, results,
-/// and retrospective.
+/// neutral brief (3-line collapse) + single criteria meter, criteria, missions, decisions, and results.
 struct ObjectiveDetailView: View {
   @ObservedObject var store: ObjectiveBrowserStore
   let target: ObjectiveTargetKey
@@ -499,48 +498,39 @@ struct ObjectiveDetailView: View {
               collapsibleBriefSection(objective)
             }
 
-            // 3. Applied Past Lessons (B-25: right below Brief, above Members — console order)
-            if !objective.retrospectiveRefs.isEmpty {
-              sectionDivider
-              collapsibleRetroRefsSection(objective)
-            }
-
-            // 4. Members Roster (after Brief & Past Lessons, before Criteria — console order)
+            // 3. Members Roster (after Brief, before Criteria — console order)
             sectionDivider
             collapsibleMembersSection(objective)
 
-            // 5. Criteria (proposals/hold box always shown even when collapsed)
+            // 4. Criteria (proposals/hold box always shown even when collapsed)
             if !objective.criteria.isEmpty || !objective.criteriaProposals.isEmpty {
               sectionDivider
               collapsibleCriteriaSection(objective)
             }
 
-            // 6. Missions
+            // 5. Missions
             if !objective.missions.isEmpty {
               sectionDivider
               collapsibleMissionsSection(objective)
             }
 
-            // 7. Evidence, Shared Folder & Decisions
+            // 6. Evidence, Shared Folder & Decisions
             if !objective.results.isEmpty || store.detailSession != nil || !objective.decisions.isEmpty {
               sectionDivider
               collapsibleEvidenceSection(objective)
             }
 
-            // 8. Retrospective (shown whenever handoff != nil, B-25) & Follow-up Candidates
-            let hasHandoff = objective.handoff != nil
+            // 7. Follow-up Candidates
             let hasFollowupContent = (objective.pendingReview?.kind != .followup)
               && (!objective.followups.isEmpty || !objective.followupBatches.isEmpty)
-            if hasHandoff || hasFollowupContent {
+            if hasFollowupContent {
               sectionDivider
-              collapsibleFollowupSection(objective, hasHandoff: hasHandoff, hasFollowupContent: hasFollowupContent)
+              collapsibleFollowupSection(objective)
             }
 
             if objective.trimmedNote.isEmpty
                 && objective.attachments.isEmpty
-                && objective.retrospectiveRefs.isEmpty
                 && objective.origin == nil
-                && objective.handoff == nil
                 && objective.criteria.isEmpty
                 && objective.criteriaProposals.isEmpty
                 && objective.missions.isEmpty
@@ -672,30 +662,6 @@ struct ObjectiveDetailView: View {
 
       if isOpen {
         briefSection(objective)
-      }
-    }
-  }
-
-  private func collapsibleRetroRefsSection(_ objective: ObjectiveItem) -> some View {
-    let isOpen = foldState.isOpen(.retroRefs, for: objective)
-    return VStack(alignment: .leading, spacing: 0) {
-      foldSectionHeader(
-        section: .retroRefs,
-        title: strings.retroRefsSectionTitle,
-        countText: "\(objective.retrospectiveRefs.count)",
-        objective: objective
-      )
-
-      if isOpen {
-        ObjectiveRetroRefsSectionView(
-          store: store,
-          objective: objective,
-          pairedConsoleOrigin: store.detailSession?.consoleOrigin,
-          strings: strings,
-          onOpenSource: { sourceTarget in
-            relatedObjectiveTarget = sourceTarget
-          }
-        )
       }
     }
   }
@@ -855,11 +821,7 @@ struct ObjectiveDetailView: View {
     }
   }
 
-  private func collapsibleFollowupSection(
-    _ objective: ObjectiveItem,
-    hasHandoff: Bool,
-    hasFollowupContent: Bool
-  ) -> some View {
+  private func collapsibleFollowupSection(_ objective: ObjectiveItem) -> some View {
     let isOpen = foldState.isOpen(.followup, for: objective)
     let openCount = objective.followups.filter { $0.state == "open" }.count
     let countText: String? = openCount > 0
@@ -874,17 +836,7 @@ struct ObjectiveDetailView: View {
       )
 
       if isOpen {
-        if hasHandoff, let handoff = objective.handoff {
-          ObjectiveRetrospectiveContentView(
-            handoff: handoff,
-            pairedConsoleOrigin: store.detailSession?.consoleOrigin,
-            strings: strings
-          )
-        }
-        if hasFollowupContent {
-          if hasHandoff { sectionDivider }
-          followupsSection(objective)
-        }
+        followupsSection(objective)
       }
     }
   }

@@ -6,7 +6,7 @@ export interface OpenObjectiveDetailRequest {
   readonly objectiveId: string;
   readonly commodoreId?: string;
   readonly missionId?: string;
-  readonly section?: "brief" | "retroRefs" | "members" | "criteria" | "missions" | "evidence" | "followup";
+  readonly section?: "brief" | "members" | "criteria" | "missions" | "evidence" | "followup";
   readonly decisionTarget?: PersonHoldTarget;
   readonly opener?: HTMLElement | null;
   /** 닫기(뒤로·닫기·Esc) 시 이전 컨텍스트(예: 더 월드)로 복귀하는 일회성 콜백. */

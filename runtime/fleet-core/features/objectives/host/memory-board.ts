@@ -139,12 +139,6 @@ function formatBoardMemoryEvidence(objective: Objective): CommodoreBoardMemoryEv
     const ref = result.kind === "pr" ? formatBoardPrRef(result) : result.label || result.kind;
     if (ref) parts.push(`result: ${ref}`);
   }
-  const retro = objective.handoff?.retrospective;
-  if (retro) {
-    for (const point of [...retro.wentWell.slice(0, 1).map((item) => item.point), ...retro.fellShort.slice(0, 1).map((item) => item.point)]) {
-      if (point.trim()) parts.push(`handoff: ${point}`);
-    }
-  }
   const summary = clipBoardText(maskBoardText(parts.join(" | ")), MAX_BOARD_EVIDENCE_SUMMARY);
   return {
     objectiveId: objective.id,

@@ -52,7 +52,6 @@ import {
 } from "./command-board-detail-fold.js";
 import { ObjectiveFlowStrip } from "./command-board-flow-strip.js";
 import { cardDraftKey, enterConversationFromCommandBoard, getQuickDraft, type ConversationOpenRequest } from "./command-board-store.js";
-import { AppliedRetrospectivesList } from "./command-board-retro-refs.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { prefersReducedMotion } from "../../../commodore/client/motion.js";
 import { actorDid, criterionApproval } from "../../../objectives/client/actors.js";
@@ -93,7 +92,6 @@ import {
   useNow,
 } from "../../../objectives/client/result-content.js";
 import { openResultViewer, openSharedFolderViewer, type EvidenceViewerCallbacks } from "../../../objectives/client/evidence-viewer.js";
-import { Retrospective } from "../../../objectives/client/retrospective.js";
 import { useSharedFolder } from "../../../objectives/client/shared-folder-count.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import {
@@ -150,7 +148,7 @@ const AttachmentGlyph = () => (
   </svg>
 );
 
-const RetroGlyph = () => (
+const FollowupGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M3 8a5 5 0 1 0 1.4-3.5L3 6" />
     <path d="M3 3.2V6h2.8M8 5.4V8l2 1.2" />
@@ -737,7 +735,6 @@ function ObjectiveDetailBody({
   const members = objective.members ?? [];
   const results = objective.results ?? [];
   const attachments = objective.attachments ?? [];
-  const retroRefs = objective.retrospectiveRefs ?? [];
   const noteText = (typeof objective.note === "string" ? objective.note : item?.note ?? "").trim();
 
   const criteriaHold = !objective.removed ? livePersonHold(objective, "criteria") : null;
@@ -807,7 +804,6 @@ function ObjectiveDetailBody({
     forcedKeys = next.keys;
   }
   const sectionDefault = (key: DetailFoldSection): boolean => {
-    if (key === "retroRefs" && objective.commenced !== true && objective.done === null) return true;
     if (key === "criteria" && (criteriaProposals.length > 0 || criteriaHold)) return true;
     if (key === "followup" && followupHold) return true;
     return sectionFoldDefault(column, key);
@@ -910,19 +906,10 @@ function ObjectiveDetailBody({
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       if (decisionTarget && focusDecisionTarget(decisionTarget)) return;
-      if (section === "retroRefs") {
-        const retroToggle = mainScrollRef.current?.querySelector<HTMLElement>(
-          '[data-sheet-section="retroRefs"] .command-board-sheet-sec-toggle',
-        );
-        if (retroToggle) {
-          retroToggle.focus({ preventScroll: true });
-          return;
-        }
-      }
       if (autoFocusClose) closeRef.current?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(raf);
-  }, [autoFocusClose, decisionTarget, focusDecisionTarget, focusNonce, section]);
+  }, [autoFocusClose, decisionTarget, focusDecisionTarget, focusNonce]);
 
   const handleOpenChat = useCallback(() => {
     if (onOpenObjective === null) return;
@@ -1814,7 +1801,7 @@ function ObjectiveDetailBody({
 
   const criteriaEmpty = criteria.length === 0 && criteriaProposals.length === 0 && !criteriaHold;
   const evidenceEmpty = results.length === 0 && !sharedFolder.failed && sharedFolder.list !== null && sharedGroups.length === 0;
-  const followupEmpty = !objective.handoff && !followupHold && followupOpenList.length === 0 && followupBatches.length === 0 && !followupHistory;
+  const followupEmpty = !followupHold && followupOpenList.length === 0 && followupBatches.length === 0 && !followupHistory;
   const source = objective.requestSource;
   const requestLink = source?.kind === "taskforce" && source.taskforceId && source.seq !== undefined
     && Number.isSafeInteger(source.seq) && source.seq > 0
@@ -1979,29 +1966,6 @@ function ObjectiveDetailBody({
             </div>
           </section>
           )}
-
-          {/* 반영된 지난 아쉬움 — 브리핑 아래, 실제 전달분이 있을 때만 표시(개시 후에도 원문 계속 열람). */}
-          {retroRefs.length > 0 ? (
-            <FoldSection
-              ref={presence?.anchor}
-              section="retroRefs"
-              glyph={<RetroGlyph />}
-              title={t("commandBoard.sheet.retroRefsTitle")}
-              meta={<span className="command-board-sheet-sec-meta">{retroRefs.length}</span>}
-              empty={false}
-              noneLabel={noneLabel}
-              open={sectionOpen("retroRefs")}
-              onToggle={() => toggleSection("retroRefs")}
-            >
-              <AppliedRetrospectivesList
-                objective={objective}
-                refs={retroRefs}
-                open={sectionOpen("retroRefs")}
-                language={language}
-                onOpenSource={handleOpenRelatedObjective}
-              />
-            </FoldSection>
-          ) : null}
 
           {/* ④ 구성원 — 구성원이 없는 새 목표에서는 지휘관 실행 설정만 남는다. */}
           <FoldSection ref={presence?.anchor} section="members" glyph={<UsersGlyph />} title={ot(objective.executionMode === "solo" ? "objectives.commander.title" : "objectives.members.title")}
@@ -2195,9 +2159,9 @@ function ObjectiveDetailBody({
             </div>
           </FoldSection>
 
-          {/* ⑦ 후속 · 회고 — 사람 차례 후속 상자는 접혀도 보인다. */}
+          {/* ⑦ 후속 — 사람 차례 후속 상자는 접혀도 보인다. */}
           {objective.executionMode === "swarm" && followupEmpty && !followupHold ? null : (
-          <FoldSection ref={presence?.anchor} section="followup" glyph={<RetroGlyph />} title={t("commandBoard.sheet.followupRetro")}
+          <FoldSection ref={presence?.anchor} section="followup" glyph={<FollowupGlyph />} title={t("commandBoard.sheet.followup")}
             tools={followupHold ? (
               <span className="command-board-sheet-badge is-warn">{t("commandBoard.sheet.personTurn")}</span>
             ) : undefined}
@@ -2211,19 +2175,6 @@ function ObjectiveDetailBody({
                 />
               </div>
             ) : undefined}>
-            {/* 회고 */}
-            {objective.handoff ? (
-              <div className="command-board-sheet-subblock">
-                <div className="command-board-sheet-subhead">{ot("objectives.retro.title")}</div>
-                <Retrospective
-                  t={ot}
-                  by={objective.handoff.by}
-                  good={objective.handoff.retrospective?.wentWell.map((pair) => ({ text: pair.point, aside: pair.because })) ?? []}
-                  regret={objective.handoff.retrospective?.fellShort.map((pair) => ({ text: pair.point, aside: pair.ifOnly })) ?? []}
-                />
-              </div>
-            ) : null}
-
             {!followupHold && !objective.done && followupOpenList.length > 0 ? (
               <div className="command-board-sheet-subblock">
                 <div className="command-board-sheet-subhead">

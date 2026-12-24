@@ -46,7 +46,6 @@ data class ObjectivesStrings(
   val sectionDecisions: String,
   val sectionResults: String,
   val sectionSharedFolder: String,
-  val sectionRetrospective: String,
   val briefMore: String,
   val briefLess: String,
   val dueDateLabel: (String) -> String,
@@ -63,11 +62,6 @@ data class ObjectivesStrings(
   val proposalRecheck: String,
   val decisionDeclined: String,
   val resultUntitledArtifact: String,
-  val retroByCommander: String,
-  val retroByReviewer: String,
-  val retroWentWell: String,
-  val retroFellShort: String,
-  val retroEmpty: String,
   val detailMissingTitle: String,
   val detailMissingBody: String,
   val blockedSessionTitle: String,
@@ -239,7 +233,7 @@ data class ObjectivesStrings(
     get() = if (isKorean) "완료된 목표를 다시 진행 상태로 돌립니다." else "Reopens this completed objective."
   val handOffConfirmTitle: String get() = if (isKorean) "검토 대기로 넘길까요?" else "Hand off to review?"
   val handOffConfirmMessage: String
-    get() = if (isKorean) "회고 없이 검토 대기 상태로 넘깁니다." else "Moves the objective to review without a retrospective."
+    get() = if (isKorean) "검토 대기 상태로 넘깁니다." else "Moves the objective to review."
   val archiveConfirmTitle: String get() = if (isKorean) "목표를 보관할까요?" else "Archive this objective?"
   val archiveConfirmMessage: String
     get() = if (isKorean) "보관함으로 옮기며 나중에 복원할 수 있습니다." else "Moves the objective to the archive; it can be restored later."
@@ -476,7 +470,6 @@ data class ObjectivesStrings(
       sectionDecisions = "결정 기록",
       sectionResults = "결과물",
       sectionSharedFolder = "공유 폴더",
-      sectionRetrospective = "인계 회고",
       briefMore = "더 보기",
       briefLess = "접기",
       dueDateLabel = { date -> "마감 $date" },
@@ -493,11 +486,6 @@ data class ObjectivesStrings(
       proposalRecheck = "재확인 제안",
       decisionDeclined = "결정 안 함",
       resultUntitledArtifact = "결과물",
-      retroByCommander = "지휘관 인계",
-      retroByReviewer = "검토자 인계",
-      retroWentWell = "잘한 점",
-      retroFellShort = "아쉬운 점",
-      retroEmpty = "남겨진 회고 내용이 없어요.",
       detailMissingTitle = "목표를 찾을 수 없어요",
       detailMissingBody = "현재 사령관의 보드에 이 목표가 없습니다.",
       blockedSessionTitle = "세션이 종료되었어요",
@@ -559,7 +547,6 @@ data class ObjectivesStrings(
       sectionDecisions = "Decisions",
       sectionResults = "Results",
       sectionSharedFolder = "Shared folder",
-      sectionRetrospective = "Hand-off retrospective",
       briefMore = "Show more",
       briefLess = "Show less",
       dueDateLabel = { date -> "Due $date" },
@@ -576,11 +563,6 @@ data class ObjectivesStrings(
       proposalRecheck = "Proposed recheck",
       decisionDeclined = "Declined",
       resultUntitledArtifact = "Artifact",
-      retroByCommander = "Handed off by Commander",
-      retroByReviewer = "Handed off by reviewer",
-      retroWentWell = "Went well",
-      retroFellShort = "Fell short",
-      retroEmpty = "No retrospective notes recorded.",
       detailMissingTitle = "Objective not found",
       detailMissingBody = "This objective is not on the current Commodore's board.",
       blockedSessionTitle = "Session closed",

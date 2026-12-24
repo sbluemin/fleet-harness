@@ -103,9 +103,6 @@ export const MAX_FOLLOWUP_BRIEF = 4000;
 export const MAX_FOLLOWUP_EVIDENCE = 5;
 export const MAX_FOLLOWUP_EVIDENCE_TEXT = 300;
 export const MAX_FOLLOWUP_NOTE = 200;
-/** 인계 회고 — 잘한 점·아쉬운 점 각각 이만큼의 쌍, 쌍의 칸마다 이 길이까지. */
-export const MAX_RETRO_PAIRS = 3;
-export const MAX_RETRO_TEXT = 100;
 /** 폐기 흔적(제목·요약만) — 지휘관이 같은 후보를 다시 올리지 않게 남긴다. 넘치면 오래된 흔적부터 정리한다. */
 export const MAX_FOLLOWUP_DISCARDED = 20;
 /** 보존하는 완료 배치 — 넘치면 가장 오래된 종결 배치를 누계로 접는다. 진행 중 배치는 접지 않는다. */
@@ -466,23 +463,15 @@ export interface StoredOrigin {
 }
 
 /**
- * 인계 회고 — 지휘관이 구성원들의 회고와 자신의 회고를 종합한 것. 잘한 점은 {point, because}, 아쉬운 점은 {point, ifOnly}
- * 쌍으로 각 1–3쌍이다. because·ifOnly 는 지침·스킬·도구·접근을 향하고, 목표의 맥락 없이 따로 읽힌다.
- */
-export interface Retrospective {
-  readonly wentWell: readonly { readonly point: string; readonly because: string }[];
-  readonly fellShort: readonly { readonly point: string; readonly ifOnly: string }[];
-}
-
-/**
- * 인계 기록 — 인계 대기의 목표를 검토 대기로 넘긴 주체와 시각. 지휘관이 넘기면 회고가 함께 있고, 사람이 넘기면 없다.
+ * 인계 기록 — 인계 대기의 목표를 검토 대기로 넘긴 주체와 시각.
  * 모든 임무와 기준이 끝난 동안에만 유효하다: 그 조건이 깨지는 변경(임무 추가·재개, 기준 표시 해제 등)은 기록도 거둔다.
  */
-export type StoredHandoff =
-  | { readonly by: "commander"; readonly at: number; readonly retrospective: Retrospective }
-  | { readonly by: ObjectiveReviewer; readonly at: number };
+export interface StoredHandoff {
+  readonly by: ObjectiveActor;
+  readonly at: number;
+}
 
-/** 확장 회차 — 시작 때의 보드 가리킴과 직전 회차의 인계·회고는 이후 편집으로 지우지 않는다. */
+/** 확장 회차 — 시작 때의 보드 가리킴과 직전 회차의 인계 기록은 이후 편집으로 지우지 않는다. */
 export interface ObjectiveExtension {
   readonly by?: ObjectiveActor;
   readonly n: number;
@@ -742,9 +731,6 @@ export interface StoredObjective {
   readonly swarmReport?: SwarmReport;
   /** Swarm에서 기존 목표 방식으로 승격된 시각(ms). */
   readonly promotedAt?: number;
-  /** 전달 전 참조는 보드에 공개하지 않는다. 확정한 빈 배열은 예산 등으로 한 건도 전달되지 않았다는 뜻이다. */
-  readonly pendingRetrospectiveRefs?: readonly RetrospectiveRef[];
-  readonly retrospectiveRefs?: readonly RetrospectiveRef[];
   readonly criteria?: readonly StoredCriterion[];
   readonly criteriaProposals?: readonly ObjectiveCriterionProposal[];
   readonly members?: readonly StoredMember[];
@@ -879,13 +865,6 @@ export interface ObjectiveCriterion {
   readonly met?: string;
 }
 
-/** 출처의 지휘관 인계 시각(ms)과 해당 회고의 fellShort 위치(0부터). */
-export interface RetrospectiveRef {
-  readonly sourceObjectiveId: string;
-  readonly handoffAt: number;
-  readonly index: number;
-}
-
 export interface Objective {
   readonly commodoreId: string;
   /** Commander Objective의 보관 위치에서 파생한다. active 휴면과 구별한다. */
@@ -926,14 +905,12 @@ export interface Objective {
   readonly awaitingHandoff: boolean;
   /** 검토 대기 — 같은 조건에 인계 기록이 있다. 계산한 값이며 인계 대기와 동시에 참이 되지 않는다. 완료는 사람이 누른다. */
   readonly awaitingReview: boolean;
-  /** 인계 기록 — 검토 대기와 완료된 목표에 남는다. 사람이 넘겼으면 retrospective 가 null. */
+  /** 인계 기록 — 검토 대기와 완료된 목표에 남는다. */
   readonly handoff: ObjectiveHandoff | null;
   /** Swarm 결과 보고 — Swarm 검토 대기와 완료된 Swarm 목표에 남는다. */
   readonly swarmReport?: SwarmReport | null;
   /** Swarm에서 기존 목표로 승격된 시각(ms). */
   readonly promotedAt?: number | null;
-  /** 지휘관에게 실제로 전달한 회고만 담는다. */
-  readonly retrospectiveRefs?: readonly RetrospectiveRef[];
   readonly extensions: readonly ObjectiveExtension[];
   readonly extensionActive: boolean;
   readonly criteria: readonly ObjectiveCriterion[];
@@ -993,7 +970,6 @@ export const COMMANDER_PRESET = { model: "opus[1m]", effort: "high" } as const;
 export interface ObjectiveHandoff {
   readonly by: StoredHandoff["by"];
   readonly at: number;
-  readonly retrospective: Retrospective | null;
 }
 
 export interface ObjectiveFollowupEvidenceView {

@@ -545,7 +545,7 @@ describe("Objectives contract", () => {
     warnings.mockRestore();
   });
 
-  // 기존 완료 복구는 확장 회차의 승인·인계·회고 보존을 지나지 않는다. 같은 목표를 반복 확장하는 저장 계약이다.
+  // 기존 완료 복구는 확장 회차의 승인·인계 보존을 지나지 않는다. 같은 목표를 반복 확장하는 저장 계약이다.
   it("extends completed and review-ready objectives repeatedly without losing prior hand-offs or human missions", async () => {
     const h = harness();
     const id = "scope-extension";
@@ -554,8 +554,7 @@ describe("Objectives contract", () => {
     const original = h.store.find(id)!;
     h.store.missionDone(id, original.missions[0]!.id, ["original done", "prior proof"]);
     original.criteria.forEach((criterion) => h.store.criterionMet(id, criterion.id, "original evidence"));
-    const retrospective = { wentWell: [{ point: "original", because: "instructions" }], fellShort: [{ point: "gap", ifOnly: "check earlier" }] };
-    h.store.handOff(id, { by: "commander", retrospective });
+    h.store.handOff(id, { by: "commander" });
     await h.launch.complete(id);
     const completed = h.store.find(id)!;
     expect((await h.route("objective/extend", { objectiveId: id, context: " " })).status).toBe(400);
@@ -568,7 +567,7 @@ describe("Objectives contract", () => {
     launchServices.push(launch);
     await launch.resumeObjectiveIntents();
     expect(store.find(id)).toMatchObject({ done: null, planning: true, criteriaOpen: true, awaitingHandoff: false,
-      extensions: [{ n: 1, context: "add first scope", previousHandoff: { by: "commander", retrospective } }] });
+      extensions: [{ n: 1, context: "add first scope", previousHandoff: { by: "commander" } }] });
     const human = store.missionAdd(id, { text: "human addition" }, { unplaced: true, by: "human" }).missions.at(-1)!;
     store.missionPatch(id, human.id, { prerequisites: [original.missions[0]!.id] });
     const tools = createObjectiveMcpTools(h.ctx, store, launch);
@@ -599,7 +598,7 @@ describe("Objectives contract", () => {
     });
     expect(store.find(id)!.missions.some((mission) => mission.id === human.id && !mission.unplaced)).toBe(true);
     expect(store.find(id)!.criteria.map((criterion) => criterion.met)).toEqual(["original evidence", "original evidence"]);
-    expect(store.find(id)!.extensions[0]!.previousHandoff).toEqual(completed.handoff && { by: "commander", at: completed.handoff.at, retrospective });
+    expect(store.find(id)!.extensions[0]!.previousHandoff).toEqual(completed.handoff && { by: "commander", at: completed.handoff.at });
     await expect(launch.startCommander(id)).rejects.toThrow("criteria_pending");
     store.proposalsApproveAll(id);
     expect(store.find(id)!.criteria.map((criterion) => criterion.met)).toEqual(["original evidence", undefined, undefined]);
@@ -609,7 +608,7 @@ describe("Objectives contract", () => {
     expect(progress.structuredContent).toMatchObject({ pendingApproval: 0, openMissions: [3], unmetCriteria: [2, 3] });
     store.find(id)!.missions.filter((mission) => !mission.done).forEach((mission) => store.missionDone(id, mission.id, ["extension done"]));
     store.find(id)!.criteria.filter((criterion) => !criterion.met).forEach((criterion) => store.criterionMet(id, criterion.id, "new evidence"));
-    store.handOff(id, { by: "commander", retrospective });
+    store.handOff(id, { by: "commander" });
     await launch.complete(id);
     expect((await launch.extend(id, "add second scope", { language: "en" })).objective.extensions).toHaveLength(2);
     expect(h.sent.at(-1)!.text).toContain("extension 2");
@@ -642,7 +641,7 @@ describe("Objectives contract", () => {
     const reloaded = createObjectiveStore({ documentContext, dirOf: () => h.objectivesDir, commodoreIds: () => ["c1"], objectiveRecords: h.objectiveRecordsHost, emit: () => {} });
     expect(reloaded.find(id)!.extensions.map((round) => round.n)).toEqual([1, 2, 3]);
     expect(reloaded.find(id)!.extensions.map((round) => round.previousHandoff?.by)).toEqual(["commander", "commander", "human"]);
-    expect(reloaded.find(id)!.extensions[0]!.previousHandoff).toMatchObject({ retrospective });
+    expect(reloaded.find(id)!.extensions[0]!.previousHandoff).toMatchObject({ by: "commander" });
     expect(reloaded.find(id)!.commander.sessionName).toBe("same-commander");
     // 확장 인계 뒤의 일반 편집은 기존 전체 무효화 규칙이다 — 회차 기록만으로 보존 정책을 다시 켜지 않는다.
     await launch.startCommander(id);
@@ -675,10 +674,9 @@ describe("Objectives contract", () => {
     const { sharedDir } = (await call("mine", {}, id)).structuredContent;
     const file = path.join(String(sharedDir), "check.txt");
     fs.writeFileSync(file, "passed");
-    const retrospective = { wentWell: [{ point: "p", because: "b" }], fellShort: [{ point: "p", ifOnly: "i" }] };
     fs.writeFileSync(path.join(String(sharedDir), "build.log"), "built");
     const files = ["check.txt", { path: "build.log", label: "Build", note: "Compiler output" }];
-    const input = { n: 1, summary: ["shipped"], files, retrospective };
+    const input = { n: 1, summary: ["shipped"], files, handOff: true };
     const marks = [{ n: 1, evidence: "built" }, { n: 2, evidence: "passed" }];
     const before = h.savedObjective(id);
     fs.writeFileSync(path.join(String(sharedDir), "unsupported.csv"), "a,b");
@@ -686,9 +684,13 @@ describe("Objectives contract", () => {
     expect(rejected.structuredContent).toMatchObject({ error: "evidence_type", fileNumber: 2, hint: expect.stringContaining(".txt") });
     expect(h.savedObjective(id)).toEqual(before);
     expect((await call("complete_mission", { ...input, marks, files: [files[0], { path: "build.log", note: "two\nlines" }] }, id)).structuredContent.error).toBe("invalid_arguments");
-    expect((await call("complete_mission", { ...input, marks: marks.slice(0, 1) }, id)).structuredContent.error).toBe("not_awaiting_handoff");
-    expect(h.savedObjective(id)).toEqual(before);
-    expect((await call("complete_mission", { ...input, marks }, id)).structuredContent).toMatchObject({ ok: true, awaitingReview: true });
+    // 기준이 남았을 때 handOff: true가 와도 임무 기록은 저장하고 인계만 건너뛴다.
+    const partial = await call("complete_mission", { n: 1, summary: ["partial"], marks: marks.slice(0, 1), handOff: true }, id);
+    expect(partial.structuredContent).toMatchObject({ ok: true, handedOff: false, awaitingReview: false, handOffSkipped: "not_awaiting_handoff", unmetCriteria: [2] });
+    expect(store.find(id)!.missions[0]!.done).toBe(true);
+    expect(store.find(id)!.missions[0]!.records.at(-1)?.lines).toEqual(["partial"]);
+    // 모든 기준을 채우며 handOff: true를 주면 한 번에 검토 대기로 넘긴다.
+    expect((await call("complete_mission", { ...input, marks }, id)).structuredContent).toMatchObject({ ok: true, handedOff: true, awaitingReview: true });
     fs.writeFileSync(file, "changed");
     const review = store.find(id)!;
     expect(review.results).toMatchObject([
@@ -703,7 +705,7 @@ describe("Objectives contract", () => {
     const changes = wake();
     expect(changes.text).toContain(result.id);
     expect(changes.text).toContain("shipped");
-    expect(changes.text).toContain("retrospective");
+    expect(changes.text).toContain("handoff ");
     changes.acknowledge();
     expect(wake().text).toBe("");
     const board = boardCalls(createCommodoreBoardTools(ctx, store, launch, "c1"));
@@ -712,13 +714,13 @@ describe("Objectives contract", () => {
     await extend();
     expect(h.sent.at(-1)?.text).not.toContain("small addition");
     const round = store.find(id)!;
-    expect(round).toMatchObject({ planning: false, extensionActive: true, awaitingHandoff: false, extensions: [{ previousHandoff: { retrospective } }] });
+    expect(round).toMatchObject({ planning: false, extensionActive: true, awaitingHandoff: false, extensions: [{ previousHandoff: { by: "commander" } }] });
     expect(round.missions.map((m) => [m.text, m.done])).toEqual([["ship", true], ["small addition", false]]);
     expect(round.criteria.map((c) => c.met)).toEqual(["built", "passed"]);
     expect(round.actionCounts).toMatchObject({ extend: 1, commence: 2 });
     // 복원 후 세션 접근이 실패해도 추가한 한 임무만 개시하면 된다.
     store.missionDone(id, round.missions.at(-1)!.id, ["done"]);
-    store.handOff(id, { by: "commander", retrospective });
+    store.handOff(id, { by: "commander" });
     vi.spyOn(h.objectiveRecordsHost, "access").mockRejectedValueOnce(new Error("chat_unavailable"));
     expect(await extend()).toMatchObject({ isError: true });
     const waiting = store.find(id)!;
@@ -736,7 +738,7 @@ describe("Objectives contract", () => {
     const id = objective.id;
     store.missionDone(id, store.find(id)!.missions[0]!.id, ["shipped"]);
     store.criterionMet(id, store.find(id)!.criteria[0]!.id, "evidence");
-    store.handOff(id, { by: "commander", retrospective: { wentWell: [{ point: "p", because: "b" }], fellShort: [{ point: "p", ifOnly: "i" }] } });
+    store.handOff(id, { by: "commander" });
     expect(store.find(id)).toMatchObject({ awaitingReview: true, planning: false });
     const board = boardCalls(createCommodoreBoardTools(ctx, store, launch, "c1"));
     const asBoard = async (args: Record<string, unknown>) => (await board.execute(args, { cwd: h.workspace }) as { structuredContent: Record<string, unknown> }).structuredContent;
@@ -2160,7 +2162,6 @@ describe("Objectives contract", () => {
     expect((await call("search", { objectiveId: objective.id, query: "pelican" }, member.id)).structuredContent).toMatchObject({ total: 1, hits: [{ objectiveId: other, status: "archived" }] });
     expect((await call("search", { query: "pelican" })).structuredContent.error).toBe("not_participant");
     expect((await call("search", { query: "pelican" }, "not-a-session")).structuredContent.error).toBe("not_participant");
-    expect((await call("search", { query: other, linkedRetrospective: true }, member.id)).structuredContent.error).toBe("not_commander");
     const commodoreSearch = async (commodoreId: string) => {
       const tool = createCommodoreBoardTools(ctx, store, launch, commodoreId).find((tool) => tool.name === "objective_view")!;
       const parsed = tool.actionSchema!.parse({ action: "search", query: "pelican" });
@@ -2171,95 +2172,51 @@ describe("Objectives contract", () => {
     expect(await commodoreSearch("c2")).toEqual({ query: "pelican", total: 0, hits: [], nextCursor: null });
   });
 
-  it("reads only the completed retrospective explicitly cited by a trusted brief across owners", async () => {
-    const { add, workspace, objectiveRecordsHost, ctx, launch } = harness();
-    const store = createObjectiveStore({
-      documentContext, dirOf: owner => path.join(workspace, owner), commodoreIds: () => ["c1", "c2"],
-      objectiveRecords: objectiveRecordsHost, emit: () => {},
-    });
-    const search = createCommanderMcpTools(ctx, store, launch).find(tool => tool.name === "objective_search")!;
-    const source = randomUUID(), other = randomUUID(), target = randomUUID();
-    const call = async (args: Record<string, unknown>) => (await search.execute(args, {
-      cwd: workspace, caller: { kind: "objectiveRecord", objectiveId: target },
-    }) as { structuredContent: Record<string, unknown> }).structuredContent;
-    for (const id of [source, other]) {
-      add(id, { commodoreId: "c2" });
-      const goal = store.adopt(id, { note: "private brief", missions: [{ text: "ship" }] });
-      store.missionDone(id, goal.missions[0]!.id, ["verified"]);
-      store.handOff(id, { by: "commander", retrospective: {
-        wentWell: [{ point: "delivery", because: "checks" }],
-        fellShort: [{ point: "delay", ifOnly: "check /Users/alice/test" }],
-      } });
-      store.complete(id);
-    }
-    add(target);
-    const note = `기타 ${other}. 근거 목표 ${randomUUID()}, ${source}.`;
-    store.adopt(target, { note, addedBy: { kind: "commodore", commodoreId: "c1" } });
-    const read = (query: string) => call({ query, linkedRetrospective: true });
-    expect((await call({ query: "delivery" })).total).toBe(0);
-    expect(await read(source)).toEqual({ linkedRetrospective: {
-      sourceObjectiveId: source, handoffAt: expect.any(String),
-      retrospective: {
-        wentWell: [{ point: "delivery", because: "checks" }],
-        fellShort: [{ point: "delay", ifOnly: "check /$HOME/test" }],
-      },
-    } });
-    const unavailable = { linkedRetrospective: null };
-    expect(await read(other)).toEqual(unavailable);
-    store.reopen(source);
-    expect(await read(source)).toEqual(unavailable);
-    store.patch(target, { note: `근거 목표 ${other}.` }, { kinds: ["note"], by: { kind: "objectiveRecord", objectiveId: source, title: null } });
-    store.setEdited(target, ["note"], "human");
-    expect(await read(other)).toEqual(unavailable);
-  });
-
-  it("pages masked, addressable retrospective items only from the requesting commodore's completed work", async () => {
-    const { add, ctx, store, launch, workspace, objectiveRecordsHost } = harness();
-    for (let n = 0; n < 13; n++) {
-      const id = `lesson-${n}`;
-      add(id);
-      const mission = store.adopt(id, { missions: [{ text: "check" }] }).missions[0]!;
-      store.missionDone(id, mission.id, ["verified"]);
-      store.handOff(id, { by: "commander", retrospective: {
-        wentWell: [{ point: "private context", because: "details" }],
-        fellShort: [{ point: "delay", ifOnly: "check /Users/alice/test" }, { point: "rework", ifOnly: "capture first" }],
-      } });
-      if (n !== 12) store.complete(id);
-    }
-    await objectiveRecordsHost.archive("lesson-0");
+  it("supports status-only search for the requesting commodore and ignores legacy retrospective fields on disk without mutating or quarantining files", async () => {
+    const { add, ctx, store, launch, workspace, objectivesDir, objectiveRecordsHost } = harness();
+    add("open-one");
+    store.adopt("open-one", { missions: [{ text: "check" }] });
     const tool = toolForAction(createCommodoreBoardTools(ctx, store, launch, "c1"), "search");
-    const input = { action: "search", view: "retrospectives" };
-    const page = async (cursor?: string) => {
-      const parsed = tool.actionSchema!.parse({ ...input, cursor });
-      if (!parsed.ok) throw new Error("retrospectives rejected");
-      const result = await tool.execute(parsed.call, { cwd: workspace }) as { content: { text: string }[]; structuredContent: {
-        hits: { sourceObjectiveId: string; handoffAt: string; items: { index: number; ifOnly: string }[] }[]; nextCursor: string | null;
-      } };
-      expect(Buffer.byteLength(result.content[0]!.text)).toBeLessThanOrEqual(8_000);
-      expect(result.content[0]!.text).not.toMatch(/alice|private context/);
-      return result.structuredContent;
-    };
     const outside = toolForAction(createCommodoreBoardTools(ctx, store, launch, "c2"), "search");
-    expect(await outside.execute(input, { cwd: workspace })).toMatchObject({ structuredContent: { hits: [] } });
-    const first = await page();
-    expect(first.hits).toHaveLength(10);
-    expect(first).toHaveProperty("guidance", expect.any(String));
-    const second = await page(first.nextCursor!);
-    expect(second.nextCursor).toBeNull();
-    expect(second).not.toHaveProperty("guidance");
-    const hits = [...first.hits, ...second.hits];
-    expect(hits.map(h => h.sourceObjectiveId)).toEqual(Array.from({ length: 12 }, (_, i) => `lesson-${11 - i}`));
-    for (const hit of hits) {
-      expect(Date.parse(hit.handoffAt)).toBe(store.find(hit.sourceObjectiveId)!.handoff!.at);
-      expect(hit.items).toEqual([{ index: 0, ifOnly: "check /$HOME/test" }, { index: 1, ifOnly: "capture first" }]);
-    }
     expect(await tool.execute({ action: "search" }, { cwd: workspace })).toMatchObject({ isError: true });
     const open = { action: "search", status: "open", limit: 100 };
     expect(await tool.execute(open, { cwd: workspace })).toMatchObject({
-      structuredContent: { total: 1, hits: [{ objectiveId: "lesson-12", status: "open" }], nextCursor: null },
+      structuredContent: { total: 1, hits: [{ objectiveId: "open-one", status: "open" }], nextCursor: null },
     });
     expect(await outside.execute(open, { cwd: workspace })).toMatchObject({ structuredContent: { hits: [] } });
     expect(await tool.execute({ ...open, parts: ["brief"] }, { cwd: workspace })).toMatchObject({ isError: true });
+
+    // 기존 저장 파일의 retrospective·retrospectiveRefs 필드는 디스크에서 지우지 않고 읽기 시 오류·격리 없이 무시한다.
+    const legacyId = "legacy-retro-on-disk";
+    add(legacyId);
+    const goal = store.adopt(legacyId, { missions: [{ text: "ship" }], criteria: ["verified"] });
+    store.missionDone(legacyId, goal.missions[0]!.id, ["done"]);
+    store.criterionMet(legacyId, goal.criteria[0]!.id, "ok");
+    store.handOff(legacyId, { by: "commander" });
+    store.complete(legacyId);
+    const file = path.join(objectivesDir, legacyId, "objective.json");
+    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    const legacyRetro = { wentWell: [{ point: "good", because: "checks" }], fellShort: [{ point: "gap", ifOnly: "earlier" }] };
+    const rawHandoff = raw.handoff as Record<string, unknown>;
+    rawHandoff.retrospective = legacyRetro;
+    raw.actions = [{ id: "a-1", at: 1000, by: "commander", kind: "hand-off", handoff: { by: "commander", at: 1000, retrospective: legacyRetro } }];
+    raw.extensions = [{ n: 1, at: 2000, context: "more", missionIds: [], criterionIds: [], previousHandoff: { by: "commander", at: 1000, retrospective: legacyRetro } }];
+    raw.retrospectiveRefs = [{ sourceObjectiveId: "open-one", handoffAt: 1000, index: 0 }];
+    raw.pendingRetrospectiveRefs = [{ sourceObjectiveId: "open-one", handoffAt: 1000, index: 0 }];
+    const written = `${JSON.stringify(raw, null, 2)}\n`;
+    fs.writeFileSync(file, written, "utf8");
+
+    const reloaded = createObjectiveStore({ documentContext, dirOf: () => objectivesDir, commodoreIds: () => ["c1"], objectiveRecords: objectiveRecordsHost, emit: () => {} });
+    const loaded = reloaded.find(legacyId);
+    expect(loaded).not.toBeNull();
+    expect(loaded?.handoff).toEqual({ by: "commander", at: rawHandoff.at });
+    expect(loaded?.handoff).not.toHaveProperty("retrospective");
+    expect(loaded).not.toHaveProperty("retrospectiveRefs");
+    expect(loaded?.actions?.[0]?.handoff).not.toHaveProperty("retrospective");
+    expect(loaded?.extensions?.[0]?.previousHandoff).not.toHaveProperty("retrospective");
+    // 디스크 파일은 수정되거나 격리되지 않고 원문 그대로 남는다.
+    expect(fs.readFileSync(file, "utf8")).toBe(written);
+    expect(fs.readdirSync(path.join(objectivesDir, legacyId)).some((name) => name.includes(".broken-"))).toBe(false);
   });
 
   it("records and updates board decisions without a decision request, and keeps legacy decision files readable", async () => {
@@ -2672,15 +2629,13 @@ describe("Objectives contract", () => {
     expect(String(done.structuredContent.next)).toContain("copy unchanged");
     expect((await call("mark_criterion", { objectiveId: as, n: 1, met: true }, as)).structuredContent.error).toBe("evidence_required");
     for (const n of [1, 2, 3]) await call("mark_criterion", { objectiveId: as, n, met: true, evidence: `checked ${n}` }, as);
-    // 할 일이 끝나면 인계 대기다 — 완료는 넘기기를 거쳐야 하고, 검토 대기는 회고를 실은 hand_off 뒤에만 온다.
+    // 할 일이 끝나면 인계 대기다 — 완료는 넘기기를 거쳐야 하고, 검토 대기는 hand_off 뒤에만 온다.
     expect(store.find(as)!).toMatchObject({ awaitingHandoff: true, awaitingReview: false, handoff: null });
     expect((await route("objective/complete", { objectiveId: as })).value.error).toBe("not_in_review");
-    const retrospective = { wentWell: [{ point: "p", because: "b" }], fellShort: [{ point: "p", ifOnly: "i" }] };
-    const handOff = async (value: unknown) => (await call("hand_off", { objectiveId: as, retrospective: value }, as)).structuredContent;
-    expect((await handOff({ ...retrospective, fellShort: [] })).error).toBe("retrospective_format");
-    expect((await handOff(retrospective)).ok).toBe(true);
-    expect(store.find(as)!).toMatchObject({ awaitingHandoff: false, awaitingReview: true, handoff: { by: "commander", retrospective } });
-    expect((await handOff(retrospective)).error).toBe("not_awaiting_handoff");
+    const handOff = async () => (await call("hand_off", { objectiveId: as }, as)).structuredContent;
+    expect((await handOff()).ok).toBe(true);
+    expect(store.find(as)!).toMatchObject({ awaitingHandoff: false, awaitingReview: true, handoff: { by: "commander" } });
+    expect((await handOff()).error).toBe("not_awaiting_handoff");
     // 사람의 문구 변경과 새 작업은 앞선 충족 판단을 해당 기준/전체에서 거두고, 함께 인계 기록도 거둬 진행 중으로 돌린다.
     store.criterionPatch(as, second.id, "copy unchanged in both languages");
     expect(store.find(as)!.criteria.map((criterion) => criterion.met ?? null)).toEqual(["checked 1", null, "checked 3"]);
@@ -2772,10 +2727,10 @@ describe("Objectives contract", () => {
     const candidate = candidates[0]!;
     const batchId = "3f1c8f3e-1111-4a8b-9c0d-000000000001";
     const pick = () => route("objective/complete", { objectiveId: source.id, batchId, followups: candidates.map(({ id, rev }) => ({ id, rev })) });
-    // 후보 선택은 검토 대기에서만 — 지휘관이 넘기지 않았으면 사람이 회고 없이 넘긴다.
+    // 후보 선택은 검토 대기에서만 — 지휘관이 넘기지 않았으면 사람이 직접 넘긴다.
     expect((await pick()).value.error).toBe("not_in_review");
     expect((await route("objective/hand-off", { objectiveId: source.id })).status).toBe(200);
-    expect(store.find(source.id)!.handoff).toMatchObject({ by: "human", retrospective: null });
+    expect(store.find(source.id)!.handoff).toMatchObject({ by: "human" });
     // 생성이 한 번 실패하면 배치 항목은 failed 로 남고, 재시도는 같은 키로 한 번만 만든다.
     const interrupted = vi.spyOn(launch, "create").mockImplementationOnce(() => Promise.reject(new Error("record_failed")));
     expect((await pick()).status).toBe(200);
@@ -3380,8 +3335,7 @@ describe("Objectives contract", () => {
     const misdirected = await commodore.execute({ action: "stop", objectiveId: id, context: "Re-read the board" }, { cwd: workspace }) as { structuredContent: Record<string, unknown> };
     expect(misdirected.structuredContent).toEqual({ error: "invalid_arguments", issues: [{ path: [], code: "unrecognized_keys", keys: ["context"], acceptedBy: { context: expect.arrayContaining(["steer"]) } }] });
     for (const title of ["Review pick", "Done pick", "Later pick"]) await command("followup", { add: { title, summary: "Follow up", userImpact: "Improved output", fromMission: missionId, brief: "Continue improvement", evidence: [{ kind: "command", text: "verification" }] } }, id);
-    const retrospective = { wentWell: [{ point: "Output preserved", because: "Evidence tool" }], fellShort: [{ point: "Review delayed", ifOnly: "Earlier decision" }] };
-    await command("hand_off", { retrospective }, id);
+    await command("hand_off", {}, id);
     // 인계로 검토와 함께 모인 후보 전체가 선다 — 판단은 이때 한 번에 한다.
     expect((await board({ action: "list", view: "inbox" })).objectives).toContainEqual(expect.objectContaining({ id, reasons: ["review", "followup"], followups: [expect.objectContaining({ title: "Next round" }), expect.objectContaining({ id: stray }), expect.objectContaining({ title: "Review pick" }), expect.objectContaining({ title: "Done pick" }), expect.objectContaining({ title: "Later pick" })] }));
     expect(await refusal(commodore, { action: "followup_discard", objectiveId: id, followups: [{ id: stray, rev: strayRev + 1 }] })).toBe("followup_changed");
@@ -3420,8 +3374,8 @@ describe("Objectives contract", () => {
     expect((await replay.execute(completeSelection, { cwd: workspace }) as { structuredContent: unknown }).structuredContent).toMatchObject({ ok: true });
     expect(restarted.store.find(id)!.followupBatches).toHaveLength(2);
     expect(restarted.store.list("c1").filter((entry) => entry.origin?.candidateId === candidate.id).map((entry) => entry.id)).toEqual([nextId]);
-    expect((await board({ action: "list", view: "history" })).objectives).toContainEqual(expect.objectContaining({ id, completed: expect.objectContaining({ by: actor }), handoffs: [expect.objectContaining({ hasRetrospective: true })] }));
-    expect(JSON.parse((await board({ action: "read", objectiveId: id, section: "handoffs" })).text as string)).toContainEqual(expect.objectContaining({ retrospective }));
+    expect((await board({ action: "list", view: "history" })).objectives).toContainEqual(expect.objectContaining({ id, completed: expect.objectContaining({ by: actor }), handoffs: [expect.objectContaining({ by: "commander" })] }));
+    expect(JSON.parse((await board({ action: "read", objectiveId: id, section: "handoffs" })).text as string)).toContainEqual(expect.objectContaining({ by: "commander" }));
     // 사령관이 고른 후속도 기본 운영이다 — 맡기기가 필요 없다.
     expect((await board({ action: "list", view: "inbox" })).objectives).toContainEqual(expect.objectContaining({ id: nextId, reasons: ["pending"] }));
     // 사령관이 고른 후속은 터미널 원본의 뷰를 이어받지 않고 채팅 뷰 지휘관으로 시작한다.
@@ -3456,7 +3410,7 @@ describe("Objectives contract", () => {
       store.recordStage(objective.id, "commenced");
       for (const mission of objective.missions) store.missionPatch(objective.id, mission.id, { done: true });
       for (const criterion of objective.criteria) store.criterionMet(objective.id, criterion.id, "Verified");
-      store.handOff(objective.id, { by: "commander", retrospective });
+      store.handOff(objective.id, { by: "commander" });
       store.missionPatch(objective.id, objective.missions[0]!.id, { done: false });
     }
     type Page = { total: number; offset: number; nextOffset: number | null; objectives: { id: string; criteriaCount: number }[] };
@@ -4856,108 +4810,13 @@ describe("Objectives contract", () => {
     return h;
   }
 
-  function pastLessons(h: ReturnType<typeof harness>, sourceObjectiveId: string, ...items: string[]) {
-    h.add(sourceObjectiveId);
-    const source = h.store.adopt(sourceObjectiveId, { missions: [{ text: "ship" }], criteria: ["verified"] });
-    h.store.missionDone(source.id, source.missions[0]!.id, ["done"]);
-    h.store.criterionMet(source.id, source.criteria[0]!.id, "evidence");
-    h.store.handOff(source.id, { by: "commander", retrospective: {
-      wentWell: [{ point: "delivery", because: "checks" }], fellShort: items.map(ifOnly => ({ point: "gap", ifOnly })),
-    } });
-    const at = h.store.complete(source.id).handoff!.at;
-    return (index: number) => ({ sourceObjectiveId, handoffAt: new Date(at).toISOString(), index });
-  }
-
-  it("accepts only Commodore-selected references and counts only the first Commander read, including archived sources", async () => {
-    const h = planningBoard({ solo: true });
-    const { store, launch, ctx } = h;
-    const ref = pastLessons(h, "past", "Other lesson", "Check\n/home/example/project  api_key=sample-token");
-    await h.objectiveRecordsHost.archive("past");
-    const foreign = pastLessons(h, "foreign", "Private");
-    h.objectiveRecords.get("foreign")!.commodoreId = "c2";
-    const { id } = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Next", note: "Original brief" });
-    const board = toolForAction(createCommodoreBoardTools(ctx, store, launch, "c1"), "plan");
-    const context = { cwd: h.workspace };
-    const plan = { action: "plan", objectiveId: id, context: "Unchanged request", retroRefs: [ref(1)] };
-    const run = async (args: Record<string, unknown>) => (await board.execute(args, context) as { structuredContent: Record<string, unknown> }).structuredContent;
-    const caller = { kind: "objectiveRecord" as const, objectiveId: "past" };
-    expect(await h.consoleDetail.execute(plan, { ...context, caller })).toMatchObject({ isError: true });
-    expect(await board.execute(plan, { ...context, caller })).toMatchObject({ isError: true });
-    expect(await board.execute(plan, { ...context, commodoreId: "c2" })).toMatchObject({ isError: true });
-    for (const retroRefs of [[ref(-1)], [{ ...ref(0), handoffAt: "yesterday" }], [{ ...ref(0), text: "injected" }], Array(4).fill(ref(1))]) {
-      expect(await run({ ...plan, retroRefs })).toMatchObject({ error: "invalid_arguments" });
-    }
-    expect(store.find(id)).not.toHaveProperty("planRequest");
-    expect(h.sent).toHaveLength(0);
-    expect(await run({ ...plan, retroRefs: [foreign(0), ref(1), ref(1)] })).toMatchObject({ ok: true, skippedRetroRefs: [0, 2] });
-    expect(store.find(id)).not.toHaveProperty("retrospectiveRefs");
-    expect(h.savedObjective(id)).not.toHaveProperty("retrospectiveRefs");
-    expect(JSON.stringify(h.savedObjective(id))).not.toContain("sample-token");
-    expect(h.sent.at(-1)!.text).toContain(plan.context);
-    expect(h.sent.at(-1)!.text).not.toContain("sample-token");
-    const read = async (name: string) => (await h.call(name, {}, id)).structuredContent.objective;
-    const hints = [{ ...ref(1), text: "Check /$HOME/project api_key=***" }];
-    expect(await read("mine")).toMatchObject({ brief: "Original brief", commanderContext: { scope: expect.stringContaining("reference only"), retrospectiveHints: hints } });
-    const confirmed = [{ ...ref(1), handoffAt: Date.parse(ref(1).handoffAt) }];
-    expect(h.restart().store.find(id)?.retrospectiveRefs).toEqual(confirmed);
-    expect(await run({ ...plan, retroRefs: [ref(0)] })).toMatchObject({ ok: true, skippedRetroRefs: [0] });
-    expect(await read("read")).not.toHaveProperty("commanderContext");
-    expect(await run({ action: "commence", objectiveId: id, retroRefs: [ref(0)] })).toMatchObject({ ok: true, skippedRetroRefs: [0] });
-    expect(store.find(id)?.retrospectiveRefs).toEqual(confirmed);
-    h.chatGenerations.set(id, "fresh");
-    expect(await read("read")).toMatchObject({ commanderContext: { retrospectiveHints: hints } });
-    expect(await read("mine")).not.toHaveProperty("commanderContext");
-  });
-
-  it("restores unconsumed choices on failed replanning and rechecks the handoff before delivery", async () => {
-    const h = planningBoard();
-    const ref = pastLessons(h, "earlier", "First", "Replacement");
-    const changed = pastLessons(h, "changed", "Old text");
-    const deleted = pastLessons(h, "deleted", "Unavailable");
-    const board = toolForAction(createCommodoreBoardTools(h.ctx, h.store, h.launch, "c1"), "plan");
-    const { id } = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "New plan" });
-    const plan = (retroRefs?: ReturnType<typeof ref>[]) => board.execute({ action: "plan", objectiveId: id, retroRefs }, { cwd: h.workspace });
-    expect(await plan([ref(0)])).toMatchObject({ isError: false });
-    expect(await plan([])).toMatchObject({ isError: false });
-    expect(h.savedObjective(id)).not.toHaveProperty("pendingRetrospectiveRefs");
-    expect(await plan([ref(1), changed(0), deleted(0)])).toMatchObject({ isError: false });
-    h.hostFault.sendError = "chat_unavailable";
-    expect(await plan([ref(0)])).toMatchObject({ isError: true });
-    expect(await plan()).toMatchObject({ isError: false });
-    h.objectiveRecords.delete("deleted");
-    const reopened = h.store.reopen("changed");
-    const criterion = reopened.criteria[0]!.id;
-    h.store.criterionMet("changed", criterion, null);
-    h.store.criterionMet("changed", criterion, "rechecked");
-    h.store.handOff("changed", { by: "commander", retrospective: {
-      wentWell: [{ point: "new", because: "review" }], fellShort: [{ point: "new", ifOnly: "Different text" }],
-    } });
-    h.store.complete("changed");
-    const first = (await h.call("read", {}, id)).structuredContent.objective;
-    expect(first).toMatchObject({ commanderContext: { retrospectiveHints: [{ ...ref(1), text: "Replacement" }] } });
-    expect(h.store.find(id)?.retrospectiveRefs).toEqual([{ ...ref(1), handoffAt: Date.parse(ref(1).handoffAt) }]);
-
-    // 읽은 뒤 전송 실패가 돌아오더라도 확정된 목록은 남는다.
-    const racing = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Already read" });
-    let duringSend: ReturnType<typeof h.call> | undefined;
-    h.hostFault.duringSend = () => { duringSend = h.call("read", {}, racing.id); };
-    h.hostFault.sendError = "chat_unavailable";
-    expect(await board.execute({ action: "plan", objectiveId: racing.id, retroRefs: [ref(0)] }, { cwd: h.workspace })).toMatchObject({ isError: true });
-    expect((await duringSend)?.structuredContent.objective).toMatchObject({ commanderContext: { retrospectiveHints: [{ ...ref(0), text: "First" }] } });
-    expect(h.store.find(racing.id)?.retrospectiveRefs).toEqual([{ ...ref(0), handoffAt: Date.parse(ref(0).handoffAt) }]);
-  });
-
-  it("limits complete decisions to the first commander read per session, never a member read", async () => {
+  it("limits standing decisions to the first commander read per session, never a member read", async () => {
     const h = planningBoard();
     const { id } = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Context",
       missions: [{ text: "work" }] });
     const member = h.store.memberAdd(id, { role: "implementer", launch: SONNET }, "human").members[0]!.id;
-    const ref = pastLessons(h, "budget", "가".repeat(100), "Short reminder");
     const tools = createCommodoreBoardTools(h.ctx, h.store, h.launch, "c1", undefined, () => true);
-    const direct = (objectiveId: string, retroRefs: ReturnType<typeof ref>[]) => toolForAction(tools, "commence").execute({
-      action: "commence", objectiveId, retroRefs,
-    }, { cwd: h.workspace });
-    expect(await direct(id, [ref(0), ref(1)])).toMatchObject({ isError: false });
+    await h.launch.startCommander(id);
     await h.launch.muster(id);
     const board = toolForAction(tools, "standing_save");
     for (const letter of ["가", "나"]) {
@@ -4970,29 +4829,13 @@ describe("Objectives contract", () => {
     expect(await read(member, "read")).not.toHaveProperty("commanderContext");
     const first = await read(id, "read");
     expect(first).toMatchObject({ commanderContext: {
-      standingDecisions: [h.store.standingDecisions(id)[0]], retrospectiveHints: [{ ...ref(1), text: "Short reminder" }],
+      standingDecisions: [h.store.standingDecisions(id)[0]],
     } });
-    expect(h.store.find(id)?.retrospectiveRefs).toEqual([{ ...ref(1), handoffAt: Date.parse(ref(1).handoffAt) }]);
     const again = await read(id, "mine");
     expect(again).not.toHaveProperty("commanderContext");
     expect(Buffer.byteLength(JSON.stringify(first)) - Buffer.byteLength(JSON.stringify(again))).toBeLessThanOrEqual(1024);
     h.chatGenerations.set(id, "fresh");
     expect(await read(id, "mine")).toEqual(first);
-
-    const empty = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "No room" });
-    expect(await direct(empty.id, [ref(0)])).toMatchObject({ isError: false });
-    const decisionsOnly = await read(empty.id, "mine");
-    expect(decisionsOnly).toMatchObject({ commanderContext: { standingDecisions: [h.store.standingDecisions(id)[0]] } });
-    expect(decisionsOnly).not.toHaveProperty("commanderContext.retrospectiveHints");
-    expect(h.store.find(empty.id)).not.toHaveProperty("retrospectiveRefs");
-    expect(await read(empty.id, "read")).not.toHaveProperty("commanderContext");
-    const legacy = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Already planned" });
-    await h.launch.requestPlan(legacy.id);
-    const restarted = h.restart();
-    const start = toolForAction(createCommodoreBoardTools(h.ctx, restarted.store, restarted.launch, "c1"), "commence");
-    expect(await start.execute({ action: "commence", objectiveId: legacy.id, retroRefs: [ref(1)] }, { cwd: h.workspace }))
-      .toMatchObject({ structuredContent: { ok: true, skippedRetroRefs: [0] } });
-    expect(restarted.store.find(legacy.id)).not.toHaveProperty("retrospectiveRefs");
   });
 
   it("persists steer notices for the Commander on read and mine while isolating members, other objectives, row views, and direct messages", async () => {

@@ -529,7 +529,7 @@ function drawDoubleLoop(k: GlanceKit, c: GlancePalette, t: number, reduced: bool
   });
   k.text(L.outer ?? "", 20, 20, { align: "left", size: 12, weight: 700, color: c.flow, a: atTime(t, 0.3) });
   k.text(L.inner ?? "", 20, 38, { align: "left", size: 12, weight: 700, color: c.loop, a: atTime(t, 0.6) });
-  // 배우는 길: 결과 판단 → 회고 → learning-harvest → 규칙·skill → 다시 설명·정보로
+  // 배우는 길: 결과 판단 → learning-harvest → 규칙·skill → 기억 lessons → 다시 설명·기억으로
   const ph = reduced ? 0.5 : ((t - 2) / 4.4) % 1;
   const learns = [L.learn0 ?? "", L.learn1 ?? "", L.learn2 ?? ""];
   learns.forEach((s, i) => {
@@ -540,7 +540,7 @@ function drawDoubleLoop(k: GlanceKit, c: GlancePalette, t: number, reduced: bool
     k.tag(s, 520, y, { size: 12, color: c.result, line: c.result, a });
     if (i < 2) k.line([[520, y - 15], [520, y - 65]], c.result, a * 0.6, 1.2, [2, 4]);
   });
-  k.text(L.memory ?? "", 520, 284, { size: 11, weight: 500, color: c.ink2, a: atTime(t, 2.4) });
+  if (L.memory) k.text(L.memory, 520, 284, { size: 11, weight: 500, color: c.ink2, a: atTime(t, 2.4) });
   if (t > 2 || reduced) {
     const path = (u: number): [number, number] => {
       if (u < 0.25) {
