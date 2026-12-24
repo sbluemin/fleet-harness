@@ -9,7 +9,7 @@ import { RESULT_LIMITS, type EvidenceMetadata } from "@fleet-console/protocol/fe
 export const EVIDENCE_EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "text/plain": "txt" } as const;
 export const TEXT_EVIDENCE_EXTENSIONS = [".md", ".txt", ".log", ".json"];
 export class EvidenceError extends Error {
-  constructor(readonly code: string, readonly reason?: string) { super(code); }
+  constructor(readonly code: string, readonly reason?: string, readonly bytesOver?: number) { super(code); }
 }
 export type EvidenceBytes = Omit<EvidenceMetadata, "evidenceId" | "capturedAt"> & { readonly data: Buffer };
 const inside = (root: string, file: string) => {
@@ -23,7 +23,7 @@ function metadata(data: Buffer, filePath: string): Omit<EvidenceBytes, "data"> {
   const image = imageInfo(data);
   if (image) return { name: attachmentName(path.basename(filePath), image.type), mediaType: image.type, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex"), ...(image.width ? { width: image.width } : {}), ...(image.height ? { height: image.height } : {}) };
   if (!TEXT_EVIDENCE_EXTENSIONS.includes(path.extname(filePath).toLowerCase())) throw new EvidenceError("evidence_type");
-  if (data.length > RESULT_LIMITS.textBytes) throw new EvidenceError("evidence_too_large");
+  if (data.length > RESULT_LIMITS.textBytes) throw new EvidenceError("evidence_too_large", undefined, data.length - RESULT_LIMITS.textBytes);
   let text: string;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(data); }
   catch { throw new EvidenceError("evidence_type"); }
@@ -56,7 +56,8 @@ export async function readSharedEvidence(filePath: string, scratchpad: string, s
     if (!stat.isFile()) throw new EvidenceError("evidence_not_regular");
     if (stat.nlink !== 1n) throw new EvidenceError("evidence_hardlink");
     if (process.getuid && stat.uid !== BigInt(process.getuid())) throw new EvidenceError("evidence_not_owned");
-    if (stat.size <= 0n || stat.size > BigInt(RESULT_LIMITS.imageBytes)) throw new EvidenceError("evidence_too_large");
+    if (stat.size <= 0n) throw new EvidenceError("evidence_too_large", "Empty file.");
+    if (stat.size > BigInt(RESULT_LIMITS.imageBytes)) throw new EvidenceError("evidence_too_large", undefined, Number(stat.size) - RESULT_LIMITS.imageBytes);
     return stat;
   };
   try {
