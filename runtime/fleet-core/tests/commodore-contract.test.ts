@@ -38,7 +38,7 @@ import { objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console
 import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { createCommodoreSession } from "../features/commodore/host/session.js";
-import { ADMIRAL_DELEGATION_MARK, commodoreSystemPrompt, messagePromptText, type CommodoreVoice } from "../features/commodore/host/prompt.js";
+import { ADMIRAL_DELEGATION_MARK, commodoreSystemPrompt, errandNote, messagePromptText, type CommodoreVoice } from "../features/commodore/host/prompt.js";
 import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import { createTaskforceStore } from "../features/commodore/host/taskforce/store.js";
 import { createCommodoreStore as createHostStore, type CommodoreStoreOptions } from "../features/commodore/host/store.js";
@@ -2748,6 +2748,14 @@ describe("commodore session", () => {
     expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => {} }).read("t1")?.errands).toEqual([{ id: errandId, title: "Merge the fix", next: "Merge", link: "https://example.com/pull/1" }]);
     expect((await call("errand", { action: "done", errandId })).structuredContent).toEqual({ errands: [] });
     expect((await call("errand", { action: "done", errandId })).structuredContent).toMatchObject({ error: "unknown_errand" });
+    // 출처 위임은 콘솔이 턴에서 얻어 저장하고, 모델에는 보이지 않는다.
+    const errandTool = createCommodoreTools({ commodoreId: "t1", theaterRoot: h.objectivesDir, store: h.store, turnMeta: () => ({ admiralDelegationId: "d1" }) }).find((tool) => tool.name === "errand")!;
+    await errandTool.execute({ action: "save", title: "Merge it", next: "Wait" }, { cwd: h.objectivesDir });
+    const origin = h.store.read("t1")!.errands![0]!;
+    expect(origin.admiralDelegationId).toBe("d1");
+    expect((await call("errand", { action: "list" })).structuredContent).toEqual({ errands: [{ id: origin.id, title: "Merge it", next: "Wait" }] });
+    expect(errandNote([origin])).not.toContain("d1");
+    h.store.errandDone("t1", origin.id);
 
     // fleet-memory — 사령관 도구로만 쓰고, 다음 깨움부터 인덱스가 턴에 실린다. 출처는 이 Theater 보드의 목표만 받는다.
     expect((await call("memory", { action: "save", branch: "quality", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource.", sourceObjectiveIds: ["elsewhere"] })).structuredContent).toMatchObject({ error: "unknown_objective" });

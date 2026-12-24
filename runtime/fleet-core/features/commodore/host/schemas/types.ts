@@ -60,7 +60,7 @@ export const errandInputSchema = z.object({
   // 화면이 그대로 여는 주소다 — http(s)만 받는다.
   link: z.string().trim().max(500).regex(/^https?:\/\/\S+$/).optional(),
 }).strict();
-const commodoreErrandSchema = errandInputSchema.extend({ id: ids }).strict();
+const commodoreErrandSchema = errandInputSchema.extend({ id: ids, admiralDelegationId: ids.optional() }).strict();
 export const commodoreRoutineSchema = routineInputSchema.extend({
   id: ids, enabled: z.boolean(), pausedBy: z.literal("person").optional(),
   createdAt: routineTimestamp, updatedAt: routineTimestamp, lastRunAt: routineTimestamp.optional(),
@@ -206,6 +206,7 @@ export const commodoreTranscriptEntrySchema = z.discriminatedUnion("kind", [
   z.object({ ...transcriptBase, kind: z.literal("received"), messageId: ids, from: peer, text, replyTo: ids.optional(), attachments: z.array(z.object({ id: ids, preview: z.literal(true).optional() }).strict()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(), imageBytes: z.number().int().nonnegative().optional() }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("received-read"), seqs: z.array(z.number().int().nonnegative()).min(1).max(MAX_TRANSCRIPT_PAGE) }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("skipped"), seqs: z.array(z.number().int().nonnegative()).min(1).max(MAX_TRANSCRIPT_PAGE), code: z.string().max(64), detail: z.string().max(MAX_TRANSCRIPT_DETAIL).optional() }).strict(),
+  z.object({ ...transcriptBase, kind: z.literal("delegation-report"), admiralDelegationId: ids, delegationReport: delegationReportSchema }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("mention-result"), messageSeq: z.number().int().nonnegative(), unrelayed: z.array(peer).max(MAX_COMMODORE_REFERENCES) }).strict(),
   // 기록은 덧붙이기만 한다 — 지난 message 줄을 고쳐 쓰지 않고 이 줄이 가리킨다. 이 낱말을 모르는 옛 판은 깨진 줄처럼 건너뛴다.
   z.object({ ...transcriptBase, kind: z.literal("undelivered"), seqs: z.array(z.number().int().nonnegative()).min(1).max(MAX_TRANSCRIPT_PAGE) }).strict(),

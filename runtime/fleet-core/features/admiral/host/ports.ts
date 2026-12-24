@@ -83,10 +83,12 @@ export interface AdmiralTaskforceReadResult {
 }
 
 export type AdmiralCommodoreTranscriptSnippet = Extract<CommodoreTranscriptEntry,
-  { kind: "message" | "text" | "result" | "tool" | "skipped" | "undelivered" | "requeued" | "wake" | "error" }>;
+  { kind: "message" | "text" | "result" | "tool" | "skipped" | "undelivered" | "requeued" | "wake" | "delegation-report" | "error" }>;
 
 export interface AdmiralCommodoreReadResult {
   readonly answerPending?: boolean;
+  /** 이 위임에서 적은 하던 일이 남아 있다. */
+  readonly errandOpen?: boolean;
   readonly commodoreId: string;
   readonly alias: string;
   readonly description?: string;

@@ -31,13 +31,16 @@ function replyOf(item: AdmiralDelegation, commodores: AdmiralCommodorePort): { r
     try { entries = commodores.readCommodore(item.commodoreId, { delegationId: item.id, afterSeq: item.commodoreMessageSeq ?? 0 })?.entries ?? []; }
     catch { /* 아래에서 원장의 답을 쓴다. */ }
     const answered = entries.flatMap((entry) => entry.kind === "result" && entry.outcome === "ok" && entry.admiralDelegationId === item.id ? [entry] : []);
+    // 하던 일을 끝내 완료된 위임은 제목만 남으므로, 그 전에 사령관이 보고한 내용도 함께 싣는다.
+    const closed = entries.findLast((entry) => entry.kind === "delegation-report" && entry.admiralDelegationId === item.id && entry.seq > (answered.at(-1)?.seq ?? 0));
+    const closing = closed?.kind === "delegation-report" ? closed.delegationReport.summary : undefined;
     const textsIn = (turnId: string | undefined) => entries.flatMap((entry) =>
       entry.kind === "text" && turnId !== undefined && entry.turnId === turnId && entry.admiralDelegationId === item.id ? [entry.text.trim()] : []);
     const texts = textsIn(answered.findLast((entry) => textsIn(entry.turnId).length)?.turnId);
     const lastReport = answered.at(-1)?.delegationReport;
     const report = lastReport?.summary;
-    const parts = [...(report && !texts.some((text) => text.includes(report)) ? [report] : []), ...texts].filter(Boolean);
-    if (parts.length) return { text: maskSecrets(parts.join("\n\n")), cut: false, workingOnly: lastReport?.status === "working" };
+    const parts = [closing, ...(report && !texts.some((text) => text.includes(report)) ? [report] : []), ...texts].filter(Boolean);
+    if (parts.length) return { text: maskSecrets(parts.join("\n\n")), cut: false, workingOnly: !closing && lastReport?.status === "working" };
   }
   const text = item.latestReply ?? "";
   return { text, cut: text.length >= LEDGER_REPLY, workingOnly: false };

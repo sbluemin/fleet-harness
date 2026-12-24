@@ -74,6 +74,8 @@ export interface CommodoreErrand {
   /** 다음 할 일. */
   next: string;
   link?: string | undefined;
+  /** 처음 적은 턴의 제독 위임. 콘솔이 적고, 모델에는 보이지 않는다. 끝내면 이 위임에 완료를 알린다. */
+  admiralDelegationId?: string | undefined;
 }
 
 export interface CommodoreDescription {
@@ -374,6 +376,8 @@ export type CommodoreTranscriptEntry =
    */
   | CommodoreTranscriptBase & { readonly kind: "skipped"; readonly seqs: readonly number[]; readonly code: string; readonly detail?: string }
   /** 사람의 멘션을 처리한 턴의 결과. 빈 목록은 그 턴에서 모두 전했다는 뜻이다. */
+  /** 하던 일을 끝내 그 일을 맡긴 위임이 끝났다. 어느 턴에서든 적히므로 턴의 결말(`result`)과 섞지 않는다. */
+  | CommodoreTranscriptBase & { readonly kind: "delegation-report"; readonly admiralDelegationId: string; readonly delegationReport: CommodoreDelegationReport }
   | CommodoreTranscriptBase & { readonly kind: "mention-result"; readonly messageSeq: number; readonly unrelayed: readonly CommodorePeer[] }
   /** 자율 운영이 꺼질 때 아직 턴에 싣지 못한 사람의 메시지 — 기록의 그 `message` 줄 seq. 서랍이 그 메시지에 「전달되지 않음」을 단다. */
   | CommodoreTranscriptBase & { readonly kind: "undelivered"; readonly seqs: readonly number[] }
