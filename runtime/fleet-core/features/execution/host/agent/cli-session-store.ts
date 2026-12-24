@@ -65,7 +65,8 @@ export interface CliResumePolicy {
  *   (~100k-160k input-eq), ~25k-30k newInput + ~250k-400k cacheRead + 20-45s on Codex, and ~68k-114k newInput +
  *   30-60s on agy; typical Commander sessions average ~88k context on Claude C (49k-94k on A/B/D).
  * - Warm cache (<= 5 min universal TTL): cache-read discount (~0.1x) beats fresh start up to 200k tokens (<= 80% window)
- *   on Codex and Antigravity, while paired Claude C W3 measurements show opening fresh beats resuming above 140k tokens.
+ *   on Codex and Antigravity. On Claude, two paired C W3 runs at ~189k and ~196k cost less when opened fresh, so the
+ *   cap is set lower, at 140k.
  * - Cold cache (5 min .. 2 hr): uncached re-read (~1.0-1.25x once) still beats fresh re-orientation + latency up to
  *   120k tokens (<= 50% window, or <= 25 turns if context occupancy was unobserved); above that, open fresh.
  * - Stale (> 2 hr): always open fresh; the board is long-term memory.
