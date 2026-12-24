@@ -1246,6 +1246,50 @@ async function readCast(tabId, state, params) {
   return cast;
 }
 
+// A window can reappear while captureScreenshot is in flight. Resize its
+// JPEG offscreen instead of applying a clip to the window's selected tab.
+async function compactHiddenFrame(data, { maxWidth, maxHeight, quality }) {
+  const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(data)], { type: "image/jpeg" }));
+  try {
+    const scale = Math.min(maxWidth / bitmap.width, maxHeight / bitmap.height);
+    if (scale >= 1) return data;
+    const canvas = new OffscreenCanvas(
+      Math.max(1, Math.round(bitmap.width * scale)),
+      Math.max(1, Math.round(bitmap.height * scale)),
+    );
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: quality / 100 });
+    return new Uint8Array(await jpeg.arrayBuffer()).toBase64();
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function captureStalledPreview(tabId, cast, isCurrent, options, castParams) {
+  const { active } = await chrome.tabs.get(tabId);
+  if (!isCurrent() || cast.data) return;
+  const params = { format: "jpeg", quality: castParams.quality };
+  if (active) {
+    // Selection is per window. Only an explicit hidden event allows a
+    // screenshot of a selected tab, even when the stream has gone quiet.
+    if (!cast.hidden) return;
+    const { data } = await cdpSend(tabId, "Page.captureScreenshot", params);
+    // A screenshot can itself briefly signal visibility and wake the cast.
+    if (!isCurrent() || cast.data || !data) return;
+    return options.mode === "expanded" ? data : compactHiddenFrame(data, castParams);
+  }
+
+  if (options.mode !== "expanded") {
+    params.clip = await compactClip(tabId, options);
+    if (!params.clip) return;
+    params.optimizeForSpeed = true;
+  }
+  // Recheck selection after asynchronous layout reads before using a clip.
+  const tab = await chrome.tabs.get(tabId);
+  if (tab.active || !isCurrent() || cast.data) return;
+  return (await cdpSend(tabId, "Page.captureScreenshot", params)).data;
+}
+
 // Never use captureVisibleTab for previews, even on debugger failure.
 export async function capturePreview(tabId, isCurrent, options) {
   const state = getTabState(tabId);
@@ -1258,28 +1302,22 @@ export async function capturePreview(tabId, isCurrent, options) {
     state.previewQuality ??= { compact: 40, expanded: 70 };
     const quality = state.previewQuality[mode];
     const params = { format: "jpeg", quality };
-    const cast = await readCast(tabId, state, mode === "compact" ? {
+    const castParams = mode === "compact" ? {
       ...params,
       maxWidth: clampInt(options.maxWidth, 1, 640, 480),
       maxHeight: clampInt(options.maxHeight, 1, 640, 480),
-    } : params);
+    } : params;
+    const cast = await readCast(tabId, state, castParams);
     if (!cast || !isCurrent() || !state.attached) return;
-    let data = cast.data;
-    cast.data = undefined;
-    if (!data && performance.now() - cast.lastFrame >= 500) {
-      // A background tab can stop producing frames entirely. A clip changes
-      // the live viewport, so recheck activation after the asynchronous reads.
-      if ((await chrome.tabs.get(tabId)).active) return;
-      if (mode === "compact") {
-        params.clip = await compactClip(tabId, options);
-        if (!params.clip) return;
-        params.optimizeForSpeed = true;
-      }
-      const tab = await chrome.tabs.get(tabId);
-      if (tab.active || !isCurrent() || state.cast !== cast) return;
-      data = cast.data ?? (await cdpSend(tabId, "Page.captureScreenshot", params)).data;
+    let fallback;
+    if (!cast.data && performance.now() - cast.lastFrame >= 500) {
+      const current = () => state.cast === cast && isCurrent() && state.attached;
+      fallback = await captureStalledPreview(tabId, cast, current, options, castParams);
+      if (!current()) return;
     }
-    if (!data || state.cast !== cast) return;
+    const data = cast.data ?? fallback;
+    cast.data = undefined;
+    if (!data) return;
     const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
     if (data.length * 3 / 4 - padding > 700 * 1024) {
       state.previewQuality[mode] = Math.max(10, quality - 15);
