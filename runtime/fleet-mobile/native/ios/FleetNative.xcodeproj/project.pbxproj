@@ -215,6 +215,7 @@
 		AD0000000000000000000008 /* AdmiralContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000008 /* AdmiralContractTests.swift */; };
 		AD0000000000000000000009 /* AdmiralMetalEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000009 /* AdmiralMetalEngine.swift */; };
 		AD000000000000000000000A /* AdmiralLookSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD000000000000000000000A /* AdmiralLookSheetView.swift */; };
+		AD000000000000000000000E /* AdmiralReferenceDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD000000000000000000000E /* AdmiralReferenceDeck.swift */; };
 		AD000000000000000000000B /* admiral.msl in Resources */ = {isa = PBXBuildFile; fileRef = BD000000000000000000000B /* admiral.msl */; };
 		AD000000000000000000000C /* AdmiralPlanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD000000000000000000000C /* AdmiralPlanView.swift */; };
 		AD000000000000000000000D /* AdmiralPlanSheetsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD000000000000000000000D /* AdmiralPlanSheetsView.swift */; };
@@ -442,6 +443,7 @@
 		BD0000000000000000000008 /* AdmiralContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdmiralContractTests.swift; sourceTree = "<group>"; };
 		BD0000000000000000000009 /* AdmiralMetalEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralMetalEngine.swift"; sourceTree = "<group>"; };
 		BD000000000000000000000A /* AdmiralLookSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralLookSheetView.swift"; sourceTree = "<group>"; };
+		BD000000000000000000000E /* AdmiralReferenceDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralReferenceDeck.swift"; sourceTree = "<group>"; };
 		BD000000000000000000000B /* admiral.msl */ = {isa = PBXFileReference; lastKnownFileType = text; path = admiral.msl; sourceTree = "<group>"; };
 		BD000000000000000000000C /* AdmiralPlanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralPlanView.swift"; sourceTree = "<group>"; };
 		BD000000000000000000000D /* AdmiralPlanSheetsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralPlanSheetsView.swift"; sourceTree = "<group>"; };
@@ -487,6 +489,7 @@
 				BD0000000000000000000007 /* AdmiralConversationView.swift */,
 				BD0000000000000000000009 /* AdmiralMetalEngine.swift */,
 				BD000000000000000000000A /* AdmiralLookSheetView.swift */,
+				BD000000000000000000000E /* AdmiralReferenceDeck.swift */,
 				BD000000000000000000000C /* AdmiralPlanView.swift */,
 				BD000000000000000000000D /* AdmiralPlanSheetsView.swift */,
 				8AB04EA285E881AA595A4BDB /* AttachmentModels.swift */,
@@ -1150,6 +1153,7 @@
 				AD0000000000000000000007 /* AdmiralConversationView.swift in Sources */,
 				AD0000000000000000000009 /* AdmiralMetalEngine.swift in Sources */,
 				AD000000000000000000000A /* AdmiralLookSheetView.swift in Sources */,
+				AD000000000000000000000E /* AdmiralReferenceDeck.swift in Sources */,
 				AD000000000000000000000C /* AdmiralPlanView.swift in Sources */,
 				AD000000000000000000000D /* AdmiralPlanSheetsView.swift in Sources */,
 			);

@@ -1013,4 +1013,30 @@ private final class FakeAdmiralApprovalTransport: ConsoleTransportClient, @unche
     }
     return immediateResponse
   }
+
+  func testOperationMentionsReachTheConsoleByIdAndFallBackToTheirTitle() throws {
+    func task(_ id: String, _ title: String, _ status: AdmiralTaskStatus, at: Int64, completedAt: Int64? = nil) -> AdmiralTask {
+      AdmiralTask(id: id, title: title, description: "", emoji: "🧾", delegationIds: [], status: status,
+                  createdAt: at, updatedAt: at, completedAt: completedAt, archivedAt: nil)
+    }
+    let day: Int64 = 86_400_000
+    let recent = AdmiralOperationMentions.recent([
+      task("done", "정산", .completed, at: 9, completedAt: 2 * day), task("old", "옛 정산", .completed, at: 8, completedAt: 1),
+      task("a1", "결제 수정", .active, at: 1), task("a2", "결제 문구", .active, at: 2), task("ask", "영수증", .attention, at: 0),
+    ], nowMs: 2 * day + 1)
+    XCTAssertEqual(recent.map(\.id), ["ask", "a2", "a1", "done"])
+    XCTAssertEqual(AdmiralOperationMentions.matching("결제", in: recent, delegations: []).map(\.id), ["a2", "a1"])
+
+    let mark = "\u{FFFC}"
+    let operation = ComposerCandidate(.operation(id: "a1", emoji: "🧾"), title: "결제 수정")
+    let room = ComposerCandidate(.taskforce("t1"), title: "출시반")
+    let document = ComposerDocument("\(mark) \(mark) 상태는?", chips: [0: operation, 2: room])
+    let sent = document.outgoing()
+    XCTAssertEqual(sent.text, "\(mark) \(mark) 상태는?")
+    XCTAssertEqual(sent.references.map { $0.wire as? [String: String] },
+                   [["kind": "operation", "id": "a1"], ["kind": "taskforce", "id": "t1"]])
+    let plain = document.outgoing(operationsAsText: true)
+    XCTAssertEqual(plain.text, "@결제 수정 \(mark) 상태는?")
+    XCTAssertEqual(plain.references, [.taskforce("t1")])
+  }
 }

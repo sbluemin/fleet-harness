@@ -1080,21 +1080,7 @@ struct AdmiralConversationView: View {
   // MARK: - Composer Dock (C-A02: @ references, / command deck, stopMode only when empty)
 
   private var referenceCandidates: [ComposerCandidate] {
-    var list: [ComposerCandidate] = []
-    for c in store.state?.commodores ?? [] {
-      list.append(ComposerCandidate(.commodore(c.commodoreId), title: c.displayName))
-      for obj in c.objectives where !obj.isArchived {
-        list.append(ComposerCandidate(
-          .peerObjective(id: obj.objectiveId, commodoreId: c.commodoreId),
-          title: obj.title,
-          executionMode: obj.executionMode
-        ))
-      }
-    }
-    for tf in store.state?.taskforces ?? [] {
-      list.append(ComposerCandidate(.taskforce(tf.taskforceId), title: tf.name))
-    }
-    return list
+    AdmiralOperationMentions.candidates(document: draft.document, taskforces: store.state?.taskforces ?? [])
   }
 
   private var hasComposerContent: Bool {
@@ -1198,7 +1184,7 @@ struct AdmiralConversationView: View {
             candidates: referenceCandidates,
             avatar: { candidateId in
               let ref = referenceCandidates.first(where: { $0.id == candidateId })?.reference
-              return AnyView(admiralReferenceAvatar(ref, taskforces: taskforces, size: 16))
+              return AnyView(AdmiralReferenceAvatar(reference: ref, taskforces: taskforces, avatarBook: avatarBook, size: 16))
             },
             fontSize: fontScale.scaledSize(16),
             foreground: UIColor(FleetPalette.text),
@@ -1363,45 +1349,6 @@ struct AdmiralConversationView: View {
     .accessibilityIdentifier(identifier)
   }
 
-  @ViewBuilder
-  private func admiralReferenceAvatar(
-    _ reference: ComposerReference?,
-    taskforces: [AdmiralTaskforceInfo],
-    size: CGFloat
-  ) -> some View {
-    switch reference {
-    case .commodore(let id):
-      AdmiralTargetAvatarView(
-        commodoreId: id,
-        taskforceId: nil,
-        taskforces: taskforces,
-        avatarBook: avatarBook,
-        size: size
-      )
-    case .taskforce(let id):
-      AdmiralTargetAvatarView(
-        commodoreId: nil,
-        taskforceId: id,
-        taskforces: taskforces,
-        avatarBook: avatarBook,
-        size: size
-      )
-    case .objective(let id), .peerObjective(let id, _):
-      MongleAvatarView(
-        input: ObjectiveAvatarResolver.commanderInput(
-          for: ObjectiveItem(id: id, commodoreId: "", title: ""),
-          book: avatarBook,
-          size: size
-        )
-      )
-    case .plugin, nil:
-      Image(systemName: "sparkles")
-        .font(.system(size: size * 0.78, weight: .medium))
-        .foregroundStyle(FleetPalette.secondary)
-        .frame(width: size, height: size)
-    }
-  }
-
   private func submitDraft() {
     let finalized = editorState.finalizeForSend() ?? draft.document
     let outgoing = finalized.outgoing()
@@ -1417,6 +1364,7 @@ struct AdmiralConversationView: View {
       let ok = await store.sendMessage(
         text: outgoing.text,
         references: outgoing.references,
+        withoutOperations: finalized.outgoing(operationsAsText: true),
         attachmentIds: attachmentIds,
         plan: sendAsPlan
       )
@@ -1444,26 +1392,22 @@ private struct AdmiralComposerDeck: View {
 
   var body: some View {
     if let token = editor.token {
-      let sections = (token.isCommand ? commandSections(token.query) : referenceSections(token.query))
-        .filter { !$0.items.isEmpty }
-      Group {
-        if !sections.isEmpty {
-          ComposerDeckView(sections: sections, maxHeight: 200)
-            .accessibilityIdentifier(token.isCommand ? "admiralCommandDeck" : "admiralReferenceDeck")
+      if token.isCommand {
+        let sections = commandSections(token.query).filter { !$0.items.isEmpty }
+        Group {
+          if !sections.isEmpty {
+            ComposerDeckView(sections: sections, maxHeight: 200)
+              .accessibilityIdentifier("admiralCommandDeck")
+          }
         }
+        .onAppear { Task { await store.loadAgentModelsIfNeeded() } }
+        .onDisappear { page = .commands }
+      } else {
+        AdmiralReferenceDeck(
+          editor: editor, store: store, query: token.query, document: document, avatarBook: avatarBook,
+          strings: strings, maxHeight: 200, identifier: "admiralReferenceDeck"
+        )
       }
-      .onAppear {
-        if token.isCommand {
-          Task { await store.loadAgentModelsIfNeeded() }
-        }
-      }
-      .onChange(of: token.isCommand) { _, isCmd in
-        page = .commands
-        if isCmd {
-          Task { await store.loadAgentModelsIfNeeded() }
-        }
-      }
-      .onDisappear { page = .commands }
     }
   }
 
@@ -1474,102 +1418,6 @@ private struct AdmiralComposerDeck: View {
         .foregroundStyle(FleetPalette.secondary)
         .frame(width: 26, height: 26)
     )
-  }
-
-  private func referenceSections(_ query: String) -> [ComposerDeckSection] {
-    let taken = Set(document.ids)
-    let taskforces = store.state?.taskforces ?? []
-
-    func matches(_ values: String...) -> Bool {
-      query.isEmpty || values.contains { $0.localizedCaseInsensitiveContains(query) }
-    }
-
-    var commodoreItems: [ComposerDeckItem] = []
-    for c in store.state?.commodores ?? [] {
-      let cMatched = matches(c.displayName, c.label, c.theaters.joined(separator: " "))
-      let matchingObjectives = c.objectives.filter { !$0.isArchived && matches($0.title) }
-      guard cMatched || !matchingObjectives.isEmpty else { continue }
-
-      let cRef = ComposerReference.commodore(c.commodoreId)
-      commodoreItems.append(
-        ComposerDeckItem(
-          id: "admiralRef:\(cRef.key)",
-          label: c.displayName,
-          detail: c.theaters.first,
-          value: taken.contains(cRef.key) ? strings.deckTaken : nil,
-          enabled: document.canInsert(cRef),
-          icon: AnyView(
-            MongleAvatarView(
-              input: AdmiralProjections.mongleInput(
-                commodoreId: c.commodoreId,
-                taskforceId: nil,
-                taskforces: taskforces,
-                avatarBook: avatarBook,
-                size: 26
-              )
-            )
-          )
-        ) {
-          editor.select(ComposerCandidate(cRef, title: c.displayName))
-        }
-      )
-
-      for obj in (cMatched ? c.objectives.filter { !$0.isArchived }.prefix(2) : matchingObjectives.prefix(3)) {
-        let oRef = ComposerReference.peerObjective(id: obj.objectiveId, commodoreId: c.commodoreId)
-        commodoreItems.append(
-          ComposerDeckItem(
-            id: "admiralRef:\(oRef.key)",
-            label: obj.title,
-            detail: obj.missionsTotal > 0 ? strings.missionProgress(done: obj.missionsDone, total: obj.missionsTotal) : nil,
-            value: taken.contains(oRef.key) ? strings.deckTaken : nil,
-            indented: true,
-            enabled: document.canInsert(oRef),
-            isSwarm: ObjectiveExecutionMode.isSwarm(obj.executionMode),
-            swarmReferenceId: obj.executionMode == nil ? obj.objectiveId : nil,
-            icon: AnyView(
-              MongleAvatarView(
-                input: ObjectiveAvatarResolver.commanderInput(
-                  for: ObjectiveItem(id: obj.objectiveId, commodoreId: c.commodoreId, title: obj.title),
-                  book: avatarBook,
-                  size: 24
-                )
-              )
-            )
-          ) {
-            editor.select(ComposerCandidate(oRef, title: obj.title, executionMode: obj.executionMode))
-          }
-        )
-      }
-    }
-
-    let tfItems: [ComposerDeckItem] = taskforces
-      .filter { matches($0.name, $0.topic) }
-      .map { tf in
-        let ref = ComposerReference.taskforce(tf.taskforceId)
-        return ComposerDeckItem(
-          id: "admiralRef:\(ref.key)",
-          label: tf.name,
-          detail: tf.topic.isEmpty ? nil : tf.topic,
-          value: taken.contains(ref.key) ? strings.deckTaken : nil,
-          enabled: document.canInsert(ref),
-          icon: AnyView(
-            AdmiralTargetAvatarView(
-              commodoreId: nil,
-              taskforceId: tf.taskforceId,
-              taskforces: taskforces,
-              avatarBook: avatarBook,
-              size: 26
-            )
-          )
-        ) {
-          editor.select(ComposerCandidate(ref, title: tf.name))
-        }
-      }
-
-    return [
-      ComposerDeckSection(id: "commodores", title: strings.deckCommodores, items: commodoreItems),
-      ComposerDeckSection(id: "taskforces", title: strings.deckTaskforces, items: tfItems),
-    ]
   }
 
   private func commandSections(_ query: String) -> [ComposerDeckSection] {

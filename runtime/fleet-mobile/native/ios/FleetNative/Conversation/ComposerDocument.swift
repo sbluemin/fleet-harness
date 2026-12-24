@@ -6,6 +6,8 @@ enum ComposerReference: Hashable, Sendable {
   case commodore(String)
   case taskforce(String)
   case peerObjective(id: String, commodoreId: String)
+  /// Admiral only. The emoji is the operation's face; the wire carries just the id.
+  case operation(id: String, emoji: String)
   case plugin(String)
 
   // Mirrors MAX_COMMODORE_REFERENCES and MAX_COMMODORE_ENTITY_REFERENCES.
@@ -15,6 +17,11 @@ enum ComposerReference: Hashable, Sendable {
   var isEntity: Bool {
     if case .plugin = self { return false }
     return true
+  }
+
+  var isOperation: Bool {
+    if case .operation = self { return true }
+    return false
   }
 
   var objectiveId: String? {
@@ -30,6 +37,7 @@ enum ComposerReference: Hashable, Sendable {
     case .commodore(let id): return "commodore:\(id)"
     case .taskforce(let id): return "taskforce:\(id)"
     case .peerObjective(let id, let owner): return "peerObjective:\(owner):\(id)"
+    case .operation(let id, _): return "operation:\(id)"
     case .plugin(let id): return "plugin:\(id)"
     }
   }
@@ -40,6 +48,7 @@ enum ComposerReference: Hashable, Sendable {
     case .commodore(let id): return ["kind": "commodore", "id": id]
     case .taskforce(let id): return ["kind": "taskforce", "id": id]
     case .peerObjective(let id, let owner): return ["kind": "peerObjective", "id": id, "commodoreId": owner]
+    case .operation(let id, _): return ["kind": "operation", "id": id]
     case .plugin(let id): return ["kind": "plugin", "id": id]
     }
   }
@@ -88,14 +97,15 @@ struct ComposerDocument: Equatable, Sendable {
 
   /// The message with one U+FFFC per reference. The server refuses a mark without a
   /// reference, a repeated target or an exceeded limit, so those marks become plain text.
-  func outgoing() -> (text: String, references: [ComposerReference]) {
+  /// A Console that predates operation references refuses those too; `operationsAsText` spells them out.
+  func outgoing(operationsAsText: Bool = false) -> (text: String, references: [ComposerReference]) {
     var references: [ComposerReference] = []
     var entities = 0
     let output = NSMutableString(string: text)
     var replacements: [(offset: Int, text: String)] = []
     for (offset, unit) in text.utf16.enumerated() where unit == 0xFFFC {
       let chip = chips[offset]
-      if let reference = chip?.reference, !references.contains(reference),
+      if let reference = chip?.reference, !(operationsAsText && reference.isOperation), !references.contains(reference),
          references.count < ComposerReference.maxCount,
          !reference.isEntity || entities < ComposerReference.maxEntities {
         references.append(reference)

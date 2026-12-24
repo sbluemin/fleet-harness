@@ -92,6 +92,27 @@ internal fun operations(rows: List<JSONObject>, links: Map<String, JSONObject>) 
   Operation(it, it.ids("delegationIds").distinct().mapNotNull(links::get))
 }
 
+/** What the panel lists before anyone searches: everything open, and finished work for a day. */
+internal fun Operation.visibleByDefault(now: Long) = !task.has("archivedAt") &&
+  (section != Section.RECENT || !task.has("completedAt") || task.optLong("completedAt") + 86_400_000L > now)
+
+internal const val MAX_RECENT_MENTIONS = 5
+
+/** Which operations `@` offers, following the Console: urgent first, then newest. */
+internal fun mentionableOperations(rows: List<Operation>, now: Long): List<Operation> =
+  rows.filter { it.visibleByDefault(now) }
+    .sortedWith(compareBy<Operation> { it.section }.thenByDescending { it.task.optLong("createdAt") }.thenBy { it.id })
+
+/** Title hits first, then operations found by description, whoever has the work, or id. */
+internal fun List<Operation>.mentionMatches(query: String): List<Operation> {
+  fun String.hit() = contains(query, ignoreCase = true)
+  val (titled, others) = partition { it.task.str("title").hit() }
+  return titled + others.filter { row ->
+    row.task.str("description").hit() || row.id.startsWith(query, ignoreCase = true) ||
+      row.links.any { it.str("taskforceName").ifEmpty { it.str("commodoreAlias") }.hit() }
+  }
+}
+
 /** Every objective this Admiral can name: Commodore summaries first, then what delegations link to. */
 internal data class KnownObjective(val row: JSONObject, val owner: String)
 

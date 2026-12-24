@@ -25,39 +25,25 @@ import com.dotobokuri.fleet.nativeapp.attachments.AttachmentPickerButton
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.conversation.*
-import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
-import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import com.dotobokuri.fleet.nativeapp.profile.*
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale
-import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
-import com.dotobokuri.fleet.nativeapp.ui.home.HomeObjectiveTone
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import org.json.JSONObject
 
-/** Whoever Admiral lists, topped up with the live roster's phase and look. */
-private fun AdmiralNavigation.mentionable(): List<CommodoreItem> = store.state.details.rows("commodores").map { row ->
-  val id = row.str("commodoreId")
-  crew.firstOrNull { it.id == id } ?: CommodoreItem(id, crewName(id), CommodoreStatus.IDLE)
+private fun Operation.candidate() =
+  ReferenceCandidate(id, task.str("title"), kind = ReferenceCandidateKind.OPERATION, emoji = task.str("emoji"))
+
+private fun Operation.mentionStatus(ko: Boolean) = when {
+  task.has("archivedAt") || task.str("status") == "closed" -> ko.word("정리됨", "Archived")
+  section == Section.ATTENTION -> ko.word("확인 대기", "Needs input")
+  section == Section.ACTIVE -> ko.word("진행 중", "In progress")
+  task.str("status") == "cancelled" -> ko.word("취소됨", "Cancelled")
+  else -> ko.word("완료", "Completed")
 }
 
-private fun AdmiralNavigation.mentionableObjectives(): List<HomeActiveObjectiveItem> =
-  store.state.details.rows("commodores").flatMap { owner ->
-    owner.rows("objectives").filter { it.str("status") == "open" && !it.optBoolean("archived") }.map { goal ->
-      val total = goal.optInt("missionsTotal")
-      HomeActiveObjectiveItem(
-        id = goal.str("objectiveId"),
-        commodoreId = owner.str("commodoreId"),
-        commodoreName = crewName(owner.str("commodoreId")),
-        title = goal.str("title"),
-        tone = HomeObjectiveTone.IDLE,
-        progressLabel = if (total > 0) "${goal.optInt("missionsDone")}/$total" else null,
-        activityAt = goal.optLong("updatedAt"),
-        executionMode = goal.str("executionMode").ifEmpty { null },
-      )
-    }
-  }
-
-/** Adapts the shared reference composer: crew, objectives and rooms behind `@`, Admiral's own commands behind `/`. */
+/** Adapts the shared reference composer: operations and rooms behind `@`, Admiral's own commands behind `/`. */
 @Composable
 internal fun AdmiralComposer(
   nav: AdmiralNavigation,
@@ -89,17 +75,34 @@ internal fun AdmiralComposer(
       if (deck == "slash") roster = emptyList()
     }
   }
-  val commodores = remember(nav.crew, state.details) { nav.mentionable() }
-  val objectives = remember(nav.crew, state.details) { nav.mentionableObjectives() }
-  val byId = remember(commodores) { commodores.associateBy { it.id } }
+  val operations = remember(state.tasks, state.delegations) { operations(state.tasks, state.delegations) }
+  val query = document.token()?.query.orEmpty()
+  var found by remember(store, store.feed.boundary) { mutableStateOf(emptyList<Operation>()) }
+  LaunchedEffect(store, store.feed.boundary, query, deck == "slash") {
+    if (query.isEmpty() || deck == "slash") {
+      found = emptyList()
+      return@LaunchedEffect
+    }
+    delay(200)
+    found = try {
+      val page = store.post(ConsoleRoute.ADMIRAL_TASK_HISTORY, JSONObject().put("query", query))
+      operations(page.rows("tasks"), page.rows("delegations").associateBy { it.str("id") })
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
   val rooms = remember(state.details) {
     state.details.rows("taskforces").map { room ->
       ReferenceCandidate(TASKFORCE + room.str("taskforceId"), room.str("name"),
         subtitle = room.rows("members").map { it.str("label") }.filter(String::isNotBlank).joinToString(" · ").ifEmpty { null })
     }
   }
-  val candidates = remember(commodores, objectives, rooms, plugins) {
-    buildCommodoreReferenceCandidates("", commodores, objectives, plugins.orEmpty()) + rooms
+  // A picked operation vouches for itself: a past one is in no live list.
+  val candidates = remember(document.chips, rooms, plugins) {
+    document.chips.values.filter { it.kind == ReferenceCandidateKind.OPERATION } +
+      buildCommodoreReferenceCandidates("", emptyList(), emptyList(), plugins.orEmpty()) + rooms
   }
   fun pick(candidate: ReferenceCandidate) {
     store.draft = store.draft.select(candidate, COMMODORE_REFERENCE_LIMITS)
@@ -120,6 +123,7 @@ internal fun AdmiralComposer(
   // Read delegated states into local immutable values so ReferenceComposer's deck lambdas recompose on load.
   val loadedPlugins = plugins.orEmpty()
   val loadedRoster = roster
+  val foundOperations = found
 
   val placeholderText = when {
     inPlanStage -> ko.word("하고 싶은 말을 그대로 적으세요…", "Write what you want to change or ask…")
@@ -138,25 +142,42 @@ internal fun AdmiralComposer(
     },
     placeholder = placeholderText,
     composerLabel = ko.word("제독에게 보낼 메시지", "Message to Admiral"),
-    pickLabel = ko.word("사령관·목표·태스크포스 참조", "Reference a Commodore, objective or TaskForce"),
+    pickLabel = ko.word("작전·태스크포스 멘션", "Mention an operation or TaskForce"),
     onSend = { store.send(plan = sendAsPlan) }, onPickerVisibility = onDeck, onDeckModeChanged = { deck = it },
     focusNonce = if (inPlanStage) 0L else store.composerFocusNonce,
     referenceLimits = COMMODORE_REFERENCE_LIMITS,
     atDeckNote = if (full) strings.referenceLimitNote(MAX_COMMODORE_REFERENCES, MAX_COMMODORE_ENTITY_REFERENCES) else null,
     avatar = { candidate, size ->
       if (candidate.id.startsWith(TASKFORCE)) CrewAvatar(nav, candidate.id, candidate.label, size)
-      else ReferenceCandidateAvatar(candidate, nav.looks, byId, size)
+      else ReferenceCandidateAvatar(candidate, nav.looks, emptyMap(), size)
     },
-    atSectionsProvider = { query ->
-      buildCommodoreAtDeckSections(
-        query = query, document = document, currentCommodoreId = "", currentCommodoreName = "",
-        commodores = commodores, activeObjectives = objectives, installedPlugins = loadedPlugins, avatarLooks = nav.looks,
-        strings = strings, canAttachImage = false, onAttachImage = {}, canPasteQuote = false, onPasteQuote = {}, onPickCandidate = ::pick,
-      ) + ComposerDeckSection("taskforces", ko.word("태스크포스", "TaskForces"), rooms.map { room ->
-        val taken = room.key in document.keys
-        ComposerDeckAction(room.key, room.label, room.subtitle, value = if (taken) strings.deckTaken else null,
-          disabled = taken || full, checked = taken, icon = { CrewAvatar(nav, room.id, room.label, 24.dp) }, onSelect = { pick(room) })
-      })
+    atSectionsProvider = { typed ->
+      val recent = mentionableOperations(operations, System.currentTimeMillis())
+      val known = recent.mapTo(HashSet()) { it.id }
+      fun section(id: String, title: String, rows: List<Operation>) = ComposerDeckSection(id, title, rows.map { row ->
+        val candidate = row.candidate()
+        val taken = candidate.key in document.keys
+        ComposerDeckAction(candidate.key, candidate.label, row.task.str("description").ifBlank { null },
+          value = if (taken) strings.deckTaken else row.mentionStatus(ko), disabled = taken || full, checked = taken,
+          icon = { OperationEmoji(row.task.str("emoji"), 24.dp) }, onSelect = { pick(candidate) })
+      }, prefiltered = true)
+      buildList {
+        add(section("operations", ko.word("작전", "Operations"),
+          if (typed.isEmpty()) recent.take(MAX_RECENT_MENTIONS) else recent.mentionMatches(typed)))
+        addAll(buildCommodoreAtDeckSections(
+          query = typed, document = document, currentCommodoreId = "", currentCommodoreName = "",
+          commodores = emptyList(), activeObjectives = emptyList(), installedPlugins = loadedPlugins, avatarLooks = nav.looks,
+          strings = strings, canAttachImage = false, onAttachImage = {}, canPasteQuote = false, onPasteQuote = {}, onPickCandidate = ::pick,
+        ))
+        add(ComposerDeckSection("taskforces", ko.word("태스크포스", "TaskForces"), rooms.map { room ->
+          val taken = room.key in document.keys
+          ComposerDeckAction(room.key, room.label, room.subtitle, value = if (taken) strings.deckTaken else null,
+            disabled = taken || full, checked = taken, icon = { CrewAvatar(nav, room.id, room.label, 24.dp) }, onSelect = { pick(room) })
+        }))
+        // Past operations arrive late, so they go last and never push a row away from the finger.
+        if (typed.isNotEmpty()) add(section("pastOperations", ko.word("지난 작전", "Past operations"),
+          foundOperations.filter { it.id !in known }.mentionMatches(typed)))
+      }
     },
     slashSectionsProvider = {
       admiralCommands(store, ko, strings, loadedRoster, includeChatCommands = !inPlanStage,

@@ -1,6 +1,10 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import androidx.compose.ui.text.input.TextFieldValue
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreOutgoingReference
+import com.dotobokuri.fleet.nativeapp.conversation.ReferenceCandidate
+import com.dotobokuri.fleet.nativeapp.conversation.ReferenceCandidateKind
+import com.dotobokuri.fleet.nativeapp.conversation.ReferenceDocument
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -161,6 +165,30 @@ class Admiral3DAndLocalizationTest {
       .map(::JSONObject).associateBy { it.str("id") }
     fun status(id: String) = delegationStatus(rows.getValue(id), rows::get)
     assertEquals(listOf("recovered", "superseded", "excluded"), listOf("a", "d", "f").map(::status))
+  }
+
+  @Test
+  fun operationMentionsReachTheConsoleByIdAndFallBackToTheirTitle() {
+    fun row(id: String, title: String, status: String, at: Long, completedAt: Long? = null) = Operation(
+      JSONObject().put("id", id).put("title", title).put("status", status).put("createdAt", at).putOpt("completedAt", completedAt), emptyList())
+    val day = 86_400_000L
+    val recent = mentionableOperations(listOf(
+      row("done", "정산", "completed", 9, 2 * day), row("old", "옛 정산", "completed", 8, 1),
+      row("a1", "결제 수정", "active", 1), row("a2", "결제 문구", "active", 2), row("ask", "영수증", "attention", 0)), 2 * day + 1)
+    assertEquals(listOf("ask", "a2", "a1", "done"), recent.map { it.id })
+    assertEquals(listOf("a2", "a1"), recent.mentionMatches("결제").map { it.id })
+
+    val document = ReferenceDocument(TextFieldValue("\uFFFC \uFFFC 상태는?"), mapOf(
+      0 to ReferenceCandidate("a1", "결제 수정", kind = ReferenceCandidateKind.OPERATION, emoji = "🧾"),
+      2 to ReferenceCandidate("taskforce:t1", "출시반")))
+    val (text, references) = document.serializeCommodoreMessage()
+    val wire = admiralReferences(references)
+    assertEquals("\uFFFC \uFFFC 상태는?", text)
+    assertEquals(listOf("operation:a1", "taskforce:t1"),
+      (0 until wire.length()).map { wire.getJSONObject(it).run { str("kind") + ":" + str("id") } })
+    val (plainText, plainReferences) = document.serializeCommodoreMessage(operationsAsText = true)
+    assertEquals("@결제 수정 \uFFFC 상태는?", plainText)
+    assertEquals(listOf(CommodoreOutgoingReference.Commodore("taskforce:t1")), plainReferences)
   }
 
   @Test
