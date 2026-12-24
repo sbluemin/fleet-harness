@@ -1324,8 +1324,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     ...browserDeps, chrome,
     commodoreLabel: (commodoreId) => commodore?.label(commodoreId),
   });
+  // 관리 Desktop은 기동 때 정해진다. 연결이 끊겨도 같은 세션에서 다시 쓸 수 있게 등록은 유지한다.
+  const browserHosts = desktop?.owner.kind === "desktop" ? { browserMcp, chromeMcp } : undefined;
   // WSL에서는 Core가 아니라 실제로 이 Console을 관리하는 Desktop의 플랫폼을 따른다.
-  const recordMcp = desktop?.owner.kind === "desktop" ? createRecordMcpHost({
+  const recordMcp = browserHosts ? createRecordMcpHost({
     transport: mcpHttp.transport,
     onFailure: recordFailure,
     browser: browserService,
@@ -3800,7 +3802,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           decorateOpeningPrompt: (sessionId, opening, prompt) =>
             objectives ? objectives.cliSessionContext.decorateOpeningPrompt(sessionId, opening, prompt) : prompt,
         },
-        host: { ...consoleFeaturePorts, computerUseMcp, browserMcp, chromeMcp, recordMcp, useRequests, useContext, requestLifetime, lifecycle: { registerCleanup: (cleanup) => { executionCleanupCallbacks.add(cleanup); return () => executionCleanupCallbacks.delete(cleanup); } } },
+        host: { ...consoleFeaturePorts, computerUseMcp, ...browserHosts, recordMcp, useRequests, useContext, requestLifetime, lifecycle: { registerCleanup: (cleanup) => { executionCleanupCallbacks.add(cleanup); return () => executionCleanupCallbacks.delete(cleanup); } } },
         dataDir: durablePaths.dir,
         recordFailure,
         agentOptions,
@@ -3998,7 +4000,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         agent: {
           computerUseMcp,
           recordMcp,
-          ...residentBrowserBindings("commodore", { browserMcp, chromeMcp }),
+          ...(browserHosts ? residentBrowserBindings("commodore", browserHosts) : {}),
           spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
           resolveExecutablePath: async () => {
             const executable = await resolveClaudeExecutable?.();
@@ -4139,7 +4141,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         agentDeps: {
           computerUseMcp,
           recordMcp,
-          ...residentBrowserBindings("admiral", { browserMcp, chromeMcp }),
+          ...(browserHosts ? residentBrowserBindings("admiral", browserHosts) : {}),
           spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
           resolveExecutablePath: async () => {
             const executable = await resolveClaudeExecutable?.();

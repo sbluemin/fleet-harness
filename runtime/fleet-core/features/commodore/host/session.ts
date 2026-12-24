@@ -633,7 +633,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       tools: {
         // 검색 가능 여부와 미지원 시 전체 로딩은 Claude가 판단한다. 항상 싣는 보드 도구는 아래에서 지정한다.
         builtins: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill", ...(runtime === "claude" ? ["ToolSearch" as const] : [])],
-        browser: { scopeId: `commodore:${options.commodoreId}` },
+        ...(options.agent.browserTools ? { browser: { scopeId: `commodore:${options.commodoreId}` } } : {}),
         // 컴퓨터 사용은 사령관의 기본 승인이다 — 허용 카드도 사령관별 허용 칸도 없다. 켜고 끄는 것은 사람의 전체 실험 스위치 하나이고,
         // 호스트가 호출마다 그 스위치를 묻는다. 스위치가 꺼진 채 열린 세션도 도구를 받아(resident), 사람이 켜면 곧바로 쓴다.
         computerUse: { enabled: () => true, resident: true, commodoreId: options.commodoreId },

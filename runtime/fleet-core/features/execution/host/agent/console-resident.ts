@@ -17,6 +17,8 @@ export interface ConsoleResidentSession extends AgentSession {
 /** 상주 대화는 작업 폴더 도구(Bash·Glob·Grep·Skill)와 `workspace`를 받는다 — Console 내부 소유자만 여는 능력이다. */
 export interface ConsoleResidentOptions extends InternalSessionOptions { readonly cwd: string }
 export interface ConsoleResidentAgentHost {
+  /** 현재 연결 상태와 무관한 세션의 브라우저 도구 지원 여부. */
+  readonly browserTools?: boolean;
   createSession(options: ConsoleResidentOptions): Promise<ConsoleResidentSession>;
 }
 export type ConsoleResidentAgentDeps = AgentSessionHostDeps & { readonly resolveExecutablePath: () => Promise<string> };
@@ -66,6 +68,7 @@ export function createConsoleResidentAgentHost(deps: ConsoleResidentAgentDeps): 
     return { cwd: options.cwd, resident: true };
   }, { workspace: true });
   return {
+    browserTools: !!deps.browserMcp,
     async createSession(options) {
       const session = await host.createSession(options);
       return { ...session, steer: (input, id) => session.steer!(input, id), contextUsage: () => session.contextUsage!() };

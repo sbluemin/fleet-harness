@@ -1099,6 +1099,7 @@ describe("Admiral feature contract", () => {
     let capturedTools: readonly ConsoleMcpTool[] = [];
 
     const fakeAgentHost: ConsoleResidentAgentHost = {
+      browserTools: true,
       createSession: async (options) => {
         capturedSessions.push({
           systemPrompt: options.systemPrompt,
@@ -1379,6 +1380,7 @@ describe("Admiral feature contract", () => {
 
     const fakeAgentHost: ConsoleResidentAgentHost = {
       createSession: async (options) => {
+        expect(options.tools?.browser).toBeUndefined();
         capturedTools = options.tools?.custom?.[0]?.tools ?? [];
         return {
           send: async (input) => {
