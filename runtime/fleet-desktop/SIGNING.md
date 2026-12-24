@@ -1,9 +1,12 @@
 # Desktop code signing & release
 
 Fleet Console Desktop is published by the **Stable Release** workflow
-(`.github/workflows/stable-release.yml`), which — after publishing `fleet-console`
-and `fleet-cli` to npm and creating the draft GitHub Release — calls the reusable
-**Desktop Release** workflow (`.github/workflows/desktop-release.yml`).
+(`.github/workflows/stable-release.yml`), which calls the reusable **Desktop Release**
+workflow (`.github/workflows/desktop-release.yml`) as soon as it has computed the versions.
+The installers are built from the verified revision with the new shell version written into
+it (`scripts/set-desktop-version.mjs`), while another job lands the release commit, tag and
+draft GitHub Release. Only the final upload step waits for that draft, and the draft is
+published only when the release job, the Console assets and both installers succeeded.
 
 Build targets: **macOS arm64**, **Windows x64**. Windows arm64 Desktop/installer is intentionally not
 built (electron-builder's arm64 NSIS produces a malformed installer); Windows-on-ARM
@@ -15,8 +18,10 @@ Computer Use helper (`helpers/fleet-computer-use-arm64/fleet-computer-use.exe`).
 GitHub Releases publish native shell installers — macOS `.dmg`/`.zip` and Windows `.exe` —
 together with the updater metadata that lets an installed shell replace itself:
 `latest-mac.yml`, `latest.yml`, and the `.blockmap` files beside them. The workflow always
-builds with `--publish never` and uses `gh release upload` after package verification, so
-uploading stays an explicit workflow step rather than a build side effect.
+builds with `--publish never` and runs `runtime/fleet-desktop/scripts/upload-release-assets.mjs`
+after package verification, so uploading stays an explicit workflow step rather than a build
+side effect. That script takes a directory, version and tag, refuses files whose hashes differ
+from the updater metadata, and does not depend on which job built them.
 
 Artifact names must not contain spaces. GitHub rewrites spaces in an uploaded asset name to
 periods while `electron-updater` rewrites them to hyphens, so a single space desynchronizes

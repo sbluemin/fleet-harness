@@ -1,6 +1,7 @@
 name: Desktop Release
 
-# stable-release.yml이 릴리스/태그를 만든 뒤 같은 런에서 호출한다(workflow_call).
+# stable-release.yml이 버전을 정한 직후 같은 런에서 호출한다(workflow_call). 릴리스 커밋·태그·초안은 그동안
+# 다른 잡이 만들고, 여기서는 검증까지 마친 뒤 마지막 업로드 스텝만 초안을 기다린다.
 # 셸은 GitHub Release를 갱신 소스로 삼아 electron-updater로 자기 자신을 갱신한다 — 설치본과 함께
 # 갱신 메타데이터(latest*.yml)를 같은 태그에 올려야 그 경로가 성립한다.
 # Console 갱신은 셸에 동봉하지 않고 런타임 조달 경로가 담당한다(버전도 서로 독립이다).
@@ -8,9 +9,14 @@ on:
   workflow_call:
     inputs:
       ref:
-        description: 빌드할 릴리스 커밋의 git ref/sha (버전이 이미 bump된 상태)
+        description: 빌드할 git ref/sha
         required: true
         type: string
+      desktop_version:
+        description: 설치본에 적을 셸 버전 (미지정 시 ref에 적힌 버전 그대로)
+        required: false
+        type: string
+        default: ''
       tag:
         description: 셸 설치본을 업로드할 릴리스 태그 (예 v1.2.3)
         required: true
@@ -58,11 +64,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # postinstall이 desktop을 뺀 워크스페이스 전체(Console 포함)를 이미 빌드했다.
-      - name: Build desktop shell
-        run: pnpm --filter @dotobokuri/fleet-desktop build
+      # 릴리스 커밋이 올라가기 전의 revision을 빌드하므로, 그 커밋이 적을 셸 버전을 같은 스크립트로 먼저 적는다.
+      - name: Set desktop shell version
+        if: ${{ inputs.desktop_version != '' }}
+        env:
+          DESKTOP_VERSION: ${{ inputs.desktop_version }}
+        shell: bash
+        run: node scripts/set-desktop-version.mjs "$DESKTOP_VERSION"
+      # 데스크톱이 번들에 담는 패키지만 설치하고 헬퍼·화면·메인을 함께 빌드한다(scripts/build.mjs).
+      - name: Install and build desktop shell
+        run: node runtime/fleet-desktop/scripts/build.mjs --install
       - name: Package shell installers (mac arm64)
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -79,28 +90,18 @@ jobs:
           FLEET_DESKTOP_RELEASE: '1'
           FLEET_DESKTOP_TARGET: darwin-arm64
         run: pnpm --filter @dotobokuri/fleet-desktop run verify:package --release
+      # 갱신 메타데이터와 blockmap은 설치본과 같은 릴리스에 함께 있어야 한다 — electron-updater는
+      # latest 릴리스의 자산에서 latest-mac.yml을 읽고, 거기에 적힌 이름을 같은 태그에서 내려받는다.
+      # 파일 목록과 해시 대조는 업로드 스크립트가 한다.
       - name: Upload shell installers to the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
-          MACOS_ONLY: ${{ inputs.macos_only }}
-        shell: bash
-        run: |
-          shopt -s nullglob
-          artifacts=(runtime/fleet-desktop/release/*.dmg runtime/fleet-desktop/release/*.zip)
-          if [ "${#artifacts[@]}" -eq 0 ]; then
-            echo "No macOS shell installers were produced" >&2
-            exit 1
-          fi
-          # 갱신 메타데이터와 blockmap은 설치본과 같은 릴리스에 함께 있어야 한다 — electron-updater는
-          # latest 릴리스의 자산에서 latest-mac.yml을 읽고, 거기에 적힌 이름을 같은 태그에서 내려받는다.
-          if [ ! -f runtime/fleet-desktop/release/latest-mac.yml ]; then
-            echo "latest-mac.yml is missing — the shell cannot update itself without it" >&2
-            exit 1
-          fi
-          artifacts+=(runtime/fleet-desktop/release/latest-mac.yml runtime/fleet-desktop/release/*.blockmap)
-          if [ "$MACOS_ONLY" != true ]; then artifacts+=(--clobber); fi
-          gh release upload "$RELEASE_TAG" "${artifacts[@]}"
+          KEEP_EXISTING: ${{ inputs.macos_only && '--keep-existing' || '' }}
+        run: >-
+          node runtime/fleet-desktop/scripts/upload-release-assets.mjs --platform mac
+          --version "$(node -p "require('./runtime/fleet-desktop/package.json').version")"
+          --tag "$RELEASE_TAG" --dir runtime/fleet-desktop/release $KEEP_EXISTING
 
   # Windows x64 — arm64는 지원하지 않는다(electron-builder의 arm64 NSIS가 malformed 설치본을 만든다).
   # Windows-on-ARM 사용자는 x64 빌드를 에뮬레이션으로 실행한다.
@@ -124,17 +125,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: pnpm
       # Windows Computer Use 헬퍼(.NET)는 desktop build가 `dotnet publish`(self-contained, single-file)로 만든다. 설치본에는 .NET이 필요 없다.
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - run: pnpm install --frozen-lockfile
-      # postinstall이 desktop을 뺀 워크스페이스 전체(Console 포함)를 이미 빌드했다.
-      - name: Build desktop shell
+      # 릴리스 커밋이 올라가기 전의 revision을 빌드하므로, 그 커밋이 적을 셸 버전을 같은 스크립트로 먼저 적는다.
+      - name: Set desktop shell version
+        if: ${{ inputs.desktop_version != '' }}
+        env:
+          DESKTOP_VERSION: ${{ inputs.desktop_version }}
+        shell: bash
+        run: node scripts/set-desktop-version.mjs "$DESKTOP_VERSION"
+      - name: Install and build desktop shell
         env:
           FLEET_REQUIRE_COMPUTER_USE_HELPER: '1'
-        run: pnpm --filter @dotobokuri/fleet-desktop build
+          # node-gyp 헤더는 파일이 수천 개라, 느린 시스템 드라이브 대신 작업 드라이브에 푼다.
+          npm_config_devdir: ${{ runner.temp }}\node-gyp
+        run: node runtime/fleet-desktop/scripts/build.mjs --install
       - name: Package shell installer (nsis, ${{ matrix.arch }})
         shell: bash
         run: >-
@@ -143,29 +150,14 @@ jobs:
       - name: Verify shell-only package
         shell: bash
         run: pnpm --filter @dotobokuri/fleet-desktop verify:package
-      - name: Locate installer
-        id: art
-        shell: bash
-        run: |
-          shopt -s nullglob
-          installers=(runtime/fleet-desktop/release/Fleet-Console-*-win-${{ matrix.arch }}.exe)
-          if [ "${#installers[@]}" -ne 1 ]; then
-            echo "Expected one Windows shell installer, found ${#installers[@]}" >&2
-            exit 1
-          fi
-          echo "exe=${installers[0]}" >> "$GITHUB_OUTPUT"
-
       # Windows 설치본은 서명하지 않는다. 설치본을 나중에 바꿔 쓰는 어떤 단계도 둘 수 없다 —
       # latest.yml에 적힌 해시는 여기서 만들어진 그 파일의 것이고, 파일이 교체되면 갱신이 무결성 검사에서 막힌다.
       - name: Upload shell installer to the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
         shell: bash
-        run: |
-          if [ ! -f runtime/fleet-desktop/release/latest.yml ]; then
-            echo "latest.yml is missing — the shell cannot update itself without it" >&2
-            exit 1
-          fi
-          gh release upload "${{ inputs.tag }}" \
-            "${{ steps.art.outputs.exe }}" \
-            runtime/fleet-desktop/release/latest.yml --clobber
+        run: >-
+          node runtime/fleet-desktop/scripts/upload-release-assets.mjs --platform win
+          --version "$(node -p "require('./runtime/fleet-desktop/package.json').version")"
+          --tag "$RELEASE_TAG" --dir runtime/fleet-desktop/release
