@@ -1029,7 +1029,10 @@ describe("Admiral operation waves", () => {
     // 자기 턴에서 보고 없이 끝내도 끝난 것이고, 직접 보고했으면 그 보고를 따른다.
     turn(ids["Same turn"]!, () => { store.errandDone("gull", errands["Same turn"]!); }, "working");
     expect(row("Same turn").status).toBe("working");
-    turn(ids["Same turn"]!, () => { const id = errand(ids["Same turn"]!, "Last PR"); store.errandDone("gull", id); });
+    let last = "";
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", errand(ids["Same turn"]!, "Next PR")); last = errand(ids["Same turn"]!, "Last PR"); });
+    expect(row("Same turn").status).toBe("working");
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", last); });
     expect(row("Same turn")).toMatchObject({ status: "completed" });
     // 맡은 목표가 끝나도 하던 일이 남았으면 기다린다.
     const board = { objectiveId: "obj", commodoreId: "gull", title: "Board", status: "open", archived: false, commenced: true, missionsDone: 1, missionsTotal: 1, criteriaTotal: 0, criteriaMet: 0, updatedAt: Date.now() } as { -readonly [K in keyof AdmiralObjectiveDetail]: AdmiralObjectiveDetail[K] };

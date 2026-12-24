@@ -375,9 +375,9 @@ export type CommodoreTranscriptEntry =
    * 사람 말풍선은 지우지 않고 화면이 「전달되지 않음 · 처리 불가」를 단다. 이 낱말을 모르는 옛 판은 깨진 줄처럼 건너뛴다.
    */
   | CommodoreTranscriptBase & { readonly kind: "skipped"; readonly seqs: readonly number[]; readonly code: string; readonly detail?: string }
-  /** 사람의 멘션을 처리한 턴의 결과. 빈 목록은 그 턴에서 모두 전했다는 뜻이다. */
   /** 하던 일을 끝내 그 일을 맡긴 위임이 끝났다. 어느 턴에서든 적히므로 턴의 결말(`result`)과 섞지 않는다. */
   | CommodoreTranscriptBase & { readonly kind: "delegation-report"; readonly admiralDelegationId: string; readonly delegationReport: CommodoreDelegationReport }
+  /** 사람의 멘션을 처리한 턴의 결과. 빈 목록은 그 턴에서 모두 전했다는 뜻이다. */
   | CommodoreTranscriptBase & { readonly kind: "mention-result"; readonly messageSeq: number; readonly unrelayed: readonly CommodorePeer[] }
   /** 자율 운영이 꺼질 때 아직 턴에 싣지 못한 사람의 메시지 — 기록의 그 `message` 줄 seq. 서랍이 그 메시지에 「전달되지 않음」을 단다. */
   | CommodoreTranscriptBase & { readonly kind: "undelivered"; readonly seqs: readonly number[] }

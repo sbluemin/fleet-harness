@@ -609,15 +609,18 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const done = errands.find((item) => item.id === errandId);
       if (!done) throw new CommodoreStoreError("unknown_errand");
       const rest = errands.filter((item) => item.id !== errandId);
-      commit(commodoreId, { ...current, errands: rest }, "errands");
       const origin = done.admiralDelegationId;
-      if (!origin || rest.some((item) => item.admiralDelegationId === origin)) return;
-      // 이미 완료로 보고한 위임의 답을 제목만으로 덮지 않는다. 거둔 위임은 제독의 원장이 거른다.
-      const last = readForRecovery(commodoreId, true).findLast((entry) => (entry.kind === "result" || entry.kind === "delegation-report") && entry.admiralDelegationId === origin);
-      if (last && "delegationReport" in last && last.delegationReport?.status === "completed") return;
-      // 제목은 기다리던 때의 말("병합 대기")이라, 끝났다고 문장으로 적지 않으면 아직 남은 일로 읽힌다.
-      const finished = current.language === "ko" ? `"${done.title}" 일을 끝까지 마쳤습니다.` : `Finished everything in "${done.title}".`;
-      append(commodoreId, { kind: "delegation-report", admiralDelegationId: origin, delegationReport: { status: "completed", summary: [finished, done.link].filter(Boolean).join("\n") } });
+      if (origin && !rest.some((item) => item.admiralDelegationId === origin)) {
+        // 이미 완료로 보고한 위임의 답을 제목만으로 덮지 않는다. 거둔 위임은 제독의 원장이 거른다.
+        const last = readForRecovery(commodoreId, true).findLast((entry) => (entry.kind === "result" || entry.kind === "delegation-report") && entry.admiralDelegationId === origin);
+        if (!(last && "delegationReport" in last && last.delegationReport?.status === "completed")) {
+          // 제목은 기다리던 때의 말("병합 대기")이라, 끝났다고 문장으로 적지 않으면 아직 남은 일로 읽힌다.
+          const finished = current.language === "ko" ? `"${done.title}" 일을 끝까지 마쳤습니다.` : `Finished everything in "${done.title}".`;
+          // 지우기 전에 남긴다. 사이에 꺼지면 하던 일이 남아 다시 끝낼 수 있고, 완료를 잃지 않는다.
+          append(commodoreId, { kind: "delegation-report", admiralDelegationId: origin, delegationReport: { status: "completed", summary: [finished, done.link].filter(Boolean).join("\n") } });
+        }
+      }
+      commit(commodoreId, { ...current, errands: rest }, "errands");
     },
     errandsHold(commodoreId, held) {
       const { errandsHeld = false, ...current } = load(commodoreId);

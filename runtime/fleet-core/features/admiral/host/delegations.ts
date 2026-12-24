@@ -410,7 +410,7 @@ export function createDelegationMonitor(deps: {
         const report = entry.outcome === "ok" ? entry.delegationReport : undefined;
         for (const id of report?.objectiveIds ?? []) if (owned.has(id)) ids.add(id);
         const reply = entries.findLast((candidate) => candidate.kind === "text" && candidate.turnId === entry.turnId && candidate.seq < entry.seq);
-        outcome = entry.outcome === "error" ? "failed" : entry.outcome === "cancelled" ? "cancelled" : report?.status ?? (errandsClosed ? "completed" : "reply");
+        outcome = entry.outcome === "error" ? "failed" : entry.outcome === "cancelled" ? "cancelled" : report?.status ?? (errandsClosed && !read?.errandOpen ? "completed" : "reply");
         if (answeredDuringTurn && outcome === "blocked") outcome = "working";
         const message = report?.summary ?? (reply?.kind === "text" ? reply.text : undefined);
         if (message) {
