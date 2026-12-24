@@ -1,5 +1,6 @@
 import { buildAdmiralStartupContext, isClearedDelegation, isClearedTask, predatesClear } from "./memory-search.js";
 import { randomUUID } from "node:crypto";
+import { catalogModelRuntime } from "@fleet-console/models";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -782,7 +783,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       cwd: deps.store.dataDir,
       ...(globalPlugins ? { workspace: { ...globalPlugins.workspace(), onPluginInjection: plugin.onPluginInjection } } : {}),
       tools: {
-        builtins: [],
+        builtins: catalogModelRuntime(coords.model) === "claude" ? ["ToolSearch"] : [],
         browser: { scopeId: ADMIRAL_BROWSER_SCOPE_ID },
         custom: [{
           name: FLEET_ADMIRAL_TOOL_GROUP,

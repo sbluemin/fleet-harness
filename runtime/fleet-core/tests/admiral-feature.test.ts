@@ -381,6 +381,7 @@ describe("Admiral feature contract", () => {
     let capturedTools: readonly ConsoleMcpTool[] = [];
     const fakeAgentHost: ConsoleResidentAgentHost = {
       createSession: async (options) => {
+        expect(options.tools?.builtins).toEqual([]);
         capturedTools = options.tools?.custom?.[0]?.tools ?? [];
         return {
           send: async () => {
@@ -473,7 +474,7 @@ describe("Admiral feature contract", () => {
     const coordRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.coordinates)!;
     const ackRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.acknowledge)!;
 
-    harness.setBody({ model: "antigravity--gemini-4-helium", effort: "medium" });
+    harness.setBody({ model: "antigravity--gemini-helium", effort: "medium" });
     await coordRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.coordinates });
     expect(harness.writes.at(-1)?.status).toBe(200);
 
@@ -540,7 +541,7 @@ describe("Admiral feature contract", () => {
       agentHost: fakeAgentHost,
     });
     const restoredState = restarted.runtime.stateView();
-    expect(restoredState.coordinates).toEqual({ model: "antigravity--gemini-4-helium", effort: "medium" });
+    expect(restoredState.coordinates).toEqual({ model: "antigravity--gemini-helium", effort: "medium" });
     expect(restoredState.delegations).toHaveLength(2);
     expect(restoredState.tasks).toEqual([expect.objectContaining({ id: activeDelegation.taskId, status: "attention" })]);
     expect(restoredState.activity.length).toBeGreaterThanOrEqual(3);
@@ -1042,7 +1043,8 @@ describe("Admiral feature contract", () => {
       expect(admiral.store.images.read("admiral", messageId, id)?.bytes).toEqual(png);
       expect(() => uploads.resolve([id])).toThrow();
       expect(sessions[1]?.workspace).toMatchObject({ additionalDirectories: [], plugins: [{ path: path.join(dir, "1") }] });
-      expect(sessions[1]?.tools?.builtins).toEqual([]);
+      expect(sessions[1]?.tools?.builtins).toEqual(["ToolSearch"]);
+      expect(sessions[1]?.tools?.custom?.[0]?.alwaysLoad).toBe(true);
       expect(sessions[1]?.tools?.custom?.[0]?.tools.some((tool) => tool.name === "admiral_plugin")).toBe(true);
       // 이미지 턴은 위임에 쓸 ID를 알리고, 검색도 사람 메시지의 ID를 돌려준다.
       expect((sent[1] as { type: string; text?: string }[])[0]?.text).toContain(id);
