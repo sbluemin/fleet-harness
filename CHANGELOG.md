@@ -5,6 +5,22 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.370.0] - 2026-12-24
+
+### fleet-console
+
+#### Changed
+- Resume Commander and Member CLI conversations across idle eviction, post-completion reopen or extension, and Console restart when staying on the same provider and verified account, falling back to a fresh session on mismatch, expiry, or error and removing stored CLI session records when an objective is permanently deleted.
+- The Commodore can start a small follow-up on an existing objective without a new planning round when its success criteria stay the same.
+
+#### Removed
+- Removed objective retrospectives and applied past lessons from hand-offs, objective details, Decision Packet, and The World Trophy Hall while keeping follow-up candidates, review hand-offs, and legacy objective files readable.
+
+### fleet-mobile
+
+#### Removed
+- Removed retrospective and applied past lessons sections from iOS and Android objective boards, details, and review screens while keeping follow-up and review flows intact.
+
 ## [1.369.0] - 2026-12-23
 
 ### fleet-console
