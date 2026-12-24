@@ -133,6 +133,9 @@ import {
  * PR 조회의 stale 전환과 같은 오류의 재확인 시각만 메모리에서 갱신한다. 오류 내용·성공 관측은 계속 영속한다.
  */
 
+export const onlyTitleEdited = (objective: Pick<Objective, "edited">) =>
+  objective.edited?.kinds.length === 1 && objective.edited.kinds[0] === "title";
+
 export class ObjectiveStoreError extends Error {
   constructor(readonly code: string, message?: string, readonly details?: Record<string, unknown>) {
     super(message ?? code);
@@ -369,6 +372,7 @@ export interface ObjectiveStore {
   resultRemove(objectiveId: string, resultId: string): Objective;
   /** 조회를 시작한 대상이 그대로 있을 때만 사실을 갱신한다. 지휘관 편집 시각·충족 판단은 바꾸지 않는다. */
   resultObserved(objectiveId: string, resultId: string, url: string, observation: PrObservation): void;
+  evidenceRemaining(objectiveId: string): { files: number; bytes: number };
   evidenceSeal(objectiveId: string, ownerObjectiveId: string, input: EvidenceBytes): EvidenceMetadata;
   evidenceRead(objectiveId: string, resultId: string): Promise<{ readonly data: Buffer; readonly metadata: EvidenceMetadata }>;
   evidenceCollect(): void;
@@ -1214,10 +1218,15 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       }
     }
   };
+  const checkCapacity = (files: number, bytes: number, limit: number) => {
+    const filesOver = Math.max(0, files - limit);
+    const bytesOver = Math.max(0, bytes - RESULT_LIMITS.totalEvidenceBytes);
+    if (filesOver || bytesOver) throw new ObjectiveStoreError("evidence_capacity", undefined, { filesOver, bytesOver, hint: "Nothing in this call was saved." });
+  };
   const checkedResults = (results: readonly ObjectiveResult[]): readonly ObjectiveResult[] => {
-    if (results.length > RESULT_LIMITS.count) throw new ObjectiveStoreError("too_many_results");
+    if (results.length > RESULT_LIMITS.count) throw new ObjectiveStoreError("too_many_results", undefined, { resultsOver: results.length - RESULT_LIMITS.count, hint: "Nothing in this call was saved." });
     const evidence = results.filter((entry) => entry.kind === "evidence");
-    if (evidence.length > RESULT_LIMITS.evidenceCount || evidence.reduce((total, entry) => total + entry.bytes, 0) > RESULT_LIMITS.totalEvidenceBytes) throw new ObjectiveStoreError("evidence_capacity");
+    checkCapacity(evidence.length, evidence.reduce((total, entry) => total + entry.bytes, 0), RESULT_LIMITS.evidenceCount);
     const parsed = storedResultsSchema.safeParse(results);
     if (!parsed.success) throw new ObjectiveStoreError("invalid_results");
     return parsed.data;
@@ -1230,6 +1239,11 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     if (duplicate) throw new ObjectiveStoreError("result_exists", undefined, { resultId: duplicate.id });
   };
 
+  const liveEvidence = (stored: StoredObjective) => {
+    const linked = linkedEvidenceIds(stored);
+    const cutoff = now() - RESULT_LIMITS.pendingEvidenceTtlMs;
+    return (stored.evidence ?? []).filter((entry) => linked.has(entry.evidenceId) || entry.capturedAt >= cutoff);
+  };
   const sweepEvidence = (objectiveId: string) => {
     let { commodoreId, stored } = locate(objectiveId);
     const recordDir = objectiveDir(commodoreId, objectiveId);
@@ -1239,8 +1253,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     // 링크를 따라가지 않고 부재만 확인한다. 고아 파일이 있을 수 있는 디렉터리는 그대로 검사한다.
     if (!stored.evidence?.length && !fs.lstatSync(recordDir, { throwIfNoEntry: false })?.isSymbolicLink()
       && !fs.lstatSync(path.join(recordDir, "evidence"), { throwIfNoEntry: false })) return;
-    const linked = linkedEvidenceIds(stored);
-    const retained = (stored.evidence ?? []).filter((entry) => linked.has(entry.evidenceId) || now() - entry.capturedAt <= RESULT_LIMITS.pendingEvidenceTtlMs);
+    const retained = liveEvidence(stored);
     if (retained.length !== (stored.evidence ?? []).length) {
       update(objectiveId, (current) => ({ ...current, evidence: retained }), false);
       stored = locate(objectiveId).stored;
@@ -1267,8 +1280,8 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     if (stored.done) throw new ObjectiveStoreError("objective_done");
     const manifest = stored.evidence ?? [];
     const linked = linkedEvidenceIds(stored);
-    if (manifest.filter((entry) => !linked.has(entry.evidenceId)).length + inputs.length > RESULT_LIMITS.pendingEvidence ||
-      manifest.reduce((sum, entry) => sum + entry.bytes, 0) + inputs.reduce((sum, input) => sum + input.data.length, 0) > RESULT_LIMITS.totalEvidenceBytes) throw new ObjectiveStoreError("evidence_capacity");
+    checkCapacity(manifest.filter((entry) => !linked.has(entry.evidenceId)).length + inputs.length,
+      manifest.reduce((sum, entry) => sum + entry.bytes, 0) + inputs.reduce((sum, input) => sum + input.data.length, 0), RESULT_LIMITS.pendingEvidence);
     try {
       const sealed = inputs.map(({ data, ...details }) => {
         const parsed = storedEvidenceSchema.safeParse({ ...details, evidenceId: randomUUID(), capturedAt: now(), ownerObjectiveId });
@@ -1948,7 +1961,9 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     },
 
     plan: (objectiveId, input) => {
-      const planned = update(objectiveId, (stored) => {
+      const planned = update(objectiveId, (current) => {
+      // 목표 제목은 편성·기준을 바꾸지 않는다. 계획이 저장될 때만 제목 확인도 함께 기록한다.
+      const stored = onlyTitleEdited(current) ? { ...current, edited: undefined } : current;
       if (input.criteria !== undefined && !stored.criteriaOpen) throw new ObjectiveStoreError("criteria_not_planning");
       // 기준만 — 임무·구성원·충족 근거는 이 쓰기에서 바꾸지 않는다. 빈 호출은 거절한다.
       const lineup = input.missions;
@@ -2149,6 +2164,16 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       }
     },
 
+    evidenceRemaining(objectiveId) {
+      const { stored } = locate(objectiveId);
+      const live = liveEvidence(stored);
+      const attached = linkedEvidenceIds(stored).size;
+      // 새 파일은 먼저 봉인하고 이어서 연결한다. 대기 중인 봉인도 저장 공간을 쓴다.
+      return {
+        files: Math.min(RESULT_LIMITS.count - (stored.results?.length ?? 0), RESULT_LIMITS.evidenceCount - attached, RESULT_LIMITS.pendingEvidence - (live.length - attached)),
+        bytes: RESULT_LIMITS.totalEvidenceBytes - live.reduce((sum, entry) => sum + entry.bytes, 0),
+      };
+    },
     evidenceSeal(objectiveId, ownerObjectiveId, input) {
       return sealBatch(objectiveId, ownerObjectiveId, [input], (sealed) => {
         update(objectiveId, (current) => ({ ...current, evidence: [...(current.evidence ?? []), ...sealed] }));

@@ -679,6 +679,7 @@ describe("Objectives contract", () => {
     const input = { n: 1, summary: ["shipped"], files, handOff: true };
     const marks = [{ n: 1, evidence: "built" }, { n: 2, evidence: "passed" }];
     const before = h.savedObjective(id);
+    expect((await call("evidence_dir", {}, id)).structuredContent.evidenceRemaining).toEqual({ files: RESULT_LIMITS.evidenceCount, bytes: RESULT_LIMITS.totalEvidenceBytes });
     fs.writeFileSync(path.join(String(sharedDir), "unsupported.csv"), "a,b");
     const rejected = await call("complete_mission", { ...input, marks, files: [files[0], "unsupported.csv"] }, id);
     expect(rejected.structuredContent).toMatchObject({ error: "evidence_type", fileNumber: 2, hint: expect.stringContaining(".txt") });
@@ -690,7 +691,9 @@ describe("Objectives contract", () => {
     expect(store.find(id)!.missions[0]!.done).toBe(true);
     expect(store.find(id)!.missions[0]!.records.at(-1)?.lines).toEqual(["partial"]);
     // 모든 기준을 채우며 handOff: true를 주면 한 번에 검토 대기로 넘긴다.
-    expect((await call("complete_mission", { ...input, marks }, id)).structuredContent).toMatchObject({ ok: true, handedOff: true, awaitingReview: true });
+    expect((await call("complete_mission", { ...input, marks }, id)).structuredContent).toMatchObject({
+      ok: true, handedOff: true, awaitingReview: true, evidenceRemaining: { files: RESULT_LIMITS.evidenceCount - 2, bytes: RESULT_LIMITS.totalEvidenceBytes - 11 },
+    });
     fs.writeFileSync(file, "changed");
     const review = store.find(id)!;
     expect(review.results).toMatchObject([
@@ -719,7 +722,13 @@ describe("Objectives contract", () => {
     expect(round.criteria.map((c) => c.met)).toEqual(["built", "passed"]);
     expect(round.actionCounts).toMatchObject({ extend: 1, commence: 2 });
     // 복원 후 세션 접근이 실패해도 추가한 한 임무만 개시하면 된다.
-    store.missionDone(id, round.missions.at(-1)!.id, ["done"]);
+    const batch = (count: number) => call("complete_mission", {
+      missionId: round.missions.at(-1)!.id, summary: ["done"], files: Array(count).fill("build.log"),
+    }, id);
+    const snapshot = h.savedObjective(id);
+    expect((await batch(RESULT_LIMITS.evidenceCount - 1)).structuredContent).toMatchObject({ error: "evidence_capacity", filesOver: 1, bytesOver: 0 });
+    expect(h.savedObjective(id)).toEqual(snapshot);
+    expect((await batch(RESULT_LIMITS.evidenceCount - 2)).structuredContent).toMatchObject({ ok: true, evidenceRemaining: { files: 0 } });
     store.handOff(id, { by: "commander" });
     vi.spyOn(h.objectiveRecordsHost, "access").mockRejectedValueOnce(new Error("chat_unavailable"));
     expect(await extend()).toMatchObject({ isError: true });
@@ -2081,7 +2090,7 @@ describe("Objectives contract", () => {
     fs.writeFileSync(path.join(root, "active.svg"), '<svg onload="alert(1)"/>');
     expect((await seal(path.join(root, "active.svg"))).structuredContent.error).toBe("evidence_type");
     fs.writeFileSync(path.join(root, "large.txt"), Buffer.alloc(RESULT_LIMITS.imageBytes + 1));
-    expect((await seal(path.join(root, "large.txt"))).structuredContent.error).toBe("evidence_too_large");
+    expect((await seal(path.join(root, "large.txt"))).structuredContent).toMatchObject({ error: "evidence_too_large", bytesOver: 1 });
     // 실제 source를 읽는 도중 바꾼다. 스토어/SSE는 반쪽 증거를 받지 않는다.
     const originalOpen = fs.promises.open.bind(fs.promises);
     const changed = vi.spyOn(fs.promises, "open").mockImplementationOnce(async (...args) => {
@@ -2096,6 +2105,9 @@ describe("Objectives contract", () => {
     expect(events).toHaveLength(beforeSeal);
     const sealed = await seal(ownFile);
     expect(sealed.isError).toBe(false);
+    expect((await call("evidence_dir", {}, commander)).structuredContent.evidenceRemaining).toMatchObject({
+      bytes: RESULT_LIMITS.totalEvidenceBytes - fs.statSync(ownFile).size,
+    });
     const otherMission = store.missionAdd(other, { text: "Foreign evidence" }).missions[0]!;
     const rejected = async (evidenceId: string) => (await call("complete_mission", { objectiveId: other, missionId: otherMission.id, summary: ["Foreign"], results: [{ kind: "evidence", evidenceId }] }, other)).structuredContent;
     const foreignError = await rejected(sealed.structuredContent.evidenceId as string);
@@ -2587,6 +2599,16 @@ describe("Objectives contract", () => {
     expect((await route("plan/request", { objectiveId: as })).status).toBe(200);
     expect(launches.filter((entry) => entry.dormant)).toHaveLength(1);
     expect(objectiveRecords.has(as)).toBe(true);
+    // 거절 응답이 최신 조회다. 그 뒤의 새 편집은 다시 막고, 제목만 바뀌면 저장과 함께 알린다.
+    const patch = (patch: object) => route("objective/patch", { objectiveId: as, patch });
+    await patch({ title: "Updated", note: "Check both" });
+    expect((await plan([])).structuredContent).toMatchObject({ error: "board_changed", objective: { brief: "Check both" } });
+    await patch({ note: "Check again" });
+    expect((await plan([])).structuredContent).toMatchObject({ error: "board_changed", objective: { brief: "Check again" } });
+    expect((await plan([])).structuredContent.ok).toBe(true);
+    await patch({ title: "Renamed" });
+    expect((await plan([])).structuredContent).toMatchObject({ ok: true, title: "Renamed" });
+    expect(store.find(as)!.edited).toBeUndefined();
     const before = events.length;
     const atLimit = "가".repeat(300);
     expect((await plan([{ text: atLimit + "나" }])).structuredContent.error).toBe("invalid_arguments");
@@ -2628,11 +2650,17 @@ describe("Objectives contract", () => {
     const done = await call("complete_mission", { objectiveId: as, n: 1, summary: ["fixed"] }, as);
     expect(String(done.structuredContent.next)).toContain("copy unchanged");
     expect((await call("mark_criterion", { objectiveId: as, n: 1, met: true }, as)).structuredContent.error).toBe("evidence_required");
+    store.setEdited(as, ["criteria"]);
+    expect((await call("mark_criterion", { n: 1, met: true, evidence: "old" }, as)).structuredContent).toMatchObject({ error: "board_changed", objective: { title: "Renamed" } });
+    expect(store.find(as)!.criteria[0]!.met).toBeUndefined();
     for (const n of [1, 2, 3]) await call("mark_criterion", { objectiveId: as, n, met: true, evidence: `checked ${n}` }, as);
     // 할 일이 끝나면 인계 대기다 — 완료는 넘기기를 거쳐야 하고, 검토 대기는 hand_off 뒤에만 온다.
     expect(store.find(as)!).toMatchObject({ awaitingHandoff: true, awaitingReview: false, handoff: null });
     expect((await route("objective/complete", { objectiveId: as })).value.error).toBe("not_in_review");
     const handOff = async () => (await call("hand_off", { objectiveId: as }, as)).structuredContent;
+    store.setEdited(as, ["missions"]);
+    expect(await handOff()).toMatchObject({ error: "board_changed", objective: { awaitingHandoff: true } });
+    expect(store.find(as)!.awaitingReview).toBe(false);
     expect((await handOff()).ok).toBe(true);
     expect(store.find(as)!).toMatchObject({ awaitingHandoff: false, awaitingReview: true, handoff: { by: "commander" } });
     expect((await handOff()).error).toBe("not_awaiting_handoff");

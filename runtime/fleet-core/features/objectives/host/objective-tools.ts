@@ -12,7 +12,7 @@ import { RESULT_LIMITS } from "@fleet-console/protocol/features/objectives/share
 import { completionFileSchema, missionResults, missionResultsSchema, resultPatchSchema } from "./schemas/results.js";
 import { EvidenceError, readSharedEvidence, TEXT_EVIDENCE_EXTENSIONS } from "./evidence.js";
 import { inspectShared, isUnsafeSharedPath, listSharedFolder } from "./shared-folder.js";
-import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
+import { ObjectiveStoreError, onlyTitleEdited, type ObjectiveStore } from "./store.js";
 import { searchInputShape, searchObjectives } from "./search.js";
 import { CONSULT_ASK_DESCRIPTION } from "../shared/consultations.js";
 import { MAX_CRITERION_TEXT, MAX_MISSIONS, MAX_PREREQUISITES, MAX_SHORT_INPUT, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, MAX_SWARM_REPORT_FILES, SWARM_REPORT_RECOMMENDATIONS, recordLines, missionReady, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -37,7 +37,7 @@ const prerequisiteRef = z.object({ n: z.number().int().min(1).optional(), missio
 const memberReference = z.string().trim().min(1).max(128);
 const BOARD_REFERENCES = "Reference existing missions/decisions by ID, criteria by n or ID.";
 const PLANNING_ONLY = "The objective is in planning: its lineup can change, but missions are not carried out and members are not launched until the person commences.";
-const BOARD_CHANGED = "The board changed since your last read.";
+
 /** read·mine 설명의 한 줄 — 보드 결정은 사령관만 남긴다. */
 const DECISIONS_ON_BOARD = "Commodore decisions persist across reruns but grant no permissions or criterion credit.";
 /** 진행 중 세션이 옛 objectiveId 입력을 넣었을 때 — 그 키는 더 받지 않으며, 빼고 다시 부른다. */
@@ -282,6 +282,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       }
       catch (error) {
         if (error instanceof EvidenceError) {
+          if (error.bytesOver !== undefined) return refuse(error.code, { bytesOver: error.bytesOver, hint: "Nothing in this call was saved." });
           const reason = error.reason ?? (error.code === "evidence_outside_dir" ? "Paths outside this objective's evidence directory, including Theater paths, are not read." : undefined);
           return refuse(error.code, reason ? { reason } : {});
         }
@@ -299,6 +300,10 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       if (!role) return refuse("not_participant");
       return run(args, objective, caller!, context);
     });
+
+  // 읽음 처리와 임무 번호 갱신은 명시적 조회와 같다. 거절한 쓰기는 다시 실행하지 않는다.
+  const boardChanged = (objective: Objective, caller: ConsoleCaller, sessionLabel?: string) =>
+    refuse("board_changed", { hint: "Nothing saved. This is your latest read. Check the changes before resubmitting.", objective: readView(objective, caller, sessionLabel) });
 
   // 임무나 기준 중 하나는 있어야 한다.
   const plannedMission = z.object({ title: missionTitleSchema, text: missionTextSchema, prerequisites: z.array(z.object({ n: z.number().int().min(1).optional(), missionId: ids.optional(), why: z.string().max(MAX_SHORT_INPUT).optional() })).max(MAX_PREREQUISITES).optional(), member: memberReference.optional() }).strict();
@@ -334,7 +339,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       if (!own) return refuse("not_participant");
       return text({ role: "commander", objectiveId: own.id, sharedDir: store.sharedDir(own.commodoreId, own.id), objective: readView(own, caller, context.sessionLabel) });
     }),
-    tool("read", `Board and steer notices. Mission n follows your latest read. IDs persist. full includes action history and unabridged past missions. Writes return changes only. ${DECISIONS_ON_BOARD}`, z.object({ full: z.boolean().optional() }).strict(), ({ full }, caller, context) => {
+    tool("read", `Board and steer notices. Mission n follows your latest read. IDs persist. full includes action history and unabridged past missions. Writes return changes only, except board_changed. ${DECISIONS_ON_BOARD}`, z.object({ full: z.boolean().optional() }).strict(), ({ full }, caller, context) => {
       const objective = participated(caller);
       if (!objective) return refuse("not_participant");
       return text({ objective: readView(objective, caller, context.sessionLabel, full) });
@@ -346,10 +351,10 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       if (!objective.commodoreId) return refuse("commodore_required");
       return text(searchObjectives(store.records(objective.commodoreId), input));
     }),
-    tool("evidence_dir", "Shared directory for this objective. Use this root for result_seal.", z.object({}).strict(), (_args, caller) => {
+    tool("evidence_dir", "Shared directory and remaining capacity for new files. Use this root for result_seal.", z.object({}).strict(), (_args, caller) => {
       const objective = participated(caller);
       if (!objective) return refuse("not_participant");
-      return text({ root: store.sharedDir(objective.commodoreId, objective.id), note: "Only files under root can be sealed." });
+      return text({ root: store.sharedDir(objective.commodoreId, objective.id), ...(objective.executionMode !== "swarm" ? { evidenceRemaining: store.evidenceRemaining(objective.id) } : {}), note: "Only files under root can be sealed." });
     }),
     tool("seal_evidence_from_path", `Seal an immutable copy relative to evidence_dir. PNG/JPEG/WebP/GIF ≤${RESULT_LIMITS.imageBytes / 1024 / 1024} MiB, UTF-8 MD/TXT/LOG/JSON ≤${RESULT_LIMITS.textBytes / 1024 / 1024} MiB. No links or concurrent changes. Only the Commander attaches evidence via mission_complete or result_update. Unattached copies expire after ${RESULT_LIMITS.pendingEvidenceTtlMs / 3_600_000} hours.`, z.object({ path: z.string().min(1).max(RESULT_LIMITS.sourcePath) }).strict(), async ({ path: source }, caller, context) => {
       const objective = participated(caller);
@@ -365,15 +370,19 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     }),
     commanderTool("update_result", "Correct an existing result without changing its resultId or kind. Omitted fields stay; null clears label, note, or sourceMissionId. A changed PR URL resets its server observation to unchecked. Artifact links are not fetched and keep no copy. Replacing evidence takes a sealed evidenceId; the file itself is unchanged, as are mission records.",
       z.object({ resultId: ids, patch: resultPatchSchema }).strict(),
-      ({ resultId, patch }, objective) => { store.resultUpdate(objective.id, resultId, patch); prStatus?.refresh(objective.id); return text({ ok: true }); }),
+      ({ resultId, patch }, objective) => {
+        store.resultUpdate(objective.id, resultId, patch);
+        prStatus?.refresh(objective.id);
+        return text({ ok: true, ...(patch.evidenceId ? { evidenceRemaining: store.evidenceRemaining(objective.id) } : {}) });
+      }),
     commanderTool("detach_result", "Remove a result and its mission link. The evidenceId becomes unavailable; source file, PR, Artifact, records and completion states are unchanged.",
       z.object({ resultId: ids }).strict(),
       ({ resultId }, objective) => { store.resultRemove(objective.id, resultId); return text({ ok: true }); }),
-    commanderTool("plan", `Replace open missions or propose criteria. Title ≤${missionTitleSchema.maxLength}, text ≤${missionTextSchema.maxLength}, criterion ≤${MAX_CRITERION_TEXT}. Reference finished, recorded or person-added/assigned missions by missionId. Prerequisites use this plan's n or a kept missionId. Member = roster id/role, omitted = you. Criteria replace pending proposals ([] withdraws, omission keeps). One verifiable outcome each, with premise and fallback evidence if conditional. Put checks in missions. Proposals block commencement and steering pending approval. Reread on board_changed.`,
+    commanderTool("plan", `Replace open missions or propose criteria. Title ≤${missionTitleSchema.maxLength}, text ≤${missionTextSchema.maxLength}, criterion ≤${MAX_CRITERION_TEXT}. Reference finished, recorded or person-added/assigned missions by missionId. Prerequisites use this plan's n or a kept missionId. Member = roster id/role, omitted = you. Criteria replace pending proposals ([] withdraws, omission keeps). One verifiable outcome each, with premise and fallback evidence if conditional. Put checks in missions. Proposals block commencement and steering pending approval. board_changed includes the latest read.`,
       planArgs,
-      (args, objective) => {
+      (args, objective, caller, context) => {
         if (args.criteria !== undefined && !objective.criteriaOpen) return refuse("criteria_not_planning");
-        if (objective.edited) return refuse("board_changed", { hint: BOARD_CHANGED });
+        if (objective.edited && !onlyTitleEdited(objective)) return boardChanged(objective, caller, context.sessionLabel);
         // 완료·미분류·기록이 있는 임무를 같은 문구로 다시 만들면 보드에 두 벌이 선다.
         const same = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
         const missions = args.missions;
@@ -383,7 +392,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const stored = store.find(objective.id) ?? planned;
         renumber(stored);
         const ids = numbering(stored);
-        return text({ ok: true, missions: stored.missions.map((mission, index) => ({
+        return text({ ok: true, ...(objective.edited ? { title: stored.title } : {}), missions: stored.missions.map((mission, index) => ({
           n: index + 1, missionId: mission.id, prerequisites: mission.prerequisites.map(id => ids.indexOf(id) + 1).filter(n => n > 0),
           ...(mission.title ? { title: storedText(mission.title) } : {}), text: storedText(mission.text),
         })),
@@ -459,6 +468,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
           return { id: criterion.id, evidence };
         });
         if (marks && new Set(marks.map(({ id }) => id)).size !== marks.length) return refuse("invalid_arguments");
+        if (marks?.length && objective.edited && !objective.criteriaProposals.length) return boardChanged(objective, caller, context.sessionLabel);
         const files = [];
         if (args.files?.length) {
           if (objective.executionMode === "swarm") return refuse("swarm_no_evidence");
@@ -469,16 +479,24 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
             let file;
             try { file = await readSharedEvidence(path.isAbsolute(source) ? source : path.join(root, source), root, context.signal); }
             catch (error) {
-              if (!(error instanceof EvidenceError) || error.code !== "evidence_type") throw error;
+              if (!(error instanceof EvidenceError)) throw error;
+              if (error.code === "evidence_too_large") return refuse(error.code, { fileNumber: files.length + 1, bytesOver: error.bytesOver, reason: error.reason, hint: "Nothing in this call was saved." });
+              if (error.code !== "evidence_type") throw error;
               return refuse(error.code, { fileNumber: files.length + 1, hint: `Nothing saved. Use UTF-8 text (${TEXT_EVIDENCE_EXTENSIONS.join(", ")}) or valid images (.png, .jpg, .jpeg, .webp, .gif).` });
             }
             bytes += file.bytes;
-            if (bytes > RESULT_LIMITS.totalEvidenceBytes) return refuse("evidence_capacity");
+            if (bytes > RESULT_LIMITS.totalEvidenceBytes) {
+              const remaining = store.evidenceRemaining(objective.id);
+              return refuse("evidence_capacity", {
+                fileNumber: files.length + 1, bytesOverAtLeast: bytes - remaining.bytes,
+                hint: "Nothing in this call was saved. Stopped reading files at the byte limit.",
+              });
+            }
             files.push({ file, metadata });
           }
           const current = participated(caller);
           if (!current || current.id !== objective.id || roleIn(current, caller)?.role !== "commander") return refuse("not_commander");
-          if (current.planning || current.executionMode === "swarm" || current.boardUpdatedAt !== objective.boardUpdatedAt) return refuse("board_changed", { hint: BOARD_CHANGED });
+          if (current.planning || current.executionMode === "swarm" || current.boardUpdatedAt !== objective.boardUpdatedAt || current.edited?.at !== objective.edited?.at) return boardChanged(current, caller, context.sessionLabel);
         }
         const done = store.missionDone(objective.id, target.id, lines, results, { files, marks, handOff: args.handOff });
         const resultIds = done.results.slice(objective.results.length).map((result) => result.id);
@@ -498,7 +516,8 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         // 마지막 임무를 준비할 때만 아직 표시할 기준과 임무 번호를 앞에 싣는다.
         const remaining = !done.edited && !handOffAttempted && done.missions.filter(mission => !mission.done).length === 1
           ? { pendingApproval: done.criteriaProposals.length, ...remainingWork(done, numbered.get(done.id) ?? []) } : {};
-        return text({ ok: true, missionId: target.id, ...remaining, ...handOffOutcome, ...(record ? { stored: { record: record.lines.map(storedText) } } : {}), ...(resultIds.length ? { resultIds } : {}), ...(next ? { next } : {}) });
+        const capacity = files.length || results.some(result => result.kind === "evidence") ? { evidenceRemaining: store.evidenceRemaining(objective.id) } : {};
+        return text({ ok: true, missionId: target.id, ...capacity, ...remaining, ...handOffOutcome, ...(record ? { stored: { record: record.lines.map(storedText) } } : {}), ...(resultIds.length ? { resultIds } : {}), ...(next ? { next } : {}) });
       }),
     commanderTool("followup", `Optional, out-of-scope improvements with user impact. Exactly one of add, revise or withdraw. Evidence needs {kind:"file", path, line} relative to the Theater root or {kind:"command", text}. Only open candidates can change. Up to ${MAX_FOLLOWUPS} active per objective. Selected at review, they freeze and become dormant objectives.`,
       z.object({ add: z.preprocess(withoutLegacyCriteria, followupBodySchema).optional(), revise: z.preprocess(withoutLegacyCriteria, followupReviseSchema.extend({ id: ids })).optional(), withdraw: z.object({ id: ids }).strict().optional() }).strict().check((ctx) => {
@@ -520,18 +539,18 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       }),
     commanderTool("hand_off", "Hand off for review once all missions and criteria are met. No follow-ups required.",
       z.object({}).strict(),
-      (_args, objective) => {
+      (_args, objective, caller, context) => {
         if (objective.criteriaProposals.length) return refuse("criteria_pending");
-        if (objective.edited) return refuse("board_changed", { hint: BOARD_CHANGED });
+        if (objective.edited) return boardChanged(objective, caller, context.sessionLabel);
         if (!objective.awaitingHandoff) return refuse("not_awaiting_handoff", notAwaitingHandoff(objective, numbered.get(objective.id) ?? []));
         store.handOff(objective.id, { by: "commander" });
         return text({ ok: true });
       }),
     commanderTool("mark_criterion", `Mark met with one line of evidence (≤${MAX_RECORD_LINE} characters, no attachment) or withdraw with met: false. New or reopened missions clear marks. In extensions only an approved recheck clears one.`,
       z.object({ n: z.number().int().min(1), met: z.boolean(), evidence: z.string().trim().max(MAX_RECORD_LINE).optional() }).strict(),
-      (args, objective) => {
+      (args, objective, caller, context) => {
         if (objective.criteriaProposals.length) return refuse("criteria_pending");
-        if (objective.edited) return refuse("board_changed", { hint: BOARD_CHANGED });
+        if (objective.edited) return boardChanged(objective, caller, context.sessionLabel);
         const target = objective.criteria[args.n - 1];
         if (!target) return refuse("unknown_criterion", { criteria: objective.criteria.length });
         if (args.met && !args.evidence) return refuse("evidence_required", { hint: "A met mark carries one line of evidence." });
