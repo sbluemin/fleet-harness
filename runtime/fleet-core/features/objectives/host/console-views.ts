@@ -11,10 +11,12 @@ import { confirmBoardRead } from "./wake-changes.js";
 
 /** 토큰 수의 환산값이 아니라 파일 fallback을 피하기 위한 Console 도구의 직렬화 예산이다. */
 const RESPONSE_BYTES = 8_000;
+// 사령관이 임무 기록을 한 번에 검토할 여유를 둔다. 더 큰 편성은 같은 revision·offset으로 이어 읽는다.
+const MISSION_REVIEW_BYTES = 32_000;
 export const OBJECTIVE_READ_SECTIONS = ["objective", "brief", "criteria", "missions", "members", "results", "shared", "decisions", "consultations", "handoffs", "extensions", "actions", "followups", "criteriaProposals", "followupBatches", "sessions"] as const;
 export type ObjectiveReadSection = typeof OBJECTIVE_READ_SECTIONS[number];
 type Row = Record<string, unknown> & { readonly id: string; readonly title: string };
-const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8") <= RESPONSE_BYTES;
+const fits = (value: unknown, limit = RESPONSE_BYTES) => Buffer.byteLength(JSON.stringify(value), "utf8") <= limit;
 const splitsPair = (value: string, offset: number) => offset > 0 && offset < value.length
   && value.charCodeAt(offset - 1) >= 0xd800 && value.charCodeAt(offset - 1) <= 0xdbff
   && value.charCodeAt(offset) >= 0xdc00 && value.charCodeAt(offset) <= 0xdfff;
@@ -107,14 +109,15 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
     const frame = (end: number) => ({ objectiveId: objective.id, section, format: section === "brief" ? "text" : "json", revision,
       text: source.slice(givenOffset, end), offset: givenOffset, totalCharacters: source.length, nextOffset: end < source.length ? end : null });
     // JSON escape 이후의 바이트 수로 자른다. 탐색 중 UTF-16 위치는 마지막에 문자 경계로 돌린다.
+    const budget = reader && reader === objective.commodoreId && section === "missions" ? MISSION_REVIEW_BYTES : RESPONSE_BYTES;
     let low = Math.min(givenOffset, source.length), high = source.length;
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
-      if (fits(frame(middle))) low = middle;
+      if (fits(frame(middle), budget)) low = middle;
       else high = middle - 1;
     }
     const end = splitsPair(source, low) ? low - 1 : low;
-    if (!fits(frame(end)) || (givenOffset < source.length && end <= givenOffset)) throw new ObjectiveStoreError("response_budget_exceeded");
+    if (!fits(frame(end), budget) || (givenOffset < source.length && end <= givenOffset)) throw new ObjectiveStoreError("response_budget_exceeded");
     if (reader && reader === objective.commodoreId && (section === "objective" || section === "missions" || section === "results" || section === "decisions" || section === "handoffs")) {
       confirmBoardRead(store, objective, { section, source, start: givenOffset, end,
         rows: { handoffs: full.handoff ? [full.handoff] : [], missions: full.graph.missions, results: full.results ?? [], decisions: full.decisions ?? [] } });

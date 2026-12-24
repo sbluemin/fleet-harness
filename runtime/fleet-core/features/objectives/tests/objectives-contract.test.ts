@@ -552,7 +552,7 @@ describe("Objectives contract", () => {
     h.add(id, { ...({ session: { harness: "claude-code", sessionName: "same-commander", sessionId: "captured" } }) });
     h.store.adopt(id, { missions: [{ text: "original" }], criteria: ["retain", "recheck"] });
     const original = h.store.find(id)!;
-    h.store.missionDone(id, original.missions[0]!.id, ["original done"]);
+    h.store.missionDone(id, original.missions[0]!.id, ["original done", "prior proof"]);
     original.criteria.forEach((criterion) => h.store.criterionMet(id, criterion.id, "original evidence"));
     const retrospective = { wentWell: [{ point: "original", because: "instructions" }], fellShort: [{ point: "gap", ifOnly: "check earlier" }] };
     h.store.handOff(id, { by: "commander", retrospective });
@@ -573,7 +573,10 @@ describe("Objectives contract", () => {
     store.missionPatch(id, human.id, { prerequisites: [original.missions[0]!.id] });
     const tools = createObjectiveMcpTools(h.ctx, store, launch);
     const call = async (name: string, args: Record<string, unknown>) => await tools.find((tool) => tool.name === name)!.execute(args, { cwd: h.workspace, caller: { kind: "objectiveRecord", objectiveId: id } }) as { isError: boolean; structuredContent: Record<string, unknown> };
-    await call("read", {});
+    const initial = (await call("mine", {})).structuredContent.objective;
+    expect(initial).toMatchObject({ missionDetailsByN: { 1: { shortened: true, record: { lines: ["original done"] } } } });
+    const full = (await call("read", { full: true })).structuredContent.objective;
+    expect(full).toMatchObject({ actions: store.find(id)!.actions, missionDetailsByN: { 1: { record: { lines: ["original done", "prior proof"] } } } });
     expect((await call("mark_criterion", { n: 1, met: false })).structuredContent.error).toBe("recheck_approval_required");
     expect((await call("plan", { missions: [{ title: "human addition", text: "human addition" }] })).structuredContent.error).toBe("mission_kept");
     // 기준만 제출하면 옛 충족과 사람의 임무는 그대로다. 편성 plan 의 withoutMet 와 다른 쓰기다.
@@ -3500,7 +3503,7 @@ describe("Objectives contract", () => {
     };
     expect(await readSection("brief")).toBe(largeBrief);
     expect(JSON.parse(await readSection("criteria"))).toMatchObject(store.find(largeId)!.criteria.map((criterion) => ({ id: criterion.id, text: criterion.text })));
-    const original = (await command("read", {}, largeId)).objective as Record<string, unknown>;
+    const original = (await command("read", { full: true }, largeId)).objective as Record<string, unknown>;
     expect(await readSection("objective")).toBe(JSON.stringify(original));
     expect(await readSection("decisions")).toBe(JSON.stringify(store.find(largeId)!.decisions));
     const personLarge = (await route("objective/get", { objectiveId: largeId })).value as { objective: Objective };
