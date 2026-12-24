@@ -164,6 +164,7 @@ const referenceTitle = z.string().max(200);
 const messageReference = z.union([
   z.object({ id: z.string().min(1).max(1024), title: referenceTitle, kind: z.enum(["commodore", "taskforce", "plugin", "file"]).optional(), path: z.string().min(1).max(1024).optional() }).strict(),
   z.object({ kind: z.literal("peerObjective"), id: ids, commodoreId: ids, title: referenceTitle }).strict(),
+  z.object({ kind: z.literal("operation"), id: ids, emoji: z.string().min(1).max(16), title: referenceTitle }).strict(),
   toolReferenceSchema.extend({ title: referenceTitle }),
   tabReferenceSchema.extend({ title: referenceTitle }),
 ]);

@@ -106,7 +106,6 @@ export function useReferenceGroups(
   query: string | null,
   taskforce: boolean,
   allowedIds: readonly string[] | undefined,
-  admiral = false,
 ): { readonly groups: readonly ReferenceGroup[]; readonly abbreviated: boolean } {
   const rows = useCommodoreList();
   const searching = !!query;
@@ -114,14 +113,14 @@ export function useReferenceGroups(
   const { owners, hiddenOwners } = useMemo(() => {
     if (!open) return { owners: [], hiddenOwners: false };
     const allowed = new Set(allowedIds);
-    const peers = rows.filter((row) => (admiral || row.commodoreId !== currentId) && (taskforce ? allowed.has(row.commodoreId) : row.active));
-    const list = taskforce || admiral ? [] : [ownerOf(currentId, rows.find((row) => row.commodoreId === currentId), fallback)];
+    const peers = rows.filter((row) => row.commodoreId !== currentId && (taskforce ? allowed.has(row.commodoreId) : row.active));
+    const list = taskforce ? [] : [ownerOf(currentId, rows.find((row) => row.commodoreId === currentId), fallback)];
     for (const row of peers) {
       if (!searching && list.length >= MAX_COMMODORES) return { owners: list, hiddenOwners: true };
       list.push(ownerOf(row.commodoreId, row, fallback));
     }
     return { owners: list, hiddenOwners: false };
-  }, [open, searching, rows, taskforce, admiral, allowedIds, currentId, fallback]);
+  }, [open, searching, rows, taskforce, allowedIds, currentId, fallback]);
 
   const read = useMemo(() => boardReader(taskforce ? [] : owners), [owners, taskforce]);
   const boards = useSyncExternalStore(subscribeBoards, read, read);

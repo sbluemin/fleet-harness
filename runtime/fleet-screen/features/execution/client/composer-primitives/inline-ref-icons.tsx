@@ -43,6 +43,11 @@ export function refToneFromIdentityTone(tone: string | null | undefined, fallbac
   }
 }
 
+/** 아이콘 자리에 서는 작전 이모지. */
+export function RefEmoji({ emoji }: { readonly emoji: string }) {
+  return <span className="fc-ref-emoji" aria-hidden="true">{emoji}</span>;
+}
+
 export function ComposerRefIcon({ name }: { readonly name: ComposerRefIconKey }) {
   switch (name) {
     case "image":

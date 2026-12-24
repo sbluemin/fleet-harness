@@ -67,6 +67,7 @@ import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { useAdmiralDraft } from "./admiral-draft.js";
+import { useAdmiralOperationMentions } from "./admiral-operation-mentions.js";
 import { useAdmiralDecisionDock, type AdmiralDirectAsks } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
 import { admiralStageComponent, LazyAdmiralComposerRing } from "./admiral-stage-lazy.js";
@@ -92,6 +93,7 @@ import {
   loadAdmiralTranscript,
   loadOlderAdmiralTranscript,
   openAdmiralDelegationInRail,
+  openAdmiralRailOverview,
   sendAdmiralMessage,
   setAdmiralCommandMode,
   setAdmiralComposing,
@@ -122,6 +124,7 @@ function toConversationReferences(
     if (ref.kind === "tool" || ref.kind === "tab") return { id: ref.id, label: ref.title, kind: ref.kind };
     if (ref.kind === "commodore") return { id: `commodore:${ref.id}`, label: ref.title, kind: "commodore" };
     if (ref.kind === "taskforce") return { id: `taskforce:${ref.id}`, label: ref.title, kind: "taskforce" };
+    if (ref.kind === "operation") return { id: `operation:${ref.id}`, label: ref.title, kind: "operation", emoji: ref.emoji };
     if (ref.kind === "plugin") return { id: `plugin:${ref.id}`, label: ref.title, kind: "plugin" };
     if (ref.kind === "file") {
       const path = typeof ref.path === "string" ? ref.path : ref.id;
@@ -704,6 +707,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
     // 보내는 동안 붙인 파일은 다음 말의 첨부로 남는다.
     draft.attachments.add(files, (file) => file.name.trim() ? file.name : compT("composer.attach.pasted"));
   };
+  const operations = useAdmiralOperationMentions(language);
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
   // 입력칸은 대화와 무대 사이를 옮길 때 새로 만들어진다. 쓰던 중이었으면 초점도 옮겨, 그때 친 글자를 잃지 않는다.
   const inputElementRef = useRef<HTMLElement | null>(null);
@@ -1080,6 +1084,11 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         else openTaskforce(taskforceId);
         return;
       }
+      if (id.startsWith("operation:")) {
+        openAdmiralRailOverview(undefined, id.slice("operation:".length));
+        nav?.activityPanel?.setOpen(true);
+        return;
+      }
       if (nav?.openObjective) nav.openObjective(id);
       else openObjectiveDetail({ objectiveId: id });
     },
@@ -1374,7 +1383,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
   const composerCoreControls = (inStage: boolean) => (
     <>
       <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={sending} />
-      <ComposerAttachmentMenu t={ct} ct={compT} disabled={false} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
+      <ComposerAttachmentMenu t={ct} ct={compT} referenceLabel={t("admiral.composer.mention")} disabled={false} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
       <CommodoreReferenceInput
         ref={attachInput}
         selectionMemory={draft.selectionMemory}
@@ -1384,6 +1393,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         t={ct}
         theaterId="admiral"
         surface="admiral"
+        operations={operations}
         slashOverrides={slashOverrides}
         className="fc-composer-input objectives-commodore-composer-input"
         value={draftValue}
@@ -1470,6 +1480,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         <p className="objectives-commodore-failure" role="alert">
           {snap.error === "attachment_budget_exceeded"
             ? compT("composer.attach.commodoreBudget")
+            : snap.error === "unknown_operation"
+              ? compT("composer.deck.invalidReference")
             : snap.error === "approval_limit"
               ? t("admiral.approval.error.approval_limit")
               // 코드는 안내 문구로 바꾸고, 이미 문장인 오류는 그대로 둔다.

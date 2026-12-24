@@ -423,6 +423,8 @@ export interface CommodorePeer { readonly id: string; readonly alias: string }
 export type CommodoreMessageReferenceInput =
   | string
   | { readonly kind: "commodore" | "taskforce" | "plugin"; readonly id: string }
+  /** 제독의 작전. 제독만 받는다. */
+  | { readonly kind: "operation"; readonly id: string }
   | { readonly kind: "peerObjective"; readonly id: string; readonly commodoreId: string }
   | Extract<ComposerToolReference, { kind: "tool" }>
   | (Extract<ComposerToolReference, { kind: "tab" }> & { readonly sourceDocumentId?: string });
@@ -431,6 +433,7 @@ export type CommodoreMessageReferenceInput =
 export type CommodoreMessageReference = (
   | { readonly id: string; readonly kind?: "commodore" | "taskforce" | "plugin" | "file"; readonly path?: string }
   | { readonly kind: "peerObjective"; readonly id: string; readonly commodoreId: string }
+  | { readonly kind: "operation"; readonly id: string; readonly emoji: string }
   | ComposerToolReference
 ) & { readonly title: string };
 export type CommodoreMessageReferenceKind = NonNullable<CommodoreMessageReference["kind"]>;

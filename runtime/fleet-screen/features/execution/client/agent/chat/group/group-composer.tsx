@@ -444,7 +444,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     const seen = new Set<string>();
     const bounded = enforceSingleRecipientNodes(current.nodes, nextNodes.filter((node) => {
       if (node.type !== "mention") return true;
-      if (node.ref.kind === "peerObjective") return false;
+      if (node.ref.kind === "peerObjective" || node.ref.kind === "operation") return false;
       if (node.ref.kind !== "plugin" && node.ref.kind !== "tool" && node.ref.kind !== "tab") return true;
       const key = `${node.ref.kind}:${node.ref.id}`;
       if (seen.has(key) || seen.size >= MAX_COMPOSER_CONTEXT_REFERENCES) return false;

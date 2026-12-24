@@ -6,7 +6,7 @@
  * 표식 글자는 유니코드 「객체 대체 문자」(U+FFFC)다 — 본래 뜻이 「글자 자리에 선 다른 객체」이고, 사람이 칠 일이 없는 글자다.
  */
 /** `"file"` 은 기존 저장 기록 읽기·표시 호환 전용이며 신규 입력에서는 생성하지 않는다. */
-export type ConversationReferenceKind = "objective" | "peerObjective" | "commodore" | "taskforce" | "plugin" | "tool" | "tab" | "file" | "member" | "broadcast" | "agent";
+export type ConversationReferenceKind = "objective" | "peerObjective" | "commodore" | "taskforce" | "operation" | "plugin" | "tool" | "tab" | "file" | "member" | "broadcast" | "agent";
 
 export interface ConversationReference {
   readonly id: string;
@@ -15,6 +15,8 @@ export interface ConversationReference {
   readonly kind?: ConversationReferenceKind;
   /** 동료 지휘관의 목표를 소유한 사령관. */
   readonly commodoreId?: string;
+  /** 제독 작전의 표식. */
+  readonly emoji?: string;
   /** 기존 기록의 파일 참조 상대 경로 등 보조 메타(절대 경로 미포함). */
   readonly detail?: string;
 }

@@ -31,6 +31,8 @@ export interface ComposerInlineRef {
   readonly label: string;
   readonly kind: ConversationReferenceKind;
   readonly commodoreId?: string;
+  /** 제독 작전의 표식. */
+  readonly emoji?: string;
   readonly tone?: ComposerRefTone;
   /** 보조 설명 등 메타 정보. */
   readonly detail?: string;
@@ -53,7 +55,7 @@ export interface ComposerDeckTrigger {
 export const FLEET_COMPOSER_CLIPBOARD_MIME = "application/x-fleet-composer";
 
 const VALID_TONES = new Set<string>(["blue", "red", "emerald", "violet", "amber", "teal", "rose", "indigo"]);
-const VALID_KINDS = new Set<string>(["objective", "peerObjective", "commodore", "taskforce", "plugin", "tool", "tab", "member", "broadcast", "agent"]);
+const VALID_KINDS = new Set<string>(["objective", "peerObjective", "commodore", "taskforce", "operation", "plugin", "tool", "tab", "member", "broadcast", "agent"]);
 const VALID_ICONS = new Set<string>(["plugin", "file", "folder", "image", "quote", "person", "users", "target", "spark", "terminal", "sliders", "browser", "chrome", "desktop"]);
 
 export function stripReferenceMarks(text: string): string {
@@ -171,6 +173,7 @@ export function sameEditorNodes(a: readonly ComposerEditorNode[], b: readonly Co
         left.ref.id !== right.ref.id
         || left.ref.kind !== right.ref.kind
         || left.ref.commodoreId !== right.ref.commodoreId
+        || left.ref.emoji !== right.ref.emoji
         || left.ref.label !== right.ref.label
         || left.ref.detail !== right.ref.detail
         || left.ref.tone !== right.ref.tone
@@ -398,6 +401,8 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
         if (kind === "tab" && ref.id.length > 128) continue;
         const commodoreId = kind === "peerObjective" && typeof ref.commodoreId === "string" ? ref.commodoreId : undefined;
         if (kind === "peerObjective" && !commodoreId) continue;
+        const emoji = kind === "operation" && typeof ref.emoji === "string" && ref.emoji ? ref.emoji : undefined;
+        if (kind === "operation" && !emoji) continue;
         const tone = typeof ref.tone === "string" && VALID_TONES.has(ref.tone)
           ? ref.tone as ComposerRefTone
           : undefined;
@@ -413,6 +418,7 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
             label: ref.label,
             kind,
             ...(commodoreId ? { commodoreId } : {}),
+            ...(emoji ? { emoji } : {}),
             ...(tone ? { tone } : {}),
             ...(detail ? { detail } : {}),
             ...(iconKey ? { iconKey } : {}),

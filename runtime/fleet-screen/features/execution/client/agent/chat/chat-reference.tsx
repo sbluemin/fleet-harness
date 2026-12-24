@@ -1,5 +1,5 @@
 import type { AgentChatReferenceHost } from "../../../shared/chat-renderer.js";
-import { ComposerRefIcon, InlineRefToken, pluginRefTone } from "../../composer-primitives/inline-ref-icons.js";
+import { ComposerRefIcon, InlineRefToken, RefEmoji, pluginRefTone } from "../../composer-primitives/inline-ref-icons.js";
 import { MentionChip } from "../../composer-primitives/mention-chip.js";
 import { composerT } from "../../composer-primitives/messages.js";
 import { splitReferenceText, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -78,7 +78,7 @@ export function ChatReferenceText({ text, references, language }: {
             objectiveId={!part.kind || part.kind === "objective" ? part.id : undefined}
             key={index}
             label={part.label}
-            mark={host?.mark ? host.mark(part.id) : undefined}
+            mark={part.emoji ? <RefEmoji emoji={part.emoji} /> : host?.mark ? host.mark(part.id) : undefined}
             ariaLabel={name}
             {...(open ? { onActivate: () => open(part.id) } : {})}
           />

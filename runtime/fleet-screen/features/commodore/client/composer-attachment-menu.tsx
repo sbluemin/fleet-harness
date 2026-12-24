@@ -6,10 +6,11 @@ import type { composerT } from "../../execution/client/composer-primitives/messa
 import type { CommodoreReferenceInputHandle } from "./commodore-reference-input.js";
 import type { getT } from "./i18n/index.js";
 
-export function ComposerAttachmentMenu({ t, ct, id, disabled, fileRef, inputRef, addFiles }: {
+export function ComposerAttachmentMenu({ t, ct, id, referenceLabel, disabled, fileRef, inputRef, addFiles }: {
   readonly t: ReturnType<typeof getT>;
   readonly ct: ReturnType<typeof composerT>;
   readonly id?: string;
+  readonly referenceLabel?: string;
   readonly disabled: boolean;
   readonly fileRef: RefObject<HTMLInputElement | null>;
   readonly inputRef: RefObject<CommodoreReferenceInputHandle | null>;
@@ -61,7 +62,7 @@ export function ComposerAttachmentMenu({ t, ct, id, disabled, fileRef, inputRef,
     <div ref={plusRootRef} className="objectives-commodore-composer-plus-root">
       {menuOpen ? <ComposerMenu ref={menuRef} id={menuId} className="objectives-commodore-composer-menu" aria-label={ct("composer.more")}>
         <ComposerMenuItem glyph={<AttachImageIcon />} onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}>{ct("composer.attach.image")}</ComposerMenuItem>
-        <ComposerMenuItem glyph="@" keyHint="@" onClick={() => { setMenuOpen(false); inputRef.current?.openReferences(); }}>{t("commodore.reference.menu")}</ComposerMenuItem>
+        <ComposerMenuItem glyph="@" keyHint="@" onClick={() => { setMenuOpen(false); inputRef.current?.openReferences(); }}>{referenceLabel ?? t("commodore.reference.menu")}</ComposerMenuItem>
       </ComposerMenu> : null}
       <ComposerPlusButton ref={plusRef} aria-label={ct("composer.more")} title={ct("composer.more")} aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={disabled} onClick={() => setMenuOpen((open) => !open)} onKeyDown={(event) => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setMenuOpen(true); } }} />
       <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; inputRef.current?.focus(); }} />

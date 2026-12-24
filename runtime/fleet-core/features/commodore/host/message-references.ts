@@ -13,6 +13,7 @@ const messageReference = z.union([
   ids,
   z.object({ kind: z.literal("commodore"), id: ids }).strict(),
   z.object({ kind: z.literal("taskforce"), id: ids }).strict(),
+  z.object({ kind: z.literal("operation"), id: ids }).strict(),
   z.object({ kind: z.literal("peerObjective"), id: ids, commodoreId: ids }).strict(),
   z.object({ kind: z.literal("plugin"), id: pluginIdSchema }).strict(),
   toolReferenceSchema,
@@ -27,6 +28,7 @@ export function resolveMessageReferences(raw: string, referenceIds: readonly Com
   objective?: (id: string) => { id: string; commodoreId: string; title: string; removed?: unknown } | null;
   peer(id: string): { title: string; available: boolean } | null | undefined;
   taskforce?: (id: string) => { title: string } | null | undefined;
+  operation?: (id: string) => { title: string; emoji: string } | null;
   plugin(id: string): string | null;
 }) {
   const { commodoreId } = hooks;
@@ -37,7 +39,7 @@ export function resolveMessageReferences(raw: string, referenceIds: readonly Com
   const text = referenceIds.length ? raw : raw.split(CONVERSATION_REFERENCE_MARK).join("").trim();
   if (!text) throw new CommodoreStoreError("invalid_request");
   if (text.split(CONVERSATION_REFERENCE_MARK).length - 1 !== referenceIds.length) throw new CommodoreStoreError("invalid_request");
-  const entityCount = referenceIds.filter((ref) => typeof ref === "string" || ref.kind === "commodore" || ref.kind === "taskforce" || ref.kind === "peerObjective").length;
+  const entityCount = referenceIds.filter((ref) => typeof ref === "string" || ref.kind === "commodore" || ref.kind === "taskforce" || ref.kind === "operation" || ref.kind === "peerObjective").length;
   if (entityCount > MAX_COMMODORE_ENTITY_REFERENCES) throw new CommodoreStoreError("invalid_request");
   const references: CommodoreMessageReference[] = referenceIds.map((ref) => {
     if (typeof ref === "string") {
@@ -72,6 +74,12 @@ export function resolveMessageReferences(raw: string, referenceIds: readonly Com
       const found = hooks.taskforce(ref.id);
       if (!found) throw new CommodoreStoreError("unknown_taskforce");
       return { kind: "taskforce" as const, id: ref.id, title: found.title };
+    }
+    if (ref.kind === "operation") {
+      if (!hooks.operation) throw new CommodoreStoreError("invalid_request");
+      const found = hooks.operation(ref.id);
+      if (!found) throw new CommodoreStoreError("unknown_operation");
+      return { kind: "operation" as const, id: ref.id, title: found.title, emoji: found.emoji };
     }
     const title = hooks.plugin(ref.id);
     if (!title) throw new CommodoreStoreError("plugin_not_found");
