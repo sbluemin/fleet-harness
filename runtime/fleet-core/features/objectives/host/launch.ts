@@ -1966,25 +1966,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const current = objective(objectiveId);
       const wasDone = !!current.done;
       if (!wasDone) assertCompletable(objectiveId);
-      const swarmEvidence: { file: EvidenceBytes; label: string }[] = [];
-      if (!wasDone && current.executionMode === "swarm" && current.swarmReport?.files.length) {
-        const sharedRoot = store.sharedPath(current.commodoreId, objectiveId);
-        if (sharedRoot) {
-          const remaining = store.evidenceRemaining(objectiveId);
-          let bytesBudget = remaining.bytes;
-          for (const rel of current.swarmReport.files) {
-            if (swarmEvidence.length >= remaining.files) break;
-            try {
-              const file = await readSharedEvidence(path.join(sharedRoot, rel), sharedRoot);
-              if (file.bytes > bytesBudget) continue;
-              bytesBudget -= file.bytes;
-              swarmEvidence.push({ file, label: rel });
-            } catch { /* 비증거 형식이거나 누락된 파일은 건너뛰고 완료를 막지 않는다. */ }
-          }
-        }
-      }
       // 완료는 지휘관 Objective 을 보관하지 않는다 — 사람·사령관 완료 모두 제자리에 남고, 보관은 사람이 따로 한다.
-      const completed = store.complete(objectiveId, options?.actor, swarmEvidence.length ? { swarmEvidence } : undefined);
+      const completed = store.complete(objectiveId, options?.actor);
       forgetOutcome(objectiveId);
       if (!wasDone) await disposeCompletedChats(completed);
       return objective(objectiveId);
@@ -1999,7 +1982,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
 
     extend: (objectiveId, context, options) => orderedObjectiveRequest(objectiveId, async () => {
       const current = objective(objectiveId);
-      if (current.executionMode === "swarm") throw new ObjectiveStoreError("swarm_no_extend", undefined, { hint: "Use steer to continue a Swarm or promote to switch to a standard objective." });
+      if (current.executionMode === "swarm") throw new ObjectiveStoreError("swarm_no_extend", undefined, { hint: `${current.done ? "Reopen first, then" : "Use"} steer to continue in Swarm or promote for planning.` });
       if (service.busy(objectiveId)) throw new ObjectiveStoreError("objective_busy");
       const intent = current.done ? lifecycleIntent(objectiveId) : undefined;
       return claim(objectiveId, async () => {
@@ -2021,7 +2004,22 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       return claim(objectiveId, async () => {
         const actor = options?.actor ?? "human";
         const reviewer = actor === "commander" ? "human" : actor;
-        store.promote(objectiveId, reviewer, options?.context);
+        const reportFiles: { file: EvidenceBytes; label: string }[] = [];
+        const sharedRoot = current.swarmReport?.files.length ? store.sharedPath(current.commodoreId, objectiveId) : null;
+        if (sharedRoot) {
+          const remaining = store.evidenceRemaining(objectiveId);
+          let bytes = remaining.bytes;
+          for (const label of current.swarmReport!.files) {
+            if (reportFiles.length >= remaining.files) break;
+            try {
+              const file = await readSharedEvidence(path.join(sharedRoot, label), sharedRoot);
+              if (file.bytes > bytes) continue;
+              bytes -= file.bytes;
+              reportFiles.push({ file, label });
+            } catch { /* 증거로 못 쓰는 파일은 공유 폴더에만 남기고 승격을 막지 않는다. */ }
+          }
+        }
+        store.promote(objectiveId, reviewer, options?.context, reportFiles);
         // 지휘관 자식 프로세스만 교체해 다음 턴(requestPlan)이 fleet-commander(16도구)를 받게 한다. 대화 원장은 보존된다.
         try { await ctx.consoleControl?.disposeChat?.(objectiveId); } catch { /* 세션이 아직 없으면 무시 */ }
         return requestPlan(objectiveId, options, true);

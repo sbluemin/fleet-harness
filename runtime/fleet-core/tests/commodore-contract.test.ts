@@ -4736,12 +4736,33 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(settleWait * 2);
       expect(sessions).toHaveLength(beforeRestart + 4);
       await supervisor.dispose();
+      // 검토 대기로 둔 Swarm 은 지휘관이 말을 주고받고 다시 쉬어도 같은 보고로 되풀이해 깨우지 않고, 전하기 전에 거둔 깨움과 새 보고는 깨운다.
+      Object.assign(running, { executionMode: "swarm", stoppedAt: null, swarmReport: { at: 1, by: "commander", summary: ["First"], files: [] } });
+      supervisor = make(); supervisor.sync("restart");
+      await vi.advanceTimersByTimeAsync(settleWait);
+      const talk = async () => { commanderActivity = "running"; await vi.advanceTimersByTimeAsync(SETTLE_CHECK_MS); commanderActivity = "idle"; };
+      const swarmWakes = wakes().length;
+      Object.assign(running, { swarmReport: { ...running.swarmReport!, at: 2 } });
+      await vi.advanceTimersByTimeAsync(SETTLE_CHECK_MS);
+      await talk(); // 묶는 동안 지휘관이 다시 일해 깨움을 거둔다.
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(wakes()).toHaveLength(swarmWakes + 1);
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      await talk();
+      await vi.advanceTimersByTimeAsync(settleWait * 2);
+      expect(wakes()).toHaveLength(swarmWakes + 1);
+      Object.assign(running, { swarmReport: { ...running.swarmReport!, at: 3 } });
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(wakes()).toHaveLength(swarmWakes + 2);
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
+      await supervisor.dispose();
+      const beforeResume = sessions.length;
       // 스스로 잇지 못한 목표는 진행 상태뿐이어도 별도의 resume-failed 경로로 알린다.
-      Object.assign(running, { awaitingReview: false, personHolds: [] });
+      Object.assign(running, { awaitingReview: false, personHolds: [], executionMode: "members", swarmReport: undefined });
       resumeFailures.push({ objectiveId: running.id, title: running.title, error: "resume unavailable" });
       supervisor = make(); supervisor.sync("restart");
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(sessions).toHaveLength(beforeRestart + 5);
+      expect(sessions).toHaveLength(beforeResume + 1);
       expect(wakes().at(-1)).toMatchObject({ reasons: ["resume-failed:1"] });
       sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(settleWait * 2);
       expect(sessions.at(-1)!.sent).toHaveLength(1);

@@ -285,7 +285,7 @@ export interface ObjectiveStore {
   recordMemberNotificationFailure(memberId: string, failure: NonNullable<ObjectiveMemberFailure["notificationFailure"]>, signal?: "failure" | "unreported"): void;
   /** 지휘관 Objective 이 복원 불가로 사라졌다 — 레코드와 첨부를 지운다. 담당이었다면 그 임무의 연결을 푼다. */
   forget(objectiveId: string): void;
-  complete(objectiveId: string, by?: ObjectiveActor, completeOptions?: { readonly swarmEvidence?: readonly { readonly file: EvidenceBytes; readonly label: string }[] }): Objective;
+  complete(objectiveId: string, by?: ObjectiveActor): Objective;
   reopen(objectiveId: string, lifecycleIntent?: StoredObjective["lifecycleIntent"], by?: ObjectiveActor): Objective;
   /** 완료 복원은 의도만 먼저 쓰고, 호스트가 복원한 뒤 회차를 시작한다. */
   extend(objectiveId: string, context: string, lifecycleIntent?: StoredObjective["lifecycleIntent"], by?: ObjectiveActor, direct?: boolean): Objective;
@@ -296,7 +296,7 @@ export interface ObjectiveStore {
   /** Swarm 지휘관의 결과 보고를 저장해 검토 대기로 넘긴다. */
   swarmReport(objectiveId: string, input: { readonly by: "commander" | ObjectiveReviewer; readonly summary: readonly string[]; readonly files: readonly string[]; readonly recommendation?: SwarmReportRecommendation }): Objective;
   /** Swarm 목표를 기존 목표 방식(구성원 유무에 따라 members 또는 solo)으로 승격한다. */
-  promote(objectiveId: string, by: ObjectiveReviewer, context?: string): Objective;
+  promote(objectiveId: string, by: ObjectiveReviewer, context?: string, reportFiles?: readonly { readonly file: EvidenceBytes; readonly label: string }[]): Objective;
   /** `unplaced` — 사람이 선행 없이 더한 임무는 미분류로 들어간다(지휘관이 자리를 잡는다). */
   missionAdd(objectiveId: string, input: MissionAddInput, options?: { readonly unplaced?: boolean; readonly by?: ObjectiveActor }): Objective;
   missionPatch(objectiveId: string, missionId: string, input: MissionPatchInput, options?: { readonly by?: ObjectiveActor }): Objective;
@@ -1723,78 +1723,13 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
 
 
     // 완료는 상태이지 연결 해제가 아니다 — 담당 연결은 그대로 남아 묶음·이동이 살아 있다.
-    complete: (objectiveId, by = "human", completeOptions) => {
-      const incoming = completeOptions?.swarmEvidence ?? [];
-      const finishComplete = (stored: StoredObjective, sealed: readonly NonNullable<StoredObjective["evidence"]>[number][]): StoredObjective => {
-        if (stored.done) return stored;
-        // 인계 대기는 넘기기를 거쳐야 완료된다. 남은 후보가 있으면 고르지 않은 완료도 후보 검토의 경계를 지난다 —
-        // 그 밖의(진행 중이며 후보가 없는) 목표의 완료는 지금 그대로다.
-        if (awaitingHandoff(stored) || (stored.followups ?? []).some((candidate) => candidate.state === "open")) assertReviewable(stored);
-        const completedAt = now();
-        if (stored.executionMode === "swarm") {
-          const executionMode: ExecutionMode = (stored.members?.length ?? 0) > 0 ? "members" : "solo";
-          const report = stored.swarmReport;
-          const withEvidence = sealed.length ? { ...stored, evidence: [...(stored.evidence ?? []), ...sealed] } : stored;
-          let missions = withEvidence.missions;
-          let sourceMissionId: string | undefined;
-          if (report) {
-            const reportRecord: StoredRecord = { id: randomUUID(), at: report.at, lines: [...report.summary] };
-            if (missions.length < MAX_MISSIONS) {
-              sourceMissionId = randomUUID();
-              const title = (options.objectiveRecords.get(objectiveId)?.title ?? withEvidence.note.split("\n")[0] ?? "Swarm").trim().slice(0, 60) || "Swarm";
-              const summaryMission: StoredMission = {
-                id: sourceMissionId,
-                title,
-                text: withEvidence.note.trim() || title,
-                prerequisites: [],
-                done: true,
-                records: [reportRecord],
-                seen: 0,
-              };
-              missions = [...missions, summaryMission];
-            } else {
-              const last = missions[missions.length - 1]!;
-              sourceMissionId = last.id;
-              const records = last.records ?? [];
-              const kept = [...records, reportRecord].slice(-MAX_RECORDS);
-              const seen = Math.max(0, Math.min(last.seen ?? 0, records.length) - (records.length + 1 - kept.length));
-              missions = [...missions.slice(0, -1), { ...last, records: kept, seen }];
-            }
-          }
-          const addedResults = sealed.map((entry, index) => {
-            const label = incoming[index]?.label;
-            const input = resultChecked(() => checkedResultInput({
-              kind: "evidence",
-              evidenceId: entry.evidenceId,
-              ...(label ? { label: label.slice(0, RESULT_LIMITS.label) } : {}),
-              ...(sourceMissionId ? { sourceMissionId } : {}),
-            }));
-            return resultChecked(() => makeResult(withEvidence, input, { resultIndex: index }));
-          });
-          const results = addedResults.length ? checkedResults([...(withEvidence.results ?? []), ...addedResults]) : withEvidence.results;
-          const { swarmReport: _report, stoppedAt: _stopped, ...rest } = withEvidence;
-          return {
-            ...action(withoutDecisionRequest({
-              ...rest,
-              executionMode,
-              promotedAt: withEvidence.promotedAt ?? completedAt,
-              missions,
-              ...(results ? { results } : {}),
-            }), by, "complete"),
-            done: { at: completedAt, by },
-            planning: undefined,
-            criteriaOpen: undefined,
-            extensionActive: undefined,
-            lifecycleIntent: undefined,
-          };
-        }
-        return { ...action(withoutDecisionRequest(stored), by, "complete"), done: { at: completedAt, by }, planning: undefined, criteriaOpen: undefined, extensionActive: undefined, lifecycleIntent: undefined };
-      };
-      if (incoming.length > 0) {
-        return sealBatch(objectiveId, objectiveId, incoming.map(({ file }) => file), (sealed) => update(objectiveId, (stored) => finishComplete(stored, sealed)));
-      }
-      return update(objectiveId, (stored) => finishComplete(stored, []));
-    },
+    complete: (objectiveId, by = "human") => update(objectiveId, (stored) => {
+      if (stored.done) return stored;
+      // 인계 대기는 넘기기를 거쳐야 완료된다. 남은 후보가 있으면 고르지 않은 완료도 후보 검토의 경계를 지난다 —
+      // 그 밖의(진행 중이며 후보가 없는) 목표의 완료는 지금 그대로다. Swarm 은 모드와 보고를 그대로 두고 완료만 기록한다.
+      if (awaitingHandoff(stored) || (stored.followups ?? []).some((candidate) => candidate.state === "open")) assertReviewable(stored);
+      return { ...action(withoutDecisionRequest(stored), by, "complete"), done: { at: now(), by }, planning: undefined, criteriaOpen: undefined, extensionActive: undefined, lifecycleIntent: undefined };
+    }),
     reopen: (objectiveId, lifecycleIntent, by = "human") => update(objectiveId, (stored) => (stored.done ? { ...action(stored, by, "reopen"), done: undefined, lifecycleIntent } : stored)),
     extend: (objectiveId, context, lifecycleIntent, by = "human", direct) => update(objectiveId, (stored) => {
       const next = extended(stored, context, by, direct);
@@ -1821,22 +1756,39 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       };
       return { ...stored, swarmReport: report };
     }),
-    promote: (objectiveId, by, context) => update(objectiveId, (stored) => {
+    promote: (objectiveId, by, context, reportFiles = []) => sealBatch(objectiveId, objectiveId, reportFiles.map(({ file }) => file), (sealed) => update(objectiveId, (stored) => {
       if (stored.removed) throw new ObjectiveStoreError("objective_removed");
       if (stored.done) throw new ObjectiveStoreError("objective_done");
       if (stored.executionMode !== "swarm") throw new ObjectiveStoreError("not_swarm");
       const executionMode: ExecutionMode = (stored.members?.length ?? 0) > 0 ? "members" : "solo";
       const trimmed = context?.trim();
-      const { swarmReport: _report, stoppedAt: _stopped, ...rest } = stored;
+      const { swarmReport: report, stoppedAt: _stopped, ...rest } = stored;
+      // 검토 중 승격이면 Swarm 의 보고를 끝난 임무로, 보고 파일을 그 임무의 증거로 이어 준다.
+      const carried: StoredMission | undefined = report && stored.missions.length < MAX_MISSIONS ? {
+        id: randomUUID(),
+        text: options.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "Swarm에서 한 일" : "Work done in Swarm",
+        prerequisites: [],
+        done: true,
+        records: [{ id: randomUUID(), at: report.at, lines: [...report.summary] }],
+        seen: 0,
+      } : undefined;
+      const withEvidence = { ...rest, evidence: [...(stored.evidence ?? []), ...sealed] };
+      const added = sealed.map((entry, index) => resultChecked(() => makeResult(withEvidence, checkedResultInput({
+        kind: "evidence",
+        evidenceId: entry.evidenceId,
+        label: reportFiles[index]!.label.slice(0, RESULT_LIMITS.label),
+        ...(carried ? { sourceMissionId: carried.id } : {}),
+      }), { resultIndex: index })));
       return {
-        ...rest,
+        ...(added.length ? { ...withEvidence, results: checkedResults([...(stored.results ?? []), ...added]) } : rest),
+        missions: carried ? [...stored.missions, carried] : stored.missions,
         executionMode,
         promotedAt: now(),
         planning: true,
         criteriaOpen: true,
         ...(trimmed ? { planRequest: trimmed, planRequestBy: by } : {}),
       };
-    }),
+    })),
 
     missionAdd: (objectiveId, input, addOptions) => {
       const added = update(objectiveId, (stored) => {

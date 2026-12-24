@@ -1055,9 +1055,9 @@ export function settled(objective: Pick<StoredObjective, "missions" | "criteria"
   return objective.missions.every((mission) => mission.done) && (objective.criteria ?? []).every((criterion) => !!criterion.met);
 }
 
-type ReviewShape = Pick<StoredObjective, "done" | "missions" | "criteria" | "criteriaProposals" | "handoff" | "planning" | "extensionActive" | "executionMode" | "swarmReport">;
-/** 인계 대기 — 끝나지 않은 목표의 할 일이 끝났고, 아직 아무도 검토로 넘기지 않았다. */
-export const awaitingHandoff = (objective: ReviewShape): boolean => objective.executionMode !== "swarm" && !objective.done && !(objective.planning && objective.extensionActive) && !objective.handoff && settled(objective);
+type ReviewShape = Pick<StoredObjective, "done" | "missions" | "criteria" | "criteriaProposals" | "handoff" | "planning" | "extensionActive" | "executionMode" | "swarmReport" | "promotedAt">;
+/** 인계 대기 — 끝나지 않은 목표의 할 일이 끝났고, 아직 아무도 검토로 넘기지 않았다. 확장·승격 뒤 구상 중에는 이전 임무가 모두 끝나 있어도 아니다. */
+export const awaitingHandoff = (objective: ReviewShape): boolean => objective.executionMode !== "swarm" && !objective.done && !(objective.planning && (objective.extensionActive || objective.promotedAt)) && !objective.handoff && settled(objective);
 /** 검토 대기 — 일반 목표는 할 일이 끝나고 인계 기록이 있으며, Swarm 목표는 지휘관 보고(`swarmReport`)가 있다. */
 export const awaitingReview = (objective: ReviewShape): boolean => !objective.done && (objective.executionMode === "swarm" ? !!objective.swarmReport : !!objective.handoff && settled(objective));
 
