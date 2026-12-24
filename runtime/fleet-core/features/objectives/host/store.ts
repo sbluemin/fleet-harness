@@ -1724,19 +1724,29 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
           const withEvidence = sealed.length ? { ...stored, evidence: [...(stored.evidence ?? []), ...sealed] } : stored;
           let missions = withEvidence.missions;
           let sourceMissionId: string | undefined;
-          if (report && missions.length === 0) {
-            sourceMissionId = randomUUID();
-            const title = (options.objectiveRecords.get(objectiveId)?.title ?? withEvidence.note.split("\n")[0] ?? "Swarm").trim().slice(0, 60) || "Swarm";
-            const summaryMission: StoredMission = {
-              id: sourceMissionId,
-              title,
-              text: withEvidence.note.trim() || title,
-              prerequisites: [],
-              done: true,
-              records: [{ id: randomUUID(), at: report.at, lines: [...report.summary] }],
-              seen: 0,
-            };
-            missions = [summaryMission];
+          if (report) {
+            const reportRecord: StoredRecord = { id: randomUUID(), at: report.at, lines: [...report.summary] };
+            if (missions.length < MAX_MISSIONS) {
+              sourceMissionId = randomUUID();
+              const title = (options.objectiveRecords.get(objectiveId)?.title ?? withEvidence.note.split("\n")[0] ?? "Swarm").trim().slice(0, 60) || "Swarm";
+              const summaryMission: StoredMission = {
+                id: sourceMissionId,
+                title,
+                text: withEvidence.note.trim() || title,
+                prerequisites: [],
+                done: true,
+                records: [reportRecord],
+                seen: 0,
+              };
+              missions = [...missions, summaryMission];
+            } else {
+              const last = missions[missions.length - 1]!;
+              sourceMissionId = last.id;
+              const records = last.records ?? [];
+              const kept = [...records, reportRecord].slice(-MAX_RECORDS);
+              const seen = Math.max(0, Math.min(last.seen ?? 0, records.length) - (records.length + 1 - kept.length));
+              missions = [...missions.slice(0, -1), { ...last, records: kept, seen }];
+            }
           }
           const addedResults = sealed.map((entry, index) => {
             const label = incoming[index]?.label;

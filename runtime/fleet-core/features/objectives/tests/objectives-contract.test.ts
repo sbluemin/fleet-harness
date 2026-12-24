@@ -5122,6 +5122,27 @@ describe("Objectives contract", () => {
     expect(doneObj.missions[0]).toMatchObject({ done: true, records: [{ lines: ["All done"] }] });
     expect(doneObj.results).toHaveLength(1);
     expect(doneObj.results[0]).toMatchObject({ kind: "evidence", label: "summary.md", sourceMissionId: doneObj.missions[0]!.id });
+
+    // Completing a Swarm that already has a mission preserves both the existing mission and the Swarm report summary.
+    const preMissionSwarm = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Swarm with mission" });
+    const preMissionId = String(preMissionSwarm.structuredContent.objectiveId);
+    h.store.missionAdd(preMissionId, { title: "Existing mission", text: "Added before completion" });
+    await execCommodore(runTool, { action: "commence", objectiveId: preMissionId });
+    h.activity.set(preMissionId, "idle");
+    const preMissionShared = h.store.sharedDir("c1", preMissionId);
+    fs.writeFileSync(path.join(preMissionShared, "report.md"), "# Findings\nVerified.\n");
+    await callSwarm("swarm_report", { summary: ["Preserved findings"], files: ["report.md"], recommendation: "finish" }, preMissionId);
+    const preMissionDone = await execCommodore(reviewTool, { action: "complete", objectiveId: preMissionId });
+    expect(preMissionDone.isError).toBe(false);
+    const doneWithMission = h.store.find(preMissionId)!;
+    expect(doneWithMission.done).toBeTruthy();
+    expect(doneWithMission.executionMode).toBe("solo");
+    expect(doneWithMission.swarmReport).toBeUndefined();
+    expect(doneWithMission.missions).toHaveLength(2);
+    expect(doneWithMission.missions[0]).toMatchObject({ title: "Existing mission" });
+    expect(doneWithMission.missions[1]).toMatchObject({ done: true, records: [{ lines: ["Preserved findings"] }] });
+    expect(doneWithMission.results).toHaveLength(1);
+    expect(doneWithMission.results[0]).toMatchObject({ kind: "evidence", label: "report.md", sourceMissionId: doneWithMission.missions[1]!.id });
   });
 
   it("keeps stopped objectives (normal and Swarm) from waking their Commander on member failure or idle notices across restart until resumed", async () => {
