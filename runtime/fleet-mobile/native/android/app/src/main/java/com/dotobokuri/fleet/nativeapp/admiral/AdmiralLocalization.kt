@@ -111,7 +111,7 @@ internal fun localizeKnownCode(raw: String, ko: Boolean): String? {
     "plan_empty" -> ko.word("떠날 배가 한 척도 없어요. 먼저 사령관을 편성해 주세요.",
       "There are no ships assigned yet. Add at least one Commodore before launching.")
     "nothing_to_undo" -> ko.word("되돌릴 수 있는 변경이 없어요.", "There are no changes to undo.")
-    "unknown_plan" -> ko.word("이미 끝나거나 접힌 입안이에요.", "This plan has already been launched or closed.")
+    "unknown_plan" -> ko.word("이미 개시했거나 취소한 입안이에요.", "This plan has already been launched or cancelled.")
     "unknown_ship", "ship_set_aside" -> ko.word("편성에서 변경된 배예요. 최신 편성을 확인해 주세요.",
       "That ship is no longer in the active lineup. Check the latest fleet.")
     "unknown_move" -> ko.word("이미 되돌렸거나 없는 일지 항목이에요.", "That log entry is no longer available.")

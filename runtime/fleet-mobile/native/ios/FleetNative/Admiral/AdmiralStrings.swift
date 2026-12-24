@@ -459,11 +459,12 @@ struct AdmiralStrings: Equatable, Sendable {
       ? "편성을 확인한 뒤 개시할 수 있어요"
       : "Close the keyboard and review the fleet to launch"
   }
-  var planCloseAction: String { isKorean ? "입안 접기" : "Close plan" }
+  var planCloseAction: String { isKorean ? "입안 취소" : "Cancel plan" }
   var planCloseConfirmTitle: String {
-    isKorean ? "이 입안을 접을까요? 되돌릴 수 없어요." : "Close this plan? This cannot be undone."
+    isKorean ? "이 입안을 취소할까요? 되돌릴 수 없어요." : "Cancel this plan? This cannot be undone."
   }
-  var planCloseConfirmAction: String { isKorean ? "접기" : "Close" }
+  var planCloseConfirmAction: String { isKorean ? "입안 취소" : "Cancel plan" }
+  var planCloseKeepAction: String { isKorean ? "계속 입안하기" : "Keep planning" }
 
   var holdTitle: String { isKorean ? "다음 진이 멈춰 있어요" : "Next wave paused" }
   var holdAdvance: String { isKorean ? "다음 진 보내기" : "Send next wave" }
@@ -568,8 +569,8 @@ struct AdmiralStrings: Equatable, Sendable {
         : "There are no changes to undo."
     case "unknown_plan":
       return isKorean
-        ? "이미 끝나거나 접힌 입안이에요."
-        : "This plan has already been launched or closed."
+        ? "이미 개시했거나 취소한 입안이에요."
+        : "This plan has already been launched or cancelled."
     case "unknown_ship", "ship_set_aside":
       return isKorean
         ? "편성에서 변경된 배예요. 최신 편성을 확인해 주세요."

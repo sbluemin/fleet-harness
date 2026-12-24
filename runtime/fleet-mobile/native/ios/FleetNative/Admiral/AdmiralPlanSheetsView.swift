@@ -1174,7 +1174,7 @@ struct AdmiralPlanCloseConfirmSheet: View {
 
           HStack(spacing: 10) {
             Button(action: onDismiss) {
-              Text(strings.cancel)
+              Text(strings.planCloseKeepAction)
                 .fleetFont(.subheadline, weight: .semibold)
                 .foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity)

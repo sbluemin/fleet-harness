@@ -170,6 +170,8 @@ export interface AdmiralPlanAccess {
   readonly read: () => AdmiralPlan | null;
   /** 한 번의 호출은 전부 되거나 전부 안 된다. 바뀐 입안 전체를 돌려준다. */
   readonly revise: (input: AdmiralPlanRevision) => AdmiralPlan;
+  /** 입안 자체를 없앤다. 사람의 말에 답하는 턴이면 무대 밖에서도 된다. */
+  readonly cancel: () => void;
   /** 지금 도는 턴이 입안 무대의 턴인가. */
   readonly staged: () => boolean;
 }
@@ -507,7 +509,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const planTool = makeTool(
     "admiral_plan",
-    "Operation on stage. {} reads. Atomic edits; options[].edits preview choices. Goal(goal+items)<=500, Context<=300, Constraints<=400.",
+    "Operation on stage. {} reads. cancel:true alone discards it. Atomic edits; options[].edits preview choices. Goal(goal+items)<=500, Context<=300, Constraints<=400.",
     z.object({
       name: z.string().trim().max(MAX_ADMIRAL_TASK_TITLE).optional(),
       aim: z.string().trim().max(MAX_ADMIRAL_TASK_DESCRIPTION).optional(),
@@ -516,8 +518,14 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       edits: z.array(planEditSchema).min(1).max(MAX_PLAN_EDITS).optional(),
       // 같은 모양을 두 번 싣지 않는다. 실제 검사는 아래에서 한다.
       options: z.array(z.object({ label: z.string(), detail: z.string().optional(), edits: z.array(z.looseObject({})).max(MAX_PLAN_EDITS).optional() }).strict()).max(4).optional(),
+      cancel: z.literal(true).optional(),
     }).strict(),
-    ({ options, edits, ...text }) => {
+    ({ options, edits, cancel, ...text }) => {
+      if (cancel) {
+        if (options || edits || Object.keys(text).length) return errorResult("cancel_must_be_alone");
+        deps.plan.cancel();
+        return okResult({ cancelled: true });
+      }
       if (!options && !edits && !Object.keys(text).length) {
         const plan = deps.plan.read();
         return okResult({ plan: plan && planView(plan) });

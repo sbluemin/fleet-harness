@@ -363,7 +363,7 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
     ),
     post(
       ADMIRAL_API_PATHS.planClose,
-      "Fold the operation being planned without launching it.",
+      "Cancel the operation being planned without launching it.",
       z.object({ planId: idSchema }).strict(),
       ({ planId }) => deps.runtime.closePlan(planId),
     ),

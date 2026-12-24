@@ -531,6 +531,51 @@ describe("Admiral operation planning", () => {
     expect((await bay.post("planUndo", { planId: changed.id })).body.planning).toMatchObject({ rev: 4, ships: changed.ships, aside: changed.aside });
     expect((await bay.post("planUndo", { planId: changed.id, moveId: changed.moves[0]!.id })).body.planning).toMatchObject({ rev: 5, ships: drafted.ships, moves: [] });
     expect((await bay.post("planUndo", { planId: changed.id })).status).toBe(409);
+
+    // 보류한 배를 또 내리면 곁에도 남지 않는다. 되돌리면 보류한 채로 돌아온다.
+    await bay.say("Hold Tern", async () => { await revise({ edits: [{ op: "hold", shipId: "s2" }] }); }, true);
+    await bay.say("Remove Tern", async () => { expect(await revise({ edits: [{ op: "drop", shipId: "s2" }] })).toMatchObject({ aside: [] }); }, true);
+    expect((await bay.post("planUndo", { planId: changed.id })).body.planning).toMatchObject({ ships: [{ id: "s1" }], aside: [{ id: "s2" }] });
+  });
+
+  it("calls the plan off only when the person asks, from the stage or the chat, and leaves launched work alone", async () => {
+    const bay = harbor();
+    await bay.settle();
+    const cancel = async () => (await bay.tool("admiral_plan", { cancel: true })).structuredContent;
+    const draft = async (goal: string) => {
+      await bay.say(goal, () => { bay.host.runtime.revisePlan({ edits: [ship("gull", goal)] }); }, true);
+      return bay.state().planning!;
+    };
+    const sailed = await draft("Login");
+    const { taskId } = (await bay.post<{ taskId: string }>("planLaunch", { planId: sailed.id, rev: sailed.rev })).body;
+    await bay.host.runtime.waitForIdle();
+
+    // 무대에서 한 말. 답은 대화에 남고, 그사이 보낸 말도 잃지 않는다.
+    const first = await draft("Docs");
+    await bay.say("Cancel this operation", async () => {
+      bay.host.runtime.sendMessage("Then what is left?", "en", undefined, [], true);
+      expect(await cancel()).toEqual({ cancelled: true });
+      expect(await cancel()).toMatchObject({ error: "unknown_plan" });
+    }, true);
+    expect(last(bay.prompts)).toContain("Then what is left?");
+    expect(bay.state().planning).toBeUndefined();
+    expect(bay.host.store.transcriptRead().entries.findLast((entry) => entry.kind === "text")).not.toHaveProperty("planId");
+    await bay.restart();
+    expect(bay.state().planning).toBeUndefined();
+
+    // 대화에서 한 말. 그 턴이 본 적 없는 새 입안은 건드리지 않는다.
+    const second = await draft("Events");
+    expect(second.id).not.toBe(first.id);
+    await bay.say("Cancel the plan", async () => {
+      expect((await bay.post("planClose", { planId: second.id })).status).toBe(200);
+      bay.host.runtime.sendMessage("Start over", "en", undefined, [], true);
+      expect(await cancel()).toMatchObject({ error: "unknown_plan" });
+    });
+    expect(bay.state().planning).toMatchObject({ aim: "Start over" });
+    await bay.say("Cancel the plan", async () => { expect(await cancel()).toEqual({ cancelled: true }); });
+    expect(bay.state().planning).toBeUndefined();
+    expect(bay.host.store.getTask(taskId)).toMatchObject({ status: "active" });
+    expect(bay.sent.map((row) => row.to)).toEqual(["gull"]);
   });
 
   it("takes a Commodore by exact name, keeps only the id, and names the crew when a reference is wrong", async () => {
