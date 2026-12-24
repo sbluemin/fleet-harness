@@ -393,13 +393,10 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const stored = store.find(objective.id) ?? planned;
         renumber(stored);
         const ids = numbering(stored);
-        // 확정된 기준만 번호로 돌려준다. 새 제안은 승인 전까지 번호가 없다.
-        return text({ ok: true, pendingApproval: stored.criteriaProposals.length, criteriaCount: stored.criteria.length,
-          ...remainingWork(stored, ids),
-          missions: stored.missions.map((mission, index) => ({
-            n: index + 1, missionId: mission.id, prerequisites: mission.prerequisites.map(id => ids.indexOf(id) + 1).filter(n => n > 0),
-            ...(mission.title ? { title: storedText(mission.title) } : {}), text: storedText(mission.text),
-          })),
+        return text({ ok: true, missions: stored.missions.map((mission, index) => ({
+          n: index + 1, missionId: mission.id, prerequisites: mission.prerequisites.map(id => ids.indexOf(id) + 1).filter(n => n > 0),
+          ...(mission.title ? { title: storedText(mission.title) } : {}), text: storedText(mission.text),
+        })),
           ...(args.criteria !== undefined ? { stored: {
             criteria: stored.criteriaProposals.map(({ id, kind, target, text: proposed, reason }) => ({ id, kind, ...(target ? { target } : {}), ...(proposed !== undefined ? { text: storedText(proposed) } : {}), ...(reason ? { reason: storedText(reason) } : {}) })),
           } } : {}) });

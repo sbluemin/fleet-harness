@@ -588,7 +588,6 @@ describe("Objectives contract", () => {
     expect(store.find(id)!.criteriaProposals).toEqual([expect.objectContaining({ kind: "add", text: "added without a lineup" })]);
     const plan = await call("plan", { missions: [{ title: "first extension", text: "first extension", prerequisites: [{ missionId: human.id }] }], criteria: [{ recheck: original.criteria[1]!.id, reason: "scope changed" }, { text: "new criterion" }] });
     expect(plan.isError).toBe(false);
-    expect(plan.structuredContent).toMatchObject({ pendingApproval: 2, criteriaCount: 2, openMissions: [2, 3], unmetCriteria: [] });
     expect(plan.structuredContent.missions).toMatchObject([{ n: 1, prerequisites: [] }, { n: 2, missionId: human.id, prerequisites: [1] }, { n: 3, prerequisites: [2] }]);
     const board = (await call("read", {})).structuredContent.objective;
     expect(board).toMatchObject({
