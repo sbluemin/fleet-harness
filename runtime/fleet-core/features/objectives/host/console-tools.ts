@@ -11,7 +11,6 @@ import { z } from "zod";
 import { FOLLOWUPS_AT_REVIEW_HINT, criteriaSettleAdvice, followupsJudgeable, inboxAwaits, inboxReasons, livePersonHold, type BoardObserver } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { objectiveStallView, type StallNoticeSnapshot } from "./commodore-board.js";
 import { ATTACHMENT_TYPES, MAX_ATTACHMENTS, type BriefAttachmentInput } from "./attachments.js";
-import { evidencePreview } from "./evidence-preview.js";
 import { createModelCatalog } from "./catalog.js";
 import { createObjectiveActions } from "./actions.js";
 import { createLaunchService, type LaunchService } from "./launch.js";
@@ -187,7 +186,6 @@ const sessionLaunchFields = {
 };
 const sessionDetailActions = {
   ...detailActions,
-  evidence: { ...detailActions.evidence, input: detailActions.evidence.input.extend({ original: z.boolean().optional() }) },
   member_add: write({
     role: memberAddSchema.shape.role, context: memberAddSchema.shape.brief,
     memberModel: memberLaunchSchema.shape.model.optional(), memberEffort: sessionEffort,
@@ -478,21 +476,15 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         if (call.action === "read") return text(await detailRead(current, call.section, call.offset));
         if (call.action === "evidence") {
           const { data, metadata } = await store.evidenceRead(current.id, call.resultId);
-          const preview = bound && !call.original && metadata.mediaType === "image/png" ? await evidencePreview(data) : undefined;
-          // 축소 중 교체·분리된 파일을 보내지 않는다. 소유권도 응답 직전에 다시 확인한다.
-          const result = scoped(current.id).results.find((entry) => entry.id === call.resultId);
-          if (result?.kind !== "evidence" || result.evidenceId !== metadata.evidenceId) throw new ObjectiveStoreError("unknown_evidence");
+          // 비동기 파일 읽기 뒤에도 같은 Theater에 속한 결과인지 확인한다.
+          scoped(current.id);
           const details = { objectiveId: current.id, resultId: call.resultId, name: metadata.name, mediaType: metadata.mediaType, bytes: metadata.bytes, sha256: metadata.sha256 };
           if (metadata.mediaType === "text/plain") {
             const content = data.toString("utf8"), offset = call.offset ?? 0;
             const slice = content.slice(offset, offset + 16_000);
             return text({ ...details, text: slice, offset, totalCharacters: content.length, nextOffset: offset + slice.length < content.length ? offset + slice.length : null });
           }
-          const response = text(preview ? {
-            resultId: call.resultId, name: metadata.name, preview: { width: preview.width, height: preview.height },
-            hint: "Repeat with original:true for fine detail and original metadata.",
-          } : details);
-          return { ...response, content: [...response.content, { type: "image", data: (preview?.data ?? data).toString("base64"), mimeType: metadata.mediaType }] };
+          return { ...text(details), content: [...text(details).content, { type: "image", data: data.toString("base64"), mimeType: metadata.mediaType }] };
         }
         if (call.action === "transcript") return text(await transcript(current, call, context.signal));
         const actor = actorOf(caller);
