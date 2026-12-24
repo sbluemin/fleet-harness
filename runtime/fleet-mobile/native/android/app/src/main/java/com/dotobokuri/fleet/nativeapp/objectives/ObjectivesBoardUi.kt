@@ -1077,10 +1077,6 @@ private fun ObjectiveFlatRow(
       val badges = buildList {
         if (objective.isStopped) add(strings.stoppedLabel)
         if (!objective.isDone && objective.hasBrief) add(if (ko) "브리핑" else "Brief")
-        if (objective.showRetroCount) {
-          val count = objective.retrospectiveRefs.size
-          add(if (ko) "지난 아쉬움 $count" else "Past lessons $count")
-        }
         if (objective.archived) add(if (ko) "보관됨" else "Archived")
       }
       val date = objective.dueDate?.takeUnless { objective.isDone }

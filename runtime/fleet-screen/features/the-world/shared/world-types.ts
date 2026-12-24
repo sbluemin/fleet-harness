@@ -598,11 +598,6 @@ export interface WorldOpenFollowupItem {
   readonly updatedAt: number;
 }
 
-export interface WorldTrophyRetrospective {
-  readonly wentWell: readonly { readonly point: string; readonly because: string }[];
-  readonly fellShort: readonly { readonly point: string; readonly ifOnly: string }[];
-}
-
 export interface WorldTrophyObjectiveItem {
   readonly executionMode?: ExecutionMode | undefined;
   readonly objectiveId: string;
@@ -624,7 +619,6 @@ export interface WorldTrophyObjectiveItem {
   readonly evidences: readonly WorldDeliverableEvidenceItem[];
   readonly artifacts: readonly WorldDeliverableArtifactItem[];
   readonly openFollowups: readonly WorldOpenFollowupItem[];
-  readonly retrospective: WorldTrophyRetrospective | null;
 }
 
 export interface WorldTrophyVillageRollup {

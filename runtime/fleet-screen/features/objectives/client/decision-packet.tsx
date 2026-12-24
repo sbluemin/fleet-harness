@@ -4,7 +4,7 @@ import { SwarmGlyph } from "./swarm-glyph.js";
  *
  * 보드 검토 대기함(Triage)의 대기 항목 순서 그대로(기준 제안 승인 · 검토 완료 · 후속 승격 · 기한 초과 등)와
  * 열린 사령관 확인 질문(openAsks)을 한 장의 패킷 흐름으로 묶어,
- * ① 사령관 넘김/대기 사유 ② 관련 임무·기준·봉인 증거 요약 ③ 회고·상담·결정 맥락 ④ 바로 실행 버튼
+ * ① 사령관 넘김/대기 사유 ② 관련 임무·기준·봉인 증거 요약 ③ 자문·결정 맥락 ④ 바로 실행 버튼
  * 4종 맥락을 빠짐없이 표시하고, 처리로 사람 대기 상태가 해소되면 다음 항목으로 자동 전환한다.
  *
  * 사령관 확인 질문(openAsks)은 답변 폼을 복제하지 않고 요약 한 줄 + '사령관 대화에서 답하기 ↗' 딥링크만 제공한다.
@@ -54,7 +54,6 @@ import {
 } from "./objectives-state.js";
 import { bytesLabel, PrRow, safeExternalResultUrl, useNow } from "./result-content.js";
 import { openResultViewer } from "./evidence-viewer.js";
-import { Retrospective } from "./retrospective.js";
 
 export interface DecisionPacketObjectiveEntry {
   readonly id: string;
@@ -532,7 +531,7 @@ export function DecisionPacket({
     onStepChangeRef.current?.(currentStepKey);
   }, [currentStepKey]);
 
-  // 현재 표시 목표 실시간 구독 + 전체 데이터 수화(handoff.retrospective·results·consultations·decisions·followups·criteriaProposals)
+  // 현재 표시 목표 실시간 구독 + 전체 데이터 수화(results·consultations·decisions·followups·criteriaProposals)
   const readLiveObjective = useCallback(
     () => (currentObjectiveId ? findAnyObjective(currentObjectiveId) : null),
     [currentObjectiveId],
@@ -1253,10 +1252,10 @@ export function DecisionPacket({
           </div>
         </section>
 
-        {/* ③ 회고 · 상담 · 결정 맥락 */}
-        <section className="objectives-packet-sec" data-packet-section="retro">
+        {/* ③ 자문 · 결정 맥락 */}
+        <section className="objectives-packet-sec" data-packet-section="decisions">
           <div className="objectives-packet-sec-head">
-            <h5 className="objectives-packet-sec-title">{t("objectives.packet.sec.retro")}</h5>
+            <h5 className="objectives-packet-sec-title">{t("objectives.packet.sec.decisions")}</h5>
             <div className="objectives-packet-sec-tools">
               {openConsults.length > 0 ? (
                 <span className="objectives-packet-badge is-warn">
@@ -1270,18 +1269,6 @@ export function DecisionPacket({
               ) : null}
             </div>
           </div>
-
-          {objective?.handoff ? (
-            <div className="objectives-packet-subblock">
-              <div className="objectives-packet-subhead"><span>{t("objectives.retro.title")}</span></div>
-              <Retrospective
-                t={t}
-                by={objective.handoff.by}
-                good={objective.handoff.retrospective?.wentWell.map((pair) => ({ text: pair.point, aside: pair.because })) ?? []}
-                regret={objective.handoff.retrospective?.fellShort.map((pair) => ({ text: pair.point, aside: pair.ifOnly })) ?? []}
-              />
-            </div>
-          ) : null}
 
           {visibleConsults.length > 0 ? (
             <div className="objectives-packet-subblock">
@@ -1361,8 +1348,8 @@ export function DecisionPacket({
             </div>
           ) : null}
 
-          {!objective?.handoff && consultations.length === 0 && decisions.length === 0 ? (
-            <p className="objectives-packet-empty">{t("objectives.packet.retroEmpty")}</p>
+          {consultations.length === 0 && decisions.length === 0 ? (
+            <p className="objectives-packet-empty">{t("objectives.packet.decisionsEmpty")}</p>
           ) : null}
         </section>
 

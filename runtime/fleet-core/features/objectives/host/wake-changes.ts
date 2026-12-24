@@ -25,8 +25,8 @@ function itemsOf(objective: Objective): Item[] {
     if (record) add("missions", index, [mission.id, record.id, record.lines], `mission ${index + 1} ${record.kind} ${JSON.stringify(record.lines)}`);
   });
   if (objective.awaitingReview && objective.handoff) {
-    const { by, at, retrospective } = objective.handoff;
-    add("handoffs", 0, objective.handoff, `handoff ${JSON.stringify({ by, at: new Date(at).toISOString(), retrospective })}`);
+    const { by, at } = objective.handoff;
+    add("handoffs", 0, objective.handoff, `handoff ${JSON.stringify({ by, at: new Date(at).toISOString() })}`);
   }
   objective.results.forEach((result, index) => {
     const { id, kind, sourceMissionId, ...details } = resultView(result);

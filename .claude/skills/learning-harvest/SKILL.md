@@ -13,4 +13,4 @@ Look back at work that took a wrong turn. What observation changed the diagnosis
 - For a recurring workflow, improve the existing skill. Put a platform-specific trap beside its command. Reserve `AGENTS.md` for stable facts whose absence would hurt before anyone opened that skill. Personal preferences belong in memory, not project policy.
 - Search for the old advice, including hidden files. Replace stale text, merge duplicates and follow incoming links. If the lesson is already easy to find, leave it alone.
 
-Try the failing case and a nearby case where the advice shouldn't fire. Report what changed, where, and what you tried. For a retrospective alone, describe the finding; for maintenance, make the useful edit directly.
+Try the failing case and a nearby case where the advice shouldn't fire. Report what changed, where, and what you tried. For a review alone, describe the finding; for maintenance, make the useful edit directly.

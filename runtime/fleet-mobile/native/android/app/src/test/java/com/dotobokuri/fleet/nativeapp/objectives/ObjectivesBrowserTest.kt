@@ -1165,9 +1165,11 @@ class ObjectivesBrowserTest {
   }
 
   @Test
-  fun archivedRowsAndHistoricalRetrospectivesStayBoundToOwnerAndHandoff() {
+  fun archivedRowsStayBoundToOwnerAndIgnoreLegacyRetrospectiveFields() {
     val archived = objectiveJson("source", archived = true, doneAt = 99L)
       .put("attachments", JSONArray("""[{"id":"img1","n":7,"type":"image/png","name":"seven.png"}]"""))
+      .put("handoff", JSONObject("""{"by":"commander","at":20,"retrospective":{"fellShort":[{"point":"Later"}]}}"""))
+      .put("retrospectiveRefs", JSONArray("""[{"sourceObjectiveId":"prev","handoffAt":10,"index":0}]"""))
       .put("extensions", JSONArray("""
         [{"previousHandoff":{"by":"commander","at":10,"retrospective":{"fellShort":[{"point":"Earlier","ifOnly":"Fix"}]}}}]
       """.trimIndent()))
@@ -1180,14 +1182,7 @@ class ObjectivesBrowserTest {
     )
     assertEquals("source", rows.single().id)
     assertEquals(7, rows.single().attachments.single().number)
-    val target = ObjectiveSelectionKey("c1", "child")
-    val refs = listOf(RetrospectiveRef("source", 10, 0), RetrospectiveRef("source", 10, 1), RetrospectiveRef("source", 20, 0))
-    val source = resolveRetroSource(target, refs, archived) as RetroSource.Found
-    assertTrue(source.archived)
-    assertEquals(listOf("Earlier", "Later"), source.pairs.map { it.point })
-    assertEquals(1, source.missing)
-    assertEquals(RetroSource.Missing, resolveRetroSource(target.copy(commodoreId = "c2"), refs, archived))
-    assertEquals(RetroSource.Missing, resolveRetroSource(target.copy(objectiveId = "source"), refs, archived))
+    assertEquals(20L, rows.single().handoff?.at)
   }
 
   @Test

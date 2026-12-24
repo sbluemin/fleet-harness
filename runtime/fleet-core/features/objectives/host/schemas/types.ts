@@ -29,8 +29,6 @@ import {
   MAX_PREREQUISITES,
   MAX_RECORD_LINE,
   MAX_RECORD_LINES,
-  MAX_RETRO_PAIRS,
-  MAX_RETRO_TEXT,
   MAX_ROLE,
   MAX_STEER_NOTICE_TEXT,
   MAX_STEER_NOTICES,
@@ -152,28 +150,9 @@ const oneLine = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\u0
  */
 export const relativePath = oneLine(MAX_FOLLOWUP_EVIDENCE_TEXT).refine((value) => !/^[/~\\]/.test(value) && !/^[A-Za-z]:/.test(value) && !value.includes("\\") && !value.split("/").some((segment) => segment === ".."), { message: "relative_path" });
 const evidenceNote = oneLine(MAX_FOLLOWUP_NOTE).optional();
-/** 회고의 한 칸 — 줄바꿈 없는 한 줄, 100자 이내. */
-const retroText = oneLine(MAX_RETRO_TEXT);
-export const retrospectiveSchema = z.object({
-  wentWell: z.array(z.object({ point: retroText, because: retroText }).strict()).min(1).max(MAX_RETRO_PAIRS),
-  fellShort: z.array(z.object({ point: retroText, ifOnly: retroText }).strict()).min(1).max(MAX_RETRO_PAIRS),
-}).strict();
-const MAX_RETROSPECTIVE_REFS = 3;
-const retrospectiveRef = z.object({
-  sourceObjectiveId: z.string().trim().min(1).max(128),
-  handoffAt: z.number().int().nonnegative().max(8_640_000_000_000_000),
-  index: z.number().int().nonnegative(),
-}).strict();
-export const storedRetrospectiveRefs = z.array(retrospectiveRef).max(MAX_RETROSPECTIVE_REFS);
-export const retroRefsInput = z.array(retrospectiveRef.extend({
-  // 밀리초보다 정밀한 시각은 Date.parse가 조용히 자른다. 광고에는 긴 정규식을 빼고 date-time만 남긴다.
-  handoffAt: z.iso.datetime({ offset: true }).refine(value => Date.parse(value) >= 0 && !/\.\d{4}/.test(value)).meta({ pattern: undefined }),
-})).max(MAX_RETROSPECTIVE_REFS).optional().describe("Clear matches on retrospectives page 1 only. Copy handoffAt and index.");
-const storedHandoffSchema = z.union([
-  z.object({ by: objectiveReviewerSchema, at: z.number().finite() }).strict(),
-  z.object({ by: z.literal("commander"), at: z.number().finite(), retrospective: retrospectiveSchema }).strict(),
-]);
-/** 회차는 개수로 자르지 않는다 — 반복 확장의 번호와 이전 회고를 끝까지 보존한다. */
+// 기존 저장 파일의 handoff·actions·extensions에 남은 retrospective 필드는 격리 없이 무시한다.
+const storedHandoffSchema = z.object({ by: objectiveActorSchema, at: z.number().finite() }).passthrough();
+/** 회차는 개수로 자르지 않는다 — 반복 확장의 번호와 이전 인계 기록을 끝까지 보존한다. */
 export const storedExtensionsSchema = z.array(z.object({
   by: objectiveActorSchema.optional(),
   n: z.number().int().positive(), at: z.number().finite(), context: z.string().trim().min(1).max(MAX_CONTEXT),

@@ -2119,7 +2119,6 @@ describe("World drawer composer auto-focus contract", () => {
             evidences: [],
             artifacts: [],
             openFollowups: [],
-            retrospective: null,
           },
         ],
         prs: [

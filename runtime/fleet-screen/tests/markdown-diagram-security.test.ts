@@ -300,7 +300,7 @@ it("delegates only host-classified Markdown links without trusting source metada
     `[goal](objective:${goalId}) [cmd](commodore:${goalId}) [foreign](objective:${foreignId}) [foreign-cmd](commodore:${foreignId}) [file](src/main.ts) <a data-md-link-kind="objective" data-md-objective-id="${goalId}">forged-goal</a> <a data-md-link-kind="commodore" data-md-commodore-id="${goalId}">forged-cmd</a>`,
     {
       resolveLink: (href) => href === `objective:${goalId}`
-        ? { kind: "objective", data: { objectiveId: goalId }, destination: "회고 반영 · 목표 · 완료" }
+        ? { kind: "objective", data: { objectiveId: goalId }, destination: "기능 반영 · 목표 · 완료" }
         : href === `commodore:${goalId}`
           ? { kind: "commodore", data: { commodoreId: goalId }, destination: "보리 · 사령관" }
           : ports.resolveLink(href),
@@ -317,7 +317,7 @@ it("delegates only host-classified Markdown links without trusting source metada
   const forgedGoal = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "forged-goal")!;
   const forgedCmd = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "forged-cmd")!;
   expect(goalLink.getAttribute("data-md-link-kind")).toBe("objective");
-  expect(goalLink.dataset.mdDestination).toBe("회고 반영 · 목표 · 완료");
+  expect(goalLink.dataset.mdDestination).toBe("기능 반영 · 목표 · 완료");
   expect(cmdLink.getAttribute("data-md-link-kind")).toBe("commodore");
   expect(cmdLink.dataset.mdDestination).toBe("보리 · 사령관");
   expect(foreignLink.hasAttribute("href")).toBe(false);

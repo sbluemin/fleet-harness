@@ -589,10 +589,6 @@ internal fun ObjectiveDetailScreen(
             onClearError = { onSubmission?.invoke(ReviewSubmission.IDLE) },
           )
         } else null
-        val retroSources = remember(objective.retrospectiveRefs) {
-          objective.retrospectiveRefs.groupBy { it.sourceObjectiveId }
-        }
-        var retroRefsOpen by rememberDetailFold(sessionKey, objective, DetailSection.RETRO_REFS)
         val hasFollowups = objective.followups.isNotEmpty() || objective.followupBatchItems.isNotEmpty()
         val editableRoster = canMutate && !objective.isDone
         val missionStates = remember(objective, sessions) { objective.missionStates(sessions) }
@@ -621,9 +617,8 @@ internal fun ObjectiveDetailScreen(
           val preceding = listOf(
             showFeedback, hasProposals, hasReviewActions, hasBrief, objective.criteria.isNotEmpty(),
           ).count { it }
-          val retroCount = if (retroSources.isEmpty()) 0 else 1 + if (retroRefsOpen) retroSources.size else 0
           // Hero, roster and missions header are always present for a focused mission.
-          listState.scrollToItem(3 + preceding + retroCount + focused)
+          listState.scrollToItem(3 + preceding + focused)
         }
 
         PullToRefreshBox(
@@ -758,20 +753,6 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (retroSources.isNotEmpty()) {
-              item(key = "retro_refs") {
-                DetailFoldHeader(
-                  if (strings.isKorean) "반영된 지난 아쉬움" else "Applied lessons",
-                  strings, retroRefsOpen, objective.retrospectiveRefs.size.toString(),
-                ) { retroRefsOpen = !retroRefsOpen }
-              }
-              if (retroRefsOpen) retroSources.forEach { (source, refs) ->
-                item(key = "retro_source:$source") {
-                  AppliedRetroSource(objective.selectionKey, refs, fileTransport, strings, sharedReloadTick, openRelated)
-                }
-              }
-            }
-
             item(key = "members") {
               val label = if (objective.isSolo) strings.commanderRole else if (strings.isKorean) "구성원" else "Members"
               DetailFoldHeader(
@@ -890,15 +871,12 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (objective.handoff != null || hasFollowups) {
+            if (hasFollowups) {
               item(key = "followup_header") {
                 DetailFoldHeader(
-                  if (strings.isKorean) "회고 · 후속 후보" else "Retrospective and follow-ups",
+                  strings.followupsSectionTitle,
                   strings, followupOpen,
                 ) { followupOpen = !followupOpen }
-              }
-              if (followupOpen && objective.handoff != null) {
-                item(key = "retro") { DetailRetroSection(objective.handoff, strings) }
               }
               followupError?.let { error ->
                 item(key = "followup_error") {
@@ -908,7 +886,7 @@ internal fun ObjectiveDetailScreen(
                   }
                 }
               }
-              if (hasFollowups && (followupOpen || "followup" in objective.livePersonHoldTargets)) {
+              if (followupOpen || "followup" in objective.livePersonHoldTargets) {
                 item(key = "followups_section") {
                   DetailFollowupsSection(
                     objective = objective,
@@ -1749,56 +1727,6 @@ private fun DetailResultsSection(
           tint = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.size(18.dp),
         )
-      }
-    }
-  }
-}
-
-@Composable
-private fun DetailRetroSection(handoff: ObjectiveHandoffItem, strings: ObjectivesStrings) {
-  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    SectionHeader(title = strings.sectionRetrospective, trailing = null)
-    if (!handoff.byCommander || (handoff.wentWell.isEmpty() && handoff.fellShort.isEmpty())) {
-      val ko = strings.isKorean
-      val name = handoff.by.label(ko)
-      val caption = when {
-        handoff.by.kind == "human" -> if (ko) "직접 검토로 넘김 · 회고 없음" else "Sent to review by hand · no retrospective"
-        ko -> "$name 인계 · 회고 없음"
-        else -> "$name sent it to review · no retrospective"
-      }
-      Text(caption, style = MaterialTheme.typography.bodySmall)
-      return@Column
-    }
-    if (handoff.wentWell.isNotEmpty()) RetroPairBlock(strings.retroWentWell, handoff.wentWell)
-    if (handoff.fellShort.isNotEmpty()) RetroPairBlock(strings.retroFellShort, handoff.fellShort)
-  }
-}
-
-@Composable
-private fun RetroPairBlock(
-  heading: String,
-  pairs: List<ObjectiveRetroPair>,
-) {
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Text(
-      text = heading,
-      style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    pairs.forEach { pair ->
-      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-          text = objectiveLinks(pair.point),
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        if (pair.aside.isNotBlank()) {
-          Text(
-            text = objectiveLinks(pair.aside),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
       }
     }
   }

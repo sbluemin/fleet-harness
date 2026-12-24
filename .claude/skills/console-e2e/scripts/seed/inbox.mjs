@@ -7,11 +7,6 @@ import path from "node:path";
 import { addSeedObjectives } from "./commodore.mjs";
 import { until } from "./lib.mjs";
 
-const RETRO = {
-  wentWell: [{ point: "Recorded the fixture", because: "The board tools" }],
-  fellShort: [{ point: "No live measurement", ifOnly: "A later objective measures" }],
-};
-
 export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir, turn }) {
   const titles = { criteria: "Inbox criteria", review: "Inbox review", followup: "Inbox follow-up" };
   const [{ id: criteriaId }, { id: reviewId }, { id: followId }] = await addSeedObjectives(turn, make, commodoreId, theaterId, Object.values(titles));
@@ -27,7 +22,7 @@ export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir, tu
     const missionId = tool("objective_read").objective.graph.missions[0].missionId;
     tool("mission_complete", { missionId, summary: ["Measured the fixture contrast."] });
     tool("criterion_mark", { n: 1, met: true, evidence: "Fixture contrast." });
-    tool("hand_off", { retrospective: RETRO });
+    tool("hand_off", {});
   });
 
   await api("POST", "/api/v1/objectives/criterion/add", { objectiveId: followId, criterion: { text: "Upload failure is recorded" } });
@@ -44,7 +39,7 @@ export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir, tu
     } });
     tool("mission_complete", { missionId, summary: ["Recorded one follow-up."] });
     tool("criterion_mark", { n: 1, met: true, evidence: "Fixture upload note." });
-    tool("hand_off", { retrospective: RETRO });
+    tool("hand_off", {});
   });
 
   await turn.call([

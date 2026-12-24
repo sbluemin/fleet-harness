@@ -11,7 +11,7 @@ import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import type { MemberLaunch, MemberPatchInput, MissionAddInput, MissionPatchInput, Objective, ObjectiveEditKind, ObjectivePersonHold, ObjectiveReviewer, PatchObjectiveInput, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 
 type Ref = { readonly objectiveId: string; readonly language?: "en" | "ko" };
-type ContextRef = Ref & Pick<LaunchOptions, "context" | "commander" | "signal" | "retroRefs">;
+type ContextRef = Ref & Pick<LaunchOptions, "context" | "commander" | "signal">;
 type MissionRef = Ref & { readonly missionId: string };
 export interface CompleteAction extends Ref {
   readonly undone?: boolean;
@@ -24,7 +24,6 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
   const objective = (value: Objective) => ({ objective: value });
   const options = (body: ContextRef): LaunchOptions => ({
     actor, language: body.language, context: body.context,
-    ...(body.retroRefs && commodore ? { retroRefs: body.retroRefs } : {}),
     ...(body.commander ? { commander: body.commander } : {}),
     ...(body.signal ? { signal: body.signal } : {}),
   });

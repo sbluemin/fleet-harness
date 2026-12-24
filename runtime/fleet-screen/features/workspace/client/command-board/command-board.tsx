@@ -35,7 +35,6 @@ import { HandedFollowupCard } from "../../../objectives/client/handed-followups.
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
 import type { OpenObjectiveDetailRequest } from "../../../objectives/client/unified-detail-nav.js";
 import { CommandBoardCardSheet, useCardSheetPresentation } from "./command-board-card-sheet.js";
-import { shouldShowCardRetroRefsButton } from "./command-board-retro-refs.js";
 import {
   COMMAND_BOARD_COLUMNS,
   availableCommandBoardMoves,
@@ -2949,9 +2948,6 @@ function CommandBoardCard({
   const showReviewPill = item.column === "review"
     && Boolean(item.reviewNote)
     && (!showColumnBadge || item.reviewNote !== t("commanderTab.status.review"));
-  const retroRefsCount = shouldShowCardRetroRefsButton(item.objective)
-    ? (item.objective.retrospectiveRefs?.length ?? 0)
-    : 0;
 
   return (
     <article
@@ -3126,27 +3122,6 @@ function CommandBoardCard({
             <span className="command-board-card-updated">{formatRelativeTime(item.updatedAt, language)}</span>
           ) : null}
         </div>
-      ) : null}
-
-      {/* 개시·완료 전까지 실제 전달 확정된 지난 아쉬움 건수를 독립 버튼으로 표시한다. */}
-      {retroRefsCount > 0 ? (
-        <button
-          type="button"
-          className="command-board-card-retro-btn"
-          data-command-board-retro-trigger={item.id}
-          onClick={(event) => {
-            event.stopPropagation();
-            setMoveMenuOpen(false);
-            onSelect(event.currentTarget, undefined, "retroRefs", openButtonRef.current);
-          }}
-        >
-          <span className="command-board-card-conversation-text">
-            {retroRefsCount === 1
-              ? t("commandBoard.card.retroRefsOne")
-              : t("commandBoard.card.retroRefs", { n: retroRefsCount })}
-          </span>
-          <span className="command-board-review-arrow" aria-hidden="true">→</span>
-        </button>
       ) : null}
 
       {/* 지시 접수 상태 레일 (실제 이동 전까지 원래 열에 잔류하며 조용한 1줄 레일로 구별) */}

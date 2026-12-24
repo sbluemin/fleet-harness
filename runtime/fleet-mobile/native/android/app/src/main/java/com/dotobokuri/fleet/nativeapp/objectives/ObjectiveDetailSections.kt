@@ -26,10 +26,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 internal enum class DetailSection {
-  BRIEF, RETRO_REFS, MEMBERS, CRITERIA, MISSIONS, EVIDENCE, FOLLOWUP;
+  BRIEF, MEMBERS, CRITERIA, MISSIONS, EVIDENCE, FOLLOWUP;
 
   fun defaultOpen(objective: ObjectiveItem): Boolean = when (this) {
-    RETRO_REFS -> objective.showRetroCount
     BRIEF -> objective.boardColumn == ObjectiveBoardColumn.FRESH
     MEMBERS, FOLLOWUP -> true
     CRITERIA -> objective.boardColumn != ObjectiveBoardColumn.ACTIVE ||

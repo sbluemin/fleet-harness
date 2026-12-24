@@ -147,7 +147,7 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
         };
       }),
       done: !!objective.done, completedBy: objective.done?.by, awaitingHandoff: objective.awaitingHandoff, awaitingReview: objective.awaitingReview,
-      handoff: objective.handoff ? { by: objective.handoff.by, at: new Date(objective.handoff.at).toISOString(), retrospective: objective.handoff.retrospective } : null,
+      handoff: objective.handoff ? { by: objective.handoff.by, at: new Date(objective.handoff.at).toISOString() } : null,
       swarmReport: objective.swarmReport ? { ...objective.swarmReport, at: new Date(objective.swarmReport.at).toISOString() } : null,
       promotedAt: objective.promotedAt !== undefined && objective.promotedAt !== null ? new Date(objective.promotedAt).toISOString() : null,
       extensions: objective.extensions.map((round) => ({ ...round, at: new Date(round.at).toISOString(),

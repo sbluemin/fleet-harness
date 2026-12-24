@@ -4,7 +4,7 @@
  * `tools/list`에 낼 정의를 따로 둔다. Claude 정의와 인자 검증(`inputSchema`·zod)은 그대로다.
  *
  * 실측으로 충돌을 확인한 도구만 여기 있다 — Fleet MCP 서버 6개(fleet-commander·fleet-member·fleet-commodore·fleet-models·
- * fleet-browser·fleet-computer-use)의 `pattern` 가운데 `\u`를 쓰는 것은 `followup`·`mission_complete`·`hand_off`의 한 줄 규칙뿐이다.
+ * fleet-browser·fleet-computer-use)의 `pattern` 가운데 `\u`를 쓰는 것은 `followup`의 한 줄 규칙뿐이다.
  */
 
 /** 한 줄 본문 규칙(`objectives/shared/types.ts`의 oneLine)을 zod 가 광고하는 글자 그대로. */
@@ -15,8 +15,6 @@ const ONE_LINE_ANTIGRAVITY = String.raw`^[^\x00-\x1f\x7f]+$`;
 /** agy 정의를 따로 둔 도구 → 바꿀 pattern. */
 const ANTIGRAVITY_PATTERNS: Readonly<Record<string, ReadonlyMap<string, string>>> = {
   followup: new Map([[ONE_LINE, ONE_LINE_ANTIGRAVITY]]),
-  mission_complete: new Map([[ONE_LINE, ONE_LINE_ANTIGRAVITY]]),
-  hand_off: new Map([[ONE_LINE, ONE_LINE_ANTIGRAVITY]]),
 };
 
 const SCHEMA_CHILDREN = new Set(["additionalProperties", "items", "not", "propertyNames", "contains", "if", "then", "else", "unevaluatedItems", "unevaluatedProperties"]);

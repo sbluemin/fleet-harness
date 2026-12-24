@@ -1750,9 +1750,9 @@ final class ObjectiveBrowserTests: XCTestCase {
     XCTAssertEqual(diagMember.noReportTool, true)
   }
 
-  // MARK: - 17. Due Date Patch, Retro Refs Resolution, PR Meta & Archived Finished Fail-Closed (Stage 4)
+  // MARK: - 17. Due Date Patch, Legacy Wire Compatibility, PR Meta & Archived Finished Fail-Closed (Stage 4)
 
-  func testStage4DueDatePatchRetroRefsAndArchivedFinishedFailClosed() async throws {
+  func testStage4DueDatePatchLegacyWireAndArchivedFinishedFailClosed() async throws {
     // 0) ObjectiveRecordCreateRequest includes session.harness = "claude-code" without model/account overrides.
     let createReq = ObjectiveRecordCreateRequest(
       commodoreId: "c1",
@@ -1782,7 +1782,8 @@ final class ObjectiveBrowserTests: XCTestCase {
     let omitObj = try XCTUnwrap(JSONSerialization.jsonObject(with: omitData) as? [String: Any])
     XCTAssertFalse(omitObj.keys.contains("dueDate"))
 
-    // 2) Decoding attachments, retrospectiveRefs, extensions, handoff.by, and PR observation error/stale/mission link.
+    // 2) Decoding attachments, extensions, handoff.by, and PR observation error/stale/mission link
+    //    while cleanly ignoring legacy retrospective / retrospectiveRefs wire fields.
     let wireJSON = """
     {
       "objectives": [
@@ -1867,22 +1868,13 @@ final class ObjectiveBrowserTests: XCTestCase {
     XCTAssertEqual(current.attachments.count, 1)
     XCTAssertEqual(current.attachments.first?.n, 1)
     XCTAssertEqual(current.latestCompletedMissionTitle, "Second done")
-    XCTAssertTrue(current.shouldShowRetroRefsBadge)
     XCTAssertEqual(current.missionNumber(for: "m2"), 2)
     XCTAssertEqual(current.handoff?.isByCommander, false)
     XCTAssertEqual(current.results.first?.observation?.stale, true)
     XCTAssertEqual(current.results.first?.observation?.errorCode, "rate_limited")
     XCTAssertEqual(current.results.first?.observation?.lastSuccess?.state, "open")
-    XCTAssertTrue(ObjectiveDetailFoldState.defaultOpen(for: .retroRefs, objective: current))
-
-    // 3) Retro refs resolution across current handoff & extensions.previousHandoff + missing index accounting.
-    let groups = ObjectiveRetroRefsResolver.groupBySource(current.retrospectiveRefs)
-    XCTAssertEqual(groups.count, 1)
-    XCTAssertTrue(ObjectiveRetroRefsResolver.isValidSource(source, for: current))
-    XCTAssertFalse(ObjectiveRetroRefsResolver.isValidSource(current, for: current))
-    let resolved = ObjectiveRetroRefsResolver.resolveSourcePairs(source: source, refs: groups[0].refs)
-    XCTAssertEqual(resolved.pairs.map(\.point), ["Late verification", "Missed empty state"])
-    XCTAssertEqual(resolved.missingCount, 1)
+    XCTAssertEqual(source.handoff?.at, 2000)
+    XCTAssertEqual(source.extensions.first?.previousHandoff?.at, 1000)
 
     // 4) Archived completed objectives load, filter active/foreign rows, and clear fail-closed on gap.
     let c1 = Self.makeCommodore(id: "c1", label: "Alpha")
