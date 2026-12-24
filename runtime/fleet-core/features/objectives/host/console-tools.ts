@@ -223,13 +223,11 @@ const statusSearchInput = z.object({
   since: searchInputShape.since, until: searchInputShape.until,
   cursor: searchInputShape.cursor, limit: sessionListInput.shape.limit,
 }).strict();
-// 매 턴 쓰는 사령관 스키마에는 UUID의 긴 정규식 대신 format만 싣는다. 검증은 공용 add와 같다.
 const addFields = listActions.add.input.shape;
 const sessionAddInput = listActions.add.input.extend({
   theaterId: addFields.theaterId.describe("Required."),
   note: addFields.note.describe("Brief."),
-  attachmentIds: addFields.attachmentIds.meta({ items: { type: "string", format: "uuid" } })
-    .describe("Save person/mail images before plan/steer."),
+  attachmentIds: addFields.attachmentIds.describe("Save person/mail images before plan/steer."),
 });
 // 각 묶음의 이름·동작은 실행 경계에도 쓴다.
 const sessionActions = {

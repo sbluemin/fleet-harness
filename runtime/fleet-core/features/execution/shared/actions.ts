@@ -241,11 +241,14 @@ const dropBound = (key: string, entry: unknown) =>
   || (key === "maxLength" && typeof entry === "number" && entry >= SHORT_MAX_LENGTH)
   || (key === "maxItems" && typeof entry === "number" && entry > SHORT_MAX_ITEMS)
   || (key === "minimum" && entry === Number.MIN_SAFE_INTEGER) || (key === "maximum" && entry === Number.MAX_SAFE_INTEGER);
+// UUID는 format을 알리고 원래 스키마로 검증한다. SDK가 format에서 다시 만드는 정규식을 중복 전송하지 않는다.
+const uuidPattern = z.toJSONSchema(z.string().uuid()).pattern;
 function advertisedBounds(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(advertisedBounds);
   if (!value || typeof value !== "object") return value;
+  const uuid = "format" in value && value.format === "uuid";
   return Object.fromEntries(Object.entries(value)
-    .filter(([key, entry]) => !dropBound(key, entry))
+    .filter(([key, entry]) => !dropBound(key, entry) && !(uuid && key === "pattern" && entry === uuidPattern))
     .map(([key, entry]) => [key, key === "properties" ? Object.fromEntries(Object.entries(entry as Record<string, unknown>).map(([field, schema]) => [field, advertisedBounds(schema)])) : advertisedBounds(entry)]));
 }
 
