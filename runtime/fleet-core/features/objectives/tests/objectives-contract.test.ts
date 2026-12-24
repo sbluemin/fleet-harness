@@ -588,6 +588,7 @@ describe("Objectives contract", () => {
     expect(store.find(id)!.criteriaProposals).toEqual([expect.objectContaining({ kind: "add", text: "added without a lineup" })]);
     const plan = await call("plan", { missions: [{ title: "first extension", text: "first extension", prerequisites: [{ missionId: human.id }] }], criteria: [{ recheck: original.criteria[1]!.id, reason: "scope changed" }, { text: "new criterion" }] });
     expect(plan.isError).toBe(false);
+    expect(plan.structuredContent).toMatchObject({ pendingApproval: 2, criteriaCount: 2, openMissions: [2, 3], unmetCriteria: [] });
     expect(plan.structuredContent.missions).toMatchObject([{ n: 1, prerequisites: [] }, { n: 2, missionId: human.id, prerequisites: [1] }, { n: 3, prerequisites: [2] }]);
     const board = (await call("read", {})).structuredContent.objective;
     expect(board).toMatchObject({
@@ -605,6 +606,8 @@ describe("Objectives contract", () => {
     expect(store.find(id)!.criteria.map((criterion) => criterion.met)).toEqual(["original evidence", undefined, undefined]);
     await launch.startCommander(id);
     expect((await call("mark_criterion", { n: 1, met: false })).structuredContent.error).toBe("recheck_approval_required");
+    const progress = await call("complete_mission", { missionId: human.id, summary: ["extension done"] });
+    expect(progress.structuredContent).toMatchObject({ pendingApproval: 0, openMissions: [3], unmetCriteria: [2, 3] });
     store.find(id)!.missions.filter((mission) => !mission.done).forEach((mission) => store.missionDone(id, mission.id, ["extension done"]));
     store.find(id)!.criteria.filter((criterion) => !criterion.met).forEach((criterion) => store.criterionMet(id, criterion.id, "new evidence"));
     store.handOff(id, { by: "commander", retrospective });
@@ -2749,7 +2752,11 @@ describe("Objectives contract", () => {
     const add = async (value: unknown) => (await call("followup", { objectiveId: source.id, add: value }, source.id)).structuredContent;
     expect((await add({ ...body, fromMission: "elsewhere" })).error).toBe("unknown_mission");
     expect((await add({ ...body, evidence: [{ kind: "file", path: "src/a.ts" }] })).error).toBe("evidence_not_observable");
-    for (let n = 0; n < MAX_FOLLOWUPS; n += 1) expect((await add(body)).ok).toBe(true);
+    const firstCandidate = await add({ ...body, title: "Draft" });
+    expect(firstCandidate).toMatchObject({ ok: true, rev: 1 });
+    const revised = await call("followup", { revise: { id: firstCandidate.id, title: body.title } }, source.id);
+    expect(revised.structuredContent).toMatchObject({ ok: true, id: firstCandidate.id, rev: 2 });
+    for (let n = 1; n < MAX_FOLLOWUPS; n += 1) expect((await add(body)).ok).toBe(true);
     // 디스크에 남은 옛 criteria 는 후보·배치를 지우지 않고 읽은 뒤 버린다. 도구 execute 직접 호출은 호스트의 스키마 재검사를 거치지 않는다.
     const saved = JSON.parse(fs.readFileSync(objectiveFile(source.id), "utf8")) as { followups: { criteria?: string[] }[]; followupBatches?: unknown[] };
     saved.followups[0]!.criteria = ["Verified"];

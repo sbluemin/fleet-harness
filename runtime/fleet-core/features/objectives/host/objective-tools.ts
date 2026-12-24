@@ -393,10 +393,13 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const stored = store.find(objective.id) ?? planned;
         renumber(stored);
         const ids = numbering(stored);
-        return text({ ok: true, missions: stored.missions.map((mission, index) => ({
-          n: index + 1, missionId: mission.id, prerequisites: mission.prerequisites.map(id => ids.indexOf(id) + 1).filter(n => n > 0),
-          ...(mission.title ? { title: storedText(mission.title) } : {}), text: storedText(mission.text),
-        })),
+        // 확정된 기준만 번호로 돌려준다. 새 제안은 승인 전까지 번호가 없다.
+        return text({ ok: true, pendingApproval: stored.criteriaProposals.length, criteriaCount: stored.criteria.length,
+          ...remainingWork(stored, ids),
+          missions: stored.missions.map((mission, index) => ({
+            n: index + 1, missionId: mission.id, prerequisites: mission.prerequisites.map(id => ids.indexOf(id) + 1).filter(n => n > 0),
+            ...(mission.title ? { title: storedText(mission.title) } : {}), text: storedText(mission.text),
+          })),
           ...(args.criteria !== undefined ? { stored: {
             criteria: stored.criteriaProposals.map(({ id, kind, target, text: proposed, reason }) => ({ id, kind, ...(target ? { target } : {}), ...(proposed !== undefined ? { text: storedText(proposed) } : {}), ...(reason ? { reason: storedText(reason) } : {}) })),
           } } : {}) });
@@ -496,7 +499,10 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         // 마지막 임무를 마쳤다 — 인계 대기로 넘어갔으면 인계를, 아니면 달성 기준을 스스로 다시 따지게 한다. 이미 넘긴 목표에는 붙이지 않는다.
         const next = done.awaitingHandoff ? handoffPrompt(done) : done.missions.every((mission) => mission.done) && !done.awaitingReview ? criteriaCheckPrompt(done) : undefined;
         const record = store.find(objective.id)?.missions.find((entry) => entry.id === target.id)?.records.at(-1);
-        return text({ ok: true, missionId: target.id, ...(args.retrospective ? { awaitingReview: done.awaitingReview } : {}), ...(record ? { stored: { record: record.lines.map(storedText) } } : {}), ...(resultIds.length ? { resultIds } : {}), ...(next ? { next } : {}) });
+        // 마지막 임무를 준비할 때만 아직 표시할 기준과 임무 번호를 앞에 싣는다.
+        const remaining = !done.edited && done.missions.filter(mission => !mission.done).length === 1
+          ? { pendingApproval: done.criteriaProposals.length, ...remainingWork(done, numbered.get(done.id) ?? []) } : {};
+        return text({ ok: true, missionId: target.id, ...remaining, ...(args.retrospective ? { awaitingReview: done.awaitingReview } : {}), ...(record ? { stored: { record: record.lines.map(storedText) } } : {}), ...(resultIds.length ? { resultIds } : {}), ...(next ? { next } : {}) });
       }),
     commanderTool("followup", `Follow-up candidates: out-of-scope findings with evidence, each a user-facing product improvement. Findings with no user impact stay in the final report, not on the board. Exactly one of add, revise or withdraw. add's fromMission is the missionId it came from; file paths are relative to the Theater root, and at least one evidence item is a file with a line or a command. Revise or withdraw a candidate while it is open. At most ${MAX_FOLLOWUPS} active per objective. Candidates are judged together at review after hand-off; each picked one becomes a dormant objective and is frozen.`,
       z.object({ add: z.preprocess(withoutLegacyCriteria, followupBodySchema).optional(), revise: z.preprocess(withoutLegacyCriteria, followupReviseSchema.extend({ id: ids })).optional(), withdraw: z.object({ id: ids }).strict().optional() }).strict().check((ctx) => {
@@ -504,8 +510,15 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         if ([value.add, value.revise, value.withdraw].filter((slot) => slot !== undefined).length !== 1) ctx.issues.push({ code: "custom", input: value, message: "followup_requires_exactly_one", path: [] });
       }),
       (args, objective) => {
-        if (args.add) { const candidate = added(objective.followups, store.followupAdd(objective.id, args.add).followups); return text({ ok: true, ...(candidate ? { id: candidate.id } : {}) }); }
-        if (args.revise) { const { id, ...patch } = args.revise; store.followupRevise(objective.id, id, patch); return text({ ok: true, id }); }
+        if (args.add) {
+          const candidate = added(objective.followups, store.followupAdd(objective.id, args.add).followups);
+          return text({ ok: true, ...(candidate ? { id: candidate.id, rev: candidate.rev } : {}) });
+        }
+        if (args.revise) {
+          const { id, ...patch } = args.revise;
+          const updated = store.followupRevise(objective.id, id, patch);
+          return text({ ok: true, id, rev: updated.followups.find(candidate => candidate.id === id)?.rev });
+        }
         store.followupWithdraw(objective.id, args.withdraw!.id);
         return text({ ok: true, id: args.withdraw!.id });
       }),
@@ -714,10 +727,16 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
 function notAwaitingHandoff(objective: Objective, numbering: readonly string[]) {
   return {
     ...(objective.done ? { done: true } : objective.handoff ? { handedOff: true } : {}),
+    ...remainingWork(objective, numbering),
+    ...(objective.missions.length === 0 ? { missions: 0 } : {}),
+  };
+}
+
+function remainingWork(objective: Objective, numbering: readonly string[]) {
+  return {
     // 지휘관의 번호표로 — 번호표에 없는(사람이 그 뒤 더한) 임무는 missionId 로.
     openMissions: objective.missions.flatMap((mission) => (mission.done ? [] : [numbering.indexOf(mission.id) + 1 || mission.id])),
     unmetCriteria: objective.criteria.flatMap((criterion, index) => (criterion.met ? [] : [index + 1])),
-    ...(objective.missions.length === 0 ? { missions: 0 } : {}),
   };
 }
 
