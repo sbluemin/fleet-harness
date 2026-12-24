@@ -230,6 +230,8 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       else delete view.actions;
     }
     const context = store.readCommanderContext(read, sessionLabel);
+    // 연결 전의 봉인 파일도 공간을 쓴다. 빈 보드의 첫 조회에는 한도를 반복하지 않는다.
+    const remaining = read.executionMode === "swarm" ? undefined : store.evidenceRemaining(read.id);
     const notices = store.steerNotices(read.id).map((notice) => ({
       id: notice.id,
       at: new Date(notice.at).toISOString(),
@@ -238,6 +240,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     }));
     return {
       ...(read.extensionActive ? extensionView(view, full) : view),
+      ...(remaining && (read.results.length || remaining.bytes < RESULT_LIMITS.totalEvidenceBytes) ? { evidenceRemaining: remaining } : {}),
       ...(notices.length ? { notices } : {}),
       ...(context ? { commanderContext: context } : {}),
     };

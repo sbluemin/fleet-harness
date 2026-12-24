@@ -1,14 +1,10 @@
-import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
 import { MAX_CONTEXT, missionTitle, type ObjectiveActor, type ObjectiveEditKind, type Objective, type ObjectiveMember, type ObjectiveMemberFailure, type ObjectiveMemberUnreported } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
- * 프롬프트 — 지휘관에게 가는 사람의 말 한 줄뿐이다. 시스템 지침은 없다: 지휘관은 `fleet-commander` 도구 설명과 보드를 읽고
- * 스스로 흐름을 잡는다. 담당 세션에는 아무 프롬프트도 가지 않는다 — 지휘관이 message 도구로 맥락을 담아 일을 시킨다.
- * 사람이 덧붙인 말이 있으면 그 한 줄 아래 인용으로 붙는다(구상·개시·스티어링 모두 같은 모양). 구상·개시 턴만 말풍선 UI 지침
- * (`OPENUI_GUIDE`)을 인용 앞에 함께 싣는다.
+ * 구상·개시·스티어링의 지시와 사람이 덧붙인 인용을 만든다. 표시 구간을 찾도록 인용은 끝에 둔다.
+ * 말풍선 UI 지침은 지휘관 세션을 열 때 한 번 싣는다.
  */
-
 export type PromptLanguage = "en" | "ko";
 
 export function actorName(by: ObjectiveActor, language: PromptLanguage): string {
@@ -36,12 +32,6 @@ const quoted = (context: string | undefined): string => {
 export const humanWords = (context: string | undefined): string => quoted(context).trimStart();
 
 /**
- * 말풍선 UI 지침 — 지휘관에게만, 구상·개시 턴에 싣는다(구성원 턴에는 없다). 사람이 덧붙인 인용보다 앞에 두어 인용이 프롬프트의
- * 끝에 남는다 — 호스트가 표시 구간을 뒤에서부터(lastIndexOf) 찾기 때문이다.
- */
-const visualBlocks = `\n\n${OPENUI_GUIDE}`;
-
-/**
  * 구상 — 한 줄: 목표 id 와 「구상」. 편성은 보드에 올리고(plan·place_mission) 임무는 수행하지 않는다 — 「계획만」을 보드에
  * 쓰지 말라는 뜻으로 읽으면 사람이 개시 전에 계획을 보지 못한다. 사람이 함께 준 맥락이 있으면 그 아래 인용으로.
  */
@@ -64,7 +54,7 @@ export function planTurn(objective: Objective, language: PromptLanguage, by: Obj
     : " Promoted from Swarm — carry forward the shared folder (evidence_dir), existing members, and conversation when planning missions and criteria.") : "";
   const request = quoted(round?.context ?? objective.planRequest);
   const replanning = round && objective.planRequest?.trim() && objective.planRequest.trim() !== round.context ? quoted(objective.planRequest) : "";
-  return `${word}${requestedBy(by, language)}${extension}${promoted}${notice}${visualBlocks}${request}${replanning}`;
+  return `${word}${requestedBy(by, language)}${extension}${promoted}${notice}${request}${replanning}`;
 }
 
 const EDIT_WORDS: Record<PromptLanguage, Record<ObjectiveEditKind, string>> = {
@@ -330,12 +320,12 @@ export function startTurn(objective: Objective, language: PromptLanguage, contex
     const changed = !what ? "" : language === "ko"
       ? `\n\n마지막으로 읽은 뒤 ${editActors(objective, language)}이 목표를 바꿨습니다(${what}). 진행하기 전에 \`fleet-swarm-commander\` 로 이 목표를 다시 읽으세요.`
       : `\n\n${editActors(objective, language)} changed this objective since you last read it (${what}). Read it again with \`fleet-swarm-commander\` before you proceed.`;
-    return `${word}${requestedBy(by, language)}${changed}${visualBlocks}${quoted(context)}`;
+    return `${word}${requestedBy(by, language)}${changed}${quoted(context)}`;
   }
   const word = language === "ko" ? `목표 \`${objective.id}\` 의 임무를 개시하세요.` : `Commence the missions of objective \`${objective.id}\`.`;
   const what = editedWords(objective, language);
   const changed = !what ? "" : language === "ko"
     ? `\n\n마지막으로 읽은 뒤 ${editActors(objective, language)}이 목표를 바꿨습니다(${what}). 진행하기 전에 \`fleet-commander\` 로 이 목표를 다시 읽으세요.`
     : `\n\n${editActors(objective, language)} changed this objective since you last read it (${what}). Read it again with \`fleet-commander\` before you proceed.`;
-  return `${word}${requestedBy(by, language)}${changed}${visualBlocks}${quoted(context)}`;
+  return `${word}${requestedBy(by, language)}${changed}${quoted(context)}`;
 }

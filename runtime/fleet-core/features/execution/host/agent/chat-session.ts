@@ -1,5 +1,6 @@
 import { contextBreakdownOf, contextFrame, contextWindowOf, type ContextFrame } from "./context-breakdown.js";
 import type { CompactCeiling, ModelSpeedChoice } from "@fleet-console/models";
+import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import { resolveNativeClaudeModelAlias } from "@fleet-console/agent-runtime/fleet";
 import { RuntimeError, type RuntimeCommand, type RuntimeAgent, type RuntimeContextUsage, type RuntimeEvent, type RuntimePermissionDecision, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import { randomUUID } from "node:crypto";
@@ -271,6 +272,15 @@ interface PendingAsk {
    */
   readonly truncated: boolean;
   readonly settle: (permission: { behavior: "allow"; updatedInput?: Record<string, unknown> } | { behavior: "deny"; message: string }) => void;
+}
+
+function withCommanderGuide(policy: ClaudeSessionHandle): ClaudeSessionHandle {
+  const { sdk } = policy;
+  const prompt = sdk.request.systemPrompt;
+  const systemPrompt = prompt && prompt.mode !== "preset"
+    ? { ...prompt, text: `${prompt.text}\n\n${OPENUI_GUIDE}` }
+    : { mode: "append" as const, text: OPENUI_GUIDE };
+  return { ...policy, sdk: { ...sdk, request: { ...sdk.request, systemPrompt } } };
 }
 
 /** 사람에게 묻는 도구 호출에 돌려주는 거절 — 자식이 읽는 사실 한 줄이다. 도구 이름은 문맥에 싣지 않는다. */
@@ -2434,9 +2444,12 @@ class AgentChatSession {
               this.push({ kind: "error", code: "chat_session_unavailable" });
               throw error instanceof Error ? error : new Error("Fleet plugin session unavailable");
             });
-          const policy = basePolicy;
           const cliHook = this.seed.cliSession;
           const cliRole = cliHook?.role() ?? null;
+          // 각 자식의 실제 역할로 결정한다. 재개 판정과 세 런타임에 같은 지침을 전달한다.
+          const policy = cliRole === "commander" || cliRole === "swarm-commander"
+            ? withCommanderGuide(basePolicy)
+            : basePolicy;
           const instructionsHash = this.instructionsHashOf(policy);
           let resolvedAccount: ResolvedChatAccount | undefined;
           let resumeCandidate: PersistedCliSession | null = null;

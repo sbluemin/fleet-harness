@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
+import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import { deliverConsoleStop, readConsoleLockFile } from "@fleet-console/lifecycle";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { CHROME_PREVIEW_PATH } from "@fleet-console/protocol/features/browser/shared/chat-preview";
@@ -1288,12 +1289,13 @@ describe("console static and terminal ticket boundary", () => {
     }
     expect(requests).toHaveLength(2);
     expect(memory).toEqual([false, false]);
+    expect(requests[0]!.systemPrompt).toEqual({ mode: "append", text: OPENUI_GUIDE });
+    expect(requests[1]!.systemPrompt).toEqual({ mode: "preset" });
     expect(requests[0]!.disallowedTools).toContain("Workflow");
     for (const tool of ["Agent", "Task"]) expect(requests[0]!.disallowedTools).not.toContain(tool);
     expect(requests[1]!.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
     for (const request of requests) {
       expect(request.servedMcpServers?.some(({ name }) => name === "fleet-models")).toBe(false);
-      expect(request.systemPrompt).toEqual({ mode: "preset" });
       expect(request.disallowedTools).toContain("AskUserQuestion");
     }
     expect((await fetch(`${origin}/api/v1/agent/sessions/solo-1/chat-catalog`, { headers: { origin } })).status).toBe(200);
