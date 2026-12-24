@@ -2200,11 +2200,19 @@ describe("AgentChatRegistry — idle child eviction", () => {
         instructionsHash: saved.instructionsHash,
         targetContextWindow: 1_000_000,
       };
-      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 160_000, lastActiveAt: now - 120_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "warm" });
+      // Warm cap: 140k on Claude, 200k on Codex and Antigravity.
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 140_000, lastActiveAt: now - 120_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "warm" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 140_001, lastActiveAt: now - 120_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "warm_context_too_large" });
+      for (const runtime of ["codex", "antigravity"] as const) {
+        const otherSaved = { ...saved, runtime, provider: runtime, accountKey: `${runtime}:acct-a` };
+        const otherReq = { ...req, runtime, provider: runtime, accountKey: `${runtime}:acct-a`, now };
+        expect(evaluateResumeCandidate({ ...otherSaved, lastContextTokens: 200_000, lastActiveAt: now - 120_000 }, otherReq, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "warm" });
+        expect(evaluateResumeCandidate({ ...otherSaved, lastContextTokens: 200_001, lastActiveAt: now - 120_000 }, otherReq, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "warm_context_too_large" });
+      }
       // Within 5 min, a changed model or instructionsHash invalidates the prompt cache -> cold cap (120k) applies.
-      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 160_000, lastActiveAt: now - 120_000 }, { ...req, model: "sonnet[1m]", now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 130_000, lastActiveAt: now - 120_000 }, { ...req, model: "sonnet[1m]", now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });
       expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 88_000, lastActiveAt: now - 120_000 }, { ...req, model: "sonnet[1m]", now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "cold" });
-      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 160_000, lastActiveAt: now - 120_000 }, { ...req, instructionsHash: "different-hash", now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 130_000, lastActiveAt: now - 120_000 }, { ...req, instructionsHash: "different-hash", now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });
       expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 88_000, lastActiveAt: now - 120_000 }, { ...req, instructionsHash: "different-hash", now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "cold" });
       expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 88_000, lastActiveAt: now - 15 * 60_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "cold" });
       expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 130_000, lastActiveAt: now - 15 * 60_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });

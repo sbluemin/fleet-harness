@@ -47,6 +47,8 @@ export interface CliResumePolicy {
   readonly coldMaxIdleMs: number;
   /** Maximum last context occupancy (tokens) allowed while the cache is likely warm. */
   readonly warmMaxContextTokens: number;
+  /** Optional per-runtime override for `warmMaxContextTokens`. */
+  readonly warmMaxContextTokensByRuntime?: Readonly<Partial<Record<RuntimeId, number>>>;
   /** Maximum fraction of the target model's context window allowed while warm. */
   readonly warmMaxWindowRatio: number;
   /** Maximum last context occupancy (tokens) allowed once the prompt cache has cooled. */
@@ -62,7 +64,9 @@ export interface CliResumePolicy {
  * - Fresh Commander open + re-orientation costs ~39k-72k cacheCreate + ~122k-276k cacheRead + 41-62s on Claude
  *   (~100k-160k input-eq), ~25k-30k newInput + ~250k-400k cacheRead + 20-45s on Codex, and ~68k-114k newInput +
  *   30-60s on agy; typical Commander sessions average ~88k context on Claude C (49k-94k on A/B/D).
- * - Warm cache (<= 5 min universal TTL): cache-read discount (~0.1x) beats fresh start up to 200k tokens (<= 80% window).
+ * - Warm cache (<= 5 min universal TTL): cache-read discount (~0.1x) beats fresh start up to 200k tokens (<= 80% window)
+ *   on Codex and Antigravity. On Claude, two paired C W3 runs at ~189k and ~196k cost less when opened fresh, so the
+ *   cap is set lower, at 140k.
  * - Cold cache (5 min .. 2 hr): uncached re-read (~1.0-1.25x once) still beats fresh re-orientation + latency up to
  *   120k tokens (<= 50% window, or <= 25 turns if context occupancy was unobserved); above that, open fresh.
  * - Stale (> 2 hr): always open fresh; the board is long-term memory.
@@ -71,6 +75,9 @@ export const DEFAULT_CLI_RESUME_POLICY: CliResumePolicy = Object.freeze({
   warmIdleMs: 5 * 60_000,
   coldMaxIdleMs: 2 * 60 * 60_000,
   warmMaxContextTokens: 200_000,
+  warmMaxContextTokensByRuntime: Object.freeze({
+    claude: 140_000,
+  }),
   warmMaxWindowRatio: 0.8,
   coldMaxContextTokens: 120_000,
   coldMaxWindowRatio: 0.5,
@@ -165,9 +172,10 @@ export function evaluateResumeCandidate(
   // if either changed, apply the cold cap even within the warm idle window.
   const cachePrefixMatches = current.model === request.model && current.instructionsHash === request.instructionsHash;
   if (idleMs <= policy.warmIdleMs && cachePrefixMatches) {
+    const warmTokenCap = policy.warmMaxContextTokensByRuntime?.[request.runtime] ?? policy.warmMaxContextTokens;
     const cap = targetWindow !== undefined
-      ? Math.min(policy.warmMaxContextTokens, Math.floor(targetWindow * policy.warmMaxWindowRatio))
-      : policy.warmMaxContextTokens;
+      ? Math.min(warmTokenCap, Math.floor(targetWindow * policy.warmMaxWindowRatio))
+      : warmTokenCap;
     if (occupied !== undefined && occupied > cap) return { eligible: false, reason: "warm_context_too_large" };
     return { eligible: true, session: current, tier: "warm" };
   }
