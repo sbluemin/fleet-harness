@@ -601,6 +601,66 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   color: var(--text-tertiary);
 }
 
+/* 하던 일 — 목표 아래 구분선 뒤에 한 줄씩. 목표가 아니므로 상태 글리프와 펼침이 없다. */
+.commodore-objective-panel-errands {
+  min-width: 0;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+.commodore-objective-panel-errands-title {
+  margin: 0;
+  padding: 0 8px 4px;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+}
+.commodore-objective-panel-errands ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.commodore-objective-panel-errand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--font-body-size);
+  text-decoration: none;
+}
+a.commodore-objective-panel-errand:hover {
+  background: var(--wash-hover);
+}
+a.commodore-objective-panel-errand:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+.commodore-objective-panel-errand > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.commodore-objective-panel-errand-title {
+  flex: 0 1 auto;
+  max-width: 60%;
+}
+.commodore-objective-panel-errand-next {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--text-tertiary);
+  font-size: var(--t-sm);
+}
+.commodore-objective-panel-errand-link {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--t-sm);
+}
+
 /* 개별 목표 행 및 인라인 아코디언 카드 */
 .commodore-objective-panel-row-list {
   list-style: none;

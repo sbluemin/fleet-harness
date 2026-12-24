@@ -28,6 +28,7 @@ import {
   MAX_COMMODORE_REFERENCES,
   MAX_DESCRIPTION,
   MAX_KEPT_ASKS,
+  MAX_ERRANDS,
   MAX_ROUTINES,
   MAX_SCOPE_ITEMS,
   MAX_TRANSCRIPT_DETAIL,
@@ -35,6 +36,7 @@ import {
   MAX_TRANSCRIPT_TEXT,
   type CommodoreAsk,
   type CommodoreDescription,
+  type CommodoreErrand,
   type CommodoreRoutine,
   type CommodoreState,
   type CommodoreTranscriptEntry,
@@ -52,6 +54,13 @@ export const routineScheduleSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("once"), at: routineTimestamp }).strict(),
 ]);
 export const routineInputSchema = z.object({ name: z.string().trim().min(1).max(60), task: z.string().trim().min(1).max(1000), schedule: routineScheduleSchema }).strict();
+export const errandInputSchema = z.object({
+  title: z.string().trim().min(1).max(80),
+  next: z.string().trim().min(1).max(300),
+  // 화면이 그대로 여는 주소다 — http(s)만 받는다.
+  link: z.string().trim().max(500).regex(/^https?:\/\/\S+$/).optional(),
+}).strict();
+const commodoreErrandSchema = errandInputSchema.extend({ id: ids }).strict();
 export const commodoreRoutineSchema = routineInputSchema.extend({
   id: ids, enabled: z.boolean(), pausedBy: z.literal("person").optional(),
   createdAt: routineTimestamp, updatedAt: routineTimestamp, lastRunAt: routineTimestamp.optional(),
@@ -129,6 +138,9 @@ export const commodoreStateSchema = z.object({
   routines: z.array(commodoreRoutineSchema).max(MAX_ROUTINES).optional(),
   /** 사람이 지운 루틴은 깨우지 않고 다음 성공한 턴에 알린다. */
   routineNotices: z.array(z.object({ id: ids, name: z.string().max(60) }).strict()).optional(),
+  errands: z.array(commodoreErrandSchema).max(MAX_ERRANDS).optional(),
+  /** 하던 일이 남은 채 사람이 턴을 멈췄다. 다음 턴이 설 때까지 재기동이 하던 일로 깨우지 않는다. */
+  errandsHeld: z.literal(true).optional(),
   /** Clear가 지운 마지막 seq. 파일 삭제와 재시작·재연결 사이에도 옛 기록을 되살리지 않는 영속 경계. */
   transcriptClearedThrough: z.number().int().nonnegative().optional(),
   /** Clear가 지운 시각(epoch ms). 보드 자문 기록에서 비우기 전 자문 줄만 사령관 대화 화면에서 숨기는 영속 경계. */
@@ -220,9 +232,10 @@ type DeepReadonly<T> = T extends readonly (infer U)[]
 const _commodoreSchemasMatchProtocol: readonly [
   AssertSame<z.output<typeof routineInputSchema>, RoutineInput>,
   AssertSame<z.output<typeof commodoreRoutineSchema>, CommodoreRoutine>,
+  AssertSame<z.output<typeof commodoreErrandSchema>, CommodoreErrand>,
   AssertSame<z.output<typeof commodoreDescriptionSchema>, CommodoreDescription>,
   AssertSame<z.output<typeof commodoreAskSchema>, CommodoreAsk>,
   AssertSame<z.output<typeof commodoreStateSchema>, CommodoreState>,
   AssertSame<DeepReadonly<z.output<typeof commodoreTranscriptEntrySchema>>, CommodoreTranscriptEntry>,
-] = [true, true, true, true, true, true];
+] = [true, true, true, true, true, true, true];
 void _commodoreSchemasMatchProtocol;

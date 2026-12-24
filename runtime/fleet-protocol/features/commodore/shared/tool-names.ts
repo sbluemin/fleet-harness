@@ -20,6 +20,9 @@ export const BOARD_SESSION_TOOLS = [
 
 export const COMMODORES_TOOL = "commodores";
 
+/** 「하던 일」 도구. 광고 이름을 바꿀 때는 이 한 줄만 고친다. */
+export const ERRAND_TOOL = "errand";
+
 /**
  * 저장된 기록에 남은 옛 이름. 화면·집계는 새 이름과 같이 알아본다.
  * 새 세션에 다시 광고하지 않는다. `console_` 도구는 이 이름을 그대로 쓴다.
@@ -36,6 +39,7 @@ const COMMODORE_TOOL_RENAMES: Readonly<Record<string, string>> = {
   console_description: "description",
   console_ask: "ask",
   console_routines: "routines",
+  [`console_${ERRAND_TOOL}`]: ERRAND_TOOL,
   console_taskforce: "taskforce",
 };
 

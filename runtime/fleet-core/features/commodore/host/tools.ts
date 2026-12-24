@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import { MAX_DECISION_QUESTIONS, ownAnswer } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
 import { decisionQuestionSchema } from "./schemas/questions.js";
-import { commodoreSessionToolName } from "@fleet-console/protocol/features/commodore/shared/tool-names";
+import { commodoreSessionToolName, ERRAND_TOOL } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { parseFail, refuse, text } from "./tool-results.js";
 import { MAX_MEMORY_BODY, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_LINKS, MAX_MEMORY_SOURCES, MAX_MEMORY_TITLE, memoryBranchSchema, memoryRefSchema, type MemoryEntry, type MemorySource } from "./memory.js";
 import { memorySearchInputSchema, searchCommodoreLedger, type MemorySearchTaskforce } from "./memory-search.js";
@@ -22,12 +22,12 @@ import type { CommodoreDescriptionProposals } from "./description-proposals.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { MEMORY_STALE_MS } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { MAX_ASK_REASON, MAX_DESCRIPTION, type CommodoreAsk, type CommodoreDelegationReport, type CommodoreTranscriptTurnMeta } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { delegationReportSchema, routineScheduleSchema } from "./schemas/types.js";
+import { delegationReportSchema, errandInputSchema, routineScheduleSchema } from "./schemas/types.js";
 
 /**
  * 사령관 전용 도구 — `fleet-commodore` 묶음으로 사령관 세션에만 실린다. 다른 세션에는 없다.
  *
- * 기본 도구는 일곱이다: description·memory·conversation·ask·routines·taskforce와
+ * 기본 도구는 여덟이다: description·memory·conversation·ask·routines·errand·taskforce와
  * 사령관 연락·생성의 commodores(console-tools). 바꾸는 일은 같은 도구의
  * action 입력으로 고른다. 되돌리기 어려운 일(memory 지움)은 그 입력에 밝힌다.
  * 설명은 여기서만 읽힌다(시스템 프롬프트·깨움 턴에 싣지 않는다). Theater 는 Agent SDK 내장 도구(Bash·Glob·Grep·Read)로
@@ -364,6 +364,32 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     },
   }, caller));
 
+  // 하던 일 — 목록은 새 세션 첫 턴에만 실린다. 압축된 세션은 list 로 다시 본다.
+  const errandSpec = defineConsoleTool({
+    name: `console_${ERRAND_TOOL}`,
+    description: "Your own direct work still unfinished when you reply, such as a PR awaiting checks. You resume it after a restart. Use an objective if it needs steps or criteria.",
+    actions: {
+      save: { kind: "write", callers: ["commodore"], input: errandInputSchema.extend({ errandId: ids.optional().describe("To update."), next: errandInputSchema.shape.next.describe("Next step.") }) },
+      done: { kind: "write", callers: ["commodore"], input: z.object({ errandId: ids }) },
+      list: { kind: "read", callers: ["commodore"], input: z.object({}) },
+    },
+  });
+  const errand: ConsoleMcpTool = rename(errandSpec.plugin({
+    execute: async (raw) => {
+      const parsed = errandSpec.parse(raw, caller);
+      if (!parsed.ok) return parseFail(parsed);
+      try {
+        const call = parsed.call;
+        if (call.action === "save") {
+          const { action: _dispatched, errandId, ...input } = call;
+          return text({ errandId: options.store.errandSave(options.commodoreId, input, errandId).id });
+        }
+        if (call.action === "done") options.store.errandDone(options.commodoreId, call.errandId);
+        return text({ errands: state().errands ?? [] });
+      } catch (error) { return fail(error); }
+    },
+  }, caller));
+
   // TaskForce — 판단 턴의 말하기와 현재 소속 TF·성원 조회는 이 도구로 한다. 침묵(호출 없음)은 흔적을 남기지 않는다.
   // 말은 공유 원장에만 닿고 1:1 기록에는 절대 쓰지 않는다.
   // UUID 정규식은 스키마에 광고하지 않고 입력 검증에서만 확인해 도구 정의 입력량을 줄인다.
@@ -525,7 +551,7 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     },
   }, caller));
 
-  const tools = [description, memory, conversation, ask, routines, taskforce];
+  const tools = [description, memory, conversation, ask, routines, errand, taskforce];
   if (options.onDelegationReport) {
     const { $schema: _drop, ...inputSchema } = z.toJSONSchema(delegationReportSchema, { target: "draft-7" });
     tools.push({

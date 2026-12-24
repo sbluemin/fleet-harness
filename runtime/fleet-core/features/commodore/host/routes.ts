@@ -516,7 +516,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       await hooks.stopTurn?.(commodoreId);
       return view(commodoreId, read(commodoreId));
     }, false) },
-    { name: "commodore/clear", method: "POST", summary: "Cancel the current turn, discard the session context and delete the transcript. Keep the description, settings, the board and routines.", handler: json(commodoreRef.extend({ confirm: z.literal(true) }).strict(), async ({ commodoreId }) => {
+    { name: "commodore/clear", method: "POST", summary: "Cancel the current turn, discard the session context and delete the transcript. Keep the description, settings, the board, routines and errands.", handler: json(commodoreRef.extend({ confirm: z.literal(true) }).strict(), async ({ commodoreId }) => {
       read(commodoreId);
       if (!hooks.clear) throw new CommodoreStoreError("commodore_inactive");
       await hooks.clear(commodoreId);

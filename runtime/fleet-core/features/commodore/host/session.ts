@@ -13,13 +13,13 @@ import type { McpServerTools } from "../../execution/shared/admiral-mcp.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { AgentToolGroup } from "../../execution/shared/agent.js";
 
-import { ADMIRAL_DELEGATION_MARK, QUIET_TURN_MARK, TASKFORCE_MARK, aliasNote, commodoreSystemPrompt, delegationNote, memoryNote, messageNote, replacementNote, wakeNote, type CommodoreLanguage, type CommodoreVoice } from "./prompt.js";
+import { ADMIRAL_DELEGATION_MARK, QUIET_TURN_MARK, TASKFORCE_MARK, aliasNote, commodoreSystemPrompt, delegationNote, errandNote, memoryNote, messageNote, replacementNote, wakeNote, type CommodoreLanguage, type CommodoreVoice } from "./prompt.js";
 import type { CommodoreStore } from "./store.js";
-import { COMMODORES_TOOL_NAMES, FLEET_COMMODORE_TOOL_GROUP } from "@fleet-console/protocol/features/commodore/shared/tool-names";
+import { COMMODORES_TOOL_NAMES, ERRAND_TOOL, FLEET_COMMODORE_TOOL_GROUP } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { createCommodoreTools, type CommodoreTaskforceLedger } from "./tools.js";
 import type { TaskforceRefRegistry } from "./taskforce-refs.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
-import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreDelegationReport, type CommodoreLiveEvent, type CommodoreReport, type CommodoreReportObjective, type CommodoreReportObjectiveState, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreDelegationReport, type CommodoreErrand, type CommodoreLiveEvent, type CommodoreReport, type CommodoreReportObjective, type CommodoreReportObjectiveState, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createReportMarkerParser, type ReportMarkerEvent, type ReportMarkerParser } from "@fleet-console/protocol/features/commodore/shared/report-markers";
 import { mergeReportObjectiveState, removeReportObjective, reportObjectiveStateForAction, upsertReportObjective } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 
@@ -103,6 +103,8 @@ export interface CommodoreTurnInput {
   readonly hasNonObjectiveWake?: boolean;
   /** 교대·재시작 세션의 첫 턴 — 최근 행위 요약. 깨움 문장 앞에 선다. */
   readonly replacementSummary?: readonly string[];
+  /** 새 세션 첫 턴에만 — 끝나지 않은 하던 일. */
+  readonly errands?: readonly CommodoreErrand[];
   /** 사람이 사령관에게 보낸 메시지 — 도구가 없는 유일한 입력이라 깨움 문장 뒤에 그대로 선다. */
   readonly messages?: readonly (string | { readonly text: string; readonly images: readonly Extract<AgentInputBlock, { type: "image" }>[] })[];
   /** 다른 사령관의 말. 사람 입력이나 사람 권한으로 취급하지 않는다. */
@@ -720,6 +722,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       });
       const note = [
         ...(input.replacementSummary ? [replacementNote(input.replacementSummary)] : []),
+        ...(input.errands?.length ? [errandNote(input.errands)] : []),
         wakeNote(new Date(now()), [...(input.admiralDelegationId ? [ADMIRAL_DELEGATION_MARK] : input.quietText ? [QUIET_TURN_MARK] : []), ...(input.sentences ?? input.reasons)]),
         ...(input.openUIFeedback ? [input.openUIFeedback] : []),
         ...(input.board ? [input.board] : []),
@@ -905,6 +908,7 @@ function describeTool(rawName: string, input: unknown, boardWrites: ReadonlyMap<
     // 일곱 도구 — 바꾸는 일은 action 입력으로 고른다. 기록 요약은 옛 낱말 도구와 같은 자리를 잇는다.
     case "conversation": return { name, summary: str("action") === "search" ? (str("query") ?? str("target")) : undefined, counts: false };
     case "routines": { const action = str("action"); return { name, summary: action === "add" || action === "update" || action === "remove" ? [str("name") ?? str("routineId"), str("reason")].filter(Boolean).join(" · ") || undefined : undefined, counts: false }; }
+    case ERRAND_TOOL: return { name, summary: str("title"), counts: false };
     case "routine_add": case "routine_update": case "routine_remove": return { name, summary: [str("name") ?? str("routineId"), str("reason")].filter(Boolean).join(" · "), counts: false };
     case "memory_search": return { name, summary: str("query") ?? str("target"), counts: false };
     // 내장 도구의 경로·명령은 절대 경로를 담을 수 있다 — 기록(브라우저에 보이는)에는 경로를 싣지 않는다.

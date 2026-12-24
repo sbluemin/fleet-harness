@@ -65,6 +65,17 @@ export interface CommodoreRoutine extends RoutineInput {
 
 export type RoutineUpdate = Partial<RoutineInput> & { enabled?: boolean | undefined };
 
+export const MAX_ERRANDS = 20;
+
+/** 「하던 일」 — 사령관이 직접 하다가 이번 답변 안에 끝나지 않은 일. 끝내면 지운다. 상태·기준·담당은 두지 않는다. */
+export interface CommodoreErrand {
+  id: string;
+  title: string;
+  /** 다음 할 일. */
+  next: string;
+  link?: string | undefined;
+}
+
 export interface CommodoreDescription {
   text: string;
   /** 본문이 바뀔 때마다 1 씩 오른다. 사령관은 rev 로 "지난번 이후 바뀌었는가" 를 안다. */
@@ -153,6 +164,9 @@ export interface CommodoreState {
   routines?: CommodoreRoutine[] | undefined;
   /** 사람이 지운 루틴은 깨우지 않고 다음 성공한 턴에 알린다. */
   routineNotices?: { id: string; name: string }[] | undefined;
+  errands?: CommodoreErrand[] | undefined;
+  /** 하던 일이 남은 채 사람이 턴을 멈췄다. 다음 턴이 설 때까지 재기동이 하던 일로 깨우지 않는다. */
+  errandsHeld?: true | undefined;
   /** Clear가 지운 마지막 seq. 파일 삭제와 재시작·재연결 사이에도 옛 기록을 되살리지 않는 영속 경계. */
   transcriptClearedThrough?: number | undefined;
   /** Clear가 지운 시각(epoch ms). 보드 자문 기록에서 비우기 전 자문 줄만 사령관 대화 화면에서 숨기는 영속 경계. */
@@ -456,7 +470,7 @@ export type CommodoreEvent =
    */
   | { readonly op: "global-plugins"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly plugins: readonly string[] };
 
-export type CommodoreStateChange = "order" | "created" | "theaters" | "alias" | "description" | "coordinates" | "commander" | "routines" | "language" | "run" | "clear" | "asks" | "world";
+export type CommodoreStateChange = "order" | "created" | "theaters" | "alias" | "description" | "coordinates" | "commander" | "routines" | "errands" | "language" | "run" | "clear" | "asks" | "world";
 
 export interface CommodoreStateView {
   /** 보드 어댑터의 실행 가능 여부. */
