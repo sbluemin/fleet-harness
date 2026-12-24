@@ -176,6 +176,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let activeReply: ApprovalReply | undefined;
   let replyRefused = false;
   let activePlanId: string | undefined;
+  /** 이번 턴에 제독이 본 입안. 그 뒤에 새로 연 입안을 대신 취소하지 않게 한다. */
+  let seenPlanId: string | undefined;
   /** 입안이 끝나 이 턴만 거둔다. 사람의 중지와 달리 다른 대기 턴은 그대로 이어진다. */
   let turnAborted = false;
   let needsStartupContext = false;
@@ -605,6 +607,25 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     return plans.revise(input);
   };
 
+  /** 말로 하는 취소. 답은 대화에서 이어야 하므로, 버튼과 달리 도는 턴은 끊지 않고 평소 대화의 턴으로 바꾼다. */
+  const cancelPlan = (): void => {
+    if (!activeHuman) throw new AdmiralRefusal("person_request_required");
+    const plan = plans.read();
+    if (!plan || plan.id !== seenPlanId) throw new AdmiralRefusal("unknown_plan");
+    flushThinking();
+    flushText();
+    activePlanId = undefined;
+    plans.close(plan.id);
+    // 취소를 부탁한 뒤 이어 보낸 말은 버리지 않고 평소 대화로 받는다.
+    const released = (item: PendingTurn): PendingTurn => {
+      const { planId, ...rest } = item;
+      return planId === plan.id && item.human && !item.taken ? rest : item;
+    };
+    pendingQueue.forEach((item, index) => { pendingQueue[index] = released(item); });
+    for (const [id, item] of resident.hosted) resident.hosted.set(id, released(item));
+    foldPlanTurns(plan.id);
+  };
+
   const tools = createAdmiralTools({
     store: deps.store,
     commodores: deps.commodores,
@@ -613,9 +634,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     monitor,
     operations,
     plan: {
-      read: plans.read,
+      read: () => {
+        const plan = plans.read();
+        seenPlanId = plan?.id;
+        return plan;
+      },
       staged: () => activePlanId !== undefined,
       revise: revisePlan,
+      cancel: cancelPlan,
     },
     currentSourceMessageSeq: () => activeSourceMessageSeq,
     reporting: () => activeReport.length > 0,
@@ -819,7 +845,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     return session;
   };
 
-  /** 개시하거나 접어서 끊긴 입안 턴이다. 사람이 멈춘 것이 아니므로 대화에 중지했다고 남기지 않는다. */
+  /** 개시하거나 취소해서 끊긴 입안 턴이다. 사람이 멈춘 것이 아니므로 대화에 중지했다고 남기지 않는다. */
   const endAborted = (): undefined => { phase = "idle"; };
 
   const runSingleTurn = async (turn: PendingTurn, batch: ReportBatch = []) => {
@@ -830,7 +856,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     activeOrigin = turn.origin;
     activeReply = turn.reply;
     replyRefused = false;
-    // 묻는 사이 입안이 접혔거나 떠났으면 더는 입안 턴이 아니다.
+    // 묻는 사이 입안이 취소됐거나 떠났으면 더는 입안 턴이 아니다.
     activePlanId = turn.planId && plans.read()?.id === turn.planId ? turn.planId : undefined;
     activeTurnId = turnId;
     activeSourceMessageSeq = sourceMessageSeq;
@@ -876,6 +902,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       } while (!resident.matches(sessionInputs()));
       const state = deps.store.readState();
       const planning = plans.read();
+      seenPlanId = planning?.id;
       const staged = activePlanId ? planning : null;
       // 입안 턴에서는 맡기거나 답을 전하지 않으므로 위임의 질문과 실패를 싣지 않는다.
       const visible = human && !staged ? deps.store.listDelegations().filter((item) => !isClearedDelegation(item, state)) : [];
@@ -1018,6 +1045,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activeSourceMessageSeq = undefined;
       activeReply = undefined;
       activePlanId = undefined;
+      seenPlanId = undefined;
       turnAborted = false;
       approvals.settleRevision();
       currentStep = null;

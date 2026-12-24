@@ -253,6 +253,14 @@ function IconClose() {
   );
 }
 
+function IconDiscard() {
+  return (
+    <span className="admiral-stage-icon" aria-hidden="true">
+      <svg viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M5.5 6l.8 10.5h7.4L14.5 6M8.5 9v4.5M11.5 9v4.5" /></svg>
+    </span>
+  );
+}
+
 function BuoyMark() {
   return (
     <svg className="admiral-stage-ship-buoy" viewBox="0 0 24 24" aria-hidden="true">
@@ -342,7 +350,10 @@ export function AdmiralStage({
   const titleTriggerRef = useRef<HTMLButtonElement | null>(null);
   const titlePopoverRef = useRef<HTMLDivElement | null>(null);
   const titlePopoverId = useId();
-  const [closePlanArmed, setClosePlanArmed] = useState(false);
+  const cancelPromptId = useId();
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cancelKeepRef = useRef<HTMLButtonElement | null>(null);
   const [launchRejectedTick, setLaunchRejectedTick] = useState(0);
   const [narrowSpeakerKey, setNarrowSpeakerKey] = useState<string | null>(null);
   const [lampsLit, setLampsLit] = useState(skipEntry ? 5 : 0);
@@ -516,6 +527,13 @@ export function AdmiralStage({
   journalOpenRef.current = journalOpen;
   const titlePopoverOpenRef = useRef(false);
   titlePopoverOpenRef.current = titlePopoverOpen;
+  const cancelOpenRef = useRef(false);
+  cancelOpenRef.current = cancelOpen;
+
+  const keepPlanning = useCallback(() => {
+    setCancelOpen(false);
+    cancelBtnRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const closeTitlePopoverAndRestoreFocus = useCallback(() => {
     setTitlePopoverOpen(false);
@@ -543,9 +561,14 @@ export function AdmiralStage({
     }
   }, [selectedShipId]);
 
+  // 다른 겹침이 열리거나 입안이 바뀌거나 출항하면 취소 확인을 거둔다.
   useEffect(() => {
-    if (!journalOpen) setClosePlanArmed(false);
-  }, [journalOpen, plan.id]);
+    if (journalOpen || selectedShipId || titlePopoverOpen || phase !== "talk") setCancelOpen(false);
+  }, [journalOpen, selectedShipId, titlePopoverOpen, phase]);
+  useEffect(() => setCancelOpen(false), [plan.id]);
+  useEffect(() => {
+    if (cancelOpen) cancelKeepRef.current?.focus({ preventScroll: true });
+  }, [cancelOpen]);
 
   useEffect(() => {
     setTitlePopoverOpen(false);
@@ -563,11 +586,15 @@ export function AdmiralStage({
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [titlePopoverOpen]);
 
-  // 캡처 단계에서 Esc를 받아 콘솔의 다른 레이어가 가로채기 전에 제목 팝오버·배 카드·일지를 닫고 초점을 되돌린다.
+  // 캡처 단계에서 Esc를 받아 콘솔의 다른 레이어가 가로채기 전에 취소 확인·제목 팝오버·배 카드·일지를 닫고 초점을 되돌린다.
   useEffect(() => {
     const onKeyCapture = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (titlePopoverOpenRef.current) {
+      if (cancelOpenRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        keepPlanning();
+      } else if (titlePopoverOpenRef.current) {
         event.preventDefault();
         event.stopPropagation();
         closeTitlePopoverAndRestoreFocus();
@@ -583,7 +610,7 @@ export function AdmiralStage({
     };
     window.addEventListener("keydown", onKeyCapture, true);
     return () => window.removeEventListener("keydown", onKeyCapture, true);
-  }, [closeShipCardAndRestoreFocus, closeTitlePopoverAndRestoreFocus]);
+  }, [closeShipCardAndRestoreFocus, closeTitlePopoverAndRestoreFocus, keepPlanning]);
 
   const ashoreCrewIds = useMemo(
     () => new Set(resolvedMateBubbles.map((b) => b.crewId).filter((id): id is string => Boolean(id))),
@@ -2304,7 +2331,7 @@ export function AdmiralStage({
         <div className="admiral-stage-helm-tools">
           <button
             type="button"
-            className="admiral-stage-helm-btn"
+            className="admiral-stage-helm-btn admiral-stage-sound"
             aria-label={stageText(language, "sound")}
             aria-pressed={soundOn}
             onClick={toggleSound}
@@ -2328,6 +2355,25 @@ export function AdmiralStage({
             <span>{stageText(language, "journal")}</span>
             <b>{plan.moves.length}</b>
           </button>
+          {onClosePlan ? (
+            <button
+              ref={cancelBtnRef}
+              type="button"
+              className="admiral-stage-helm-btn"
+              aria-label={stageText(language, "cancelPlan")}
+              aria-expanded={cancelOpen}
+              onClick={() => {
+                setSelectedShipId(null);
+                setTitlePopoverOpen(false);
+                setJournalOpen(false);
+                setCancelOpen((open) => !open);
+              }}
+              data-testid="admiral-stage-cancel-plan"
+            >
+              <IconDiscard />
+              <span>{stageText(language, "cancelPlan")}</span>
+            </button>
+          ) : null}
         </div>
 
         {titlePopoverOpen && (fullTitle || planAimLine) ? (
@@ -2732,6 +2778,32 @@ export function AdmiralStage({
         </aside>
       ) : null}
 
+      {/* 입안 취소 확인 */}
+      {cancelOpen && onClosePlan ? (
+        <aside className="admiral-stage-sheet admiral-stage-cancel" role="alertdialog" aria-label={stageText(language, "cancelPlan")} aria-describedby={cancelPromptId}>
+          <div id={cancelPromptId}>
+            <strong>{stageText(language, "cancelPlanPrompt")}</strong>
+            <p>{stageText(language, "cancelPlanNote")}</p>
+          </div>
+          <div className="admiral-stage-cancel-acts">
+            <button ref={cancelKeepRef} type="button" className="admiral-stage-cancel-keep" onClick={keepPlanning}>
+              {stageText(language, "cancelPlanKeep")}
+            </button>
+            <button
+              type="button"
+              className="admiral-stage-cancel-confirm"
+              data-testid="admiral-stage-cancel-plan-confirm"
+              onClick={() => {
+                setCancelOpen(false);
+                onClosePlan();
+              }}
+            >
+              {stageText(language, "cancelPlan")}
+            </button>
+          </div>
+        </aside>
+      ) : null}
+
       {/* 입안 일지 */}
       {journalOpen ? (
         <aside className="admiral-stage-sheet admiral-stage-journal" aria-label={stageText(language, "journalTitle")}>
@@ -2794,53 +2866,6 @@ export function AdmiralStage({
           ) : (
             <p>{stageText(language, "journalEmpty")}</p>
           )}
-          {onClosePlan ? (
-            <div className="admiral-stage-journal-foot">
-              {closePlanArmed ? (
-                <div className="admiral-stage-journal-confirm" role="alert">
-                  <span>{stageText(language, "closePlanConfirmPrompt")}</span>
-                  <div className="admiral-stage-journal-confirm-acts">
-                    <button
-                      type="button"
-                      className="admiral-stage-journal-close-confirm"
-                      data-testid="admiral-stage-close-plan-confirm"
-                      onClick={() => {
-                        setClosePlanArmed(false);
-                        setJournalOpen(false);
-                        onClosePlan();
-                      }}
-                    >
-                      {stageText(language, "closePlanConfirmBtn")}
-                    </button>
-                    <button
-                      type="button"
-                      className="admiral-stage-journal-close-plan"
-                      data-testid="admiral-stage-close-plan-cancel"
-                      onClick={() => setClosePlanArmed(false)}
-                    >
-                      {stageText(language, "closePlanCancelBtn")}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="admiral-stage-journal-close-plan"
-                  data-testid="admiral-stage-close-plan"
-                  onClick={() => {
-                    if (plan.ships.length === 0) {
-                      setJournalOpen(false);
-                      onClosePlan();
-                    } else {
-                      setClosePlanArmed(true);
-                    }
-                  }}
-                >
-                  {stageText(language, "closePlan")}
-                </button>
-              )}
-            </div>
-          ) : null}
         </aside>
       ) : null}
 

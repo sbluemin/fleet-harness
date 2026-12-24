@@ -283,7 +283,7 @@ class Admiral3DAndLocalizationTest {
     assertEquals("지난 제안이에요. 최신 제안을 확인하거나 직접 말씀해 주세요.", localizePlanError("proposal_expired", ko = true))
     assertEquals("떠날 배가 한 척도 없어요. 먼저 사령관을 편성해 주세요.", localizePlanError("plan_empty", ko = true))
     assertEquals("되돌릴 수 있는 변경이 없어요.", localizePlanError("nothing_to_undo", ko = true))
-    assertEquals("이미 끝나거나 접힌 입안이에요.", localizePlanError("unknown_plan", ko = true))
+    assertEquals("이미 개시했거나 취소한 입안이에요.", localizePlanError("unknown_plan", ko = true))
     assertEquals("편성에서 변경된 배예요. 최신 편성을 확인해 주세요.", localizePlanError("ship_set_aside", ko = true))
     assertEquals("이미 되돌렸거나 없는 일지 항목이에요.", localizePlanError("unknown_move", ko = true))
     assertEquals("입력 내용이 너무 길어요. 조금 줄여서 다시 시도해 주세요.", localizePlanError("plan_text_too_long", ko = true))

@@ -1530,7 +1530,7 @@ private fun PlanJournalSheet(
           enabled = !busy,
           colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
         ) {
-          Text(ko.word("입안 접기", "Close plan"), maxLines = 1)
+          Text(ko.word("입안 취소", "Cancel plan"), maxLines = 1)
         }
       }
     }
@@ -1744,7 +1744,7 @@ internal fun PlanCloseConfirmSheet(
         .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
       Text(
-        text = ko.word("이 입안을 접을까요? 되돌릴 수 없어요.", "Close this plan? This cannot be undone."),
+        text = ko.word("이 입안을 취소할까요? 되돌릴 수 없어요.", "Cancel this plan? This cannot be undone."),
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
       )
@@ -1772,7 +1772,7 @@ internal fun PlanCloseConfirmSheet(
           onClick = onClose,
           enabled = !busy,
         ) {
-          Text(ko.word("취소", "Cancel"), maxLines = 1)
+          Text(ko.word("계속 입안하기", "Keep planning"), maxLines = 1)
         }
         Button(
           onClick = onConfirmClose,
@@ -1783,7 +1783,7 @@ internal fun PlanCloseConfirmSheet(
             contentColor = MaterialTheme.colorScheme.onError,
           ),
         ) {
-          Text(ko.word("접기", "Close"), maxLines = 1)
+          Text(ko.word("입안 취소", "Cancel plan"), maxLines = 1)
         }
       }
     }
