@@ -7,6 +7,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 
 import { createChatSdkFactory, fallbackContextWindow, openChatRuntime, resolveChatRuntimeAccount, runtimeProvider, runtimeRevision, runtimeToolName, type CreateChatSdk, type ResolvedChatAccount, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs, type SessionInjectionManifest } from "./runtime-port.js";
+import { delegate } from "./runtime-session.js";
 import { hashInstructions, type CliSessionProvider, type CliSessionRole, type OwnedCliSessionArtifact, type PersistedCliSession, type ResumeEvaluation } from "./cli-session-store.js";
 import { capturedMedia, captureReadImage, type ReadImage } from "./read-image.js";
 import { countReplayedTurns, type ChatHistory } from "./chat-history/index.js";
@@ -97,6 +98,8 @@ export interface ChatCliSessionHook {
     readonly home: string;
     readonly cwd: string;
     readonly role: CliSessionRole;
+    readonly model: string;
+    readonly instructionsHash: string;
     readonly targetContextWindow?: number;
   }) => Promise<ResumeEvaluation>;
   readonly preflight: (session: PersistedCliSession) => Promise<boolean>;
@@ -863,7 +866,8 @@ class AgentChatSession {
     const session = this.session;
     if (!session) return false;
     this.clearIdleTimer();
-    void this.persistCliSessionSnapshot();
+    const persistFlight = this.persistCliSessionSnapshot().catch(() => undefined);
+    this.clearResumableChildState();
     const reader = this.readerDone;
     this.idleClosingSessions.add(session);
     this.retiredSessions.add(session);
@@ -873,6 +877,7 @@ class AgentChatSession {
     this.readerDone = null;
     const flight = Promise.resolve().then(async () => {
       try {
+        await persistFlight;
         await session.close().catch(() => undefined);
         if (reader) await reader.catch(() => undefined);
         if (this.fleetMcpFlight) await this.fleetMcpFlight.catch(() => undefined);
@@ -1137,6 +1142,9 @@ class AgentChatSession {
     if (readChatCommandLaneName(text) !== null) return false;
     if (this.commandLane !== null) return false;
     if (!this.turnOpen || this.settlingStoppedTurn || !this.turnReachedChild) return false;
+    // Do not steer into a resumed child before its first output confirms resume succeeded;
+    // queueing in turnFlight guarantees lossless delivery if lazy startup fallback replaces the child.
+    if (this.resumeFirstTurnFallback !== null && !this.resumedTurnObservedOutput) return false;
     const session = this.session;
     if (session === null || !session.steer) return false;
     // 도는 턴의 자식이 지금 고른 공급자·계정이 아니면 새 말을 그 자식에 건네지 않는다 — 줄에 세워 턴 경계에서 새 세션이 받거나 거절한다.
@@ -1463,6 +1471,7 @@ class AgentChatSession {
     if (this.disposed) return false;
     if (this.pendingTurns === 0 && !this.turnOpen) return false;
     this.stopEpoch += 1;
+    this.resumeFirstTurnFallback = null;
     this.seed.cancelComputerUse?.();
     // 붙들린 권한 응답을 먼저 푼다. 남겨 두면 응답을 기다리는 promise 하나가 남아 자식이 그
     // 도구 호출에서 영영 멈춘다 — 턴 종료 경로가 비우는 그 맵을 여기서도 비워야 한다.
@@ -1617,10 +1626,19 @@ class AgentChatSession {
     // 무기한 막는다. 살아 있던 백그라운드 작업도 자식과 함께 거둬진다 — 터미널 세션을 닫는 것과
     // 같은 결말이며, 원장은 아래 리더 종료 경로가 정직하게 닫는다.
     this.lifetime.abort();
+    const wasTurnOpen = this.turnOpen;
     const session = this.session;
     this.session = null;
     this.injectionManifest = null;
-    await this.persistCliSessionSnapshot().catch(() => undefined);
+    if (wasTurnOpen) {
+      this.clearResumableChildState();
+      await this.seed.cliSession?.clearCurrent().catch(() => undefined);
+    } else if (session) {
+      await this.persistCliSessionSnapshot().catch(() => undefined);
+      this.clearResumableChildState();
+    } else {
+      this.clearResumableChildState();
+    }
     if (session) await session.close().catch(() => undefined);
     if (this.childCloseFlight) await this.childCloseFlight.catch(() => undefined);
     if (this.readerDone) await this.readerDone.catch(() => undefined);
@@ -2170,7 +2188,9 @@ class AgentChatSession {
     );
     if (!context) return;
     this.lastContextTotal = context.total;
-    if (asOf === "end" && this.completedTurnsOnChild > 0) void this.persistCliSessionSnapshot();
+    if (asOf === "end" && this.session !== null && !this.turnOpen && this.completedTurnsOnChild > 0) {
+      void this.persistCliSessionSnapshot();
+    }
     const { memoryFiles, mcpTools, skills, ...summary } = context;
     this.push({
       kind: "context",
@@ -2353,6 +2373,14 @@ class AgentChatSession {
     return hashInstructions(`${prompt.mode}:${prompt.text}`);
   }
 
+  private clearResumableChildState(): void {
+    this.providerSessionId = null;
+    this.providerStoragePath = undefined;
+    this.completedTurnsOnChild = 0;
+    this.lastTurnEndedAt = null;
+    this.lastTurnBoardUpdatedAt = undefined;
+  }
+
   private async persistCliSessionSnapshot(): Promise<void> {
     const hook = this.seed.cliSession;
     if (!hook) return;
@@ -2434,6 +2462,8 @@ class AgentChatSession {
               home: resolvedAccount.home,
               cwd: this.seed.cwd,
               role: cliRole,
+              model: this.coordinates.model,
+              instructionsHash,
               targetContextWindow: modelCapacity(this.coordinates),
             }).catch(() => ({ eligible: false as const, reason: "none" as const }));
             if (evaluation.eligible) {
@@ -2498,14 +2528,43 @@ class AgentChatSession {
 
           let session: RuntimeSession;
           let resumed = false;
+          let detachResumeLifetime: (() => void) | undefined;
           try {
             if (resumeCandidate) {
               const resumeTimeoutMs = cliHook?.resumeOpenTimeoutMs ?? DEFAULT_RESUME_OPEN_TIMEOUT_MS;
-              const resumeSignal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(resumeTimeoutMs)]);
+              const resumeOpenAbort = new AbortController();
+              const onLifetimeAbort = () => resumeOpenAbort.abort(this.lifetime.signal.reason);
+              if (this.lifetime.signal.aborted) {
+                resumeOpenAbort.abort(this.lifetime.signal.reason);
+              } else {
+                this.lifetime.signal.addEventListener("abort", onLifetimeAbort, { once: true });
+              }
+              let timedOut = false;
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              const openPromise = openChatRuntime(host, buildOpenRequest(resumeCandidate, resumeOpenAbort.signal));
+              const timeoutPromise = new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                  timedOut = true;
+                  const err = new Error(`CLI session resume timed out after ${resumeTimeoutMs}ms`);
+                  resumeOpenAbort.abort(err);
+                  reject(err);
+                }, resumeTimeoutMs);
+              });
               try {
-                session = await openChatRuntime(host, buildOpenRequest(resumeCandidate, resumeSignal));
+                session = await Promise.race([openPromise, timeoutPromise]);
+                if (timer) clearTimeout(timer);
+                if (timedOut || resumeOpenAbort.signal.aborted) {
+                  void session.close().catch(() => undefined);
+                  throw new Error(`CLI session resume timed out after ${resumeTimeoutMs}ms`);
+                }
                 resumed = true;
+                detachResumeLifetime = () => {
+                  this.lifetime.signal.removeEventListener("abort", onLifetimeAbort);
+                };
               } catch (resumeError) {
+                if (timer) clearTimeout(timer);
+                if (timedOut) void openPromise.then((late) => late.close().catch(() => undefined), () => undefined);
+                this.lifetime.signal.removeEventListener("abort", onLifetimeAbort);
                 const unrecoverable = this.disposed
                   || this.lifetime.signal.aborted
                   || (resumeError instanceof Error && resumeError.message === "chat_cli_unavailable")
@@ -2522,6 +2581,16 @@ class AgentChatSession {
             // 트리는 그대로 둔다 — 이 세션의 것이고, 다음 시도가 같은 자리를 다시 쓴다.
             this.claudeSession = null;
             throw error;
+          }
+          if (detachResumeLifetime) {
+            const inner = session;
+            const detach = detachResumeLifetime;
+            session = delegate(inner, {
+              async close() {
+                detach();
+                await inner.close();
+              },
+            });
           }
           if (this.disposed) {
             await session.close().catch(() => undefined);
@@ -3368,6 +3437,7 @@ class AgentChatSession {
     this.retiredSessions.add(session);
     if (this.session === session) {
       this.clearIdleTimer();
+      this.clearResumableChildState();
       this.session = null;
       this.injectionManifest = null;
       this.resetArtifacts();
@@ -3408,7 +3478,10 @@ class AgentChatSession {
     // 곧바로 되돌아가고, 그러면 `awaitingTurn`이 영영 풀리지 않아 `turnFlight`가 멈춘 채 이
     // 세션의 다음 메시지가 전부 대기열에 갇힌다.
     if (options.keepTurn) return;
-    if (this.turnOpen) void this.seed.cliSession?.clearCurrent().catch(() => undefined);
+    if (this.turnOpen || this.settlingStoppedTurn || (this.openedChildMode === "resumed" && this.completedTurnsOnChild === 0)) {
+      this.clearResumableChildState();
+      void this.seed.cliSession?.clearCurrent().catch(() => undefined);
+    }
     this.settlingStoppedTurn = false;
     this.endCommandLane({ ok: false });
     this.closeTurn({ ok: false });
@@ -3547,10 +3620,16 @@ class AgentChatSession {
         : (await settled, "settled" as const);
       if (this.resumeFirstTurnFallback?.session === sendTo) this.resumeFirstTurnFallback = null;
 
-      if (outcome === "retry-fresh" && !stopped() && !this.disposed) {
+      if (outcome === "retry-fresh" || this.fallbackRetiringSessions.has(sendTo)) {
+        await this.seed.cliSession?.clearCurrent().catch(() => undefined);
+        if (stopped() || this.disposed || outcome !== "retry-fresh") {
+          // Stop or dispose overlapped with lazy fallback: still retire the dead child
+          // (and clear settlingStoppedTurn) so the next message opens a fresh child cleanly.
+          this.retireSession(sendTo);
+          return;
+        }
         // Resumed child rejected the session before executing any model call or tool.
         // Fall back losslessly to a fresh child and deliver the same user prompt once.
-        await this.seed.cliSession?.clearCurrent().catch(() => undefined);
         this.retireSession(sendTo, { keepTurn: true });
         this.turnReachedChild = false;
         const freshTarget = await this.ensureSession({ skipResume: true });

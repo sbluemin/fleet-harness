@@ -356,7 +356,11 @@ describe("Console account homes", () => {
       await expect.poll(() => homes.claude.status(claude.loginId)?.state).toBe("signed_in");
       const subscription = await homes.resolve("claude");
       await authService.setApiKey(ANTHROPIC_AUTH_PROVIDER_ID, "key-only");
-      expect(await homes.resolve("anthropic")).toEqual({ home: path.join(dataDir, "agent-runtime", "claude", "api-key"), apiKey: "key-only" });
+      expect(await homes.resolve("anthropic")).toEqual({
+        home: path.join(dataDir, "agent-runtime", "claude", "api-key"),
+        apiKey: "key-only",
+        accountKey: expect.stringMatching(/^anthropic:[0-9a-f]{16}$/),
+      });
       expect(subscription.home).toMatch(/claude[/\\]accounts[/\\][0-9a-f]{12}$/);
       homes.dispose();
       starts.clear();

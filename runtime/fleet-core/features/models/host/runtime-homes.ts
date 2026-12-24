@@ -379,12 +379,9 @@ export function createRuntimeHomes(deps: HomeDeps) {
       if (provider === "antigravity") {
         const home = await warm(provider, agyHome());
         const peek = antigravity.peek();
-        const state = peek?.status === "signed_in" && peek.email
-          ? peek
-          : await antigravity.auth().catch(() => peek);
-        const email = state?.status === "signed_in" && state.email ? state.email.trim().toLowerCase() : null;
+        const email = peek?.status === "signed_in" && peek.email ? peek.email.trim().toLowerCase() : null;
         // Never use a wildcard fallback key: resume requires both stored and current sessions
-        // to belong to the same verified account. Empty key disables resume and opens fresh.
+        // to belong to the same verified account. Empty key disables resume until verified.
         const accountKey = email ? `antigravity:${createHash("sha256").update(email).digest("hex").slice(0, 16)}` : "";
         return { home, accountKey };
       }
@@ -399,7 +396,7 @@ export function createRuntimeHomes(deps: HomeDeps) {
       });
       if (!confirmed) throw new RuntimeError("authentication-required");
       if (selected(await list(provider))?.connectionKey !== row.connectionKey) throw new RuntimeError("authentication-required");
-      return { home, accountId: row.id, accountKey: `${provider}:${row.id}:${row.connectionKey}` };
+      return { home, accountId: row.id, accountKey: `${provider}:${row.id}` };
     },
     collectors: {
       listCodexAccounts: () => list("codex"), listClaudeAccounts: () => list("claude"),

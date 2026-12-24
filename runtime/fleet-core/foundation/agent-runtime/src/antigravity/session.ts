@@ -138,7 +138,7 @@ export class AgySession implements RuntimeSession {
           mcpServers: (request.mcp ?? []).map(wireMcp),
           ...(Object.keys(antigravity).length ? { _meta: { antigravity } } : {}),
         });
-    const coordinate = text(opened.sessionId);
+    const coordinate = text(opened.sessionId) ?? (resuming ? request.resumeSessionId : undefined);
     if (!coordinate) throw disconnected();
     this.coordinate = coordinate;
     this.readConfig(opened.configOptions);

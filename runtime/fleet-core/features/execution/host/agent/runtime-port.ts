@@ -1,5 +1,5 @@
 import { withEstimatedContextSession } from "./context-estimate.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -87,6 +87,7 @@ export interface RuntimeHosts {
   readonly homes?: {
     resolve(provider: ReturnType<typeof runtimeProvider>): Promise<ResolvedRuntimeHome>;
     revision: RuntimeHomes["revision"];
+    readonly antigravity?: { readonly auth: () => Promise<{ readonly status: string; readonly email?: string }> };
   };
   readonly modelSpeed?: (model: string) => ModelSpeedChoice | undefined;
   readonly recordAnthropicCost?: (costUsd: number) => void;
@@ -186,10 +187,21 @@ export async function resolveChatRuntimeAccount(
 ): Promise<ResolvedChatAccount> {
   const provider = runtimeProvider(model);
   const runtime = runtimeOfModel(model);
-  const resolved = await homesFor(runtimes).resolve(provider);
-  const accountKey = resolved.accountKey !== undefined
+  const homes = homesFor(runtimes);
+  const resolved = await homes.resolve(provider);
+  let accountKey = resolved.accountKey !== undefined
     ? resolved.accountKey
     : (resolved.accountId ? `${provider}:${resolved.accountId}` : "");
+  // After a cold Console restart, RuntimeHomes.resolve("antigravity") reads only peek() to avoid
+  // spawning an auth probe for non-resuming callers. Objective sessions that need a verified
+  // account key probe antigravity.auth() once here (which populates peek() for subsequent turns).
+  if (provider === "antigravity" && !accountKey && homes.antigravity) {
+    const auth = await homes.antigravity.auth().catch(() => undefined);
+    const email = auth?.status === "signed_in" && auth.email ? auth.email.trim().toLowerCase() : null;
+    if (email) {
+      accountKey = `antigravity:${createHash("sha256").update(email).digest("hex").slice(0, 16)}`;
+    }
+  }
   return {
     runtime,
     provider,

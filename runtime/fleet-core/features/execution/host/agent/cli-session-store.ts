@@ -84,6 +84,8 @@ export interface ResumeCandidateRequest {
   readonly home: string;
   readonly cwd: string;
   readonly role: CliSessionRole;
+  readonly model: string;
+  readonly instructionsHash: string;
   readonly targetContextWindow?: number;
   readonly now: number;
 }
@@ -159,7 +161,10 @@ export function evaluateResumeCandidate(
   const idleMs = Math.max(0, request.now - current.lastActiveAt);
   if (idleMs > policy.coldMaxIdleMs) return { eligible: false, reason: "stale" };
 
-  if (idleMs <= policy.warmIdleMs) {
+  // Prompt cache only hits when both the model and system instructions match the saved session;
+  // if either changed, apply the cold cap even within the warm idle window.
+  const cachePrefixMatches = current.model === request.model && current.instructionsHash === request.instructionsHash;
+  if (idleMs <= policy.warmIdleMs && cachePrefixMatches) {
     const cap = targetWindow !== undefined
       ? Math.min(policy.warmMaxContextTokens, Math.floor(targetWindow * policy.warmMaxWindowRatio))
       : policy.warmMaxContextTokens;
@@ -239,7 +244,9 @@ export interface CliSessionStoreOptions {
   readonly consoleDataDir: string;
   readonly policy?: CliResumePolicy;
   readonly now?: () => number;
-  /** Optional best-effort Codex thread/delete hook invoked on permanent objective purge. */
+  /** Optional cap on retained historical owned artifacts per objective (default 64); evicted non-current artifacts are deleted from disk before dropping their references. */
+  readonly maxOwnedArtifacts?: number;
+  /** Optional best-effort Codex thread/delete hook invoked on permanent objective purge or artifact eviction. */
   readonly deleteCodexThread?: (args: { readonly codexHome: string; readonly threadId: string }) => Promise<boolean>;
 }
 
@@ -264,6 +271,9 @@ export interface CliSessionStore {
 export function createCliSessionStore(options: CliSessionStoreOptions): CliSessionStore {
   const policy = options.policy ?? DEFAULT_CLI_RESUME_POLICY;
   const now = options.now ?? Date.now;
+  const maxOwned = typeof options.maxOwnedArtifacts === "number" && Number.isFinite(options.maxOwnedArtifacts) && options.maxOwnedArtifacts >= 1
+    ? Math.floor(options.maxOwnedArtifacts)
+    : MAX_OWNED_ARTIFACTS;
   const runtimeRoot = (): string => {
     try {
       return path.join(realpathSync.native(options.consoleDataDir), "agent-runtime");
@@ -411,6 +421,30 @@ export function createCliSessionStore(options: CliSessionStoreOptions): CliSessi
     }
   }
 
+  async function pruneOwned(
+    deduped: readonly OwnedCliSessionArtifact[],
+    current: PersistedCliSession | null,
+  ): Promise<readonly OwnedCliSessionArtifact[]> {
+    if (deduped.length <= maxOwned) return deduped;
+    const retained: OwnedCliSessionArtifact[] = [];
+    const evicted: OwnedCliSessionArtifact[] = [];
+    let excess = deduped.length - maxOwned;
+    for (const entry of deduped) {
+      const isCurrent = current !== null
+        && entry.runtime === current.runtime
+        && entry.home === current.home
+        && entry.sessionId === current.sessionId;
+      if (excess > 0 && !isCurrent) {
+        evicted.push(entry);
+        excess -= 1;
+      } else {
+        retained.push(entry);
+      }
+    }
+    await Promise.all(evicted.map((artifact) => removeArtifact(artifact).catch(() => undefined)));
+    return retained;
+  }
+
   return {
     read: (objectiveId) => ordered(objectiveId, () => readRaw(objectiveId)),
 
@@ -437,8 +471,8 @@ export function createCliSessionStore(options: CliSessionStoreOptions): CliSessi
           (entry) => !(entry.runtime === artifact.runtime && entry.home === artifact.home && entry.sessionId === artifact.sessionId),
         );
         deduped.push(artifact);
-        const owned = deduped.length > MAX_OWNED_ARTIFACTS ? deduped.slice(-MAX_OWNED_ARTIFACTS) : deduped;
         const nextCurrent = isVerifiedAccountKey(session.accountKey) ? session : null;
+        const owned = await pruneOwned(deduped, nextCurrent);
         await writeRaw(objectiveId, { version: 1, current: nextCurrent, owned });
       });
     },
@@ -452,8 +486,9 @@ export function createCliSessionStore(options: CliSessionStoreOptions): CliSessi
           (entry) => !(entry.runtime === artifact.runtime && entry.home === artifact.home && entry.sessionId === artifact.sessionId),
         );
         deduped.push(artifact);
-        const owned = deduped.length > MAX_OWNED_ARTIFACTS ? deduped.slice(-MAX_OWNED_ARTIFACTS) : deduped;
-        await writeRaw(objectiveId, { version: 1, current: existing?.current ?? null, owned });
+        const nextCurrent = existing?.current ?? null;
+        const owned = await pruneOwned(deduped, nextCurrent);
+        await writeRaw(objectiveId, { version: 1, current: nextCurrent, owned });
       });
     },
 
@@ -548,6 +583,6 @@ function sanitizeState(raw: unknown): ObjectiveCliSessionState | null {
   const r = raw as Record<string, unknown>;
   if (r.version !== 1) return null;
   const current = r.current === null ? null : sanitizePersisted(r.current);
-  const owned = Array.isArray(r.owned) ? r.owned.map(sanitizeOwned).filter((x): x is OwnedCliSessionArtifact => x !== null).slice(-MAX_OWNED_ARTIFACTS) : [];
+  const owned = Array.isArray(r.owned) ? r.owned.map(sanitizeOwned).filter((x): x is OwnedCliSessionArtifact => x !== null) : [];
   return { version: 1, current, owned };
 }

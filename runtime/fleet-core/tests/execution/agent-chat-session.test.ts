@@ -2189,8 +2189,23 @@ describe("AgentChatRegistry — idle child eviction", () => {
       expect(sameAccountKey("antigravity:abc123", "antigravity:def456")).toBe(false);
 
       const saved = (await store.read(objectiveId))!.current!;
-      const req = { runtime: "claude" as const, provider: "claude" as const, accountKey: "claude:acct-a:k1", home: homeA, cwd, role: "commander" as const, targetContextWindow: 1_000_000 };
+      const req = {
+        runtime: "claude" as const,
+        provider: "claude" as const,
+        accountKey: "claude:acct-a:k1",
+        home: homeA,
+        cwd,
+        role: "commander" as const,
+        model: saved.model,
+        instructionsHash: saved.instructionsHash,
+        targetContextWindow: 1_000_000,
+      };
       expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 160_000, lastActiveAt: now - 120_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "warm" });
+      // Within 5 min, a changed model or instructionsHash invalidates the prompt cache -> cold cap (120k) applies.
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 160_000, lastActiveAt: now - 120_000 }, { ...req, model: "sonnet[1m]", now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 88_000, lastActiveAt: now - 120_000 }, { ...req, model: "sonnet[1m]", now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "cold" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 160_000, lastActiveAt: now - 120_000 }, { ...req, instructionsHash: "different-hash", now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 88_000, lastActiveAt: now - 120_000 }, { ...req, instructionsHash: "different-hash", now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "cold" });
       expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 88_000, lastActiveAt: now - 15 * 60_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "cold" });
       expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 130_000, lastActiveAt: now - 15 * 60_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });
       expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 20_000, lastActiveAt: now - 3 * 60 * 60_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "stale" });
@@ -2321,6 +2336,82 @@ describe("AgentChatRegistry — idle child eviction", () => {
       expect(opened[2]?.resume).toBeUndefined();
       expect((await store.read(objectiveId))?.current?.sessionId).toBe(sid3);
 
+      // Now turn 4 on the SAME child (sid3) crashes mid-turn, followed by dispose():
+      // dispose() must NOT re-persist the invalidated sid3 back into current.
+      await registry.dispose(objectiveId);
+      let sameChildTurn = 0;
+      const crashOnSecondTurnFactory = (async ({ models, home }: { readonly models: readonly string[]; readonly home: { readonly configDir: string } }) => ({
+        configDir: home.configDir,
+        models,
+        startTurn: async () => { throw new Error("unused"); },
+        openSession: async () => {
+          writeTranscript(home.configDir, sid3);
+          const queue: Record<string, unknown>[] = [];
+          let wake: (() => void) | null = null;
+          let closed = false;
+          const push = (...msgs: Record<string, unknown>[]) => { queue.push(...msgs); wake?.(); wake = null; };
+          return {
+            send: () => {
+              sameChildTurn += 1;
+              if (sameChildTurn === 1) {
+                push(
+                  { type: "system", subtype: "init", session_id: sid3 },
+                  { type: "assistant", message: { content: [{ type: "text", text: "ok1" }] } },
+                  { type: "result", subtype: "success", is_error: false, duration_ms: 3, result: "ok1" },
+                );
+                return;
+              }
+              push({ type: "assistant", message: { content: [{ type: "text", text: "partial before disconnect" }] } });
+              closed = true;
+              wake?.();
+            },
+            interrupt: async () => {},
+            stopTask: async () => {},
+            backgroundTasks: async () => false,
+            getContextUsage: async () => null,
+            supportedCommands: async () => [],
+            supportedAgents: async () => [],
+            reloadSkills: async () => [],
+            setModel: async () => {},
+            applySessionSettings: async () => {},
+            close: () => { closed = true; wake?.(); wake = null; },
+            async *[Symbol.asyncIterator]() {
+              while (!closed || queue.length > 0) {
+                if (queue.length > 0) { yield queue.shift()!; continue; }
+                await new Promise<void>((resolve) => { wake = resolve; });
+              }
+            },
+          };
+        },
+        dispose: async () => {},
+      }));
+      const reg2 = new AgentChatRegistry(crashOnSecondTurnFactory as never, { idleTtlMs: null });
+      try {
+        const chat2 = await reg2.ensure(objectiveId, () => ({
+          ...seedFor(),
+          cwd,
+          runtimes: { homes: { resolve: async () => ({ home: homeA, accountId: "acct-a", accountKey: "claude:acct-a:k1" }), revision: () => 0 } },
+          cliSession: {
+            role: () => "commander",
+            evaluate: (req) => store.evaluate(objectiveId, req),
+            preflight: (s) => store.preflight(s),
+            record: (s) => store.record(objectiveId, s),
+            trackOwned: (a) => store.trackOwned(objectiveId, a),
+            clearCurrent: () => store.clearCurrent(objectiveId),
+          },
+        }));
+        chat2.send("t1 ok");
+        await drainTurn(reg2, objectiveId);
+        expect((await store.read(objectiveId))?.current?.sessionId).toBe(sid3);
+        chat2.send("t2 disconnects mid-turn");
+        await drainTurn(reg2, objectiveId);
+        expect((await store.read(objectiveId))?.current).toBeNull();
+        await reg2.dispose(objectiveId);
+        expect((await store.read(objectiveId))?.current).toBeNull();
+      } finally {
+        await reg2.disposeAll();
+      }
+
       // Permanent purge deletes all three (including crashed sid2!)
       await store.purgeObjective(objectiveId);
       expect(existsSync(path.join(homeA, "projects", claudeProjectKey(cwd), `${sid1}.jsonl`))).toBe(false);
@@ -2351,6 +2442,8 @@ describe("AgentChatRegistry — idle child eviction", () => {
     });
 
     const received: { resume: unknown; prompt: string }[] = [];
+    const steered: string[] = [];
+    let releaseLazyFailure: (() => void) | null = null;
     const factory = (async ({ models }: { readonly models: readonly string[] }) => ({
       configDir: home,
       models,
@@ -2364,22 +2457,25 @@ describe("AgentChatRegistry — idle child eviction", () => {
           send: (text: string) => {
             received.push({ resume: request.resume, prompt: text });
             if (request.resume === sid) {
-              // Simulate Claude CLI rejecting --resume at startup before any model call
-              push({
-                type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0,
-                startup_failure_reason: "resume_target_not_found",
-                errors: [`No conversation found with session ID: ${sid}`],
-              });
-              closed = true;
-              wake?.();
+              // Hold the lazy startup rejection briefly so a follow-up message arrives before output.
+              releaseLazyFailure = () => {
+                push({
+                  type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0,
+                  startup_failure_reason: "resume_target_not_found",
+                  errors: [`No conversation found with session ID: ${sid}`],
+                });
+                closed = true;
+                wake?.();
+              };
               return;
             }
             push(
               { type: "system", subtype: "init", session_id: freshSid },
-              { type: "assistant", message: { content: [{ type: "text", text: "recovered fresh" }] } },
-              { type: "result", subtype: "success", is_error: false, duration_ms: 4, result: "recovered fresh" },
+              { type: "assistant", message: { content: [{ type: "text", text: `recovered:${text}` }] } },
+              { type: "result", subtype: "success", is_error: false, duration_ms: 4, result: `recovered:${text}` },
             );
           },
+          sendCommand: (text: string) => { steered.push(text); },
           interrupt: async () => {},
           stopTask: async () => {},
           backgroundTasks: async () => false,
@@ -2419,20 +2515,128 @@ describe("AgentChatRegistry — idle child eviction", () => {
       const events: AgentChatJournalEvent[] = [];
       chat.subscribe((entry) => events.push(entry));
 
+      const followUpOutcomes: string[] = [];
       chat.send("human important message");
+      await vi.waitFor(() => expect(releaseLazyFailure).not.toBeNull());
+      // Send a second message before the resumed child emits any output: must NOT be dropped via steer/unknown.
+      chat.send("follow-up during startup", {}, (outcome) => followUpOutcomes.push(outcome));
+      releaseLazyFailure!();
       await drainTurn(registry, objectiveId);
 
-      // Resumed attempt failed at startup -> fell back to fresh session with [FRESH-FALLBACK]
-      expect(received).toHaveLength(2);
+      // Resumed attempt failed at startup -> fell back to fresh session with [FRESH-FALLBACK],
+      // and follow-up message was queued cleanly and delivered on the fresh session without loss.
+      expect(steered).toEqual([]);
+      expect(received).toHaveLength(3);
       expect(received[0]?.resume).toBe(sid);
       expect(received[1]?.resume).toBeUndefined();
       expect(received[1]?.prompt).toContain("[FRESH-FALLBACK]");
       expect(received[1]?.prompt).toContain("human important message");
-      // Display journal recorded exactly ONE user dispatch bubble and NO chat_session_lost error
-      expect(events.filter((e) => e.event.kind === "dispatch")).toHaveLength(1);
+      expect(received[2]?.resume).toBeUndefined();
+      expect(received[2]?.prompt).toBe("follow-up during startup");
+      expect(followUpOutcomes).toEqual(["succeeded"]);
+      // Display journal recorded each user message once and NO chat_session_lost error
+      expect(events.filter((e) => e.event.kind === "dispatch")).toHaveLength(2);
       expect(events.some((e) => e.event.kind === "error" && e.event.code === "chat_session_lost")).toBe(false);
-      expect(events.some((e) => e.event.kind === "text" && e.event.text === "recovered fresh")).toBe(true);
       expect((await store.read(objectiveId))?.current?.sessionId).toBe(freshSid);
+
+      // Stop overlapping with lazy resume fallback must retire the dead child so the next message opens fresh.
+      await registry.dispose(objectiveId);
+      const stopSid = "45454545-4545-4545-8545-454545454545";
+      const afterStopSid = "56565656-5656-4565-8565-565656565656";
+      writeFileSync(path.join(projDir, `${stopSid}.jsonl`), `${JSON.stringify({ type: "user", text: "prior" })}\n`);
+      await store.record(objectiveId, {
+        runtime: "claude", provider: "claude", accountKey: "claude:acct-a:k1", home, cwd, role: "commander",
+        sessionId: stopSid, model: "opus[1m]", effort: null, instructionsHash: "preset", lastActiveAt: now - 10_000, turns: 1,
+      });
+      let triggerStopRace: (() => void) | null = null;
+      const stopReceived: { resume: unknown; prompt: string }[] = [];
+      const stopFactory = (async ({ models }: { readonly models: readonly string[] }) => ({
+        configDir: home,
+        models,
+        startTurn: async () => { throw new Error("unused"); },
+        openSession: async (request: Record<string, unknown>) => {
+          const queue: Record<string, unknown>[] = [];
+          let wake: (() => void) | null = null;
+          let closed = false;
+          const push = (...msgs: Record<string, unknown>[]) => { queue.push(...msgs); wake?.(); wake = null; };
+          return {
+            send: (text: string) => {
+              stopReceived.push({ resume: request.resume, prompt: text });
+              if (request.resume === stopSid) {
+                triggerStopRace = () => {
+                  push({
+                    type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0,
+                    startup_failure_reason: "resume_target_not_found",
+                  });
+                  closed = true;
+                  wake?.();
+                };
+                return;
+              }
+              push(
+                { type: "system", subtype: "init", session_id: afterStopSid },
+                { type: "assistant", message: { content: [{ type: "text", text: "fresh after stop" }] } },
+                { type: "result", subtype: "success", is_error: false, duration_ms: 4, result: "fresh after stop" },
+              );
+            },
+            interrupt: async () => {},
+            stopTask: async () => {},
+            backgroundTasks: async () => false,
+            getContextUsage: async () => null,
+            supportedCommands: async () => [],
+            supportedAgents: async () => [],
+            reloadSkills: async () => [],
+            setModel: async () => {},
+            applySessionSettings: async () => {},
+            close: () => { closed = true; wake?.(); wake = null; },
+            async *[Symbol.asyncIterator]() {
+              while (!closed || queue.length > 0) {
+                if (queue.length > 0) { yield queue.shift()!; continue; }
+                await new Promise<void>((resolve) => { wake = resolve; });
+              }
+            },
+          };
+        },
+        dispose: async () => {},
+      }));
+      const stopRegistry = new AgentChatRegistry(stopFactory as never, { idleTtlMs: null });
+      try {
+        let stopOnFallback = true;
+        const stopChat = await stopRegistry.ensure(objectiveId, () => ({
+          ...seedFor(),
+          cwd,
+          runtimes: { homes: { resolve: async () => ({ home, accountId: "acct-a", accountKey: "claude:acct-a:k1" }), revision: () => 0 } },
+          cliSession: {
+            role: () => "commander",
+            evaluate: (req) => store.evaluate(objectiveId, req),
+            preflight: (s) => store.preflight(s),
+            record: (s) => store.record(objectiveId, s),
+            clearCurrent: async () => {
+              await store.clearCurrent(objectiveId);
+              // Simulate stopTurn() arriving right after lazy fallback triggered (after reader skipped retireSession).
+              if (stopOnFallback) {
+                stopOnFallback = false;
+                stopChat.stopTurn();
+              }
+            },
+          },
+        }));
+        stopChat.send("first turn stopped during fallback");
+        await vi.waitFor(() => expect(triggerStopRace).not.toBeNull());
+        triggerStopRace!();
+        await drainTurn(stopRegistry, objectiveId);
+        expect(stopChat.hasChild).toBe(false);
+        // Next message must open a fresh child and deliver cleanly (never stuck on dead child / settlingStoppedTurn).
+        stopChat.send("next message after stop");
+        await drainTurn(stopRegistry, objectiveId);
+        expect(stopReceived).toEqual([
+          { resume: stopSid, prompt: "first turn stopped during fallback" },
+          { resume: undefined, prompt: "next message after stop" },
+        ]);
+        expect((await store.read(objectiveId))?.current?.sessionId).toBe(afterStopSid);
+      } finally {
+        await stopRegistry.disposeAll();
+      }
     } finally {
       await registry.disposeAll();
     }
@@ -2504,6 +2708,284 @@ describe("AgentChatRegistry — idle child eviction", () => {
     expect(existsSync(path.join(codexHome, "auth.json"))).toBe(true);
     expect(existsSync(path.join(agyHome, "antigravity-cli", "installation_id"))).toBe(true);
     expect(existsSync(userTerminalFile)).toBe(true);
+
+    // Evicting older owned artifacts beyond maxOwnedArtifacts deletes them on disk so purge never orphans files.
+    const capStore = createCliSessionStore({ consoleDataDir: dataDir, maxOwnedArtifacts: 2 });
+    const s1 = "10101010-1010-4010-8010-101010101010";
+    const s2 = "20202020-2020-4020-8020-202020202020";
+    const s3 = "30303030-3030-4030-8030-303030303030";
+    for (const sid of [s1, s2, s3]) writeFileSync(path.join(claudeProj, `${sid}.jsonl`), "{}\n");
+    await capStore.record("obj-cap", { ...base, runtime: "claude", provider: "claude", accountKey: "c:1", home: claudeHome, sessionId: s1 });
+    await capStore.record("obj-cap", { ...base, runtime: "claude", provider: "claude", accountKey: "c:1", home: claudeHome, sessionId: s2 });
+    await capStore.record("obj-cap", { ...base, runtime: "claude", provider: "claude", accountKey: "c:1", home: claudeHome, sessionId: s3 });
+    expect(existsSync(path.join(claudeProj, `${s1}.jsonl`))).toBe(false);
+    expect(existsSync(path.join(claudeProj, `${s2}.jsonl`))).toBe(true);
+    expect(existsSync(path.join(claudeProj, `${s3}.jsonl`))).toBe(true);
+    await capStore.purgeObjective("obj-cap");
+    expect(existsSync(path.join(claudeProj, `${s2}.jsonl`))).toBe(false);
+    expect(existsSync(path.join(claudeProj, `${s3}.jsonl`))).toBe(false);
+  });
+
+  it("keeps plugin MCP relay leases alive past resumeOpenTimeoutMs after successful resume across Claude, Codex, and Antigravity", async () => {
+    const dataDir = tempDir("chat-resume-lease-");
+    const cwd = path.join(dataDir, "work");
+    const pluginDir = path.join(dataDir, "plugins", "linear");
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(path.join(pluginDir, ".claude-plugin"), { recursive: true });
+    writeFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "linear" }));
+    writeFileSync(path.join(pluginDir, ".mcp.json"), JSON.stringify({ mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp" } } }));
+
+    const claudeHome = path.join(dataDir, "agent-runtime", "claude", "accounts", "acct-1");
+    const codexHome = path.join(dataDir, "agent-runtime", "codex", "accounts", "acct-1");
+    const agyHome = path.join(dataDir, "agent-runtime", "antigravity", ".gemini");
+    const claudeSid = "12121212-1212-4121-8121-121212121212";
+    const codexSid = "23232323-2323-4232-8232-232323232323";
+    const agySid = "34343434-3434-4343-8343-343434343434";
+
+    const claudeProj = path.join(claudeHome, "projects", claudeProjectKey(cwd));
+    mkdirSync(claudeProj, { recursive: true });
+    writeFileSync(path.join(claudeProj, `${claudeSid}.jsonl`), `${JSON.stringify({ type: "user", text: "hi" })}\n`);
+    const codexRollout = path.join(codexHome, "sessions", "2026", "12", "24", `rollout-${codexSid}.jsonl`);
+    mkdirSync(path.dirname(codexRollout), { recursive: true });
+    writeFileSync(codexRollout, `${JSON.stringify({ type: "session_meta" })}\n`);
+    mkdirSync(path.join(agyHome, "antigravity-cli", "brain", agySid), { recursive: true });
+
+    const now = Date.now();
+    const store = createCliSessionStore({ consoleDataDir: dataDir, now: () => now });
+    const RESUME_TIMEOUT_MS = 250;
+
+    const makeRelayTracker = () => {
+      const state = { opened: 0, aborted: false, released: false };
+      const relay = {
+        open: async (req: { readonly signal?: AbortSignal }) => {
+          state.opened += 1;
+          req.signal?.addEventListener("abort", () => {
+            state.aborted = true;
+            state.released = true;
+          }, { once: true });
+          return {
+            endpoints: [{
+              plugin: "linear",
+              server: "linear",
+              canonicalName: "plugin:linear:linear",
+              url: "http://127.0.0.1:45123/mcp/linear",
+              headers: { Authorization: "Bearer test-ephemeral-token" },
+            }],
+            handledCanonicalNames: ["plugin:linear:linear"],
+            release: () => { state.released = true; },
+          };
+        },
+      };
+      return { state, relay };
+    };
+
+    const seedWithPlugin = (base: AgentChatSessionSeed): AgentChatSessionSeed => ({
+      ...base,
+      resolveClaudeSession: async () => {
+        const inner = await base.resolveClaudeSession!();
+        return {
+          ...inner,
+          sdk: {
+            ...inner.sdk,
+            request: {
+              ...inner.sdk.request,
+              plugins: [{ path: pluginDir, skipMcp: true }],
+            },
+          },
+        };
+      },
+    });
+
+    // 1. Claude runtime
+    await store.record("obj-lease-claude", {
+      runtime: "claude", provider: "claude", accountKey: "claude:a:k1", home: claudeHome, cwd, role: "commander",
+      sessionId: claudeSid, model: "opus[1m]", effort: null, instructionsHash: "preset", lastActiveAt: now - 5_000, turns: 1,
+    });
+    const claudeRelay = makeRelayTracker();
+    const claudeFactory = (async ({ models }: { readonly models: readonly string[] }) => ({
+      configDir: claudeHome,
+      models,
+      startTurn: async () => { throw new Error("unused"); },
+      openSession: async (request: Record<string, unknown>) => {
+        expect(request.resume).toBe(claudeSid);
+        const queue: Record<string, unknown>[] = [];
+        let wake: (() => void) | null = null;
+        let closed = false;
+        const push = (...msgs: Record<string, unknown>[]) => { queue.push(...msgs); wake?.(); wake = null; };
+        return {
+          send: (text: string) => {
+            push(
+              { type: "system", subtype: "init", session_id: claudeSid },
+              { type: "assistant", message: { content: [{ type: "text", text: `claude:${text}` }] } },
+              { type: "result", subtype: "success", is_error: false, duration_ms: 2, result: `claude:${text}` },
+            );
+          },
+          interrupt: async () => {},
+          stopTask: async () => {},
+          backgroundTasks: async () => false,
+          getContextUsage: async () => null,
+          supportedCommands: async () => [],
+          supportedAgents: async () => [],
+          reloadSkills: async () => [],
+          setModel: async () => {},
+          applySessionSettings: async () => {},
+          close: () => { closed = true; wake?.(); wake = null; },
+          async *[Symbol.asyncIterator]() {
+            while (!closed || queue.length > 0) {
+              if (queue.length > 0) { yield queue.shift()!; continue; }
+              await new Promise<void>((resolve) => { wake = resolve; });
+            }
+          },
+        };
+      },
+      dispose: async () => {},
+    }));
+    const claudeReg = new AgentChatRegistry(claudeFactory as never, { idleTtlMs: null });
+    try {
+      const chat = await claudeReg.ensure("obj-lease-claude", () => seedWithPlugin({
+        ...seedFor(),
+        cwd,
+        runtimes: {
+          homes: { resolve: async () => ({ home: claudeHome, accountId: "a", accountKey: "claude:a:k1" }), revision: () => 0 },
+          mcpRelay: () => claudeRelay.relay,
+        },
+        cliSession: {
+          role: () => "commander",
+          resumeOpenTimeoutMs: RESUME_TIMEOUT_MS,
+          evaluate: (req) => store.evaluate("obj-lease-claude", req),
+          preflight: (s) => store.preflight(s),
+          record: (s) => store.record("obj-lease-claude", s),
+          clearCurrent: () => store.clearCurrent("obj-lease-claude"),
+        },
+      }));
+      chat.send("ping 1");
+      await drainTurn(claudeReg, "obj-lease-claude");
+      await new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS + 120));
+      expect(claudeRelay.state).toEqual({ opened: 1, aborted: false, released: false });
+      chat.send("ping 2");
+      await drainTurn(claudeReg, "obj-lease-claude");
+      expect(claudeRelay.state.released).toBe(false);
+    } finally {
+      await claudeReg.disposeAll();
+    }
+    expect(claudeRelay.state.released).toBe(true);
+
+    // 2. Codex runtime
+    await store.record("obj-lease-codex", {
+      runtime: "codex", provider: "codex", accountKey: "codex:a:k1", home: codexHome, cwd, role: "commander",
+      sessionId: codexSid, storagePath: codexRollout, model: "codex--gpt-6.2-sol", effort: null, instructionsHash: "preset", lastActiveAt: now - 5_000, turns: 1,
+    });
+    const codexRelay = makeRelayTracker();
+    const codexScript = `
+      const input = require('node:readline').createInterface({ input: process.stdin });
+      const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
+      let turnSeq = 0;
+      input.on('line', (line) => {
+        const { id, method, params } = JSON.parse(line);
+        if (id === undefined) return;
+        if (method === 'initialize') send({ id, result: { codexHome: process.env.CODEX_HOME } });
+        else if (method === 'model/list') send({ id, result: { data: [{ id: 'gpt-6.2-sol', model: 'gpt-6.2-sol', defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }] }] } });
+        else if (method === 'thread/resume') {
+          send({ id, result: { thread: { id: params.threadId, path: ${JSON.stringify(codexRollout)}, ephemeral: false }, model: params.model, reasoningEffort: params.config.model_reasoning_effort, serviceTier: params.serviceTier, approvalPolicy: params.approvalPolicy, approvalsReviewer: 'user', sandbox: { type: params.sandbox.replace(/-([a-z])/g, (_, c) => c.toUpperCase()) } } });
+        } else if (method === 'turn/start') {
+          const turnId = 'turn-' + (++turnSeq);
+          send({ id, result: { turn: { id: turnId, status: 'inProgress', items: [], error: null } } });
+          send({ method: 'item/completed', params: { threadId: params.threadId, turnId, item: { type: 'agentMessage', id: 'msg-' + turnSeq, text: 'codex-ok' } } });
+          send({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: turnId, status: 'completed', items: [], error: null } } });
+        } else send({ id, result: {} });
+      });
+    `;
+    const prevCodexBin = process.env.CODEX_BIN;
+    process.env.CODEX_BIN = process.execPath;
+    const codexReg = new AgentChatRegistry(createFakeSdkFactory([]).factory, { idleTtlMs: null });
+    try {
+      const spawnProcess = vi.fn(({ env }: { readonly env: Readonly<Record<string, string | undefined>> }) => spawn(process.execPath, ["-e", codexScript], { stdio: "pipe", env }));
+      const chat = await codexReg.ensure("obj-lease-codex", () => seedWithPlugin({
+        ...seedFor(),
+        cwd,
+        model: "codex--gpt-6.2-sol",
+        effort: undefined,
+        runtimes: {
+          homes: { resolve: async () => ({ home: codexHome, accountId: "a", accountKey: "codex:a:k1" }), revision: () => 0 },
+          stdio: { spawnProcess },
+          mcpRelay: () => codexRelay.relay,
+        },
+        cliSession: {
+          role: () => "commander",
+          resumeOpenTimeoutMs: RESUME_TIMEOUT_MS,
+          evaluate: (req) => store.evaluate("obj-lease-codex", req),
+          preflight: (s) => store.preflight(s),
+          record: (s) => store.record("obj-lease-codex", s),
+          clearCurrent: () => store.clearCurrent("obj-lease-codex"),
+        },
+      }));
+      chat.send("codex ping 1");
+      await drainTurn(codexReg, "obj-lease-codex");
+      await new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS + 120));
+      expect(codexRelay.state).toEqual({ opened: 1, aborted: false, released: false });
+      chat.send("codex ping 2");
+      await drainTurn(codexReg, "obj-lease-codex");
+      expect(codexRelay.state.released).toBe(false);
+    } finally {
+      await codexReg.disposeAll();
+      if (prevCodexBin === undefined) delete process.env.CODEX_BIN;
+      else process.env.CODEX_BIN = prevCodexBin;
+    }
+    expect(codexRelay.state.released).toBe(true);
+
+    // 3. Antigravity runtime
+    await store.record("obj-lease-agy", {
+      runtime: "antigravity", provider: "antigravity", accountKey: "antigravity:abcd1234", home: agyHome, cwd, role: "commander",
+      sessionId: agySid, model: "antigravity--gemini-4-neon", effort: null, instructionsHash: "preset", lastActiveAt: now - 5_000, turns: 1,
+    });
+    const agyRelay = makeRelayTracker();
+    const agyScript = `
+      const input = require('node:readline').createInterface({ input: process.stdin });
+      const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
+      input.on('line', (line) => {
+        const { id, method, params } = JSON.parse(line);
+        if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } } });
+        else if (method === 'session/resume') send({ id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: 'medium' }] } });
+        else if (method === 'session/set_config_option') send({ id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: params.value ?? 'medium' }] } });
+        else if (method === 'session/prompt') {
+          send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'agy-ok' } } } });
+          send({ id, result: { stopReason: 'end_turn' } });
+        } else if (method === 'session/close') send({ id, result: {} });
+      });
+    `;
+    const agyReg = new AgentChatRegistry(createFakeSdkFactory([]).factory, { idleTtlMs: null });
+    try {
+      const spawnProcess = vi.fn(({ env }: { readonly env: Readonly<Record<string, string | undefined>> }) => spawn(process.execPath, ["-e", agyScript], { stdio: "pipe", env }));
+      const chat = await agyReg.ensure("obj-lease-agy", () => seedWithPlugin({
+        ...seedFor(),
+        cwd,
+        model: "antigravity--gemini-4-neon",
+        effort: undefined,
+        runtimes: {
+          homes: { resolve: async () => ({ home: agyHome, accountKey: "antigravity:abcd1234" }), revision: () => 0 },
+          stdio: { spawnProcess, agyExecutableOverride: () => process.execPath },
+          mcpRelay: () => agyRelay.relay,
+        },
+        cliSession: {
+          role: () => "commander",
+          resumeOpenTimeoutMs: RESUME_TIMEOUT_MS,
+          evaluate: (req) => store.evaluate("obj-lease-agy", req),
+          preflight: (s) => store.preflight(s),
+          record: (s) => store.record("obj-lease-agy", s),
+          clearCurrent: () => store.clearCurrent("obj-lease-agy"),
+        },
+      }));
+      chat.send("agy ping 1");
+      await drainTurn(agyReg, "obj-lease-agy");
+      await new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS + 120));
+      expect(agyRelay.state).toEqual({ opened: 1, aborted: false, released: false });
+      chat.send("agy ping 2");
+      await drainTurn(agyReg, "obj-lease-agy");
+      expect(agyRelay.state.released).toBe(false);
+    } finally {
+      await agyReg.disposeAll();
+    }
+    expect(agyRelay.state.released).toBe(true);
   });
 });
 
