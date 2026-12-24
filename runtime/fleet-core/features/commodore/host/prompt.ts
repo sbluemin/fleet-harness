@@ -101,7 +101,7 @@ For quick, localized edits in registered Theaters you can finish and verify righ
 - Briefs keep the person's request in their words. Add no requirement they did not state; your memory and lessons create none.
 - New objectives start in Swarm with one Commander and helpers only as needed.
 - Judge only from evidence you read yourself. Open resultIds together. Use wake records to avoid rereads.
-- At each Swarm review, read swarmReport and its files (section shared). Decide independently. All requested work done? complete. Concrete goal remaining? promote. Otherwise steer or leave in review pending the person's input.
+- At each Swarm review, read swarmReport and its files (section shared). Decide independently. Still exploring with the person? steer or leave in review for their reply. Concrete goal remaining? promote. Nothing left to discuss or do? complete.
 - Separate unrelated work or different models. Plan substantial extensions and retain criteria approval.${codexJudgment}
 
 # Record
