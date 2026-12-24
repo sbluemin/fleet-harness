@@ -382,13 +382,25 @@ export function createDelegationMonitor(deps: {
     let latestReplyAt = item.latestReplyAt;
     let summary = item.summary;
     let lastUndeliveredIndex = -1;
+    let errandsClosed = false;
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index]!;
       if (entry.kind === "undelivered") lastUndeliveredIndex = index;
       if (entry.kind === "tool" && entry.action === "add" && entry.ok === true && entry.objectiveId && owned.has(entry.objectiveId)) {
         ids.add(entry.objectiveId);
       }
+      if (entry.kind === "delegation-report") errandsClosed = true;
+      else if (entry.kind === "result" && entry.delegationReport) errandsClosed = false;
       if (entry.seq <= resultSeq) continue;
+      if (entry.kind === "delegation-report") {
+        outcome = "completed";
+        issue = undefined;
+        latestReply = entry.delegationReport.summary;
+        latestReplyAt = entry.at;
+        summary = latestReply;
+        resultSeq = entry.seq;
+        continue;
+      }
       if (entry.kind === "wake" && entry.seq > (item.lastCheckedSeq ?? 0)) {
         pendingTurn = true;
         answeredDuringTurn = false;
@@ -398,7 +410,7 @@ export function createDelegationMonitor(deps: {
         const report = entry.outcome === "ok" ? entry.delegationReport : undefined;
         for (const id of report?.objectiveIds ?? []) if (owned.has(id)) ids.add(id);
         const reply = entries.findLast((candidate) => candidate.kind === "text" && candidate.turnId === entry.turnId && candidate.seq < entry.seq);
-        outcome = entry.outcome === "error" ? "failed" : entry.outcome === "cancelled" ? "cancelled" : report?.status ?? "reply";
+        outcome = entry.outcome === "error" ? "failed" : entry.outcome === "cancelled" ? "cancelled" : report?.status ?? (errandsClosed && !read?.errandOpen ? "completed" : "reply");
         if (answeredDuringTurn && outcome === "blocked") outcome = "working";
         const message = report?.summary ?? (reply?.kind === "text" ? reply.text : undefined);
         if (message) {
@@ -494,7 +506,7 @@ export function createDelegationMonitor(deps: {
       : outcome === "failed" ? "failed"
       : outcome === "blocked" && !allDone && !item.openAsks?.length ? "waiting_input"
       : awaitingClosingUntil !== undefined ? "working"
-      : !pendingTurn && !read.answerPending && (ids.size ? objectiveFinished : outcome === "completed") ? "completed"
+      : !pendingTurn && !read.answerPending && (outcome === "completed" ? !ids.size || objectiveFinished : objectiveFinished && !read.errandOpen) ? "completed"
       : !outcome && !pendingTurn && item.status === "queued" ? "queued" : "working";
     const needsAttention = status === "failed" || status === "waiting_input";
     const attentionReason = !needsAttention ? null : asking?.reason ?? (!read ? "commodore_unavailable"

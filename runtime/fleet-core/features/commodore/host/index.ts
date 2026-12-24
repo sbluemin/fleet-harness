@@ -549,7 +549,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         const afterSeq = options?.afterSeq ?? 0;
         const entries = options?.stateOnly ? [] : options?.delegationId
           ? store.delegationEntries(commodoreId, options.delegationId, afterSeq)
-            .filter((entry) => entry.kind === "text" || entry.kind === "result" || entry.kind === "tool" || entry.kind === "wake"
+            .filter((entry) => entry.kind === "text" || entry.kind === "result" || entry.kind === "tool" || entry.kind === "wake" || entry.kind === "delegation-report"
               || entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued" || entry.kind === "error")
             .map((entry) => entry.kind === "error"
               ? { kind: "error" as const, seq: entry.seq, at: entry.at, code: entry.code }
@@ -587,6 +587,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           openAsks,
           answerPending: !!options?.delegationId && state.asks?.some((ask) => ask.admiralDelegationId === options.delegationId
             && ask.settled?.outcome === "answered" && ask.readAt === undefined) === true,
+          errandOpen: !!options?.delegationId && state.errands?.some((errand) => errand.admiralDelegationId === options.delegationId) === true,
           entries,
           theaters: ownership.theaterSummaries(commodoreId).map((theater) => ({ theaterId: theater.theaterId, label: theater.label })),
         };

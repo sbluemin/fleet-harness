@@ -1210,7 +1210,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         reconcile((item) => item.commodoreId === event.commodoreId && entry.seqs.includes(item.commodoreMessageSeq ?? -1));
       } else if (entry.kind === "error" && commodoreCliCause(entry.code)) {
         reconcile((item) => item.commodoreId === event.commodoreId && item.targetKind !== "taskforce");
-      } else if ((entry.kind === "result" || entry.kind === "wake" || (entry.kind === "tool" && entry.action === "add")) && entry.admiralDelegationId) {
+      } else if ((entry.kind === "result" || entry.kind === "delegation-report" || entry.kind === "wake" || (entry.kind === "tool" && entry.action === "add")) && entry.admiralDelegationId) {
         reconcile((item) => item.id === entry.admiralDelegationId && item.commodoreId === event.commodoreId);
       } else if (entry.kind === "result") {
         reconcile((item) => item.commodoreId === event.commodoreId && closingDeadlines.has(item.id));

@@ -978,6 +978,77 @@ describe("Admiral operation waves", () => {
     expect(bay.host.store.pendingReports()).toEqual([]);
   });
 
+  it("completes the delegation an errand came from, whichever turn finishes it", async () => {
+    const commodoreDir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-errand-"));
+    dirs.push(commodoreDir);
+    let bay!: Harbor;
+    const open = () => createCommodoreStore({
+      dirOf: () => commodoreDir, theatersOf: () => [], theaterIdsOf: () => [], emit: (event) => bay?.events.publish(COMMODORE_CHANNEL, event),
+    });
+    let store = open();
+    store.setAlias("gull", "Gull");
+    bay = harbor(undefined, {
+      dispatchToCommodore: (id, text, delegationId) => {
+        const { seq, at } = store.transcriptAppend("gull", { kind: "message", text, admiralDelegationId: delegationId });
+        return { commodoreId: id, commodoreAlias: "Gull", seq, at };
+      },
+      readCommodore: (id, options) => ({
+        commodoreId: id, alias: "Gull", phase: "idle", acceptsMessage: true, openAsks: [], theaters: [],
+        errandOpen: !!store.read("gull")!.errands?.some((row) => row.admiralDelegationId === options?.delegationId),
+        entries: options?.stateOnly ? [] : store.delegationEntries("gull", options!.delegationId!, options!.afterSeq ?? 0) as never,
+      }),
+    });
+    const turn = (id: string, act: () => void, report?: "working" | "completed") => {
+      const meta = { admiralDelegationId: id, turnId: `t-${id}-${Math.random()}` };
+      store.transcriptAppend("gull", { kind: "wake", ...meta, reasons: ["message"] });
+      act();
+      store.transcriptAppend("gull", { kind: "result", ...meta, outcome: "ok", ...(report ? { delegationReport: { status: report, summary: `${report} report` } } : {}) });
+    };
+    const errand = (id: string, title: string) => store.errandSave("gull", { title, next: "Merge", link: "https://example.com/pull/1" }, undefined, id).id;
+    const row = (goal: string) => byGoal(bay, goal);
+    const goals = ["Restarted", "Mixed", "Same turn", "Recalled", "With objective"];
+    const tasks: Record<string, string> = {};
+    for (const goal of goals) tasks[goal] = await launch(bay, [ship("gull", goal)]);
+    const ids = Object.fromEntries(goals.map((goal) => [goal, row(goal).id])) as Record<string, string>;
+    const errands: Record<string, string> = {};
+    for (const goal of goals) turn(ids[goal]!, () => { errands[goal] = errand(ids[goal]!, `${goal} PR`); }, "working");
+    let second = "";
+    turn(ids.Mixed!, () => { second = errand(ids.Mixed!, "Second PR"); }, "working");
+    expect(goals.map((goal) => row(goal).status)).toEqual(goals.map(() => "working"));
+
+    // 재기동한 뒤 위임이 없는 턴에서 끝내도 그 위임이 끝난다. 고쳐 적어도 출처를 지킨다.
+    store.errandSave("gull", { title: "Restarted PR", next: "Merge now" }, errands.Restarted);
+    await bay.restart(() => { store = open(); });
+    store.errandDone("gull", errands.Restarted!);
+    expect(row("Restarted")).toMatchObject({ status: "completed", latestReply: expect.stringContaining("Restarted PR") });
+    // 다른 위임의 턴에서 끝낸 일은 그 턴의 위임이 아니라 출처 위임에 간다. 남은 하던 일이 있으면 아직이다.
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", errands.Mixed!); }, "working");
+    expect(row("Mixed").status).toBe("working");
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", second); }, "working");
+    expect([row("Mixed").status, row("Same turn").status]).toEqual(["completed", "working"]);
+    // 자기 턴에서 보고 없이 끝내도 끝난 것이고, 직접 보고했으면 그 보고를 따른다.
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", errands["Same turn"]!); }, "working");
+    expect(row("Same turn").status).toBe("working");
+    let last = "";
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", errand(ids["Same turn"]!, "Next PR")); last = errand(ids["Same turn"]!, "Last PR"); });
+    expect(row("Same turn").status).toBe("working");
+    turn(ids["Same turn"]!, () => { store.errandDone("gull", last); });
+    expect(row("Same turn")).toMatchObject({ status: "completed" });
+    // 맡은 목표가 끝나도 하던 일이 남았으면 기다린다.
+    const board = { objectiveId: "obj", commodoreId: "gull", title: "Board", status: "open", archived: false, commenced: true, missionsDone: 1, missionsTotal: 1, criteriaTotal: 0, criteriaMet: 0, updatedAt: Date.now() } as { -readonly [K in keyof AdmiralObjectiveDetail]: AdmiralObjectiveDetail[K] };
+    bay.objectives.push(board);
+    store.transcriptAppend("gull", { kind: "tool", admiralDelegationId: ids["With objective"]!, turnId: "t-add", name: "objective_manage", action: "add", ok: true, objectiveId: "obj" });
+    board.status = "done";
+    bay.events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId: "gull", objectiveId: "obj" });
+    expect(row("With objective").status).toBe("working");
+    store.errandDone("gull", errands["With objective"]!);
+    expect(row("With objective").status).toBe("completed");
+    // 거둔 위임은 되살아나지 않는다.
+    await bay.post<AdmiralRecallResult>("recall", { taskId: tasks.Recalled });
+    store.errandDone("gull", errands.Recalled!);
+    expect(row("Recalled").status).toBe("cancelled");
+  });
+
   it("waits for the Commodore's objective-closing turn and carries only objective-linked closing text, without waiting forever", async () => {
     const commodoreDir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-closing-"));
     dirs.push(commodoreDir);
