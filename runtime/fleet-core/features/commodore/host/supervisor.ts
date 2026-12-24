@@ -1650,7 +1650,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         try { return deps.store.transcriptRead(runner.commodoreId, { limit: 1 }).entries.at(-1)?.seq ?? 0; }
         catch { return 0; }
       })();
-      let outcome: CommodoreTurnOutcome;
+      let outcome: CommodoreTurnOutcome | undefined;
       let stoppedByPerson = false;
       try {
         const openUIFeedback = admiralDelegationId ? undefined : runner.openUIFeedback;
@@ -1677,7 +1677,10 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         }
         // 성공하거나 사람이 멈춘 턴에 건넨 말은 소비됐다. 재실리지 않으므로 아직 전하지 않은 멘션도 여기서 확정한다.
         if (outcome.outcome === "ok" || stoppedByPerson) for (const message of runner.turnMessages) if (message.mentions?.length) record(runner, { kind: "mention-result", messageSeq: message.seq, unrelayed: message.mentions.filter((peer) => !runner.turnSent.has(peer.id)) });
-      } finally { delete runner.tfJudgedSeqs; runner.turnMessages = []; runner.turnMail = []; }
+      } finally {
+        delete runner.tfJudgedSeqs; runner.turnMessages = []; runner.turnMail = [];
+        if (outcome?.outcome !== "ok") brief?.rollback?.();
+      }
       if (outcome.outcome === "ok") {
         brief?.acknowledge();
         // 성공한 턴만 세션의 이미지 예산에 센다 — 실패한 턴이 재시도 예산을 미리 먹지 않는다.
