@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { latestRecord, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { resultView } from "./views.js";
 import type { ObjectiveStore } from "./store.js";
 
-type Section = "missions" | "results" | "decisions";
+type Section = "missions" | "results" | "decisions" | "handoffs";
 type Store = Pick<ObjectiveStore, "wakeReads" | "saveWakeReads" | "find">;
-type Item = { section: Section; index: number; key: string; line: string };
+type Item = { section: Section; index: number; key: string; line: string; compact?: string };
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const offset = z.number().int().nonnegative();
@@ -15,15 +16,24 @@ export type WakeReadState = z.infer<typeof wakeReadSchema>;
 /** 시각이나 배열 끝이 아니라 실제 항목의 판본을 가리킨다. 같은 결정의 수정·증거 교체·임무 재완료도 새 판본이다. */
 function itemsOf(objective: Objective): Item[] {
   const items: Item[] = [];
-  const add = (section: Section, index: number, version: unknown, line: string) => {
-    items.push({ section, index, key: digest([objective.commodoreId, objective.id, section, version]), line });
+  const add = (section: Section, index: number, version: unknown, line: string, compact?: string) => {
+    items.push({ section, index, key: digest([objective.commodoreId, objective.id, section, version]), line, compact });
   };
+  // 증거가 많은 회차에도 판단의 근거인 임무 기록을 먼저 담는다.
   objective.missions.forEach((mission, index) => {
     const record = mission.done && latestRecord(mission);
     if (record) add("missions", index, [mission.id, record.id, record.lines], `mission ${index + 1} ${record.kind} ${JSON.stringify(record.lines)}`);
   });
+  if (objective.awaitingReview && objective.handoff) {
+    const { by, at, retrospective } = objective.handoff;
+    add("handoffs", 0, objective.handoff, `handoff ${JSON.stringify({ by, at: new Date(at).toISOString(), retrospective })}`);
+  }
   objective.results.forEach((result, index) => {
-    if (result.kind === "evidence") add("results", index, [result.id, result.evidenceId, result.name], `evidence ${JSON.stringify(result.name)}`);
+    const { id, kind, sourceMissionId, ...details } = resultView(result);
+    const mission = objective.missions.findIndex((entry) => entry.id === sourceMissionId);
+    const line = JSON.stringify({ resultId: id, ...(mission >= 0 ? { mission: mission + 1 } : {}), ...details });
+    add("results", index, [line, result.kind === "evidence" ? result.evidenceId : null], `${kind} ${line}`,
+      result.kind === "evidence" ? `evidence resultId=${id} ${JSON.stringify(result.name)}` : undefined);
   });
   objective.decisions.forEach((decision, index) => {
     const { question, answer } = decision;
@@ -88,7 +98,7 @@ export function confirmBoardRead(store: Store, objective: Objective, page?: {
 
 // 여러 목표를 한꺼번에 깨워도 생략 안내를 포함한 추가 입력 전체에 한 상한을 둔다.
 const MAX_BYTES = 4096;
-const overflow = "\nMore objectives omitted. Check the board and read missions, results or decisions.";
+const overflow = "\nMore objectives omitted. Check the board and read handoffs, results, missions or decisions.";
 const readHint = (sections: Iterable<Section>) => `\n  omitted: read section ${[...sections].join(", ")}`;
 
 export function prepareWakeChanges(store: Store, commodoreId: string, objectives: readonly Objective[]) {
@@ -109,8 +119,10 @@ export function prepareWakeChanges(store: Store, commodoreId: string, objectives
     text += prefix;
     const omitted = new Set<Section>();
     const sent = new Set<string>();
+    // 한도를 넘길 때는 증거 이름과 열기 위한 ID를 설명보다 우선한다.
+    const compact = unread.reduce((sum, item) => sum + Buffer.byteLength(item.line) + 3, 0) > room;
     for (const item of unread) {
-      const line = `\n  ${item.line}`;
+      const line = `\n  ${compact ? item.compact ?? item.line : item.line}`;
       const bytes = Buffer.byteLength(line);
       if (bytes > room) { omitted.add(item.section); continue; }
       text += line;

@@ -24,6 +24,7 @@ import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools,
 import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveStore } from "../host/store.js";
 import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_STEER_NOTICE_TEXT, MAX_STEER_NOTICES, MAX_TITLE, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { prepareWakeChanges } from "../host/wake-changes.js";
 import { createBoardViews } from "../host/views.js";
 import { RESULT_LIMITS, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/results";
 import { createGhPrLookup, createPrStatusService } from "../host/pr-status.js";
@@ -651,6 +652,54 @@ describe("Objectives contract", () => {
     launch.dispose(); h.launch.dispose();
   });
 
+  it("commits sealed files, marks and handoff together and directly extends only settled work", async () => {
+    const h = harness();
+    const { store, launch, call, ctx } = h;
+    const { id } = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Batch", missions: [{ text: "ship" }], criteria: ["build", "test"] });
+    await launch.startCommander(id);
+    const { sharedDir } = (await call("mine", {}, id)).structuredContent;
+    const file = path.join(String(sharedDir), "check.txt");
+    fs.writeFileSync(file, "passed");
+    const retrospective = { wentWell: [{ point: "p", because: "b" }], fellShort: [{ point: "p", ifOnly: "i" }] };
+    const input = { n: 1, summary: ["shipped"], files: ["check.txt"], retrospective };
+    const marks = [{ n: 1, evidence: "built" }, { n: 2, evidence: "passed" }];
+    const before = h.savedObjective(id);
+    expect((await call("complete_mission", { ...input, marks: marks.slice(0, 1) }, id)).structuredContent.error).toBe("not_awaiting_handoff");
+    expect(h.savedObjective(id)).toEqual(before);
+    expect((await call("complete_mission", { ...input, marks }, id)).structuredContent).toMatchObject({ ok: true, awaitingReview: true });
+    fs.writeFileSync(file, "changed");
+    const review = store.find(id)!;
+    const result = review.results[0]!;
+    expect((await store.evidenceRead(id, result.id)).data.toString()).toBe("passed");
+    const wake = () => prepareWakeChanges(store, "c1", [review]);
+    const changes = wake();
+    expect(changes.text).toContain(result.id);
+    expect(changes.text).toContain("shipped");
+    expect(changes.text).toContain("retrospective");
+    changes.acknowledge();
+    expect(wake().text).toBe("");
+    const board = boardCalls(createCommodoreBoardTools(ctx, store, launch, "c1"));
+    const extend = () => board.execute({ action: "extend", objectiveId: id, context: "small addition", direct: true }, { cwd: h.workspace });
+    await launch.complete(id);
+    await extend();
+    expect(h.sent.at(-1)?.text).not.toContain("small addition");
+    const round = store.find(id)!;
+    expect(round).toMatchObject({ planning: false, extensionActive: true, awaitingHandoff: false, extensions: [{ previousHandoff: { retrospective } }] });
+    expect(round.missions.map((m) => [m.text, m.done])).toEqual([["ship", true], ["small addition", false]]);
+    expect(round.criteria.map((c) => c.met)).toEqual(["built", "passed"]);
+    expect(round.actionCounts).toMatchObject({ extend: 1, commence: 2 });
+    // 복원 후 세션 접근이 실패해도 추가한 한 임무만 개시하면 된다.
+    store.missionDone(id, round.missions.at(-1)!.id, ["done"]);
+    store.handOff(id, { by: "commander", retrospective });
+    vi.spyOn(h.objectiveRecordsHost, "access").mockRejectedValueOnce(new Error("chat_unavailable"));
+    expect(await extend()).toMatchObject({ isError: true });
+    const waiting = store.find(id)!;
+    expect(waiting).toMatchObject({ planning: true, extensionActive: true });
+    expect(inboxReasons(waiting, { observe: () => ({ activity: "idle", lifecycle: "live" }) })).toContain("planned");
+    expect(await board.execute({ action: "commence", objectiveId: id }, { cwd: h.workspace })).toMatchObject({ isError: false });
+    expect(store.find(id)!.missions.filter(mission => !mission.done)).toHaveLength(1);
+  });
+
   // 사령관이 검토를 사람에게 넘기면 사람은 한마디와 함께 확장해 계속 진행을 전달한다 — 새 API 없이 /objective/extend 가 그 경로다.
   it("lets the person extend an objective the commodore handed over for review, with one sentence", async () => {
     const h = harness();
@@ -674,7 +723,7 @@ describe("Objectives contract", () => {
       expect(await asBoard({ action: "hand_to_person", objectiveId: id, target: "review", reason: "Pick the direction" })).toMatchObject({ ok: true });
       expect(store.find(id)!.personHolds).toEqual([expect.objectContaining({ target: "review", reason: "Pick the direction", settled: null })]);
       // 넘긴 동안 사령관은 확장하지 못한다 — 사람의 몫이다.
-      expect(await asBoard({ action: "extend", objectiveId: id, context: "Go ahead" })).toMatchObject({ error: "held_for_person", target: "review" });
+      expect(await asBoard({ action: "extend", objectiveId: id, context: "Go ahead", direct: true })).toMatchObject({ error: "held_for_person", target: "review" });
       expect((await route("objective/extend", { objectiveId: id, context: " " })).status).toBe(400);
       expect(store.find(id)!.personHolds[0]!.settled).toBeNull();
       const turnsBefore = sent.length;

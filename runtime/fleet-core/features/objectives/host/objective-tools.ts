@@ -47,8 +47,8 @@ const RETROSPECTIVE_FORMAT = `A retrospective is wentWell: 1–${MAX_RETRO_PAIRS
 /**
  * `objective_mine` 설명 — 공통 문장에 역할 서버별 기본 역할을 덧붙여 싣는다. '프롬프트 자문'을 거친 문구다.
  */
-const MINE_COMMON = "Your role and board. planning means plan only. Notices quote the person.";
-const MINE_COMMANDER_ROLE = "Lead through hand-off. Only you edit the board. Verify and record subagent results yourself. The Commodore evaluates. Ask via consult_ask, never ask the person directly.";
+const MINE_COMMON = "Your role, board (same as objective_read) and sharedDir for evidence. planning means plan only. Notices quote the person.";
+const MINE_COMMANDER_ROLE = "Lead through hand-off. Small task: one mission, reuse check output as evidence. Only you edit the board. Verify and record subagent results yourself. The Commodore evaluates. Ask via consult_ask, never ask the person directly.";
 const MINE_MEMBER_ROLE = "Carry out your assigned missions and report to the Commander with message_commander. The board is read-only to you; you may seal evidence. Never ask the person directly; take needed decisions and directives that seem reversed or unreadable to the Commander first.";
 const MESSAGE_DELIVERY = "Delivery is queued across relaunches and permission prompts; nothing is dropped. SendMessage and ListAgents are not a channel.";
 const MESSAGE_COMMANDER_DESCRIPTION = "Message a member by id or role. First send starts work. Include context. Held messages queue.";
@@ -287,14 +287,14 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
             objective: objectiveView(assigned.objective),
           });
         }
-        return text({ role: "member", access: "read-only", objectiveId: assigned.objective.id,
+        return text({ role: "member", access: "read-only", objectiveId: assigned.objective.id, sharedDir: store.sharedDir(assigned.objective.commodoreId, assigned.objective.id),
           member: { id: member.id, role: member.role, ...(member.brief ? { brief: member.brief } : {}) },
           missions: assigned.objective.missions.flatMap((mission, index) => mission.member === member.id ? [{ n: index + 1, missionId: mission.id, ...(mission.title ? { title: mission.title } : {}), text: mission.text, done: mission.done, ...(mission.done ? {} : { ready: missionReady(assigned.objective.missions, mission) }) }] : []),
           objective: objectiveView(assigned.objective) });
       }
       const own = store.find(caller.objectiveId);
       if (!own) return refuse("not_participant");
-      return text({ role: "commander", objectiveId: own.id, objective: readView(own, caller, context.sessionLabel) });
+      return text({ role: "commander", objectiveId: own.id, sharedDir: store.sharedDir(own.commodoreId, own.id), objective: readView(own, caller, context.sessionLabel) });
     }),
     tool("read", `Board, brief, images, roster, records and steer notices. Mission n follows your latest read. IDs persist. Missions and criteria show extension rounds. Writes return changes only. ${DECISIONS_ON_BOARD}`, z.object({}).strict(), (_args, caller, context) => {
       const objective = participated(caller);
@@ -404,23 +404,47 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const sent = await launch.relay(caller.objectiveId, args.to, args.text, { ...(args.replyTo ? { replyTo: args.replyTo } : {}) });
         return text({ messageId: sent.messageId, to: sent.to, delivery: sent.delivery });
       }),
-    commanderTool("complete_mission", `Complete by missionId or latest n (reread after restart). Repeating appends a record. Summary is a string array. Files mentioned there are not attached. Use results [{kind:"evidence", evidenceId}] for sealed files. Objective limits: ${RESULT_LIMITS.count} results, including ${RESULT_LIMITS.evidenceCount} files totaling ${RESULT_LIMITS.totalEvidenceBytes / 1024 / 1024} MiB. Mark criteria separately.`,
+    commanderTool("complete_mission", `Complete by missionId or latest n. Repeating appends a record. Batch files (sharedDir paths to seal and attach), marks and final retrospective (hands off for review under hand_off rules) in one write. Limit ${RESULT_LIMITS.count} results, ${RESULT_LIMITS.evidenceCount} files, ${RESULT_LIMITS.totalEvidenceBytes / 1024 / 1024} MiB per objective.`,
       z.object({ ...missionRef,
         summary: z.array(z.string().max(2000)).min(1).max(20).describe(`The stored record: 1–${MAX_RECORD_LINES} lines, conclusion first, each at most ${MAX_RECORD_LINE} characters.`),
-        results: completionResultsSchema.optional().describe("Optional new results: github.com PR URLs, evidenceIds sealed for this objective, or claude.ai Artifact links. PR status is server-observed. Artifact links are not fetched and keep no copy."),
+        results: completionResultsSchema.optional().describe("GitHub PRs (observed), sealed evidenceIds or claude.ai Artifact links (not fetched)."),
+        files: z.array(z.string().min(1).max(RESULT_LIMITS.sourcePath)).max(RESULT_LIMITS.evidenceCount).optional(),
+        marks: z.array(z.object({ n: z.number().int().positive(), evidence: z.string().trim().min(1).max(MAX_RECORD_LINE) }).strict()).max(MAX_CRITERIA).optional(),
+        retrospective: retrospectiveSchema.optional(),
       }).strict(),
-      (args, objective) => {
+      async (args, objective, caller, context) => {
         if (objective.planning) return refuse("planning_only", { hint: PLANNING_ONLY });
         const target = missionOf(objective, args);
         const lines = recordLines(args.summary);
         if (!lines) return refuse("summary_format", { hint: `A record is 1–${MAX_RECORD_LINES} lines, each at most ${MAX_RECORD_LINE} characters.` });
-        const done = store.missionDone(objective.id, target.id, lines, args.results);
+        const marks = args.marks?.map(({ n, evidence }) => {
+          const criterion = objective.criteria[n - 1];
+          if (!criterion) throw new ObjectiveStoreError("unknown_criterion");
+          return { id: criterion.id, evidence };
+        });
+        if (marks && new Set(marks.map(({ id }) => id)).size !== marks.length) return refuse("invalid_arguments");
+        const files = [];
+        if (args.files?.length) {
+          if (objective.executionMode === "swarm") return refuse("swarm_no_evidence");
+          const root = store.sharedDir(objective.commodoreId, objective.id);
+          let bytes = 0;
+          for (const source of args.files) {
+            const file = await readSharedEvidence(path.isAbsolute(source) ? source : path.join(root, source), root, context.signal);
+            bytes += file.bytes;
+            if (bytes > RESULT_LIMITS.totalEvidenceBytes) return refuse("evidence_capacity");
+            files.push(file);
+          }
+          const current = participated(caller);
+          if (!current || current.id !== objective.id || roleIn(current, caller)?.role !== "commander") return refuse("not_commander");
+          if (current.planning || current.executionMode === "swarm" || current.boardUpdatedAt !== objective.boardUpdatedAt) return refuse("board_changed", { hint: BOARD_CHANGED });
+        }
+        const done = store.missionDone(objective.id, target.id, lines, args.results, { files, marks, retrospective: args.retrospective });
         const resultIds = done.results.slice(objective.results.length).map((result) => result.id);
         if (resultIds.length) prStatus?.refresh(objective.id);
         // 마지막 임무를 마쳤다 — 인계 대기로 넘어갔으면 인계를, 아니면 달성 기준을 스스로 다시 따지게 한다. 이미 넘긴 목표에는 붙이지 않는다.
         const next = done.awaitingHandoff ? handoffPrompt(done) : done.missions.every((mission) => mission.done) && !done.awaitingReview ? criteriaCheckPrompt(done) : undefined;
         const record = store.find(objective.id)?.missions.find((entry) => entry.id === target.id)?.records.at(-1);
-        return text({ ok: true, missionId: target.id, ...(record ? { stored: { record: record.lines.map(storedText) } } : {}), ...(resultIds.length ? { resultIds } : {}), ...(next ? { next } : {}) });
+        return text({ ok: true, missionId: target.id, ...(args.retrospective ? { awaitingReview: done.awaitingReview } : {}), ...(record ? { stored: { record: record.lines.map(storedText) } } : {}), ...(resultIds.length ? { resultIds } : {}), ...(next ? { next } : {}) });
       }),
     commanderTool("followup", `Follow-up candidates: out-of-scope findings with evidence, each a user-facing product improvement. Findings with no user impact stay in the final report, not on the board. Exactly one of add, revise or withdraw. add's fromMission is the missionId it came from; file paths are relative to the Theater root, and at least one evidence item is a file with a line or a command. Revise or withdraw a candidate while it is open. At most ${MAX_FOLLOWUPS} active per objective. Candidates are judged together at review after hand-off; each picked one becomes a dormant objective and is frozen.`,
       z.object({ add: z.preprocess(withoutLegacyCriteria, followupBodySchema).optional(), revise: z.preprocess(withoutLegacyCriteria, followupReviseSchema.extend({ id: ids })).optional(), withdraw: z.object({ id: ids }).strict().optional() }).strict().check((ctx) => {
@@ -445,7 +469,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         store.handOff(objective.id, { by: "commander", retrospective: retrospective.data });
         return text({ ok: true });
       }), inputSchema: z.toJSONSchema(z.object({ retrospective: retrospectiveSchema }).strict()) },
-    commanderTool("mark_criterion", `Mark success criterion n met with one concise line of evidence (max ${MAX_RECORD_LINE} chars, text only, attaches nothing), or met: false to withdraw it. Results attached through mission_complete do not mark a criterion met. Once every mission is done and every criterion is met, the objective awaits hand-off. New or reopened missions clear the earlier marks; in an extension round only an approved recheck clears one.`,
+    commanderTool("mark_criterion", `Mark success criterion n met with one concise line of evidence (max ${MAX_RECORD_LINE} chars, text only, attaches nothing), or met: false to withdraw it. mission_complete accepts explicit marks too. Once every mission is done and every criterion is met, the objective awaits hand-off. New or reopened missions clear the earlier marks; in an extension round only an approved recheck clears one.`,
       z.object({ n: z.number().int().min(1), met: z.boolean(), evidence: z.string().trim().max(MAX_RECORD_LINE).optional() }).strict(),
       (args, objective) => {
         if (objective.criteriaProposals.length) return refuse("criteria_pending");

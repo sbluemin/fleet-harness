@@ -49,7 +49,7 @@ import {
   MAX_FOLLOWUP_DISCARDED,
   MAX_RECORDS,
   MAX_MEMBERS,
-  MAX_MISSIONS,
+  MAX_MISSIONS, MAX_MISSION_TEXT, settled,
   MAX_NOTE,
   REMOVED_RETENTION_MS,
   COMMODORE_TIDY_PREFIX,
@@ -288,7 +288,7 @@ export interface ObjectiveStore {
   complete(objectiveId: string, by?: ObjectiveActor): Objective;
   reopen(objectiveId: string, lifecycleIntent?: StoredObjective["lifecycleIntent"], by?: ObjectiveActor): Objective;
   /** 완료 복원은 의도만 먼저 쓰고, 호스트가 복원한 뒤 회차를 시작한다. */
-  extend(objectiveId: string, context: string, lifecycleIntent?: StoredObjective["lifecycleIntent"], by?: ObjectiveActor): Objective;
+  extend(objectiveId: string, context: string, lifecycleIntent?: StoredObjective["lifecycleIntent"], by?: ObjectiveActor, direct?: boolean): Objective;
   lifecycleIntent(objectiveId: string): StoredObjective["lifecycleIntent"];
   acknowledgeObjectiveIntent(objectiveId: string, requestId: string): void;
   /** 인계 대기의 목표를 검토 대기로 넘긴다 — 인계 기록을 남긴다. 지휘관은 회고와 함께, 사람은 회고 없이. */
@@ -309,7 +309,11 @@ export interface ObjectiveStore {
   /** stop 을 보드 사실로 남기거나(true, 지금 시각) 지시가 다시 닿아 거둔다(false). 보드 변경 시각은 미루지 않는다. */
   setStopped(objectiveId: string, stopped: boolean): Objective;
   /** 지휘관의 완료 — 기록·완료·선택 결과물을 한 번에 저장한다. 결과물은 임무의 현재 연결로 남는다. */
-  missionDone(objectiveId: string, missionId: string, lines: readonly string[], results?: readonly CompletionResultInput[]): Objective;
+  missionDone(objectiveId: string, missionId: string, lines: readonly string[], results?: readonly CompletionResultInput[], finish?: {
+    readonly files?: readonly EvidenceBytes[];
+    readonly marks?: readonly { id: string; evidence: string }[];
+    readonly retrospective?: Retrospective;
+  }): Objective;
   /** 사람이 이 임무의 기록을 모두 읽었다. 이미 읽었으면 쓰지 않는다. */
   missionSeen(objectiveId: string, missionId: string): Objective;
   missionRemove(objectiveId: string, missionId: string): Objective;
@@ -563,6 +567,7 @@ function readObjective(dir: string, segment: string, commodoreId: string, suppli
       const intent = parsed.lifecycleIntent;
       if (intent !== undefined && (!intent || typeof intent !== "object" || typeof intent.requestId !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(intent.requestId) || (intent.action !== "archive" && intent.action !== "ensure-active"))) throw new ObjectiveStoreError("invalid_objectiveRecord_intent");
       if (intent?.extensionContext !== undefined && (intent.action !== "ensure-active" || typeof intent.extensionContext !== "string" || !intent.extensionContext.trim() || intent.extensionContext.length > MAX_CONTEXT)) throw new ObjectiveStoreError("invalid_objectiveRecord_intent");
+      if (intent?.direct !== undefined && (intent.direct !== true || !intent.extensionContext || intent.extensionContext.length > MAX_MISSION_TEXT || typeof intent.by !== "object" || intent.by?.kind !== "commodore")) throw new ObjectiveStoreError("invalid_objectiveRecord_intent");
       const actors = [parsed.done?.by, parsed.handoff?.by, parsed.planRequestBy, parsed.commencedBy, intent?.by,
         ...(parsed.edited?.actors ?? []), ...(parsed.members ?? []).map((row) => row.by),
         ...(parsed.criteria ?? []).map((row) => row.by), ...(parsed.criteriaProposals ?? []).map((row) => row.annotationBy),
@@ -1188,7 +1193,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       ...(pendingEvidence.length ? { pendingEvidence } : {}),
     });
   };
-  const makeResult = (objectiveId: string, input: ResultInput, { previous, resultIndex }: { previous?: ObjectiveResult; resultIndex?: number }): ObjectiveResult => {
+  const makeResult = (stored: StoredObjective, input: ResultInput, { previous, resultIndex }: { previous?: ObjectiveResult; resultIndex?: number }): ObjectiveResult => {
     const at = now();
     const common = { id: previous?.id ?? randomUUID(), createdAt: previous?.createdAt ?? at, updatedAt: at,
       ...(input.label ? { label: input.label } : {}), ...(input.note ? { note: input.note } : {}), ...(input.sourceMissionId ? { sourceMissionId: input.sourceMissionId } : {}) };
@@ -1200,12 +1205,12 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const metadata = previous?.kind === "evidence" && previous.evidenceId === input.evidenceId
           ? { evidenceId: previous.evidenceId, name: previous.name, mediaType: previous.mediaType, bytes: previous.bytes, sha256: previous.sha256, capturedAt: previous.capturedAt, ...(previous.width ? { width: previous.width } : {}), ...(previous.height ? { height: previous.height } : {}) }
           : (() => {
-            const { commodoreId, stored } = locate(objectiveId);
+            const { commodoreId } = locate(stored.id);
             const sealed = stored.evidence?.find((entry) => entry.evidenceId === input.evidenceId);
             if (!sealed) throw unknownEvidence(stored, input.evidenceId, resultIndex);
             const attached = stored.results?.some((entry) => entry.kind === "evidence" && entry.evidenceId === sealed.evidenceId);
             if (!attached && now() - sealed.capturedAt > RESULT_LIMITS.pendingEvidenceTtlMs) throw new ObjectiveStoreError("evidence_expired");
-            const file = evidenceFile(commodoreId, objectiveId, sealed);
+            const file = evidenceFile(commodoreId, stored.id, sealed);
             if (!fs.existsSync(file)) throw new ObjectiveStoreError("evidence_missing");
             const stat = fs.lstatSync(file);
             if (!stat.isFile() || stat.nlink !== 1 || stat.size !== sealed.bytes) throw new ObjectiveStoreError("invalid_evidence");
@@ -1262,6 +1267,52 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
   };
   const cleanEvidence = (objectiveId: string) => { try { sweepEvidence(objectiveId); } catch { console.warn("[objectives] evidence_cleanup_failed"); } };
 
+  // 모든 파일을 같은 보드 쓰기에 묶는다. 실패하면 저장된 manifest를 기준으로 고아 파일만 회수한다.
+  const sealBatch = <T>(objectiveId: string, ownerObjectiveId: string, inputs: readonly EvidenceBytes[],
+    commitBatch: (sealed: NonNullable<StoredObjective["evidence"]>) => T): T => {
+    if (!inputs.length) return commitBatch([]);
+    sweepEvidence(objectiveId);
+    const { commodoreId, stored } = locate(objectiveId);
+    if (stored.done) throw new ObjectiveStoreError("objective_done");
+    const manifest = stored.evidence ?? [];
+    const linked = linkedEvidenceIds(stored);
+    if (manifest.filter((entry) => !linked.has(entry.evidenceId)).length + inputs.length > RESULT_LIMITS.pendingEvidence ||
+      manifest.reduce((sum, entry) => sum + entry.bytes, 0) + inputs.reduce((sum, input) => sum + input.data.length, 0) > RESULT_LIMITS.totalEvidenceBytes) throw new ObjectiveStoreError("evidence_capacity");
+    try {
+      const sealed = inputs.map(({ data, ...details }) => {
+        const parsed = storedEvidenceSchema.safeParse({ ...details, evidenceId: randomUUID(), capturedAt: now(), ownerObjectiveId });
+        if (!parsed.success || parsed.data.bytes !== data.length || parsed.data.sha256 !== createHash("sha256").update(data).digest("hex")) throw new ObjectiveStoreError("invalid_evidence");
+        const file = evidenceFile(commodoreId, objectiveId, parsed.data);
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+        writeFileExclusive(evidenceFile(commodoreId, objectiveId, parsed.data), data);
+        return parsed.data;
+      });
+      return commitBatch(sealed);
+    } catch (error) {
+      cleanEvidence(objectiveId);
+      throw error;
+    }
+  };
+
+  const handedOff = (stored: StoredObjective, input: Parameters<ObjectiveStore["handOff"]>[1]): StoredObjective => {
+    if (!awaitingHandoff(stored)) throw new ObjectiveStoreError("not_awaiting_handoff");
+    const at = now();
+    const handoff: StoredHandoff = input.by === "commander" ? { by: "commander", at, retrospective: input.retrospective } : { by: input.by, at };
+    return { ...action(stored, input.by, "hand-off", { handoff }), extensionActive: undefined, handoff };
+  };
+
+  const marked = (stored: StoredObjective, criterionId: string, evidence: string | null): StoredObjective => {
+    if (stored.criteriaProposals?.length) throw new ObjectiveStoreError("criteria_pending");
+    const criteria = stored.criteria ?? [];
+    const target = criteria.find((entry) => entry.id === criterionId);
+    if (!target) throw new ObjectiveStoreError("unknown_criterion");
+    const met = evidence?.trim() || undefined;
+    // 회차가 끝날 때까지 옛 기준의 충족은 사람이 승인한 recheck로만 풀린다 — 구상 뒤 수행 중에도 같다.
+    if (!met && target.met && stored.extensionActive && stored.extensions?.at(-1)?.criterionIds.includes(criterionId)) throw new ObjectiveStoreError("recheck_approval_required");
+    if (target.met === met) return stored;
+    return { ...stored, criteria: criteria.map((entry) => (entry.id === criterionId ? { id: entry.id, text: entry.text, by: entry.by, ...(met ? { met } : {}) } : entry)) };
+  };
+
   const missionOf = (stored: StoredObjective, missionId: string): { at: number; mission: StoredMission } => {
     const at = stored.missions.findIndex((mission) => mission.id === missionId);
     if (at < 0) throw new ObjectiveStoreError("unknown_mission");
@@ -1313,13 +1364,20 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       : criteria.map((criterion) => criterion.id === proposal.target ? (({ met: _met, ...rest }) => ({ ...rest, ...(proposal.kind === "revise" ? { text: proposal.text! } : {}) }))(criterion) : criterion) };
   };
 
-  const extended = (stored: StoredObjective, context: string, by: ObjectiveActor = "human"): StoredObjective => {
+  const extended = (stored: StoredObjective, context: string, by: ObjectiveActor = "human", direct = false): StoredObjective => {
     if (stored.removed) throw new ObjectiveStoreError("objective_removed");
     if (!stored.done && !awaitingReview(stored)) throw new ObjectiveStoreError("not_in_review");
     const request = context.trim();
     if (!request || request.length > MAX_CONTEXT) throw new ObjectiveStoreError("invalid_request");
+    if (direct) {
+      if (typeof by !== "object" || by.kind !== "commodore") throw new ObjectiveStoreError("permission_required");
+      if (stored.criteriaProposals?.length) throw new ObjectiveStoreError("criteria_pending");
+      if (!settled(stored) || request.length > MAX_MISSION_TEXT) throw new ObjectiveStoreError("plan_required");
+      if (stored.missions.length >= MAX_MISSIONS) throw new ObjectiveStoreError("too_many_missions");
+    }
     const extensions = stored.extensions ?? [];
-    return { ...action(withoutDecisionRequest(stored), by, "extend"), done: undefined, handoff: undefined, lifecycleIntent: undefined,
+    return { ...action(withoutDecisionRequest(stored), by, "extend"),
+      ...(direct ? { missions: [...stored.missions, { id: randomUUID(), text: request, prerequisites: [], by }] } : {}), done: undefined, handoff: undefined, lifecycleIntent: undefined,
       planning: true, criteriaOpen: true, planRequest: request, planRequestBy: by, extensionActive: true,
       extensions: [...extensions, { n: extensions.length + 1, at: now(), by, context: request,
         missionIds: stored.missions.map((mission) => mission.id), criterionIds: (stored.criteria ?? []).map((criterion) => criterion.id), previousHandoff: stored.handoff ?? null }],
@@ -1698,23 +1756,18 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       return { ...action(withoutDecisionRequest(stored), by, "complete"), done: { at: now(), by }, planning: undefined, criteriaOpen: undefined, extensionActive: undefined, lifecycleIntent: undefined };
     }),
     reopen: (objectiveId, lifecycleIntent, by = "human") => update(objectiveId, (stored) => (stored.done ? { ...action(stored, by, "reopen"), done: undefined, lifecycleIntent } : stored)),
-    extend: (objectiveId, context, lifecycleIntent, by = "human") => update(objectiveId, (stored) => {
-      const next = extended(stored, context, by);
+    extend: (objectiveId, context, lifecycleIntent, by = "human", direct) => update(objectiveId, (stored) => {
+      const next = extended(stored, context, by, direct);
       // 완료 표시는 복원이 성공하기 전까지 남긴다. 재시작도 같은 의도를 적용한다.
-      return lifecycleIntent ? { ...stored, lifecycleIntent: { ...lifecycleIntent, extensionContext: context.trim(), by } } : next;
+      return lifecycleIntent ? { ...stored, lifecycleIntent: { ...lifecycleIntent, extensionContext: context.trim(), by, ...(direct ? { direct: true } : {}) } } : next;
     }),
     lifecycleIntent: (objectiveId) => { try { return locate(objectiveId).stored.lifecycleIntent; } catch (error) { if (error instanceof ObjectiveStoreError && error.code === "unknown_objective") return undefined; throw error; } },
     acknowledgeObjectiveIntent(objectiveId, requestId) {
       update(objectiveId, (stored) => stored.lifecycleIntent?.requestId === requestId
-        ? stored.lifecycleIntent.extensionContext !== undefined ? extended(stored, stored.lifecycleIntent.extensionContext, stored.lifecycleIntent.by) : { ...stored, lifecycleIntent: undefined }
+        ? stored.lifecycleIntent.extensionContext !== undefined ? extended(stored, stored.lifecycleIntent.extensionContext, stored.lifecycleIntent.by, stored.lifecycleIntent.direct) : { ...stored, lifecycleIntent: undefined }
         : stored);
     },
-    handOff: (objectiveId, input) => update(objectiveId, (stored) => {
-      if (!awaitingHandoff(stored)) throw new ObjectiveStoreError("not_awaiting_handoff");
-      const at = now();
-      const handoff: StoredHandoff = input.by === "commander" ? { by: "commander", at, retrospective: input.retrospective } : { by: input.by, at };
-      return { ...action(stored, input.by, "hand-off", { handoff }), extensionActive: undefined, handoff };
-    }),
+    handOff: (objectiveId, input) => update(objectiveId, (stored) => handedOff(stored, input)),
     swarmReport: (objectiveId, input) => update(objectiveId, (stored) => {
       if (stored.removed) throw new ObjectiveStoreError("objective_removed");
       if (stored.done) throw new ObjectiveStoreError("objective_done");
@@ -1828,10 +1881,15 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       }, false);
     },
 
-    missionDone: (objectiveId, missionId, lines, rawResults = []) => update(objectiveId, (stored) => {
+    missionDone: (objectiveId, missionId, lines, rawResults = [], finish) => sealBatch(objectiveId, objectiveId, finish?.files ?? [], (sealed) => update(objectiveId, (current) => {
+      const stored = sealed.length ? { ...current, evidence: [...(current.evidence ?? []), ...sealed] } : current;
+      if (finish?.marks?.length || finish?.retrospective) {
+        if (stored.criteriaProposals?.length) throw new ObjectiveStoreError("criteria_pending");
+        if (stored.edited) throw new ObjectiveStoreError("board_changed");
+      }
       if (stored.done) throw new ObjectiveStoreError("objective_done");
       const { at, mission } = missionOf(stored, missionId);
-      const parsed = completionResultsSchema.safeParse(rawResults);
+      const parsed = completionResultsSchema.safeParse([...rawResults, ...sealed.map(({ evidenceId }) => ({ kind: "evidence", evidenceId }))]);
       if (!parsed.success) throw new ObjectiveStoreError("invalid_arguments");
       const identities = new Set<string>();
       const added = parsed.data.map((raw, index) => {
@@ -1840,7 +1898,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const identity = resultIdentity(input);
         if (identities.has(identity)) throw new ObjectiveStoreError("result_exists");
         identities.add(identity);
-        return resultChecked(() => makeResult(objectiveId, input, { resultIndex: index }));
+        return resultChecked(() => makeResult(stored, input, { resultIndex: index }));
       });
       const results = added.length ? checkedResults([...(stored.results ?? []), ...added]) : stored.results;
       const records = mission.records ?? [];
@@ -1848,8 +1906,10 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const kept = [...records, record].slice(-MAX_RECORDS);
       // 밀려난 기록만큼 읽은 수도 줄인다 — 남은 기록 중 안 읽은 것이 그대로 안 읽은 것으로 남는다.
       const seen = Math.max(0, Math.min(mission.seen ?? 0, records.length) - (records.length + 1 - kept.length));
-      return replaceMission({ ...stored, results }, at, { ...mission, done: true, records: kept, seen });
-    }),
+      let next = replaceMission({ ...stored, results }, at, { ...mission, done: true, records: kept, seen });
+      for (const mark of finish?.marks ?? []) next = marked(next, mark.id, mark.evidence);
+      return finish?.retrospective ? handedOff(next, { by: "commander", retrospective: finish.retrospective }) : next;
+    })),
 
     missionSeen: (objectiveId, missionId) => update(objectiveId, (stored) => {
       const { at, mission } = missionOf(stored, missionId);
@@ -2066,17 +2126,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       if (!criteria.some((entry) => entry.id === criterionId)) throw new ObjectiveStoreError("unknown_criterion");
       return { ...stored, criteria: criteria.filter((entry) => entry.id !== criterionId), criteriaProposals: stored.criteriaProposals?.filter((proposal) => proposal.target !== criterionId) };
     }),
-    criterionMet: (objectiveId, criterionId, evidence) => update(objectiveId, (stored) => {
-      if (stored.criteriaProposals?.length) throw new ObjectiveStoreError("criteria_pending");
-      const criteria = stored.criteria ?? [];
-      const target = criteria.find((entry) => entry.id === criterionId);
-      if (!target) throw new ObjectiveStoreError("unknown_criterion");
-      const met = evidence?.trim() || undefined;
-      // 회차가 끝날 때까지 옛 기준의 충족은 사람이 승인한 recheck로만 풀린다 — 구상 뒤 수행 중에도 같다.
-      if (!met && target.met && stored.extensionActive &&stored.extensions?.at(-1)?.criterionIds.includes(criterionId)) throw new ObjectiveStoreError("recheck_approval_required");
-      if (target.met === met) return stored;
-      return { ...stored, criteria: criteria.map((entry) => (entry.id === criterionId ? { id: entry.id, text: entry.text, by: entry.by, ...(met ? { met } : {}) } : entry)) };
-    }),
+    criterionMet: (objectiveId, criterionId, evidence) => update(objectiveId, (stored) => marked(stored, criterionId, evidence)),
     proposalApprove: (objectiveId, proposalId, by = "human") => update(objectiveId, (stored) => {
       const proposal = stored.criteriaProposals?.find((entry) => entry.id === proposalId);
       if (!proposal) throw new ObjectiveStoreError("unknown_proposal");
@@ -2105,7 +2155,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const previous = stored.results?.find((entry) => entry.id === resultId);
         if (!previous) throw new ObjectiveStoreError("unknown_result");
         const input = resultChecked(() => patchedResultInput(previous, patch));
-        const changed = resultChecked(() => makeResult(objectiveId, input, { previous }));
+        const changed = resultChecked(() => makeResult(stored, input, { previous }));
         assertResultTarget(stored, changed, previous);
         const retired = previous.kind === "evidence" && changed.kind === "evidence" && previous.evidenceId !== changed.evidenceId ? previous.evidenceId : null;
         return { ...stored, ...(retired ? { evidence: stored.evidence?.filter((entry) => entry.evidenceId !== retired) } : {}), results: checkedResults(stored.results!.map((entry) => entry.id === resultId ? changed : entry)) };
@@ -2148,23 +2198,11 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     },
 
     evidenceSeal(objectiveId, ownerObjectiveId, input) {
-      sweepEvidence(objectiveId);
-      const { commodoreId, stored } = locate(objectiveId);
-      if (stored.done) throw new ObjectiveStoreError("objective_done");
-      const manifest = stored.evidence ?? [];
-      const linked = linkedEvidenceIds(stored);
-      if (manifest.filter((entry) => !linked.has(entry.evidenceId)).length >= RESULT_LIMITS.pendingEvidence || manifest.reduce((sum, entry) => sum + entry.bytes, 0) + input.data.length > RESULT_LIMITS.totalEvidenceBytes) throw new ObjectiveStoreError("evidence_capacity");
-      const { data, ...details } = input;
-      const parsed = storedEvidenceSchema.safeParse({ ...details, evidenceId: randomUUID(), capturedAt: now(), ownerObjectiveId });
-      if (!parsed.success || parsed.data.bytes !== data.length || parsed.data.sha256 !== createHash("sha256").update(data).digest("hex")) throw new ObjectiveStoreError("invalid_evidence");
-      const evidence = parsed.data;
-      const file = evidenceFile(commodoreId, objectiveId, evidence);
-      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      writeFileExclusive(evidenceFile(commodoreId, objectiveId, evidence), data);
-      try { update(objectiveId, (current) => ({ ...current, evidence: [...(current.evidence ?? []), evidence] })); }
-      catch (error) { try { fs.unlinkSync(file); } catch { /* 다음 GC가 자체 고아 bytes를 정리한다. */ } throw error; }
-      const { ownerObjectiveId: _owner, ...metadata } = evidence;
-      return metadata;
+      return sealBatch(objectiveId, ownerObjectiveId, [input], (sealed) => {
+        update(objectiveId, (current) => ({ ...current, evidence: [...(current.evidence ?? []), ...sealed] }));
+        const { ownerObjectiveId: _owner, ...metadata } = sealed[0]!;
+        return metadata;
+      });
     },
     async evidenceRead(objectiveId, resultId) {
       const { commodoreId, stored } = locate(objectiveId);
