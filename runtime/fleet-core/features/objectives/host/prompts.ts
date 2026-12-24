@@ -314,8 +314,8 @@ export function restartTurn(objective: Objective, language: PromptLanguage, opti
 export function startTurn(objective: Objective, language: PromptLanguage, context?: string, by: ObjectiveActor = "human"): string {
   if (objective.executionMode === "swarm") {
     const word = language === "ko"
-      ? `목표 \`${objective.id}\`의 Swarm을 시작하세요. 임무·증거 없이 공유 폴더(\`shared_dir\`) 중심으로 자율 진행하고 \`swarm_report\`로 사령관에게 보고하세요.`
-      : `Start Swarm objective \`${objective.id}\`. Work autonomously via \`shared_dir\` without missions or evidence. Report to the Commodore via \`swarm_report\`.`;
+      ? `목표 \`${objective.id}\`의 Swarm을 시작하세요. 지휘관 혼자 진행하고, 도우미는 꼭 필요할 때만 쓰세요. 임무·증거 없이 공유 폴더(\`shared_dir\`) 중심으로 진행하고, \`swarm_report\`에 무엇을 바꿨고 어떻게 확인했는지 적어 보고하세요.`
+      : `Start Swarm objective \`${objective.id}\`. Work alone as Commander unless helpers are genuinely needed. Work autonomously via \`shared_dir\` without missions or evidence, and state what changed and how you verified it in \`swarm_report\`.`;
     const what = editedWords(objective, language);
     const changed = !what ? "" : language === "ko"
       ? `\n\n마지막으로 읽은 뒤 ${editActors(objective, language)}이 목표를 바꿨습니다(${what}). 진행하기 전에 \`fleet-swarm-commander\` 로 이 목표를 다시 읽으세요.`
