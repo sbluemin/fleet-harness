@@ -54,7 +54,17 @@ function registerChromeListeners() {
       const state = tabStates.get(tabId);
       if (!state) return;
 
-      if (method === "Runtime.consoleAPICalled") {
+      if (method === "Page.screencastFrame") {
+        const cast = state.cast;
+        if (!cast || source.sessionId) return;
+        cast.sessionId = params.sessionId;
+        cast.data = params.data;
+        cast.lastFrame = performance.now();
+        cast.wake?.();
+      } else if (method === "Page.screencastVisibilityChanged" && state.cast && !source.sessionId) {
+        state.cast.hidden = !params.visible;
+        if (state.cast.hidden) state.cast.wake?.();
+      } else if (method === "Runtime.consoleAPICalled") {
         const text = Array.isArray(params?.args)
           ? params.args.map((a) => (a?.value !== undefined ? String(a.value) : a?.description ?? a?.type ?? "")).join(" ")
           : "";
@@ -145,19 +155,24 @@ function registerChromeListeners() {
     chrome.debugger.onDetach.addListener((source) => {
       if (typeof source?.tabId === "number") {
         const state = tabStates.get(source.tabId);
-        if (state) state.attached = false;
+        if (state) {
+          state.attached = false;
+          stopPreview(source.tabId);
+        }
       }
     });
   }
 
   if (chrome.tabs?.onRemoved) {
     chrome.tabs.onRemoved.addListener((tabId) => {
+      stopPreview(tabId);
       tabStates.delete(tabId);
     });
   }
 }
 
 export function releaseTabState(tabId) {
+  stopPreview(tabId);
   const state = tabStates.get(tabId);
   tabStates.delete(tabId);
   if (state?.attached && chrome?.debugger?.detach) {
@@ -1181,6 +1196,56 @@ async function compactClip(tabId, options) {
   return { x: viewport.pageX * zoom, y: viewport.pageY * zoom, width, height, scale };
 }
 
+export function stopPreview(tabId) {
+  const state = tabStates.get(tabId);
+  const cast = state?.cast;
+  if (!cast) return;
+  state.cast = undefined;
+  clearTimeout(cast.idle);
+  cast.wake?.();
+  if (state.attached) void cdpSend(tabId, "Page.stopScreencast").catch(() => {});
+}
+
+async function readCast(tabId, state, params) {
+  const key = JSON.stringify(params);
+  let cast = state.cast;
+  if (cast && cast.key !== key) {
+    stopPreview(tabId);
+    cast = undefined;
+  }
+  if (!cast) {
+    cast = { key, lastFrame: performance.now() };
+    state.cast = cast;
+    try {
+      await cdpSend(tabId, "Page.startScreencast", params);
+    } catch (err) {
+      if (state.cast === cast) stopPreview(tabId);
+      throw err;
+    }
+  }
+  if (state.cast !== cast) return;
+  // Folded cards still probe control, but no longer request pixels.
+  clearTimeout(cast.idle);
+  cast.idle = setTimeout(() => stopPreview(tabId), 1500);
+
+  // Chrome bounds unacknowledged frames. Open one slot per card read so
+  // the animated overlay doesn't force continuous full-rate JPEG encoding.
+  if (cast.sessionId !== undefined) {
+    const { sessionId } = cast;
+    cast.sessionId = undefined;
+    await cdpSend(tabId, "Page.screencastFrameAck", { sessionId });
+  }
+  if (state.cast === cast && !cast.data && !cast.hidden) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 150);
+      cast.wake = () => { clearTimeout(timer); resolve(); };
+    });
+    cast.wake = undefined;
+  }
+  if (state.cast !== cast) return;
+  return cast;
+}
+
 // Never use captureVisibleTab for previews, even on debugger failure.
 export async function capturePreview(tabId, isCurrent, options) {
   const state = getTabState(tabId);
@@ -1193,13 +1258,28 @@ export async function capturePreview(tabId, isCurrent, options) {
     state.previewQuality ??= { compact: 40, expanded: 70 };
     const quality = state.previewQuality[mode];
     const params = { format: "jpeg", quality };
-    if (mode === "compact") {
-      params.clip = await compactClip(tabId, options);
-      if (!params.clip || !isCurrent() || !state.attached) return;
-      params.optimizeForSpeed = true;
+    const cast = await readCast(tabId, state, mode === "compact" ? {
+      ...params,
+      maxWidth: clampInt(options.maxWidth, 1, 640, 480),
+      maxHeight: clampInt(options.maxHeight, 1, 640, 480),
+    } : params);
+    if (!cast || !isCurrent() || !state.attached) return;
+    let data = cast.data;
+    cast.data = undefined;
+    if (!data && performance.now() - cast.lastFrame >= 500) {
+      // A background tab can stop producing frames entirely. A clip changes
+      // the live viewport, so recheck activation after the asynchronous reads.
+      if ((await chrome.tabs.get(tabId)).active) return;
+      if (mode === "compact") {
+        params.clip = await compactClip(tabId, options);
+        if (!params.clip) return;
+        params.optimizeForSpeed = true;
+      }
+      const tab = await chrome.tabs.get(tabId);
+      if (tab.active || !isCurrent() || state.cast !== cast) return;
+      data = cast.data ?? (await cdpSend(tabId, "Page.captureScreenshot", params)).data;
     }
-    const { data } = await cdpSend(tabId, "Page.captureScreenshot", params);
-    if (!data) return;
+    if (!data || state.cast !== cast) return;
     const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
     if (data.length * 3 / 4 - padding > 700 * 1024) {
       state.previewQuality[mode] = Math.max(10, quality - 15);

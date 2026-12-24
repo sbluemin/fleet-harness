@@ -8,7 +8,7 @@
  * - getActiveGroup(): returns the current active AI tab group title or null.
  */
 
-import { capturePreview, releaseTabState, runAction } from "./actions.js";
+import { capturePreview, releaseTabState, runAction, stopPreview } from "./actions.js";
 import { applyActiveFavicon, forgetFaviconState, restoreFavicon } from "./favicon.js";
 import { isRestrictedUrl, removeOverlay, syncOverlay } from "./overlay.js";
 
@@ -1078,6 +1078,7 @@ function installChromeListeners() {
     chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
       const ctrl = controlByChromeTab.get(tabId);
       if (!ctrl) return;
+      if (changeInfo.status === "loading" || changeInfo.url) stopPreview(tabId);
       const rec = tabsByOpaque.get(opaqueByChrome.get(tabId));
       if (rec && tab && !canAccess(ctrl, rec, tab)) {
         void releaseParticipantTabControl(ctrl.owner, ctrl.participant);

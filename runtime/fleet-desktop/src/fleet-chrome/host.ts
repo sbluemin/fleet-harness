@@ -14,7 +14,7 @@ import {
 } from "@fleet-console/protocol/desktop";
 
 export const FLEET_CHROME_EXTENSION_ID = "mhkjolejfhlbpieojpmfmegjmieaoedk";
-export const FLEET_CHROME_AVAILABLE_VERSION = "0.1.6";
+export const FLEET_CHROME_AVAILABLE_VERSION = "0.1.7";
 export const FLEET_CHROME_HOST_NAME_PROD = "com.dotobokuri.fleet.chrome";
 export const FLEET_CHROME_HOST_NAME_DEV = "com.dotobokuri.fleet.chrome.dev";
 const FLEET_CHROME_ORIGIN = `chrome-extension://${FLEET_CHROME_EXTENSION_ID}/`;

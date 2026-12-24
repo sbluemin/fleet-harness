@@ -2,6 +2,7 @@ import inspector from "node:inspector/promises";
 import { afterEach, expect, it, vi } from "vitest";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.resetModules();
 });
@@ -13,6 +14,8 @@ function deferred<T>() {
 }
 
 async function worker() {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  let emit!: (source: { tabId: number }, method: string, params: object) => void;
   let next = 0;
   let close!: (tabId: number) => void;
   const tab = { url: "https://example.org/", active: false, width: 1200, height: 800 };
@@ -36,7 +39,11 @@ async function worker() {
   const attach = vi.fn(async () => {});
   const detach = vi.fn(async () => {});
   const viewport = { pageX: 40, pageY: 640, clientWidth: 960, clientHeight: 640, zoom: 1.25 };
-  const sendCommand = vi.fn<(_target: unknown, method: string, params?: Record<string, unknown>) => Promise<unknown>>(async (_target, method) => {
+  const sendCommand = vi.fn<(_target: unknown, method: string, params?: Record<string, unknown>) => Promise<unknown>>(async (target, method) => {
+    if (method === "Page.startScreencast") {
+      emit(target as { tabId: number }, "Page.screencastVisibilityChanged", { visible: tab.active });
+      if (!tab.active) vi.advanceTimersByTime(600);
+    }
     if (method === "Page.getLayoutMetrics") return { cssVisualViewport: viewport };
     if (method === "Runtime.evaluate") return { result: { value: 2.5 } };
     return method === "Page.captureScreenshot" ? screenshot() : {};
@@ -62,7 +69,7 @@ async function worker() {
     },
     storage: { session: { get: async () => saved, set: async (value: object) => { saved = structuredClone(value); } } },
     scripting: { executeScript },
-    debugger: { attach, detach, sendCommand },
+    debugger: { attach, detach, sendCommand, onEvent: { addListener(fn: typeof emit) { emit = fn; } } },
   });
   // @ts-expect-error The MV3 worker runs directly as JavaScript in Chrome.
   const load = async () => (await import("../fleet-chrome-extension/tabs.js")).runCommand;
@@ -74,7 +81,8 @@ async function worker() {
     runCommand({ action, input, owner, participant });
   const create = () => call("tabs_create", { url: tab.url });
   const preview = (mode = "compact") => call("preview", { frame: true, mode, maxWidth: 600, maxHeight: 480 });
-  return { as, tabs, addTab, groups, executeScript, reload, call, create, preview, viewport, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
+  const frame = (tabId: number, data: string) => emit({ tabId }, "Page.screencastFrame", { sessionId: 7, data });
+  return { frame, as, tabs, addTab, groups, executeScript, reload, call, create, preview, viewport, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
 }
 
 it("only captures the controlled background tab, never falling back to the visible tab", async () => {
@@ -108,14 +116,25 @@ it("only captures the controlled background tab, never falling back to the visib
   }));
   expect(await w.preview("expanded")).toEqual({ tabId, data: "/9j/2Q==" });
   expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", { format: "jpeg", quality: 55 });
-  w.tab.active = true;
   w.screenshot.mockRejectedValueOnce(new Error("capture failed"));
   expect(await w.preview()).toEqual({ tabId });
+  w.tab.active = true;
+  w.screenshot.mockClear();
+  w.frame(2, "other-tab");
+  expect(await w.preview()).toEqual({ tabId });
+  w.frame(1, "/9j/2Q==");
+  expect(await w.preview()).toEqual({ tabId, data: "/9j/2Q==" });
+  expect(w.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Page.screencastFrameAck", { sessionId: 7 });
+  expect(w.screenshot).not.toHaveBeenCalled();
   expect(w.captureVisibleTab).not.toHaveBeenCalled();
   w.tab.url = "chrome://settings/";
   expect(await w.preview()).toBeNull();
   expect(w.attach).toHaveBeenCalledTimes(1);
   expect(w.detach).not.toHaveBeenCalled();
+  w.sendCommand.mockClear();
+  await w.call("release");
+  expect(w.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Page.stopScreencast", {});
+  expect(w.detach).toHaveBeenCalledWith({ tabId: 1 });
 });
 
 it("reports the current overlay when a new HTTP tab finishes loading during the previous tab's release", async () => {
