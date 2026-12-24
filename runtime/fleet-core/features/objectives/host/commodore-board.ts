@@ -1,10 +1,10 @@
 import { objectiveDelegation } from "../shared/commodore-board.js";
-import type { CommodoreBoardWakeCode, CommodoreBoardWatch, CommodoreTurnBindings, CommodoreWakeScope, CommodoreWakeSink } from "../shared/commodore-board.js";
+import type { CommodoreBoardWakeCode, CommodoreBoardWatch, CommodoreTurnBindings, CommodoreWakeSink } from "../shared/commodore-board.js";
 import type { ObjectiveStore } from "./store.js";
 import { prepareWakeChanges } from "./wake-changes.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { groupIdle, groupState, holdTargetOf, inboxReasons, livePersonHold, objectiveStatus, STALL_MS, stallDiagnosis, stallEpisode, stallGate, type BoardObserver, type InboxReason, type ObjectiveStatus, type StallDiagnosis } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { missionTitle, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 
 export const STALL_CHECK_MS = 5 * 60_000;
 /** 그룹 대화의 대기 중을 보는 주기. */
@@ -37,6 +37,45 @@ const REASON_WORDS: Record<InboxReason, string> = {
 };
 /** 보드 요약에 싣는 목표 수의 상한 — 넘으면 수만 적는다. */
 const BRIEF_OBJECTIVES = 8;
+/** 여러 목표가 한 턴에 묶여도 인용으로 늘어나는 분량은 함께 제한한다. */
+const BRIEF_QUOTES = 3_000;
+
+/** 원문은 JSON 문자열로 인용한다. 일부만 실었으면 판단 전에 전체를 읽도록 안내한다. */
+function wakeQuotes(lines: string[]) {
+  let room = BRIEF_QUOTES;
+  const add = (line: string) => {
+    const size = Array.from(line).length + 3;
+    if (size > room) return false;
+    lines.push(`  ${line}`);
+    room -= size;
+    return true;
+  };
+  const quote = (label: string, value: string, limit: number, preview = limit) => {
+    const chars = Array.from(value);
+    const clipped = chars.length > limit;
+    const text = clipped ? chars.slice(0, preview).join("") + "…" : value;
+    return add(`${label}: ${JSON.stringify(text)}`) && !clipped;
+  };
+  return { add, quote };
+}
+
+function appendPlan(objective: Objective, lines: string[], quotes: ReturnType<typeof wakeQuotes>) {
+  const previous = objective.extensionActive ? objective.extensions.at(-1)?.missionIds : undefined;
+  const titles = objective.missions.filter((m) => !m.done && !previous?.includes(m.id))
+    .map((m) => m.by && m.by !== "commander" ? { title: missionTitle(m), by: m.by } : missionTitle(m));
+  if (titles.length) {
+    const shown = quotes.add(`Commander plan, open missions this round: ${JSON.stringify(titles.slice(0, 6))}`);
+    if (!shown || titles.length > 6) lines.push("  Read section missions for the full plan.");
+  }
+  if (heldForPerson(objective, "criteria")) return;
+  let readProposals = false;
+  for (const proposal of objective.criteriaProposals) {
+    const target = proposal.target ? ` ${proposal.target}` : "";
+    const label = `Commander proposal ${proposal.id} ${proposal.kind}${target}`;
+    if (!quotes.quote(label, proposal.text ?? proposal.reason ?? "", 160) || proposal.annotation) readProposals = true;
+  }
+  if (readProposals) lines.push("  Read section criteriaProposals before judging the full proposals.");
+}
 
 /** 보드 대기 상태의 코드 — 수는 턴 직전의 보드에서 다시 센다. */
 const BOARD_CODES: ReadonlySet<WakeCode> = new Set<WakeCode>(["criteria", "review", "followup", "followup-failed", "member-failed", "pending", "planned"]);
@@ -165,6 +204,8 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   // 자문 키는 기동 때 들은 것으로 심지 않는다. 미응답 질문은 아래 첫 점검에서 id마다 한 번만 깨운다.
   const seen = waitingKeys(deps.objectives(commodoreId), deps.observe);
   for (const key of seen) if (key.startsWith("consultation:")) seen.delete(key);
+  // 종료로 검토가 끊긴 사이 완료된 목표는 유휴 점검 대상에서 빠진다.
+  for (const id of sink.unheard?.objectiveIds ?? []) seen.delete(`followup:${id}`);
   const runner: Runner = { commodoreId, seen, statuses: statusMap(deps.objectives(commodoreId)), stalledReported: new Set(), notifiedStall: new Map(), emptyReported: !hasOpen(deps.objectives(commodoreId)), selfWrites: new Map(), moves: new Map(), idleSince: new Map(), settled: new Map(), restSince: new Map(), blockedHeard: new Map() };
   // 감시 이전부터 멈춘 보드는 첫 점검(`settle(…, true)`)이 서명을 채우고, 지난 종료가 듣지 못했다고 남긴 목표(`sink.unheard`)가
   // 아니면 기동으로는 깨우지 않는다. 그 뒤 같은 대기가 계속되면 서명·대기 시작이 모두 같아 다시 깨우지 않는다.
@@ -376,7 +417,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   });
 
   /** 이번 턴의 보드 요약 — 깨운 목표의 지금 자리와 지난 턴 뒤 이동, 그리고 깨우지 않은 목표의 이동. 이동 기록은 여기서 비운다. */
-  const briefOf = (runner: Runner, ids: readonly string[], scope?: CommodoreWakeScope | null, delegationId?: string) => {
+  const briefOf: CommodoreBoardWatch["brief"] = (ids, scope, delegationId, consultationIds) => {
     const objectives = deps.objectives(runner.commodoreId);
     const byId = new Map(objectives.map((objective) => [objective.id, objective]));
     const at = now();
@@ -385,6 +426,8 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       ? scope.woke.filter((item) => item.codes.includes("stalled")).map((item) => item.id)
       : woke.filter((id) => stallNotices.has(id)));
     const lines: string[] = [];
+    const quotes = wakeQuotes(lines);
+    const provisionalFollowups: string[] = [];
     for (const id of woke.slice(0, BRIEF_OBJECTIVES)) {
       const objective = byId.get(id)!;
       const done = objective.missions.filter((mission) => mission.done).length;
@@ -407,6 +450,29 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       const moves = runner.moves.get(id);
       if (moves?.length) lines.push(`  since your last turn: ${moves.join("; ")}`);
       runner.moves.delete(id);
+      if (objective.removed) continue;
+
+      const asks = consultationIds?.get(id);
+      if (asks) {
+        let readQuestions = false;
+        for (const ask of objective.consultations) {
+          if (ask.reply || !asks.includes(ask.id)) continue;
+          if (!quotes.quote(`Commander question ${ask.id}`, ask.question, 1_500, 200)) readQuestions = true;
+        }
+        if (readQuestions) lines.push("  Read section consultations for the full questions.");
+      }
+      if (!scope?.woke.some((item) => item.id === id && item.codes.includes("settled"))) continue;
+      if (objective.planning) appendPlan(objective, lines, quotes);
+      if (reasons.includes("followup") && !heldForPerson(objective, "followup")) {
+        const open = objective.followups.filter((f) => f.state === "open").map(({ id, rev, title }) => ({ id, rev, title }));
+        // 인계 사건 때 지휘관이 일하고 있었다면 대기 키가 아직 없다. 이번 검토에 함께 실은 후보는
+        // 같은 턴의 완료 사건이 새 대기로 보지 않게 한다. 판단이나 후보 상태는 바꾸지 않는다.
+        if (!quotes.add(`Commander follow-ups (decide at this review, no separate wake): ${JSON.stringify(open)}`)) {
+          lines.push("  Read section followups for open candidates.");
+        } else if (!runner.seen.has(`followup:${id}`)) {
+          provisionalFollowups.push(id);
+        }
+      }
     }
     if (woke.length > BRIEF_OBJECTIVES) { lines.push(`- and ${woke.length - BRIEF_OBJECTIVES} more (read the board)`); for (const id of woke.slice(BRIEF_OBJECTIVES)) runner.moves.delete(id); }
     const others = [...runner.moves].filter(([id, moves]) => moves.length && ownerOf(byId.get(id)) === delegationId);
@@ -420,7 +486,16 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     if (!lines.length && !otherLines.length && !changes?.text) return null;
     const text = [...(lines.length ? ["Board at wake:", ...lines] : []), ...(otherLines.length ? ["Other objectives moved since your last turn:", ...otherLines] : []),
       ...(changes?.text ? [changes.text] : [])].join("\n");
-    return { text, acknowledge: () => changes?.acknowledge() };
+    for (const id of provisionalFollowups) runner.seen.add(`followup:${id}`);
+    const rollback = () => {
+      for (const id of provisionalFollowups) {
+        const key = `followup:${id}`;
+        // 이미 완료 사건이 지나갔으면 유휴 재시도는 거둬진다. 그때 막은 후속을 지금 다시 줄에 넣는다.
+        if (runner.statuses.get(id)?.status === "done" && runner.seen.has(key)) wake(runner, "followup", { objectiveId: id });
+        else runner.seen.delete(key);
+      }
+    };
+    return { text, acknowledge: () => changes?.acknowledge(), rollback };
   };
 
   /** 보드 도구를 감싸 사령관이 쓰는 목표를 표시한다 — 쓰는 동안과 끝난 뒤 잠깐, 그 목표의 상태 변화는 사령관 자신의 것이다. */
@@ -575,7 +650,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     recount: (delegationId) => new Map(inboxDigest(forOwner(deps.objectives(commodoreId), delegationId), deps.observe)),
     scope: (pending, owner) => scopeOf(runner, pending, owner),
     empty: () => !hasOpen(deps.objectives(commodoreId)),
-    brief: (ids, scope, owner) => briefOf(runner, ids, scope, owner),
+    brief: briefOf,
     attribute: (tool, turn) => selfAttributed(runner, tool, turn),
     dispose: () => { disposed = true; for (const cleanup of cleanups.splice(0)) cleanup(); },
   };

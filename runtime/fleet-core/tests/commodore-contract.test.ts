@@ -4723,7 +4723,7 @@ describe("commodore supervisor", () => {
       supervisor = make(); supervisor.sync("restart");
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(consultationWakes()).toHaveLength(1);
-      expect(sessions.at(-1)!.sent[0]).toContain("c-ask");
+      expect(sessions.at(-1)!.sent[0]).toContain(`Commander question ${ask.id}: ${JSON.stringify(ask.question)}`);
       const afterAsk = sessions.length;
       sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: running.id });
@@ -4733,6 +4733,7 @@ describe("commodore supervisor", () => {
       expect(consultationWakes()).toHaveLength(1);
       await supervisor.dispose();
       // clear는 coalesce 전 질문을 끊고 감시를 새로 세운다. 미응답 질문은 그 감시에서 한 번 돌아온다.
+      ask.question = "긴 질문 ".repeat(301);
       supervisor = make(); supervisor.sync("restart");
       await vi.advanceTimersByTimeAsync(10);
       await supervisor.clear("t1");
@@ -4741,6 +4742,10 @@ describe("commodore supervisor", () => {
       expect(sessions.at(-1)!.sent[0]).toContain("c-ask");
       sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
       const afterClear = sessions.length;
+      expect(sessions.at(-1)!.sent[0]).toContain(ask.question.slice(0, 40));
+      expect(sessions.at(-1)!.sent[0]).not.toContain(ask.question.slice(0, 201));
+      expect(sessions.at(-1)!.sent[0]).toContain("section consultations");
+      ask.question = "긴 질문 ".repeat(300);
       await supervisor.dispose();
       supervisor = make(); supervisor.sync("restart");
       await vi.advanceTimersByTimeAsync(10);
@@ -4749,7 +4754,7 @@ describe("commodore supervisor", () => {
       supervisor = make(); supervisor.sync("restart");
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(consultationWakes()).toHaveLength(2);
-      expect(sessions.at(-1)!.sent[0]).toContain("c-ask");
+      expect(sessions.at(-1)!.sent[0]).toContain(ask.question);
       sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(10);
       await supervisor.dispose();
       Object.assign(ask, { reply: { kind: "no-additional-advice", at: 2, by: { kind: "commodore", commodoreId: "t1" } } });
@@ -4758,6 +4763,22 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(sessions).toHaveLength(beforeAnswered);
       expect(consultationWakes()).toHaveLength(2);
+
+      // 검토 입력을 보낸 턴이 중단되면 그사이 완료된 목표의 열린 후보를 잃지 않는다.
+      commanderActivity = "running";
+      Object.assign(running, { awaitingReview: true, boardUpdatedAt: Date.now(), followups: [{ id: "unheard", state: "open", rev: 1, title: "Unheard" }] });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: running.id });
+      commanderActivity = "idle";
+      await vi.advanceTimersByTimeAsync(settleWait);
+      expect(sessions.at(-1)!.sent.at(-1)).toContain("Unheard");
+      Object.assign(running, { awaitingReview: false, done: { at: Date.now(), by: "human" } });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: running.id });
+      await supervisor.stopTurn("t1");
+      h.store.transcriptAppend("t1", { kind: "message", text: "Resume." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(wakes().at(-1)?.reasons).toContain("followup:1");
+      sessions.at(-1)!.finish(); await vi.advanceTimersByTimeAsync(settleWait);
+      expect(wakes().filter((entry) => entry.reasons.includes("followup:1"))).toHaveLength(1);
       await supervisor.dispose();
     } finally { vi.useRealTimers(); }
   });
@@ -5183,6 +5204,11 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(settleWait);
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard);
       // 다른 목표가 계속 일해도 기다리지 않는다. 확인 중에 온 사람의 말은 원래 시각에 보고와 함께 간다.
+      const original = objectives[0]!;
+      objectives[0] = { ...original, extensionActive: true, extensions: [{ n: 1, missionIds: ["old"] }],
+        missions: [{ id: "old", title: "Earlier round", done: false }, { id: "done", title: "Finished", done: true },
+          { id: "new", title: "Test pairing", done: false }, { id: "verify", title: "Verify reconnect", done: false }],
+        criteriaProposals: [{ id: "p1", kind: "add", text: "A paired device can reconnect." }] } as unknown as Objective;
       objectives.push({ ...objectives[0]!, id: "working", planning: false, commenced: true, criteriaProposals: [] });
       commanderActivity.set("working", "running");
       commanderActivity.delete("o1");
@@ -5191,6 +5217,12 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(tokens().at(-1)).toEqual(["message", "settled:1"]);
       expect(currentSession.sent.at(-1)).toContain("Check the proposal.");
+      const plan = currentSession.sent.at(-1)!;
+      expect(plan).toContain("Test pairing");
+      expect(plan).toContain("Verify reconnect");
+      expect(plan).toContain("A paired device can reconnect.");
+      expect(plan).not.toMatch(/Earlier round|Finished/);
+      objectives[0] = original;
       objectives.pop();
       commanderActivity.delete("working");
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 1);
@@ -5290,18 +5322,27 @@ describe("commodore supervisor", () => {
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o4" });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o5" });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o6" });
+      // 지휘관 턴 중 인계한 뒤 별도 보드 사건 없이 쉰다.
+      commanderActivity.set("o4", "running");
+      Object.assign(made, { commenced: true, awaitingReview: true, missions: [{ id: "m1", done: true }],
+        followups: [{ id: "f1", rev: 2, title: "Reconnect after sleep", state: "open" }, { id: "f2", rev: 1, title: "Withdrawn", state: "discarded" }] });
+      for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o4" });
+      commanderActivity.delete("o4");
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 7);
       await vi.advanceTimersByTimeAsync(settleWait);
       expect(tokens().at(-1)).toEqual(["settled:2"]);
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 8);
       const secondEntries = h.store.transcriptRead("t1").entries;
+      expect(currentSession.sent.at(-1)).toContain('"id":"f1","rev":2,"title":"Reconnect after sleep"');
+      expect(currentSession.sent.at(-1)).not.toContain("Withdrawn");
       expect(secondEntries.slice(-4, -2)).toMatchObject([{ kind: "wake", reasons: ["settled:2"] }, { kind: "wake-scope", woke: [{ id: "o4", codes: ["settled"] }, { id: "o5", codes: ["settled"] }] }]);
-      Object.assign(made, { done: { at: Date.now(), by: "human" } });
+      Object.assign(made, { awaitingReview: false, done: { at: Date.now(), by: "human" } });
       Object.assign(chosen, { done: { at: Date.now(), by: "human" } });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o4" });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o5" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      // 검토 때 함께 본 후속만으로 완료 직후 다시 깨우지 않는다.
       expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 8);
       Object.assign(objectives[0]!, { awaitingReview: false, personHolds: [] });
       Object.assign(objectives[1]!, { done: { at: Date.now(), by: "human" } });

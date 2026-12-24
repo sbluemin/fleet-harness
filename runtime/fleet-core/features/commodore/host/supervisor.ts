@@ -1597,7 +1597,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         ...(replied ? [`This continues an unfinished Admiral request with a Commodore's answer to what you asked for it. Finish that request and admiral_report. The request: ${JSON.stringify(replied.request)}`] : [])];
       const scope = boardWatch?.scope(new Map(pending.map(([code, reason]) => [code, [...(reason.ids?.keys() ?? [])]])), boardOwner);
       // 깨운 목표(대기 중·정체·맡김)의 보드 요약과 깨우지 않고 모은 단계 이동 — 모델이 이 턴에 읽는다.
-      const brief = boardWatch?.brief([...new Set(pending.flatMap(([, reason]) => [...(reason.ids?.keys() ?? [])]))], scope, boardOwner);
+      const brief = boardWatch?.brief([...new Set(pending.flatMap(([, reason]) => [...(reason.ids?.keys() ?? [])]))],
+        scope, boardOwner, batch.get("consultation")?.ids);
       const board = brief?.text;
       const turnId = `t_${randomUUID()}`;
       const hasHumanMessages = messages.length > 0;
@@ -1649,7 +1650,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         try { return deps.store.transcriptRead(runner.commodoreId, { limit: 1 }).entries.at(-1)?.seq ?? 0; }
         catch { return 0; }
       })();
-      let outcome: CommodoreTurnOutcome;
+      let outcome: CommodoreTurnOutcome | undefined;
       let stoppedByPerson = false;
       try {
         const openUIFeedback = admiralDelegationId ? undefined : runner.openUIFeedback;
@@ -1676,7 +1677,10 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         }
         // 성공하거나 사람이 멈춘 턴에 건넨 말은 소비됐다. 재실리지 않으므로 아직 전하지 않은 멘션도 여기서 확정한다.
         if (outcome.outcome === "ok" || stoppedByPerson) for (const message of runner.turnMessages) if (message.mentions?.length) record(runner, { kind: "mention-result", messageSeq: message.seq, unrelayed: message.mentions.filter((peer) => !runner.turnSent.has(peer.id)) });
-      } finally { delete runner.tfJudgedSeqs; runner.turnMessages = []; runner.turnMail = []; }
+      } finally {
+        delete runner.tfJudgedSeqs; runner.turnMessages = []; runner.turnMail = [];
+        if (outcome?.outcome !== "ok") brief?.rollback?.();
+      }
       if (outcome.outcome === "ok") {
         brief?.acknowledge();
         // 성공한 턴만 세션의 이미지 예산에 센다 — 실패한 턴이 재시도 예산을 미리 먹지 않는다.
