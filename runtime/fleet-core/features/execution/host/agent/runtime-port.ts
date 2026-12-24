@@ -690,7 +690,7 @@ async function prepareAgyToolProfile(
   options: { readonly prefix: string; readonly description: string; readonly inheritMcp: boolean },
 ): Promise<{ name: string; root: string; remove(): Promise<void> }> {
   const equivalents: Readonly<Record<string, string>> = {
-    Bash: "run_command", Read: "read_file", Glob: "find_by_name", Grep: "grep_search",
+    Bash: "run_command", Read: "read_file", Edit: "edit_file", Write: "write_file", Glob: "find_by_name", Grep: "grep_search",
     WebSearch: "search_web", WebFetch: "read_url_content",
   };
   const tools = [...new Set(builtins.flatMap((builtin) => Object.hasOwn(equivalents, builtin) ? [equivalents[builtin]!] : []))];
