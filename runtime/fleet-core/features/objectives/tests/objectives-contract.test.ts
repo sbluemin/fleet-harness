@@ -1368,7 +1368,7 @@ describe("Objectives contract", () => {
     expect(fs.readdirSync(path.dirname(h.objectiveFile(future.id))).some((name) => name.includes(".broken-"))).toBe(false);
     // 비문자열 등 손상 값은 기존대로 격리한다.
     expect(fs.readdirSync(path.dirname(h.objectiveFile(corrupt.id))).some((name) => name.includes(".broken-"))).toBe(true);
-    // 완료 전 Swarm 과 완료 후 승격된 모드(members)를 /modes 가 최신 값으로 돌려준다.
+    // 완료·보관한 Swarm 도 /modes 와 검색에서 Swarm 이다.
     const routes = createObjectiveRoutes(h.ctx, reloaded.store, reloaded.launch);
     const modesGet = async (ids: string[]) => {
       let captured: { status: number; value: unknown } = { status: 0, value: null };
@@ -1386,10 +1386,10 @@ describe("Objectives contract", () => {
     });
     await reloaded.launch.complete(swarm.id);
     await reloaded.launch.archive(swarm.id);
-    expect(reloaded.store.find(swarm.id)!.executionMode).toBe("members");
+    expect(reloaded.store.find(swarm.id)!.executionMode).toBe("swarm");
     expect(await modesGet([swarm.id, future.id, "missing-id"])).toEqual({
       status: 200,
-      value: { modes: { [swarm.id]: "members", [future.id]: "members", "missing-id": null } },
+      value: { modes: { [swarm.id]: "swarm", [future.id]: "members", "missing-id": null } },
     });
     expect((await modesGet([])).status).toBe(400);
     expect((await modesGet(Array(101).fill(swarm.id))).status).toBe(400);
@@ -1401,7 +1401,7 @@ describe("Objectives contract", () => {
     try {
       await routes.find((entry) => entry.name === "palette-search")!.handler({ req: { method: "POST" } as never, res: {} as never, pathname: "palette-search" });
     } finally { h.ctx.http.writeJson = origWrite; h.ctx.http.readJsonBody = origRead; }
-    expect(palette).toMatchObject({ status: 200, value: { objectives: [expect.objectContaining({ id: swarm.id, executionMode: "members", done: true, archived: true })] } });
+    expect(palette).toMatchObject({ status: 200, value: { objectives: [expect.objectContaining({ id: swarm.id, executionMode: "swarm", done: true, archived: true })] } });
   });
 
   it("creates a pending objective and launches its Commander once on demand", async () => {
@@ -5102,7 +5102,7 @@ describe("Objectives contract", () => {
     expect(promotedSolo.isError).toBe(false);
     expect(h.store.find(soloId)?.executionMode).toBe("solo");
 
-    // Default add starts in Swarm, and completing a reviewed Swarm promotes its report and shared files into the finished objective without replanning.
+    // Default add starts in Swarm, and a completed Swarm keeps its mode, report and files; reopening returns it to review and steer continues it.
     const finishSwarm = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Finish swarm" });
     expect(finishSwarm.structuredContent.stored).toMatchObject({ executionMode: "swarm" });
     const finishId = String(finishSwarm.structuredContent.objectiveId);
@@ -5115,34 +5115,27 @@ describe("Objectives contract", () => {
     expect(finished.isError).toBe(false);
     const doneObj = h.store.find(finishId)!;
     expect(doneObj.done).toBeTruthy();
-    expect(doneObj.executionMode).toBe("solo");
-    expect(doneObj.promotedAt).toBeTypeOf("number");
-    expect(doneObj.swarmReport).toBeUndefined();
-    expect(doneObj.missions).toHaveLength(1);
-    expect(doneObj.missions[0]).toMatchObject({ done: true, records: [{ lines: ["All done"] }] });
-    expect(doneObj.results).toHaveLength(1);
-    expect(doneObj.results[0]).toMatchObject({ kind: "evidence", label: "summary.md", sourceMissionId: doneObj.missions[0]!.id });
+    expect(doneObj.executionMode).toBe("swarm");
+    expect(doneObj.swarmReport).toMatchObject({ summary: ["All done"], files: ["summary.md"] });
+    expect(doneObj.missions).toEqual([]);
+    expect(doneObj.results).toEqual([]);
+    expect(fs.existsSync(path.join(finishShared, "summary.md"))).toBe(true);
+    expect((await execCommodore(reviewTool, { action: "reopen", objectiveId: finishId })).isError).toBe(false);
+    expect(h.store.find(finishId)).toMatchObject({ executionMode: "swarm", awaitingReview: true });
+    expect((await execCommodore(runTool, { action: "steer", objectiveId: finishId, context: "One more check" })).isError).toBe(false);
+    expect(h.store.find(finishId)).toMatchObject({ executionMode: "swarm", awaitingReview: false });
 
-    // Completing a Swarm that already has a mission preserves both the existing mission and the Swarm report summary.
-    const preMissionSwarm = await execCommodore(runTool, { action: "add", theaterId: "t1", title: "Swarm with mission" });
-    const preMissionId = String(preMissionSwarm.structuredContent.objectiveId);
-    h.store.missionAdd(preMissionId, { title: "Existing mission", text: "Added before completion" });
-    await execCommodore(runTool, { action: "commence", objectiveId: preMissionId });
-    h.activity.set(preMissionId, "idle");
-    const preMissionShared = h.store.sharedDir("c1", preMissionId);
-    fs.writeFileSync(path.join(preMissionShared, "report.md"), "# Findings\nVerified.\n");
-    await callSwarm("swarm_report", { summary: ["Preserved findings"], files: ["report.md"], recommendation: "finish" }, preMissionId);
-    const preMissionDone = await execCommodore(reviewTool, { action: "complete", objectiveId: preMissionId });
-    expect(preMissionDone.isError).toBe(false);
-    const doneWithMission = h.store.find(preMissionId)!;
-    expect(doneWithMission.done).toBeTruthy();
-    expect(doneWithMission.executionMode).toBe("solo");
-    expect(doneWithMission.swarmReport).toBeUndefined();
-    expect(doneWithMission.missions).toHaveLength(2);
-    expect(doneWithMission.missions[0]).toMatchObject({ title: "Existing mission" });
-    expect(doneWithMission.missions[1]).toMatchObject({ done: true, records: [{ lines: ["Preserved findings"] }] });
-    expect(doneWithMission.results).toHaveLength(1);
-    expect(doneWithMission.results[0]).toMatchObject({ kind: "evidence", label: "report.md", sourceMissionId: doneWithMission.missions[1]!.id });
+    // Promoting a reviewed Swarm carries its report and files into the planned objective; an unusable file stays in the shared folder.
+    h.activity.set(finishId, "idle");
+    fs.writeFileSync(path.join(finishShared, "raw.bin"), "raw");
+    await callSwarm("swarm_report", { summary: ["Goal is clear"], files: ["raw.bin", "summary.md"], recommendation: "promote" }, finishId);
+    expect((await execCommodore(runTool, { action: "promote", objectiveId: finishId })).isError).toBe(false);
+    const carried = h.store.find(finishId)!;
+    expect(carried).toMatchObject({ executionMode: "solo", planning: true, awaitingHandoff: false });
+    expect(carried.swarmReport).toBeUndefined();
+    expect(carried.missions).toMatchObject([{ done: true, records: [{ lines: ["Goal is clear"] }] }]);
+    expect(carried.results).toMatchObject([{ kind: "evidence", label: "summary.md", sourceMissionId: carried.missions[0]!.id }]);
+    expect(h.sent.at(-1)?.text).toContain("Promoted from Swarm");
   });
 
   it("keeps stopped objectives (normal and Swarm) from waking their Commander on member failure or idle notices across restart until resumed", async () => {

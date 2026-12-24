@@ -49,7 +49,7 @@ export function planTurn(objective: Objective, language: PromptLanguage, by: Obj
   const extension = !round ? "" : language === "ko"
     ? ` 확장 ${round.n} 회차입니다 — 끝난 임무와 기존 기준은 두고 더할 것만 구상하세요. 충족한 옛 기준을 다시 확인해야 하면 criteria에 {recheck: 기준 번호 또는 id, reason}으로 제안하세요. 승인된 기준만 충족 표시가 풀립니다.`
     : ` This is extension ${round.n} — keep finished missions and existing criteria and plan only the added scope. Propose any old met criterion that needs rechecking in criteria with {recheck: criterion number or id, reason}; only an approved recheck clears its met evidence.`;
-  const promoted = !round && objective.promotedAt !== undefined && objective.promotedAt !== null && objective.missions.length === 0 ? (language === "ko"
+  const promoted = !round && objective.promotedAt !== undefined && objective.promotedAt !== null && objective.missions.every((mission) => mission.done) ? (language === "ko"
     ? " Swarm에서 승격되었습니다 — 공유 폴더(evidence_dir)의 산출물과 기존 구성원·대화를 이어받아 임무와 달성 기준을 구상하세요."
     : " Promoted from Swarm — carry forward the shared folder (evidence_dir), existing members, and conversation when planning missions and criteria.") : "";
   const request = quoted(round?.context ?? objective.planRequest);

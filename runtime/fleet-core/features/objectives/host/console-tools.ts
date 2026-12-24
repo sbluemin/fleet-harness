@@ -246,8 +246,8 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
 const sessionGroups = [
   boardGroup(BOARD_VIEW_TOOL, "Search includes archived objectives (limit 50 with query). Read by section. While running/background use read/evidence, never transcript unless stalled, member-failed or review. Idle permits it.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
-  boardGroup(BOARD_RUN_TOOL, "New objectives start in Swarm (Commander alone). Auto or fleet-models. hand_off only if stalled idle. promote exits Swarm mid-way.", ["add", "plan", "commence", "member_add", "steer", "stop", "compact", "extend", "promote", "hand_off"]),
-  boardGroup(BOARD_REVIEW_TOOL, "complete promotes reviewed Swarm into a finished objective; leaves unselected follow-ups open. Adopt later with complete and followups without reopening.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
+  boardGroup(BOARD_RUN_TOOL, "Auto or fleet-models. hand_off only if stalled idle. promote carries Swarm results into standard objective planning.", ["add", "plan", "commence", "member_add", "steer", "stop", "compact", "extend", "promote", "hand_off"]),
+  boardGroup(BOARD_REVIEW_TOOL, "complete preserves Swarm mode. Unselected follow-ups stay open for adoption via complete with followups without reopening.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
   boardGroup(BOARD_CONSULT_TOOL, "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Save reviewed rules only. No secrets, grants or exceptions. Edit with standingId + version.", ["consult_answer", "decision_update", "standing_list", "standing_save", "standing_revoke"]),
 ];
 /** `console_` 표식의 행위 낱말 — 내부 action 이름을 보이지 않는다. 쓰기 action 이 늘면 타입이 여기 낱말을 요구한다. */
@@ -311,7 +311,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
     if (action !== "edit" && action !== "plan" && action !== "commence" && action !== "steer") return;
     const board = store.find(objectiveId);
     if (board?.commodoreId !== bound.commodoreId || !board.done) return;
-    if (board.executionMode === "swarm") return `Use ${reopen} first, then ${BOARD_RUN_TOOL} steer to continue the Swarm.`;
+    if (board.executionMode === "swarm") return `Use ${reopen} first.`;
     const extend = `For new work, ${BOARD_RUN_TOOL} extend with context reopens the objective directly.`;
     return action === "edit" ? `${extend} For edits alone, use ${reopen} first.` : extend;
   };

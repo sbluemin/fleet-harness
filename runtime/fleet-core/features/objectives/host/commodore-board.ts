@@ -358,6 +358,8 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       const signature = boardSignature(objective);
       const last = runner.settled.get(objective.id);
       if (last?.signature === signature && last?.idleSince === since) continue;
+      // 검토 대기로 둔 Swarm 은 사람과 지휘관이 말을 주고받을 때마다 쉰다. 이미 들은 보고 그대로면 다시 깨우지 않는다.
+      if (last?.signature === signature && objective.executionMode === "swarm" && objective.awaitingReview) { runner.settled.set(objective.id, { signature, idleSince: since }); continue; }
       // 구성원 보고가 끼지 않는 구상 결과·인계는 연속 두 번의 유휴 관측으로 확인한다. 이미 멈춰 확인 중인
       // 다른 그룹의 보고는 함께 묶되, 일하는 중이거나 이미 들은 그룹 때문에 늦추지 않는다.
       const planned = objective.planning && (objective.missions.length > 0 || objective.criteriaProposals.length > 0);
@@ -640,11 +642,16 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   return {
     stillIdle: (id) => {
       const since = runner.idleSince.get(id);
-      if (since === undefined || since !== runner.settled.get(id)?.idleSince || !deps.observe) return false;
+      if (since === undefined || since !== runner.settled.get(id)?.idleSince || !deps.observe) {
+        // 전하지 못하고 거두는 깨움이다 — 다시 쉬면 같은 보고라도 깨우게 들은 기록을 지운다.
+        runner.settled.delete(id);
+        return false;
+      }
       const objective = deps.reads ? deps.reads.find(id) : deps.objectives(commodoreId).find((row) => row.id === id);
       if (objective && !objective.done && !objective.removed && groupIdle(objective, deps.observe)) return awaitsCommodore(objective, deps.observe);
       // 다음 점검 전에 끝나는 짧은 재개도 새 대기 구간으로 센다.
       runner.idleSince.delete(id);
+      runner.settled.delete(id);
       return false;
     },
     recount: (delegationId) => new Map(inboxDigest(forOwner(deps.objectives(commodoreId), delegationId), deps.observe)),
