@@ -693,6 +693,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const backRef = useRef<HTMLButtonElement>(null);
   const origin = useRef<HTMLButtonElement | null>(null);
   const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null);
+  /** 기본 목록에서 내려간 작전을 대화의 멘션에서 열 때 서버에서 읽은 것. */
+  const [revealedPast, setRevealedPast] = useState<{ readonly task: AdmiralTask; readonly delegations: readonly AdmiralDelegation[] } | null>(null);
   const [expandedObjectiveId, setExpandedObjectiveId] = useState<string | null>(null);
   const [recallingTaskId, setRecallingTaskId] = useState<string | null>(null);
   const [recallFailedTaskId, setRecallFailedTaskId] = useState<string | null>(null);
@@ -739,6 +741,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     listScrollTopRef.current = 0;
     lastObjectiveRowRef.current = null;
   }, [snap.connectionEpoch]);
+
+  useEffect(() => { setRevealedPast(null); }, [snap.connectionEpoch, clearedThrough]);
 
   // 검색어 입력 시 디바운스 후 서버 과거 기록(200건 밖 포함)을 조회한다. 응답 역전·clear·연결 전환 유출을 차단한다.
   useEffect(() => {
@@ -811,10 +815,11 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
 
   const delegationsById = useMemo(() => {
     const map = new Map<string, AdmiralDelegation>();
+    for (const item of revealedPast?.delegations ?? []) map.set(item.id, item);
     for (const item of historySearchDelegations) map.set(item.id, item);
     for (const item of delegations) map.set(item.id, item);
     return map;
-  }, [delegations, historySearchDelegations]);
+  }, [delegations, historySearchDelegations, revealedPast]);
 
   const commodoreObjectiveMap = useMemo(() => {
     const map = new Map<string, AdmiralCommodoreObjectiveSummary>();
@@ -952,6 +957,16 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     }
     setSelection(null);
     setRevealedTaskId(targetId);
+    if (!targetRow) {
+      let live = true;
+      void fetchAdmiralTaskHistory({ query: targetId }).then((page) => {
+        const task = page?.tasks.find((item) => item.id === targetId);
+        if (!live || !page || !task) return;
+        setRevealedPast({ task, delegations: page.delegations });
+        setSelection({ id: targetId, leaving: false });
+      }, () => {});
+      return () => { live = false; };
+    }
     const frame = window.requestAnimationFrame(() => {
       const items = listContainerRef.current?.querySelectorAll("[data-admiral-task-item]") ?? [];
       for (const el of items) {
@@ -1129,7 +1144,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   const selected = selection && (taskRows.find(row => row.task.id === selection.id)
-    ?? historySearchRows.find(row => row.task.id === selection.id));
+    ?? historySearchRows.find(row => row.task.id === selection.id)
+    ?? (revealedPast?.task.id === selection.id ? buildRow(revealedPast.task, false) : undefined));
   const focused = !!selected && !selection?.leaving;
   const leaveTask = useCallback(() => {
     setSelection(prev => prev && { ...prev, leaving: true });
@@ -1223,7 +1239,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     type Report = { id: string; seq?: number; text: string; at: number; ids: readonly string[]; streaming: boolean };
     const map = new Map<string, Report[]>();
     const taskByDelegation = new Map<string, string>();
-    for (const task of [...historySearchTasks, ...tasks]) {
+    for (const task of [...(revealedPast ? [revealedPast.task] : []), ...historySearchTasks, ...tasks]) {
       for (const id of task.delegationIds) taskByDelegation.set(id, task.id);
     }
     // 여러 태스크의 위임을 묶은 보고는 각 태스크에 한 번씩, 해당 위임 링크만 붙인다.
@@ -1256,7 +1272,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     }
     for (const reports of map.values()) reports.reverse();
     return map;
-  }, [snap.olderReports, snap.transcript, snap.live.turnId, snap.live.text, snap.live.reportDelegationIds, historySearchTasks, tasks]);
+  }, [snap.olderReports, snap.transcript, snap.live.turnId, snap.live.text, snap.live.reportDelegationIds, revealedPast, historySearchTasks, tasks]);
 
   const historyComplete = snap.olderReports !== null;
   const renderTaskItem = (row: (typeof taskRows)[number], collapsed = true) => {
