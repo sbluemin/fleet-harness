@@ -145,20 +145,20 @@ describe("model catalog", () => {
 
   it("checks each role independently at the score of the selected effort", () => {
     const { lead, overseer } = CATALOG_ROLE_THRESHOLDS;
-    const scores = { low: 52, medium: 53, high: 56, xhigh: 57 };
+    const scores = { low: 49, medium: 50, high: 54, xhigh: 55 };
     const efforts = Object.keys(scores);
-    expect(lowestQualifyingEffort(scores, efforts, overseer)).toBe("medium");
-    expect(lowestQualifyingEffort(scores, efforts, lead)).toBe("xhigh");
-    expect(Object.values(scores).map(recommendedModelRole)).toEqual([undefined, "overseer", "overseer", "lead"]);
+    expect(lowestQualifyingEffort(scores, efforts, overseer)).toBe("xhigh");
+    expect(lowestQualifyingEffort(scores, efforts, lead)).toBe("medium");
+    expect(Object.values(scores).map(recommendedModelRole)).toEqual([undefined, "lead", "lead", "overseer"]);
     // 제독 기준은 선택기 안내 전용이라 라우팅 풀 추천 역할로 나오지 않는다.
-    expect(CATALOG_ROLE_THRESHOLDS.admiral).toBe(48);
-    expect(lowestQualifyingEffort({ low: 47, medium: 48 }, ["low", "medium"], CATALOG_ROLE_THRESHOLDS.admiral)).toBe("medium");
-    expect(recommendedModelRole(50)).toBeUndefined();
-    expect(catalogModelQualifiesForRole("codex--gpt-6.3-astra", "medium", "admiral")).toBe(true);
+    expect(CATALOG_ROLE_THRESHOLDS.admiral).toBe(57);
+    expect(lowestQualifyingEffort({ low: 56, medium: 57 }, ["low", "medium"], CATALOG_ROLE_THRESHOLDS.admiral)).toBe("medium");
+    expect(recommendedModelRole(57)).toBe("overseer");
+    expect(catalogModelQualifiesForRole("codex--gpt-6.3-astra", "high", "admiral")).toBe(true);
 
     const model = "codex--gpt-6.3-astra";
-    expect(catalogModelQualifiesForRole(model, "medium", "lead")).toBe(false);
-    expect(catalogModelQualifiesForRole(model, "medium", "overseer")).toBe(true);
+    expect(catalogModelQualifiesForRole(model, "medium", "lead")).toBe(true);
+    expect(catalogModelQualifiesForRole(model, "medium", "overseer")).toBe(false);
     expect(catalogModelQualifiesForRole(model, "high", "lead")).toBe(true);
     expect(catalogModelQualifiesForRole(model, "high", "overseer")).toBe(true);
     expect(catalogModelQualifiesForRole("antigravity--gemini-pro-orchestrator-neon", "high", "lead")).toBe(false);
@@ -198,7 +198,7 @@ function minimalRegistry() {
     version: 1,
     updatedAt: "2026-08-01T00:00:00Z",
     intelligenceIndex: { name: "Test Index", observedAt: "2026-08-01", note: "test fixture" },
-    roleThresholds: { lead: 57, overseer: 53, admiral: 48 },
+    roleThresholds: { lead: 50, overseer: 55, admiral: 57 },
     providers: {
       codex: { ...provider("Codex", "codex-model"), runtime: "codex" },
       antigravity: { ...provider("Antigravity", "gemini-4-neon"), runtime: "antigravity" },
