@@ -5207,7 +5207,7 @@ describe("Objectives contract", () => {
     const calls = { total: 5, recent: [
       { id: "a", at: 1, label: "Old", state: "completed" as const }, { id: "b", at: 2, label: "Unknown" },
       { id: "c", at: 3, label: "Busy", state: "running" as const }, { id: "d", at: 4, label: "Newest" },
-    ] };
+    ], older: ["z"] };
     h.objectiveRecordsHost.patch(id, { subagentCalls: calls });
     h.activity.set(id, "running");
     h.chatGenerations.set(id, "live");

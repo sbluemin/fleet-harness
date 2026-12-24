@@ -162,6 +162,8 @@ const SUBAGENT_CALL_STATES: ReadonlySet<unknown> = new Set<SubagentCallState>(["
 export interface SubagentCalls {
   readonly total: number;
   readonly recent: readonly SubagentCall[];
+  /** `recent` 에서 밀려난 호출의 id — 다시 부른 것을 새 호출로 세지 않으려고만 쓴다. */
+  readonly older?: readonly string[];
 }
 
 export function readSubagentCalls(payload: Record<string, unknown> | null | undefined): SubagentCalls | null {
@@ -174,7 +176,8 @@ export function readSubagentCalls(payload: Record<string, unknown> | null | unde
     ...(SUBAGENT_CALL_STATES.has(call.state) ? { state: call.state } : {}),
   }] : []);
   const total = typeof value.total === "number" && Number.isSafeInteger(value.total) ? Math.max(value.total, recent.length) : recent.length;
-  return total > 0 ? { total, recent } : null;
+  const older = Array.isArray(value.older) ? (value.older as readonly unknown[]).filter((id): id is string => typeof id === "string") : [];
+  return total > 0 ? { total, recent, ...(older.length ? { older } : {}) } : null;
 }
 
 export interface ObjectiveLaunchVariantChip {

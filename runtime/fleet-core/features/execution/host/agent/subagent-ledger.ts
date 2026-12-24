@@ -3,6 +3,8 @@ import type { SubagentCall, SubagentCalls, SubagentCallState } from "@fleet-cons
 
 /** 레코드에 남기는 최근 호출 수. 넘치면 끝난 것부터 밀려나고 횟수는 `total` 이 계속 센다. */
 const RECENT_CALLS = 12;
+/** 최근 목록에서 밀려난 뒤에도 같은 서브에이전트를 두 번 세지 않으려고 남기는 id 수. */
+const OLDER_IDS = 500;
 /** 한꺼번에 부른 서브에이전트를 레코드 쓰기 한 번으로 모으는 시간. */
 const REPORT_DELAY_MS = 500;
 
@@ -15,6 +17,7 @@ const REPORT_DELAY_MS = 500;
 export class SubagentLedger {
   private total: number;
   private recent: SubagentCall[];
+  private older: string[];
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** 실행 목록(`tasks`)에 한 번이라도 있던 것 — 목록에서 빠지면 더는 실행 중이라 말할 수 없다. */
   private readonly listed = new Set<string>();
@@ -22,6 +25,7 @@ export class SubagentLedger {
   constructor(initial: SubagentCalls | null, private readonly clean: (text: string) => string, private readonly report: (calls: SubagentCalls) => void) {
     this.total = initial?.total ?? 0;
     this.recent = [...initial?.recent ?? []];
+    this.older = [...initial?.older ?? []];
     // 지난 프로세스의 자식은 이미 없다.
     this.forgetRunning(() => true);
   }
@@ -40,8 +44,9 @@ export class SubagentLedger {
     } else if (event.kind === "subagent") {
       if (event.phase === "called") this.called(event.id, event.label, event.agent, event.running === true);
       else if (event.phase === "ended") this.settle(event.id, event.outcome);
-      else if (this.recent.some((call) => call.id === event.id)) {
+      else if (this.older.includes(event.id) || this.recent.some((call) => call.id === event.id)) {
         this.recent = this.recent.filter((call) => call.id !== event.id);
+        this.older = this.older.filter((id) => id !== event.id);
         this.total -= 1;
         this.changed();
       }
@@ -64,9 +69,14 @@ export class SubagentLedger {
     }
     const name = label === undefined ? "" : this.clean(label);
     const type = agent === undefined ? "" : this.clean(agent);
-    this.total += 1;
+    // 밀려났던 것을 다시 부르면 최근 목록으로만 돌아온다.
+    if (this.older.includes(id)) this.older = this.older.filter((held) => held !== id);
+    else this.total += 1;
     this.recent.push({ id, at: Date.now(), ...(name ? { label: name } : {}), ...(type ? { agent: type } : {}), ...(running ? { state: "running" as const } : {}) });
-    if (this.recent.length > RECENT_CALLS) this.recent.splice(Math.max(0, this.recent.findIndex((call) => call.state !== "running")), 1);
+    if (this.recent.length > RECENT_CALLS) {
+      const [evicted] = this.recent.splice(Math.max(0, this.recent.findIndex((call) => call.state !== "running")), 1);
+      this.older = [...this.older, evicted!.id].slice(-OLDER_IDS);
+    }
     this.changed();
   }
 
@@ -100,6 +110,6 @@ export class SubagentLedger {
     if (!this.timer) return;
     clearTimeout(this.timer);
     this.timer = null;
-    this.report({ total: this.total, recent: [...this.recent] });
+    this.report({ total: this.total, recent: [...this.recent], ...(this.older.length ? { older: [...this.older] } : {}) });
   }
 }
