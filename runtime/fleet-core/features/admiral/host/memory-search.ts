@@ -42,10 +42,10 @@ export const MAX_ADMIRAL_STARTUP_CONTEXT_CHARS = 900;
 const ADMIRAL_SOURCE = Object.freeze({ kind: "admiral" as const, id: "primary" as const });
 
 export const ADMIRAL_SEARCH_CONVERSATION_DESCRIPTION =
-  'Find retained messages by literal query or since/until (epoch ms). Read context with {"anchor":{"seq":42},"before":5,"after":5}. Replace 42 with the hit’s seq. Omit source, kind, id and limit.';
+  'Literal search or epoch-ms range. For context use anchor.seq from a hit and before/after, omitting source, kind, id and limit.';
 
 export const ADMIRAL_TRACE_DELEGATION_DESCRIPTION =
-  "Replies and evidence by exactly one known delegationId, messageSeq or turnId. Search keywords first.";
+  "Replies and evidence by exactly one of delegationId, messageSeq or turnId.";
 
 export const admiralSearchConversationInputSchema = z.object({
   query: z.string().min(1).max(MEMORY_SEARCH_MAX_QUERY).optional(),

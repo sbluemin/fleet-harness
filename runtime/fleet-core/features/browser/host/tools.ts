@@ -317,11 +317,11 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
    * 방식 혼합 금지(ref/selector/role 중 하나, within 중첩 금지)는 서비스의 `targetShapeValid`와 MCP 인자 정규화가 강제한다.
    * 인자 주석이 생략되는 런타임에서도 각 도구만 보고 부를 수 있게 대상 규칙은 본문에 한 번씩 싣는다.
    */
-  const rowScope = 'Only within.role="row" accepts cells instead of name/exact. Fleet Browser matches all distinct cell texts exactly.';
-  const targetUsage = `Match one by ref alone (copy from observe/read_page/find), CSS selector or accessible role (optional name, exact by default). Only selector/role allow within for a unique ancestor in the same forms. ${rowScope}`;
+  const rowScope = 'Only within.role="row" takes cells instead of name/exact (all distinct texts, exact match).';
+  const targetUsage = `Use a ref alone or a unique CSS selector or role (optional name, exact by default). Only selector/role allow within for a unique ancestor. ${rowScope}`;
   const refFreeTargetUsage = `a unique CSS selector or accessible role (optional name, exact by default), optionally within a unique ancestor of either form. Omit refs. ${rowScope}`;
   const elementChecks = "Element checks require target. Pair attribute with equals. text matches trimmed text exactly.";
-  const sinceUsage = 'Set since to "last" or an observe/read_page observationId for changes, fresh refs and alerts (full snapshot fallback).';
+  const sinceUsage = 'since: "last" or observe/read_page observationId for delta, refs and alerts (full fallback).';
   const scopeSchema = {
     type: "object",
     properties: {
@@ -459,7 +459,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     const comparison = plan ? compareActionSnapshots(plan, before, after) : undefined;
     return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false, comparison, ...(sideEffects ? { sideEffects } : {}) }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller, { within: args.observe_within as BrowserTarget | undefined, maxChars: typeof args.observe_max_chars === "number" ? args.observe_max_chars : undefined })], isError: false };
   });
-  const capture = spec("capture", `Capture ${deps.screenshotDelivery === "inline" ? "an image" : "a local image file"} with scale, offset and geometry (JPEG by default; pass format="png" for lossless PNG). Optional region [x,y,width,height] in viewport CSS pixels. Verify actions separately.`, {
+  const capture = spec("capture", `Capture ${deps.screenshotDelivery === "inline" ? "an image" : "a local image file"} with scale, offset and geometry. Region [x,y,width,height] in viewport CSS pixels.`, {
     type: "object", properties: { tabId: TAB_ID, region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 }, format: { type: "string", enum: ["jpeg", "png"], description: 'Image format ("jpeg" default; "png" for lossless capture).' } }, additionalProperties: false,
   }, "read", async (args, objectiveId, signal, caller) => ({ content: await screenshotBlock(objectiveId, args.tabId, signal, args.region ? { x: args.region[0], y: args.region[1], width: args.region[2], height: args.region[3] } : undefined, caller, parseCaptureFormat(args.format)), isError: false }));
 
@@ -485,7 +485,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     }, !ok);
   });
 
-  const computer = spec("computer", "Click/tap/hover by observed ref or coordinate, scroll_to by ref. Use viewport CSS [x,y] from capture, applying scale then crop offset. Drag from start_coordinate to coordinate. Pass text for type (newline presses Enter) or key (xdotool chord). Only Fleet Browser requires dialog_id from tabs_context or refusal to accept/dismiss dialogs. Verify effects via capture or Fleet Browser observe (delta for changes).", {
+  const computer = spec("computer", "Click/tap/hover by observed ref or coordinate, scroll_to by ref. Use viewport CSS [x,y] from capture, applying scale then crop offset. Drag from start_coordinate to coordinate. Pass text for type (newline presses Enter) or key (xdotool chord). Only Fleet Browser requires dialog_id from tabs_context or refusal to accept/dismiss dialogs.", {
     type: "object", properties: {
       observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"] },
       action: { type: "string", enum: ["screenshot", "left_click", "right_click", "double_click", "triple_click", "tap", "type", "key", "scroll", "scroll_to", "left_click_drag", "hover", "wait", "zoom", "accept_dialog", "dismiss_dialog"] },
@@ -659,7 +659,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     );
   });
 
-  const javascript = spec("javascript_tool", "Run page JavaScript for debugging. Accepts expressions, statements, top-level await, or top-level return (no IIFE wrapper needed) and returns the awaited JSON result. Source files stay unchanged.", {
+  const javascript = spec("javascript_tool", "Run page JavaScript and return the awaited JSON result. Accepts expressions, statements, top-level await or return.", {
     type: "object", properties: { code: { type: "string", minLength: 1, maxLength: 20_000 }, tabId: TAB_ID }, required: ["code"], additionalProperties: false,
   }, "write", async (args, objectiveId) => { const result = await service.evaluate(objectiveId, String(args.code), args.tabId ?? null); return result.error ? text({ error: "javascript_failed", message: result.error }, true) : text(result.value === undefined ? "undefined" : result.value); });
 
@@ -679,9 +679,9 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   });
 
   const tabsContextTool = spec("tabs_context", defaultCollab
-    ? "List Fleet tabs (including the user's default-space tabs), selection, owners and locks. all:true adds other spaces and other sessions' read-only tabs. For external Chrome tabs use fleet-chrome tabs_context(all:true)."
-    : "List Fleet tabs, selection, owners and locks. all:true adds other spaces and read-only default-space tabs. For external Chrome tabs use fleet-chrome tabs_context(all:true).", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
-  const tabsCreate = spec("tabs_create", "Open a blank Fleet tab and return its tabId. Prefer navigate for known URLs.", { type: "object", properties: {}, additionalProperties: false }, "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
+    ? "List Fleet tabs (including the user's default-space tabs), selection, owners and locks. all:true adds other spaces and other sessions' read-only tabs."
+    : "List Fleet tabs, selection, owners and locks. all:true adds other spaces and read-only default-space tabs.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
+  const tabsCreate = spec("tabs_create", "Open a blank Fleet tab.", { type: "object", properties: {}, additionalProperties: false }, "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
   const tabsClose = spec("tabs_close", defaultCollab
     ? "Close your tab or a user-opened tab in the default space without force (blocked only under active user control). force overrides another participant's ownership or active use."
     : "Close a tab in your space. force overrides another participant's ownership or use.", { type: "object", properties: { tabId: { type: "string" }, force: { type: "boolean" } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {

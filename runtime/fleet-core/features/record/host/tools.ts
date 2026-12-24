@@ -147,11 +147,11 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
   return [
     {
       id: "start", parameters: start, execute: begin,
-      description: `Record a short UI interaction on Fleet Desktop. Start just before acting, use the usual Browser or Computer Use tools, then stop to save a WebP. Captures up to ${DESKTOP_RECORD_MAX_MS / 1000} seconds of one permitted target, without audio. Avoid sensitive content.`,
+      description: `Record one permitted Desktop target for up to ${DESKTOP_RECORD_MAX_MS / 1000} seconds without audio. Avoid sensitive content.`,
     },
     {
       id: "stop", parameters: z.object({}).strict(),
-      description: "Finish this session's recording and return the WebP file with capture timing (maxCaptureGapMs, plus captureGaps and warning if sampling stalled rather than compressing a still screen), even after automatic stop. In an objective, pass evidencePath to result_seal to keep it as evidence.",
+      description: "Save WebP and capture timing even after automatic stop. In objectives, seal evidencePath with result_seal where supported.",
       async execute(_input: unknown, ctx: RecordToolCtx): Promise<Record<string, unknown>> {
         const job = sessions.get(ctx.session);
         if (!job) throw new Error("record_not_started");

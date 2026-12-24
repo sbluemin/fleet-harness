@@ -18,8 +18,8 @@ const ids = z.string().min(1).max(128);
  * 함께 보낼 수 있다. 임무·구성원은 같은 목표의 id 다.
  */
 export const decisionQuestionSchema = z.object({
-  header: z.string().trim().min(1).max(MAX_DECISION_HEADER_INPUT).describe(`Very short label shown as a chip above the question (max ${MAX_DECISION_HEADER_INPUT} chars), e.g. "Scope" or "Release".`),
-  text: z.string().trim().min(1).max(MAX_DECISION_QUESTION_INPUT).describe("The complete question, clear and specific."),
+  header: z.string().trim().min(1).max(MAX_DECISION_HEADER_INPUT).describe(`Question chip label (max ${MAX_DECISION_HEADER_INPUT} chars).`),
+  text: z.string().trim().min(1).max(MAX_DECISION_QUESTION_INPUT),
   options: z.array(z.object({ label: z.string().trim().min(1).max(MAX_SHORT_INPUT), description: z.string().trim().max(MAX_SHORT_INPUT).optional() }).strict()).max(MAX_DECISION_OPTIONS).refine((options) => options.length !== 1, { message: "one_option" }),
   multiSelect: z.boolean().optional(),
   missionId: ids.optional(),

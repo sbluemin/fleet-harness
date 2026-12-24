@@ -121,14 +121,14 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     updated: stamp(entry.updated), verified: stamp(entry.verified),
     ...(now() - entry.verified > MEMORY_STALE_MS ? { stale: true } : {}),
   });
-  const branchField = memoryBranchSchema.describe("Reuse from index/list. Create a short lowercase key for a distinct recurring domain. Put specifics in topic.");
+  const branchField = memoryBranchSchema.describe("Reuse a branch or create a short lowercase domain key.");
   const memoryFields = {
     title: z.string().trim().min(1).max(MAX_MEMORY_TITLE),
     description: z.string().trim().min(1).max(MAX_MEMORY_DESCRIPTION),
-    why: z.string().trim().min(1).max(MAX_MEMORY_BODY).describe("Why it matters; no secrets."),
-    how: z.string().trim().min(1).max(MAX_MEMORY_BODY).describe("How to apply it; no secrets, no ## headings."),
+    why: z.string().trim().min(1).max(MAX_MEMORY_BODY).describe("Why it matters."),
+    how: z.string().trim().min(1).max(MAX_MEMORY_BODY).describe("How to apply it. No ## headings."),
     sourceObjectiveIds: z.array(ids).max(MAX_MEMORY_SOURCES).describe("This Theater's objectives."),
-    links: z.array(memoryRefSchema).max(MAX_MEMORY_LINKS).describe("Related entries by ref; no secrets."),
+    links: z.array(memoryRefSchema).max(MAX_MEMORY_LINKS).describe("Related entries by ref."),
   };
 
   const proposals = options.proposals;
@@ -137,7 +137,7 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
 
   const memorySpec = defineConsoleTool({
     name: "console_memory",
-    description: "Private fleet-memory: save durable facts absent from other records; recheck before relying on them. Commanders cannot read it; pass relevant context in remarks.",
+    description: "Private durable facts absent from other records. Recheck before use. Commanders need relevant context in remarks. No secrets.",
     actions: {
       list: { kind: "read", callers: ["commodore"], input: z.object({ branch: branchField.optional(), topic: z.string().trim().min(1).max(40).optional().describe("Filter by exact topic.") }) },
       view: { kind: "read", callers: ["commodore"], input: z.object({ ref: memoryRefSchema.describe("Entry ref (branch/topic/slug). stale marks entries needing a recheck.") }) },
@@ -196,10 +196,10 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
   const anchorSchema = z.object({ source: ids, seq: z.number().int().nonnegative() }).strict();
   const conversationSpec = defineConsoleTool({
     name: "console_conversation",
-    description: "Search retained conversation newest first. Use speaker=person for requests. For full text use around with anchor {source: result.source.id, seq: result.seq}. Includes image attachmentIds.",
+    description: "Search newest first. For full text use around with the hit's source.id and seq. Includes image attachmentIds.",
     actions: {
-      search: { kind: "read", callers: ["commodore"], input: z.object({ target: searchShape.target.describe("Default all."), taskforceId: searchShape.taskforceId.describe("Narrow to one TaskForce."), query: searchShape.query.describe("Literal case-insensitive substring. Omit for recent entries; in around results it only marks matches."), since: searchShape.since.describe("Entries at or after this epoch-ms time."), until: searchShape.until.describe("Entries at or before this epoch-ms time."), speaker: searchShape.speaker, limit: searchShape.limit.describe("Default 20; follow nextCursor."), cursor: searchShape.cursor.describe("Next page token. Never combine with a scan token."), scan: searchShape.scan.describe("Older entries only. Use nextScan if you need earlier history. Never combine with cursor.") }) },
-      around: { kind: "read", callers: ["commodore"], input: z.object({ anchor: anchorSchema.describe("Use the result's seq and source.id ('own' for 1:1 or the TaskForce ID)."), before: searchShape.before.describe("Default 5."), after: searchShape.after.describe("Default 5."), query: searchShape.query.describe("Literal case-insensitive substring. Omit for recent entries; in around results it only marks matches.") }) },
+      search: { kind: "read", callers: ["commodore"], input: z.object({ target: searchShape.target.describe("Default all."), taskforceId: searchShape.taskforceId, query: searchShape.query.describe("Literal case-insensitive substring. Omit for recent entries; in around results it only marks matches."), since: searchShape.since.describe("Entries at or after this epoch-ms time."), until: searchShape.until.describe("Entries at or before this epoch-ms time."), speaker: searchShape.speaker, limit: searchShape.limit.describe("Default 20; follow nextCursor."), cursor: searchShape.cursor.describe("Next page token. Never combine with a scan token."), scan: searchShape.scan.describe("Older entries only. Use nextScan if you need earlier history. Never combine with cursor.") }) },
+      around: { kind: "read", callers: ["commodore"], input: z.object({ anchor: anchorSchema.describe("Hit's seq and source.id ('own' for 1:1)."), before: searchShape.before.describe("Default 5."), after: searchShape.after.describe("Default 5."), query: searchShape.query.describe("Literal case-insensitive substring. Omit for recent entries; in around results it only marks matches.") }) },
     },
   });
   const conversation: ConsoleMcpTool = rename(conversationSpec.plugin({
@@ -284,9 +284,9 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
       send: { kind: "write", callers: ["commodore"], input: z.object({
         questions: z.array(decisionQuestionSchema.omit({ missionId: true, memberId: true }).extend({
           previousAskId: ids.nullable().optional().describe("Same objective and identical question, meaning and choices: cite the answered askId. Set null if unsure or conflicting."),
-        })).min(1).max(MAX_DECISION_QUESTIONS).describe("Set previousAskId for each question or null if no match. The person can always write their own answer."),
+        })).min(1).max(MAX_DECISION_QUESTIONS).describe("Free-text answers are always available."),
         reason: z.string().trim().min(1).max(MAX_ASK_REASON).describe("One short line in the person's language explaining what is waiting for their answer and why."),
-        objectiveId: ids.optional().describe("This Theater objective the question is about."),
+        objectiveId: ids.optional(),
         blockingMissionId: ids.optional().describe("Exact missionId of this objective's unfinished prerequisite blocked on this answer. Omit if unclear."),
       }) },
       withdraw: { kind: "write", callers: ["commodore"], input: z.object({ askId: ids.describe("Open question id to withdraw.") }) },
@@ -339,12 +339,12 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
   };
   const routinesSpec = defineConsoleTool({
     name: "console_routines",
-    description: "Your routines with enabled state and next run time. Intel sources do not push updates; use a routine when periodic checks are needed.",
+    description: "Schedules and next run. Use routines for periodic checks. Intel sources do not push updates.",
     actions: {
       list: { kind: "read", callers: ["commodore"], input: z.object({}) },
       add: { kind: "write", callers: ["commodore"], input: z.object(routineFields) },
-      update: { kind: "write", callers: ["commodore"], input: z.object({ routineId: ids.describe("Which routine."), name: routineFields.name.optional(), task: routineFields.task.optional(), schedule: routineFields.schedule.optional(), enabled: z.boolean().optional().describe("Person-paused routines cannot be enabled; do not bypass by removing or recreating.") }) },
-      remove: { kind: "write", callers: ["commodore"], input: z.object({ routineId: ids.describe("Which routine."), reason: z.string().trim().min(1).max(200).describe("Why it is no longer needed.") }) },
+      update: { kind: "write", callers: ["commodore"], input: z.object({ routineId: ids, name: routineFields.name.optional(), task: routineFields.task.optional(), schedule: routineFields.schedule.optional(), enabled: z.boolean().optional().describe("Person-paused routines cannot be enabled; do not bypass by removing or recreating.") }) },
+      remove: { kind: "write", callers: ["commodore"], input: z.object({ routineId: ids, reason: z.string().trim().min(1).max(200) }) },
     },
   });
   const routines: ConsoleMcpTool = rename(routinesSpec.plugin({
@@ -377,7 +377,7 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
   );
   const taskforceSpec = defineConsoleTool({
     name: "console_taskforce",
-    description: "Read or post in joined TaskForces when useful. In text, refer to speakers and gist, not seqs.",
+    description: "Read or post in joined TaskForces.",
     actions: {
       list: {
         kind: "read",
@@ -396,7 +396,7 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
         callers: ["commodore"],
         input: z.object({
           taskforceId: taskforceRefOrId.describe("TaskForce ref or id."),
-          text: z.string().trim().min(1).max(MAX_TASKFORCE_TEXT).describe("Conclusion only (<=2000 chars); shared ledger, not 1:1."),
+          text: z.string().trim().min(1).max(MAX_TASKFORCE_TEXT).describe(`Shared with the room (≤${MAX_TASKFORCE_POST_TEXT} chars).`),
           to: z.union([
             z.literal("none"),
             z.array(memberRefOrId).min(1).max(MAX_TASKFORCE_MEMBERS),
@@ -530,7 +530,7 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     const { $schema: _drop, ...inputSchema } = z.toJSONSchema(delegationReportSchema, { target: "draft-7" });
     tools.push({
       name: "admiral_report",
-      description: "Admiral only. Include exactly the related Objective IDs. Report completed only after delivery and closing finished Objectives.",
+      description: "For an active Admiral delegation. Include exactly the related Objective IDs. Report completion only after delivery and closing finished Objectives.",
       inputSchema,
       async execute(raw) {
         if (!options.turnMeta?.()?.admiralDelegationId) return refuse("no_active_delegation");

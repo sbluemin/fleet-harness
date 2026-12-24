@@ -246,7 +246,7 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
   const crew = createCrew(deps.commodores);
   const tool: ConsoleMcpTool = makeTool(
     "admiral_ask_commodore",
-    "Ask one Commodore a read-only question about its Theaters or Fleet behavior. Make it self-contained (bare 'operation' or 'task' means Admiral's own cards). Returns immediately; the answer arrives automatically. Creates no work.",
+    "Ask one Commodore a read-only question about its Theaters or Fleet behavior. Make it self-contained. Answers arrive asynchronously. Creates no work.",
     z.object({ commodoreId: z.string().min(1).max(128), question: z.string().trim().min(1).max(MAX_QUESTION_CHARS) }).strict(),
     ({ commodoreId: given, question }) => {
       if (deps.blocked()) return errorResult("admiral_read_only");

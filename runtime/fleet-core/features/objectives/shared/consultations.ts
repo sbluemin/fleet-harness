@@ -1,6 +1,6 @@
 /** 프롬프트 자문을 거친 확정 문구. 후보 문구로 되돌리지 않는다. */
 
-export const CONSULT_ASK_DESCRIPTION = "Ask your Commodore for context, advice, or a decision beyond your authority. Returns an id; replies arrive asynchronously on the board. Decisions are recorded separately. Consultations do not hold the objective, grant approval, delegate work, or change requirements, permissions, or holds.";
+export const CONSULT_ASK_DESCRIPTION = "Ask the Commodore for advice or a decision. Replies arrive asynchronously on the board. Consultations grant no approval, delegate no work and change no requirements, permissions or holds. Decisions are recorded separately.";
 
 export const CONSULT_ANSWER_OMIT = "Reply with context or advice for the Commander's judgment, or omit answer for \"No additional advice.\"";
 

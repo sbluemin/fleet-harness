@@ -252,7 +252,7 @@ const MANAGE_USAGE = [
 ].join("; ");
 /** 거둔 결과를 읽는 법. 있는 것만 싣는다. 0이나 빈 목록을 보여 주면 모델이 그것까지 읊는다. */
 const RECALL_MEANING = {
-  cancelled: "never started", stopped: "cut off mid-work", posted: "TaskForce rooms where the message stays", objectives: "still open on their own boards",
+  posted: "TaskForce rooms where the message stays", objectives: "still open on their own boards",
 } as const;
 
 const offset = z.number().int().min(0).max(MAX_OFFSET).optional();
@@ -470,7 +470,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Delegate under operation {title,description,emoji} or {id}. New: goal+context+personWords (exact final words, omit only if none)+constraints?. Open op + existing target: followUp only (active goes at once). Images: attachmentIds. {retryOf} resends (+followUp; +brief). {shipId} sends waiting ship (+fields edits); separate=other. {approvalId,drop?}.",
+    "Delegate under operation {title,description,emoji} or {id}. New: goal, context, exact personWords (omit only if none), constraints?. Open operation + existing target: followUp only (immediate if active). retryOf resends. shipId sends a waiting ship with optional edits. Use separate for other work with the same recipient. Approval: {approvalId,drop?}.",
     z.object({
       operation: taskInputSchema.optional(),
       excludeIds,
@@ -636,7 +636,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const manageTask = makeTool(
     "admiral_manage_operation",
-    "Recall (stop) an operation or advance (send its next wave now) when the person says so; ask which if unclear. Update/archive/restore it, merge into operationId, or split delegationIds (explicit request only; requires title, description, emoji).",
+    "Recall (stop) or advance (send the next wave now) on the person's request. Merge into operationId. Split delegationIds only on explicit request with title, description and emoji.",
     z.object({
       // 앞단의 MCP 관문이 빈 호출이나 다른 이름을 먼저 돌려보내면 쓰임을 알려 줄 수 없다. 이름은 아래에서 가린다.
       action: z.string().optional().describe(MANAGE_ACTIONS.join("|")),
@@ -695,7 +695,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           .filter(([, value]) => typeof value === "number" ? value > 0 : value.length > 0);
         return okResult({
           operationId: task.id, title: task.title, status: deps.store.getTask(task.id)?.status, recalled: [...new Set(recalled)], ...Object.fromEntries(left),
-          next: ["Say in a short sentence that it was called back, and mention only what is listed.", ...left.map(([key]) => `${key} = ${RECALL_MEANING[key as keyof typeof RECALL_MEANING]}.`)].join(" "),
+          next: ["Report only the listed recall outcomes.", ...left.flatMap(([key]) =>
+            key === "posted" || key === "objectives" ? [`${key} = ${RECALL_MEANING[key]}.`] : [])].join(" "),
         });
       }
 
