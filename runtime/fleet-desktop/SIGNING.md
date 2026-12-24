@@ -84,6 +84,14 @@ Parallels). Packaging is fixed to **win32-x64** on Windows regardless of host ar
 emulation for local testing). This requires the `@esbuild/win32-x64` package, which the
 root `package.json` `pnpm.supportedArchitectures` config installs on any host.
 
+## Reused native helpers
+
+Release runners keep only the compiled Computer Use helpers and Companion overlay between
+releases (`FLEET_DESKTOP_NATIVE_CACHE`). The cache key covers their sources and build scripts,
+plus Xcode on macOS and the runner image, .NET SDK and Node on Windows. The first release after
+any of those change compiles them again. Bundling, signing, notarization and verification always
+run fresh.
+
 ## Validation
 
 Each CI job runs `verify:package` after packaging. The gate requires a shell-only ASAR,
