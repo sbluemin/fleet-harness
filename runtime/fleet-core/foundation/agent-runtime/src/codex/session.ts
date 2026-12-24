@@ -108,17 +108,27 @@ export class CodexSession implements RuntimeSession {
       await this.wire.call("skills/list", { cwds: [request.cwd], forceReload: true });
     }
     // Never route an approval to the person or to Codex's reviewer agent: Fleet answers none of them.
-    const result = await this.wire.call("thread/start", {
-      cwd: request.cwd, model, serviceTier, ephemeral: true, approvalPolicy: "never", approvalsReviewer: "user",
+    const persist = request.persistSession === true;
+    const resuming = typeof request.resumeSessionId === "string" && request.resumeSessionId.length > 0;
+    const sharedParams = {
+      cwd: request.cwd, model, serviceTier, approvalPolicy: "never", approvalsReviewer: "user",
       ...(multiRoot ? { runtimeWorkspaceRoots: roots } : {}),
       sandbox: this.options.fullAccess ? "danger-full-access" : "read-only",
       config: { ...config, model_reasoning_effort: effort },
-      ...(request.instructions?.mode === "replace" ? { baseInstructions: request.instructions.text } : { developerInstructions: request.instructions?.text }),
-    });
+      ...(request.instructions?.mode === "replace" ? { baseInstructions: request.instructions.text } : request.instructions ? { developerInstructions: request.instructions.text } : {}),
+    };
+    const result = resuming
+      ? await this.wire.call("thread/resume", { threadId: request.resumeSessionId, ...sharedParams })
+      : await this.wire.call("thread/start", { ...sharedParams, ephemeral: !persist });
     const thread = object(result.thread);
     if (this.wire.ended) throw disconnected();
-    if (thread.ephemeral !== true || thread.path != null || !text(thread.id)) {
+    const id = text(thread.id);
+    if (!id) throw new RuntimeError("unsupported", "Codex did not return a thread id.");
+    if (!resuming && !persist && (thread.ephemeral !== true || thread.path != null)) {
       throw new RuntimeError("unsupported", "This Codex CLI did not create a temporary conversation.");
+    }
+    if (!resuming && persist && thread.ephemeral === true) {
+      throw new RuntimeError("unsupported", "This Codex CLI did not create a persisted conversation.");
     }
     if (result.model !== model || result.reasoningEffort !== effort || (result.serviceTier ?? "default") !== serviceTier) {
       throw new RuntimeError("unsupported", "Codex did not accept the selected model, reasoning effort or speed.");
@@ -134,7 +144,11 @@ export class CodexSession implements RuntimeSession {
       || sandbox.type !== (this.options.fullAccess ? "dangerFullAccess" : "readOnly") || (!this.options.fullAccess && sandbox.networkAccess === true)) {
       throw new RuntimeError("unsupported", "Codex did not apply the required permission policy.");
     }
-    this.threadId = text(thread.id)!;
+    this.threadId = id;
+    if (persist || resuming) {
+      const storagePath = text(thread.path);
+      this.emit({ kind: "provider-session", sessionId: this.threadId, ...(storagePath ? { storagePath } : {}) });
+    }
     this.emit({ kind: "context", usage: this.context });
   }
 

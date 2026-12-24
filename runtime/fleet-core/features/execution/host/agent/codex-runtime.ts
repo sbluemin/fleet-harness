@@ -106,6 +106,8 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
         model: request.model, cwd: request.cwd, mcp: built.mcp, additionalRoots: built.additionalRoots,
         ...(injected.codexSkillRoots.length ? { skillRoots: injected.codexSkillRoots } : {}),
         ...(prompt && prompt.mode !== "preset" ? { instructions: prompt } : {}),
+        ...(chat && request.persistSession ? { persistSession: true } : {}),
+        ...(chat && request.resumeSessionId ? { resumeSessionId: request.resumeSessionId } : {}),
         ...(request.effort ? { effort: request.effort } : {}), ...(request.signal ? { signal: request.signal } : {}),
       });
       request.onInjectionManifest?.(injected.manifest, injected.readSkill);

@@ -7,6 +7,7 @@ import { createCommodoreBoardWatch, type StallNoticeSnapshot } from "./commodore
 import { createCommodoreBoardTools } from "./console-tools.js";
 import { boardMemoryEvidence, boardMemorySummary } from "./memory-board.js";
 import { createLaunchService } from "./launch.js";
+import { boardDeltaNotice, commanderFreshTurnNotice, interruptedMemberMissionsNotice, memberFreshTurnNotice } from "./prompts.js";
 import { createCommanderMcpTools, createMemberMcpTools, createSwarmCommanderMcpTools, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, FLEET_SWARM_COMMANDER_MCP_SERVER } from "./objective-tools.js";
 import { createGhPrLookup, createPrStatusService, type PrStatusService } from "./pr-status.js";
 import { createObjectiveRoutes } from "./routes.js";
@@ -229,6 +230,56 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       },
       isCommanderSession: isCommander,
       isParticipantSession: (sessionId: string) => store.findMember(sessionId) !== null || store.find(sessionId) !== null,
+      cliSessionContext: {
+        role(sessionId: string): "commander" | "swarm-commander" | "member" | null {
+          if (store.findMember(sessionId) !== null) return "member";
+          const current = store.find(sessionId);
+          if (!current) return null;
+          return current.executionMode === "swarm" ? "swarm-commander" : "commander";
+        },
+        boardUpdatedAt(sessionId: string): number | undefined {
+          const current = store.findMember(sessionId)?.objective ?? store.find(sessionId);
+          return current?.boardUpdatedAt;
+        },
+        decorateOpeningPrompt(
+          sessionId: string,
+          opening: {
+            readonly mode: "resumed" | "fresh";
+            readonly hadPriorSession: boolean;
+            readonly lastActiveAt?: number;
+            readonly lastBoardUpdatedAt?: number;
+          },
+          prompt: string,
+        ): string {
+          if (prompt.trimStart().startsWith("/")) return prompt;
+          const memberMatch = store.findMember(sessionId);
+          const current = memberMatch?.objective ?? store.find(sessionId);
+          if (!current) return prompt;
+          const lang = deps.objectiveRecords.get(current.id)?.objectiveLanguage === "ko" ? "ko" : "en";
+          const swarm = current.executionMode === "swarm";
+          if (opening.mode === "resumed") {
+            deps.consoleControl?.consumeFreshNotice?.(sessionId);
+            const delta = boardDeltaNotice(current, sessionId, opening.lastBoardUpdatedAt ?? opening.lastActiveAt, lang);
+            return delta ? `${delta}${prompt}` : prompt;
+          }
+          const wasMarkedFresh = deps.consoleControl?.isNextOpenFresh?.(sessionId) === true;
+          if (!opening.hadPriorSession && !wasMarkedFresh) return prompt;
+          deps.consoleControl?.consumeFreshNotice?.(sessionId);
+          if (prompt.includes("지휘관 새 세션") || prompt.includes("commander fresh session")
+            || prompt.includes("구성원 「") && prompt.includes("새 세션]")
+            || prompt.includes("member \"") && prompt.includes("fresh session]")) {
+            return prompt;
+          }
+          if (memberMatch) {
+            const memberRole = current.members.find((m) => m.id === memberMatch.memberId)?.role ?? "member";
+            return `${memberFreshTurnNotice(current.id, memberRole, lang, swarm)}${prompt}`;
+          }
+          const memberNotice = !swarm
+            ? interruptedMemberMissionsNotice(current, (id) => deps.consoleControl?.isNextOpenFresh?.(id) ?? false, lang)
+            : "";
+          return `${commanderFreshTurnNotice(current.id, lang, memberNotice, current.members.length === 0, swarm)}${prompt}`;
+        },
+      },
       evidenceDirectory(sessionId: string): string | null {
         const objective = store.findMember(sessionId)?.objective ?? store.find(sessionId);
         return objective && !objective.removed && !objective.archived ? store.sharedDir(objective.commodoreId, objective.id) : null;

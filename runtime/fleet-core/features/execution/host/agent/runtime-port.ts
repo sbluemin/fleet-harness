@@ -1,5 +1,5 @@
 import { withEstimatedContextSession } from "./context-estimate.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -73,11 +73,22 @@ export interface PluginHomeMigrationPort {
   rollbackHome?(provider: "codex" | "antigravity", home: string, options?: PluginHomeMigrationOptions): Promise<unknown>;
 }
 
+export interface ResolvedRuntimeHome {
+  readonly home: string;
+  readonly accountId?: string;
+  readonly accountKey?: string;
+  readonly apiKey?: string;
+}
+
 export interface RuntimeHosts {
   readonly pluginHomes?: () => PluginHomeMigrationPort | undefined;
   readonly mcpRelay?: () => SessionMcpRelayPort | undefined;
   readonly stdio?: StdioHost;
-  readonly homes?: Pick<RuntimeHomes, "resolve" | "revision">;
+  readonly homes?: {
+    resolve(provider: ReturnType<typeof runtimeProvider>): Promise<ResolvedRuntimeHome>;
+    revision: RuntimeHomes["revision"];
+    readonly antigravity?: { readonly auth: () => Promise<{ readonly status: string; readonly email?: string }> };
+  };
   readonly modelSpeed?: (model: string) => ModelSpeedChoice | undefined;
   readonly recordAnthropicCost?: (costUsd: number) => void;
 }
@@ -161,11 +172,52 @@ function nativeClaude(model: string): string {
   return resolveNativeClaudeModelAlias(entry?.claudeAlias ?? model) ?? model;
 }
 
+export interface ResolvedChatAccount {
+  readonly runtime: "claude" | "antigravity" | "codex";
+  readonly provider: ReturnType<typeof runtimeProvider>;
+  readonly home: string;
+  readonly accountKey: string;
+  readonly apiKey?: string;
+}
+
+/** Resolve the active account home & opaque identity once per child open so resume evaluation and launch use the exact same account. */
+export async function resolveChatRuntimeAccount(
+  runtimes: RuntimeHosts | undefined,
+  model: string,
+): Promise<ResolvedChatAccount> {
+  const provider = runtimeProvider(model);
+  const runtime = runtimeOfModel(model);
+  const homes = homesFor(runtimes);
+  const resolved = await homes.resolve(provider);
+  let accountKey = resolved.accountKey !== undefined
+    ? resolved.accountKey
+    : (resolved.accountId ? `${provider}:${resolved.accountId}` : "");
+  // After a cold Console restart, RuntimeHomes.resolve("antigravity") reads only peek() to avoid
+  // spawning an auth probe for non-resuming callers. Objective sessions that need a verified
+  // account key probe antigravity.auth() once here (which populates peek() for subsequent turns).
+  if (provider === "antigravity" && !accountKey && homes.antigravity) {
+    const auth = await homes.antigravity.auth().catch(() => undefined);
+    const email = auth?.status === "signed_in" && auth.email ? auth.email.trim().toLowerCase() : null;
+    if (email) {
+      accountKey = `antigravity:${createHash("sha256").update(email).digest("hex").slice(0, 16)}`;
+    }
+  }
+  return {
+    runtime,
+    provider,
+    home: resolved.home,
+    accountKey,
+    ...(resolved.apiKey !== undefined ? { apiKey: resolved.apiKey } : {}),
+  };
+}
+
 /** 모든 Claude 세션이 거치는 자리 — 계정 홈과 사람의 서명 설정을 세션을 열 때마다 새로 읽는다. */
-async function claudeAccount(runtimes: RuntimeHosts | undefined, model: string) {
+async function claudeAccount(runtimes: RuntimeHosts | undefined, model: string, preResolved?: ResolvedChatAccount) {
   const provider = runtimeProvider(model);
   if (provider !== "claude" && provider !== "anthropic") throw new RuntimeError("unsupported");
-  const { home: configDir, apiKey } = await homesFor(runtimes).resolve(provider);
+  const { home: configDir, apiKey } = preResolved && preResolved.provider === provider
+    ? preResolved
+    : await homesFor(runtimes).resolve(provider);
   const attributionSettings = await readClaudeAttribution();
   const models = new Set([nativeClaude(model)]);
   for (const entry of CATALOG_MODELS) {
@@ -314,6 +366,8 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
   readonly callerSessionId?: string;
   readonly mainAgent?: string;
   readonly autoCompact?: AntigravityRuntimeOptions["autoCompact"];
+  readonly persistSession?: boolean;
+  readonly resumeSessionId?: string;
   readonly signal?: AbortSignal;
 }): Promise<RuntimeSession> {
   const native = runtimeNativeModel(request.model, request.effort);
@@ -373,6 +427,8 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
           text: request.instructions.text,
         } } : {}),
         ...(built.mcp.length > 0 ? { mcp: built.mcp } : {}),
+        ...(request.persistSession ? { persistSession: true } : {}),
+        ...(request.resumeSessionId ? { resumeSessionId: request.resumeSessionId } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
       });
       request.onInjectionManifest?.(injected.manifest, injected.readSkill);
@@ -771,6 +827,14 @@ export interface ChatRuntimeRequest {
   readonly label: string;
   /** 호스트가 더 빼는 도구(정책 핸들의 목록에 더한다). */
   readonly disallowedTools?: readonly string[];
+  /** Persist this CLI session in the isolated account home for future resumption. */
+  readonly persistSession?: boolean;
+  /** Attempt to resume this provider session id instead of starting fresh. */
+  readonly resumeSessionId?: string;
+  /** Opt out of provider-side system prompt snapshotting on resume when instructions changed. */
+  readonly systemPromptSnapshot?: boolean;
+  /** Pre-resolved account home so resume evaluation and child launch share one resolve call. */
+  readonly resolvedAccount?: ResolvedChatAccount;
   /** 세션이 접히면 여는 중인 자식도 접는다. */
   readonly signal: AbortSignal;
   /** 비밀값 없는 세션 주입 목록 보고 콜백(컨텍스트 내역 출처 판별용). */
@@ -787,13 +851,15 @@ export interface ChatRuntimeHost {
   readonly onUnavailable: (code: "chat_cli_unavailable") => void;
 }
 
-/** 채팅은 항상 새 CLI 대화로 연다. 과거 화면 기록은 실행기와 독립적이다. */
+/** 채팅 세션을 연다. `resumeSessionId`가 있으면 해당 공급자 세션을 재개하고, 없으면 새 CLI 대화로 연다. */
 export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntimeRequest): Promise<RuntimeSession> {
   if (runtimeOfModel(request.model) === "antigravity") return await openAntigravityChat(host, request);
   if (runtimeOfModel(request.model) === "codex") {
     const runtime = host.runtimes?.stdio;
     if (!runtime) throw new Error("chat_cli_unavailable");
-    const { home } = await homesFor(host.runtimes).resolve("codex");
+    const { home } = request.resolvedAccount && request.resolvedAccount.provider === "codex"
+      ? request.resolvedAccount
+      : await homesFor(host.runtimes).resolve("codex");
     const modelSpeed = host.modelSpeed ?? host.runtimes?.modelSpeed?.(request.model);
     const inputs = await request.inputs({ abortOnCallDisconnect: true });
     return openCodex(runtime, home, { ...request, inputs: async () => inputs }, {
@@ -832,7 +898,7 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
         ...(executablePath === undefined ? {} : { executablePath }),
         ...request.policy.sdk?.options,
         ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
-        ...await claudeAccount(host.runtimes, request.model),
+        ...await claudeAccount(host.runtimes, request.model, request.resolvedAccount),
         env: withCallerSessionId({
           ...chatChildEnv(process.env),
           ...(inputs.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
@@ -857,6 +923,10 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
       cwd: request.cwd,
       ...(inputs.additionalDirectories === undefined ? {} : { additionalRoots: [...inputs.additionalDirectories] }),
       ...(request.sessionName ? { title: request.sessionName } : {}),
+      ...(request.persistSession ? { persistSession: true } : {}),
+      ...(request.resumeSessionId ? { resumeSessionId: request.resumeSessionId } : {}),
+      ...(request.systemPromptSnapshot === undefined ? {} : { systemPromptSnapshot: request.systemPromptSnapshot }),
+      signal: request.signal,
     });
     request.onInjectionManifest?.(injected.manifest);
     const wrapped = claudeOnly(opened, request.model, host.runtimes);
@@ -881,7 +951,9 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
   }
   const inputs = await request.inputs({ inputSchema: "antigravity", abortOnCallDisconnect: true });
   const prompt = request.policy.sdk?.request?.systemPrompt;
-  const { home } = await homesFor(host.runtimes).resolve("antigravity");
+  const { home } = request.resolvedAccount && request.resolvedAccount.provider === "antigravity"
+    ? request.resolvedAccount
+    : await homesFor(host.runtimes).resolve("antigravity");
   return await openAntigravity({ ...agy, geminiDir: home }, executable, {
     pluginHomes: host.runtimes?.pluginHomes,
     mcpRelay: host.runtimes?.mcpRelay,
@@ -901,6 +973,8 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
     label: request.label,
     env: chatChildEnv(process.env),
     callerSessionId: request.objectiveId,
+    ...(request.persistSession ? { persistSession: true } : {}),
+    ...(request.resumeSessionId ? { resumeSessionId: request.resumeSessionId } : {}),
     signal: request.signal,
   });
 }

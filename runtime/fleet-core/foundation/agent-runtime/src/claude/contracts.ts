@@ -326,7 +326,14 @@ export interface ClaudeTurn {
  * 프롬프트가 빠진 것이 이 타입의 전부다: 세션은 프롬프트 하나가 아니라 **여러 개를 차례로**
  * 받으므로, 무엇을 물을지는 `send()`가 정하고 어떤 자식으로 도는지는 여기서 한 번 정한다.
  */
-export type ClaudeSessionRequest = Omit<ClaudeTurn, "prompt">;
+export type ClaudeSessionRequest = Omit<ClaudeTurn, "prompt"> & {
+  /** Persist this CLI session under the isolated `CLAUDE_CONFIG_DIR` so a later child can resume it. Defaults to false. */
+  readonly persistSession?: boolean;
+  /** Resume a previously persisted Claude session UUID inside the same isolated `CLAUDE_CONFIG_DIR` and `cwd`. */
+  readonly resume?: string;
+  /** Set `false` to opt out of Claude's recorded system-prompt snapshot on resume when instructions changed. */
+  readonly systemPromptSnapshot?: boolean;
+};
 
 /** `ClaudeTurn`이 허용하는 키. 런타임 검증의 단일 출처다. */
 export const CLAUDE_CATALOG_TURN_KEYS: readonly string[] = Object.freeze([
@@ -354,10 +361,13 @@ export const CLAUDE_CATALOG_TURN_KEYS: readonly string[] = Object.freeze([
   "stderr",
 ]);
 
-/** `ClaudeSessionRequest`가 허용하는 키. 턴의 allowlist에서 `prompt`만 뺀 것이다. */
-export const CLAUDE_CATALOG_SESSION_KEYS: readonly string[] = Object.freeze(
-  CLAUDE_CATALOG_TURN_KEYS.filter((key) => key !== "prompt"),
-);
+/** `ClaudeSessionRequest`가 허용하는 키. 턴의 allowlist에서 `prompt`만 빼고 세션 영속·재개 키를 더한다. */
+export const CLAUDE_CATALOG_SESSION_KEYS: readonly string[] = Object.freeze([
+  ...CLAUDE_CATALOG_TURN_KEYS.filter((key) => key !== "prompt"),
+  "persistSession",
+  "resume",
+  "systemPromptSnapshot",
+]);
 
 /** 문맥 창을 나눠 쓰는 한 덩어리. `tokens`는 그 덩어리가 지금 차지한 몫이다. */
 export interface ClaudeContextCategory {

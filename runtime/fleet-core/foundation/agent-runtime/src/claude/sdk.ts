@@ -80,7 +80,7 @@ export async function createClaudeSdk(
     ...(options.executablePath === undefined ? {} : { pathToClaudeCodeExecutable: options.executablePath }),
     ...(request.systemPrompt === undefined
       ? {}
-      : { systemPrompt: vendorSystemPrompt(request.systemPrompt) }),
+      : { systemPrompt: vendorSystemPrompt(request.systemPrompt, request.systemPromptSnapshot) }),
     // 패키지가 스스로 지어내는 지시는 없다 — 여기 실리는 것은 전부 호출자가 고른 것이고,
     // 고르지 않으면 아무것도 붙지 않는다. 두 기본값이 그 규율을 구조로 만든다:
     // `settingSources: []`가 사용자·프로젝트 설정과 CLAUDE.md를 끄고, `strictMcpConfig`가
@@ -93,7 +93,8 @@ export async function createClaudeSdk(
     ...(request.effort === undefined ? {} : { effort: request.effort }),
     ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
     ...(request.additionalDirectories === undefined ? {} : { additionalDirectories: [...request.additionalDirectories] }),
-    persistSession: false,
+    persistSession: request.persistSession === true,
+    ...(request.resume === undefined ? {} : { resume: request.resume }),
     // SDK에 필드가 없는 세션 이름을 CLI 인자로 싣는다. 임의 인자 통로(`extraArgs`)는 계약에
     // 열지 않고 이 한 키만 옮긴다.
     ...vendorExtraArgs(request.sessionName),
@@ -311,15 +312,17 @@ function vendorFlagSettings(options: ClaudeSdkOptions): { readonly settings: Rec
 /** 호출자가 고른 모드를 vendor가 아는 모양으로 옮긴다. 텍스트는 이 패키지가 만들지 않는다. */
 function vendorSystemPrompt(
   systemPrompt: ClaudeSystemPrompt,
-): string | { type: "preset"; preset: "claude_code"; append?: string } {
+  snapshot?: boolean,
+): string | { type: "custom"; prompt: string; snapshot?: boolean } | { type: "preset"; preset: "claude_code"; append?: string; snapshot?: boolean } {
+  const snapshotOpt = snapshot === undefined ? {} : { snapshot };
   // `preset`은 이어붙일 텍스트가 없는 모드다. 텍스트 검사보다 먼저 걸러야 한다.
-  if (systemPrompt?.mode === "preset") return { type: "preset", preset: "claude_code" };
+  if (systemPrompt?.mode === "preset") return { type: "preset", preset: "claude_code", ...snapshotOpt };
   const text = (systemPrompt as { text?: unknown } | undefined)?.text;
   if (typeof text !== "string" || text.length === 0) {
     throw new TypeError("turn.systemPrompt.text must be a non-empty string.");
   }
-  if (systemPrompt.mode === "replace") return text;
-  if (systemPrompt.mode === "append") return { type: "preset", preset: "claude_code", append: text };
+  if (systemPrompt.mode === "replace") return snapshot === undefined ? text : { type: "custom", prompt: text, snapshot };
+  if (systemPrompt.mode === "append") return { type: "preset", preset: "claude_code", append: text, ...snapshotOpt };
   throw new TypeError(`turn.systemPrompt.mode must be "replace", "append", or "preset", got: ${String((systemPrompt as { mode?: unknown }).mode)}`);
 }
 

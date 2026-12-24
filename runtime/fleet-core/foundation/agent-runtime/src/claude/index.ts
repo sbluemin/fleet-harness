@@ -9,7 +9,7 @@ export { createClaudeSdk } from "./sdk.js";
 export { createClaudeExecutionEventDecoder } from "./execution-events.js";
 export { createClaudeExecutionLoop } from "./execution-loop.js";
 export { createClaudeResidentLoop } from "./resident-loop.js";
-export { createClaudeRuntimePort, claudeRuntimeTool } from "./runtime-port.js";
+export { createClaudeRuntimePort, claudeRuntimeTool, claudeProjectKey } from "./runtime-port.js";
 export type { ClaudeRuntimeExecution, ClaudeRuntimePortOptions, ClaudeRuntimeSessionOptions } from "./runtime-port.js";
 export { defineTool, createEmbeddedMcpServer } from "../mcp/embedded/server.js";
 export type {

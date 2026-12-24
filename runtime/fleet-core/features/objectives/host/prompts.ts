@@ -193,6 +193,100 @@ export function memberFreshTurnNotice(objectiveId: string, role: string, languag
     : `[Objective \`${objectiveId}\` member "${role}" fresh session]\nOpened as a fresh session. Past conversation was not loaded into the model context. Check your missions and the board using \`fleet-member\` (\`objective_mine\` tool) and continue your work. The board is the long-term memory.\n\n`;
 }
 
+const BOARD_DELTA_MAX_CHARS = 1_000;
+
+/**
+ * 재개한 지휘관·구성원 세션에 쉬는 동안 바뀐 보드 내용만 짧게 요약해 알린다.
+ * 바뀐 것이 없으면 빈 문자열을 반환한다.
+ */
+export function boardDeltaNotice(
+  objective: Objective,
+  sessionId: string,
+  sinceAt: number | undefined,
+  language: PromptLanguage,
+): string {
+  if (sinceAt === undefined || !Number.isFinite(sinceAt)) return "";
+  const ko = language === "ko";
+  const isMember = sessionId !== objective.id;
+  const lines: string[] = [];
+
+  if (objective.extensionActive) {
+    const latestExt = objective.extensions.at(-1);
+    if (latestExt && latestExt.at > sinceAt) {
+      lines.push(ko
+        ? `- 확장 ${latestExt.n}회차 시작: ${clip(latestExt.context.replace(/\s+/g, " ").trim(), 160)}`
+        : `- Extension ${latestExt.n} started: ${clip(latestExt.context.replace(/\s+/g, " ").trim(), 160)}`);
+    }
+  }
+
+  const actions = (objective.actions ?? []).filter((entry) => entry.at > sinceAt);
+  if (actions.some((entry) => entry.kind === "reopen")) {
+    lines.push(ko ? "- 목표가 다시 열렸습니다." : "- Objective was reopened.");
+  }
+
+  if (objective.edited && objective.edited.at > sinceAt && objective.edited.kinds.length > 0) {
+    const what = editedWords(objective, language);
+    const who = editActors(objective, language);
+    lines.push(ko ? `- 보드 편집(${what}): ${who}` : `- Board edited (${what}) by ${who}`);
+  }
+
+  const changedDecisions = (objective.decisions ?? []).filter((d) => (d.updatedAt ?? d.at) > sinceAt);
+  for (const decision of changedDecisions.slice(0, 4)) {
+    const selectedLabels = decision.answer.selectedOptionIds
+      .map((id) => decision.question.options.find((opt) => opt.id === id)?.label ?? id)
+      .filter(Boolean);
+    const summary = [...selectedLabels, decision.answer.text.trim()].filter(Boolean).join(" / ") || decision.question.text;
+    lines.push(ko
+      ? `- 결정 ${decision.id}: ${clip(summary.replace(/\s+/g, " ").trim(), 140)}`
+      : `- Decision ${decision.id}: ${clip(summary.replace(/\s+/g, " ").trim(), 140)}`);
+  }
+  if (changedDecisions.length > 4) {
+    lines.push(ko ? `- 외 결정 변경 ${changedDecisions.length - 4}건` : `- +${changedDecisions.length - 4} more decision updates`);
+  }
+
+  if (!isMember) {
+    const repliedConsults = (objective.consultations ?? []).filter((c) => c.reply && c.reply.at > sinceAt);
+    for (const consult of repliedConsults.slice(0, 3)) {
+      const reply = consult.reply!;
+      const replyText = reply.kind === "advice"
+        ? clip(reply.text.replace(/\s+/g, " ").trim(), 140)
+        : (ko ? "추가 의견 없음" : "no additional advice");
+      lines.push(ko
+        ? `- 자문 회신(${consult.id}): ${replyText}`
+        : `- Consultation reply (${consult.id}): ${replyText}`);
+    }
+  }
+
+  if (isMember) {
+    const assignedOpen = objective.missions
+      .map((mission, idx) => ({ mission, n: idx + 1 }))
+      .filter(({ mission }) => mission.member === sessionId && !mission.done);
+    if ((objective.boardUpdatedAt ?? 0) > sinceAt && assignedOpen.length > 0) {
+      const list = assignedOpen.slice(0, 4).map(({ mission, n }) => `m${n}(${clip(missionTitle(mission), 50)})`).join(", ");
+      lines.push(ko ? `- 담당 열린 임무: ${list}` : `- Your open missions: ${list}`);
+    }
+  } else if ((objective.boardUpdatedAt ?? 0) > sinceAt && lines.length === 0) {
+    const done = objective.missions.filter((m) => m.done).length;
+    const total = objective.missions.length;
+    const met = objective.criteria.filter((c) => c.met).length;
+    const cTotal = objective.criteria.length;
+    lines.push(ko
+      ? `- 보드가 갱신되었습니다(임무 ${done}/${total}, 기준 ${met}/${cTotal}).`
+      : `- Board updated (missions ${done}/${total}, criteria ${met}/${cTotal}).`);
+  }
+
+  if (lines.length === 0) return "";
+  const header = ko
+    ? `[목표 \`${objective.id}\` 세션 재개 — 쉬는 동안 바뀐 보드]`
+    : `[Objective \`${objective.id}\` session resumed — board updates while idle]`;
+  let body = `${header}\n${lines.join("\n")}`;
+  if (body.length > BOARD_DELTA_MAX_CHARS) {
+    const tail = ko ? "\n…(세부는 보드 읽기 도구로 확인)" : "\n…(read the board for full details)";
+    body = `${body.slice(0, BOARD_DELTA_MAX_CHARS - tail.length)}${tail}`;
+  }
+  return `${body}\n\n`;
+}
+
 /**
  * 정체 통지 — 구성원이 일하는 동안 지휘관이 오래 쉬었다는 사실만 싣는다. 무엇을 할지는 지휘관이 정한다.
  */

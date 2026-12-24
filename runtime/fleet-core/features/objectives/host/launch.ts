@@ -426,6 +426,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
   };
   const withCommanderFreshNotice = (sessionId: string, text: string): string => {
     if (isSlashCommand(text)) return text;
+    if (ctx.consoleControl?.handlesOpeningNotice) return text;
     if (!ctx.consoleControl?.isNextOpenFresh?.(sessionId)) return text;
     if (text.startsWith(`목표 \`${sessionId}\`: Console 이 다시 시작돼`) || text.startsWith(`Objective \`${sessionId}\`: Console restarted`) || text.includes(`지휘관 새 세션`) || text.includes(`commander fresh session`)) {
       ctx.consoleControl?.consumeFreshNotice?.(sessionId);
@@ -1657,7 +1658,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const ownerBoard = store.find(objectiveId);
     const swarm = ownerBoard?.executionMode === "swarm";
     const memberRole = memberId !== null ? ownerBoard?.members.find((m) => m.id === memberId)?.role ?? "member" : null;
-    const isMemberFresh = memberId !== null && memberRole !== null && ctx.consoleControl?.isNextOpenFresh?.(targetId) === true;
+    const isMemberFresh = !ctx.consoleControl?.handlesOpeningNotice && memberId !== null && memberRole !== null && ctx.consoleControl?.isNextOpenFresh?.(targetId) === true;
     const freshNotice = isMemberFresh && memberRole !== null
       ? memberFreshTurnNotice(objectiveId, memberRole, ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "ko" : "en", swarm)
       : "";
@@ -2034,7 +2035,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
             await accessObjective(latest.id);
             await settleTurn(latest.id, latest.id);
             if (!canRestart(latest.id)) return;
-            const fresh = ctx.consoleControl?.isNextOpenFresh?.(latest.id) === true;
+            const fresh = !ctx.consoleControl?.handlesOpeningNotice && ctx.consoleControl?.isNextOpenFresh?.(latest.id) === true;
             const lang = ctx.objectiveRecords.get(latest.id)?.objectiveLanguage === "ko" ? "ko" : "en";
             const memberMissionsNotice = fresh ? interruptedMemberMissionsNotice(latest, (id) => ctx.consoleControl?.isNextOpenFresh?.(id) ?? false, lang) : "";
             await requestSend(latest.id, restartTurn(latest, lang, { fresh, memberMissionsNotice }), "", undefined, () => canRestart(latest.id));
@@ -2406,7 +2407,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           }
         }));
         for (const sessionId of ids) {
-          try { await ctx.consoleControl?.disposeChat?.(sessionId); } catch { /* 정리 실패는 무시 */ }
+          try { await ctx.consoleControl?.disposeChat?.(sessionId, { clearResume: true }); } catch { /* 정리 실패는 무시 */ }
           ctx.consoleControl?.markNextOpenFresh?.(sessionId);
         }
         // 멈춘 사실을 보드에 남긴다 — 재시작 뒤에도 그 뒤로는 보고를 기대하지 않는다(signals.ts expectsReport). 보고 경보는 개시된 목표에만

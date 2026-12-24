@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, promises as nodeFs, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, promises as nodeFs, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -9,6 +9,8 @@ import type { ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
 
 import { chatReplayFromTranscriptLine } from "../../features/execution/host/agent/chat-events.js";
 import { AgentChatRegistry, type AgentChatSessionSeed } from "../../features/execution/host/agent/chat-session.js";
+import { createCliSessionStore, DEFAULT_CLI_RESUME_POLICY, evaluateResumeCandidate, sameAccountKey } from "../../features/execution/host/agent/cli-session-store.js";
+import { claudeProjectKey } from "@fleet-console/agent-runtime/claude";
 import { createTranscriptReplayer, readTranscriptHistory } from "../../features/execution/host/agent/chat-history/legacy.js";
 import { createChatHistoryStore, type ChatHistory } from "../../features/execution/host/agent/chat-history/index.js";
 import type { RuntimeHosts } from "../../features/execution/host/agent/runtime-port.js";
@@ -2042,6 +2044,948 @@ describe("AgentChatRegistry — idle child eviction", () => {
     } finally {
       await registry.disposeAll();
     }
+  });
+
+  it("resumes the latest same-account CLI session after idle eviction with board delta, resets on A->B->A switch, and honors cold/stale limits", async () => {
+    const dataDir = tempDir("chat-resume-store-");
+    const cwd = path.join(dataDir, "work");
+    const homeA = path.join(dataDir, "agent-runtime", "claude", "accounts", "acct-a");
+    const homeB = path.join(dataDir, "agent-runtime", "claude", "accounts", "acct-b");
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(homeA, { recursive: true });
+    mkdirSync(homeB, { recursive: true });
+
+    let now = 1_700_000_000_000;
+    let activeAccount: "a" | "b" = "a";
+    let revision = 0;
+    let boardUpdatedAt = now - 10_000;
+    const store = createCliSessionStore({ consoleDataDir: dataDir, now: () => now });
+
+    const sid1 = "11111111-1111-4111-8111-111111111111";
+    const sid2 = "22222222-2222-4222-8222-222222222222";
+    const sid3 = "33333333-3333-4333-8333-333333333333";
+    const writeTranscript = (home: string, sid: string) => {
+      const dir = path.join(home, "projects", claudeProjectKey(cwd));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, `${sid}.jsonl`), `${JSON.stringify({ type: "user", text: "ok" })}\n`);
+    };
+
+    const openedRequests: Record<string, unknown>[] = [];
+    const receivedPrompts: string[] = [];
+    const sessionIds = [sid1, sid1, sid2, sid3];
+    let openIdx = 0;
+    const factory = (async ({ models, home }: { readonly models: readonly string[]; readonly home: { readonly configDir: string } }) => ({
+      configDir: home.configDir,
+      models,
+      startTurn: async () => { throw new Error("unused"); },
+      openSession: async (request: Record<string, unknown>) => {
+        openedRequests.push(request);
+        const sid = (typeof request.resume === "string" ? request.resume : sessionIds[openIdx]) ?? sid3;
+        openIdx += 1;
+        writeTranscript(home.configDir, sid);
+        const queue: Record<string, unknown>[] = [];
+        let wake: (() => void) | null = null;
+        let closed = false;
+        const push = (...msgs: Record<string, unknown>[]) => { queue.push(...msgs); wake?.(); wake = null; };
+        return {
+          send: (text: string) => {
+            receivedPrompts.push(text);
+            push(
+              { type: "system", subtype: "init", session_id: sid },
+              { type: "assistant", message: { content: [{ type: "text", text: `ok:${sid}` }] } },
+              { type: "result", subtype: "success", is_error: false, duration_ms: 5, result: `ok:${sid}` },
+            );
+          },
+          interrupt: async () => {},
+          stopTask: async () => {},
+          backgroundTasks: async () => false,
+          getContextUsage: async () => ({ total: 20_000, max: 200_000, model: "opus", compactAt: null, categories: [], memoryFiles: [], mcpTools: [], skills: [] }),
+          supportedCommands: async () => [],
+          supportedAgents: async () => [],
+          reloadSkills: async () => [],
+          setModel: async () => {},
+          applySessionSettings: async () => {},
+          close: () => { closed = true; wake?.(); wake = null; },
+          async *[Symbol.asyncIterator]() {
+            while (!closed || queue.length > 0) {
+              if (queue.length > 0) { yield queue.shift()!; continue; }
+              await new Promise<void>((resolve) => { wake = resolve; });
+            }
+          },
+        };
+      },
+      dispose: async () => {},
+    }));
+
+    const objectiveId = "obj-resume-1";
+    const registry = new AgentChatRegistry(factory as never, { idleTtlMs: null });
+    try {
+      const chat = await registry.ensure(objectiveId, () => ({
+        ...seedFor(),
+        cwd,
+        runtimes: {
+          homes: {
+            resolve: async () => activeAccount === "a"
+              ? { home: homeA, accountId: "acct-a", accountKey: "claude:acct-a:k1" }
+              : { home: homeB, accountId: "acct-b", accountKey: "claude:acct-b:k2" },
+            revision: () => revision,
+          },
+        },
+        cliSession: {
+          role: () => "commander",
+          readBoardUpdatedAt: () => boardUpdatedAt,
+          evaluate: (req) => store.evaluate(objectiveId, req),
+          preflight: (s) => store.preflight(s),
+          record: (s) => store.record(objectiveId, s),
+          trackOwned: (a) => store.trackOwned(objectiveId, a),
+          clearCurrent: () => store.clearCurrent(objectiveId),
+          decorateOpeningPrompt: (opening, prompt) => opening.mode === "resumed"
+            ? (boardUpdatedAt > (opening.lastBoardUpdatedAt ?? 0) ? `[DELTA]\n${prompt}` : prompt)
+            : (opening.hadPriorSession ? `[FRESH]\n${prompt}` : prompt),
+        },
+      }));
+
+      // Turn 1 on Account A -> persists sid1 with boardUpdatedAt frozen at turn-end
+      chat.send("turn 1");
+      await drainTurn(registry, objectiveId);
+      expect(openedRequests[0]).toMatchObject({ persistSession: true });
+      expect(openedRequests[0]?.resume).toBeUndefined();
+
+      // Board changes BEFORE idle eviction (Turn 1 end -> board edit -> reclaimIdleChild):
+      // reclaimIdleChild must NOT overwrite lastBoardUpdatedAt with the unseen board edit.
+      now += 30_000;
+      boardUpdatedAt = now;
+      await chat.reclaimIdleChild();
+      now += 30_000;
+      chat.send("turn 2");
+      await drainTurn(registry, objectiveId);
+      expect(openedRequests[1]).toMatchObject({ persistSession: true, resume: sid1 });
+      expect(receivedPrompts[1]).toContain("[DELTA]");
+      expect(receivedPrompts[1]).not.toContain("[FRESH]");
+
+      // Switch Account A -> B -> opens fresh sid2 (clears A as current)
+      activeAccount = "b";
+      revision += 1;
+      now += 60_000;
+      chat.send("turn 3 on B");
+      await drainTurn(registry, objectiveId);
+      expect(openedRequests[2]?.resume).toBeUndefined();
+      expect(receivedPrompts[2]).toContain("[FRESH]");
+
+      // Switch Account B -> A -> must NOT resurrect stale A (sid1); opens fresh sid3
+      activeAccount = "a";
+      revision += 1;
+      now += 60_000;
+      chat.send("turn 4 back on A");
+      await drainTurn(registry, objectiveId);
+      expect(openedRequests[3]?.resume).toBeUndefined();
+      expect(receivedPrompts[3]).toContain("[FRESH]");
+
+      // Verify strict account matching (no wildcard antigravity:default/empty) and measured cache-cost limits
+      expect(sameAccountKey("antigravity:default", "antigravity:abc123")).toBe(false);
+      expect(sameAccountKey("antigravity:abc123", "antigravity:default")).toBe(false);
+      expect(sameAccountKey("", "")).toBe(false);
+      expect(sameAccountKey("antigravity:abc123", "antigravity:abc123")).toBe(true);
+      expect(sameAccountKey("antigravity:abc123", "antigravity:def456")).toBe(false);
+
+      const saved = (await store.read(objectiveId))!.current!;
+      const req = {
+        runtime: "claude" as const,
+        provider: "claude" as const,
+        accountKey: "claude:acct-a:k1",
+        home: homeA,
+        cwd,
+        role: "commander" as const,
+        model: saved.model,
+        instructionsHash: saved.instructionsHash,
+        targetContextWindow: 1_000_000,
+      };
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 160_000, lastActiveAt: now - 120_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "warm" });
+      // Within 5 min, a changed model or instructionsHash invalidates the prompt cache -> cold cap (120k) applies.
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 160_000, lastActiveAt: now - 120_000 }, { ...req, model: "sonnet[1m]", now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 88_000, lastActiveAt: now - 120_000 }, { ...req, model: "sonnet[1m]", now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "cold" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 160_000, lastActiveAt: now - 120_000 }, { ...req, instructionsHash: "different-hash", now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 88_000, lastActiveAt: now - 120_000 }, { ...req, instructionsHash: "different-hash", now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "cold" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 88_000, lastActiveAt: now - 15 * 60_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toMatchObject({ eligible: true, tier: "cold" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 130_000, lastActiveAt: now - 15 * 60_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "cold_context_too_large" });
+      expect(evaluateResumeCandidate({ ...saved, lastContextTokens: 20_000, lastActiveAt: now - 3 * 60 * 60_000 }, { ...req, now }, DEFAULT_CLI_RESUME_POLICY)).toEqual({ eligible: false, reason: "stale" });
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+
+  it("clears prior current session when a new fresh session starts work and crashes mid-turn, preventing resurrection while tracking cleanup", async () => {
+    const dataDir = tempDir("chat-crash-no-resurrect-");
+    const cwd = path.join(dataDir, "work");
+    const homeA = path.join(dataDir, "agent-runtime", "claude", "accounts", "acct-a");
+    const homeB = path.join(dataDir, "agent-runtime", "claude", "accounts", "acct-b");
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(homeA, { recursive: true });
+    mkdirSync(homeB, { recursive: true });
+
+    const sid1 = "66666666-6666-4666-8666-666666666666";
+    const sid2 = "77777777-7777-4777-8777-777777777777";
+    const sid3 = "88888888-8888-4888-8888-888888888888";
+    const writeTranscript = (home: string, sid: string) => {
+      const dir = path.join(home, "projects", claudeProjectKey(cwd));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, `${sid}.jsonl`), `${JSON.stringify({ type: "user", text: "ok" })}\n`);
+    };
+
+    let activeAccount: "a" | "b" = "a";
+    let revision = 0;
+    const store = createCliSessionStore({ consoleDataDir: dataDir });
+    const opened: Record<string, unknown>[] = [];
+    let call = 0;
+    const factory = (async ({ models, home }: { readonly models: readonly string[]; readonly home: { readonly configDir: string } }) => ({
+      configDir: home.configDir,
+      models,
+      startTurn: async () => { throw new Error("unused"); },
+      openSession: async (request: Record<string, unknown>) => {
+        opened.push(request);
+        call += 1;
+        const myCall = call;
+        const sid = myCall === 1 ? sid1 : myCall === 2 ? sid2 : sid3;
+        writeTranscript(home.configDir, sid);
+        const queue: Record<string, unknown>[] = [];
+        let wake: (() => void) | null = null;
+        let closed = false;
+        const push = (...msgs: Record<string, unknown>[]) => { queue.push(...msgs); wake?.(); wake = null; };
+        return {
+          send: () => {
+            if (myCall === 2) {
+              // Emit init + partial text, then crash mid-turn without a result
+              push(
+                { type: "system", subtype: "init", session_id: sid2 },
+                { type: "assistant", message: { content: [{ type: "text", text: "partial before crash" }] } },
+              );
+              closed = true;
+              wake?.();
+              return;
+            }
+            push(
+              { type: "system", subtype: "init", session_id: sid },
+              { type: "assistant", message: { content: [{ type: "text", text: `ok:${sid}` }] } },
+              { type: "result", subtype: "success", is_error: false, duration_ms: 4, result: `ok:${sid}` },
+            );
+          },
+          interrupt: async () => {},
+          stopTask: async () => {},
+          backgroundTasks: async () => false,
+          getContextUsage: async () => null,
+          supportedCommands: async () => [],
+          supportedAgents: async () => [],
+          reloadSkills: async () => [],
+          setModel: async () => {},
+          applySessionSettings: async () => {},
+          close: () => { closed = true; wake?.(); wake = null; },
+          async *[Symbol.asyncIterator]() {
+            while (!closed || queue.length > 0) {
+              if (queue.length > 0) { yield queue.shift()!; continue; }
+              await new Promise<void>((resolve) => { wake = resolve; });
+            }
+          },
+        };
+      },
+      dispose: async () => {},
+    }));
+
+    const objectiveId = "obj-crash-guard";
+    const registry = new AgentChatRegistry(factory as never, { idleTtlMs: null });
+    try {
+      const chat = await registry.ensure(objectiveId, () => ({
+        ...seedFor(),
+        cwd,
+        runtimes: {
+          homes: {
+            resolve: async () => activeAccount === "a"
+              ? { home: homeA, accountId: "acct-a", accountKey: "claude:acct-a:k1" }
+              : { home: homeB, accountId: "acct-b", accountKey: "claude:acct-b:k2" },
+            revision: () => revision,
+          },
+        },
+        cliSession: {
+          role: () => "commander",
+          evaluate: (req) => store.evaluate(objectiveId, req),
+          preflight: (s) => store.preflight(s),
+          record: (s) => store.record(objectiveId, s),
+          trackOwned: (a) => store.trackOwned(objectiveId, a),
+          clearCurrent: () => store.clearCurrent(objectiveId),
+        },
+      }));
+
+      // Turn 1 on A completes -> current = sid1
+      chat.send("turn 1 on A");
+      await drainTurn(registry, objectiveId);
+      expect((await store.read(objectiveId))?.current?.sessionId).toBe(sid1);
+
+      // Switch to B, start Turn 2 (fresh sid2), and crash mid-turn before result
+      activeAccount = "b";
+      revision += 1;
+      chat.send("turn 2 on B crashes");
+      await drainTurn(registry, objectiveId);
+      const afterCrash = await store.read(objectiveId);
+      expect(afterCrash?.current).toBeNull();
+      expect(afterCrash?.owned.map((a) => a.sessionId)).toEqual(expect.arrayContaining([sid1, sid2]));
+
+      // Switch back to A -> sid1 MUST NOT resurrect; opens fresh sid3
+      activeAccount = "a";
+      revision += 1;
+      chat.send("turn 3 back on A");
+      await drainTurn(registry, objectiveId);
+      expect(opened[2]?.resume).toBeUndefined();
+      expect((await store.read(objectiveId))?.current?.sessionId).toBe(sid3);
+
+      // Now turn 4 on the SAME child (sid3) crashes mid-turn, followed by dispose():
+      // dispose() must NOT re-persist the invalidated sid3 back into current.
+      await registry.dispose(objectiveId);
+      let sameChildTurn = 0;
+      const crashOnSecondTurnFactory = (async ({ models, home }: { readonly models: readonly string[]; readonly home: { readonly configDir: string } }) => ({
+        configDir: home.configDir,
+        models,
+        startTurn: async () => { throw new Error("unused"); },
+        openSession: async () => {
+          writeTranscript(home.configDir, sid3);
+          const queue: Record<string, unknown>[] = [];
+          let wake: (() => void) | null = null;
+          let closed = false;
+          const push = (...msgs: Record<string, unknown>[]) => { queue.push(...msgs); wake?.(); wake = null; };
+          return {
+            send: () => {
+              sameChildTurn += 1;
+              if (sameChildTurn === 1) {
+                push(
+                  { type: "system", subtype: "init", session_id: sid3 },
+                  { type: "assistant", message: { content: [{ type: "text", text: "ok1" }] } },
+                  { type: "result", subtype: "success", is_error: false, duration_ms: 3, result: "ok1" },
+                );
+                return;
+              }
+              push({ type: "assistant", message: { content: [{ type: "text", text: "partial before disconnect" }] } });
+              closed = true;
+              wake?.();
+            },
+            interrupt: async () => {},
+            stopTask: async () => {},
+            backgroundTasks: async () => false,
+            getContextUsage: async () => null,
+            supportedCommands: async () => [],
+            supportedAgents: async () => [],
+            reloadSkills: async () => [],
+            setModel: async () => {},
+            applySessionSettings: async () => {},
+            close: () => { closed = true; wake?.(); wake = null; },
+            async *[Symbol.asyncIterator]() {
+              while (!closed || queue.length > 0) {
+                if (queue.length > 0) { yield queue.shift()!; continue; }
+                await new Promise<void>((resolve) => { wake = resolve; });
+              }
+            },
+          };
+        },
+        dispose: async () => {},
+      }));
+      const reg2 = new AgentChatRegistry(crashOnSecondTurnFactory as never, { idleTtlMs: null });
+      try {
+        const chat2 = await reg2.ensure(objectiveId, () => ({
+          ...seedFor(),
+          cwd,
+          runtimes: { homes: { resolve: async () => ({ home: homeA, accountId: "acct-a", accountKey: "claude:acct-a:k1" }), revision: () => 0 } },
+          cliSession: {
+            role: () => "commander",
+            evaluate: (req) => store.evaluate(objectiveId, req),
+            preflight: (s) => store.preflight(s),
+            record: (s) => store.record(objectiveId, s),
+            trackOwned: (a) => store.trackOwned(objectiveId, a),
+            clearCurrent: () => store.clearCurrent(objectiveId),
+          },
+        }));
+        chat2.send("t1 ok");
+        await drainTurn(reg2, objectiveId);
+        expect((await store.read(objectiveId))?.current?.sessionId).toBe(sid3);
+        chat2.send("t2 disconnects mid-turn");
+        await drainTurn(reg2, objectiveId);
+        expect((await store.read(objectiveId))?.current).toBeNull();
+        await reg2.dispose(objectiveId);
+        expect((await store.read(objectiveId))?.current).toBeNull();
+      } finally {
+        await reg2.disposeAll();
+      }
+
+      // Permanent purge deletes all three (including crashed sid2!)
+      await store.purgeObjective(objectiveId);
+      expect(existsSync(path.join(homeA, "projects", claudeProjectKey(cwd), `${sid1}.jsonl`))).toBe(false);
+      expect(existsSync(path.join(homeB, "projects", claudeProjectKey(cwd), `${sid2}.jsonl`))).toBe(false);
+      expect(existsSync(path.join(homeA, "projects", claudeProjectKey(cwd), `${sid3}.jsonl`))).toBe(false);
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+
+  it("falls back losslessly to a fresh session on lazy resume rejection without losing or duplicating the human message", async () => {
+    const dataDir = tempDir("chat-resume-fallback-");
+    const cwd = path.join(dataDir, "work");
+    const home = path.join(dataDir, "agent-runtime", "claude", "accounts", "acct-a");
+    const sid = "44444444-4444-4444-8444-444444444444";
+    const freshSid = "55555555-5555-4555-8555-555555555555";
+    mkdirSync(cwd, { recursive: true });
+    const projDir = path.join(home, "projects", claudeProjectKey(cwd));
+    mkdirSync(projDir, { recursive: true });
+    writeFileSync(path.join(projDir, `${sid}.jsonl`), `${JSON.stringify({ type: "user", text: "prior" })}\n`);
+
+    const now = 1_700_000_000_000;
+    const store = createCliSessionStore({ consoleDataDir: dataDir, now: () => now });
+    const objectiveId = "obj-fallback-1";
+    await store.record(objectiveId, {
+      runtime: "claude", provider: "claude", accountKey: "claude:acct-a:k1", home, cwd, role: "commander",
+      sessionId: sid, model: "opus[1m]", effort: null, instructionsHash: "preset", lastActiveAt: now - 30_000, turns: 1,
+    });
+
+    const received: { resume: unknown; prompt: string }[] = [];
+    const steered: string[] = [];
+    let releaseLazyFailure: (() => void) | null = null;
+    const factory = (async ({ models }: { readonly models: readonly string[] }) => ({
+      configDir: home,
+      models,
+      startTurn: async () => { throw new Error("unused"); },
+      openSession: async (request: Record<string, unknown>) => {
+        const queue: Record<string, unknown>[] = [];
+        let wake: (() => void) | null = null;
+        let closed = false;
+        const push = (...msgs: Record<string, unknown>[]) => { queue.push(...msgs); wake?.(); wake = null; };
+        return {
+          send: (text: string) => {
+            received.push({ resume: request.resume, prompt: text });
+            if (request.resume === sid) {
+              // Hold the lazy startup rejection briefly so a follow-up message arrives before output.
+              releaseLazyFailure = () => {
+                push({
+                  type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0,
+                  startup_failure_reason: "resume_target_not_found",
+                  errors: [`No conversation found with session ID: ${sid}`],
+                });
+                closed = true;
+                wake?.();
+              };
+              return;
+            }
+            push(
+              { type: "system", subtype: "init", session_id: freshSid },
+              { type: "assistant", message: { content: [{ type: "text", text: `recovered:${text}` }] } },
+              { type: "result", subtype: "success", is_error: false, duration_ms: 4, result: `recovered:${text}` },
+            );
+          },
+          sendCommand: (text: string) => { steered.push(text); },
+          interrupt: async () => {},
+          stopTask: async () => {},
+          backgroundTasks: async () => false,
+          getContextUsage: async () => null,
+          supportedCommands: async () => [],
+          supportedAgents: async () => [],
+          reloadSkills: async () => [],
+          setModel: async () => {},
+          applySessionSettings: async () => {},
+          close: () => { closed = true; wake?.(); wake = null; },
+          async *[Symbol.asyncIterator]() {
+            while (!closed || queue.length > 0) {
+              if (queue.length > 0) { yield queue.shift()!; continue; }
+              await new Promise<void>((resolve) => { wake = resolve; });
+            }
+          },
+        };
+      },
+      dispose: async () => {},
+    }));
+
+    const registry = new AgentChatRegistry(factory as never, { idleTtlMs: null });
+    try {
+      const chat = await registry.ensure(objectiveId, () => ({
+        ...seedFor(),
+        cwd,
+        runtimes: { homes: { resolve: async () => ({ home, accountId: "acct-a", accountKey: "claude:acct-a:k1" }), revision: () => 0 } },
+        cliSession: {
+          role: () => "commander",
+          evaluate: (req) => store.evaluate(objectiveId, req),
+          preflight: (s) => store.preflight(s),
+          record: (s) => store.record(objectiveId, s),
+          clearCurrent: () => store.clearCurrent(objectiveId),
+          decorateOpeningPrompt: (opening, prompt) => opening.mode === "fresh" && opening.hadPriorSession ? `[FRESH-FALLBACK]\n${prompt}` : prompt,
+        },
+      }));
+      const events: AgentChatJournalEvent[] = [];
+      chat.subscribe((entry) => events.push(entry));
+
+      const followUpOutcomes: string[] = [];
+      chat.send("human important message");
+      await vi.waitFor(() => expect(releaseLazyFailure).not.toBeNull());
+      // Send a second message before the resumed child emits any output: must NOT be dropped via steer/unknown.
+      chat.send("follow-up during startup", {}, (outcome) => followUpOutcomes.push(outcome));
+      releaseLazyFailure!();
+      await drainTurn(registry, objectiveId);
+
+      // Resumed attempt failed at startup -> fell back to fresh session with [FRESH-FALLBACK],
+      // and follow-up message was queued cleanly and delivered on the fresh session without loss.
+      expect(steered).toEqual([]);
+      expect(received).toHaveLength(3);
+      expect(received[0]?.resume).toBe(sid);
+      expect(received[1]?.resume).toBeUndefined();
+      expect(received[1]?.prompt).toContain("[FRESH-FALLBACK]");
+      expect(received[1]?.prompt).toContain("human important message");
+      expect(received[2]?.resume).toBeUndefined();
+      expect(received[2]?.prompt).toBe("follow-up during startup");
+      expect(followUpOutcomes).toEqual(["succeeded"]);
+      // Display journal recorded each user message once and NO chat_session_lost error
+      expect(events.filter((e) => e.event.kind === "dispatch")).toHaveLength(2);
+      expect(events.some((e) => e.event.kind === "error" && e.event.code === "chat_session_lost")).toBe(false);
+      expect((await store.read(objectiveId))?.current?.sessionId).toBe(freshSid);
+
+      // Stop overlapping with lazy resume fallback must retire the dead child so the next message opens fresh.
+      await registry.dispose(objectiveId);
+      const stopSid = "45454545-4545-4545-8545-454545454545";
+      const afterStopSid = "56565656-5656-4565-8565-565656565656";
+      writeFileSync(path.join(projDir, `${stopSid}.jsonl`), `${JSON.stringify({ type: "user", text: "prior" })}\n`);
+      await store.record(objectiveId, {
+        runtime: "claude", provider: "claude", accountKey: "claude:acct-a:k1", home, cwd, role: "commander",
+        sessionId: stopSid, model: "opus[1m]", effort: null, instructionsHash: "preset", lastActiveAt: now - 10_000, turns: 1,
+      });
+      let triggerStopRace: (() => void) | null = null;
+      const stopReceived: { resume: unknown; prompt: string }[] = [];
+      const stopFactory = (async ({ models }: { readonly models: readonly string[] }) => ({
+        configDir: home,
+        models,
+        startTurn: async () => { throw new Error("unused"); },
+        openSession: async (request: Record<string, unknown>) => {
+          const queue: Record<string, unknown>[] = [];
+          let wake: (() => void) | null = null;
+          let closed = false;
+          const push = (...msgs: Record<string, unknown>[]) => { queue.push(...msgs); wake?.(); wake = null; };
+          return {
+            send: (text: string) => {
+              stopReceived.push({ resume: request.resume, prompt: text });
+              if (request.resume === stopSid) {
+                triggerStopRace = () => {
+                  push({
+                    type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0,
+                    startup_failure_reason: "resume_target_not_found",
+                  });
+                  closed = true;
+                  wake?.();
+                };
+                return;
+              }
+              push(
+                { type: "system", subtype: "init", session_id: afterStopSid },
+                { type: "assistant", message: { content: [{ type: "text", text: "fresh after stop" }] } },
+                { type: "result", subtype: "success", is_error: false, duration_ms: 4, result: "fresh after stop" },
+              );
+            },
+            interrupt: async () => {},
+            stopTask: async () => {},
+            backgroundTasks: async () => false,
+            getContextUsage: async () => null,
+            supportedCommands: async () => [],
+            supportedAgents: async () => [],
+            reloadSkills: async () => [],
+            setModel: async () => {},
+            applySessionSettings: async () => {},
+            close: () => { closed = true; wake?.(); wake = null; },
+            async *[Symbol.asyncIterator]() {
+              while (!closed || queue.length > 0) {
+                if (queue.length > 0) { yield queue.shift()!; continue; }
+                await new Promise<void>((resolve) => { wake = resolve; });
+              }
+            },
+          };
+        },
+        dispose: async () => {},
+      }));
+      const stopRegistry = new AgentChatRegistry(stopFactory as never, { idleTtlMs: null });
+      try {
+        let stopOnFallback = true;
+        const stopChat = await stopRegistry.ensure(objectiveId, () => ({
+          ...seedFor(),
+          cwd,
+          runtimes: { homes: { resolve: async () => ({ home, accountId: "acct-a", accountKey: "claude:acct-a:k1" }), revision: () => 0 } },
+          cliSession: {
+            role: () => "commander",
+            evaluate: (req) => store.evaluate(objectiveId, req),
+            preflight: (s) => store.preflight(s),
+            record: (s) => store.record(objectiveId, s),
+            clearCurrent: async () => {
+              await store.clearCurrent(objectiveId);
+              // Simulate stopTurn() arriving right after lazy fallback triggered (after reader skipped retireSession).
+              if (stopOnFallback) {
+                stopOnFallback = false;
+                stopChat.stopTurn();
+              }
+            },
+          },
+        }));
+        stopChat.send("first turn stopped during fallback");
+        await vi.waitFor(() => expect(triggerStopRace).not.toBeNull());
+        triggerStopRace!();
+        await drainTurn(stopRegistry, objectiveId);
+        expect(stopChat.hasChild).toBe(false);
+        // Next message must open a fresh child and deliver cleanly (never stuck on dead child / settlingStoppedTurn).
+        stopChat.send("next message after stop");
+        await drainTurn(stopRegistry, objectiveId);
+        expect(stopReceived).toEqual([
+          { resume: stopSid, prompt: "first turn stopped during fallback" },
+          { resume: undefined, prompt: "next message after stop" },
+        ]);
+        expect((await store.read(objectiveId))?.current?.sessionId).toBe(afterStopSid);
+      } finally {
+        await stopRegistry.disposeAll();
+      }
+    } finally {
+      await registry.disposeAll();
+    }
+  });
+
+  it("purges only owned CLI session records inside Fleet agent-runtime homes without touching home settings or outside paths", async () => {
+    const dataDir = tempDir("chat-purge-");
+    const outsideDir = tempDir("user-terminal-home-");
+    const cwd = path.join(dataDir, "work");
+    mkdirSync(cwd, { recursive: true });
+
+    const claudeHome = path.join(dataDir, "agent-runtime", "claude", "accounts", "acct-1");
+    const codexHome = path.join(dataDir, "agent-runtime", "codex", "accounts", "acct-2");
+    const agyHome = path.join(dataDir, "agent-runtime", "antigravity", ".gemini");
+    const claudeSid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const siblingSid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const codexSid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const agySid = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+    const claudeProj = path.join(claudeHome, "projects", claudeProjectKey(cwd));
+    mkdirSync(path.join(claudeProj, claudeSid), { recursive: true });
+    writeFileSync(path.join(claudeProj, `${claudeSid}.jsonl`), "{}\n");
+    writeFileSync(path.join(claudeProj, `${siblingSid}.jsonl`), "{}\n");
+    writeFileSync(path.join(claudeHome, "settings.json"), "{\"theme\":\"dark\"}");
+
+    const codexRollout = path.join(codexHome, "sessions", "2026", "12", "24", `rollout-${codexSid}.jsonl`);
+    mkdirSync(path.dirname(codexRollout), { recursive: true });
+    writeFileSync(codexRollout, "{}\n");
+    writeFileSync(path.join(codexHome, "auth.json"), "{\"keep\":true}");
+
+    const agyBrain = path.join(agyHome, "antigravity-cli", "brain", agySid);
+    const agyConv = path.join(agyHome, "antigravity-cli", "conversations", `${agySid}.pb`);
+    mkdirSync(agyBrain, { recursive: true });
+    mkdirSync(path.dirname(agyConv), { recursive: true });
+    writeFileSync(path.join(agyBrain, "log.jsonl"), "{}\n");
+    writeFileSync(agyConv, "pb");
+    writeFileSync(path.join(agyHome, "antigravity-cli", "installation_id"), "keep");
+
+    // Simulated user terminal conversation outside Fleet's agent-runtime root (must NEVER be deleted)
+    const userTerminalProj = path.join(outsideDir, "projects", claudeProjectKey(cwd));
+    mkdirSync(userTerminalProj, { recursive: true });
+    const userTerminalFile = path.join(userTerminalProj, `${claudeSid}.jsonl`);
+    writeFileSync(userTerminalFile, "{}\n");
+
+    const deletedCodex: string[] = [];
+    const store = createCliSessionStore({
+      consoleDataDir: dataDir,
+      deleteCodexThread: async ({ threadId }) => { deletedCodex.push(threadId); return true; },
+    });
+    const base = { cwd, role: "commander" as const, model: "m", instructionsHash: "h", lastActiveAt: Date.now(), turns: 1 };
+    await store.record("obj-purge", { ...base, runtime: "claude", provider: "claude", accountKey: "c:1", home: claudeHome, sessionId: claudeSid });
+    await store.record("obj-purge", { ...base, runtime: "codex", provider: "codex", accountKey: "x:2", home: codexHome, sessionId: codexSid, storagePath: codexRollout });
+    await store.record("obj-purge", { ...base, runtime: "antigravity", provider: "antigravity", accountKey: "a:1", home: agyHome, sessionId: agySid });
+    await store.record("obj-purge", { ...base, runtime: "claude", provider: "claude", accountKey: "outside", home: outsideDir, sessionId: claudeSid });
+
+    await store.purgeObjective("obj-purge");
+
+    expect(existsSync(path.join(claudeProj, `${claudeSid}.jsonl`))).toBe(false);
+    expect(existsSync(path.join(claudeProj, claudeSid))).toBe(false);
+    expect(existsSync(codexRollout)).toBe(false);
+    expect(deletedCodex).toEqual([codexSid]);
+    expect(existsSync(agyBrain)).toBe(false);
+    expect(existsSync(agyConv)).toBe(false);
+    expect(await store.read("obj-purge")).toBeNull();
+
+    // Preserved: sibling session, home configs, and outside user terminal home
+    expect(existsSync(path.join(claudeProj, `${siblingSid}.jsonl`))).toBe(true);
+    expect(existsSync(path.join(claudeHome, "settings.json"))).toBe(true);
+    expect(existsSync(path.join(codexHome, "auth.json"))).toBe(true);
+    expect(existsSync(path.join(agyHome, "antigravity-cli", "installation_id"))).toBe(true);
+    expect(existsSync(userTerminalFile)).toBe(true);
+
+    // Evicting older owned artifacts beyond maxOwnedArtifacts deletes them on disk so purge never orphans files.
+    const capStore = createCliSessionStore({ consoleDataDir: dataDir, maxOwnedArtifacts: 2 });
+    const s1 = "10101010-1010-4010-8010-101010101010";
+    const s2 = "20202020-2020-4020-8020-202020202020";
+    const s3 = "30303030-3030-4030-8030-303030303030";
+    for (const sid of [s1, s2, s3]) writeFileSync(path.join(claudeProj, `${sid}.jsonl`), "{}\n");
+    await capStore.record("obj-cap", { ...base, runtime: "claude", provider: "claude", accountKey: "c:1", home: claudeHome, sessionId: s1 });
+    await capStore.record("obj-cap", { ...base, runtime: "claude", provider: "claude", accountKey: "c:1", home: claudeHome, sessionId: s2 });
+    await capStore.record("obj-cap", { ...base, runtime: "claude", provider: "claude", accountKey: "c:1", home: claudeHome, sessionId: s3 });
+    expect(existsSync(path.join(claudeProj, `${s1}.jsonl`))).toBe(false);
+    expect(existsSync(path.join(claudeProj, `${s2}.jsonl`))).toBe(true);
+    expect(existsSync(path.join(claudeProj, `${s3}.jsonl`))).toBe(true);
+    await capStore.purgeObjective("obj-cap");
+    expect(existsSync(path.join(claudeProj, `${s2}.jsonl`))).toBe(false);
+    expect(existsSync(path.join(claudeProj, `${s3}.jsonl`))).toBe(false);
+  });
+
+  it("keeps plugin MCP relay leases alive past resumeOpenTimeoutMs after successful resume across Claude, Codex, and Antigravity", async () => {
+    const dataDir = tempDir("chat-resume-lease-");
+    const cwd = path.join(dataDir, "work");
+    const pluginDir = path.join(dataDir, "plugins", "linear");
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(path.join(pluginDir, ".claude-plugin"), { recursive: true });
+    writeFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "linear" }));
+    writeFileSync(path.join(pluginDir, ".mcp.json"), JSON.stringify({ mcpServers: { linear: { type: "http", url: "https://mcp.linear.app/mcp" } } }));
+
+    const claudeHome = path.join(dataDir, "agent-runtime", "claude", "accounts", "acct-1");
+    const codexHome = path.join(dataDir, "agent-runtime", "codex", "accounts", "acct-1");
+    const agyHome = path.join(dataDir, "agent-runtime", "antigravity", ".gemini");
+    const claudeSid = "12121212-1212-4121-8121-121212121212";
+    const codexSid = "23232323-2323-4232-8232-232323232323";
+    const agySid = "34343434-3434-4343-8343-343434343434";
+
+    const claudeProj = path.join(claudeHome, "projects", claudeProjectKey(cwd));
+    mkdirSync(claudeProj, { recursive: true });
+    writeFileSync(path.join(claudeProj, `${claudeSid}.jsonl`), `${JSON.stringify({ type: "user", text: "hi" })}\n`);
+    const codexRollout = path.join(codexHome, "sessions", "2026", "12", "24", `rollout-${codexSid}.jsonl`);
+    mkdirSync(path.dirname(codexRollout), { recursive: true });
+    writeFileSync(codexRollout, `${JSON.stringify({ type: "session_meta" })}\n`);
+    mkdirSync(path.join(agyHome, "antigravity-cli", "brain", agySid), { recursive: true });
+
+    const now = Date.now();
+    const store = createCliSessionStore({ consoleDataDir: dataDir, now: () => now });
+    const RESUME_TIMEOUT_MS = 250;
+
+    const makeRelayTracker = () => {
+      const state = { opened: 0, aborted: false, released: false };
+      const relay = {
+        open: async (req: { readonly signal?: AbortSignal }) => {
+          state.opened += 1;
+          req.signal?.addEventListener("abort", () => {
+            state.aborted = true;
+            state.released = true;
+          }, { once: true });
+          return {
+            endpoints: [{
+              plugin: "linear",
+              server: "linear",
+              canonicalName: "plugin:linear:linear",
+              url: "http://127.0.0.1:45123/mcp/linear",
+              headers: { Authorization: "Bearer test-ephemeral-token" },
+            }],
+            handledCanonicalNames: ["plugin:linear:linear"],
+            release: () => { state.released = true; },
+          };
+        },
+      };
+      return { state, relay };
+    };
+
+    const seedWithPlugin = (base: AgentChatSessionSeed): AgentChatSessionSeed => ({
+      ...base,
+      resolveClaudeSession: async () => {
+        const inner = await base.resolveClaudeSession!();
+        return {
+          ...inner,
+          sdk: {
+            ...inner.sdk,
+            request: {
+              ...inner.sdk.request,
+              plugins: [{ path: pluginDir, skipMcp: true }],
+            },
+          },
+        };
+      },
+    });
+
+    // 1. Claude runtime
+    await store.record("obj-lease-claude", {
+      runtime: "claude", provider: "claude", accountKey: "claude:a:k1", home: claudeHome, cwd, role: "commander",
+      sessionId: claudeSid, model: "opus[1m]", effort: null, instructionsHash: "preset", lastActiveAt: now - 5_000, turns: 1,
+    });
+    const claudeRelay = makeRelayTracker();
+    const claudeFactory = (async ({ models }: { readonly models: readonly string[] }) => ({
+      configDir: claudeHome,
+      models,
+      startTurn: async () => { throw new Error("unused"); },
+      openSession: async (request: Record<string, unknown>) => {
+        expect(request.resume).toBe(claudeSid);
+        const queue: Record<string, unknown>[] = [];
+        let wake: (() => void) | null = null;
+        let closed = false;
+        const push = (...msgs: Record<string, unknown>[]) => { queue.push(...msgs); wake?.(); wake = null; };
+        return {
+          send: (text: string) => {
+            push(
+              { type: "system", subtype: "init", session_id: claudeSid },
+              { type: "assistant", message: { content: [{ type: "text", text: `claude:${text}` }] } },
+              { type: "result", subtype: "success", is_error: false, duration_ms: 2, result: `claude:${text}` },
+            );
+          },
+          interrupt: async () => {},
+          stopTask: async () => {},
+          backgroundTasks: async () => false,
+          getContextUsage: async () => null,
+          supportedCommands: async () => [],
+          supportedAgents: async () => [],
+          reloadSkills: async () => [],
+          setModel: async () => {},
+          applySessionSettings: async () => {},
+          close: () => { closed = true; wake?.(); wake = null; },
+          async *[Symbol.asyncIterator]() {
+            while (!closed || queue.length > 0) {
+              if (queue.length > 0) { yield queue.shift()!; continue; }
+              await new Promise<void>((resolve) => { wake = resolve; });
+            }
+          },
+        };
+      },
+      dispose: async () => {},
+    }));
+    const claudeReg = new AgentChatRegistry(claudeFactory as never, { idleTtlMs: null });
+    try {
+      const chat = await claudeReg.ensure("obj-lease-claude", () => seedWithPlugin({
+        ...seedFor(),
+        cwd,
+        runtimes: {
+          homes: { resolve: async () => ({ home: claudeHome, accountId: "a", accountKey: "claude:a:k1" }), revision: () => 0 },
+          mcpRelay: () => claudeRelay.relay,
+        },
+        cliSession: {
+          role: () => "commander",
+          resumeOpenTimeoutMs: RESUME_TIMEOUT_MS,
+          evaluate: (req) => store.evaluate("obj-lease-claude", req),
+          preflight: (s) => store.preflight(s),
+          record: (s) => store.record("obj-lease-claude", s),
+          clearCurrent: () => store.clearCurrent("obj-lease-claude"),
+        },
+      }));
+      chat.send("ping 1");
+      await drainTurn(claudeReg, "obj-lease-claude");
+      await new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS + 120));
+      expect(claudeRelay.state).toEqual({ opened: 1, aborted: false, released: false });
+      chat.send("ping 2");
+      await drainTurn(claudeReg, "obj-lease-claude");
+      expect(claudeRelay.state.released).toBe(false);
+    } finally {
+      await claudeReg.disposeAll();
+    }
+    expect(claudeRelay.state.released).toBe(true);
+
+    // 2. Codex runtime
+    await store.record("obj-lease-codex", {
+      runtime: "codex", provider: "codex", accountKey: "codex:a:k1", home: codexHome, cwd, role: "commander",
+      sessionId: codexSid, storagePath: codexRollout, model: "codex--gpt-6.2-sol", effort: null, instructionsHash: "preset", lastActiveAt: now - 5_000, turns: 1,
+    });
+    const codexRelay = makeRelayTracker();
+    const codexScript = `
+      const input = require('node:readline').createInterface({ input: process.stdin });
+      const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
+      let turnSeq = 0;
+      input.on('line', (line) => {
+        const { id, method, params } = JSON.parse(line);
+        if (id === undefined) return;
+        if (method === 'initialize') send({ id, result: { codexHome: process.env.CODEX_HOME } });
+        else if (method === 'model/list') send({ id, result: { data: [{ id: 'gpt-6.2-sol', model: 'gpt-6.2-sol', defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }] }] } });
+        else if (method === 'thread/resume') {
+          send({ id, result: { thread: { id: params.threadId, path: ${JSON.stringify(codexRollout)}, ephemeral: false }, model: params.model, reasoningEffort: params.config.model_reasoning_effort, serviceTier: params.serviceTier, approvalPolicy: params.approvalPolicy, approvalsReviewer: 'user', sandbox: { type: params.sandbox.replace(/-([a-z])/g, (_, c) => c.toUpperCase()) } } });
+        } else if (method === 'turn/start') {
+          const turnId = 'turn-' + (++turnSeq);
+          send({ id, result: { turn: { id: turnId, status: 'inProgress', items: [], error: null } } });
+          send({ method: 'item/completed', params: { threadId: params.threadId, turnId, item: { type: 'agentMessage', id: 'msg-' + turnSeq, text: 'codex-ok' } } });
+          send({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: turnId, status: 'completed', items: [], error: null } } });
+        } else send({ id, result: {} });
+      });
+    `;
+    const prevCodexBin = process.env.CODEX_BIN;
+    process.env.CODEX_BIN = process.execPath;
+    const codexReg = new AgentChatRegistry(createFakeSdkFactory([]).factory, { idleTtlMs: null });
+    try {
+      const spawnProcess = vi.fn(({ env }: { readonly env: Readonly<Record<string, string | undefined>> }) => spawn(process.execPath, ["-e", codexScript], { stdio: "pipe", env }));
+      const chat = await codexReg.ensure("obj-lease-codex", () => seedWithPlugin({
+        ...seedFor(),
+        cwd,
+        model: "codex--gpt-6.2-sol",
+        effort: undefined,
+        runtimes: {
+          homes: { resolve: async () => ({ home: codexHome, accountId: "a", accountKey: "codex:a:k1" }), revision: () => 0 },
+          stdio: { spawnProcess },
+          mcpRelay: () => codexRelay.relay,
+        },
+        cliSession: {
+          role: () => "commander",
+          resumeOpenTimeoutMs: RESUME_TIMEOUT_MS,
+          evaluate: (req) => store.evaluate("obj-lease-codex", req),
+          preflight: (s) => store.preflight(s),
+          record: (s) => store.record("obj-lease-codex", s),
+          clearCurrent: () => store.clearCurrent("obj-lease-codex"),
+        },
+      }));
+      chat.send("codex ping 1");
+      await drainTurn(codexReg, "obj-lease-codex");
+      await new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS + 120));
+      expect(codexRelay.state).toEqual({ opened: 1, aborted: false, released: false });
+      chat.send("codex ping 2");
+      await drainTurn(codexReg, "obj-lease-codex");
+      expect(codexRelay.state.released).toBe(false);
+    } finally {
+      await codexReg.disposeAll();
+      if (prevCodexBin === undefined) delete process.env.CODEX_BIN;
+      else process.env.CODEX_BIN = prevCodexBin;
+    }
+    expect(codexRelay.state.released).toBe(true);
+
+    // 3. Antigravity runtime
+    await store.record("obj-lease-agy", {
+      runtime: "antigravity", provider: "antigravity", accountKey: "antigravity:abcd1234", home: agyHome, cwd, role: "commander",
+      sessionId: agySid, model: "antigravity--gemini-4-neon", effort: null, instructionsHash: "preset", lastActiveAt: now - 5_000, turns: 1,
+    });
+    const agyRelay = makeRelayTracker();
+    const agyScript = `
+      const input = require('node:readline').createInterface({ input: process.stdin });
+      const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
+      input.on('line', (line) => {
+        const { id, method, params } = JSON.parse(line);
+        if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } } });
+        else if (method === 'session/resume') send({ id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: 'medium' }] } });
+        else if (method === 'session/set_config_option') send({ id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: params.value ?? 'medium' }] } });
+        else if (method === 'session/prompt') {
+          send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'agy-ok' } } } });
+          send({ id, result: { stopReason: 'end_turn' } });
+        } else if (method === 'session/close') send({ id, result: {} });
+      });
+    `;
+    const agyReg = new AgentChatRegistry(createFakeSdkFactory([]).factory, { idleTtlMs: null });
+    try {
+      const spawnProcess = vi.fn(({ env }: { readonly env: Readonly<Record<string, string | undefined>> }) => spawn(process.execPath, ["-e", agyScript], { stdio: "pipe", env }));
+      const chat = await agyReg.ensure("obj-lease-agy", () => seedWithPlugin({
+        ...seedFor(),
+        cwd,
+        model: "antigravity--gemini-4-neon",
+        effort: undefined,
+        runtimes: {
+          homes: { resolve: async () => ({ home: agyHome, accountKey: "antigravity:abcd1234" }), revision: () => 0 },
+          stdio: { spawnProcess, agyExecutableOverride: () => process.execPath },
+          mcpRelay: () => agyRelay.relay,
+        },
+        cliSession: {
+          role: () => "commander",
+          resumeOpenTimeoutMs: RESUME_TIMEOUT_MS,
+          evaluate: (req) => store.evaluate("obj-lease-agy", req),
+          preflight: (s) => store.preflight(s),
+          record: (s) => store.record("obj-lease-agy", s),
+          clearCurrent: () => store.clearCurrent("obj-lease-agy"),
+        },
+      }));
+      chat.send("agy ping 1");
+      await drainTurn(agyReg, "obj-lease-agy");
+      await new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS + 120));
+      expect(agyRelay.state).toEqual({ opened: 1, aborted: false, released: false });
+      chat.send("agy ping 2");
+      await drainTurn(agyReg, "obj-lease-agy");
+      expect(agyRelay.state.released).toBe(false);
+    } finally {
+      await agyReg.disposeAll();
+    }
+    expect(agyRelay.state.released).toBe(true);
   });
 });
 

@@ -61,4 +61,4 @@ export const displayEvent: z.ZodType<AgentChatStreamEvent> = z.discriminatedUnio
   z.object({ kind: z.literal("error"), code: text }),
 ]);
 
-export const boundarySchema = z.object({ at: num, reason: z.enum(["open", "provider-switch", "account-switch", "clear"]), model: text });
+export const boundarySchema = z.object({ at: num, reason: z.enum(["open", "resume", "provider-switch", "account-switch", "clear"]), model: text });

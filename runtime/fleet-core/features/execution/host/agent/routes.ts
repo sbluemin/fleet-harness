@@ -28,7 +28,8 @@ import { writeAgentSessionEvents } from "./observability-routes.js";
 import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSession, readProviderSession, type CapturedProviderSession } from "./provider-session.js";
 import { createMessageRecipientResolver } from "./message-recipient.js";
 import { consoleRuntimeHosts, locateAgy, runtimeOfModel, type RuntimeHosts } from "./runtime-port.js";
-import { locateCodexExecutable } from "@fleet-console/agent-runtime/codex";
+import { deleteCodexThread, locateCodexExecutable } from "@fleet-console/agent-runtime/codex";
+import { createCliSessionStore } from "./cli-session-store.js";
 import { AgentChatRegistry, createChatSdkFactory, type AgentChatCoordinatesResult, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
 import type { ChatHistoryStore } from "./chat-history/index.js";
 import { maskChatText, neutralizeChatOriginTag, readChatCommandLaneName, splitDisplayQuotes, type AgentChatJournalEvent, type ChatOrigin } from "./chat-events.js";
@@ -203,6 +204,15 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   const testDetector = (globalThis as { __fleetAgentCliDetector?: AgentCliDetector }).__fleetAgentCliDetector;
   const detector = testDetector ?? createDefaultAgentCliDetector(readAgentCliPaths);
   const launchAttachments = createLaunchAttachmentStore({ dataDir: ctx.host.paths.consoleDataDir });
+  const cliSessionStore = createCliSessionStore({
+    consoleDataDir: ctx.host.paths.consoleDataDir,
+    deleteCodexThread: async ({ codexHome, threadId }) => {
+      const executable = locateCodexExecutable({ env: process.env, ...(process.env.CODEX_BIN ? { override: process.env.CODEX_BIN } : {}) });
+      if (!executable) return false;
+      return deleteCodexThread({ executable, spawnProcess: ctx.spawnAgentProcess, codexHome, threadId });
+    },
+  });
+  const pendingCliPurges = new Set<Promise<void>>();
   const freshNoticeSessions = new Set<string>();
   // __fleetAgentCliDetector와 같은 자리의 테스트 훅 — 실 SDK 스폰 없이 chat 경로를 고정한다.
   const testChatSdkFactory = (globalThis as { __fleetAgentChatSdkFactory?: CreateChatSdk }).__fleetAgentChatSdkFactory;
@@ -542,11 +552,15 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     readCoordinates,
     advertisedTools: (objectiveId) => chatRegistry.get(objectiveId)?.readAdvertisedTools() ?? null,
     transcript: (objectiveId, input, signal) => actions.transcript!(objectiveId, input.cursor, input.limit, signal, input.tail ? { tail: true } : undefined),
-    // 다음 자식은 어차피 새 CLI 세션이다 — 남는 것은 그 세션의 첫 지시에 중단 사실을 알릴 표시뿐이다.
+    // 다음 자식이 실제로 재개됐는지 새로 열렸는지 실행 계층이 판정해 첫 턴 안내를 붙인다.
+    handlesOpeningNotice: Boolean(ctx.objectiveCliSession),
     markNextOpenFresh: (objectiveId) => { freshNoticeSessions.add(objectiveId); },
     isNextOpenFresh: (objectiveId) => freshNoticeSessions.has(objectiveId),
     consumeFreshNotice: (objectiveId) => freshNoticeSessions.delete(objectiveId),
-    disposeChat: async (objectiveId, options) => { await chatRegistry.dispose(objectiveId, options); },
+    disposeChat: async (objectiveId, options) => {
+      await chatRegistry.dispose(objectiveId, options);
+      if (options?.clearResume) await cliSessionStore.clearCurrent(objectiveId).catch(() => undefined);
+    },
   });
   if (detachControl) ctx.host.lifecycle.registerCleanup(detachControl);
 
@@ -1534,6 +1548,22 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
           const updated = observability.setSessionChatStep(node.id, step, detail);
           if (updated) observability.notifySessionUpdated(updated);
         },
+        ...((ctx.objectiveCliSession || node.parentObjectiveId || ctx.isCommanderSession?.(node.id)) ? {
+          cliSession: {
+            role: () => ctx.objectiveCliSession
+              ? ctx.objectiveCliSession.role(node.id)
+              : node.parentObjectiveId ? "member" : ctx.isCommanderSession?.(node.id) ? "commander" : null,
+            ...(ctx.objectiveCliSession ? { readBoardUpdatedAt: () => ctx.objectiveCliSession?.boardUpdatedAt(node.id) } : {}),
+            evaluate: (request) => cliSessionStore.evaluate(node.id, request),
+            preflight: (session) => cliSessionStore.preflight(session),
+            record: (session) => cliSessionStore.record(node.id, session),
+            trackOwned: (artifact) => cliSessionStore.trackOwned(node.id, artifact),
+            clearCurrent: () => cliSessionStore.clearCurrent(node.id),
+            ...(ctx.objectiveCliSession ? {
+              decorateOpeningPrompt: (opening, prompt) => ctx.objectiveCliSession!.decorateOpeningPrompt(node.id, opening, prompt),
+            } : {}),
+          },
+        } : {}),
       },
     };
   }
@@ -1622,6 +1652,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   function purgeObjective(objectiveId: string): void {
     launchAttachments.releaseSession(objectiveId);
     chatRegistry.forget(objectiveId);
+    const cleanup = cliSessionStore.purgeObjective(objectiveId).catch(() => undefined);
+    pendingCliPurges.add(cleanup);
+    void cleanup.finally(() => pendingCliPurges.delete(cleanup));
   }
 
   function removeSession(sessionId: string): void {
@@ -1641,6 +1674,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     unsubscribeChatDelete();
     unsubscribePurge();
     await chatRegistry.disposeAll();
+    await Promise.all([...pendingCliPurges]);
     workspaceContext.dispose();
     launchAttachments.cleanup();
     await runtime.cleanup();

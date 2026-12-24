@@ -16,7 +16,7 @@ export interface ChatHistory {
   readImage?(id: string): Promise<ReadImage | null>;
   replay(sink: (event: AgentChatStreamEvent, at: number) => void, signal: AbortSignal): Promise<{ turns: number }>;
   append(event: AgentChatStreamEvent, at: number): void;
-  boundary(info: { at: number; reason: "open" | "provider-switch" | "account-switch" | "clear"; model: string }): void;
+  boundary(info: { at: number; reason: "open" | "resume" | "provider-switch" | "account-switch" | "clear"; model: string }): void;
   page(cursor: string | undefined, limit: number, options?: PageOptions): Promise<{
     entries: readonly AgentChatJournalEvent[]; nextCursor: string | null; truncated: boolean;
   }>;

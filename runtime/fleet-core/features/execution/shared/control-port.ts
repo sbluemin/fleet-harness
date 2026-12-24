@@ -46,6 +46,8 @@ export interface ConsoleControlHost {
   isNextOpenFresh?(objectiveId: string): boolean;
   /** 새 세션 첫 턴 안내 표시를 소비한다. */
   consumeFreshNotice?(objectiveId: string): boolean;
-  /** 살아 있는 채팅 자식 인스턴스를 dispose한다. `ifIdle: true`이면 유휴 상태일 때만 원자적으로 회수한다. */
-  disposeChat?(objectiveId: string, options?: { readonly ifIdle?: boolean }): Promise<void>;
+  /** 실행 계층이 실제 재개·신규 세션 판정 직후 첫 턴 안내(델타/새 세션)를 직접 붙이면 true. */
+  readonly handlesOpeningNotice?: boolean;
+  /** 살아 있는 채팅 자식 인스턴스를 dispose한다. `ifIdle: true`이면 유휴 상태일 때만 원자적으로 회수한다. `clearResume: true`는 저장된 재개 좌표도 비운다. */
+  disposeChat?(objectiveId: string, options?: { readonly ifIdle?: boolean; readonly clearResume?: boolean }): Promise<void>;
 }
