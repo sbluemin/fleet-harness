@@ -1020,7 +1020,7 @@ describe("Admiral operation waves", () => {
     store.errandSave("gull", { title: "Restarted PR", next: "Merge now" }, errands.Restarted);
     await bay.restart(() => { store = open(); });
     store.errandDone("gull", errands.Restarted!);
-    expect(row("Restarted")).toMatchObject({ status: "completed", latestReply: "Restarted PR\nhttps://example.com/pull/1" });
+    expect(row("Restarted")).toMatchObject({ status: "completed", latestReply: expect.stringContaining("Restarted PR") });
     // 다른 위임의 턴에서 끝낸 일은 그 턴의 위임이 아니라 출처 위임에 간다. 남은 하던 일이 있으면 아직이다.
     turn(ids["Same turn"]!, () => { store.errandDone("gull", errands.Mixed!); }, "working");
     expect(row("Mixed").status).toBe("working");

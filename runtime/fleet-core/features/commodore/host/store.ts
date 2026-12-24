@@ -615,7 +615,9 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       // 이미 완료로 보고한 위임의 답을 제목만으로 덮지 않는다. 거둔 위임은 제독의 원장이 거른다.
       const last = readForRecovery(commodoreId, true).findLast((entry) => (entry.kind === "result" || entry.kind === "delegation-report") && entry.admiralDelegationId === origin);
       if (last && "delegationReport" in last && last.delegationReport?.status === "completed") return;
-      append(commodoreId, { kind: "delegation-report", admiralDelegationId: origin, delegationReport: { status: "completed", summary: [done.title, done.link].filter(Boolean).join("\n") } });
+      // 제목은 기다리던 때의 말("병합 대기")이라, 끝났다고 문장으로 적지 않으면 아직 남은 일로 읽힌다.
+      const finished = current.language === "ko" ? `"${done.title}" 일을 끝까지 마쳤습니다.` : `Finished everything in "${done.title}".`;
+      append(commodoreId, { kind: "delegation-report", admiralDelegationId: origin, delegationReport: { status: "completed", summary: [finished, done.link].filter(Boolean).join("\n") } });
     },
     errandsHold(commodoreId, held) {
       const { errandsHeld = false, ...current } = load(commodoreId);
