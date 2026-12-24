@@ -379,7 +379,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     commanderTool("detach_result", "Remove a result and its mission link. The evidenceId becomes unavailable; source file, PR, Artifact, records and completion states are unchanged.",
       z.object({ resultId: ids }).strict(),
       ({ resultId }, objective) => { store.resultRemove(objective.id, resultId); return text({ ok: true }); }),
-    commanderTool("plan", `Replace open missions or propose criteria. Title ≤${missionTitleSchema.maxLength}, text ≤${missionTextSchema.maxLength}, criterion ≤${MAX_CRITERION_TEXT}. Reference finished, recorded, person-added or person-assigned missions by missionId without repeating them. Prerequisites use this plan's n or a kept missionId. Member = roster id/role, omitted = you. End repository changes with PR, review, checks and base merge. Omit missions for criteria only. Criteria replace pending proposals ([] withdraws, omission keeps). New criteria are {text} objects, one verifiable outcome each. Put checks in missions. Conditional criteria state premise and fallback evidence. Proposals block commencement and steering pending approval. Reread on board_changed. ${BOARD_REFERENCES}`,
+    commanderTool("plan", `Replace open missions or propose criteria. Title ≤${missionTitleSchema.maxLength}, text ≤${missionTextSchema.maxLength}, criterion ≤${MAX_CRITERION_TEXT}. Reference finished, recorded, person-added or person-assigned missions by missionId without repeating them. Prerequisites use this plan's n or a kept missionId. Member = roster id/role, omitted = you. End repository changes with review, checks and base merge, via PR if a remote exists. Omit missions for criteria only. Criteria replace pending proposals ([] withdraws, omission keeps). New criteria are {text} objects, one verifiable outcome each. Put checks in missions. Conditional criteria state premise and fallback evidence. Proposals block commencement and steering pending approval. Reread on board_changed. ${BOARD_REFERENCES}`,
       planArgs,
       (args, objective) => {
         if (args.criteria !== undefined && !objective.criteriaOpen) return refuse("criteria_not_planning");
@@ -510,7 +510,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         return text({ ok: true, id: args.withdraw!.id });
       }),
     // 회고 형식이 어긋나면 invalid_arguments 대신 형식을 말하는 거절로 — 입력 스키마는 모델에게 온전한 모양을 보인다.
-    { ...commanderTool("hand_off", `Hand off once all missions and criteria are met, or see not_awaiting_handoff. Synthesize your and any members' retrospectives. ${RETROSPECTIVE_FORMAT} Point because/ifOnly at instructions, skills, tools or approaches. No follow-ups required. Repository changes require PR, review, checks and base merge unless explicitly waived by brief or person.`,
+    { ...commanderTool("hand_off", `Hand off once all missions and criteria are met, or see not_awaiting_handoff. Synthesize your and any members' retrospectives. ${RETROSPECTIVE_FORMAT} Point because/ifOnly at instructions, skills, tools or approaches. No follow-ups required. Repository changes require review, checks and base merge, via PR if a remote exists, unless explicitly waived by brief or person.`,
       z.object({ retrospective: z.unknown() }).strict(),
       (args, objective) => {
         if (objective.criteriaProposals.length) return refuse("criteria_pending");
