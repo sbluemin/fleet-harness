@@ -1,8 +1,8 @@
 import { isExecutionMode, type ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { OBJECTIVES_LAUNCH_SOURCE, readObjectiveLaunchSource } from "../../shared/records/launch-source.js";
-const EXECUTION_FIELDS = ["cwd", "session", "dormantBorn", "restoredDormant", "launchedBy", "consoleUse", "computerUse", "labelSource", "providerTitle", "objectiveLanguage"];
-// launchedBy는 소유·권한 검사에 쓰는 서버 전용 출처다. HTTP POST/PATCH 본문에서는 받지 않는다.
-const HTTP_EXECUTION_FIELDS = EXECUTION_FIELDS.filter((key) => key !== "launchedBy");
+const EXECUTION_FIELDS = ["cwd", "session", "dormantBorn", "restoredDormant", "launchedBy", "consoleUse", "computerUse", "labelSource", "providerTitle", "objectiveLanguage", "subagentCalls"];
+// launchedBy는 소유·권한 검사에 쓰는 서버 전용 출처이고 subagentCalls는 실행이 관측한 기록이다. HTTP POST/PATCH 본문에서는 받지 않는다.
+const HTTP_EXECUTION_FIELDS = EXECUTION_FIELDS.filter((key) => key !== "launchedBy" && key !== "subagentCalls");
 function httpExecutionFields(value: object): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value).filter(([key]) => HTTP_EXECUTION_FIELDS.includes(key)));
 }
@@ -55,6 +55,7 @@ const FIXED_SENSITIVE_OBJECTIVE_FIELDS = new Set([
   "persona",
   "prompt",
   "providerSession",
+  "subagentCalls",
   "ticket",
   "token",
   "toolAllowlist",

@@ -12,6 +12,8 @@ import { delegate } from "./runtime-session.js";
 import { hashInstructions, type CliSessionProvider, type CliSessionRole, type OwnedCliSessionArtifact, type PersistedCliSession, type ResumeEvaluation } from "./cli-session-store.js";
 import { capturedMedia, captureReadImage, type ReadImage } from "./read-image.js";
 import { countReplayedTurns, type ChatHistory } from "./chat-history/index.js";
+import { SubagentLedger } from "./subagent-ledger.js";
+import type { SubagentCalls } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 export { createChatSdkFactory, type CreateChatSdk };
 type ServedMcpServer = NonNullable<RuntimeSessionInputs["servedMcpServers"]>[number];
@@ -21,6 +23,7 @@ import {
   agentChatAskFromToolInput,
   chatActualModelFromTranscript,
   chatEventsFromRuntimeEvent,
+  subagentCallText,
   chatWorkflowAgentSlotsOf,
   chatShellTailFromOutput,
   chatSubagentIdentity,
@@ -228,6 +231,8 @@ export interface AgentChatSessionSeed {
    * 작업 중을 앞세운다.
    */
   readonly reportBackgroundPending: (pending: boolean) => void;
+  /** 이 세션이 부른 서브에이전트 기록 — 레코드에 남은 값에서 이어 세고, 바뀌면 모아서 돌려준다. 목표 세션에만 있다. */
+  readonly subagentCalls?: { readonly initial: SubagentCalls | null; readonly report: (calls: SubagentCalls) => void };
   /** Optional durable CLI session persistence & resumption hook (enabled for Objective Commander & Member sessions). */
   readonly cliSession?: ChatCliSessionHook;
   /**
@@ -704,6 +709,7 @@ class AgentChatSession {
    * 으로 남겨 두지 않고 거둬진 것으로 닫는다 — 화면이 없는 작업을 기다리게 두지 않기 위해서다.
    */
   private readonly liveJobs = new Set<string>();
+  private readonly subagents: SubagentLedger | null;
   /**
    * 이미 결말을 낸 잡. 이름 붙은 에이전트는 다음 지시를 기다리며 세션에 상주하므로, 자기 결말을 낸
    * 뒤에도 살아 있는 작업 목록에 계속 실려 온다(PTY 쪽 hook payload에서 실측된 것과 같은 registry다).
@@ -813,6 +819,9 @@ class AgentChatSession {
       ...(seed.contextWindow === undefined ? {} : { contextWindow: seed.contextWindow }),
     };
     this.reportedCwd = seed.cwd;
+    this.subagents = seed.subagentCalls
+      ? new SubagentLedger(seed.subagentCalls.initial, (text) => subagentCallText(text, { cwd: seed.cwd }), seed.subagentCalls.report)
+      : null;
   }
 
   get busy(): boolean {
@@ -2967,6 +2976,7 @@ class AgentChatSession {
             break;
         }
         if (this.fallbackRetiringSessions.has(session)) break;
+        this.subagents?.observe(event);
         const options = mapOptions();
         for (const mapped of chatEventsFromRuntimeEvent(event, options)) {
           if (mapped.kind === "job-progress" && event.kind === "task") {
@@ -3481,6 +3491,7 @@ class AgentChatSession {
     for (const id of [...this.liveJobs]) this.push({ kind: "job-end", id, status: "stopped" });
     this.liveJobs.clear();
     this.settledJobs.clear();
+    this.subagents?.childClosed();
     // 원장이 비었으니 축도 비어야 한다. 여기서 걷지 않으면 자식과 함께 사라진 작업이 TTL이
     // 만료될 때까지 이 Objective을 백그라운드로 세워 둔다.
     this.syncBackgroundPending();

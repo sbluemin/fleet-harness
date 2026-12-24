@@ -7,6 +7,7 @@ export type ObjectiveRequestSource =
   | { kind: "taskforce"; taskforceId: string; seq?: number | undefined };
 import type { ConsoleCoordinatesFailureCause, ConsoleTurnFailure } from "../../execution/shared/control.js";
 import { canonicalModelId } from "../../models/shared/models.js";
+import type { SubagentCall } from "./records/types.js";
 
 /** 살아 있는 구성원의 직전 실패와 표시 횟수. acknowledge는 inbox만 해소한다. */
 export interface ObjectiveMemberFailure extends ConsoleTurnFailure {
@@ -253,6 +254,16 @@ export interface ObjectiveLaunchNext {
   readonly cause?: ConsoleCoordinatesFailureCause;
 }
 
+/**
+ * 세션이 직접 부른 서브에이전트 — 부른 적이 없으면 필드가 없다. `shown` 은 최대 `SHOWN_SUBAGENTS` 건이고 나머지는 `total` 로만 안다.
+ * `state` 가 없으면 CLI 가 상태를 알려 주지 않은 것이다. 사람 화면에만 쓰며 에이전트가 읽는 보드에는 싣지 않는다.
+ */
+export interface ObjectiveSubagents {
+  readonly total: number;
+  readonly shown: readonly Omit<SubagentCall, "id">[];
+}
+export const SHOWN_SUBAGENTS = 3;
+
 export interface ObjectiveMember extends Omit<StoredMember, "launch" | "launchBy" | "next" | "settledTurn" | "deliveredAt" | "dispatchedAt" | "receivedAt" | "unreportedNoticeFor"> {
   /** 고른 모델·강도. null 은 라우팅 — 소집이 Gateway에 묻고, 고른 값은 launch에 남기지 않는다. */
   readonly launch: MemberLaunch | null;
@@ -270,6 +281,7 @@ export interface ObjectiveMember extends Omit<StoredMember, "launch" | "launchBy
   readonly next: ObjectiveLaunchNext | null;
   /** 공개 세션 관측의 실패 결말. */
   readonly outcome?: "failed";
+  readonly subagents?: ObjectiveSubagents;
   readonly failure?: ObjectiveMemberFailure;
   /** 실패 없이 닫힌 턴이 아무 보고도 남기지 못했다. */
   readonly unreported?: ObjectiveMemberUnreported;
@@ -877,7 +889,7 @@ export interface Objective {
   readonly title: string;
   readonly createdAt: number;
   /** 지휘관 세션 — 이름·모델·강도·한 번이라도 깨었는지는 지휘관 Objective 에서 읽는다. */
-  readonly commander: { readonly sessionName: string | null; readonly model?: string; readonly effort?: string; readonly started: boolean; readonly outcome?: "failed"; readonly next?: ObjectiveLaunchNext | null };
+  readonly commander: { readonly sessionName: string | null; readonly model?: string; readonly effort?: string; readonly started: boolean; readonly outcome?: "failed"; readonly next?: ObjectiveLaunchNext | null; readonly subagents?: ObjectiveSubagents };
   readonly note: string;
   readonly attachments: readonly ObjectiveAttachment[];
   readonly results: readonly ObjectiveResult[];

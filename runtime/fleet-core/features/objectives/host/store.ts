@@ -10,7 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
-import { readObjectiveLaunch, type ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { readObjectiveLaunch, readSubagentCalls, type ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { type ObjectiveDescription } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";
 
@@ -113,6 +113,8 @@ import {
   MAX_STEER_NOTICES,
   MAX_STEER_NOTICE_TEXT,
   type ObjectiveSteerNotice,
+  type ObjectiveSubagents,
+  SHOWN_SUBAGENTS,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
@@ -850,6 +852,16 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const resolved = applied ? null : held === "not_applied" ? { ...saved, ...notAppliedFailure(saved, host!) } : saved;
       return resolved ? { model: resolved.model, ...(resolved.effort ? { effort: resolved.effort } : {}), failed: resolved.failed ?? null, ...(resolved.failed && resolved.cause ? { cause: resolved.cause } : {}) } : null;
     };
+    // 실행 중 표시는 이 프로세스의 세션이 말할 때만 믿는다. Console 이 죽으며 남긴 실행 중은 모르는 상태다.
+    const projectSubagents = (sessionId: string, record: Record<string, unknown> | null | undefined): { readonly subagents?: ObjectiveSubagents } => {
+      const calls = readSubagentCalls(record);
+      if (!calls) return {};
+      const live = calls.recent.some((call) => call.state === "running") && options.observe?.(sessionId)?.generation !== undefined;
+      const shown = calls.recent.map(({ at, label, agent, state }) => ({ at, ...(label ? { label } : {}), ...(agent ? { agent } : {}), ...(state && (state !== "running" || live) ? { state } : {}) }));
+      // 도는 것을 앞에, 그다음은 최근 순서로 몇 건만 싣는다. 나머지는 수로 읽는다.
+      shown.reverse().sort((a, b) => Number(b.state === "running") - Number(a.state === "running") || b.at - a.at);
+      return { subagents: { total: calls.total, shown: shown.slice(0, SHOWN_SUBAGENTS) } };
+    };
     const members = (stored.members ?? []).map((member) => {
       const memberNode = node?.sessions?.find((child) => child.id === member.id);
       const preset = memberNode ? readObjectiveLaunch(memberNode) : null;
@@ -861,6 +873,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         switchesLive: options.liveSwitch === true,
         next,
         ...(memberOutcome ? { outcome: memberOutcome } : {}),
+        ...projectSubagents(member.id, memberNode),
         ...(storedFailure(member.failure) ? { failure: member.failure! } : {}),
         ...(storedUnreported(member.unreported) ? { unreported: member.unreported! } : {}),
         ...(memberNode && lacksReportTool(options.advertisedTools?.(member.id) ?? null) ? { noReportTool: true as const } : {}) };
@@ -879,7 +892,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       theaterId: stored.theaterIdExplicit && stored.theaterId ? stored.theaterId : (node?.theaterId ?? pending!.theaterId),
       title: node?.title ?? pending!.title,
       createdAt: node?.ts.createdAt ?? pending!.createdAt,
-      commander: { sessionName: launch.sessionName, ...(launch.model ? { model: canonicalModelId(launch.model) } : {}), ...(launch.effort ? { effort: launch.effort } : {}), started: launch.started, ...(commanderOutcome ? { outcome: commanderOutcome } : {}), ...(commanderNext ? { next: commanderNext } : {}) },
+      commander: { sessionName: launch.sessionName, ...(launch.model ? { model: canonicalModelId(launch.model) } : {}), ...(launch.effort ? { effort: launch.effort } : {}), started: launch.started, ...(commanderOutcome ? { outcome: commanderOutcome } : {}), ...(commanderNext ? { next: commanderNext } : {}), ...projectSubagents(stored.id, node) },
       note: stored.note,
       attachments: stored.attachments ?? [],
       results: stored.results ?? [],

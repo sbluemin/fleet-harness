@@ -20,7 +20,7 @@ export interface ObjectiveDocumentContext {
   readonly legacyFolders?: readonly { readonly path: string; readonly ids: readonly string[] }[];
   readonly theaterIdOf: (cwd: string) => string;
 }
-const executionKeys = ["cwd", "session", "dormantBorn", "restoredDormant", "launchedBy", "consoleUse", "computerUse", "labelSource", "providerTitle", "objectiveLanguage"] as const;
+const executionKeys = ["cwd", "session", "dormantBorn", "restoredDormant", "launchedBy", "consoleUse", "computerUse", "labelSource", "providerTitle", "objectiveLanguage", "subagentCalls"] as const;
 const sessionKeys = ["harness", "model", "effort", "sessionName", "id", "runtime", "transcriptPath", "source", "capturedAt", "startedAt", "disableAutoMemory", "modelSpeed", "previousSessions"] as const;
 const surfaceKeys = ["title", "order", "ts", "sessions", ...executionKeys];
 export const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);

@@ -27,6 +27,8 @@ export const asFailure = (error: unknown): RuntimeFailure => error instanceof Ru
   ? { code: error.code, message: error.message }
   : { code: "failed", message: "Antigravity ACP operation failed." };
 
+const isSubagentCall = (tool: RuntimeTool): boolean => tool.source === "builtin" && tool.name === "invoke_subagent";
+
 /** One `session/prompt` on the wire. A steer adds another to the same canonical turn. */
 interface Segment {
   readonly inputId: string;
@@ -498,6 +500,7 @@ export class AgySession implements RuntimeSession {
         const outcome = toolOutcome(status);
         if (outcome) {
           seen.ended = true;
+          if (outcome === "failed" && isSubagentCall(tool)) this.emit({ kind: "subagent", id: callId, phase: "refused" });
           this.emit({ kind: "tool-end", turnId: turn.id, callId, status: outcome,
             ...(outcome === "success" && seen.readImage ? { readImage: seen.readImage } : {}),
             ...optional("output", row.rawOutput ?? contentText(array(row.content))) });
@@ -515,6 +518,11 @@ export class AgySession implements RuntimeSession {
     const call: RuntimeToolCall = { id: callId, tool };
     turn.calls.set(callId, { call, ended: false });
     this.emit({ kind: "tool-start", turnId: turn.id, call, ...optional("input", input), ...optional("title", text(row.title)) });
+    // agy closes this row without saying whether the subagent itself is still working, so only the call is reported.
+    if (isSubagentCall(tool)) {
+      const asked = object(input);
+      this.emit({ kind: "subagent", id: callId, phase: "called", ...optional("label", text(asked.Role)), ...optional("agent", text(asked.TypeName)) });
+    }
     return call;
   }
 
