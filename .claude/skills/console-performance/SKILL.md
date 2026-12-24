@@ -17,7 +17,9 @@ Measure web interactions and frame intervals in [Fleet Browser](../console-e2e/r
 
 A comparison lost its 2× repeats when macOS `/bin/bash` 3.2 stopped on an empty `"${EXTRA[@]}"` under `set -u`. Dry-run the harness with and without options in the same shell before sampling. In the empty branch, call the probe without expanding the array.
 
-Alternate baseline and candidate from the first round (for example, A/B, A/B, A/B). Keep the scene, input and sample duration fixed. Record host load alongside each sample, such as the one-minute load average from `uptime` on the rendering host. In [#3502](https://github.com/sbluemin/fleet-harness/pull/3502), a single comparison suggested typing and frame regressions. They disappeared across alternating runs as host load varied.
+Alternate which runs first in each pair (A/B, B/A, …), where A is the baseline and B the candidate. Keep the scene, input and sample duration fixed. Record host load alongside each sample, such as the one-minute load average from `uptime` on the rendering host. In [#3502](https://github.com/sbluemin/fleet-harness/pull/3502), a single comparison suggested typing and frame regressions. They disappeared across alternating runs as host load varied.
+
+If you choose among several candidates after a few runs each, confirm the choice using only fresh runs before implementation. Take more samples when the margin to the limit is small relative to the observed spread. In the Companion nameplate test (`5ed6c04e`), the selected candidate’s longest stall ranged from 0.32 to 0.46 s across three runs. Three of five fresh runs exceeded the 0.5 s limit, widening the range to 0.32–0.61 s across all eight.
 
 Check for leftover animated tabs, extra blank tabs at launch and concurrent host builds. Close only your own stale tabs. If you used an exception session, check `agent-browser session list` and [clean up your own sessions](../console-e2e/references/agent-browser.md#cleanup). Defer a contaminated comparison rather than stopping someone else's work. With possible interference, don't attribute small differences to the change: the initial 1.7% GPU time drop in #3275 didn't reproduce.
 
