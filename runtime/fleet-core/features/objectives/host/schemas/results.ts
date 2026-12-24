@@ -28,6 +28,39 @@ export const completionResultInputSchema = z.discriminatedUnion("kind", [
 ]);
 export const completionResultsSchema = z.array(completionResultInputSchema).max(RESULT_LIMITS.count);
 
+// mission_complete 입력에만 적용한다. 저장·수정은 항상 명시된 종류를 검증한다.
+export const missionResultsSchema = z.array(z.union([
+  z.object({ kind: z.enum(["pr", "artifact"]).optional(), ...completionCommon, url }).strict(),
+  completionResultInputSchema.options[1].partial({ kind: true }),
+])).max(RESULT_LIMITS.count);
+
+export function missionResults(inputs: z.output<typeof missionResultsSchema>): CompletionResultInput[] | null {
+  const results: CompletionResultInput[] = [];
+  for (const input of inputs) {
+    if ("evidenceId" in input) {
+      results.push({ ...input, kind: "evidence" });
+      continue;
+    }
+    if (input.kind) {
+      results.push({ ...input, kind: input.kind });
+      continue;
+    }
+    // 호스트 추측 대신 기존 주소 검증을 통과한 유일한 종류를 쓴다.
+    const matches = (["pr", "artifact"] as const).filter(kind => {
+      try {
+        (kind === "pr" ? prTarget : artifactTarget)(input.url);
+        return true;
+      } catch (error) {
+        if (error instanceof ResultValidationError) return false;
+        throw error;
+      }
+    });
+    if (matches.length !== 1) return null;
+    results.push({ ...input, kind: matches[0]! });
+  }
+  return results;
+}
+
 export const resultInputSchema = z.discriminatedUnion("kind", [
   completionResultInputSchema.options[0].extend({ sourceMissionId: missionId.optional() }),
   completionResultInputSchema.options[1].extend({ sourceMissionId: missionId.optional() }),

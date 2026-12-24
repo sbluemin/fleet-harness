@@ -2012,7 +2012,7 @@ describe("Objectives contract", () => {
     const resultInput = { kind: "pr", url: "https://github.com/example/project/pull/1" };
     expect((await call("complete_mission", { ...completion, results: [resultInput] }, member.id)).structuredContent.error).toBe("not_commander");
     expect((await call("complete_mission", { ...completion, results: [{ ...resultInput, sourceMissionId: "foreign" }] }, commander)).structuredContent.error).toBe("invalid_arguments");
-    const attached = await call("complete_mission", { ...completion, results: [resultInput, { kind: "artifact", url: "HTTPS://CLAUDE.AI/artifact/Board_1/" }] }, commander);
+    const attached = await call("complete_mission", { ...completion, results: [{ url: resultInput.url }, { url: "HTTPS://CLAUDE.AI/artifact/Board_1/" }] }, commander);
     const [resultId, artifactId] = attached.structuredContent.resultIds as [string, string];
     expect(attached.isError).toBe(false);
     const linked = store.find(objective.id)!;
@@ -2028,6 +2028,11 @@ describe("Objectives contract", () => {
     // 요청의 뒤 결과물이 거절돼도 앞 PR·완료·기록은 남지 않는다.
     const beforeRejected = store.find(objective.id);
     const beforeRejectedBytes = fs.readFileSync(objectiveFile(objective.id)); const beforeRejectedEvents = events.length;
+    for (const result of [
+      { url: resultInput.url, evidenceId: randomUUID() },
+      { url: "https://github.com/example/project/issues/42" },
+      { kind: "artifact", url: resultInput.url },
+    ]) expect((await call("complete_mission", { ...completion, n: 2, results: [result] }, commander)).isError).toBe(true);
     expect((await call("complete_mission", { ...completion, n: 2, results: [{ kind: "pr", url: "https://github.com/example/project/pull/99" }, { kind: "evidence", evidenceId: "12345678-1234-4123-8123-123456789012" }] }, commander)).structuredContent).toMatchObject({ error: "unknown_evidence", resultIndex: 1 });
     expect((await call("complete_mission", { ...completion, n: 2, results: [resultInput] }, commander)).structuredContent).toMatchObject({ error: "result_exists", resultId });
     expect((await call("complete_mission", { ...completion, n: 2, results: [{ kind: "pr", url: "https://github.com/example/project/pull/99" }, { kind: "pr", url: "https://github.com/Example/Project/pull/99/" }] }, commander)).structuredContent.error).toBe("result_exists");
@@ -3347,7 +3352,7 @@ describe("Objectives contract", () => {
     const evidenceRoot = (await command("evidence_dir", {}, id)).root as string;
     fs.writeFileSync(path.join(evidenceRoot, "proof.txt"), "Verified output\n");
     const sealed = await command("seal_evidence_from_path", { path: "proof.txt" }, id);
-    const finished = await command("complete_mission", { missionId, summary: ["Verified"], results: [{ kind: "evidence", evidenceId: sealed.evidenceId }] }, id);
+    const finished = await command("complete_mission", { missionId, summary: ["Verified"], results: [{ evidenceId: sealed.evidenceId }] }, id);
     const resultId = (finished.resultIds as readonly string[])[0]!;
     await command("complete_mission", { missionId: executing.graph.missions[1]!.missionId, summary: ["Reviewed"] }, id);
     await command("mark_criterion", { n: 1, met: true, evidence: "Preserved" }, id);

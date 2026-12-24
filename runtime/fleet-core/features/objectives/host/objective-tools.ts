@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { LaunchService } from "./launch.js";
 import type { PrStatusService } from "./pr-status.js";
 import { RESULT_LIMITS } from "@fleet-console/protocol/features/objectives/shared/results";
-import { completionFileSchema, completionResultsSchema, resultPatchSchema } from "./schemas/results.js";
+import { completionFileSchema, missionResults, missionResultsSchema, resultPatchSchema } from "./schemas/results.js";
 import { EvidenceError, readSharedEvidence, TEXT_EVIDENCE_EXTENSIONS } from "./evidence.js";
 import { inspectShared, isUnsafeSharedPath, listSharedFolder } from "./shared-folder.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
@@ -433,7 +433,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     commanderTool("complete_mission", `Complete by missionId or latest n. Repeating appends a record. Batch files (sharedDir paths to seal and attach), marks and final retrospective (hands off for review under hand_off rules) in one write. Limit ${RESULT_LIMITS.count} results, ${RESULT_LIMITS.evidenceCount} files, ${RESULT_LIMITS.totalEvidenceBytes / 1024 / 1024} MiB per objective.`,
       z.object({ ...missionRef,
         summary: z.array(z.string().max(2000)).min(1).max(20).describe(`The stored record: 1–${MAX_RECORD_LINES} lines, conclusion first, each at most ${MAX_RECORD_LINE} characters.`),
-        results: completionResultsSchema.optional().describe("GitHub PRs (observed), sealed evidenceIds or claude.ai Artifact links (not fetched)."),
+        results: missionResultsSchema.optional().describe("GitHub PRs (observed), sealed evidenceIds or claude.ai Artifact links (not fetched)."),
         files: z.array(completionFileSchema).max(RESULT_LIMITS.evidenceCount).optional(),
         marks: z.array(z.object({ n: z.number().int().positive(), evidence: z.string().trim().min(1).max(MAX_RECORD_LINE) }).strict()).max(MAX_CRITERIA).optional(),
         retrospective: retrospectiveSchema.optional(),
@@ -443,6 +443,8 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const target = missionOf(objective, args);
         const lines = recordLines(args.summary);
         if (!lines) return refuse("summary_format", { hint: `A record is 1–${MAX_RECORD_LINES} lines, each at most ${MAX_RECORD_LINE} characters.` });
+        const results = missionResults(args.results ?? []);
+        if (!results) return refuse("invalid_arguments");
         const marks = args.marks?.map(({ n, evidence }) => {
           const criterion = objective.criteria[n - 1];
           if (!criterion) throw new ObjectiveStoreError("unknown_criterion");
@@ -470,7 +472,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
           if (!current || current.id !== objective.id || roleIn(current, caller)?.role !== "commander") return refuse("not_commander");
           if (current.planning || current.executionMode === "swarm" || current.boardUpdatedAt !== objective.boardUpdatedAt) return refuse("board_changed", { hint: BOARD_CHANGED });
         }
-        const done = store.missionDone(objective.id, target.id, lines, args.results, { files, marks, retrospective: args.retrospective });
+        const done = store.missionDone(objective.id, target.id, lines, results, { files, marks, retrospective: args.retrospective });
         const resultIds = done.results.slice(objective.results.length).map((result) => result.id);
         if (resultIds.length) prStatus?.refresh(objective.id);
         // 마지막 임무를 마쳤다 — 인계 대기로 넘어갔으면 인계를, 아니면 달성 기준을 스스로 다시 따지게 한다. 이미 넘긴 목표에는 붙이지 않는다.
