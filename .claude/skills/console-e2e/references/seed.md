@@ -66,6 +66,13 @@ For a deadline, pass `{ dueDate: "2030-02-03" }` as the second argument to `boar
 
 For an Admiral delegation linked to a board, `objectiveId` alone left the link list empty. Pass `objectives` to `ledger.createDelegation` as an array of summaries from the owner’s board (`AdmiralCommodoreObjectiveSummary` in `runtime/fleet-protocol/features/admiral/shared/contracts.ts`). After startup, match `delegations[].objectives[].objectiveId` in Admiral state to the board ID.
 
+To check all seeded Objectives before `serve`, run [check-objectives](../scripts/seed/check-objectives.mts) on the stopped slot. It opens a temporary copy through both product readers and reports rejected files. A `/public/artifacts/` URL once passed startup silently. The board reader moved `objective.json` aside and a completed goal appeared in progress.
+
+```bash
+node "$S/isolated-env.mjs" --run-dir "$R" --bin pnpm --set TSX_TSCONFIG_PATH="$S/seed/offline.tsconfig.json" \
+  -- pnpm --dir "$W/runtime/fleet-core" exec node --import tsx "$S/seed/check-objectives.mts"
+```
+
 Start without `--fresh`. With [openConsole](../scripts/seed/lib.mjs), compare the `id` values in `await assemble(api).objectives(owner)` with the IDs saved for **that owner**. For a detail view also POST `{ objectiveId }` to `/api/v1/objectives/objective/get` and check `objective.id`, `objective.commodoreId` and `objective.title`. A title in the transcript alone can mask a missing board.
 
 Follow [seed.mjs](../scripts/seed/seed.mjs). Its child runs `node --import tsx` from `runtime/fleet-core` with `TSX_TSCONFIG_PATH` set to the absolute `$S/seed/offline.tsconfig.json`. For a completed mission, each `missions[].records[]` entry (`StoredRecord` in `runtime/fleet-protocol/features/objectives/shared/types.ts`) has `id`, `at` (milliseconds) and `lines` (one to three strings). For real completion writes use [details](../scripts/seed/details.mjs).
