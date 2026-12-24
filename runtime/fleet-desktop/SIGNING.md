@@ -76,6 +76,13 @@ Add these under Settings → Secrets and variables → Actions → Repository se
 The signed release path was verified by the v1.65.0 macOS job and its published DMG
 (Developer ID authority, notarization ticket, and Gatekeeper acceptance).
 
+`mac.signIgnore` in `electron-builder.yml` keeps signing short by skipping two kinds of path:
+
+- Framework symlinks, which lead to files already signed through `Versions/A`.
+- Electron's `locale.pak` files. They are resources, not code, and the framework signature
+  still seals their hashes. A separate signature on them lives in extended attributes, which
+  the update `.zip` never carried.
+
 ## Cross-building Windows x64 on an arm64 host
 
 Windows ships x64 only, but a dev machine may be Windows-on-ARM (e.g. Apple Silicon +
