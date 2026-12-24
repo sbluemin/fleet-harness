@@ -13,7 +13,7 @@ import {
 } from "../core/client/src/runtime/fake-slots.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
-import { loadCommodore, readCommodore } from "../features/commodore/client/commodore-state.js";
+import { loadCommodore, openAsks, readCommodore } from "../features/commodore/client/commodore-state.js";
 import { openTaskforce } from "../features/commodore/client/taskforce/taskforce.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -100,6 +100,7 @@ interface MutableServerState {
   taskforces: MutableTaskforceSeed[];
   marketplaceStatus?: "ready" | "syncing";
   echoLanguageOnFirstState?: boolean;
+  onAnswer?: (askId: string) => Promise<Response>;
   onCommodoreStateRequest?: (commodoreId: string, buildResponse: () => Response) => Response | Promise<Response>;
   updateProgress: Record<string, unknown>;
   quotaToolbarProviders: string[];
@@ -173,6 +174,9 @@ function makeMutableServer(initial: MutableServerState): {
           })),
           more: 0,
         }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/ask/answer" && state.onAnswer) {
+        return state.onAnswer(JSON.parse(body).askId);
       }
       if (reqPath === "/api/v1/commodore/state") {
         let requestedId = "";
@@ -682,6 +686,50 @@ describe("Feature B switch freshness across real App", () => {
     await flushUi(400);
     expect(root.textContent).toContain("Fresh Beta Transcript Reply");
     expect(root.textContent).toContain("Proceed with fresh beta deploy?");
+  });
+
+  it("keeps a later chat decision out of approvals when a late answer response arrives", async () => {
+    const { serverB } = await mountPair({ preferred: "srv-b" });
+    const id = BETA_COMMODORE_1_ID;
+    const view = readCommodore(id).view!;
+    const asks = ["first", "second", "pending"].map((key, at) => ({
+      id: key, at, reason: key, objectiveId: null,
+      questions: [{ id: "q", text: key, multiSelect: false, options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] }],
+    }));
+    const snapshot = (answered: number) => {
+      const state = { ...view.state, asks: asks.map((ask, index) => index < answered
+        ? { ...ask, settled: { at: 10 + index, by: "human", outcome: "answered" } } : ask) };
+      serverB.connection.emitEvent("commodore", JSON.stringify({ op: "state", commodoreId: id, theaterIds: view.theaterIds, change: "asks", state }));
+      return new Response(JSON.stringify({ ...view, state, asks: { open: asks.length - answered, objectives: {} } }));
+    };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    serverB.state.onAnswer = async (askId) => {
+      const response = snapshot(askId === "first" ? 1 : 2);
+      if (askId === "first") await gate;
+      return response;
+    };
+    act(() => { snapshot(0); openCommodoreConversation(id); });
+    await flushUi();
+    const answer = async () => {
+      act(() => { root.querySelector<HTMLButtonElement>(".commodore-decision-quick")!.click(); });
+      await flushUi();
+    };
+    await answer();
+    expect(readCommodore(id).view?.asks.open).toBe(2);
+    await answer();
+    expect(openAsks(id).map(ask => ask.id)).toEqual(["pending"]);
+    release();
+    await flushUi();
+    expect(openAsks(id).map(ask => ask.id)).toEqual(["pending"]);
+    expect(root.querySelector(".approval-count")?.textContent).toBe("1");
+    // The approval panel schedules its next placement on every frame.
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
+    vi.stubGlobal("cancelAnimationFrame", (frame: number) => window.clearTimeout(frame));
+    act(() => { root.querySelector<HTMLButtonElement>(".approval-entry")!.click(); });
+    await flushUi();
+    expect(document.querySelectorAll(".approval-surface .approval-fold")).toHaveLength(1);
+    expect(document.querySelector(".approval-surface")?.textContent).toContain("pending");
   });
 
   it("global-plugins switch freshness: reloads global plugin count after switching A -> B", async () => {
