@@ -370,6 +370,12 @@ function setTheaterInBucket(
   if (bucket.disposed || wasCommodoreRemoved(theaterId)) return;
   const current = bucket.theaters.get(theaterId) ?? EMPTY;
   if (patch.view && (patch.view.state.transcriptClearedThrough ?? 0) < current.clearedThrough) return;
+  // 끝난 질문은 같은 ID로 다시 열리지 않는다. 이를 되돌리는 응답이나 사건은 이미 반영한 상태보다 오래됐다.
+  const previousAsks = current.view?.state.asks;
+  const incomingAsks = patch.view?.state.asks;
+  if (incomingAsks !== previousAsks && incomingAsks?.some(ask =>
+    !ask.settled && previousAsks?.some(previous => previous.id === ask.id && previous.settled)
+  )) return;
   const clearedThrough = Math.max(current.clearedThrough, patch.clearedThrough ?? 0, patch.view?.state.transcriptClearedThrough ?? 0);
   const clearedAt = maxTimestamp(current.clearedAt, maxTimestamp(patch.clearedAt, patch.view?.state.transcriptClearedAt));
   const cleared = clearedThrough > current.clearedThrough;
@@ -519,7 +525,8 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
     // 그래서 보드가 서기 전에 읽은 view(`boardReady:false`)는 잠정값이고, 사건이 왔다는 건 서버가 살아 있다는 뜻이다. 다시 읽는다.
     const boardProvisional = !current.view.boardReady;
     if (event.op === "state") {
-      setTheaterInBucket(bucket, server, commodoreId, { view: { ...current.view, state: event.state, active: current.view.boardReady && current.view.enabled } }, false);
+      const asks = { ...current.view.asks, open: event.state.asks?.filter(ask => !ask.settled).length ?? 0 };
+      setTheaterInBucket(bucket, server, commodoreId, { view: { ...current.view, state: event.state, asks, active: current.view.boardReady && current.view.enabled } }, false);
       if (boardProvisional && canFetchForServer(server)) void loadCommodore(commodoreId, true);
       return;
     }
