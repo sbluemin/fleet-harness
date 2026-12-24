@@ -784,7 +784,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       ...(globalPlugins ? { workspace: { ...globalPlugins.workspace(), onPluginInjection: plugin.onPluginInjection } } : {}),
       tools: {
         builtins: catalogModelRuntime(coords.model) === "claude" ? ["ToolSearch"] : [],
-        browser: { scopeId: ADMIRAL_BROWSER_SCOPE_ID },
+        ...(deps.agent.browserTools ? { browser: { scopeId: ADMIRAL_BROWSER_SCOPE_ID } } : {}),
         custom: [{
           name: FLEET_ADMIRAL_TOOL_GROUP,
           alwaysLoad: true,

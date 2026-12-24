@@ -2643,7 +2643,7 @@ describe("commodore session", () => {
     const stub = agentStub();
     let nextFeedback: string | null = null;
     const session = createCommodoreSession({
-      commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "fleet-harness", theaterRoot, agent: stub.agent, store: h.store,
+      commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "fleet-harness", theaterRoot, agent: { ...stub.agent, browserTools: true }, store: h.store,
       onOpenUIFeedback: (note) => { nextFeedback = note; },
       theaters: () => [{ theaterId: "th1", label: "fleet-harness", root: theaterRoot }, { theaterId: "th2", label: "gone", root: null }],
       coordinates: { model: "opus[1m]", effort: "high" }, boardTools: [
@@ -3992,16 +3992,6 @@ describe("commodore supervisor", () => {
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
     };
-    const stubBrowserMcp = {
-      connectPlugin: () => ({
-        embeddedServer: {} as never,
-        toolNames: [],
-        tools: [],
-        recordCaller: () => null,
-        endTurn: () => undefined,
-        dispose: async () => undefined,
-      }),
-    };
     try {
       // Antigravity: 10초 interrupt 초과로 런타임 세션이 폐기된 뒤 다음 요청은 새 세션으로 회복하고, 정상 취소는 같은 세션을 유지한다.
       const h = harness(Date.now);
@@ -4016,7 +4006,6 @@ describe("commodore supervisor", () => {
       const stubTransport = { mount: () => ({ url: async () => "http://127.0.0.1:1/mcp/test", dispose: () => undefined }) };
       const host = createConsoleResidentAgentHost({
         resolveExecutablePath: async () => "/unused/claude",
-        browserMcp: stubBrowserMcp,
         runtimes: {
           homes: { revision: () => 0, resolve: async () => ({ home: path.join(h.objectivesDir, "agy-gemini") }) },
           stdio: {
@@ -4155,16 +4144,6 @@ describe("commodore supervisor", () => {
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
     };
-    const stubBrowserMcp = {
-      connectPlugin: () => ({
-        embeddedServer: {} as never,
-        toolNames: [],
-        tools: [],
-        recordCaller: () => null,
-        endTurn: () => undefined,
-        dispose: async () => undefined,
-      }),
-    };
     try {
       // 1. Claude resident-loop: 중지 중 미확인 steer 때문에 endChild()로 자식이 닫히면 다음 요청이 새 세션으로 회복한다.
       {
@@ -4177,7 +4156,6 @@ describe("commodore supervisor", () => {
         const host = createConsoleResidentAgentHost({
           runtimes: { homes: { revision: () => 0, resolve: async () => ({ home: path.join(h.objectivesDir, "account") }) } },
           resolveExecutablePath: async () => "/unused/claude",
-          browserMcp: stubBrowserMcp,
           createSdk: async () => ({
             dispose: async () => undefined,
             openSession: async () => {
