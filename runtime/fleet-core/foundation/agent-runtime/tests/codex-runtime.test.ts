@@ -223,3 +223,21 @@ it("persists a Codex thread when requested and resumes it via thread/resume with
   });
   await s2.close();
 });
+
+it("reports the subagents Codex started, including one that finishes after the turn closed", async () => {
+  const a = fixture("alpha");
+  const session = await a.open();
+  const events = session.events[Symbol.asyncIterator]();
+  const row = (id: string, kind: string, threadId = "thread") => a.notify("item/completed", { threadId, item: { id, type: "subAgentActivity", kind, agentThreadId: "child", agentPath: "/root/word_count" } });
+  void session.send({ id: "host-turn", content: "Go." });
+  await through(events, "input-started");
+  row("spawn", "started");
+  row("spawn", "started", "child");
+  a.notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+  row("end", "completed");
+  const seen = [...await through(events, "turn-ended"), ...await through(events, "subagent")];
+  expect(seen.filter((event) => event.kind === "subagent")).toMatchObject([
+    { id: "child", phase: "called", label: "word_count", running: true }, { id: "child", phase: "ended", outcome: "success" },
+  ]);
+  await session.close();
+});

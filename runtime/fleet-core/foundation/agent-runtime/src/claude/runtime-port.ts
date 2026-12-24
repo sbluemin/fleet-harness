@@ -471,6 +471,7 @@ async function openSession(
     };
     if (message.subtype === "task_started") {
       emit({ kind: "task", phase: "started", ...common, taskKind: taskKind(message.task_type),
+        ...(count(message.spawn_depth) === undefined ? {} : { depth: count(message.spawn_depth)! }),
         ...(text(message.subagent_type) ? { agent: message.subagent_type as string } : {}),
         ...(text(message.workflow_name) ? { workflow: message.workflow_name as string } : {}) });
     } else if (message.subtype === "task_progress") {

@@ -65,7 +65,7 @@ import { CORE_AGENT_SENSITIVE_FIELDS, startConsoleExecution } from "./execution.
 import { reclaimLegacyTrees } from "@fleet-console/agent-runtime/fleet";
 import { adoptLegacyWorkspaces, ensureWorkspaceDirectory, getFleetDataDir, withDirectoryLock } from "@fleet-console/infra";
 import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, OBJECTIVE_SUBAGENTS_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { createCatalogModelsTool, FLEET_MODELS_MCP_SERVER } from "../../../features/models/host/models-tool.js";
 import { createModelRosterHost } from "../../../features/models/host/model-roster.js";
@@ -1497,6 +1497,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           }
           // 플러그인 서버는 브라우저 SSE 를 듣지 못한다 — 세션 좌표·표면이 바뀐 때만 id 힌트를 낸다. 저장은 이미 끝났으니
           // 구독자의 예외가 이 patch 를 부른 실행 경로로 새지 않게 격리한다.
+          if ("subagentCalls" in input) publishPluginEvent(OBJECTIVE_SUBAGENTS_CHANGED_EVENT_CHANNEL, { objectiveId: id }, true);
           if (launchBefore !== launchJson(id)) {
             publishPluginEvent(OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, { objectiveId: id, parentObjectiveId: parentId ?? null } satisfies ObjectiveLaunchChangedEvent, true);
           }

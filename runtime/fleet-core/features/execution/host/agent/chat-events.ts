@@ -1252,6 +1252,11 @@ export function maskChatText(raw: string, options: ChatEventMapOptions = {}, max
   return masked.length > max ? { text: masked.slice(0, max), truncated: true } : { text: masked, truncated: false };
 }
 
+/** 목표 보드에 싣는 서브에이전트 이름 한 줄. 잡 표면과 달리 경로를 접는다 — 보드에는 원시 경로를 내보내지 않는다. */
+export function subagentCallText(raw: string, options: ChatEventMapOptions): string {
+  return safeJobText(raw, { cwd: options.cwd }, MAX_JOB_AGENT_LABEL_CHARS);
+}
+
 function safeJobBody(raw: string, options: ChatEventMapOptions, max: number): string {
   // 줄 끝 공백과 줄바꿈 표기만 고른다. 줄 안의 공백은 건드리지 않는다 — 여기서 접으면 중첩
   // 목록의 들여쓰기, 들여쓴 코드 블록, 펜스 안의 Python·YAML이 전부 무너진 채 렌더러에 닿는다.

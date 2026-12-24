@@ -1,6 +1,6 @@
 export { createObjectiveStorage } from "./storage.js";
 
-import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, OBJECTIVE_SUBAGENTS_CHANGED_EVENT_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { CommodoreBoardAdapter } from "../shared/commodore-board.js";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 import { createCommodoreBoardWatch, type StallNoticeSnapshot } from "./commodore-board.js";
@@ -110,6 +110,12 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
     on("objective:renamed", (objectiveId) => launch.objectiveRecordChanged(objectiveId));
     // 사람이 채팅 화면에서 모델을 바꾸거나 옛 터미널 목표가 채팅으로 채택·재개돼도 명단은 지금 세션 좌표를 말해야 한다 — 지휘관이든 구성원이든 그 목표를 다시 방송한다.
     on(OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, (objectiveId) => launch.objectiveRecordChanged(objectiveId));
+
+    // 서브에이전트 기록은 화면만 다시 그린다 — 보드 시각도 지휘관·사령관에게 갈 알림도 건드리지 않는다.
+    on(OBJECTIVE_SUBAGENTS_CHANGED_EVENT_CHANNEL, (sessionId) => {
+      const current = store.find(sessionId) ?? store.findMember(sessionId)?.objective;
+      if (current) store.refresh(current.id);
+    });
 
     migrateRemoved();
     // 기동 시 보관되지 않은 진행 중/대기 목표 세션은 다음 열기에서 새 세션으로 열리도록 표시한다.

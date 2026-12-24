@@ -136,10 +136,45 @@ export interface ObjectiveRecordPatchInput {
  */
 export const OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL = "objective:launch-changed";
 
+/**
+ * 서버 안 이벤트 채널 — 세션이 부른 서브에이전트 기록(`subagentCalls`)이 바뀌었다. 값은 싣지 않으며 브라우저로도 나가지 않는다.
+ */
+export const OBJECTIVE_SUBAGENTS_CHANGED_EVENT_CHANNEL = "objective:subagents-changed";
+
 export interface ObjectiveLaunchChangedEvent {
   readonly objectiveId: string;
   /** 자식 세션이면 그 부모 Objective, 최상위 Objective 이면 null. */
   readonly parentObjectiveId: string | null;
+}
+
+/** 세션이 직접 부른 서브에이전트 하나. `state` 는 CLI 가 알려 준 값만 싣는다 — 없으면 모르는 것이다. */
+export interface SubagentCall {
+  readonly id: string;
+  readonly at: number;
+  readonly label?: string;
+  readonly agent?: string;
+  readonly state?: SubagentCallState;
+}
+export type SubagentCallState = "running" | "completed" | "failed" | "stopped";
+const SUBAGENT_CALL_STATES: ReadonlySet<unknown> = new Set<SubagentCallState>(["running", "completed", "failed", "stopped"]);
+
+/** 부른 횟수 전체와 최근 몇 건. 세션 레코드(`subagentCalls`)에 남아 저널 상한과 Console 재기동을 넘긴다. */
+export interface SubagentCalls {
+  readonly total: number;
+  readonly recent: readonly SubagentCall[];
+}
+
+export function readSubagentCalls(payload: Record<string, unknown> | null | undefined): SubagentCalls | null {
+  const value = payload?.subagentCalls as Partial<SubagentCalls> | null | undefined;
+  if (!value || typeof value !== "object" || !Array.isArray(value.recent)) return null;
+  const recent = (value.recent as readonly Partial<SubagentCall>[]).flatMap((call) => call && typeof call.id === "string" && typeof call.at === "number" ? [{
+    id: call.id, at: call.at,
+    ...(typeof call.label === "string" ? { label: call.label } : {}),
+    ...(typeof call.agent === "string" ? { agent: call.agent } : {}),
+    ...(SUBAGENT_CALL_STATES.has(call.state) ? { state: call.state } : {}),
+  }] : []);
+  const total = typeof value.total === "number" && Number.isSafeInteger(value.total) ? Math.max(value.total, recent.length) : recent.length;
+  return total > 0 ? { total, recent } : null;
 }
 
 export interface ObjectiveLaunchVariantChip {
