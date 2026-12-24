@@ -81,11 +81,12 @@ async function worker() {
     runCommand({ action, input, owner, participant });
   const create = () => call("tabs_create", { url: tab.url });
   const preview = (mode = "compact") => call("preview", { frame: true, mode, maxWidth: 600, maxHeight: 480 });
+  const visibility = (visible: boolean) => emit({ tabId: next }, "Page.screencastVisibilityChanged", { visible });
   const frame = (tabId: number, data: string) => emit({ tabId }, "Page.screencastFrame", { sessionId: 7, data });
-  return { frame, as, tabs, addTab, groups, executeScript, reload, call, create, preview, viewport, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
+  return { visibility, frame, as, tabs, addTab, groups, executeScript, reload, call, create, preview, viewport, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
 }
 
-it("only captures the controlled background tab, never falling back to the visible tab", async () => {
+it("previews only the controlled tab and never clips the selected tab on restore", async () => {
   const w = await worker();
   const { tabId } = await w.create();
   expect(await w.call("preview", { frame: true, tabId }, "other")).toBeNull();
@@ -118,7 +119,15 @@ it("only captures the controlled background tab, never falling back to the visib
   expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", { format: "jpeg", quality: 55 });
   w.screenshot.mockRejectedValueOnce(new Error("capture failed"));
   expect(await w.preview()).toEqual({ tabId });
+  // The selected tab can remain hidden when its entire window is covered.
   w.tab.active = true;
+  w.screenshot.mockImplementationOnce(async () => {
+    w.visibility(true);
+    w.frame(1, "/9j/2Q==");
+    return { data: "older screenshot" };
+  });
+  expect(await w.preview()).toEqual({ tabId, data: "/9j/2Q==" });
+  expect(w.sendCommand).toHaveBeenLastCalledWith({ tabId: 1 }, "Page.captureScreenshot", { format: "jpeg", quality: 25 });
   w.screenshot.mockClear();
   w.frame(2, "other-tab");
   expect(await w.preview()).toEqual({ tabId });
@@ -126,6 +135,11 @@ it("only captures the controlled background tab, never falling back to the visib
   expect(await w.preview()).toEqual({ tabId, data: "/9j/2Q==" });
   expect(w.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Page.screencastFrameAck", { sessionId: 7 });
   expect(w.screenshot).not.toHaveBeenCalled();
+  expect(await w.preview("expanded")).toEqual({ tabId });
+  w.visibility(false);
+  vi.advanceTimersByTime(600);
+  expect(await w.preview("expanded")).toEqual({ tabId, data: "/9j/2Q==" });
+  expect(w.screenshot).toHaveBeenCalledTimes(1);
   expect(w.captureVisibleTab).not.toHaveBeenCalled();
   w.tab.url = "chrome://settings/";
   expect(await w.preview()).toBeNull();
