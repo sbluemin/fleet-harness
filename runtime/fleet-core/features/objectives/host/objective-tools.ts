@@ -48,7 +48,7 @@ const RETROSPECTIVE_FORMAT = `A retrospective is wentWell: 1–${MAX_RETRO_PAIRS
  * `objective_mine` 설명 — 공통 문장에 역할 서버별 기본 역할을 덧붙여 싣는다. '프롬프트 자문'을 거친 문구다.
  */
 const MINE_COMMON = "Your role, board and sharedDir. planning means plan only.";
-const MINE_COMMANDER_ROLE = "Small task: one mission, reuse check output as evidence. Only you edit the board. Verify and record subagent results. Ask the Commodore via consult_ask, never the person directly.";
+const MINE_COMMANDER_ROLE = "Small task: one mission. Reuse check output directly in its summary. Only you edit the board. Verify and record subagent results. Ask the Commodore via consult_ask, never the person directly.";
 const MINE_MEMBER_ROLE = "The board is read-only. Report work and escalate decisions or unclear instructions via message_commander, never directly to the person.";
 const MESSAGE_COMMANDER_DESCRIPTION = "Message a member by id or role. First send starts work. Held messages queue.";
 const MESSAGE_MEMBER_DESCRIPTION = 'Report with to: "commander". Messages queue across relaunches and permission prompts.';
@@ -378,7 +378,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     commanderTool("detach_result", "Remove a result and its mission link. The evidenceId becomes unavailable; source file, PR, Artifact, records and completion states are unchanged.",
       z.object({ resultId: ids }).strict(),
       ({ resultId }, objective) => { store.resultRemove(objective.id, resultId); return text({ ok: true }); }),
-    commanderTool("plan", `Replace open missions or propose criteria. Title ≤${missionTitleSchema.maxLength}, text ≤${missionTextSchema.maxLength}, criterion ≤${MAX_CRITERION_TEXT}. Reference finished, recorded or person-added/assigned missions by missionId. Prerequisites use this plan's n or a kept missionId. Member = roster id/role, omitted = you. Criteria replace pending proposals ([] withdraws, omission keeps). One verifiable outcome each, with premise and fallback evidence if conditional. Proposals block commencement and steering pending approval. Reread on board_changed.`,
+    commanderTool("plan", `Replace open missions or propose criteria. Title ≤${missionTitleSchema.maxLength}, text ≤${missionTextSchema.maxLength}, criterion ≤${MAX_CRITERION_TEXT}. Reference finished, recorded or person-added/assigned missions by missionId. Prerequisites use this plan's n or a kept missionId. Member = roster id/role, omitted = you. Criteria replace pending proposals ([] withdraws, omission keeps). One verifiable outcome each, with premise and fallback evidence if conditional. Put checks in missions. Proposals block commencement and steering pending approval. Reread on board_changed.`,
       planArgs,
       (args, objective) => {
         if (args.criteria !== undefined && !objective.criteriaOpen) return refuse("criteria_not_planning");
@@ -500,7 +500,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
           ? { pendingApproval: done.criteriaProposals.length, ...remainingWork(done, numbered.get(done.id) ?? []) } : {};
         return text({ ok: true, missionId: target.id, ...remaining, ...(args.retrospective ? { awaitingReview: done.awaitingReview } : {}), ...(record ? { stored: { record: record.lines.map(storedText) } } : {}), ...(resultIds.length ? { resultIds } : {}), ...(next ? { next } : {}) });
       }),
-    commanderTool("followup", `Propose an out-of-scope improvement with user impact. Exactly one of add, revise or withdraw. Include a file with line relative to the Theater root or a command. Only open candidates can change. Up to ${MAX_FOLLOWUPS} active per objective. Selected at review, they freeze and become dormant objectives.`,
+    commanderTool("followup", `Optional, out-of-scope improvements with user impact. Exactly one of add, revise or withdraw. Evidence needs {kind:"file", path, line} relative to the Theater root or {kind:"command", text}. Only open candidates can change. Up to ${MAX_FOLLOWUPS} active per objective. Selected at review, they freeze and become dormant objectives.`,
       z.object({ add: z.preprocess(withoutLegacyCriteria, followupBodySchema).optional(), revise: z.preprocess(withoutLegacyCriteria, followupReviseSchema.extend({ id: ids })).optional(), withdraw: z.object({ id: ids }).strict().optional() }).strict().check((ctx) => {
         const value = ctx.value as { add?: unknown; revise?: unknown; withdraw?: unknown };
         if ([value.add, value.revise, value.withdraw].filter((slot) => slot !== undefined).length !== 1) ctx.issues.push({ code: "custom", input: value, message: "followup_requires_exactly_one", path: [] });
