@@ -71,8 +71,15 @@ jobs:
           DESKTOP_VERSION: ${{ inputs.desktop_version }}
         shell: bash
         run: node scripts/set-desktop-version.mjs "$DESKTOP_VERSION"
+      # 거의 바뀌지 않는 Swift 헬퍼의 컴파일 결과만 재사용한다. 소스나 Xcode가 바뀌면 다시 컴파일한다.
+      - uses: actions/cache@v4
+        with:
+          path: .native-cache
+          key: desktop-native-macos-arm64-xcode26.3-${{ hashFiles('runtime/fleet-desktop/native/computer-use/**', 'runtime/fleet-desktop/scripts/build-computer-use-helper.mjs') }}
       # 데스크톱이 번들에 담는 패키지만 설치하고 헬퍼·화면·메인을 함께 빌드한다(scripts/build.mjs).
       - name: Install and build desktop shell
+        env:
+          FLEET_DESKTOP_NATIVE_CACHE: ${{ github.workspace }}/.native-cache
         run: node runtime/fleet-desktop/scripts/build.mjs --install
       - name: Package shell installers (mac arm64)
         env:
@@ -136,8 +143,19 @@ jobs:
           DESKTOP_VERSION: ${{ inputs.desktop_version }}
         shell: bash
         run: node scripts/set-desktop-version.mjs "$DESKTOP_VERSION"
+      # .NET 헬퍼(런타임 동봉)와 오버레이의 컴파일 결과만 재사용한다. 러너 이미지(MSVC)·.NET SDK·Node가
+      # 바뀌면 키가 달라져 다시 컴파일하므로, 동봉한 .NET 런타임이 옛 버전에 머물지 않는다.
+      - name: Resolve native toolchain
+        id: toolchain
+        shell: bash
+        run: echo "id=$ImageVersion-dotnet$(dotnet --version)-node$(node -v)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: .native-cache
+          key: desktop-native-windows-x64-${{ steps.toolchain.outputs.id }}-${{ hashFiles('runtime/fleet-desktop/native/computer-use-windows/**', 'runtime/fleet-desktop/native/companion-windows/**', 'runtime/fleet-desktop/scripts/build-computer-use-helper.mjs', 'runtime/fleet-desktop/scripts/build-windows-overlay.mjs') }}
       - name: Install and build desktop shell
         env:
+          FLEET_DESKTOP_NATIVE_CACHE: ${{ github.workspace }}\.native-cache
           FLEET_REQUIRE_COMPUTER_USE_HELPER: '1'
           # node-gyp 헤더는 파일이 수천 개라, 느린 시스템 드라이브 대신 작업 드라이브에 푼다.
           npm_config_devdir: ${{ runner.temp }}\node-gyp

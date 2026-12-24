@@ -40,6 +40,13 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # osx-sign은 프레임워크의 심볼릭 링크까지 따라가 같은 파일을 세 경로로 세 번 서명한다. 실제 경로
+  # (Versions/A)만 남긴다. locale.pak은 코드가 아니라 프레임워크 서명이 해시로 봉인하는 자원이며,
+  # 따로 붙인 서명은 확장 속성이라 업데이트용 zip에는 애초에 실리지 않는다.
+  signIgnore:
+    - \.framework/(?!Versions/)
+    - \.framework/Versions/Current/
+    - /locale\.pak$
   target:
     - target: dmg
     - target: zip

@@ -1,8 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codesignWithFallback, resolveDevCodesignIdentity, signingEnv } from "./dev-codesign.mjs";
+
+// 릴리스 러너가 이전 릴리스에서 컴파일한 헬퍼를 두는 폴더. 소스와 도구 버전이 같을 때만 채워진다
+// (.github/workflows/desktop-release.yml의 캐시 키). 번들 조립과 서명은 캐시와 상관없이 매번 한다.
+const nativeCache = process.env.FLEET_DESKTOP_NATIVE_CACHE;
 
 if (process.platform === "win32") {
   buildWindowsHelper();
@@ -15,11 +19,21 @@ const app = fileURLToPath(new URL("../dist/helpers/Fleet%20Computer%20Use.app", 
 const contents = join(app, "Contents");
 const executable = "fleet-computer-use";
 const build = ["build", "-c", "release", "--arch", "arm64"];
-execFileSync("/usr/bin/swift", build, { cwd: source, stdio: "inherit" });
-const built = execFileSync("/usr/bin/swift", [...build, "--show-bin-path"], { cwd: source, encoding: "utf8" }).trim();
+const cachedExecutable = nativeCache ? join(nativeCache, executable) : null;
+let compiled = cachedExecutable && existsSync(cachedExecutable) ? cachedExecutable : null;
+if (compiled) {
+  process.stdout.write("using the cached Computer Use helper executable\n");
+} else {
+  execFileSync("/usr/bin/swift", build, { cwd: source, stdio: "inherit" });
+  compiled = join(execFileSync("/usr/bin/swift", [...build, "--show-bin-path"], { cwd: source, encoding: "utf8" }).trim(), executable);
+  if (cachedExecutable) {
+    mkdirSync(nativeCache, { recursive: true });
+    copyFileSync(compiled, cachedExecutable);
+  }
+}
 rmSync(app, { recursive: true, force: true });
 mkdirSync(join(contents, "MacOS"), { recursive: true });
-copyFileSync(join(built, executable), join(contents, "MacOS", executable));
+copyFileSync(compiled, join(contents, "MacOS", executable));
 writeFileSync(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -58,10 +72,17 @@ function buildWindowsHelper() {
     { runtimeIdentifier: "win-arm64", directoryName: "fleet-computer-use-arm64" },
   ]) {
     const output = fileURLToPath(new URL(`../dist/helpers/${target.directoryName}`, import.meta.url));
+    const cached = nativeCache ? join(nativeCache, target.directoryName) : null;
     rmSync(output, { recursive: true, force: true });
+    if (cached && existsSync(join(cached, "fleet-computer-use.exe"))) {
+      process.stdout.write(`using the cached Computer Use helper (${target.runtimeIdentifier})\n`);
+      cpSync(cached, output, { recursive: true });
+      continue;
+    }
     mkdirSync(output, { recursive: true });
     execFileSync("dotnet", ["publish", project, "-c", "Release", "-r", target.runtimeIdentifier, "--self-contained", "true", "-p:PublishSingleFile=true", "-p:DebugType=None", "-o", output], { stdio: "inherit" });
     if (!existsSync(join(output, "fleet-computer-use.exe"))) throw new Error(`dotnet publish (${target.runtimeIdentifier}) did not produce fleet-computer-use.exe in ${output}`);
     writeFileSync(join(output, "computer-use-platform-version"), "1\n");
+    if (cached) cpSync(output, cached, { recursive: true });
   }
 }
