@@ -304,6 +304,21 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
     model_not_enabled: "That model is off in the person's model settings; see fleet-models models for enabled choices.",
     invalid_effort: "Pick one of efforts for that model, or omit commanderEffort.",
   };
+  const doneHint = (action: DetailCall["action"] | "edit", objectiveId: string) => {
+    if (!bound) return;
+    const reopen = `${BOARD_REVIEW_TOOL} reopen`;
+    if (action === "compact" || action === "promote") return `Use ${reopen} first.`;
+    if (action !== "edit" && action !== "plan" && action !== "commence" && action !== "steer") return;
+    const board = store.find(objectiveId);
+    if (board?.commodoreId !== bound.commodoreId || !board.done) return;
+    if (board.executionMode === "swarm") return `Use ${reopen} first, then ${BOARD_RUN_TOOL} steer to continue the Swarm.`;
+    const extend = `For new work, ${BOARD_RUN_TOOL} extend with context reopens the objective directly.`;
+    return action === "edit" ? `${extend} For edits alone, use ${reopen} first.` : extend;
+  };
+  const refuseAction = (error: ObjectiveStoreError, action: DetailCall["action"] | "edit", objectiveId: string) => {
+    const hint = error.code === "objective_done" ? doneHint(action, objectiveId) : hints[error.code];
+    return refuse(error.code, { ...(hint ? { hint } : {}), ...error.details });
+  };
   const observeBoard: BoardObserver | undefined = typeof launch.observeBoard === "function" ? (id) => launch.observeBoard(id) : undefined;
   const { languageOf, sessions } = createBoardViews(ctx, store);
   const { rowView, historyView, detailRead } = createConsoleBoardViews(ctx, store, {
@@ -587,7 +602,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         const echo = stored;
         return text({ ok: true, objectiveId: updated.id, ...details, ...(echo ? { stored: echo } : {}), ...(settle ? { group: settle.advice.group, next: settle.advice.next, hint: criteriaSettleHint(settle.advice, settle.action, !!bound) } : {}) });
       } catch (error) {
-        if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(hints[error.code] ? { hint: hints[error.code] } : {}), ...error.details });
+        if (error instanceof ObjectiveStoreError) return refuseAction(error, call.action, call.objectiveId);
         return refuse("objectives_failed");
       }
     },
@@ -858,7 +873,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       const stored = storedFields && Object.keys(storedFields).length > 0 ? storedFields : undefined;
       return text({ ok: true, objectiveId: updated.id, ...details, ...(stored ? { stored } : {}), ...(scheduled ? { scheduled } : {}) });
     } catch (error) {
-      if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(hints[error.code] ? { hint: hints[error.code] } : {}), ...error.details });
+      if (error instanceof ObjectiveStoreError) return refuseAction(error, "edit", call.objectiveId);
       return refuse("objectives_failed");
     }
   }
