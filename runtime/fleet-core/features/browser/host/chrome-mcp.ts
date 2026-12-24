@@ -52,7 +52,7 @@ interface ChromeCaller extends Pick<FleetChromeCommand, "owner" | "participant" 
 export const CHROME_MCP_INSTRUCTIONS = [
   "Use fleet-chrome alone for external Chrome tabs and logins. Use fleet-browser for fresh or public browsing and existing Fleet Browser logins. Never switch browsers on disconnect.",
   "Commodores share a Chrome group with their Commanders and members, who can only access tabs in that group. Other AI groups are private. Omit tabId to use your selected tab; on chrome_tab_outside_group, call tabs_context to see permitted tabs.",
-  "Pass only the task as groupTitle on tabs_create/navigate/tabs_select. Fleet adds the prefix (Fleet · <name> · <task>). Cleanup preserves user tabs. Ask the user directly for login/2FA/CAPTCHA.",
+  "groupTitle is the task only. Cleanup preserves user tabs. Login, 2FA and CAPTCHA require the person.",
 ].join("\n");
 
 const TAB_ID = { type: "string" } as const;
@@ -199,7 +199,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "navigate",
-    description: "Use the user's external Chrome session. A URL opens a grouped tab if none selected. Use fleet-browser for fresh or public browsing.",
+    description: "Navigate the selected Chrome tab. Opens a grouped tab if none is selected.",
     parameters: {
       type: "object",
       properties: {
@@ -352,7 +352,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_create",
-    description: "Open a tab in your Chrome group. groupTitle is the task only. Use fleet-browser for fresh or public browsing.",
+    description: "Open a tab in your Chrome group.",
     parameters: {
       type: "object",
       properties: {

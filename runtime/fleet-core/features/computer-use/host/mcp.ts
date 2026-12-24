@@ -95,9 +95,9 @@ const REFUSAL_REMEDY = {
 const DESKTOP_HOST_INSTRUCTION = "Relay the message to the user. Retry only after they complete that step. Do not try another route to their desktop for this request.";
 
 const REFUSAL_INSTRUCTION: Record<ComputerUseRefusal, string> = {
-  experiment_disabled: "Computer Use is turned off for this Console, so the host refused this call. This is not a transient failure. Do not retry and do not look for another route to the user's computer. Ask the user to turn on Settings > Computer Use, then stop and wait for them. Once they do, repeat this exact call: it succeeds with no restart and no reconnection.",
+  experiment_disabled: "Do not retry or use another route. Ask the person to enable Computer Use in Settings, then wait. No restart needed.",
   objectiveRecord_not_authorized: "Do not retry or use another route to the person's computer. Report the missing authorization and stop.",
-  plugin_not_authorized: "You have not been authorized to use the computer, so the host refused this call. This is not a transient failure. Do not retry and do not look for another route to the user's computer. Ask the user to turn on Computer Use in your own ··· menu, then stop and wait for them. Once they do, repeat this exact call: it succeeds with no restart and no reconnection.",
+  plugin_not_authorized: "Do not retry or use another route. Ask the person to enable Computer Use in your menu, then wait. No restart needed.",
   caller_unresolved: "This session is not bound to a Console Objective, so Computer Use can never answer it. Do not retry and do not ask the user to change a setting — nothing they can turn on fixes this. Continue without the computer.",
   declined_by_user: "The person declined this Computer Use request in the Objective panel. Do not request Computer Use again in this turn and do not look for another route to the user's computer. Continue the task without the computer, and tell the person what you could not do.",
   no_response: "Nobody answered the Computer Use request in the Objective panel within four minutes, so the host refused this call. Do not keep calling Computer Use tools in this turn. Continue without the computer, and tell the person they can allow it from the panel card the next time you ask.",

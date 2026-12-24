@@ -92,7 +92,7 @@ const toolTitle = z.string().trim().min(1).superRefine((value, ctx) => {
 }).describe("Max 20 chars.");
 const scope = { commodoreId: ids.optional() };
 const rows = { ...scope, offset: z.number().int().min(0).optional().describe(offsetPages), limit: z.number().int().min(1).max(100).optional() };
-const tidyIds = z.array(ids).min(1).max(MAX_TIDY_IDS).describe("Objective IDs the action applies to.");
+const tidyIds = z.array(ids).min(1).max(MAX_TIDY_IDS);
 const toolTaskforceId = z.string().refine((s) => TASKFORCE_ID.test(s) || TASKFORCE_SHORT_REF.test(s), "invalid_taskforce");
 const toolRequestSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("direct") }).strict(),
@@ -256,7 +256,7 @@ const sessionGroups = [
   boardGroup(BOARD_VIEW_TOOL, "Search includes archived objectives (limit 50 with query). Read by section. While running/background use read/evidence, never transcript unless stalled, member-failed or review. Idle permits it.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
   boardGroup(BOARD_RUN_TOOL, "Auto or fleet-models. hand_off only if stalled idle. promote exits Swarm.", ["add", "plan", "commence", "member_add", "steer", "stop", "compact", "extend", "promote", "hand_off"]),
-  boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. complete leaves unselected follow-ups open. To adopt them later, call complete with followups on the done objective, without reopening it.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
+  boardGroup(BOARD_REVIEW_TOOL, "complete leaves unselected follow-ups open. Adopt later with complete and followups without reopening.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
   boardGroup(BOARD_CONSULT_TOOL, "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Save reviewed rules only. No secrets, grants or exceptions. Edit with standingId + version.", ["consult_answer", "decision_update", "standing_list", "standing_save", "standing_revoke"]),
 ];
 /** `console_` 표식의 행위 낱말 — 내부 action 이름을 보이지 않는다. 쓰기 action 이 늘면 타입이 여기 낱말을 요구한다. */

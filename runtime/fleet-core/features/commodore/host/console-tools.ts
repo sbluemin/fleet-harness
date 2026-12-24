@@ -13,7 +13,7 @@ import { parseFail, refuse, text } from "./tool-results.js";
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
 
 /** 생성 성공 응답에만 싣는 안내 — 상시 프롬프트가 아니라 그 상황에서만 필요하다. */
-const CREATED_HINT = "After successful creation, offer one small openui-lang Card in the person's conversation language containing EntityCard(target, alias, note), using the exact returned target without printing raw UUIDs (optionally add a Snippet with kind=\"path\" if a folder path still needs to be attached). This navigation-only offer is an exception to the usual visual-block conditions; it needs no confirmation.";
+const CREATED_HINT = "Offer an openui-lang Card with EntityCard(target, alias, note) in the person’s language. Use the returned target without displaying its UUID. This navigation exception needs no confirmation.";
 
 const commodores = defineConsoleTool({
   name: "console_commodores",
@@ -23,7 +23,7 @@ const commodores = defineConsoleTool({
     message: { kind: "write", callers: ["commodore"], input: z.object({
       to: z.union([z.string().uuid(), z.literal("admiral")]).describe("Recipient id from list, or \"admiral\" to answer an Admiral question (replyTo its queryId)."),
       text: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT),
-      replyTo: z.string().min(1).max(128).optional().describe("Message id replied to."),
+      replyTo: z.string().min(1).max(128).optional(),
       attachmentIds: z.array(z.string().uuid()).min(1).max(MAX_COMMODORE_MESSAGE_IMAGES).optional().describe("Image IDs from the person's retained messages to you, your objectives, or this turn's mail."),
     }) },
     create: { kind: "write", callers: ["commodore"], input: z.object({
@@ -32,9 +32,9 @@ const commodores = defineConsoleTool({
       description: z.string().max(MAX_DESCRIPTION).describe("The new Commodore's standing description; do not invent authority the person did not give."),
       handoff: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT).describe("First message sent to the new Commodore as you."),
       memoryRefs: z.array(memoryRefSchema).max(MAX_MEMORY_ENTRIES).optional().describe("Fleet-memory refs to copy; copies keep source and dates, not unselected links."),
-      model: z.string().refine(isExperimentModelId, "invalid_model").optional().describe("Only when the person named one; omitted means Opus."),
+      model: z.string().refine(isExperimentModelId, "invalid_model").optional().describe("Only if specified by the person."),
       effort: z.enum(COMMODORE_EFFORTS).optional().describe("Effort on that model's ladder; omitted means high or nearest rung."),
-      commanderModel: z.string().trim().min(1).max(128).optional().describe("Commander model for its objectives, only when the person named one; omitted means Opus."),
+      commanderModel: z.string().trim().min(1).max(128).optional().describe("Only if specified by the person."),
       commanderEffort: z.string().trim().min(1).max(32).optional().describe("Commander effort on that ladder; omitted means medium or nearest rung."),
     }) },
   },
