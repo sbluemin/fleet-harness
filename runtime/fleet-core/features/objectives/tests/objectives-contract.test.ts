@@ -671,7 +671,8 @@ describe("Objectives contract", () => {
     const { store, launch, call, ctx } = h;
     const { id } = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Batch", missions: [{ text: "ship" }], criteria: ["build", "test"] });
     await launch.startCommander(id);
-    const { sharedDir } = (await call("mine", {}, id)).structuredContent;
+    const { sharedDir, objective: fresh } = (await call("mine", {}, id)).structuredContent;
+    expect(fresh).not.toHaveProperty("evidenceRemaining");
     const file = path.join(String(sharedDir), "check.txt");
     fs.writeFileSync(file, "passed");
     fs.writeFileSync(path.join(String(sharedDir), "build.log"), "built");
@@ -722,6 +723,9 @@ describe("Objectives contract", () => {
     expect(round.criteria.map((c) => c.met)).toEqual(["built", "passed"]);
     expect(round.actionCounts).toMatchObject({ extend: 1, commence: 2 });
     // 복원 후 세션 접근이 실패해도 추가한 한 임무만 개시하면 된다.
+    expect((await call("read", {}, id)).structuredContent.objective).toMatchObject({
+      evidenceRemaining: { files: RESULT_LIMITS.evidenceCount - 2, bytes: RESULT_LIMITS.totalEvidenceBytes - 11 },
+    });
     const batch = (count: number) => call("complete_mission", {
       missionId: round.missions.at(-1)!.id, summary: ["done"], files: Array(count).fill("build.log"),
     }, id);
@@ -2031,6 +2035,8 @@ describe("Objectives contract", () => {
     const attached = await call("complete_mission", { ...completion, results: [{ url: resultInput.url }, { url: "HTTPS://CLAUDE.AI/artifact/Board_1/" }] }, commander);
     const [resultId, artifactId] = attached.structuredContent.resultIds as [string, string];
     expect(attached.isError).toBe(false);
+    expect((await call("mine", {}, commander)).structuredContent.objective).toHaveProperty("evidenceRemaining.files", RESULT_LIMITS.evidenceCount);
+    expect((await call("read", {}, member.id)).structuredContent.objective).not.toHaveProperty("evidenceRemaining");
     const linked = store.find(objective.id)!;
     expect(linked.results.map((result) => [result.id, result.kind, result.sourceMissionId])).toEqual([
       [resultId, "pr", linked.missions[0]!.id], [artifactId, "artifact", linked.missions[0]!.id],
@@ -2121,7 +2127,9 @@ describe("Objectives contract", () => {
     store.setEdited(objective.id, ["missions"]);
     expect((await call("update_result", { objectiveId: objective.id, resultId, patch: { note: "Stored independently" } }, commander)).isError).toBe(false);
     expect(store.find(objective.id)!.edited?.kinds).toEqual(["missions"]);
-    expect((await call("plan", { objectiveId: objective.id, missions: [{ title: "stale", text: "stale" }] }, commander)).structuredContent.error).toBe("board_changed");
+    expect((await call("plan", { objectiveId: objective.id, missions: [{ title: "stale", text: "stale" }] }, commander)).structuredContent).toMatchObject({
+      error: "board_changed", objective: { evidenceRemaining: { bytes: RESULT_LIMITS.totalEvidenceBytes - fs.statSync(ownFile).size } },
+    });
     const missed = (await board()).find((mission) => mission.unplaced)!;
     expect(missed).toMatchObject({ unplaced: true, ready: false });
     // 계획이 남기는 임무를 같은 문구로 다시 만들어 두 벌을 세우지 못한다.
