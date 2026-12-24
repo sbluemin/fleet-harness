@@ -47,7 +47,7 @@ const RETROSPECTIVE_FORMAT = `A retrospective is wentWell: 1–${MAX_RETRO_PAIRS
 /**
  * `objective_mine` 설명 — 공통 문장에 역할 서버별 기본 역할을 덧붙여 싣는다. '프롬프트 자문'을 거친 문구다.
  */
-const MINE_COMMON = "Your role, board and sharedDir. planning means plan only.";
+const MINE_COMMON = "Your role, board (same as objective_read) and sharedDir. planning means plan only.";
 const MINE_COMMANDER_ROLE = "Small task: one mission. Reuse check output directly in its summary. Only you edit the board. Verify and record subagent results. Ask the Commodore via consult_ask, never the person directly.";
 const MINE_MEMBER_ROLE = "The board is read-only. Report work and escalate decisions or unclear instructions via message_commander, never directly to the person.";
 const MESSAGE_COMMANDER_DESCRIPTION = "Message a member by id or role. First send starts work. Held messages queue.";
