@@ -9987,6 +9987,13 @@ button.fc-inline-ref:focus-visible {
   border-radius: 3px;
   object-fit: cover;
 }
+/* 글자 기준선이 바깥으로 새면 토큰이 옆 글보다 내려앉는다. */
+.fc-ref-emoji {
+  contain: layout;
+  font-size: var(--t-md);
+  line-height: 16px;
+  text-align: center;
+}
 .fc-inline-ref[data-ref-kind="tab"] { max-width: 100%; }
 .fc-inline-ref[data-ref-kind="tab"] .fc-inline-ref-label {
   overflow: hidden;

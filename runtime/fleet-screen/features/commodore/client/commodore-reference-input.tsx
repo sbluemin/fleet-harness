@@ -7,6 +7,7 @@ import type { AgentChatReferenceHost } from "../../execution/shared/chat-rendere
 import {
   ComposerPluginIcon,
   ComposerRefIcon,
+  RefEmoji,
   RichInlineEditor,
   UnifiedComposerDeck,
   composerT,
@@ -62,6 +63,7 @@ import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/fea
 import { useComposerTools, withChromeShortcutDismiss } from "./composer-tools.js";
 import { composerToolItems, inlineToolRef } from "./composer-tool-items.js";
 import { useReferenceGroups } from "./commodore-reference-groups.js";
+import { useOperationMentions, type OperationMentionSource } from "./operation-mentions.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
 import { useTaskforces } from "./taskforce/state.js";
 
@@ -74,6 +76,7 @@ export type CommodoreReference = {
 } & (
   | { readonly id: string; readonly kind?: "commodore" | "taskforce" | "plugin"; readonly iconUrl?: string }
   | { readonly id: string; readonly kind: "peerObjective"; readonly commodoreId: string }
+  | { readonly id: string; readonly kind: "operation"; readonly emoji: string }
   | Extract<CommodoreMessageReferenceInput, { kind: "tool" | "tab" }>
 );
 
@@ -86,6 +89,7 @@ export function outgoingReference(reference: CommodoreReference): CommodoreOutgo
   };
   if (reference.kind === "commodore") return { kind: "commodore", id: reference.id };
   if (reference.kind === "taskforce") return { kind: "taskforce", id: reference.id };
+  if (reference.kind === "operation") return { kind: "operation", id: reference.id };
   if (reference.kind === "plugin") return { kind: "plugin", id: reference.id, label: reference.title };
   return reference.id;
 }
@@ -94,7 +98,7 @@ const referenceKey = (ref: CommodoreReference): string => ref.kind === "peerObje
   ? `peerObjective:${ref.commodoreId}:${ref.id}` : `${ref.kind ?? "objective"}:${ref.id}`;
 
 const isEntityReference = (ref: CommodoreReference): boolean =>
-  ref.kind === undefined || ref.kind === "commodore" || ref.kind === "taskforce" || ref.kind === "peerObjective";
+  ref.kind === undefined || ref.kind === "commodore" || ref.kind === "taskforce" || ref.kind === "operation" || ref.kind === "peerObjective";
 
 export interface CommodoreReferenceValue {
   readonly text: string;
@@ -162,6 +166,8 @@ export interface CommodoreReferenceInputProps {
   readonly onPickSlashClear?: () => void;
   /** 설정 변경 실패 시 에러 전달. */
   readonly onSettingError?: (error: unknown) => void;
+  /** 제독의 `@` 작전 목록. */
+  readonly operations?: OperationMentionSource;
   /** TaskForce 등 사령관 보드가 아닌 표면이 공용 입력을 그대로 쓸 때 멘션 후보를 이 사령관들로 한정한다. 주면 목표 후보는 숨긴다. */
   readonly allowedCommodoreIds?: readonly string[];
 }
@@ -189,6 +195,9 @@ function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
   if (ref.kind === "taskforce") {
     return { id: ref.id, label: ref.title, kind: "taskforce", tone: "indigo", iconKey: "users" };
   }
+  if (ref.kind === "operation") {
+    return { id: ref.id, label: ref.title, kind: "operation", emoji: ref.emoji, tone: "blue" };
+  }
   if (ref.kind === "plugin") {
     return {
       id: ref.id,
@@ -208,6 +217,7 @@ export function fromInlineRef(ref: ComposerInlineRef): CommodoreReference | null
   if (ref.kind === "tab") return { id: ref.id, title: ref.label, kind: ref.kind };
   if (ref.kind === "commodore") return { id: ref.id, title: ref.label, kind: "commodore" };
   if (ref.kind === "taskforce") return { id: ref.id, title: ref.label, kind: "taskforce" };
+  if (ref.kind === "operation" && ref.emoji) return { id: ref.id, title: ref.label, kind: "operation", emoji: ref.emoji };
   if (ref.kind === "plugin") {
     return { id: ref.id, title: ref.label, kind: "plugin", ...(ref.iconUrl ? { iconUrl: ref.iconUrl } : {}) };
   }
@@ -240,7 +250,7 @@ function boundedReferenceValue(
     }
     const ref = fromInlineRef(node.ref);
     if (!ref) continue;
-    if (isAdmiral && ref.kind === undefined) continue;
+    if (isAdmiral ? ref.kind === undefined : ref.kind === "operation") continue;
     if (taskforceMembers && ref.kind !== "plugin" && !(ref.kind === "commodore" && taskforceMembers.includes(ref.id))) continue;
     const key = referenceKey(ref);
     const entity = isEntityReference(ref);
@@ -484,6 +494,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
             isTaskforce={isTaskforce}
             slashOverrides={slashOverrides}
             allowedCommodoreIds={allowedCommodoreIds}
+            operations={props.operations}
             onAttachImage={onAttachImage}
             onAttachQuote={onAttachQuote}
             onPickSlashClear={onPickSlashClear}
@@ -514,6 +525,7 @@ function CommodoreReferenceDeck({
   isTaskforce,
   slashOverrides,
   allowedCommodoreIds,
+  operations,
   onAttachImage,
   onAttachQuote,
   onPickSlashClear,
@@ -536,6 +548,7 @@ function CommodoreReferenceDeck({
   readonly isTaskforce: boolean;
   readonly slashOverrides?: SlashCommandOverrides | undefined;
   readonly allowedCommodoreIds?: readonly string[] | undefined;
+  readonly operations?: OperationMentionSource | undefined;
   readonly onAttachImage?: (() => void) | undefined;
   readonly onAttachQuote?: (() => void) | undefined;
   readonly onPickSlashClear?: (() => void) | undefined;
@@ -557,7 +570,8 @@ function CommodoreReferenceDeck({
 
   // 사령관·목표·클러스터·플러그인·파일·설정 데이터
   const { objectives } = useObjectiveTheater(slashOpen && !isTaskforce && !isAdmiral ? theaterId : null);
-  const { groups, abbreviated } = useReferenceGroups(theaterId, t("commodore.name"), atOpen ? query : null, isTaskforce, allowedCommodoreIds, isAdmiral);
+  const { groups, abbreviated } = useReferenceGroups(theaterId, t("commodore.name"), atOpen && !isAdmiral ? query : null, isTaskforce, allowedCommodoreIds);
+  const operationMentions = useOperationMentions(operations, atOpen ? query : null);
   const { view: commodoreView } = useCommodore(isTaskforce || isAdmiral ? null : theaterId);
   const rawRoster = useCommodoreRoster("agent");
   const consoleState = useConsoleState();
@@ -608,7 +622,7 @@ function CommodoreReferenceDeck({
   }, [trigger, takenKeys, totalFull, entityFull, dismissedKeyRef, editorRef, setTrigger]);
 
   const taskforces = useTaskforces();
-  // ── `@` 섹션: 추가 · 열린 탭 · 플러그인 · 태스크포스(제독) · 사령관 (빈 섹션 자동 숨김) ────
+  // ── `@` 섹션: 추가 · 작전(제독) · 열린 탭 · 플러그인 · 태스크포스(제독) · 사령관(제독 외) (빈 섹션 자동 숨김) ────
   const atSections = useMemo((): readonly UnifiedDeckSection[] => {
     if (!atOpen) return [];
     const sections: UnifiedDeckSection[] = [];
@@ -647,6 +661,32 @@ function CommodoreReferenceDeck({
       sections.push({ id: "add", title: ct("composer.deck.section.add"), items: addItems });
     }
 
+    const addOperations = (id: string, title: string, hits: typeof operationMentions.recent, hint?: string) => {
+      if (!hits.length) return;
+      sections.push({
+        id, title, hint, prefiltered: true,
+        items: hits.map(({ operation, match }) => {
+          const ref: CommodoreReference = { id: operation.id, title: operation.title, kind: "operation", emoji: operation.emoji };
+          const key = referenceKey(ref);
+          const isTaken = takenKeys.has(key);
+          return {
+            id: key,
+            label: operation.title,
+            matchedIndices: match?.matchedIndices,
+            desc: operation.description,
+            icon: <RefEmoji emoji={operation.emoji} />,
+            disabled: isTaken || totalFull || entityFull,
+            ariaLabel: [operation.title, operation.statusLabel, operation.description, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
+            meta: isTaken
+              ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span>
+              : <CompactObjectiveStatusChip tone={operation.tone} label={operation.statusLabel} />,
+            onSelect: () => pickInlineRef(toInlineRef(ref)),
+          };
+        }),
+      });
+    };
+    addOperations("operations", ct("composer.deck.section.operations"), operationMentions.recent, query ? undefined : ct("composer.deck.searchAll"));
+
     // 2. 열린 브라우저 탭은 스크롤 없이 바로 고를 수 있도록 추가 직후에 둔다. 내장 도구와 설치 플러그인은 같은 섹션에 표시하되 참조 종류를 구분한다.
     const builtins = isTaskforce ? { plugins: [], tabs: [] } : composerToolItems(withChromeShortcutDismiss(tools, clearTriggerRange), ct, takenKeys, totalFull, pickInlineRef);
     sections.push(...builtins.tabs);
@@ -676,7 +716,7 @@ function CommodoreReferenceDeck({
       sections.push({ id: "plugins", title: ct("composer.deck.section.plugins"), items: [...builtins.plugins, ...pluginItems] });
     }
 
-    // 3. 태스크포스(제독 전용 — 사령관 섹션 바로 위에 배치, 일반 섹션과 동일하게 검색 필터링·빈 섹션 숨김)
+    // 3. 태스크포스(제독 전용 — 일반 섹션과 동일하게 검색 필터링·빈 섹션 숨김)
     if (isAdmiral && taskforces.length > 0) {
       const taskforceItems: UnifiedDeckItem[] = taskforces.map((tf) => {
         const key = `taskforce:${tf.id}`;
@@ -706,10 +746,10 @@ function CommodoreReferenceDeck({
       });
     }
 
-    // 4. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다(제독은 소유 목표가 없으므로 모든 사령관이 선택 대상).
+    // 4. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다.
     const items: UnifiedDeckItem[] = [];
     for (const { owner, match, children } of groups) {
-      const current = !isAdmiral && owner.id === theaterId;
+      const current = owner.id === theaterId;
       const key = `commodore:${owner.id}`;
       const isTaken = takenKeys.has(key);
       const description = owner.description || t("commodore.name");
@@ -805,6 +845,8 @@ function CommodoreReferenceDeck({
       });
     }
 
+    addOperations("past-operations", ct("composer.deck.section.pastOperations"), operationMentions.past);
+
     return sections;
   }, [
     atOpen,
@@ -813,6 +855,7 @@ function CommodoreReferenceDeck({
     onAttachQuote,
     isTaskforce,
     installedPlugins,
+    operationMentions,
     groups,
     taskforces,
     abbreviated,

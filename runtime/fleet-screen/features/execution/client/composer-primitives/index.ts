@@ -66,6 +66,7 @@ export {
   DeckChevronLeft,
   DeckChevronRight,
   InlineRefToken,
+  RefEmoji,
   pluginRefTone,
   refToneFromIdentityTone,
 } from "./inline-ref-icons.js";

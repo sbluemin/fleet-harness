@@ -1176,15 +1176,23 @@ describe("Admiral feature contract", () => {
 
     // 1. Korean turn: verifies star voice, OpenUI guide, browser scopeId, thinking/toolUseId transcript, and run.context.
     const target = { kind: "peerObjective", id: "o-south", commodoreId: "south" };
-    for (const reference of [{ ...target, commodoreId: "north" }, { kind: "tab", id: "foreign" }, { kind: "tab", id: "mine", sourceDocumentId: "v1" }]) {
+    for (const [reference, status] of [
+      [{ ...target, commodoreId: "north" }, 400], [{ kind: "tab", id: "foreign" }, 400],
+      [{ kind: "tab", id: "mine", sourceDocumentId: "v1" }, 400], [{ kind: "operation", id: "gone" }, 404],
+    ] as const) {
       harness.setBody({ text: "Check \uFFFC", references: [reference] });
       await msgRoute.handler({ req: harness.req(), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
-      expect(harness.writes.at(-1)?.status).toBe(400);
+      expect(harness.writes.at(-1)?.status).toBe(status);
     }
     expect(admiral.store.transcriptRead().entries).toHaveLength(0);
     expect(capturedSessions).toHaveLength(0);
-    const text = "안녕 제독 \uFFFC \uFFFC \uFFFC";
-    harness.setBody({ text, language: "ko", references: [{ kind: "commodore", id: "south" }, target, { kind: "tab", id: "mine", sourceDocumentId: "v2" }] });
+    const { id: finished, taskId: operationId } = admiral.store.createDelegation({
+      task: { title: "Fix checkout", description: "Fix the button", emoji: "🧾" },
+      commodoreId: "south", commodoreAlias: "south", request: "Fix the button",
+    });
+    admiral.store.updateDelegation(finished, { status: "completed" });
+    const text = "안녕 제독 \uFFFC \uFFFC \uFFFC \uFFFC";
+    harness.setBody({ text, language: "ko", references: [{ kind: "commodore", id: "south" }, target, { kind: "tab", id: "mine", sourceDocumentId: "v2" }, { kind: "operation", id: operationId }] });
     await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
     await admiral.runtime.waitForIdle();
     // Allow async contextUsage() microtask to settle.
@@ -1193,12 +1201,13 @@ describe("Admiral feature contract", () => {
     expect(admiral.store.transcriptRead().entries[0]).toMatchObject({
       kind: "message", text, references: [
         { kind: "commodore", id: "south", title: "south" }, { ...target, title: "Release" },
-        { kind: "tab", id: "mine", title: "Document title" },
+        { kind: "tab", id: "mine", title: "Document title" }, { kind: "operation", id: operationId, title: "Fix checkout", emoji: "🧾" },
       ],
     });
+    expect(sentPrompts[0]).toContain(`[@op4] {"operationId":"${operationId}","title":"Fix checkout"}`);
     expect(sentPrompts[0]).toContain('[@peer2] {"commodoreId":"south","objectiveId":"o-south","title":"Release"}');
     expect(sentPrompts[0]).toContain('[@t3] {"tool":"fleet-browser","tabId":"mine"}');
-    expect(sentPrompts[0]).toContain("안녕 제독 [@c1] [@peer2] [@t3]");
+    expect(sentPrompts[0]).toContain("안녕 제독 [@c1] [@peer2] [@t3] [@op4]");
     expect(sentPrompts[0]).not.toContain("Document title");
     expect(capturedSessions).toHaveLength(1);
     expect(capturedSessions[0]?.systemPrompt).toBe(admiralSystemPrompt("ko"));

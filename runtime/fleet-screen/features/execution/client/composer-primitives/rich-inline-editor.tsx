@@ -16,7 +16,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { ConversationReferenceKind } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { ComposerPluginIcon, ComposerRefIcon } from "./inline-ref-icons.js";
+import { ComposerPluginIcon, ComposerRefIcon, RefEmoji } from "./inline-ref-icons.js";
 import {
   createEditorHistory,
   detectDeckTrigger,
@@ -129,6 +129,7 @@ function createInlineRefSpan(ref: ComposerInlineRef): HTMLSpanElement {
   span.dataset.refId = ref.id;
   span.dataset.refKind = ref.kind;
   if (ref.commodoreId) span.dataset.refCommodoreId = ref.commodoreId;
+  if (ref.emoji) span.dataset.refEmoji = ref.emoji;
   span.dataset.refLabel = ref.label;
   span.dataset.refTone = tone;
   if (ref.detail) span.dataset.refDetail = ref.detail;
@@ -156,6 +157,7 @@ function readInlineRefFromEl(el: HTMLElement): ComposerInlineRef {
     label: el.dataset.refLabel ?? el.textContent ?? "",
     kind: (el.dataset.refKind as ConversationReferenceKind | undefined) ?? "plugin",
     ...(el.dataset.refCommodoreId ? { commodoreId: el.dataset.refCommodoreId } : {}),
+    ...(el.dataset.refEmoji ? { emoji: el.dataset.refEmoji } : {}),
     ...(el.dataset.refTone ? { tone: el.dataset.refTone as ComposerRefTone } : {}),
     ...(el.dataset.refDetail ? { detail: el.dataset.refDetail } : {}),
     ...(el.dataset.refIcon ? { iconKey: el.dataset.refIcon as ComposerRefIconKey } : {}),
@@ -364,6 +366,7 @@ function dropRangeFromPoint(x: number, y: number): Range | null {
 
 function defaultRefIcon(ref: ComposerInlineRef): ReactNode {
   if (ref.kind === "plugin") return <ComposerPluginIcon iconUrl={ref.iconUrl} />;
+  if (ref.emoji) return <RefEmoji emoji={ref.emoji} />;
   if (ref.iconKey) return <ComposerRefIcon name={ref.iconKey} />;
   switch (ref.kind) {
     case "file": return <ComposerRefIcon name="folder" />;
