@@ -1,9 +1,12 @@
 # Desktop code signing & release
 
 Fleet Console Desktop is published by the **Stable Release** workflow
-(`.github/workflows/stable-release.yml`), which — after publishing `fleet-console`
-and `fleet-cli` to npm and creating the draft GitHub Release — calls the reusable
-**Desktop Release** workflow (`.github/workflows/desktop-release.yml`).
+(`.github/workflows/stable-release.yml`), which calls the reusable **Desktop Release**
+workflow (`.github/workflows/desktop-release.yml`) as soon as it has computed the versions.
+The installers are built from the verified revision with the new shell version written into
+it (`scripts/set-desktop-version.mjs`), while another job lands the release commit, tag and
+draft GitHub Release. Only the final upload step waits for that draft, and the draft is
+published only when the release job, the Console assets and both installers succeeded.
 
 Build targets: **macOS arm64**, **Windows x64**. Windows arm64 Desktop/installer is intentionally not
 built (electron-builder's arm64 NSIS produces a malformed installer); Windows-on-ARM
@@ -15,8 +18,10 @@ Computer Use helper (`helpers/fleet-computer-use-arm64/fleet-computer-use.exe`).
 GitHub Releases publish native shell installers — macOS `.dmg`/`.zip` and Windows `.exe` —
 together with the updater metadata that lets an installed shell replace itself:
 `latest-mac.yml`, `latest.yml`, and the `.blockmap` files beside them. The workflow always
-builds with `--publish never` and uses `gh release upload` after package verification, so
-uploading stays an explicit workflow step rather than a build side effect.
+builds with `--publish never` and runs `runtime/fleet-desktop/scripts/upload-release-assets.mjs`
+after package verification, so uploading stays an explicit workflow step rather than a build
+side effect. That script takes a directory, version and tag, refuses files whose hashes differ
+from the updater metadata, and does not depend on which job built them.
 
 Artifact names must not contain spaces. GitHub rewrites spaces in an uploaded asset name to
 periods while `electron-updater` rewrites them to hyphens, so a single space desynchronizes
@@ -71,6 +76,13 @@ Add these under Settings → Secrets and variables → Actions → Repository se
 The signed release path was verified by the v1.65.0 macOS job and its published DMG
 (Developer ID authority, notarization ticket, and Gatekeeper acceptance).
 
+`mac.signIgnore` in `electron-builder.yml` keeps signing short by skipping two kinds of path:
+
+- Framework symlinks, which lead to files already signed through `Versions/A`.
+- Electron's `locale.pak` files. They are resources, not code, and the framework signature
+  still seals their hashes. A separate signature on them lives in extended attributes, which
+  the update `.zip` never carried.
+
 ## Cross-building Windows x64 on an arm64 host
 
 Windows ships x64 only, but a dev machine may be Windows-on-ARM (e.g. Apple Silicon +
@@ -78,6 +90,14 @@ Parallels). Packaging is fixed to **win32-x64** on Windows regardless of host ar
 `pnpm desktop:package:dir` / `:unsigned` produce an x64 build there too (it runs under
 emulation for local testing). This requires the `@esbuild/win32-x64` package, which the
 root `package.json` `pnpm.supportedArchitectures` config installs on any host.
+
+## Reused native helpers
+
+Release runners keep only the compiled Computer Use helpers and Companion overlay between
+releases (`FLEET_DESKTOP_NATIVE_CACHE`). The cache key covers their sources and build scripts,
+plus Xcode on macOS and the runner image, .NET SDK and Node on Windows. The first release after
+any of those change compiles them again. Bundling, signing, notarization and verification always
+run fresh.
 
 ## Validation
 

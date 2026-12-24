@@ -40,6 +40,13 @@ jobs:
     outputs:
       sha: ${{ steps.target.outputs.sha }}
       verified: ${{ steps.verified.outputs.verified }}
+      should_release: ${{ steps.version.outputs.should_release }}
+      next_version: ${{ steps.version.outputs.next_version }}
+      next_tag: ${{ steps.version.outputs.next_tag }}
+      latest_tag: ${{ steps.version.outputs.latest_tag }}
+      desktop_changed: ${{ steps.desktop.outputs.desktop_changed }}
+      desktop_version: ${{ steps.desktop.outputs.desktop_version }}
+      desktop_bump: ${{ steps.desktop.outputs.desktop_bump }}
     steps:
       - id: target
         env:
@@ -65,57 +72,17 @@ jobs:
             esac
           done
 
-  # 되돌리기 어려운 Release 공개 앞에 워크스페이스 전체 타입체크·테스트를 세운다. 같은 SHA를 canary에서
-  # 이미 통과했다면 resolve가 그 결과를 넘기고 이 잡은 건너뛴다. 검증 대상은 릴리스 커밋 직전의
-  # main이며, 릴리스 커밋 자체는 버전 필드와 컴파일된 changelog만 바꾼다.
-  verify:
-    needs: resolve
-    if: needs.resolve.outputs.verified != 'true'
-    # workspace-verify는 dist·tsbuildinfo 캐시 저장에 actions: write를 쓴다. 호출된
-    # 워크플로는 이 잡이 넘긴 토큰을 넓힐 수 없어서, 여기서 같은 권한을 준다.
-    permissions:
-      contents: read
-      actions: write
-    uses: ./.github/workflows/workspace-verify.yml
-    with:
-      ref: ${{ needs.resolve.outputs.sha }}
-
-  release:
-    needs: [resolve, verify]
-    # verify가 건너뛰어진 경우(같은 SHA의 canary 검증 성공)에도 진행해야 하므로 !cancelled()와
-    # 명시적 result 확인이 필요하다. verify가 실패하면 여기서 멈춘다.
-    if: >-
-      !cancelled() &&
-      github.actor != 'github-actions[bot]' &&
-      needs.resolve.result == 'success' &&
-      (needs.verify.result == 'success' || needs.verify.result == 'skipped')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      should_release: ${{ steps.version.outputs.should_release }}
-      next_version: ${{ steps.version.outputs.next_version }}
-      next_tag: ${{ steps.version.outputs.next_tag }}
-      latest_tag: ${{ steps.version.outputs.latest_tag }}
-      release_sha: ${{ steps.release.outputs.release_sha }}
-      desktop_changed: ${{ steps.desktop.outputs.desktop_changed }}
-      desktop_version: ${{ steps.desktop.outputs.desktop_version }}
-    steps:
-      - name: Checkout
+      # 버전은 태그와 커밋 기록만으로 정해지므로 릴리스 커밋보다 먼저 계산해 넘긴다. 그래야 가장 오래
+      # 걸리는 desktop 빌드가 릴리스 커밋·태그·초안을 기다리지 않는다. 파일 내용은 버전 필드만 읽는다.
+      - name: Checkout history for versioning
         uses: actions/checkout@v4
         with:
+          ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
-
-      # verify가 검증한 그 revision에 고정한다. 여기서 origin/main을 다시 집으면 검증 창(수 분)
-      # 사이에 올라온 미검증 커밋을 그대로 게시하게 된다. 그 사이 main이 더 나아갔다면 아래
-      # "Commit release changes"의 push가 non-fast-forward로 거절되고, 그 커밋이 띄운 자기 런이
-      # 검증부터 다시 밟는다 — 미검증 게시보다 멈추는 쪽이 옳다.
-      - name: Pin to the verified revision
-        env:
-          VERIFIED_SHA: ${{ needs.resolve.outputs.sha }}
-        run: |
-          git fetch origin main --tags
-          git checkout -B main "$VERIFIED_SHA"
+          sparse-checkout: |
+            /package.json
+            /runtime/fleet-desktop/package.json
+          sparse-checkout-cone-mode: false
 
       - name: Stop on release commit
         id: guard
@@ -174,19 +141,6 @@ jobs:
           echo "bump=$bump" >> "$GITHUB_OUTPUT"
           echo "should_release=true" >> "$GITHUB_OUTPUT"
 
-      - name: Check existing release commit
-        if: steps.version.outputs.should_release == 'true'
-        id: release_state
-        env:
-          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
-        run: |
-          package_version=$(node -p "require('./package.json').version")
-          if [ "$package_version" = "$NEXT_VERSION" ] && grep -Eq "^## \\[$NEXT_VERSION\\]" CHANGELOG.md; then
-            echo "release_committed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "release_committed=false" >> "$GITHUB_OUTPUT"
-          fi
-
       # desktop 셸은 독립 버저닝: 마지막 성공 빌드 마커(desktop-v* 태그) 이후 desktop 경로에 변경이
       # 있을 때만 빌드하고, 없으면 직전 릴리스의 셸 설치본을 이월한다. 감지 기준점을 직전 main 태그가
       # 아닌 마지막 desktop-v* 태그로 잡아 "빌드 실패 후 무변경 릴리스"가 미빌드 변경을 놓치지 않게 한다.
@@ -240,12 +194,77 @@ jobs:
           " "$pkg_version" "$bump")
           emit true "$next" true
 
+  # 되돌리기 어려운 Release 공개 앞에 워크스페이스 전체 타입체크·테스트를 세운다. 같은 SHA를 canary에서
+  # 이미 통과했다면 resolve가 그 결과를 넘기고 이 잡은 건너뛴다. 검증 대상은 릴리스 커밋 직전의
+  # main이며, 릴리스 커밋 자체는 버전 필드와 컴파일된 changelog만 바꾼다.
+  verify:
+    needs: resolve
+    if: needs.resolve.outputs.verified != 'true'
+    # workspace-verify는 dist·tsbuildinfo 캐시 저장에 actions: write를 쓴다. 호출된
+    # 워크플로는 이 잡이 넘긴 토큰을 넓힐 수 없어서, 여기서 같은 권한을 준다.
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/workspace-verify.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+
+  release:
+    needs: [resolve, verify]
+    # verify가 건너뛰어진 경우(같은 SHA의 canary 검증 성공)에도 진행해야 하므로 !cancelled()와
+    # 명시적 result 확인이 필요하다. verify가 실패하면 여기서 멈춘다.
+    if: >-
+      !cancelled() &&
+      github.actor != 'github-actions[bot]' &&
+      needs.resolve.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      should_release: ${{ needs.resolve.outputs.should_release }}
+      next_version: ${{ needs.resolve.outputs.next_version }}
+      next_tag: ${{ needs.resolve.outputs.next_tag }}
+      latest_tag: ${{ needs.resolve.outputs.latest_tag }}
+      release_sha: ${{ steps.release.outputs.release_sha }}
+      desktop_changed: ${{ needs.resolve.outputs.desktop_changed }}
+      desktop_version: ${{ needs.resolve.outputs.desktop_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # verify가 검증한 그 revision에 고정한다. 여기서 origin/main을 다시 집으면 검증 창(수 분)
+      # 사이에 올라온 미검증 커밋을 그대로 게시하게 된다. 그 사이 main이 더 나아갔다면 아래
+      # "Commit release changes"의 push가 non-fast-forward로 거절되고, 그 커밋이 띄운 자기 런이
+      # 검증부터 다시 밟는다 — 미검증 게시보다 멈추는 쪽이 옳다.
+      - name: Pin to the verified revision
+        env:
+          VERIFIED_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          git fetch origin main --tags
+          git checkout -B main "$VERIFIED_SHA"
+
+      - name: Check existing release commit
+        if: needs.resolve.outputs.should_release == 'true'
+        id: release_state
+        env:
+          NEXT_VERSION: ${{ needs.resolve.outputs.next_version }}
+        run: |
+          package_version=$(node -p "require('./package.json').version")
+          if [ "$package_version" = "$NEXT_VERSION" ] && grep -Eq "^## \\[$NEXT_VERSION\\]" CHANGELOG.md; then
+            echo "release_committed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_committed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # 모바일 테스터 배포는 별도 Mobile Release 워크플로에서 수동으로만 실행한다.
 
       - name: Update version and changelog
-        if: steps.version.outputs.should_release == 'true' && steps.release_state.outputs.release_committed != 'true'
+        if: needs.resolve.outputs.should_release == 'true' && steps.release_state.outputs.release_committed != 'true'
         env:
-          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
+          NEXT_VERSION: ${{ needs.resolve.outputs.next_version }}
         run: |
           # 루트 + 모든 워크스페이스 package.json의 version 필드를 동시에 갱신.
           # 들여쓰기/포맷 보존을 위해 JSON.stringify 대신 정규식 치환을 사용한다.
@@ -288,26 +307,17 @@ jobs:
           node scripts/compile-changelog-fragments.mjs --version "$NEXT_VERSION" --date "$RELEASE_DATE" --allow-empty
 
       - name: Bump desktop shell version
-        if: steps.version.outputs.should_release == 'true' && steps.release_state.outputs.release_committed != 'true' && steps.desktop.outputs.desktop_bump == 'true'
+        if: needs.resolve.outputs.should_release == 'true' && steps.release_state.outputs.release_committed != 'true' && needs.resolve.outputs.desktop_bump == 'true'
         env:
-          DESKTOP_VERSION: ${{ steps.desktop.outputs.desktop_version }}
+          DESKTOP_VERSION: ${{ needs.resolve.outputs.desktop_version }}
         run: |
           # desktop 변경이 감지된 릴리스에서만 셸 버전을 범프해 릴리스 커밋에 함께 담는다.
-          node <<'NODE'
-          const fs = require('fs');
-          const file = 'runtime/fleet-desktop/package.json';
-          const raw = fs.readFileSync(file, 'utf8');
-          const updated = raw.replace(/("version":\s*")[^"]+(")/, `$1${process.env.DESKTOP_VERSION}$2`);
-          if (updated === raw) {
-            throw new Error(`Failed to update the version field in ${file}`);
-          }
-          fs.writeFileSync(file, updated);
-          NODE
+          node scripts/set-desktop-version.mjs "$DESKTOP_VERSION"
 
       - name: Verify workspace version sync
-        if: steps.version.outputs.should_release == 'true' && steps.release_state.outputs.release_committed != 'true'
+        if: needs.resolve.outputs.should_release == 'true' && steps.release_state.outputs.release_committed != 'true'
         env:
-          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
+          NEXT_VERSION: ${{ needs.resolve.outputs.next_version }}
         run: |
           # 모든 tracked package.json이 NEXT_VERSION으로 통일되었는지 JSON parse로 사후 검증.
           # 정규식 치환이 누락한 비표준 포맷이나 새 패키지의 silent drift를 잡아낸다.
@@ -357,9 +367,9 @@ jobs:
 
       - name: Commit release changes
         id: commit
-        if: steps.version.outputs.should_release == 'true' && steps.release_state.outputs.release_committed != 'true'
+        if: needs.resolve.outputs.should_release == 'true' && steps.release_state.outputs.release_committed != 'true'
         env:
-          NEXT_TAG: ${{ steps.version.outputs.next_tag }}
+          NEXT_TAG: ${{ needs.resolve.outputs.next_tag }}
           VERIFIED_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           git config user.name "github-actions[bot]"
@@ -396,7 +406,7 @@ jobs:
           exit 1
 
       - name: Sync release commit from main
-        if: steps.version.outputs.should_release == 'true'
+        if: needs.resolve.outputs.should_release == 'true'
         env:
           PUSHED_SHA: ${{ steps.commit.outputs.release_sha }}
         run: |
@@ -406,15 +416,15 @@ jobs:
           git checkout -B main "${PUSHED_SHA:-origin/main}"
 
       - name: Resolve release commit
-        if: steps.version.outputs.should_release == 'true'
+        if: needs.resolve.outputs.should_release == 'true'
         id: release
         run: |
           echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Create release tag
-        if: steps.version.outputs.should_release == 'true'
+        if: needs.resolve.outputs.should_release == 'true'
         env:
-          NEXT_TAG: ${{ steps.version.outputs.next_tag }}
+          NEXT_TAG: ${{ needs.resolve.outputs.next_tag }}
           RELEASE_SHA: ${{ steps.release.outputs.release_sha }}
         run: |
           if git rev-parse "refs/tags/$NEXT_TAG" >/dev/null 2>&1; then
@@ -425,13 +435,13 @@ jobs:
           fi
 
       - name: Write release notes file
-        if: steps.version.outputs.should_release == 'true'
+        if: needs.resolve.outputs.should_release == 'true'
         id: notes
         env:
-          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
-          DESKTOP_CHANGED: ${{ steps.desktop.outputs.desktop_changed }}
-          DESKTOP_VERSION: ${{ steps.desktop.outputs.desktop_version }}
-          LATEST_TAG: ${{ steps.version.outputs.latest_tag }}
+          NEXT_VERSION: ${{ needs.resolve.outputs.next_version }}
+          DESKTOP_CHANGED: ${{ needs.resolve.outputs.desktop_changed }}
+          DESKTOP_VERSION: ${{ needs.resolve.outputs.desktop_version }}
+          LATEST_TAG: ${{ needs.resolve.outputs.latest_tag }}
         run: |
           node <<'NODE'
           const fs = require('fs');
@@ -460,10 +470,10 @@ jobs:
           NODE
 
       - name: Create draft GitHub Release
-        if: steps.version.outputs.should_release == 'true'
+        if: needs.resolve.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          NEXT_TAG: ${{ steps.version.outputs.next_tag }}
+          NEXT_TAG: ${{ needs.resolve.outputs.next_tag }}
           NOTES_PATH: ${{ steps.notes.outputs.notes_path }}
           RELEASE_SHA: ${{ steps.release.outputs.release_sha }}
         run: |
@@ -532,13 +542,22 @@ jobs:
           fi
           gh release upload "$NEXT_TAG" "$RUNNER_TEMP"/console-assets/* --clobber
 
+  # release 잡과 동시에 시작한다. 빌드하는 것은 릴리스 커밋의 부모(검증한 revision)에 같은 셸 버전을 적은
+  # 트리다 — 릴리스 커밋이 그 위에 더하는 다른 버전 필드와 changelog는 설치본에 들어가지 않는다.
+  # release가 실패하면 초안이 없어 업로드가 실패하고, 공개와 desktop-v* 태그는 release 성공도 요구한다.
   desktop-build:
-    needs: release
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.should_release == 'true' && needs.release.outputs.desktop_changed == 'true' }}
+    needs: [resolve, verify]
+    if: >-
+      !cancelled() &&
+      needs.resolve.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
+      needs.resolve.outputs.should_release == 'true' &&
+      needs.resolve.outputs.desktop_changed == 'true'
     uses: ./.github/workflows/desktop-release.yml
     with:
-      ref: ${{ needs.release.outputs.release_sha }}
-      tag: ${{ needs.release.outputs.next_tag }}
+      ref: ${{ needs.resolve.outputs.sha }}
+      desktop_version: ${{ needs.resolve.outputs.desktop_version }}
+      tag: ${{ needs.resolve.outputs.next_tag }}
     secrets: inherit
 
   # 모바일 배포(mobile-build, mobile-tag)는 구 RN·Expo·WebView 셸 제거와 함께 비활성화되었다.
@@ -613,6 +632,7 @@ jobs:
     needs: [release, console-assets, desktop-build, desktop-carry]
     if: >-
       !cancelled() &&
+      needs.release.result == 'success' &&
       needs.release.outputs.should_release == 'true' &&
       needs.console-assets.result == 'success' &&
       (needs.desktop-build.result == 'success' || needs.desktop-carry.result == 'success')

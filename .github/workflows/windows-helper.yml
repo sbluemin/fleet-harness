@@ -8,6 +8,7 @@ on:
       - 'runtime/fleet-desktop/scripts/build-windows-overlay.mjs'
       - 'runtime/fleet-desktop/native/computer-use-windows/**'
       - 'runtime/fleet-desktop/scripts/build-computer-use-helper.mjs'
+      - 'runtime/fleet-desktop/scripts/build.mjs'
       - 'runtime/fleet-desktop/scripts/verify-packaged-app.mjs'
       - 'runtime/fleet-desktop/electron-builder.yml'
       - 'runtime/fleet-desktop/src/environment.ts'
