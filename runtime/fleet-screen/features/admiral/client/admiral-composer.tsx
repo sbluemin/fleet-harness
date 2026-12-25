@@ -53,6 +53,8 @@ interface AdmiralComposerSharedProps {
   /** 보내기 단추 앞에 놓을 부르는 쪽의 단추. */
   readonly actions?: ReactNode;
   readonly slashCommands?: AdmiralComposerSlashCommands | undefined;
+  /** 보낸 말을 서버가 받았다. */
+  readonly onSent?: (() => void) | undefined;
 }
 
 interface AdmiralComposerProps extends AdmiralComposerSharedProps {
@@ -161,7 +163,7 @@ export function AdmiralComposerNotices({ language }: { readonly language: Admira
 }
 
 /** 모드 캡슐까지 갖춘 입력창. */
-export function AdmiralComposer({ composer, language, actions, slashCommands, onPlanPick, onPlanSend }: AdmiralComposerProps) {
+export function AdmiralComposer({ composer, language, actions, slashCommands, onSent, onPlanPick, onPlanSend }: AdmiralComposerProps) {
   const t = getAdmiralT(language);
   const snap = useAdmiralSnapshot();
   const { draft, value } = useAdmiralDraft();
@@ -289,6 +291,7 @@ export function AdmiralComposer({ composer, language, actions, slashCommands, on
           language={language}
           actions={actions}
           slashCommands={slashCommands}
+          onSent={onSent}
           placeholder={placeholder}
           plan={plan}
           onType={handleType}
@@ -300,7 +303,7 @@ export function AdmiralComposer({ composer, language, actions, slashCommands, on
 }
 
 /** 캡슐 없는 입력 한 줄. 자기 틀을 가진 자리가 직접 쓴다. */
-export function AdmiralComposerRow({ composer, language, actions, slashCommands, placeholder, plan, onType, onSend }: AdmiralComposerRowProps) {
+export function AdmiralComposerRow({ composer, language, actions, slashCommands, onSent, placeholder, plan, onType, onSend }: AdmiralComposerRowProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const compT = composerT(language);
@@ -338,11 +341,12 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     });
     if (ok) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
+      onSent?.();
     } else {
       await draft.compositionSettled();
       draft.set(prependUnsent(value, draft.read()));
     }
-  }, [draft, inputRef, language, onSend, plan, sending]);
+  }, [draft, inputRef, language, onSend, onSent, plan, sending]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {

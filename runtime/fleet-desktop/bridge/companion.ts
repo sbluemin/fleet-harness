@@ -139,32 +139,18 @@ export interface CompanionStateSnapshot {
   readonly batteryStillActive?: boolean;
 }
 
+/** 제독과 말하는 자리의 지금 상태. 규칙은 메인 프로세스가 콘솔과 같은 `stepAdmiralTalk`으로 돌린다. */
 export interface CompanionChatTarget {
-  readonly open: boolean;
+  readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
-  readonly openAsk?: boolean;
-  readonly openMode?: CompanionChatOpenMode;
-  readonly notice?: CompanionChatNoticeTarget;
+  /** 퀵 입력이 선 자리. 작업 영역 왼쪽 위에서 잰다. */
+  readonly quickBounds?: CompanionBounds;
 }
 
-/** 바탕화면 목록이나 배지에서 고른 소식. 같은 대상을 다시 알려도 `seq`가 같으면 화면은 한 번만 옮겨 간다. */
-export interface CompanionChatNoticeTarget extends CompanionChatNoticeInput {
-  readonly seq: number;
-}
-
-export interface CompanionChatNoticeInput {
-  readonly kind: "approval" | "ask" | "review";
-  readonly id: string;
-}
-
-export interface CompanionOpenChatInput {
+export interface CompanionTalkInput {
+  readonly event: AdmiralTalkEvent;
   readonly connectionId?: string;
   readonly anchor?: CompanionAnchor;
-  /** 답을 기다리는 질문이 있는가. */
-  readonly openAsk?: boolean;
-  /** 배지나 메뉴로 무엇을 열지 골랐을 때만 온다. 제독의 몸을 누르면 없다. */
-  readonly openMode?: CompanionChatOpenMode;
-  readonly notice?: CompanionChatNoticeInput;
 }
 
 /** 메인 창에서 사령관·목표 대신 세울 화면. `section`은 모델 페이지에만 적용한다. */
@@ -339,11 +325,6 @@ function validateSetPointerPassthroughArgs(raw: unknown): { readonly passthrough
   return { passthrough: raw.passthrough };
 }
 
-function validateSetChatPlanningArgs(raw: unknown): { readonly planning: boolean } | null {
-  if (!isPlainRecord(raw) || typeof raw.planning !== "boolean") return null;
-  return { planning: raw.planning };
-}
-
 function validateAnchor(raw: unknown): CompanionAnchor | null {
   if (!isPlainRecord(raw)) return null;
   const { x, y, actorSize } = raw;
@@ -363,32 +344,25 @@ function validateAnchor(raw: unknown): CompanionAnchor | null {
   return { x: Math.round(x), y: Math.round(y), ...(actorSize !== undefined ? { actorSize } : {}) };
 }
 
-const NOTICE_ID = /^[\w:.-]{1,200}$/u;
-
-function validateChatNotice(raw: unknown): CompanionChatNoticeInput | null {
+function validateTalkArgs(raw: unknown): CompanionTalkInput | null {
   if (!isPlainRecord(raw)) return null;
-  const { kind, id } = raw;
-  if (kind !== "approval" && kind !== "ask" && kind !== "review") return null;
-  return typeof id === "string" && NOTICE_ID.test(id) ? { kind, id } : null;
-}
-
-function validateOpenChatArgs(raw: unknown): CompanionOpenChatInput | null {
-  if (!isPlainRecord(raw)) return null;
-  const { connectionId, openAsk, openMode } = raw;
+  const { connectionId } = raw;
   if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
-  if (openAsk !== undefined && typeof openAsk !== "boolean") return null;
-  if (openMode !== undefined && openMode !== "chat" && openMode !== "ask" && openMode !== "plan") return null;
+  const event = readAdmiralTalkEvent(raw.event);
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
-  if (anchor === null) return null;
-  const notice = raw.notice === undefined ? undefined : validateChatNotice(raw.notice);
-  if (notice === null) return null;
+  if (event === null || anchor === null) return null;
   return {
+    event,
     ...(connectionId !== undefined ? { connectionId } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
-    ...(notice !== undefined ? { notice } : {}),
-    ...(openAsk !== undefined ? { openAsk } : {}),
-    ...(openMode !== undefined ? { openMode } : {}),
   };
+}
+
+const MAX_QUICK_HEIGHT = 4_000;
+
+function validateQuickHeightArgs(raw: unknown): { readonly height: number } | null {
+  if (!isPlainRecord(raw) || typeof raw.height !== "number" || !Number.isFinite(raw.height)) return null;
+  return raw.height >= 0 && raw.height <= MAX_QUICK_HEIGHT ? { height: Math.ceil(raw.height) } : null;
 }
 
 export function isValidCompanionMotionMode(value: unknown): value is CompanionMotionMode {
@@ -585,20 +559,21 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-overlay"],
     validate: validateSetPointerPassthroughArgs,
   }),
-  openChat: defineCompanionAction<"companion.openChat", CompanionOpenChatInput, { readonly ok: true }>({
-    name: "companion.openChat",
-    budget: { capacity: 20, refillPerSecond: 5 },
+  /** 제독이나 채팅에서 일어난 일. 무엇이 열리고 닫히는지는 메인 프로세스가 공용 규칙으로 정한다. */
+  talk: defineCompanionAction<"companion.talk", CompanionTalkInput, { readonly ok: true }>({
+    name: "companion.talk",
+    budget: { capacity: 40, refillPerSecond: 10 },
     detachedAllowed: false,
     allowedRoles: ["companion-overlay", "companion-chat"],
-    validate: validateOpenChatArgs,
+    validate: validateTalkArgs,
   }),
-  /** 채팅이 입안 무대를 보이기 시작했거나 끝냈다. 창의 크기와 자리는 메인 프로세스가 정한다. */
-  setChatPlanning: defineCompanionAction<"companion.setChatPlanning", { readonly planning: boolean }, { readonly ok: true }>({
-    name: "companion.setChatPlanning",
-    budget: { capacity: 20, refillPerSecond: 5 },
+  /** 퀵 입력에 담긴 것의 높이가 바뀌었다. 창의 크기와 자리는 메인 프로세스가 정한다. */
+  setQuickHeight: defineCompanionAction<"companion.setQuickHeight", { readonly height: number }, { readonly ok: true }>({
+    name: "companion.setQuickHeight",
+    budget: { capacity: 120, refillPerSecond: 60 },
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
-    validate: validateSetChatPlanningArgs,
+    validate: validateQuickHeightArgs,
   }),
   /** 채팅을 처음 불러온 뒤 글을 받을 준비가 됐다. 메인 프로세스는 그때까지 창을 투명하게 둔다. */
   chatReady: defineCompanionAction<"companion.chatReady", Record<string, never>, { readonly ok: true }>({
@@ -606,13 +581,6 @@ export const COMPANION_BRIDGE_ACTIONS = {
     budget: { capacity: 5, refillPerSecond: 1 },
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
-    validate: validateEmptyObject,
-  }),
-  closeChat: defineCompanionAction<"companion.closeChat", Record<string, never>, { readonly ok: true }>({
-    name: "companion.closeChat",
-    budget: { capacity: 20, refillPerSecond: 5 },
-    detachedAllowed: false,
-    allowedRoles: ["companion-chat", "companion-overlay", "main"],
     validate: validateEmptyObject,
   }),
   openMainWindow: defineCompanionAction<

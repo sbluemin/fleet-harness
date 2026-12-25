@@ -87,6 +87,10 @@ export interface AdmiralConversationBodyProps {
   /** 사람이 직접 시킨 일의 질문도 같은 자리에서 답하게 할 때만 넘긴다. */
   readonly directAsks?: AdmiralDirectAsks | undefined;
   readonly language: AdmiralLanguage;
+  /** 대화 기록 없이 입력창만 쓴다. 기록을 지우거나 대화 폭을 바꾸는 것은 두지 않는다. */
+  readonly composerOnly?: boolean | undefined;
+  /** 보낸 말을 서버가 받았다. */
+  readonly onSent?: (() => void) | undefined;
 }
 
 function toConversationReferences(
@@ -647,7 +651,7 @@ function PlanStage({ fresh, ...stage }: Omit<ComponentProps<ReturnType<typeof ad
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
  * `useConversationDockHeight`를 공유한다. 입력창은 `AdmiralComposer`이고, 지우기·대화 폭·패널과 입안 무대만 여기서 더한다.
  */
-export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, directAsks }: AdmiralConversationBodyProps) {
+export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, directAsks, composerOnly = false, onSent }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const snap = useAdmiralSnapshot();
@@ -1227,8 +1231,9 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
       <AdmiralComposer
         composer={composer}
         language={language}
-        slashCommands={slashCommands}
-        actions={(
+        slashCommands={composerOnly ? undefined : slashCommands}
+        onSent={onSent}
+        actions={composerOnly ? undefined : (
           <>
             <AdmiralClearButton
               language={language}

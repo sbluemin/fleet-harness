@@ -27,6 +27,24 @@
   box-shadow: var(--companion-chat-drop, none);
 }
 
+/* 퀵 입력에서 채팅으로 넓어지는 동안만 움직인다. 끌거나 크기를 바꿀 때는 손을 바로 따른다. */
+.console-admiral-popover:not([data-gesture]) {
+  transition: left 340ms var(--ease-spring), top 340ms var(--ease-spring), width 340ms var(--ease-spring), height 340ms var(--ease-spring), border-radius 240ms var(--ease-soft);
+}
+
+.console-admiral-popover[data-form="quick"] { border-radius: 22px; }
+/* 입력창 밖으로 펼친 목록 위에 테두리가 지나가지 않게, 껍데기가 직접 두른다. */
+.console-admiral-popover[data-form="quick"]::after { display: none; }
+.companion-chat-shell.console-admiral-popover[data-form="quick"] { box-shadow: var(--companion-chat-rim, none), var(--companion-chat-drop, none); }
+/* 높이를 재기 전의 모습은 보이지 않는다. */
+.console-admiral-popover:not([data-placed]) { opacity: 0; transition: none; }
+
+:root[data-reduce-motion="on"] .console-admiral-popover { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .console-admiral-popover { transition: none; }
+}
+
 /* 대화와 입안 무대의 배경이 안쪽 테두리를 덮으므로 맨 위에 한 겹 두른다. */
 .console-admiral-popover::after {
   content: "";

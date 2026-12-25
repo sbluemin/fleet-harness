@@ -135,7 +135,9 @@ export interface Companion3dRuntimeOptions {
   readonly roamConfig?: CompanionRoamConfig | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
-  readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
+  readonly callbacks?: Pick<CompanionOverlayHostCallbacks, "onPointerPassthroughChange" | "onPositionChange"> & {
+    readonly onOpenChat?: ((request: CompanionChatRequest) => void) | undefined;
+  };
   readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
   readonly onOverlayMarkerChange?: ((marker: CompanionOverlayMarker | null) => void) | undefined;
   /** 그린 몸의 자리. 보이지 않으면 null이다. 몸만 포인터를 받는 호스트가 단추를 그 위에 둔다. */

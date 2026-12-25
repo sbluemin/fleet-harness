@@ -469,3 +469,125 @@
 @media (forced-colors: active) {
   .companion-notice-cards-list > :focus { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+/* ── 퀵 입력 ──
+   채팅과 같은 화면에서 머리와 대화만 걷은 모습이다. 입력창을 새로 만들지 않아 넓어져도 쓰던 글, 커서, 조합이 이어진다.
+   사이의 상자는 자리를 내어 주고, 말과 접은 소식과 입력창만 차례로 쌓여 담긴 만큼 자란다. */
+.companion-chat-shell[data-form="quick"] {
+  border-radius: 22px;
+  overflow: visible;
+  background: var(--popover-face);
+  container-type: normal;
+}
+
+.companion-admiral-stage[data-form="quick"] {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: auto;
+  overflow: visible;
+}
+
+.companion-admiral-stage[data-form="quick"] :is(
+  .companion-chat-body,
+  .conversation-main,
+  .conversation-body,
+  .admiral-conversation-shell,
+  .objectives-commodore-conversation-stage,
+  .objectives-commodore-conversation-chat,
+  .objectives-commodore-conversation-log,
+  .group-chat
+) {
+  display: contents;
+}
+
+.companion-admiral-stage[data-form="quick"] :is(
+  .companion-chat-pill-row,
+  .context-rail-overlay,
+  .group-chat-log,
+  .conversation-composer-top,
+  .group-chat-working,
+  .admiral-activity-panel,
+  .admiral-composer-mode-note
+) {
+  display: none;
+}
+
+.companion-admiral-stage[data-form="quick"] .group-chat-dock {
+  position: static;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
+.companion-admiral-stage[data-form="quick"] .objectives-commodore-foot { padding: 0; }
+
+/* 말과 한 면이므로 입력창의 면과 테두리만 걷는다. */
+.companion-admiral-stage[data-form="quick"] .fc-composer-capsule {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+
+.companion-admiral-stage[data-form="quick"] .admiral-composer-modes { grid-column: 1 / -1; }
+.companion-admiral-stage[data-form="quick"] .admiral-composer-mode-btn { flex: 1; padding-inline: 6px; }
+
+.companion-admiral-stage[data-form="quick"] .companion-notice-cards {
+  min-height: 0;
+  max-height: 320px;
+  padding: 6px 12px 0;
+}
+
+.companion-admiral-stage[data-form="quick"] :is(.companion-quick-words, .companion-notice-cards) ~ .companion-notice-cards,
+.companion-admiral-stage[data-form="quick"] :is(.companion-quick-words, .companion-notice-cards) ~ .admiral-conversation-shell .admiral-composer-modebar {
+  border-top: 1px solid var(--hairline);
+}
+
+.companion-quick-words {
+  max-height: 320px;
+  margin: 0;
+  padding: 11px 17px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+  font-size: var(--t-base);
+}
+
+.companion-quick-words.is-sent {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.companion-quick-words-title {
+  margin: 0 0 2px;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+}
+
+.companion-quick-words > button {
+  margin: 6px 0 0 -8px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.companion-quick-words > button:hover { background: var(--wash-hover); color: var(--text-primary); }
+.companion-quick-words:focus-visible,
+.companion-quick-words > button:focus-visible { box-shadow: var(--focus-face); outline: none; }
+
+@media (forced-colors: active) {
+  .companion-chat-shell[data-form="quick"] { border: 1px solid CanvasText; }
+  .companion-quick-words:focus-visible,
+  .companion-quick-words > button:focus-visible { outline: 2px solid Highlight; }
+}
