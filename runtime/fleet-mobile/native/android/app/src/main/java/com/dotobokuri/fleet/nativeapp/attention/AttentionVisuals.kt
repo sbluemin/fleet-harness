@@ -1,14 +1,11 @@
 package com.dotobokuri.fleet.nativeapp.attention
 
+
 import android.provider.Settings
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -24,9 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -44,7 +39,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 internal object AttentionMotionSpecs {
@@ -124,7 +118,7 @@ internal fun rememberAttentionPalette(): AttentionPalette {
       badgeBg = tokens.warnGlow,
       badgeFg = tokens.warnInk,
       urgentBadgeBg = tokens.dangerFill,
-      urgentBadgeFg = tokens.onDanger,
+      urgentBadgeFg = tokens.coralInk,
       primaryActionBg = tokens.brass,
       primaryActionFg = tokens.onBrass,
     )
@@ -173,25 +167,13 @@ internal fun AttentionCountBadge(
 ) {
   if (count <= 0) return
   val label = if (count > 99) "99+" else count.toString()
-  val bg = if (urgent) palette.urgentBadgeBg else palette.badgeBg
-  val fg = if (urgent) palette.urgentBadgeFg else palette.badgeFg
-  Box(
-    modifier = modifier
-      .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
-      .clip(CircleShape)
-      .background(bg)
-      .padding(horizontal = 6.dp, vertical = 2.dp)
-      .semantics { contentDescription = strings.badgeAria(count) },
-    contentAlignment = Alignment.Center,
-  ) {
-    Text(
-      text = label,
-      color = fg,
-      fontSize = 12.sp,
-      fontWeight = FontWeight.SemiBold,
-      maxLines = 1,
-    )
-  }
+  Text(
+    text = label,
+    modifier = modifier.semantics { contentDescription = strings.badgeAria(count) },
+    color = if (urgent) palette.urgentBadgeFg else palette.badgeFg,
+    style = MaterialTheme.typography.bodySmall,
+    maxLines = 1,
+  )
 }
 
 @Composable

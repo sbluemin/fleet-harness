@@ -1,10 +1,12 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.foundation.shape.CircleShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetAction
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -15,7 +17,6 @@ import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
 import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
 import com.dotobokuri.fleet.nativeapp.ui.FleetSectionLabel
 import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -296,7 +296,13 @@ internal fun SettingsCatalogContent(
         }
       },
       singleLine = true,
-      shape = RoundedCornerShape(16.dp),
+      shape = CircleShape,
+      colors = OutlinedTextFieldDefaults.colors(
+        unfocusedContainerColor = LocalFleetTokens.current.surfaceCapsule,
+        focusedContainerColor = LocalFleetTokens.current.surfaceCapsule,
+        unfocusedBorderColor = LocalFleetTokens.current.surfaceCapsuleRim,
+        focusedBorderColor = LocalFleetTokens.current.surfaceCapsuleRim,
+      ),
       keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
       modifier = Modifier.fillMaxWidth(),
     )
@@ -437,31 +443,14 @@ private fun PoolModelSheet(
     if (canEdit) {
       if (canMoveUp || canMoveDown) {
         FleetSectionLabel(strings.detail.orderLabel, label)
-        SheetAction(Icons.Rounded.ArrowUpward, strings.routingPoolMoveUpLabel, canMoveUp) { onMove(RoutingPoolMoveDirection.UP) }
-        SheetAction(Icons.Rounded.ArrowDownward, strings.routingPoolMoveDownLabel, canMoveDown) { onMove(RoutingPoolMoveDirection.DOWN) }
+        FleetSheetAction(Icons.Rounded.ArrowUpward, strings.routingPoolMoveUpLabel, canMoveUp) { onMove(RoutingPoolMoveDirection.UP) }
+        FleetSheetAction(Icons.Rounded.ArrowDownward, strings.routingPoolMoveDownLabel, canMoveDown) { onMove(RoutingPoolMoveDirection.DOWN) }
       }
-      SheetAction(Icons.Rounded.Close, strings.routingPoolRemoveLabel, danger = true, onClick = onRemove)
+      FleetSheetAction(Icons.Rounded.Close, strings.routingPoolRemoveLabel, danger = true, onClick = onRemove)
     }
   }
 }
 
-@Composable
-private fun SheetAction(icon: ImageVector, label: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
-  val tokens = LocalFleetTokens.current
-  val ink = (if (danger) tokens.coralInk else tokens.textPrimary).copy(alpha = if (enabled) 1f else 0.38f)
-  Row(
-    Modifier
-      .fillMaxWidth()
-      .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-      .heightIn(min = 52.dp)
-      .padding(horizontal = 20.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Icon(icon, null, Modifier.size(22.dp), tint = ink)
-    Text(label, style = MaterialTheme.typography.bodyLarge, color = ink)
-  }
-}
 
 @Composable
 private fun CatalogModelRow(

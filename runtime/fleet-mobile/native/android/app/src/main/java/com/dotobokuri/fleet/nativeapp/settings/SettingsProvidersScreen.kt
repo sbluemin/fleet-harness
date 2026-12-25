@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
 import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
 import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
 import android.content.Intent
@@ -145,6 +146,7 @@ private fun SecretField(
       onValueChange = { secret = it },
       label = { Text(label) },
       singleLine = true,
+      shape = FleetShape.Card,
       enabled = !busy,
       isError = error != null && secret.isEmpty(),
       supportingText = { Text(if (error != null && secret.isEmpty()) error else hint) },
@@ -480,7 +482,7 @@ internal fun SettingsRuntimesContent(controller: SettingsConsoleExtrasController
         }.orEmpty(),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.weight(1f).padding(start = 4.dp),
+        modifier = Modifier.weight(1f).padding(start = 16.dp),
       )
       TextButton(
         onClick = { controller.connections.loadRuntimes(refresh = true) },

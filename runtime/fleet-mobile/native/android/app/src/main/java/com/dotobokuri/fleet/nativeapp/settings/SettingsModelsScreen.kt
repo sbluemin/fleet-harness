@@ -1,26 +1,20 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetChoiceRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
 import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
 import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
 import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
-import com.dotobokuri.fleet.nativeapp.ui.FleetPopover
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,7 +27,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -264,10 +257,11 @@ internal fun SettingsCompactContent(controller: SettingsConsoleExtrasController,
       }
     }
 
-    if (previews.isNotEmpty()) {
-      PreviewPicker(previews, preview, strings) { previewId = it }
-    }
     ExtrasCard {
+      if (previews.isNotEmpty()) {
+        PreviewPicker(previews, preview, strings) { previewId = it }
+        FleetGroupDivider()
+      }
       ReadoutRow(detail.compactAt, formatTokens(trigger))
       FleetGroupDivider()
       ReadoutRow(detail.compactRatio, "$percent%")
@@ -283,28 +277,8 @@ internal fun SettingsCompactContent(controller: SettingsConsoleExtrasController,
 }
 
 @Composable
-private fun CompactOption(title: String, value: String?, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
-      .defaultMinSize(minHeight = 52.dp)
-      .padding(horizontal = 16.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    RadioButton(selected = selected, onClick = null, enabled = enabled)
-    Text(
-      text = title,
-      style = MaterialTheme.typography.bodyLarge,
-      color = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.weight(1f),
-    )
-    if (value != null) {
-      Text(text = value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-  }
-}
+private fun CompactOption(title: String, value: String?, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) =
+  FleetChoiceRow(title, isSelected = selected, onClick = onSelect, subtitle = value, enabled = enabled)
 
 private data class CompactPreviewModel(
   val providerId: String,
@@ -330,32 +304,19 @@ private fun PreviewPicker(
       item.model.name
     }
 
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Text(
-      text = strings.detail.compactPreviewModel,
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.weight(1f),
-    )
-    Column {
-      OutlinedButton(onClick = { open = true }) {
-        Text(selected?.let(::labelFor).orEmpty())
-        Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
-      }
-      FleetPopover(open, { open = false }) {
-        models.forEach { item ->
-          DropdownMenuItem(
-            text = { Text("${labelFor(item)} · ${formatContextWindow(item.model.contextWindow ?: 0)}") },
-            onClick = {
-              onSelect(item.model.id)
-              open = false
-            },
-          )
-        }
+  FleetGroupRow(strings.detail.compactPreviewModel, value = selected?.let(::labelFor), onClick = { open = true })
+  if (open) {
+    FleetSheet(strings.detail.compactPreviewModel, { open = false }) {
+      models.forEach { item ->
+        FleetChoiceRow(
+          title = labelFor(item),
+          subtitle = formatContextWindow(item.model.contextWindow ?: 0),
+          isSelected = item == selected,
+          onClick = {
+            onSelect(item.model.id)
+            open = false
+          },
+        )
       }
     }
   }

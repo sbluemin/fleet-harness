@@ -1,5 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.ui
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -110,7 +114,7 @@ internal fun FleetGroupRow(
     }
     if (!value.isNullOrBlank() && !stacked) {
       Text(
-        value, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium,
+        value, Modifier.widthIn(max = 200.dp), style = MaterialTheme.typography.bodyMedium,
         color = valueColor.copy(alpha = alpha), textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis,
       )
     }
@@ -165,6 +169,7 @@ internal fun FleetSheet(
   title: String,
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
+  isSecure: Boolean = false,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val tokens = LocalFleetTokens.current
@@ -175,6 +180,7 @@ internal fun FleetSheet(
     shape = FleetShape.Sheet,
     containerColor = tokens.surfacePanel,
     contentColor = tokens.textPrimary,
+    properties = ModalBottomSheetProperties(securePolicy = if (isSecure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
   ) {
     Text(
       title,
@@ -182,9 +188,34 @@ internal fun FleetSheet(
       style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary, textAlign = TextAlign.Center,
     )
     Column(
-      Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp),
+      Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(bottom = 16.dp),
       content = content,
     )
+  }
+}
+
+/** An action row of a sheet. */
+@Composable
+internal fun FleetSheetAction(
+  icon: ImageVector,
+  label: String,
+  enabled: Boolean = true,
+  danger: Boolean = false,
+  onClick: () -> Unit,
+) {
+  val tokens = LocalFleetTokens.current
+  val ink = (if (danger) tokens.coralInk else tokens.textPrimary).copy(alpha = if (enabled) 1f else 0.38f)
+  Row(
+    Modifier
+      .fillMaxWidth()
+      .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+      .heightIn(min = 52.dp)
+      .padding(horizontal = FleetSpace.Page, vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Icon(icon, null, Modifier.size(22.dp), tint = ink)
+    Text(label, style = MaterialTheme.typography.bodyLarge, color = ink)
   }
 }
 
