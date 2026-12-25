@@ -1,0 +1,387 @@
+//! Managed Console environment, owner id, child-env sanitization, and dev runtime resolution.
+//! Ports `runtime/fleet-desktop/src/environment.ts`, `child-env.ts`, and `resource-paths.ts`.
+#![allow(dead_code)]
+
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    fs::{self, OpenOptions},
+    io::Write,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+
+use serde_json::Value;
+
+use crate::core::{env::DesktopEnv, Result};
+use super::lifecycle::DESKTOP_PROTOCOL_VERSION;
+
+pub const DESKTOP_OWNER_ID_ENV: &str = "FLEET_CONSOLE_OWNER_ID";
+pub const DESKTOP_OWNER_KIND_ENV: &str = "FLEET_CONSOLE_OWNER_KIND";
+pub const DESKTOP_PROTOCOL_VERSION_ENV: &str = "FLEET_CONSOLE_PROTOCOL_VERSION";
+pub const DESKTOP_RESOURCE_ROOT_ENV: &str = "FLEET_CONSOLE_RESOURCE_ROOT";
+pub const DESKTOP_DEVELOPMENT_ENV: &str = "FLEET_CONSOLE_DESKTOP_DEVELOPMENT";
+pub const DESKTOP_CONSOLE_SOURCE_ENV: &str = "FLEET_DESKTOP_CONSOLE_SOURCE";
+pub const DESKTOP_CONSOLE_SOURCE_GITHUB_RELEASE: &str = "github-release";
+pub const UPDATE_MANAGER_ENV: &str = "FLEET_DESKTOP_UPDATE_MANAGER";
+pub const CONSOLE_RELEASE_TAG_OVERRIDE_ENV: &str = "FLEET_CONSOLE_RELEASE_TAG";
+pub const CONSOLE_RELEASE_EXPERIMENT_TAG_PREFIX: &str = "console-exp-";
+
+const NODE_USE_SYSTEM_CA_ENV: &str = "NODE_USE_SYSTEM_CA";
+const LOGIN_SHELL_PATH_TIMEOUT_MS: u64 = 1_000;
+const LOGIN_SHELL_PATH_MAX_BYTES: usize = 8 * 1024;
+
+const DESKTOP_CONTROL_ENV_KEYS: &[&str] = &[
+    CONSOLE_RELEASE_TAG_OVERRIDE_ENV,
+    DESKTOP_CONSOLE_SOURCE_ENV,
+    UPDATE_MANAGER_ENV,
+    DESKTOP_DEVELOPMENT_ENV,
+    DESKTOP_OWNER_ID_ENV,
+    DESKTOP_OWNER_KIND_ENV,
+    DESKTOP_PROTOCOL_VERSION_ENV,
+    DESKTOP_RESOURCE_ROOT_ENV,
+    "FLEET_CONSOLE_DESKTOP_VERSION",
+    "FLEET_COMPUTER_USE_HELPER",
+    "FLEET_COMPUTER_USE_PLATFORM_VERSION",
+    "FLEET_CONSOLE_DIR",
+    "FLEET_CONSOLE_DATA_DIR",
+];
+
+#[derive(Debug, Clone)]
+pub struct SidecarRuntime {
+    pub node_path: PathBuf,
+    pub cli_path: PathBuf,
+    pub service_root: PathBuf,
+    pub service_version: String,
+}
+
+/// Reads or creates `<user_data>/desktop-owner-id` (dir 0700, file 0600).
+pub fn resolve_owner_id(user_data: &Path) -> Result<String> {
+    fs::create_dir_all(user_data)?;
+    let _ = fs::set_permissions(user_data, fs::Permissions::from_mode(0o700));
+    let owner_file = user_data.join("desktop-owner-id");
+    if let Ok(existing) = fs::read_to_string(&owner_file) {
+        let trimmed = existing.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_string());
+        }
+    }
+    let owner_id = uuid::Uuid::new_v4().to_string();
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&owner_file)?;
+    file.write_all(format!("{owner_id}\n").as_bytes())?;
+    let _ = fs::set_permissions(&owner_file, fs::Permissions::from_mode(0o600));
+    Ok(owner_id)
+}
+
+/// Resolves this worktree's `runtime/fleet-console` dist and Node binary for development runs.
+pub fn resolve_dev_runtime() -> Result<SidecarRuntime> {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let service_root = manifest_dir
+        .parent()
+        .and_then(Path::parent)
+        .map(|runtime_dir| runtime_dir.join("fleet-console"))
+        .ok_or("could not locate worktree runtime/fleet-console")?;
+    let service_root = fs::canonicalize(&service_root).unwrap_or(service_root);
+    let cli_path = service_root.join("dist").join("cli.mjs");
+    if !cli_path.is_file() {
+        return Err(format!(
+            "development fleet-console dist missing at {}",
+            cli_path.display()
+        )
+        .into());
+    }
+    let node_path = resolve_development_node_path()?;
+    let service_version = read_installed_version(&service_root).unwrap_or_default();
+    Ok(SidecarRuntime {
+        node_path,
+        cli_path,
+        service_root,
+        service_version,
+    })
+}
+
+pub fn read_installed_version(root: &Path) -> Option<String> {
+    let text = fs::read_to_string(root.join("package.json")).ok()?;
+    let parsed: Value = serde_json::from_str(&text).ok()?;
+    parsed.get("version")?.as_str().map(ToOwned::to_owned)
+}
+
+fn resolve_development_node_path() -> Result<PathBuf> {
+    for var in ["FLEET_CONSOLE_NODE_PATH", "npm_node_execpath"] {
+        if let Some(val) = env::var_os(var).filter(|v| !v.is_empty()) {
+            return Ok(PathBuf::from(val));
+        }
+    }
+    if let Some(path_var) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let candidate = dir.join("node");
+            if is_executable_file(&candidate) {
+                return Ok(candidate);
+            }
+        }
+    }
+    // Common macOS fallback locations when launched outside an interactive shell.
+    if let Some(home) = env::var_os("HOME") {
+        let local_node = PathBuf::from(home).join(".local/bin/node");
+        if is_executable_file(&local_node) {
+            return Ok(local_node);
+        }
+    }
+    for fallback in ["/opt/homebrew/bin/node", "/usr/local/bin/node"] {
+        let candidate = PathBuf::from(fallback);
+        if is_executable_file(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err("development_node_path_missing: set FLEET_CONSOLE_NODE_PATH or run through pnpm/npm".into())
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
+}
+
+/// Drops `NODE_OPTIONS`, `ELECTRON_*`, and Desktop control variables before passing to child.
+pub fn sanitize_environment(source: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut next = HashMap::with_capacity(source.len());
+    for (key, value) in source {
+        let upper = key.to_ascii_uppercase();
+        if upper == "NODE_OPTIONS"
+            || upper.starts_with("ELECTRON_")
+            || DESKTOP_CONTROL_ENV_KEYS.contains(&upper.as_str())
+        {
+            continue;
+        }
+        next.insert(key.clone(), value.clone());
+    }
+    next
+}
+
+/// Injects `NODE_USE_SYSTEM_CA=1` unless already explicitly set.
+pub fn with_node_system_ca(mut env_map: HashMap<String, String>) -> HashMap<String, String> {
+    let has_explicit = env_map
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case(NODE_USE_SYSTEM_CA_ENV));
+    if !has_explicit {
+        env_map.insert(NODE_USE_SYSTEM_CA_ENV.into(), "1".into());
+    }
+    env_map
+}
+
+pub fn prepend_path_entries(
+    mut env_map: HashMap<String, String>,
+    entries: &[String],
+) -> HashMap<String, String> {
+    let existing = env_map.get("PATH").cloned().unwrap_or_default();
+    let mut seen = HashSet::new();
+    let mut merged = Vec::new();
+    for entry in entries
+        .iter()
+        .map(String::as_str)
+        .chain(existing.split(':'))
+    {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() || !seen.insert(trimmed.to_string()) {
+            continue;
+        }
+        merged.push(trimmed.to_string());
+    }
+    if !merged.is_empty() {
+        env_map.insert("PATH".into(), merged.join(":"));
+    }
+    env_map
+}
+
+fn desktop_executable_search_paths(home: &Path, env_map: &HashMap<String, String>) -> Vec<String> {
+    let mut paths = Vec::new();
+    if let Some(prefix) = read_env_ci(env_map, "npm_config_prefix") {
+        if !prefix.trim().is_empty() {
+            paths.push(Path::new(prefix).join("bin").display().to_string());
+        }
+    }
+    if let Some(pnpm) = read_env_ci(env_map, "PNPM_HOME") {
+        if !pnpm.trim().is_empty() {
+            paths.push(pnpm.to_string());
+        }
+    }
+    paths.push(home.join(".local/bin").display().to_string());
+    paths.push(home.join("Library/pnpm").display().to_string());
+    paths.push("/opt/homebrew/bin".into());
+    paths.push("/usr/local/bin".into());
+    paths
+}
+
+pub async fn read_interactive_login_shell_path(
+    packaged: bool,
+    source_env: &HashMap<String, String>,
+) -> Option<String> {
+    if !packaged {
+        return None;
+    }
+    let sanitized = sanitize_environment(source_env);
+    let shell_path = read_env_ci(&sanitized, "SHELL")?;
+    if !Path::new(shell_path).is_absolute() {
+        return None;
+    }
+    let fut = tokio::process::Command::new(shell_path)
+        .args(["-ilc", "printf '%s' \"$PATH\""])
+        .env_clear()
+        .envs(&sanitized)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(Duration::from_millis(LOGIN_SHELL_PATH_TIMEOUT_MS), fut)
+        .await
+        .ok()?
+        .ok()?;
+    if !output.status.success() || output.stdout.len() > LOGIN_SHELL_PATH_MAX_BYTES {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    if text.trim().is_empty() || text.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    Some(text)
+}
+
+/// Builds the full sanitized child environment for the managed Console.
+pub fn build_service_env(
+    desktop_env: &DesktopEnv,
+    app_version: &str,
+    service_root: &Path,
+    owner_id: &str,
+    agent_env: &[(String, String)],
+    login_shell_path: Option<&str>,
+) -> HashMap<String, String> {
+    let raw_env: HashMap<String, String> = env::vars().collect();
+    let sanitized = sanitize_environment(&raw_env);
+    let service_base = if desktop_env.packaged {
+        let fallbacks = desktop_executable_search_paths(&desktop_env.home, &sanitized);
+        if let Some(shell_path) = login_shell_path {
+            let mut inherited = Vec::new();
+            if let Some(p) = sanitized.get("PATH") {
+                inherited.push(p.clone());
+            }
+            inherited.extend(fallbacks);
+            let mut with_inherited = sanitized.clone();
+            with_inherited.insert("PATH".into(), inherited.join(":"));
+            let login_entries: Vec<String> = shell_path.split(':').map(ToOwned::to_owned).collect();
+            prepend_path_entries(with_inherited, &login_entries)
+        } else {
+            prepend_path_entries(sanitized, &fallbacks)
+        }
+    } else {
+        sanitized
+    };
+
+    let no_system_ca = read_env_ci(&raw_env, "FLEET_CONSOLE_NO_SYSTEM_CA") == Some("1");
+    let mut service_env = if no_system_ca {
+        service_base
+    } else {
+        with_node_system_ca(service_base)
+    };
+
+    for (k, v) in agent_env {
+        service_env.insert(k.clone(), v.clone());
+    }
+
+    service_env.insert(DESKTOP_OWNER_ID_ENV.into(), owner_id.into());
+    service_env.insert(DESKTOP_OWNER_KIND_ENV.into(), "desktop".into());
+    service_env.insert(
+        DESKTOP_PROTOCOL_VERSION_ENV.into(),
+        DESKTOP_PROTOCOL_VERSION.to_string(),
+    );
+    service_env.insert(
+        DESKTOP_RESOURCE_ROOT_ENV.into(),
+        service_root.display().to_string(),
+    );
+    if !desktop_env.packaged {
+        service_env.insert(DESKTOP_DEVELOPMENT_ENV.into(), "1".into());
+    }
+
+    // Always bind the child Console to DesktopEnv's isolated data_dir and console_dir so
+    // Fleet Console Newer (~/.fleet-newer) never touches the shipped app's ~/.fleet/console.
+    service_env.insert(
+        "FLEET_DATA_DIR".into(),
+        desktop_env.data_dir.display().to_string(),
+    );
+    let console_dir_str = desktop_env.console_dir.display().to_string();
+    service_env.insert("FLEET_CONSOLE_DIR".into(), console_dir_str.clone());
+    service_env.insert("FLEET_CONSOLE_DATA_DIR".into(), console_dir_str);
+
+    service_env.insert("FLEET_CONSOLE_DESKTOP_VERSION".into(), app_version.into());
+    service_env.insert(UPDATE_MANAGER_ENV.into(), "home-v1".into());
+    if desktop_env.packaged {
+        service_env.insert(
+            DESKTOP_CONSOLE_SOURCE_ENV.into(),
+            DESKTOP_CONSOLE_SOURCE_GITHUB_RELEASE.into(),
+        );
+    }
+
+    if let Some(raw_tag) = read_env_ci(&raw_env, CONSOLE_RELEASE_TAG_OVERRIDE_ENV) {
+        let trimmed = raw_tag.trim();
+        if !trimmed.is_empty() {
+            // Valid or invalid non-empty tags are both forwarded so the child enforces the same gate.
+            service_env.insert(CONSOLE_RELEASE_TAG_OVERRIDE_ENV.into(), trimmed.into());
+        }
+    }
+
+    service_env
+}
+
+fn read_env_ci<'a>(env_map: &'a HashMap<String, String>, name: &str) -> Option<&'a str> {
+    env_map
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_strips_control_and_electron_vars() {
+        let mut raw = HashMap::new();
+        raw.insert("PATH".into(), "/usr/bin".into());
+        raw.insert("NODE_OPTIONS".into(), "--inspect".into());
+        raw.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
+        raw.insert("FLEET_CONSOLE_OWNER_ID".into(), "spoof".into());
+        raw.insert("FLEET_DATA_DIR".into(), "/tmp/isolated".into());
+        let cleaned = sanitize_environment(&raw);
+        assert_eq!(cleaned.get("PATH").map(String::as_str), Some("/usr/bin"));
+        assert_eq!(
+            cleaned.get("FLEET_DATA_DIR").map(String::as_str),
+            Some("/tmp/isolated")
+        );
+        assert!(!cleaned.contains_key("NODE_OPTIONS"));
+        assert!(!cleaned.contains_key("ELECTRON_RUN_AS_NODE"));
+        assert!(!cleaned.contains_key("FLEET_CONSOLE_OWNER_ID"));
+    }
+
+    #[test]
+    fn system_ca_respects_explicit_override() {
+        let empty = HashMap::new();
+        assert_eq!(
+            with_node_system_ca(empty).get("NODE_USE_SYSTEM_CA").map(String::as_str),
+            Some("1")
+        );
+        let mut explicit = HashMap::new();
+        explicit.insert("NODE_USE_SYSTEM_CA".into(), "0".into());
+        assert_eq!(
+            with_node_system_ca(explicit).get("NODE_USE_SYSTEM_CA").map(String::as_str),
+            Some("0")
+        );
+    }
+}
