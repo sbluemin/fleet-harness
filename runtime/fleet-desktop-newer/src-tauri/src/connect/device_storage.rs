@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn creates_missing_parent_dir_with_0700_on_first_write() {
         let root = std::env::temp_dir().join(format!("fleet-storage-first-{}", uuid::Uuid::new_v4()));
-        let user_data = root.join("nested").join("Fleet Console Newer");
+        let user_data = root.join("nested").join("Fleet Desktop");
         let path = user_data.join("desktop-device-storage.json");
         assert!(!user_data.exists());
 

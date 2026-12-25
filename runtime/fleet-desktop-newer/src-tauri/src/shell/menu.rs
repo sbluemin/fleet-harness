@@ -84,9 +84,9 @@ pub fn resolve_labels(locale: &str) -> NativeMenuLabels {
     if is_korean_locale(locale) {
         NativeMenuLabels {
             show: "열기",
-            show_fleet_console: "Fleet Console 열기",
+            show_fleet_console: "Fleet 열기",
             desktop_companion: "데스크톱 컴패니언",
-            return_to_console: "Fleet Console로 돌아가기",
+            return_to_console: "Fleet으로 돌아가기",
             enter_companion: "데스크톱 컴패니언으로 전환",
             snooze_companion: "잠시 숨기기",
             reset_companion_position: "위치 초기화",
@@ -106,7 +106,7 @@ pub fn resolve_labels(locale: &str) -> NativeMenuLabels {
             companion_display: "모니터 전환",
             diagnostics: "진단 로그",
             quit: "종료",
-            quit_app: "Fleet Console 종료",
+            quit_app: "Fleet 종료",
             edit: "편집",
             undo: "실행 취소",
             redo: "다시 실행",
@@ -128,9 +128,9 @@ pub fn resolve_labels(locale: &str) -> NativeMenuLabels {
     } else {
         NativeMenuLabels {
             show: "Show",
-            show_fleet_console: "Show Fleet Console",
+            show_fleet_console: "Show Fleet",
             desktop_companion: "Desktop Companion",
-            return_to_console: "Return to Fleet Console",
+            return_to_console: "Return to Fleet",
             enter_companion: "Enter Desktop Companion",
             snooze_companion: "Hide for Now",
             reset_companion_position: "Reset Position",
@@ -150,7 +150,7 @@ pub fn resolve_labels(locale: &str) -> NativeMenuLabels {
             companion_display: "Switch Display",
             diagnostics: "Diagnostics",
             quit: "Quit",
-            quit_app: "Quit Fleet Console",
+            quit_app: "Quit Fleet",
             edit: "Edit",
             undo: "Undo",
             redo: "Redo",

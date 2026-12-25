@@ -1,6 +1,6 @@
-# Fleet Console Desktop (Tauri)
+# Fleet Desktop (Tauri)
 
-`runtime/fleet-desktop-newer` is the Rust/Tauri macOS desktop shell for Fleet Console. It runs the shared `@fleet-console/screen` UI inside macOS `WKWebView` while keeping process supervision, authenticated connection relays, native window/tray/menu controls, ScreenCaptureKit capture, and the companion overlay in Rust.
+`runtime/fleet-desktop-newer` is the Rust/Tauri macOS and Windows desktop shell for Fleet Console. It runs the shared `@fleet-console/screen` UI inside macOS `WKWebView` while keeping process supervision, authenticated connection relays, native window/tray/menu controls, ScreenCaptureKit capture, and the companion overlay in Rust.
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for the package layout, module boundaries, WKWebView prototype findings, and security invariants.
 
@@ -12,7 +12,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the package layout, module boundari
   - Window dragging mirrors `(-webkit-)app-region` CSS declarations to `--fleet-app-region` at Vite build time and invokes `shell.windowStartDrag`.
   - Device fonts enumerate via CoreText (`shell.listDeviceFonts`) and clipboard writes fall back to `NSPasteboard` (`shell.clipboardWrite`) when WebKit rejects async writes.
   - Designated-window capture uses macOS ScreenCaptureKit (`media::capture`) and streams raw BGRA frames over `GET fleet-desktop://app/__frame/<id>` to `<canvas>.captureStream()` and WebCodecs without `getDisplayMedia` or main-thread `MediaStreamTrackProcessor`.
-- **Separate app identity**: Ships as `Fleet Console Newer` (`com.dotobokuri.fleet-console-newer`) with its own Keychain service, updater feed, and data directories so it never collides with `/Applications/Fleet Console.app`.
+- **Separate app, shared Console**: People see `Fleet` (`com.dotobokuri.fleet-desktop`); GitHub Releases files are `Fleet-Desktop-<version>-<os>-<arch>`. It installs beside Fleet Console with its own settings, secrets and updater feed, and shares `~/.fleet` and the Console lock with it. One Desktop manages that Console at a time: while Fleet Console runs, Fleet asks the person to quit it before starting (`src-tauri/src/shell/handover.rs`).
 
 ## Commands
 
@@ -30,13 +30,14 @@ Run from `runtime/fleet-desktop-newer` (ensure `export PATH="$HOME/.cargo/bin:$P
 
 ## Data Locations
 
-Defaults are isolated from the shipped Electron app (see [ARCHITECTURE.md](./ARCHITECTURE.md#identity-and-data)):
+See [ARCHITECTURE.md](./ARCHITECTURE.md#identity-and-data). Development and test bundles use `~/.fleet-desktop-dev` and `Fleet Desktop Dev` instead of the folders below.
 
-- Data root: `~/.fleet-newer` (override: absolute `FLEET_DATA_DIR`)
+- Data root, shared with the Electron app: `~/.fleet` (override: absolute `FLEET_DATA_DIR`)
 - Console data: `<data_dir>/console` (override: absolute `FLEET_CONSOLE_DATA_DIR`, or `FLEET_CONSOLE_DIR` when packaged)
-- Desktop user data: `~/Library/Application Support/Fleet Console Newer` (override: absolute `FLEET_DESKTOP_DATA_DIR`)
+- Console lock, shared with the Electron app and a terminal `fleet`: `<temporary folder>/fleet-console-<uid>-stable/console.lock`; inside the console folder when that folder is overridden
+- Desktop user data: `~/Library/Application Support/Fleet Desktop`, `%APPDATA%\Fleet Desktop` (override: absolute `FLEET_DESKTOP_DATA_DIR`)
 
-Overrides pointing inside `~/.fleet` or `~/Library/Application Support/Fleet Console` are automatically ignored. `pnpm dev` isolates data under `.stage/dev-isolated/` and sets `FLEET_E2E_DESKTOP_BACKGROUND=1` by default.
+Overrides pointing inside `~/.fleet` or `~/Library/Application Support/Fleet Console` are ignored, and refused in development. `pnpm dev` isolates data under `.stage/dev-isolated/` and sets `FLEET_E2E_DESKTOP_BACKGROUND=1` by default.
 
 ## Test Control Socket
 

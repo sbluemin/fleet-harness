@@ -111,7 +111,7 @@ pub fn describe_boot_failure(
         (
             "The managed Node runtime does not match what this Console build requires.".into(),
             format!(
-                "Install the latest Fleet Console Desktop release, which ships a matching runtime.{where_str}"
+                "Install the latest Fleet release, which ships a matching runtime.{where_str}"
             ),
         )
     } else if matches!(
@@ -142,7 +142,7 @@ pub fn describe_boot_failure(
     };
     AlertSpec {
         style: AlertStyle::Critical,
-        title: "Fleet Console Desktop could not start".into(),
+        title: "Fleet could not start".into(),
         message,
         detail,
         buttons: vec!["OK".into()],
@@ -212,9 +212,9 @@ pub fn describe_console_conflict(
         )
     } else {
         let lead = if kind == "running" {
-            "Stop or quit the running Fleet Console before opening Fleet Console Desktop again."
+            "Stop or quit the running Fleet Console before opening Fleet again."
         } else {
-            "Quit any running Fleet Console (in a terminal: fleet console stop), then open Fleet Console Desktop again."
+            "Quit any running Fleet Console (in a terminal: fleet console stop), then open Fleet again."
         };
         format!("{lead}\n\nThe lock file was left untouched.{where_str}")
     };
@@ -265,7 +265,7 @@ fn conflict_headline(kind: &str) -> (&'static str, &'static str) {
 
 fn conflict_guidance(kind: &str, diag: &SidecarLockDiagnostic) -> String {
     if kind == "running" {
-        return "It was not started by this copy of Fleet Console Desktop, so Desktop will not take it over or stop it. Quit that Console (in a terminal: fleet console stop), then open Fleet Console Desktop again.".into();
+        return "It was not started by this copy of Fleet, so Desktop will not take it over or stop it. Quit that Console (in a terminal: fleet console stop), then open Fleet again.".into();
     }
     let lock_disp = diag.lock_file.display();
     let pid = diag.pid;
@@ -273,7 +273,7 @@ fn conflict_guidance(kind: &str, diag: &SidecarLockDiagnostic) -> String {
         return [
             format!("Fleet Console pid {pid} did not exit after SIGKILL; {lock_disp} was left in place."),
             format!("A process that survives SIGKILL is usually waiting on the operating system (for example a disk or network drive that stopped responding) and ends when that wait does. Check it with: ps -o pid,stat,command -p {pid}   (Windows: Get-Process -Id {pid})"),
-            format!("Once pid {pid} is gone, open Fleet Console Desktop again; the next Console reclaims the lock itself. If it never exits, restart the computer. Do not delete {lock_disp} while pid {pid} is running."),
+            format!("Once pid {pid} is gone, open Fleet again; the next Console reclaims the lock itself. If it never exits, restart the computer. Do not delete {lock_disp} while pid {pid} is running."),
         ]
         .join("\n");
     }
@@ -287,7 +287,7 @@ fn conflict_guidance(kind: &str, diag: &SidecarLockDiagnostic) -> String {
     let esc_s = EXTERNAL_ESCALATION_MS / 1_000;
     let headline = match state {
         "untrusted" => format!("Fleet Console lock {lock_disp} names running pid {pid}, but the lock cannot be trusted, so that process was not signalled."),
-        "starting" => format!("Fleet Console pid {pid} holds {lock_disp} and is still starting, so it was not signalled. Open Fleet Console Desktop again once it has finished starting."),
+        "starting" => format!("Fleet Console pid {pid} holds {lock_disp} and is still starting, so it was not signalled. Open Fleet again once it has finished starting."),
         "stopping" => format!("Fleet Console lock pid {pid} no longer answers at the lock's address but still held {lock_disp} {esc_s}s later (a Console still shutting down, or another process), so it was not signalled."),
         _ => format!("Fleet Console lock pid {pid} is alive but did not prove it owns {lock_disp}, so it was not signalled."),
     };
@@ -298,7 +298,7 @@ fn conflict_guidance(kind: &str, diag: &SidecarLockDiagnostic) -> String {
     };
     [
         headline,
-        format!("{stuck_lead}, stop it (kill -TERM {pid}; Windows: Stop-Process -Id {pid}), then open Fleet Console Desktop again. A suspended process (state T in ps) ignores TERM until resumed: kill -CONT {pid} lets it finish shutting down, or kill -KILL {pid} ends it."),
+        format!("{stuck_lead}, stop it (kill -TERM {pid}; Windows: Stop-Process -Id {pid}), then open Fleet again. A suspended process (state T in ps) ignores TERM until resumed: kill -CONT {pid} lets it finish shutting down, or kill -KILL {pid} ends it."),
         format!("If it is not a Fleet Console, follow the check below and then delete {lock_disp}."),
         lifecycle::describe_lock_slot_quiescence_check(&diag.lock_file),
     ]
@@ -389,7 +389,7 @@ pub fn describe_lock_recover_dialog(
             let title = if ko {
                 "Fleet Console을 시작할 수 없습니다"
             } else {
-                "Fleet Console Desktop could not start"
+                "Fleet could not start"
             };
             let message = if ko {
                 if ownerless {
@@ -665,6 +665,47 @@ pub async fn show_alert(spec: AlertSpec, parent: Option<WebviewWindow>) -> usize
     {
         let _ = parent;
         spec.cancel_id
+    }
+}
+
+/// A dialog without a parent that closes by itself once `done` holds. `None` when it did, else the clicked button.
+pub async fn show_alert_until(spec: AlertSpec, done: impl Fn() -> bool + Send + 'static) -> Option<usize> {
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = oneshot::channel::<Option<usize>>();
+        dispatch2::DispatchQueue::main().exec_async(move || unsafe {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::{NSAlertFirstButtonReturn, NSApplication, NSModalPanelRunLoopMode, NSModalResponseAbort};
+            use objc2_foundation::{NSRunLoop, NSTimer};
+
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            if done() {
+                let _ = tx.send(None);
+                return;
+            }
+            let alert = build_ns_alert(mtm, &spec);
+            // The main dispatch queue is busy with this block, so only a timer of the modal loop can end it.
+            let check = block2::RcBlock::new(move |_: std::ptr::NonNull<NSTimer>| {
+                if done() {
+                    NSApplication::sharedApplication(MainThreadMarker::new_unchecked()).abortModal();
+                }
+            });
+            let timer = NSTimer::timerWithTimeInterval_repeats_block(0.3, true, &check);
+            NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode);
+            let response = alert.runModal();
+            timer.invalidate();
+            alert.window().orderOut(None);
+            let _ = tx.send((response != NSModalResponseAbort).then(|| (response - NSAlertFirstButtonReturn).max(0) as usize));
+        });
+        rx.await.unwrap_or(Some(usize::MAX))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        super::dialogs_windows::show_alert_until(spec, done).await
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        (!done()).then_some(spec.cancel_id)
     }
 }
 

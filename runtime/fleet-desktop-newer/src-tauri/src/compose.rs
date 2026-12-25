@@ -10,7 +10,7 @@ pub fn run() {
     let env = match DesktopEnv::resolve() {
         Ok(env) => Arc::new(env),
         Err(error) => {
-            eprintln!("Fleet Console Desktop could not start: {error}");
+            eprintln!("Fleet could not start: {error}");
             std::process::exit(2);
         }
     };
@@ -29,7 +29,25 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(move |app| {
-            wire(app.handle(), env.clone(), log.clone()).map_err(|error| error as Box<dyn std::error::Error>)
+            if !shell::handover::needed(&env) {
+                return wire(app.handle(), env.clone(), log.clone()).map_err(|error| error as Box<dyn std::error::Error>);
+            }
+            // Dialogs need the running event loop, and nothing may touch the shared folders before the answer.
+            let (app, env, log) = (app.handle().clone(), env.clone(), log.clone());
+            tauri::async_runtime::spawn(async move {
+                if !shell::handover::take_over(&env, &log).await {
+                    app.exit(0);
+                    return;
+                }
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if let Err(error) = wire(&handle, env, log.clone()) {
+                        log.error(format!("startup failed after the handover: {error}"));
+                        handle.exit(1);
+                    }
+                });
+            });
+            Ok(())
         })
         .build(tauri::generate_context!())
         .expect("tauri build")

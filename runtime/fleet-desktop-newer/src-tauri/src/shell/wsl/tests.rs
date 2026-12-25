@@ -88,7 +88,7 @@ fn host_decodes_utf16le_parses_distros_and_validates_paths_and_commands() {
 
     // Quote-free command gate
     assert!(is_quote_free_command(
-        "cat > /home/u/.fleet-newer/desktop/runtime/node/bin/node && chmod 755 /home/u/.fleet-newer/desktop/runtime/node/bin/node"
+        "cat > /home/u/.fleet-desktop/desktop/runtime/node/bin/node && chmod 755 /home/u/.fleet-desktop/desktop/runtime/node/bin/node"
     ));
     assert!(!is_quote_free_command("echo 'quoted'"));
     assert!(!is_quote_free_command("echo \"quoted\""));
@@ -122,8 +122,8 @@ fn host_decodes_utf16le_parses_distros_and_validates_paths_and_commands() {
 
     // Windows UNC path conversion
     assert_eq!(
-        wsl_windows_path("Ubuntu-QA", "/home/alice/.fleet-newer/console/console.lock").unwrap(),
-        PathBuf::from(r"\\wsl.localhost\Ubuntu-QA\home\alice\.fleet-newer\console\console.lock")
+        wsl_windows_path("Ubuntu-QA", "/home/alice/.fleet-desktop/console/console.lock").unwrap(),
+        PathBuf::from(r"\\wsl.localhost\Ubuntu-QA\home\alice\.fleet-desktop\console\console.lock")
     );
     assert!(wsl_windows_path("Ubuntu-QA", "relative/path").is_err());
     assert!(wsl_windows_path("Ubuntu-QA", "/home/alice/../etc/passwd").is_err());
@@ -131,19 +131,18 @@ fn host_decodes_utf16le_parses_distros_and_validates_paths_and_commands() {
 }
 
 #[test]
-fn fleet_directory_isolation_blocks_shipped_dot_fleet_and_isolates_lock_slot() {
-    assert_eq!(default_fleet_directory(true, "abcdef12-3456"), ".fleet-newer");
+fn only_packaged_apps_get_the_shared_fleet_directory() {
+    assert_eq!(default_fleet_directory(true, "abcdef12-3456"), ".fleet");
     assert_eq!(
         default_fleet_directory(false, "abcdef12-3456"),
-        ".fleet-newer-dev/abcdef12"
+        ".fleet-desktop-dev/abcdef12"
     );
 
-    assert!(validate_fleet_directory(".fleet-newer").is_ok());
-    assert!(validate_fleet_directory(".fleet-newer-dev/12345678").is_ok());
-    assert!(validate_fleet_directory(".fleet").is_err());
-    assert!(validate_fleet_directory(".fleet/sub").is_err());
-    assert!(validate_fleet_directory("/abs").is_err());
-    assert!(validate_fleet_directory("../escape").is_err());
+    assert!(validate_fleet_directory(".fleet", false).is_ok());
+    assert!(validate_fleet_directory(".fleet-desktop-dev/12345678", true).is_ok());
+    for refused in [".fleet", ".fleet/sub", "/abs", "../escape"] {
+        assert!(validate_fleet_directory(refused, true).is_err(), "{refused}");
+    }
 }
 
 struct FakeHost {
@@ -266,7 +265,7 @@ fn make_manager(
         cache_directory: tmp.join("cache"),
         fleet_directory: fleet_dir.into(),
         desktop_version: "0.93.3".into(),
-        development: true,
+        development: fleet_dir != ".fleet",
         package_name: CONSOLE_PACKAGE_NAME.into(),
         node_manifest: Arc::new(move || Ok(manifest.clone())),
         console_tarball: Arc::new(|| Box::pin(async { Err("unset".into()) })),
@@ -275,10 +274,11 @@ fn make_manager(
         node_downloader: None,
         confirm_maintenance: None,
         system_ca: true,
-        extra_environment: HashMap::from([(
-            "FLEET_DATA_DIR".into(),
-            "/home/alice/.fleet".into(),
-        )]),
+        extra_environment: if fleet_dir == ".fleet" {
+            HashMap::new()
+        } else {
+            HashMap::from([("FLEET_DATA_DIR".into(), "/home/alice/.fleet".into())])
+        },
         log: Logger::new(&tmp.join("logs")),
         on_change: Some(Arc::new(move || {
             changes.fetch_add(1, Ordering::SeqCst);
@@ -358,7 +358,7 @@ async fn stopped_distro_is_never_woken_and_running_console_stops_only_via_stop_r
     fs::create_dir_all(&tmp).unwrap();
     let owner_id = "11223344-5566-7788-99aa-bbccddeeff00";
     let fleet_dir = default_fleet_directory(false, owner_id);
-    assert_eq!(fleet_dir, ".fleet-newer-dev/11223344");
+    assert_eq!(fleet_dir, ".fleet-desktop-dev/11223344");
 
     let host = FakeHost::new(
         tmp.join("wsl-fs"),
@@ -386,23 +386,29 @@ async fn stopped_distro_is_never_woken_and_running_console_stops_only_via_stop_r
     assert!(insp_stopped.own_fleet);
     assert_eq!(
         insp_stopped.runtime_directory,
-        "/home/alice/.fleet-newer-dev/11223344/desktop/runtime"
+        "/home/alice/.fleet-desktop-dev/11223344/desktop/runtime"
     );
     let rec_stopped = mgr.add("Ubuntu-QA-Stopped").unwrap();
 
     let _ = mgr.inspect("Ubuntu-QA-Run").await.unwrap();
     let rec_run = mgr.add("Ubuntu-QA-Run").unwrap();
 
-    // Verify launch_script pins FLEET_DATA_DIR/FLEET_CONSOLE_DATA_DIR/FLEET_CONSOLE_DIR to .fleet-newer-dev
+    // Verify launch_script pins FLEET_DATA_DIR/FLEET_CONSOLE_DATA_DIR/FLEET_CONSOLE_DIR to .fleet-desktop-dev
     // even when extra_environment tried to point at ~/.fleet.
     let script = mgr.launch_script(&rec_run);
-    assert!(script.contains(r#"FLEET_DATA_DIR="/home/alice/.fleet-newer-dev/11223344""#));
-    assert!(script.contains(r#"FLEET_CONSOLE_DATA_DIR="/home/alice/.fleet-newer-dev/11223344/console""#));
-    assert!(script.contains(r#"FLEET_CONSOLE_DIR="/home/alice/.fleet-newer-dev/11223344/console""#));
+    assert!(script.contains(r#"FLEET_DATA_DIR="/home/alice/.fleet-desktop-dev/11223344""#));
+    assert!(script.contains(r#"FLEET_CONSOLE_DATA_DIR="/home/alice/.fleet-desktop-dev/11223344/console""#));
+    assert!(script.contains(r#"FLEET_CONSOLE_DIR="/home/alice/.fleet-desktop-dev/11223344/console""#));
     assert!(!script.contains(r#"/home/alice/.fleet""#));
 
-    // 2. Write a trusted lock for Ubuntu-QA-Run inside its isolated .fleet-newer-dev slot.
-    let linux_lock = "/home/alice/.fleet-newer-dev/11223344/console/console.lock";
+    // The packaged app uses the slot the Electron Desktop and a terminal `fleet` use, so it names no data folder.
+    let shared = make_manager(&tmp, host.clone(), ".fleet", owner_id, changes.clone());
+    assert_eq!(shared.layout(&rec_run).lock, format!("/tmp/fleet-console-{}-stable/console.lock", rec_run.uid));
+    let shared_script = shared.launch_script(&rec_run);
+    assert!(!shared_script.contains("FLEET_CONSOLE_DATA_DIR=") && !shared_script.contains("FLEET_CONSOLE_DIR=") && !shared_script.contains("FLEET_DATA_DIR="));
+
+    // 2. Write a trusted lock for Ubuntu-QA-Run inside its isolated .fleet-desktop-dev slot.
+    let linux_lock = "/home/alice/.fleet-desktop-dev/11223344/console/console.lock";
     let win_lock = host.map_path("Ubuntu-QA-Run", linux_lock);
     fs::create_dir_all(win_lock.parent().unwrap()).unwrap();
     let token = "secret-wsl-token";
@@ -571,6 +577,8 @@ async fn windows_wsl_live_cloned_distro() {
         resources: resources_dir,
         helpers: tmp.join("helpers"),
         start_inactive: false,
+        console_lock: tmp.join("console-data/console.lock"),
+        console_pinned: true,
         ignored_overrides: Vec::new(),
     });
     let cache_dir = tmp.join("wsl-cache");
@@ -637,7 +645,7 @@ async fn windows_wsl_live_cloned_distro() {
     assert_eq!(views_added.len(), 1);
     assert_eq!(views_added[0].lifecycle, Some(ConsoleManagedLifecycle::Stopped));
 
-    // 4. Start (installs Linux Node + Console into ~/.fleet-newer-dev/<owner8> and starts Console)
+    // 4. Start (installs Linux Node + Console into ~/.fleet-desktop-dev/<owner8> and starts Console)
     let origin = mgr.start(&rec.id).await.expect("start() (install+launch) failed");
     println!("[WSL start] origin={origin}");
     assert!(origin.starts_with("http://127.0.0.1:"));
@@ -659,7 +667,7 @@ async fn windows_wsl_live_cloned_distro() {
     println!("[WSL details] {details}");
     assert!(!details.to_string().contains("127.0.0.1"));
 
-    // Verify ~/.fleet was NOT created/touched by us, and lock is under ~/.fleet-newer-dev
+    // Verify ~/.fleet was NOT created/touched by us, and lock is under ~/.fleet-desktop-dev
     let check_fs = host
         .sh(
             &distro,
@@ -869,6 +877,8 @@ async fn windows_wsl_live_update_maintenance_takeover() {
         resources: resources_dir,
         helpers: tmp.join("helpers"),
         start_inactive: false,
+        console_lock: tmp.join("console-data/console.lock"),
+        console_pinned: true,
         ignored_overrides: Vec::new(),
     });
     let manifest_env = env.clone();

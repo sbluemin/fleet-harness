@@ -2,21 +2,34 @@ use std::{env, path::{Path, PathBuf}};
 
 use super::Result;
 
-pub const PRODUCT_NAME: &str = "Fleet Console Newer";
-pub const BUNDLE_ID: &str = "com.dotobokuri.fleet-console-newer";
-/// This app never shares the shipped Desktop's data root unless FLEET_DATA_DIR says so.
-pub const DEFAULT_DATA_DIRECTORY: &str = ".fleet-newer";
+/// What a person sees: Fleet.app, Fleet.exe, shortcuts, menus.
+pub const PRODUCT_NAME: &str = "Fleet";
+pub const BUNDLE_ID: &str = "com.dotobokuri.fleet-desktop";
+/// The Electron Desktop (Fleet Console). It shares ~/.fleet and its Console with this app, and this app's updates may
+/// one day arrive under its id.
+pub const ELECTRON_BUNDLE_ID: &str = "com.dotobokuri.fleet-console";
+/// This app's own settings (window, connections, cookies), and the name its secrets are kept under.
+pub const APP_DATA_DIRECTORY: &str = "Fleet Desktop";
+/// Console data and the managed runtime, shared with the Electron Desktop.
+pub const DEFAULT_DATA_DIRECTORY: &str = ".fleet";
+/// Development and test bundles never reach the shared folders.
+const DEVELOPMENT_DATA_DIRECTORY: &str = ".fleet-desktop-dev";
+const DEVELOPMENT_APP_DATA_DIRECTORY: &str = "Fleet Desktop Dev";
 
 /// Every path this app reads or writes. Nothing else may derive a location from HOME.
 #[derive(Debug, Clone)]
 pub struct DesktopEnv {
     pub packaged: bool,
     pub home: PathBuf,
-    /// FLEET_DATA_DIR or ~/.fleet-newer
+    /// FLEET_DATA_DIR or ~/.fleet (~/.fleet-desktop-dev in development)
     pub data_dir: PathBuf,
     /// FLEET_CONSOLE_DATA_DIR (FLEET_CONSOLE_DIR when packaged) or <data_dir>/console
     pub console_dir: PathBuf,
-    /// FLEET_DESKTOP_DATA_DIR or Fleet Console Newer in ~/Library/Application Support (macOS) or %APPDATA% (Windows)
+    /// The Console's lock. Without a console folder override it is the slot every Fleet Desktop and terminal `fleet` share.
+    pub console_lock: PathBuf,
+    /// The Console must be told where its data and lock are, because they are not the shared slot.
+    pub console_pinned: bool,
+    /// FLEET_DESKTOP_DATA_DIR or Fleet Desktop in ~/Library/Application Support (macOS) or %APPDATA% (Windows)
     pub user_data: PathBuf,
     /// <data_dir>/desktop/runtime
     pub runtime_root: PathBuf,
@@ -48,6 +61,24 @@ fn application_data(home: &Path) -> PathBuf {
     home.join("Library/Application Support")
 }
 
+/// `resolveCanonicalStableConsolePaths` in `@fleet-console/protocol/desktop`: `<os.tmpdir()>/fleet-console-<uid>-stable`.
+fn shared_console_lock() -> PathBuf {
+    let named = |names: &[&str]| names.iter().find_map(|name| env::var(name).ok().filter(|value| !value.is_empty()));
+    #[cfg(windows)]
+    let (temporary, uid) = {
+        let mut folder = named(&["TEMP", "TMP"]).unwrap_or_else(|| format!("{}\\temp", named(&["SystemRoot", "windir"]).unwrap_or_default()));
+        if folder.len() > 1 && folder.ends_with('\\') && !folder.ends_with(":\\") { folder.pop(); }
+        (folder, 0)
+    };
+    #[cfg(not(windows))]
+    let (temporary, uid) = {
+        let mut folder = named(&["TMPDIR", "TMP", "TEMP"]).unwrap_or_else(|| "/tmp".into());
+        if folder.len() > 1 && folder.ends_with('/') { folder.pop(); }
+        (folder, unsafe { libc::getuid() })
+    };
+    Path::new(&temporary).join(format!("fleet-console-{uid}-stable")).join("console.lock")
+}
+
 /// The packaged layout around this executable: (resources, helpers). None for a binary run from the build folder.
 fn bundle(executable: &Path) -> Option<(PathBuf, PathBuf)> {
     let folder = executable.parent()?;
@@ -60,7 +91,7 @@ fn bundle(executable: &Path) -> Option<(PathBuf, PathBuf)> {
     }
 }
 
-/// True for the shipped Desktop's data (~/.fleet, its user data) and anything inside.
+/// True for the shared data (~/.fleet), the Electron Desktop's own folder, and anything inside.
 fn belongs_to_shipped_desktop(home: &Path, path: &Path) -> bool {
     let real = |path: &Path| {
         // The folder may not exist yet: resolve the nearest ancestor that does, so a symlink cannot hide the target.
@@ -81,25 +112,31 @@ impl DesktopEnv {
         let home = PathBuf::from(env::var_os(HOME).ok_or_else(|| format!("{HOME} is not set"))?);
         let bundle = bundle(&env::current_exe()?);
         let packaged = bundle.as_ref().is_some_and(|(resources, _)| !resources.join("development").exists());
-        // A session or terminal started by the shipped Desktop can hand down variables that point at its live data. That
-        // Console keeps its lock elsewhere, so both apps would write the same files without noticing each other.
+        // A session or terminal started by the Electron Desktop can hand down variables that name the shared folders. A
+        // Console told such a folder keeps its lock inside it instead of the shared slot, so two Consoles would write the
+        // same data without noticing each other.
         let mut ignored = Vec::new();
         let mut absolute = |name: &'static str| -> Result<Option<PathBuf>> {
             let value = absolute(name)?;
             if value.as_deref().is_some_and(|path| belongs_to_shipped_desktop(&home, path)) { ignored.push(name); return Ok(None) }
             Ok(value)
         };
-        let data_dir = absolute("FLEET_DATA_DIR")?.unwrap_or_else(|| home.join(DEFAULT_DATA_DIRECTORY));
-        let console_dir = match absolute("FLEET_CONSOLE_DATA_DIR")? {
-            Some(path) => path,
-            None => (if packaged { absolute("FLEET_CONSOLE_DIR")? } else { None }).unwrap_or_else(|| data_dir.join("console")),
+        let data_dir = absolute("FLEET_DATA_DIR")?
+            .unwrap_or_else(|| home.join(if packaged { DEFAULT_DATA_DIRECTORY } else { DEVELOPMENT_DATA_DIRECTORY }));
+        let console_override = match absolute("FLEET_CONSOLE_DATA_DIR")? {
+            Some(path) => Some(path),
+            None if packaged => absolute("FLEET_CONSOLE_DIR")?,
+            None => None,
         };
         let user_data = absolute("FLEET_DESKTOP_DATA_DIR")?
-            .unwrap_or_else(|| application_data(&home).join(PRODUCT_NAME));
-        // A test run that asked for isolation must not fall back to the person's own ~/.fleet-newer.
+            .unwrap_or_else(|| application_data(&home).join(if packaged { APP_DATA_DIRECTORY } else { DEVELOPMENT_APP_DATA_DIRECTORY }));
+        // A test run that asked for isolation must not fall back to other folders in the person's home.
         if !packaged && !ignored.is_empty() {
-            return Err(format!("{} points at the shipped Desktop's data; use a folder outside ~/.fleet", ignored.join(", ")).into());
+            return Err(format!("{} points at the person's Fleet data; use a folder outside ~/.fleet", ignored.join(", ")).into());
         }
+        let console_pinned = !packaged || console_override.is_some();
+        let console_dir = console_override.unwrap_or_else(|| data_dir.join("console"));
+        let console_lock = if console_pinned { console_dir.join("console.lock") } else { shared_console_lock() };
         let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist");
         Ok(Self {
             packaged,
@@ -110,6 +147,8 @@ impl DesktopEnv {
             home,
             data_dir,
             console_dir,
+            console_lock,
+            console_pinned,
             user_data,
             ignored_overrides: ignored,
         })
@@ -118,7 +157,7 @@ impl DesktopEnv {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::belongs_to_shipped_desktop;
+    use super::{belongs_to_shipped_desktop, shared_console_lock, Path};
 
     #[test]
     fn refuses_the_shipped_desktops_data_even_through_a_symlink() {
@@ -128,9 +167,17 @@ mod tests {
         for path in [".fleet", ".fleet/console", ".fleet/not-yet/there", "link/console", "Library/Application Support/Fleet Console"] {
             assert!(belongs_to_shipped_desktop(&home, &home.join(path)), "{path}");
         }
-        for path in [".fleet-newer", ".fleet-newer/console", "work/.fleet/isolated", "Library/Application Support/Fleet Console Newer"] {
+        for path in [".fleet-desktop-dev", ".fleet-desktop-dev/console", "work/.fleet/isolated", "Library/Application Support/Fleet Desktop"] {
             assert!(!belongs_to_shipped_desktop(&home, &home.join(path)), "{path}");
         }
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_shared_lock_is_the_one_node_resolves() {
+        // os.tmpdir() drops one trailing slash; the Electron Desktop and `fleet` build the same path from it.
+        let folder = std::env::temp_dir();
+        let expected = Path::new(folder.to_str().unwrap().trim_end_matches('/')).join(format!("fleet-console-{}-stable/console.lock", unsafe { libc::getuid() }));
+        assert_eq!(shared_console_lock(), expected);
     }
 }

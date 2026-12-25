@@ -10,6 +10,7 @@ pub mod environment_windows;
 pub mod lifecycle;
 #[cfg(target_os = "windows")]
 pub mod lifecycle_windows;
+pub mod handover;
 pub mod lock_recover;
 pub mod managed;
 pub mod managed_ops;
@@ -146,7 +147,7 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         &[],
         None,
     );
-    let lock_file = ctx.env.console_dir.join("console.lock");
+    let lock_file = ctx.env.console_lock.clone();
     let supervisor = Arc::new(SidecarSupervisor::new(
         lock_file,
         owner_id.clone(),
@@ -750,7 +751,7 @@ async fn start_home_with_lock_recover(
             if choice != 0 {
                 return Err(SidecarError::Other("console_lock_recover_declined".into()));
             }
-            let lock_file = base.ctx.env.console_dir.join("console.lock");
+            let lock_file = base.ctx.env.console_lock.clone();
             match lock_recover::recover_console_lock_slot(&lock_file, &base.ctx.env.console_dir).await {
                 LockRecoverResult::Refused { code, reason } => {
                     let refused_dialog = dialogs::describe_lock_recover_refused_dialog(

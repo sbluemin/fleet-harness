@@ -1,5 +1,5 @@
 //! Lazy cookie encryption for `desktop-relay-cookies.json`:
-//! - macOS: AES-256-GCM backed by macOS Keychain (`Fleet Console Newer`).
+//! - macOS: AES-256-GCM backed by macOS Keychain (`Fleet Desktop`).
 //! - Windows: DPAPI (`CryptProtectData` / `CryptUnprotectData`, Current User scope,
 //!   `CRYPTPROTECT_UI_FORBIDDEN`, bound with application entropy).
 //! - Unpackaged E2E mock: in-memory AES-256-GCM when `FLEET_E2E_DESKTOP_MOCK_KEYCHAIN=1`
@@ -8,7 +8,7 @@
 //! Security & UX invariants:
 //! - Never touches macOS Keychain or Windows DPAPI unless reading an encrypted cookie file
 //!   or writing non-empty cookies.
-//! - Uses `crate::core::env::PRODUCT_NAME` ("Fleet Console Newer") so it never collides with
+//! - Uses `crate::core::env::APP_DATA_DIRECTORY` ("Fleet Desktop") so it never collides with
 //!   the shipped Electron app's secrets.
 //! - Never logs keys, ciphertexts, or cookie values.
 
@@ -22,7 +22,7 @@ use base64::Engine;
 use rand::RngCore;
 
 #[cfg(any(target_os = "macos", windows))]
-use crate::core::env::PRODUCT_NAME;
+use crate::core::env::APP_DATA_DIRECTORY;
 
 use super::registry::CookieCipher;
 
@@ -140,7 +140,7 @@ impl KeychainCookieCipher {
         }
 
         let existing =
-            security_framework::passwords::get_generic_password(PRODUCT_NAME, KEYCHAIN_ACCOUNT);
+            security_framework::passwords::get_generic_password(APP_DATA_DIRECTORY, KEYCHAIN_ACCOUNT);
         let key: [u8; KEY_LEN] = match existing {
             Ok(bytes) if bytes.len() == KEY_LEN => {
                 let mut arr = [0u8; KEY_LEN];
@@ -151,7 +151,7 @@ impl KeychainCookieCipher {
                 let mut arr = [0u8; KEY_LEN];
                 rand::rng().fill_bytes(&mut arr);
                 security_framework::passwords::set_generic_password(
-                    PRODUCT_NAME,
+                    APP_DATA_DIRECTORY,
                     KEYCHAIN_ACCOUNT,
                     &arr,
                 )
@@ -191,10 +191,10 @@ struct DpapiCookieCipher {
 #[cfg(windows)]
 impl DpapiCookieCipher {
     fn new() -> Self {
-        let mut entropy = Vec::with_capacity(PRODUCT_NAME.len() + DPAPI_ENTROPY_SUFFIX.len());
-        entropy.extend_from_slice(PRODUCT_NAME.as_bytes());
+        let mut entropy = Vec::with_capacity(APP_DATA_DIRECTORY.len() + DPAPI_ENTROPY_SUFFIX.len());
+        entropy.extend_from_slice(APP_DATA_DIRECTORY.as_bytes());
         entropy.extend_from_slice(DPAPI_ENTROPY_SUFFIX.as_bytes());
-        let description: Vec<u16> = PRODUCT_NAME
+        let description: Vec<u16> = APP_DATA_DIRECTORY
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();

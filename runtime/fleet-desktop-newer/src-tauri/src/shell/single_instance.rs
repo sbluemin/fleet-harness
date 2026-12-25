@@ -107,7 +107,7 @@ fn socket_path_for(user_data: &Path) -> PathBuf {
     hasher.update(canonical.to_string_lossy().as_bytes());
     let digest = hex::encode(hasher.finalize());
     // Keep path short (well below macOS's 104-byte sockaddr_un.sun_path limit).
-    PathBuf::from(format!("/tmp/fleet-newer-si-{}.sock", &digest[..24]))
+    PathBuf::from(format!("/tmp/fleet-desktop-si-{}.sock", &digest[..24]))
 }
 
 /// Acquires the single-instance lock for `env.user_data`.

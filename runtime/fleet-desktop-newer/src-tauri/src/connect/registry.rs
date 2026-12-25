@@ -1831,7 +1831,7 @@ mod tests {
     #[test]
     fn creates_missing_data_dir_with_0700_and_survives_concurrent_flushes() {
         let root = std::env::temp_dir().join(format!("fleet-reg-persist-{}", uuid::Uuid::new_v4()));
-        let user_data = root.join("nested").join("Fleet Console Newer");
+        let user_data = root.join("nested").join("Fleet Desktop");
         let state_path = user_data.join("desktop-connections.json");
         let cookies_path = user_data.join("desktop-relay-cookies.json");
         let log_dir = root.join("logs");

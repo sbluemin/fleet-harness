@@ -388,7 +388,7 @@ pub fn apply_app_user_model_id(packaged: bool) {
     let id = if packaged {
         crate::core::env::BUNDLE_ID
     } else {
-        "com.dotobokuri.fleet-console-newer.dev"
+        "com.dotobokuri.fleet-desktop.dev"
     };
     let wide = to_wide(id);
     unsafe {

@@ -47,9 +47,9 @@ impl TrayController {
         )?;
         let base_click = base.clone();
         let tooltip = if base.ctx.env.packaged {
-            "Fleet Console"
+            "Fleet"
         } else {
-            "Fleet Console Dev"
+            "Fleet Dev"
         };
         let mut builder = TrayIconBuilder::with_id("fleet-tray")
             .tooltip(tooltip)

@@ -1,13 +1,10 @@
 //! Managed WSL Console lifecycle, runtime installation/updates, and proof observation.
 //!
-//! Port of `runtime/fleet-desktop/src/wsl-console-manager.ts` adapted for Fleet Console Newer:
-//! - Inside WSL distributions, this app uses `~/.fleet-newer` (packaged) or
-//!   `~/.fleet-newer-dev/<ownerId[..8]>` (development/test bundles), and NEVER writes to or deletes
-//!   anything under `~/.fleet`.
-//! - Both packaged and development runs isolate the WSL Console data and lock under
-//!   `<fleet>/console/console.lock` via `FLEET_DATA_DIR`, `FLEET_CONSOLE_DATA_DIR`, and
-//!   `FLEET_CONSOLE_DIR`, so the lock never collides with the shipped Desktop app's
-//!   `/tmp/fleet-console-<uid>-stable/console.lock`.
+//! Port of `runtime/fleet-desktop/src/wsl-console-manager.ts` :
+//! - The packaged app shares `~/.fleet` and the lock `/tmp/fleet-console-<uid>-stable/console.lock` inside a
+//!   distribution with the Electron Desktop and a terminal `fleet`.
+//! - Development and test bundles keep runtime, data and lock under `~/.fleet-desktop-dev/<ownerId[..8]>` and never
+//!   touch `~/.fleet`.
 //! - Never signals Linux processes, never invokes `sudo`, never terminates/shuts down WSL
 //!   distributions, and never runs a user-installed `fleet`.
 #![allow(dead_code)]
@@ -103,11 +100,11 @@ pub fn is_wsl_connection_key(key: &str) -> bool {
 }
 
 /// Returns the default WSL Fleet directory inside the Linux user's home:
-/// - packaged: `.fleet-newer`
-/// - development / test bundle: `.fleet-newer-dev/<owner_id[..8]>`
+/// - packaged: `.fleet`, shared with the Electron Desktop and a terminal `fleet`
+/// - development / test bundle: `.fleet-desktop-dev/<owner_id[..8]>`
 pub fn default_fleet_directory(packaged: bool, owner_id: &str) -> String {
     if packaged {
-        ".fleet-newer".to_string()
+        ".fleet".to_string()
     } else {
         let prefix: String = owner_id
             .chars()
@@ -119,12 +116,12 @@ pub fn default_fleet_directory(packaged: bool, owner_id: &str) -> String {
         } else {
             prefix
         };
-        format!(".fleet-newer-dev/{suffix}")
+        format!(".fleet-desktop-dev/{suffix}")
     }
 }
 
-/// Validates a relative WSL Fleet directory and strictly refuses `.fleet` or anything inside `.fleet/`.
-pub fn validate_fleet_directory(dir: &str) -> Result<(), String> {
+/// Validates a relative WSL Fleet directory. Development and test bundles never get the shared `.fleet`.
+pub fn validate_fleet_directory(dir: &str, development: bool) -> Result<(), String> {
     if dir.is_empty() || dir.starts_with('/') || dir.ends_with('/') || dir.contains('\\') {
         return Err("wsl_fleet_directory_invalid".into());
     }
@@ -138,7 +135,7 @@ pub fn validate_fleet_directory(dir: &str) -> Result<(), String> {
     if segments.iter().any(|s| s.is_empty() || *s == "." || *s == "..") {
         return Err("wsl_fleet_directory_invalid".into());
     }
-    if segments[0] == ".fleet" {
+    if development && segments[0] == ".fleet" {
         return Err("wsl_shipped_fleet_directory_refused".into());
     }
     Ok(())
@@ -411,7 +408,7 @@ pub struct WslConsoleManagerOptions {
     pub owner_id: String,
     pub registry_file: PathBuf,
     pub cache_directory: PathBuf,
-    /// Relative Fleet directory inside the Linux user's home (`.fleet-newer` or `.fleet-newer-dev/<owner8>`).
+    /// Relative Fleet directory inside the Linux user's home (`.fleet` or `.fleet-desktop-dev/<owner8>`).
     /// Must NOT be `.fleet` or inside `.fleet/`.
     pub fleet_directory: String,
     pub desktop_version: String,
@@ -466,7 +463,8 @@ struct Layout {
     node: String,
     pkg: String,
     cli: String,
-    data: String,
+    /// Told to the Console only when it is not the standard folder.
+    data: Option<String>,
     lock: String,
 }
 
@@ -618,7 +616,7 @@ impl Drop for ExclusiveGuard {
 
 impl WslConsoleManager {
     pub fn new(options: WslConsoleManagerOptions) -> Result<Arc<Self>, String> {
-        validate_fleet_directory(&options.fleet_directory)?;
+        validate_fleet_directory(&options.fleet_directory, options.development)?;
         let records = load_registry_records(&options.registry_file);
         let on_change = options.on_change.clone();
         Ok(Arc::new(Self {
@@ -978,7 +976,7 @@ for tool in {tools}; do command -v "$tool" >/dev/null 2>&1 || echo "missing_$(ec
 shell=$(getent passwd "$(id -un)" | cut -d: -f7); [ -x "$shell" ] || shell=/bin/sh
 own=$(timeout 20 setsid -w "$shell" -lic 'printf "\n__FLEET_OWN__%s\n" "$(command -v fleet 2>/dev/null)"' 2>/dev/null </dev/null | sed -n 's/^__FLEET_OWN__//p' | grep '^/' | grep -v '^/mnt/' | tail -1)
 [ -n "$own" ] && echo own_fleet=1
-:
+echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\n' ' ')
 "#,
             tools = BUILD_TOOLS.join(" ")
         );
@@ -1047,19 +1045,39 @@ own=$(timeout 20 setsid -w "$shell" -lic 'printf "\n__FLEET_OWN__%s\n" "$(comman
             .inspections
             .insert(distro.to_string(), record);
 
-        // Inspect this app's isolated lock slot (~/.fleet-newer/console/console.lock or
-        // ~/.fleet-newer-dev/<owner8>/console/console.lock) — never ~/.fleet or shipped /tmp slots.
+        // Consoles already in the standard slots of this distribution, by who manages them. Development looks only at its own.
         let layout = self.layout(&base_record);
-        let seen = self.observe_lock(&base_record, &layout.lock).await;
-        let existing = if seen.management == ConsoleManagementRelation::Unknown {
-            WslExistingConsole::Unknown
-        } else if seen.lock.is_none() {
-            WslExistingConsole::None
-        } else if seen.identity_proven || seen.lifecycle != Some(ConsoleManagedLifecycle::Stopped) {
-            WslExistingConsole::from_management(seen.management)
+        let slots: Vec<String> = if self.options.development {
+            vec![layout.lock.clone()]
         } else {
-            WslExistingConsole::Stale
+            read.get("slots").map(String::as_str).unwrap_or_default().split(' ')
+                .filter(|slot| slot.strip_prefix("/tmp/fleet-console-").and_then(|rest| rest.strip_suffix("-stable")).is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit())))
+                .map(|slot| format!("{slot}/console.lock"))
+                .collect()
         };
+        let mut found = Vec::new();
+        for lock in &slots {
+            let seen = self.observe_lock(&base_record, lock).await;
+            found.push(if seen.management == ConsoleManagementRelation::Unknown {
+                WslExistingConsole::Unknown
+            } else if seen.lock.is_none() {
+                WslExistingConsole::None
+            } else if seen.identity_proven || seen.lifecycle != Some(ConsoleManagedLifecycle::Stopped) {
+                WslExistingConsole::from_management(seen.management)
+            } else {
+                WslExistingConsole::Stale
+            });
+        }
+        let existing = [
+            WslExistingConsole::from_management(ConsoleManagementRelation::OtherDesktop),
+            WslExistingConsole::from_management(ConsoleManagementRelation::ThisDesktop),
+            WslExistingConsole::from_management(ConsoleManagementRelation::Cli),
+            WslExistingConsole::Unknown,
+            WslExistingConsole::Stale,
+        ]
+        .into_iter()
+        .find(|kind| found.contains(kind))
+        .unwrap_or(WslExistingConsole::None);
 
         Ok(WslInspection {
             distro: distro.to_string(),
@@ -1940,10 +1958,13 @@ own=$(timeout 20 setsid -w "$shell" -lic 'printf "\n__FLEET_OWN__%s\n" "$(comman
             "{runtime}/console/latest/node_modules/{}",
             self.options.package_name
         );
-        // Fleet Console Newer always keeps data and lock inside `<fleet>/console` so neither
-        // ~/.fleet nor the shipped Desktop's `/tmp/fleet-console-<uid>-stable/console.lock` is touched.
-        let data = format!("{fleet}/console");
-        let lock = format!("{data}/console.lock");
+        // The standard slot is the one the Electron Desktop and a terminal `fleet` use too, so one lock guards the data
+        // whoever starts it. Development keeps data and lock inside its own folder.
+        let data = self.options.development.then(|| format!("{fleet}/console"));
+        let lock = match &data {
+            Some(data) => format!("{data}/console.lock"),
+            None => format!("/tmp/fleet-console-{}-stable/console.lock", record.uid),
+        };
         Layout {
             fleet,
             runtime: runtime.clone(),
@@ -2974,10 +2995,11 @@ echo installed
         if self.options.development {
             env_pairs.push((DESKTOP_DEVELOPMENT_ENV.into(), "1".into()));
         }
-        // Always pin data + lock inside `~/.fleet-newer` (or `~/.fleet-newer-dev/<owner8>`).
-        env_pairs.push(("FLEET_DATA_DIR".into(), layout.fleet.clone()));
-        env_pairs.push(("FLEET_CONSOLE_DATA_DIR".into(), layout.data.clone()));
-        env_pairs.push(("FLEET_CONSOLE_DIR".into(), layout.data.clone()));
+        if let Some(data) = &layout.data {
+            env_pairs.push(("FLEET_DATA_DIR".into(), layout.fleet.clone()));
+            env_pairs.push(("FLEET_CONSOLE_DATA_DIR".into(), data.clone()));
+            env_pairs.push(("FLEET_CONSOLE_DIR".into(), data.clone()));
+        }
         for (k, v) in self.trust_environment() {
             env_pairs.push((k.into(), v.into()));
         }

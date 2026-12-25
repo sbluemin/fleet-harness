@@ -326,7 +326,7 @@ impl WindowController {
             .ctx
             .host
             .window_blank("main", Role::Main, self.ctx.hub.clone(), shim)
-            .title("Fleet Console")
+            .title(crate::core::env::PRODUCT_NAME)
             .position(initial.bounds.x - HIDDEN_FRAME_DIP, initial.bounds.y)
             .inner_size(initial.bounds.width, initial.bounds.height)
             .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)

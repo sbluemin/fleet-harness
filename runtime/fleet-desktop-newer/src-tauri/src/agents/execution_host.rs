@@ -2,7 +2,7 @@
 //!
 //! Fleet Console decides whether a managing Desktop execution host is connected (and therefore
 //! whether `fleet-record` / Computer Use window recording is available) by observing this channel
-//! (`server.ts:readExecutionHost`). Because Fleet Console Newer omits Fleet Browser, this module
+//! (`server.ts:readExecutionHost`). Because this app omits Fleet Browser, this module
 //! keeps the channel open with `hello` identity only:
 //! - Omits `x-fleet-browser-capabilities` so Console never enables browser tab recording
 //!   (`supportsRecord === false`) and allows only Computer Use window recording.

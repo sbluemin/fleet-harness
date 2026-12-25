@@ -483,7 +483,42 @@ impl FleetChromeHost {
         if installed {
             let _ = host.ensure_server_started();
         }
+        if host.cfg.channel == "prod" {
+            host.clone().keep_shared_socket();
+        }
         host
+    }
+
+    /// The Electron Desktop opens this same socket at launch, before it finds the Console taken and leaves again. Once it
+    /// is gone, Chrome must be pointed back at this app.
+    fn keep_shared_socket(self: Arc<Self>) {
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                let (disposed, started) = { let s = self.inner.lock(); (s.disposed, s.server_started) };
+                if disposed {
+                    return;
+                }
+                let ours = fs::read(&self.ipc_config_path).ok()
+                    .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+                    .is_some_and(|config| config["token"] == self.token.as_str());
+                if !started || ours || crate::shell::handover::electron_desktop_runs() {
+                    continue;
+                }
+                self.log.info("fleet-chrome took its socket back from the Electron Desktop");
+                // Windows never gave the pipe up; only its address file was replaced.
+                #[cfg(target_os = "windows")]
+                let _ = self.write_ipc_config();
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let old = { let mut s = self.inner.lock(); s.server_started = false; s.server_cancel.take() };
+                    if let Some(old) = old {
+                        old.cancel();
+                    }
+                    let _ = self.ensure_server_started();
+                }
+            }
+        });
     }
 
     pub fn status(&self) -> FleetChromeStatus {

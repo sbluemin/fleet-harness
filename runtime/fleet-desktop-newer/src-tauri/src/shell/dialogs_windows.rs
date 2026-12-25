@@ -9,19 +9,19 @@ use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
 
 use tauri::WebviewWindow;
 use windows::{
-    core::PCWSTR,
+    core::{HRESULT, PCWSTR},
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, LPARAM, S_OK, WPARAM},
         UI::{
             Controls::{
-                TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON,
+                TaskDialogIndirect, TASKDIALOG_NOTIFICATIONS, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON,
                 TASKDIALOG_COMMON_BUTTON_FLAGS, TDCBF_CANCEL_BUTTON, TDCBF_CLOSE_BUTTON,
                 TDCBF_NO_BUTTON, TDCBF_OK_BUTTON, TDCBF_RETRY_BUTTON, TDCBF_YES_BUTTON,
-                TDF_ALLOW_DIALOG_CANCELLATION, TDF_SIZE_TO_CONTENT, TDF_USE_COMMAND_LINKS,
+                TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_SIZE_TO_CONTENT, TDM_CLICK_BUTTON, TDN_TIMER, TDF_USE_COMMAND_LINKS,
                 TD_ERROR_ICON, TD_INFORMATION_ICON, TD_WARNING_ICON,
             },
             WindowsAndMessaging::{
-                MessageBoxW, IDCANCEL, IDCLOSE, IDNO, IDOK, IDRETRY, IDYES, MB_DEFBUTTON1,
+                MessageBoxW, SendMessageW, IDCANCEL, IDCLOSE, IDNO, IDOK, IDRETRY, IDYES, MB_DEFBUTTON1,
                 MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
                 MB_OKCANCEL, MB_YESNO,
             },
@@ -65,12 +65,42 @@ pub async fn show_alert(spec: AlertSpec, parent: Option<WebviewWindow>) -> usize
         .map(|h| h.0 as usize)
         .unwrap_or(0);
     let cancel_id = spec.cancel_id;
-    tokio::task::spawn_blocking(move || show_task_dialog_blocking(&spec, parent_hwnd))
+    tokio::task::spawn_blocking(move || show_task_dialog_blocking(&spec, parent_hwnd, None))
         .await
         .unwrap_or(cancel_id)
 }
 
-fn show_task_dialog_blocking(spec: &AlertSpec, parent_hwnd: usize) -> usize {
+/// Closes by itself once `done` holds: `None` then, else the clicked button.
+pub async fn show_alert_until(spec: AlertSpec, done: impl Fn() -> bool + Send + 'static) -> Option<usize> {
+    let cancel_id = spec.cancel_id;
+    tokio::task::spawn_blocking(move || {
+        if done() {
+            return None;
+        }
+        let watch = Watch { done: &done, ended: std::cell::Cell::new(false) };
+        let clicked = show_task_dialog_blocking(&spec, 0, Some(&watch));
+        (!watch.ended.get()).then_some(clicked)
+    })
+    .await
+    .unwrap_or(Some(cancel_id))
+}
+
+struct Watch<'a> {
+    done: &'a dyn Fn() -> bool,
+    ended: std::cell::Cell<bool>,
+}
+
+/// Runs on the dialog's thread about every 200 ms.
+unsafe extern "system" fn on_dialog_event(hwnd: HWND, event: TASKDIALOG_NOTIFICATIONS, _: WPARAM, _: LPARAM, data: isize) -> HRESULT {
+    let watch = &*(data as *const Watch);
+    if event == TDN_TIMER && !watch.ended.get() && (watch.done)() {
+        watch.ended.set(true);
+        SendMessageW(hwnd, TDM_CLICK_BUTTON.0 as u32, Some(WPARAM(IDCANCEL.0 as usize)), Some(LPARAM(0)));
+    }
+    S_OK
+}
+
+fn show_task_dialog_blocking(spec: &AlertSpec, parent_hwnd: usize, watch: Option<&Watch>) -> usize {
     let hwnd = HWND(parent_hwnd as *mut core::ffi::c_void);
     let title_w = to_wide(&spec.title);
     let message_w = to_wide(&spec.message);
@@ -135,6 +165,12 @@ fn show_task_dialog_blocking(spec: &AlertSpec, parent_hwnd: usize) -> usize {
         cfg.pButtons = custom_buttons.as_ptr();
     }
     cfg.nDefaultButton = button_ids[default_idx];
+
+    if let Some(watch) = watch {
+        cfg.dwFlags = flags | TDF_CALLBACK_TIMER;
+        cfg.pfCallback = Some(on_dialog_event);
+        cfg.lpCallbackData = watch as *const Watch as isize;
+    }
 
     let mut pressed: i32 = 0;
     let res = unsafe { TaskDialogIndirect(&cfg, Some(&mut pressed), None, None) };

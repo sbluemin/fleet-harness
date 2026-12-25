@@ -117,11 +117,11 @@ fn digest_for(user_data: &Path) -> String {
 }
 
 fn mutex_name_for(digest: &str) -> String {
-    format!(r"Local\FleetConsoleNewer-SI-{digest}")
+    format!(r"Local\FleetDesktop-SI-{digest}")
 }
 
 fn pipe_name_for(digest: &str) -> String {
-    format!(r"\\.\pipe\fleet-newer-si-{digest}")
+    format!(r"\\.\pipe\fleet-desktop-si-{digest}")
 }
 
 pub fn acquire(env: &DesktopEnv, log: &Logger) -> bool {

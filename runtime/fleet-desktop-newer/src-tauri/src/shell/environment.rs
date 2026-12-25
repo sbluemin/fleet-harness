@@ -449,15 +449,17 @@ pub fn build_service_env(
         service_env.insert(DESKTOP_DEVELOPMENT_ENV.into(), "1".into());
     }
 
-    // Always bind the child Console to DesktopEnv's isolated data_dir and console_dir so
-    // Fleet Console Newer (~/.fleet-newer) never touches the shipped app's ~/.fleet/console.
+    // In the shared slot the Console finds its data and lock itself. Naming the data folder would move its lock out of the
+    // slot the Electron Desktop and a terminal `fleet` look at.
     service_env.insert(
         "FLEET_DATA_DIR".into(),
         desktop_env.data_dir.display().to_string(),
     );
-    let console_dir_str = desktop_env.console_dir.display().to_string();
-    service_env.insert("FLEET_CONSOLE_DIR".into(), console_dir_str.clone());
-    service_env.insert("FLEET_CONSOLE_DATA_DIR".into(), console_dir_str);
+    if desktop_env.console_pinned {
+        let console_dir_str = desktop_env.console_dir.display().to_string();
+        service_env.insert("FLEET_CONSOLE_DIR".into(), console_dir_str.clone());
+        service_env.insert("FLEET_CONSOLE_DATA_DIR".into(), console_dir_str);
+    }
 
     service_env.insert("FLEET_CONSOLE_DESKTOP_VERSION".into(), app_version.into());
     service_env.insert(UPDATE_MANAGER_ENV.into(), "home-v1".into());
