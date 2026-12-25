@@ -120,7 +120,6 @@ use windows_impl::{evaluate, snapshot, terminate};
 #[cfg(windows)]
 mod windows_impl {
     use serde_json::{json, Value};
-    use tauri::Manager;
     use tokio::sync::mpsc::UnboundedSender;
     use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2};
     use windows::core::HSTRING;
@@ -154,6 +153,6 @@ mod windows_impl {
         })
     }
 
-    /// What closing the session asks of a window. The shell answers WM_QUERYENDSESSION and the tray's Quit the same way.
-    pub fn terminate(ctx: &Ctx) -> bool { ctx.app.get_webview_window("main").is_some() && { ctx.app.exit(0); true } }
+    /// The tray's Quit.
+    pub fn terminate(_ctx: &Ctx) -> bool { crate::shell::request_quit() }
 }

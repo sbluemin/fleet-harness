@@ -681,6 +681,11 @@ impl WindowController {
         if maximized || fullscreen || minimized {
             return;
         }
+        // Maximizing reports the move before tao updates its own flag: ask the window itself.
+        #[cfg(target_os = "windows")]
+        if super::window_windows::is_zoomed_or_iconic(window) {
+            return;
+        }
         if let Some(rect) = read_window_bounds_dip(window) {
             *self.normal_bounds.lock() = Some(rect);
         }

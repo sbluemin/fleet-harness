@@ -193,6 +193,144 @@ const ENTRY_RENDERER_JS: &str = r#"(() => {
 })();"#;
 
 #[cfg(target_os = "macos")]
+mod macos_drag {
+    use std::sync::Arc;
+
+    use objc2::{
+        define_class, msg_send,
+        rc::Retained,
+        runtime::{NSObject, NSObjectProtocol},
+        DefinedClass, MainThreadMarker, MainThreadOnly,
+    };
+    use objc2_app_kit::{NSApplication, NSEventType};
+    use objc2_foundation::NSString;
+    use objc2_web_kit::{WKScriptMessage, WKScriptMessageHandler, WKUserContentController};
+
+    use super::WindowController;
+
+    pub const HANDLER_NAME: &str = "fleetEntryDrag";
+
+    /// Isolated client-world drag/double-click listener for the macOS entry and farewell veil.
+    /// Mirrors Electron's `.drag-strip` (`-webkit-app-region: drag`) and `no-drag` controls without
+    /// exposing the Fleet app bridge or weakening the entry document's `script-src 'none'` CSP.
+    pub const SCRIPT: &str = r#"(() => {
+  if (window.__fleetEntryDragInstalled) return;
+  window.__fleetEntryDragInstalled = true;
+  const NO_DRAG = 'button, a[href], input, select, textarea, label, [role="button"], .retry-button, .startup-choice';
+  const isDragHit = (event) => {
+    const el = event.target instanceof Element ? event.target : (event.target && event.target.parentElement);
+    if (!el || el.closest(NO_DRAG)) return false;
+    const strip = document.querySelector('.drag-strip');
+    if (!strip) return false;
+    const style = getComputedStyle(strip);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    if (el.closest('.drag-strip')) return true;
+    const rect = strip.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0
+      && event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom;
+  };
+  document.addEventListener('mousedown', (event) => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!isDragHit(event)) return;
+    const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.fleetEntryDrag;
+    if (!handler) return;
+    if (event.detail >= 2) {
+      event.preventDefault();
+      handler.postMessage('toggleMaximize');
+      return;
+    }
+    if (event.detail === 1) {
+      event.preventDefault();
+      handler.postMessage('drag');
+    }
+  });
+})();"#;
+
+    pub struct Ivars {
+        window_ctrl: Arc<WindowController>,
+        expected_url: String,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "FleetNewerVeilDragHandler"]
+        #[ivars = Ivars]
+        pub struct VeilDragHandler;
+
+        unsafe impl NSObjectProtocol for VeilDragHandler {}
+
+        unsafe impl WKScriptMessageHandler for VeilDragHandler {
+            #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+            unsafe fn receive(
+                &self,
+                _controller: &WKUserContentController,
+                message: &WKScriptMessage,
+            ) {
+                let ivars = self.ivars();
+                let frame = message.frameInfo();
+                let origin = frame.securityOrigin();
+                let proto = origin.protocol().to_string();
+                let frame_url = frame
+                    .request()
+                    .URL()
+                    .and_then(|u| u.absoluteString())
+                    .map(|s| s.to_string())
+                    .unwrap_or_default();
+                let trusted = frame.isMainFrame()
+                    && (proto == "file" || proto.is_empty())
+                    && origin.host().to_string().is_empty()
+                    && origin.port() == 0
+                    && !ivars.expected_url.is_empty()
+                    && frame_url == ivars.expected_url;
+                if !trusted {
+                    return;
+                }
+                let Ok(body) = message.body().downcast::<NSString>() else {
+                    return;
+                };
+                match body.to_string().as_str() {
+                    "drag" => {
+                        let Some(mtm) = MainThreadMarker::new() else { return };
+                        let app = NSApplication::sharedApplication(mtm);
+                        if let Some(event) = app.currentEvent() {
+                            let kind = event.r#type();
+                            if kind == NSEventType::LeftMouseDown
+                                || kind == NSEventType::LeftMouseDragged
+                            {
+                                ivars.window_ctrl.start_window_drag("main");
+                            }
+                        }
+                    }
+                    "toggleMaximize" => {
+                        ivars.window_ctrl.toggle_maximize();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    );
+
+    impl VeilDragHandler {
+        pub unsafe fn new(
+            mtm: MainThreadMarker,
+            window_ctrl: Arc<WindowController>,
+            expected_url: String,
+        ) -> Retained<Self> {
+            msg_send![
+                super(Self::alloc(mtm).set_ivars(Ivars {
+                    window_ctrl,
+                    expected_url,
+                })),
+                init
+            ]
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 struct NativeVeilPtr(usize);
 
 pub struct VeilController {
@@ -474,10 +612,16 @@ impl VeilController {
             let raw = ptr.0;
             let window = self.window_ctrl.main_window();
             dispatch2::DispatchQueue::main().exec_async(move || unsafe {
-                use objc2::rc::Retained;
-                use objc2_web_kit::WKWebView;
+                use objc2::{rc::Retained, MainThreadMarker};
+                use objc2_web_kit::{WKContentWorld, WKWebView};
                 let view: Retained<WKWebView> = Retained::from_raw(raw as *mut WKWebView)
                     .expect("valid retained veil WKWebView");
+                if let Some(mtm) = MainThreadMarker::new() {
+                    let world = WKContentWorld::defaultClientWorld(mtm);
+                    view.configuration()
+                        .userContentController()
+                        .removeAllScriptMessageHandlersFromContentWorld(&world);
+                }
                 view.removeFromSuperview();
                 drop(view);
                 // The veil held the keyboard. Without this the window keeps it and shortcuts wait for a first click.
@@ -497,17 +641,25 @@ impl VeilController {
         self.dismiss_veil();
         #[cfg(target_os = "macos")]
         {
-            let html_path = self.entry_html_path.clone();
+            let html_path = std::fs::canonicalize(&self.entry_html_path)
+                .unwrap_or_else(|_| self.entry_html_path.clone());
             let dir_path = html_path
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| PathBuf::from("/"));
+            let window_ctrl = self.window_ctrl.clone();
             let (tx, rx) = oneshot::channel::<Option<usize>>();
             let sent = window.with_webview(move |view| unsafe {
-                use objc2::{msg_send, rc::Retained, MainThreadMarker, MainThreadOnly};
+                use objc2::{
+                    msg_send, rc::Retained, runtime::ProtocolObject, MainThreadMarker,
+                    MainThreadOnly,
+                };
                 use objc2_app_kit::{NSAutoresizingMaskOptions, NSWindow};
                 use objc2_foundation::{ns_string, NSNumber, NSString, NSURL};
-                use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
+                use objc2_web_kit::{
+                    WKContentWorld, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+                    WKWebViewConfiguration,
+                };
 
                 let Some(mtm) = MainThreadMarker::new() else {
                     let _ = tx.send(None);
@@ -518,7 +670,34 @@ impl VeilController {
                     let _ = tx.send(None);
                     return;
                 };
+                let file_url = NSURL::fileURLWithPath(&NSString::from_str(&html_path.to_string_lossy()));
+                let dir_url = NSURL::fileURLWithPath_isDirectory(
+                    &NSString::from_str(&dir_path.to_string_lossy()),
+                    true,
+                );
+                let expected_url = file_url
+                    .absoluteString()
+                    .map(|s| s.to_string())
+                    .unwrap_or_default();
+
                 let config = WKWebViewConfiguration::new(mtm);
+                let world = WKContentWorld::defaultClientWorld(mtm);
+                let handler = macos_drag::VeilDragHandler::new(mtm, window_ctrl, expected_url);
+                let ucc = config.userContentController();
+                ucc.addScriptMessageHandler_contentWorld_name(
+                    ProtocolObject::from_ref(&*handler),
+                    &world,
+                    &NSString::from_str(macos_drag::HANDLER_NAME),
+                );
+                let drag_script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                    WKUserScript::alloc(mtm),
+                    &NSString::from_str(macos_drag::SCRIPT),
+                    WKUserScriptInjectionTime::AtDocumentEnd,
+                    true,
+                    &world,
+                );
+                ucc.addUserScript(&drag_script);
+
                 let frame = content_view.bounds();
                 let veil = WKWebView::initWithFrame_configuration(
                     WKWebView::alloc(mtm),
@@ -532,11 +711,6 @@ impl VeilController {
                 if transparent {
                     let _: () = msg_send![&*veil, setValue: &*NSNumber::new_bool(false), forKey: ns_string!("drawsBackground")];
                 }
-                let file_url = NSURL::fileURLWithPath(&NSString::from_str(&html_path.to_string_lossy()));
-                let dir_url = NSURL::fileURLWithPath_isDirectory(
-                    &NSString::from_str(&dir_path.to_string_lossy()),
-                    true,
-                );
                 let _ = veil.loadFileURL_allowingReadAccessToURL(&file_url, &dir_url);
                 content_view.addSubview(&veil);
                 // Make the veil first responder so keyboard input is blocked from the main screen underneath (A11).

@@ -458,6 +458,10 @@ pub fn query_work_areas() -> (Vec<Rect>, Rect) {
     (collect.areas, primary)
 }
 
+pub fn is_zoomed_or_iconic(window: &WebviewWindow) -> bool {
+    window.hwnd().is_ok_and(|hwnd| unsafe { IsZoomed(hwnd.0) != 0 || IsIconic(hwnd.0) != 0 })
+}
+
 pub fn show_window_inactive(window: &WebviewWindow) {
     if is_on_ui_thread() {
         if let Ok(hwnd) = window.hwnd() {
@@ -586,13 +590,25 @@ fn schedule_refresh_on_ui() {
             }
             in_refresh.set(true);
             let _reset = ResetCell(in_refresh);
-            loop {
+            // Painting sends window messages that ask for another refresh. Never let that keep the UI thread:
+            // after a few rounds the rest waits until the message loop has run.
+            for _ in 0..4 {
                 REFRESH_PENDING.store(false, Ordering::SeqCst);
                 refresh_caption_overlay_on_ui();
                 if !REFRESH_PENDING.swap(false, Ordering::SeqCst) {
-                    break;
+                    return;
                 }
             }
+            static LOGGED: Once = Once::new();
+            LOGGED.call_once(|| {
+                if let Some(base) = QUIT_BASE.get() {
+                    base.ctx.log.error("windows caption overlay refresh did not settle; deferring");
+                }
+            });
+            tauri::async_runtime::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                schedule_refresh_on_ui();
+            });
         });
         return;
     }
