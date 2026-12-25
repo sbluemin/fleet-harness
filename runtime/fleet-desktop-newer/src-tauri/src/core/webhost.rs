@@ -288,10 +288,15 @@ impl WebHost {
             configuration.userContentController().addScriptMessageHandlerWithReply_contentWorld_name(
                 ProtocolObject::from_ref(&*messages), &WKContentWorld::pageWorld(main), &NSString::from_str(HANDLER));
             // WKWebView caps requestAnimationFrame near 60 Hz; the shipped Desktop follows the display (measured: 59.9 → 119.3 fps).
+            let mut off = vec!["PreferPageRenderingUpdatesNear60FPSEnabled"];
+            // backgroundThrottling: false. A closed main window still encodes remote viewing and feeds the companion.
+            if role != Role::CompanionChat {
+                off.extend(["HiddenPageDOMTimerThrottlingEnabled", "HiddenPageDOMTimerThrottlingAutoIncreases", "PageVisibilityBasedProcessSuppressionEnabled"]);
+            }
             let features: Retained<NSArray<AnyObject>> = msg_send![objc2::class!(WKPreferences), _features];
             for feature in features.iter() {
                 let key: Retained<NSString> = msg_send![&*feature, key];
-                if key.to_string() == "PreferPageRenderingUpdatesNear60FPSEnabled" {
+                if off.contains(&key.to_string().as_str()) {
                     let _: () = msg_send![&*configuration.preferences(), _setEnabled: false, forFeature: &*feature];
                 }
             }
