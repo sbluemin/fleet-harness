@@ -107,6 +107,7 @@ pub async fn mount_veil_view(
     window: &WebviewWindow,
     entry_html: &Path,
     transparent: bool,
+    background_rgba: Option<(u8, u8, u8, u8)>,
     log: &Logger,
 ) -> bool {
     dismiss_veil(&window.app_handle().clone());
@@ -165,13 +166,20 @@ pub async fn mount_veil_view(
                         let _ = s3.SetAreBrowserAcceleratorKeysEnabled(false);
                     }
                 }
-                if transparent {
-                    if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
+                if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
+                    if transparent {
                         let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
                             A: 0,
                             R: 0,
                             G: 0,
                             B: 0,
+                        });
+                    } else if let Some((r, g, b, _)) = background_rgba {
+                        let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                            A: 255,
+                            R: r,
+                            G: g,
+                            B: b,
                         });
                     }
                 }
@@ -221,7 +229,9 @@ pub async fn mount_veil_view(
                 );
 
                 let _ = webview.Navigate(&HSTRING::from(url_clone));
-                let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                if std::env::var("FLEET_E2E_DESKTOP_BACKGROUND").as_deref() != Ok("1") {
+                    let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                }
 
                 VEIL.with(|slot| {
                     if let Some(old) = slot.borrow_mut().replace(ActiveVeil {
@@ -233,7 +243,7 @@ pub async fn mount_veil_view(
                     }
                 });
                 // Keep transparent Windows caption buttons above and hit-testable over the veil.
-                window_windows::resubclass_children_and_refresh();
+                window_windows::raise_caption_overlay();
                 finish(Ok(()));
                 Ok(())
             })),
@@ -270,7 +280,7 @@ pub async fn mount_veil_view(
             for delay_ms in [150u64, 500] {
                 tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                 let _ = app.run_on_main_thread(|| {
-                    window_windows::resubclass_children_and_refresh();
+                    window_windows::raise_caption_overlay();
                 });
             }
         });
@@ -320,15 +330,29 @@ pub fn set_veil_zoom(app: &AppHandle, factor: f64) {
 
 pub fn dismiss_veil(app: &AppHandle) {
     PENDING_ASYNC.clear();
-    let _ = app.run_on_main_thread(|| {
-        VEIL.with(|slot| {
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let had_veil = VEIL.with(|slot| {
             if let Some(active) = slot.borrow_mut().take() {
                 unsafe {
                     let _ = active.controller.SetIsVisible(false);
                     let _ = active.controller.Close();
                 }
+                true
+            } else {
+                false
             }
         });
+        window_windows::raise_caption_overlay();
+        if had_veil && std::env::var("FLEET_E2E_DESKTOP_BACKGROUND").as_deref() != Ok("1") {
+            if let Some(main_win) = app_clone.get_webview_window("main") {
+                let _ = main_win.with_webview(|view| unsafe {
+                    let _ = view
+                        .controller()
+                        .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                });
+            }
+        }
     });
 }
 
