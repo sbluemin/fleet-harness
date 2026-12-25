@@ -51,6 +51,8 @@ export const CATALOG_MODEL_SUCCESSORS: ReadonlyMap<string, string> = new Map([
   ["codex--gpt-6-astra", "codex--gpt-6.3-astra"],
   ["codex--gpt-6.2-astra", "codex--gpt-6.3-astra"],
   ["codex--gpt-6.1-sol", "codex--gpt-6.2-sol"],
+  // 같은 공급자의 접미사 없는 오케스트레이터(Carbon)로 잇는다.
+  ["antigravity--gemini-pro-orchestrator-argon", "antigravity--gemini-pro-orchestrator"],
 ]);
 
 /** 구형 모델의 후속 정준 id. 정준 id와 공급자 없는 맨 id를 모두 받는다. 구형이 아니면 `undefined`. */

@@ -207,7 +207,7 @@
       "name": "Antigravity",
       "runtime": "antigravity",
       "defaultModel": "gemini-4-neon",
-      "source": "Gemini Helium: agy 1.6.1 models, ACP model and thought_level (high by default), and usage on 2026-12-19. Its context window comes from Artificial Analysis. Served by the installed Antigravity CLI (`agy acp`, using its isolated home). Lineup from `agy models` on agy 1.5.21 (2026-12-01): its rung ids (`gemini-4-neon-high`, `claude-opus-5-5-medium`) are availableModels spellings, not selectable values. Each entry's modelId is the session/new `configOptions.model` value and its effort levels are that model's `thought_level` options, read from a live session/new and set_config_option on agy 1.5.21 (2026-12-01): Neon and Hydrogen low/medium/high/xhigh, Carbon and both Claude models low/medium/high, the three Orchestrators no thought_level at all. Each ladder's `default` is the `thought_level` currentValue agy reported for that model (Gemini 4 high, Claude medium); agy keeps the previous level across a model switch, so the launch always states it. The three Orchestrators (gemini-pro-orchestrator-neon, gemini-pro-orchestrator, gemini-pro-orchestrator-argon) are included without an effort ladder or intelligence score (the person's decision, 2026-12-01). A value outside a model's options is refused with -32602, so these ladders are exactly what the runtime accepts. The user reported a 500k context window for Gemini 4 on 2026-12-03; this value was not independently measured. The Claude and Orchestrator windows were not measured and are not declared. Intelligence scores are from Artificial Analysis, limited to the levels agy offers; the Orchestrators have no published score. Usage limits are read by the Console host every 15 minutes while it runs and on manual refresh, through the official `agy login --status` and `agy usage --json` CLI, and cached snapshots feed routing candidate evaluation and judgment input without extra CLI calls; only verified model buckets and declared `quotaScope` pools bind, while Orchestrators and ambiguous groups stay unknown.",
+      "source": "Gemini Helium: agy 1.6.1 models, ACP model and thought_level (high by default), and usage on 2026-12-19. Its context window comes from Artificial Analysis. Served by the installed Antigravity CLI (`agy acp`, using its isolated home). Lineup from `agy models` on agy 1.5.21 (2026-12-01): its rung ids (`gemini-4-neon-high`, `claude-opus-5-5-medium`) are availableModels spellings, not selectable values. Each entry's modelId is the session/new `configOptions.model` value and its effort levels are that model's `thought_level` options, read from a live session/new and set_config_option on agy 1.5.21 (2026-12-01): Neon and Hydrogen low/medium/high/xhigh, Carbon and both Claude models low/medium/high, the Orchestrators no thought_level at all. Each ladder's `default` is the `thought_level` currentValue agy reported for that model (Gemini 4 high, Claude medium); agy keeps the previous level across a model switch, so the launch always states it. The two Orchestrators (gemini-pro-orchestrator-neon, gemini-pro-orchestrator) are included without an effort ladder or intelligence score (the person's decision, 2026-12-01); `agy models` no longer listed the Argon Orchestrator on 2026-12-25. A value outside a model's options is refused with -32602, so these ladders are exactly what the runtime accepts. The user reported a 500k context window for Gemini 4 on 2026-12-03; this value was not independently measured. The Claude and Orchestrator windows were not measured and are not declared. Intelligence scores are from Artificial Analysis, limited to the levels agy offers; the Orchestrators have no published score. Usage limits are read by the Console host every 15 minutes while it runs and on manual refresh, through the official `agy login --status` and `agy usage --json` CLI, and cached snapshots feed routing candidate evaluation and judgment input without extra CLI calls; only verified model buckets and declared `quotaScope` pools bind, while Orchestrators and ambiguous groups stay unknown.",
       "models": [
         {
           "modelId": "gemini-4-neon",
@@ -369,14 +369,6 @@
           "modelId": "gemini-pro-orchestrator",
           "name": "Orchestrator-Carbon",
           "description": "Antigravity multi-agent orchestrator on Gemini 4 Carbon.",
-          "effort": {
-            "supported": false
-          }
-        },
-        {
-          "modelId": "gemini-pro-orchestrator-argon",
-          "name": "Orchestrator-Argon",
-          "description": "Antigravity multi-agent orchestrator on Gemini 4 Argon.",
           "effort": {
             "supported": false
           }
