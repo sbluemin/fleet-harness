@@ -36,6 +36,7 @@ import { registerAdmiralContextRail } from "../../../../features/admiral/client/
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { installAdmiralState, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
+import { useCardMoves } from "./companion-chat-card.js";
 import { CompanionChatEdges, type CompanionChatResize } from "./companion-chat-edges.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import { createAdmiralTalkStore, type AdmiralTalkStore } from "./companion-chat-target.js";
@@ -531,6 +532,8 @@ function CompanionChatApp({
   const [quickHeight, setQuickHeight] = useState(0);
   if (!quick && quickHeight !== 0) setQuickHeight(0);
   useQuickOverflow(shellRef, quick && quickHeight > 0, quickHeight, onQuickSize);
+  const placed = open && (!quick || quickHeight > 0);
+  const moves = useCardMoves(placed);
   const [resizing, setResizing] = useState(false);
   const handleResize = (resize: CompanionChatResize): void => {
     setResizing(resize.phase !== "end");
@@ -622,7 +625,8 @@ function CompanionChatApp({
           ref={bindShellRef}
           className="companion-chat-shell companion-chat-card console-area"
           style={{ left: ui.card.x, top: ui.card.y, width: ui.card.width, height: ui.card.height }}
-          data-placed={(open && (!quick || quickHeight > 0)) || undefined}
+          data-placed={placed || undefined}
+          data-moves={moves}
           data-gesture={resizing ? "resize" : undefined}
           role="region"
           aria-label={strings.chatRegionLabel}

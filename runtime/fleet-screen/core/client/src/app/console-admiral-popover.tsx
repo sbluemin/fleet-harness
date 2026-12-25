@@ -28,6 +28,7 @@ import { openAdmiralPlanningInConsole } from "../integration/admiral-planning.js
 import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
+import { useCardMoves } from "./companion-chat-card.js";
 import { CompanionChatEdges, type CompanionChatResize } from "./companion-chat-edges.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
@@ -237,6 +238,8 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   // 월드는 창 전체의 키를 듣고, 월드 밖 입력창의 초점을 거둔다. 대화창에서 친 키는 월드로 보내지 않는다.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => { if (theWorld) event.stopPropagation(); };
 
+  const placed = !quick || quickHeight > 0;
+  const moves = useCardMoves(placed);
   const t = getAdmiralT(language);
   return (
     <section
@@ -245,7 +248,8 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
       role="region"
       aria-label={t(quick ? "admiral.quick.aria" : "admiral.popover.aria")}
       data-form={talk.form}
-      data-placed={!quick || quickHeight > 0 || undefined}
+      data-placed={placed || undefined}
+      data-moves={moves}
       data-testid="console-admiral-popover"
       data-gesture={gesture ?? undefined}
       style={{

@@ -337,7 +337,7 @@ function CompanionAdmiralStageContent({
           </div>
         </ContextRailHost>
       </div>
-      {enabled && snap.installed ? <AdmiralActivityPanel language={language} /> : null}
+      {enabled && snap.installed && !quick ? <AdmiralActivityPanel language={language} /> : null}
     </AdmiralNavigationContext.Provider>
   );
 }

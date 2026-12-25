@@ -478,17 +478,17 @@
   border-radius: 14px;
 }
 
-.companion-chat-card:not([data-gesture]) {
+.companion-chat-card[data-moves]:not([data-gesture]) {
   transition: left 340ms var(--ease-spring), top 340ms var(--ease-spring), width 340ms var(--ease-spring), height 340ms var(--ease-spring), border-radius 240ms var(--ease-soft);
 }
 
 /* 높이를 재기 전의 모습은 보이지 않는다. */
-.companion-chat-card:not([data-placed]) { opacity: 0; transition: none; }
+.companion-chat-card:not([data-placed]) { opacity: 0; }
 
-:root[data-reduce-motion="on"] .companion-chat-card { transition: none; }
+:root[data-reduce-motion="on"] .companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .companion-chat-card { transition: none; }
+  .companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
 }
 
 .companion-chat-edge {
@@ -547,7 +547,6 @@
   .group-chat-log,
   .conversation-composer-top,
   .group-chat-working,
-  .admiral-activity-panel,
   .admiral-composer-mode-note
 ) {
   display: none;
@@ -565,13 +564,18 @@
 .companion-admiral-stage[data-form="quick"] .objectives-commodore-foot { padding: 0; }
 
 /* 제독 쪽에서 자라며 나온다. 콘솔에서든 바탕화면의 창에서든 같은 움직임이다. */
-.companion-admiral-stage[data-form="quick"] { animation: companion-quick-in 260ms var(--ease-spring); }
+.companion-chat-card[data-form="quick"][data-placed] { animation: companion-quick-in 260ms var(--ease-spring); }
 @keyframes companion-quick-in {
   from { opacity: 0; transform: translateY(8px) scale(.97); }
 }
-:root[data-reduce-motion="on"] .companion-admiral-stage[data-form="quick"] { animation: none; }
+/* 제독 곁의 말을 눌러 폈으면 그 말이 있던 자리에서 끊기지 않고 이어진다. */
+.companion-chat-card[data-form="quick"][data-placed]:has(.companion-quick-words) { animation-name: companion-quick-unfold; }
+@keyframes companion-quick-unfold {
+  from { transform: translateY(8px) scale(.97); }
+}
+:root[data-reduce-motion="on"] .companion-chat-card[data-form="quick"][data-placed] { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .companion-admiral-stage[data-form="quick"] { animation: none; }
+  .companion-chat-card[data-form="quick"][data-placed] { animation: none; }
 }
 
 /* 질문 줄도 입력창과 한 면이다. */
