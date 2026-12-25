@@ -28,7 +28,9 @@ use crate::core::{
     ports,
 };
 #[cfg(not(target_os = "windows"))]
-use crate::core::env::{BUNDLE_ID, PRODUCT_NAME};
+use crate::core::env::PRODUCT_NAME;
+#[cfg(any(not(target_os = "windows"), test))]
+use crate::core::env::BUNDLE_ID;
 
 #[cfg(target_os = "windows")]
 pub const FEED_FILENAME: &str = "latest-newer.yml";
@@ -876,9 +878,11 @@ mod tests {
     #[test]
     fn rejects_electron_feed_and_resolves_newer_feed() {
         assert!(FeedSource::parse_feed_spec("https://example.com/latest-mac.yml").is_none());
+        assert!(FeedSource::parse_feed_spec("https://example.com/latest.yml").is_none());
         let http = FeedSource::parse_feed_spec("https://example.com/releases").unwrap();
+        let expected = format!("https://example.com/releases/{FEED_FILENAME}");
         match &http {
-            FeedSource::Http { feed_url, .. } => assert_eq!(feed_url, "https://example.com/releases/latest-newer-mac.yml"),
+            FeedSource::Http { feed_url, .. } => assert_eq!(feed_url, &expected),
             _ => panic!("expected http"),
         }
     }
@@ -888,12 +892,17 @@ mod tests {
         let feed = FeedSource::parse_feed_spec("https://example.com/releases").unwrap();
         let payload = b"test-archive-bytes";
         let sha512_b64 = base64::engine::general_purpose::STANDARD.encode(Sha512::digest(payload));
+        let artifact = if cfg!(target_os = "windows") {
+            "Fleet-Console-Newer-0.94.0-win-x64.exe"
+        } else {
+            "Fleet-Console-Newer-0.94.0-mac-arm64.zip"
+        };
         let yaml = format!(
-            "version: 0.94.0\nfiles:\n  - url: Fleet-Console-Newer-0.94.0-mac-arm64.zip\n    sha512: {sha512_b64}\n    size: 18\n"
+            "version: 0.94.0\nfiles:\n  - url: {artifact}\n    sha512: {sha512_b64}\n    size: 18\n"
         );
         let rel = parse_feed_yaml(&yaml, &feed, "0.93.3", "aarch64").unwrap();
         assert_eq!(rel.version, "0.94.0");
-        assert_eq!(rel.artifact_url, "https://example.com/releases/Fleet-Console-Newer-0.94.0-mac-arm64.zip");
+        assert_eq!(rel.artifact_url, format!("https://example.com/releases/{artifact}"));
         assert!(verify_digest(payload, rel.sha512.as_deref(), rel.sha256.as_deref()));
         assert!(!verify_digest(b"tampered", rel.sha512.as_deref(), rel.sha256.as_deref()));
         assert!(parse_feed_yaml(&yaml, &feed, "0.94.0", "aarch64").is_none());
