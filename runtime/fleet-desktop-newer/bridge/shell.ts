@@ -498,6 +498,13 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: true,
     validate: validateEmptyObject,
   }),
+  windowStartDrag: defineShellAction<"shell.windowStartDrag", Record<string, never>, { readonly ok: true }>({
+    name: "shell.windowStartDrag",
+    budget: { capacity: 30, refillPerSecond: 10 },
+    detachedAllowed: true,
+    allowedRoles: ["main", "companion-chat"],
+    validate: validateEmptyObject,
+  }),
   titleBarSetBand: defineShellAction<"shell.titleBarSetBand", { readonly height: number }, { readonly ok: true }>({
     name: "shell.titleBarSetBand",
     budget: { capacity: 20, refillPerSecond: 5 },

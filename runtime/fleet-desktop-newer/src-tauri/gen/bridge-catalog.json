@@ -81,6 +81,16 @@
         "main"
       ]
     },
+    "shell.windowStartDrag": {
+      "budget": {
+        "capacity": 30,
+        "refillPerSecond": 10
+      },
+      "roles": [
+        "main",
+        "companion-chat"
+      ]
+    },
     "shell.titleBarSetBand": {
       "budget": {
         "capacity": 20,
