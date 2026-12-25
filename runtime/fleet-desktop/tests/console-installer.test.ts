@@ -1,8 +1,10 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createConsoleInstallerEnvironment, installConsole, reconcileConsoleInstallations, replaceLatest } from "../src/runtime/console-installer.js";
+import { createConsoleInstallerDependencies, createConsoleInstallerEnvironment, installConsole, prepareConsole, promotePreparedConsole, reconcileConsoleInstallations, replaceLatest, sweepConsolePreparations } from "../src/runtime/console-installer.js";
 import { resolveRuntimePaths } from "../src/runtime/runtime-paths.js";
 
 function release(version: string) {
@@ -144,6 +146,65 @@ describe("console installer", () => {
     await reconcileConsoleInstallations(paths, fs);
     expect(fs.rename).toHaveBeenCalledWith(`${paths.latest}.rollback`, paths.latest);
     expect(fs.rm).toHaveBeenCalledWith(path.join(paths.console, ".staging-crashed"));
+  });
+});
+
+describe("console prepared for the next start", () => {
+  it("leaves the running tree alone until the next start, then swaps it and never goes back", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "fleet-prepared-"));
+    try {
+      const paths = resolveRuntimePaths(home);
+      const writePackage = (root: string, version: string) => {
+        mkdirSync(path.join(root, "dist"), { recursive: true });
+        for (const file of ["cli.mjs", "desktop-protocol.mjs"]) writeFileSync(path.join(root, "dist", file), "");
+        writeFileSync(path.join(root, "package.json"), JSON.stringify({ version, engines: { node: ">=20.19.0" } }));
+      };
+      const latest = () => (JSON.parse(readFileSync(path.join(paths.latest, "package.json"), "utf8")) as { version: string }).version;
+      writePackage(paths.latest, "1.2.2");
+      const prepare = (version: string, run?: () => Promise<void>) => prepareConsole({
+        paths, nodeRoot: "/runtime/node", packageName: "@dotobokuri/fleet-console", release: release(version), nodeRuntimeVersion: "22.23.1", platform: process.platform,
+        dependencies: {
+          ...createConsoleInstallerDependencies(), downloadTarball: async () => "verified.tgz",
+          run: run ?? (async (_command, arguments_) => {
+            const modules = path.join(arguments_[arguments_.indexOf("--prefix") + 1]!, "node_modules");
+            writePackage(path.join(modules, "@dotobokuri", "fleet-console"), version);
+            mkdirSync(path.join(modules, "ws"));
+          }),
+        },
+      });
+
+      await expect(prepare("1.2.3", async () => { throw new Error("offline"); })).rejects.toThrow("offline");
+      await expect(promotePreparedConsole(paths, "22.23.1")).resolves.toBeNull();
+      expect(latest()).toBe("1.2.2");
+
+      // 준비는 동시에 도는 다른 설치의 폴더를 건드리지 않고, 다른 설치의 정리도 준비본을 남긴다.
+      const installing = path.join(paths.console, ".staging-other");
+      mkdirSync(installing);
+      await prepare("1.2.3");
+      expect(existsSync(installing)).toBe(true);
+      await reconcileConsoleInstallations(paths, createConsoleInstallerDependencies().fileSystem);
+      expect(latest()).toBe("1.2.2");
+      await expect(promotePreparedConsole(paths, "22.23.1")).resolves.toBe("1.2.3");
+      expect(latest()).toBe("1.2.3");
+
+      // 준비한 뒤 다른 길로 더 새 버전이 설치됐다면 되돌리지 않는다.
+      await prepare("1.2.4");
+      writePackage(paths.latest, "1.2.5");
+      await expect(promotePreparedConsole(paths, "22.23.1")).resolves.toBeNull();
+      expect(latest()).toBe("1.2.5");
+
+      // 망가진 준비본은 버리고 지금 설치본으로 시작한다.
+      await prepare("1.2.6");
+      rmSync(path.join(paths.prepared, "dist", "cli.mjs"));
+      await expect(promotePreparedConsole(paths, "22.23.1")).rejects.toThrow();
+      expect(latest()).toBe("1.2.5");
+      expect(existsSync(paths.prepared)).toBe(false);
+
+      await sweepConsolePreparations(paths);
+      expect(readdirSync(paths.console)).toEqual(["latest"]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 
