@@ -93,6 +93,8 @@ const DRAWN_MS = 34;
 const WORDS_HANDOFF_MS = 200;
 /** 콘솔이 숨는 일이 끝난 뒤에 채팅 창을 준비한다. */
 const ENTER_PREPARE_MS = 600;
+/** 높이를 들은 뒤 카드가 그려졌다는 소식을 기다리는 한도. */
+const QUICK_DRAWN_TIMEOUT_MS = 150;
 /** 퀵 입력이 그려졌다는 소식이 이만큼 없으면 그려진 것으로 친다. 연결이 끊긴 안내에는 소식이 없다. */
 const QUICK_SHOWN_TIMEOUT_MS = 1_500;
 /** 담긴 것의 높이를 듣기 전의 퀵 입력. 모드 줄과 입력 한 줄이다. */
@@ -206,6 +208,8 @@ export interface CompanionControllerDeps {
   readonly captureFrontmostApp?: () => number | null | Promise<number | null>;
   /** macOS: 채팅 창을 닫은 뒤 기록해 둔 직전 전면 외부 앱으로 OS 포커스를 복원한다. */
   readonly restoreFrontmostApp?: (pid: number) => void;
+  /** macOS: 앱을 활성으로 만든다. 쓰던 앱은 위에서 기록해 두었다가 닫을 때 되살린다. */
+  readonly activateApp?: () => void;
   /** macOS: 직전 전면 앱 비동기 조회 최대 대기 시간(ms). 기본 250ms. */
   readonly frontmostCaptureTimeoutMs?: number;
   /** Windows: 현재 전면 외부 앱이 전체화면(영상·게임·브라우저 F11·프레젠테이션) 상태인지 조회한다. */
@@ -500,8 +504,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let conversationBounds: CompanionBounds | null = null;
   /** 퀵 입력의 카드가 제자리에 그려졌다. 그때까지 제독 곁의 말을 남겨 두어 둘 다 없는 순간을 만들지 않는다. */
   let quickShown = false;
+  /** 이번에 연 퀵 입력의 높이를 들었다. */
+  let quickMeasured = false;
   /** 접은 카드가 아직 남아, 제독 곁의 말이 그 자리에 그려지기를 기다린다. */
   let foldTimer: ReturnType<typeof setTimeout> | null = null;
+  let foldReleases = false;
   let quickShownTimer: ReturnType<typeof setTimeout> | null = null;
   let previousFrontAppPid: number | null = null;
   let chatShowGeneration = 0;
@@ -839,6 +846,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     talk,
     connectionId: chatConnectionId ?? serverConnectionId(),
     card: cardInRoom,
+    ...(talk.form === "quick" && quickMeasured ? { measured: true as const } : {}),
     ...(foldTimer !== null ? { folding: true as const } : {}),
     ...(talk.form === "quick" ? { quickBounds: quickBoundsInWorkArea() } : {}),
     ...(talk.form === "quick" && chatAnchor ? { ways: waysInRoom(chatAnchor) } : {}),
@@ -1310,9 +1318,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (quickShownTimer !== null) clearTimeout(quickShownTimer);
     quickShownTimer = null;
     if (quickShown || talk.form !== "quick") return;
-    quickShown = true;
     unveilChat();
-    emitStateChanged();
+    // 카드가 화면에 오른 뒤에 제독 곁의 말을 거둔다. 함께 알리면 오버레이가 먼저 그려 그 사이가 빈다.
+    quickShownTimer = setTimeout(() => {
+      quickShownTimer = null;
+      if (talk.form !== "quick") return;
+      quickShown = true;
+      emitStateChanged();
+    }, DRAWN_MS);
   };
 
   const hideChatWindow = (): void => {
@@ -1326,6 +1339,26 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
+  const releaseChatFocus = (): void => {
+    if (!chatWindow || chatWindow.isDestroyed()) return;
+    try {
+      if (platform !== "win32") {
+        chatWindow.blur();
+      } else if (chatWindow.isFocused() && nativeDialogGuardDepth === 0) {
+        // 최상위 창에서 바로 blur하면 작업 표시줄이나 오버레이가 입력을 받을 수 있다.
+        // 일반 창 순서에서 포커스를 놓고, 재사용할 대화창의 최상위 속성을 복구한다.
+        chatWindow.setAlwaysOnTop(false);
+        try {
+          chatWindow.blur();
+        } finally {
+          chatWindow.setAlwaysOnTop(true, "floating");
+        }
+      }
+    } catch {
+      // 이미 포커스가 없을 수 있다.
+    }
+  };
+
   const stopFold = (): void => {
     if (foldTimer !== null) clearTimeout(foldTimer);
     foldTimer = null;
@@ -1335,6 +1368,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (foldTimer === null) return;
     stopFold();
     emitChatTargetChanged();
+    if (foldReleases) releaseChatFocus();
     // 안쪽이 스스로 비운 뒤에 숨긴다. 그림이 남은 채 숨기면 다음에 뜰 때 비친다.
     setTimeout(() => { if (!chatOpen && foldTimer === null) hideChatWindow(); }, DRAWN_MS * 2);
   };
@@ -1354,25 +1388,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (chatBehind) restoreFocus = false;
     resetChatSelection(next);
     if (chatWindow && !chatWindow.isDestroyed()) {
-      if (!deps.showChatInactive && restoreFocus && wasOpen) {
-        try {
-          if (platform !== "win32") {
-            chatWindow.blur();
-          } else if (chatWindow.isFocused() && nativeDialogGuardDepth === 0) {
-            // 최상위 창에서 바로 blur하면 작업 표시줄이나 오버레이가 입력을 받을 수 있다.
-            // 일반 창 순서에서 포커스를 놓고, 재사용할 대화창의 최상위 속성을 복구한다.
-            chatWindow.setAlwaysOnTop(false);
-            try {
-              chatWindow.blur();
-            } finally {
-              chatWindow.setAlwaysOnTop(true, "floating");
-            }
-          }
-        } catch {
-          // 이미 포커스가 없을 수 있다.
-        }
-      }
-      if (emit && wasOpen && next.words !== null && overlayVisible) {
+      const folds = emit && wasOpen && next.words !== null && overlayVisible;
+      const releases = !deps.showChatInactive && restoreFocus && wasOpen;
+      // 말이 카드를 이어받는 동안에는 카드가 그대로 보여야 한다. macOS의 blur는 창을 접는 연출을 시작하므로 쓰던 앱을 되살리는 것으로
+      // 대신하고, Windows의 blur는 창을 잠깐 뒤로 보내므로 말이 그려진 뒤로 미룬다.
+      foldReleases = folds && releases && platform === "win32";
+      if (releases && !foldReleases && !(folds && platform === "darwin" && previousFrontAppPid !== null)) releaseChatFocus();
+      if (folds) {
         // 제독 곁의 말은 다른 창에 그려진다. 그것이 카드 자리에 나온 뒤에 카드를 거두고 함께 줄어들기 시작한다.
         stopChatHits();
         applyChatHits();
@@ -1416,6 +1438,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return;
       }
       // macOS에서는 패널이라 앱을 활성화하지 않고 키보드만 받는다. 쓰던 앱은 활성인 채로 남는다.
+      // 단축키로 열면 패널만 초점을 받고, 곧이어 한글 조합이 끊긴다. 제독을 눌렀을 때처럼 앱부터 활성으로 만든다.
+      deps.activateApp?.();
       chatWindow.show();
       chatWindow.focus();
     };
@@ -1775,11 +1799,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     // 퀵 입력이 열린 채 채팅으로 넓어져도 연 순간의 제독 곁에 선다.
     if (anchor && !(wasOpen && before.form === "quick")) chatAnchor = { ...anchor };
-    else if (!wasOpen) chatAnchor = null;
+    // 앞 앱을 알아보느라 아직 뜨지 않은 창도 연 것이다. 그사이 온 소식이 제독의 자리를 지우지 않게 한다.
+    else if (!wasOpen && before.form === "away") chatAnchor = null;
     if (!wasOpen) {
       quickHeight = QUICK_DEFAULT_HEIGHT;
       chatOverflow = NO_CHAT_OVERFLOW;
       quickShown = false;
+      quickMeasured = false;
       if (quickShownTimer !== null) clearTimeout(quickShownTimer);
       quickShownTimer = setTimeout(markQuickShown, QUICK_SHOWN_TIMEOUT_MS);
     }
@@ -2153,19 +2179,21 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       });
     },
 
-    setQuickSize({ height, ...overflow }: CompanionQuickSizeInput): { readonly ok: true } {
+    setQuickSize({ height, drawn, ...overflow }: CompanionQuickSizeInput): { readonly ok: true } {
       if (talk.form !== "quick") return { ok: true };
-      if (height > 0 && !quickShown) {
-        // 이 높이로 다시 그린 카드가 화면에 오를 때까지 기다린다.
-        if (quickShownTimer !== null) clearTimeout(quickShownTimer);
-        quickShownTimer = setTimeout(markQuickShown, DRAWN_MS);
-      }
       chatOverflow = overflow;
-      if (height > 0 && height !== quickHeight) {
+      const first = !quickMeasured && height > 0;
+      if (first) {
+        quickMeasured = true;
+        if (quickShownTimer !== null) clearTimeout(quickShownTimer);
+        quickShownTimer = setTimeout(markQuickShown, QUICK_DRAWN_TIMEOUT_MS);
+      }
+      if (first || (height > 0 && height !== quickHeight)) {
         quickHeight = height;
         placeCard(quickBounds());
         emitChatTargetChanged();
       } else applyChatHits();
+      if (drawn && !quickShown) markQuickShown();
       return { ok: true };
     },
 

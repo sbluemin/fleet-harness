@@ -38,7 +38,7 @@ import { CommodoreCreateModal } from "../../../../features/commodore/client/comm
 import { installAdmiralState, readAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { CompanionAdmiralChat, useQuickHeight } from "./companion-admiral.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
-import { useCardMoves } from "./companion-chat-card.js";
+import { useCardMoves, useWidened } from "./companion-chat-card.js";
 import { CompanionChatEdges, type CompanionChatResize } from "./companion-chat-edges.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import { createAdmiralTalkStore, type AdmiralTalkStore } from "./companion-chat-target.js";
@@ -147,6 +147,8 @@ export interface CompanionQuickSize {
   readonly right: number;
   readonly bottom: number;
   readonly left: number;
+  /** 이 높이의 카드가 화면에 그려졌다. */
+  readonly drawn: boolean;
 }
 
 /** 창을 가진 쪽이 정한 상태. */
@@ -157,6 +159,8 @@ export interface CompanionChatTarget {
   readonly card: CompanionBounds;
   /** 키보드로 펴는 두 갈래가 설 자리. 퀵 입력일 때만 있다. */
   readonly ways?: AdmiralWaysPlacement | null;
+  /** `card`가 여기서 잰 높이로 정해졌다. */
+  readonly measured?: boolean;
 }
 
 type OpenMainWindow = (target: CompanionMainWindowTarget) => void;
@@ -188,6 +192,7 @@ export interface CompanionChatHandle extends ScreenHandle {
 interface CompanionWindowState {
   readonly card: CompanionBounds;
   readonly ways: AdmiralWaysPlacement | null;
+  readonly measured: boolean;
   readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly connection: "connecting" | "live" | "offline";
@@ -462,6 +467,7 @@ function useQuickOverflow(
   shellRef: RefObject<HTMLElement | null>,
   active: boolean,
   height: number,
+  placed: boolean,
   onSize: ((size: CompanionQuickSize) => void) | undefined,
 ): void {
   useEffect(() => {
@@ -469,6 +475,7 @@ function useQuickOverflow(
     if (!active || !shell || !onSize) return undefined;
     let told = "";
     let frame = 0;
+    let drawn = false;
     const measure = (): void => {
       frame = 0;
       const card = shell.getBoundingClientRect();
@@ -485,21 +492,29 @@ function useQuickOverflow(
         right = Math.max(right, box.right - card.right);
         left = Math.max(left, card.left - box.left);
       }
-      const size = { height, top: Math.ceil(top), right: Math.ceil(right), bottom: Math.ceil(bottom), left: Math.ceil(left) };
+      const size = { height, top: Math.ceil(top), right: Math.ceil(right), bottom: Math.ceil(bottom), left: Math.ceil(left), drawn };
       const key = JSON.stringify(size);
       if (key === told) return;
       told = key;
       onSize(size);
     };
     const later = (): void => { frame ||= requestAnimationFrame(measure); };
+    // 두 번째 그리기에 왔으면 제자리에 선 카드가 화면에 올랐다.
+    let drawing = placed ? requestAnimationFrame(() => {
+      drawing = requestAnimationFrame(() => {
+        drawn = true;
+        measure();
+      });
+    }) : 0;
     const changes = new MutationObserver(later);
     changes.observe(shell.parentElement!, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "data-open"] });
     measure();
     return () => {
       changes.disconnect();
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(drawing);
     };
-  }, [active, height, onSize, shellRef]);
+  }, [active, height, onSize, placed, shellRef]);
 }
 
 function CompanionChatApp({
@@ -544,9 +559,10 @@ function CompanionChatApp({
   const quick = ui.form === "quick";
   const [quickHeight, setQuickHeight] = useState(0);
   if (!quick && quickHeight !== 0) setQuickHeight(0);
-  useQuickOverflow(shellRef, quick && quickHeight > 0, quickHeight, onQuickSize);
-  const placed = open && (!quick || quickHeight > 0);
+  useQuickOverflow(shellRef, quick && quickHeight > 0, quickHeight, ui.measured, onQuickSize);
+  const placed = open && (!quick || (quickHeight > 0 && ui.measured));
   const moves = useCardMoves(placed);
+  const widened = useWidened(ui.form);
   const [resizing, setResizing] = useState(false);
   const handleResize = (resize: CompanionChatResize): void => {
     setResizing(resize.phase !== "end");
@@ -605,6 +621,8 @@ function CompanionChatApp({
     const onWindowFocus = (): void => {
       const input = document.activeElement;
       if (!(input instanceof HTMLElement) || !input.isContentEditable) return;
+      // 창보다 먼저 놓인 커서는 맨 앞에 있다. 입력칸이 떠나며 그 자리를 기억하지 않게 거둔다.
+      window.getSelection()?.removeAllRanges();
       input.blur();
       input.focus({ preventScroll: true });
     };
@@ -663,6 +681,7 @@ function CompanionChatApp({
           style={{ left: ui.card.x, top: ui.card.y, width: ui.card.width, height: ui.card.height }}
           data-placed={placed || undefined}
           data-moves={moves}
+          data-widened={widened}
           data-gesture={resizing ? "resize" : undefined}
           role="region"
           aria-label={strings.chatRegionLabel}
@@ -852,6 +871,7 @@ export function mountCompanionChat(
     connection: "connecting",
     card: options.initialTarget.card,
     ways: options.initialTarget.ways ?? null,
+    measured: options.initialTarget.measured === true,
   }, options.onTalk);
   const sseHub = createCompanionSseHub((connection) => {
     uiStore.update({ connection });
@@ -1203,7 +1223,7 @@ export function mountCompanionChat(
   const setTarget = (next: CompanionChatTarget): void => {
     if (unmounted) return;
     if (next.talk.form !== "away") syncActiveServerForConnection(next.connectionId);
-    uiStore.update({ card: next.card, ways: next.ways ?? null });
+    uiStore.update({ card: next.card, ways: next.ways ?? null, measured: next.measured === true });
     uiStore.follow(next);
   };
 

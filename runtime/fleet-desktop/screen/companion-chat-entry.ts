@@ -82,6 +82,7 @@ export interface CompanionChatTargetChangedEvent {
   readonly card: CompanionBounds;
   readonly ways?: AdmiralWaysPlacement;
   readonly folding?: true;
+  readonly measured?: true;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -258,6 +259,7 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     talk: readAdmiralTalk(rec.talk),
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
     card: normalizeCard(rec.card),
+    ...(rec.measured === true ? { measured: true as const } : {}),
     ...(rec.folding === true ? { folding: true as const } : {}),
     ...(ways ? { ways } : {}),
   };
@@ -279,7 +281,10 @@ function replaceImagePicker(pick: () => Promise<CompanionPickedImages>): () => v
     if (!(input instanceof HTMLInputElement) || input.type !== "file") return;
     event.preventDefault();
     void pick().then(({ files }) => {
-      if (files.length === 0) return;
+      if (files.length === 0) {
+        input.dispatchEvent(new Event("cancel", { bubbles: true }));
+        return;
+      }
       const chosen = new DataTransfer();
       for (const { name, type, data } of files) chosen.items.add(new File([data as Uint8Array<ArrayBuffer>], name, { type }));
       input.files = chosen.files;
@@ -962,13 +967,14 @@ export function mountDesktopCompanionChat(
   const { setQuickSize, resizeChat } = bridge.companion;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
-  const toTarget = ({ talk, connectionId, card, ways }: CompanionChatTargetChangedEvent) => {
+  const toTarget = ({ talk, connectionId, card, ways, measured }: CompanionChatTargetChangedEvent) => {
     const allowed = slotsHandle.isAllowedConnectionId(connectionId);
     return {
       talk: allowed ? talk : { ...talk, notice: null },
       connectionId: allowed ? connectionId : currentHomeConnectionId,
       card,
       ...(ways ? { ways } : {}),
+      ...(measured ? { measured } : {}),
     };
   };
 

@@ -1,7 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>
-#include <dwmapi.h>
 #include <node_api.h>
 #include <string.h>
 
@@ -20,7 +19,7 @@ LRESULT CALLBACK OverlayProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
   return DefSubclassProc(window, message, wparam, lparam);
 }
 
-HWND ReadWindow(napi_env env, napi_callback_info info) {
+napi_value Install(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value handle;
   bool isBuffer = false;
@@ -34,26 +33,10 @@ HWND ReadWindow(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   memcpy(&window, data, sizeof(window));
-  return window;
-}
-
-napi_value Install(napi_env env, napi_callback_info info) {
-  HWND window = ReadWindow(env, info);
-  if (window == nullptr) return nullptr;
   if (GetWindowThreadProcessId(window, nullptr) != GetCurrentThreadId() ||
       !SetWindowSubclass(window, OverlayProc, 1, 0)) {
     napi_throw_error(env, nullptr, "Cannot install companion overlay window subclass");
   }
-  return nullptr;
-}
-
-// The page draws its own opening. Windows would fade the whole window in on top
-// of it, and the reply it replaces would be gone before the card is solid.
-napi_value ShowAtOnce(napi_env env, napi_callback_info info) {
-  HWND window = ReadWindow(env, info);
-  if (window == nullptr) return nullptr;
-  BOOL disabled = TRUE;
-  DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
   return nullptr;
 }
 
@@ -74,16 +57,13 @@ napi_value IsPointerPressed(napi_env env, napi_callback_info) {
 NAPI_MODULE_INIT() {
   napi_value install;
   napi_value pressed;
-  napi_value showAtOnce;
   if (napi_create_function(env, "install", NAPI_AUTO_LENGTH, Install, nullptr, &install) != napi_ok) {
     napi_throw_error(env, nullptr, "Cannot initialize companion overlay input");
     return nullptr;
   }
   if (napi_create_function(env, "isPointerPressed", NAPI_AUTO_LENGTH, IsPointerPressed, nullptr, &pressed) != napi_ok ||
-      napi_set_named_property(env, install, "isPointerPressed", pressed) != napi_ok ||
-      napi_create_function(env, "showAtOnce", NAPI_AUTO_LENGTH, ShowAtOnce, nullptr, &showAtOnce) != napi_ok ||
-      napi_set_named_property(env, install, "showAtOnce", showAtOnce) != napi_ok) {
-    napi_throw_error(env, nullptr, "Cannot initialize companion window helpers");
+      napi_set_named_property(env, install, "isPointerPressed", pressed) != napi_ok) {
+    napi_throw_error(env, nullptr, "Cannot initialize companion pointer state");
     return nullptr;
   }
   return install;

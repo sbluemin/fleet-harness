@@ -482,6 +482,16 @@
   transition: left 340ms var(--ease-spring), top 340ms var(--ease-spring), width 340ms var(--ease-spring), height 340ms var(--ease-spring), border-radius 240ms var(--ease-soft);
 }
 
+/* 퀵 입력에서 넓어질 때 머리와 대화는 카드가 자란 뒤에 나온다. 먼저 나오면 아직 작은 카드에서 입력창과 겹친다. */
+.companion-chat-card[data-widened] :is(.companion-chat-pill-row, .group-chat-log) { animation: companion-chat-unfold 340ms ease-out; }
+@keyframes companion-chat-unfold {
+  0%, 45% { opacity: 0; }
+}
+:root[data-reduce-motion="on"] .companion-chat-card[data-widened] :is(.companion-chat-pill-row, .group-chat-log) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .companion-chat-card[data-widened] :is(.companion-chat-pill-row, .group-chat-log) { animation: none; }
+}
+
 /* 높이를 재기 전의 모습은 보이지 않는다. */
 .companion-chat-card:not([data-placed]) { opacity: 0; }
 

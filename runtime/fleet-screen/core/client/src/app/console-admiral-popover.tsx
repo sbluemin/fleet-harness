@@ -28,7 +28,7 @@ import { openAdmiralPlanningInConsole } from "../integration/admiral-planning.js
 import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
-import { useCardMoves } from "./companion-chat-card.js";
+import { useCardMoves, useWidened } from "./companion-chat-card.js";
 import { CompanionChatEdges, type CompanionChatResize } from "./companion-chat-edges.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
@@ -240,6 +240,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
 
   const placed = !quick || quickHeight > 0;
   const moves = useCardMoves(placed);
+  const widened = useWidened(talk.form);
   const t = getAdmiralT(language);
   return (
     <section
@@ -250,6 +251,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
       data-form={talk.form}
       data-placed={placed || undefined}
       data-moves={moves}
+      data-widened={widened}
       data-testid="console-admiral-popover"
       data-gesture={gesture ?? undefined}
       style={{

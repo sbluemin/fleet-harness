@@ -60,6 +60,8 @@ const OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE = 0.07;
 const OVERLAY_MARKER_ABOVE_MIN_TOP_PX = 26;
 const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
 const NOTICE_LIST_CLOSE_DELAY_MS = 180;
+/** 말을 건넨 커서가 제독을 떠났다고 보는 시간. */
+const LINGER_MS = 400;
 /** 위임이 끝나고 3.5초 뒤 제독이 보고를 쓰며 잠깐 일하는 모습으로 돌아간다. 그 전에 띄우면 깜빡인다. */
 const REPORT_READY_DELAY_MS = 5_000;
 /** 비켜야 할 자리(입력창, 말풍선)가 새로 생겼는지 살피는 간격. */
@@ -416,15 +418,24 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const [overWords, setOverWords] = useState(false);
   // 커서 밑에서 사라진 말은 떠났다고 알리지 않는다.
   if (overWords && !showsWords) setOverWords(false);
+  // 제독을 눌러 말을 건넨 커서가 그대로 남아 있다. 떠났다가 다시 올 때부터 목록을 편다.
+  const [lingers, setLingers] = useState(false);
+  useLayoutEffect(() => { if (showsWords) setLingers(true); }, [showsWords]);
+  useEffect(() => {
+    if (!lingers || markerHovered) return undefined;
+    // 카드가 거두어지며 잠깐 끊기는 호버는 떠난 것이 아니다.
+    const timer = window.setTimeout(() => setLingers(false), LINGER_MS);
+    return () => window.clearTimeout(timer);
+  }, [lingers, markerHovered]);
   useEffect(() => {
     // 끝난 일을 말하거나 답을 읽는 동안에는 목록이 그 글을 덮지 않는다.
-    if (markerHovered && !speaks && !overWords) {
+    if (markerHovered && !speaks && !overWords && !lingers) {
       setListOpen(true);
       return undefined;
     }
     const timer = window.setTimeout(() => setListOpen(false), NOTICE_LIST_CLOSE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [markerHovered, overWords, speaks]);
+  }, [lingers, markerHovered, overWords, speaks]);
   const hasMarker = marker !== null;
   // 커서 밑에서 사라진 배지나 목록은 떠났다고 알리지 않는다. 그대로 두면 커서가 움직이지 않는 동안에도 뒤 창의 클릭을 막는다.
   useLayoutEffect(() => {

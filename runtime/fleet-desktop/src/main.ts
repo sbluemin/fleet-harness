@@ -235,7 +235,7 @@ const desktopResources = resolveDesktopResourcePaths(isPackaged);
 
 if (process.platform === "win32") {
   // Chromium은 창을 숨길 때 투명도를 0으로 남기고, 띄울 때 애니메이션으로 되돌린다. 그사이 Windows에서 애니메이션을 끄면
-  // 되돌리지 않아 투명 창이 앱을 다시 켤 때까지 비어 있다. 이 애니메이션을 아예 쓰지 않는다.
+  // 되돌리지 않아 투명 창이 앱을 다시 켤 때까지 비어 있다. 켜져 있어도 카드가 서서히 짙어져 이어져 보이지 않는다.
   app.commandLine.appendSwitch("wm-window-animations-disabled");
 }
 // 특권 앱 스킴 등록은 반드시 app.whenReady() 전에 호출해야 한다.
@@ -469,7 +469,7 @@ async function boot(): Promise<void> {
     isPointerPressed?(): boolean;
   }
   /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 준다. */
-  type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean; showAtOnce?(handle: Buffer): void };
+  type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean };
   let windowsOverlayInput: WindowsOverlayInput | null = null;
   const macLocalAuth: MacLocalAuthAddon | null = (() => {
     if (process.platform !== "darwin") return null;
@@ -2186,6 +2186,7 @@ async function boot(): Promise<void> {
       isPointerPressed: () => (process.platform === "darwin" ? macLocalAuth : windowsOverlayInput)?.isPointerPressed?.() === true,
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
+      ...(process.platform === "darwin" ? { activateApp: () => app.focus({ steal: true }) } : {}),
       detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),
       stopWindowsFullScreenDetector: () => windowsFullScreenDetector.stop(),
       globalShortcut: {
@@ -2235,8 +2236,6 @@ async function boot(): Promise<void> {
             logger.info(`companion chat permission ${phase} denied permission=${permission}`);
           },
         });
-        // 펴지는 움직임은 안쪽 화면이 그린다. Windows가 창을 서서히 띄우면 그 위에 겹쳐 카드가 비친다.
-        windowsOverlayInput?.showAtOnce?.(win.getNativeWindowHandle());
         const wc = win.webContents;
         wc.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
           if (!isInPlace && isMainFrame) ownScreenSocketRelay.closeForSender(wc);

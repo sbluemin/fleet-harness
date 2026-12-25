@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { AdmiralTalk } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 
 /** 높이를 재고, 바탕화면에서는 창이 그 높이로 자리를 다시 정해 줄 때까지의 시간. */
 const SETTLE_MS = 120;
@@ -18,4 +19,11 @@ export function useCardMoves(placed: boolean): true | undefined {
     };
   }, [placed]);
   return (placed && moves) || undefined;
+}
+
+/** 퀵 입력에서 넓어진 채팅인가. 처음부터 채팅으로 열었으면 아니다. */
+export function useWidened(form: AdmiralTalk["form"]): true | undefined {
+  const [seen, setSeen] = useState({ form, widened: false });
+  if (seen.form !== form) setSeen({ form, widened: seen.form === "quick" && form === "chat" });
+  return seen.widened || undefined;
 }

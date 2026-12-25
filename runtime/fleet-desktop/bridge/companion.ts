@@ -153,6 +153,8 @@ export interface CompanionChatTarget {
   readonly quickBounds?: CompanionBounds;
   /** 키보드로 펴는 두 갈래가 설 자리. 창 왼쪽 위에서 잰다. */
   readonly ways?: AdmiralWaysPlacement;
+  /** `card`가 안쪽에서 잰 높이로 정해졌다. 그전의 퀵 카드는 보이지 않는다. */
+  readonly measured?: true;
   /** 접었지만 제독 곁의 말이 아직 그려지지 않았다. 카드는 남고 말은 카드 크기로 기다린다. */
   readonly folding?: true;
 }
@@ -164,6 +166,8 @@ export interface CompanionQuickSizeInput {
   readonly right: number;
   readonly bottom: number;
   readonly left: number;
+  /** 이 높이의 카드가 화면에 그려졌다. */
+  readonly drawn: boolean;
 }
 
 export interface CompanionPickedImages {
@@ -394,9 +398,9 @@ const isSpan = (value: unknown, limit = MAX_QUICK_SPAN, from = 0): value is numb
 
 function validateQuickSizeArgs(raw: unknown): CompanionQuickSizeInput | null {
   if (!isPlainRecord(raw)) return null;
-  const { height, top, right, bottom, left } = raw;
-  return isSpan(height) && isSpan(top) && isSpan(right) && isSpan(bottom) && isSpan(left)
-    ? { height: Math.ceil(height), top: Math.ceil(top), right: Math.ceil(right), bottom: Math.ceil(bottom), left: Math.ceil(left) }
+  const { height, top, right, bottom, left, drawn } = raw;
+  return isSpan(height) && isSpan(top) && isSpan(right) && isSpan(bottom) && isSpan(left) && typeof drawn === "boolean"
+    ? { height: Math.ceil(height), top: Math.ceil(top), right: Math.ceil(right), bottom: Math.ceil(bottom), left: Math.ceil(left), drawn }
     : null;
 }
 

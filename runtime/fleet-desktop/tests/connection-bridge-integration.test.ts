@@ -1555,7 +1555,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       companionChatDoc.contents,
       companionChatDoc.mainFrame,
       "companion.setQuickSize",
-      { height: 120, top: 0, right: 0, bottom: 0, left: 0 },
+      { height: 120, top: 0, right: 0, bottom: 0, left: 0, drawn: false },
     );
     documentBoundSamples.push({ label: "action:companion.setQuickSize", value: setQuickSizeResult });
     exercisedActions.add("companion.resizeChat");

@@ -611,7 +611,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     const room = chat.getBounds();
     const quickCard = cardOnScreen(chat, controller);
     const presented = [chat.showCalls.mock.calls.length, chat.focusCalls.mock.calls.length];
-    controller.setQuickSize({ height: quickCard.height + 60, top: 0, right: 0, bottom: 0, left: 0 });
+    controller.setQuickSize({ height: quickCard.height + 60, top: 0, right: 0, bottom: 0, left: 0, drawn: false });
     expect(cardOnScreen(chat, controller)).toMatchObject({ width: quickCard.width, height: quickCard.height + 60 });
     expect(chat.getBounds()).toEqual(room);
     controller.talk({ event: { type: "chat" } });
