@@ -9,7 +9,7 @@ const argv = process.argv.slice(2);
 const flags = new Set();
 const appArgs = [];
 for (const arg of argv) {
-  if (arg === "--no-build" || arg === "--foreground" || arg === "--release") flags.add(arg);
+  if (arg === "--no-build" || arg === "--foreground" || arg === "--release" || arg === "--bundle" || arg === "--allow-missing-screen") flags.add(arg);
   else appArgs.push(arg);
 }
 
@@ -33,21 +33,30 @@ if (!existsSync(join(desktopDir, "dist", "shim.js"))) {
   throw new Error("dist/shim.js is missing. Run `pnpm build` (or `node scripts/build.mjs --skip-screen`) first.");
 }
 
-const profile = flags.has("--release") ? "release" : "debug";
-if (!flags.has("--no-build")) {
-  const cargoArgs = ["build", "--manifest-path", join(desktopDir, "src-tauri", "Cargo.toml")];
-  if (profile === "release") cargoArgs.push("--release");
-  const build = spawnSync("cargo", cargoArgs, { cwd: desktopDir, env, stdio: "inherit" });
-  if (build.status !== 0) process.exit(build.status ?? 1);
+let binary;
+if (flags.has("--bundle") && process.platform === "darwin") {
+  const packArgs = [join(desktopDir, "scripts", "pack-mac.mjs"), "--dev"];
+  if (flags.has("--no-build")) packArgs.push("--skip-cargo");
+  if (flags.has("--allow-missing-screen")) packArgs.push("--allow-missing-screen");
+  const pack = spawnSync(process.execPath, packArgs, { cwd: desktopDir, env, stdio: "inherit" });
+  if (pack.status !== 0) process.exit(pack.status ?? 1);
+  binary = join(desktopDir, ".stage", "dev-app", "Fleet Console Newer.app", "Contents", "MacOS", "fleet-desktop-newer");
+} else {
+  const profile = flags.has("--release") ? "release" : "debug";
+  if (!flags.has("--no-build")) {
+    const cargoArgs = ["build", "--manifest-path", join(desktopDir, "src-tauri", "Cargo.toml")];
+    if (profile === "release") cargoArgs.push("--release");
+    const build = spawnSync("cargo", cargoArgs, { cwd: desktopDir, env, stdio: "inherit" });
+    if (build.status !== 0) process.exit(build.status ?? 1);
+  }
+  binary = join(desktopDir, "src-tauri", "target", profile, "fleet-desktop-newer");
 }
-
-const binary = join(desktopDir, "src-tauri", "target", profile, "fleet-desktop-newer");
 if (!existsSync(binary)) {
   throw new Error(`Built binary not found: ${binary}`);
 }
 
 process.stdout.write(
-  `[desktop-newer dev] launching isolated (${profile}) data=${env.FLEET_DATA_DIR} background=${env.FLEET_E2E_DESKTOP_BACKGROUND ?? "0"}\n`,
+  `[desktop-newer dev] launching isolated (${flags.has("--bundle") ? "dev-app" : flags.has("--release") ? "release" : "debug"}) data=${env.FLEET_DATA_DIR} background=${env.FLEET_E2E_DESKTOP_BACKGROUND ?? "0"}\n`,
 );
 
 const child = spawn(binary, appArgs, { cwd: desktopDir, env, stdio: "inherit" });
