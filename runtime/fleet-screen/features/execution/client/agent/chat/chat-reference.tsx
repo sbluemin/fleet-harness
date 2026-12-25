@@ -1,4 +1,5 @@
 import type { AgentChatReferenceHost } from "../../../shared/chat-renderer.js";
+import { ObjectiveIcon } from "../../../../objectives/client/swarm-glyph.js";
 import { ComposerRefIcon, InlineRefToken, RefEmoji, pluginRefTone } from "../../composer-primitives/inline-ref-icons.js";
 import { MentionChip } from "../../composer-primitives/mention-chip.js";
 import { composerT } from "../../composer-primitives/messages.js";
@@ -42,7 +43,8 @@ export function ChatReferenceText({ text, references, language }: {
               label={label}
               title={label}
               tone={peer ? "amber" : computer ? "violet" : "blue"}
-              icon={peer && host?.mark ? host.mark(part.id, part.commodoreId) : <ComposerRefIcon name={peer ? "target" : computer ? "desktop" : chrome ? "chrome" : "browser"} />}
+              objectiveIcon={peer && !host?.mark}
+              icon={peer && host?.mark ? host.mark(part.id, part.commodoreId) : peer ? <ObjectiveIcon referenceId={part.id} /> : <ComposerRefIcon name={computer ? "desktop" : chrome ? "chrome" : "browser"} />}
             />
           );
         }

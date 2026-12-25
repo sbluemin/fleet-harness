@@ -1,4 +1,4 @@
-import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
+import { ObjectiveIcon, SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import {
   forwardRef,
   useCallback,
@@ -1019,11 +1019,12 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         />
         {slots.map((slot) => {
           const custom = renderRefIcon?.(slot.ref);
-          const content = custom !== undefined ? custom : defaultRefIcon(slot.ref);
           const objective = slot.ref.kind === "objective" || slot.ref.kind === "peerObjective";
+          const own = objective && custom === undefined && !slot.ref.emoji;
+          const content = own ? <ObjectiveIcon referenceId={slot.ref.id} /> : custom !== undefined ? custom : defaultRefIcon(slot.ref);
           return createPortal(<>
-            <span className="fc-inline-ref-icon" aria-hidden="true">{content}</span>
-            {objective && <SwarmGlyph referenceId={slot.ref.id} />}
+            <span className="fc-inline-ref-icon" aria-hidden={own ? undefined : true}>{content}</span>
+            {objective && !own && <SwarmGlyph referenceId={slot.ref.id} />}
           </>, slot.node, slot.key);
         })}
       </>
