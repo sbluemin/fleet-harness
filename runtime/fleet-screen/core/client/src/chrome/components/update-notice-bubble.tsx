@@ -9,6 +9,9 @@ import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
 import { getServerConsoleState, openWhatsNew } from "../../integration/store.js";
 import { getServerUpdateStore, useUpdateProgress } from "../../../../../features/updates/client/update-progress-store.js";
+import { useFleetChromeUpdateNotice, type FleetChromeUpdateNotice } from "../../../../../features/browser/client/fleet-chrome-card.js";
+import { openFleetChromeSettings } from "../../../../../features/browser/client/fleet-chrome-recovery.js";
+import { usePluginUpdateNotice, type PluginUpdateNotice } from "../../../../../features/commodore/client/plugin-update-notice.js";
 import { useConsoleUpdateAction } from "./console-update-action.js";
 
 export function useUpdateSignals(reloadToken: number, available: boolean) {
@@ -22,6 +25,8 @@ export function ConsoleUpdateNotice({ suppressed, onEscape }: { suppressed: bool
   const state = useConsoleState();
   const { shellUpdate } = useUpdateSignals(0, state.updateAvailable);
   const update = useUpdateProgress(store);
+  const plugins = usePluginUpdateNotice(store);
+  const chrome = useFleetChromeUpdateNotice(store);
   const [dismissed, setDismissed] = useState<string[]>([]);
   const storage = getScreenStorage();
   const device = storage.boundedMap(storage.device, "fleet-console.update-notices", 32);
@@ -33,7 +38,12 @@ export function ConsoleUpdateNotice({ suppressed, onEscape }: { suppressed: bool
   const showConsole = !!store && !update.watching && !update.minimized
     && (update.error || update.outcome === "failed" || state.updateAvailable && visible(consoleKey));
   const showDesktop = shellUpdate.stage !== "idle" && visible(appKey);
-  if (suppressed || (!showConsole && !showDesktop)) return null;
+  // 앱 업데이트가 먼저다 — 새 Desktop 이 새 플릿 크롬을 함께 싣는다. 나머지는 하나씩 보이고, 누른 것은 끝날 때까지 자리를 지킨다.
+  const chromeKey = `fleet-chrome:${chrome.availableVersion}`;
+  const appShown = showConsole || showDesktop;
+  const showChrome = !appShown && chrome.visible && plugins.stage !== "updating" && (chrome.stage !== "ready" || visible(chromeKey));
+  const showPlugins = !appShown && !showChrome && plugins.visible;
+  if (suppressed || (!appShown && !showChrome && !showPlugins)) return null;
   const dismiss = (key: string) => {
     if (key === consoleKey && store) getServerUpdateStore(store).dismiss();
     setDismissed((prev) => [...prev, key]);
@@ -48,6 +58,8 @@ export function ConsoleUpdateNotice({ suppressed, onEscape }: { suppressed: bool
   return <div className="command-band-update-bubble" role="status" aria-live="polite">
     {showConsole && store ? <UpdateNoticeBubble key={store.id} store={store} onRetry={resumeOffer} onDismiss={() => dismiss(consoleKey)} onEscape={onEscape} /> : null}
     {showDesktop ? <DesktopNotice update={shellUpdate} onDismiss={() => dismiss(appKey)} onEscape={onEscape} /> : null}
+    {showChrome ? <FleetChromeNotice notice={chrome} onDismiss={() => dismiss(chromeKey)} onEscape={onEscape} /> : null}
+    {showPlugins ? <PluginsNotice notice={plugins} onDismiss={plugins.dismiss} onEscape={onEscape} /> : null}
   </div>;
 }
 
@@ -135,5 +147,36 @@ function DesktopNotice({ update, ...props }: NoticeProps & { update: DesktopShel
       : <button type="button" className="command-band-update-bubble-action" onClick={() => void requestDesktopShellUpdate(stage === "ready" ? "restart" : "download").then(ok => setFailed(!ok))}>
         {t(stage === "ready" ? "chrome.updateNotice.restart" : stage === "error" ? "common.retry" : "chrome.updateNotice.update")}
       </button>}
+  </Notice>;
+}
+
+function FleetChromeNotice({ notice, ...props }: NoticeProps & { notice: FleetChromeUpdateNotice }) {
+  const t = useT();
+  const failed = notice.stage === "failed";
+  return <Notice {...props} title={failed ? t("chrome.updateNotice.fleetChromeFailed") : t("chrome.updateNotice.fleetChromeAvailable", { version: notice.availableVersion })}
+    detail={`v${notice.version} → v${notice.availableVersion}`}>
+    <button type="button" className="command-band-update-bubble-action" disabled={notice.stage === "updating"}
+      onClick={failed ? () => openFleetChromeSettings(null) : notice.apply}>
+      {t(failed ? "chrome.updateNotice.openSettings" : notice.stage === "updating" ? "chrome.updateNotice.updating" : "chrome.updateNotice.update")}
+    </button>
+  </Notice>;
+}
+
+const NAMED_PLUGINS = 2;
+
+function PluginsNotice({ notice, ...props }: NoticeProps & { notice: PluginUpdateNotice }) {
+  const t = useT();
+  const { updates, stage } = notice;
+  const head = updates.slice(0, NAMED_PLUGINS).map((update) => update.name).join(", ");
+  const names = updates.length > NAMED_PLUGINS ? t("chrome.updateNotice.pluginsMore", { names: head, count: updates.length - NAMED_PLUGINS }) : head;
+  const title = stage === "review" ? t("chrome.updateNotice.pluginsReview")
+    : stage === "failed" ? t("chrome.updateNotice.pluginsFailed") : t("chrome.updateNotice.pluginsAvailable", { count: updates.length });
+  const direct = stage === "ready" || stage === "updating";
+  return <Notice {...props} title={title} detail={stage === "review" ? t("chrome.updateNotice.pluginsReviewDetail", { names }) : names}>
+    {direct ? <button type="button" className="command-band-update-bubble-link" onClick={notice.open}>{t("chrome.updateNotice.pluginsOpen")}</button> : null}
+    <button type="button" className="command-band-update-bubble-action" disabled={stage === "updating"} onClick={direct ? notice.apply : notice.open}>
+      {t(stage === "review" ? "chrome.updateNotice.review" : stage === "failed" ? "chrome.updateNotice.pluginsOpen"
+        : stage === "updating" ? "chrome.updateNotice.updating" : "chrome.updateNotice.update")}
+    </button>
   </Notice>;
 }

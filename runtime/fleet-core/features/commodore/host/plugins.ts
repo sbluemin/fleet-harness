@@ -28,6 +28,8 @@ import {
   type PluginComponents,
   type PluginContents,
   type PluginDetail,
+  type PluginUpdateCandidate,
+  type PluginUpdatesView,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { pluginIdSchema } from "./schemas/plugins.js";
 import { httpUrl } from "@fleet-console/protocol/features/commodore/shared/url";
@@ -165,14 +167,14 @@ const GLOBAL_FILE = "global.json";
 const LOADED_COPY_MARKER = ".fleet-loaded-copy";
 const LOADED_COPY_FORMAT = "2";
 const KEYS_FILE = "keys.json";
-const PRESET_REFRESH_MS = 24 * 60 * 60_000;
+const MARKETPLACE_REFRESH_MS = 24 * 60 * 60_000;
 /**
  * 기본 켜짐을 한 번 정했다는 표시. registry 의 version 이 아니다.
  * 옛 빌드는 registry.json 을 `{ version, marketplaces, trusted }` 로만 다시 쓰지만 이 파일은 건드리지 않는다.
  */
 const PRESET_ACTIVATION_FILE = "preset-activation.json";
-/** 실패한 기본 제공을 목록 읽기로 다시 받기까지의 간격. 「갱신」 단추는 이 간격과 무관하게 바로 받는다. */
-const PRESET_RETRY_MS = 10 * 60_000;
+/** 실패한 마켓플레이스를 배경에서 다시 받기까지의 간격. 「갱신」 단추는 이 간격과 무관하게 바로 받는다. */
+const MARKETPLACE_RETRY_MS = 10 * 60_000;
 const CLI_TIMEOUT_MS = 180_000;
 /** marketplace 항목이 플러그인 대신 선언할 수 있는 구성 요소 키. */
 export const COMPONENT_KEYS = ["commands", "agents", "skills", "hooks", "mcpServers", "lspServers", "outputStyles"] as const;
@@ -558,6 +560,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   const avatarWaiters: (() => void)[] = [];
   let queue: Promise<unknown> = Promise.resolve();
   let ensuring: Promise<void> | null = null;
+  /** 확인 없이 올리려다 신뢰가 필요해 멈춘 버전 — 외부 출처는 받아 봐야 실행 명령을 안다. */
+  const reviewVersions = new Map<string, string>();
 
   const acquireAvatarSlot = async (): Promise<void> => {
     if (avatarActive < MAX_AVATAR_CONCURRENCY) { avatarActive += 1; return; }
@@ -1278,7 +1282,10 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       try {
         const result = await updateOne(plugin.id, false);
         if (result.outcome === "updated") updated.push(plugin.id);
-      } catch { /* 신뢰 필요·출처 없음 등은 그 플러그인만 건너뛴다 — 후보 표시가 남아 개별로 올릴 수 있다. */ }
+      } catch (error) {
+        // 신뢰 필요·출처 없음 등은 그 플러그인만 건너뛴다 — 후보 표시가 남아 개별로 올릴 수 있다.
+        if (error instanceof CommodoreStoreError && error.code === "trust_required") reviewVersions.set(plugin.id, plugin.latestVersion!);
+      }
     }
     return updated;
   };
@@ -1310,25 +1317,41 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     return view(registry.marketplaces.find((item) => item.name === name)!);
   };
 
-  /** 켜진 기본 제공을 등록하고, 하루 지난 것은 새로 받는다. 꺼진 곳은 배경에서 받지 않는다 — 켜거나 「갱신」할 때 받는다. 실패는 그 행의 상태로 남는다. */
-  const ensurePresets = (): Promise<void> => ensuring ??= serial(async () => {
+  /** 배경에서 다시 받을 때가 됐는가. 실패한 곳은 재시도 간격을 지키고, 한 번도 받지 못한 직접 추가 마켓은 「갱신」에 맡긴다. */
+  const refreshDue = (row: RegistryMarketplace): boolean => {
+    if (!row.enabled) return false;
+    const fetched = Boolean(known()[row.name]);
+    if (!fetched && !row.preset) return false;
+    if (row.status === "syncing") return true;
+    if (row.attemptedAt && now() - row.attemptedAt < MARKETPLACE_RETRY_MS && (!row.updatedAt || row.updatedAt < row.attemptedAt)) return false;
+    return !(row.status === "ready" && row.updatedAt && now() - row.updatedAt < MARKETPLACE_REFRESH_MS && fetched);
+  };
+  /**
+   * 켜진 기본 제공을 등록하고, 켜진 마켓플레이스 중 하루 지난 것은 새로 받는다. 꺼진 곳은 배경에서 받지 않는다 — 켜거나 「갱신」할 때 받는다.
+   * 설치본은 올리지 않는다. 실패는 그 행의 상태로 남는다.
+   */
+  const ensureMarketplaces = (): Promise<void> => ensuring ??= serial(async () => {
     try {
       for (const preset of PRESET_MARKETPLACES) {
         const row = readRegistry().marketplaces.find((item) => item.name === preset.name);
         // 꺼진 곳은 받지 않으므로 받는 중으로 남은 표시(켰다가 바로 끈 경우 등)를 걷는다 — 남겨 두면 화면이 끝없이 다시 읽는다.
         if (row && !row.enabled) { if (row.status === "syncing") patchMarketplace(preset.name, { status: "ready" }); continue; }
-        if (row && row.status === "ready" && row.updatedAt && now() - row.updatedAt < PRESET_REFRESH_MS && known()[preset.name]) continue;
-        if (row && row.status === "failed" && row.attemptedAt && now() - row.attemptedAt < PRESET_RETRY_MS) continue;
-        if (!row) update((registry) => ({ ...registry, marketplaces: [...registry.marketplaces, { name: preset.name, kind: "github", locator: preset.repo, preset: true, enabled: preset.enabled, status: preset.enabled ? "syncing" : "ready", ...(preset.enabled ? { attemptedAt: now() } : {}) }] }));
-        else patchMarketplace(preset.name, { status: "syncing", attemptedAt: now() });
-        if (known()[preset.name]) {
-          const result = await runCli(["marketplace", "update", preset.name]);
-          if (result.outcome === "ok") await refreshRevisions(preset.name);
-          // CLI 가 없으면 실패로 남겨 재시도 간격(PRESET_RETRY_MS)을 따르게 한다 — 받아 둔 이전 목록은 실패여도 그대로 보인다.
+        if (!row) update((registry) => ({ ...registry, marketplaces: [...registry.marketplaces, { name: preset.name, kind: "github", locator: preset.repo, preset: true, enabled: preset.enabled, status: preset.enabled ? "syncing" : "ready" }] }));
+      }
+      for (const { name } of readRegistry().marketplaces) {
+        // 앞의 것을 받는 동안 꺼지거나 지워졌을 수 있다.
+        const row = readRegistry().marketplaces.find((item) => item.name === name);
+        if (!row || !refreshDue(row)) continue;
+        patchMarketplace(name, { status: "syncing", attemptedAt: now() });
+        if (known()[name]) {
+          const result = await runCli(["marketplace", "update", name]);
+          if (result.outcome === "ok") await refreshRevisions(name);
+          // CLI 가 없으면 실패로 남긴다 — 받아 둔 이전 목록은 실패여도 그대로 보인다.
           const unavailable = result.failureCode === "cli_unavailable";
-          patchMarketplace(preset.name, result.outcome === "ok" ? { status: "ready", updatedAt: now() } : { status: known()[preset.name] && !unavailable ? "ready" : "failed", ...(result.outcome === "ok" ? {} : { error: errorCode(result) }) }, result.outcome === "ok");
+          patchMarketplace(name, result.outcome === "ok" ? { status: "ready", updatedAt: now() } : { status: known()[name] && !unavailable ? "ready" : "failed", ...(result.outcome === "ok" ? {} : { error: errorCode(result) }) }, result.outcome === "ok");
         } else {
-          await fetchMarketplace({ kind: "github", locator: preset.repo, cliSource: preset.repo }, true, preset.name).catch(() => undefined);
+          const preset = PRESET_MARKETPLACES.find((item) => item.name === name);
+          if (preset) await fetchMarketplace({ kind: "github", locator: preset.repo, cliSource: preset.repo }, true, name).catch(() => undefined);
         }
       }
     } finally { ensuring = null; }
@@ -1481,8 +1504,33 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       settlePresetActivation();
       const missing = PRESET_MARKETPLACES.filter((preset) => !readRegistry().marketplaces.some((row) => row.name === preset.name));
       if (missing.length) update((registry) => ({ ...registry, marketplaces: [...registry.marketplaces, ...missing.map((preset): RegistryMarketplace => ({ name: preset.name, kind: "github", locator: preset.repo, preset: true, enabled: preset.enabled, status: preset.enabled ? "syncing" : "ready" }))] }));
-      void ensurePresets();
+      void ensureMarketplaces();
       return catalog();
+    },
+    /**
+     * 전역 설치한 플러그인의 새 버전 — 화면이 떠 있는 동안 되풀이해 읽으므로 설치한 것만 본다. 때가 된 마켓플레이스는 배경에서
+     * 다시 받는다. 설치한 것이 없으면 네트워크도 부르지 않는다.
+     */
+    updates(): PluginUpdatesView {
+      const ids = readGlobalRecord().plugins;
+      if (ids.length === 0) return { checking: false, updates: [] };
+      const registry = readRegistry();
+      if (registry.marketplaces.some(refreshDue)) void ensureMarketplaces();
+      const installs = installed();
+      const updates: PluginUpdateCandidate[] = [];
+      for (const id of ids) {
+        const { marketplace } = splitPluginId(id);
+        const entry = registry.marketplaces.some((row) => row.name === marketplace && row.enabled) ? entryOf(id) : undefined;
+        if (!entry || !installs[id]) continue;
+        const document = documentOf(marketplace);
+        const dir = displayDirOf(id, document, entry, installs);
+        if (!dir) continue;
+        const latest = latestOf(id, entry, document, describe(id, dir).version, installs, registry.trusted);
+        if (!latest.latestVersion) continue;
+        const review = Boolean(latest.latestRuns?.length) || reviewVersions.get(id) === latest.latestVersion;
+        updates.push({ id, name: display(entry, dir).displayName ?? entry.name, version: latest.latestVersion, ...(review ? { review: true as const } : {}) });
+      }
+      return { checking: ensuring !== null, updates };
     },
     /** 전역 설치 목록 — 파일이 없거나 형식이 틀리면 빈 목록이다. */
     listGlobal(): readonly string[] {
