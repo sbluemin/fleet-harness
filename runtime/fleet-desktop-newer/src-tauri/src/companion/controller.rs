@@ -37,6 +37,7 @@ const POINTER_IDLE_1_AFTER_MS: u64 = 1_500;
 const POINTER_IDLE_2_AFTER_MS: u64 = 5_000;
 const SUMMON_FALLBACK_TIMEOUT_MS: u64 = 600;
 const CHAT_READY_TIMEOUT_MS: u64 = 1_500;
+#[cfg(not(target_os = "windows"))]
 const FULLSCREEN_SETTLE_MS: u64 = 700;
 
 struct Inner {

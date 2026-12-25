@@ -376,6 +376,7 @@ struct HostInner {
 pub struct FleetChromeHostConfig {
     pub node_path: PathBuf,
     pub data_dir: PathBuf,
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub home_dir: PathBuf,
     pub extension_src: PathBuf,
     pub relay_src: PathBuf,
