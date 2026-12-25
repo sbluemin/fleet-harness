@@ -126,6 +126,11 @@ fn escape_cmd(value: &str) -> String {
     format!("\"{}\"", value.replace('%', "%%").replace('"', "\"\""))
 }
 
+#[cfg(target_os = "windows")]
+fn normalize_win_path(path: &Path) -> PathBuf {
+    PathBuf::from(path.to_string_lossy().replace('/', "\\"))
+}
+
 fn safe_token_equals(expected: &str, received: &str) -> bool {
     let a = expected.as_bytes();
     let b = received.as_bytes();
@@ -171,9 +176,9 @@ fn resolve_node_path(env: &DesktopEnv) -> PathBuf {
     }
     #[cfg(target_os = "windows")]
     {
-        let managed = env.runtime_root.join("node/node.exe");
+        let managed = env.runtime_root.join("node").join("node.exe");
         if managed.is_file() {
-            return managed;
+            return normalize_win_path(&managed);
         }
         for candidate in [r"C:\dev\node\node.exe", r"C:\Program Files\nodejs\node.exe"] {
             let p = PathBuf::from(candidate);
@@ -181,7 +186,7 @@ fn resolve_node_path(env: &DesktopEnv) -> PathBuf {
                 return p;
             }
         }
-        managed
+        normalize_win_path(&managed)
     }
     #[cfg(not(target_os = "windows"))]
     {
