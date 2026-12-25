@@ -65,5 +65,9 @@ objc2-screen-capture-kit = "0.3"
 [profile.dev]
 debug = "line-tables-only"
 
+# Unoptimized WebP encoding is 30 times slower and drops recorded frames, so a development run would not show real behavior.
+[profile.dev.package.libwebp-sys]
+opt-level = 3
+
 [profile.release]
 strip = "symbols"
