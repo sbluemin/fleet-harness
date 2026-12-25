@@ -165,7 +165,7 @@ export function setupTerrainMesh(ctx: SceneContext): void {
     roughness: 0.90,
     metalness: 0.02,
   }));
-  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v7";
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v8";
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms["uPlazaStone"] = { value: textures.villageFlagstoneMap };
     shader.uniforms["uNight"] = meadowNightUniform;
@@ -696,7 +696,8 @@ export function updateTerrainTint(ctx: SceneContext, frame: SceneFrame): void {
 
   terrainMat.color.copy(terrainDayTint).lerp(
     terrainNightTint,
-    nightFactor * (0.72 - ctx.core.snowStrength * 0.24),
+    // 등불이 없는 곳에서도 길과 풀이 달빛에 구별되는 밝기까지만 어두워진다.
+    nightFactor * (0.50 - ctx.core.snowStrength * 0.02),
   );
   if (ctx.core.rainStrength > 0.004) {
     // 비 올 때 촉촉하게 젖은 초원·흙바닥 색감 및 미세 광택 보정

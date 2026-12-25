@@ -890,7 +890,17 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           diffuseColor.rgb *= mix(vec3(1.0), tAlt / max(sampledDiffuseColor.rgb, vec3(0.2)), smoothstep(0.34, 0.66, tMid));
         #endif
         float tLight = (tBroad - 0.5) * 0.30 + (tMid - 0.5) * 0.17;
-        diffuseColor.rgb *= (1.0 + tLight) * mix(vec3(0.95, 1.0, 1.03), vec3(1.05, 1.01, 0.90), smoothstep(0.25, 0.75, tBroad));
+        diffuseColor.rgb *= 1.0 + tLight;
+        // 풀밭에서만 노란 볕풀과 푸른 그늘풀이 갈리고, 드문드문 맨흙이 드러난다.
+        float tGrass = 0.0;
+        #ifdef USE_COLOR
+          tGrass = smoothstep(0.03, 0.14, vColor.g - max(vColor.r, vColor.b));
+        #endif
+        diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.84, 0.99, 1.06), vec3(1.20, 1.04, 0.70), smoothstep(0.24, 0.76, tBroad * 0.65 + tMid * 0.35)), tGrass * 0.85);
+        float tFine = terrainNoise(tXZ * 0.41 + 5.9);
+        float tSoil = smoothstep(0.66, 0.78, terrainNoise(tXZ * 0.072 + 88.3) * 0.74 + tFine * 0.26) * tGrass;
+        float tSoilLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.30, 1.00, 0.62) * tSoilLuma, tSoil * 0.52);
         // 중앙 광장은 별도 바닥 메시 없이 마을 판석을 재사용하고 디딤돌 링에서 흙길로 이어진다.
         vec2 plazaXZ = vTerrainWorldPos.xz - vec2(0.0, -1.6);
         float plazaR2 = dot(plazaXZ, plazaXZ);
@@ -906,6 +916,8 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         float outerDistColor = length(vTerrainWorldPos.xz);
         float hillMask = smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_RIDGE_SHADE_END_RADIUS)}, outerDistColor);
         float hAng = 0.0;
+        float woods = 0.0;
+        float gully = 0.0;
         if (hillMask > 0.001) {
           hAng = atan(vTerrainWorldPos.z, vTerrainWorldPos.x);
           float ridgeFold = sin(hAng * 14.0 + outerDistColor * 0.022 + sin(hAng * 7.0) * 0.8) * 0.5 + 0.5;
@@ -927,9 +939,14 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           // 산자락을 덮는 먼 숲: 큰 군락의 가장자리를 나무 한 그루 크기의 결로 흩뜨린다.
           float woodCrowns = terrainNoise(tXZ * 0.36);
           float woodMass = terrainNoise(tXZ * 0.031 + 19.1) * 0.62 + tMid * 0.26 + woodCrowns * 0.20;
-          float woods = smoothstep(0.50, 0.60, woodMass) * hillMask * (1.0 - smoothstep(30.0, 54.0, vTerrainWorldPos.y));
+          woods = smoothstep(0.50, 0.60, woodMass) * hillMask * (1.0 - smoothstep(30.0, 54.0, vTerrainWorldPos.y));
           vec3 woodTint = mix(vec3(0.42, 0.62, 0.50), vec3(0.68, 0.86, 0.62), smoothstep(0.28, 0.78, woodCrowns));
           diffuseColor.rgb *= mix(vec3(1.0), woodTint, woods * 0.80);
+          // 능선 사이로 갈라져 내려오는 골
+          float gullyA = 1.0 - abs(terrainNoise(tXZ * 0.021 + 63.0) * 2.0 - 1.0);
+          float gullyB = 1.0 - abs(terrainNoise(tXZ * 0.054 + 9.0) * 2.0 - 1.0);
+          gully = (gullyA * gullyA * gullyA * 0.68 + gullyB * gullyB * gullyB * 0.32) * hillMask;
+          diffuseColor.rgb *= 1.0 - gully * 0.22;
         }
         // 눈 날씨 초원·언덕 은은한 서리/설경 틴트 (한여름 짙은 초록을 톤 다운하고 유기적 눈결 베일 적용)
         if (uSnow > 0.005) {
@@ -983,6 +1000,10 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
             snowTint = mix(snowTint, mix(peakSnowDay, peakSnowNight, uNight), hillMask);
           }
           diffuseColor.rgb = mix(cooledBase, snowTint, snowCov * uSnow);
+          // 눈 덮인 언덕에도 골의 푸른 그늘과 눈을 인 숲 띠가 남는다.
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.58, 0.74, 0.92), min(1.0, gully * 0.85) * uSnow);
+          vec3 snowWoods = mix(vec3(0.20, 0.36, 0.33), vec3(0.62, 0.74, 0.78), smoothstep(0.42, 0.80, terrainNoise(tXZ * 0.36)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowWoods * mix(vec3(1.0), vec3(0.62, 0.74, 0.96), uNight), woods * 0.72 * uSnow);
         }
         `;
 
