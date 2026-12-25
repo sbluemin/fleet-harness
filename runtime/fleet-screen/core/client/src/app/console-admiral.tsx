@@ -9,6 +9,8 @@ import { createCompanionChatTargetStore, type CompanionChatTarget } from "./comp
 /** three.js와 대화창은 첫 화면이 선 뒤에 읽는다. */
 const ConsoleAdmiralLayer = lazy(() => import("./console-admiral-layer.js"));
 
+const NOTHING_CHOSEN = { openAsk: false, openPlan: false, openComposer: false, notice: null } as const;
+
 let noticeSeq = 0;
 
 /**
@@ -24,6 +26,13 @@ export function ConsoleAdmiralHost() {
   const [store] = useState(() => createCompanionChatTargetStore({ hidden: false }));
   const ui = useSyncExternalStore(store.subscribe, store.get, store.get);
   const connectionId = server?.id ?? null;
+  // 다른 서버에서 고른 것은 지금 서버의 제독에게 넘기지 않는다. 대화창은 열어 두고 대화부터 보인다.
+  const shown = ui.connectionId === connectionId
+    ? ui
+    : { ...ui, ...NOTHING_CHOSEN };
+  useEffect(() => {
+    if (store.get().connectionId !== connectionId) store.update({ connectionId, ...NOTHING_CHOSEN });
+  }, [connectionId, store]);
 
   const open = useCallback((target: Omit<CompanionChatTarget, "open" | "connectionId" | "notice"> & {
     readonly notice?: Omit<NonNullable<CompanionChatTarget["notice"]>, "seq"> | undefined;
@@ -39,7 +48,7 @@ export function ConsoleAdmiralHost() {
   return (
     <FeatureErrorBoundary fallback={null}>
       <Suspense fallback={null}>
-        <ConsoleAdmiralLayer key={server.id} server={server} store={store} ui={ui} open={open} />
+        <ConsoleAdmiralLayer key={server.id} server={server} store={store} ui={shown} open={open} />
       </Suspense>
     </FeatureErrorBoundary>
   );
