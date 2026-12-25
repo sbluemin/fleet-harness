@@ -1201,6 +1201,12 @@ struct SettingsModelsDetailView: View {
       }
       .padding(.horizontal, 4)
 
+      if !activePriority.isEmpty {
+        Text(strings.modelsPoolPinHint)
+          .fleetText(.aux)
+          .foregroundStyle(FleetPalette.secondary)
+          .padding(.horizontal, 4)
+      }
       if activePriority.count > 1 {
         let priorityText = activePriority.enumerated()
           .map { "\($0.offset + 1) \(strings.providerDisplayName($0.element))" }
@@ -1505,7 +1511,9 @@ struct SettingsModelsDetailView: View {
       let providerQuota = extrasStore.quotaSummary?.providers.first(where: { $0.id == providerId })
       let displayEntries = entries.map { entry in
         let scopes = SettingsQuotaRules.quotaScopes(forModelId: entry.id, in: extrasStore.modelGroups)
-        let resting = visible && SettingsQuotaRules.isModelResting(provider: providerQuota, quotaScopes: scopes)
+        let resting = visible && SettingsQuotaRules.isModelResting(
+          provider: providerQuota, quotaScopes: scopes, useFirst: settings.modelPool.providerPriority.contains(providerId)
+        )
         return PoolDisplayEntry(entry: entry, resting: resting)
       }
       return PoolDisplayGroup(id: providerId, entries: displayEntries, waiting: !visible)

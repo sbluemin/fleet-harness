@@ -1,14 +1,12 @@
 /** 하위 에이전트(Agent 도구)와 Workflow 단계에 사용하는 코드 규칙 배정. 추론 호출을 하지 않는다. */
 import { FLEET_EXECUTION_AGENT_TYPE } from "@fleet-console/agent-runtime/fleet";
 
-import type { ModelReasoningEffort } from "../models.js";
-import { compareModelAllowance, evaluateModelAllowance } from "./routing-allowance.js";
+import { toClaudeModelId, type ModelReasoningEffort } from "../models.js";
 import {
   buildModelRoutingTable,
   routingTableIsEmpty,
   TIER_EFFORT,
   toRoutingLabel,
-  type ModelRoutingCandidate,
   type ModelRoutingTier,
 } from "./routing-table.js";
 import {
@@ -90,7 +88,10 @@ export function fallbackModelRoutingAssignment(
   if (visible.length === 0) {
     return inherit("no model is exposed for delegation");
   }
-  const candidates = delegationCandidateModels(exposure, now);
+  const blocked = new Set(request.unreachable ?? []);
+  const delegationModels = visible.filter(model => !blocked.has(toClaudeModelId(model)));
+  if (!delegationModels.length) return inherit("every candidate is unreachable this session");
+  const candidates = delegationCandidateModels({ ...exposure, delegationModels }, now);
   if (candidates.length === 0) {
     return inherit("every candidate allowance is critical");
   }
@@ -101,62 +102,17 @@ export function fallbackModelRoutingAssignment(
     return inherit("no model is exposed for delegation");
   }
   const tier = tierOf(request);
-  const blocked = new Set(request.unreachable ?? []);
-  const reachable = table.tiers[tier].filter((candidate) => !blocked.has(candidate.model));
-  if (reachable.length === 0) {
-    return inherit("every candidate is unreachable this session");
-  }
-  const seat = pickSeat(reachable, exposure, now);
-  if (!seat) {
-    return inherit("every candidate allowance is critical");
-  }
+  const seat = table.tiers[tier][0]!;
   if (exposure.providerLoad !== undefined) {
-    exposure.providerLoad.set(seat.model.provider, (exposure.providerLoad.get(seat.model.provider) ?? 0) + 1);
+    exposure.providerLoad.set(seat.provider, (exposure.providerLoad.get(seat.provider) ?? 0) + 1);
   }
   if (exposure.distribution !== undefined) {
-    exposure.distribution.record(seat.model.provider, exposure);
+    exposure.distribution.record(seat.provider, exposure);
   }
   return {
-    model: seat.model.model,
-    ...(seat.model.effort === undefined ? {} : { effort: seat.model.effort }),
-    label: seat.model.label,
-    because: `${describeAsk(request)} → ${tier}${seat.suffix}`,
+    model: seat.model,
+    ...(seat.effort === undefined ? {} : { effort: seat.effort }),
+    label: seat.label,
+    because: `${describeAsk(request)} → ${tier}`,
   };
-}
-
-/** 고른 좌석과, 원장에 덧붙일 한 마디. */
-export interface Seat {
-  readonly model: ModelRoutingCandidate;
-  readonly suffix: string;
-}
-
-/**
- * 코드 규칙으로 좌석을 고른다.
- *
- * - `critical`인 공급자는 제외하며, 전부가 `critical`이어도 `critical`로 폴백하지 않는다(`undefined`).
- * - 측정된 후보(`ok`, `elevated`)는 여유 순으로 앞선다.
- * - 쿼터 미상(`unknown`)은 측정된 후보 뒤에 놓이며 미상끼리는 여유 순위를 매기지 않는다.
- * - 같은 여유 순위(또는 `unknown`끼리)에서는 공급자 누적 배정(`providerLoad`)이 적은 쪽을 먼저 고르고, 같으면 목록 순서를 따른다.
- */
-export function pickSeat(
-  reachable: readonly ModelRoutingCandidate[],
-  exposure: ModelAssignmentExposure,
-  now = Date.now(),
-): Seat | undefined {
-  const usable = reachable
-    .map((candidate, index) => ({
-      candidate,
-      index,
-      allowance: evaluateModelAllowance(exposure.quota?.[candidate.provider], candidate, now),
-    }))
-    .filter((entry) => entry.allowance.pressure !== "critical");
-  if (usable.length === 0) return undefined;
-  const load = (provider: string) => exposure.providerLoad?.get(provider) ?? 0;
-  usable.sort(
-    (left, right) =>
-      compareModelAllowance(left.allowance, right.allowance)
-      || (load(left.candidate.provider) - load(right.candidate.provider))
-      || (left.index - right.index),
-  );
-  return { model: usable[0]!.candidate, suffix: "" };
 }

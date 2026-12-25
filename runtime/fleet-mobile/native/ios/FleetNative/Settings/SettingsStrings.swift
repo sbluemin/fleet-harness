@@ -369,7 +369,10 @@ struct SettingsStrings: Equatable, Sendable {
   var modelsPoolAddHead: String { isKorean ? "모델 담기" : "Add models" }
   var modelsPoolAddButton: String { isKorean ? "＋ 담기" : "+ Add" }
   var modelsPoolAddedButton: String { isKorean ? "✓ 담김" : "✓ Added" }
-  var modelsPoolPin: String { isKorean ? "먼저 쓰기" : "Prefer first" }
+  var modelsPoolPin: String { isKorean ? "먼저 쓰기" : "Use first" }
+  var modelsPoolPinHint: String {
+    isKorean ? "고른 순서대로 한 구독씩 써요. 다 쓰거나 쓸 수 없을 때만 다음으로 넘어가요." : "Use subscriptions in the order selected. Switch only when the current one runs out or becomes unavailable."
+  }
   var modelsPoolEffortsLabel: String { isKorean ? "강도" : "Efforts" }
   var modelsPoolSpeedLabel: String { isKorean ? "속도" : "Speed" }
   var modelsPoolStateWaiting: String { isKorean ? "로그인 대기" : "Waiting for sign-in" }

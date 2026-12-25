@@ -145,6 +145,8 @@ export function safeTimestamp(value: unknown): number | undefined {
 
 export function percent(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  // Rounding a positive remainder away would tell routing the subscription is exhausted.
+  if (value >= 99.5 && value < 100) return value;
   return Math.min(100, Math.max(0, Math.round(value)));
 }
 
