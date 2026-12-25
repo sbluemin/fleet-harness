@@ -344,7 +344,7 @@ export const OCCLUDERS: readonly RegionOccluder[] = (() => {
 
 export const LANDMARKS: readonly RegionLandmark[] = [
   { id: "bridge", x: 0, z: -19 },
-  // 기본 카메라에서 폭포 머리부터 물보라까지 한눈에 들어오는 선반길 중턱.
-  { id: "falls", ...gorgePoint(-21, true, 5) },
+  // 기본 카메라에서 폭포 전체와 발밑이 함께 보이는 선반길 머리. 내리막에 서면 길 마루가 발을 가린다.
+  { id: "falls", ...gorgePoint(-14, true, 5) },
   { id: "arch", x: 28, z: 61 },
 ];

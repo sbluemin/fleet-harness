@@ -554,10 +554,13 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
       error = null;
 
       // Best-effort clipboard copy of extension folder path (no path leaked in logs/errors).
-      try {
-        await copyFolder();
-      } catch {
-        options.log("fleet-chrome clipboard copy skipped: clipboard_copy_failed");
+      // A connected extension reloads by itself, so an update leaves the person's clipboard alone.
+      if (!activePeer || activePeer.socket.destroyed) {
+        try {
+          await copyFolder();
+        } catch {
+          options.log("fleet-chrome clipboard copy skipped: clipboard_copy_failed");
+        }
       }
 
       // If connected with an older version, ask the extension to reload onto the new version.

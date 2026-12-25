@@ -21,6 +21,8 @@ export function ChatInlineHeaderRow({ className, children, ...rest }: ChatInline
 
 export interface ChatInlineHeaderItemProps {
   readonly glyph: React.ReactNode;
+  /** 글리프가 스스로 이름이나 숨김을 정한다. 없으면 장식으로 보고 통째로 숨긴다. */
+  readonly glyphLabelled?: boolean | undefined;
   readonly label: React.ReactNode;
   readonly stateLabel?: string | undefined;
   readonly stateTone?: ChatInlineHeaderStateTone | undefined;
@@ -45,6 +47,7 @@ export interface ChatInlineHeaderItemProps {
  */
 export function ChatInlineHeaderItem({
   glyph,
+  glyphLabelled = false,
   label,
   stateLabel,
   stateTone = "default",
@@ -97,7 +100,7 @@ export function ChatInlineHeaderItem({
       className={itemClasses}
     >
       {entering ? <span className="chat-inline-header-bg" aria-hidden="true" style={delayStyle} /> : null}
-      <span className="chat-inline-header-glyph-wrap" aria-hidden="true" style={delayStyle}>
+      <span className="chat-inline-header-glyph-wrap" aria-hidden={glyphLabelled ? undefined : true} style={delayStyle}>
         {glyph}
       </span>
       <span className={labelClasses} {...labelDataAttributes} style={delayStyle}>

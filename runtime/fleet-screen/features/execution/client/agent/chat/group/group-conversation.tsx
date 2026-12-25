@@ -1,4 +1,4 @@
-import { SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
+import { ObjectiveIcon, SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
@@ -2034,17 +2034,6 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   );
 }
 
-function ReportGoalGlyph() {
-  return (
-    <svg className="chat-inline-header-glyph group-chat-goal-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      <path d="M12.9 6.6A5.2 5.2 0 1 1 9.4 3.1" />
-      <circle cx="8" cy="8" r="2.2" />
-      <path d="M8 8 13.4 2.6" />
-      <path d="M10.9 2.6h2.5v2.5" />
-    </svg>
-  );
-}
-
 /**
  * 사령관 응답 첫 줄의 명시적 보고 목표 표시 — 마운트 시 최종 이름 자리를 먼저 확보해 펼침 중 본문이 밀리지 않게 한다.
  * 같은 보고 안에서도 뒤늦게 붙은 목표만 등장하도록 목표별로 마운트 시각을 고정한다.
@@ -2071,8 +2060,9 @@ function CommodoreReportGoals({ report, owner, open, language }: {
             labelDataAttributes={{ "data-objective-title": objective.id }}
             stateClassName={objective.state ? `group-chat-goal-state is-state-${objective.state}` : "group-chat-goal-state"}
             dataAttributes={objective.state ? { "data-goal-state": objective.state } : undefined}
-            glyph={<ReportGoalGlyph />}
-            label={<><SwarmGlyph referenceId={objective.id} />{objective.title}</>}
+            glyph={<ObjectiveIcon referenceId={objective.id} className="chat-inline-header-glyph group-chat-goal-glyph" />}
+            glyphLabelled
+            label={objective.title}
             stateLabel={stateLabel}
             stateTone={active ? "active" : "default"}
             tone={toneOf(objectiveRecordAvatarKey(objective.id))}

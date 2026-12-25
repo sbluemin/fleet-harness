@@ -231,25 +231,25 @@ function useMarketplaceRefreshing(): readonly string[] {
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
-function useMarketplaceRefresh() {
-  const refreshing = useMarketplaceRefreshing();
-  const refresh = async (name?: string): Promise<void> => {
-    const { bucket, server } = resolveCatalogBucket();
-    const names = name ? [name] : (bucket.catalog.view?.marketplaces.map((marketplace) => marketplace.name) ?? []);
-    for (const item of names) bucket.marketplaceRefreshCounts.set(item, (bucket.marketplaceRefreshCounts.get(item) ?? 0) + 1);
-    publishMarketplaceRefresh(bucket, server);
-    try {
-      await applyCatalog("/commodore/marketplaces/update", name ? { name } : {});
-    } finally {
-      for (const item of names) {
-        const left = (bucket.marketplaceRefreshCounts.get(item) ?? 1) - 1;
-        if (left <= 0) bucket.marketplaceRefreshCounts.delete(item);
-        else bucket.marketplaceRefreshCounts.set(item, left);
-      }
-      publishMarketplaceRefresh(bucket, server);
+/** 마켓플레이스를 다시 받고 그 설치본을 올린다(이름이 없으면 전부). 플러그인 화면과 업데이트 알림이 함께 쓴다. */
+export async function refreshPluginMarketplace(name?: string): Promise<void> {
+  const { bucket, server } = resolveCatalogBucket();
+  const names = name ? [name] : (bucket.catalog.view?.marketplaces.map((marketplace) => marketplace.name) ?? []);
+  for (const item of names) bucket.marketplaceRefreshCounts.set(item, (bucket.marketplaceRefreshCounts.get(item) ?? 0) + 1);
+  publishMarketplaceRefresh(bucket, server);
+  try {
+    await applyCatalog("/commodore/marketplaces/update", name ? { name } : {});
+  } finally {
+    for (const item of names) {
+      const left = (bucket.marketplaceRefreshCounts.get(item) ?? 1) - 1;
+      if (left <= 0) bucket.marketplaceRefreshCounts.delete(item);
+      else bucket.marketplaceRefreshCounts.set(item, left);
     }
-  };
-  return { refreshing, refresh };
+    publishMarketplaceRefresh(bucket, server);
+  }
+}
+function useMarketplaceRefresh() {
+  return { refreshing: useMarketplaceRefreshing(), refresh: refreshPluginMarketplace };
 }
 async function inspectPlugin(pluginId: string): Promise<PluginCatalogEntry> {
   const { bucket, server } = resolveCatalogBucket();
@@ -480,7 +480,7 @@ function PluginTile({ name, iconId, size }: { readonly name: string; readonly ic
 
 const titleOf = (entry: PluginCatalogEntry | undefined, fallback: string): string => entry?.displayName ?? fallback;
 
-const GLOBAL_PLUGINS_STAGE_ID = "global-plugins";
+export const GLOBAL_PLUGINS_STAGE_ID = "global-plugins";
 
 export function GlobalPluginsEntry() {
   const t = getT(useConsoleLocale());
@@ -952,7 +952,7 @@ function usePluginAuthController(t: T, installedKey: string) {
 
 type PluginUpdateState = { readonly kind: "updating" | "done" } | { readonly kind: "failed"; readonly code: string };
 type UpdateTrust = { readonly pluginId: string; readonly version: string; readonly runs: NonNullable<PluginCatalogEntry["runs"]> };
-const isCommitVersion = (version: string): boolean => /^[0-9a-f]{12}$/.test(version);
+export const isCommitVersion = (version: string): boolean => /^[0-9a-f]{12}$/.test(version);
 const rowVersion = (version: string | undefined): string => version && !isCommitVersion(version) ? `v${version.replace(/^v/, "")}` : "";
 const menuVersion = (t: T, version: string | undefined): string => version && isCommitVersion(version) ? t("commodore.plugins.commit", { sha: version.slice(0, 7) }) : rowVersion(version);
 
@@ -1272,6 +1272,14 @@ const STAGE_MY_PREVIEW_LIMIT = 3;
 
 type StageComponentFilter = "all" | "mcp" | "skills" | "hooks";
 type StageSubview = "home" | "my";
+
+/** 알림에서 들어올 때 처음 보일 자리 — 무대가 서는 순간 한 번 쓰고 비운다. */
+let stageArrival: { readonly pluginId: string | null } | null = null;
+/** 설치한 플러그인 전체 목록을 연다. `pluginId` 를 주면 그 플러그인의 상세를, 확인할 명령이 있으면 명령까지 펼친다. */
+export function openInstalledPlugins(pluginId: string | null): void {
+  stageArrival = { pluginId };
+  openStageView(GLOBAL_PLUGINS_STAGE_ID);
+}
 
 interface StageRowState extends RowState {
   readonly server: ServerStore | null;
@@ -1948,6 +1956,25 @@ export function GlobalPluginsStage(): ReactNode {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [auth, backToHome, backToList, cancelPendingRow, marketTab, openedId, pluginUpdates, row, selectTab, subview]);
+
+  // 업데이트 알림에서 왔으면 홈 미리보기에 가려지지 않게 전체 목록이나 확인할 플러그인에서 시작한다.
+  const reviewOnOpenRef = useRef<string | null>(null);
+  useEffect(() => {
+    const arrival = stageArrival;
+    stageArrival = null;
+    if (!arrival) return;
+    setSubview("my");
+    if (arrival.pluginId === null) return;
+    reviewOnOpenRef.current = arrival.pluginId;
+    setDetailOrigin("my");
+    setOpenedId(arrival.pluginId);
+  }, []);
+  const arrivedEntry = openedId ? entriesById.get(openedId) : undefined;
+  useEffect(() => {
+    if (!arrivedEntry || reviewOnOpenRef.current !== arrivedEntry.id) return;
+    reviewOnOpenRef.current = null;
+    if (arrivedEntry.latestVersion && arrivedEntry.latestRuns?.length) pluginUpdates.setTrust({ pluginId: arrivedEntry.id, version: arrivedEntry.latestVersion, runs: arrivedEntry.latestRuns });
+  }, [arrivedEntry, pluginUpdates]);
 
   const filtering = Boolean(needle) || marketFilter !== null || typeFilter !== "all";
   const pool = (view?.plugins ?? []).filter((entry) => marketplacesByName.get(entry.marketplace)?.enabled && matchesEntry(entry));
