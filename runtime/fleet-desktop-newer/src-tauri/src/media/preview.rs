@@ -6,7 +6,7 @@
 use std::{
     collections::HashMap,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use bytes::Bytes;
@@ -34,7 +34,6 @@ const CONSOLE_FETCH_TIMEOUT: Duration = Duration::from_secs(3);
 const PREVIEW_MAX_WIDTH: u32 = 1920;
 const PREVIEW_MAX_HEIGHT: u32 = 1080;
 const PREVIEW_MAX_FPS: u32 = 30;
-const PREVIEW_MIN_INTERVAL: Duration = Duration::from_millis(33);
 const MAX_ACTIVE_PREVIEWS_PER_LABEL: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,13 +203,11 @@ impl PreviewManager {
         let id_for_task = capture_id.clone();
         tauri::async_runtime::spawn(async move {
             let mut session = session;
-            let mut last_emitted: Option<Instant> = None;
 
-            let emit_latest = |frame: &Arc<capture::Frame>, last: &mut Option<Instant>| {
-                if last.is_some_and(|t| t.elapsed() < PREVIEW_MIN_INTERVAL) {
-                    return;
-                }
-                *last = Some(Instant::now());
+            // `SCStream` already paces output via `minimumFrameInterval = 1/PREVIEW_MAX_FPS`
+            // and `watch::Receiver` coalesces bursts, so avoid a second fixed-interval gate here
+            // that would alias 30 fps down to 15 fps on VSync jitter.
+            let emit_latest = |frame: &Arc<capture::Frame>| {
                 let frame_id = frames::put(&label, frame.bgra.clone());
                 mgr.ctx.bridge.emit(
                     "shell.capturePreviewFrame",
@@ -226,7 +223,7 @@ impl PreviewManager {
             };
 
             if let Some(first) = session.frames.borrow_and_update().clone() {
-                emit_latest(&first, &mut last_emitted);
+                emit_latest(&first);
             }
 
             loop {
@@ -239,7 +236,7 @@ impl PreviewManager {
                             break;
                         }
                         if let Some(frame) = session.frames.borrow_and_update().clone() {
-                            emit_latest(&frame, &mut last_emitted);
+                            emit_latest(&frame);
                         }
                     }
                 }
