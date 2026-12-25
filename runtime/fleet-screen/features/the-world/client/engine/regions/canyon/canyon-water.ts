@@ -1,8 +1,8 @@
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, GLSL3, ShaderMaterial, Vector2 } from "three";
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, GLSL3, ShaderMaterial, Vector4 } from "three";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
 import type { RegionSharedUniforms } from "../region-contract.js";
 import { coordRandom } from "./canyon-layout.js";
-import { GORGE_END_Z, GORGE_TIP_S, GORGE_WATER_Y, gorgePoint } from "./canyon-shape.js";
+import { GORGE_END_Z, GORGE_MOUTH_X, GORGE_TIP_S, GORGE_WATER_Y, STREAM, STREAM_HALF, STREAM_Y, gorgePoint } from "./canyon-shape.js";
 
 /** 강·폭포·물보라를 재질 하나로 그린다. 종류는 정점의 `aKind`(0 강, 1 폭포, 2 물보라)로 가른다. */
 export interface CanyonWaterMaterial {
@@ -10,10 +10,19 @@ export interface CanyonWaterMaterial {
   advance(dt: number, reducedMotion: boolean): void;
 }
 
-const FALL_LIP_X = -83;
-const FALL_FOOT_X = -76;
-const FALL_LIP_Y = 29;
-const FALL_HALF = 3.4;
+interface Fall {
+  readonly lip: { readonly x: number; readonly z: number };
+  readonly foot: { readonly x: number; readonly z: number };
+  readonly lipY: number;
+  readonly half: number;
+}
+
+const streamEnd = STREAM.at(-1)!;
+/** 서쪽 큰 바위의 폭포, 남쪽 시내가 떨어지는 폭포. */
+const FALLS: readonly [Fall, Fall] = [
+  { lip: { x: -86, z: GORGE_END_Z }, foot: { x: -75.5, z: GORGE_END_Z }, lipY: 22.5, half: 5.6 },
+  { lip: { x: streamEnd.x + 0.8, z: streamEnd.z + 2.9 }, foot: { x: streamEnd.x - 1.2, z: streamEnd.z - 5 }, lipY: STREAM_Y, half: 2.3 },
+];
 
 class WaterMesh {
   private readonly position: number[] = [];
@@ -52,23 +61,36 @@ class WaterMesh {
   }
 }
 
-/** 바위 틈에서 쏟아지는 폭포. u는 가로(-1..1), v는 떨어진 거리(m). */
+/** 폭포 두 줄기. u는 가로(-1..1), v는 떨어진 거리(m). */
 export function buildFallsGeometry(): BufferGeometry {
   const mesh = new WaterMesh();
   const rows = 22;
   const columns = 9;
-  const drop = FALL_LIP_Y - GORGE_WATER_Y + 0.3;
-  let first = -1;
-  for (let r = 0; r < rows; r += 1) {
-    const t = r / (rows - 1);
-    for (let c = 0; c < columns; c += 1) {
-      const u = (c / (columns - 1)) * 2 - 1;
-      const x = FALL_LIP_X + (FALL_FOOT_X - FALL_LIP_X) * Math.sqrt(t) + (1 - u * u) * 0.7;
-      const id = mesh.vertex(x, FALL_LIP_Y - drop * t * t, GORGE_END_Z + u * FALL_HALF * (0.8 + 0.35 * t), u, drop * t * t, 1);
-      if (first < 0) first = id;
+  for (const { lip, foot, lipY, half } of FALLS) {
+    const drop = lipY - GORGE_WATER_Y + 0.3;
+    const dx = foot.x - lip.x;
+    const dz = foot.z - lip.z;
+    const reach = Math.hypot(dx, dz);
+    let first = -1;
+    for (let r = 0; r < rows; r += 1) {
+      const t = r / (rows - 1);
+      for (let c = 0; c < columns; c += 1) {
+        const u = (c / (columns - 1)) * 2 - 1;
+        const out = Math.sqrt(t) + ((1 - u * u) * 0.7) / reach;
+        const across = u * half * (0.8 + 0.35 * t);
+        const id = mesh.vertex(
+          lip.x + dx * out - (dz / reach) * across,
+          lipY - drop * t * t,
+          lip.z + dz * out + (dx / reach) * across,
+          u,
+          drop * t * t,
+          1,
+        );
+        if (first < 0) first = id;
+      }
     }
+    mesh.grid(first, rows, columns);
   }
-  mesh.grid(first, rows, columns);
   return mesh.build();
 }
 
@@ -78,7 +100,7 @@ export function buildRiverGeometry(): BufferGeometry {
   const columns = 9;
   let rows = 0;
   let first = -1;
-  for (let s = -GORGE_TIP_S; s <= GORGE_TIP_S; s += GORGE_TIP_S / 60) {
+  for (let s = -GORGE_TIP_S; s < GORGE_MOUTH_X; s += 1.6) {
     const north = gorgePoint(s, false, 2.4);
     const south = gorgePoint(s, true, 2.4);
     for (let c = 0; c < columns; c += 1) {
@@ -97,15 +119,46 @@ export function buildRiverGeometry(): BufferGeometry {
   }
   mesh.grid(first, rows, columns);
 
-  for (let i = 0; i < 30; i += 1) {
-    const x = FALL_FOOT_X + 0.6 + coordRandom(i, 1) * 3.6;
-    const z = GORGE_END_Z + (coordRandom(i, 2) - 0.5) * 11;
-    const size = 1.5 + coordRandom(i, 3) * 1.7;
-    const seed = coordRandom(i, 4);
-    const quad = ([[-1, -1], [1, -1], [-1, 1], [1, 1]] as const).map(([cx, cy]) =>
-      mesh.vertex(x, GORGE_WATER_Y + 0.5, z, seed, size, 2, cx, cy));
-    mesh.grid(quad[0]!, 2, 2);
-  }
+  let bank = -1;
+  let along = 0;
+  STREAM.forEach((p, i) => {
+    const a = STREAM[Math.max(0, i - 1)]!;
+    const b = STREAM[Math.min(STREAM.length - 1, i + 1)]!;
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    along += i > 0 ? Math.hypot(p.x - a.x, p.z - a.z) : 0;
+    // 샘은 둥글게 넓고, 끝은 폭포 머리에 맞닿는다.
+    const end = i === STREAM.length - 1 ? 3 / length : 0;
+    for (const u of [-1, 0, 1]) {
+      const w = u * (STREAM_HALF + 0.7);
+      const id = mesh.vertex(
+        p.x - (b.x - a.x) * end - ((b.z - a.z) / length) * w,
+        STREAM_Y,
+        p.z - (b.z - a.z) * end + ((b.x - a.x) / length) * w,
+        u,
+        along,
+        0,
+      );
+      if (bank < 0) bank = id;
+    }
+  });
+  mesh.grid(bank, STREAM.length, 3);
+
+  FALLS.forEach(({ lip, foot, half }, f) => {
+    const reach = Math.hypot(foot.x - lip.x, foot.z - lip.z);
+    const ux = (foot.x - lip.x) / reach;
+    const uz = (foot.z - lip.z) / reach;
+    const count = f === 0 ? 34 : 16;
+    for (let k = 0; k < count; k += 1) {
+      const i = k + f * 50;
+      const out = 0.6 + coordRandom(i, 1) * 3.6;
+      const across = (coordRandom(i, 2) - 0.5) * half * 3;
+      const size = (1.5 + coordRandom(i, 3) * 1.7) * (f === 0 ? 1.1 : 0.8);
+      const seed = coordRandom(i, 4);
+      const quad = ([[-1, -1], [1, -1], [-1, 1], [1, 1]] as const).map(([cx, cy]) =>
+        mesh.vertex(foot.x + ux * out - uz * across, GORGE_WATER_Y + 0.5, foot.z + uz * out + ux * across, seed, size, 2, cx, cy));
+      mesh.grid(quad[0]!, 2, 2);
+    }
+  });
   return mesh.build();
 }
 
@@ -143,7 +196,7 @@ uniform float uFlow;
 uniform float uNight;
 uniform float uSnow;
 uniform vec3 uAtmoColor;
-uniform vec2 uFoot;
+uniform vec4 uFeet;
 out vec4 fragColor;
 
 float ripple(vec2 p) {
@@ -176,7 +229,7 @@ void main() {
     float glint = smoothstep(0.62, 0.95, ripple(p * vec2(0.55, 2.3) + w * 0.8)) * smoothstep(-0.2, 0.7, ripple(p * 0.31 + 2.0));
     col = mix(col, white, glint * 0.4);
     float bank = smoothstep(0.80, 0.86, edge + w * 0.035);
-    float toFoot = length(vWorld.xz - uFoot);
+    float toFoot = min(length(vWorld.xz - uFeet.xy), length(vWorld.xz - uFeet.zw) + 1.5) + step(5.0, vWorld.y) * 99.0;
     float ring = sin(toFoot * 1.9 - uFlow * 3.4 + w * 0.9) * 0.5 + 0.5;
     float churn = 1.0 - smoothstep(2.0, 5.5, toFoot + w);
     float rings = smoothstep(0.72, 0.95, ring) * (1.0 - smoothstep(5.0, 15.0, toFoot)) * 0.6;
@@ -206,7 +259,7 @@ export function createWaterMaterial(shared: RegionSharedUniforms, centerX: numbe
       uNight: shared.uNight,
       uSnow: shared.uSnow,
       uAtmoColor: shared.uAtmoColor as { value: Color },
-      uFoot: { value: new Vector2(centerX + FALL_FOOT_X, centerZ + GORGE_END_Z) },
+      uFeet: { value: new Vector4(centerX + FALLS[0].foot.x, centerZ + FALLS[0].foot.z, centerX + FALLS[1].foot.x, centerZ + FALLS[1].foot.z) },
     },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
