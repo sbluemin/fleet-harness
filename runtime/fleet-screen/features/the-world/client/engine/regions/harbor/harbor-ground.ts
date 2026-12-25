@@ -1,5 +1,5 @@
 import type { Color } from "three";
-import { brookProfile } from "../../brook-geometry.js";
+import { brookProfile, brookSlope } from "../../brook-geometry.js";
 import type {
   RegionCollider,
   RegionGround,
@@ -251,14 +251,18 @@ function mixHex(out: Color, from: number, to: number, t: number): void {
   out.setRGB(mix(r, out.r, t), mix(g, out.g, t), mix(b, out.b, t));
 }
 
-/** 초원 시냇가와 같은 모래 강둑. 시냇물 구간이 끝난 뒤에도 어귀의 모래톱까지 이어진다. */
-function riverBankTint(x: number, z: number, y: number, out: Color): number {
+/**
+ * 초원 시냇가와 같은 모래 강둑. 시냇물 구간이 끝난 뒤에도 어귀의 모래톱까지 이어진다.
+ * 2m 격자에서 높이로 칠하면 좁은 띠가 톱니로 갈라지므로, 물가까지의 거리로 두 칸 넘게 풀어 칠한다.
+ */
+function riverBankTint(x: number, z: number, out: Color): number {
   if (x > -28) return 0;
   const brook = brookProfile(PLACE.x + x);
-  if (y >= 0.34 || Math.abs(z - brook.centerZ) >= brook.halfWidth + 2.6) return 0;
+  const fromWater = Math.abs(z - brook.centerZ) / Math.hypot(1, brookSlope(PLACE.x + x)) - brook.halfWidth;
+  if (fromWater >= 4.6) return 0;
   const fade = 1 - smooth(-44, -28, x);
-  const sand = (1 - smooth(-0.08, 0.34, y)) * 0.84 * fade;
-  const wet = (1 - smooth(-0.24, 0.08, y)) * 0.62 * fade;
+  const sand = (1 - smooth(0.2, 4.6, fromWater)) * 0.84 * fade;
+  const wet = (1 - smooth(-1.2, 2.4, fromWater)) * 0.62 * fade;
   const amount = 1 - (1 - sand) * (1 - wet);
   if (amount <= 0) return 0;
   // 모래를 칠한 뒤 젖은 색을 덧칠한 결과를 한 번에 섞을 색으로 바꾼다.
@@ -287,7 +291,7 @@ export const harborGround: RegionGround = {
     return deckHeight(x, z) !== null ? "wood" : "grass";
   },
   tint(x, z, y, out) {
-    if (x < -90) return riverBankTint(x, z, y, out);
+    if (x < -90) return riverBankTint(x, z, out);
     if (y > 1.6 && z < -52) {
       const inland = -headlandDistance(x, z);
       out.setHex(CLIFF);
@@ -300,7 +304,7 @@ export const harborGround: RegionGround = {
     const d = shoreDistance(x, z);
     const patch = Math.sin(x * 0.31 + Math.sin(z * 0.17) * 2) * 2.4 + Math.sin(z * 0.43 - x * 0.12) * 1.4;
     const sand = 1 - smooth(9, 17, -d + patch);
-    const bank = riverBankTint(x, z, y, out);
+    const bank = riverBankTint(x, z, out);
     if (sand * 0.96 <= bank) return bank;
     if (y > 0.1) out.setHex(SAND);
     else if (y > -0.3) out.setHex(WET_SAND);
