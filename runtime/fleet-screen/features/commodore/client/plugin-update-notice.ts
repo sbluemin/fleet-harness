@@ -64,12 +64,15 @@ export function usePluginUpdateNotice(store: ServerStore | null): PluginUpdateNo
       const response = await store.request(UPDATES_ENDPOINT, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       if (!response.ok) return null;
       const view = await response.json() as PluginUpdatesView;
-      if (turn !== read.current || !Array.isArray(view.updates)) return null;
-      if (view.checking) next = CHECKING_POLL_MS;
-      setState((prev) => {
-        const same = prev.store === store;
-        return { store, updates: view.updates, busy: same && prev.busy, failed: same && prev.failed && view.updates.length > 0 };
-      });
+      if (!Array.isArray(view.updates)) return null;
+      // 뒤이은 읽기나 Console 전환이 있었으면 화면에는 쓰지 않는다.
+      if (turn === read.current) {
+        if (view.checking) next = CHECKING_POLL_MS;
+        setState((prev) => {
+          const same = prev.store === store;
+          return { store, updates: view.updates, busy: same && prev.busy, failed: same && prev.failed && view.updates.length > 0 };
+        });
+      }
       return view.updates;
     } catch {
       return null;
@@ -118,12 +121,16 @@ export function usePluginUpdateNotice(store: ServerStore | null): PluginUpdateNo
         if (getActiveServer() !== store) break;
         try { await refreshPluginMarketplace(name); } catch { ok = false; }
       }
+      const settle = (stuck: boolean) => setState((prev) => (prev.store === store ? { ...prev, busy: false, failed: stuck } : prev));
+      if (getActiveServer() !== store) { settle(false); return; }
       const left = await load();
+      // 결과를 읽지 못했으면 올라갔다고 보지 않는다 — 알림을 그대로 두고 다음 읽기에 맡긴다.
+      if (left === null) { settle(!ok); return; }
       const tried = new Set(direct.map((update) => update.id));
-      const stuck = !ok || (left ?? []).some((update) => tried.has(update.id) && !update.review);
+      const stuck = !ok || left.some((update) => tried.has(update.id) && !update.review);
       // 이미 닫아 둔 것은 닫힌 채로 남긴다.
       if (!stuck) remember(updates.filter((update) => !update.review || handled.versions.includes(versionKey(update))));
-      setState((prev) => (prev.store === store ? { ...prev, busy: false, failed: stuck } : prev));
+      settle(stuck);
     })();
   };
 
