@@ -736,7 +736,7 @@ const owner = ownerKind && ownerId ? {{ kind: ownerKind, id: ownerId, protocolVe
 const server = http.createServer((req, res) => {{
   const url = new URL(req.url || "/", "http://127.0.0.1");
   if (url.pathname === "/api/v1/contract" && req.method === "GET") {{
-    const body = JSON.stringify({{ contract: {{ major: 1, minor: 1 }}, server: {{ id: "wsl-synth-srv", version: VERSION }}, capabilities: CAPABILITIES }});
+    const body = JSON.stringify({{ contract: {{ major: 2, minor: 1 }}, server: {{ id: "wsl-synth-srv", version: VERSION }}, capabilities: CAPABILITIES }});
     res.writeHead(200, {{ "content-type": "application/json", "content-length": Buffer.byteLength(body) }});
     res.end(body);
     return;
