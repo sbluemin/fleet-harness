@@ -271,6 +271,13 @@ impl VeilController {
             .set_startup_veil_chrome(true, Some(&veil_scheme));
         if self.mount_veil_view(&window, false).await {
             self.push_entry_state(initial_state, None, None).await;
+            #[cfg(target_os = "windows")]
+            {
+                // Flush layout and wait briefly for the initial entry frame before revealing the window.
+                let _ = self
+                    .eval_on_veil("void document.documentElement.offsetWidth; '1'")
+                    .await;
+            }
         }
     }
 
@@ -553,26 +560,30 @@ impl VeilController {
         }
         #[cfg(target_os = "windows")]
         {
+            let bg_rgba = super::window::parse_hex_rgba_u8(&self.state.remembered_canvas_color());
             if !super::veil_windows::mount_veil_view(
                 window,
                 &self.entry_html_path,
                 transparent,
+                bg_rgba,
                 &self.log,
             )
             .await
             {
                 return false;
             }
-            for _ in 0..60 {
+            for _ in 0..80 {
                 if self
-                    .eval_on_veil("document.getElementById('status-title') ? '1' : '0'")
+                    .eval_on_veil(
+                        "(document.readyState === 'complete' && document.getElementById('status-title')) ? '1' : '0'",
+                    )
                     .await
                     .as_deref()
                     == Some("1")
                 {
                     return true;
                 }
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                tokio::time::sleep(Duration::from_millis(15)).await;
             }
             true
         }

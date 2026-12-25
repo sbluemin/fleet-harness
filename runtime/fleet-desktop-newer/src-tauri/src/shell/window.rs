@@ -243,6 +243,7 @@ pub struct WindowController {
     handoff_pending: AtomicBool,
     console_ready: AtomicBool,
     quitting: AtomicBool,
+    start_maximized: AtomicBool,
     normal_bounds: Mutex<Option<Rect>>,
     save_seq: AtomicU64,
     last_window_state_json: Mutex<String>,
@@ -264,6 +265,7 @@ impl WindowController {
             handoff_pending: AtomicBool::new(true),
             console_ready: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
+            start_maximized: AtomicBool::new(false),
             normal_bounds: Mutex::new(None),
             save_seq: AtomicU64::new(0),
             last_window_state_json: Mutex::new(String::new()),
@@ -344,9 +346,9 @@ impl WindowController {
         };
         let window = builder.build()?;
 
-        if initial.maximized {
-            let _ = window.maximize();
-        }
+        // Defer maximize until `show_initial_entry_window` so Win32 `SW_MAXIMIZE` does not
+        // reveal a blank main window before the startup entry veil has loaded and painted.
+        self.start_maximized.store(initial.maximized, Ordering::SeqCst);
 
         let canvas_hex = self.state.remembered_canvas_color();
         self.apply_window_background(&window, &canvas_hex);
@@ -423,8 +425,12 @@ impl WindowController {
 
     pub fn show_initial_entry_window(&self) {
         let Some(window) = self.main_window() else { return };
+        let maximize = self.start_maximized.swap(false, Ordering::SeqCst);
         if self.ctx.env.start_inactive {
             show_window_inactive(&window);
+        } else if maximize {
+            let _ = window.maximize();
+            let _ = window.set_focus();
         } else {
             let _ = window.show();
             let _ = window.set_focus();

@@ -627,17 +627,13 @@ unsafe extern "system" fn top_resize_wnd_proc(
             let sx = (lparam & 0xFFFF) as i16 as i32;
             let sy = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             let mut pt = WinPoint { x: sx, y: sy };
-            let mut client = WinRect::default();
-            if ScreenToClient(main, &mut pt) != 0 && GetClientRect(main, &mut client) != 0 {
-                let cw = (client.right - client.left).max(0);
+            if ScreenToClient(main, &mut pt) != 0 {
                 let dpi = window_dpi(main);
-                let frame_x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
-                    + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-                if pt.x < frame_x {
+                let scale = dpi as f64 / 96.0;
+                // Baseline 0.93.3 at 96 DPI: top-left corner is x=0..12, y=0..7 (DWM coords).
+                let corner_left = (13.0 * scale).round().max(1.0) as i32;
+                if pt.x < corner_left {
                     return HTTOPLEFT;
-                }
-                if pt.x >= cw - frame_x {
-                    return HTTOPRIGHT;
                 }
             }
             return HTTOP;
@@ -745,9 +741,8 @@ unsafe extern "system" fn overlay_wnd_proc(
             if changed {
                 refresh_caption_overlay();
             }
-            if next.is_some() {
-                return 0;
-            }
+            // Fall through to DefWindowProcW (matching Windows Terminal NonClientIslandWindow)
+            // so Windows 11 Snap Layouts observes WM_NCMOUSEMOVE on HTMAXBUTTON.
         }
         WM_NCMOUSELEAVE | WM_MOUSELEAVE | WM_CANCELMODE | WM_CAPTURECHANGED => {
             let changed = {
@@ -767,9 +762,6 @@ unsafe extern "system" fn overlay_wnd_proc(
             };
             if changed {
                 refresh_caption_overlay();
-            }
-            if matches!(msg, WM_NCMOUSELEAVE | WM_MOUSELEAVE) {
-                return 0;
             }
         }
         WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
@@ -1052,11 +1044,10 @@ pub fn refresh_caption_overlay() {
             x: (client_w - strip_w).max(0),
             y: 0,
         };
-        let frame_y = unsafe {
-            (GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
-                + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi))
-            .max(4)
-        };
+        // Baseline 0.93.3 at 96 DPI: DWM top border is y=0..7 (8px, including the 1px DWM border
+        // at client y=-1), so the inside-client top resize band left of the caption buttons is
+        // 7 DIP tall (client y=0..6), scaled by DPI.
+        let frame_y = (7.0 * scale).round().max(1.0) as i32;
         let owner_visible = unsafe { IsWindowVisible(main) != 0 && IsIconic(main) == 0 };
         let should_hide =
             !owner_visible || st.fullscreen || st.window_alpha == 0 || strip_w <= 0 || strip_h <= 0;
@@ -1107,7 +1098,6 @@ pub fn refresh_caption_overlay() {
             top_resize,
             st.window_alpha,
             dst_client,
-            client_w,
             strip_w,
             strip_h,
             frame_y,
@@ -1129,7 +1119,6 @@ pub fn refresh_caption_overlay() {
         top_resize,
         window_alpha,
         dst_pt,
-        client_w,
         w,
         h,
         frame_y,
@@ -1148,17 +1137,21 @@ pub fn refresh_caption_overlay() {
     let position_top_resize = || {
         if !top_resize.is_null() {
             unsafe {
-                if maximized || client_w <= 0 || frame_y <= 0 {
+                // Span only to the left of the caption buttons (x = 0..dst_pt.x) so the 3 caption
+                // buttons respond from DWM y=1 (client y=0); DWM y=0 (client y=-1) handles the
+                // 1px resize row above the buttons, and overlay_wnd_proc handles the rightmost
+                // 1px HTTOPRIGHT column.
+                if maximized || dst_pt.x <= 0 || frame_y <= 0 {
                     if IsWindowVisible(top_resize) != 0 {
                         ShowWindow(top_resize, SW_HIDE);
                     }
                 } else {
                     SetWindowPos(
                         top_resize,
-                        ptr::null_mut(), // HWND_TOP (above caption overlay on the top resize band)
+                        ptr::null_mut(), // HWND_TOP
                         0,
                         0,
-                        client_w,
+                        dst_pt.x,
                         frame_y,
                         SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     );
@@ -1336,28 +1329,19 @@ unsafe fn hit_test_main(hwnd: Hwnd, sx: i32, sy: i32) -> Option<Lresult> {
         return None;
     }
 
-    // Top resize border when not maximized.
-    if !maximized {
-        let frame_x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
-            + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-        let frame_y = (GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
-            + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi))
-        .max(4);
-        if pt.y < frame_y {
-            if pt.x < frame_x {
-                return Some(HTTOPLEFT);
-            }
-            if pt.x >= cw - frame_x {
-                return Some(HTTOPRIGHT);
-            }
-            return Some(HTTOP);
-        }
-    }
-
     // Top-right 138 DIP × strip_h caption button strip.
+    // Baseline 0.93.3 at 96 DPI: over the caption buttons, DWM y=0 (client y=-1) is resize,
+    // client y>=0 (DWM y>=1) hits the buttons except the rightmost 1px column of the top resize
+    // band (y=0..6 in client coords) which is HTTOPRIGHT when not maximized.
     let strip_w = (WINDOWS_CAPTION_BUTTONS_WIDTH_DIP * scale).round().max(3.0) as i32;
     let strip_left = cw - strip_w;
+    let frame_y = (7.0 * scale).round().max(1.0) as i32;
+    let right_corner_px = scale.round().max(1.0) as i32;
+
     if pt.x >= strip_left && pt.y < strip_h_px {
+        if !maximized && pt.y < frame_y && pt.x >= cw - right_corner_px {
+            return Some(HTTOPRIGHT);
+        }
         let rel_x = pt.x - strip_left;
         let b1 = (46.0 * scale).round() as i32;
         let b2 = (92.0 * scale).round() as i32;
@@ -1368,6 +1352,16 @@ unsafe fn hit_test_main(hwnd: Hwnd, sx: i32, sy: i32) -> Option<Lresult> {
             return Some(HTMAXBUTTON);
         }
         return Some(HTCLOSE);
+    }
+
+    // Top resize border left of the caption buttons when not maximized (DWM y=0..7 -> client y=0..6,
+    // top-left corner x=0..12 scaled by DPI).
+    if !maximized && pt.y < frame_y {
+        let corner_left = (13.0 * scale).round().max(1.0) as i32;
+        if pt.x < corner_left {
+            return Some(HTTOPLEFT);
+        }
+        return Some(HTTOP);
     }
 
     None

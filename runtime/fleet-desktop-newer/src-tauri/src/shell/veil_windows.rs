@@ -107,6 +107,7 @@ pub async fn mount_veil_view(
     window: &WebviewWindow,
     entry_html: &Path,
     transparent: bool,
+    background_rgba: Option<(u8, u8, u8, u8)>,
     log: &Logger,
 ) -> bool {
     dismiss_veil(&window.app_handle().clone());
@@ -165,13 +166,20 @@ pub async fn mount_veil_view(
                         let _ = s3.SetAreBrowserAcceleratorKeysEnabled(false);
                     }
                 }
-                if transparent {
-                    if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
+                if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
+                    if transparent {
                         let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
                             A: 0,
                             R: 0,
                             G: 0,
                             B: 0,
+                        });
+                    } else if let Some((r, g, b, _)) = background_rgba {
+                        let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                            A: 255,
+                            R: r,
+                            G: g,
+                            B: b,
                         });
                     }
                 }
