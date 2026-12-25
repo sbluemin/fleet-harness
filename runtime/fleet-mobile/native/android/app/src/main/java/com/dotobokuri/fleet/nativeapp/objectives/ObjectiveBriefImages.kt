@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -20,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -157,7 +157,7 @@ internal fun rememberBriefImageActions(
     }
   }
   removing?.let { image ->
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = dismiss,
       title = { Text(if (ko) "이미지 ${image.number}을 삭제할까요?" else "Delete image ${image.number}?") },
       text = {

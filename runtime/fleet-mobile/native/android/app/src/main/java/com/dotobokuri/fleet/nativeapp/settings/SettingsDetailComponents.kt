@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
 import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
 import com.dotobokuri.fleet.nativeapp.ui.FleetShape
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -207,7 +207,7 @@ internal fun ConfirmDialog(
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(title) },
     text = { Text(body) },

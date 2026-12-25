@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDropdownMenu
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -67,9 +69,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -296,7 +296,7 @@ internal fun CommanderChatScreen(
 
   // Confirmation dialog: B-17 Compact sessions
   if (confirmingCompact) {
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { confirmingCompact = false },
       title = {
         Text(if (korean) "컨텍스트를 압축할까요?" else "Compact context?")
@@ -328,7 +328,7 @@ internal fun CommanderChatScreen(
   // Confirmation dialog: Stop all when 2+ active turns
   if (confirmingStopAll) {
     val activeCount = uiState.activeWorkingCount
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { confirmingStopAll = false },
       title = {
         Text(if (korean) "진행 중인 작업 ${activeCount}건을 모두 멈출까요?" else "Stop all $activeCount active turns?")
@@ -689,7 +689,7 @@ internal fun CommanderChatScreen(
                 ) {
                   Icon(Icons.Outlined.Add, if (korean) "더보기" else "More", Modifier.size(22.dp))
                 }
-                DropdownMenu(
+                FleetDropdownMenu(
                   expanded = moreMenuOpen,
                   onDismissRequest = { moreMenuOpen = false },
                   properties = PopupProperties(focusable = false),

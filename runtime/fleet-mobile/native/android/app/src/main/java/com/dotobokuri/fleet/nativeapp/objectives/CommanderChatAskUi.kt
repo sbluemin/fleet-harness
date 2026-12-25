@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -175,7 +175,7 @@ private fun QuestionAskCard(
   val unansweredCount = unansweredIndices.size
 
   if (confirmingSkip) {
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { if (!isBusy) confirmingSkip = false },
       title = {
         Text(if (korean) "이 질문에 답하지 않을까요?" else "Skip this question?")

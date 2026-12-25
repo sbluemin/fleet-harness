@@ -288,8 +288,9 @@ private fun ConnectedHome(
   var queue by remember(login, currentStore) { mutableStateOf<AttentionQueue?>(null) }
   val visit = queue
   var isApprovalPanelOpen by remember(session.sessionKey) { mutableStateOf(false) }
-  var isAttentionFullListOpen by remember(session.sessionKey) { mutableStateOf(false) }
-  var attentionReturnOrigin by remember(session.sessionKey) { mutableStateOf<AttentionReturnOrigin?>(null) }
+  // Folding recreates the activity. The list itself is read again, so only the fact that it was open is kept.
+  var isAttentionFullListOpen by rememberSaveable(session.sessionKey) { mutableStateOf(false) }
+  var attentionReturnOrigin by rememberSaveable(session.sessionKey) { mutableStateOf<AttentionReturnOrigin?>(null) }
   var pendingOpenCommodoreId by remember(session.sessionKey) { mutableStateOf<String?>(null) }
   var pendingSessionEntry by remember(session.sessionKey) { mutableStateOf<PendingSessionEntry?>(null) }
   var focusedAskId by remember(session.sessionKey) { mutableStateOf<String?>(null) }
@@ -326,8 +327,11 @@ private fun ConnectedHome(
     if (attentionStoreState == null) {
       queue = null
       isApprovalPanelOpen = false
-      isAttentionFullListOpen = false
-      attentionReturnOrigin = null
+      // The roster is checked again after folding. The list has no rows and stays covered until then.
+      if (!session.isValid || state.isReadOnly) {
+        isAttentionFullListOpen = false
+        attentionReturnOrigin = null
+      }
       pendingOpenCommodoreId = null
       focusedAskId = null
       bannerModel = null

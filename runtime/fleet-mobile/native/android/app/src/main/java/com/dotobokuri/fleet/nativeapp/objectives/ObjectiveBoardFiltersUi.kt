@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,7 +31,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -151,7 +151,7 @@ internal fun BoardFilterBar(
   if (sheetOpen) {
     var nameQuery by rememberSaveable { mutableStateOf("") }
     val matches = remember(owners, nameQuery) { owners.filter { it.name.contains(nameQuery.trim(), ignoreCase = true) } }
-    ModalBottomSheet(
+    FleetModalSheet(
       onDismissRequest = { onSheetOpen(false) },
       sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {

@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.memory
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetFilterChip
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -47,7 +48,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -341,24 +341,12 @@ private fun MemoryTreeContent(
             .horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          FilterChip(
-            selected = state.statusFilter == null,
-            onClick = { onToggleStatusFilter(null) },
-            label = { Text(strings.filterAll) },
-          )
+          FleetFilterChip(strings.filterAll, state.statusFilter == null) { onToggleStatusFilter(null) }
           if (staleCount > 0) {
-            FilterChip(
-              selected = state.statusFilter == MemoryStatusFilter.STALE,
-              onClick = { onToggleStatusFilter(MemoryStatusFilter.STALE) },
-              label = { Text(strings.filterStale) },
-            )
+            FleetFilterChip(strings.filterStale, state.statusFilter == MemoryStatusFilter.STALE) { onToggleStatusFilter(MemoryStatusFilter.STALE) }
           }
           if (freshCount > 0) {
-            FilterChip(
-              selected = state.statusFilter == MemoryStatusFilter.FRESH,
-              onClick = { onToggleStatusFilter(MemoryStatusFilter.FRESH) },
-              label = { Text(strings.filterFresh) },
-            )
+            FleetFilterChip(strings.filterFresh, state.statusFilter == MemoryStatusFilter.FRESH) { onToggleStatusFilter(MemoryStatusFilter.FRESH) }
           }
         }
       }

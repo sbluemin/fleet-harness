@@ -363,7 +363,7 @@ internal fun ArchiveRecordRow(
       }
     }
     when {
-      onOpenRestored != null -> TextButton(onOpenRestored) { Text(if (strings.isKorean) "복원됨 · 열기" else "Restored · Open") }
+      onOpenRestored != null -> TextButton(onOpenRestored) { Text(if (strings.isKorean) "열기" else "Open") }
       isPicking -> Checkbox(checked = selected == true, onCheckedChange = null, Modifier.padding(end = 12.dp), enabled = enabled)
       isThisRestoring -> CircularProgressIndicator(
         Modifier.padding(end = 12.dp).size(18.dp).semantics { contentDescription = strings.archiveRestoring }, strokeWidth = 2.dp,

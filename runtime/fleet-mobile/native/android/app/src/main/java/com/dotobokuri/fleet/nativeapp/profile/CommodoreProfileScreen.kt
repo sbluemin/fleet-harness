@@ -1,7 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.profile
 
-import androidx.compose.ui.platform.LocalDensity
-import com.dotobokuri.fleet.nativeapp.ui.KeepTextSize
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -60,7 +60,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,7 +88,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
@@ -220,7 +218,7 @@ fun CommodoreProfileScreen(
 
   val theaterToRemove = pendingRemovalTheater
   if (theaterToRemove != null && canEdit) {
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { pendingRemovalTheater = null },
       title = { Text(strings.removeTheaterTitle) },
       text = { Text(strings.removeTheaterMessage(theaterToRemove.label)) },
@@ -329,7 +327,6 @@ private fun ProfileContentBody(
         )
       }
     }
-    if (view != null) FleetGroupNote(strings.usageLine(view.run.sessionCount, view.run.costUsd, view.run.actions))
   }
 }
 
@@ -580,12 +577,10 @@ private fun ProfileFolderBrowserSheet(
     if (needle.isEmpty()) entries else entries.filter { it.name.lowercase().contains(needle) }
   }
 
-  val density = LocalDensity.current
-  Dialog(
+  FleetDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {
-    KeepTextSize(density) {
     Surface(
       modifier = Modifier.fillMaxSize(),
       color = MaterialTheme.colorScheme.background,
@@ -866,12 +861,11 @@ private fun ProfileFolderBrowserSheet(
         }
       }
     }
-    }
   }
 
   val trustPath = pendingTrustPath
   if (trustPath != null) {
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { pendingTrustPath = null },
       title = { Text(strings.trustConfirmTitle) },
       text = { Text(strings.trustConfirmMessage(trustPath)) },
@@ -989,7 +983,7 @@ internal fun CommodoreDeleteDialog(
     }
   }
 
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = { if (!busy) onDismiss() },
     title = { Text(strings.deleteTitle) },
     text = {

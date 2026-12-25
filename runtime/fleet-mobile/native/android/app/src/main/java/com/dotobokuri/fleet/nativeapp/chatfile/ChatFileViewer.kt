@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.chatfile
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -74,7 +75,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentWire
 import com.dotobokuri.fleet.nativeapp.attachments.ViewerExportActions
@@ -265,7 +265,7 @@ private fun ChatFileViewerDialog(
     }
   }
 
-  Dialog(
+  FleetDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {

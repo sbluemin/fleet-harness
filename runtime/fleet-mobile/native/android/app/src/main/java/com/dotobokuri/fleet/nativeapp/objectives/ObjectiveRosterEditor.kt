@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,11 +12,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -109,7 +109,7 @@ internal fun RosterEditorSheet(
 
   if (editor is RosterEditor.Remove) {
     val role = editor.member.role
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { if (enabled) onDismiss() },
       title = { Text(if (ko) "구성원을 삭제할까요?" else "Remove member?") },
       text = {
@@ -162,7 +162,7 @@ internal fun RosterEditorSheet(
   }
   val routing = if (ko) "라우팅" else "Routing"
   val auto = if (ko) "자동" else "Auto"
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = { if (enabled) onDismiss() },
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
   ) {

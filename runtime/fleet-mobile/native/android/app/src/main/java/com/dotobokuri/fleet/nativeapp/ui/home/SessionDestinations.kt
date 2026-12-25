@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
@@ -26,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchivedFinishedReadOnlyDetailScreen
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchivedFinishedState
@@ -66,7 +66,7 @@ internal fun SessionDestinations(
   val korean = labels.korean
   val strings = remember(korean) { ObjectivesStrings.forLocale(if (korean) Locale.KOREAN else Locale.ENGLISH) }
   val theaters = commodore.theaters.associate { it.id to it.label }
-  if (chat != null) Dialog(onDismissRequest = closeChat, properties = sessionWindow) {
+  if (chat != null) FleetDialog(onDismissRequest = closeChat, properties = sessionWindow) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
       TextButton(onClick = { openDetail(chat.id) }, modifier = Modifier.align(Alignment.End)) {
         Text(if (korean) "목표 열기" else "Open objective")
@@ -74,7 +74,7 @@ internal fun SessionDestinations(
       CommanderChatScreen(session, chat, commodore.name, commodore, avatarLooks, korean, reduced, onBack = closeChat)
     }
   }
-  if (detail != null) Dialog(onDismissRequest = closeDetail, properties = sessionWindow) {
+  if (detail != null) FleetDialog(onDismissRequest = closeDetail, properties = sessionWindow) {
     BackHandler(onBack = closeDetail)
     ObjectiveDetailScreen(
       resolution = ObjectiveDetailResolution.Found(detail), sessionKey = session.sessionKey,
@@ -85,7 +85,7 @@ internal fun SessionDestinations(
       avatarLooks = avatarLooks, commodores = listOf(commodore),
     )
   }
-  if (archive) Dialog(onDismissRequest = closeArchive, properties = sessionWindow) {
+  if (archive) FleetDialog(onDismissRequest = closeArchive, properties = sessionWindow) {
     val palette = rememberHomePalette()
     val assembly = entries?.archive
     Column(Modifier.fillMaxSize().background(palette.canvas).safeDrawingPadding()) {
@@ -123,7 +123,7 @@ internal fun SessionDestinations(
         if (message != null) Text(message, Modifier.padding(16.dp), color = palette.secondaryText)
       }
       selected?.let { id ->
-        Dialog(onDismissRequest = { selected = null }, properties = sessionWindow) {
+        FleetDialog(onDismissRequest = { selected = null }, properties = sessionWindow) {
           ArchivedFinishedReadOnlyDetailScreen(
             session, commodore.id, id, commodore.name, theaters, shared, controller, assembly.api, strings, reduced,
             onBack = { selected = null },

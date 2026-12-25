@@ -1,11 +1,11 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -197,7 +197,7 @@ private fun RosterRow(
       else Text(activity.label(ko, failed, count), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1)
     },
   )
-  if (open) ModalBottomSheet(
+  if (open) FleetModalSheet(
     onDismissRequest = { open = false },
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     shape = FleetShape.Sheet,

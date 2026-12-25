@@ -9,7 +9,7 @@ import android.provider.Settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dashboard
@@ -46,7 +46,7 @@ internal fun moreBadgeColor(tone: MoreBadgeTone): Color {
 }
 
 internal fun MoreIconKey.toImageVector(): ImageVector = when (this) {
-  MoreIconKey.SPARK -> Icons.Outlined.AutoAwesome
+  MoreIconKey.BELL -> Icons.Outlined.Notifications
   MoreIconKey.ARCHIVE -> Icons.Outlined.Archive
   MoreIconKey.COMMAND_BOARD -> Icons.Outlined.Dashboard
   MoreIconKey.CHART -> Icons.Outlined.BarChart

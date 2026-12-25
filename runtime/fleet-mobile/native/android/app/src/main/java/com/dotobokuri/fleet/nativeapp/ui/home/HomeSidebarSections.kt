@@ -1,7 +1,8 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
-import androidx.compose.ui.platform.LocalDensity
-import com.dotobokuri.fleet.nativeapp.ui.KeepTextSize
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -44,7 +45,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,7 +52,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -82,7 +81,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
@@ -517,7 +515,7 @@ internal fun CommodoreContextMenuSheet(
   val palette = rememberHomePalette()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
     containerColor = palette.canvas,
@@ -609,7 +607,7 @@ internal fun MoveToSectionSheet(
   val palette = rememberHomePalette()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
     containerColor = palette.canvas,
@@ -671,7 +669,7 @@ internal fun SectionActionsSheet(
   val palette = rememberHomePalette()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
     containerColor = palette.canvas,
@@ -726,7 +724,7 @@ internal fun SectionNameDialog(
   var name by remember(initialName) { mutableStateOf(initialName) }
   val trimmed = name.trim()
 
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(title) },
     text = {
@@ -765,7 +763,7 @@ internal fun DeleteSectionConfirmDialog(
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(labels.deleteSection) },
     text = { Text(labels.deleteSectionQuestion(section.name)) },
@@ -795,12 +793,10 @@ internal fun StandaloneCommodoreProfileDialog(
   onDismiss: () -> Unit,
 ) {
   val palette = rememberHomePalette()
-  val density = LocalDensity.current
-  Dialog(
+  FleetDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {
-    KeepTextSize(density) {
     Surface(
       modifier = Modifier.fillMaxSize(),
       color = palette.canvas,
@@ -847,7 +843,6 @@ internal fun StandaloneCommodoreProfileDialog(
           )
         }
       }
-    }
     }
   }
 }

@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -221,7 +221,7 @@ internal fun CommodoreDecisionDock(
 
   val completeConfirmGoalId = pendingCompleteGoalId
   if (completeConfirmGoalId != null && onCompleteObjective != null) {
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { pendingCompleteGoalId = null },
       title = { Text(objectiveStrings.completeConfirmTitle) },
       text = { Text(objectiveStrings.completeConfirmMessage) },

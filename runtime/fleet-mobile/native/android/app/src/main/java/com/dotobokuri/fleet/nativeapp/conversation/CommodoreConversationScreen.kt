@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDropdownMenu
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.semantics.stateDescription
@@ -79,9 +81,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -1326,7 +1326,7 @@ private fun CommodoreConversationBody(
               ) {
                 Icon(Icons.Outlined.Add, strings.composerMoreAria, Modifier.size(22.dp))
               }
-              DropdownMenu(
+              FleetDropdownMenu(
                 expanded = moreMenuOpen,
                 onDismissRequest = { moreMenuOpen = false },
                 properties = PopupProperties(focusable = false),
@@ -1371,7 +1371,7 @@ private fun CommodoreConversationBody(
     if (uiState.canCompose) editors.Overlay(attachmentState, attachmentStrings, uiState.quotes, controller::setQuotes)
 
     if (uiState.isConfirmingClearHistory) {
-      AlertDialog(
+      FleetAlertDialog(
         onDismissRequest = controller::cancelClearHistory,
         title = { Text(strings.clearHistoryConfirmTitle) },
         text = { Text(strings.clearHistoryConfirmMessage) },

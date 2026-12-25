@@ -92,7 +92,7 @@ object MoreProjection {
         key = MoreKeys.CORE_ATTENTION,
         kind = MoreItemKind.ATTENTION,
         targetId = MoreKeys.CORE_ATTENTION,
-        icon = MoreIconKey.SPARK,
+        icon = MoreIconKey.BELL,
         title = strings.attentionTitle,
         badge = badgeText?.let { MoreBadge(text = it, tone = MoreBadgeTone.AWAITING) },
         badgeCount = safeAttentionCount,

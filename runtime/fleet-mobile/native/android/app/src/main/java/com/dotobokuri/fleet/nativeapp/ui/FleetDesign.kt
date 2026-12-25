@@ -1,5 +1,10 @@
 package com.dotobokuri.fleet.nativeapp.ui
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.ripple
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -23,7 +28,6 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -132,8 +136,8 @@ internal fun FleetTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * A sheet's heading, centered between its buttons. The title only gets the room both sides leave,
- * so large text wraps instead of running under a button.
+ * A sheet's heading, centered in the sheet. A title too long for that moves off center into the room the
+ * buttons leave, and only then wraps. It never runs under a button.
  */
 @Composable
 internal fun FleetSheetBar(
@@ -158,12 +162,13 @@ internal fun FleetSheetBar(
     val loose = constraints.copy(minWidth = 0, minHeight = 0)
     val left = start.measure(loose)
     val right = end.measure(loose)
-    val side = maxOf(left.width, right.width)
-    val center = name.measure(loose.copy(maxWidth = (constraints.maxWidth - side * 2).coerceAtLeast(0)))
+    val room = (constraints.maxWidth - left.width - right.width).coerceAtLeast(0)
+    val center = name.measure(loose.copy(maxWidth = room))
     val height = maxOf(constraints.minHeight, center.height, maxOf(left.height, right.height))
     layout(constraints.maxWidth, height) {
       left.placeRelative(0, (height - left.height) / 2)
-      center.placeRelative((constraints.maxWidth - center.width) / 2, (height - center.height) / 2)
+      val x = ((constraints.maxWidth - center.width) / 2).coerceIn(left.width, left.width + room - center.width)
+      center.placeRelative(x, (height - center.height) / 2)
       right.placeRelative(constraints.maxWidth - right.width, (height - right.height) / 2)
     }
   }
@@ -191,7 +196,7 @@ internal fun FleetMenuButton(
 @Composable
 internal fun FleetPopover(open: Boolean, onDismiss: () -> Unit, items: @Composable () -> Unit) {
   BackHandler(enabled = open, onBack = onDismiss)
-  DropdownMenu(
+  FleetDropdownMenu(
     expanded = open,
     onDismissRequest = onDismiss,
     shape = FleetShape.Large,
@@ -216,6 +221,32 @@ internal fun FleetMenuItem(
     enabled = enabled,
     onClick = onClick,
   )
+}
+
+/** A filter over a list: the chosen one is a low, borderless pill, the others are plain words. The touch target stays 48dp. */
+@Composable
+internal fun FleetFilterChip(label: String, isSelected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+  val tokens = LocalFleetTokens.current
+  val touches = remember { MutableInteractionSource() }
+  Box(
+    modifier
+      .heightIn(min = 48.dp)
+      .selectable(isSelected, interactionSource = touches, indication = null, role = Role.Tab, onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      label,
+      Modifier
+        .clip(CircleShape)
+        .background(if (isSelected) tokens.surfaceRaised else Color.Transparent)
+        .indication(touches, ripple())
+        .widthIn(min = 56.dp)
+        .padding(horizontal = 12.dp, vertical = 7.dp),
+      style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
+      color = if (isSelected) tokens.textPrimary else tokens.textSecondary,
+      maxLines = 1,
+    )
+  }
 }
 
 /** The one mark a row may carry at its end. */

@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
 import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
 import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -696,7 +696,7 @@ private fun ConsoleUpdateActions(
     OutlinedButton(onClick = controller::checkForUpdates, modifier = Modifier.fillMaxWidth()) { Text(strings.checkNow) }
   }
   if (confirming && offer != null) {
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { confirming = false },
       title = { Text("Console v${offer.version} → v${offer.target}") },
       text = {

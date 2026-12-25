@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDropdownMenu
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material.icons.outlined.Archive
@@ -59,9 +61,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -292,7 +292,7 @@ internal fun ObjectivesBrowserScreen(
 
   var startNotice by remember(session.sessionKey) { mutableStateOf<String?>(null) }
   startNotice?.let { notice ->
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { startNotice = null },
       text = { Text(notice) },
       confirmButton = { TextButton(onClick = { startNotice = null }) { Text(strings.fileViewerCloseAria) } },
@@ -1003,7 +1003,7 @@ private fun CreateObjectiveDialog(
     selectedCommodoreId.isNotBlank() &&
     selectedCommodoreId == selectedCommodore.id && theaters.any { it.id == selectedTheaterId }
 
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = { if (!submitting) onDismiss() },
     title = { Text(strings.createObjectiveTitle) },
     text = {
@@ -1017,7 +1017,7 @@ private fun CreateObjectiveDialog(
             ) {
               Text("${strings.commodoreFieldLabel}: ${selectedCommodore.name}")
             }
-            DropdownMenu(
+            FleetDropdownMenu(
               expanded = commodoreMenuOpen,
               onDismissRequest = { commodoreMenuOpen = false },
             ) {
@@ -1045,7 +1045,7 @@ private fun CreateObjectiveDialog(
             ) {
               Text("${strings.theaterFieldLabel}: ${selectedTheater.label.ifBlank { selectedTheater.id }}")
             }
-            DropdownMenu(
+            FleetDropdownMenu(
               expanded = theaterMenuOpen,
               onDismissRequest = { theaterMenuOpen = false },
             ) {

@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -50,7 +51,6 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
@@ -1022,7 +1022,7 @@ internal fun ObjectiveDetailScreen(
         onSubmission?.invoke(ReviewSubmission.IDLE)
       }
     }
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = dismiss,
       title = { Text(dialogTitle) },
       text = {
@@ -1788,7 +1788,7 @@ private fun ObjectiveEditDialog(
   val scope = rememberCoroutineScope()
   val canSave = !submitting && title.trim().isNotEmpty() && (!busy || (today == initialToday && dueDate == initialDueDate))
 
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = { if (!submitting) onDismiss() },
     title = { Text(strings.editObjectiveTitle) },
     text = {
@@ -1890,7 +1890,7 @@ private fun ObjectiveContextDialog(
   val scope = rememberCoroutineScope()
   val canSubmit = !submitting && !busy && (!required || text.trim().isNotEmpty())
 
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = { if (!submitting) onDismiss() },
     title = { Text(title) },
     text = {

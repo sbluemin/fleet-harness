@@ -1,7 +1,5 @@
 package com.dotobokuri.fleet.nativeapp.ui
 
-import androidx.compose.ui.unit.Density
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -25,7 +23,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
@@ -159,11 +156,6 @@ internal fun FleetChoiceRow(
   }
 }
 
-/** A dialog or sheet opens its own window, which drops the text size chosen in the app. Pass the caller's density in. */
-@Composable
-internal fun KeepTextSize(density: Density, content: @Composable () -> Unit) =
-  CompositionLocalProvider(LocalDensity provides density, content = content)
-
 /** A plain bottom sheet: a centered title and rows. Long content scrolls, a footer stays. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -176,8 +168,7 @@ internal fun FleetSheet(
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val tokens = LocalFleetTokens.current
-  val density = LocalDensity.current
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onDismiss,
     modifier = modifier,
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -186,16 +177,14 @@ internal fun FleetSheet(
     contentColor = tokens.textPrimary,
     properties = ModalBottomSheetProperties(securePolicy = if (isSecure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
   ) {
-    KeepTextSize(density) {
-      Text(
-        title,
-        Modifier.fillMaxWidth().padding(start = FleetSpace.Page, end = FleetSpace.Page, bottom = 12.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary, textAlign = TextAlign.Center,
-      )
-      Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(bottom = 16.dp)) {
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content)
-        footer?.invoke(this)
-      }
+    Text(
+      title,
+      Modifier.fillMaxWidth().padding(start = FleetSpace.Page, end = FleetSpace.Page, bottom = 12.dp).semantics { heading() },
+      style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary, textAlign = TextAlign.Center,
+    )
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(bottom = 16.dp)) {
+      Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content)
+      footer?.invoke(this)
     }
   }
 }

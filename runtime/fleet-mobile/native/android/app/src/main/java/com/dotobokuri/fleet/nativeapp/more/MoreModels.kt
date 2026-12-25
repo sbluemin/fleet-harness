@@ -98,7 +98,7 @@ data class MoreTrailingValue(
 )
 
 enum class MoreIconKey {
-  SPARK,
+  BELL,
   ARCHIVE,
   COMMAND_BOARD,
   CHART,

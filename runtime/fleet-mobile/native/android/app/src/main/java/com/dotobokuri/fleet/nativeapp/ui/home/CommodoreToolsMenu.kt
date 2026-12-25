@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
-import com.dotobokuri.fleet.nativeapp.ui.KeepTextSize
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.foundation.layout.width
@@ -60,7 +61,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.TrackChanges
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
@@ -111,7 +111,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownLightboxHost
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
@@ -339,13 +338,11 @@ internal fun CommodoreToolsMenu(
         val detach = session.onInvalidate { close() }
         onDispose { detach() }
       }
-      val density = LocalDensity.current
-      Dialog(
+      FleetDialog(
         // System back: section → detail → conversation. Memory's own back handler (an open entry) runs first.
         onDismissRequest = { if (sectionKey != null) showSection(null) else close() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
       ) {
-        KeepTextSize(density) {
         CommodoreDetailHost(
           description = description,
           session = session,
@@ -364,7 +361,6 @@ internal fun CommodoreToolsMenu(
             onRequest(request)
           },
         )
-        }
       }
     }
   }
@@ -618,7 +614,11 @@ private fun CommodoreDetailHost(
     }
 
     if (showContext && view != null) {
-      DetailContextSheet(view.run.context, labels, onDismiss = { showContext = false })
+      DetailContextSheet(
+        view.run.context, labels,
+        usageLine = profileStrings.usageLine(view.run.sessionCount, view.run.costUsd, view.run.actions),
+        onDismiss = { showContext = false },
+      )
     }
 
     // A8: Direct model pickers from detail overview
@@ -704,7 +704,7 @@ private fun CommodoreDetailHost(
     }
 
     if (showClearConfirm && canEdit) {
-      AlertDialog(
+      FleetAlertDialog(
         onDismissRequest = { if (!quickBusy) showClearConfirm = false },
         title = { Text(labels.clearConfirmTitle) },
         text = { Text(labels.clearConfirmBody) },
@@ -1076,9 +1076,9 @@ internal fun formatContextTokens(tokens: Long): String = when {
   else -> tokens.toString()
 }
 
-/** How full the conversation is, when it will be summarized, and what fills it. */
+/** How full the conversation is, when it will be summarized, what fills it, and what the Commodore has used. */
 @Composable
-private fun DetailContextSheet(context: ProfileContextUsage?, labels: CommodoreDetailLabels, onDismiss: () -> Unit) {
+private fun DetailContextSheet(context: ProfileContextUsage?, labels: CommodoreDetailLabels, usageLine: String, onDismiss: () -> Unit) {
   val palette = rememberHomePalette()
   FleetSheet(labels.contextUsageTitle, onDismiss) {
     Column(
@@ -1087,27 +1087,28 @@ private fun DetailContextSheet(context: ProfileContextUsage?, labels: CommodoreD
     ) {
       if (context == null || context.maxTokens <= 0L) {
         Text(labels.contextNoUsage, style = MaterialTheme.typography.bodyLarge, color = palette.secondaryText)
-        return@Column
-      }
-      Text(
-        "${context.percent}% · ${formatContextTokens(context.usedTokens)} / ${formatContextTokens(context.maxTokens)}",
-        style = MaterialTheme.typography.bodyLarge, color = palette.primaryText,
-      )
-      LinearProgressIndicator(
-        progress = { context.ratio },
-        modifier = Modifier.fillMaxWidth().height(6.dp),
-        color = contextColor(context, palette).takeIf { it != palette.secondaryText } ?: palette.primaryText,
-        drawStopIndicator = {},
-      )
-      context.compactPercent?.let {
-        Text(labels.contextCompactNote(it), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
-      }
-      context.detail?.slices.orEmpty().take(3).forEach { slice ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          Text(slice.label, style = MaterialTheme.typography.bodySmall, color = palette.primaryText)
-          Text(formatContextTokens(slice.tokens), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+      } else {
+        Text(
+          "${context.percent}% · ${formatContextTokens(context.usedTokens)} / ${formatContextTokens(context.maxTokens)}",
+          style = MaterialTheme.typography.bodyLarge, color = palette.primaryText,
+        )
+        LinearProgressIndicator(
+          progress = { context.ratio },
+          modifier = Modifier.fillMaxWidth().height(6.dp),
+          color = contextColor(context, palette).takeIf { it != palette.secondaryText } ?: palette.primaryText,
+          drawStopIndicator = {},
+        )
+        context.compactPercent?.let {
+          Text(labels.contextCompactNote(it), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+        }
+        context.detail?.slices.orEmpty().take(3).forEach { slice ->
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(slice.label, style = MaterialTheme.typography.bodySmall, color = palette.primaryText)
+            Text(formatContextTokens(slice.tokens), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+          }
         }
       }
+      Text(usageLine, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
     }
   }
 }

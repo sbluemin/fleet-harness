@@ -145,7 +145,7 @@ internal fun ComputerStatus(
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
           if (remoteActions != null && user.operatorId != null) {
@@ -163,7 +163,7 @@ internal fun ComputerStatus(
             text = computerStopFailureMessage(ko),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(start = 26.dp),
+            modifier = Modifier.padding(start = 28.dp),
           )
         }
       }
@@ -505,7 +505,7 @@ private fun ComputerPreviewCard(
             modifier = Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
           if (indexBadge != null) CarouselIndex(indexBadge)

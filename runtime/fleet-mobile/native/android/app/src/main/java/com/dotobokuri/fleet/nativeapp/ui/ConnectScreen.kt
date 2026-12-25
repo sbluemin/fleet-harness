@@ -67,7 +67,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -92,7 +91,7 @@ fun ConsoleManagerSheet(state: FleetUiState.Connected, vm: FleetViewModel) {
   SecureWindowEffect(active = link.isNotEmpty())
   when {
     // The connected scaffold stays mounted behind the manager. Keep scanner taps in their own window.
-    scanning -> Dialog(
+    scanning -> FleetDialog(
       onDismissRequest = { scanning = false },
       properties = DialogProperties(
         usePlatformDefaultWidth = false,

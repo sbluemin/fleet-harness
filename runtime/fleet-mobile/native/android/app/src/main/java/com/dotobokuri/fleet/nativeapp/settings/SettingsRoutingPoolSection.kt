@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetFilterChip
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.foundation.shape.CircleShape
 import com.dotobokuri.fleet.nativeapp.ui.FleetSheetAction
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -311,17 +311,9 @@ internal fun SettingsCatalogContent(
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      FilterChip(
-        selected = activeFilter == null,
-        onClick = { providerFilter = null },
-        label = { Text(detail.filterAll) },
-      )
+      FleetFilterChip(detail.filterAll, activeFilter == null) { providerFilter = null }
       available.forEach { provider ->
-        FilterChip(
-          selected = activeFilter == provider.id,
-          onClick = { providerFilter = provider.id },
-          label = { Text(strings.providerDisplayName(provider.id)) },
-        )
+        FleetFilterChip(strings.providerDisplayName(provider.id), activeFilter == provider.id) { providerFilter = provider.id }
       }
     }
 

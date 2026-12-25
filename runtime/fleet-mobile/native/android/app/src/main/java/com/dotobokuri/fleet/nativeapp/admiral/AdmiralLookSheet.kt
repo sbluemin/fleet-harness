@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,7 +37,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
@@ -204,7 +204,7 @@ internal fun AdmiralLookSheet(
     }
   }
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = { if (!saving) onClose() },
     sheetState = sheetState,
     sheetMaxWidth = 640.dp,

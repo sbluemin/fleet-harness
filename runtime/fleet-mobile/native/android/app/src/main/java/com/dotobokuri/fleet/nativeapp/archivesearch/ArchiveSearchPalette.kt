@@ -1,12 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.archivesearch
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -51,8 +46,6 @@ internal data class ArchiveSearchPalette(
   val subtleSurface: Color,
   val selectedBg: Color,
   val chipBg: Color,
-  val chipSelectedBg: Color,
-  val chipSelectedText: Color,
   val hairline: Color,
   val hairlineStrong: Color,
   val primaryText: Color,
@@ -82,8 +75,6 @@ internal fun rememberArchiveSearchPalette(): ArchiveSearchPalette {
       subtleSurface = tokens.surfaceRaised,
       selectedBg = tokens.rowSelected,
       chipBg = tokens.surfaceRaised,
-      chipSelectedBg = tokens.surfaceRaised,
-      chipSelectedText = tokens.textPrimary,
       hairline = tokens.hairline,
       hairlineStrong = tokens.hairlineStrong,
       primaryText = tokens.textPrimary,
@@ -295,25 +286,6 @@ internal fun SearchSectionHeading(
       .fillMaxWidth()
       .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp)
       .semantics { heading() },
-  )
-}
-
-/** A chip that filters. The chosen one is a quiet surface, the others are plain words. */
-@Composable
-internal fun SearchFilterChip(label: String, isSelected: Boolean, palette: ArchiveSearchPalette, onClick: () -> Unit) {
-  Text(
-    label,
-    Modifier
-      .clip(CircleShape)
-      .background(if (isSelected) palette.chipSelectedBg else Color.Transparent)
-      .semantics { selected = isSelected }
-      .clickable(role = Role.Tab, onClick = onClick)
-      .heightIn(min = 48.dp)
-      .wrapContentHeight()
-      .padding(horizontal = 12.dp),
-    style = MaterialTheme.typography.bodySmall,
-    color = if (isSelected) palette.chipSelectedText else palette.secondaryText,
-    maxLines = 1,
   )
 }
 

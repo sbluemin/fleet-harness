@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetFilterChip
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -81,7 +83,7 @@ private fun AdmiralSheetFrame(
   val ko = isAppKorean()
   val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val scope = rememberCoroutineScope()
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = close,
     sheetState = sheet,
     sheetMaxWidth = 720.dp,
@@ -191,15 +193,15 @@ internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (As
     item(key = "search") {
       Column {
         OutlinedTextField(query, { if (it.length <= 200) query = it }, Modifier.fillMaxWidth(),
-          placeholder = { Text(ko.word("과거·정리한 작전까지 검색", "Search current and past operations"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          placeholder = { Text(ko.word("과거·정리한 작전까지 검색", "Search all operations"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
           singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) },
           trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
             Icon(Icons.Rounded.Close, ko.word("검색어 지우기", "Clear search"))
           } }, shape = RoundedCornerShape(18.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          FilterChip(filter == null, { filter = null }, { Text(ko.word("전체", "All")) })
+          FleetFilterChip(ko.word("전체", "All"), filter == null) { filter = null }
           Section.entries.forEach { section ->
-            FilterChip(filter == section, { filter = section }, { Text(ko.word(section.ko, section.en)) })
+            FleetFilterChip(ko.word(section.ko, section.en), filter == section) { filter = section }
           }
         }
       }

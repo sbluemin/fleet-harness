@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -90,7 +91,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentWire
@@ -357,7 +357,7 @@ internal fun ObjectiveFileViewerDialog(
   // Freeze the displayed order for this visit. Changing pages disposes the previous fetch and zoom state.
   val pages = remember(objectiveId, target) { targets.takeIf { target in it } ?: listOf(target) }
   var index by remember(objectiveId, target) { mutableIntStateOf(pages.indexOf(target)) }
-  Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+  FleetDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
       if (pages.size > 1) {
         Row(

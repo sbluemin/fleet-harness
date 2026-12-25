@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -47,7 +48,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -1029,7 +1029,7 @@ private fun PlanShipDetailSheet(
     crewList.filter { it.id != ship.crewId || it.isTaskforce != ship.isTaskforce }
   }
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onClose,
     sheetState = sheetState,
     sheetMaxWidth = 720.dp,
@@ -1249,7 +1249,7 @@ private fun PlanProposalPreviewSheet(
     target.option.ships?.let { computeOptionDiff(plan.ships, it) }
   }
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onClose,
     sheetState = sheetState,
     sheetMaxWidth = 720.dp,
@@ -1385,7 +1385,7 @@ private fun PlanJournalSheet(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val now = remember(plan.rev, plan.moves.size) { System.currentTimeMillis() }
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onClose,
     sheetState = sheetState,
     sheetMaxWidth = 720.dp,
@@ -1558,7 +1558,7 @@ private fun PlanLaunchConfirmSheet(
     nowMs = clockMs,
   )
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = { if (!launching) onClose() },
     sheetState = sheetState,
     sheetMaxWidth = 720.dp,
@@ -1705,7 +1705,7 @@ internal fun PlanCloseConfirmSheet(
   val waves = remember(plan.ships) { plan.waves }
   val opTitle = plan.name.ifBlank { plan.aim.ifBlank { ko.word("작전 입안", "Operation plan") } }
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = { if (!busy) onClose() },
     sheetState = sheetState,
     sheetMaxWidth = 720.dp,

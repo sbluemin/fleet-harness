@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.archivesearch
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetFilterChip
 import androidx.compose.material3.MaterialTheme
 import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
 import com.dotobokuri.fleet.nativeapp.ui.FleetMark
@@ -191,7 +192,7 @@ internal fun ArchiveUnifiedSearchScreen(
             .semantics { contentDescription = strings.kindGroupAria },
         ) {
           UnifiedSearchFilter.entries.forEach { chip ->
-            SearchFilterChip(strings.filterLabel(chip), filter == chip, palette) { filter = chip }
+            FleetFilterChip(strings.filterLabel(chip), filter == chip) { filter = chip }
           }
         }
       }

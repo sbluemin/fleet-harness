@@ -1,7 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
-import androidx.compose.ui.platform.LocalDensity
-import com.dotobokuri.fleet.nativeapp.ui.KeepTextSize
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,7 +26,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
@@ -329,14 +327,12 @@ internal fun CommodoreLookSheet(
     }
   }
 
-  val density = LocalDensity.current
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = { if (!saving) onClose() },
     sheetState = sheetState,
     containerColor = palette.canvas,
     modifier = Modifier.testTag("commodore-look-sheet"),
   ) {
-    KeepTextSize(density) {
     Column(
       Modifier
         .fillMaxWidth()
@@ -522,7 +518,6 @@ internal fun CommodoreLookSheet(
         ) { Text(labels.save) }
       }
       Spacer(Modifier.height(16.dp))
-    }
     }
   }
 }

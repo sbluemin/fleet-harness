@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDropdownMenu
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,7 +53,6 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -448,7 +448,7 @@ internal fun ObjectiveGoalChat(
                     modifier = Modifier.size(22.dp),
                   )
                 }
-                DropdownMenu(
+                FleetDropdownMenu(
                   expanded = moreMenuOpen,
                   onDismissRequest = { moreMenuOpen = false },
                   properties = PopupProperties(focusable = false),

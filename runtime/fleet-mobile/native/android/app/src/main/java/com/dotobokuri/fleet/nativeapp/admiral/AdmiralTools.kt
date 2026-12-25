@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -178,7 +179,7 @@ internal fun ToolsSheet(store: AdmiralStore, close: () -> Unit, openLook: () -> 
           }
         }
       }
-      if (confirm) AlertDialog(
+      if (confirm) FleetAlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text(routine.name) },
         text = { Text(ko.word("이 루틴을 삭제할까요? 되돌릴 수 없어요.", "Delete this routine? This cannot be undone.")) },

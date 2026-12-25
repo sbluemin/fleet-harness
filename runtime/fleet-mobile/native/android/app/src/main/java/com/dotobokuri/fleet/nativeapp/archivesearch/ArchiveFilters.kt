@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.archivesearch
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetFilterChip
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -77,7 +78,7 @@ internal fun ArchiveFilters(
   if (owners.isEmpty()) return
   val ko = strings.isKorean
   Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-    SearchFilterChip(strings.kindAll, owner == null && age == ArchiveAge.ALL, palette) {
+    FleetFilterChip(strings.kindAll, owner == null && age == ArchiveAge.ALL) {
       onOwner(null)
       onAge(ArchiveAge.ALL)
     }
@@ -87,11 +88,11 @@ internal fun ArchiveFilters(
         ArchiveAge.OLD -> if (ko) "30일 이상" else "30+ days"
         ArchiveAge.EXPIRING -> if (policy?.days == null) return@forEach else if (ko) "곧 만료" else "Expiring soon"
       }
-      SearchFilterChip(label, option == age, palette) { onAge(if (option == age) ArchiveAge.ALL else option) }
+      FleetFilterChip(label, option == age) { onAge(if (option == age) ArchiveAge.ALL else option) }
     }
     if (owners.size > 1) {
       owners.forEach { (id, name) ->
-        SearchFilterChip(name, owner == id, palette) { onOwner(if (owner == id) null else id) }
+        FleetFilterChip(name, owner == id) { onOwner(if (owner == id) null else id) }
       }
     }
   }
