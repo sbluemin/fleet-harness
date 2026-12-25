@@ -44,6 +44,53 @@ pub const MACOS_TRAFFIC_LIGHTS_SPAN: f64 = 60.0;
 pub const MACOS_TRAFFIC_LIGHTS_RIGHT: f64 = 16.0;
 pub const MACOS_TRAFFIC_LIGHTS_HEIGHT: f64 = 14.0;
 
+/// Windows WCO caption button strip constants (window-policy.ts & own-screen-controller.ts).
+pub const WINDOWS_CAPTION_BUTTONS_WIDTH_DIP: f64 = 138.0;
+pub const TRANSPARENT_TITLE_BAR_OVERLAY_COLOR: &str = "#00000000";
+pub const DARK_VEIL_SYMBOL_COLOR: &str = "#a7a7a7";
+pub const LIGHT_VEIL_SYMBOL_COLOR: &str = "#1c1c1c";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTitleBarOverlay {
+    pub color: String,
+    pub symbol_color: String,
+    pub height: i64,
+}
+
+/// Exact port of `title-bar-overlay-refresh.ts zoomedOverlayHeight`.
+pub fn zoomed_overlay_height(height: i64, zoom_factor: f64) -> i64 {
+    if !(zoom_factor > 0.0) || !zoom_factor.is_finite() {
+        return height.max(1);
+    }
+    ((height as f64) * zoom_factor).round().max(1.0) as i64
+}
+
+/// Exact port of `window-policy.ts resolveWindowsTitleBarOverlay`.
+pub fn resolve_windows_title_bar_overlay(
+    symbol_color: Option<&str>,
+    height: i64,
+    startup_veil_active: bool,
+    startup_veil_scheme: Option<&str>,
+) -> ResolvedTitleBarOverlay {
+    let symbol = if startup_veil_active {
+        if startup_veil_scheme == Some("light") {
+            LIGHT_VEIL_SYMBOL_COLOR.to_string()
+        } else {
+            DARK_VEIL_SYMBOL_COLOR.to_string()
+        }
+    } else {
+        symbol_color
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DARK_VEIL_SYMBOL_COLOR)
+            .to_string()
+    };
+    ResolvedTitleBarOverlay {
+        color: TRANSPARENT_TITLE_BAR_OVERLAY_COLOR.into(),
+        symbol_color: symbol,
+        height,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f64,
@@ -134,6 +181,22 @@ pub fn traffic_light_position(zoom_factor: f64, band: i64) -> (f64, f64) {
 
 /// Computes `BridgeTitleBarCutouts` JSON matching `own-screen-controller.ts`.
 pub fn compute_title_bar_cutouts(fullscreen: bool, zoom_factor: f64, band_height: i64) -> Value {
+    let platform = if cfg!(target_os = "macos") {
+        "darwin"
+    } else if cfg!(target_os = "windows") {
+        "win32"
+    } else {
+        "linux"
+    };
+    compute_title_bar_cutouts_for(platform, fullscreen, zoom_factor, band_height)
+}
+
+pub fn compute_title_bar_cutouts_for(
+    platform: &str,
+    fullscreen: bool,
+    zoom_factor: f64,
+    band_height: i64,
+) -> Value {
     let factor = if zoom_factor > 0.0 { zoom_factor } else { 1.0 };
     if fullscreen {
         return json!({
@@ -142,14 +205,31 @@ pub fn compute_title_bar_cutouts(fullscreen: bool, zoom_factor: f64, band_height
             "trailing": null,
         });
     }
-    let leading_dip =
-        MACOS_TRAFFIC_LIGHTS_LEFT + MACOS_TRAFFIC_LIGHTS_SPAN + MACOS_TRAFFIC_LIGHTS_RIGHT;
+    if platform == "darwin" {
+        let leading_dip =
+            MACOS_TRAFFIC_LIGHTS_LEFT + MACOS_TRAFFIC_LIGHTS_SPAN + MACOS_TRAFFIC_LIGHTS_RIGHT;
+        return json!({
+            "bandHeight": band_height,
+            "leading": {
+                "width": (leading_dip / factor).ceil() as i64,
+                "height": band_height,
+            },
+            "trailing": null,
+        });
+    }
+    if platform == "win32" {
+        return json!({
+            "bandHeight": band_height,
+            "leading": null,
+            "trailing": {
+                "width": (WINDOWS_CAPTION_BUTTONS_WIDTH_DIP / factor).ceil() as i64,
+                "height": band_height,
+            },
+        });
+    }
     json!({
         "bandHeight": band_height,
-        "leading": {
-            "width": (leading_dip / factor).ceil() as i64,
-            "height": band_height,
-        },
+        "leading": null,
         "trailing": null,
     })
 }
@@ -228,9 +308,9 @@ impl WindowController {
         self.ctx.app.get_webview_window("main")
     }
 
-    /// Creates the hidden main window with restored geometry, theme background, and traffic light placement.
+    /// Creates the hidden main window with restored geometry, theme background, and native chrome.
     pub fn create_main_window(self: &Arc<Self>, shim: &str) -> Result<WebviewWindow> {
-        let (work_areas, primary) = query_macos_work_areas();
+        let (work_areas, primary) = query_work_areas();
         let saved = self.state.load_window_state();
         let initial = resolve_initial_window(saved, &work_areas, primary);
         *self.normal_bounds.lock() = Some(initial.bounds);
@@ -250,7 +330,13 @@ impl WindowController {
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true);
         #[cfg(target_os = "windows")]
-        let builder = builder.decorations(false);
+        let builder = {
+            let mut b = builder.decorations(false);
+            if let Some(icon) = super::tray::load_window_icon(&self.ctx) {
+                b = b.icon(icon);
+            }
+            b
+        };
         let window = builder.build()?;
 
         if initial.maximized {
@@ -259,6 +345,12 @@ impl WindowController {
 
         let canvas_hex = self.state.remembered_canvas_color();
         self.apply_window_background(&window, &canvas_hex);
+        #[cfg(target_os = "windows")]
+        {
+            let scheme = self.state.remembered_scheme();
+            let symbol = self.state.remembered_symbol_color();
+            super::window_windows::attach_main_window(&window, self.clone(), &scheme, &symbol);
+        }
         self.place_traffic_lights_on(&window);
         self.install_window_listeners(&window);
         Ok(window)
@@ -272,6 +364,11 @@ impl WindowController {
                 ctrl.capture_normal_bounds(&win_handle);
                 ctrl.schedule_save_window_state();
                 ctrl.place_traffic_lights_on(&win_handle);
+                #[cfg(target_os = "windows")]
+                {
+                    let fs = win_handle.is_fullscreen().unwrap_or(false);
+                    super::window_windows::set_fullscreen_state(fs);
+                }
                 ctrl.emit_window_state_if_changed();
                 ctrl.emit_cutouts_if_changed();
             }
@@ -411,6 +508,8 @@ impl WindowController {
             let _ = window.set_zoom(factor);
             self.place_traffic_lights_on(&window);
         }
+        #[cfg(target_os = "windows")]
+        super::window_windows::refresh_caption_overlay();
         self.emit_cutouts_if_changed();
         self.ctx.hub.announce(Fact::ZoomChanged(factor));
     }
@@ -422,11 +521,28 @@ impl WindowController {
         if let Some(window) = self.main_window() {
             self.place_traffic_lights_on(&window);
         }
+        #[cfg(target_os = "windows")]
+        super::window_windows::refresh_caption_overlay();
         self.emit_cutouts_if_changed();
     }
 
     pub fn set_backdrop_transparent(&self, transparent: bool) {
         self.backdrop_transparent.store(transparent, Ordering::SeqCst);
+    }
+
+    pub fn set_appearance(&self, scheme: &str, background_hex: &str, foreground_hex: &str) {
+        self.set_background_hex(background_hex);
+        #[cfg(target_os = "windows")]
+        super::window_windows::update_appearance(scheme, foreground_hex);
+        #[cfg(not(target_os = "windows"))]
+        let _ = (scheme, foreground_hex);
+    }
+
+    pub fn set_startup_veil_chrome(&self, active: bool, scheme: Option<&str>) {
+        #[cfg(target_os = "windows")]
+        super::window_windows::set_startup_veil_state(active, scheme);
+        #[cfg(not(target_os = "windows"))]
+        let _ = (active, scheme);
     }
 
     pub fn set_background_hex(&self, hex: &str) {
@@ -459,8 +575,8 @@ impl WindowController {
             "state": self.read_window_state_json(),
             "insets": { "top": 0, "right": 0, "bottom": 0, "left": 0 },
             "titleBar": {
-                "supported": true,
-                "supportsBackdropTransparent": false,
+                "supported": cfg!(any(target_os = "macos", target_os = "windows")),
+                "supportsBackdropTransparent": cfg!(target_os = "windows"),
                 "cutouts": self.read_cutouts_json(),
             }
         })
@@ -665,6 +781,12 @@ impl WindowController {
                 web.setUnderPageBackgroundColor(Some(&color));
             });
         }
+        #[cfg(target_os = "windows")]
+        {
+            if let Some((r, g, b, a)) = parse_hex_rgba_u8(hex) {
+                let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, a)));
+            }
+        }
     }
 
     /// Ensures the window's logical position/size matches macOS DIP coordinates cleanly.
@@ -696,7 +818,11 @@ fn show_window_inactive(window: &WebviewWindow) {
             ns_window.orderBack(None);
         });
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        super::window_windows::show_window_inactive(window);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = window.show();
     }
@@ -714,7 +840,7 @@ fn read_window_bounds_dip(window: &WebviewWindow) -> Option<Rect> {
     })
 }
 
-fn query_macos_work_areas() -> (Vec<Rect>, Rect) {
+fn query_work_areas() -> (Vec<Rect>, Rect) {
     let fallback = Rect {
         x: 0.0,
         y: 0.0,
@@ -747,24 +873,40 @@ fn query_macos_work_areas() -> (Vec<Rect>, Rect) {
             .collect();
         (areas, primary)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = fallback;
+        super::window_windows::query_work_areas()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         (vec![fallback], fallback)
     }
 }
 
+#[allow(dead_code)]
 fn parse_hex_rgba(hex: &str) -> Option<(f64, f64, f64, f64)> {
+    let (r, g, b, a) = parse_hex_rgba_u8(hex)?;
+    Some((
+        r as f64 / 255.0,
+        g as f64 / 255.0,
+        b as f64 / 255.0,
+        a as f64 / 255.0,
+    ))
+}
+
+pub fn parse_hex_rgba_u8(hex: &str) -> Option<(u8, u8, u8, u8)> {
     let raw = hex.strip_prefix('#')?;
     if raw.len() != 6 && raw.len() != 8 {
         return None;
     }
-    let r = u8::from_str_radix(&raw[0..2], 16).ok()? as f64 / 255.0;
-    let g = u8::from_str_radix(&raw[2..4], 16).ok()? as f64 / 255.0;
-    let b = u8::from_str_radix(&raw[4..6], 16).ok()? as f64 / 255.0;
+    let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
     let a = if raw.len() == 8 {
-        u8::from_str_radix(&raw[6..8], 16).ok()? as f64 / 255.0
+        u8::from_str_radix(&raw[6..8], 16).ok()?
     } else {
-        1.0
+        255
     };
     Some((r, g, b, a))
 }
@@ -972,16 +1114,30 @@ mod tests {
         assert_eq!(traffic_light_position(1.0, super::super::state::CONVERSATION_TOP_ROW), (16.0, 19.0));
         assert_eq!(traffic_light_position(1.2, super::super::state::CONVERSATION_TOP_ROW), (16.0, 24.0));
 
-        let normal = compute_title_bar_cutouts(false, 1.0, 52);
+        let normal = compute_title_bar_cutouts_for("darwin", false, 1.0, 52);
         assert_eq!(normal["leading"]["width"], 92);
-        let full = compute_title_bar_cutouts(true, 1.0, 52);
+        assert!(normal["trailing"].is_null());
+        let full = compute_title_bar_cutouts_for("darwin", true, 1.0, 52);
         assert!(full["leading"].is_null());
+
+        let win = compute_title_bar_cutouts_for("win32", false, 1.0, 52);
+        assert!(win["leading"].is_null());
+        assert_eq!(win["trailing"]["width"], 138);
+        assert_eq!(win["trailing"]["height"], 52);
+        assert_eq!(zoomed_overlay_height(52, 1.2), 62);
+        let veil_light = resolve_windows_title_bar_overlay(Some("#a7a7a7"), 52, true, Some("light"));
+        assert_eq!(veil_light.color, "#00000000");
+        assert_eq!(veil_light.symbol_color, "#1c1c1c");
+        let live = resolve_windows_title_bar_overlay(Some("#eaeaea"), 52, false, Some("light"));
+        assert_eq!(live.symbol_color, "#eaeaea");
     }
 
     #[test]
     fn chat_document_filter_rejects_scripts_and_bundles() {
         assert!(is_chat_document("/Users/test/report.pdf"));
         assert!(is_chat_document("/Users/test/deck.KEY"));
+        assert!(is_chat_document(r"C:\Users\test\report.pdf"));
+        assert!(!is_chat_document(r"C:\Users\test\report.pdf:stream"));
         assert!(!is_chat_document("/Users/test/run.sh"));
         assert!(!is_chat_document("/Users/test/Evil.app/Contents/doc.pdf"));
         assert!(!is_chat_document("//server/share/doc.pdf"));

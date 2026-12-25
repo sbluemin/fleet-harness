@@ -187,6 +187,9 @@ impl VeilController {
             ));
             return;
         }
+        let veil_scheme = self.state.remembered_scheme();
+        self.window_ctrl
+            .set_startup_veil_chrome(true, Some(&veil_scheme));
         if self.mount_veil_view(&window, false).await {
             self.push_entry_state(initial_state, None, None).await;
         }
@@ -216,6 +219,7 @@ impl VeilController {
             tokio::time::sleep(Duration::from_millis(HANDOFF_SETTLE_MS)).await;
         }
         self.dismiss_veil();
+        self.window_ctrl.set_startup_veil_chrome(false, None);
         self.window_ctrl.on_console_loaded();
         if !self.ctx.env.start_inactive {
             if let Some(window) = self.window_ctrl.main_window() {
@@ -834,7 +838,11 @@ fn set_ns_window_alpha(window: &WebviewWindow, alpha: f64) {
             ns_window.setAlphaValue(alpha);
         });
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        super::window_windows::set_window_alpha(window, alpha);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (window, alpha);
     }

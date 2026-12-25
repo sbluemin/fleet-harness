@@ -112,8 +112,29 @@ pub fn apply_dock_icon(ctx: &Ctx) {
     }
 }
 
+/// Loads the full-color app icon for the Windows taskbar/window and Windows tray icon.
+#[allow(dead_code)]
+pub fn load_window_icon(ctx: &Ctx) -> Option<Image<'static>> {
+    for name in ["icon.png", "icon.ico"] {
+        let path = resolve_build_asset(&ctx.env.resources, name);
+        if path.is_file() {
+            if let Ok(bytes) = std::fs::read(&path) {
+                if let Ok(img) = Image::from_bytes(&bytes) {
+                    return Some(img.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
 fn load_tray_icon(ctx: &Ctx) -> Result<Option<Image<'static>>> {
-    for name in ["tray@2x.png", "tray.png"] {
+    let candidates: &[&str] = if cfg!(target_os = "macos") {
+        &["tray@2x.png", "tray.png"]
+    } else {
+        &["icon.png", "tray@2x.png", "tray.png"]
+    };
+    for name in candidates {
         let path = resolve_build_asset(&ctx.env.resources, name);
         if path.is_file() {
             let bytes = std::fs::read(&path)?;
