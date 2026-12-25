@@ -1422,6 +1422,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           void requestSend(objectiveId, idle, idle).catch(() => undefined);
         }
         if (outcome === "failed") {
+          // 정지 호출 중 런타임이 취소(cancelled)를 실패로 올린 경우 구성원 실패로 기록하지 않는다.
+          if (stopping.has(objectiveId) && observation.output.failure?.error === "cancelled") {
+            return changed;
+          }
           const failure = store.settleMemberFailure(sessionId, observation.output.failure ?? { error: "unknown" })!;
           if (!stopped) {
             const notice = memberFailureTurn(current, member, failure, language);
