@@ -20,8 +20,8 @@ use tokio::sync::oneshot;
 
 use crate::core::{ctx::Ctx, log::Logger};
 use super::{
-    lifecycle::LifecycleWait,
-    state::{entry_lang_for_locale, DesktopStateStore},
+    lifecycle::{LifecycleWait, CONSOLE_START_TIMEOUT_MS, EXTERNAL_ESCALATION_MS},
+    state::{detect_os_locale, entry_lang_for_locale, DesktopStateStore},
     window::WindowController,
 };
 
@@ -37,6 +37,7 @@ const FAREWELL_FIRST_FRAME_MS: u64 = 34;
 #[allow(dead_code)]
 pub enum EntryState {
     Dev,
+    Wsl,
     Checking,
     Compatibility,
     Node,
@@ -48,6 +49,82 @@ pub enum EntryState {
     Ready,
     Waiting(LifecycleWait),
 }
+
+/// Exact startup chooser renderer ported verbatim from `runtime/fleet-desktop/src/entry-page.ts`.
+const STARTUP_CHOICE_RENDERER_JS: &str = r#"new Promise((resolve) => {
+  const data = __STARTUP_CHOICE__;
+  const root = document.documentElement;
+  const byId = (id) => document.getElementById(id);
+  const panel = byId("startup-choice");
+  const title = byId("startup-choice-title");
+  const reason = byId("startup-choice-reason");
+  const list = byId("startup-choice-list");
+  const note = byId("startup-choice-note");
+  if (!panel || !title || !reason || !list || !note) return resolve(null);
+  const pending = window.__fleetStartupChoiceSettle;
+  if (typeof pending === "function") pending(null);
+  let settled = false;
+  const settle = (value) => {
+    if (settled) return;
+    settled = true;
+    if (window.__fleetStartupChoiceSettle === settle) window.__fleetStartupChoiceSettle = undefined;
+    list.removeEventListener("keydown", onKey);
+    list.replaceChildren();
+    panel.hidden = true;
+    root.classList.remove("is-choosing");
+    resolve(value);
+  };
+  window.__fleetStartupChoiceSettle = settle;
+  const buttons = () => Array.from(list.querySelectorAll("button"));
+  const onKey = (event) => {
+    const all = buttons();
+    const at = all.indexOf(document.activeElement);
+    const next = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1
+      : event.key === "Home" ? 0 : event.key === "End" ? all.length - 1 : null;
+    if (next === null || all.length === 0) return;
+    event.preventDefault();
+    all[(next + all.length) % all.length].focus();
+  };
+  const option = (value, name, tag, hint) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "startup-choice-option";
+    button.dataset.choice = String(value);
+    const head = document.createElement("span");
+    head.className = "startup-choice-name";
+    const label = document.createElement("span");
+    label.className = "startup-choice-label";
+    label.textContent = name;
+    head.append(label);
+    if (tag) {
+      const chip = document.createElement("span");
+      chip.className = "startup-choice-tag";
+      chip.textContent = tag;
+      head.append(chip);
+    }
+    const sub = document.createElement("span");
+    sub.className = "startup-choice-hint";
+    sub.textContent = hint;
+    button.append(head, sub);
+    button.addEventListener("click", () => {
+      for (const other of buttons()) other.disabled = true;
+      settle(value);
+    }, { once: true });
+    return button;
+  };
+  root.setAttribute("lang", data.lang);
+  title.textContent = data.title;
+  reason.textContent = data.reason;
+  reason.hidden = !data.reason;
+  note.textContent = data.note;
+  list.setAttribute("aria-label", data.listLabel);
+  list.replaceChildren(option(-1, data.local, "", data.localHint), ...data.distros.map((distro) => option(distro.index, distro.name, data.wsl, data.wslHint)));
+  list.addEventListener("keydown", onKey);
+  root.classList.add("is-choosing");
+  panel.hidden = false;
+  const first = list.querySelector("button");
+  if (first) first.focus();
+})"#;
 
 /// Exact snapshot renderer ported verbatim from `runtime/fleet-desktop/src/entry-page.ts`.
 const ENTRY_RENDERER_JS: &str = r#"(() => {
@@ -313,7 +390,7 @@ impl VeilController {
         }
     }
 
-    /// Waits for a click on `#retry-button` on the active veil (used in Slice 4 `update-required`).
+    /// Waits for a click on `#retry-button` on the active veil (`update-required`).
     #[allow(dead_code)]
     pub async fn wait_for_retry_action(&self) -> bool {
         let script = r#"new Promise((resolve) => {
@@ -323,6 +400,62 @@ impl VeilController {
           button.focus();
         })"#;
         self.eval_async_on_veil(script).await.as_deref() == Some("1")
+    }
+
+    /// Shows the Windows startup Console chooser inside the active entry veil (`entry-page.ts chooseStartupConsole`).
+    /// Returns `-1` for This computer, `0..distros.len()` for a registered distro, or `None` if cancelled/closed.
+    #[allow(dead_code)]
+    pub async fn choose_startup_console(
+        &self,
+        distros: &[String],
+        reason: Option<&str>,
+    ) -> Option<i32> {
+        let locale = self.state.locale();
+        let lang = entry_lang_for_locale(&locale);
+        let ko = lang == "ko";
+        let valid_distros: Vec<Value> = distros
+            .iter()
+            .enumerate()
+            .filter_map(|(index, name)| {
+                let trimmed = name.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(json!({ "name": trimmed, "index": index }))
+                }
+            })
+            .collect();
+        let reason_text = match (reason, ko) {
+            (Some("missing"), true) => "지난번에 고른 WSL 배포판을 찾을 수 없어요. 다시 골라 주세요.",
+            (Some("missing"), false) => "The WSL distribution you chose last time is no longer registered. Choose again.",
+            (Some("failed"), true) => "지난번에 고른 WSL Console을 시작하지 못했어요. 다시 고르거나 이 컴퓨터로 시작할 수 있어요.",
+            (Some("failed"), false) => "The WSL Console you chose last time could not start. Choose again, or start on this computer.",
+            _ => "",
+        };
+        let data = json!({
+            "lang": lang,
+            "title": if ko { "어디에서 시작할까요?" } else { "Where should Fleet start?" },
+            "reason": reason_text,
+            "note": if ko {
+                "고른 곳을 기억해 다음 실행부터 바로 이어갑니다. WSL을 고르면 다음 실행에도 배포판을 자동으로 시작합니다."
+            } else {
+                "Your choice is remembered for the next launch. Choosing WSL also starts that distribution automatically on later launches."
+            },
+            "listLabel": if ko { "시작할 곳" } else { "Start on" },
+            "local": if ko { "이 컴퓨터" } else { "This computer" },
+            "localHint": if ko { "Windows에서 바로 시작합니다" } else { "Starts directly on Windows" },
+            "wsl": "WSL",
+            "wslHint": if ko { "꺼져 있으면 지금 함께 시작합니다" } else { "Starts the distribution now if it is stopped" },
+            "distros": valid_distros,
+        });
+        let script = STARTUP_CHOICE_RENDERER_JS.replace("__STARTUP_CHOICE__", &serialize_js_value(&data));
+        let answer = self.eval_async_json_on_veil(&script).await?;
+        let chosen = answer.as_i64()? as i32;
+        if chosen == -1 || (chosen >= 0 && (chosen as usize) < distros.len() && !distros[chosen as usize].trim().is_empty()) {
+            Some(chosen)
+        } else {
+            None
+        }
     }
 
     pub fn dismiss_veil(&self) {
@@ -338,6 +471,10 @@ impl VeilController {
                 view.removeFromSuperview();
                 drop(view);
             });
+        }
+        #[cfg(target_os = "windows")]
+        {
+            super::veil_windows::dismiss_veil(&self.ctx.app);
         }
     }
 
@@ -414,7 +551,25 @@ impl VeilController {
             }
             true
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            if !super::veil_windows::mount_veil_view(window, &self.entry_html_path, transparent).await {
+                return false;
+            }
+            for _ in 0..60 {
+                if self
+                    .eval_on_veil("document.getElementById('status-title') ? '1' : '0'")
+                    .await
+                    .as_deref()
+                    == Some("1")
+                {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            true
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = (window, transparent);
             false
@@ -431,6 +586,10 @@ impl VeilController {
                 let veil: &WKWebView = &*(raw as *const WKWebView);
                 veil.setPageZoom(factor);
             });
+        }
+        #[cfg(target_os = "windows")]
+        {
+            super::veil_windows::set_veil_zoom(&self.ctx.app, _factor);
         }
     }
 
@@ -461,7 +620,11 @@ impl VeilController {
             });
             tokio::time::timeout(Duration::from_secs(2), rx).await.ok()?.ok().flatten()
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            super::veil_windows::eval_on_veil(&self.ctx.app, script).await
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = script;
             None
@@ -470,10 +633,17 @@ impl VeilController {
 
     #[allow(dead_code)]
     async fn eval_async_on_veil(&self, script: &str) -> Option<String> {
+        self.eval_async_json_on_veil(script)
+            .await
+            .and_then(|v| v.as_str().map(ToOwned::to_owned))
+    }
+
+    #[allow(dead_code)]
+    async fn eval_async_json_on_veil(&self, script: &str) -> Option<Value> {
         #[cfg(target_os = "macos")]
         {
             let raw = self.active_veil.lock().as_ref().map(|p| p.0)?;
-            let js = format!("return await ({script});");
+            let js = format!("return JSON.stringify(await ({script}));");
             let (tx, rx) = oneshot::channel::<Option<String>>();
             dispatch2::DispatchQueue::main().exec_async(move || unsafe {
                 use block2::RcBlock;
@@ -504,9 +674,14 @@ impl VeilController {
                     Some(&done),
                 );
             });
-            rx.await.ok().flatten()
+            let text = rx.await.ok().flatten()?;
+            serde_json::from_str(&text).ok()
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            super::veil_windows::eval_async_json_on_veil(&self.ctx.app, script).await
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = script;
             None
@@ -586,7 +761,11 @@ impl VeilController {
             }
             serde_json::from_str(&text).ok()
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            super::veil_windows::measure_brand_target(window, wait_ms).await
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = (window, wait_ms);
             None
@@ -599,8 +778,9 @@ impl VeilController {
         detail: Option<&str>,
         progress: Option<f64>,
     ) -> Value {
-        let locale = self.state.locale();
-        let lang = entry_lang_for_locale(&locale);
+        // Matches Electron `main.ts`: entry screen uses the OS display language (`entryLanguage`).
+        let os_locale = detect_os_locale();
+        let lang = entry_lang_for_locale(&os_locale);
         let ko = lang == "ko";
         let dev = !self.ctx.env.packaged;
         let desktop_ver = self.ctx.app.package_info().version.to_string();
@@ -628,6 +808,14 @@ impl VeilController {
                 "busy",
                 if ko { "Console 시작 중" } else { "Starting Console" }.into(),
                 Some(if ko { "개발 빌드 · 업데이트 건너뜀" } else { "Development build · updates skipped" }.into()),
+                None,
+                Some(json!("indeterminate")),
+                false,
+            ),
+            EntryState::Wsl => (
+                "busy",
+                if ko { "WSL Console 시작 중" } else { "Starting WSL Console" }.into(),
+                detail.map(ToOwned::to_owned),
                 None,
                 Some(json!("indeterminate")),
                 false,
@@ -717,28 +905,31 @@ impl VeilController {
                 true,
             ),
             EntryState::Waiting(wait) => {
+                // Verbatim English wait sentences from `runtime/fleet-protocol/lifecycle/wait.ts`.
+                let start_s = CONSOLE_START_TIMEOUT_MS / 1_000;
+                let esc_s = EXTERNAL_ESCALATION_MS / 1_000;
                 let (w_title, w_detail) = match wait {
                     LifecycleWait::OwnerStarting => (
                         if ko { "Console 시작 중" } else { "Starting Console" },
-                        "Waiting for another Fleet Console instance to finish starting",
+                        format!("The Fleet Console holding the Console lock is still starting. It is not signalled while it starts; this waits up to {start_s}s for it to finish."),
                     ),
                     LifecycleWait::SpawnedStarting => (
                         if ko { "Console 시작 중" } else { "Starting Console" },
-                        "Waiting for Fleet Console to finish starting",
+                        format!("Fleet Console is starting. This waits up to {start_s}s for it to answer."),
                     ),
                     LifecycleWait::OwnerStopping => (
                         if ko { "Console 종료를 기다리는 중" } else { "Waiting for Console to shut down" },
-                        "Waiting for Fleet Console to finish shutting down",
+                        format!("The previous Fleet Console closed its listener and is still shutting down. Nothing starts beside it; this waits up to {esc_s}s for it to release the Console lock."),
                     ),
                     LifecycleWait::StopLadder => (
                         if ko { "Console 종료를 기다리는 중" } else { "Waiting for Console to shut down" },
-                        "Waiting for Fleet Console to stop",
+                        format!("Waiting up to {esc_s}s for Fleet Console to finish shutting down."),
                     ),
                 };
                 (
                     "busy",
                     w_title.into(),
-                    Some(w_detail.into()),
+                    Some(w_detail),
                     None,
                     Some(json!("indeterminate")),
                     false,
@@ -747,7 +938,7 @@ impl VeilController {
         };
 
         let mut snap = json!({
-            "platform": "darwin",
+            "platform": entry_platform_tag(),
             "lang": lang,
             "dev": dev,
             "tagline": if ko { "에이전트 작업을 한 화면에서" } else { "Agent work, on one screen" },
@@ -783,15 +974,17 @@ impl VeilController {
         zoom_factor: f64,
         brand_target: Option<Value>,
     ) -> Value {
-        let locale = self.state.locale();
-        let lang = entry_lang_for_locale(&locale);
+        // Matches Electron `main.ts`: quit farewell follows the OS language (`entryLanguage`),
+        // not the in-app screen locale.
+        let os_locale = detect_os_locale();
+        let lang = entry_lang_for_locale(&os_locale);
         let title = if lang == "ko" {
             "Fleet 종료 중…"
         } else {
             "Quitting Fleet…"
         };
         let mut snap = json!({
-            "platform": "darwin",
+            "platform": entry_platform_tag(),
             "lang": lang,
             "dev": !self.ctx.env.packaged,
             "tagline": "",
@@ -821,15 +1014,28 @@ fn resolve_entry_html_path(resources: &Path) -> PathBuf {
         .join("../assets/entry/index.html")
 }
 
-fn snapshot_script(snapshot: &Value) -> String {
-    let serialized = snapshot
+fn entry_platform_tag() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "darwin"
+    } else if cfg!(target_os = "windows") {
+        "win32"
+    } else {
+        "linux"
+    }
+}
+
+fn serialize_js_value(value: &Value) -> String {
+    value
         .to_string()
         .replace('<', "\\u003c")
         .replace('>', "\\u003e")
         .replace('&', "\\u0026")
         .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029");
-    ENTRY_RENDERER_JS.replace("__ENTRY_SNAPSHOT__", &serialized)
+        .replace('\u{2029}', "\\u2029")
+}
+
+fn snapshot_script(snapshot: &Value) -> String {
+    ENTRY_RENDERER_JS.replace("__ENTRY_SNAPSHOT__", &serialize_js_value(snapshot))
 }
 
 fn set_ns_window_alpha(window: &WebviewWindow, alpha: f64) {

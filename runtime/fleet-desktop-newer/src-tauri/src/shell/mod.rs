@@ -2,6 +2,8 @@
 
 pub mod bridge;
 pub mod dialogs;
+#[cfg(target_os = "windows")]
+pub mod dialogs_windows;
 pub mod environment;
 #[cfg(target_os = "windows")]
 pub mod environment_windows;
@@ -22,9 +24,12 @@ pub mod terminate;
 pub mod tray;
 pub mod update_sync;
 pub mod veil;
+#[cfg(target_os = "windows")]
+pub mod veil_windows;
 pub mod window;
 #[cfg(target_os = "windows")]
 pub mod window_windows;
+pub mod windows_startup;
 
 use std::{
     collections::HashMap,
@@ -470,7 +475,8 @@ async fn start_home_with_lock_recover(
     match base.managed.supervisor().start_or_adopt(report.clone(), None).await {
         Ok(url) => Ok(url),
         Err(err) => {
-            let locale = base.state.locale();
+            // Matches Electron `main.ts:407-416`: boot lock recovery dialogs use OS locale.
+            let locale = state::detect_os_locale();
             let logs_dir = base.ctx.env.user_data.join("logs");
             let Some(offer) = dialogs::describe_lock_recover_dialog(&err, Some(&logs_dir), &locale) else {
                 return Err(err);
@@ -657,7 +663,10 @@ fn refresh_native_menus_on_main(base: Arc<Base>) {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        refresh_native_menus(&base);
+        let b = base.clone();
+        let _ = base.ctx.app.run_on_main_thread(move || {
+            refresh_native_menus(&b);
+        });
     }
 }
 

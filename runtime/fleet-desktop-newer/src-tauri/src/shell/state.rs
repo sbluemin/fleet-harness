@@ -227,6 +227,28 @@ impl DesktopStateStore {
         });
     }
 
+    #[allow(dead_code)]
+    pub fn load_startup_console(&self) -> Option<String> {
+        let map = self.read_state_map();
+        let val = map.get("startupConsole")?.as_str()?;
+        if is_valid_startup_console_key(val) {
+            Some(val.to_string())
+        } else {
+            None
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn save_startup_console(&self, key: &str) {
+        if !is_valid_startup_console_key(key) {
+            return;
+        }
+        let owned = key.to_string();
+        let _ = self.write_state_patch(|map| {
+            map.insert("startupConsole".into(), Value::String(owned));
+        });
+    }
+
     pub fn load_section(&self, name: &str) -> Option<Value> {
         let _guard = self.io_lock.lock();
         self.read_state_map().remove(name)
@@ -430,6 +452,17 @@ impl DesktopStateStore {
             }
         }
     }
+}
+
+#[allow(dead_code)]
+fn is_valid_startup_console_key(key: &str) -> bool {
+    if key == "home" {
+        return true;
+    }
+    key.len() == 36
+        && key
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
 }
 
 fn is_translucent_hex(color: &str) -> bool {

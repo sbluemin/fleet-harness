@@ -33,6 +33,9 @@ pub struct AlertSpec {
     pub buttons: Vec<String>,
     pub default_id: usize,
     pub cancel_id: usize,
+    /// Mirrors Electron's `MessageBoxOptions.noLink`: when `false` (default), Windows TaskDialog
+    /// renders custom buttons as command links (`TDF_USE_COMMAND_LINKS`) when there are multiple buttons.
+    pub no_link: bool,
 }
 
 /// Formats a SHA-256 fingerprint into 4-character space-separated groups.
@@ -68,6 +71,7 @@ pub fn describe_remote_approval(prompt: &RemoteApprovalPrompt, locale: &str) -> 
             buttons: vec!["취소".into(), "연결".into()],
             default_id: 0,
             cancel_id: 0,
+            no_link: false,
         }
     } else {
         AlertSpec {
@@ -89,6 +93,7 @@ pub fn describe_remote_approval(prompt: &RemoteApprovalPrompt, locale: &str) -> 
             buttons: vec!["Cancel".into(), "Connect".into()],
             default_id: 0,
             cancel_id: 0,
+            no_link: false,
         }
     }
 }
@@ -143,6 +148,7 @@ pub fn describe_boot_failure(
         buttons: vec!["OK".into()],
         default_id: 0,
         cancel_id: 0,
+        no_link: false,
     }
 }
 
@@ -220,6 +226,7 @@ pub fn describe_console_conflict(
         buttons: vec!["OK".into()],
         default_id: 0,
         cancel_id: 0,
+        no_link: false,
     }
 }
 
@@ -423,6 +430,7 @@ pub fn describe_lock_recover_dialog(
         buttons: vec![recover_label.into(), cancel_label.into()],
         default_id: 1,
         cancel_id: 1,
+        no_link: false,
     })
 }
 
@@ -491,6 +499,7 @@ pub fn describe_lock_recover_refused_dialog(
         buttons: vec![if ko { "확인".into() } else { "OK".into() }],
         default_id: 0,
         cancel_id: 0,
+        no_link: false,
     }
 }
 
@@ -504,11 +513,90 @@ pub fn describe_first_run_failure() -> AlertSpec {
         buttons: vec!["Retry".into(), "Quit".into()],
         default_id: 0,
         cancel_id: 1,
+        no_link: false,
     }
 }
 
-/// Displays an `NSAlert` on the macOS main thread (attached as a sheet to `parent` if given and visible,
-/// otherwise as an application-modal alert). Returns the 0-based clicked button index.
+/// In-session Windows startup Console picker (`main.ts selectStartup(false)`).
+/// Returns buttons `[This computer, <distro 1> (WSL), ..., Cancel]` with Cancel as default/cancel.
+pub fn describe_startup_console_dialog(
+    distros: &[String],
+    reason: Option<&str>,
+    locale: &str,
+) -> AlertSpec {
+    let ko = is_korean_locale(locale);
+    let mut buttons = Vec::with_capacity(distros.len() + 2);
+    buttons.push(if ko { "이 컴퓨터" } else { "This computer" }.to_string());
+    for distro in distros {
+        buttons.push(format!("{distro} (WSL)"));
+    }
+    buttons.push(if ko { "취소" } else { "Cancel" }.to_string());
+    let cancel_id = buttons.len() - 1;
+    let message = if reason == Some("failed") {
+        if ko {
+            "WSL을 시작하지 못했습니다. 다시 선택해 주세요."
+        } else {
+            "WSL could not start. Choose another Console or try again."
+        }
+    } else if ko {
+        "어디에서 시작할까요?"
+    } else {
+        "Which Console should open?"
+    };
+    let detail = if ko {
+        "지금 전환하고 다음 실행에도 이 선택을 기억합니다. WSL을 선택하면 배포판도 함께 시작됩니다."
+    } else {
+        "Switch now and remember this choice at launch. Choosing WSL also starts its distribution."
+    };
+    AlertSpec {
+        style: AlertStyle::Informational,
+        title: "Fleet Console".into(),
+        message: message.into(),
+        detail: detail.into(),
+        buttons,
+        default_id: cancel_id,
+        cancel_id,
+        no_link: true,
+    }
+}
+
+/// WSL local maintenance confirmation (`main.ts confirmMaintenance`).
+/// Buttons `[Cancel, Update]`; index 1 confirms.
+pub fn describe_wsl_maintenance_dialog(
+    label: &str,
+    kind: &str,
+    installed: &str,
+    target: &str,
+    locale: &str,
+) -> AlertSpec {
+    let ko = is_korean_locale(locale);
+    let name = if kind == "node-only" {
+        "Node.js"
+    } else {
+        "Fleet Console"
+    };
+    AlertSpec {
+        style: AlertStyle::Warning,
+        title: "Fleet Console".into(),
+        message: format!("{label} · {name} {installed} → {target}"),
+        detail: if ko {
+            "이 WSL Console의 세션을 종료하고 다시 시작합니다.".into()
+        } else {
+            "Sessions on this WSL Console will end and the Console will restart.".into()
+        },
+        buttons: if ko {
+            vec!["취소".into(), "업데이트".into()]
+        } else {
+            vec!["Cancel".into(), "Update".into()]
+        },
+        default_id: 0,
+        cancel_id: 0,
+        no_link: false,
+    }
+}
+
+/// Displays a native modal dialog (`NSAlert` on macOS, `TaskDialogIndirect` on Windows).
+/// Returns the 0-based clicked button index.
 pub async fn show_alert(spec: AlertSpec, parent: Option<WebviewWindow>) -> usize {
     #[cfg(target_os = "macos")]
     {
@@ -569,7 +657,11 @@ pub async fn show_alert(spec: AlertSpec, parent: Option<WebviewWindow>) -> usize
         });
         rx.await.unwrap_or(cancel_id)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        super::dialogs_windows::show_alert(spec, parent).await
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = parent;
         spec.cancel_id
@@ -665,5 +757,19 @@ mod tests {
         assert_eq!(spec.buttons, vec!["Retry", "Quit"]);
         assert_eq!(spec.default_id, 0);
         assert_eq!(spec.cancel_id, 1);
+    }
+
+    #[test]
+    fn startup_and_wsl_maintenance_dialogs_match_electron() {
+        let distros = vec!["Ubuntu".to_string(), "Debian".to_string()];
+        let ko = describe_startup_console_dialog(&distros, Some("failed"), "ko-KR");
+        assert_eq!(ko.buttons, vec!["이 컴퓨터", "Ubuntu (WSL)", "Debian (WSL)", "취소"]);
+        assert_eq!(ko.default_id, 3);
+        assert_eq!(ko.cancel_id, 3);
+
+        let maint = describe_wsl_maintenance_dialog("Ubuntu", "node-only", "22.22.0", "22.23.1", "en");
+        assert_eq!(maint.buttons, vec!["Cancel", "Update"]);
+        assert_eq!(maint.default_id, 0);
+        assert_eq!(maint.message, "Ubuntu · Node.js 22.22.0 → 22.23.1");
     }
 }

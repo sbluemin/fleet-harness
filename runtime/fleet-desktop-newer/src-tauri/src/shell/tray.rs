@@ -46,7 +46,13 @@ impl TrayController {
             update_state,
         )?;
         let base_click = base.clone();
+        let tooltip = if base.ctx.env.packaged {
+            "Fleet Console"
+        } else {
+            "Fleet Console Dev"
+        };
         let mut builder = TrayIconBuilder::with_id("fleet-tray")
+            .tooltip(tooltip)
             .menu(&tray_menu)
             .show_menu_on_left_click(false)
             .on_tray_icon_event(move |_tray, event| {
