@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import { getFleetDataDir } from "@fleet-console/infra/data-dir";
-import type { ConsoleReleaseManifest } from "@fleet-console/protocol/release";
+import { FLEET_PACKAGE_NAMES, isFleetPackageName, type ConsoleReleaseManifest } from "@fleet-console/protocol/release";
 import {
   consoleReleaseTarballDir,
   createGlobalPackageUpdater,
@@ -27,8 +27,6 @@ import type { UpdateCommandIo } from "./dispatcher.js";
 
 type PackageManagerInstall = GlobalPackageManagerInstall;
 
-const PACKAGE_NAMES = ["@dotobokuri/fleet-console"] as const;
-const FLEET_CONSOLE_PACKAGE_NAME = "@dotobokuri/fleet-console";
 const PACKAGE_JSON_CANDIDATES = ["../package.json", "../../../fleet-console/package.json", "../../package.json"] as const;
 
 export const __installerTestHooks = {
@@ -58,7 +56,7 @@ export async function runFleetUpdate(io: UpdateCommandIo, options: RunFleetUpdat
     // install tree is never replaced by a global install.
     const invalidTag = updateCheck.status === "unavailable" && updateCheck.reason === "invalid_override";
     if (!invalidTag && !isDesktopManagedInstall()) {
-      writeManualInstallCommands(io, null, "You can install the latest release manually:");
+      writeManualInstallCommands(io, null, "You can install the latest release manually:", release.packageName);
     }
     return 1;
   }
@@ -102,7 +100,7 @@ export async function runFleetUpdate(io: UpdateCommandIo, options: RunFleetUpdat
 
 function createFleetPackageUpdater(io: UpdateCommandIo, siblingCliPath?: string): GlobalPackageUpdater {
   return createGlobalPackageUpdater({
-    packageNames: PACKAGE_NAMES,
+    packageNames: FLEET_PACKAGE_NAMES,
     resolveCurrentPackageRoot: getCurrentPackageRoot,
     report: (message) => reportUpdaterMessage(io, message),
     resolveBinary: (command, env, options) => resolvePathBinary(command, env, options),
@@ -131,7 +129,7 @@ function getCurrentPackageRoot(): string | undefined {
     try {
       const packageJsonPath = requireFromHere.resolve(candidate);
       const pkg = requireFromHere(packageJsonPath) as { name?: string };
-      if (pkg.name === FLEET_CONSOLE_PACKAGE_NAME) {
+      if (isFleetPackageName(pkg.name)) {
         return realpathSync(path.dirname(packageJsonPath));
       }
     } catch {}
@@ -183,9 +181,9 @@ function writeManualInstallMessage(io: UpdateCommandIo, manifest: ConsoleRelease
   writeManualInstallCommands(io, manifest, "Run one of these commands manually:");
 }
 
-function writeManualInstallCommands(io: UpdateCommandIo, manifest: ConsoleReleaseManifest | null, header: string): void {
+function writeManualInstallCommands(io: UpdateCommandIo, manifest: ConsoleReleaseManifest | null, header: string, packageName?: string): void {
   io.stdout.write(`${header}\n`);
-  for (const command of formatConsoleReleaseInstallCommands(manifest)) {
+  for (const command of formatConsoleReleaseInstallCommands(manifest, packageName)) {
     io.stdout.write(`${command}\n`);
   }
 }

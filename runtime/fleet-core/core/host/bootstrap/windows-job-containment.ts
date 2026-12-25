@@ -1,3 +1,4 @@
+import { isFleetPackageName } from "@fleet-console/protocol/release";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -222,7 +223,7 @@ function isConsolePackage(manifestPath: string): boolean {
   if (!existsSync(manifestPath)) return false;
   try {
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { readonly name?: unknown };
-    return manifest.name === "@dotobokuri/fleet-console";
+    return isFleetPackageName(manifest.name);
   } catch {
     return false;
   }
