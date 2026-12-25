@@ -750,7 +750,9 @@ where
         let node_bin = paths.node_binary();
         let npm_cli = paths.npm_cli();
         let node_bin_dir = node_bin.parent().unwrap_or(&paths.node);
-        let installer_env = build_console_installer_env(&npm_user, &npm_global, node_bin_dir);
+        let npm_cache = paths.console.join(".npm-cache");
+        let installer_env =
+            build_console_installer_env(&npm_user, &npm_global, &npm_cache, node_bin_dir);
 
         let output = tokio::process::Command::new(&node_bin)
             .arg(&npm_cli)
@@ -807,6 +809,7 @@ where
 fn build_console_installer_env(
     npm_user: &Path,
     npm_global: &Path,
+    npm_cache: &Path,
     node_bin_dir: &Path,
 ) -> HashMap<String, String> {
     let mut env_map = HashMap::new();
@@ -834,6 +837,7 @@ fn build_console_installer_env(
     env_map.insert("npm_config_registry".into(), "https://registry.npmjs.org/".into());
     env_map.insert("npm_config_userconfig".into(), npm_user.display().to_string());
     env_map.insert("npm_config_globalconfig".into(), npm_global.display().to_string());
+    env_map.insert("npm_config_cache".into(), npm_cache.display().to_string());
     if no_system_ca {
         env_map
     } else {
