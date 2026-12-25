@@ -2,6 +2,7 @@
  * 확장 전술 지도의 마을 이름표 자리.
  *
  * - 마을마다 점 둘레의 빈자리를 가까운 순서로 찾아 하나씩 놓는다. 점·광장·지역 이름·먼저 놓은 이름표는 절대 덮지 않는다.
+ * - 남의 점에 붙으면 이름이 바뀌어 읽힌다. 제 점이 가장 가까운 자리를 고르고, 멀리 둘 때는 남의 점과 떨어뜨려 이음선으로 잇는다.
  * - 빈자리가 없으면 점이 아니라 이름표가 물러난다. 먼저 이름을 줄여 보고, 그래도 없으면 숨긴다. 숨은 이름은 마을을 가리키거나 초점을 둘 때만 보인다.
  */
 
@@ -39,18 +40,22 @@ export interface ExpandedLabelPlacement {
 const MAX_LABEL_WIDTH = 116;
 /** 온전한 이름이 들어갈 자리가 없을 때 줄여 보는 폭. */
 const SHORT_LABEL_WIDTH = 66;
-const MIN_LABEL_WIDTH = 40;
+const MIN_LABEL_WIDTH = 28;
 const LABEL_MARGIN_X = 5;
 const LABEL_MARGIN_Y = 6;
 /** 점의 테두리 고리(티어 5·즐겨찾기)까지 비워 두는 여백. */
-const DOT_CLEARANCE = 4;
+const DOT_CLEARANCE = 3;
 /** 얼굴 메달이 떠 있는 마을에서 이름표가 비켜서는 반지름. */
 const FACE_CLEAR_RADIUS = 20;
-const SEARCH_ANGLES = 24;
-const SEARCH_STEP = 3;
-const SEARCH_MAX_GAP = 48;
+const SEARCH_ANGLES = 36;
+const SEARCH_STEP = 2;
+const SEARCH_MAX_GAP = 40;
+/** 다른 점보다 제 점에 이만큼은 더 가까워야 한다. */
+const OWN_DOT_LEAD = 1;
+/** 이음선으로 이을 때 남의 점에서 이만큼은 떨어져야 제 이름으로 읽히지 않는다. */
+const FOREIGN_DOT_GAP = 7;
 /** 점에서 이만큼 떨어지면 이음선을 긋는다. */
-const LEADER_GAP = 12;
+const LEADER_GAP = 8;
 
 function glyphWidth(char: string): number {
   if (char.charCodeAt(0) >= 0x1100) return 9.8;
@@ -61,7 +66,7 @@ function glyphWidth(char: string): number {
 
 /** 이름표 글과 폭. 폭을 넘는 이름은 줄이고, 전체 이름은 마을을 가리킬 때 보이는 안내에 남는다. */
 export function measureMinimapLabel(label: string, hasAttention = false, maxWidth = MAX_LABEL_WIDTH): { readonly text: string; readonly width: number } {
-  const pad = hasAttention ? 18 : 14;
+  const pad = hasAttention ? 16 : 12;
   const chars = [...label];
   let used = 0;
   for (const char of chars) used += glyphWidth(char);
@@ -77,10 +82,17 @@ export function measureMinimapLabel(label: string, hasAttention = false, maxWidt
   return { text: text.trimEnd() + ellipsis, width: maxWidth };
 }
 
-function overlapsDot(lx: number, ly: number, halfW: number, halfH: number, dotX: number, dotY: number, clearR: number): boolean {
-  const dx = Math.max(Math.abs(lx - dotX) - halfW, 0);
-  const dy = Math.max(Math.abs(ly - dotY) - halfH, 0);
-  return dx * dx + dy * dy < clearR * clearR;
+/** 이름표 변에서 점 중심까지의 거리. */
+function distanceToDot(lx: number, ly: number, halfW: number, halfH: number, dotX: number, dotY: number): number {
+  return Math.hypot(Math.max(Math.abs(lx - dotX) - halfW, 0), Math.max(Math.abs(ly - dotY) - halfH, 0));
+}
+
+/** 점 `dot`에서 `from`과 이름표를 잇는 이음선까지의 거리. */
+function distanceToLine(dot: MinimapLabelNode, from: MinimapLabelNode, lx: number, ly: number): number {
+  const dx = lx - from.mx;
+  const dy = ly - from.my;
+  const t = Math.max(0, Math.min(1, ((dot.mx - from.mx) * dx + (dot.my - from.my) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(dot.mx - from.mx - dx * t, dot.my - from.my - dy * t);
 }
 
 /** 이름표를 놓을 가장 가까운 빈자리. 북쪽 마을은 점 위, 나머지는 점 아래를 먼저 본다. */
@@ -97,6 +109,10 @@ function findLabelSpot(
   const halfH = height * 0.5;
   const center = svgSize * 0.5;
   const preferred = node.my < center ? -Math.PI / 2 : Math.PI / 2;
+  // 이름표가 닿을 수 있는 둘레만 본다.
+  const range = width + ownClearR + SEARCH_MAX_GAP + 24;
+  const others = nodes.filter((other) => other !== node && Math.abs(other.mx - node.mx) < range && Math.abs(other.my - node.my) < range);
+  const nearBoxes = boxes.filter((box) => Math.abs(box.cx - node.mx) < range + box.halfW && Math.abs(box.cy - node.my) < range + box.halfH);
   let best: LabelSpot | null = null;
   let bestCost = Number.POSITIVE_INFINITY;
   for (let gap = 0; gap <= SEARCH_MAX_GAP && gap < bestCost; gap += SEARCH_STEP) {
@@ -112,10 +128,17 @@ function findLabelSpot(
       const ly = node.my + uy * reach + Math.max(-1, Math.min(1, uy * 1.5)) * halfH;
       if (lx - halfW < LABEL_MARGIN_X || lx + halfW > svgSize - LABEL_MARGIN_X) continue;
       if (ly - halfH < LABEL_MARGIN_Y || ly + halfH > svgSize - LABEL_MARGIN_Y) continue;
-      if (overlapsDot(lx, ly, halfW, halfH, node.mx, node.my, ownClearR)) continue;
-      if (nodes.some((other) => other !== node && overlapsDot(lx, ly, halfW, halfH, other.mx, other.my, other.dotR + DOT_CLEARANCE))) continue;
-      if (boxes.some((box) => Math.abs(lx - box.cx) < halfW + box.halfW && Math.abs(ly - box.cy) < halfH + box.halfH)) continue;
-      best = { lx, ly, needsLeader: gap >= LEADER_GAP };
+      if (nearBoxes.some((box) => Math.abs(lx - box.cx) < halfW + box.halfW && Math.abs(ly - box.cy) < halfH + box.halfH)) continue;
+      const own = distanceToDot(lx, ly, halfW, halfH, node.mx, node.my);
+      if (own < ownClearR) continue;
+      const ownGap = own - ownClearR;
+      const linked = ownGap >= LEADER_GAP;
+      if (others.some((other) => {
+        const gapToOther = distanceToDot(lx, ly, halfW, halfH, other.mx, other.my) - other.dotR - DOT_CLEARANCE;
+        const needed = linked ? Math.min(ownGap + OWN_DOT_LEAD, FOREIGN_DOT_GAP) : ownGap + OWN_DOT_LEAD;
+        return gapToOther < Math.max(0, needed) || (linked && distanceToLine(other, node, lx, ly) < other.dotR + 1.5);
+      })) continue;
+      best = { lx, ly, needsLeader: linked };
       bestCost = cost;
     }
   }
@@ -123,7 +146,7 @@ function findLabelSpot(
 }
 
 /** 못 놓은 마을을 앞으로 옮겨 다시 놓아 보는 횟수. */
-const PLACE_ATTEMPTS = 6;
+const PLACE_ATTEMPTS = 5;
 
 export function computeExpandedLabelPlacements(
   nodes: readonly MinimapLabelNode[],
