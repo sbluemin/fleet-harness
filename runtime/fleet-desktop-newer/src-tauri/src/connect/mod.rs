@@ -29,6 +29,7 @@ use crate::core::{
 use app_scheme::AppSchemeHandler;
 use cookie_cipher::build_cookie_cipher;
 use device_storage::{validate_storage_set_args, DeviceStorage};
+use download::{DownloadHandlerAdapter, DownloadManager};
 use join::{
     validate_add_args, validate_join_args, validate_rename_args, validate_set_closed_args,
     ConnectionJoinExecutor, ExternalLinkCoordinator,
@@ -63,6 +64,7 @@ struct ConnectionsImpl {
     external_links: Arc<ExternalLinkCoordinator>,
     home_republisher: Arc<HomeShellRepublisher>,
     remote_publisher: Arc<RemoteShellPublisher>,
+    downloads: Arc<DownloadManager>,
     app_version: String,
 }
 
@@ -136,6 +138,7 @@ impl ports::Connections for ConnectionsImpl {
         let remote_pub = Arc::clone(&self.remote_publisher);
         let relay = Arc::clone(&self.relay);
         let socket_relay = Arc::clone(&self.socket_relay);
+        let downloads = Arc::clone(&self.downloads);
         let storage = Arc::clone(&self.storage);
         let registry = Arc::clone(&self.registry);
         Box::pin(async move {
@@ -143,6 +146,7 @@ impl ports::Connections for ConnectionsImpl {
             home_repub.dispose();
             socket_relay.dispose();
             relay.dispose();
+            downloads.cleanup_pending();
             storage.flush();
             registry.flush();
         })
@@ -238,13 +242,23 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         ctx.log.clone(),
     );
 
-    // Register scheme handler for `fleet-desktop://app`.
+    // Register scheme handler and download handler for `fleet-desktop://app`.
     let scheme = AppSchemeHandler::new(
         ctx.env.resources.join("screen"),
         Arc::clone(&relay),
         ctx.log.clone(),
     );
     ctx.host.set_scheme_handler(scheme);
+
+    let downloads = DownloadManager::new(
+        ctx.env.packaged,
+        &ctx.env.user_data,
+        ctx.env.resources.join("screen"),
+        Arc::clone(&relay),
+        ctx.log.clone(),
+    );
+    ctx.host
+        .set_download_handler(Arc::new(DownloadHandlerAdapter(Arc::clone(&downloads))));
 
     // Emit `connections.changed` and announce `Fact::ConnectionsChanged` whenever projections change.
     {
@@ -440,6 +454,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         external_links: Arc::clone(&external_links),
         home_republisher: Arc::clone(&home_republisher),
         remote_publisher: Arc::clone(&remote_publisher),
+        downloads: Arc::clone(&downloads),
         app_version,
     });
 
@@ -450,6 +465,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         let reg = Arc::clone(&registry);
         let relay_f = Arc::clone(&relay);
         let sock_f = Arc::clone(&socket_relay);
+        let dl_f = Arc::clone(&downloads);
         let storage_f = Arc::clone(&storage);
         let bridge_f = Arc::clone(&ctx.bridge);
         let ext_f = Arc::clone(&external_links);
@@ -511,6 +527,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                         home_repub_f.dispose();
                         sock_f.dispose();
                         relay_f.dispose();
+                        dl_f.cleanup_pending();
                         storage_f.flush();
                         reg.flush();
                         break;

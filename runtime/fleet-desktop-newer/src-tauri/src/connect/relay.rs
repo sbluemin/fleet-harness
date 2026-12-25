@@ -372,6 +372,7 @@ struct ActiveRelayEntry {
     connection_id: String,
     owner_label: String,
     relay_id: Option<String>,
+    is_download: bool,
     cancel: CancellationToken,
 }
 
@@ -468,7 +469,7 @@ impl ConnectionRelay {
             let mut by_id = self.by_relay_id.lock();
             let seqs: Vec<u64> = active
                 .values()
-                .filter(|e| e.owner_label == owner_label)
+                .filter(|e| e.owner_label == owner_label && !e.is_download)
                 .map(|e| e.seq)
                 .collect();
             let mut out = Vec::with_capacity(seqs.len());
@@ -607,6 +608,7 @@ impl ConnectionRelay {
             connection_id: connection.id.clone(),
             owner_label: request.caller.label.clone(),
             relay_id: relay_id.clone(),
+            is_download: force_attachment,
             cancel: cancel.clone(),
         });
 
@@ -884,9 +886,155 @@ impl ConnectionRelay {
             reply.finish();
         } else {
             // Dropping `guard` without calling `finish_reusable()` closes the upstream socket.
+            // Signal `fail()` so WebKit/WKDownload treats an interrupted transfer as failed
+            // rather than committing a truncated file.
             drop(guard);
-            reply.finish();
+            reply.fail();
         }
+    }
+
+    /// Opens a streaming upstream GET response for `DownloadManager` when WebKit's `WKDownload`
+    /// cannot load the custom `fleet-desktop://` scheme directly.
+    /// Enforces all relay security invariants (approval, closed, origin/pin, remote cookies, 401-closed).
+    pub async fn open_download_stream(
+        self: &Arc<Self>,
+        target: &ParsedRelayPath,
+    ) -> std::result::Result<DownloadStreamResponse, &'static str> {
+        if self.disposed.load(Ordering::SeqCst) {
+            return Err("disposed");
+        }
+        let (contract_path, search) =
+            validate_relay_contract_path(&target.contract_path, &target.search)
+                .ok_or("invalid_path")?;
+        let connection = self
+            .registry
+            .get(&target.connection_id)
+            .ok_or("unknown_connection")?;
+        if !connection.approved {
+            return Err("unapproved");
+        }
+        if connection.closed {
+            return Err("closed");
+        }
+        let target_origin = connection.origin.clone().ok_or("unreachable")?;
+        let is_remote = connection.requires_join;
+        if is_remote {
+            if !is_remote_console_origin(&target_origin) || connection.fingerprint.is_none() {
+                return Err("unapproved");
+            }
+        } else if !is_loopback_console_origin(&target_origin) {
+            return Err("unapproved");
+        }
+
+        let creds = self
+            .registry
+            .snapshot_request_credentials(&connection.id)
+            .ok_or("unknown_connection")?;
+        let parsed_origin = Url::parse(&target_origin).map_err(|_| "unreachable")?;
+        let host_header = match parsed_origin.port() {
+            Some(p) => format!("{}:{p}", parsed_origin.host_str().unwrap_or_default()),
+            None => parsed_origin.host_str().unwrap_or_default().to_owned(),
+        };
+
+        let path_with_search = format!("{contract_path}{search}");
+        let mut req_builder = Request::builder().method(Method::GET).uri(&path_with_search);
+        let headers = req_builder.headers_mut().ok_or("unreachable")?;
+        if let Ok(v) = HeaderValue::from_str(&host_header) {
+            headers.insert(http::header::HOST, v);
+        }
+        if let Ok(v) = HeaderValue::from_str(&target_origin) {
+            headers.insert(http::header::ORIGIN, v);
+        }
+        headers.insert(
+            HeaderName::from_static("sec-fetch-site"),
+            HeaderValue::from_static("same-origin"),
+        );
+        if let Ok(v) = HeaderValue::from_str(&self.user_agent) {
+            headers.insert(http::header::USER_AGENT, v);
+        }
+        if is_remote {
+            if let Some(ref cookie) = creds.cookie_header {
+                if let Ok(v) = HeaderValue::from_str(cookie) {
+                    headers.insert(http::header::COOKIE, v);
+                }
+            }
+        }
+
+        let upstream_req = req_builder
+            .body(Full::new(Bytes::new()))
+            .map_err(|_| "unreachable")?;
+
+        let (upstream_res, guard) = self
+            .pools
+            .send_pooled(
+                &connection.id,
+                &target_origin,
+                if is_remote {
+                    connection.fingerprint.as_deref()
+                } else {
+                    None
+                },
+                upstream_req,
+            )
+            .await
+            .map_err(|err| match err {
+                UpstreamError::PinMismatch => {
+                    self.pools.destroy_for_connection(&connection.id);
+                    "pin_mismatch"
+                }
+                _ => "unreachable",
+            })?;
+
+        let status = upstream_res.status().as_u16();
+        let res_headers = upstream_res.headers().clone();
+
+        if is_remote {
+            let set_cookies: Vec<String> = res_headers
+                .get_all(http::header::SET_COOKIE)
+                .iter()
+                .filter_map(|v| v.to_str().ok().map(ToOwned::to_owned))
+                .collect();
+            if !set_cookies.is_empty() {
+                let _ = self
+                    .registry
+                    .apply_relay_set_cookies(&connection.id, creds.cookie_generation, &set_cookies)
+                    .await;
+            }
+        }
+
+        let mut body = upstream_res.into_body();
+        if is_remote && status == 401 {
+            let dummy_cancel = CancellationToken::new();
+            if let Some(bytes) =
+                read_body_capped(&mut body, MAX_401_INSPECT_BYTES, &dummy_cancel, &dummy_cancel)
+                    .await
+            {
+                if extract_closed_reason_from_401(&bytes).is_some() {
+                    self.registry.mark_closed(&connection.id);
+                    self.cancel_connection(&connection.id, None);
+                }
+            }
+            return Err("unauthorized");
+        }
+
+        if !(200..300).contains(&status) {
+            return Err("http_error");
+        }
+
+        let content_disposition = res_headers
+            .get_all(http::header::CONTENT_DISPOSITION)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|s| !s.trim().is_empty())
+            .map(ToOwned::to_owned);
+        let fallback_filename = extract_download_fallback_filename(&contract_path, &search);
+
+        Ok(DownloadStreamResponse {
+            content_disposition,
+            fallback_filename,
+            body,
+            guard,
+        })
     }
 
     /// Authenticated main-process fetch for `ports::Connections::fetch`.
@@ -1029,6 +1177,13 @@ impl ConnectionRelay {
         }
         out.body(collected).map_err(|e| e.to_string().into())
     }
+}
+
+pub struct DownloadStreamResponse {
+    pub content_disposition: Option<String>,
+    pub fallback_filename: Option<String>,
+    pub body: hyper::body::Incoming,
+    pub guard: super::tls::PooledSenderGuard,
 }
 
 fn build_sanitized_response_headers(
