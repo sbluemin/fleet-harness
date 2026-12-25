@@ -15,6 +15,7 @@ This file defines repository-wide boundaries. Apply child `AGENTS.md` files alon
 | Browser entry and web slots | `runtime/fleet-web/` |
 | Published `@dotobokuri/fleet-console` packaging (core + web bundle, no source) | `runtime/fleet-console/` |
 | Electron native shell and bundled Desktop screen | `runtime/fleet-desktop/` |
+| Rust/Tauri Desktop (Fleet), released beside the Electron shell with the same version | `runtime/fleet-desktop-newer/` |
 | Standalone native mobile apps (SwiftUI & Compose under `native/`, excluded from pnpm workspace) | `runtime/fleet-mobile/` |
 | Generation, packaging, and boundary checks | `scripts/` |
 | Development references | `docs/` |

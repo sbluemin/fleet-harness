@@ -1,0 +1,6 @@
+dist/
+src-tauri/target/
+release/
+.stage/
+.DS_Store
+src-tauri/gen/schemas/

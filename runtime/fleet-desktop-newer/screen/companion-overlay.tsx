@@ -1,0 +1,547 @@
+import "@fleet-console/screen/theme.css";
+import "./companion-overlay.css";
+import { showsAdmiral } from "../bridge/companion.js";
+
+import {
+  isCompanionAppearanceInvalidationKind,
+  type CompanionAppearanceInvalidationKind,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
+  computeSafeRoamBounds,
+  mountCompanionOverlay,
+  resolveDefaultPosition,
+  type Companion3dRuntimeHandle,
+  type CompanionBehaviorPreferences,
+  type CompanionBehaviorPreferencesPatch,
+  type CompanionChatRequest,
+  type CompanionConnectionDescriptor,
+  type CompanionDisplayDescriptor,
+  type CompanionHostTransport,
+  type CompanionOverlayMountHandle,
+  type CompanionRoamConfig,
+  type CompanionSavedPosition,
+  type CompanionWorkArea,
+} from "@fleet-console/screen/companion";
+
+import type {
+  BridgeSocketClosedEvent,
+  BridgeSocketMessageEvent,
+  BridgeSocketOpenResult,
+} from "../bridge/connections.js";
+import {
+  createBridgeSocketByteTransport,
+  DesktopSocketOpenError,
+  openBufferedBridgeSocket,
+  type BridgeSocketClientLike,
+} from "./slots/connection-transport.js";
+import {
+  installAppOriginFetch,
+  isWkWebView,
+  needsAsyncAppBodyNormalization,
+  normalizeAsyncAppBody,
+  normalizeSyncAppBody,
+} from "./slots/app-fetch.js";
+
+/** 메인 프로세스가 직접 여는 600ms보다 먼저 제독의 자리를 알려 준다. */
+const SUMMON_WAIT_MS = 480;
+const SUMMON_POLL_MS = 80;
+
+export interface CompanionOverlayBootstrapData {
+  readonly document: "companion-overlay";
+  readonly platform: "darwin" | "win32" | "unknown";
+  readonly locale: string;
+  readonly theme: "dark" | "light";
+  readonly enabled: boolean;
+  readonly snoozed?: boolean | undefined;
+  readonly paused?: boolean | undefined;
+  readonly mainWindowVisible: boolean;
+  readonly homeConnectionId: string | null;
+  readonly serverConnectionId?: string | null | undefined;
+  readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
+  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
+  readonly workArea: CompanionWorkArea;
+  readonly chatOpen: boolean;
+  readonly chatPlanning?: boolean | undefined;
+  readonly chatInFront?: boolean | undefined;
+  readonly overlayVisible?: boolean | undefined;
+  readonly position?: CompanionSavedPosition | undefined;
+  readonly preferences?: CompanionBehaviorPreferences | undefined;
+  readonly batteryStillActive?: boolean | undefined;
+  readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
+}
+
+export interface CompanionStateChangedPayload {
+  readonly enabled: boolean;
+  readonly snoozed?: boolean | undefined;
+  readonly paused?: boolean | undefined;
+  readonly overlayVisible: boolean;
+  readonly mainWindowVisible: boolean;
+  readonly homeConnectionId: string | null;
+  readonly serverConnectionId?: string | null | undefined;
+  readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
+  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
+  readonly chatOpen: boolean;
+  readonly chatPlanning?: boolean | undefined;
+  readonly chatInFront?: boolean | undefined;
+  readonly preferences?: CompanionBehaviorPreferences | undefined;
+  readonly batteryStillActive?: boolean | undefined;
+  readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
+}
+
+export interface CompanionDisplayChangedPayload {
+  readonly workArea: CompanionWorkArea;
+  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
+}
+
+export interface CompanionChatTargetChangedPayload {
+  readonly open: boolean;
+}
+
+export type CompanionPointerChangedPayload =
+  | { readonly inside: true; readonly x: number; readonly y: number }
+  | { readonly inside: false };
+
+export interface CompanionOverlayBridgeApi {
+  readonly bootstrap: CompanionOverlayBootstrapData;
+  readonly companion: {
+    readonly setPointerPassthrough: (args: { readonly passthrough: boolean }) => Promise<unknown>;
+    readonly openMainWindow?: (args: { connectionId: string; surface?: "admiral" }) => Promise<unknown>;
+    readonly openChat: (args: CompanionChatRequest) => Promise<unknown>;
+    readonly savePosition?: ((args: CompanionSavedPosition) => Promise<unknown>) | undefined;
+    readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
+    readonly resetPosition?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
+    readonly setPreferences?: ((args: CompanionBehaviorPreferencesPatch) => Promise<unknown>) | undefined;
+    readonly selectDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
+  };
+  readonly connections?: {
+    readonly socketOpen: (args: {
+      readonly id: string;
+      readonly kind: "events";
+      readonly fields: Readonly<Record<string, string>>;
+    }) => Promise<BridgeSocketOpenResult>;
+    readonly socketAck: (args: { readonly socketId: string; readonly bytes: number }) => Promise<unknown>;
+    readonly socketClose: (args: { readonly socketId: string; readonly code?: number; readonly reason?: string }) => Promise<unknown>;
+  } | undefined;
+  readonly on: {
+    readonly companionStateChanged?: ((listener: (payload: CompanionStateChangedPayload) => void) => () => void) | undefined;
+    readonly companionDisplayChanged?: ((listener: (payload: CompanionDisplayChangedPayload) => void) => () => void) | undefined;
+    readonly companionChatTargetChanged?: ((listener: (payload: CompanionChatTargetChangedPayload) => void) => () => void) | undefined;
+    readonly companionThemeChanged?: ((listener: (payload: { readonly theme: "dark" | "light" } | "dark" | "light") => void) => () => void) | undefined;
+    readonly companionLocaleChanged?: ((listener: (payload: { readonly locale: string } | string) => void) => () => void) | undefined;
+    readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void) => () => void) | undefined;
+    readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
+    readonly companionSummonRequested?: ((listener: (request?: { readonly openMode?: "plan" }) => void) => () => void) | undefined;
+    readonly companionPositionReset?: ((listener: () => void) => () => void) | undefined;
+    readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }) => void) => () => void) | undefined;
+    readonly companionPowerPaused?: ((listener: (payload: { readonly paused: boolean }) => void) => () => void) | undefined;
+    readonly connectionsSocketMessage?: ((listener: (payload: BridgeSocketMessageEvent) => void) => () => void) | undefined;
+    readonly connectionsSocketClosed?: ((listener: (payload: BridgeSocketClosedEvent) => void) => () => void) | undefined;
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isCompanionOverlayBridge(value: unknown): value is CompanionOverlayBridgeApi {
+  if (!isRecord(value)) return false;
+  const bootstrap = value.bootstrap;
+  const companion = value.companion;
+  const on = value.on;
+  if (!isRecord(bootstrap) || bootstrap.document !== "companion-overlay") return false;
+  if (!isRecord(companion)) return false;
+  if (typeof companion.setPointerPassthrough !== "function") return false;
+  if (typeof companion.openChat !== "function") return false;
+  return isRecord(on);
+}
+
+function normalizeTheme(payload: unknown): "dark" | "light" | null {
+  if (payload === "dark" || payload === "light") return payload;
+  if (isRecord(payload) && (payload.theme === "dark" || payload.theme === "light")) {
+    return payload.theme;
+  }
+  return null;
+}
+
+function normalizeLocale(payload: unknown): string | null {
+  if (typeof payload === "string" && payload.trim().length > 0) return payload.trim();
+  if (isRecord(payload) && typeof payload.locale === "string" && payload.locale.trim().length > 0) {
+    return payload.locale.trim();
+  }
+  return null;
+}
+
+function normalizeWorkArea(raw: Partial<CompanionWorkArea> | undefined): CompanionWorkArea {
+  const fallbackW = typeof window !== "undefined" ? Math.max(120, Math.round(window.innerWidth || 1280)) : 1280;
+  const fallbackH = typeof window !== "undefined" ? Math.max(120, Math.round(window.innerHeight || 720)) : 720;
+  const fallbackScale = typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+  return {
+    x: typeof raw?.x === "number" && Number.isFinite(raw.x) ? Math.round(raw.x) : 0,
+    y: typeof raw?.y === "number" && Number.isFinite(raw.y) ? Math.round(raw.y) : 0,
+    width: typeof raw?.width === "number" && Number.isFinite(raw.width) && raw.width > 0 ? Math.round(raw.width) : fallbackW,
+    height: typeof raw?.height === "number" && Number.isFinite(raw.height) && raw.height > 0 ? Math.round(raw.height) : fallbackH,
+    scaleFactor: typeof raw?.scaleFactor === "number" && Number.isFinite(raw.scaleFactor) && raw.scaleFactor > 0 ? raw.scaleFactor : fallbackScale,
+  };
+}
+
+function applyDocumentMeta(theme: "dark" | "light", locale: string): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.setAttribute("data-theme", theme);
+  document.documentElement.setAttribute("lang", locale);
+}
+
+export function resolveCompanionOverlayBridge(): CompanionOverlayBridgeApi {
+  const raw = (window as unknown as { readonly fleetDesktop?: unknown }).fleetDesktop;
+  if (!isCompanionOverlayBridge(raw)) {
+    throw new Error("Companion overlay preload bridge (window.fleetDesktop) is unavailable or invalid.");
+  }
+  return raw;
+}
+
+export function buildDesktopHomeRelayUrl(connectionId: string, contractPath: string): string {
+  const normalizedPath = contractPath.startsWith("/") ? contractPath : `/${contractPath}`;
+  return `/s/${encodeURIComponent(connectionId)}${normalizedPath}`;
+}
+
+export function createDesktopHomeRelayTransport(
+  bridge?: Pick<CompanionOverlayBridgeApi, "connections" | "on">,
+  fetchImpl: typeof globalThis.fetch = window.fetch.bind(window),
+): CompanionHostTransport {
+  const socketClient: BridgeSocketClientLike | null =
+    bridge?.connections
+    && typeof bridge.connections.socketOpen === "function"
+    && typeof bridge.connections.socketAck === "function"
+    && typeof bridge.connections.socketClose === "function"
+    && typeof bridge.on.connectionsSocketMessage === "function"
+    && typeof bridge.on.connectionsSocketClosed === "function"
+      ? {
+          connections: {
+            socketOpen: (input) => bridge.connections!.socketOpen({
+              id: input.id,
+              kind: "events",
+              fields: input.fields,
+            }),
+            socketAck: bridge.connections.socketAck,
+            socketClose: bridge.connections.socketClose,
+          },
+          on: {
+            socketMessage: bridge.on.connectionsSocketMessage,
+            socketClosed: bridge.on.connectionsSocketClosed,
+          },
+        }
+      : null;
+  const socketTransport = socketClient ? createBridgeSocketByteTransport(socketClient) : null;
+
+  return {
+    async request(connectionId, contractPath, init) {
+      const url = buildDesktopHomeRelayUrl(connectionId, contractPath);
+      const body = init?.body;
+      if (!isWkWebView() || body == null || typeof body === "string" || body instanceof ArrayBuffer) {
+        return fetchImpl(url, init);
+      }
+      const headers = new Headers(init?.headers);
+      if (!needsAsyncAppBodyNormalization(body)) {
+        return fetchImpl(url, { ...init, headers, body: normalizeSyncAppBody(body, headers) });
+      }
+      const buffer = await normalizeAsyncAppBody(body, headers);
+      return fetchImpl(url, { ...init, headers, body: buffer });
+    },
+    async openEventsSocket(connectionId) {
+      if (!socketTransport) {
+        throw new DesktopSocketOpenError("unavailable", "companion_overlay_events_socket_unavailable");
+      }
+      const opened = await openBufferedBridgeSocket(socketTransport, connectionId, "events", {});
+      return opened.socket;
+    },
+  };
+}
+
+export interface CompanionOverlayDocumentHandle {
+  readonly mount: CompanionOverlayMountHandle;
+  dispose(): void;
+}
+
+export interface MountCompanionOverlayDocumentOptions {
+  readonly transport?: CompanionHostTransport | undefined;
+  readonly initialRoamDelayMs?: number | undefined;
+  readonly roamConfig?: CompanionRoamConfig | undefined;
+  readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
+}
+
+/** 다른 앱이 쓰고 있거나 꺼 둔 단축키는 메뉴에 적지 않는다. */
+function usableShortcut(shortcut: CompanionOverlayBootstrapData["shortcut"]): string | null {
+  return shortcut?.status === "registered" ? shortcut.accelerator : null;
+}
+
+/** 다른 앱 뒤에 있는 채팅은 화면에 없는 것과 같다. 그동안 제독은 평소처럼 걷고 목록을 연다. */
+function isChatBehind(state: { readonly chatOpen: boolean; readonly chatInFront?: boolean | undefined }): boolean {
+  return state.chatOpen && state.chatInFront === false;
+}
+
+export function mountCompanionOverlayDocument(
+  rootEl: HTMLElement,
+  bridge: CompanionOverlayBridgeApi,
+  options: MountCompanionOverlayDocumentOptions = {},
+): CompanionOverlayDocumentHandle {
+  const { bootstrap } = bridge;
+  const transport = options.transport ?? createDesktopHomeRelayTransport(bridge);
+  const initialTheme: "dark" | "light" = bootstrap.theme === "light" ? "light" : "dark";
+  const initialLocale = typeof bootstrap.locale === "string" && bootstrap.locale.length > 0 ? bootstrap.locale : "ko";
+  const initialVisible = showsAdmiral({ ...bootstrap, overlayVisible: bootstrap.overlayVisible !== false });
+  applyDocumentMeta(initialTheme, initialLocale);
+
+  // 초기 상태는 빈 영역 클릭 통과(passthrough: true)로 동기화한다.
+  void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
+
+  let runtimeRef: Companion3dRuntimeHandle | null = null;
+  let chatBehind = isChatBehind(bootstrap);
+  let summonRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const openChatAtAdmiral = (openMode?: "plan", waitMs = SUMMON_WAIT_MS): void => {
+    if (summonRetryTimer !== null) clearTimeout(summonRetryTimer);
+    summonRetryTimer = null;
+    const source = mount.getSource();
+    if (waitMs > 0 && source?.isSettled() !== true) {
+      summonRetryTimer = setTimeout(() => openChatAtAdmiral(openMode, waitMs - SUMMON_POLL_MS), SUMMON_POLL_MS);
+      return;
+    }
+    const admiral = source?.getAdmiral();
+    if (!admiral) return;
+    const drawn = runtimeRef?.getPerfStats().admiral;
+    const bounds = computeSafeRoamBounds(workArea.width, workArea.height);
+    const spot = resolveDefaultPosition(bounds);
+    void bridge.companion.openChat({
+      connectionId: admiral.connectionId,
+      anchor: {
+        x: Math.round(drawn?.hitX ?? spot.x),
+        y: Math.round(drawn?.hitY ?? spot.y),
+        actorSize: drawn?.actorSizePx ?? bounds.actorSizePx,
+      },
+      openAsk: !openMode && admiral.askCount > 0,
+      ...(openMode ? { openMode } : {}),
+    }).catch(() => {});
+  };
+
+  let workArea = normalizeWorkArea(bootstrap.workArea);
+  const { openMainWindow, setSnoozed, setPreferences, selectDisplay } = bridge.companion;
+  const mount = mountCompanionOverlay(
+    rootEl,
+    {
+      homeConnectionId: bootstrap.homeConnectionId,
+      serverConnectionId: bootstrap.serverConnectionId,
+      connections: bootstrap.connections,
+      displays: bootstrap.displays,
+      workArea,
+      visible: initialVisible,
+      paused: bootstrap.paused === true,
+      theme: initialTheme,
+      locale: initialLocale,
+      chatOpen: bootstrap.chatOpen && !chatBehind,
+      initialPosition: bootstrap.position,
+      behaviorPreferences: bootstrap.preferences,
+      batteryStillActive: bootstrap.batteryStillActive === true,
+      chatShortcut: usableShortcut(bootstrap.shortcut),
+    },
+    {
+      transport,
+      initialRoamDelayMs: options.initialRoamDelayMs,
+      roamConfig: options.roamConfig,
+      onRuntimeReady: (runtime) => {
+        runtimeRef = runtime;
+        options.onRuntimeReady?.(runtime);
+      },
+      callbacks: {
+        onPointerPassthroughChange(passthrough) {
+          void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
+        },
+        onOpenChat(request) {
+          void bridge.companion.openChat(request).catch(() => {});
+        },
+        onPositionChange(position) {
+          void bridge.companion.savePosition?.(position).catch(() => {});
+        },
+        onResetPosition() {
+          void bridge.companion.resetPosition?.({}).catch(() => {});
+        },
+        onOpenConsole: openMainWindow && ((connectionId) => {
+          void openMainWindow({ connectionId, surface: "admiral" }).catch(() => {});
+        }),
+        onSnooze: setSnoozed && (() => {
+          void setSnoozed({ snoozed: true }).catch(() => {});
+        }),
+        onPreferencesChange: setPreferences && ((patch) => {
+          void setPreferences(patch).catch(() => {});
+        }),
+        onSelectDisplay: selectDisplay && ((displayId) => {
+          void selectDisplay({ displayId }).catch(() => {});
+        }),
+      },
+    },
+  );
+
+  const cleanups: Array<() => void> = [];
+
+  if (typeof bridge.on.companionStateChanged === "function") {
+    cleanups.push(
+      bridge.on.companionStateChanged((payload) => {
+        chatBehind = isChatBehind(payload);
+        mount.update({
+          visible: showsAdmiral(payload),
+          ...(typeof payload.paused === "boolean" ? { paused: payload.paused } : {}),
+          homeConnectionId: payload.homeConnectionId,
+          serverConnectionId: payload.serverConnectionId,
+          ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
+          ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
+          chatOpen: payload.chatOpen && !chatBehind,
+          ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
+          ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
+          ...(payload.shortcut !== undefined ? { chatShortcut: usableShortcut(payload.shortcut) } : {}),
+        });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionDisplayChanged === "function") {
+    cleanups.push(
+      bridge.on.companionDisplayChanged((payload) => {
+        workArea = normalizeWorkArea(payload.workArea);
+        mount.update({
+          workArea,
+          ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
+        });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionPowerPaused === "function") {
+    cleanups.push(
+      bridge.on.companionPowerPaused((payload) => {
+        if (!isRecord(payload) || typeof payload.paused !== "boolean") return;
+        mount.update({ paused: payload.paused });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionChatTargetChanged === "function") {
+    cleanups.push(
+      bridge.on.companionChatTargetChanged((payload) => {
+        mount.update({ chatOpen: payload.open && !chatBehind });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionThemeChanged === "function") {
+    cleanups.push(
+      bridge.on.companionThemeChanged((payload) => {
+        const nextTheme = normalizeTheme(payload);
+        if (!nextTheme) return;
+        if (typeof document !== "undefined") {
+          document.documentElement.setAttribute("data-theme", nextTheme);
+        }
+        mount.update({ theme: nextTheme });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionLocaleChanged === "function") {
+    cleanups.push(
+      bridge.on.companionLocaleChanged((payload) => {
+        const nextLocale = normalizeLocale(payload);
+        if (!nextLocale) return;
+        if (typeof document !== "undefined") {
+          document.documentElement.setAttribute("lang", nextLocale);
+        }
+        mount.update({ locale: nextLocale });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionAppearanceInvalidated === "function") {
+    cleanups.push(
+      bridge.on.companionAppearanceInvalidated((payload) => {
+        if (!isRecord(payload) || !isCompanionAppearanceInvalidationKind(payload.kind)) return;
+        mount.invalidateAppearance(payload.kind);
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionPointerChanged === "function") {
+    cleanups.push(
+      bridge.on.companionPointerChanged((payload) => {
+        if (
+          isRecord(payload)
+          && payload.inside === true
+          && typeof payload.x === "number"
+          && typeof payload.y === "number"
+        ) {
+          mount.syncExternalPointer({ x: payload.x, y: payload.y });
+        } else {
+          mount.syncExternalPointer(null);
+        }
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionSummonRequested === "function") {
+    cleanups.push(bridge.on.companionSummonRequested((request) => openChatAtAdmiral(request?.openMode)));
+  }
+
+  if (typeof bridge.on.companionPositionReset === "function") {
+    cleanups.push(bridge.on.companionPositionReset(() => mount.resetPosition()));
+  }
+
+  if (typeof bridge.on.companionPreferencesChanged === "function") {
+    cleanups.push(
+      bridge.on.companionPreferencesChanged((payload) => {
+        if (!isRecord(payload) || !isRecord(payload.preferences)) return;
+        mount.update({
+          behaviorPreferences: payload.preferences as unknown as CompanionBehaviorPreferences,
+          ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
+        });
+      }),
+    );
+  }
+
+  let disposed = false;
+
+  return {
+    mount,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (summonRetryTimer !== null) {
+        clearTimeout(summonRetryTimer);
+        summonRetryTimer = null;
+      }
+      runtimeRef = null;
+      for (const off of cleanups) {
+        try { off(); } catch { /* ignore */ }
+      }
+      cleanups.length = 0;
+      mount.unmount();
+    },
+  };
+}
+
+function bootCompanionOverlay(): void {
+  if (typeof document === "undefined") return;
+  const rootEl = document.getElementById("app");
+  if (!rootEl) return;
+  if (isWkWebView()) {
+    installAppOriginFetch();
+  }
+  const bridge = resolveCompanionOverlayBridge();
+  const handle = mountCompanionOverlayDocument(rootEl, bridge);
+  window.addEventListener(
+    "pagehide",
+    () => {
+      handle.dispose();
+    },
+    { once: true },
+  );
+}
+
+// 단위 테스트가 모듈을 import할 때는 #app이 없으므로 자동 부팅이 실행되지 않는다.
+if (typeof window !== "undefined" && typeof document !== "undefined" && document.getElementById("app") !== null) {
+  bootCompanionOverlay();
+}

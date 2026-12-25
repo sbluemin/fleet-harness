@@ -174,7 +174,7 @@ jobs:
           # 감지에 넣는다. 릴리스 커밋은 워크스페이스 버전 sync로 그 세 패키지의 package.json을 매번 다시 쓰므로,
           # 내용 diff가 아니라 커밋 단위로 보고 릴리스 커밋을 뺀다.
           desktop_commits() {
-            git log --format="$1" --invert-grep --grep='^chore(release):' "$2" -- runtime/fleet-desktop runtime/fleet-screen runtime/fleet-protocol runtime/fleet-openui
+            git log --format="$1" --invert-grep --grep='^chore(release):' "$2" -- runtime/fleet-desktop runtime/fleet-desktop-newer runtime/fleet-screen runtime/fleet-protocol runtime/fleet-openui
           }
 
           if [ -z "$(desktop_commits %H "$last_tag..HEAD" | head -n 1)" ]; then
@@ -275,10 +275,14 @@ jobs:
           const tracked = execSync('git ls-files', { encoding: 'utf8' })
             .split('\n')
             .filter(Boolean);
-          // desktop 셸은 독립 버저닝(desktop-v* 태그 트레인)을 쓰므로 릴리스 sync 대상에서 제외한다.
+          // desktop 셸(Electron·Tauri)은 독립 버저닝(desktop-v* 태그 트레인)을 쓰므로 릴리스 sync 대상에서 제외한다.
+          const desktopManifests = new Set([
+            'runtime/fleet-desktop/package.json',
+            'runtime/fleet-desktop-newer/package.json',
+          ]);
           const files = tracked
             .filter((f) => f === 'package.json' || f.endsWith('/package.json'))
-            .filter((f) => f !== 'runtime/fleet-desktop/package.json');
+            .filter((f) => !desktopManifests.has(f));
           for (const file of files) {
             const raw = fs.readFileSync(file, 'utf8');
             // 루트 레벨의 첫 "version" 필드만 치환한다 (각 package.json에서 1회만 등장).
@@ -332,8 +336,8 @@ jobs:
           const offenders = [];
           let checked = 0;
           for (const file of files) {
-            if (file === 'runtime/fleet-desktop/package.json') {
-              // desktop 셸은 독립 버저닝이라 sync 검증 대상이 아니다.
+            if (file === 'runtime/fleet-desktop/package.json' || file === 'runtime/fleet-desktop-newer/package.json') {
+              // desktop 셸(Electron·Tauri)은 독립 버저닝이라 sync 검증 대상이 아니다.
               console.log(`skipped ${file}: independent desktop shell versioning`);
               continue;
             }
@@ -554,6 +558,23 @@ jobs:
       needs.resolve.outputs.should_release == 'true' &&
       needs.resolve.outputs.desktop_changed == 'true'
     uses: ./.github/workflows/desktop-release.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+      desktop_version: ${{ needs.resolve.outputs.desktop_version }}
+      tag: ${{ needs.resolve.outputs.next_tag }}
+    secrets: inherit
+
+  # Fleet(Rust/Tauri 데스크톱). 같은 revision과 버전으로 desktop-build와 함께 시작하지만 publish-release의 needs에 넣지
+  # 않는다. 빌드가 오래 걸리거나 실패해도 Console과 Electron 데스크톱의 공개는 기다리지 않고, 설치본은 공개 뒤에 붙는다.
+  fleet-desktop-build:
+    needs: [resolve, verify]
+    if: >-
+      !cancelled() &&
+      needs.resolve.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
+      needs.resolve.outputs.should_release == 'true' &&
+      needs.resolve.outputs.desktop_changed == 'true'
+    uses: ./.github/workflows/fleet-desktop-release.yml
     with:
       ref: ${{ needs.resolve.outputs.sha }}
       desktop_version: ${{ needs.resolve.outputs.desktop_version }}
