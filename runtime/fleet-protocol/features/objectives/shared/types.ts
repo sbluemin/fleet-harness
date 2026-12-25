@@ -1094,7 +1094,7 @@ export const voyageSealed = (objective: Pick<StoredObjective, "criteria" | "exec
   objective.executionMode === "voyage" && !!objective.criteria?.length && objective.criteria.every(criterionSealed);
 
 /** 화면과 목록이 세는 진척 — 항해는 봉인한 기준, 나머지는 끝난 임무. */
-export function objectiveProgress(objective: { readonly executionMode?: ExecutionMode | undefined; readonly missions: readonly { readonly done?: boolean }[]; readonly criteria?: readonly Pick<VoyageCriterionFields, "seal" | "returned">[] }): { readonly done: number; readonly total: number } {
+export function objectiveProgress(objective: { readonly executionMode?: ExecutionMode | undefined; readonly missions: readonly { readonly done?: unknown }[]; readonly criteria?: readonly Pick<VoyageCriterionFields, "seal" | "returned">[] }): { readonly done: number; readonly total: number } {
   const criteria = objective.criteria ?? [];
   return objective.executionMode === "voyage"
     ? { done: criteria.filter(criterionSealed).length, total: criteria.length }

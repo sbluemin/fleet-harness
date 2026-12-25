@@ -1,3 +1,4 @@
+import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createElement, useMemo } from "react";
 import type {
@@ -364,16 +365,14 @@ export function useAdmiralOpenUIPort(
         const live = lookup.liveObjective;
         const summary = lookup.summary;
 
-        const liveMissions = live && Array.isArray(live.missions) ? live.missions : null;
-        const missionsTotal = liveMissions ? liveMissions.length : (summary?.missionsTotal ?? 0);
-        const missionsDone = liveMissions
-          ? liveMissions.filter((m) => Boolean(m.done)).length
-          : (summary?.missionsDone ?? 0);
+        const { done: missionsDone, total: missionsTotal } = live && Array.isArray(live.missions) ? objectiveProgress(live)
+          : { done: summary?.missionsDone ?? 0, total: summary?.missionsTotal ?? 0 };
+        const countWord = (live?.executionMode ?? summary?.executionMode) === "voyage" ? (ko ? "기준" : "criteria") : ko ? "임무" : "missions";
 
         const parts: string[] = [];
         if (lookup.commodoreLabel) parts.push(lookup.commodoreLabel);
         if (missionsTotal > 0) {
-          parts.push(ko ? `임무 ${missionsDone}/${missionsTotal}` : `${missionsDone}/${missionsTotal} missions`);
+          parts.push(ko ? `${countWord} ${missionsDone}/${missionsTotal}` : `${missionsDone}/${missionsTotal} ${countWord}`);
         } else if (parts.length === 0 && title !== defaultTitle) {
           parts.push(defaultTitle);
         }

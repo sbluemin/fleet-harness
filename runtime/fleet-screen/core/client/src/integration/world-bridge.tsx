@@ -1,3 +1,4 @@
+import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -1921,8 +1922,7 @@ export function useWorldObjectiveSnapshots(): Readonly<Record<string, WorldObjec
     const out: Record<string, WorldObjectiveLiveSummary> = {};
     for (const objective of objectives) {
       if (objective.removed) continue;
-      const doneMissions = objective.missions.filter((m) => m.done).length;
-      const totalMissions = objective.missions.length;
+      const { done: doneMissions, total: totalMissions } = objectiveProgress(objective);
       const pendingCriteria = objective.criteriaProposals.length;
       const summary = byId.get(objective.id);
       const started = isObjectiveStarted(objective, summary?.ownActivity ?? summary?.activity);
@@ -3582,10 +3582,7 @@ function compileTrophyObjectives(
     // 완료·보관 목표 목록에는 실제로 완료된 목표만 포함해 함대 일보·우체통 수치와 일치시킨다.
     // 검토 대기(미완료) 목표의 열린 후속 안건·결과물은 위의 각 섹션 컬렉션에 독립 수집된다.
     if (Boolean(obj.done)) {
-      let progressDone = 0;
-      for (const m of obj.missions) {
-        if (m.done) progressDone += 1;
-      }
+      const progress = objectiveProgress(obj);
       trophyObjectives.push({
         objectiveId: obj.id,
         executionMode: obj.executionMode,
@@ -3601,8 +3598,8 @@ function compileTrophyObjectives(
         archived: obj.archived === true,
         done: Boolean(obj.done),
         awaitingReview: obj.awaitingReview,
-        progressDone,
-        progressTotal: obj.missions.length,
+        progressDone: progress.done,
+        progressTotal: progress.total,
         prs,
         evidences,
         artifacts,

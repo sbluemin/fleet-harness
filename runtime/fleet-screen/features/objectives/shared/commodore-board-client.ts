@@ -1,4 +1,4 @@
-import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { ExecutionMode, VoyageCriterionFields } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ReactNode } from "react";
 import type { ConversationConsultReply } from "../../execution/shared/conversation/types.js";
 
@@ -39,6 +39,8 @@ export interface CommodoreBoardObjective {
     readonly text?: string;
     readonly done: unknown;
   }[];
+  /** 항해의 진척을 세는 기준의 봉인. 다른 방식에서는 쓰지 않는다. */
+  readonly criteria?: readonly Pick<VoyageCriterionFields, "seal" | "returned">[];
   readonly running: boolean;
   readonly waiting: boolean;
   /** 목표 상세 패널이 `add`·`plan` 단계 상세로 읽는 브리핑·구상 요청 문구. */

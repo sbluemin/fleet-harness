@@ -1,3 +1,4 @@
+import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
 import * as React from "react";
 
@@ -113,15 +114,14 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   const extras: ContextRailExtraItem[] = [];
   if (board !== undefined || liveObjective !== null) {
     const panelOpen = isCommanderObjectivePanelVisible(isDrawerViewport);
-    const missions = liveObjective?.missions ?? [];
-    const doneMissions = missions.filter((mission) => mission.done !== null).length;
+    const progress = liveObjective ? objectiveProgress(liveObjective) : { done: 0, total: 0 };
     const statusText = objectiveStatusLabel(liveObjective, liveObjective?.done
       ? ct("commodore.panel.statusDone")
       : liveObjective?.awaitingReview
         ? ct("commodore.panel.statusReview")
         : ct("commodore.panel.statusRunning"), language);
-    const bubbleDetail = missions.length > 0
-      ? `${statusText} · ${ct("commodore.panel.missionsCount", { done: doneMissions, total: missions.length })}`
+    const bubbleDetail = progress.total > 0
+      ? `${statusText} · ${ct(liveObjective?.executionMode === "voyage" ? "commodore.panel.criteriaCount" : "commodore.panel.missionsCount", progress)}`
       : statusText;
     const hasPersonHold = liveObjective !== null && livePersonHolds(liveObjective).length > 0;
     extras.push({

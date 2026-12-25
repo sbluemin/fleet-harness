@@ -86,7 +86,7 @@ function project(objective: Objective): CommodoreBoardObjective {
   const view: CommodoreBoardObjective = {
     executionMode: objective.executionMode,
     id, commodoreId, theaterId, title, createdAt, done, removed, ...(objective.archived ? { archived: true } : {}), commenced, started: isObjectiveStarted(objective), planning, stopped: stoppedAt !== null, awaitingReview, awaitingHandoff,
-    inboxHolds: inboxHoldsOf(objective), missions, addedBy, ...(actions ? { actions } : {}), decisions, consults,
+    inboxHolds: inboxHoldsOf(objective), missions, ...(objective.executionMode === "voyage" ? { criteria: objective.criteria } : {}), addedBy, ...(actions ? { actions } : {}), decisions, consults,
     ...(brief ? { brief } : {}), ...(planRequest ? { planRequest } : {}),
     running: isRunningObjective(objective), waiting: isCommodoreWaiting(objective),
   };

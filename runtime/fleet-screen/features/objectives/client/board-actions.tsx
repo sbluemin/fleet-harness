@@ -6,7 +6,7 @@ import type { GroupBoardAction, GroupBoardActions, GroupBoardPanelContext, Group
 import type { LocalizedText, Translate } from "@fleet-console/i18n";
 
 import { isObjectiveStarted, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { MAX_CONTEXT, type Objective, type ObjectiveEditKind } from "@fleet-console/protocol/features/objectives/shared/types";
+import { runsWithoutMissions, MAX_CONTEXT, type Objective, type ObjectiveEditKind } from "@fleet-console/protocol/features/objectives/shared/types";
 import { nonHumanEditors } from "./actors.js";
 import { bandFailure, bandReason } from "./board-action-reasons.js";
 import { commodoreLanguage } from "./commodore-host.js";
@@ -78,7 +78,7 @@ interface ChooseInput {
 /** 지금 상태의 주행동과, 함께 성립하는 것. 제안이 남아 잠긴 개시·스티어링은 gated 가 말한다(주행동은 「다시 구상」). */
 function choose(props: ChooseInput): { readonly primary: IntentKey | null; readonly alts: readonly IntentKey[]; readonly gated?: true } {
   const { objective, working, commanderAwaiting, memberAwaiting } = props;
-  if (objective.executionMode === "swarm") {
+  if (runsWithoutMissions(objective.executionMode)) {
     if (objective.done) return { primary: null, alts: [] };
     const started = objective.commander.started;
     const edited = started && (objective.edited?.kinds.length ?? 0) > 0;
@@ -222,7 +222,7 @@ function noteOf(objective: Objective, choices: ReturnType<typeof choicesOf>, liv
   if (choices.primary === "decideMember" && member) {
     return { tone: "awaiting", text: localized((t) => (member.mission ? t("objectives.composer.awaitingMemberMission", { role: member.role, index: member.mission }) : t("objectives.composer.awaitingMember", { role: member.role }))) };
   }
-  if (choices.working && objective.planning && live.commander === "running" && objective.executionMode !== "swarm") return { tone: "working", text: localized((t) => t("objectives.composer.planning")) };
+  if (choices.working && objective.planning && live.commander === "running" && !runsWithoutMissions(objective.executionMode)) return { tone: "working", text: localized((t) => t("objectives.composer.planning")) };
   return undefined;
 }
 
@@ -257,10 +257,10 @@ export function objectiveBoardActions(objective: Objective): GroupBoardActions {
     ...(hintKey && suggestions.length ? { hint: localized((t) => t(hintKey)) } : {}),
     // 완료한 목표의 평범한 메시지는 지휘관에게만 — 구성원은 임무를 닫았다(서버도 objective_done 으로 거절한다).
     ...(done ? { commanderOnly: true } : {}),
-    // 지휘관이 서기 전에는 평범한 메시지가 갈 곳이 없다 — 구상·개시(Swarm 은 개시만, 완료한 일반 목표는 범위 넓히기)에 덧붙일 말만 받는다.
+    // 지휘관이 서기 전에는 평범한 메시지가 갈 곳이 없다 — 구상·개시(Swarm과 항해는 개시만, 완료한 옛 목표는 범위 넓히기)에 덧붙일 말만 받는다.
     ...(actionsOnly ? {
       actionsOnly: true,
-      ...(objective.executionMode === "swarm" && !done ? { placeholder: localized((t) => t("objectives.composer.swarmPlaceholder")) } : {}),
+      ...(runsWithoutMissions(objective.executionMode) && !done ? { placeholder: localized((t) => t("objectives.composer.swarmPlaceholder")) } : {}),
     } : {}),
     ...(note ? { note } : {}),
     ...(live.commander !== "closed" ? { compact: { sessions: compactSessions, run: () => runCompact(objectiveId) } } : {}),

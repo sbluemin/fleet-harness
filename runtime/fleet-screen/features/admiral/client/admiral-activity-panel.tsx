@@ -1,3 +1,4 @@
+import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -232,8 +233,7 @@ function resolveObjectiveSummary(
   const summary = commodoreObjectiveMap.get(base.objectiveId);
   const ownerId = live?.commodoreId ?? base.commodoreId ?? summary?.commodoreId;
   if (live) {
-    const missionsTotal = Array.isArray(live.missions) ? live.missions.length : 0;
-    const missionsDone = Array.isArray(live.missions) ? live.missions.filter((m) => Boolean(m.done)).length : 0;
+    const { done: missionsDone, total: missionsTotal } = objectiveProgress({ ...live, missions: Array.isArray(live.missions) ? live.missions : [] });
     const status: "open" | "done" | "archived" = live.done
       ? "done"
       : live.archived

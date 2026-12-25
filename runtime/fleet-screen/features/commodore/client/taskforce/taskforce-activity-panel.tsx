@@ -1,3 +1,4 @@
+import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -287,8 +288,7 @@ export function useTaskforceActivitySummary(
           ? resolveObjectiveActivity(record, consoleState.objectiveRecordRuntime)
           : undefined;
         const column = classifyObjectiveColumn(objective, liveItem?.layout.cluster ?? null, liveActivity);
-        const missionsTotal = objective.missions.length;
-        const missionsDone = objective.missions.filter((mission) => Boolean(mission.done)).length;
+        const { done: missionsDone, total: missionsTotal } = objectiveProgress(objective);
         const updatedAt = objective.boardUpdatedAt ?? objective.createdAt;
         const doneAt = objective.done?.at ?? 0;
 

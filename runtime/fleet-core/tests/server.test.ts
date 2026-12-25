@@ -1289,7 +1289,9 @@ describe("console static and terminal ticket boundary", () => {
     const sharing = (await post<{ commodores: readonly { commodoreId: string; theaters: readonly { theaterId: string }[] }[] }>("commodore/list", {})).commodores
       .filter((row) => row.theaters.some((theater) => theater.theaterId === theaterId)).map((row) => row.commodoreId).sort();
     expect(sharing).toEqual([ownerId, freshId].sort());
-    const record = await post<{ objectiveRecord: { id: string } }>("objectives/records", { commodoreId: freshId, theaterId: workspaceHash(registered), title: "General session" });
+    const record = await post<{ objectiveRecord: { id: string; executionMode?: string } }>("objectives/records", { commodoreId: freshId, theaterId: workspaceHash(registered), title: "General session" });
+    // 휴대폰은 방식을 보내지 않고 목표를 만든다. 옛 방식으로 읽히지 않고 Swarm으로 서야 한다.
+    expect(record.objectiveRecord.executionMode).toBe("swarm");
     const recordFile = path.join(ownerRoot, freshId, "objectives", record.objectiveRecord.id, "objective.json");
     const recordBefore = fs.readFileSync(recordFile, "utf8");
     expect(JSON.parse(recordBefore).cwd).toBe(registered);

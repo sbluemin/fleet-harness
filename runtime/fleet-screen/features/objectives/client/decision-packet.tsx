@@ -1,3 +1,4 @@
+import { VoyageCriterionDetail, VoyageReturnedReason, voyageStateLabel } from "./voyage-criteria.js";
 import { SwarmGlyph } from "./swarm-glyph.js";
 /**
  * 사람 차례 '결정 패킷(Decision Packet)' 연속 검토 모드.
@@ -15,7 +16,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import {
+import { criterionSealed,
   missionTitle,
   type Objective,
   type ObjectiveCriterionProposal,
@@ -891,6 +892,8 @@ export function DecisionPacket({
   const noteText = objective?.note?.trim() ?? "";
 
   const doneMissionsCount = missions.filter((mission) => mission.done).length;
+  const voyage = objective?.executionMode === "voyage";
+  const sealedCount = criteria.filter(criterionSealed).length;
   const metCriteriaCount = criteria.filter((criterion) => Boolean(criterion.met)).length;
 
   const missionStates = objective && missions.length > 0
@@ -1075,7 +1078,7 @@ export function DecisionPacket({
               ) : null}
               {criteria.length > 0 ? (
                 <span className="objectives-packet-sec-meta">
-                  {t("objectives.packet.criteriaSummary", { met: metCriteriaCount, total: criteria.length })}
+                  {voyage ? t("objectives.voyage.count", { done: sealedCount, total: criteria.length }) : t("objectives.packet.criteriaSummary", { met: metCriteriaCount, total: criteria.length })}
                 </span>
               ) : null}
               {results.length > 0 && objective ? (
@@ -1092,8 +1095,8 @@ export function DecisionPacket({
           </div>
 
           <div className="objectives-packet-context-grid">
-            {/* 임무 요약 */}
-            <div className="objectives-packet-subblock">
+            {/* 임무 요약 — 항해에는 임무가 없다. */}
+            {voyage ? null : <div className="objectives-packet-subblock">
               <div className="objectives-packet-subhead">
                 <span>{t("objectives.missions.title")}</span>
                 {missions.length > 0 ? <span className="objectives-packet-sec-meta">{doneMissionsCount}/{missions.length}</span> : null}
@@ -1139,7 +1142,7 @@ export function DecisionPacket({
               ) : (
                 <p className="objectives-packet-empty">{t("objectives.packet.missionsEmpty")}</p>
               )}
-            </div>
+            </div>}
 
             {/* 달성 기준 요약 */}
             <div className="objectives-packet-subblock">
@@ -1150,7 +1153,7 @@ export function DecisionPacket({
                     {t("objectives.criteria.pending", { count: criteriaProposals.length })}
                   </span>
                 ) : criteria.length > 0 ? (
-                  <span className="objectives-packet-sec-meta">{metCriteriaCount}/{criteria.length}</span>
+                  <span className="objectives-packet-sec-meta">{voyage ? sealedCount : metCriteriaCount}/{criteria.length}</span>
                 ) : null}
               </div>
               {criteria.length > 0 ? (
@@ -1162,14 +1165,17 @@ export function DecisionPacket({
                         <span className="objectives-packet-criterion-num" aria-hidden="true">{index + 1}</span>
                         <div className="objectives-packet-criterion-body">
                           <p className="objectives-packet-criterion-text"><LinkText text={criterion.text} /></p>
-                          {criterion.met ? (
+                          {voyage && objective ? <>
+                            <VoyageReturnedReason criterion={criterion} t={t} />
+                            <VoyageCriterionDetail objectiveId={objective.id} criterion={criterion} t={t} />
+                          </> : criterion.met ? (
                             <p className="objectives-packet-criterion-ev">
                               <LinkText text={t("objectives.criteria.evidence", { evidence: criterion.met })} />
                             </p>
                           ) : null}
                         </div>
                         <span className={`objectives-packet-badge${met ? " is-positive" : ""}`}>
-                          {t(met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
+                          {voyage ? voyageStateLabel(criterion, t) : t(met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
                         </span>
                       </li>
                     );

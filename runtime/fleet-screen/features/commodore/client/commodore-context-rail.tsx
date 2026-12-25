@@ -1,3 +1,4 @@
+import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
@@ -116,9 +117,8 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const openGoals = allGoals.filter((objective) => objective.done === null);
   const activeGoals = openGoals.filter((objective) => objective.commenced || isRunningObjective(objective));
   const leadGoal = activeGoals[0] ?? null;
-  const leadProgress = leadGoal && leadGoal.missions.length > 0
-    ? ` (${leadGoal.missions.filter((mission) => mission.done !== null).length}/${leadGoal.missions.length})`
-    : "";
+  const leadCount = leadGoal ? objectiveProgress(leadGoal) : null;
+  const leadProgress = leadCount?.total ? ` (${leadCount.done}/${leadCount.total})` : "";
   const goalsBubbleTitle = openGoals.length > 0 ? t("commodore.edge.goalsCount", { n: openGoals.length }) : t("commodore.tasks.goals");
   const goalsBubbleDetail = leadGoal
     ? t("commodore.edge.goalsRunning", { title: `${leadGoal.title}${leadProgress}` })

@@ -1,3 +1,4 @@
+import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
@@ -777,8 +778,7 @@ function CommodoreReferenceDeck({
           : { id: objective.id, title: objective.title, kind: "peerObjective", commodoreId: owner.id };
         const key = referenceKey(ref);
         const isTaken = takenKeys.has(key);
-        const missions = objective.missions?.length ?? 0;
-        const doneMissions = objective.missions?.filter((mission) => mission.done).length ?? 0;
+        const { done: doneMissions, total: missions } = objectiveProgress({ ...objective, missions: objective.missions ?? [] });
         const clusterRow = clusterRowById.get(objective.id);
         const record = objectiveRecordById.get(objective.id);
         const mark = record
