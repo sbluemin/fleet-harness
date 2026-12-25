@@ -408,7 +408,8 @@ struct AdmiralActivitySheetView: View {
     let byId = store.delegationsById
     let isAttention = AdmiralProjections.isTaskAttention(task, delegationsById: byId)
     let delegations = task.delegationIds.compactMap { byId[$0] }
-    let names = delegations.map(\.displayTargetName).filter { !$0.isEmpty }
+    // A follow-up goes to the same target again; the row names each once.
+    let names = delegations.map(\.displayTargetName).reduce(into: [String]()) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
     let failed = delegations.contains { AdmiralProjections.displayState(for: $0) { byId[$0] } == .failed }
 
     return Button {
@@ -489,6 +490,7 @@ private struct AdmiralOperationDetailView: View {
               .fixedSize(horizontal: false, vertical: true)
           }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
 
@@ -840,9 +842,8 @@ private struct AdmiralOperationDetailView: View {
               .frame(height: 4)
             }
           }
-          .padding(.horizontal, 10)
           .padding(.vertical, 8)
-          .background(FleetPalette.text.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+          .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
       }
