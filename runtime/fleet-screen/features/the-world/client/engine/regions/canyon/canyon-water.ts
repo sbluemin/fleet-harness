@@ -100,7 +100,9 @@ export function buildRiverGeometry(): BufferGeometry {
   const columns = 9;
   let rows = 0;
   let first = -1;
-  for (let s = -GORGE_TIP_S; s < GORGE_MOUTH_X; s += 1.6) {
+  const span = GORGE_TIP_S + GORGE_MOUTH_X;
+  for (let i = 0; i <= 140; i += 1) {
+    const s = -GORGE_TIP_S + (i / 140) * span;
     const north = gorgePoint(s, false, 2.4);
     const south = gorgePoint(s, true, 2.4);
     for (let c = 0; c < columns; c += 1) {

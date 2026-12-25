@@ -73,7 +73,8 @@ export function gorgeCoordInto(x: number, z: number, out: GorgeCoord): GorgeCoor
   if (x > -GORGE_END_X) {
     const slope = gorgeCenterSlope(x);
     const dz = z - gorgeCenterZ(x);
-    out.t = Math.abs(dz) / Math.sqrt(1 + slope * slope) - gorgeHalfWidth(x);
+    // 폭이 0이 되는 동쪽 끝 너머로 물길이 실금처럼 이어지지 않게 끝에서 닫는다.
+    out.t = Math.max(Math.abs(dz) / Math.sqrt(1 + slope * slope) - gorgeHalfWidth(x), x - (GORGE_MOUTH_X - WALL_RUN));
     out.s = x;
     out.south = dz > 0;
     return out;
