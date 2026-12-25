@@ -41,6 +41,8 @@ export function createRegionField(definitions: readonly WorldRegionDefinition[],
     if (Math.hypot(placement.x, placement.z) + placement.radius <= playRadius) active.push({ definition, placement });
   }
 
+  const outerRegions = active.filter((region) => region.definition.ground.outer);
+
   function find(x: number, z: number): ActiveRegion | null {
     for (let i = 0; i < active.length; i += 1) {
       const p = active[i]!.placement;
@@ -62,10 +64,15 @@ export function createRegionField(definitions: readonly WorldRegionDefinition[],
       return find(x, z)?.placement.id ?? null;
     },
     height(x, z, baseY) {
+      let y = baseY;
+      for (let i = 0; i < outerRegions.length; i += 1) {
+        const { definition, placement } = outerRegions[i]!;
+        y = definition.ground.outer!.height(x - placement.x, z - placement.z, y);
+      }
       const region = find(x, z);
-      if (!region) return baseY;
+      if (!region) return y;
       const p = region.placement;
-      return baseY + (region.definition.ground.height(x - p.x, z - p.z, baseY) - baseY) * weight(p, x, z);
+      return y + (region.definition.ground.height(x - p.x, z - p.z, y) - y) * weight(p, x, z);
     },
     deckHeight(x, z) {
       const region = find(x, z);
@@ -74,7 +81,14 @@ export function createRegionField(definitions: readonly WorldRegionDefinition[],
     },
     isBlocked(x, z, groundY) {
       const region = find(x, z);
-      if (!region) return false;
+      if (!region) {
+        for (let i = 0; i < outerRegions.length; i += 1) {
+          const { definition, placement } = outerRegions[i]!;
+          const level = definition.ground.outer!.waterLevel(x - placement.x, z - placement.z);
+          if (level !== null && groundY(x, z) < level) return true;
+        }
+        return false;
+      }
       const { ground } = region.definition;
       const lx = x - region.placement.x;
       const lz = z - region.placement.z;

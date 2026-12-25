@@ -10281,6 +10281,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         wood: matWood,
         woodLight: matWoodLight,
         bark: matBark,
+        treeBark: matTreeBark,
+        crown: matCrown,
         iron: matIron,
         brass: matBrass,
         canvas: matCanvas,

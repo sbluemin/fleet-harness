@@ -28,6 +28,16 @@ export interface RegionPoint {
   readonly z: number;
 }
 
+/**
+ * 지역 원 밖까지 이어지는 땅(예: 수평선으로 열린 바다).
+ * 산줄기까지 더한 초원 높이를 받아 고치므로, 지역과 상관없는 자리에서는 받은 값을 그대로 돌려준다.
+ */
+export interface RegionOuterGround {
+  height(lx: number, lz: number, baseY: number): number;
+  /** 땅이 이보다 낮으면 걸을 수 없다. 물이 없으면 `null`. */
+  waterLevel(lx: number, lz: number): number | null;
+}
+
 export type RegionSurface = "grass" | "stone" | "wood";
 
 export interface RegionGround {
@@ -42,6 +52,7 @@ export interface RegionGround {
   deckHeight?(lx: number, lz: number): number | null;
   /** 수면 높이. 땅이 이보다 낮고 상판이 없으면 걸을 수 없다. */
   waterLevel?(lx: number, lz: number): number | null;
+  readonly outer?: RegionOuterGround | undefined;
   /** 물과 급경사(`REGION_MAX_SLOPE`) 말고도 막을 곳. */
   blocked?(lx: number, lz: number): boolean;
   /** 발소리 재질. 상판은 따로 정하지 않으면 `wood`, 땅은 `grass`. */
@@ -84,6 +95,9 @@ export interface RegionMaterialPalette {
   readonly wood: MeshStandardMaterial;
   readonly woodLight: MeshStandardMaterial;
   readonly bark: MeshStandardMaterial;
+  /** 정점 색에 담긴 수피 골과 잎 음영을 쓰는 나무 재질들. */
+  readonly treeBark: MeshStandardMaterial;
+  readonly crown: MeshStandardMaterial;
   readonly iron: MeshStandardMaterial;
   readonly brass: MeshStandardMaterial;
   readonly canvas: MeshStandardMaterial;
