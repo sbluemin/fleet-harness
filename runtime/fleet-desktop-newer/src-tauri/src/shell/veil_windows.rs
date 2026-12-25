@@ -31,8 +31,8 @@ use windows::{
     Win32::{
         Foundation::{HWND, RECT},
         UI::WindowsAndMessaging::{
-            GetClientRect, GetWindow, SetWindowPos, GW_CHILD, GW_HWNDNEXT, HWND_TOP,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            GetClientRect, GetForegroundWindow, GetWindow, IsIconic, IsWindowVisible,
+            SetWindowPos, GW_CHILD, GW_HWNDNEXT, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         },
     },
 };
@@ -325,6 +325,61 @@ pub fn set_veil_zoom(app: &AppHandle, factor: f64) {
                 }
             }
         });
+    });
+}
+
+/// Moves WebView2 keyboard focus to the main window's WebView2 controller so shortcuts
+/// (such as Ctrl+K) work immediately without requiring a click first.
+pub fn focus_main_webview(window: &WebviewWindow) {
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let _ = win.with_webview(|view| unsafe {
+            let _ = view
+                .controller()
+                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        });
+    });
+}
+
+/// Transfers keyboard focus from the main HWND into whichever WebView2 is currently on top
+/// (the active Entry/Farewell veil if mounted, otherwise the main Console WebView2).
+/// Safe to trigger from `WM_SETFOCUS` (asynchronous via `run_on_main_thread` and gated on the
+/// main window still being visible and foreground).
+pub fn focus_active_webview(app: &AppHandle) {
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(main_win) = app_clone.get_webview_window("main") else {
+            return;
+        };
+        let Ok(raw_hwnd) = main_win.hwnd() else { return };
+        let hwnd = HWND(raw_hwnd.0);
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool()
+                || IsIconic(hwnd).as_bool()
+                || GetForegroundWindow() != hwnd
+            {
+                return;
+            }
+        }
+        let focused_veil = VEIL.with(|slot| {
+            if let Some(ref active) = *slot.borrow() {
+                unsafe {
+                    let _ = active
+                        .controller
+                        .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                }
+                true
+            } else {
+                false
+            }
+        });
+        if !focused_veil {
+            let _ = main_win.with_webview(|view| unsafe {
+                let _ = view
+                    .controller()
+                    .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            });
+        }
     });
 }
 

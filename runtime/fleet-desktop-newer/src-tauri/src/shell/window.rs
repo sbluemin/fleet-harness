@@ -415,6 +415,8 @@ impl WindowController {
         } else {
             let _ = window.show();
             let _ = window.set_focus();
+            #[cfg(target_os = "windows")]
+            super::veil_windows::focus_active_webview(&self.ctx.app);
         }
         self.place_traffic_lights_on(&window);
         #[cfg(target_os = "windows")]
