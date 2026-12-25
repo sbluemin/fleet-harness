@@ -1,3 +1,4 @@
+import type { Color } from "three";
 import { brookProfile } from "../../brook-geometry.js";
 import type {
   RegionCollider,
@@ -162,7 +163,8 @@ function carveRiver(x: number, z: number, h: number, baseY: number): number {
   if (x > -28 || x < -124) return h;
   const brook = brookProfile(PLACE.x + x);
   const half = brook.halfWidth;
-  const d = Math.abs(z - brook.centerZ);
+  // 땅 격자가 시냇물 구간보다 성기므로 물길을 조금 넓게 파서, 물가 선이 격자 모서리로 꺾이지 않고 수면의 결로 그려지게 한다.
+  const d = Math.max(0, Math.abs(z - brook.centerZ) - 0.8 * smooth(-118, -106, x));
   const outer = half * 1.48 + 0.35;
   if (d >= outer) return h;
   const bank = 1 - smooth(half * 0.56, outer, d);
@@ -235,9 +237,30 @@ const WET_SAND = 0xc9a268;
 const SEABED = 0x6fb7a6;
 const CLIFF = 0xc9a27c;
 const PAVING_JOINT = 0xa88f72;
+/** scene-terrain.ts가 시냇가에 칠하는 두 색. */
+const RIVER_BANK = 0xdcc9a4;
+const RIVER_BANK_WET = 0x9a8c72;
+
+/** 초원 시냇가와 같은 모래 강둑. 시냇물 구간이 끝난 뒤에도 어귀의 모래톱까지 이어진다. */
+function riverBankTint(x: number, z: number, y: number, out: Color): number {
+  if (x > -28) return 0;
+  const brook = brookProfile(PLACE.x + x);
+  if (y >= 0.34 || Math.abs(z - brook.centerZ) >= brook.halfWidth + 2.6) return 0;
+  const fade = 1 - smooth(-44, -28, x);
+  const sand = (1 - smooth(-0.08, 0.34, y)) * 0.84 * fade;
+  const wet = (1 - smooth(-0.24, 0.08, y)) * 0.62 * fade;
+  const amount = 1 - (1 - sand) * (1 - wet);
+  if (amount <= 0) return 0;
+  // 모래를 칠한 뒤 젖은 색을 덧칠한 결과를 한 번에 섞을 색으로 바꾼다.
+  const t = wet / amount;
+  const { r, g, b } = out.setHex(RIVER_BANK);
+  out.setHex(RIVER_BANK_WET);
+  out.setRGB(mix(r, out.r, t), mix(g, out.g, t), mix(b, out.b, t));
+  return amount;
+}
 
 export const harborGround: RegionGround = {
-  meshStep: 2,
+  meshStep: 1,
   height: groundHeight,
   deckHeight,
   waterLevel: () => WORLD_WATER_Y,
@@ -257,7 +280,7 @@ export const harborGround: RegionGround = {
     return deckHeight(x, z) !== null ? "wood" : "grass";
   },
   tint(x, z, y, out) {
-    if (x < -90) return 0;
+    if (x < -90) return riverBankTint(x, z, y, out);
     if (y > 1.6 && z < -52) {
       const inland = -headlandDistance(x, z);
       out.setHex(CLIFF);
@@ -270,7 +293,8 @@ export const harborGround: RegionGround = {
     const d = shoreDistance(x, z);
     const patch = Math.sin(x * 0.31 + Math.sin(z * 0.17) * 2) * 2.4 + Math.sin(z * 0.43 - x * 0.12) * 1.4;
     const sand = 1 - smooth(9, 17, -d + patch);
-    if (sand <= 0) return 0;
+    const bank = riverBankTint(x, z, y, out);
+    if (sand * 0.96 <= bank) return bank;
     if (y > 0.1) out.setHex(SAND);
     else if (y > -0.3) out.setHex(WET_SAND);
     else out.setHex(SEABED);
