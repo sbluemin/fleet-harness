@@ -236,6 +236,33 @@ html[data-window-drag="true"] .console-shell.is-objective-records-view .console-
   --chat-inline-header-highlight: color-mix(in oklch, var(--chat-inline-header-tone, var(--text-secondary)) 13%, transparent);
 }
 
+/* 밝은 테마의 콘솔만 더하기 단추에 깔던 옅은 잉크를 걷어, 어느 테마에서나 같은 유리로 둔다. */
+:root[data-the-world-open="true"] .console-admiral-popover .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]) {
+  background: var(--surface-round-control);
+}
+
+/* 첫 화면의 말풍선. 어두운 테마는 면에 글자색을 섞어 띄우는데, 밝은 유리에서는 탁한 회색이 된다. */
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-thought-wrap {
+  --admiral-thought-face: var(--surface-panel-raised);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-thought-wrap:has(.admiral-thought-bubble:hover) {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 92%, var(--text-primary) 8%);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-thought-wrap:has(.admiral-thought-bubble:focus-visible) {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
+}
+
+/* 밝은 테마의 콘솔에서 노을·밤 월드를 열면 반대로 면이 바탕에 묻힌다. */
+:root[data-theme="light"][data-the-world-open="true"]:not([data-the-world-sky-phase="day"]) .console-admiral-popover .admiral-thought-wrap {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
+}
+
+:root[data-theme="light"][data-the-world-open="true"]:not([data-the-world-sky-phase="day"]) .console-admiral-popover .admiral-thought-wrap:has(.admiral-thought-bubble:is(:hover, :focus-visible)) {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 80%, var(--text-primary) 20%);
+}
+
 /* 흰 유리 위에서는 흰 채움이 보이지 않는다. 지휘실의 모드 탭과 같은 잉크 채움을 쓴다. */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-composer-with-modes:not(.is-admiral-mode-full, .is-admiral-mode-plan) .admiral-composer-mode-btn:hover {
   background: color-mix(in oklab, var(--text-primary) 6%, transparent);

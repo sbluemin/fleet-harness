@@ -28,11 +28,15 @@ import "./console-admiral.css";
 
 /** 왼쪽 위에 뜨는 업데이트 말풍선. 사람이 제독을 그 자리에 놓았어도 비켜선다. */
 const UPDATE_NOTICE_SELECTOR = ".command-band-update-bubble";
+/** 제독보다 아래에 그려지는 펼친 메뉴. 팝업 뿌리에 뜨는 것은 이미 제독 위에 있어 넣지 않는다. */
+const OPEN_MENU_SELECTOR = ".console-shell [role='menu'], .the-world-debug-popover, .the-world-quick-menu";
+/** 사람이 놓은 자리여도 비켜서는 것. */
+const FIRM_SELECTOR = `${UPDATE_NOTICE_SELECTOR}, ${OPEN_MENU_SELECTOR}`;
 /** 제독이 스스로는 가리지 않는 것. 입력창과 보내기 단추, 목표 흐름, 알림, 월드의 지도와 도구 줄이다. */
 const KEEP_OUT_SELECTOR = [
   ".fc-composer-capsule",
   ".command-board-sheet-footer",
-  UPDATE_NOTICE_SELECTOR,
+  FIRM_SELECTOR,
   ".approval-toasts > *",
   ".app-toast",
   ".the-world-minimap",
@@ -182,13 +186,30 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
       const origin = layer.getBoundingClientRect();
       const rects: CompanionKeepOutRect[] = [];
       for (const element of area.querySelectorAll(KEEP_OUT_SELECTOR)) {
+        if (layer.contains(element)) continue;
         const box = element.getBoundingClientRect();
         if (box.width === 0 || box.height === 0) continue;
-        rects.push({ left: box.left - origin.left, top: box.top - origin.top, right: box.right - origin.left, bottom: box.bottom - origin.top, firm: element.matches(UPDATE_NOTICE_SELECTOR) });
+        rects.push({ left: box.left - origin.left, top: box.top - origin.top, right: box.right - origin.left, bottom: box.bottom - origin.top, firm: element.matches(FIRM_SELECTOR) });
       }
       return rects;
     },
   }), []);
+
+  // 메뉴는 누르거나 키를 친 뒤에 열리고 닫힌다. 정해진 간격을 기다리면 그사이 메뉴를 누르려다 제독을 누른다.
+  useEffect(() => {
+    let timer = 0;
+    const onInput = (): void => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => runtimeRef.current?.leaveKeepOut(), 60);
+    };
+    window.addEventListener("click", onInput, true);
+    window.addEventListener("keyup", onInput, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("click", onInput, true);
+      window.removeEventListener("keyup", onInput, true);
+    };
+  }, []);
 
   // 아무 데도 초점이 없을 때의 Esc도 대화창을 닫는다. 월드에서는 Esc가 월드의 몫이라 대화창 안에서만 듣는다.
   useEffect(() => {
