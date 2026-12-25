@@ -7,18 +7,23 @@
 //! paths and can never request arbitrary paths), and serves standalone SFNT bytes via `/__font/<id>`.
 
 use std::{
-    collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    collections::HashMap,
+    path::PathBuf,
     sync::LazyLock,
 };
+#[cfg(target_os = "macos")]
+use std::{collections::HashSet, path::Path};
 
 use bytes::Bytes;
 use parking_lot::RwLock;
+#[cfg(target_os = "macos")]
 use rand::RngCore;
 use serde::Serialize;
 
+#[cfg(target_os = "macos")]
 const MAX_FAMILY_NAME_LEN: usize = 128;
 const MAX_FONT_FILE_BYTES: u64 = 64 * 1024 * 1024;
+#[cfg(target_os = "macos")]
 const MAX_REGISTERED_ASSETS: usize = 4096;
 const OPAQUE_ID_HEX_LEN: usize = 24;
 
@@ -37,6 +42,7 @@ pub struct FontAssetBytes {
     pub content_type: &'static str,
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 struct FontAssetKey {
     path: PathBuf,
@@ -52,12 +58,14 @@ struct FontAssetEntry {
 
 #[derive(Default)]
 struct FontRegistry {
+    #[cfg(target_os = "macos")]
     by_key: HashMap<FontAssetKey, String>,
     by_id: HashMap<String, FontAssetEntry>,
 }
 
 static FONT_REGISTRY: LazyLock<RwLock<FontRegistry>> = LazyLock::new(|| RwLock::new(FontRegistry::default()));
 
+#[cfg(target_os = "macos")]
 fn mint_opaque_id() -> String {
     let mut raw = [0u8; OPAQUE_ID_HEX_LEN / 2];
     rand::rng().fill_bytes(&mut raw);
@@ -68,6 +76,7 @@ pub fn is_valid_opaque_font_id(id: &str) -> bool {
     id.len() == OPAQUE_ID_HEX_LEN && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+#[cfg(target_os = "macos")]
 fn register_font_asset(path: PathBuf, face_index: Option<usize>, content_type: &'static str) -> Option<String> {
     let key = FontAssetKey { path: path.clone(), face_index };
     {
@@ -99,6 +108,7 @@ fn register_font_asset(path: PathBuf, face_index: Option<usize>, content_type: &
     Some(id)
 }
 
+#[cfg(target_os = "macos")]
 fn sanitize_family_query(raw: &str) -> Option<&str> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -135,12 +145,14 @@ pub fn read_font_asset(id: &str) -> Option<FontAssetBytes> {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FontContainer {
     Single { content_type: &'static str, format: &'static str },
     Collection,
 }
 
+#[cfg(target_os = "macos")]
 fn classify_font_extension(path: &Path) -> Option<FontContainer> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
@@ -157,8 +169,10 @@ fn classify_font_extension(path: &Path) -> Option<FontContainer> {
 // TrueType Collection (.ttc / .otc) face lookup & single-face SFNT extraction
 // ---------------------------------------------------------------------------
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone)]
 struct TtcFaceInfo {
+    #[cfg(target_os = "macos")]
     index: usize,
     postscript_names: Vec<String>,
     is_cff_opentype: bool,
@@ -174,6 +188,7 @@ fn read_be_u32(data: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn decode_name_record_string(platform_id: u16, encoding_id: u16, raw: &[u8]) -> Option<String> {
     match platform_id {
         // Unicode (0) or Windows BMP (3) -> UTF-16BE
@@ -199,6 +214,7 @@ fn decode_name_record_string(platform_id: u16, encoding_id: u16, raw: &[u8]) -> 
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_postscript_names_from_name_table(table: &[u8]) -> Vec<String> {
     let mut names = Vec::new();
     let Some(count) = read_be_u16(table, 2) else { return names };
@@ -229,6 +245,7 @@ fn parse_postscript_names_from_name_table(table: &[u8]) -> Vec<String> {
     names
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_ttc_index(data: &[u8]) -> Option<Vec<TtcFaceInfo>> {
     if data.get(0..4) != Some(b"ttcf") {
         return None;
@@ -258,6 +275,7 @@ fn parse_ttc_index(data: &[u8]) -> Option<Vec<TtcFaceInfo>> {
             }
         }
         faces.push(TtcFaceInfo {
+            #[cfg(target_os = "macos")]
             index: idx,
             postscript_names: ps_names,
             is_cff_opentype,
@@ -386,6 +404,7 @@ pub fn extract_ttc_face(data: &[u8], face_index: usize) -> Option<(Bytes, &'stat
     Some((Bytes::from(out), content_type))
 }
 
+#[cfg(target_os = "macos")]
 fn map_ct_weight_trait(weight: f64) -> u16 {
     if weight <= -0.7 {
         100
@@ -408,6 +427,7 @@ fn map_ct_weight_trait(weight: f64) -> u16 {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn map_os2_width_class(width_class: u16) -> &'static str {
     match width_class {
         1 => "50%",
@@ -422,6 +442,7 @@ fn map_os2_width_class(width_class: u16) -> &'static str {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn format_axis_number(value: f64) -> String {
     let rounded = (value * 100.0).round() / 100.0;
     if (rounded - rounded.round()).abs() < 1e-6 {
