@@ -238,7 +238,9 @@ impl WebHost {
         let owner = label.to_owned();
         let log = self.shared.log.clone();
         let (shared, saver) = (self.shared.clone(), Caller { label: label.into(), role });
-        WebviewWindowBuilder::new(&self.app, label, WebviewUrl::CustomProtocol(url.parse().expect("document url")))
+        // window-policy.ts: backgroundThrottling is false for the main window and the overlay, true for the chat window.
+        let awake = role != Role::CompanionChat;
+        let builder = WebviewWindowBuilder::new(&self.app, label, WebviewUrl::CustomProtocol(url.parse().expect("document url")))
             .with_webview_configuration(self.configuration(label, role))
             .initialization_script(shim)
             .disable_drag_drop_handler()
@@ -257,9 +259,20 @@ impl WebHost {
                 }
             })
             .on_new_window(|_, _| NewWindowResponse::Deny)
-            .on_page_load(move |_, payload| {
-                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) { hub.announce(super::hub::Fact::DocumentGone(owner.clone())); }
-            })
+            .on_page_load(move |window, payload| {
+                if !matches!(payload.event(), tauri::webview::PageLoadEvent::Started) { return }
+                hub.announce(super::hub::Fact::DocumentGone(owner.clone()));
+                // The scheduling policy keeps timers running; a window covered by another one still counts as hidden and stops
+                // drawing unless occlusion detection is off too.
+                if awake {
+                    let _ = window.with_webview(|view| unsafe {
+                        let web: &WKWebView = &*view.inner().cast();
+                        let selector = objc2::sel!(_setWindowOcclusionDetectionEnabled:);
+                        if web.respondsToSelector(selector) { let _: () = msg_send![web, _setWindowOcclusionDetectionEnabled: false]; }
+                    });
+                }
+            });
+        if awake { builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled) } else { builder }
     }
 
     pub fn closed(&self, label: &str) { self.shared.bridge.detach(label); }
