@@ -85,13 +85,20 @@ html[data-fleet-webview="webkit"] :is(
   overflow-y: scroll;
 }
 
-/* Pause CSS animations and transitions in WKWebView while the main window is closed/hidden so
-   ambient effects (e.g. Admiral float & blur transitions) do not trigger GPU repaints. */
+/* Pause CSS animations/transitions and suppress WebKit.GPU tile repaints in WKWebView while the
+   main window is closed/hidden (`document.hidden === true`). `visibility: hidden` preserves layout,
+   scroll positions, timers, SSE/WebSocket connections, and offscreen WebCodecs encoding while
+   preventing DOM mutations (e.g. Admiral thought-bubble swaps) from waking WebKit.GPU. */
 html[data-fleet-webview="webkit"][data-fleet-document-hidden] *,
 html[data-fleet-webview="webkit"][data-fleet-document-hidden] *::before,
 html[data-fleet-webview="webkit"][data-fleet-document-hidden] *::after {
   animation-play-state: paused !important;
   transition-duration: 0s !important;
+}
+
+html[data-fleet-webview="webkit"][data-fleet-document-hidden] #app,
+html[data-fleet-webview="webkit"][data-fleet-document-hidden] #app * {
+  visibility: hidden !important;
 }
 
 /* Hidden offscreen probe used by `installWkDocumentHelpers` to detect macOS classic ("Always")
