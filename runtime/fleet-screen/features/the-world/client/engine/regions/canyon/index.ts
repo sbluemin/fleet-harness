@@ -6,7 +6,6 @@ import { buildDressing } from "./canyon-dressing.js";
 import {
   BOULDERS,
   BRIDGE_POSTS,
-  BUTTES,
   COLLIDERS,
   LAMP_POSTS,
   LANDMARKS,
@@ -22,6 +21,8 @@ import {
   canyonDeckHeight,
   canyonHeight,
   canyonWaterLevel,
+  hillRise,
+  looseSoil,
   mesaRadius,
   smooth,
 } from "./canyon-shape.js";
@@ -29,7 +30,7 @@ import { buildFallsGeometry, buildRiverGeometry, createWaterMaterial } from "./c
 
 /** 고원은 볕에 익은 살구빛 흙, 벽 자리는 붉은 바위색, 물 밑은 짙은 청록이다. */
 function canyonTint(x: number, z: number, y: number, out: Color): number {
-  if (y < GORGE_WATER_Y && canyonWaterLevel(x, z) !== null) {
+  if (y < (canyonWaterLevel(x, z) ?? -Infinity)) {
     out.setHex(0x1b7f86);
     return 1;
   }
@@ -42,7 +43,8 @@ function canyonTint(x: number, z: number, y: number, out: Color): number {
     0.075 - patch * 0.025 + speck * 0.015 - steep * 0.04,
   );
   const outside = Math.hypot(x, z) - mesaRadius(Math.atan2(z, x));
-  return 1 - smooth(8, 26, outside + patch * 5);
+  // 붉은 흙이 낮은 언덕을 따라 초원으로 흘러나간다.
+  return Math.max(1 - smooth(11, 27, outside + patch * 7), looseSoil(x, z), smooth(0.2, 1.7, hillRise(x, z) + (speck - 0.5) * 0.6));
 }
 
 function rockMesh(geometry: ReturnType<typeof buildFarRockGeometry>, material: Mesh["material"], castShadow: boolean): Mesh {
@@ -54,7 +56,7 @@ function rockMesh(geometry: ReturnType<typeof buildFarRockGeometry>, material: M
 
 function createFar(ctx: RegionStageContext): RegionStage {
   const root = new Group();
-  root.add(rockMesh(buildFarRockGeometry(ctx.groundHeight, BUTTES), createRockMaterial(ctx.uniforms), true));
+  root.add(rockMesh(buildFarRockGeometry(ctx.groundHeight), createRockMaterial(ctx.uniforms), true));
   const water = createWaterMaterial(ctx.uniforms, ctx.placement.x, ctx.placement.z);
   root.add(new Mesh(buildFallsGeometry(), water.material));
   return {

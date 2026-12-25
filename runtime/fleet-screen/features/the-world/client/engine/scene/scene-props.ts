@@ -93,14 +93,14 @@ export function addFramedWindow(ctx: SceneContext, b: InstancedBucketBuilder, wx
   });
 }
 
-export function addPicket(ctx: SceneContext, b: InstancedBucketBuilder, x: number, y: number, z: number, yaw: number): void {
+export function addPicket(ctx: SceneContext, b: InstancedBucketBuilder, x: number, y: number, z: number, yaw: number, capHex = 0xdac4ad, postHex?: number): void {
   const { matWood, matWoodLight } = ctx.materials;
-  b.addBox(matWood, [x, y + 0.33, z], [0.137, 0.728, 0.137], [0, yaw, 0]);
+  b.addBox(matWood, [x, y + 0.33, z], [0.137, 0.728, 0.137], [0, yaw, 0], { color: postHex });
   // 덮개 아래쪽은 기둥 안에 묻혀 작은 박공만 보인다.
-  b.addBox(matWoodLight, [x, y + 0.69, z], [0.119, 0.119, 0.165], [0, yaw, Math.PI / 4], { color: 0xdac4ad });
+  b.addBox(matWoodLight, [x, y + 0.69, z], [0.119, 0.119, 0.165], [0, yaw, Math.PI / 4], { color: capHex });
 }
 
-export function addFenceRails(ctx: SceneContext, b: InstancedBucketBuilder, ax: number, ay: number, az: number, bx: number, bz: number): void {
+export function addFenceRails(ctx: SceneContext, b: InstancedBucketBuilder, ax: number, ay: number, az: number, bx: number, bz: number, railHex?: number): void {
   const { matWoodLight } = ctx.materials;
   // 중앙 지면 높이를 쓰면 경사면에서 가로대가 빠진다. 양쪽 장부 높이에 끝을 맞춘다.
   const by = getTerrainBaseHeight(ctx, bx, bz);
@@ -109,8 +109,8 @@ export function addFenceRails(ctx: SceneContext, b: InstancedBucketBuilder, ax: 
   const pitch = Math.atan2(ay - by, span);
   const length = Math.hypot(span, by - ay);
   b.withFrame((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2, yaw, 1, () => {
-    b.addBox(matWoodLight, [0, 0.28, 0], [0.075, 0.083, length], [pitch, 0, 0], { color: 0xe7d7c2 });
-    b.addBox(matWoodLight, [0, 0.54, 0], [0.082, 0.108, length], [pitch, 0, 0]);
+    b.addBox(matWoodLight, [0, 0.28, 0], [0.075, 0.083, length], [pitch, 0, 0], { color: railHex ?? 0xe7d7c2 });
+    b.addBox(matWoodLight, [0, 0.54, 0], [0.082, 0.108, length], [pitch, 0, 0], { color: railHex });
   });
 }
 
