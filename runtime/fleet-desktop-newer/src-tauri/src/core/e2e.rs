@@ -1,6 +1,6 @@
 //! Test-only control socket: WKWebView has no CDP. Exists only in builds that are not packaged, and only when
 //! FLEET_E2E_DESKTOP_CONTROL names an absolute socket path. One JSON line in, one JSON line out:
-//! {"cmd":"list"} | {"cmd":"eval","label":"main","js":"return document.title"} | {"cmd":"snapshot","label":"main","path":"/abs/x.png"}
+//! {"cmd":"list"} | {"cmd":"eval","label":"main","js":"return document.title"} | {"cmd":"snapshot","label":"main","path":"/abs/x.png"} | {"cmd":"terminate"}
 
 use std::os::unix::fs::PermissionsExt;
 
@@ -79,6 +79,13 @@ async fn run(ctx: &Ctx, command: Value) -> Value {
             });
             if let Err(error) = sent { return json!({ "error": error.to_string() }) }
             match tokio::time::timeout(std::time::Duration::from_secs(60), receiver.recv()).await { Ok(Some(value)) => value, _ => json!({ "error": "timed out" }) }
+        }
+        // The same call ⌘Q, the Dock's Quit and logout end in.
+        Some("terminate") => {
+            let sent = ctx.app.run_on_main_thread(|| {
+                if let Some(main) = MainThreadMarker::new() { objc2_app_kit::NSApplication::sharedApplication(main).terminate(None) }
+            });
+            json!({ "sent": sent.is_ok() })
         }
         _ => json!({ "error": "unknown cmd" }),
     }

@@ -199,7 +199,7 @@ pub fn install_app_menu(
     }
     app_sub.append(&MenuItem::with_id(app, "menu.diagnostics", labels.diagnostics, true, None::<&str>)?)?;
     // Use standard macOS quit role (terminate:) so macOS automatically adds the alternate
-    // "Quit and Keep Windows" (⌥⌘Q) item while routing Cmd+Q through RunEvent::ExitRequested.
+    // "Quit and Keep Windows" (⌥⌘Q) item while terminate.rs routes terminate: to the graceful quit.
     app_sub.append(&PredefinedMenuItem::quit(app, Some(labels.quit_app))?)?;
 
     // 2) Edit Menu (required so WKWebView receives Cmd+Z/Shift+Z/X/C/V/A)

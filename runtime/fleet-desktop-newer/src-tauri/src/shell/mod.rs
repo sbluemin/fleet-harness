@@ -12,6 +12,7 @@ pub mod runtime;
 pub mod single_instance;
 pub mod state;
 pub mod supervisor;
+pub mod terminate;
 pub mod tray;
 pub mod update_sync;
 pub mod veil;
@@ -240,6 +241,7 @@ pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
     }
     spawn_menu_refresh_listener(base.clone());
     install_termination_signal_handlers(base.clone());
+    install_terminate_handler(&base);
 
     let wc_activate = base.window_ctrl.clone();
     single_instance::attach_handlers(
@@ -658,6 +660,20 @@ fn spawn_menu_refresh_listener(base: Arc<Base>) {
     });
 }
 
+fn install_terminate_handler(base: &Arc<Base>) {
+    let target = base.clone();
+    let installed = terminate::install(Box::new(move || {
+        if target.quit_finished.load(Ordering::SeqCst) {
+            return true;
+        }
+        begin_graceful_quit(target.clone(), target.ctx.app.clone());
+        false
+    }));
+    if let Err(error) = installed {
+        base.ctx.log.error(format!("quit handler could not be installed: {error}"));
+    }
+}
+
 /// Handles POSIX SIGTERM, SIGINT, and SIGHUP via the same graceful quit flow as Cmd+Q
 /// (matching Electron's before-quit path; SIGKILL remains uncatchable so Console adoption works).
 fn install_termination_signal_handlers(base: Arc<Base>) {
@@ -706,8 +722,7 @@ pub fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
                 single_instance::receive_access_link(url.as_str());
             }
         }
-        // Covers Cmd+Q, Dock Quit, AppleScript Quit, macOS Logout, and System Shutdown
-        // (all route through NSApplicationDelegate::applicationShouldTerminate:).
+        // tao's own exit request. terminate: (Cmd+Q, Dock Quit, logout) never gets here: see terminate.rs.
         tauri::RunEvent::ExitRequested { api, code, .. } => {
             if code.is_some() {
                 return;
@@ -760,6 +775,11 @@ pub fn begin_graceful_quit(base: Arc<Base>, app: tauri::AppHandle) {
         base.quit_finished.store(true, Ordering::SeqCst);
         base.ctx.log.info("graceful quit complete");
         app.exit(0);
+        // During logout AppKit waits in a modal run loop that may never return to tao's exit.
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(2));
+            std::process::exit(0);
+        });
     });
 }
 
