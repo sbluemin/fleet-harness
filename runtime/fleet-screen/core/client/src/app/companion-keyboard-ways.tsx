@@ -26,7 +26,8 @@ export function CompanionKeyboardWays({ placement, locale, onTalk, onOpenFlow }:
     if (!open) return undefined;
     onTalk({ type: "ways", on: true });
     // 마우스를 잡으면 제독이 있는 창이 맡는다.
-    const onMove = (): void => setOpen(false);
+    // 두 갈래가 펴지며 창 모양이 바뀌면 멈춘 커서에도 움직임이 0인 신호가 온다.
+    const onMove = (event: globalThis.PointerEvent): void => { if (event.movementX !== 0 || event.movementY !== 0) setOpen(false); };
     window.addEventListener("pointermove", onMove);
     return () => {
       window.removeEventListener("pointermove", onMove);

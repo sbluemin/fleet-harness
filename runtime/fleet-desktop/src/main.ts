@@ -1988,6 +1988,7 @@ async function boot(): Promise<void> {
     // 직전 전면 외부 앱 PID·번들 정보를 확정한다. 캐시가 신선하면 동기 반환하고,
     // 만료/미스 시에만 짧은 타임아웃 가드된 비동기 조회를 완료한다.
     let cachedDarwinFrontmostPid: number | null = null;
+    let lastDarwinFrontmostPid: number | null = null;
     let cachedDarwinFrontmostAtMs = 0;
     let darwinFrontmostInFlight: Promise<number | null> | null = null;
     const darwinAppMetaByPid = new Map<number, { readonly bundlePath?: string; readonly bundleId?: string }>();
@@ -2032,7 +2033,9 @@ async function boot(): Promise<void> {
           const match = /\bpid\s*=\s*(\d+)/u.exec(info);
           if (!match) return null;
           const pid = Number(match[1]);
-          if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return null;
+          if (!Number.isInteger(pid) || pid <= 0) return null;
+          // 제독을 다시 누를 때는 이미 이 앱이 앞에 있다. 그전에 쓰던 앱으로 돌려준다.
+          if (pid === process.pid) return lastDarwinFrontmostPid !== null && isProcessAlive(lastDarwinFrontmostPid) ? lastDarwinFrontmostPid : null;
           const bundleIdMatch = /bundleID\s*=\s*"([^"]+)"/u.exec(info);
           const bundleId = bundleIdMatch?.[1]?.trim();
           if (bundleId && DARWIN_IGNORED_FRONTMOST_BUNDLES.has(bundleId)) return null;
@@ -2050,6 +2053,7 @@ async function boot(): Promise<void> {
           }
           cachedDarwinFrontmostPid = pid;
           cachedDarwinFrontmostAtMs = Date.now();
+          lastDarwinFrontmostPid = pid;
           return pid;
         } catch {
           return null;

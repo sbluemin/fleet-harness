@@ -559,7 +559,7 @@ function CompanionChatApp({
   const quick = ui.form === "quick";
   const [quickHeight, setQuickHeight] = useState(0);
   if (!quick && quickHeight !== 0) setQuickHeight(0);
-  useQuickOverflow(shellRef, quick && quickHeight > 0, quickHeight, ui.measured, onQuickSize);
+  useQuickOverflow(shellRef, quick && quickHeight > 0, quickHeight, ui.measured && ui.card.height === quickHeight, onQuickSize);
   const placed = open && (!quick || (quickHeight > 0 && ui.measured));
   const moves = useCardMoves(placed);
   const widened = useWidened(ui.form);
@@ -609,7 +609,7 @@ function CompanionChatApp({
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!admiralChatShouldClose(event, shellRef.current, popupRootRef.current, uiStore.get().planning)) return;
       event.preventDefault();
-      blurFocusedElement(shellRef.current);
+      // 두 갈래만 접히고 입력창은 남을 수 있다. 초점은 정말 닫힌 뒤에 거둔다.
       uiStore.send({ type: "close" });
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1016,11 +1016,11 @@ export function mountCompanionChat(
     refresh: () => refreshModelRoster(),
   };
 
-  // The Admiral's transcript and reconnect handlers live only while its chat is open.
+  // The Admiral's transcript and reconnect handlers live only while its chat is open or an answer stands beside it.
   const syncAdmiral = (): void => {
     const ui = uiStore.get();
     const active = activeServerController.active();
-    const store = ui.form !== "away" && active && (!ui.connectionId || ui.connectionId === active.id) ? active : null;
+    const store = (ui.form !== "away" || ui.words !== null) && active && (!ui.connectionId || ui.connectionId === active.id) ? active : null;
     if (store === installedFor) return;
     releaseAdmiral?.();
     releaseAdmiral = undefined;

@@ -1073,7 +1073,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     }
   });
 
-  it("blurs focus and reports a close on non-IME Escape, and releases focus when target closes", async () => {
+  it("reports a close on non-IME Escape, and releases focus when target closes", async () => {
     const fixture = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({
       connections: [fixture.connection],
@@ -1122,12 +1122,12 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(heard).toEqual([]);
     resetUnifiedViewer();
 
-    // Non-IME Escape blurs composer and notifies native window to close/hide.
+    // Non-IME Escape asks the window's owner to close. Only Admiral's two ways may fold, so the composer keeps the focus until it does.
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(heard).toEqual([{ type: "close" }]);
-    expect(document.activeElement).not.toBe(composerInput);
+    expect(document.activeElement).toBe(composerInput);
 
     // Transitioning open -> false clears active composer focus so hidden window cannot trap input.
     act(() => {

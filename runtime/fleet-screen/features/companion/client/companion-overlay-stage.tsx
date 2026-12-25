@@ -381,7 +381,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const [speech, setSpeech] = useState({ said: "", reply: "" });
   const [wordsBounds, setWordsBounds] = useState<CompanionBounds | null>(null);
   const tell = (event: AdmiralTalkEvent): void => {
-    const at = anchorRef.current;
+    // 말은 작은 움직임을 따라가지 않는 자리에 서 있다. 카드가 그 말을 덮으려면 같은 자리에서 펴야 한다.
+    const at = event.type === "words" ? anchor : anchorRef.current;
     const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
     if (at && connectionId) latestPropsRef.current.callbacks?.onTalk?.(event, { connectionId, anchor: at });
   };
