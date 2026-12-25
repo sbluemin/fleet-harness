@@ -27,7 +27,7 @@ enum ObjectiveLinkText {
       if let attrRange = Range(swiftRange, in: result) {
         result[attrRange].link = safeURL
         result[attrRange].underlineStyle = .single
-        result[attrRange].foregroundColor = FleetPalette.aurora
+        result[attrRange].foregroundColor = FleetPalette.secondary
       }
     }
     return result
@@ -65,7 +65,7 @@ struct ObjectiveFollowupOriginBanner: View {
               .font(.system(size: 10, weight: .semibold))
           }
           .fleetFont(.caption1, weight: .semibold)
-          .foregroundStyle(FleetPalette.aurora)
+          .foregroundStyle(FleetPalette.secondary)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("objectiveOriginOpenButton")
@@ -108,7 +108,6 @@ struct ObjectiveFollowupCandidateRow: View {
   let isExpanded: Bool
   let allowDiscard: Bool
   let isBusy: Bool
-  var cardBackground: Color = FleetPalette.panel
   let pairedConsoleOrigin: String?
   let strings: ObjectiveStrings
   let onToggleSelect: () -> Void
@@ -153,7 +152,7 @@ struct ObjectiveFollowupCandidateRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
               Text(strings.followupUserImpactLabel)
                 .fleetFont(.caption2, weight: .semibold)
-                .foregroundStyle(FleetPalette.apex)
+                .foregroundStyle(FleetPalette.secondary)
               Text(ObjectiveLinkText.attributed(impact, pairedConsoleOrigin: pairedConsoleOrigin))
                 .fleetFont(.caption2)
                 .foregroundStyle(FleetPalette.text)
@@ -177,7 +176,7 @@ struct ObjectiveFollowupCandidateRow: View {
               Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
             }
-            .foregroundStyle(FleetPalette.aurora)
+            .foregroundStyle(FleetPalette.secondary)
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("objectiveFollowupExpand_\(candidate.id ?? "\(fallbackIndex)")")
@@ -246,9 +245,8 @@ struct ObjectiveFollowupCandidateRow: View {
         .padding(.top, 2)
       }
     }
-    .padding(12)
+    .padding(.vertical, FleetSpace.s)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(cardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     .accessibilityIdentifier("objectiveFollowupCard_\(candidate.id ?? "\(fallbackIndex)")")
   }
 }
@@ -335,7 +333,7 @@ struct ObjectiveCompleteConfirmationSheet: View {
               .foregroundStyle(FleetPalette.coral)
               .padding(10)
               .frame(maxWidth: .infinity, alignment: .leading)
-              .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
               .accessibilityIdentifier("objectiveCompleteSheetError")
           }
         }
@@ -450,8 +448,8 @@ struct ObjectiveCriterionProposalCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(strings.proposalKindLabel(proposal.kind))
-        .fleetFont(.caption2, weight: .semibold)
-        .foregroundStyle(FleetPalette.apex)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
 
       if proposal.kind == "revise", let oldText = targetCriterion?.text {
         Text(ObjectiveLinkText.attributed(oldText, pairedConsoleOrigin: pairedConsoleOrigin))
@@ -485,16 +483,13 @@ struct ObjectiveCriterionProposalCard: View {
         HStack(alignment: .top, spacing: 6) {
           Image(systemName: "note.text")
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(FleetPalette.aurora)
+            .foregroundStyle(FleetPalette.secondary)
             .padding(.top, 2)
           Text(ObjectiveLinkText.attributed(savedNote, pairedConsoleOrigin: pairedConsoleOrigin))
             .fleetFont(.caption1)
             .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(FleetPalette.aurora.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityIdentifier("objectiveProposalSavedAnnotation_\(proposal.id)")
       }
 
@@ -579,8 +574,7 @@ struct ObjectiveCriterionProposalCard: View {
         .padding(.top, 4)
       }
     }
-    .padding(12)
+    .padding(.vertical, FleetSpace.xs)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(MobileHomePalette.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
   }
 }

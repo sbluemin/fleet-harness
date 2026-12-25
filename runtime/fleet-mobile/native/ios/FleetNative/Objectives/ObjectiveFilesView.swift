@@ -53,7 +53,7 @@ struct ObjectiveSharedFolderSectionView: View {
               .foregroundStyle(FleetPalette.secondary)
           }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, FleetSpace.screen)
         .padding(.bottom, 6)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -68,7 +68,7 @@ struct ObjectiveSharedFolderSectionView: View {
             .fleetFont(.footnote)
             .foregroundStyle(FleetPalette.secondary)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, FleetSpace.screen)
         .padding(.vertical, 12)
         .accessibilityIdentifier("objectiveSharedFolderLoading")
 
@@ -84,10 +84,12 @@ struct ObjectiveSharedFolderSectionView: View {
           Button(strings.retry, action: onRetry)
             .fleetFont(.footnote, weight: .semibold)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, FleetSpace.l)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MobileHomePalette.subtleFill)
+        .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+        .padding(.horizontal, FleetSpace.screen)
+        .padding(.bottom, FleetSpace.s)
 
       case .loaded(let list):
         if list.entries.isEmpty {
@@ -100,14 +102,14 @@ struct ObjectiveSharedFolderSectionView: View {
                 .fleetFont(.footnote)
                 .foregroundStyle(FleetPalette.secondary)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, FleetSpace.screen)
             .padding(.vertical, 10)
             .accessibilityIdentifier("objectiveSharedFolderEmpty")
           } else {
             Text(strings.noneLabel)
               .fleetFont(.footnote)
               .foregroundStyle(FleetPalette.secondary)
-              .padding(.horizontal, 16)
+              .padding(.horizontal, FleetSpace.screen)
               .padding(.vertical, 8)
               .accessibilityIdentifier("objectiveSharedFolderEmpty")
           }
@@ -116,7 +118,7 @@ struct ObjectiveSharedFolderSectionView: View {
             Text(strings.sharedFolderTruncated)
               .fleetFont(.caption2)
               .foregroundStyle(FleetPalette.secondary)
-              .padding(.horizontal, 16)
+              .padding(.horizontal, FleetSpace.screen)
               .padding(.bottom, 6)
           }
           let groups = ObjectiveFilesContract.groupSharedFolderEntries(list.entries)
@@ -124,7 +126,7 @@ struct ObjectiveSharedFolderSectionView: View {
             Text(strings.sharedGroupLabel(group.id))
               .fleetFont(.caption2, weight: .semibold)
               .foregroundStyle(FleetPalette.secondary)
-              .padding(.horizontal, 16)
+              .padding(.horizontal, FleetSpace.screen)
               .padding(.top, 8)
               .padding(.bottom, 4)
 
@@ -160,10 +162,10 @@ struct ObjectiveSharedFolderSectionView: View {
 
                   Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(FleetPalette.tertiary)
+                    .foregroundStyle(FleetPalette.secondary)
                     .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, FleetSpace.screen)
                 .padding(.vertical, 11)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -279,7 +281,7 @@ struct ObjectiveFileViewerSheet: View {
           .frame(width: 34, height: 30)
       }
       .disabled(!canPrev)
-      .foregroundStyle(dark ? .white.opacity(canPrev ? 1 : 0.35) : (canPrev ? FleetPalette.text : FleetPalette.tertiary))
+      .foregroundStyle(dark ? .white.opacity(canPrev ? 1 : 0.35) : (canPrev ? FleetPalette.text : FleetPalette.secondary))
       .accessibilityLabel(strings.fileViewerPreviousAction)
       .accessibilityIdentifier("objectiveFileViewerPrev")
 
@@ -302,7 +304,7 @@ struct ObjectiveFileViewerSheet: View {
           .frame(width: 34, height: 30)
       }
       .disabled(!canNext)
-      .foregroundStyle(dark ? .white.opacity(canNext ? 1 : 0.35) : (canNext ? FleetPalette.text : FleetPalette.tertiary))
+      .foregroundStyle(dark ? .white.opacity(canNext ? 1 : 0.35) : (canNext ? FleetPalette.text : FleetPalette.secondary))
       .accessibilityLabel(strings.fileViewerNextAction)
       .accessibilityIdentifier("objectiveFileViewerNext")
     }
@@ -520,9 +522,6 @@ private struct ExternalResultViewerView: View {
                 Text(badge)
                   .fleetFont(.caption2, weight: .semibold)
                   .foregroundStyle(FleetPalette.secondary)
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 3)
-                  .background(MobileHomePalette.subtleFill, in: Capsule())
               }
             }
           }
@@ -532,7 +531,7 @@ private struct ExternalResultViewerView: View {
               .foregroundStyle(FleetPalette.coral)
               .padding(10)
               .frame(maxWidth: .infinity, alignment: .leading)
-              .background(FleetPalette.coral.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+              .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
           if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
             Text(note)
@@ -878,9 +877,11 @@ private struct RemoteTextResultViewerView: View {
                   .accessibilityIdentifier("objectiveSharedLoadMoreTop")
                 }
               }
-              .padding(.horizontal, 16)
+              .padding(.horizontal, FleetSpace.l)
               .padding(.vertical, 8)
-              .background(MobileHomePalette.subtleFill)
+              .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
+              .padding(.horizontal, FleetSpace.screen)
+              .padding(.bottom, FleetSpace.s)
             }
 
             ScrollView {

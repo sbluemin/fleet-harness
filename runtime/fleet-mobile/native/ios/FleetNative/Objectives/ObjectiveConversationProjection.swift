@@ -29,7 +29,6 @@ struct ObjectiveConversation: Equatable {
   }
 
   private(set) var lines: [Line] = []
-  private(set) var speakers: [Speaker] = []
   var decisionCount: Int { lines.reduce(0) { $0 + ($1.decision == nil ? 0 : 1) } }
 
   init(objectiveId id: String, ownerId: String, decisions: [ObjectiveDecision], entries: [ConversationTranscriptEntry],
@@ -95,7 +94,6 @@ struct ObjectiveConversation: Equatable {
                           speaker: .commodore(ownerId), body: .text(.message, text, missionId: nil), isStreaming: true))
       }
     }
-    for line in lines where !speakers.contains(line.speaker) { speakers.append(line.speaker) }
   }
 
   /// Only the token this app or the Console added for the objective itself is dropped; other references keep their names.
@@ -136,7 +134,6 @@ struct ObjectiveConversationStrings {
   private func pick(_ ko: String, _ en: String) -> String { isKorean ? ko : en }
 
   var title: String { pick("목표 대화", "Goal chat") }
-  var open: String { pick("목표 대화 열기", "Open goal chat") }
   var collapse: String { pick("목표 대화 접기", "Collapse goal chat") }
   var decisionsOnly: String { pick("결정만", "Decisions only") }
   func summary(_ count: Int) -> String { pick("결정 \(count)개 · 시간순", "Decisions: \(count) · Oldest first") }

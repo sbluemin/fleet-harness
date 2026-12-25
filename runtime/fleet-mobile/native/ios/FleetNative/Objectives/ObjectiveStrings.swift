@@ -22,12 +22,11 @@ struct ObjectiveStrings: Sendable {
   var objectivesTitle: String { isKorean ? "목표" : "Objectives" }
   var flowTitle: String { isKorean ? "플로우" : "Flow" }
   var allObjectivesTitle: String { isKorean ? "전체 목표" : "All Objectives" }
-  var filterAll: String { isKorean ? "전체" : "All" }
   var filterLabel: String { isKorean ? "소속 필터" : "Commodore filter" }
   var boardSearchPlaceholder: String { isKorean ? "목표·브리핑·사령관 검색" : "Search objectives, brief, commodore" }
   var clearSearchAccessibility: String { isKorean ? "검색어 지우기" : "Clear search" }
-  var filterButtonTitle: String { isKorean ? "필터" : "Filter" }
-  var filterSheetTitle: String { isKorean ? "보드 필터" : "Board filters" }
+  var closeSearch: String { isKorean ? "검색 닫기" : "Close search" }
+  var filterSheetTitle: String { isKorean ? "거르기" : "Filter" }
   var filterQuickSectionTitle: String { isKorean ? "빠른 조건" : "Quick filters" }
   var filterOnlyAttention: String { isKorean ? "확인 필요" : "Needs attention" }
   var filterOnlyDue: String { isKorean ? "기한 있음" : "Has due date" }
@@ -78,14 +77,11 @@ struct ObjectiveStrings: Sendable {
 
   // MARK: - Board Review Queue & Decision Packet (B-13)
 
-  var boardModeBoard: String { isKorean ? "보드" : "Board" }
-  var boardModeTriage: String { isKorean ? "검토 대기함" : "Review queue" }
   var triageStartContinuousAction: String { isKorean ? "연속 처리 시작" : "Start review queue" }
   func triageBannerTitle(count: Int) -> String {
     if isKorean { return "확인할 일 \(count)건" }
     return count == 1 ? "1 item to review" : "\(count) items to review"
   }
-  var triageYourTurnSection: String { isKorean ? "내 차례" : "Your turn" }
   var triageNeedsAttentionSection: String { isKorean ? "확인 필요" : "Needs attention" }
   var triageEmptyTitle: String { isKorean ? "검토할 항목이 없습니다" : "Nothing awaiting review" }
   var triageEmptyDescription: String {
@@ -106,8 +102,6 @@ struct ObjectiveStrings: Sendable {
       ? "현재 필터 범위의 검토 대기 항목이 모두 정리되었습니다."
       : "There are no more items waiting in this review queue."
   }
-  var triageAskBadge: String { isKorean ? "사령관 질문" : "Commodore question" }
-  var triageAskHeading: String { isKorean ? "사령관이 답변을 기다리고 있습니다" : "Waiting for your reply" }
   var triageAskReplyAction: String { isKorean ? "사령관 대화에서 답하기" : "Reply in Commodore chat" }
   var triageAskLinkedBadge: String { isKorean ? "연결된 질문" : "Linked question" }
   var triageAskUnavailableHint: String {
@@ -119,7 +113,6 @@ struct ObjectiveStrings: Sendable {
   var triageContextSection: String { isKorean ? "임무 · 기준 · 결과물" : "Missions · Criteria · Results" }
   var triageDecisionsSection: String { isKorean ? "결정 기록" : "Decisions" }
   var triageActionSection: String { isKorean ? "바로 결정" : "Decision" }
-  var triageOverdueKind: String { isKorean ? "기한 지남" : "Overdue" }
   var triageAttentionKind: String { isKorean ? "확인 필요" : "Needs attention" }
   var triageDirectReviewHint: String {
     isKorean
@@ -150,13 +143,6 @@ struct ObjectiveStrings: Sendable {
 
   func triageProgressLabel(current: Int, total: Int) -> String {
     "\(current) / \(total)"
-  }
-
-  func triageQueueSummary(asks: Int, objectives: Int) -> String {
-    if isKorean {
-      return "질문 \(asks) · 목표 \(objectives)"
-    }
-    return "\(asks) \(asks == 1 ? "question" : "questions") · \(objectives) \(objectives == 1 ? "objective" : "objectives")"
   }
 
   func triageAskQuestionCount(_ count: Int) -> String {
@@ -239,10 +225,6 @@ struct ObjectiveStrings: Sendable {
       return "지휘관 1명 · 대원 \(safeMembers)명"
     }
     return "1 commander · \(safeMembers) \(safeMembers == 1 ? "member" : "members")"
-  }
-
-  func objectiveFlowStatusLabel(_ column: ObjectiveFlowColumn) -> String {
-    isKorean ? "목표 · \(flowColumnLabel(column))" : "Objective · \(flowColumnLabel(column))"
   }
 
   func pendingProposalsNotice(_ count: Int) -> String {
@@ -359,10 +341,6 @@ struct ObjectiveStrings: Sendable {
     }
   }
 
-  func missionRecordsCountLabel(_ count: Int) -> String {
-    isKorean ? "기록 \(count)건" : "\(count) \(count == 1 ? "record" : "records")"
-  }
-
   func missionPrerequisiteChip(_ number: Int) -> String {
     isKorean ? "선행 #\(number)" : "After #\(number)"
   }
@@ -371,9 +349,6 @@ struct ObjectiveStrings: Sendable {
   var unplacedMission: String { isKorean ? "미분류" : "Unplaced" }
   var declinedAnswer: String { isKorean ? "결정 안 함" : "Declined" }
   var untitledArtifact: String { isKorean ? "결과물" : "Artifact" }
-  var noBriefDetails: String {
-    isKorean ? "등록된 소개나 상세 항목이 아직 없습니다." : "No brief or details recorded yet."
-  }
 
   func dueDateLabel(_ dueDate: String) -> String {
     isKorean ? "마감 \(dueDate)" : "Due \(dueDate)"
@@ -518,6 +493,7 @@ struct ObjectiveStrings: Sendable {
   var planContextPlaceholder: String { isKorean ? "지휘관에게 전할 계획 지침 (선택)" : "Planning guidance for the Commander (optional)" }
   var commenceAction: String { isKorean ? "개시" : "Commence" }
   var resumeAction: String { isKorean ? "재개" : "Resume" }
+  var sendEditsAction: String { isKorean ? "바뀐 내용 전달" : "Send changes" }
   var steerAction: String { isKorean ? "지시" : "Steer" }
   var steerSheetTitle: String { isKorean ? "지휘관에게 지시" : "Steer Commander" }
   var steerContextPlaceholder: String { isKorean ? "변경 사항이나 추가 지침 (선택)" : "Describe changes or guidance (optional)" }
@@ -864,18 +840,6 @@ struct ObjectiveStrings: Sendable {
 
   // MARK: - Stage 4: Board Density, Create Launch Mode, Due Date, Attachments, File Nav
 
-  func latestCompletedMissionLine(_ title: String) -> String {
-    isKorean ? "최근 완료 · \(title)" : "Last completed · \(title)"
-  }
-
-  var rowHasBriefLabel: String {
-    isKorean ? "브리핑" : "Brief"
-  }
-
-  var rowMoreActionsAccessibility: String {
-    isKorean ? "목표 작업" : "Objective actions"
-  }
-
   func archivedCompletedHeader(count: Int) -> String {
     isKorean ? "보관된 완료 목표 \(count)" : "Archived completed (\(count))"
   }
@@ -990,7 +954,4 @@ struct ObjectiveStrings: Sendable {
     }
   }
 
-  var archivedBadge: String {
-    isKorean ? "보관됨" : "Archived"
-  }
 }

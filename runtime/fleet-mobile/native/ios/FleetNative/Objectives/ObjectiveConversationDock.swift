@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Puts the Commodore's composer under an objective and its goal chat above that composer. The chat stays folded
-/// until the person opens it or sends something.
+/// The goal chat with the Commodore, over the objective it is about. It stands only while the person has it open.
 struct ObjectiveConversationDock<Content: View>: View {
   let session: ConsoleSessionHandle?
   let objective: ObjectiveItem
@@ -9,12 +8,13 @@ struct ObjectiveConversationDock<Content: View>: View {
   let store: ObjectiveBrowserStore
   let avatarBook: [String: MongleLook]
   let isKorean: Bool
+  @Binding var isOpen: Bool
   @ViewBuilder let content: () -> Content
 
   var body: some View {
     if let session {
       ObjectiveConversationDockBody(session: session, objective: objective, ownerName: ownerName, store: store,
-                                    avatarBook: avatarBook, isKorean: isKorean, content: content)
+                                    avatarBook: avatarBook, isKorean: isKorean, isOpen: $isOpen, content: content)
         .id([session.sessionKey, objective.id])
     } else {
       content()
@@ -29,13 +29,13 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
   let store: ObjectiveBrowserStore
   let avatarBook: [String: MongleLook]
   let isKorean: Bool
+  @Binding var isOpen: Bool
   let content: () -> Content
 
   @StateObject private var viewModel: CommodoreConversationViewModel
   @StateObject private var host: ConversationHostContext
   @StateObject private var attachments: AttachmentComposerStore
   @State private var editor: ReferenceEditorState
-  @State private var isOpen = false
   @State private var decisionsOnly = false
   @State private var expanded: Set<String> = []
   @State private var isVisible = false
@@ -54,13 +54,14 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
   private static var bottomId: String { "goal-chat-bottom" }
 
   init(session: ConsoleSessionHandle, objective: ObjectiveItem, ownerName: String?, store: ObjectiveBrowserStore,
-       avatarBook: [String: MongleLook], isKorean: Bool, @ViewBuilder content: @escaping () -> Content) {
+       avatarBook: [String: MongleLook], isKorean: Bool, isOpen: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) {
     self.session = session
     self.objective = objective
     self.ownerName = ownerName
     self.store = store
     self.avatarBook = avatarBook
     self.isKorean = isKorean
+    _isOpen = isOpen
     self.content = content
     let owner = objective.commodoreId, objectiveId = objective.id
     let scope = ConversationScopeKey(consoleKey: session.activeConsoleId, accountKey: session.accountKey,
@@ -146,7 +147,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
           }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { space = $0 }
-      composer(conversation)
+      if isOpen { composer }
     }
     .background(FleetPalette.canvas.ignoresSafeArea())
     .onAppear { isVisible = true; sync() }
@@ -175,29 +176,8 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
 
   // MARK: Composer
 
-  private func composer(_ conversation: ObjectiveConversation) -> some View {
+  private var composer: some View {
     VStack(spacing: 0) {
-      if !isOpen {
-        Button { setOpen(true) } label: {
-          HStack(spacing: 6) {
-            Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(FleetPalette.secondary).accessibilityHidden(true)
-            SwarmTitleView(strings.title, mode: objective.executionMode, textStyle: .caption1)
-              .foregroundStyle(FleetPalette.text).fixedSize()
-            if let last = conversation.lines.last {
-              Text(preview(last)).fontWeight(.regular).foregroundStyle(FleetPalette.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.up").font(.caption2.weight(.semibold)).foregroundStyle(FleetPalette.tertiary)
-          }
-          .fleetFont(.caption1, weight: .semibold)
-          .padding(.horizontal, 20)
-          .frame(maxWidth: .infinity, minHeight: 40)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(strings.open)
-        .accessibilityIdentifier("objectiveChatOpen")
-      }
       if let error = viewModel.turnActionError {
         Text(error).fleetFont(.footnote).foregroundStyle(FleetPalette.coral)
           .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 28).padding(.top, 6)
@@ -214,7 +194,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
       ) { prompt, accepted in
         if accepted, showHistory { viewModel.confirmRetry(prompt) } else { viewModel.cancelRetry(prompt) }
       }
-      .padding(.top, isOpen ? 6 : 0)
+      .padding(.top, 6)
     }
     .background(FleetPalette.canvas)
     .tint(FleetPalette.text)
@@ -223,51 +203,31 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
     .accessibilityIdentifier("objectiveChatDock")
   }
 
-  private func preview(_ line: ObjectiveConversation.Line) -> String {
-    let text: String
-    switch line.body {
-    case .text(_, let body, _):
-      text = body.isEmpty ? (line.quotes.first?.excerpt ?? "") : body
-    case .decision(let decision): text = "\(strings.decision) · \(headline(decision))"
-    }
-    return text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-  }
-
   // MARK: Drawer
 
   private func drawer(_ conversation: ObjectiveConversation) -> some View {
     let lines = decisionsOnly ? conversation.lines.filter { $0.decision != nil } : conversation.lines
     return VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        VStack(alignment: .leading, spacing: 1) {
-          SwarmTitleView(strings.title, mode: objective.executionMode, textStyle: .subheadline)
-            .fleetFont(.subheadline, weight: .semibold).foregroundStyle(FleetPalette.text)
-            .accessibilityAddTraits(.isHeader)
-          if !conversation.speakers.isEmpty {
-            Text(conversation.speakers.map(name).joined(separator: " · "))
-              .fleetFont(.caption1).foregroundStyle(FleetPalette.secondary)
-          }
-        }
-        .lineLimit(1)
-        Spacer(minLength: 4)
-        Toggle(isOn: $decisionsOnly) { Text(strings.decisionsOnly).fleetFont(.caption1, weight: .medium).foregroundStyle(FleetPalette.text) }
-          .toggleStyle(.switch)
-          .tint(FleetPalette.aurora)
-          .controlSize(.mini)
-          .fixedSize()
-          .accessibilityIdentifier("objectiveChatDecisionsOnly")
-        Button { setOpen(false) } label: {
-          Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(FleetPalette.secondary)
-            .frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(strings.collapse)
-        .accessibilityIdentifier("objectiveChatCollapse")
+      HStack(spacing: 0) {
+        Text(strings.title)
+          .fleetText(.body, weight: .medium)
+          .foregroundStyle(FleetPalette.text)
+          .lineLimit(1)
+          .accessibilityAddTraits(.isHeader)
+        Spacer(minLength: FleetSpace.xs)
+        Menu {
+          Toggle(strings.decisionsOnly, isOn: $decisionsOnly).accessibilityIdentifier("objectiveChatDecisionsOnly")
+        } label: { FleetBarIcon(symbol: "ellipsis") }
+          .accessibilityLabel(strings.isKorean ? "목표 대화 메뉴" : "Goal chat menu")
+          .accessibilityIdentifier("objectiveChatMenu")
+        Button { setOpen(false) } label: { FleetBarIcon(symbol: "chevron.down") }
+          .buttonStyle(.plain)
+          .accessibilityLabel(strings.collapse)
+          .accessibilityIdentifier("objectiveChatCollapse")
       }
-      .padding(.leading, 16).padding(.trailing, 4).padding(.vertical, 4)
+      .padding(.leading, FleetSpace.screen).padding(.trailing, FleetSpace.xs)
       .contentShape(Rectangle())
       .gesture(DragGesture(minimumDistance: 12).onEnded { if $0.translation.height > 60 { setOpen(false) } })
-      Rectangle().fill(FleetPalette.hairline).frame(height: 1)
       ScrollViewReader { proxy in
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 12) {
@@ -281,7 +241,8 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
             }
             Color.clear.frame(height: 4).id(Self.bottomId)
           }
-          .padding(16)
+          .padding(.horizontal, FleetSpace.screen)
+          .padding(.vertical, FleetSpace.s)
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
@@ -294,7 +255,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
       }
     }
     .background(FleetPalette.panel)
-    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20, style: .continuous))
+    .clipShape(UnevenRoundedRectangle(topLeadingRadius: FleetRadius.large, topTrailingRadius: FleetRadius.large, style: .continuous))
     .tint(FleetPalette.text)
     .accessibilityElement(children: .contain)
     .accessibilityAction(.escape) { setOpen(false) }
@@ -407,7 +368,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
             FleetMessageBodyView(raw: text, isStreaming: line.isStreaming, openui: true, isKorean: isKorean, fontSize: fontSize,
                                  foreground: FleetPalette.text, ports: ports)
               .padding(.horizontal, 13).padding(.vertical, 10)
-              .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+              .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           }
           Spacer(minLength: 12)
         }
@@ -441,7 +402,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
         withAnimation(motion) { if isExpanded { expanded.remove(decision.id) } else { expanded.insert(decision.id) } }
       } label: {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text(strings.decision).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.apex).fixedSize()
+          Text(strings.decision).fleetFont(.caption1, weight: .semibold).foregroundStyle(FleetPalette.secondary).fixedSize()
           VStack(alignment: .leading, spacing: 2) {
             Text(title).fleetFont(.footnote, weight: .semibold).foregroundStyle(FleetPalette.text).lineLimit(isExpanded ? nil : 1)
             if answer != title { Text(answer).fleetFont(.footnote).foregroundStyle(FleetPalette.secondary).lineLimit(isExpanded ? nil : 1) }
@@ -477,7 +438,7 @@ private struct ObjectiveConversationDockBody<Content: View>: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 12).padding(.vertical, 8)
-    .background(FleetPalette.apex.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("objectiveChatDecision")
   }

@@ -170,3 +170,30 @@ struct FleetRoundActionLabel: View {
     .contentShape(Rectangle())
   }
 }
+
+/// An empty list says so in a line or two, and offers a way on only when there is one.
+struct FleetEmptyNote: View {
+  let title: String
+  var detail: String? = nil
+  var actionTitle: String? = nil
+  var action: () -> Void = {}
+
+  var body: some View {
+    VStack(spacing: FleetSpace.xs) {
+      Text(title).fleetText(.body).foregroundStyle(FleetPalette.text)
+      if let detail, !detail.isEmpty { Text(detail).fleetText(.aux).foregroundStyle(FleetPalette.secondary) }
+      if let actionTitle {
+        Button(actionTitle, action: action)
+          .buttonStyle(.plain)
+          .fleetText(.body, weight: .medium)
+          .foregroundStyle(FleetPalette.text)
+          .frame(minHeight: FleetSpace.touch)
+      }
+    }
+    .multilineTextAlignment(.center)
+    .fixedSize(horizontal: false, vertical: true)
+    .frame(maxWidth: .infinity)
+    .padding(.horizontal, FleetSpace.screen)
+    .padding(.vertical, FleetSpace.touch)
+  }
+}
