@@ -930,6 +930,12 @@
   box-shadow: 0 0 0 3px var(--coral-glow);
 }
 
+.commander-flow-waypoint-dot.is-recovered {
+  border-color: var(--hairline-strong);
+  background: var(--canvas-abyss);
+  color: var(--text-tertiary);
+}
+
 .commander-flow-waypoint-core {
   width: 6px;
   height: 6px;
@@ -985,6 +991,11 @@
   text-align: left;
   cursor: pointer;
   border-radius: var(--radius-xs);
+}
+
+.commander-flow-stage-title-btn.is-recovered {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
 }
 
 .commander-flow-stage-title-btn:hover {
@@ -1148,6 +1159,28 @@
 
 .commander-flow-report-card.is-error {
   border-color: color-mix(in oklab, var(--coral) 54%, var(--hairline));
+}
+
+.commander-flow-report-card.is-recovered {
+  border-color: var(--hairline);
+  background: color-mix(in oklab, var(--surface-panel) 60%, var(--canvas-abyss));
+}
+
+.commander-flow-recovered-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.commander-flow-recovered-actors {
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.commander-flow-recovered-note {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
 }
 
 .commander-flow-report-head {

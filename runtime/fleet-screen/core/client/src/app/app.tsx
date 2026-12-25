@@ -1,4 +1,5 @@
 import { getViewedTheaterId, useViewedTheaterId } from "../integration/viewed-theater.js";
+import { ConsoleAdmiralHost } from "./console-admiral.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
@@ -825,6 +826,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             <TheaterInboxHost key={`inbox:${activeServerKey}`} />
             <WhatsNewModal state={state} />
             <CommissioningOverlay state={state} />
+            <ConsoleAdmiralHost />
             <FleetAtAGlanceHost />
             <FeatureCardsHost />
             {stopOverlayOpen ? null : (

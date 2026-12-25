@@ -97,6 +97,7 @@ export type WorldDistrictStyleVariant = (typeof WORLD_DISTRICT_STYLE_VARIANTS)[n
 export const MAX_DISTRICT_NOTE_LEN = 240 as const;
 export const MAX_COMMODORE_WORLD_DISTRICTS = 64 as const;
 export const MAX_WORLD_DISTRICT_KEY_LEN = 160 as const;
+export const MAX_WORLD_VILLAGE_SEAT = 9_999 as const;
 
 export interface WorldOperationFlagDeployInput {
   readonly villageId: string;
@@ -186,6 +187,30 @@ export function isWorldVillageEmblem(value: unknown): value is WorldVillageEmble
 
 export function isWorldDistrictStyleVariant(value: unknown): value is WorldDistrictStyleVariant {
   return value === 0 || value === 1 || value === 2;
+}
+
+export function isWorldVillageSeat(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_WORLD_VILLAGE_SEAT;
+}
+
+/**
+ * 목록 순서대로 마을 자리 번호를 정한다. 저장된 번호는 그대로 두고, 번호가 없거나 앞 사령관과 겹치면 가장 작은 빈 번호를 준다.
+ * 호스트의 첫 배정과, 번호를 싣지 않는 옛 호스트에 붙은 화면이 같은 결과를 내도록 함께 쓴다.
+ */
+export function assignWorldVillageSeats(stored: readonly (number | undefined)[]): readonly number[] {
+  const taken = new Set<number>();
+  const kept = stored.map((seat) => {
+    if (!isWorldVillageSeat(seat) || taken.has(seat)) return null;
+    taken.add(seat);
+    return seat;
+  });
+  let next = 0;
+  return kept.map((seat) => {
+    if (seat !== null) return seat;
+    while (taken.has(next)) next += 1;
+    taken.add(next);
+    return next;
+  });
 }
 
 export function isWorldFocusDateKey(value: unknown): value is string {

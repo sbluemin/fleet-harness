@@ -16,7 +16,7 @@ import type { ContextRailExtraItem, ContextRailSession } from "../../workspace/s
 import type { ConversationAvatarHeaderConfig } from "../../workspace/shared/conversation-surfaces.js";
 import { measureOf } from "../../commodore/client/commodore-context.js";
 import { SingleRoleModelRailSettings } from "../../commodore/client/commodore-composer-settings.js";
-import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
+import { useAdmiralDrawerMode } from "./admiral-panel-layout.js";
 import { SharedRoutinesPanel } from "../../commodore/client/commodore-routines.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { admiralAccent } from "./admiral-accent.js";
@@ -166,7 +166,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   const roster = useAdmiralModelRoster();
   const nav = useAdmiralNavigation();
   const hostActivity = nav?.activityPanel;
-  const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
+  const { isDrawer: isDrawerViewport } = useAdmiralDrawerMode();
   const railVisible = hostActivity ? hostActivity.open : isAdmiralRailVisible(snap, isDrawerViewport);
 
   const isAdmiralScope = scope.kind === "surface" && scope.surfaceId === ADMIRAL_SURFACE_ID;

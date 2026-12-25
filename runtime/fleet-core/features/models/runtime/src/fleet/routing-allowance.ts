@@ -195,7 +195,7 @@ export function evaluateModelCandidateModels(
   now = Date.now(),
 ): readonly EvaluatedModelCandidateModel[] {
   return exposure.delegationModels
-    .filter((model) => isProviderCatalogVisible(exposure.quota?.[model.provider]?.status, model.provider))
+    .filter((model) => isProviderCatalogVisible(exposure.quota?.[model.provider]?.status))
     .map((model, index) => {
       const constraints = buildCatalogModelConstraints(model);
       const allowance = evaluateModelAllowance(exposure.quota?.[model.provider], constraints, now);

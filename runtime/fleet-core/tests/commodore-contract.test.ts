@@ -191,6 +191,8 @@ it("persists UUID section order through the public route without rewriting entit
     expect(await ids()).toEqual([c, a, b]);
     expect(settings.load().commodoreOrder).toEqual([c, a]);
     expect(events.at(-1)).toMatchObject({ op: "state", change: "order" });
+    // 더 월드의 마을 자리는 목록 순서를 바꿔도 사령관을 따라간다.
+    expect((await route("list")).value.commodores.map((row: { world?: { villageSeat?: number } }) => row.world?.villageSeat)).toEqual([2, 0, 1]);
     const bytes = fs.readFileSync(paths.settingsFile, "utf8");
     const eventCount = events.length;
     await route("order", { commodoreIds: [c, a] });
@@ -1162,7 +1164,7 @@ it("refuses a known unusable person selection without changing either saved mode
   const h = harness();
   const id = { commodoreId: "t1" };
   let codex: "signed_out" | "expired" | "stale" = "stale";
-  const hooks = { models: createModelRosterHost({ readProviderStatuses: () => ({ codex, claude: "not_connected" }), readClaudeLogin: async () => false }) };
+  const hooks = { models: createModelRosterHost({ readProviderStatuses: () => ({ codex, claude: "not_connected" }) }) };
   const saved = { ...id, model: "codex--gpt-6.2-sol", effort: "medium" };
   expect((await h.route("commodore/coordinates", saved, hooks)).status).toBe(200);
   expect((await h.route("commodore/commander", saved, hooks)).status).toBe(200);
@@ -1772,6 +1774,66 @@ describe("commodore theater state", () => {
     // 전역 목록 조회 라우트는 `{ plugins, objectiveExcluded }`만 반환한다.
     expect((await h.route("commodore/plugins/global/list", {}, { plugins })).value).toEqual({ plugins: ["tool@team"], objectiveExcluded: [] });
   });
+  it("loads an MCP server the person added as a plugin, behind the trust gate and without returning its secrets", async () => {
+    const h = harness();
+    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const plugins = createCommodorePlugins({ root, executable: async () => { throw new Error("unexpected_cli_call"); }, env: () => ({}) });
+    const lists: (readonly string[])[] = [];
+    const forgotten: string[] = [];
+    const hooks = { plugins, globalPluginsChanged: (next: readonly string[]) => { lists.push(next); }, pluginAuth: { forget: async (url: string) => { forgotten.push(url); } } } as unknown as CommodoreRouteHooks;
+    const save = (body: Record<string, unknown>) => h.route("commodore/plugins/custom/save", body, hooks);
+    const http = (url: string, token?: { value?: string }) => ({ name: "사내 문서", connection: { type: "http", url, ...(token ? { token } : {}), headers: [] } });
+    const stdio = (command: string, env: unknown[]) => ({ name: "Local Notes", connection: { type: "stdio", command, env } });
+
+    // 명령으로 여는 서버는 신뢰하기 전에는 아무것도 남기지 않는다.
+    const refused = await save({ server: stdio(`node "/tmp/my server.js" --flag`, [{ name: "API_KEY", value: "s3cret-env" }]) });
+    expect(refused).toMatchObject({ status: 409, value: { error: "trust_required", details: { runs: [{ command: "node /tmp/my server.js --flag" }] } } });
+    expect(fs.existsSync(path.join(root, "custom-mcp.json"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "keys.json"))).toBe(false);
+    const added = await save({ server: stdio(`node "/tmp/my server.js" --flag`, [{ name: "API_KEY", value: "s3cret-env" }]), trusted: true });
+    const local = "local-notes@fleet-custom";
+    expect(added).toMatchObject({ status: 200, value: { pluginId: local } });
+    const remote = String((await save({ server: http("https://docs.example/mcp", { value: "s3cret-token" }) })).value.pluginId);
+    expect(remote).toBe("custom-mcp@fleet-custom");
+
+    // 세션은 설치한 플러그인과 같은 길로 받는다. 값은 선언이 아니라 자식 환경에만 있다.
+    const [first, second] = plugins.resolve(plugins.listGlobal());
+    expect(first).toMatchObject({ id: local, name: "local-notes", mcpServers: { "plugin:local-notes:local-notes": { type: "stdio", command: "node", args: ["/tmp/my server.js", "--flag"], env: { API_KEY: "${MCP_LOCAL_NOTES__API_KEY}" } } }, env: { MCP_LOCAL_NOTES__API_KEY: "s3cret-env" } });
+    expect(second).toMatchObject({ id: remote, mcpServers: { "plugin:custom-mcp:custom-mcp": { type: "http", headers: { Authorization: "Bearer ${MCP_CUSTOM_MCP__BEARER_TOKEN}" } } }, env: { MCP_CUSTOM_MCP__BEARER_TOKEN: "s3cret-token" } });
+    const listed = await h.route("commodore/marketplaces/list", {}, hooks);
+    const detail = await h.route("commodore/plugins/detail", { pluginId: local }, hooks);
+    expect(detail.value).toMatchObject({ plugin: { displayName: "Local Notes", contents: { mcp: ["local-notes"] } } });
+    expect((listed.value.plugins as { id: string }[]).find((entry) => entry.id === local)).toMatchObject({ custom: { type: "stdio", enabled: true, command: "node '/tmp/my server.js' --flag", env: ["API_KEY"] } });
+    expect(JSON.stringify([added.value, listed.value, detail.value])).not.toContain("s3cret");
+    for (const file of ["custom-mcp.json", "global.json", "registry.json"]) expect(fs.readFileSync(path.join(root, file), "utf8")).not.toContain("s3cret");
+    if (process.platform !== "win32") expect(fs.statSync(path.join(root, "keys.json")).mode & 0o777).toBe(0o600);
+
+    // 편집은 비운 값을 지키고, 같은 명령이면 다시 묻지 않는다. 명령이 바뀌면 다시 묻고, 다른 서버로 옮기면 토큰을 넘기지 않는다.
+    expect((await save({ pluginId: local, server: { ...stdio(`node "/tmp/my server.js" --flag`, [{ name: "API_KEY" }]), name: "Renamed" } })).status).toBe(200);
+    expect(plugins.resolve([local])[0]).toMatchObject({ name: "local-notes", env: { MCP_LOCAL_NOTES__API_KEY: "s3cret-env" } });
+    expect((await save({ pluginId: local, server: { ...stdio("node other.js", [{ name: "API_KEY" }]), name: "Renamed" } })).value.error).toBe("trust_required");
+    expect((await save({ pluginId: remote, server: http("https://elsewhere.example/mcp", {}) })).value.error).toBe("custom_value_required");
+    expect(plugins.resolve([remote])[0]).toMatchObject({ mcpServers: { "plugin:custom-mcp:custom-mcp": { url: "https://docs.example/mcp" } } });
+    expect((await save({ pluginId: remote, server: http("https://elsewhere.example/mcp") })).status).toBe(200);
+    expect(forgotten).toEqual(["https://docs.example/mcp"]);
+    expect(plugins.resolve([remote])[0]!.env).toEqual({});
+
+    // 끄면 모든 세션에서 빠지고, 다시 켜면 설정과 지휘관·구성원 제외가 그대로다.
+    plugins.setGlobalObjective(local, false);
+    expect((await h.route("commodore/plugins/custom/enable", { pluginId: local, enabled: false }, hooks)).status).toBe(200);
+    expect(plugins.listGlobal()).toEqual([remote]);
+    expect(plugins.resolve([local])).toEqual([]);
+    await h.route("commodore/plugins/custom/enable", { pluginId: local, enabled: true }, hooks);
+    expect(objectiveSessionPlugins(plugins.listGlobal(), plugins.listGlobalExcluded())).toEqual([remote]);
+    expect(plugins.resolve([local])[0]!.env).toEqual({ MCP_LOCAL_NOTES__API_KEY: "s3cret-env" });
+
+    // 제거하면 저장한 값과 신뢰도 남지 않는다 — 같은 명령을 다시 추가하면 다시 묻는다.
+    await h.route("commodore/plugins/global/set", { pluginId: local, installed: false }, hooks);
+    expect(lists.at(-1)).toEqual([remote]);
+    expect(fs.readFileSync(path.join(root, "keys.json"), "utf8")).not.toContain("s3cret");
+    expect(fs.existsSync(path.join(root, "loaded", "fleet-custom", "local-notes"))).toBe(false);
+    expect((await save({ server: stdio(`node "/tmp/my server.js" --flag`, []) })).value.error).toBe("trust_required");
+  });
   it("computes the next plugin version from files only and updates one plugin through its trust boundary", async () => {
     // 업데이트 호스트 픽스처 — 상대 출처(tool·nover)와 외부 출처(ext·ext2), 설치본 캐시, CLI 대역 스크립트.
     const SHA_A = "a".repeat(40);
@@ -2142,6 +2204,10 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     expect(changed).toHaveBeenCalledWith(["auto@team"]);
     expect(invalidate).toHaveBeenCalledTimes(1);
 
+    // 알림 목록은 전역 설치한 것만 싣고, 확인이 필요한 새 버전을 구분한다.
+    fs.writeFileSync(path.join(root, "global.json"), JSON.stringify({ version: 1, plugins: ["auto@team", "held@team"] }));
+    expect(await h.route("commodore/plugins/updates", {}, { plugins })).toMatchObject({ status: 200, value: { checking: false, updates: [{ id: "held@team", version: "1.1.0", review: true }] } });
+
     // 보류된 플러그인은 사람이 확인하면 기존 개별 업데이트로 올라간다.
     const manual = await h.route("commodore/plugins/update", { pluginId: "held@team", trusted: true, version: "1.1.0", runs: [{ kind: "hook", label: "SessionStart", command: "echo held" }] }, { plugins, pluginAuth: { invalidate } as never, pluginsChanged: changed });
     expect(manual).toMatchObject({ status: 200, value: { outcome: "updated", newVersion: "1.1.0" } });
@@ -2152,6 +2218,16 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     await h.route("commodore/marketplaces/update", {}, { plugins, pluginAuth: { invalidate } as never, pluginsChanged: changed });
     expect(changed).not.toHaveBeenCalled();
     expect(installedFile().plugins["auto@team"]![0]!.version).toBe("1.1.0");
+
+    // 하루가 지나면 직접 추가한 마켓도 배경에서 다시 받되, 설치본은 사람이 누르기 전까지 그대로다.
+    fs.writeFileSync(path.join(root, "global.json"), JSON.stringify({ version: 1, plugins: ["broken@team"] }));
+    fs.writeFileSync(stubLog, "");
+    const later = createCommodorePlugins({ root, executable: async () => stub, now: () => Date.now() + 2 * 24 * 60 * 60_000, env: () => ({ ...process.env, FLEET_REFRESH_STUB_LOG: stubLog }) });
+    expect(later.updates()).toMatchObject({ checking: true, updates: [{ id: "broken@team", version: "2.0.0" }] });
+    await vi.waitFor(() => expect(later.updates().checking).toBe(false), { timeout: 10_000 });
+    const background = fs.readFileSync(stubLog, "utf8").trim().split("\n");
+    expect(background).toContain("marketplace update team");
+    expect(background.some((call) => call.startsWith("update "))).toBe(false);
   });
   it("registers only official and community presets on a fresh registry, and reconciles retired presets without breaking selected plugins", async () => {
     const h = harness();

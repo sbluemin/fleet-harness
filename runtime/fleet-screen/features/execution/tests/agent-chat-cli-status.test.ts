@@ -189,13 +189,170 @@ describe("commander chat client CLI failure state", () => {
     const loop = flow.loops[0]!;
     expect(loop.status).toBe("error");
     expect(loop.hasErrors).toBe(true);
+    // Paired chat_turn_failed + member_turn_failed for the same member incident deduplicates to the richer notice.
     expect(loop.errors.map((err) => err.code)).toEqual([
       "delivery_failed",
-      "chat_turn_failed",
       "member_turn_failed",
     ]);
+    expect(loop.errors.every((err) => !/\b(?:unknown|member_turn_failed|forbidden_target|turn_failed)\b/.test(`${err.title} ${err.detail}`))).toBe(true);
     expect(loop.edges.some((edge) => edge.status === "error")).toBe(true);
     expect(loop.nodes.some((node) => node.status === "error")).toBe(true);
+  });
+
+  it("groups same-cause recovered bursts chronologically, distinguishes input errors from missing recipients, and keeps unrecovered failures visible", () => {
+    const rootId = "obj-root-recovery";
+    const memberIds = ["m1", "m2", "m3", "m4", "m5", "m6"] as const;
+    const baseAt = Date.UTC(2026, 11, 25, 12, 7, 0);
+    const participants = [
+      { speaker: { kind: "commander" as const, name: "지휘관", objectiveId: rootId }, activity: "idle" as const },
+      ...memberIds.map((id, i) => ({
+        speaker: { kind: "member" as const, name: `구성원 ${i + 1}`, objectiveId: id },
+        activity: "idle" as const,
+      })),
+    ];
+
+    let seq = 1;
+    let rootJournal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
+      seq: seq++,
+      at: baseAt,
+      event: { kind: "dispatch", text: "전체 점검 진행" },
+    }, rootId);
+
+    // 6 members interrupted together at 12:07:21 with raw "unknown" failure notices.
+    for (let i = 0; i < memberIds.length; i += 1) {
+      const id = memberIds[i]!;
+      rootJournal = reduceConversationJournal(rootJournal, {
+        seq: seq++,
+        at: baseAt + 21_000,
+        event: {
+          kind: "dispatch",
+          text: `목표 ${rootId} 구성원 「구성원 ${i + 1}」(${id})의 직전 턴은 실패로 끝났습니다. 연속 실패 1회입니다.\n\n<error-data>\n--- error ---\nunknown\n</error-data>`,
+          by: { kind: "plugin", pluginId: "objectives" },
+        },
+      }, rootId);
+    }
+
+    // m1 has invalid arguments delivery failure (no recipient) — must NOT be labeled '없는 수신자'/'대상 미존재'.
+    let m1Journal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
+      seq: 1,
+      at: baseAt + 231_000,
+      event: {
+        kind: "tool",
+        id: "call-bad-args",
+        name: "mcp__fleet-member__message_commander",
+        detail: "",
+        toolDetail: { sections: [{ kind: "message", text: "" }] },
+      },
+    }, "m1");
+    m1Journal = reduceConversationJournal(m1Journal, {
+      seq: 2,
+      at: baseAt + 231_500,
+      event: { kind: "tool-result", id: "call-bad-args", ok: false, summary: "invalid arguments:" },
+    }, "m1");
+    // Plain assistant text alone must NOT recover m1's delivery failure (only a confirmed report to Commander does).
+    m1Journal = reduceConversationJournal(m1Journal, {
+      seq: 3,
+      at: baseAt + 240_000,
+      event: { kind: "text", text: "혼잣말만 남김" },
+    }, "m1");
+
+    // m2 tries forbidden_target toward m1, then later delivers a confirmed report to Commander.
+    let m2Journal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
+      seq: 1,
+      at: baseAt + 1_255_000,
+      event: {
+        kind: "tool",
+        id: "call-forbid",
+        name: "mcp__fleet-member__message_commander",
+        detail: "",
+        toolDetail: { sections: [{ kind: "message", text: "→ 구성원 1\n직접 전달 시도" }] },
+      },
+    }, "m2");
+    m2Journal = reduceConversationJournal(m2Journal, {
+      seq: 2,
+      at: baseAt + 1_255_500,
+      event: { kind: "tool-result", id: "call-forbid", ok: false, summary: "forbidden_target" },
+    }, "m2");
+    m2Journal = reduceConversationJournal(m2Journal, {
+      seq: 3,
+      at: baseAt + 1_260_000,
+      event: {
+        kind: "tool",
+        id: "call-ok-report",
+        name: "mcp__fleet-member__message_commander",
+        detail: "",
+        toolDetail: { sections: [{ kind: "message", text: "→ commander\n지휘관에게 정상 보고합니다." }] },
+      },
+    }, "m2");
+    m2Journal = reduceConversationJournal(m2Journal, {
+      seq: 4,
+      at: baseAt + 1_260_500,
+      event: { kind: "tool-result", id: "call-ok-report", ok: true, summary: "" },
+    }, "m2");
+
+    // m3..m5 recover by reporting; m6 NEVER recovers (stays an unrecovered failure).
+    const journals = new Map([
+      [rootId, rootJournal],
+      ["m1", m1Journal],
+      ["m2", m2Journal],
+    ]);
+    for (const id of ["m3", "m4", "m5"] as const) {
+      let j = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
+        seq: 1,
+        at: baseAt + 1_265_000,
+        event: {
+          kind: "tool",
+          id: `call-rep-${id}`,
+          name: "mcp__fleet-member__message_commander",
+          detail: "",
+          toolDetail: { sections: [{ kind: "message", text: "→ commander\n복구 후 정상 보고" }] },
+        },
+      }, id);
+      j = reduceConversationJournal(j, {
+        seq: 2,
+        at: baseAt + 1_265_500,
+        event: { kind: "tool-result", id: `call-rep-${id}`, ok: true, summary: "" },
+      }, id);
+      journals.set(id, j);
+    }
+    journals.set("m6", EMPTY_CONVERSATION_JOURNAL);
+
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: seq++,
+      at: baseAt + 1_300_000,
+      event: { kind: "text", text: "현재 진행을 정리합니다." },
+    }, rootId);
+    journals.set(rootId, rootJournal);
+
+    const flow = buildCommanderFlow(composeGroupTimeline({ rootObjectiveId: rootId, participants, journals }), { language: "ko" });
+    const loop = flow.loops[0]!;
+
+    // Active errors: ONLY m1's unrecovered delivery input error + m6's unrecovered turn interruption.
+    expect(loop.status).toBe("error");
+    expect(loop.errors).toHaveLength(2);
+    const m1DeliveryErr = loop.errors.find((err) => err.code === "delivery_failed");
+    const m6TurnErr = loop.errors.find((err) => err.code === "member_turn_failed");
+    expect(m1DeliveryErr?.speaker?.objectiveId).toBe("m1");
+    expect(m1DeliveryErr?.detail).not.toContain("invalid arguments");
+    expect(m6TurnErr?.speaker?.objectiveId).toBe("m6");
+    expect(m6TurnErr?.detail).not.toContain("unknown");
+    // Input-argument error with empty recipients must not fabricate a synthetic missing-recipient branch node.
+    expect(loop.nodes.filter((node) => node.role === "branch")).toHaveLength(memberIds.length);
+
+    // Recovered incidents sit chronologically inside postStages BEFORE the 12:28 reports & commander note.
+    const recoveredStages = loop.postStages.filter((stage) => stage.kind === "recovered");
+    expect(recoveredStages.length).toBeGreaterThanOrEqual(1);
+    const allRecovered = recoveredStages.flatMap((stage) => stage.incidents);
+    // m1..m5 recovered turns grouped into ONE incident of count 5.
+    const groupedTurn = allRecovered.find((inc) => inc.kind === "turn");
+    expect(groupedTurn?.count).toBe(5);
+    expect(groupedTurn?.detail).not.toContain("unknown");
+    // m2's forbidden_target recovered after confirmed report to Commander without leaking raw codes.
+    const m2Rec = allRecovered.find((inc) => inc.kind === "delivery");
+    expect(m2Rec?.speakers.map((speaker) => speaker.objectiveId)).toEqual(["m2"]);
+    expect(m2Rec?.detail).not.toContain("forbidden_target");
+    // First stage in postStages is the earlier recovered incident, NOT piled after the final reports.
+    expect(loop.postStages[0]?.kind).toBe("recovered");
   });
 
   it("suppresses generic turn_failed after chat_cli_unavailable and keeps queued prompts outside active loops", () => {

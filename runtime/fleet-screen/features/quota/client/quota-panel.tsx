@@ -707,9 +707,9 @@ function previewDurationMs(window: QuotaWindow): number {
   return Number.POSITIVE_INFINITY;
 }
 
-/** 모델 › 공급자 행에서 보여 줄 최대 2개의 실제 사용량 창. 동의 전이나 미측정 창은 비워 둔다. */
-function previewWindowsFor(quota: ProviderDto | undefined, usageAllowed: boolean): readonly QuotaWindow[] {
-  if (!usageAllowed || !hasReadableWindows(quota)) return [];
+/** 모델 › 공급자 행에서 보여 줄 최대 2개의 실제 사용량 창. 미측정 창은 비워 둔다. */
+function previewWindowsFor(quota: ProviderDto | undefined): readonly QuotaWindow[] {
+  if (!hasReadableWindows(quota)) return [];
   const measured = (quota?.windows ?? []).filter(isMeasuredWindow);
   const pools = measured.filter((w) => w.isAggregate !== true);
   const candidates = pools.length > 0 ? pools : measured;
@@ -722,19 +722,18 @@ function previewWindowsFor(quota: ProviderDto | undefined, usageAllowed: boolean
     .slice(0, 2);
 }
 
-/** 사용량 조회 여부와 CLI 인증은 다르다. 원격에서는 기존 Claude 로그인과 사용량 동의만 허용한다. */
-export function CliAuthControls({ provider, api, status, quota, selectedId = null, layout = "inline", t, now, children }: {
+/** 사용량 조회 결과와 CLI 인증은 다르다. 원격에서는 기존 Claude 로그인만 허용한다. */
+export function CliAuthControls({ provider, api, status, quota, layout = "inline", t, now, children }: {
   readonly provider: CliAuthProvider;
   readonly api: ClientApiCapability | null;
   readonly status: string | null;
   readonly quota?: ProviderDto;
-  readonly selectedId?: string | null;
-  readonly layout?: "inline" | "panel" | "models" | "consent";
+  readonly layout?: "inline" | "panel" | "models";
   readonly t: T;
   readonly now?: number;
   readonly children?: React.ReactNode;
 }) {
-  const { auth, restricted, working, error, refresh, logout, setUsageConnected } = useCliAuth(provider, api, selectedId);
+  const { auth, restricted, working, error, refresh, logout } = useCliAuth(provider, api);
   const login = useStoreSnapshot(subscribeLogins, getLoginStates)[provider];
   const [clock, setClock] = useState(Date.now);
   useEffect(() => {
@@ -743,33 +742,17 @@ export function CliAuthControls({ provider, api, status, quota, selectedId = nul
     const timer = setInterval(() => setClock(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, [now, login.phase]);
-  const remoteUsage = status === "not_connected" ? false
-    : status === "ok" || status === "stale" || status === "expired" ? true : undefined;
-  // 요약과 CLI 상태는 따로 도착한다. 계정이 일치하기 전에는 이전 동의를 표시하지 않는다.
-  const usage = !selectedId ? undefined : restricted ? remoteUsage
-    : auth?.status === "signed_in" && auth.accountId === selectedId ? auth.usageConnected : undefined;
-  const showConsent = provider === "claude" && typeof usage === "boolean";
   const loginButton = <button type="button" className="quota-button quota-button--primary" disabled={!api || working}
     title={t(LOGIN_BODY_KEY[provider])} onClick={() => { if (api) void startLogin(api, provider); }}>
     {t(status === "expired" ? "quota.login.action.again" : "quota.login.action")}
   </button>;
   const check = <button type="button" className="quota-button" disabled={working} onClick={refresh}>{t("quota.cli.refresh")}</button>;
-  const renderConsent = (quiet = false) => showConsent ? (
-    <label className={`quota-cli-consent${quiet ? " quota-cli-consent--quiet" : ""}`}>
-      <input type="checkbox" role="switch" checked={usage} disabled={!api || working || !!auth?.busy || login.phase !== "idle"}
-        onChange={(event) => void setUsageConnected(event.currentTarget.checked)} />
-      <span>{t("quota.cli.usage")}</span>
-    </label>
-  ) : null;
-  const consentControl = renderConsent(false);
   const errorBanner = error ? (
     <div className="quota-cli-error" role="alert">
-      {t(error === "migration" ? "quota.error.migration" : error === "usage" ? "quota.cli.usageFailed"
-        : error === "changed" ? "quota.cli.statusChanged" : "quota.cli.logoutFailed")}
+      {t(error === "changed" ? "quota.cli.statusChanged" : "quota.cli.logoutFailed")}
       {error === "logout" && auth?.status === "signed_in" && check}
     </div>
   ) : null;
-  if (layout === "consent") return <>{consentControl}{errorBanner}</>;
   function controls() {
     if (restricted && provider === "antigravity") return <span>{t("quota.cli.localOnly")}</span>;
     if (api && login.phase !== "idle") return <div className="quota-connect-card">
@@ -796,7 +779,6 @@ export function CliAuthControls({ provider, api, status, quota, selectedId = nul
   }
   if (layout === "panel") {
     const signedInReady = !restricted && api && login.phase === "idle" && auth && !auth.busy && auth.status === "signed_in";
-    const deferConsent = Boolean(showConsent && usage === true);
     if (signedInReady) {
       return (
         <>
@@ -814,15 +796,9 @@ export function CliAuthControls({ provider, api, status, quota, selectedId = nul
                 />
               ) : <span className="quota-cli-local-only">{t("quota.cli.localOnly")}</span>)}
             </div>
-            {!deferConsent && consentControl}
             {errorBanner}
           </div>
           {children}
-          {deferConsent ? (
-            <div className="quota-cli-foot" data-cli={provider} aria-busy={working}>
-              {renderConsent(true)}
-            </div>
-          ) : null}
         </>
       );
     }
@@ -830,26 +806,18 @@ export function CliAuthControls({ provider, api, status, quota, selectedId = nul
       <>
         <div className="quota-cli-auth quota-cli-auth--panel" data-cli={provider} aria-busy={working}>
           <div className="quota-cli-main">{controls()}</div>
-          {!deferConsent && consentControl}
           {errorBanner}
         </div>
         {children}
-        {deferConsent ? (
-          <div className="quota-cli-foot" data-cli={provider} aria-busy={working}>
-            {renderConsent(true)}
-          </div>
-        ) : null}
       </>
     );
   }
   if (layout === "models" && !restricted && api && login.phase === "idle" && auth && !auth.busy && auth.status === "signed_in") {
-    const usageAllowed = provider === "claude" ? usage === true : true;
-    const previewWindows = previewWindowsFor(quota, usageAllowed);
-    const detail = quota?.plan && usageAllowed && hasReadableWindows(quota)
+    const previewWindows = previewWindowsFor(quota);
+    const detail = quota?.plan && hasReadableWindows(quota)
       ? displayPlanName(provider, quota.plan)
       : "";
-    return <>
-      {consentControl && <span className="models-login-control">{consentControl}</span>}
+    return (
       <div className="models-codex-accounts quota-cli-accounts" data-cli={provider} aria-busy={working}>
         <div className="quota-accounts" data-layout="models">
           <div className="quota-account">
@@ -876,11 +844,10 @@ export function CliAuthControls({ provider, api, status, quota, selectedId = nul
           </div>
         </div>
       </div>
-    </>;
+    );
   }
   return <div className="quota-cli-auth" data-cli={provider} aria-busy={working}>
     <div className="quota-cli-main">{controls()}</div>
-    {consentControl}
     {errorBanner}
   </div>;
 }
@@ -1168,7 +1135,7 @@ export function useQuotaData(api: ClientApiCapability) {
     setNow(Date.now());
   }), []);
 
-  // CLI 인증은 사용량 동의와 무관하다. Console이 관리하는 Codex만 한도 응답으로 완료를 판단한다.
+  // CLI 인증은 사용량 조회 결과와 무관하다. Console이 관리하는 Codex만 한도 응답으로 완료를 판단한다.
   const codexLogin = useStoreSnapshot(subscribeLogins, getLoginStates).codex.phase;
   useEffect(() => {
     if (codexLogin === "signed_in") refresh("codex");
@@ -1303,7 +1270,6 @@ export function QuotaPanel({ api, locale, labelId, spotlightProvider = null, spo
           </h3>
         </header>
         {selected && renderReadings(selected)}
-        {id === "claude" && <CliAuthControls provider={id} api={api} t={t} status={providerFor(id).status} selectedId={accounts.selectedId} layout="consent" />}
         <div id={accountsId} className="quota-account-fold" inert={!accountsOpen} aria-hidden={!accountsOpen}
           onTransitionEnd={(event) => {
             if (event.propertyName === "grid-template-rows" && accountsOpen && child && activeSpotlight === id) scrollToSpotlight();

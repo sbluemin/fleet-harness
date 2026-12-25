@@ -15,7 +15,7 @@ import { KeyedAvatar, objectiveRecordMongleState } from "../avatars.js";
 import { ClusterRowAvatar } from "../sidebar/side-bar-cluster-row.js";
 import { ConversationPill } from "./pill-takeover.js";
 import { AvatarContextPill } from "./context-rail/avatar-context-pill.js";
-import { setContextFlyout, useContextRailState } from "./context-rail/store.js";
+import { useContextFlyout } from "./context-rail/store.js";
 
 /** 데스크톱 아바타 헤더의 대표(사령관·지휘관·태스크포스) 무대 크기. */
 const LEAD_AVATAR_SIZE = 80;
@@ -372,7 +372,7 @@ export function ConversationAvatarHeader({
   const [rosterOpen, setRosterOpen] = useState(false);
   const headerRef = useRef<HTMLDivElement | null>(null);
   const rosterTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const contextRailFlyout = useContextRailState().flyout;
+  const { flyout: contextRailFlyout, set: setContextFlyout } = useContextFlyout();
   useAvatarHeaderEntrance(headerRef, config.entranceFrom);
 
   const closeRoster = useCallback(() => setRosterOpen(false), []);

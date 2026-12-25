@@ -94,7 +94,7 @@ data class SettingsAccountRow(
   val quota: SettingsQuotaProvider,
   val refreshing: Boolean,
 ) {
-  /** A Claude row reads `not_connected` when usage checks are off, which says nothing about its sign-in. */
+  /** A Claude row reads `not_connected` on an older Console with usage checks off, which says nothing about its sign-in. */
   val needsLogin: Boolean
     get() = quota.status == "expired" || quota.status == "signed_out" ||
       (quota.id == "codex" && quota.status == "not_connected")
@@ -114,8 +114,6 @@ enum class CodexAccountSelectError {
   ACCOUNTS_CHANGED,
   FAILED,
 }
-
-enum class ClaudeUsageError { MIGRATION_PENDING, ACCOUNTS_CHANGED, FAILED }
 
 enum class BudgetError { INVALID, FAILED }
 
@@ -544,8 +542,6 @@ data class SettingsConsoleExtrasState(
   val codexSelectError: CodexAccountSelectError? = null,
   val selectingClaudeAccountId: String? = null,
   val claudeSelectError: CodexAccountSelectError? = null,
-  val claudeUsageSaving: Boolean = false,
-  val claudeUsageError: ClaudeUsageError? = null,
   val budgetSaving: Boolean = false,
   val budgetError: BudgetError? = null,
   val modelGroups: List<SettingsModelGroup> = emptyList(),
@@ -575,7 +571,7 @@ data class SettingsConsoleExtrasState(
 
   val quotaBusy: Boolean
     get() = quotaLoading || antigravityRefreshing || selectingCodexAccountId != null ||
-      selectingClaudeAccountId != null || claudeUsageSaving || budgetSaving
+      selectingClaudeAccountId != null || budgetSaving
 
   fun selectingAccountId(provider: SettingsAccountProvider): String? = when (provider) {
     SettingsAccountProvider.CLAUDE -> selectingClaudeAccountId
@@ -586,20 +582,6 @@ data class SettingsConsoleExtrasState(
     SettingsAccountProvider.CLAUDE -> claudeSelectError
     SettingsAccountProvider.CODEX -> codexSelectError
   }
-
-  /**
-   * Whether Console may read the selected Claude account's usage. Null until a summary says so, because
-   * Console keeps the CLI's own sign-in state on its computer.
-   */
-  val claudeUsageAllowed: Boolean?
-    get() {
-      if (quotaSummary?.claudeAccounts?.selectedId == null) return null
-      return when (quotaSummary.provider("claude")?.status) {
-        "not_connected" -> false
-        "ok", "stale", "expired" -> true
-        else -> null
-      }
-    }
 }
 
 /** Console-wide changes that make a loaded usage or model screen out of date. */
@@ -873,7 +855,6 @@ class SettingsConsoleExtrasController(
       quotaError = null,
       codexSelectError = if (force) null else current.codexSelectError,
       claudeSelectError = if (force) null else current.claudeSelectError,
-      claudeUsageError = if (force) null else current.claudeUsageError,
     )
     jobs["quota"] = scope.launch {
       try {
@@ -955,29 +936,6 @@ class SettingsConsoleExtrasController(
         }
       },
       finish = { state, error -> state.withAccountSelection(provider, null, error?.let(::accountError)) },
-    )
-  }
-
-  /** Allows or stops Console reading the selected Claude account's usage. */
-  fun setClaudeUsageAllowed(allowed: Boolean) {
-    val current = _state.value
-    val selectedId = current.quotaSummary?.claudeAccounts?.selectedId ?: return
-    if (current.claudeUsageAllowed == null || current.claudeUsageAllowed == allowed) return
-    changeAccounts(
-      provider = SettingsAccountProvider.CLAUDE,
-      begin = { it.copy(claudeUsageSaving = true, claudeUsageError = null) },
-      send = { session -> port.sendProviderRequest(session, SettingsProviderRequest.setClaudeUsage(selectedId, allowed)) },
-      finish = { state, error ->
-        state.copy(
-          claudeUsageSaving = false,
-          claudeUsageError = when {
-            error == null -> null
-            error.consoleCode() == "quota_migration_pending" -> ClaudeUsageError.MIGRATION_PENDING
-            error.consoleCode() == "account_conflict" -> ClaudeUsageError.ACCOUNTS_CHANGED
-            else -> ClaudeUsageError.FAILED
-          },
-        )
-      },
     )
   }
 

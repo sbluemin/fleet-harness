@@ -11,8 +11,6 @@ export interface CliAuthState {
   readonly authRevision?: string;
   readonly busy?: "login" | "logout";
   readonly code?: "timeout" | "failed" | "unsupported";
-  /** Claude 사용량 수집 동의. CLI 로그인 여부와 무관하다. */
-  readonly usageConnected?: boolean;
 }
 
 export function parseCliLogout(body: Record<string, unknown>) {

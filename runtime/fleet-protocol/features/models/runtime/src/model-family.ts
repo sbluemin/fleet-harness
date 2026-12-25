@@ -32,12 +32,9 @@ export const MODEL_OPT_IN_EFFORTS = ["high", "xhigh", "max", "persistent"] as co
 /**
  * 메뉴·실행·위임 후보가 같이 쓰는 로그인 술어.
  *
- * `signed_out`과 `not_connected`만 빠진다. 상태가 없으면 보인다.
- * Claude `not_connected`는 사용량 수집 동의가 꺼진 것이지 자격 로그아웃이 아니다.
- * 자격 확인이 로그아웃을 말할 때는 `signed_out`이다.
+ * `signed_out`과 `not_connected`만 빠진다. 상태가 없거나 사용량을 읽지 못했으면 보인다.
  */
-export function isProviderCatalogVisible(status: string | null | undefined, provider?: string): boolean {
-  if (provider === "claude" && status === "not_connected") return true;
+export function isProviderCatalogVisible(status: string | null | undefined): boolean {
   return status !== "signed_out" && status !== "not_connected";
 }
 

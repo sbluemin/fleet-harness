@@ -12,6 +12,7 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   OctahedronGeometry,
+  Quaternion,
   ShaderMaterial,
   SphereGeometry,
   Vector2,
@@ -1970,6 +1971,9 @@ export interface MongleActorRig {
     readonly contactTilt?: number | undefined;
     /** 접지 음영 디스크의 `groundY` 기준 높이 오프셋(미지정 시 스케일 비례 기본값). */
     readonly contactOffsetY?: number | undefined;
+    /** 발밑 땅의 기울기: +x, +z로 1m 갈 때 오르는 높이. 넘기지 않으면 접지 음영은 수평이다. */
+    readonly groundSlopeX?: number | undefined;
+    readonly groundSlopeZ?: number | undefined;
   }): void;
   /** 외곽 아웃라인(호버·근접·선택) 페이드 전환이 아직 진행 중인지 반환한다(컴패니언 온디맨드 rAF 제어용). */
   isHoverTransitioning(): boolean;
@@ -2051,6 +2055,10 @@ export function disposeSharedMongleRigResources(): void {
   res.crateMat.dispose();
   res.beaconMat.dispose();
 }
+
+const CONTACT_UP = new Vector3(0, 1, 0);
+const contactNormal = new Vector3();
+const contactSlope = new Quaternion();
 
 const CONTACT_AO_VERTEX = /* glsl */ `
 out vec2 vUv;
@@ -3209,7 +3217,14 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         const tilt = opts.contactTilt ?? 0;
         const backZ = tilt > 0.001 ? -0.04 * safeScale : 0;
         contactDisc.position.set(opts.x, opts.groundY + groundLift, opts.z + backZ);
-        contactDisc.rotation.x = tilt;
+        // 화면 보정(contactTilt)으로 먼저 돌리고, 그 결과를 땅 기울기에 맞춰 눕힌다.
+        contactDisc.rotation.set(tilt, 0, 0);
+        const slopeX = opts.groundSlopeX ?? 0;
+        const slopeZ = opts.groundSlopeZ ?? 0;
+        if (slopeX !== 0 || slopeZ !== 0) {
+          contactNormal.set(-slopeX, 1, -slopeZ).normalize();
+          contactDisc.quaternion.premultiply(contactSlope.setFromUnitVectors(CONTACT_UP, contactNormal));
+        }
         const landBoost = (opts.landSquash ?? 0) * 0.14;
         const shrink = Math.max(0.42, 1 - normLift * 0.25 + landBoost);
         const heightFade = Math.max(0, Math.min(1, 1 - normLift / 2.25));

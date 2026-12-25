@@ -7,6 +7,7 @@ import {
   MAX_COMMODORE_WORLD_DISTRICTS,
   MAX_DISTRICT_NOTE_LEN,
   MAX_WORLD_DISTRICT_KEY_LEN,
+  MAX_WORLD_VILLAGE_SEAT,
   WORLD_VILLAGE_BIOMES,
   WORLD_VILLAGE_EMBLEMS,
   WORLD_VILLAGE_LANDMARKS,
@@ -112,6 +113,7 @@ export const commodoreWorldSchema = z.object({
   districtNote: z.record(worldDistrictKey, z.string().min(1).max(MAX_DISTRICT_NOTE_LEN))
     .refine((rec) => Object.keys(rec).length <= MAX_COMMODORE_WORLD_DISTRICTS, "too_many_districts")
     .optional(),
+  villageSeat: z.number().int().min(0).max(MAX_WORLD_VILLAGE_SEAT).optional(),
 }).strict();
 
 export const commodoreStateSchema = z.object({

@@ -24,6 +24,7 @@ import {
 } from "../../shared/world-types.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { BROOK_BRIDGES, distanceToBrookEdge } from "./brook-geometry.js";
+import { WORLD_BOUND_RADIUS } from "./world-scale.js";
 import {
   createInstancedBucketBuilder,
   disposeObjectTree,
@@ -65,7 +66,6 @@ export interface ChristmasDecorationsHandle {
   dispose(): void;
 }
 
-const WORLD_BOUND_RADIUS = 168;
 const BROOK_CLEARANCE_M = 2.0;
 const SPATIAL_CELL_SIZE_M = 20;
 const SPATIAL_SPHERE_MARGIN_M = 0.25;

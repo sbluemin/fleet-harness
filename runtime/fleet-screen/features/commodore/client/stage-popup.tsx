@@ -3,9 +3,10 @@ import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-ar
 import { getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import "./commodore-plugins-stage.css";
 
-export function StagePopup({ label, icon, triggerKey, surfaceClass, children }: {
+export function StagePopup({ label, icon, triggerKey, triggerClass = "commodore-stage-icon", surfaceClass, children }: {
   readonly label: string;
   readonly icon: ReactNode;
+  readonly triggerClass?: string;
   readonly surfaceClass?: string;
   readonly triggerKey: string;
   readonly children: (close: () => void) => ReactNode;
@@ -39,7 +40,7 @@ export function StagePopup({ label, icon, triggerKey, surfaceClass, children }: 
   }, [open]);
   usePopupFocus({ open, layerId, containerRef: surfaceRef, autoFocus: true, trapTab: true, returnFocusRef: anchor });
   return <>
-    <button type="button" ref={anchor} className="commodore-stage-icon" data-trigger-key={triggerKey} aria-label={label} title={label} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}>{icon}</button>
+    <button type="button" ref={anchor} className={triggerClass} data-trigger-key={triggerKey} aria-label={label} title={label} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}>{icon}</button>
     <PopupPortal open={open} layerId={layerId} mode="modal">
       {open ? <div ref={surfaceRef} role="dialog" aria-label={label} className={`commodore-stage-popup ${surfaceClass ?? ""}`}>{children(close)}</div> : null}
     </PopupPortal>

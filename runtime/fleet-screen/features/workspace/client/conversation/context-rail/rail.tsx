@@ -17,7 +17,7 @@ import { useContextRailProviders } from "./registry.js";
 import { BrowserDesktopEntryPanel, BrowserRailChip, useBrowserRailChip } from "./browser-chip.js";
 import { clearTheaterInboxReturnCallback, consumeTheaterInboxReturnCallback } from "../../theater-inbox/store.js";
 import {
-  contextRailExtraFlyoutId, getContextRailState, setContextFlyout, toggleContextCard, toggleContextDetail, useContextRailState,
+  ContextRailZone, contextRailExtraFlyoutId, toggleContextCard, toggleContextDetail, useContextFlyout, useContextRailState,
   type ContextRailState,
 } from "./store.js";
 import "@fleet-console/ui/anchored-popover.css";
@@ -122,6 +122,9 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
   const t = useT();
   const activeServer = useOptionalActiveServerStore();
   const state = useContextRailState();
+  const zone = React.useContext(ContextRailZone);
+  const flyoutControl = useContextFlyout();
+  const setContextFlyout = flyoutControl.set;
   // 보는 세션이 맨 위에 선다. 나머지는 제공자가 준 순서(지휘관, 구성원)를 지킨다.
   const ordered = React.useMemo(() => {
     const chips = sessions.filter((session) => session.id !== headerSessionId);
@@ -148,7 +151,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
   // 플릿 브라우저 칩은 레일이 설 때 늘 맨 아래에 선다.
   const browser = useBrowserRailChip();
   const showOverlay = !hidden;
-  const flyoutId = state.flyout;
+  const flyoutId = flyoutControl.flyout;
   const isUnifiedFlyout = isUnified && (flyoutId === UNIFIED_CONTEXT_KEY || ordered.some((session) => session.id === flyoutId));
   const anchorFlyoutId = isUnifiedFlyout ? UNIFIED_CONTEXT_KEY : flyoutId;
   const flyoutValue = React.useMemo<RailFlyoutValue | null>(() => {
@@ -175,16 +178,16 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
       : null,
     side: "right",
     onSuperseded: () => {
-      if (getContextRailState().flyout === flyoutId) setContextFlyout(null);
+      if (flyoutControl.read() === flyoutId) setContextFlyout(null);
     },
   });
   const openPanel = present !== null && (present.value.kind === "extra" || present.value.kind === "unified" || present.value.kind === "browser-desktop-entry");
   const bubbleUnified = isUnified && bubbleId === UNIFIED_CONTEXT_KEY && !isUnifiedFlyout;
-  const bubbleSession = showSessions && !isUnified ? ordered.find((session) => session.id === bubbleId && session.id !== state.flyout) ?? null : null;
-  const bubbleExtra = extras.find((item) => contextRailExtraFlyoutId(item.id) === bubbleId && contextRailExtraFlyoutId(item.id) !== state.flyout) ?? null;
+  const bubbleSession = showSessions && !isUnified ? ordered.find((session) => session.id === bubbleId && session.id !== flyoutId) ?? null : null;
+  const bubbleExtra = extras.find((item) => contextRailExtraFlyoutId(item.id) === bubbleId && contextRailExtraFlyoutId(item.id) !== flyoutId) ?? null;
   // 마우스가 칩 위에 있으면 그 칩이 이긴다. 포커스는 키보드(:focus-visible)일 때만 말풍선을 연다.
   const syncBubble = () => setBubbleId(overId.current ?? focusId.current);
-  const browserGuideOpen = browser.desktopEntry && state.flyout === BROWSER_CHIP_KEY;
+  const browserGuideOpen = browser.desktopEntry && flyoutId === BROWSER_CHIP_KEY;
   const bubbleBrowser = bubbleId === BROWSER_CHIP_KEY && !browserGuideOpen;
 
   // 입력창에 쓰던 중 우측 레일 플라이아웃(웹 브라우저 안내·컨텍스트·루틴 등)을 열었으면
@@ -217,7 +220,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
     const reveal = state.reveal;
     if (!reveal || reveal.nonce === handled.current) return;
     handled.current = reveal.nonce;
-    if (sessions.some((session) => session.id === reveal.id) || extras.some((item) => !item.onPress && contextRailExtraFlyoutId(item.id) === reveal.id)) {
+    if (sessions.some((session) => session.id === reveal.id) || (zone === "" && extras.some((item) => !item.onPress && contextRailExtraFlyoutId(item.id) === reveal.id))) {
       setContextFlyout(reveal.id);
     }
   }, [state.reveal, sessions, extras]);
@@ -236,7 +239,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (getContextRailState().flyout !== flyoutId) return;
+      if (flyoutControl.read() !== flyoutId) return;
       for (const node of document.querySelectorAll(NESTED_OVERLAY_SELECTOR)) {
         if (node.closest("[inert]") || node.contains(overlayRef.current)) continue;
         if (node.matches(CHILD_MENU_SELECTOR) || !overlayRef.current?.contains(node)) return;
@@ -372,10 +375,10 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
               >
                 <ContextChip
                   session={session}
-                  open={state.flyout === session.id}
+                  open={flyoutId === session.id}
                   t={t}
                   onToggle={() => {
-                    if (state.flyout === session.id) closeFlyoutReturningFocus();
+                    if (flyoutId === session.id) closeFlyoutReturningFocus();
                     else setContextFlyout(session.id);
                   }}
                   onHover={(hover) => { overId.current = hover ? session.id : overId.current === session.id ? null : overId.current; syncBubble(); }}
@@ -404,14 +407,14 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
                 >
                   <ContextExtraChip
                     item={item}
-                    open={item.onPress ? false : state.flyout === key}
+                    open={item.onPress ? false : flyoutId === key}
                     onToggle={() => {
                       if (item.onPress) {
                         setContextFlyout(null);
                         item.onPress();
                         return;
                       }
-                      if (state.flyout === key) closeFlyoutReturningFocus();
+                      if (flyoutId === key) closeFlyoutReturningFocus();
                       else setContextFlyout(key);
                     }}
                     onHover={(hover) => { overId.current = hover ? key : overId.current === key ? null : overId.current; syncBubble(); }}
@@ -515,6 +518,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
 }
 
 function RailPanel({ item, t, onClose }: { readonly item: ContextRailExtraItem; readonly t: Translate; readonly onClose: () => void }) {
+  const { set: setContextFlyout } = useContextFlyout();
   const close = () => {
     if (item.id === "routines" && consumeTheaterInboxReturnCallback("routines")) {
       setContextFlyout(null);
@@ -637,6 +641,7 @@ function UnifiedContextPanel({ sessions, peak, initialSessionId, state, t }: {
   React.useEffect(() => {
     if (initialSessionId !== null) setExpandedId(initialSessionId);
   }, [initialSessionId]);
+  const { set: setContextFlyout } = useContextFlyout();
   const close = () => setContextFlyout(null);
   const subtitle = peak.measure
     ? t("conversation.rail.unifiedSubtitle", { count: String(sessions.length), percent: String(percentOf(peak.measure)) })

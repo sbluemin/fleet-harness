@@ -8,8 +8,6 @@ import { isModelQuotaProviderId, loginActionsOf, type LoginAction, type LoginPro
 
 export { LOGIN_PROVIDERS, loginActionsOf, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
-export type SettingsSerializer = <T>(objectiveRecord: () => Promise<T>) => Promise<T>;
-
 /**
  * Antigravity 캐시 호스트 포트. `read()`는 절대 CLI를 호출하지 않는다. `refresh()`는 호스트의 15분 자동 조회와
  * 같은 single-flight 조회를 지나므로, 겹치면 CLI를 한 번만 실행하고 그 결과를 함께 받는다.
@@ -122,59 +120,19 @@ export async function handleAntigravityRefresh(
   ctx.host.http.writeJson(res, 200, provider);
 }
 
+/**
+ * 이전 모바일 앱과 화면에 남아 있는 Claude 사용량 스위치의 요청. 사용량은 늘 자동으로 읽으므로 아무것도 바꾸지 않고
+ * 현재 요약만 돌려줘, 그 화면이 오류를 띄우지 않고 실제 상태로 돌아가게 한다.
+ */
 export async function handleConnect(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   ctx: QuotaRouteContext,
   service: QuotaSummarySource,
-  serializeSettings: SettingsSerializer,
   antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
   if (rejectUnlessJsonPost(req, res, ctx)) return;
-  let body: { readonly provider?: unknown; readonly connected?: unknown; readonly id?: unknown } | null;
-  try {
-    body = await ctx.host.http.readJsonBody(req);
-  } catch {
-    body = null;
-  }
-  if (
-    !body
-    || Object.keys(body).length !== 3
-    || typeof body.id !== "string" || !/^[a-f0-9]{12}$/.test(body.id)
-    || body.provider !== "claude"
-    || typeof body.connected !== "boolean"
-  ) {
-    ctx.host.http.writeJson(res, 400, { error: "invalid_connect_request" });
-    return;
-  }
-  const { connected, id } = body;
-  try {
-    const accepted = await serializeSettings(async () => {
-      const stored = await ctx.host.storage.read();
-      const controller = ctx.host.getClaudeAccounts();
-      if (connected) {
-        const state = await controller.auth();
-        if (state.status !== "signed_in" || state.accountId !== id) return false;
-      }
-      const claudeAccounts = await controller.list();
-      if (claudeAccounts.selectedId !== id || !claudeAccounts.rows.some((row) => row.id === id && (!connected || !row.needsLogin))) return false;
-      const ids = new Set(claudeAccounts.rows.map((row) => row.id).filter((key) => stored.claudeAccountIds?.includes(key)));
-      if (connected) ids.add(id);
-      else ids.delete(id);
-      await ctx.host.storage.write({ claudeAccountIds: [...ids] });
-      return true;
-    });
-    if (!accepted) {
-      ctx.host.http.writeJson(res, 409, { error: "account_conflict" });
-      return;
-    }
-  } catch (error) {
-    if (!(error instanceof Error) || error.message !== "quota_migration_pending") throw error;
-    ctx.host.http.writeJson(res, 409, { error: "quota_migration_pending" });
-    return;
-  }
-  const summary = await service.getSummary({ forceProvider: body.provider });
-  ctx.host.http.writeJson(res, 200, withAntigravityCache(summary, antigravity));
+  ctx.host.http.writeJson(res, 200, withAntigravityCache(await service.getSummary(), antigravity));
 }
 
 export type { LoginAction } from "@fleet-console/protocol/features/quota/shared/provider-order";

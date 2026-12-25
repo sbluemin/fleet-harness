@@ -73,6 +73,19 @@ export interface PitchedRoofOptions {
   readonly receiveShadow?: boolean | undefined;
 }
 
+/** 카메라 거리로 끊어 그리는 등급. 같은 등급은 `scene-instance-range.ts`가 정한 거리에서 함께 사라진다. */
+export type InstanceRange = "tree" | "detail";
+
+/** 자리(구획)별로 묶어 정렬한 인스턴스. 카메라 둘레 구획만 골라 `mesh`에 담는다. */
+export interface RangedInstances {
+  readonly range: InstanceRange;
+  readonly mesh: InstancedMesh;
+  readonly matrices: Float32Array;
+  readonly colors: Float32Array | null;
+  /** 구획마다 [구획 x, 구획 z, 시작, 개수]. */
+  readonly tiles: Int32Array;
+}
+
 export interface InstancedBucketStats {
   readonly bucketCount: number;
   readonly totalInstances: number;
@@ -81,6 +94,8 @@ export interface InstancedBucketStats {
 export interface InstancedBucketBuilder {
   /** 로컬 좌표계 프레임을 푸시한다(중첩 가능). 마을 → 구역 → 건물 단위로 로컬 좌표를 그대로 작성할 수 있다. */
   withFrame(x: number, y: number, z: number, rotY: number, scale: number, fn: () => void): void;
+  /** `fn`이 추가하는 인스턴스를 거리로 끊어 그릴 수 있게 따로 묶는다. 빌더에 구획 크기를 주지 않았으면 아무 일도 하지 않는다. */
+  withRange(range: InstanceRange, fn: () => void): void;
   /** 임의의 로컬-투-월드 행렬로 인스턴스를 추가한다. */
   addMatrix(
     geoKey: UnitGeometryKey,
@@ -162,6 +177,8 @@ export interface InstancedBucketBuilder {
   ): void;
   /** 누적된 버킷을 `InstancedMesh`로 컴파일해 단일 `Group`으로 반환한다. */
   build(name?: string): Group;
+  /** `build()`가 만든 묶음 중 거리로 끊어 그릴 것들. */
+  getRanged(): readonly RangedInstances[];
   /** 현재까지 누적된 버킷/인스턴스 통계를 조회한다. */
   getStats(): InstancedBucketStats;
 }
@@ -367,6 +384,9 @@ interface BucketEntry {
   readonly renderOrder: number;
   readonly matrices: number[];
   readonly colors: (number | null)[];
+  readonly range: InstanceRange | null;
+  /** 물체 하나가 구획 경계에서 갈라지지 않도록, 조각이 아니라 물체 원점의 x·z를 기억한다. */
+  readonly anchors: number[];
   hasColor: boolean;
 }
 
@@ -380,7 +400,10 @@ const TMP_WORLD_MAT = new Matrix4();
 const TMP_FRAME_MAT = new Matrix4();
 const TMP_COLOR = new Color();
 
-export function createInstancedBucketBuilder(): InstancedBucketBuilder {
+export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: number | undefined }): InstancedBucketBuilder {
+  const rangeSpan = options?.rangeSpan;
+  const ranged: RangedInstances[] = [];
+  let activeRange: InstanceRange | null = null;
   const buckets = new Map<string, BucketEntry>();
   const frameStack: Matrix4[] = [];
   let totalInstances = 0;
@@ -393,7 +416,7 @@ export function createInstancedBucketBuilder(): InstancedBucketBuilder {
     const castShadow = options?.castShadow === true;
     const receiveShadow = options?.receiveShadow === true;
     const renderOrder = options?.renderOrder ?? 0;
-    const key = `${geoKey}|${material.uuid}|${castShadow ? 1 : 0}|${receiveShadow ? 1 : 0}|${renderOrder}`;
+    const key = `${geoKey}|${material.uuid}|${castShadow ? 1 : 0}|${receiveShadow ? 1 : 0}|${renderOrder}${activeRange ? `|${activeRange}` : ""}`;
     let entry = buckets.get(key);
     if (!entry) {
       entry = {
@@ -404,6 +427,8 @@ export function createInstancedBucketBuilder(): InstancedBucketBuilder {
         renderOrder,
         matrices: [],
         colors: [],
+        range: activeRange,
+        anchors: [],
         hasColor: false,
       };
       buckets.set(key, entry);
@@ -435,6 +460,10 @@ export function createInstancedBucketBuilder(): InstancedBucketBuilder {
     } else {
       bucket.colors.push(null);
     }
+    if (bucket.range) {
+      const origin = frameStack.length > 0 ? frameStack[0]!.elements : e;
+      bucket.anchors.push(origin[12]!, origin[14]!);
+    }
     totalInstances += 1;
   }
 
@@ -459,6 +488,15 @@ export function createInstancedBucketBuilder(): InstancedBucketBuilder {
   }
 
   const builder: InstancedBucketBuilder = {
+    withRange(range, fn) {
+      if (rangeSpan === undefined || activeRange) {
+        fn();
+        return;
+      }
+      activeRange = range;
+      fn();
+      activeRange = null;
+    },
     withFrame(x, y, z, rotY, scale, fn) {
       TMP_POS.set(x, y, z);
       TMP_EULER.set(0, rotY, 0);
@@ -596,10 +634,14 @@ export function createInstancedBucketBuilder(): InstancedBucketBuilder {
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         mesh.computeBoundingSphere();
+        if (bucket.range && rangeSpan !== undefined) ranged.push(sortIntoTiles(mesh, bucket.range, bucket.anchors, rangeSpan));
         group.add(mesh);
       }
 
       return group;
+    },
+    getRanged() {
+      return ranged;
     },
     getStats() {
       return { bucketCount: buckets.size, totalInstances };
@@ -607,6 +649,35 @@ export function createInstancedBucketBuilder(): InstancedBucketBuilder {
   };
 
   return builder;
+}
+
+function sortIntoTiles(mesh: InstancedMesh, range: InstanceRange, anchors: readonly number[], span: number): RangedInstances {
+  const count = mesh.count;
+  const byTile = new Map<string, number[]>();
+  for (let i = 0; i < count; i += 1) {
+    const key = `${Math.floor(anchors[i * 2]! / span)},${Math.floor(anchors[i * 2 + 1]! / span)}`;
+    const list = byTile.get(key);
+    if (list) list.push(i);
+    else byTile.set(key, [i]);
+  }
+  const sourceMatrices = mesh.instanceMatrix.array;
+  const sourceColors = mesh.instanceColor?.array;
+  const matrices = new Float32Array(count * 16);
+  const colors = sourceColors ? new Float32Array(count * 3) : null;
+  const tiles = new Int32Array(byTile.size * 4);
+  let cursor = 0;
+  let tile = 0;
+  for (const [key, list] of byTile) {
+    const [tx, tz] = key.split(",");
+    tiles.set([Number(tx), Number(tz), cursor, list.length], tile * 4);
+    tile += 1;
+    for (const i of list) {
+      matrices.set(sourceMatrices.subarray(i * 16, i * 16 + 16), cursor * 16);
+      if (colors && sourceColors) colors.set(sourceColors.subarray(i * 3, i * 3 + 3), cursor * 3);
+      cursor += 1;
+    }
+  }
+  return { range, mesh, matrices, colors, tiles };
 }
 
 /**

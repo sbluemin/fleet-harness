@@ -252,7 +252,8 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     expect(mountNode!.querySelector(".commodore-marketplaces")).not.toBeNull();
     act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
-    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-toolbar .fc-btn")!.click(); });
+    act(() => { mountNode!.querySelector<HTMLButtonElement>('[data-trigger-key="add"]')!.click(); });
+    act(() => { [...popupHost!.querySelectorAll("button")].find((button) => button.textContent === "Marketplace")!.click(); });
     expect(document.activeElement).toBe(mountNode!.querySelector(".commodore-marketplaces-add input"));
     act(() => { setInputValue(mountNode!.querySelector<HTMLInputElement>(".commodore-palette-input")!, "org/official"); });
     expect(mountNode!.querySelectorAll(".commodore-market-row")).toHaveLength(1);

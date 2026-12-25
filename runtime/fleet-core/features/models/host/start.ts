@@ -4,7 +4,6 @@ import { CLI_RUNTIMES_CHANGED_CHANNEL } from "@fleet-console/protocol/features/m
 import { createCliRuntimeRoutes } from "./cli-runtimes.js";
 import { cliAvailability } from "./cli-auth.js";
 import type { ProviderDto } from "@fleet-console/protocol/features/models/shared/quota";
-import type { QuotaSettingsHost } from "../../quota/host/storage.js";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { CleanupPort } from "@fleet-console/infra/http/host-ports";
@@ -62,7 +61,6 @@ interface ModelHostContext {
     readonly lifecycle: Pick<CleanupPort, "registerCleanup">;
     readonly http: Pick<HttpPort, "readJsonBody" | "writeJson">;
     readonly security: Pick<HttpSecurityPort, "isTerminalAuthorized">;
-    readonly storage: Pick<QuotaSettingsHost, "read">;
     readonly events: Pick<import("@fleet-console/infra/http/host-ports").EventPort, "registerSseChannel" | "publish">;
   };
   registerRouter(path: string, handler: RouteHandler, catalog?: ApiCatalogEntry | readonly ApiCatalogEntry[]): void;
@@ -117,14 +115,11 @@ export function startModelPool(ctx: ModelHostContext) {
    */
   const providerLoad = new Map<string, number>();
   const distribution = new ModelRoutingDistribution();
-  // 저장된 연결 동의는 유지하되 공급자 조회와 캐시는 이 인스턴스 하나가 소유한다.
-  // 옛 개인 홈에 대한 동의는 새 격리 홈으로 옮기지 않는다.
-  const isConnected = async (id: string) => (await ctx.host.storage.read()).claudeAccountIds?.includes(id) === true;
   const providerStatusListeners = new Set<() => void>();
   ctx.host.lifecycle.registerCleanup(ctx.host.events.registerSseChannel(CLI_AUTH_CHANGED_CHANNEL));
   const notify = () => ctx.host.events.publish(CLI_AUTH_CHANGED_CHANNEL, {});
   const changed = (state: CliAuthState) => {
-    // 사용량 동의는 읽기만 한다. 공식 상태나 계정이 바뀌면 지난 계정의 관측을 먼저 버린다.
+    // 공식 상태나 계정이 바뀌면 지난 계정의 관측을 먼저 버린다.
     if (state.provider === "claude") {
       void quota.syncClaudeAuth().catch(() => undefined);
     } else {
@@ -143,7 +138,6 @@ export function startModelPool(ctx: ModelHostContext) {
     spawn: ctx.spawnCliAuthProcess,
     resolveAgy: ctx.resolveAgy,
     resolveClaude: async () => (await ctx.resolveClaudeExecutable?.()) ?? bundledClaudeExecutablePath() ?? undefined,
-    usageConnected: isConnected,
     changed,
     notify,
     accountsChanged: () => { void quota.syncAccounts(true); },
@@ -173,8 +167,6 @@ export function startModelPool(ctx: ModelHostContext) {
   const recordAnthropicCost = (costUsd: number): void => anthropicLedger.recordCostUsd(costUsd);
   const quota = createQuotaService({
     ...homes.collectors,
-    isClaudeConnected: async (pin) => !!pin && isConnected(pin.id),
-    isClaudeSignedOut: () => cliAvailability(homes.claude.peek())?.status === "signed_out",
     onProviderStatusChanged: () => {
       for (const listener of providerStatusListeners) listener();
     },

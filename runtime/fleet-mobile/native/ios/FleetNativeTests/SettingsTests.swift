@@ -95,7 +95,6 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
   private var antigravityCalls = 0
   private var selectCalls: [String] = []
   private var claudeSelectCalls: [String] = []
-  private var connectCalls: [(provider: String, connected: Bool, accountId: String)] = []
   private var budgetCalls: [String?] = []
   private var agentSettingsGetCalls = 0
   private var agentSettingsPutBodies: [Data] = []
@@ -105,7 +104,6 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
   private var summaryBody: Data = Data("{\"providers\":{}}".utf8)
   private var summaryHandler: (@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)?
   private var antigravityHandler: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)?
-  private var connectHandler: (@Sendable (SettingsBoundSession, String, Bool, String) async throws -> SettingsHTTPResponse)?
   private var budgetHandler: (@Sendable (SettingsBoundSession, String?) async throws -> SettingsHTTPResponse)?
   private var selectHandler: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)?
   private var claudeSelectHandler: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)?
@@ -132,7 +130,6 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
   func setHandlers(
     summary: (@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)? = nil,
     antigravity: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? = nil,
-    connect: (@Sendable (SettingsBoundSession, String, Bool, String) async throws -> SettingsHTTPResponse)? = nil,
     budget: (@Sendable (SettingsBoundSession, String?) async throws -> SettingsHTTPResponse)? = nil,
     select: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? = nil,
     claudeSelect: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? = nil,
@@ -152,7 +149,6 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
     lock.withLock {
       if let summary { self.summaryHandler = summary }
       if let antigravity { self.antigravityHandler = antigravity }
-      if let connect { self.connectHandler = connect }
       if let budget { self.budgetHandler = budget }
       if let select { self.selectHandler = select }
       if let claudeSelect { self.claudeSelectHandler = claudeSelect }
@@ -175,7 +171,6 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
   var recordedAntigravityCalls: Int { lock.withLock { antigravityCalls } }
   var recordedSelectCalls: [String] { lock.withLock { selectCalls } }
   var recordedClaudeSelectCalls: [String] { lock.withLock { claudeSelectCalls } }
-  var recordedConnectCalls: [(provider: String, connected: Bool, accountId: String)] { lock.withLock { connectCalls } }
   var recordedBudgetCalls: [String?] { lock.withLock { budgetCalls } }
   var recordedAgentSettingsGetCalls: Int { lock.withLock { agentSettingsGetCalls } }
   var recordedAgentSettingsPutBodies: [Data] { lock.withLock { agentSettingsPutBodies } }
@@ -217,22 +212,6 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
       return SettingsHTTPResponse(status: 200, body: Data("{}".utf8))
     }
     return try await handler(session)
-  }
-
-  func connectQuota(
-    session: SettingsBoundSession,
-    provider: String,
-    connected: Bool,
-    accountId: String
-  ) async throws -> SettingsHTTPResponse {
-    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession, String, Bool, String) async throws -> SettingsHTTPResponse)? in
-      connectCalls.append((provider, connected, accountId))
-      return connectHandler
-    }
-    guard let handler else {
-      return SettingsHTTPResponse(status: 200, body: Data("{\"providers\":{\"claude\":{\"status\":\"ok\",\"windows\":[]}}}".utf8))
-    }
-    return try await handler(session, provider, connected, accountId)
   }
 
   func saveAnthropicBudget(session: SettingsBoundSession, usd: String?) async throws -> SettingsHTTPResponse {
@@ -1296,7 +1275,7 @@ final class SettingsTests: XCTestCase {
     XCTAssertNil(store.pendingPoolUndo)
   }
 
-  func testQuotaFilteringRiskReconciliationAndClaudeConsent() async throws {
+  func testQuotaFilteringRiskReconciliation() async throws {
     // 1. Antigravity hidden window filtering + quotaSummaryLine
     let agyJSON = """
     {
@@ -1352,9 +1331,6 @@ final class SettingsTests: XCTestCase {
       },
       antigravity: { _ in
         SettingsHTTPResponse(status: 200, body: freshAgy)
-      },
-      connect: { _, _, _, _ in
-        SettingsHTTPResponse(status: 409, body: Data("{\"error\":\"quota_migration_pending\"}".utf8))
       }
     )
 
@@ -1378,11 +1354,6 @@ final class SettingsTests: XCTestCase {
       store.quotaSummaryLine(strings: SettingsStrings(language: .en)),
       "Gemini 55% used"
     )
-
-    // 3. Claude quota/connect 409 quota_migration_pending maps to migrationPending
-    let connected = await store.setClaudeUsageConnected(true, accountId: "a1b2c3d4e5f6")
-    XCTAssertFalse(connected)
-    XCTAssertEqual(store.claudeConnectError, .migrationPending)
   }
 
   func testCompactCeilingSingleKeyCodecUndoAndLaunchRosterFallback() async throws {

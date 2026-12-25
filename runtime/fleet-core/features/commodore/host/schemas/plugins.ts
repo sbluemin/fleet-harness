@@ -1,9 +1,16 @@
 import { z } from "zod";
 import {
+  MAX_CUSTOM_MCP_COMMAND,
+  MAX_CUSTOM_MCP_DESCRIPTION,
+  MAX_CUSTOM_MCP_NAME,
+  MAX_CUSTOM_MCP_URL,
+  MAX_CUSTOM_MCP_VALUE_NAME,
+  MAX_CUSTOM_MCP_VALUES,
   MAX_GLOBAL_PLUGINS,
   MAX_MARKETPLACE_REF,
   MAX_MARKETPLACE_SOURCE,
   MAX_PLUGIN_KEY_LENGTH,
+  type CustomMcpInput,
   type PluginCatalogEntry,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 
@@ -54,10 +61,26 @@ export const pluginAuthActionSchema = z.object({ pluginId: pluginIdSchema, serve
 export const pluginAuthCallbackSchema = z.object({ pluginId: pluginIdSchema, server: pluginServerSchema, callbackUrl: z.string().min(1).max(4_096) }).strict();
 export const pluginKeySetSchema = z.object({ pluginId: pluginIdSchema, name: pluginKeyNameSchema, value: z.string().max(MAX_PLUGIN_KEY_LENGTH).nullable() }).strict();
 
+const customValueSchema = z.object({ name: z.string().trim().min(1).max(MAX_CUSTOM_MCP_VALUE_NAME), value: z.string().min(1).max(MAX_PLUGIN_KEY_LENGTH).optional() }).strict();
+const customValuesSchema = z.array(customValueSchema).max(MAX_CUSTOM_MCP_VALUES);
+/** 사용자 지정 MCP 서버. 주소·명령·이름의 뜻은 `custom-mcp.ts` 가 보고 이유를 가려 거절한다. */
+export const customMcpInputSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_CUSTOM_MCP_NAME),
+  description: z.string().trim().max(MAX_CUSTOM_MCP_DESCRIPTION).optional(),
+  connection: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("http"), url: z.string().trim().min(1).max(MAX_CUSTOM_MCP_URL), token: z.object({ value: z.string().min(1).max(MAX_PLUGIN_KEY_LENGTH).optional() }).strict().optional(), headers: customValuesSchema }).strict(),
+    z.object({ type: z.literal("stdio"), command: z.string().trim().min(1).max(MAX_CUSTOM_MCP_COMMAND), env: customValuesSchema }).strict(),
+  ]),
+}).strict();
+export const customMcpSaveSchema = z.object({ pluginId: pluginIdSchema.optional(), server: customMcpInputSchema, trusted: z.boolean().optional() }).strict();
+export const customMcpEnableSchema = z.object({ pluginId: pluginIdSchema, enabled: z.boolean() }).strict();
+
 type AssertSame<SchemaOut, Protocol> = [SchemaOut] extends [Protocol]
   ? [Protocol] extends [SchemaOut] ? true : never
   : never;
 const _pluginSchemasMatchProtocol: readonly [
   AssertSame<z.output<typeof pluginRunSchema>, NonNullable<PluginCatalogEntry["runs"]>[number]>,
-] = [true];
+  // 계약의 배열은 읽기 전용이라 한 방향으로만 견준다.
+  z.output<typeof customMcpInputSchema> extends CustomMcpInput ? true : never,
+] = [true, true];
 void _pluginSchemasMatchProtocol;

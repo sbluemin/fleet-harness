@@ -153,6 +153,61 @@ export interface PluginCatalogEntry {
    * `runs` 와 같은 배열이다.
    */
   readonly latestRuns?: PluginCatalogEntry["runs"];
+  /** 사람이 직접 추가한 MCP 서버에만 있다. 값(토큰·헤더·환경 변수)은 싣지 않고 이름만 싣는다. */
+  readonly custom?: CustomMcpView;
+}
+
+/* ── 사용자 지정 MCP 서버 ──────────────────────────────────────────── */
+
+/**
+ * 사람이 직접 추가한 MCP 서버가 속하는 이름 — `<slug>@fleet-custom`. 마켓플레이스가 아니라 Console 이 서버마다 만드는 플러그인의
+ * 자리라 마켓플레이스 목록에는 나오지 않고, 같은 이름의 마켓플레이스는 추가할 수 없다.
+ */
+export const CUSTOM_MCP_MARKETPLACE = "fleet-custom";
+export const MAX_CUSTOM_MCP_NAME = 60;
+export const MAX_CUSTOM_MCP_DESCRIPTION = 300;
+export const MAX_CUSTOM_MCP_URL = 2_048;
+export const MAX_CUSTOM_MCP_COMMAND = 4_096;
+/** 헤더·환경 변수 수와 이름 길이. */
+export const MAX_CUSTOM_MCP_VALUES = 32;
+export const MAX_CUSTOM_MCP_VALUE_NAME = 64;
+
+export function isCustomMcp(pluginId: string): boolean {
+  return splitPluginId(pluginId).marketplace === CUSTOM_MCP_MARKETPLACE;
+}
+
+/** 헤더나 환경 변수 하나. `value` 가 없으면 저장해 둔 값을 그대로 쓴다(편집). 응답에는 값이 실리지 않는다. */
+export interface CustomMcpValueInput {
+  readonly name: string;
+  readonly value?: string;
+}
+
+/** `token` 은 `Authorization: Bearer` 로 보낸다. 빈 객체면 저장해 둔 토큰을 그대로 쓰고, 없으면 토큰을 쓰지 않는다. */
+export type CustomMcpConnectionInput =
+  | { readonly type: "http"; readonly url: string; readonly token?: { readonly value?: string }; readonly headers: readonly CustomMcpValueInput[] }
+  | { readonly type: "stdio"; readonly command: string; readonly env: readonly CustomMcpValueInput[] };
+
+export interface CustomMcpInput {
+  readonly name: string;
+  readonly description?: string;
+  readonly connection: CustomMcpConnectionInput;
+}
+
+/** 저장한 서버의 설정. 편집 화면은 이 값으로 채운다. */
+export type CustomMcpView = { readonly enabled: boolean } & (
+  | { readonly type: "http"; readonly url: string; readonly token: boolean; readonly headers: readonly string[] }
+  | { readonly type: "stdio"; readonly command: string; readonly env: readonly string[] }
+);
+
+export interface CustomMcpSaved {
+  readonly pluginId: string;
+  readonly view: PluginCatalogView;
+}
+
+/** 실제로 붙어 본 결과. `connected` 일 때만 도구 이름이 있다. */
+export interface CustomMcpCheck {
+  readonly state: "connected" | "needs-auth" | "failed";
+  readonly tools: readonly string[];
 }
 
 /**
@@ -170,6 +225,22 @@ export interface PluginCatalogView {
   readonly marketplaces: readonly MarketplaceView[];
   /** 켜진 마켓플레이스의 플러그인만. 꺼진 마켓플레이스의 항목은 설치 목록의 이름 해석에만 쓰인다. */
   readonly plugins: readonly PluginCatalogEntry[];
+}
+
+/** 전역 설치한 플러그인 하나의 새 버전 후보. */
+export interface PluginUpdateCandidate {
+  readonly id: string;
+  /** 사람이 읽는 이름. */
+  readonly name: string;
+  readonly version: string;
+  /** 새 버전이 신뢰하지 않은 명령을 실행한다 — 한꺼번에 올리지 않고 사람이 플러그인 화면에서 확인한다. */
+  readonly review?: true;
+}
+
+export interface PluginUpdatesView {
+  /** 마켓플레이스를 배경에서 다시 받는 중이다 — 끝나면 `updates` 가 달라질 수 있어 조금 뒤 다시 읽는다. */
+  readonly checking: boolean;
+  readonly updates: readonly PluginUpdateCandidate[];
 }
 
 export type MarketplaceErrorCode =
@@ -193,6 +264,12 @@ export type MarketplaceErrorCode =
   /** 업데이트하려는 플러그인의 출처 폴더가 사라졌다 — 설치본은 그대로 둔다. */
   | "source_missing"
   | "trust_required"
+  /** 사용자 지정 MCP — 주소·명령·이름을 쓸 수 없거나, 저장해 둔 값이 없어 다시 넣어야 한다. */
+  | "custom_invalid_url"
+  | "custom_invalid_command"
+  | "custom_invalid_value"
+  | "custom_name_taken"
+  | "custom_value_required"
   | "unavailable"
   /** Console 이 Claude Code CLI 를 찾지 못했다 — 받기·설치·제거는 모두 그 CLI 로 한다. */
   | "cli_unavailable";
@@ -218,10 +295,16 @@ export type MarketplaceErrorCode =
  *   `claude plugin update <id> --json` 으로 올린다. 새 버전에 실행 명령이 있고 그 버전을 신뢰한 적이 없으면
  *   trust_required 로 거절한다(details: { version, runs }). 확인은 trusted 와 그때 본 version·runs 를 함께 보내야 하고,
  *   받은 버전이나 명령이 다르면 다시 거절한다. -y·--accept-command 는 쓰지 않는다.
+ * - `commodore/plugins/updates` {} → PluginUpdatesView — 전역 설치한 플러그인의 새 버전만. 하루 지난 마켓플레이스는 배경에서 다시 받는다.
  * - `commodore/plugins/auth/status` { refresh? } → CommodorePluginAuthView — 전역 설치 플러그인의 MCP 인증·키 상태
  * - `commodore/plugins/auth/action` PluginAuthAction → { authUrl?, view } — 전역 플러그인 OAuth 시작/취소/해제
  * - `commodore/plugins/auth/callback` { pluginId, server, callbackUrl } → { view } — 원격 콜백 전달
  * - `commodore/plugins/key` { pluginId, name, value } → { view } — 전역 플러그인 `${VAR}` 키 저장/삭제
+ * - `commodore/plugins/custom/save` { pluginId?, server: CustomMcpInput, trusted? } → CustomMcpSaved — 사용자 지정 MCP 서버를
+ *   추가(`pluginId` 없음)하거나 고친다. 명령으로 여는 서버는 그 명령을 신뢰한 적이 없으면 trust_required 로 거절한다(details: { runs }).
+ *   제거는 `commodore/plugins/global/set` 의 `installed: false` 이고, 저장한 값과 로그인도 함께 지운다.
+ * - `commodore/plugins/custom/enable` { pluginId, enabled } → PluginCatalogView — 설정은 두고 모든 세션에서 켜거나 끈다.
+ * - `commodore/plugins/custom/check` { pluginId } → CustomMcpCheck — 세션과 같은 설정으로 한 번 붙어 도구 이름을 읽는다.
  * - GET `commodore/plugins/icon?pluginId=` → 그 플러그인 아이콘 그림(로컬 png·jpeg·gif·webp·svg 또는 캐시한 GitHub owner 아바타). 카탈로그 항목에 `icon` 이 있을 때만 있다.
  * - GET `commodore/marketplaces/icon?name=` → 그 마켓플레이스 아이콘 그림(로컬 아이콘 또는 캐시한 GitHub owner 아바타). 마켓플레이스 항목에 `icon` 이 있을 때만 있다.
  */

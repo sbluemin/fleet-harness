@@ -234,6 +234,8 @@ function hasExternalConsoleSurface(rootEl: HTMLElement | null, popupDoc: Documen
 export function isHiddenBehindTheWorld(el: HTMLElement, rootEl: HTMLElement | null): boolean {
   if (!rootEl || rootEl.contains(el)) return false;
   if (el.closest(EXTERNAL_CONSOLE_SURFACE_SELECTOR)) return false;
+  // 월드 위에 뜬 제독 대화창은 월드를 막지 않지만, 거기서 쓰는 글의 초점은 거두지 않는다.
+  if (el.closest(".console-admiral-layer")) return false;
   const stage = rootEl.closest(".conversation-stage")
     ?? rootEl.closest(".console-body")?.querySelector<HTMLElement>(":scope > .conversation-stage")
     ?? null;

@@ -70,12 +70,6 @@ class SettingsProviderRequest private constructor(
     fun deleteAnthropicKey() =
       SettingsProviderRequest("DELETE", ANTHROPIC_KEY_PATH, readTimeoutMs = SLOW_READ_TIMEOUT_MS)
 
-    fun setClaudeUsage(accountId: String, connected: Boolean) = SettingsProviderRequest(
-      "POST", "/api/v1/quota/connect",
-      json(JSONObject().put("provider", "claude").put("connected", connected).put("id", accountId(accountId))),
-      SLOW_READ_TIMEOUT_MS,
-    )
-
     /** `null` removes the budget. */
     fun setAnthropicBudget(usd: String?) = SettingsProviderRequest(
       "POST", "/api/v1/quota/anthropic-budget", json(JSONObject().put("usd", usd ?: JSONObject.NULL)), SLOW_READ_TIMEOUT_MS,

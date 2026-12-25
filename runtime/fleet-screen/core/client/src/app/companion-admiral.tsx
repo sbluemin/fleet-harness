@@ -15,13 +15,12 @@ import {
   focusAdmiralAsk,
   focusAdmiralComposer,
   loadAdmiralState,
-  openAdmiralConversation,
   openAdmiralDelegationInRail,
   readAdmiralSnapshot,
   useAdmiralSnapshot,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
-import { useObjectivePanelDrawerMode } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
+import { useAdmiralDrawerMode } from "../../../../features/admiral/client/admiral-panel-layout.js";
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
 import { ConversationAvatarHeader } from "../../../../features/workspace/client/conversation/conversation-avatar-header.js";
@@ -37,7 +36,9 @@ import {
   type CompanionNoticeFocus,
 } from "./companion-notice-cards.js";
 import { CompanionServerSwitch } from "./companion-server-switch.js";
+import type { CompanionChatNotice, CompanionChatSignals } from "./companion-chat-target.js";
 import "../../../../features/admiral/client/admiral.css";
+import "./companion-chat.css";
 
 const ADMIRAL_RAIL_SCOPE: ContextRailScope = {
   kind: "surface",
@@ -48,30 +49,19 @@ const ADMIRAL_RAIL_SCOPE: ContextRailScope = {
 /** 소식을 끝내 받지 못하면 더 기다리지 않는다. 늦게 와도 쓰던 글에서 끌고 가지 않게 한다. */
 const NOTICE_WAIT_MS = 8_000;
 
-/** 바탕화면에서 고른 소식. id는 승인 요청·맡기기, `맡은 곳:질문`, 목표나 끝내지 못한 위임을 가리킨다. */
-export interface CompanionChatNotice {
-  readonly kind: "approval" | "ask" | "review";
-  readonly id: string;
-}
-
-export interface CompanionAdmiralChatProps {
+export interface CompanionAdmiralChatProps extends CompanionChatSignals {
   readonly language: AdmiralLanguage;
-  /** 사령관·목표·태스크포스를 콘솔 본 창에서 연다. 빠뜨리면 콘솔용 기본 이동으로 떨어진다. */
+  /** 사령관·목표·태스크포스를 여는 곳. 별도 창은 콘솔 본 창에서 열고, 콘솔 안에서는 가운데 화면이나 월드에서 연다. */
   readonly navigation: AdmiralNavigationOverrides;
-  readonly askNonce: number;
-  readonly planNonce: number;
-  /** 바로 말을 걸려고 열 때마다 바뀐다. 0이면 소식이나 메뉴로 열었다. */
-  readonly composerNonce: number;
-  /** 알림이나 배지로 대화를 열 때마다 바뀐다. 입안 무대가 떠 있으면 대화로 돌아온다. */
-  readonly leaveStageNonce: number;
-  /** 아직 보여 주지 않은 소식. 보여 주면 `onNoticeShown`으로 비운다. */
-  readonly notice: CompanionChatNotice | null;
+  /** 고른 소식을 보여 줬다. 받은 쪽이 `notice`를 비운다. */
   readonly onNoticeShown: () => void;
   readonly server: ServerStore;
   readonly events: CompanionChatEvents;
   /** 글을 받을 준비가 됐거나 이 서버에서 제독을 쓸 수 없다. */
   readonly onReady: (() => void) | undefined;
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
+  /** 바탕화면의 별도 창인가, 콘솔 안의 팝오버인가. 목표를 여는 곳의 안내만 달라진다. */
+  readonly host: "desktop" | "console";
 }
 
 /** 빠른 답이 하나라도 글이 잘리면 줄에 표시한다. 폭이나 질문이 바뀔 때만 다시 잰다. */
@@ -121,17 +111,18 @@ function CompanionAdmiralStageContent({
   events,
   onReady,
   onSelectServer,
+  host,
 }: CompanionAdmiralChatProps & { readonly enabled: boolean }) {
   const snap = useAdmiralSnapshot();
   const settings = useGlobalSettingsStore();
   const t = getAdmiralT(language);
-  const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
+  const { isDrawer: isDrawerViewport } = useAdmiralDrawerMode();
   const focused = useRef(0);
   const branches = snap.state?.delegations;
   const drawerOpen = enabled && isDrawerViewport && snap.railDrawerOpen;
 
   useLayoutEffect(() => {
-    if (enabled) openAdmiralConversation();
+    closeAdmiralRailDrawer();
     return closeAdmiralRailDrawer;
   }, [enabled]);
 
@@ -313,6 +304,7 @@ function CompanionAdmiralStageContent({
                     reviews={reviews.items}
                     focus={noticeFocus}
                     language={language}
+                    host={host}
                     openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
                   />
                 )}

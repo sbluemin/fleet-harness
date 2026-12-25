@@ -266,6 +266,11 @@ code.hljs {
   flex: none;
 }
 
+/* 호스트가 바로 뒤 칸에 같은 크기의 목표 표시를 그리면 기본 과녁이 자리를 내준다. */
+.md-site-icon:has(+ .md-objective-slot > *) {
+  display: none;
+}
+
 /* 아이콘과 이름의 첫 글자 — 아이콘만 윗줄 끝에 남지 않게 둘 사이에서는 줄을 나누지 않는다. */
 .md-site-lead {
   white-space: nowrap;

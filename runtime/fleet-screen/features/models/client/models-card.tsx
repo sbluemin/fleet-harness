@@ -101,7 +101,6 @@ export function ModelProviderList({ title, note, stageSearch }: { readonly stage
           key={provider.id}
           hidden={!matches.has(provider.id)}
           provider={provider}
-          // 모델 가용성의 ok는 Claude 사용량 조회 동의를 뜻하지 않는다.
           status={quota?.providers[provider.id]?.status ?? (provider.id === "codex" ? state.modelLogin.codex : null) ?? null}
           quotaProvider={providerDtoOf(quota, provider.id)}
           keyAuth={keyAuthOf(provider.id)}
@@ -221,7 +220,6 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
         <ProviderLoginProgress api={quotaApi} provider={accountProvider} login={logins[accountProvider]} t={quotaT} />
       ) : null}
       {accountProvider && accounts && quotaApi && <div id={listId} className="models-codex-accounts" hidden={!expanded}>
-        {accountProvider === "claude" && <CliAuthControls provider="claude" api={quotaApi} t={quotaT} status={status} selectedId={accounts.selectedId} layout="consent" />}
         <ProviderAccounts provider={accountProvider} key={quotaServerGeneration()} accounts={accounts} api={quotaApi} t={quotaT} signingIn={active} />
       </div>}
     </div>
