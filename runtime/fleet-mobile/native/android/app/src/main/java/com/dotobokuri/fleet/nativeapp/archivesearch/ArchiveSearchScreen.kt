@@ -1,5 +1,13 @@
 package com.dotobokuri.fleet.nativeapp.archivesearch
 
+import androidx.compose.material3.MaterialTheme
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetMotion
+import com.dotobokuri.fleet.nativeapp.ui.FleetRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetRowMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -14,20 +22,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -55,7 +59,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -63,7 +66,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -179,67 +181,39 @@ internal fun ArchiveUnifiedSearchScreen(
         bottom = 96.dp,
       ),
     ) {
-      // Recent horizontal rail — visible ONLY on empty query + ALL filter
-      if (results.showRecentRail) {
-        item(key = "recent-section") {
-          Column(modifier = Modifier.padding(bottom = 10.dp)) {
-            Text(
-              text = strings.recentHeading,
-              color = palette.primaryText,
-              fontSize = 18.sp,
-              fontWeight = FontWeight.Bold,
-              modifier = Modifier
-                .padding(horizontal = 18.dp, vertical = 4.dp)
-                .semantics { heading() },
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyRow(
-              contentPadding = PaddingValues(horizontal = 16.dp),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              items(items = results.recentItems, key = { it.key }) { recent ->
-                RecentSearchCard(
-                  item = recent,
-                  strings = strings,
-                  palette = palette,
-                  avatarSlots = avatarSlots,
-                  onClick = { onSelectDestination(recent.destination) },
-                )
-              }
-            }
-          }
-        }
-      }
-
       // 4 filter chips
       item(key = "filter-chips") {
         Row(
           modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp)
             .semantics { contentDescription = strings.kindGroupAria },
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           UnifiedSearchFilter.entries.forEach { chip ->
-            val isSelected = filter == chip
-            Surface(
-              shape = RoundedCornerShape(999.dp),
-              color = if (isSelected) palette.chipSelectedBg else palette.chipBg,
-              modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .semantics { selected = isSelected }
-                .clickable(role = Role.Tab) { filter = chip },
-            ) {
-              Text(
-                text = strings.filterLabel(chip),
-                color = if (isSelected) palette.chipSelectedText else palette.secondaryText,
-                fontSize = 13.sp,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-              )
-            }
+            SearchFilterChip(strings.filterLabel(chip), filter == chip, palette) { filter = chip }
           }
+        }
+      }
+
+      // Recent rows, only while nothing is typed and nothing is filtered
+      if (results.showRecentRail) {
+        item(key = "recent-heading") { SearchSectionHeading(strings.recentHeading, palette) }
+        items(items = results.recentItems, key = { "recent:${it.key}" }) { recent ->
+          UnifiedSearchRow(
+            matcher = matcher,
+            title = recent.title,
+            palette = palette,
+            avatar = {
+              when (recent) {
+                is RecentSearchItem.Objective ->
+                  avatarSlots.ObjectiveAvatar(recent.avatarObjectiveId ?: recent.objectiveId, recent.face, 36.dp)
+                is RecentSearchItem.Commodore -> avatarSlots.CommodoreAvatar(recent.commodoreId, recent.title, 36.dp)
+              }
+            },
+            needsYou = strings.stateAwaiting.takeIf { (recent as? RecentSearchItem.Objective)?.face == ObjectiveSearchFace.AWAITING },
+            onClick = { onSelectDestination(recent.destination) },
+          )
         }
       }
 
@@ -254,19 +228,17 @@ internal fun ArchiveUnifiedSearchScreen(
           items = results.commodores,
           key = { "cmd:${it.commodoreId}" },
         ) { commodore ->
-          val subtitle = commodore.lastMessagePreview?.takeIf { query.isBlank() && it.isNotBlank() }
-            ?: commodore.theaters.joinToString(" · ") { it.label }.ifBlank { strings.noMessage }
+          val subtitle = commodore.theaters.joinToString(" · ") { it.label }
           UnifiedSearchRow(
             matcher = matcher,
             title = commodore.displayName.ifBlank { strings.fallbackCommodore },
-            kindLabel = strings.labelCommodore,
             subtitle = subtitle,
             palette = palette,
             avatar = {
               avatarSlots.CommodoreAvatar(
                 commodoreId = commodore.commodoreId,
                 displayName = commodore.displayName,
-                size = 48.dp,
+                size = 36.dp,
               )
             },
             onClick = {
@@ -283,13 +255,10 @@ internal fun ArchiveUnifiedSearchScreen(
           items = results.taskForces,
           key = { "tf:${it.id}" },
         ) { tf ->
-          val subtitle = tf.previewText?.takeIf { query.isBlank() && it.isNotBlank() }
-            ?: tf.topic?.takeIf(String::isNotBlank)
-            ?: strings.noMessage
+          val subtitle = tf.topic.orEmpty()
           UnifiedSearchRow(
             matcher = matcher,
             title = tf.name,
-            kindLabel = strings.labelTaskForce,
             subtitle = subtitle,
             palette = palette,
             avatar = {
@@ -297,7 +266,7 @@ internal fun ArchiveUnifiedSearchScreen(
                 taskForceId = tf.id,
                 name = tf.name,
                 memberIds = tf.memberIds,
-                size = 48.dp,
+                size = 36.dp,
               )
             },
             onClick = {
@@ -319,27 +288,18 @@ internal fun ArchiveUnifiedSearchScreen(
           val ownerLabel = commodoreNameById[conv.commodoreId]
             ?: conv.ownerDisplayName
             ?: conv.theaterLabel
-          val subtitle = listOfNotNull(
-            ownerLabel?.takeIf(String::isNotBlank),
-            strings.faceLabel(conv.face),
-          ).joinToString(" · ")
-          val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-            objectiveId = conv.objectiveId,
-            explicitMode = conv.executionMode,
-          )
+          val subtitle = ownerLabel.orEmpty()
           UnifiedSearchRow(
             matcher = matcher,
             title = conv.title,
-            kindLabel = if (conv.isCluster) strings.labelCluster else strings.labelConversation,
             subtitle = subtitle,
+            needsYou = strings.stateAwaiting.takeIf { conv.face == ObjectiveSearchFace.AWAITING },
             palette = palette,
-            isSwarm = isSwarm,
-            korean = strings.isKorean,
             avatar = {
               avatarSlots.ObjectiveAvatar(
                 objectiveId = conv.avatarObjectiveId ?: conv.objectiveId,
                 face = conv.face,
-                size = 48.dp,
+                size = 36.dp,
               )
             },
             onClick = {
@@ -357,27 +317,17 @@ internal fun ArchiveUnifiedSearchScreen(
           key = { "fresh:${it.commodoreId}:${it.objectiveId}" },
         ) { cluster ->
           val ownerLabel = commodoreNameById[cluster.commodoreId] ?: cluster.ownerDisplayName
-          val subtitle = listOfNotNull(
-            ownerLabel?.takeIf(String::isNotBlank),
-            strings.stateFresh,
-          ).joinToString(" · ")
-          val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-            objectiveId = cluster.objectiveId,
-            explicitMode = cluster.executionMode,
-          )
+          val subtitle = ownerLabel.orEmpty()
           UnifiedSearchRow(
             matcher = matcher,
             title = cluster.title,
-            kindLabel = strings.labelFresh,
             subtitle = subtitle,
             palette = palette,
-            isSwarm = isSwarm,
-            korean = strings.isKorean,
             avatar = {
               avatarSlots.ObjectiveAvatar(
                 objectiveId = cluster.avatarObjectiveId ?: cluster.objectiveId,
                 face = ObjectiveSearchFace.FRESH,
-                size = 48.dp,
+                size = 36.dp,
               )
             },
             onClick = {
@@ -445,21 +395,14 @@ internal fun ArchiveUnifiedSearchScreen(
         }
         items(additional, key = { "remote:${it.owner}:${it.id}" }) { hit ->
           val face = if (hit.done) ObjectiveSearchFace.DONE else ObjectiveSearchFace.IDLE
-          val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-            objectiveId = hit.id,
-            explicitMode = hit.executionMode,
-          )
           UnifiedSearchRow(
             matcher = matcher,
             title = hit.title,
-            kindLabel = if (hit.archived) strings.kindArchived else strings.kindObjective,
-            subtitle = listOfNotNull(commodoreNameById[hit.owner], strings.stateDone.takeIf { hit.done }).joinToString(" · "),
+            subtitle = listOfNotNull(commodoreNameById[hit.owner], strings.kindArchived.takeIf { hit.archived }).joinToString(" · "),
             palette = palette,
-            isSwarm = isSwarm,
-            korean = strings.isKorean,
             avatar = {
-              if (hit.archived) avatarSlots.ArchivedAvatar(hit.id, 48.dp)
-              else avatarSlots.ObjectiveAvatar(hit.id, face, 48.dp)
+              if (hit.archived) avatarSlots.ArchivedAvatar(hit.id, 36.dp)
+              else avatarSlots.ObjectiveAvatar(hit.id, face, 36.dp)
             },
             onClick = { onOpenObjective(hit.owner, hit.id) },
           )
@@ -563,13 +506,8 @@ fun ArchiveScopedSearchScreen(
     ) {
       item(key = "archive-search-heading") {
         Text(
-          text = strings.archiveTitle,
-          color = palette.primaryText,
-          fontSize = 18.sp,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier
-            .padding(horizontal = 18.dp, vertical = 6.dp)
-            .semantics { heading() },
+          strings.archiveTitle, Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() },
+          style = MaterialTheme.typography.titleLarge, color = palette.primaryText,
         )
       }
 
@@ -652,88 +590,6 @@ fun ArchiveScopedSearchScreen(
   }
 }
 
-@Composable
-private fun RecentSearchCard(
-  item: RecentSearchItem,
-  strings: ArchiveSearchStrings,
-  palette: ArchiveSearchPalette,
-  avatarSlots: ArchiveSearchAvatarSlots,
-  onClick: () -> Unit,
-) {
-  val borderColor = if (palette.isDark) palette.hairline else palette.hairlineStrong
-  Surface(
-    modifier = Modifier
-      .width(124.dp)
-      .heightIn(min = 124.dp)
-      .clip(RoundedCornerShape(22.dp))
-      .clickable(role = Role.Button, onClick = onClick),
-    shape = RoundedCornerShape(22.dp),
-    color = palette.surface,
-    border = BorderStroke(1.dp, borderColor),
-  ) {
-    val isSwarm = if (item is RecentSearchItem.Objective) {
-      com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-        objectiveId = item.objectiveId,
-        explicitMode = item.executionMode,
-      )
-    } else false
-    Column(
-      modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
-      verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-      com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-        title = item.title,
-        isSwarm = isSwarm,
-        color = palette.primaryText,
-        style = androidx.compose.ui.text.TextStyle(
-          fontSize = 13.sp,
-          fontWeight = FontWeight.SemiBold,
-          lineHeight = 17.sp,
-        ),
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        korean = strings.isKorean,
-      )
-      Spacer(modifier = Modifier.height(10.dp))
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        when (item) {
-          is RecentSearchItem.Objective -> {
-            avatarSlots.ObjectiveAvatar(
-              objectiveId = item.avatarObjectiveId ?: item.objectiveId,
-              face = item.face,
-              size = 34.dp,
-            )
-            Text(
-              text = strings.faceLabel(item.face),
-              color = palette.mutedText,
-              fontSize = 11.sp,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-          is RecentSearchItem.Commodore -> {
-            avatarSlots.CommodoreAvatar(
-              commodoreId = item.commodoreId,
-              displayName = item.title,
-              size = 34.dp,
-            )
-            Text(
-              text = strings.labelCommodore,
-              color = palette.mutedText,
-              fontSize = 11.sp,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
 private fun LazyListScope.shortcutRows(
   actions: List<SearchShortcut>,
   matcher: PaletteQuery,
@@ -746,19 +602,17 @@ private fun LazyListScope.shortcutRows(
       SearchSectionHeading(title = if (strings.isKorean) "바로가기" else "Shortcuts", palette = palette)
     }
     items(actions, key = { "shortcut:${it.id}" }) { action ->
-      val (icon, kind) = when (action.kind) {
-        ShortcutKind.ADMIRAL -> Icons.Rounded.Star to if (strings.isKorean) "제독" else "Admiral"
-        ShortcutKind.SETTING -> Icons.Rounded.Settings to if (strings.isKorean) "설정" else "Settings"
-        ShortcutKind.COMMAND -> Icons.Rounded.Bolt to if (strings.isKorean) "명령" else "Command"
+      val icon = when (action.kind) {
+        ShortcutKind.ADMIRAL -> Icons.Rounded.Star
+        ShortcutKind.SETTING -> Icons.Rounded.Settings
+        ShortcutKind.COMMAND -> Icons.Rounded.Bolt
       }
       UnifiedSearchRow(
         matcher = matcher,
         title = action.label,
-        kindLabel = kind,
-        subtitle = "",
         palette = palette,
         avatar = {
-          Box(Modifier.size(48.dp).background(palette.avatarBg, CircleShape), contentAlignment = Alignment.Center) {
+          Box(Modifier.size(36.dp).background(palette.avatarBg, CircleShape), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = palette.avatarTint)
           }
         },
@@ -809,7 +663,7 @@ internal fun MonitoringSearchScreen(
         item { SearchSectionHeading(strings.kindCommodore, palette) }
         items(rows, key = { "cmd:${it.id}" }) { owner ->
           UnifiedSearchRow(
-            matcher, owner.name, strings.labelCommodore, owner.preview.orEmpty(), palette,
+            matcher, owner.name, palette,
             avatar = { commodoreAvatar(owner) },
             onClick = {
               if (!picked && isCurrent()) {
@@ -842,54 +696,32 @@ internal fun MonitoringSearchScreen(
 private fun UnifiedSearchRow(
   matcher: PaletteQuery,
   title: String,
-  kindLabel: String,
-  subtitle: String,
   palette: ArchiveSearchPalette,
   avatar: @Composable () -> Unit,
   onClick: () -> Unit,
-  isSwarm: Boolean = false,
-  korean: Boolean = com.dotobokuri.fleet.nativeapp.objectives.isSwarmLocaleKorean(),
+  subtitle: String = "",
+  needsYou: String? = null,
 ) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clickable(role = Role.Button, onClick = onClick)
-      .padding(horizontal = 16.dp, vertical = 10.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    avatar()
-    Column(
-      modifier = Modifier.weight(1f),
-      verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-          title = matcher.highlight(title, palette),
-          isSwarm = isSwarm,
-          color = palette.primaryText,
-          style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          korean = korean,
-          modifier = Modifier.weight(1f),
+  FleetRow(
+    title = title,
+    onClick = onClick,
+    leading = avatar,
+    titleContent = {
+      Column {
+        Text(
+          matcher.highlight(title, palette), style = MaterialTheme.typography.bodyLarge, color = palette.primaryText,
+          maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        InlineMetaSpacer()
-        SearchKindTag(label = kindLabel, palette = palette)
+        if (subtitle.isNotBlank()) {
+          Text(
+            matcher.highlight(subtitle, palette), style = MaterialTheme.typography.bodySmall, color = palette.mutedText,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
-      if (subtitle.isNotEmpty()) Text(
-        text = matcher.highlight(subtitle, palette),
-        color = palette.mutedText,
-        fontSize = 13.sp,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-  }
+    },
+    trailing = needsYou?.let { label -> { FleetRowMark(FleetMark.NEEDS_YOU, label) } },
+  )
 }
 
 @Composable
@@ -907,16 +739,16 @@ private fun BottomSearchDock(
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val fadeDuration = if (reducedMotion) ArchiveSearchMotion.REDUCED_MS else 140
+  val fadeDuration = if (reducedMotion) ArchiveSearchMotion.REDUCED_MS else FleetMotion.POPOVER_MS
   Box(
     modifier = modifier
       .fillMaxWidth()
       .background(
         Brush.verticalGradient(
-          colors = listOf(Color.Transparent, palette.canvas.copy(alpha = 0.94f), palette.canvas),
+          colors = listOf(palette.canvas.copy(alpha = 0f), palette.canvas.copy(alpha = 0.94f), palette.canvas),
         ),
       )
-      .padding(horizontal = 16.dp, vertical = 12.dp),
+      .padding(horizontal = FleetSpace.Page, vertical = 12.dp),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -926,15 +758,15 @@ private fun BottomSearchDock(
       Surface(
         modifier = Modifier
           .weight(1f)
-          .heightIn(min = 50.dp),
+          .heightIn(min = 52.dp),
         shape = RoundedCornerShape(999.dp),
-        color = palette.surface,
-        border = BorderStroke(1.dp, palette.hairlineStrong),
+        color = LocalFleetTokens.current.surfaceCapsule,
+        border = BorderStroke(1.dp, LocalFleetTokens.current.surfaceCapsuleRim),
       ) {
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 10.dp),
+            .padding(start = 16.dp, end = 4.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -952,7 +784,7 @@ private fun BottomSearchDock(
               Text(
                 text = placeholder,
                 color = palette.faintText,
-                fontSize = 15.sp,
+                fontSize = 16.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -963,7 +795,7 @@ private fun BottomSearchDock(
               singleLine = true,
               textStyle = TextStyle(
                 color = palette.primaryText,
-                fontSize = 15.sp,
+                fontSize = 16.sp,
               ),
               cursorBrush = SolidColor(palette.primaryText),
               modifier = Modifier
@@ -977,22 +809,7 @@ private fun BottomSearchDock(
             enter = fadeIn(tween(fadeDuration)),
             exit = fadeOut(tween(fadeDuration)),
           ) {
-            Box(
-              modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(palette.chipBg)
-                .clickable(role = Role.Button, onClick = onClear)
-                .semantics { contentDescription = strings.clearAria },
-              contentAlignment = Alignment.Center,
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = null,
-                tint = palette.mutedText,
-                modifier = Modifier.size(16.dp),
-              )
-            }
+            FleetIconButton(Icons.Rounded.Close, strings.clearAria, onClear)
           }
         }
       }
@@ -1000,13 +817,13 @@ private fun BottomSearchDock(
       if (showCloseButton) {
         Surface(
           modifier = Modifier
-            .size(50.dp)
+            .size(52.dp)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClose)
             .semantics { contentDescription = strings.closeAria },
           shape = CircleShape,
-          color = palette.surface,
-          border = BorderStroke(1.dp, palette.hairlineStrong),
+          color = LocalFleetTokens.current.surfaceCapsule,
+          border = BorderStroke(1.dp, LocalFleetTokens.current.surfaceCapsuleRim),
         ) {
           Box(contentAlignment = Alignment.Center) {
             Icon(
