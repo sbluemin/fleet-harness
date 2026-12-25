@@ -15,8 +15,10 @@ import {
   mountDesktopCompanionChat,
   resolveCompanionChatBridge,
 } from "./companion-chat-entry.js";
+import { installAppOriginFetch } from "./slots/app-fetch.js";
 
 function bootCompanionChat(): void {
+  installAppOriginFetch();
   const rootEl = document.getElementById("app");
   if (!rootEl) {
     throw new Error("Companion chat mount root #app is missing.");

@@ -18,11 +18,13 @@ import { createRoot } from "react-dom/client";
 
 import { resolveDesktopBridge } from "./bridge-client.js";
 import { RuntimeUiHost } from "./runtime-ui/index.js";
+import { installAppOriginFetch } from "./slots/app-fetch.js";
 import type { ScreenHandle } from "./slots/contract.js";
 import { setDesktopExternalOpener } from "./slots/external-open.js";
 import { createDesktopScreenSlots } from "./slots/index.js";
 
 function bootDesktopScreen(): void {
+  installAppOriginFetch();
   const rootEl = document.getElementById("app");
   if (!rootEl) {
     throw new Error("Desktop screen mount root #app is missing.");
