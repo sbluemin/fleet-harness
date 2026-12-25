@@ -538,7 +538,6 @@ internal fun CommanderChatScreen(
         val askBodyMaxHeight = (viewportHeight - reservedChrome).coerceIn(96.dp, 300.dp)
         CommanderChatAskCard(
           ask = activeAsk,
-          avatarLooks = avatarLooks,
           korean = korean,
           isBusy = uiState.answeringAskId == activeAsk.id,
           maxBodyHeight = askBodyMaxHeight,

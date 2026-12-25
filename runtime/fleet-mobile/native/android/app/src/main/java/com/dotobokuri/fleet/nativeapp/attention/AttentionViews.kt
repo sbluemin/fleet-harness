@@ -770,7 +770,7 @@ private fun AttentionGroupHeader(
 
 /** A card brings its own surface only where it stands alone. Inside the panel the panel is the one surface. */
 @Composable
-private fun AttentionFrame(
+internal fun AttentionFrame(
   isFramed: Boolean,
   palette: AttentionPalette,
   modifier: Modifier,

@@ -1,20 +1,21 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.heading
+import com.dotobokuri.fleet.nativeapp.attention.rememberAttentionPalette
+import com.dotobokuri.fleet.nativeapp.attention.AttentionFrame
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
 import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -24,11 +25,9 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -50,30 +49,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.dotobokuri.fleet.nativeapp.data.AvatarLook
-import com.dotobokuri.fleet.nativeapp.mongle.MongleObjectiveAvatarView
-import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.ui.home.rememberHomePalette
 import kotlinx.coroutines.launch
 
 /**
- * B-04 Inline Question & Plan Approval card for `AgentChatAsk`.
+ * B-04 Inline Question & Plan Approval card for `AgentChatAsk`. One surface, the same as a Commodore question.
  *
  * Parity guarantees:
- * - Question form: badge, `질문 i / N` counter, full `header` + `question` text, all option
+ * - Question form: `질문 i / N` counter, full `header` + `question` text, all option
  *   `label` + `description`, single/multi select, free-text input, `답 보내기`, and `답하지 않기`
  *   with mandatory confirmation AlertDialog.
- * - Plan form: badge, FULL plan markdown inside a dedicated scrollable viewport (never truncated),
- *   `truncated == true` guard disabling `계획 승인` with console `planTruncated` copy, revision
- *   field, and fixed bottom action bar (`수정 요청` + `계획 승인` + helper caption) so primary
- *   buttons remain visible even when the soft keyboard is raised.
+ * - Plan form: FULL plan markdown in a scrollable body (never truncated), `truncated == true` guard
+ *   disabling `계획 승인` with console `planTruncated` copy, and a revision field.
+ * - The body takes only the room the field and buttons leave, so those stay visible above the keyboard.
  */
 @Composable
 internal fun CommanderChatAskCard(
   ask: AgentChatAsk,
-  avatarLooks: Map<String, AvatarLook>,
   korean: Boolean,
   isBusy: Boolean,
   maxBodyHeight: Dp,
@@ -82,7 +75,6 @@ internal fun CommanderChatAskCard(
   if (ask.form == "plan") {
     PlanReviewAskCard(
       ask = ask,
-      avatarLooks = avatarLooks,
       korean = korean,
       isBusy = isBusy,
       maxBodyHeight = maxBodyHeight,
@@ -91,12 +83,47 @@ internal fun CommanderChatAskCard(
   } else {
     QuestionAskCard(
       ask = ask,
-      avatarLooks = avatarLooks,
       korean = korean,
       isBusy = isBusy,
       maxBodyHeight = maxBodyHeight,
       onAnswer = onAnswer,
     )
+  }
+}
+
+/** What is being asked. The chat already names the Commander, so only someone else is named. */
+@Composable
+private fun AskHeading(ask: AgentChatAsk, kind: String, modifier: Modifier = Modifier) {
+  Text(
+    text = if (ask.isCommander) kind else "${ask.speakerName} · $kind",
+    style = MaterialTheme.typography.bodySmall,
+    color = rememberHomePalette().secondaryText,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier.semantics { heading() },
+  )
+}
+
+@Composable
+private fun AskTextField(value: String, placeholder: String, enabled: Boolean, onValueChange: (String) -> Unit) {
+  OutlinedTextField(
+    value = value,
+    onValueChange = onValueChange,
+    enabled = enabled,
+    placeholder = { Text(placeholder, style = MaterialTheme.typography.bodySmall) },
+    minLines = 1,
+    maxLines = 3,
+    shape = FleetShape.Card,
+    modifier = Modifier.fillMaxWidth(),
+  )
+}
+
+/** The one filled button of a card. */
+@Composable
+private fun AskPrimaryButton(label: String, enabled: Boolean, isBusy: Boolean, onClick: () -> Unit) {
+  Button(onClick = onClick, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+    if (isBusy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+    else Text(label)
   }
 }
 
@@ -147,7 +174,6 @@ internal data class CommanderQuestionAskDraft(
 @Composable
 private fun QuestionAskCard(
   ask: AgentChatAsk,
-  avatarLooks: Map<String, AvatarLook>,
   korean: Boolean,
   isBusy: Boolean,
   maxBodyHeight: Dp,
@@ -212,166 +238,92 @@ private fun QuestionAskCard(
     )
   }
 
-  Surface(
-    modifier = Modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(18.dp),
-    color = palette.floatingSurface,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-    shadowElevation = 2.dp,
-  ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      // Header row: Avatar + Speaker + `질문 i / N` stepper
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        MongleObjectiveAvatarView(
-          objectiveId = ask.sessionId,
-          avatarLooks = avatarLooks,
-          fallbackInitial = ask.speakerName.firstOrNull()?.uppercaseChar()?.toString() ?: "C",
-          size = 24.dp,
-          state = MongleSpec.STATE_AWAITING,
-          role = if (ask.isCommander) MongleSpec.ROLE_COMMANDER else MongleSpec.ROLE_MEMBER,
-        )
-        Text(
-          text = ask.speakerName,
-          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-          color = palette.primaryText,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
+  AttentionFrame(isFramed = true, rememberAttentionPalette(), Modifier) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
         val kind = if (korean) "질문" else "Question"
-        Text(
-          text = if (total > 1) "$kind ${currentIndex + 1} / $total" else kind,
-          style = MaterialTheme.typography.labelMedium,
-          color = palette.statusWarn,
-          maxLines = 1,
-        )
+        AskHeading(ask, if (total > 1) "$kind ${currentIndex + 1} / $total" else kind, Modifier.weight(1f))
         if (total > 1) {
           IconButton(
             onClick = { if (currentIndex > 0) currentIndex -= 1 },
             enabled = currentIndex > 0,
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(40.dp),
           ) {
-            Icon(Icons.Rounded.ChevronLeft, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.ChevronLeft, contentDescription = null, modifier = Modifier.size(20.dp))
           }
           IconButton(
             onClick = { if (currentIndex < total - 1) currentIndex += 1 },
             enabled = currentIndex < total - 1,
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(40.dp),
           ) {
-            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(20.dp))
           }
         }
       }
-
-      HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
 
       // Scrollable body: header + question + all options (label + description) + custom input
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .weight(1f, fill = false)
           .heightIn(max = maxBodyHeight.coerceAtLeast(160.dp))
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 14.dp, vertical = 10.dp),
+          .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         if (question != null) {
           if (question.header.isNotBlank()) {
             Text(
               text = question.header,
-              style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+              style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
               color = palette.secondaryText,
             )
           }
           if (question.question.isNotBlank()) {
             Text(
               text = question.question,
-              style = MaterialTheme.typography.bodyMedium,
+              style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
               color = palette.primaryText,
             )
           }
           if (question.options.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column {
               for (opt in question.options) {
-                val isSelected = opt.label in picked
                 // Typed words override choices; do not highlight a choice as the active answer while typed text is non-blank.
-                val showSelected = isSelected && !isOverruled
-                Surface(
-                  shape = RoundedCornerShape(12.dp),
-                  color = if (showSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else palette.subtleSurface,
-                  border = BorderStroke(
-                    1.dp,
-                    if (showSelected) MaterialTheme.colorScheme.primary else palette.hairline,
-                  ),
+                val showSelected = opt.label in picked && !isOverruled
+                Row(
                   modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = !isBusy, role = Role.Button) {
+                    .clip(FleetShape.Card)
+                    .clickable(enabled = !isBusy, role = if (question.multiSelect) Role.Checkbox else Role.RadioButton) {
                       draft = draft.toggle(opt.label, currentIndex, question.multiSelect)
                       submitError = null
-                    },
-                ) {
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  ) {
-                    if (question.multiSelect) {
-                      Checkbox(
-                        checked = showSelected,
-                        onCheckedChange = null,
-                        modifier = Modifier.padding(top = 1.dp).size(20.dp),
-                      )
-                    } else {
-                      RadioButton(
-                        selected = showSelected,
-                        onClick = null,
-                        modifier = Modifier.padding(top = 1.dp).size(20.dp),
-                      )
                     }
-                    Column(
-                      modifier = Modifier.weight(1f),
-                      verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                      Text(
-                        text = opt.label,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = palette.primaryText,
-                      )
-                      if (opt.description.isNotBlank()) {
-                        Text(
-                          text = opt.description,
-                          style = MaterialTheme.typography.bodySmall,
-                          color = palette.secondaryText,
-                        )
-                      }
+                    .semantics(mergeDescendants = true) { selected = showSelected }
+                    .heightIn(min = 48.dp)
+                    .padding(vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  if (question.multiSelect) Checkbox(checked = showSelected, onCheckedChange = null, modifier = Modifier.size(22.dp))
+                  else RadioButton(selected = showSelected, onClick = null, modifier = Modifier.size(22.dp))
+                  Column(Modifier.weight(1f)) {
+                    Text(opt.label, style = MaterialTheme.typography.bodyLarge, color = palette.primaryText)
+                    if (opt.description.isNotBlank()) {
+                      Text(opt.description, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
                     }
                   }
                 }
               }
             }
           }
-          OutlinedTextField(
+          AskTextField(
             value = customText,
-            onValueChange = {
-              draft = draft.setTyped(it, currentIndex)
-              submitError = null
-            },
+            placeholder = if (korean) "직접 답을 써 주세요" else "Type an answer of your own",
             enabled = !isBusy,
-            placeholder = {
-              Text(if (korean) "직접 답을 써 주세요" else "Type an answer of your own")
-            },
-            minLines = 1,
-            maxLines = 4,
-            modifier = Modifier.fillMaxWidth(),
-          )
+          ) {
+            draft = draft.setTyped(it, currentIndex)
+            submitError = null
+          }
         }
         if (!submitError.isNullOrBlank()) {
           Text(
@@ -382,15 +334,8 @@ private fun QuestionAskCard(
         }
       }
 
-      HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
-
       // Fixed bottom action bar (always visible above keyboard)
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
+      Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (total > 1 && unansweredCount > 0) {
           val firstMissing = unansweredIndices.firstOrNull()
           val missingNumbers = unansweredIndices.joinToString(", ") { "${it + 1}" }
@@ -401,7 +346,7 @@ private fun QuestionAskCard(
               .clickable(enabled = firstMissing != null && firstMissing != currentIndex) {
                 if (firstMissing != null) currentIndex = firstMissing
               }
-              .padding(horizontal = 2.dp, vertical = 2.dp),
+              .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
@@ -427,27 +372,13 @@ private fun QuestionAskCard(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          OutlinedButton(
-            onClick = { confirmingSkip = true },
-            enabled = !isBusy,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-          ) {
+          TextButton(onClick = { confirmingSkip = true }, modifier = Modifier.offset(x = (-12).dp), enabled = !isBusy) {
             Text(if (korean) "답하지 않기" else "Skip")
           }
-          Button(
-            onClick = {
-              submitError = null
-              scope.launch {
-                submitError = onAnswer(builtAnswers, false, null)
-              }
-            },
-            enabled = !isBusy && isComplete,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-          ) {
-            if (isBusy) {
-              CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-            } else {
-              Text(if (korean) "답 보내기" else "Send answer")
+          AskPrimaryButton(if (korean) "답 보내기" else "Send answer", enabled = !isBusy && isComplete, isBusy = isBusy) {
+            submitError = null
+            scope.launch {
+              submitError = onAnswer(builtAnswers, false, null)
             }
           }
         }
@@ -459,7 +390,6 @@ private fun QuestionAskCard(
 @Composable
 private fun PlanReviewAskCard(
   ask: AgentChatAsk,
-  avatarLooks: Map<String, AvatarLook>,
   korean: Boolean,
   isBusy: Boolean,
   maxBodyHeight: Dp,
@@ -472,58 +402,17 @@ private fun PlanReviewAskCard(
 
   val truncatedMessage = CommanderChatProtocol.describeError("plan_truncated", 409, korean, CommanderChatFallbackError.ANSWER)
 
-  Surface(
-    modifier = Modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(18.dp),
-    color = palette.floatingSurface,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-    shadowElevation = 2.dp,
-  ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      // Header row: Avatar + `계획 검토` badge + Speaker
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        MongleObjectiveAvatarView(
-          objectiveId = ask.sessionId,
-          avatarLooks = avatarLooks,
-          fallbackInitial = ask.speakerName.firstOrNull()?.uppercaseChar()?.toString() ?: "C",
-          size = 24.dp,
-          state = MongleSpec.STATE_AWAITING,
-          role = if (ask.isCommander) MongleSpec.ROLE_COMMANDER else MongleSpec.ROLE_MEMBER,
-        )
-        Surface(shape = RoundedCornerShape(999.dp), color = palette.statusAuroraBg) {
-          Text(
-            text = if (korean) "계획 검토" else "Plan review",
-            color = palette.statusAurora,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-          )
-        }
-        Text(
-          text = ask.speakerName,
-          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-          color = palette.primaryText,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-      }
-
-      HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
+  AttentionFrame(isFramed = true, rememberAttentionPalette(), Modifier) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      AskHeading(ask, if (korean) "계획 검토" else "Plan review")
 
       // Dedicated scrollable viewport displaying the FULL plan markdown without truncation.
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(min = 72.dp, max = maxBodyHeight.coerceAtLeast(72.dp))
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 14.dp, vertical = 10.dp),
+          .weight(1f, fill = false)
+          .heightIn(max = maxBodyHeight.coerceAtLeast(72.dp))
+          .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         if (ask.truncated) {
@@ -542,49 +431,24 @@ private fun PlanReviewAskCard(
         }
         val fullPlan = ask.plan.orEmpty()
         if (fullPlan.isNotBlank()) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = palette.subtleSurface,
-            border = BorderStroke(0.5.dp, palette.hairline),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Box(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-              MarkdownBody(
-                text = fullPlan,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.primaryText,
-              )
-            }
-          }
+          MarkdownBody(
+            text = fullPlan,
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.primaryText,
+          )
         }
       }
 
-      HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
-
       // Fixed bottom action bar: revision field pinned above buttons so plan body stays visible above keyboard (matches iOS)
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        OutlinedTextField(
+      Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AskTextField(
           value = revisionText,
-          onValueChange = {
-            revisionText = it
-            submitError = null
-          },
+          placeholder = if (korean) "바꿀 점을 쓰면 계획을 고쳐 다시 내요" else "Ask for a change and the plan comes back revised",
           enabled = !isBusy,
-          placeholder = {
-            Text(
-              if (korean) "바꿀 점을 쓰면 계획을 고쳐 다시 내요"
-              else "Ask for a change and the plan comes back revised",
-            )
-          },
-          minLines = 1,
-          maxLines = 3,
-          modifier = Modifier.fillMaxWidth(),
-        )
+        ) {
+          revisionText = it
+          submitError = null
+        }
         if (!submitError.isNullOrBlank()) {
           Text(
             text = submitError!!,
@@ -592,51 +456,43 @@ private fun PlanReviewAskCard(
             color = MaterialTheme.colorScheme.error,
           )
         }
+        if (!ask.truncated) {
+          Text(
+            text = if (korean) "승인하면 바로 시작해요" else "Approving starts the work",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.secondaryText,
+          )
+        }
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          OutlinedButton(
+          TextButton(
             onClick = {
               val note = revisionText.trim()
-              if (note.isEmpty()) return@OutlinedButton
+              if (note.isEmpty()) return@TextButton
               submitError = null
               scope.launch {
                 val err = onAnswer(null, false, note)
                 if (err == null) revisionText = "" else submitError = err
               }
             },
+            modifier = Modifier.offset(x = (-12).dp),
             enabled = !isBusy && revisionText.trim().isNotEmpty(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
           ) {
             Text(if (korean) "수정 요청" else "Request changes")
           }
-          Spacer(Modifier.width(8.dp))
-          Button(
-            onClick = {
-              submitError = null
-              scope.launch {
-                submitError = onAnswer(null, true, null)
-              }
-            },
+          AskPrimaryButton(
+            if (korean) "계획 승인" else "Approve plan",
             enabled = !isBusy && !ask.truncated && !ask.plan.isNullOrBlank(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            isBusy = isBusy,
           ) {
-            if (isBusy) {
-              CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-            } else {
-              Text(if (korean) "계획 승인" else "Approve plan")
+            submitError = null
+            scope.launch {
+              submitError = onAnswer(null, true, null)
             }
           }
-        }
-        if (!ask.truncated) {
-          Text(
-            text = if (korean) "승인하면 바로 시작해요" else "Approving starts the work",
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.mutedText,
-            modifier = Modifier.align(Alignment.End),
-          )
         }
       }
     }
