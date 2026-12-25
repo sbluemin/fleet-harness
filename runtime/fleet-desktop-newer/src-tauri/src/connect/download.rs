@@ -561,7 +561,7 @@ impl DownloadHandler for DownloadHandlerAdapter {
             self.0.log.info("download blocked: disallowed url or role");
             return false;
         }
-        let suggested_name = destination
+        let suggested_name = without_added_number(destination)
             .file_name()
             .and_then(|n| n.to_str())
             .map(sanitize_suggested_filename)
@@ -690,6 +690,25 @@ fn default_downloads_dir() -> Option<PathBuf> {
     } else {
         Some(home)
     }
+}
+
+/// wry and WebView2 number a name that is already taken before we are asked ("pic (1).png"). Electron offers the plain name
+/// and lets the save dialog ask about replacing. The number is taken off only while the plain file is really there.
+fn without_added_number(path: &Path) -> PathBuf {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return path.to_path_buf() };
+    // wry numbers before the first dot, WebView2 before the extension.
+    for dot in [name.find('.'), name.rfind('.'), Some(name.len())].into_iter().flatten() {
+        let (stem, ext) = name.split_at(dot);
+        let Some((plain, number)) = stem.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) else { continue };
+        if plain.is_empty() || number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let candidate = path.with_file_name(format!("{plain}{ext}"));
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    path.to_path_buf()
 }
 
 fn is_our_temp_filename(path: &Path) -> bool {
@@ -921,6 +940,21 @@ mod tests {
             .as_deref(),
             Some("한글.pdf")
         );
+    }
+
+    #[test]
+    fn takes_the_added_number_off_only_when_the_plain_file_exists() {
+        let dir = std::env::temp_dir().join(format!("fdn-name-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["pic.png", "a.tar.gz", "note"] { fs::write(dir.join(name), b"x").unwrap(); }
+        let plain = |name: &str| without_added_number(&dir.join(name)).file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(plain("pic (1).png"), "pic.png");
+        assert_eq!(plain("a (2).tar.gz"), "a.tar.gz");
+        assert_eq!(plain("a.tar (2).gz"), "a.tar.gz");
+        assert_eq!(plain("note (1)"), "note");
+        assert_eq!(plain("other (1).png"), "other (1).png");
+        assert_eq!(plain("pic (copy).png"), "pic (copy).png");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
