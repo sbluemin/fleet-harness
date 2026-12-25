@@ -599,7 +599,7 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
 
     const feature = createQuotaFeature({
       isLocalCliRequest: () => true,
-      server: { origin: () => "http://127.0.0.1:1" },
+      server: { origin: () => "http://127.0.0.1:1", selfHeaders: () => ({}) },
       antigravityCache: store,
       antigravityScopeKey: "scope-test",
       readAntigravityUsage: readUsage,

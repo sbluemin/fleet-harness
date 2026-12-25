@@ -81,7 +81,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
       if (options.forceProvider) url.searchParams.set("forceProvider", options.forceProvider);
       if (options.stale) url.searchParams.set("stale", "1");
       const response = await fetch(url, {
-        headers: { Origin: origin, Accept: "application/json" },
+        headers: { ...ctx.host.server.selfHeaders(), Origin: origin, Accept: "application/json" },
         redirect: "error",
         signal: AbortSignal.timeout(25_000),
       });
@@ -99,6 +99,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
       const response = await fetch(url, {
         method: action === "status" || action === "auth" ? "GET" : "POST",
         headers: {
+          ...ctx.host.server.selfHeaders(),
           Origin: origin,
           Accept: "application/json",
           ...(request.body !== undefined ? { "Content-Type": "application/json" } : {}),
@@ -132,7 +133,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
       const url = new URL(`/api/v1/models/quota/${provider}-budget`, origin);
       const response = await fetch(url, {
         method: "POST",
-        headers: { Origin: origin, Accept: "application/json", "Content-Type": "application/json" },
+        headers: { ...ctx.host.server.selfHeaders(), Origin: origin, Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify(request),
         redirect: "error",
         signal: AbortSignal.timeout(25_000),
