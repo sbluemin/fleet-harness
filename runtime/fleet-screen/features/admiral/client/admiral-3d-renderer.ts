@@ -961,12 +961,13 @@ function considerSheet(entry: MountedAdmiral, params: DrawParams, res: number, f
     entry.wantedSheet = key;
     entry.settledSince = now;
   }
+  // 재주를 담을 자리가 없어 내린 바퀴는 남아 있어도 다시 올리지 않는다. 올렸다 내리기를 되풀이한다.
+  if (entry.rejectedSheet === key) return Number.POSITIVE_INFINITY;
   const ready = takeIdleSheet(key);
   if (ready) {
     enterSheet(entry, ready);
     return Number.POSITIVE_INFINITY;
   }
-  if (entry.rejectedSheet === key) return Number.POSITIVE_INFINITY;
   const wait = entry.settledSince + SHEET_SETTLE_MS - now;
   if (wait > 0) return wait;
   if (sheetWork) return 0;
