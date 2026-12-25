@@ -6,6 +6,7 @@ mod app_scheme;
 mod device_storage;
 mod registry;
 mod relay;
+mod socket_relay;
 mod tls;
 
 use std::sync::Arc;
@@ -28,6 +29,11 @@ use registry::{
     MAX_CONNECTION_LABEL_LENGTH,
 };
 use relay::{is_safe_opaque_token, ConnectionRelay};
+use socket_relay::{
+    validate_socket_ack_args, validate_socket_close_args, validate_socket_open_args,
+    validate_socket_send_args, validate_socket_send_presence_args, ConnectionSocketRelay,
+    SocketKind, SocketPayload,
+};
 
 const MAX_RELAY_ID_LENGTH: usize = 128;
 
@@ -43,6 +49,7 @@ struct ConnectionsImpl {
     registry: Arc<ConnectionRegistry>,
     storage: Arc<DeviceStorage>,
     relay: Arc<ConnectionRelay>,
+    socket_relay: Arc<ConnectionSocketRelay>,
 }
 
 impl ports::Connections for ConnectionsImpl {
@@ -75,6 +82,7 @@ impl ports::Connections for ConnectionsImpl {
 
     fn cancel(&self, connection_id: &str) {
         self.relay.cancel_connection(connection_id, None);
+        self.socket_relay.close_for_connection(connection_id);
     }
 
     fn external_link(&self, _link: String) {
@@ -97,9 +105,11 @@ impl ports::Connections for ConnectionsImpl {
 
     fn shutdown(&self) -> BoxFuture<()> {
         let relay = Arc::clone(&self.relay);
+        let socket_relay = Arc::clone(&self.socket_relay);
         let storage = Arc::clone(&self.storage);
         let registry = Arc::clone(&self.registry);
         Box::pin(async move {
+            socket_relay.dispose();
             relay.dispose();
             storage.flush();
             registry.flush();
@@ -123,6 +133,13 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         Arc::clone(&registry),
         Arc::clone(&deps.managed),
         Arc::clone(&ctx.hub),
+        ctx.log.clone(),
+    );
+
+    let socket_relay = ConnectionSocketRelay::new(
+        Arc::clone(&registry),
+        Arc::clone(&relay),
+        Arc::clone(&ctx.bridge),
         ctx.log.clone(),
     );
 
@@ -220,9 +237,11 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
     {
         let reg_h = Arc::clone(&registry);
         let relay_h = Arc::clone(&relay);
+        let sock_h = Arc::clone(&socket_relay);
         ctx.bridge.on("connections.setClosed", move |args, _caller| {
             let reg = Arc::clone(&reg_h);
             let relay = Arc::clone(&relay_h);
+            let sock = Arc::clone(&sock_h);
             async move {
                 let obj = args.as_object().ok_or(BridgeError::InvalidArgs)?;
                 let id = obj
@@ -235,21 +254,24 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                 }
                 if reg.mark_closed(id) {
                     relay.cancel_connection(id, None);
+                    sock.close_for_connection(id);
                 }
                 Ok(json!({ "ok": true }))
             }
         });
     }
 
-    // Bridge action: `connections.forget` (Slice 3 adds remote shell clear + socket teardown)
+    // Bridge action: `connections.forget` (Slice 3 adds remote shell clear)
     {
         let reg_h = Arc::clone(&registry);
         let relay_h = Arc::clone(&relay);
+        let sock_h = Arc::clone(&socket_relay);
         let storage_h = Arc::clone(&storage);
         let bridge_h = Arc::clone(&ctx.bridge);
         ctx.bridge.on("connections.forget", move |args, _caller| {
             let reg = Arc::clone(&reg_h);
             let relay = Arc::clone(&relay_h);
+            let sock = Arc::clone(&sock_h);
             let storage = Arc::clone(&storage_h);
             let bridge = Arc::clone(&bridge_h);
             async move {
@@ -261,6 +283,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                     .ok_or(BridgeError::InvalidArgs)?;
                 if reg.forget(id).is_some() {
                     relay.cancel_connection(id, None);
+                    sock.close_for_connection(id);
                     let prefix = format!("c:{id}:");
                     storage.remove_prefix(&prefix);
                     bridge.emit(
@@ -270,6 +293,66 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                     );
                 }
                 Ok(json!({ "ok": true }))
+            }
+        });
+    }
+
+    // Bridge actions: `connections.socket*`
+    {
+        let sock_h = Arc::clone(&socket_relay);
+        ctx.bridge.on("connections.socketOpen", move |args, caller| {
+            let sock = Arc::clone(&sock_h);
+            async move {
+                let (id, kind, fields) = validate_socket_open_args(&args)?;
+                Ok(sock.socket_open(&id, kind, fields, &caller).await)
+            }
+        });
+    }
+    {
+        let sock_h = Arc::clone(&socket_relay);
+        ctx.bridge.on("connections.socketSend", move |args, caller| {
+            let sock = Arc::clone(&sock_h);
+            async move {
+                let (socket_id, payload) = validate_socket_send_args(&args)?;
+                Ok(sock.socket_send(&socket_id, payload, &caller.label, None))
+            }
+        });
+    }
+    {
+        let sock_h = Arc::clone(&socket_relay);
+        ctx.bridge.on("connections.socketSendPresence", move |args, caller| {
+            let sock = Arc::clone(&sock_h);
+            async move {
+                let (socket_id, encoded) = validate_socket_send_presence_args(&args)?;
+                if caller.role != Role::CompanionChat {
+                    return Ok(json!({ "ok": false }));
+                }
+                Ok(sock.socket_send(
+                    &socket_id,
+                    SocketPayload::Text(encoded),
+                    &caller.label,
+                    Some(SocketKind::Events),
+                ))
+            }
+        });
+    }
+    {
+        let sock_h = Arc::clone(&socket_relay);
+        ctx.bridge.on("connections.socketAck", move |args, caller| {
+            let sock = Arc::clone(&sock_h);
+            async move {
+                let (socket_id, bytes) = validate_socket_ack_args(&args)?;
+                Ok(sock.socket_ack(&socket_id, bytes, &caller.label))
+            }
+        });
+    }
+    {
+        let sock_h = Arc::clone(&socket_relay);
+        ctx.bridge.on("connections.socketClose", move |args, caller| {
+            let sock = Arc::clone(&sock_h);
+            async move {
+                let (socket_id, code, reason) = validate_socket_close_args(&args)?;
+                Ok(sock.socket_close(&socket_id, code, reason, &caller.label))
             }
         });
     }
@@ -284,6 +367,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         registry: Arc::clone(&registry),
         storage: Arc::clone(&storage),
         relay: Arc::clone(&relay),
+        socket_relay: Arc::clone(&socket_relay),
     });
 
     // Follow Hub facts (HomeOrigin, ManagedSynced, LocaleChanged, Wake, ConnectionTornDown, DocumentGone, Quitting).
@@ -292,6 +376,7 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
         let conn = Arc::clone(&connections);
         let reg = Arc::clone(&registry);
         let relay_f = Arc::clone(&relay);
+        let sock_f = Arc::clone(&socket_relay);
         let storage_f = Arc::clone(&storage);
         let bridge_f = Arc::clone(&ctx.bridge);
         tauri::async_runtime::spawn(async move {
@@ -326,11 +411,14 @@ pub fn build(ctx: &Ctx, deps: Deps) -> Result<Arc<dyn ports::Connections>> {
                     }
                     Ok(Fact::ConnectionTornDown(id)) => {
                         relay_f.cancel_connection(&id, None);
+                        sock_f.close_for_connection(&id);
                     }
                     Ok(Fact::DocumentGone(label)) => {
                         relay_f.cancel_for_label(&label);
+                        sock_f.close_for_label(&label);
                     }
                     Ok(Fact::Quitting) => {
+                        sock_f.dispose();
                         relay_f.dispose();
                         storage_f.flush();
                         reg.flush();
