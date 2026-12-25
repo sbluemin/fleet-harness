@@ -86,6 +86,8 @@ function choose(props: ChooseInput): { readonly primary: IntentKey | null; reado
     if (working) return edited ? { primary: "steer", alts: ["stop"] } : { primary: "stop", alts: [] };
     if (memberAwaiting) return { primary: "decideMember", alts: [] };
     if (objective.awaitingReview) return edited ? { primary: "steer", alts: [] } : { primary: "complete", alts: [] };
+    // 쉬는 항해는 사령관이 이어 간다. 사람은 메시지로 말하고, 멈춘 항해만 여기서 다시 시작한다.
+    if (started && !edited && objective.executionMode === "voyage" && !objective.stoppedAt) return { primary: "message", alts: [] };
     if (started) return edited ? { primary: "steerIdle", alts: [] } : { primary: "resume", alts: [] };
     return { primary: "start", alts: [] };
   }

@@ -3063,7 +3063,7 @@ describe("Objectives contract", () => {
     expect(actions).toHaveLength(36);
     expect(new Set(actions).size).toBe(36);
     // 항해의 기준은 만들기·승격·연장·변경이 함께 쓰므로 objective_run 한 곳에만 싣는다. 나머지는 그대로 작아야 한다.
-    for (const { name, description, inputSchema } of boardTools) expect(JSON.stringify({ name, description, inputSchema }).length).toBeLessThan(name === "objective_run" ? 3340 : 2500);
+    for (const { name, description, inputSchema } of boardTools) expect(JSON.stringify({ name, description, inputSchema }).length).toBeLessThan(name === "objective_run" ? 3370 : 2500);
     const board = async (args: Record<string, unknown>) => {
       const result = await commodore.execute(args, { cwd: workspace }) as { isError: boolean; structuredContent: Record<string, unknown> };
       expect(result.isError).toBe(false);

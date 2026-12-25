@@ -24,6 +24,9 @@ const DIRECT_ACTION_STATES: Readonly<Record<string, CommodoreReportObjectiveStat
   hand_off: "hand_off",
   criteria_approve: "criteria_approve",
   criteria_reject: "criteria_reject",
+  // 기록의 동작 낱말은 옛 버전도 읽는 것만 쓴다. 자세한 말은 도구 행이 전한다.
+  return: "steer",
+  criteria_edit: "edit",
   complete: "complete",
   reopen: "reopen",
   hand_to_person: "hand_to_person",

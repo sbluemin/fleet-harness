@@ -105,7 +105,7 @@ const toolRequestSourceSchema = z.discriminatedUnion("kind", [
 const voyageCriteria = z.array(z.object({
   criterionId: ids.optional().describe("criteria_edit only: replaces this one and clears its seal."),
   text: voyageCriterionSchema.shape.text.describe("One short, verifiable outcome."),
-  evidence: criterionEvidenceSchema.extend({ what: criterionEvidenceSchema.shape.what.describe("What the evidence must show.") }),
+  evidence: criterionEvidenceSchema.extend({ type: criterionEvidenceSchema.shape.type.describe("artifact = claude.ai Artifact."), what: criterionEvidenceSchema.shape.what.describe("What the evidence must show.") }),
 }).strict()).min(1).max(MAX_VOYAGE_CRITERIA).describe("Makes add a Voyage. Required for promote and Voyage extend. Aim for 3–5 total.");
 const newCriteria = (input: z.output<typeof voyageCriteria>) => input.map(({ criterionId, ...criterion }) => {
   if (criterionId !== undefined) throw new ObjectiveStoreError("invalid_criteria", undefined, { hint: `Use ${BOARD_RUN_TOOL} criteria_edit to change a criterion.` });
