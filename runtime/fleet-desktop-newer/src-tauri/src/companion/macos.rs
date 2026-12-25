@@ -125,14 +125,15 @@ unsafe fn convert_window_to_panel<'a>(ns: &'a NSWindow, target_cls: &AnyClass) -
 /// Restores the saved pre-conversion class (including any KVO subclass) and safely destroys the window on the main thread.
 pub fn destroy_panel_window(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync_mtm(move |_mtm| {
+    let _ = on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             let obj_ptr = (ns as *const NSWindow).cast::<AnyObject>() as *mut AnyObject;
             ns.orderOut(None);
             // Strip NonactivatingPanel before restoring TaoWindow/KVO class so NSWindow teardown sees valid flags.
             let clean_mask = ns.styleMask().difference(NSWindowStyleMask::NonactivatingPanel);
             ns.setStyleMask(clean_mask);
-            if let Some(orig_cls_addr) = ORIGINAL_CLASSES.lock().remove(&(obj_ptr as usize)) {
+            let orig_cls_addr = ORIGINAL_CLASSES.lock().remove(&(obj_ptr as usize));
+            if let Some(orig_cls_addr) = orig_cls_addr {
                 unsafe {
                     let current_cls = objc2::ffi::object_getClass(obj_ptr.cast());
                     let current_name = if !current_cls.is_null() {
@@ -163,20 +164,21 @@ pub struct DisplayInfo {
 
 pub fn init(_app: &tauri::AppHandle) {}
 
-pub fn on_main_sync<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+pub fn on_main_sync<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     on_main_sync_mtm(move |_| work())
 }
 
-fn on_main_sync_mtm<T: Send + 'static>(work: impl FnOnce(MainThreadMarker) -> T + Send + 'static) -> T {
+fn on_main_sync_mtm<T: Send + 'static>(work: impl FnOnce(MainThreadMarker) -> T + Send + 'static) -> Result<T, String> {
     if let Some(mtm) = MainThreadMarker::new() {
-        return work(mtm);
+        return Ok(work(mtm));
     }
     let (tx, rx) = std::sync::mpsc::channel();
     dispatch2::DispatchQueue::main().exec_async(move || {
-        let mtm = MainThreadMarker::new().expect("main thread");
+        let Some(mtm) = MainThreadMarker::new() else { return };
         let _ = tx.send(work(mtm));
     });
-    rx.recv().expect("main thread dispatch")
+    rx.recv()
+        .map_err(|_| "main thread dispatch canceled".to_owned())
 }
 
 fn primary_screen_height(mtm: MainThreadMarker) -> f64 {
@@ -219,6 +221,7 @@ pub fn all_displays() -> Vec<DisplayInfo> {
         }
         out
     })
+    .unwrap_or_default()
 }
 
 pub fn display_matching(displays: &[DisplayInfo], bounds: CompanionBounds) -> Option<DisplayInfo> {
@@ -258,6 +261,8 @@ pub fn cursor_screen_point() -> Option<(f64, f64)> {
             None
         }
     })
+    .ok()
+    .flatten()
 }
 
 pub fn frontmost_external_app_pid() -> Option<i32> {
@@ -268,6 +273,8 @@ pub fn frontmost_external_app_pid() -> Option<i32> {
         let pid = app.processIdentifier();
         if pid > 0 && pid != self_pid { Some(pid) } else { None }
     })
+    .ok()
+    .flatten()
 }
 
 pub fn restore_frontmost_app(pid: i32) {
@@ -326,11 +333,12 @@ pub fn configure_overlay_window(window: &tauri::WebviewWindow, bounds: Companion
         panel.setFrame_display(dip_bounds_to_cocoa_rect(bounds, primary_h), true);
         Ok(())
     })
+    .and_then(|res| res)
 }
 
 pub fn set_window_bounds(window: &tauri::WebviewWindow, bounds: CompanionBounds) {
     let win = window.clone();
-    on_main_sync_mtm(move |mtm| {
+    let _ = on_main_sync_mtm(move |mtm| {
         let Some(ns) = ns_window_ref(&win) else { return };
         let primary_h = primary_screen_height(mtm);
         ns.setFrame_display(dip_bounds_to_cocoa_rect(bounds, primary_h), true);
@@ -350,11 +358,13 @@ pub fn get_window_bounds(window: &tauri::WebviewWindow) -> Option<CompanionBound
             height: frame.size.height.round() as i32,
         })
     })
+    .ok()
+    .flatten()
 }
 
 pub fn set_overlay_passthrough(window: &tauri::WebviewWindow, passthrough: bool) {
     let win = window.clone();
-    on_main_sync_mtm(move |_mtm| {
+    let _ = on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             ns.setIgnoresMouseEvents(passthrough);
         }
@@ -363,7 +373,7 @@ pub fn set_overlay_passthrough(window: &tauri::WebviewWindow, passthrough: bool)
 
 pub fn show_window_inactive(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync_mtm(move |_mtm| {
+    let _ = on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             ns.orderFrontRegardless();
         }
@@ -372,7 +382,7 @@ pub fn show_window_inactive(window: &tauri::WebviewWindow) {
 
 pub fn hide_window(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync_mtm(move |_mtm| {
+    let _ = on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             ns.orderOut(None);
         }
@@ -422,6 +432,7 @@ pub fn configure_chat_window(
         }
         Ok(())
     })
+    .and_then(|res| res)
 }
 
 fn apply_chat_background_inner(ns: &NSWindow, is_light: bool) {
@@ -457,7 +468,7 @@ fn apply_chat_layer_inner(ns: &NSWindow, planning: bool, dialog_guard_depth: usi
 
 pub fn set_chat_layer(window: &tauri::WebviewWindow, planning: bool, dialog_guard_depth: usize) {
     let win = window.clone();
-    on_main_sync_mtm(move |_mtm| {
+    let _ = on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             apply_chat_layer_inner(ns, planning, dialog_guard_depth);
         }
@@ -466,7 +477,7 @@ pub fn set_chat_layer(window: &tauri::WebviewWindow, planning: bool, dialog_guar
 
 pub fn set_chat_opacity(window: &tauri::WebviewWindow, opacity: f64) {
     let win = window.clone();
-    on_main_sync_mtm(move |_mtm| {
+    let _ = on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             ns.setAlphaValue(opacity);
         }
@@ -476,7 +487,7 @@ pub fn set_chat_opacity(window: &tauri::WebviewWindow, opacity: f64) {
 pub fn set_chat_background(window: &tauri::WebviewWindow, theme: &str) {
     let win = window.clone();
     let is_light = theme == "light";
-    on_main_sync_mtm(move |_mtm| {
+    let _ = on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             apply_chat_background_inner(ns, is_light);
         }
@@ -485,7 +496,7 @@ pub fn set_chat_background(window: &tauri::WebviewWindow, theme: &str) {
 
 pub fn show_and_focus_chat(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync_mtm(move |_mtm| {
+    let _ = on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             ns.makeKeyAndOrderFront(None);
         }

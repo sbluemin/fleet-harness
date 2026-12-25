@@ -486,6 +486,7 @@ impl CompanionController {
     }
 
     fn check_mac_fullscreen(self: &Arc<Self>) {
+        let has_overlay = self.overlay_window().is_some();
         let (should_check, work_area, gen) = {
             let mut s = self.inner.lock();
             s.fullscreen_gen += 1;
@@ -497,7 +498,7 @@ impl CompanionController {
                 && !s.quitting
                 && !s.disposed
                 && s.preferences.hide_on_full_screen
-                && self.overlay_window().is_some();
+                && has_overlay;
             (ok, s.work_area, gen)
         };
         if !should_check {
@@ -677,7 +678,8 @@ impl CompanionController {
             platform::configure_overlay_window(&win, bounds)?;
             platform::show_window_inactive(&win);
             Ok::<tauri::WebviewWindow, String>(win)
-        })?;
+        })
+        .and_then(|res| res)?;
 
         let this = self.clone();
         win.on_window_event(move |event| {
@@ -832,7 +834,9 @@ impl CompanionController {
             let win = builder.build().map_err(|e| e.to_string())?;
             platform::configure_chat_window(&win, bounds, &theme_for_build, planning, !start_inactive)?;
             Ok::<tauri::WebviewWindow, String>(win)
-        }) {
+        })
+        .and_then(|res| res)
+        {
             Ok(w) => w,
             Err(err) => {
                 self.ctx.log.error(format!("companion chat window build failed: {err}"));
@@ -1058,9 +1062,11 @@ impl CompanionController {
                 s.shortcut_status = CompanionShortcutStatus::Registered;
             }
             Err(_) => {
-                let mut s = self.inner.lock();
-                s.registered_shortcut = None;
-                s.shortcut_status = CompanionShortcutStatus::Conflict;
+                {
+                    let mut s = self.inner.lock();
+                    s.registered_shortcut = None;
+                    s.shortcut_status = CompanionShortcutStatus::Conflict;
+                }
                 self.ctx.log.info(format!("companion globalShortcut conflict accelerator={accel}"));
             }
         }
@@ -1069,10 +1075,11 @@ impl CompanionController {
     // ── Public actions ──────────────────────────────────────────────────────
 
     pub fn set_enabled(self: &Arc<Self>, next_enabled: bool) -> Value {
+        let has_overlay = self.overlay_window().is_some();
         let (changed, was_session, main_visible) = {
             let mut s = self.inner.lock();
             if s.enabled == next_enabled {
-                return Self::snapshot_from(&s, self.overlay_window().is_some());
+                return Self::snapshot_from(&s, has_overlay);
             }
             s.enabled = next_enabled;
             self.save_prefs(&s);
@@ -1153,14 +1160,15 @@ impl CompanionController {
     }
 
     pub fn set_snoozed(self: &Arc<Self>, next_snoozed: bool) -> Value {
+        let has_overlay = self.overlay_window().is_some();
         let action = {
             let mut s = self.inner.lock();
             if !s.enabled || s.quitting || s.disposed {
                 s.snoozed = false;
-                return Self::snapshot_from(&s, self.overlay_window().is_some());
+                return Self::snapshot_from(&s, has_overlay);
             }
             if s.snoozed == next_snoozed {
-                return Self::snapshot_from(&s, self.overlay_window().is_some());
+                return Self::snapshot_from(&s, has_overlay);
             }
             s.snoozed = next_snoozed;
             if next_snoozed {
@@ -1220,6 +1228,12 @@ impl CompanionController {
         } else {
             None
         };
+        let existing_chat = self.chat_window();
+        let current_chat_bounds = if input.anchor.is_none() {
+            existing_chat.as_ref().and_then(platform::get_window_bounds)
+        } else {
+            None
+        };
         let keep_bounds = {
             let mut s = self.inner.lock();
             if !s.session_active || s.quitting || s.disposed {
@@ -1227,13 +1241,14 @@ impl CompanionController {
             }
             let target_conn = resolve_allowed_connection(&s, input.connection_id.as_deref());
             if input.connection_id.is_some() && target_conn.is_none() {
+                drop(s);
                 self.ctx.log.info("companion openChat rejected disallowed connectionId");
                 return;
             }
             if let Some(c) = s.summon_fallback_cancel.take() {
                 c.cancel();
             }
-            let had_open = s.chat_open && self.chat_window().is_some();
+            let had_open = s.chat_open && existing_chat.is_some();
             if s.chat_planning
                 && had_open
                 && matches!(input.open_mode.as_deref(), None | Some("plan"))
@@ -1261,7 +1276,7 @@ impl CompanionController {
             let kb = if had_open && input.anchor.is_none() {
                 s.conversation_bounds
                     .map(|b| fit_companion_bounds(s.work_area, b))
-                    .or_else(|| self.chat_window().and_then(|cw| platform::get_window_bounds(&cw)))
+                    .or(current_chat_bounds)
             } else {
                 None
             };
@@ -1366,6 +1381,7 @@ impl CompanionController {
                 s.chat_connection_id.clone().or_else(|| s.home_connection_id.clone())
             };
             if input.connection_id.is_some() && target_conn.is_none() {
+                drop(s);
                 self.ctx.log.info("companion openMainWindow rejected disallowed connectionId");
                 return;
             }
@@ -1446,12 +1462,13 @@ impl CompanionController {
         } else {
             None
         };
+        let has_chat = self.chat_window().is_some();
         let step = {
             let mut s = self.inner.lock();
             if !s.enabled || s.quitting || s.disposed {
                 return;
             }
-            if open_mode.is_none() && s.chat_open && self.chat_window().is_some() {
+            if open_mode.is_none() && s.chat_open && has_chat {
                 if s.chat_behind { 1 } else { 2 }
             } else if open_mode == Some("plan") && s.chat_planning && s.chat_open {
                 1
@@ -1507,7 +1524,8 @@ impl CompanionController {
 
         // Fallback if overlay doesn't respond within 600ms.
         let cancel = CancellationToken::new();
-        if let Some(old) = self.inner.lock().summon_fallback_cancel.replace(cancel.clone()) {
+        let old = self.inner.lock().summon_fallback_cancel.replace(cancel.clone());
+        if let Some(old) = old {
             old.cancel();
         }
         let this = self.clone();
@@ -1537,6 +1555,7 @@ impl CompanionController {
     }
 
     pub fn set_preferences(self: &Arc<Self>, patch: CompanionBehaviorPreferencesPatch) -> Value {
+        let has_overlay = self.overlay_window().is_some();
         let (changed, hide_fs_changed, eff_payload) = {
             let mut s = self.inner.lock();
             let prev_bs = is_battery_still(&s);
@@ -1561,7 +1580,7 @@ impl CompanionController {
             let hide_fs_changed = next.hide_on_full_screen != s.preferences.hide_on_full_screen;
             let override_changed = next_override != s.battery_still_override;
             if !prefs_changed && !override_changed {
-                return Self::snapshot_from(&s, self.overlay_window().is_some());
+                return Self::snapshot_from(&s, has_overlay);
             }
             s.preferences = next;
             s.battery_still_override = next_override;
@@ -1802,9 +1821,10 @@ impl CompanionController {
     }
 
     pub fn invalidate_appearance(&self, kind: String) {
+        let has_overlay = self.overlay_window().is_some();
         let ok = {
             let s = self.inner.lock();
-            !s.disposed && !s.quitting && s.enabled && s.overlay_visible && self.overlay_window().is_some()
+            !s.disposed && !s.quitting && s.enabled && s.overlay_visible && has_overlay
         };
         if ok {
             self.ctx.bridge.emit("companion.appearanceInvalidated", json!({ "kind": kind }), To::Audience);
