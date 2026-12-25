@@ -339,6 +339,9 @@ describe("fleet-chrome MCP host", () => {
       page = { active: true, overlayReason: "restricted_page" };
       await run("navigate", { url });
       expect(sent()).toEqual(["tabs_context", "tabs_select"]);
+      // The page can also move on between the listing and the selection.
+      page = { url: "https://app.example/login" };
+      expect(await run("navigate", { url })).toMatchObject({ tabId: "new", url, reused: false });
       page = {};
 
       // Another participant can claim the tab between the listing and the selection.

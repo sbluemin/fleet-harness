@@ -86,7 +86,9 @@ export async function runWithTabReuse(run: Run, action: string, input: Input): P
   // Selecting first claims the tab, so a race with another participant is settled before the batch runs.
   const selected = tab ? await run("tabs_select", select) : null;
   if (selected?.error && !NO_LONGER_REUSABLE.has(selected.error)) return selected;
-  const claimed = selected && !selected.error ? record(selected.value) ?? {} : null;
+  const page = selected?.error ? null : record(selected?.value);
+  // The tab may have moved to another page after it was listed, for example to a sign-in page.
+  const claimed = page && webUrl(page.url)?.href === url.href ? page : null;
   const reload = claimed !== null && needsReload(claimed);
   if (reload) {
     const reloaded = await run("navigate", { tabId: select.tabId, url: "reload" });
@@ -94,8 +96,8 @@ export async function runWithTabReuse(run: Run, action: string, input: Input): P
   }
   const reuse = { reused: true, note: reload ? RELOADED_NOTE : REUSED_NOTE };
   if (claimed && !batch) {
-    const { overlayActive: _active, overlayReason: _reason, ...page } = claimed;
-    return { value: { ...(reload ? page : claimed), ...reuse } };
+    const { overlayActive: _active, overlayReason: _reason, ...rest } = claimed;
+    return { value: { ...(reload ? rest : claimed), ...reuse } };
   }
   // Not navigate: a parallel call may have selected a tab by now, and navigate would replace its page.
   const resolved = claimed ? { name: "tabs_select", input: select } : { name: "tabs_create", input: step.input };
