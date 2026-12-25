@@ -200,12 +200,6 @@ enum SettingsQuotaSeverity: Equatable, Sendable {
   case critical
 }
 
-enum SettingsClaudeConnectError: Equatable, Sendable {
-  case migrationPending
-  case accountConflict
-  case failed
-}
-
 enum SettingsQuotaRules {
   static let paceElevatedThreshold: Double = 1.1
   static let warningThresholdPercent: Double = 70.0
@@ -803,7 +797,8 @@ enum SettingsRoutingPoolRules {
     providerOrder.firstIndex(of: providerId) ?? providerOrder.count
   }
 
-  /// Matches `isProviderCatalogVisible` in `fleet-protocol/features/models/runtime/src/model-family.ts`.
+  /// Matches `isProviderCatalogVisible` in `fleet-protocol/features/models/runtime/src/model-family.ts`, plus the
+  /// Claude case: an older Console reports a signed-in Claude as `not_connected` when its usage switch was left off.
   static func isProviderVisible(status: String?, provider: String) -> Bool {
     if provider == "claude" && status == "not_connected" { return true }
     return status != "signed_out" && status != "not_connected"
@@ -1653,12 +1648,6 @@ protocol SettingsConsoleExtrasTransportPort: Sendable {
   func checkConsoleUpdates(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
   func fetchQuotaSummary(session: SettingsBoundSession, force: Bool) async throws -> SettingsHTTPResponse
   func refreshAntigravityQuota(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
-  func connectQuota(
-    session: SettingsBoundSession,
-    provider: String,
-    connected: Bool,
-    accountId: String
-  ) async throws -> SettingsHTTPResponse
   func saveAnthropicBudget(session: SettingsBoundSession, usd: String?) async throws -> SettingsHTTPResponse
   func selectCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse
   func selectClaudeAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse
@@ -1721,21 +1710,6 @@ final class ConsoleSessionExtrasTransport: SettingsConsoleExtrasTransportPort, @
   func refreshAntigravityQuota(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
     try await perform(session: session) { handle in
       try await handle.post(.quotaAntigravityRefresh, body: Data("{}".utf8))
-    }
-  }
-
-  func connectQuota(
-    session: SettingsBoundSession,
-    provider: String,
-    connected: Bool,
-    accountId: String
-  ) async throws -> SettingsHTTPResponse {
-    let body = try JSONSerialization.data(
-      withJSONObject: ["provider": provider, "connected": connected, "id": accountId],
-      options: []
-    )
-    return try await perform(session: session) { handle in
-      try await handle.post(.quotaConnect, body: body)
     }
   }
 
@@ -1925,8 +1899,6 @@ final class ConsoleExtrasStore: ObservableObject {
   @Published private(set) var codexSelectError: SettingsCodexAccountSelectError?
   @Published private(set) var claudeSelectingAccountId: String?
   @Published private(set) var claudeSelectError: SettingsCodexAccountSelectError?
-  @Published private(set) var claudeConnectBusy: Bool = false
-  @Published private(set) var claudeConnectError: SettingsClaudeConnectError?
   @Published private(set) var codexLoggingOutAccountId: String?
 
   @Published private(set) var modelGroups: [SettingsModelGroup] = []
@@ -2130,8 +2102,6 @@ final class ConsoleExtrasStore: ObservableObject {
     codexSelectError = nil
     claudeSelectingAccountId = nil
     claudeSelectError = nil
-    claudeConnectBusy = false
-    claudeConnectError = nil
     codexLoggingOutAccountId = nil
     quotaSummarySeq &+= 1
     quotaInvalidatedAt = quotaSummarySeq
@@ -2640,59 +2610,6 @@ final class ConsoleExtrasStore: ObservableObject {
     }
     tasks["claudeSelect"] = task
     await task.value
-  }
-
-  @discardableResult
-  func setClaudeUsageConnected(_ connected: Bool, accountId: String) async -> Bool {
-    guard !claudeConnectBusy,
-          !accountId.isEmpty,
-          let session = boundSession,
-          session.canAccessDisplaySettings else { return false }
-    let epoch = sessionEpoch
-    let identity = session.identity
-    let startedAtSeq = quotaSummarySeq
-    claudeConnectBusy = true
-    claudeConnectError = nil
-    do {
-      let response = try await transport.connectQuota(
-        session: session,
-        provider: "claude",
-        connected: connected,
-        accountId: accountId
-      )
-      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
-      if (200..<300).contains(response.status) {
-        if let decoded = try? SettingsConsoleExtrasCodec.decodeQuotaSummary(status: response.status, body: response.body),
-           let reconciled = reconcileSummary(decoded, startedAtSeq: startedAtSeq) {
-          quotaSummary = reconciled
-          quotaCheckedAt = Date().timeIntervalSince1970 * 1000.0
-        } else {
-          await revalidateQuotaSummary(session: session, identity: identity, epoch: epoch)
-        }
-        claudeConnectError = nil
-        claudeConnectBusy = false
-        return true
-      }
-      let code = (try? JSONSerialization.jsonObject(with: response.body) as? [String: Any])?["error"] as? String
-      if response.status == 409 && code == "quota_migration_pending" {
-        claudeConnectError = .migrationPending
-      } else if response.status == 409 && code == "account_conflict" {
-        claudeConnectError = .accountConflict
-      } else {
-        claudeConnectError = .failed
-      }
-      claudeConnectBusy = false
-      await revalidateQuotaSummary(session: session, identity: identity, epoch: epoch)
-      return false
-    } catch is CancellationError {
-      if isCurrent(identity, epoch: epoch) { claudeConnectBusy = false }
-      return false
-    } catch {
-      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
-      claudeConnectError = .failed
-      claudeConnectBusy = false
-      return false
-    }
   }
 
   @discardableResult

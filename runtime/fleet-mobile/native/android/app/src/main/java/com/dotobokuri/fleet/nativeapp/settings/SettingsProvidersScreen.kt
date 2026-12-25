@@ -305,21 +305,8 @@ private fun AccountProviderCard(
     }
     if (accounts != null && rows.isNotEmpty() && accounts.selected == null) Note(detail.accountsNone)
 
-    val allowed = state.claudeUsageAllowed
-    if (provider == SettingsAccountProvider.CLAUDE && allowed != null) {
-      HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-      ClaudeUsageSwitch(
-        allowed = allowed,
-        enabled = state.canWriteSession && !busy,
-        strings = strings,
-        onChange = controller::setClaudeUsageAllowed,
-      )
-    }
-
     state.accountSelectError(provider)?.let { Note(strings.codexSelectErrorMessage(it), error = true) }
-    if (provider == SettingsAccountProvider.CLAUDE) {
-      state.claudeUsageError?.let { Note(detail.claudeUsageError(it, strings.usageAccountsChanged), error = true) }
-    } else {
+    if (provider == SettingsAccountProvider.CODEX) {
       connections.logoutError?.let { Note(strings.codexSelectErrorMessage(it), error = true) }
     }
 

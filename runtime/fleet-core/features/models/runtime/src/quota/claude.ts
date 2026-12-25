@@ -225,9 +225,11 @@ export function parseClaudeResetCredits(payload: unknown, now: number): ResetCre
 
 export async function fetchClaudeUsage(deps: { credentials: CredentialResolverDeps; fetch?: typeof fetch; now?: () => number }): Promise<ProviderResult> {
   const credentials = await resolveClaudeCredentials(deps.credentials);
-  if (!credentials) return { status: "signed_out" };
+  // The caller has already asked the CLI whether this home is signed in. A token that cannot be read, or one an idle CLI
+  // renews on its next turn, only means usage is unknown now, never that the person must sign in again.
+  if (!credentials) return { status: "error" };
   if (credentials.expiresAt !== undefined && credentials.expiresAt <= (deps.now ?? Date.now)()) {
-    return { status: "expired", method: credentials.method };
+    return { status: "error", method: credentials.method };
   }
   // The reset block rides the same request as the windows (`cedar_ember=1` only
   // adds it), so resets cost no extra call against an endpoint that rate-limits.

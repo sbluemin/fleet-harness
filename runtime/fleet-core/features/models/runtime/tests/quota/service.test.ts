@@ -16,45 +16,10 @@ function ok(fetchedAt: number, usedPercent = 10): ProviderSuccess {
 }
 
 describe("quota service", () => {
-  it("does not read Claude credentials before explicit connection", async () => {
-    const fetchClaude = vi.fn(async () => ok(1));
-    const service = createQuotaService({
-      platform: "darwin",
-      isClaudeConnected: async () => false,
-      fetchClaude,
-      fetchCodex: async () => ({ status: "signed_out" }),
-    });
-    expect((await service.getSummary()).providers.claude).toEqual({ status: "not_connected", method: "keychain" });
-    expect(fetchClaude).not.toHaveBeenCalled();
-  });
-
-  it("never lets an account change opt into usage or restore a signed-out account from a late read", async () => {
-    let consent = false;
-    let signedOut = false;
-    let answer!: (result: ProviderResult) => void;
-    const fetchClaude = vi.fn(() => new Promise<ProviderResult>((resolve) => { answer = resolve; }));
-    const fetchCodex = vi.fn(async () => ok(1));
-    const service = createQuotaService({ isClaudeConnected: async () => consent, isClaudeSignedOut: () => signedOut, fetchClaude, fetchCodex });
-    await service.syncClaudeAuth();
-    expect(service.peekSummary()?.providers.claude.status).toBe("not_connected");
-    expect(fetchClaude).not.toHaveBeenCalled();
-    consent = true;
-    const first = service.syncClaudeAuth();
-    await Promise.resolve();
-    signedOut = true;
-    await service.syncClaudeAuth();
-    answer(ok(1));
-    await first;
-    expect(service.peekSummary()?.providers.claude).toEqual({ status: "signed_out" });
-    expect(fetchClaude).toHaveBeenCalledOnce();
-    expect(fetchCodex).not.toHaveBeenCalled();
-  });
-
   it("does not let a forced refresh join a read that a record invalidated", async () => {
     const gates: Array<(value: ProviderResult) => void> = [];
     const fetchCodex = vi.fn(() => new Promise<ProviderResult>((resolve) => { gates.push(resolve); }));
     const service = createQuotaService({
-      isClaudeConnected: async () => false,
       fetchClaude: async () => ({ status: "signed_out" }),
       fetchCodex,
     });
@@ -90,7 +55,6 @@ describe("quota service", () => {
     });
     const service = createQuotaService({
       now: () => 1_000,
-      isClaudeConnected: async () => true,
       fetchClaude: async () => ok(1_000, 17),
       listCodexAccounts: async () => roster,
       fetchCodex,
@@ -135,7 +99,6 @@ describe("quota service", () => {
     const fetchClaude = vi.fn(() => new Promise<ProviderSuccess>((resolve) => { resolveClaude = resolve; }));
     const service = createQuotaService({
       now: () => now,
-      isClaudeConnected: async () => true,
       fetchClaude,
       fetchCodex: async () => ({ status: "signed_out" }),
     });
@@ -182,7 +145,6 @@ describe("quota service", () => {
     const fetchCodex = vi.fn(async () => ok(1, 20 + ++codexCount));
     const service = createQuotaService({
       now: () => 1_000,
-      isClaudeConnected: async () => true,
       fetchClaude,
       fetchCodex,
     });
@@ -210,7 +172,6 @@ describe("quota service", () => {
       .mockRejectedValue(new Error("Bearer super-secret upstream unavailable"));
     const service = createQuotaService({
       now: () => now,
-      isClaudeConnected: async () => true,
       fetchClaude,
       fetchCodex: async () => ({ status: "signed_out" }),
     });
@@ -262,7 +223,6 @@ describe("quota service", () => {
     }));
     const open = (codexFetcher: () => Promise<ProviderResult> = fetchCodex) => createQuotaService({
       now: () => now,
-      isClaudeConnected: async () => false,
       fetchClaude: async () => ({ status: "signed_out" }),
       fetchCodex: codexFetcher,
       lastGoodStore: createQuotaLastGoodStore({ filePath }),
@@ -583,7 +543,6 @@ describe("Codex credit balance in the quota service", () => {
     ];
     const open = () => createQuotaService({
       now: () => now,
-      isClaudeConnected: async () => false,
       fetchClaude: async () => ({ status: "signed_out" }),
       listCodexAccounts: async () => ({ revision: 1, selectedId: "primary", rows }),
       fetchCodex: async (pin): Promise<ProviderResult> => {

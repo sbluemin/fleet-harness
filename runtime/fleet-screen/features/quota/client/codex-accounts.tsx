@@ -193,7 +193,8 @@ export function ProviderAccounts({ provider, accounts, api, t, signingIn, meters
         </button>;
         const status = row.refreshing ? t("quota.accounts.loading") : signIn ? null
           : row.quota.status === "no_subscription" ? t("quota.noSubscription")
-          : row.quota.status === "error" ? t("quota.error", { provider: provider === "codex" ? "Codex" : "Claude" })
+          // 계정이 있는데 not_connected인 Claude는 자동 조회를 하지 않는 이전 Console이다.
+          : row.quota.status === "error" || row.quota.status === "not_connected" ? t("quota.error", { provider: provider === "codex" ? "Codex" : "Claude" })
           : atLimit ? t("quota.accounts.limit") : null;
         const choice = selected ? t("quota.accounts.using") : t("quota.accounts.select");
         const selectable = !disabled && !selected && !signIn;

@@ -136,7 +136,6 @@ import { CONSOLE_FAILURE_LOG_FILE, createConsoleFailureLog } from "./failure-log
 import { readFleetConsoleRelease, type FleetConsoleRelease } from "./release.js";
 import { retireConsoleData } from "./retired-data.js";
 import { ensureConsoleServerId } from "./server-id.js";
-import { createQuotaSettingsStore } from "../../../features/quota/host/storage.js";
 import { createAntigravityQuotaCacheStore } from "../../../features/quota/host/antigravity-cache.js";
 import { readAntigravityUsage, resolveAgyForAuth } from "../../../features/quota/host/antigravity-usage.js";
 
@@ -669,8 +668,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   let stopForArchive: ((objectiveRecord: ObjectiveRecord) => Promise<void>) | null = null;
   let purgeCoreObjective: ((objectiveId: string) => void) | null = null;
   const consoleSettingsStore = createConsoleSettingsStore({ paths: durablePaths });
-  let quotaMigrationReady = false;
-  const quotaSettings = createQuotaSettingsStore(durablePaths.dir, () => quotaMigrationReady);
   const antigravityQuotaCache = createAntigravityQuotaCacheStore({ dataDir: durablePaths.dir });
   const avatarStore = createAvatarStore(durablePaths.dir);
   const conversationWorkbenchStore = createConversationWorkbenchStore(durablePaths.dir);
@@ -1596,10 +1593,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // 플러그인은 공급자 로그인 상태를 반영한 로스터로 모델 좌표를 해석한다.
     models: createModelRosterHost({
       readProviderStatuses: () => readCatalogProviderStatuses?.(),
-      readClaudeLogin: async () => {
-        const state = await runtimeHomes?.claude.auth();
-        return !state || state.status === "unknown" ? null : state.status === "signed_in";
-      },
       ensureClaudeNativeModels: async () => { await ensureClaudeNativeModels?.(); },
     }),
     experiments: {
@@ -1611,7 +1604,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         };
       },
     },
-    storage: quotaSettings,
     http: {
       writeJson,
       readJsonBody,
@@ -3774,7 +3766,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 워크스페이스 승계·옛 렌더 트리 회수·설정 기본값 확정도 durable writer의 일이다.
       adoptLegacyWorkspaces(fleetDataDir, durablePaths.dir);
       reclaimLegacyTrees(fleetDataDir, durablePaths.dir);
-      quotaMigrationReady = retireConsoleData(durablePaths.dir);
+      retireConsoleData(durablePaths.dir);
       serverId = ensureConsoleServerId(durablePaths.dir);
       consoleSettingsStore.load();
       await rehydrateDurableState();
@@ -3784,9 +3776,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const isLocalCliRequest = (req: http.IncomingMessage) => isLoopbackListener(req) && isWriteAdmitted(req)
         && (req.method === "GET" ? isSameOriginConsoleRead(req) : isExactConsoleOrigin(req));
       const quotaFeature = createQuotaFeature({
-        getClaudeAccounts: () => execution.homes.claude,
         isLocalCliRequest,
-        server: consoleFeaturePorts.server, storage: consoleFeaturePorts.storage,
+        server: consoleFeaturePorts.server,
         antigravityCache: antigravityQuotaCache,
         readAntigravityUsage: async (signal) => readAntigravityUsage({ processes: quotaProcesses, signal, runtimeHome: await execution.homes.antigravityHome() }),
         http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
@@ -3811,7 +3802,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
         routes: routeRegistry, upgrades: upgradeRegistry, catalog: executionApiCatalog,
       }), consoleActions, {
-        storage: consoleFeaturePorts.storage, readAntigravityQuota: quotaFeature.readAntigravityQuota,
+        readAntigravityQuota: quotaFeature.readAntigravityQuota,
         // 인증 자식은 실패 시 stderr를 기록하는 에이전트 진단 경로에 태우지 않는다.
         spawnCliAuthProcess: processesFor("feature:models").spawnOwned,
         isLocalCliRequest, resolveAgy: () => resolveAgyForAuth(quotaProcesses), syncAntigravityAuth: quotaFeature.syncAntigravityAuth,

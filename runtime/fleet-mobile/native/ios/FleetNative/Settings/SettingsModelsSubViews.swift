@@ -474,7 +474,7 @@ struct SettingsProviderConnectionsSheet: View {
     }
   }
 
-  // MARK: - Claude Code (OAuth + Usage Consent; Logout is local-only)
+  // MARK: - Claude Code (OAuth; Logout is local-only)
 
   private var claudeProviderSection: some View {
     let accounts = extrasStore.quotaSummary?.claudeAccounts
@@ -519,38 +519,6 @@ struct SettingsProviderConnectionsSheet: View {
             oauthAccountRow(provider: .claude, row: row, rows: accounts.rows, selectedId: accounts.selectedId, isOAuthBusy: !isIdle)
           }
 
-          if let selectedId = accounts.selectedId {
-            let selectedRow = accounts.rows.first(where: { $0.id == selectedId })
-            let currentStatus = selectedRow?.quota.status ?? providerDto?.status
-            let usageAllowed = currentStatus == "ok" || currentStatus == "stale" || currentStatus == "expired"
-            extrasDivider
-            HStack(spacing: 12) {
-              Text(strings.usageClaudeConsentLabel)
-                .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.text)
-                .fixedSize(horizontal: false, vertical: true)
-              Spacer(minLength: 0)
-              if extrasStore.claudeConnectBusy {
-                ProgressView().controlSize(.small)
-              } else {
-                Toggle(
-                  strings.usageClaudeConsentLabel,
-                  isOn: Binding(
-                    get: { usageAllowed },
-                    set: { next in
-                      Task { await extrasStore.setClaudeUsageConnected(next, accountId: selectedId) }
-                    }
-                  )
-                )
-                .labelsHidden()
-                .tint(FleetPalette.settingsAccent)
-                .disabled(!extrasStore.canWrite || extrasStore.isQuotaBusy || extrasStore.claudeConnectBusy || !isIdle)
-              }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-          }
-
           extrasDivider
           Text(strings.modelsProvidersClaudeLogoutLocalOnly)
             .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
@@ -570,20 +538,6 @@ struct SettingsProviderConnectionsSheet: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(16)
         }
-      }
-
-      if let connectError = extrasStore.claudeConnectError {
-        let msg: String = {
-          switch connectError {
-          case .migrationPending: return strings.usageClaudeMigrationPending
-          case .accountConflict: return strings.usageCodexAccountsChanged
-          case .failed: return strings.usageClaudeConsentFailed
-          }
-        }()
-        Text(msg)
-          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.coral)
-          .padding(.horizontal, 4)
       }
     }
   }

@@ -148,8 +148,6 @@ describe("claude auth page fixture with the real Console client", () => {
     expect(await submitLoginCode(client(), "claude", mod.FIXTURE_CODE)).toBe("accepted");
     await expect.poll(() => loginState().phase, { timeout: 8000 }).toBe("signed_in");
     expect(await readCommodoreCliStatus("c-1")).toBe("ready");
-    // CLI에 로그인하는 것만으로는 사용량 수집에 동의하지 않는다.
-    expect(fixture.hits.some((hit) => hit.path === "/api/v1/quota/connect")).toBe(false);
     expect(sentinel).not.toHaveBeenCalled();
     // 코드·본문·쿼리는 어디에도 남지 않는다.
     expect(JSON.stringify(fixture.hits)).not.toContain(mod.FIXTURE_CODE);
@@ -170,7 +168,6 @@ describe("claude auth page fixture with the real Console client", () => {
 
   it("returns state skeletons shaped like the product DTOs, with no usage numbers", async () => {
     const fixture = make("success");
-    expect((await call(fixture, "POST", "/api/v1/quota/connect", { provider: "claude", connected: true })).status).toBe(400);
     const expected: QuotaSummaryDto = {
       providers: {
         anthropic: { status: "not_connected" }, claude: { status: "not_connected" }, codex: { status: "not_connected" }, antigravity: { status: "not_connected" },
@@ -188,18 +185,15 @@ describe("claude auth page fixture with the real Console client", () => {
     await paste(start.loginId);
     const summary = async () => (await call(fixture, "GET", "/api/v1/quota/summary")).json as QuotaSummaryDto;
     const first = (await summary()).claudeAccounts!.selectedId;
-    const connect = { provider: "claude", connected: true, id: first };
-    expect((await call(fixture, "POST", "/api/v1/quota/connect", connect)).status).toBe(200);
     const add = await call(fixture, "POST", "/api/v1/quota/claude/start", { mode: "add" });
     await paste((add.json as LoginStart).loginId);
     const accounts = (await summary()).claudeAccounts!;
     expect(accounts.selectedId).toBe(first);
     const second = accounts.rows.find((row) => row.id !== first)!;
-    expect(second.quota.status).toBe("not_connected");
+    expect(second.quota.status).toBe("ok");
     await call(fixture, "POST", "/api/v1/quota/claude/select", { id: second.id });
-    expect((await call(fixture, "GET", "/api/v1/quota/claude/auth")).json).toMatchObject({ accountId: second.id, usageConnected: false });
-    expect((await call(fixture, "POST", "/api/v1/quota/connect", connect)).status).toBe(409);
-    expect((await summary()).providers.claude.status).toBe("not_connected");
+    expect((await call(fixture, "GET", "/api/v1/quota/claude/auth")).json).toMatchObject({ accountId: second.id, status: "signed_in" });
+    expect((await summary()).providers.claude.status).toBe("ok");
   });
 
   it("never passes a protected request to nativeFetch: other routes, direct model paths, odd variants and Request inputs are refused locally", async () => {
@@ -214,11 +208,9 @@ describe("claude auth page fixture with the real Console client", () => {
       ["GET", "/api/v1/models/quota?forceProvider=claude"],
       ["POST", "/api/v1/quota/codex/start", {}],
       ["POST", "/api/v1/quota/claude/logout", {}],
-      ["POST", "/api/v1/quota/connect", { provider: "codex", connected: true }],
-      ["POST", "/api/v1/quota/connect", { provider: "claude", connected: true, extra: 1 }],
+      ["POST", "/api/v1/quota/connect", { provider: "claude", connected: true, id: "fake0001" }],
       ["POST", "/api/v1/quota/summary", {}],
       ["GET", "/api/v1/quota/summary?forceProvider=claude"],
-      ["GET", "/api/v1/quota/connect"],
       ["PUT", "/api/v1/quota/claude/start", {}],
       ["POST", "/api/v1/quota/claude/start", { extra: 1 }],
       ["POST", "/api/v1/quota/claude/paste", { loginId: "x" }],

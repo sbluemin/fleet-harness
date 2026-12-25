@@ -342,21 +342,13 @@ function invalidatePendingReads(): void {
 
 export function refreshAfterCliChange(
   capability: ClientApiCapability,
-  cleared?: { provider: CliAuthProvider; status: "signed_out" | "not_connected"; accountId: string | null },
+  signedOut?: CliAuthProvider,
 ): void {
   invalidatePendingReads();
-  // 새 요약을 받지 못하더라도 로그아웃·조회 철회가 확인된 계정의 사용량을 계속 보이면 안 된다.
+  // 새 요약을 받지 못하더라도 로그아웃이 확인된 계정의 사용량을 계속 보이면 안 된다.
   const data = snapshot.data;
-  if (data && cleared) {
-    const accounts = data.claudeAccounts;
-    const quota = { status: cleared.status };
-    const providers = cleared.provider === "claude" && accounts?.selectedId !== cleared.accountId
-      ? data.providers : { ...data.providers, [cleared.provider]: quota };
-    const next = cleared.provider === "claude" && accounts && cleared.accountId
-      ? { ...data, providers, claudeAccounts: { ...accounts, rows: accounts.rows.map((row) =>
-          row.id === cleared.accountId ? { ...row, quota, refreshing: false } : row) } }
-      : { ...data, providers };
-    emit({ ...snapshot, data: next });
+  if (data && signedOut) {
+    emit({ ...snapshot, data: { ...data, providers: { ...data.providers, [signedOut]: { status: "signed_out" } } } });
   }
   void refreshAccountSummary(capability, false);
 }

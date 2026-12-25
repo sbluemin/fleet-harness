@@ -24,7 +24,6 @@ interface CliAuthDeps {
   readonly env: NodeJS.ProcessEnv;
   readonly acceptLogin?: (state: CliAuthState, signal: AbortSignal, identity?: string) => Promise<void>;
   readonly reauth?: boolean;
-  readonly usageConnected?: () => Promise<boolean>;
   readonly changed: (state: CliAuthState) => void;
   readonly notify: () => void;
   readonly commandTimeoutMs?: number;
@@ -36,10 +35,11 @@ export class CliAuthError extends Error {
   constructor(readonly code: Failure) { super(code); }
 }
 
-// Quota errors and usage consent alone say nothing about a CLI's signed-in account.
+// A usage read says nothing about a CLI's signed-in account, and a failed one must never hide or refuse its models.
 export function cliAvailability(state: CliAuthState | undefined, quota?: ProviderDto): ProviderDto | undefined {
   if (state?.status === "signed_out" || state?.status === "other_auth") return { status: "signed_out" };
-  if (state?.status === "signed_in" && (!quota || quota.status === "signed_out" || quota.status === "not_connected")) return { status: "ok" };
+  if (state?.status === "signed_in" && (!quota || quota.status === "signed_out" || quota.status === "not_connected"
+    || (state.provider === "claude" && quota.status === "expired"))) return { status: "ok" };
   return quota;
 }
 
@@ -203,9 +203,8 @@ export function createCliAuth(deps: CliAuthDeps) {
     return signal.aborted || lifetime.signal.aborted ? next : observe(next);
   }
 
-  async function view(state: CliAuthState): Promise<CliAuthState> {
-    const usageConnected = await deps.usageConnected?.().catch(() => undefined);
-    return { ...state, ...(busy ? { busy } : {}), ...(usageConnected !== undefined ? { usageConnected } : {}) };
+  function view(state: CliAuthState): CliAuthState {
+    return busy ? { ...state, busy } : state;
   }
 
   async function auth(): Promise<CliAuthState> {

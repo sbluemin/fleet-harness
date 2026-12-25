@@ -6,7 +6,7 @@ import { createRuntimeHomes } from "./runtime-homes.js";
 import { ChildProcess } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { createCliAuth, cliAvailability } from "./cli-auth.js";
-import { buildModelRoster } from "./model-roster.js";
+import { buildModelRoster, createModelRosterHost } from "./model-roster.js";
 import type { CliAuthProvider } from "@fleet-console/protocol/features/models/shared/oauth";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it, vi } from "vitest";
@@ -85,7 +85,6 @@ function fakeCli(provider: CliAuthProvider) {
   const stopped = vi.fn();
   const api = createCliAuth({
     provider, env: { CLAUDE_CONFIG_DIR: path.resolve("fixture-account") }, changed, notify, commandTimeoutMs: 100, loginTimeoutMs: 4000,
-    ...(provider === "claude" ? { usageConnected: async () => false } : {}),
     resolve: async () => ({ command: "fake", prefixArgs: [] }),
     spawn({ args }) {
       const cmd = args.join(" ");
@@ -123,12 +122,11 @@ function fakeCli(provider: CliAuthProvider) {
 }
 
 describe("official CLI authentication", () => {
-  it("confirms browser login and actual CLI logout, keeping usage consent independent and the roster current", async () => {
+  it("confirms browser login and actual CLI logout, keeping the roster current", async () => {
     for (const provider of ["claude", "antigravity"] as const) {
       const { api, commands, state, changed, notify } = fakeCli(provider);
       try {
-        const consent = provider === "claude" ? { usageConnected: false } : {};
-        const loggedOut = { provider, status: "signed_out", ...consent };
+        const loggedOut = { provider, status: "signed_out" };
         expect(await Promise.all([api.auth(), api.auth()])).toEqual([loggedOut, loggedOut]);
         expect(commands).toHaveLength(2);
         const visible = () => buildModelRoster("launch", { [provider]: cliAvailability(api.peek(), { status: "not_connected" })?.status }).some((group) => group.id === `provider:${provider}`);
@@ -138,7 +136,7 @@ describe("official CLI authentication", () => {
         await expect.poll(() => api.status(start.loginId)?.state).toBe("signed_in");
         expect(visible()).toBe(true);
         const signedIn = await api.auth();
-        expect(signedIn).toEqual({ provider, status: "signed_in", email: state.account, authRevision: expect.any(String), ...consent });
+        expect(signedIn).toEqual({ provider, status: "signed_in", email: state.account, authRevision: expect.any(String) });
         expect(changed).toHaveBeenCalledTimes(2);
         expect(notify).toHaveBeenCalledOnce();
         state.logoutWorks = false;
@@ -154,7 +152,7 @@ describe("official CLI authentication", () => {
         expect(visible()).toBe(false);
         state.loggedIn = true;
         state.account = "not an account private@test.example";
-        expect(await api.auth()).toEqual({ provider, status: "signed_in", authRevision: expect.any(String), ...consent });
+        expect(await api.auth()).toEqual({ provider, status: "signed_in", authRevision: expect.any(String) });
         expect(visible()).toBe(true);
       } finally { api.dispose(); }
     }
@@ -187,7 +185,7 @@ describe("official CLI authentication", () => {
       const subscription = await claude.api.auth();
       claude.state.authMethod = "api_key";
       await expect(claude.api.logout(subscription.authRevision)).rejects.toMatchObject({ code: "other_auth" });
-      expect(await claude.api.auth()).toEqual({ provider: "claude", status: "other_auth", usageConnected: false });
+      expect(await claude.api.auth()).toEqual({ provider: "claude", status: "other_auth" });
       expect(claude.commands).not.toContain("auth logout");
       agy.state.loggedIn = true;
       const supported = await agy.api.auth();
@@ -261,7 +259,6 @@ describe("Console account homes", () => {
     const starts = new Map<string, number>();
     const reads = new Map<string, number>();
     let codexRefreshes = 0;
-    let consent = false;
     let inconclusive = false;
     const active = new Set<string>();
     const leaks: string[] = [];
@@ -272,7 +269,7 @@ describe("Console account homes", () => {
       resolveClaude: async () => "mock-claude",
       resolveAgy: async () => ({ command: "mock-agy", prefixArgs: [] }),
       resolveCodex: async () => ({ command: "mock-codex", prefixArgs: [] }),
-      usageConnected: async () => consent, notify: vi.fn(), changed: vi.fn(), accountsChanged: vi.fn(),
+      notify: vi.fn(), changed: vi.fn(), accountsChanged: vi.fn(),
       spawn({ command, args, env }) {
         const home = env.CODEX_HOME ?? env.CLAUDE_CONFIG_DIR ?? args[args.indexOf("--gemini-dir") + 1]!;
         if (!home.startsWith(path.join(dataDir, "agent-runtime") + path.sep) || env.ANTHROPIC_API_KEY || env.OPENAI_API_KEY || env.CLAUDE_SECURESTORAGE_CONFIG_DIR) leaks.push("bad environment");
@@ -335,7 +332,7 @@ describe("Console account homes", () => {
       const second = await homes.codex.start({ mode: "add" });
       complete();
       await expect.poll(() => homes.codex.status(second.loginId)?.state).toBe("signed_in");
-      const quota = createQuotaService({ ...homes.collectors, isClaudeConnected: async () => false });
+      const quota = createQuotaService(homes.collectors);
       const summary = await quota.getSummary();
       expect(summary.providers.codex.windows?.[0]?.usedPercent).toBe(20);
       expect(summary.codexAccounts?.rows[1]?.quota.windows?.[0]?.usedPercent).toBe(70);
@@ -402,8 +399,6 @@ describe("Console account homes", () => {
       expect(replaced.rows[0]?.needsLogin).toBe(true);
       await expect(homes.codex.select(one.accountId!)).rejects.toThrow("account_not_found");
 
-      // Usage consent covers the original identity, not whoever happens to be in its home now.
-      consent = true;
       const handle = (await homes.collectors.listClaudeAccounts()).rows[0]!;
       // A check without an answer is neither a sign-in nor a sign-out, and never retires the account.
       inconclusive = true;
@@ -411,9 +406,16 @@ describe("Console account homes", () => {
       expect(await homes.collectors.fetchClaude(handle)).toEqual({ status: "error" });
       inconclusive = false;
       expect(await homes.resolve("claude")).toEqual(subscription);
+      // Usage is read without any opt-in, but a token this fixture never writes cannot be read. The signed-in account and its models stay usable.
+      expect(await homes.collectors.fetchClaude(handle)).toEqual({ status: "error" });
+      for (const quotaStatus of ["error", "expired", "signed_out"] as const) {
+        const statuses = { claude: cliAvailability(homes.claude.peek(), { status: quotaStatus })?.status };
+        expect(await createModelRosterHost({ readProviderStatuses: () => statuses }).personModel("agent", "opus")).toHaveProperty("row");
+      }
+      // Usage belongs to the original identity, not whoever happens to be in its home now.
       signedIn.set(subscription.home, "other");
       expect(await homes.collectors.fetchClaude(handle)).toEqual({ status: "signed_out" });
-      expect(await homes.claude.auth()).toMatchObject({ status: "signed_out", usageConnected: false });
+      expect(await homes.claude.auth()).toMatchObject({ status: "signed_out" });
       await expect(homes.resolve("claude")).rejects.toMatchObject({ code: "authentication-required" });
     } finally {
       homes.dispose();
