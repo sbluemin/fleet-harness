@@ -7,7 +7,13 @@ use crate::{agents, companion, connect, media, shell, update};
 
 pub fn run() {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let env = Arc::new(DesktopEnv::resolve().expect("desktop environment"));
+    let env = match DesktopEnv::resolve() {
+        Ok(env) => Arc::new(env),
+        Err(error) => {
+            eprintln!("Fleet Console Desktop could not start: {error}");
+            std::process::exit(2);
+        }
+    };
     let log = Logger::new(&env.user_data.join("logs"));
     if !env.ignored_overrides.is_empty() {
         log.info(format!("ignored {} because it points at the shipped Desktop's data", env.ignored_overrides.join(", ")));

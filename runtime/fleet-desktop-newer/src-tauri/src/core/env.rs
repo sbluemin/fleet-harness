@@ -77,6 +77,10 @@ impl DesktopEnv {
         };
         let user_data = absolute("FLEET_DESKTOP_DATA_DIR")?
             .unwrap_or_else(|| home.join("Library/Application Support").join(PRODUCT_NAME));
+        // A test run that asked for isolation must not fall back to the person's own ~/.fleet-newer.
+        if !packaged && !ignored.is_empty() {
+            return Err(format!("{} points at the shipped Desktop's data; use a folder outside ~/.fleet", ignored.join(", ")).into());
+        }
         let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist");
         Ok(Self {
             packaged,
