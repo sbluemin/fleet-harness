@@ -4,6 +4,8 @@ import type { BaseWindow, Rectangle } from "electron";
 export const HIDE_RELEASE_MS = 250;
 /** 다시 열 때 첫 프레임을 기다리는 상한. 렌더러가 답하지 않아도 창은 이 안에 보인다. */
 export const REVEAL_TIMEOUT_MS = 300;
+/** 불투명해진 창이 화면에 실제로 나타날 때까지 두는 틈. */
+const REVEAL_SETTLE_MS = 50;
 const RELEASE_SIZE = 200;
 
 export interface WindowVisibility {
@@ -51,6 +53,7 @@ export function createWindowVisibility(base: BaseWindow, release?: WindowHideRel
   let timer: ReturnType<typeof setTimeout> | null = null;
   let released = false;
   let revealing = 0;
+  let revealPending = false;
 
   const notify = (visible: boolean): void => { for (const listener of listeners) listener(visible); };
 
@@ -92,12 +95,20 @@ export function createWindowVisibility(base: BaseWindow, release?: WindowHideRel
 
   const reveal = async (painted: () => Promise<unknown>): Promise<void> => {
     const turn = ++revealing;
+    revealPending = true;
     let limit: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([painted(), new Promise((resolve) => { limit = setTimeout(resolve, REVEAL_TIMEOUT_MS); })]);
     } catch { /* 렌더러가 답하지 못해도 창은 보인다. */ }
     if (limit) clearTimeout(limit);
-    if (turn === revealing && !base.isDestroyed()) base.setOpacity(1);
+    if (turn !== revealing || base.isDestroyed()) return;
+    base.setOpacity(1);
+    // 듣는 쪽은 컴패니언 창을 닫는다. 같은 순간에 닫으면 그 창이 다 사라질 때까지 본창이 나타나지 않으므로 보인 뒤에 알린다.
+    // macOS는 투명한 창을 숨겼다 띄울 때 보임 알림을 빼먹기도 해서 OS 알림에 맡기지 않는다.
+    await new Promise((resolve) => { setTimeout(resolve, REVEAL_SETTLE_MS); });
+    if (turn !== revealing || base.isDestroyed()) return;
+    revealPending = false;
+    notify(true);
   };
 
   return {
@@ -110,15 +121,17 @@ export function createWindowVisibility(base: BaseWindow, release?: WindowHideRel
         uncover();
       }
       if (inactive) base.showInactive(); else base.show();
-      if (!covered) return;
-      void reveal(covered.painted);
-      // 숨기다 말았거나 투명한 채로 숨겼다가 곧바로 띄우면 macOS가 보임 알림을 내지 않을 때가 있다.
-      notify(true);
+      if (covered) void reveal(covered.painted);
     },
     hide() {
       if (resting) return;
-      if (!release || !base.isVisible() || base.isMinimized() || base.isFullScreen()) {
+      // 첫 프레임을 기다리느라 아직 투명한 창도 떠 있는 창이다.
+      const shown = revealPending || base.isVisible();
+      revealing += 1;
+      revealPending = false;
+      if (!release || !shown || base.isMinimized() || base.isFullScreen()) {
         base.hide();
+        if (release) base.setOpacity(1);
         return;
       }
       const bounds = base.getBounds();
@@ -129,7 +142,6 @@ export function createWindowVisibility(base: BaseWindow, release?: WindowHideRel
         maximized: base.isMaximized(),
         minimumSize: base.getMinimumSize(),
       };
-      revealing += 1;
       base.setOpacity(0);
       base.setIgnoreMouseEvents(true);
       // 브라우저 뷰를 보조 창으로 옮긴 뒤에 줄인다.
@@ -149,7 +161,7 @@ export function createWindowVisibility(base: BaseWindow, release?: WindowHideRel
       if (listeners.size === 0) {
         // 줄여 둔 동안의 OS 알림은 이미 알린 숨김을 되풀이하거나 거스른다.
         base.on("show", () => {
-          if (resting) return;
+          if (resting || revealPending) return;
           if (released) {
             // 최대화를 되돌리느라 잠깐 띄운 창의 늦은 알림이다.
             if (!base.isVisible()) return;
