@@ -1,9 +1,76 @@
 //! Owner: 네이티브 셸 개발. App lifecycle, main window, menus, dialogs, veils, managed Node/Console.
-use std::sync::Arc;
-use crate::core::{ctx::Ctx, env::DesktopEnv, log::Logger, ports, Result};
+
+pub mod bridge;
+pub mod dialogs;
+pub mod environment;
+pub mod lifecycle;
+pub mod lock_recover;
+pub mod managed;
+pub mod managed_ops;
+pub mod menu;
+pub mod runtime;
+pub mod single_instance;
+pub mod state;
+pub mod supervisor;
+pub mod tray;
+pub mod update_sync;
+pub mod veil;
+pub mod window;
+
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+    },
+    time::Duration,
+};
+
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+
+use crate::core::{
+    bridge::To,
+    ctx::Ctx,
+    env::DesktopEnv,
+    hub::Fact,
+    log::Logger,
+    ports::{self, Dialogs, Lifecycle, MainWindow, ManagedConsoles, ShellState},
+    types::{Appearance, ManagedConnection, RemoteApprovalPrompt},
+    BoxFuture, Result,
+};
+use self::{
+    lifecycle::{LifecycleWait, LIFECYCLE_WAIT_NOTICE_MS},
+    lock_recover::LockRecoverResult,
+    managed::ManagedManager,
+    managed_ops::ManagedOps,
+    runtime::{HomeContractCheck, RuntimePaths},
+    state::DesktopStateStore,
+    supervisor::{origin_from_endpoint, SidecarError, SidecarSupervisor, HOME_CONNECTION_KEY},
+    tray::TrayController,
+    update_sync::ManagedUpdateSync,
+    veil::{EntryState, VeilController, SIGNAL_READY_TIMEOUT_MS},
+    window::WindowController,
+};
+
+static ACTIVE_BASE: OnceLock<Arc<Base>> = OnceLock::new();
 
 /// Built before every other module. Implements Dialogs, ManagedConsoles, ShellState, MainWindow and Lifecycle.
-pub struct Base;
+pub struct Base {
+    ctx: Ctx,
+    owner_id: String,
+    state: Arc<DesktopStateStore>,
+    window_ctrl: Arc<WindowController>,
+    veil: Arc<VeilController>,
+    managed: Arc<ManagedManager>,
+    managed_ops: Arc<ManagedOps>,
+    update_sync: Arc<ManagedUpdateSync>,
+    tray: Arc<TrayController>,
+    deps: OnceLock<Deps>,
+    quit_started: AtomicBool,
+    quit_finished: AtomicBool,
+}
+
 pub struct Deps {
     pub connections: Arc<dyn ports::Connections>,
     pub agents: Arc<dyn ports::Agents>,
@@ -12,42 +79,845 @@ pub struct Deps {
 }
 
 /// False: another instance with the same user data runs and was told to show itself.
-pub fn acquire_single_instance(_env: &DesktopEnv, _log: &Logger) -> bool { true }
-pub fn base(_ctx: &Ctx) -> Result<Arc<Base>> { Ok(Arc::new(Base)) }
+pub fn acquire_single_instance(env: &DesktopEnv, log: &Logger) -> bool {
+    single_instance::acquire(env, log)
+}
+
+pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
+    let state = Arc::new(DesktopStateStore::new(&ctx.env.user_data));
+    let window_ctrl = WindowController::new(ctx.clone(), state.clone());
+    let veil = VeilController::new(ctx.clone(), state.clone(), window_ctrl.clone());
+    let tray = TrayController::new();
+    let owner_id = environment::resolve_owner_id(&ctx.env.user_data)?;
+    let app_version = ctx.app.package_info().version.to_string();
+    let (fixed_runtime, service_root, service_version) = if ctx.env.packaged {
+        let root = ctx.env.runtime_root.join("console").join("latest");
+        let version = environment::read_installed_version(&root).unwrap_or_default();
+        (None, root, version)
+    } else {
+        let rt = environment::resolve_dev_runtime()?;
+        let root = rt.service_root.clone();
+        let ver = rt.service_version.clone();
+        (Some(rt), root, ver)
+    };
+    if !service_version.is_empty() {
+        veil.set_console_version(Some(service_version.clone()));
+    }
+
+    let service_env = environment::build_service_env(
+        &ctx.env,
+        &app_version,
+        &service_root,
+        &owner_id,
+        &[],
+        None,
+    );
+    let lock_file = ctx.env.console_dir.join("console.lock");
+    let supervisor = Arc::new(SidecarSupervisor::new(
+        lock_file,
+        owner_id.clone(),
+        service_version,
+        service_env,
+        fixed_runtime,
+        ctx.env.packaged,
+        ctx.log.clone(),
+    ));
+    let managed = ManagedManager::new(
+        supervisor.clone(),
+        ctx.hub.clone(),
+        ctx.bridge.clone(),
+        ctx.log.clone(),
+    );
+    let managed_ops = ManagedOps::new(ctx.clone(), managed.clone());
+    let update_sync = ManagedUpdateSync::new(ctx.env.clone(), supervisor, ctx.log.clone());
+
+    let ops_for_sync = managed_ops.clone();
+    let upd_for_sync = update_sync.clone();
+    let managed_for_sync = managed.clone();
+    managed.set_on_sync(Arc::new(move || {
+        let conns = managed_for_sync.current();
+        upd_for_sync.sync(&conns);
+        let ops = ops_for_sync.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = ops.refresh_and_emit_home_details().await;
+        });
+    }));
+
+    let managed_for_upd = managed.clone();
+    let bridge_for_upd = ctx.bridge.clone();
+    let ops_for_upd = managed_ops.clone();
+    let ops_for_upd_state = managed_ops.clone();
+    update_sync.set_callbacks(
+        Arc::new(move |next_origin| {
+            managed_for_upd.set_home_origin(Some(next_origin), Some("update"));
+            bridge_for_upd.emit(
+                "connections.wake",
+                json!({ "reason": "online", "id": HOME_CONNECTION_KEY }),
+                To::Label("main"),
+            );
+            let m = managed_for_upd.clone();
+            let o = ops_for_upd.clone();
+            tauri::async_runtime::spawn(async move {
+                m.sync_now().await;
+                let _ = o.refresh_and_emit_home_details().await;
+            });
+        }),
+        Arc::new(move |updating, failed| {
+            ops_for_upd_state.set_update_status(updating, failed);
+            let o = ops_for_upd_state.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = o.refresh_and_emit_home_details().await;
+            });
+        }),
+    );
+
+    let base = Arc::new(Base {
+        ctx: ctx.clone(),
+        owner_id,
+        state,
+        window_ctrl,
+        veil,
+        managed,
+        managed_ops,
+        update_sync,
+        tray,
+        deps: OnceLock::new(),
+        quit_started: AtomicBool::new(false),
+        quit_finished: AtomicBool::new(false),
+    });
+    let _ = ACTIVE_BASE.set(base.clone());
+    Ok(base)
+}
+
 /// Opens the window under the entry veil, brings the home Console up, dismisses the veil on `shell.signalReady`.
-pub fn start(ctx: &Ctx, _base: Arc<Base>, _deps: Deps) -> Result<()> {
-    // Stand-in: a bare main window without the veil, menus or a Console.
+pub fn start(ctx: &Ctx, base: Arc<Base>, deps: Deps) -> Result<()> {
+    let agent_env = deps.agents.console_environment();
+    let app_version = ctx.app.package_info().version.to_string();
+    let service_root = if ctx.env.packaged {
+        ctx.env.runtime_root.join("console").join("latest")
+    } else {
+        environment::resolve_dev_runtime()?.service_root
+    };
+    let full_env = environment::build_service_env(
+        &ctx.env,
+        &app_version,
+        &service_root,
+        &base.owner_id,
+        &agent_env,
+        None,
+    );
+    base.managed.supervisor().set_service_env(full_env);
+    base.managed.attach_connections(deps.connections.clone());
+
+    let connections_for_links = deps.connections.clone();
+    let _ = base.deps.set(deps);
+
+    bridge::register_bootstrap_sections(
+        ctx,
+        base.state.clone(),
+        base.window_ctrl.clone(),
+        base.managed.clone(),
+        base.managed_ops.clone(),
+    );
+    bridge::register_window_and_shell_handlers(
+        ctx,
+        base.state.clone(),
+        base.window_ctrl.clone(),
+        base.veil.clone(),
+    );
+    managed_ops::register_managed_bridge_handlers(ctx, base.managed_ops.clone());
+    managed_ops::install_wake_observer(ctx);
+
+    // Install Dock icon, native application menu, tray icon, and menu event handler.
+    tray::apply_dock_icon(ctx);
+    let base_menu_events = base.clone();
+    ctx.app.on_menu_event(move |_app, event| {
+        menu::handle_menu_event(&base_menu_events, &event);
+    });
+    refresh_native_menus(&base);
+    if let Err(err) = install_tray(&base) {
+        ctx.log.error(format!("tray icon setup failed: {err}"));
+    }
+    spawn_menu_refresh_listener(base.clone());
+    install_termination_signal_handlers(base.clone());
+
+    let wc_activate = base.window_ctrl.clone();
+    single_instance::attach_handlers(
+        Arc::new(move || wc_activate.show_main_window()),
+        Arc::new(move |link| connections_for_links.external_link(link)),
+    );
+
     let shim = std::fs::read_to_string(ctx.env.resources.join("shim.js"))?;
-    ctx.host.window("main", crate::core::types::Role::Main, ctx.hub.clone(), &shim)
-        .title("Fleet Console").inner_size(1440.0, 900.0).min_inner_size(900.0, 560.0)
-        .title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).focused(!ctx.env.start_inactive).build()?;
+    let _window = base.window_ctrl.create_main_window(&shim)?;
+
+    // Mount startup entry veil before revealing the window (A6, F1-F5), then launch Console and hand off.
+    let base_boot = base.clone();
+    let agent_env_boot = agent_env;
+    tauri::async_runtime::spawn(async move {
+        run_boot_sequence(base_boot, agent_env_boot).await;
+    });
+
     Ok(())
 }
-pub fn on_run_event(_app: &tauri::AppHandle, _event: tauri::RunEvent) {}
 
-mod placeholder {
-    //! Replace with real implementations.
-    use super::Base;
-    use crate::core::{ports::*, types::*, BoxFuture, Result};
-    use serde_json::Value;
-    impl Dialogs for Base { fn confirm_remote(&self, _: RemoteApprovalPrompt) -> BoxFuture<bool> { Box::pin(async { false }) } }
-    impl ManagedConsoles for Base {
-        fn current(&self) -> Vec<ManagedConnection> { vec![] }
-        fn prove(&self, _: String) -> BoxFuture<Option<ManagedConnection>> { Box::pin(async { None }) }
-        fn home_origin(&self) -> Option<String> { None }
-        fn resync(&self) -> BoxFuture<()> { Box::pin(async {}) }
+async fn run_boot_sequence(base: Arc<Base>, agent_env: Vec<(String, String)>) {
+    let initial_state = if base.ctx.env.packaged {
+        EntryState::Checking
+    } else {
+        EntryState::Dev
+    };
+    base.veil.mount_startup_veil(initial_state).await;
+    base.window_ctrl.show_initial_entry_window();
+
+    // Packaged macOS builds launched from Finder inherit a minimal PATH; probe the user's
+    // interactive login shell PATH (1s timeout, fallback on failure) before starting Console (G9).
+    if base.ctx.env.packaged {
+        let raw_env: HashMap<String, String> = std::env::vars().collect();
+        let login_path = environment::read_interactive_login_shell_path(true, &raw_env).await;
+        let app_version = base.ctx.app.package_info().version.to_string();
+        let service_root = base.ctx.env.runtime_root.join("console").join("latest");
+        let hydrated_env = environment::build_service_env(
+            &base.ctx.env,
+            &app_version,
+            &service_root,
+            &base.owner_id,
+            &agent_env,
+            login_path.as_deref(),
+        );
+        base.managed.supervisor().set_service_env(hydrated_env);
+
+        let env_res = base.ctx.env.clone();
+        let veil_res = base.veil.clone();
+        let log_res = base.ctx.log.clone();
+        base.managed.supervisor().set_runtime_resolver(Arc::new(move || {
+            let env = env_res.clone();
+            let veil = veil_res.clone();
+            let log = log_res.clone();
+            Box::pin(async move {
+                let rt = runtime::resolve_packaged_runtime(
+                    &env,
+                    false,
+                    |state, detail, progress| {
+                        let v = veil.clone();
+                        async move {
+                            v.push_entry_state(state, detail.as_deref(), progress).await;
+                        }
+                    },
+                    &log,
+                )
+                .await
+                .map_err(SidecarError::Other)?;
+                veil.set_console_version(Some(rt.service_version.clone()));
+                Ok(rt)
+            })
+        }));
     }
-    impl ShellState for Base {
-        fn locale(&self) -> String { "en".into() }
-        fn appearance(&self) -> Option<Appearance> { None }
-        fn load_section(&self, _: &str) -> Option<Value> { None }
-        fn save_section(&self, _: &str, _: Value) -> Result<()> { Ok(()) }
+
+    let mut console_url = String::new();
+    let mut retrying_incompatible = false;
+
+    loop {
+        if base.window_ctrl.is_quitting() {
+            return;
+        }
+        let mut should_check_contract = true;
+        let (wait_reporter, cancel_wait) = create_wait_notice_reporter(base.veil.clone());
+        let step_result: std::result::Result<Option<String>, SidecarError> = if !retrying_incompatible {
+            start_home_with_lock_recover(&base, Some(wait_reporter)).await.map(Some)
+        } else {
+            base.veil.push_entry_state(EntryState::Checking, None, None).await;
+            let origin_opt = origin_from_endpoint(&console_url);
+            match recover_incompatible_packaged_home(&base, origin_opt.as_deref(), Some(wait_reporter)).await {
+                Ok(Some(url)) => Ok(Some(url)),
+                Ok(None) => {
+                    should_check_contract = false;
+                    Ok(None)
+                }
+                Err(err) => Err(err),
+            }
+        };
+        cancel_wait();
+
+        match step_result {
+            Ok(Some(url)) => console_url = url,
+            Ok(None) => {}
+            Err(err) => {
+                if is_recover_declined(&err) {
+                    base.ctx.app.exit(1);
+                    return;
+                }
+                if !retrying_incompatible && is_first_run_unavailable(&err) {
+                    base.veil.push_entry_state(EntryState::FirstFail, None, None).await;
+                    let retry = dialogs::show_alert(
+                        dialogs::describe_first_run_failure(),
+                        base.window_ctrl.main_window(),
+                    )
+                    .await
+                        == 0;
+                    if retry {
+                        continue;
+                    }
+                    base.ctx.app.exit(1);
+                    return;
+                }
+                if retrying_incompatible {
+                    should_check_contract = false;
+                } else {
+                    handle_fatal_boot_error(&base, &err).await;
+                    return;
+                }
+            }
+        }
+
+        if base.ctx.env.packaged && should_check_contract {
+            if let Some(origin) = origin_from_endpoint(&console_url) {
+                let contract = runtime::check_home_console_contract(&origin).await;
+                let ok = if retrying_incompatible {
+                    matches!(contract, HomeContractCheck::Compatible | HomeContractCheck::UpdateScreen)
+                } else {
+                    contract != HomeContractCheck::UpdateServer
+                };
+                if ok {
+                    break;
+                }
+                if !retrying_incompatible {
+                    base.veil
+                        .push_entry_state(EntryState::Compatibility, None, None)
+                        .await;
+                    let (rec_wait, cancel_rec) = create_wait_notice_reporter(base.veil.clone());
+                    let recovered =
+                        recover_incompatible_packaged_home(&base, Some(&origin), Some(rec_wait)).await;
+                    cancel_rec();
+                    if let Ok(Some(new_url)) = recovered {
+                        console_url = new_url;
+                        if let Some(new_origin) = origin_from_endpoint(&console_url) {
+                            let recheck = runtime::check_home_console_contract(&new_origin).await;
+                            if matches!(
+                                recheck,
+                                HomeContractCheck::Compatible | HomeContractCheck::UpdateScreen
+                            ) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                retrying_incompatible = true;
+                base.veil
+                    .push_entry_state(EntryState::UpdateRequired, None, None)
+                    .await;
+                if !base.veil.wait_for_retry_action().await {
+                    return;
+                }
+                continue;
+            }
+        }
+        break;
     }
-    impl MainWindow for Base {
-        fn show(&self) -> BoxFuture<Result<()>> { Box::pin(async { Ok(()) }) }
-        fn hide(&self) {}
-        fn is_visible(&self) -> bool { false }
-        fn bounds(&self) -> Option<(f64, f64, f64, f64)> { None }
+
+    if let Some(origin) = origin_from_endpoint(&console_url) {
+        base.ctx.log.info(format!("home console ready at {origin}"));
+        base.managed.set_home_origin(Some(origin), Some("boot"));
+        base.managed.sync_now().await;
+        let _ = base.managed_ops.refresh_and_emit_home_details().await;
+        base.managed.start_observation_loop();
     }
-    impl Lifecycle for Base { fn prepare_restart(&self) -> BoxFuture<Result<()>> { Box::pin(async { Ok(()) }) } }
+
+    // Open the real screen document only after home_ready and managed sync are settled
+    // (so synchronous bootstrap sees home connection and managed.targets = ["home"]),
+    // and never leave the window stuck on /__fleet/blank.
+    base.veil.reset_signal_ready();
+    if let Err(err) = base.window_ctrl.open_main_document() {
+        base.ctx.log.error(format!("open main document failed: {err}"));
+    }
+    let _ = base.veil.wait_for_signal_ready(SIGNAL_READY_TIMEOUT_MS).await;
+    base.veil.handoff_and_dismiss().await;
+    refresh_native_menus_on_main(base);
+}
+
+async fn start_home_with_lock_recover(
+    base: &Arc<Base>,
+    report: Option<lifecycle::WaitReporter>,
+) -> std::result::Result<String, SidecarError> {
+    match base.managed.supervisor().start_or_adopt(report.clone(), None).await {
+        Ok(url) => Ok(url),
+        Err(err) => {
+            let locale = base.state.locale();
+            let logs_dir = base.ctx.env.user_data.join("logs");
+            let Some(offer) = dialogs::describe_lock_recover_dialog(&err, Some(&logs_dir), &locale) else {
+                return Err(err);
+            };
+            // Buttons: [Recover, Cancel]; 0 = Recover.
+            let choice = dialogs::show_alert(offer, base.window_ctrl.main_window()).await;
+            if choice != 0 {
+                return Err(SidecarError::Other("console_lock_recover_declined".into()));
+            }
+            let lock_file = base.ctx.env.console_dir.join("console.lock");
+            match lock_recover::recover_console_lock_slot(&lock_file, &base.ctx.env.console_dir).await {
+                LockRecoverResult::Refused { code, reason } => {
+                    let refused_dialog = dialogs::describe_lock_recover_refused_dialog(
+                        code,
+                        &reason,
+                        &locale,
+                        Some(&lock_file),
+                    );
+                    let _ = dialogs::show_alert(refused_dialog, base.window_ctrl.main_window()).await;
+                    Err(SidecarError::Other("console_lock_recover_declined".into()))
+                }
+                LockRecoverResult::Cleared { removed } => {
+                    base.ctx.log.info(format!(
+                        "cleared a stuck Console lock ({} entries) and is starting again",
+                        removed.len()
+                    ));
+                    base.managed.supervisor().start_or_adopt(report, None).await
+                }
+                LockRecoverResult::Absent => {
+                    base.ctx.log.info("lock was absent on recovery; starting again");
+                    base.managed.supervisor().start_or_adopt(report, None).await
+                }
+            }
+        }
+    }
+}
+
+async fn recover_incompatible_packaged_home(
+    base: &Arc<Base>,
+    origin: Option<&str>,
+    wait: Option<lifecycle::WaitReporter>,
+) -> std::result::Result<Option<String>, SidecarError> {
+    let paths = RuntimePaths::from_root(base.ctx.env.runtime_root.clone());
+    let manifest = runtime::load_node_runtime_manifest(&base.ctx.env)
+        .map_err(SidecarError::Other)?;
+    runtime::reconcile_node_runtime(&paths).map_err(SidecarError::Other)?;
+    if !runtime::is_managed_node_runtime_valid(&paths, &manifest) {
+        base.veil.push_entry_state(EntryState::Node, None, Some(0.0)).await;
+        runtime::bootstrap_node_runtime(&paths, &manifest)
+            .await
+            .map_err(SidecarError::Other)?;
+    }
+
+    let installed = environment::read_installed_version(&paths.latest);
+    let check = runtime::check_console_release(
+        installed.as_deref().unwrap_or(""),
+        runtime::REQUIRED_UPDATE_RELEASE_TIMEOUT_MS,
+    )
+    .await;
+
+    if let Some(release) = check.release {
+        base.ctx.log.info(format!(
+            "home console contract missing; installing required Console {}",
+            release.version
+        ));
+        base.veil
+            .push_entry_state(
+                EntryState::Installing,
+                Some(&format!("Fleet Console {}", release.version)),
+                Some(0.0),
+            )
+            .await;
+        let dl_dir = paths
+            .console
+            .join(format!(".staging-req-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
+        let tarball = runtime::download_verified_console_tarball(&release, &dl_dir)
+            .await
+            .map_err(SidecarError::Other)?;
+        base.managed.supervisor().stop().await;
+        let allow_exp = matches!(
+            runtime::read_release_tag_override(),
+            runtime::ReleaseTagOverride::Tag(_)
+        );
+        let install_res = runtime::install_console_release::<fn() -> std::future::Ready<std::result::Result<(), String>>, _>(
+            &paths,
+            &release,
+            &manifest.version,
+            allow_exp,
+            Some(&tarball),
+            None,
+            || !base.window_ctrl.is_quitting(),
+        )
+        .await;
+        let _ = std::fs::remove_dir_all(&dl_dir);
+        install_res.map_err(SidecarError::Other)?;
+        base.veil.set_console_version(Some(release.version.clone()));
+        base.veil.push_entry_state(EntryState::Starting, None, None).await;
+        let rt = environment::SidecarRuntime {
+            node_path: paths.node_binary(),
+            cli_path: paths.latest.join("dist").join("cli.mjs"),
+            service_root: paths.latest,
+            service_version: release.version,
+        };
+        let url = base.managed.supervisor().start_or_adopt(wait, Some(rt)).await?;
+        return Ok(Some(url));
+    }
+
+    if let (Some(inst), Some(orig)) = (installed, origin) {
+        if let Some(running) = runtime::read_home_running_version(orig).await {
+            if runtime::is_newer_console_version(&inst, &running) {
+                base.ctx.log.info(format!(
+                    "home console running {running} behind installed {inst}; restarting sidecar"
+                ));
+                base.veil.push_entry_state(EntryState::Starting, None, None).await;
+                base.managed.supervisor().stop().await;
+                let url = base.managed.supervisor().start_or_adopt(wait, None).await?;
+                return Ok(Some(url));
+            }
+        }
+    }
+    Ok(None)
+}
+
+async fn handle_fatal_boot_error(base: &Arc<Base>, err: &SidecarError) {
+    let logs_dir = base.ctx.env.user_data.join("logs");
+    base.ctx.log.error(format!("boot failed: {err}"));
+    // In background E2E runs, avoid blocking indefinitely on a modal NSAlert.
+    if base.ctx.env.start_inactive {
+        base.veil.reset_signal_ready();
+        let _ = base.window_ctrl.open_main_document();
+        base.veil.handoff_and_dismiss().await;
+        return;
+    }
+    if dialogs::is_console_conflict(err) {
+        if let SidecarError::Conflict { code, diagnostic } = err {
+            let spec = dialogs::describe_console_conflict(code, Some(diagnostic), Some(&logs_dir));
+            let _ = dialogs::show_alert(spec, None).await;
+        }
+        base.ctx.app.exit(1);
+        return;
+    }
+    let (code, detail) = match err {
+        SidecarError::StartError { code, detail, .. } => (code.as_str(), Some(detail.as_str())),
+        SidecarError::Other(msg) => (msg.as_str(), None),
+        SidecarError::Conflict { code, .. } => (code.as_str(), None),
+    };
+    let spec = dialogs::describe_boot_failure(code, detail, Some(&logs_dir));
+    let _ = dialogs::show_alert(spec, None).await;
+    base.ctx.app.exit(1);
+}
+
+fn is_first_run_unavailable(err: &SidecarError) -> bool {
+    matches!(err, SidecarError::Other(msg) if msg == "console_runtime_unavailable")
+}
+
+fn is_recover_declined(err: &SidecarError) -> bool {
+    matches!(err, SidecarError::Other(msg) if msg == "console_lock_recover_declined")
+}
+
+fn install_tray(base: &Arc<Base>) -> Result<()> {
+    let locale = base.state.locale();
+    let ready = base.window_ctrl.console_ready();
+    let (comp, upd) = read_menu_deps(base);
+    base.tray.install(base, &locale, ready, &comp, upd.as_ref())
+}
+
+pub fn refresh_native_menus(base: &Arc<Base>) {
+    let locale = base.state.locale();
+    let ready = base.window_ctrl.console_ready();
+    let (comp, upd) = read_menu_deps(base);
+    if let Err(err) = menu::install_app_menu(&base.ctx, &locale, ready, &comp, upd.as_ref()) {
+        base.ctx.log.error(format!("menu install failed: {err}"));
+    }
+    base.tray
+        .refresh_menu(base, &locale, ready, &comp, upd.as_ref());
+}
+
+fn refresh_native_menus_on_main(base: Arc<Base>) {
+    #[cfg(target_os = "macos")]
+    {
+        dispatch2::DispatchQueue::main().exec_async(move || {
+            refresh_native_menus(&base);
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        refresh_native_menus(&base);
+    }
+}
+
+fn read_menu_deps(base: &Base) -> (Value, Option<Value>) {
+    match base.deps.get() {
+        Some(deps) => (deps.companion.menu_state(), deps.updates.state()),
+        None => (serde_json::json!({ "enabled": false }), None),
+    }
+}
+
+fn spawn_menu_refresh_listener(base: Arc<Base>) {
+    let mut rx = base.ctx.hub.follow();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(Fact::LocaleChanged(_) | Fact::CompanionChanged | Fact::UpdateChanged) => {
+                    refresh_native_menus_on_main(base.clone());
+                }
+                Ok(Fact::Quitting) => break,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    refresh_native_menus_on_main(base.clone());
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+/// Handles POSIX SIGTERM, SIGINT, and SIGHUP via the same graceful quit flow as Cmd+Q
+/// (matching Electron's before-quit path; SIGKILL remains uncatchable so Console adoption works).
+fn install_termination_signal_handlers(base: Arc<Base>) {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        tauri::async_runtime::spawn(async move {
+            let Ok(mut sigterm) = signal(SignalKind::terminate()) else {
+                base.ctx.log.error("failed to install SIGTERM handler");
+                return;
+            };
+            let Ok(mut sigint) = signal(SignalKind::interrupt()) else {
+                base.ctx.log.error("failed to install SIGINT handler");
+                return;
+            };
+            let Ok(mut sighup) = signal(SignalKind::hangup()) else {
+                base.ctx.log.error("failed to install SIGHUP handler");
+                return;
+            };
+            let name = tokio::select! {
+                _ = sigterm.recv() => "SIGTERM",
+                _ = sigint.recv() => "SIGINT",
+                _ = sighup.recv() => "SIGHUP",
+            };
+            base.ctx
+                .log
+                .info(format!("received {name}; starting graceful quit"));
+            begin_graceful_quit(base.clone(), base.ctx.app.clone());
+        });
+    }
+}
+
+pub fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
+    match event {
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => {
+            if let Some(base) = ACTIVE_BASE.get() {
+                if !base.window_ctrl.is_quitting() {
+                    base.window_ctrl.show_main_window();
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Opened { urls } => {
+            for url in urls {
+                single_instance::receive_access_link(url.as_str());
+            }
+        }
+        // Covers Cmd+Q, Dock Quit, AppleScript Quit, macOS Logout, and System Shutdown
+        // (all route through NSApplicationDelegate::applicationShouldTerminate:).
+        tauri::RunEvent::ExitRequested { api, code, .. } => {
+            if code.is_some() {
+                return;
+            }
+            let Some(base) = ACTIVE_BASE.get() else {
+                return;
+            };
+            if base.quit_finished.load(Ordering::SeqCst) {
+                return;
+            }
+            api.prevent_exit();
+            begin_graceful_quit(base.clone(), app.clone());
+        }
+        tauri::RunEvent::Exit => {
+            single_instance::cleanup_socket();
+        }
+        _ => {}
+    }
+}
+
+/// Runs the graceful Quit flow (farewell veil, Console stop, subsystem shutdown) then exits.
+pub fn begin_graceful_quit(base: Arc<Base>, app: tauri::AppHandle) {
+    if base.quit_started.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    base.ctx.log.info("starting graceful quit");
+    base.update_sync.stop();
+    base.window_ctrl.mark_quitting();
+    base.ctx.hub.announce(Fact::Quitting);
+    if let Some(win) = base.window_ctrl.main_window() {
+        base.window_ctrl.flush_window_state(&win);
+    }
+
+    tauri::async_runtime::spawn(async move {
+        let base_stop = base.clone();
+        let _ = base
+            .veil
+            .run_quit_farewell(move || async move {
+                base_stop.ctx.bridge.close();
+                if let Some(deps) = base_stop.deps.get() {
+                    deps.companion.shutdown().await;
+                    deps.agents.shutdown().await;
+                    deps.connections.shutdown().await;
+                }
+                base_stop.managed.stop_home().await;
+                Ok(())
+            })
+            .await;
+        single_instance::cleanup_socket();
+        base.quit_finished.store(true, Ordering::SeqCst);
+        base.ctx.log.info("graceful quit complete");
+        app.exit(0);
+    });
+}
+
+fn create_wait_notice_reporter(
+    veil: Arc<VeilController>,
+) -> (lifecycle::WaitReporter, impl FnOnce()) {
+    let active = Arc::new(AtomicBool::new(true));
+    let shown = Arc::new(AtomicBool::new(false));
+    let current: Arc<Mutex<Option<LifecycleWait>>> = Arc::new(Mutex::new(None));
+    let timer_armed = Arc::new(AtomicBool::new(false));
+
+    let active_cb = active.clone();
+    let shown_cb = shown.clone();
+    let current_cb = current.clone();
+    let timer_cb = timer_armed.clone();
+    let veil_cb = veil.clone();
+
+    let reporter: lifecycle::WaitReporter = Arc::new(move |wait| {
+        if !active_cb.load(Ordering::SeqCst) {
+            return;
+        }
+        *current_cb.lock() = Some(wait);
+        if shown_cb.load(Ordering::SeqCst) {
+            let v = veil_cb.clone();
+            tauri::async_runtime::spawn(async move {
+                v.push_entry_state(EntryState::Waiting(wait), None, None).await;
+            });
+            return;
+        }
+        if !timer_cb.swap(true, Ordering::SeqCst) {
+            let active_t = active_cb.clone();
+            let shown_t = shown_cb.clone();
+            let current_t = current_cb.clone();
+            let v = veil_cb.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(LIFECYCLE_WAIT_NOTICE_MS)).await;
+                if !active_t.load(Ordering::SeqCst) {
+                    return;
+                }
+                shown_t.store(true, Ordering::SeqCst);
+                let w = *current_t.lock();
+                if let Some(w) = w {
+                    v.push_entry_state(EntryState::Waiting(w), None, None).await;
+                }
+            });
+        }
+    });
+
+    let cancel = move || {
+        active.store(false, Ordering::SeqCst);
+    };
+    (reporter, cancel)
+}
+
+// ---------- Port implementations on Base ----------
+
+impl ManagedConsoles for Base {
+    fn current(&self) -> Vec<ManagedConnection> {
+        self.managed.current()
+    }
+
+    fn prove(&self, origin: String) -> BoxFuture<Option<ManagedConnection>> {
+        self.managed.prove(origin)
+    }
+
+    fn home_origin(&self) -> Option<String> {
+        self.managed.home_origin()
+    }
+
+    fn resync(&self) -> BoxFuture<()> {
+        let managed = self.managed.clone();
+        Box::pin(async move {
+            managed.sync_now().await;
+        })
+    }
+}
+
+impl Dialogs for Base {
+    fn confirm_remote(&self, prompt: RemoteApprovalPrompt) -> BoxFuture<bool> {
+        let locale = self.state.locale();
+        let parent = self.window_ctrl.main_window();
+        Box::pin(async move {
+            let spec = dialogs::describe_remote_approval(&prompt, &locale);
+            // Buttons are [Cancel, Connect]; index 1 is Connect.
+            dialogs::show_alert(spec, parent).await == 1
+        })
+    }
+}
+
+impl ShellState for Base {
+    fn locale(&self) -> String {
+        self.state.locale()
+    }
+
+    fn appearance(&self) -> Option<Appearance> {
+        self.state.appearance()
+    }
+
+    fn load_section(&self, name: &str) -> Option<Value> {
+        self.state.load_section(name)
+    }
+
+    fn save_section(&self, name: &str, value: Value) -> Result<()> {
+        self.state.save_section(name, value)
+    }
+}
+
+impl MainWindow for Base {
+    fn show(&self) -> BoxFuture<Result<()>> {
+        let wc = self.window_ctrl.clone();
+        Box::pin(async move {
+            wc.show_main_window();
+            Ok(())
+        })
+    }
+
+    fn hide(&self) {
+        self.window_ctrl.hide_main_window();
+    }
+
+    fn is_visible(&self) -> bool {
+        self.window_ctrl.is_visible()
+    }
+
+    fn bounds(&self) -> Option<(f64, f64, f64, f64)> {
+        self.window_ctrl.bounds_dip()
+    }
+}
+
+impl Lifecycle for Base {
+    fn prepare_restart(&self) -> BoxFuture<Result<()>> {
+        let veil = self.veil.clone();
+        let managed = self.managed.clone();
+        let update_sync = self.update_sync.clone();
+        let wc = self.window_ctrl.clone();
+        let hub = self.ctx.hub.clone();
+        let bridge = self.ctx.bridge.clone();
+        let deps_cell = self.deps.get().map(|d| {
+            (d.companion.clone(), d.agents.clone(), d.connections.clone())
+        });
+        Box::pin(async move {
+            update_sync.stop();
+            wc.mark_quitting();
+            hub.announce(Fact::Quitting);
+            let _ = veil
+                .run_quit_farewell(move || async move {
+                    bridge.close();
+                    if let Some((companion, agents, connections)) = deps_cell {
+                        companion.shutdown().await;
+                        agents.shutdown().await;
+                        connections.shutdown().await;
+                    }
+                    managed.stop_home().await;
+                    Ok(())
+                })
+                .await;
+            single_instance::cleanup_socket();
+            Ok(())
+        })
+    }
 }

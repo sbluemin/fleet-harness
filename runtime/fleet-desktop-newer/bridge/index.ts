@@ -5,16 +5,11 @@
  *   `fleet-desktop:event`(mainFrame.send).
  * - preload는 도메인 1단 묶음(`window.fleetDesktop.shell.*`, `window.fleetDesktop.on.*`,
  *   `window.fleetDesktop.bootstrap`)으로 고정 함수만 노출한다.
- * - 도메인 동작 표는 `bridge/chrome.ts`와 같은 모양(`{ name, validate, budget: { capacity, refillPerSecond }, detachedAllowed }`)을
+ * - 도메인 동작 표는 `{ name, validate, budget: { capacity, refillPerSecond }, detachedAllowed }` 모양을
  *   공유한다. 처리기가 구현된 도메인만 활성 등록부(`DESKTOP_BRIDGE_DOMAINS`)에 올린다.
  * - Node·DOM·Electron을 가져오지 않는다.
  */
 
-import {
-  CHROME_BRIDGE_ACTIONS,
-  CHROME_BRIDGE_EVENTS,
-  type ChromeSnapshot,
-} from "./chrome.js";
 import {
   COMPANION_BRIDGE_ACTIONS,
   COMPANION_BRIDGE_EVENTS,
@@ -26,17 +21,6 @@ import {
   CONNECTIONS_BRIDGE_EVENTS,
   type BridgeConnectionRecord,
 } from "./connections.js";
-import {
-  PAGES_BRIDGE_ACTIONS,
-  PAGES_BRIDGE_EVENTS,
-  type BridgePagePresentationEntry,
-  type BridgePageSurfaceRef,
-  type BridgePageViewport,
-} from "./pages.js";
-import {
-  POPUPS_BRIDGE_ACTIONS,
-  type PopupLayerSlotId,
-} from "./popups.js";
 import {
   SHELL_BRIDGE_ACTIONS,
   SHELL_BRIDGE_EVENTS,
@@ -57,11 +41,8 @@ import {
   type BridgeAppUpdateState,
 } from "./updates.js";
 
-export * from "./chrome.js";
 export * from "./companion.js";
 export * from "./connections.js";
-export * from "./pages.js";
-export * from "./popups.js";
 export * from "./shell.js";
 export * from "./stream-sender.js";
 export * from "./updates.js";
@@ -80,7 +61,7 @@ export function bridgeRejectionError(reason: BridgeRejectionReason): Error {
   return new Error(`bridge_rejected:${reason}`);
 }
 
-// ─── Bootstrap & Shared DTOs (bridge-needs-screen.md §1) ──────────────────────
+// ─── Bootstrap & Shared DTOs ──────────────────────────────────────────────────
 
 export type DesktopPlatform = "darwin" | "win32" | "unknown";
 
@@ -120,8 +101,8 @@ export interface DesktopBootstrapData {
     readonly canCaptureWindow: boolean;
   };
   readonly pages: {
-    readonly viewport: BridgePageViewport | null;
-    readonly presentations: readonly BridgePagePresentationEntry[];
+    readonly viewport: null;
+    readonly presentations: readonly never[];
   };
   readonly fonts: {
     readonly scale: number;
@@ -136,48 +117,19 @@ export interface DesktopBootstrapData {
     readonly serverConnectionId?: string | null;
   };
   readonly popupLayer: {
-    readonly mode: "same-document" | "view-pool" | "child-window";
-    readonly layerUrl?: string;
-    readonly slots?: readonly PopupLayerSlotId[];
+    readonly mode: "same-document";
   };
 }
 
 export type AnyDesktopBootstrapData =
   | DesktopBootstrapData
-  | DetachedWindowBootstrapData
   | CompanionOverlayBootstrapData
   | CompanionChatBootstrapData;
-
-/** 떼어낸 브라우저 창 문서(`fleet-desktop://app/browser-window.html`) 전용 최소 부트스트랩. */
-export interface DetachedWindowBootstrapData {
-  readonly schemaVersion: 1;
-  readonly document: "browser-window";
-  readonly platform: DesktopPlatform;
-  readonly surface: BridgePageSurfaceRef;
-  readonly locale: string;
-  readonly theme: "dark" | "light";
-  readonly storage: {
-    readonly entries: Readonly<Record<string, string>>;
-  };
-  readonly titleBar: {
-    readonly cutouts: BridgeTitleBarCutouts;
-  };
-  readonly fonts: {
-    readonly scale: number;
-  };
-  readonly initialSnapshot?: ChromeSnapshot;
-  readonly popupLayer: {
-    readonly mode: "same-document" | "view-pool" | "child-window";
-    readonly layerUrl?: string;
-    readonly slots?: readonly PopupLayerSlotId[];
-  };
-}
 
 // ─── Domain Action Catalogs & Unified Registry ────────────────────────────────
 
 /**
- * 하나 이상의 도메인 동작 표(`SHELL_BRIDGE_ACTIONS`, `CHROME_BRIDGE_ACTIONS` 등)를
- * 와이어 동작 이름(`spec.name`) 기준 단일 등록부로 모은다.
+ * 하나 이상의 도메인 동작 표를 와이어 동작 이름(`spec.name`) 기준 단일 등록부로 모은다.
  */
 export function createBridgeActionRegistry(
   catalogs: readonly BridgeActionCatalog[],
@@ -201,9 +153,6 @@ export function createBridgeActionRegistry(
 export const DESKTOP_BRIDGE_DOMAINS = {
   shell: SHELL_BRIDGE_ACTIONS,
   connections: CONNECTIONS_BRIDGE_ACTIONS,
-  pages: PAGES_BRIDGE_ACTIONS,
-  popups: POPUPS_BRIDGE_ACTIONS,
-  chrome: CHROME_BRIDGE_ACTIONS,
   updates: UPDATES_BRIDGE_ACTIONS,
   companion: COMPANION_BRIDGE_ACTIONS,
   streamSender: STREAM_SENDER_BRIDGE_ACTIONS,
@@ -212,8 +161,6 @@ export const DESKTOP_BRIDGE_DOMAINS = {
 export const DESKTOP_BRIDGE_EVENTS = {
   ...SHELL_BRIDGE_EVENTS,
   ...CONNECTIONS_BRIDGE_EVENTS,
-  ...PAGES_BRIDGE_EVENTS,
-  ...CHROME_BRIDGE_EVENTS,
   ...UPDATES_BRIDGE_EVENTS,
   ...COMPANION_BRIDGE_EVENTS,
   ...STREAM_SENDER_BRIDGE_EVENTS,
@@ -289,7 +236,6 @@ type NonMainActionName =
   | "companion.setPreferences"
   | "companion.selectDisplay";
 type NonMainEventTopic =
-  | "chrome.presenceEvent"
   | "companion.displayChanged"
   | "companion.chatTargetChanged"
   | "companion.themeChanged"

@@ -15,19 +15,27 @@ import {
   mountDesktopCompanionChat,
   resolveCompanionChatBridge,
 } from "./companion-chat-entry.js";
+import { installAppOriginFetch } from "./slots/app-fetch.js";
+import { installWindowDragRegion } from "./slots/window-drag.js";
 
 function bootCompanionChat(): void {
+  installAppOriginFetch();
   const rootEl = document.getElementById("app");
   if (!rootEl) {
     throw new Error("Companion chat mount root #app is missing.");
   }
 
   const resolved = resolveCompanionChatBridge();
+  const rawShell = (window.fleetDesktop as { readonly shell?: { readonly windowStartDrag?: () => Promise<unknown> } } | undefined)?.shell;
+  const disposeWindowDrag = typeof rawShell?.windowStartDrag === "function"
+    ? installWindowDragRegion({ startDrag: () => { void rawShell.windowStartDrag?.().catch(() => {}); } })
+    : () => {};
   const handle = mountDesktopCompanionChat(rootEl, resolved.bridge);
 
   window.addEventListener(
     "pagehide",
     () => {
+      disposeWindowDrag();
       handle.unmount();
     },
     { once: true },

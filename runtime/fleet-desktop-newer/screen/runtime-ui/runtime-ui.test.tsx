@@ -10,50 +10,13 @@ import {
 } from "../bridge-client.js";
 import { createFontSlot } from "../slots/fonts.js";
 import { createDesktopScreenSlots } from "../slots/index.js";
-import {
-  createChildWindowPopupBackend,
-  POPUP_LAYER_DOC_CLASS,
-  POPUP_LAYER_ROOT_ID,
-} from "../slots/popups.js";
+import { createSameDocumentPopupBackend } from "../slots/popups.js";
 import { BUILD_TOOLS_INSTALL_COMMAND } from "./CommandCopy.js";
 import { ManagedDetailsDialog } from "./ManagedDetailsDialog.js";
 import { RuntimeUiHost } from "./RuntimeUiHost.js";
 
 function flushAsync(ms = 16): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function createPopupIframeFixture(): {
-  readonly popupDoc: Document;
-  readonly popupWin: Window;
-  readonly openWindow: () => Window;
-  readonly cleanup: () => void;
-} {
-  const iframe = document.createElement("iframe");
-  document.body.appendChild(iframe);
-  const popupWin = iframe.contentWindow!;
-  const popupDoc = iframe.contentDocument!;
-  popupDoc.open();
-  popupDoc.write(`<!doctype html>
-<html lang="en" class="${POPUP_LAYER_DOC_CLASS}" data-theme="dark" data-view-mode="desktop">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="fleet-popup-mirror-anchor" content="before" />
-    <title>Fleet Popup Layer</title>
-  </head>
-  <body class="fleet-popup-body">
-    <div id="${POPUP_LAYER_ROOT_ID}" class="fleet-popup-root" data-popup-layer-mode="child-window"></div>
-  </body>
-</html>`);
-  popupDoc.close();
-  return {
-    popupDoc,
-    popupWin,
-    openWindow: () => popupWin,
-    cleanup: () => {
-      iframe.remove();
-    },
-  };
 }
 
 const FORBIDDEN_ADDRESS_PATTERNS = [
@@ -216,9 +179,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       expect(popupRoot.querySelector("[data-testid='rtui-wsl-list']")).not.toBeNull();
 
       // Modal dialog holds the popup layer.
-      expect(winFake.calls.some(
-        (c) => c.action === "popups.setState" && (c.args as { holdCount: number }).holdCount === 1,
-      )).toBe(true);
+      expect(popupRoot.getAttribute("data-hold-count")).toBe("1");
 
       // Managed distro is disabled; stopped distro is selectable without waking it on list.
       const debianBtn = popupRoot.querySelector("[data-testid='rtui-wsl-distro-Debian']") as HTMLButtonElement;
@@ -269,8 +230,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       });
       expect(popupRoot.querySelector("[data-testid='rtui-add-managed-dialog']")).toBeNull();
       // Hold released back to 0 on close.
-      const lastPopupState = [...winFake.calls].reverse().find((c) => c.action === "popups.setState");
-      expect(lastPopupState?.args).toEqual({ holdCount: 0, showCount: 0 });
+      expect(popupRoot.getAttribute("data-hold-count")).toBe("0");
     } finally {
       await act(async () => {
         root.unmount();
@@ -561,8 +521,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
           canCaptureWindow: true,
         },
         popupLayer: {
-          mode: "child-window",
-          layerUrl: "fleet-desktop://app/popup.html",
+          mode: "same-document",
         },
       },
     });
@@ -581,16 +540,12 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
     });
     fake.setManagedDetails("wsl-ubuntu", initialDetails);
 
-    const popupFixture = createPopupIframeFixture();
-    const { popupDoc, openWindow } = popupFixture;
-    const childBackend = createChildWindowPopupBackend(fake.bridge, {
-      screenDocument: document,
-      openWindow,
-    });
+    const popupBackend = createSameDocumentPopupBackend(document);
     const slotsHandle = createDesktopScreenSlots(fake.bridge, {
       connections: { fetch: vi.fn(async () => new Response(null, { status: 503 })) },
-      popups: { backend: childBackend },
+      popups: { backend: popupBackend },
     });
+    const popupDoc = document;
 
     const hostEl = document.createElement("div");
     document.body.appendChild(hostEl);
@@ -613,11 +568,10 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
         await flushAsync();
       });
 
-      // Dialog is mounted inside the separate popup Document (child-window backend).
+      // Dialog is mounted inside the same-document popup layer.
       const dialog = popupDoc.querySelector("[data-testid='rtui-managed-details-dialog']") as HTMLElement;
       expect(dialog).not.toBeNull();
-      expect(document.querySelector("[data-testid='rtui-managed-details-dialog']")).toBeNull();
-      expect(dialog.ownerDocument).toBe(popupDoc);
+      expect(dialog.ownerDocument).toBe(document);
       expect(popupDoc.querySelector("[data-testid='rtui-managed-path-tag']")?.textContent).toBe("WSL");
       expect(popupDoc.querySelector("[data-testid='rtui-managed-update-section']")?.textContent).toContain("v22.14.0 → v22.16.0");
       // Running state disables unmanage with reason, and places logs button in footer.
@@ -732,15 +686,13 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
         await flushAsync();
       });
       expect(popupDoc.querySelector("[data-testid='rtui-managed-details-dialog']")).toBeNull();
-      const lastPopupState = [...fake.calls].reverse().find((c) => c.action === "popups.setState");
-      expect(lastPopupState?.args).toEqual({ holdCount: 0, showCount: 0 });
+      expect(slotsHandle.slots.popups.root.get()?.getAttribute("data-hold-count")).toBe("0");
     } finally {
       await act(async () => {
         root.unmount();
       });
       slotsHandle.dispose();
       hostEl.remove();
-      popupFixture.cleanup();
     }
   });
 

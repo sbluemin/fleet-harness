@@ -1,19 +1,16 @@
 import type { DesktopBridgeClient } from "../bridge-client.js";
 import { createRuntimeUiController, type RuntimeUiController } from "../runtime-ui/index.js";
-import type { ScreenSlots } from "./contract.js";
+import type { ScreenSlots, SlotValue } from "./contract.js";
 import { createConnectionSlot, type ConnectionSlotOptions } from "./connections.js";
 import { createFontSlot, type DeviceFontsPermissionState, type FontSlotOptions } from "./fonts.js";
-import { createPageSlot, type PageSlotOptions } from "./pages.js";
 import { createPopupLayerSlot, type PopupLayerSlotOptions } from "./popups.js";
 import { createShellSlot, type ShellSlotOptions } from "./shell.js";
 import { createUpdateSlot } from "./updates.js";
-import type { SlotValue } from "./contract.js";
 
 export interface DesktopScreenSlotsOptions {
   readonly connections?: ConnectionSlotOptions;
   readonly shell?: ShellSlotOptions;
   readonly popups?: PopupLayerSlotOptions;
-  readonly pages?: PageSlotOptions;
   readonly fonts?: FontSlotOptions;
   readonly runtimeUi?: RuntimeUiController;
 }
@@ -48,8 +45,7 @@ export function createDesktopScreenSlots(
       options.shell?.onSetLocale?.(locale);
     },
   });
-  const popups = createPopupLayerSlot(bridge, options.popups);
-  const pages = createPageSlot(bridge, { popups: popups.slot, chromePool: popups.chromePool, ...options.pages });
+  const popups = createPopupLayerSlot(options.popups);
   const fonts = createFontSlot(bridge, options.fonts);
   const updates = createUpdateSlot(bridge);
 
@@ -57,7 +53,7 @@ export function createDesktopScreenSlots(
     connections: connections.slot,
     shell: shell.slot,
     popups: popups.slot,
-    pages: pages.slot,
+    pages: null,
     fonts: fonts.slot,
     updates: updates.slot,
   };
@@ -71,7 +67,6 @@ export function createDesktopScreenSlots(
       runtimeUi.close();
       updates.dispose();
       fonts.dispose();
-      pages.dispose();
       popups.dispose();
       shell.dispose();
       connections.dispose();

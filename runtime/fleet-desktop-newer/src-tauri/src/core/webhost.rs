@@ -16,6 +16,7 @@ use super::{bridge::{Bridge, Caller}, hub::Hub, log::Logger, types::Role};
 pub const APP_ORIGIN: &str = "fleet-desktop://app";
 const SCHEME: &str = "fleet-desktop";
 const HANDLER: &str = "fleetDesktop";
+const BLANK: &str = "fleet-desktop://app/__fleet/blank";
 const MAX_CHUNK: usize = 256 * 1024;
 
 /// One request a Fleet document made to `fleet-desktop://app`. Header names are lower case.
@@ -38,6 +39,15 @@ pub struct AppReply {
 /// Implemented by connect (app_scheme.rs).
 pub trait SchemeHandler: Send + Sync {
     fn handle(&self, request: AppRequest, reply: AppReply);
+}
+
+/// Implemented by connect (download.rs). Main thread.
+pub trait DownloadHandler: Send + Sync {
+    /// False cancels. Otherwise WebKit writes to `destination`, which must not exist yet: hand out a temporary neighbour of
+    /// the chosen file so a failed download never costs the person the file it would have replaced.
+    fn decide(&self, caller: &Caller, url: &tauri::Url, destination: &mut std::path::PathBuf) -> bool;
+    /// `success` false: remove the temporary file and leave the chosen one as it was.
+    fn finished(&self, caller: &Caller, url: &tauri::Url, success: bool);
 }
 
 struct Task { task: Retained<ProtocolObject<dyn WKURLSchemeTask>>, cancelled: CancellationToken }
@@ -91,7 +101,7 @@ impl AppReply {
     }
 }
 
-struct Shared { bridge: Arc<Bridge>, scheme: OnceLock<Arc<dyn SchemeHandler>>, log: Logger }
+struct Shared { bridge: Arc<Bridge>, scheme: OnceLock<Arc<dyn SchemeHandler>>, download: OnceLock<Arc<dyn DownloadHandler>>, log: Logger }
 struct Identity { shared: Arc<Shared>, caller: Caller }
 
 define_class!(
@@ -134,6 +144,11 @@ impl Scheme {
             let body = Bytes::from(shared.bridge.bootstrap(caller).to_string());
             reply.head(200, vec![("Content-Type".into(), "application/json".into()), ("Cache-Control".into(), "no-store".into())]);
             tauri::async_runtime::spawn(async move { reply.chunk(body).await; reply.finish(); });
+            return;
+        }
+        if url == BLANK {
+            reply.head(200, vec![("Content-Type".into(), "text/html; charset=utf-8".into()), ("Content-Security-Policy".into(), "default-src 'none'".into())]);
+            tauri::async_runtime::spawn(async move { reply.chunk(Bytes::from_static(b"<!doctype html><title></title>")).await; reply.finish(); });
             return;
         }
         let body = request.HTTPBody().map(|data| Bytes::from(data.to_vec())).unwrap_or_default();
@@ -194,18 +209,35 @@ impl WebHost {
             // JSON is valid JavaScript apart from nothing since ES2019; the shim freezes this receiver.
             drop(on_main(move || { if let Some(view) = app.get_webview(&label) { let _ = view.eval(format!("__fleetDesktopDeliver({envelope})")); } }));
         }));
-        Arc::new(Self { app, shared: Arc::new(Shared { bridge, scheme: OnceLock::new(), log }) })
+        Arc::new(Self { app, shared: Arc::new(Shared { bridge, scheme: OnceLock::new(), download: OnceLock::new(), log }) })
     }
 
     pub fn set_scheme_handler(&self, handler: Arc<dyn SchemeHandler>) { let _ = self.shared.scheme.set(handler); }
 
+    pub fn set_download_handler(&self, handler: Arc<dyn DownloadHandler>) { let _ = self.shared.download.set(handler); }
+
     /// Start a window for one Fleet document. The owner adds size, chrome and level, then builds it on the main thread.
     /// Call `closed` when the window is destroyed.
     pub fn window<'a>(&'a self, label: &str, role: Role, hub: Arc<Hub>, shim: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
-        let url = format!("{APP_ORIGIN}/{}", role.document());
+        self.window_at(format!("{APP_ORIGIN}/{}", role.document()), label, role, hub, shim)
+    }
+
+    /// Same window with an empty page. The bootstrap is read once at document start, so a document that must see the home
+    /// Console starts here and is opened with `open_document` when the Console is ready (Electron loads the screen then too).
+    pub fn window_blank<'a>(&'a self, label: &str, role: Role, hub: Arc<Hub>, shim: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+        self.window_at(BLANK.into(), label, role, hub, shim)
+    }
+
+    pub fn open_document(&self, label: &str, role: Role) -> super::Result<()> {
+        let window = self.app.get_webview_window(label).ok_or("no such window")?;
+        Ok(window.navigate(format!("{APP_ORIGIN}/{}", role.document()).parse()?)?)
+    }
+
+    fn window_at<'a>(&'a self, url: String, label: &str, role: Role, hub: Arc<Hub>, shim: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
         self.shared.bridge.attach(label, role);
         let owner = label.to_owned();
         let log = self.shared.log.clone();
+        let (shared, saver) = (self.shared.clone(), Caller { label: label.into(), role });
         WebviewWindowBuilder::new(&self.app, label, WebviewUrl::CustomProtocol(url.parse().expect("document url")))
             .with_webview_configuration(self.configuration(label, role))
             .initialization_script(shim)
@@ -214,6 +246,15 @@ impl WebHost {
                 let allowed = url.scheme() == SCHEME && url.host_str() == Some("app") && url.port().is_none() && !url.path().starts_with("/s/");
                 if !allowed { log.info("blocked navigation outside the app document"); }
                 allowed
+            })
+            // Without a handler wry cancels every download.
+            .on_download(move |_, event| {
+                let Some(handler) = shared.download.get() else { return false };
+                match event {
+                    tauri::webview::DownloadEvent::Requested { url, destination } => handler.decide(&saver, &url, destination),
+                    tauri::webview::DownloadEvent::Finished { url, success, .. } => { handler.finished(&saver, &url, success); true }
+                    _ => true,
+                }
             })
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_page_load(move |_, payload| {

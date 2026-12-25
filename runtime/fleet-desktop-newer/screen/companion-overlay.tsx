@@ -34,6 +34,12 @@ import {
   openBufferedBridgeSocket,
   type BridgeSocketClientLike,
 } from "./slots/connection-transport.js";
+import {
+  installAppOriginFetch,
+  needsAsyncAppBodyNormalization,
+  normalizeAsyncAppBody,
+  normalizeSyncAppBody,
+} from "./slots/app-fetch.js";
 
 /** 메인 프로세스가 직접 여는 600ms보다 먼저 제독의 자리를 알려 준다. */
 const SUMMON_WAIT_MS = 480;
@@ -226,8 +232,18 @@ export function createDesktopHomeRelayTransport(
   const socketTransport = socketClient ? createBridgeSocketByteTransport(socketClient) : null;
 
   return {
-    request(connectionId, contractPath, init) {
-      return fetchImpl(buildDesktopHomeRelayUrl(connectionId, contractPath), init);
+    async request(connectionId, contractPath, init) {
+      const url = buildDesktopHomeRelayUrl(connectionId, contractPath);
+      const body = init?.body;
+      if (body == null || typeof body === "string" || body instanceof ArrayBuffer) {
+        return fetchImpl(url, init);
+      }
+      const headers = new Headers(init?.headers);
+      if (!needsAsyncAppBodyNormalization(body)) {
+        return fetchImpl(url, { ...init, headers, body: normalizeSyncAppBody(body, headers) });
+      }
+      const buffer = await normalizeAsyncAppBody(body, headers);
+      return fetchImpl(url, { ...init, headers, body: buffer });
     },
     async openEventsSocket(connectionId) {
       if (!socketTransport) {
@@ -510,6 +526,7 @@ function bootCompanionOverlay(): void {
   if (typeof document === "undefined") return;
   const rootEl = document.getElementById("app");
   if (!rootEl) return;
+  installAppOriginFetch();
   const bridge = resolveCompanionOverlayBridge();
   const handle = mountCompanionOverlayDocument(rootEl, bridge);
   window.addEventListener(

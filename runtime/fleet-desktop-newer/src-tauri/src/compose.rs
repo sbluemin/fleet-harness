@@ -14,6 +14,8 @@ pub fn run() {
         return;
     }
     tauri::Builder::default()
+        // tao brings the app to the front at launch by default, which would take focus from the person in background runs.
+        .activate_ignoring_other_apps(!env.start_inactive)
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(move |app| {
             wire(app.handle(), env.clone(), log.clone()).map_err(|error| error as Box<dyn std::error::Error>)
