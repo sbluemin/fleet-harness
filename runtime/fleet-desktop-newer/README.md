@@ -26,7 +26,12 @@ Run from `runtime/fleet-desktop-newer` (ensure `export PATH="$HOME/.cargo/bin:$P
 | Typecheck screen & check Rust | `pnpm typecheck`, `pnpm check:rust` |
 | Run screen unit tests | `pnpm exec vitest run --config vite.screen.config.ts` |
 | Run isolated dev app | `pnpm dev` (flags: `--no-build`, `--foreground`, `--release`, `--bundle`) |
-| Package macOS `.app` bundle | `pnpm pack:mac` (flags: `--dev`, `--debug`, `--zip`, `--skip-cargo`) |
+| Package a Mac app | `pnpm pack:mac --dev` (isolated test bundle), `--local` (behaves like the installed app, signed with this Mac's identity) |
+| Package the Windows app and installer | `pnpm pack:win` on Windows (needs NSIS) |
+
+## Release
+
+`.github/workflows/desktop-release.yml` builds this app beside the Electron Desktop and uploads `Fleet-Desktop-<version>-mac-arm64.{dmg,zip}`, `Fleet-Desktop-<version>-win-x64.exe` and the feeds `latest-fleet-desktop-mac.yml` and `latest-fleet-desktop.yml` to the same GitHub Release. Both apps share one version: `scripts/set-desktop-version.mjs` writes both `package.json` files, and Rust reads its version from there. `pack-mac.mjs --release` signs with Developer ID, notarizes and staples, and fails without the five Apple secrets; Windows installers are unsigned. These jobs use `continue-on-error`, so a failure leaves this app out of that release with a warning and does not hold back the Console or the Electron Desktop. `macos_only` recovery skips them.
 
 ## Data Locations
 
