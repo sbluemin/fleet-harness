@@ -39,6 +39,7 @@ const EXPAND_STEP = 60;
 /** 검색·거르기 결과의 상한. */
 const MAX_RESULTS = 120;
 const SYNC_POLL_MS = 2_000;
+const CUSTOM_REFRESH_MS = 150;
 
 /* ── 카탈로그 상태 (서버별 버킷, 재연결·전환 단일 경로로 무효화) ─────────── */
 
@@ -354,16 +355,32 @@ export function installCommodorePluginCatalog(events: ClientConsoleEventsCapabil
     bucket.catalog = EMPTY_CATALOG;
     emitKind(bucket, server, "catalog");
   });
-  // 다른 화면이 사용자 지정 MCP 서버를 추가·제거하거나 켜고 끄면 그 서버의 항목도 달라진다.
+  // 다른 화면이 사용자 지정 MCP 서버를 바꾸면 이 화면의 항목도 옛 설정이 된다 — 그대로 두면 편집 폼이 옛 값으로 덮어쓴다. 편집은
+  // 목록이 그대로라 사건만으로는 무엇이 바뀌었는지 모르고, 사건은 사령관 수만큼 오므로 모아서 한 번 다시 읽는다.
+  let timer: number | undefined;
   const offGlobal = events.subscribe(COMMODORE_CHANNEL, (payload) => {
     const event = payload as CommodoreEvent | null;
-    const { bucket, server } = resolveCatalogBucket();
-    if (event?.op !== "global-plugins" || liveCatalogDemand === 0 || bucket.inflight || !bucket.catalog.view) return;
-    const on = event.plugins.filter(isCustomMcp);
-    const known = bucket.catalog.view.plugins.filter((entry) => entry.custom?.enabled).map((entry) => entry.id);
-    if (on.length !== known.length || on.some((id) => !known.includes(id))) void loadPluginCatalog(true, server);
+    if (event?.op !== "global-plugins") return;
+    if (!event.plugins.some(isCustomMcp) && !resolveCatalogBucket().bucket.catalog.view?.plugins.some((entry) => entry.custom)) return;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      const { bucket, server } = resolveCatalogBucket();
+      if (bucket.disposed) return;
+      if (liveCatalogDemand === 0) {
+        bucket.generation += 1;
+        bucket.inflight = null;
+        bucket.inflightSwitchEpoch = -1;
+        bucket.catalog = EMPTY_CATALOG;
+        invalidatePluginDetailsInBucket(bucket, server);
+        emitKind(bucket, server, "catalog");
+        return;
+      }
+      const customs = () => JSON.stringify(bucket.catalog.view?.plugins.filter((entry) => entry.custom));
+      const before = customs();
+      void loadPluginCatalog(true, server).then(() => { if (customs() !== before) invalidatePluginDetailsInBucket(bucket, server); });
+    }, CUSTOM_REFRESH_MS);
   });
-  return () => { offSwitch(); offReconnect?.(); offGlobal(); };
+  return () => { offSwitch(); offReconnect?.(); offGlobal(); window.clearTimeout(timer); };
 }
 
 /** 등록부를 읽고, 받는 중인 마켓플레이스가 있는 동안에는 몇 초마다 다시 읽는다(카탈로그에는 사건 채널이 없다). */
