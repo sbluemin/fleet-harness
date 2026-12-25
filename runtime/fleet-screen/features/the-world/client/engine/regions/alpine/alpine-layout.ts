@@ -5,7 +5,6 @@ import {
   ALPINE_BRIDGE,
   ALPINE_BRIDGE_S,
   ALPINE_OVERLOOK,
-  ALPINE_SPRING,
   ALPINE_TARN,
   ALPINE_TRAIL_LENGTH,
   alpineGroundHeight,
@@ -169,12 +168,6 @@ function buildTrees(): readonly AlpinePlacement[] {
   return out;
 }
 
-const SPRING_CRAGS: readonly (readonly [number, number, number, number])[] = [
-  [1.4, -3.4, 2.6, 2],
-  [1.8, 3.6, 2.9, 0],
-  [-1.2, -0.4, 2.3, 1],
-];
-
 /** 폭포가 흐르는 절벽 면. */
 export function inWaterfallFace(x: number, z: number, pad: number): boolean {
   return x > 55 && x < 70 && Math.abs(z - ALPINE_TARN.z) < 3 + pad;
@@ -201,10 +194,6 @@ function buildRocks(): readonly AlpinePlacement[] {
       if (inWaterfallFace(x, z, scale)) continue;
       out.push({ x, z, scale, yaw: alpineHash(ix, iz, 15) * 6.283, variant: Math.floor(alpineHash(ix, iz, 16) * 4) });
     }
-  }
-  // 폭포가 솟는 바위 틈.
-  for (const [dx, dz, scale, variant] of SPRING_CRAGS) {
-    out.push({ x: ALPINE_SPRING.x + dx, z: ALPINE_SPRING.z + dz, scale, yaw: dz, variant });
   }
   return out;
 }

@@ -7,6 +7,7 @@ import { disposeFarTreeModels } from "./scene-far-trees.js";
 import { disposeFoliageLayer } from "./scene-foliage-tiles.js";
 import { disposeCanvasTexture } from "./scene-math.js";
 import { clearPropBatches } from "./scene-prop-batches.js";
+import { clearSightEntries } from "./scene-sight-culling.js";
 import { disposeDynamicSignResources } from "./scene-signage.js";
 
 export function disposeScene(ctx: SceneContext): void {
@@ -67,6 +68,7 @@ export function disposeScene(ctx: SceneContext): void {
   ctx.core.disposed = true;
   regionStages.dispose();
   clearPropBatches(ctx);
+  clearSightEntries(ctx);
   for (const entry of outpostEntries.values()) {
     disposeOutpostEntry(ctx, entry);
   }

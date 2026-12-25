@@ -3,7 +3,7 @@
 import {
   BufferAttribute,
   BufferGeometry,
-  type Color,
+  Color,
   DoubleSide,
   EqualDepth,
   GLSL3,
@@ -100,7 +100,11 @@ export function setupRoadMaterials(ctx: SceneContext): void {
       uSnow: meadowSnowUniform,
       uSunDir: { value: new Vector3(0.5, 0.85, 0.4) },
       uRoadGravel: { value: textures.villageGravelBump },
+      // 값은 렌더러가 장면 안개에서 채운다.
+      fogColor: { value: new Color() },
+      fogDensity: { value: 0 },
     },
+    fog: true,
     vertexShader: ROAD_RIBBON_VERTEX,
     fragmentShader: ROAD_RIBBON_FRAGMENT,
   }));
