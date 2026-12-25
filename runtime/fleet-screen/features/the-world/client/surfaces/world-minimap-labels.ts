@@ -56,6 +56,7 @@ const OWN_DOT_LEAD = 1;
 const FOREIGN_DOT_GAP = 7;
 /** 점에서 이만큼 떨어지면 이음선을 긋는다. */
 const LEADER_GAP = 8;
+const LEADER_BOX_STEP = 5;
 
 function glyphWidth(char: string): number {
   if (char.charCodeAt(0) >= 0x1100) return 9.8;
@@ -93,6 +94,19 @@ function distanceToLine(dot: MinimapLabelNode, from: MinimapLabelNode, lx: numbe
   const dy = ly - from.my;
   const t = Math.max(0, Math.min(1, ((dot.mx - from.mx) * dx + (dot.my - from.my) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(dot.mx - from.mx - dx * t, dot.my - from.my - dy * t);
+}
+
+/** 점에서 이름표까지의 이음선을 촘촘한 작은 상자로 바꾼다. 다른 이름표가 이음선을 덮거나 이음선이 이름표 뒤로 지나지 않게 한다. */
+function leaderBoxes(node: MinimapLabelNode, lx: number, ly: number, halfW: number, halfH: number): LabelObstacleBox[] {
+  const steps = Math.ceil(Math.hypot(lx - node.mx, ly - node.my) / LEADER_BOX_STEP);
+  const out: LabelObstacleBox[] = [];
+  for (let i = 1; i < steps; i += 1) {
+    const cx = node.mx + ((lx - node.mx) * i) / steps;
+    const cy = node.my + ((ly - node.my) * i) / steps;
+    if (Math.abs(cx - lx) < halfW && Math.abs(cy - ly) < halfH) break;
+    out.push({ cx, cy, halfW: 1, halfH: 1 });
+  }
+  return out;
 }
 
 /** 이름표를 놓을 가장 가까운 빈자리. 북쪽 마을은 점 위, 나머지는 점 아래를 먼저 본다. */
@@ -138,6 +152,9 @@ function findLabelSpot(
         const needed = linked ? Math.min(ownGap + OWN_DOT_LEAD, FOREIGN_DOT_GAP) : ownGap + OWN_DOT_LEAD;
         return gapToOther < Math.max(0, needed) || (linked && distanceToLine(other, node, lx, ly) < other.dotR + 1.5);
       })) continue;
+      if (linked && leaderBoxes(node, lx, ly, halfW, halfH).some((line) => (
+        nearBoxes.some((box) => Math.abs(line.cx - box.cx) < box.halfW && Math.abs(line.cy - box.cy) < box.halfH)
+      ))) continue;
       best = { lx, ly, needsLeader: linked };
       bestCost = cost;
     }
@@ -190,6 +207,7 @@ function placeInOrder(
       if (!spot) continue;
       placement = { ...size, height, spot };
       boxes.push({ cx: spot.lx, cy: spot.ly, halfW: size.width * 0.5 + 1.5, halfH: height * 0.5 + 1 });
+      if (spot.needsLeader) boxes.push(...leaderBoxes(node, spot.lx, spot.ly, size.width * 0.5, height * 0.5));
       break;
     }
     out.set(node.id, placement);
