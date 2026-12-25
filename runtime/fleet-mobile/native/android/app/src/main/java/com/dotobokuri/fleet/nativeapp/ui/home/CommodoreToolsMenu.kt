@@ -1,5 +1,21 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.foundation.layout.width
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroup
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupGap
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetMotion
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
+import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
 import android.os.Build
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -38,11 +54,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.TrackChanges
@@ -51,7 +64,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.MutableState
 import com.dotobokuri.fleet.nativeapp.connections.HomeRosterEvent
@@ -62,9 +74,6 @@ import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -184,11 +193,10 @@ internal class CommodoreDetailLabels(val korean: Boolean) {
     CommodoreDetailSection.SETTINGS -> if (korean) "설정" else "Settings"
   }
 
-  val contextUsageTitle: String get() = if (korean) "컨텍스트 사용량" else "Context usage"
+  val contextUsageTitle: String get() = if (korean) "컨텍스트" else "Context"
   val contextNoUsage: String get() = if (korean) "아직 컨텍스트 사용 기록이 없어요." else "No context usage recorded yet."
   fun contextCompactNote(percent: Int): String =
     if (korean) "대화가 창의 ${percent}%에 닿으면 같은 세션에서 요약을 요청해요." else "Compacts in the same session at $percent% of the window."
-  val quickModelTitle: String get() = if (korean) "모델 · 강도" else "Model & effort"
   val clearConversation: String get() = if (korean) "대화 기록 지우기" else "Clear conversation"
   val clearConfirmTitle: String get() = if (korean) "대화 기록을 지울까요?" else "Clear conversation?"
   val clearConfirmBody: String get() =
@@ -204,11 +212,6 @@ internal class CommodoreDetailLabels(val korean: Boolean) {
   /** `commodore.mobile.attention` — the sessions value that takes the awaiting tone. */
   fun isAttention(value: String): Boolean = value.startsWith(if (korean) "확인 필요 " else "Needs you ")
 
-  /** The foot line: usage · sessions · total cost. */
-  fun usageLine(sessions: Int, costUsd: Double): String {
-    val cost = String.format(java.util.Locale.US, "%.2f", costUsd)
-    return if (korean) "사용 · 세션 $sessions · 누적 \$$cost" else "Usage · session $sessions · total \$$cost"
-  }
 }
 
 /** What the detail screen reads beyond the home roster. Every field stays null until its own request answers. */
@@ -225,8 +228,7 @@ internal data class CommodoreDetailSummary(
  * The value line of each row, from data the app actually holds — nothing is guessed. Mirrors the web:
  * network has none; sessions come from the sessions owner (needs you → in progress → objectives);
  * theaters show the one label or a count;
- * tasks show the enabled count; info shows the memory count only when there is memory; settings show
- * the commodore model.
+ * routines and memory show a count only when there is one. Models have rows of their own.
  */
 internal fun commodoreDetailValue(
   section: CommodoreDetailSection,
@@ -248,13 +250,9 @@ internal fun commodoreDetailValue(
       else -> null
     }
   }
-  CommodoreDetailSection.ROUTINES -> summary.routinesEnabled?.let { CommodoreDetailValue(labels.enabledCount(it)) }
+  CommodoreDetailSection.ROUTINES -> summary.routinesEnabled?.takeIf { it > 0 }?.let { CommodoreDetailValue(labels.enabledCount(it)) }
   CommodoreDetailSection.INFO -> summary.memoryCount?.takeIf { it > 0 }?.let { CommodoreDetailValue(labels.count(it)) }
-  CommodoreDetailSection.SETTINGS -> summary.view?.let { view ->
-    val raw = view.state.model?.takeIf { it.isNotBlank() } ?: view.defaults.model
-    val pretty = ProfileConstants.resolveModelDisplayName(raw, summary.agentRoster)
-    pretty.takeIf { it.isNotBlank() }?.let(::CommodoreDetailValue)
-  }
+  CommodoreDetailSection.SETTINGS -> null
 }
 
 internal fun commodoreDetailStatus(view: ProfileCommodoreView, strings: ProfileStrings): String {
@@ -445,6 +443,8 @@ private fun CommodoreDetailHost(
   var showQuickCommodoreModel by remember(commodore.id) { mutableStateOf(false) }
   var showQuickCommanderModel by remember(commodore.id) { mutableStateOf(false) }
   var showClearConfirm by remember(commodore.id) { mutableStateOf(false) }
+  var showContext by remember(commodore.id) { mutableStateOf(false) }
+  var profileReload by remember(commodore.id) { mutableIntStateOf(0) }
   var quickBusy by remember(commodore.id) { mutableStateOf(false) }
 
   Box(
@@ -459,43 +459,42 @@ private fun CommodoreDetailHost(
   ) {
     MarkdownLightboxHost {
       Column(Modifier.fillMaxSize()) {
-      Box(
-        Modifier
-          .fillMaxWidth()
-          .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-          .padding(horizontal = 16.dp, vertical = 10.dp)
-          .heightIn(min = 44.dp),
-      ) {
-        HomeFloatingBackButton(
-          onClick = {
+      FleetTopBar(
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+        leading = {
+          FleetIconButton(
+            Icons.AutoMirrored.Rounded.ArrowBack,
             when {
-              section == null -> onClose()
-              (section == CommodoreDetailSection.MAP || section == CommodoreDetailSection.INFO) && backDispatcher != null ->
-                backDispatcher.onBackPressed()
-              else -> onSection(null)
-            }
-          },
-          contentDescriptionText = when {
-            returnsToSessions -> if (labels.korean) "지휘관 세션으로 돌아가기" else "Back to commander sessions"
-            section != null -> labels.backToDetail
-            else -> labels.backToConversation
-          },
-          modifier = Modifier.align(Alignment.CenterStart).testTag("commodore-detail-back"),
-        )
-        if (section != null) {
-          Text(
-            text = labels.title(section),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.primaryText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-              .align(Alignment.Center)
-              .padding(horizontal = 56.dp)
-              .semantics { heading() }
-              .testTag("commodore-detail-title"),
+              returnsToSessions -> if (labels.korean) "지휘관 세션으로 돌아가기" else "Back to commander sessions"
+              section != null -> labels.backToDetail
+              else -> labels.backToConversation
+            },
+            onClick = {
+              when {
+                section == null -> onClose()
+                (section == CommodoreDetailSection.MAP || section == CommodoreDetailSection.INFO) && backDispatcher != null ->
+                  backDispatcher.onBackPressed()
+                else -> onSection(null)
+              }
+            },
+            modifier = Modifier.testTag("commodore-detail-back"),
           )
+        },
+        trailing = {
+          if (section == CommodoreDetailSection.SETTINGS || section == CommodoreDetailSection.THEATERS) {
+            FleetMenuButton(if (labels.korean) "화면 메뉴" else "Screen actions") { dismiss ->
+              FleetMenuItem(Icons.Rounded.Refresh, profileStrings.refresh) {
+                dismiss()
+                profileReload += 1
+              }
+            }
+          } else {
+            Spacer(Modifier.width(48.dp))
+          }
+        },
+      ) {
+        if (section != null) {
+          FleetTitle(labels.title(section), Modifier.semantics { heading() }.testTag("commodore-detail-title"))
         }
       }
       AnimatedContent(
@@ -520,6 +519,7 @@ private fun CommodoreDetailHost(
             onEdit = if (canEdit && summary.view != null) ({ if (session.isValid) onEditing(true) }) else null,
             onQuickCommodoreModel = if (canEdit && summary.view != null) ({ showQuickCommodoreModel = true }) else null,
             onQuickCommanderModel = if (canEdit && summary.view != null) ({ showQuickCommanderModel = true }) else null,
+            onOpenContext = { showContext = true },
             onRequestClearConversation = if (canEdit) ({ showClearConfirm = true }) else null,
             onOpen = { if (session.isValid) onSection(it.destination) },
           )
@@ -557,7 +557,7 @@ private fun CommodoreDetailHost(
                   session = session,
                   commodoreId = commodore.id,
                   avatarLooks = avatarLooks,
-                  showsDescription = false,
+                  reloadKey = profileReload,
                   focusTheaters = true,
                   onDeleted = onClose,
                 )
@@ -566,7 +566,7 @@ private fun CommodoreDetailHost(
                   session = session,
                   commodoreId = commodore.id,
                   avatarLooks = avatarLooks,
-                  showsDescription = false,
+                  reloadKey = profileReload,
                   focusTheaters = false,
                   onDeleted = onClose,
                 )
@@ -580,7 +580,7 @@ private fun CommodoreDetailHost(
                 onRequestReview = { draft -> onRequest(OwnerConversationRequest(draft = draft)) },
                 strings = remember(labels.korean) { MemoryStrings(labels.korean) },
                 header = if (summary.view != null || !canEdit) ({
-                  CommodoreDetailDescription(description, descriptionState?.descriptionUpdatedAt, labels.korean, canEdit, saveDescription)
+                  CommodoreDetailDescription(description, labels.korean, canEdit, saveDescription)
                 }) else null,
               )
             }
@@ -614,6 +614,10 @@ private fun CommodoreDetailHost(
       )
     }
 
+    if (showContext && view != null) {
+      DetailContextSheet(view.run.context, labels, onDismiss = { showContext = false })
+    }
+
     // A8: Direct model pickers from detail overview
     if (showQuickCommodoreModel && view != null && canEdit) {
       val defaultName = ProfileConstants.resolveModelDisplayName(view.defaults.model, summary.agentRoster)
@@ -629,6 +633,7 @@ private fun CommodoreDetailHost(
         strings = profileStrings,
         isSaving = quickBusy,
         roleThreshold = summary.routingPoolSummary?.thresholds?.overseer,
+        note = profileStrings.commodoreModelHint,
         onDismiss = { if (!quickBusy) showQuickCommodoreModel = false },
         onApply = { model, effort, speed ->
           quickBusy = true
@@ -667,6 +672,7 @@ private fun CommodoreDetailHost(
         strings = profileStrings,
         isSaving = quickBusy,
         roleThreshold = summary.routingPoolSummary?.thresholds?.lead,
+        note = profileStrings.commanderModelHint,
         routingPoolSummary = summary.routingPoolSummary,
         onDismiss = { if (!quickBusy) showQuickCommanderModel = false },
         onApply = { model, effort, speed ->
@@ -740,10 +746,9 @@ private fun CommodoreDetailHost(
     val undoTarget = undoPreviousLook
     if (undoTarget != null || quickBannerMessage != null) {
       Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = FleetShape.Card,
         color = palette.floatingSurface,
-        border = BorderStroke(1.dp, palette.hairlineStrong),
-        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, palette.hairline),
         modifier = Modifier
           .align(Alignment.BottomCenter)
           .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
@@ -794,7 +799,7 @@ private fun CommodoreDetailHost(
 
 private fun detailTransition(forward: Boolean, reducedMotion: Boolean): ContentTransform {
   if (reducedMotion) return EnterTransition.None togetherWith ExitTransition.None
-  val duration = 220
+  val duration = FleetMotion.APPEAR_MS
   return if (forward) {
     (slideInHorizontally(tween(duration)) { it / 4 } + fadeIn(tween(duration))) togetherWith
       (slideOutHorizontally(tween(duration)) { -it / 8 } + fadeOut(tween(duration / 2)))
@@ -933,6 +938,7 @@ private fun CommodoreDetailOverview(
   onEdit: (() -> Unit)?,
   onQuickCommodoreModel: (() -> Unit)?,
   onQuickCommanderModel: (() -> Unit)?,
+  onOpenContext: () -> Unit,
   onRequestClearConversation: (() -> Unit)?,
   onOpen: (CommodoreDetailSection) -> Unit,
 ) {
@@ -947,7 +953,7 @@ private fun CommodoreDetailOverview(
         .widthIn(max = 560.dp)
         .fillMaxWidth()
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-        .padding(horizontal = 16.dp),
+        .padding(horizontal = FleetSpace.Page),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       Spacer(Modifier.height(8.dp))
@@ -955,7 +961,7 @@ private fun CommodoreDetailOverview(
       Spacer(Modifier.height(12.dp))
       Text(
         text = name,
-        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+        style = MaterialTheme.typography.titleLarge,
         color = palette.primaryText,
         textAlign = TextAlign.Center,
         maxLines = 2,
@@ -973,115 +979,79 @@ private fun CommodoreDetailOverview(
         )
       }
       if (canEdit) {
-        Spacer(Modifier.height(12.dp))
         // 「Edit」 opens the name and look sheet. It waits for the state read (the stored alias) and a full login.
-        Surface(
+        TextButton(
           onClick = { onEdit?.invoke() },
           enabled = onEdit != null,
-          shape = CircleShape,
-          color = palette.floatingSurface,
-          border = BorderStroke(1.dp, palette.hairline),
           modifier = Modifier
-            .heightIn(min = 36.dp)
-            .alpha(if (onEdit != null) 1f else 0.5f)
-            .semantics {
-              contentDescription = labels.editDescription(name)
-              role = Role.Button
-            }
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = labels.editDescription(name) }
             .testTag("commodore-detail-edit"),
-        ) {
-          Box(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-            Text(labels.edit, style = MaterialTheme.typography.labelLarge, color = palette.primaryText)
-          }
-        }
-      }
-      // A7: Current session context usage card (window, inputTokens, compactAt, detail)
-      if (view != null) {
-        Spacer(Modifier.height(16.dp))
-        DetailContextUsageCard(
-          context = view.run.context,
-          labels = labels,
-          palette = palette,
-        )
-      }
-      // A8: High-frequency model & effort quick access card
-      if (view != null && canEdit && onQuickCommodoreModel != null && onQuickCommanderModel != null) {
-        Spacer(Modifier.height(12.dp))
-        DetailQuickModelCard(
-          view = view,
-          agentRoster = summary.agentRoster,
-          launchRoster = summary.launchRoster,
-          profileStrings = profileStrings,
-          palette = palette,
-          onPickCommodoreModel = onQuickCommodoreModel,
-          onPickCommanderModel = onQuickCommanderModel,
-        )
+        ) { Text(labels.edit) }
       }
       Spacer(Modifier.height(16.dp))
-      Column(Modifier.semantics { contentDescription = labels.sections }) {
-        DetailCard(
-          palette = palette,
-          rows = CommodoreDetailSection.firstCard,
-          commodore = commodore,
-          summary = summary,
-          sessionsValue = sessionsValue,
-          labels = labels,
-          onOpen = onOpen,
-        )
-        Spacer(Modifier.height(16.dp))
-        DetailCard(
-          palette = palette,
-          rows = CommodoreDetailSection.secondCard,
-          commodore = commodore,
-          summary = summary,
-          sessionsValue = sessionsValue,
-          labels = labels,
-          onOpen = onOpen,
-        )
-      }
-      // A8: Clear conversation action (writable only)
-      if (canEdit && onRequestClearConversation != null) {
-        Spacer(Modifier.height(16.dp))
-        Surface(
-          shape = RoundedCornerShape(16.dp),
-          color = if (palette.isDark) palette.floatingSurface else palette.subtleSurface,
-          border = BorderStroke(1.dp, palette.hairline),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Row(
-            Modifier
-              .fillMaxWidth()
-              .heightIn(min = 52.dp)
-              .clickable(role = Role.Button, onClick = onRequestClearConversation)
-              .testTag("commodore-detail-clear-conversation")
-              .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Icon(
-              Icons.Outlined.DeleteSweep,
-              contentDescription = null,
-              tint = palette.statusError,
-              modifier = Modifier.size(22.dp),
+      Column(
+        Modifier.semantics { contentDescription = labels.sections },
+        verticalArrangement = Arrangement.spacedBy(FleetGroupGap),
+      ) {
+        if (view != null) {
+          FleetGroup {
+            FleetGroupRow(
+              profileStrings.commodoreModelLabel,
+              value = commodoreModelSummary(view, summary.agentRoster, profileStrings),
+              onClick = onQuickCommodoreModel,
+              modifier = Modifier.testTag("commodore-detail-commodore-model"),
             )
-            Text(
-              text = labels.clearConversation,
-              style = MaterialTheme.typography.bodyLarge,
-              color = palette.statusError,
-              modifier = Modifier.weight(1f),
+            FleetGroupDivider()
+            FleetGroupRow(
+              profileStrings.commanderModelLabel,
+              value = commanderModelSummary(view, summary.launchRoster, profileStrings),
+              onClick = onQuickCommanderModel,
+              modifier = Modifier.testTag("commodore-detail-commander-model"),
+            )
+            FleetGroupDivider()
+            val context = view.run.context?.takeIf { it.maxTokens > 0L }
+            FleetGroupRow(
+              labels.contextUsageTitle,
+              value = context?.let { "${it.percent}%" },
+              valueColor = contextColor(context, palette),
+              onClick = onOpenContext,
+              modifier = Modifier.testTag("commodore-detail-context"),
             )
           }
         }
-      }
-      if (view != null) {
-        Spacer(Modifier.height(16.dp))
-        Text(
-          text = labels.usageLine(view.run.sessionCount, view.run.costUsd),
-          style = MaterialTheme.typography.labelSmall,
-          color = palette.mutedText,
-          textAlign = TextAlign.Center,
-          modifier = Modifier.testTag("commodore-detail-usage"),
-        )
+        for (rows in listOf(CommodoreDetailSection.firstCard, CommodoreDetailSection.secondCard)) {
+          FleetGroup {
+            rows.forEachIndexed { index, section ->
+              if (index > 0) FleetGroupDivider(start = 50.dp)
+              val value = commodoreDetailValue(section, commodore, summary, labels, sessionsValue)
+              FleetGroupRow(
+                labels.title(section),
+                icon = section.icon(),
+                value = value?.text,
+                valueColor = when (value?.tone) {
+                  CommodoreDetailTone.AWAITING -> palette.statusWaiting
+                  CommodoreDetailTone.DANGER -> palette.statusError
+                  else -> palette.secondaryText
+                },
+                onClick = { onOpen(section) },
+                modifier = Modifier.testTag("commodore-detail-row-${section.key}"),
+              )
+            }
+          }
+        }
+        // A8: Clear conversation action (writable only)
+        if (canEdit && onRequestClearConversation != null) {
+          FleetGroup {
+            FleetGroupRow(
+              labels.clearConversation,
+              titleColor = palette.statusError,
+              chevron = false,
+              onClick = onRequestClearConversation,
+              modifier = Modifier.testTag("commodore-detail-clear-conversation"),
+            )
+          }
+        }
       }
       Spacer(Modifier.height(24.dp))
       // Full-bleed bottom: the page runs under the navigation bar and only the last row clears it.
@@ -1090,206 +1060,70 @@ private fun CommodoreDetailOverview(
   }
 }
 
+private fun contextColor(context: ProfileContextUsage?, palette: HomePalette) = when {
+  context == null -> palette.secondaryText
+  context.compactPercent?.let { context.percent >= it } == true -> palette.statusError
+  context.percent >= 70 -> palette.statusWaiting
+  else -> palette.secondaryText
+}
+
 internal fun formatContextTokens(tokens: Long): String = when {
   tokens >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", tokens / 1_000_000.0)
   tokens >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", tokens / 1_000.0)
   else -> tokens.toString()
 }
 
+/** How full the conversation is, when it will be summarized, and what fills it. */
 @Composable
-private fun DetailContextUsageCard(
-  context: ProfileContextUsage?,
-  labels: CommodoreDetailLabels,
-  palette: HomePalette,
-) {
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = if (palette.isDark) palette.floatingSurface else palette.subtleSurface,
-    border = BorderStroke(1.dp, palette.hairline),
-    modifier = Modifier.fillMaxWidth().testTag("commodore-detail-context"),
-  ) {
+private fun DetailContextSheet(context: ProfileContextUsage?, labels: CommodoreDetailLabels, onDismiss: () -> Unit) {
+  val palette = rememberHomePalette()
+  FleetSheet(labels.contextUsageTitle, onDismiss) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+      Modifier.fillMaxWidth().padding(horizontal = FleetSpace.Page),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = labels.contextUsageTitle,
-          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-          color = palette.secondaryText,
-        )
-        if (context != null && context.maxTokens > 0L) {
-          val tone = when {
-            context.compactPercent != null && context.percent >= context.compactPercent!! -> palette.statusError
-            context.percent >= 70 -> palette.statusWaiting
-            else -> palette.primaryText
-          }
-          Text(
-            text = "${context.percent}% · ${formatContextTokens(context.usedTokens)} / ${formatContextTokens(context.maxTokens)}",
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = tone,
-          )
-        }
-      }
       if (context == null || context.maxTokens <= 0L) {
-        Text(
-          text = labels.contextNoUsage,
-          style = MaterialTheme.typography.bodySmall,
-          color = palette.mutedText,
-        )
-      } else {
-        LinearProgressIndicator(
-          progress = { context.ratio },
-          modifier = Modifier.fillMaxWidth().height(6.dp),
-        )
-        val compactPercent = context.compactPercent
-        if (compactPercent != null) {
-          Text(
-            text = labels.contextCompactNote(compactPercent),
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.mutedText,
-          )
-        }
-        val slices = context.detail?.slices.orEmpty()
-        if (slices.isNotEmpty()) {
-          val breakdown = slices.take(3).joinToString(" · ") { "${it.label} ${formatContextTokens(it.tokens)}" }
-          Text(
-            text = breakdown,
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.mutedText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+        Text(labels.contextNoUsage, style = MaterialTheme.typography.bodyLarge, color = palette.secondaryText)
+        return@Column
+      }
+      Text(
+        "${context.percent}% · ${formatContextTokens(context.usedTokens)} / ${formatContextTokens(context.maxTokens)}",
+        style = MaterialTheme.typography.bodyLarge, color = palette.primaryText,
+      )
+      LinearProgressIndicator(
+        progress = { context.ratio },
+        modifier = Modifier.fillMaxWidth().height(6.dp),
+        color = contextColor(context, palette).takeIf { it != palette.secondaryText } ?: palette.primaryText,
+        drawStopIndicator = {},
+      )
+      context.compactPercent?.let {
+        Text(labels.contextCompactNote(it), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+      }
+      context.detail?.slices.orEmpty().take(3).forEach { slice ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+          Text(slice.label, style = MaterialTheme.typography.bodySmall, color = palette.primaryText)
+          Text(formatContextTokens(slice.tokens), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
         }
       }
     }
-  }
-}
-
-@Composable
-private fun DetailQuickModelCard(
-  view: ProfileCommodoreView,
-  agentRoster: List<ProfileModelGroup>,
-  launchRoster: List<ProfileModelGroup>,
-  profileStrings: ProfileStrings,
-  palette: HomePalette,
-  onPickCommodoreModel: () -> Unit,
-  onPickCommanderModel: () -> Unit,
-) {
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = if (palette.isDark) palette.floatingSurface else palette.subtleSurface,
-    border = BorderStroke(1.dp, palette.hairline),
-    modifier = Modifier.fillMaxWidth().testTag("commodore-detail-quick-models"),
-  ) {
-    Column(Modifier.fillMaxWidth()) {
-      QuickModelRow(
-        label = profileStrings.commodoreModelLabel,
-        value = commodoreModelSummary(view, agentRoster, profileStrings),
-        palette = palette,
-        onClick = onPickCommodoreModel,
-      )
-      HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = palette.hairline)
-      QuickModelRow(
-        label = profileStrings.commanderModelLabel,
-        value = commanderModelSummary(view, launchRoster, profileStrings),
-        palette = palette,
-        onClick = onPickCommanderModel,
-      )
-    }
-  }
-}
-
-@Composable
-private fun QuickModelRow(
-  label: String,
-  value: String,
-  palette: HomePalette,
-  onClick: () -> Unit,
-) {
-  Row(
-    Modifier
-      .fillMaxWidth()
-      .heightIn(min = 48.dp)
-      .clickable(role = Role.Button, onClick = onClick)
-      .padding(horizontal = 16.dp, vertical = 10.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-      color = palette.primaryText,
-      modifier = Modifier.weight(1f),
-    )
-    Text(
-      text = value,
-      style = MaterialTheme.typography.bodySmall,
-      color = palette.secondaryText,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-    Icon(
-      Icons.Rounded.ChevronRight,
-      contentDescription = null,
-      tint = palette.mutedText,
-      modifier = Modifier.size(18.dp),
-    )
   }
 }
 
 /**
- * The home roster's own avatar (the real look and run state), drawn at 104dp. The roster renders it at
+ * The home roster's own avatar (the real look and run state), drawn at 88dp. The roster renders it at
  * 44dp, so the density is scaled for this subtree: the avatar surface is allocated at the large size
  * rather than stretched.
  */
 @Composable
 private fun DetailAvatar(commodore: CommodoreItem, commodoreAvatar: @Composable (CommodoreItem) -> Unit) {
   val density = LocalDensity.current
-  val scale = 104f / 44f
+  val scale = 88f / 44f
   Box(
-    Modifier.size(104.dp).clearAndSetSemantics { },
+    Modifier.size(88.dp).clearAndSetSemantics { },
     contentAlignment = Alignment.Center,
   ) {
     CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale)) {
       commodoreAvatar(commodore)
-    }
-  }
-}
-
-@Composable
-private fun DetailCard(
-  palette: HomePalette,
-  rows: List<CommodoreDetailSection>,
-  commodore: CommodoreItem,
-  summary: CommodoreDetailSummary,
-  sessionsValue: String?,
-  labels: CommodoreDetailLabels,
-  onOpen: (CommodoreDetailSection) -> Unit,
-) {
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = if (palette.isDark) palette.floatingSurface else palette.subtleSurface,
-    border = BorderStroke(1.dp, palette.hairline),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column {
-      rows.forEachIndexed { index, section ->
-        if (index > 0) HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = palette.hairline)
-        DetailRow(
-          palette = palette,
-          icon = section.icon(),
-          label = labels.title(section),
-          value = commodoreDetailValue(section, commodore, summary, labels, sessionsValue),
-          openLabel = labels.open,
-          tag = "commodore-detail-row-${section.key}",
-          onClick = { onOpen(section) },
-        )
-      }
     }
   }
 }
@@ -1301,53 +1135,4 @@ private fun CommodoreDetailSection.icon(): ImageVector = when (this) {
   CommodoreDetailSection.ROUTINES -> Icons.Outlined.Schedule
   CommodoreDetailSection.INFO -> Icons.AutoMirrored.Outlined.LibraryBooks
   CommodoreDetailSection.SETTINGS -> Icons.Outlined.Settings
-}
-
-@Composable
-private fun DetailRow(
-  palette: HomePalette,
-  icon: ImageVector,
-  label: String,
-  value: CommodoreDetailValue?,
-  openLabel: String,
-  tag: String,
-  onClick: () -> Unit,
-) {
-  // clickable merges the label and value texts, so TalkBack reads "Theaters, fleet-harness, button".
-  Row(
-    Modifier
-      .fillMaxWidth()
-      .heightIn(min = 52.dp)
-      .clickable(onClickLabel = openLabel, role = Role.Button, onClick = onClick)
-      .testTag(tag)
-      .padding(horizontal = 16.dp, vertical = 12.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Icon(icon, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(22.dp))
-    Text(
-      text = label,
-      style = MaterialTheme.typography.bodyLarge,
-      color = palette.primaryText,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.weight(1f),
-    )
-    if (value != null) {
-      Text(
-        text = value.text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = when (value.tone) {
-          CommodoreDetailTone.AWAITING -> palette.statusWaiting
-          CommodoreDetailTone.DANGER -> palette.statusError
-          CommodoreDetailTone.NONE -> palette.mutedText
-        },
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.End,
-        modifier = Modifier.widthIn(max = 180.dp),
-      )
-    }
-    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = palette.mutedText, modifier = Modifier.size(18.dp))
-  }
 }

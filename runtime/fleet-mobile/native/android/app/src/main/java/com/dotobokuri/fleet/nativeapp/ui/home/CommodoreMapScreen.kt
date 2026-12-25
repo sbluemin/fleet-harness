@@ -133,7 +133,7 @@ internal fun CommodoreMapScreen(
           MapStageMessage(ui, stageHeight, "${memoryStrings.blockedTitle(phase.reason)}\n${memoryStrings.blockedBody(phase.reason)}")
           if (session.accessGrade != ConsoleEntry.ACCESS_FULL) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp)) {
-              CommodoreDetailDescription(editor, profile?.state?.descriptionUpdatedAt, korean, canEdit = false, onSave = {})
+              CommodoreDetailDescription(editor, korean, canEdit = false, onSave = {})
             }
           }
         }
@@ -499,7 +499,7 @@ private fun ColumnScope.CommodoreMapLoaded(
         panelNode?.kind == MapNodeKind.TOPIC && nodeMemoryBranch != null && nodeTopic != null -> TopicPanel(ctx, nodeMemoryBranch, nodeTopic)
         panelNode?.kind == MapNodeKind.DESCRIPTION -> {
           PanelNav(ctx, listOf(Crumb(ctx.crumbTop, home = true), Crumb(strings.descriptionLabel)))
-          CommodoreDetailDescription(editor, descriptionUpdatedAt, strings.korean, canEdit, onSave)
+          CommodoreDetailDescription(editor, strings.korean, canEdit, onSave)
         }
         panelNode != null && panelNode.kind == MapNodeKind.OBJECTIVE && nodeObjective != null -> ObjectivePanel(
           ctx, panelNode,

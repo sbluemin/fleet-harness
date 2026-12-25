@@ -162,7 +162,7 @@ internal fun FleetChoiceRow(
   }
 }
 
-/** A plain bottom sheet: a centered title and rows. Long content scrolls inside. */
+/** A plain bottom sheet: a centered title and rows. Long content scrolls, a footer stays. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FleetSheet(
@@ -170,6 +170,7 @@ internal fun FleetSheet(
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
   isSecure: Boolean = false,
+  footer: (@Composable ColumnScope.() -> Unit)? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val tokens = LocalFleetTokens.current
@@ -187,10 +188,10 @@ internal fun FleetSheet(
       Modifier.fillMaxWidth().padding(start = FleetSpace.Page, end = FleetSpace.Page, bottom = 12.dp).semantics { heading() },
       style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary, textAlign = TextAlign.Center,
     )
-    Column(
-      Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(bottom = 16.dp),
-      content = content,
-    )
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(bottom = 16.dp)) {
+      Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content)
+      footer?.invoke(this)
+    }
   }
 }
 
