@@ -30,8 +30,8 @@ type T = Translate<CommodoreMessageKey>;
 /**
  * 전역 플러그인 — Console 이 소유하는 마켓플레이스 등록부·카탈로그와 전역 설치 목록을 다룬다.
  * 설치한 플러그인은 모든 사령관이 언제나 쓰고, 제독과 목표의 지휘관·구성원은 플러그인마다 켜고 끈다(처음에는 모두 켜짐).
- * 설치는 누르는 즉시(실행 명령이 있으면 신뢰 확인 후), 제거는 한 번 더 확인한 뒤에 저장하고, 적용은 다음 새 세션부터다.
- * 켜고 끄기는 제독이면 다음 메시지부터, 지휘관·구성원이면 다음 실행부터 적용된다.
+ * 설치는 누르는 즉시(실행 명령이 있으면 신뢰 확인 후), 제거는 한 번 더 확인한 뒤에 저장한다.
+ * 적용은 사령관·제독이면 다음 메시지부터, 지휘관·구성원이면 다음 실행부터다.
  */
 
 /** 검색어 없이 마켓플레이스마다 먼저 보이는 수 — 더 보기 버튼으로 60개씩 펼친다. */
@@ -1609,7 +1609,7 @@ function StageDetailView({
               </button>
             )}
           </div>
-          <p className="commodore-stage-session-note">{t("commodore.plugins.stage.appliesNextSession")}</p>
+          <p className="commodore-stage-session-note">{t("commodore.plugins.stage.appliesWhen")}</p>
         </div>
       </header>
 
