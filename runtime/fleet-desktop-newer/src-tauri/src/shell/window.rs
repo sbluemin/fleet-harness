@@ -292,6 +292,11 @@ impl WindowController {
         }
     }
 
+    #[allow(dead_code)]
+    pub fn log_error(&self, msg: impl AsRef<str>) {
+        self.ctx.log.error(msg.as_ref());
+    }
+
     pub fn console_ready(&self) -> bool {
         self.console_ready.load(Ordering::SeqCst)
     }

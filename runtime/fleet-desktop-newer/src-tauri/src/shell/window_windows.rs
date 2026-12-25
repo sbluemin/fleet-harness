@@ -54,6 +54,10 @@ const WS_EX_NOACTIVATE: Dword = 0x0800_0000;
 const GWL_EXSTYLE: i32 = -20;
 const LWA_ALPHA: Dword = 0x0000_0002;
 
+const SWP_NOSIZE: Uint = 0x0001;
+const SWP_NOZORDER: Uint = 0x0004;
+const SWP_NOACTIVATE: Uint = 0x0010;
+
 const SW_HIDE: i32 = 0;
 const SW_SHOWNOACTIVATE: i32 = 4;
 
@@ -270,6 +274,7 @@ extern "system" {
 extern "system" {
     fn GetModuleHandleW(module_name: *const u16) -> Hinstance;
     fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> Bool;
+    fn GetLastError() -> Dword;
 }
 
 #[link(name = "gdi32")]
@@ -481,6 +486,20 @@ enum CaptionButton {
     Close,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct PaintedCaptionKey {
+    w: i32,
+    h: i32,
+    dpi: u32,
+    symbol_hex: String,
+    is_light_surface: bool,
+    focused: bool,
+    maximized: bool,
+    hovered: Option<CaptionButton>,
+    pressed: Option<CaptionButton>,
+    window_alpha: u8,
+}
+
 struct OverlayState {
     main_hwnd: usize,
     overlay_hwnd: usize,
@@ -497,6 +516,7 @@ struct OverlayState {
     last_dpi: u32,
     last_w: i32,
     last_h: i32,
+    last_painted: Option<PaintedCaptionKey>,
 }
 
 static OVERLAY: OnceLock<Mutex<Option<OverlayState>>> = OnceLock::new();
@@ -595,6 +615,12 @@ pub fn attach_main_window(
             hinst,
             ptr::null_mut(),
         );
+        if overlay.is_null() {
+            ctrl.log_error(format!(
+                "windows caption overlay CreateWindowExW failed (err={})",
+                GetLastError()
+            ));
+        }
 
         let dpi = window_dpi(hwnd);
         *overlay_lock().lock() = Some(OverlayState {
@@ -613,6 +639,7 @@ pub fn attach_main_window(
             last_dpi: dpi,
             last_w: 0,
             last_h: 0,
+            last_painted: None,
         });
 
         SetWindowSubclass(hwnd, main_subclass_proc, MAIN_SUBCLASS_ID, 0);
@@ -747,6 +774,22 @@ pub fn refresh_caption_overlay() {
         };
         st.last_w = strip_w;
         st.last_h = strip_h;
+        let paint_key = PaintedCaptionKey {
+            w: strip_w,
+            h: strip_h,
+            dpi,
+            symbol_hex: resolved.symbol_color.clone(),
+            is_light_surface,
+            focused: st.focused,
+            maximized,
+            hovered: st.hovered,
+            pressed: st.pressed,
+            window_alpha: st.window_alpha,
+        };
+        let needs_repaint = st.last_painted.as_ref() != Some(&paint_key);
+        if needs_repaint {
+            st.last_painted = Some(paint_key);
+        }
         (
             overlay,
             owner_visible,
@@ -762,6 +805,7 @@ pub fn refresh_caption_overlay() {
             maximized,
             st.hovered,
             st.pressed,
+            needs_repaint,
         )
     };
 
@@ -780,12 +824,32 @@ pub fn refresh_caption_overlay() {
         maximized,
         hovered,
         pressed,
+        needs_repaint,
     ) = snapshot;
 
     if !owner_visible || fullscreen || window_alpha == 0 || w <= 0 || h <= 0 {
         unsafe {
             if IsWindowVisible(overlay) != 0 {
                 ShowWindow(overlay, SW_HIDE);
+            }
+        }
+        return;
+    }
+
+    // Fast path for pure window moves: reposition the existing layered bitmap without re-rendering.
+    if !needs_repaint {
+        unsafe {
+            SetWindowPos(
+                overlay,
+                ptr::null_mut(),
+                dst_pt.x,
+                dst_pt.y,
+                0,
+                0,
+                SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            if IsWindowVisible(overlay) == 0 {
+                ShowWindow(overlay, SW_SHOWNOACTIVATE);
             }
         }
         return;
@@ -831,7 +895,7 @@ pub fn refresh_caption_overlay() {
                 source_constant_alpha: window_alpha,
                 alpha_format: AC_SRC_ALPHA,
             };
-            let _ = UpdateLayeredWindow(
+            let ok = UpdateLayeredWindow(
                 overlay,
                 screen_dc,
                 &dst_pt,
@@ -842,6 +906,17 @@ pub fn refresh_caption_overlay() {
                 &blend,
                 ULW_ALPHA,
             );
+            if ok == 0 {
+                static LOGGED_ULW_ERR: Once = Once::new();
+                let err = GetLastError();
+                LOGGED_ULW_ERR.call_once(|| {
+                    if let Some(ctrl) = overlay_lock().lock().as_ref().map(|s| s.ctrl.clone()) {
+                        ctrl.log_error(format!(
+                            "windows caption overlay UpdateLayeredWindow failed (err={err})"
+                        ));
+                    }
+                });
+            }
             if IsWindowVisible(overlay) == 0 {
                 ShowWindow(overlay, SW_SHOWNOACTIVATE);
             }
