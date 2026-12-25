@@ -308,6 +308,12 @@ struct ConnectView: View {
           .accessibilityIdentifier("scanQRManagerButton")
         }
         .listRowBackground(FleetPalette.panel)
+
+        if isManagerSheet, let session = viewModel.session, session.isValid {
+          ConsoleDevicesRow(tracker: session.conversationEvents.presence, strings: strings)
+            .id(ObjectIdentifier(session))
+            .listRowBackground(FleetPalette.panel)
+        }
       }
       .listStyle(.plain)
       .scrollContentBackground(.hidden)

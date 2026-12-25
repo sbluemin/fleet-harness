@@ -445,3 +445,83 @@ struct AddConsoleSheet: View {
     }
   }
 }
+
+/// Devices signed in to the current console. The row appears only when the console reports them.
+struct ConsoleDevicesRow: View {
+  @ObservedObject var tracker: PresenceDeviceListTracker
+  let strings: ConnectionStrings
+
+  var body: some View {
+    if let list = tracker.current {
+      NavigationLink {
+        ConsoleDevicesView(tracker: tracker, strings: strings)
+      } label: {
+        Text(strings.devicesCount(list.devices.count))
+          .fleetText(.body)
+          .foregroundStyle(FleetPalette.text)
+          .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+      }
+      .accessibilityIdentifier("consoleDevicesRow")
+    }
+  }
+}
+
+struct ConsoleDevicesView: View {
+  @ObservedObject var tracker: PresenceDeviceListTracker
+  let strings: ConnectionStrings
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    List {
+      if let list = tracker.current {
+        ForEach(list.devices) { device in
+          FleetRow(
+            title: device.name,
+            detail: strings.deviceDetail(isThisDevice: device.id == list.selfId, isOnline: device.state == .online)
+          ) {
+            Image(systemName: device.kind.symbol)
+              .font(.system(size: 18))
+              .foregroundStyle(FleetPalette.text)
+              .frame(width: 28)
+          }
+          .listRowInsets(EdgeInsets(top: 0, leading: FleetSpace.s, bottom: 0, trailing: FleetSpace.s))
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.clear)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(device.name)
+          .accessibilityValue(
+            device.kind.label + ", " + strings.deviceDetail(isThisDevice: device.id == list.selfId, isOnline: device.state == .online)
+          )
+        }
+      }
+    }
+    .listStyle(.plain)
+    .scrollContentBackground(.hidden)
+    .background(FleetPalette.canvas)
+    .navigationTitle(strings.devicesTitle)
+    .navigationBarTitleDisplayMode(.inline)
+    .onChange(of: tracker.supported) { _, supported in
+      if !supported { dismiss() }
+    }
+  }
+}
+
+private extension PresenceDevice.Kind {
+  var symbol: String {
+    switch self {
+    case .desktop: "desktopcomputer"
+    case .browser: "globe"
+    case .ios: "iphone"
+    case .android: "smartphone"
+    }
+  }
+
+  var label: String {
+    switch self {
+    case .desktop: FleetAppLanguage.isKorean ? "데스크톱" : "Desktop"
+    case .browser: FleetAppLanguage.isKorean ? "브라우저" : "Browser"
+    case .ios: "iOS"
+    case .android: "Android"
+    }
+  }
+}

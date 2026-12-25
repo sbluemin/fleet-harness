@@ -105,6 +105,20 @@ struct ConnectionStrings: Sendable {
       : "Pairing expired or was revoked. Re-pair with a new access link."
   }
 
+  // MARK: - Connected Devices
+
+  var devicesTitle: String { isKorean ? "접속 기기" : "Connected devices" }
+
+  func devicesCount(_ count: Int) -> String {
+    if isKorean { return "접속 기기 \(count)대" }
+    return count == 1 ? "1 connected device" : "\(count) connected devices"
+  }
+
+  func deviceDetail(isThisDevice: Bool, isOnline: Bool) -> String {
+    let state = isOnline ? (isKorean ? "접속 중" : "Online") : (isKorean ? "자리 비움" : "Away")
+    return isThisDevice ? "\(isKorean ? "이 기기" : "This device") · \(state)" : state
+  }
+
   // MARK: - QR Scanner
 
   var scanQR: String { isKorean ? "QR 스캔" : "Scan QR" }
