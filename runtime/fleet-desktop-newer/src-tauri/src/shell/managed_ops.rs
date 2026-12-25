@@ -362,10 +362,7 @@ pub fn register_managed_bridge_handlers(ctx: &Ctx, ops: Arc<ManagedOps>) {
                         }
                         _ => return Err(BridgeError::InvalidArgs),
                     }
-                    let _ = std::fs::create_dir_all(&logs_dir);
-                    let _ = std::process::Command::new("/usr/bin/open")
-                        .arg(&logs_dir)
-                        .spawn();
+                    super::window::open_folder_in_os(&logs_dir);
                     Ok(json!({ "ok": true }))
                 }
             });

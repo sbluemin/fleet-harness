@@ -7,11 +7,12 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
 };
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+#[cfg(target_os = "macos")]
+use std::{process::Stdio, time::Duration};
 
 use serde_json::Value;
 
@@ -63,9 +64,10 @@ pub struct SidecarRuntime {
     pub service_version: String,
 }
 
-/// Reads or creates `<user_data>/desktop-owner-id` (dir 0700, file 0600).
+/// Reads or creates `<user_data>/desktop-owner-id` (dir 0700, file 0600 on POSIX).
 pub fn resolve_owner_id(user_data: &Path) -> Result<String> {
     fs::create_dir_all(user_data)?;
+    #[cfg(unix)]
     let _ = fs::set_permissions(user_data, fs::Permissions::from_mode(0o700));
     let owner_file = user_data.join("desktop-owner-id");
     if let Ok(existing) = fs::read_to_string(&owner_file) {
@@ -75,13 +77,13 @@ pub fn resolve_owner_id(user_data: &Path) -> Result<String> {
         }
     }
     let owner_id = uuid::Uuid::new_v4().to_string();
-    let mut file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&owner_file)?;
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut file = opts.open(&owner_file)?;
     file.write_all(format!("{owner_id}\n").as_bytes())?;
+    #[cfg(unix)]
     let _ = fs::set_permissions(&owner_file, fs::Permissions::from_mode(0o600));
     Ok(owner_id)
 }
@@ -125,25 +127,41 @@ fn resolve_development_node_path() -> Result<PathBuf> {
             return Ok(PathBuf::from(val));
         }
     }
+    let binary_name = if cfg!(target_os = "windows") { "node.exe" } else { "node" };
     if let Some(path_var) = env::var_os("PATH") {
         for dir in env::split_paths(&path_var) {
-            let candidate = dir.join("node");
+            let candidate = dir.join(binary_name);
             if is_executable_file(&candidate) {
                 return Ok(candidate);
             }
         }
     }
-    // Common macOS fallback locations when launched outside an interactive shell.
-    if let Some(home) = env::var_os("HOME") {
-        let local_node = PathBuf::from(home).join(".local/bin/node");
-        if is_executable_file(&local_node) {
-            return Ok(local_node);
+    #[cfg(target_os = "windows")]
+    {
+        for fallback in [
+            r"C:\Program Files\nodejs\node.exe",
+            r"C:\Program Files (x86)\nodejs\node.exe",
+        ] {
+            let candidate = PathBuf::from(fallback);
+            if is_executable_file(&candidate) {
+                return Ok(candidate);
+            }
         }
     }
-    for fallback in ["/opt/homebrew/bin/node", "/usr/local/bin/node"] {
-        let candidate = PathBuf::from(fallback);
-        if is_executable_file(&candidate) {
-            return Ok(candidate);
+    #[cfg(not(target_os = "windows"))]
+    {
+        // Common macOS/POSIX fallback locations when launched outside an interactive shell.
+        if let Some(home) = env::var_os("HOME") {
+            let local_node = PathBuf::from(home).join(".local/bin/node");
+            if is_executable_file(&local_node) {
+                return Ok(local_node);
+            }
+        }
+        for fallback in ["/opt/homebrew/bin/node", "/usr/local/bin/node"] {
+            let candidate = PathBuf::from(fallback);
+            if is_executable_file(&candidate) {
+                return Ok(candidate);
+            }
         }
     }
     Err("development_node_path_missing: set FLEET_CONSOLE_NODE_PATH or run through pnpm/npm".into())
@@ -153,7 +171,14 @@ fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
-    meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
+    #[cfg(unix)]
+    {
+        meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
 }
 
 /// Drops `NODE_OPTIONS`, `ELECTRON_*`, Desktop control variables, and inherited Console
@@ -187,31 +212,107 @@ pub fn with_node_system_ca(mut env_map: HashMap<String, String>) -> HashMap<Stri
 }
 
 pub fn prepend_path_entries(
-    mut env_map: HashMap<String, String>,
+    env_map: HashMap<String, String>,
     entries: &[String],
 ) -> HashMap<String, String> {
-    let existing = env_map.get("PATH").cloned().unwrap_or_default();
+    prepend_path_entries_for(env_map, entries, cfg!(target_os = "windows"))
+}
+
+/// Exact port of `child-env.ts prependPathEntries`:
+/// On Windows, uses `;`, deduplicates case-insensitively, and preserves the existing `Path`/`PATH` key casing.
+pub fn prepend_path_entries_for(
+    mut env_map: HashMap<String, String>,
+    entries: &[String],
+    is_windows: bool,
+) -> HashMap<String, String> {
+    let separator = if is_windows { ';' } else { ':' };
+    let path_key = if is_windows {
+        env_map
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case("path"))
+            .cloned()
+            .unwrap_or_else(|| "Path".into())
+    } else {
+        "PATH".into()
+    };
+    let existing = if is_windows {
+        env_map
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("path"))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    } else {
+        env_map.get("PATH").cloned().unwrap_or_default()
+    };
     let mut seen = HashSet::new();
     let mut merged = Vec::new();
     for entry in entries
         .iter()
         .map(String::as_str)
-        .chain(existing.split(':'))
+        .chain(existing.split(separator))
     {
         let trimmed = entry.trim();
-        if trimmed.is_empty() || !seen.insert(trimmed.to_string()) {
+        if trimmed.is_empty() {
+            continue;
+        }
+        let identity = if is_windows {
+            trimmed.to_ascii_lowercase()
+        } else {
+            trimmed.to_string()
+        };
+        if !seen.insert(identity) {
             continue;
         }
         merged.push(trimmed.to_string());
     }
+    if is_windows {
+        let stale_keys: Vec<String> = env_map
+            .keys()
+            .filter(|k| k.eq_ignore_ascii_case("path"))
+            .cloned()
+            .collect();
+        for k in stale_keys {
+            env_map.remove(&k);
+        }
+    }
     if !merged.is_empty() {
-        env_map.insert("PATH".into(), merged.join(":"));
+        let sep_str = if is_windows { ";" } else { ":" };
+        env_map.insert(path_key, merged.join(sep_str));
     }
     env_map
 }
 
 fn desktop_executable_search_paths(home: &Path, env_map: &HashMap<String, String>) -> Vec<String> {
+    desktop_executable_search_paths_for(home, env_map, cfg!(target_os = "windows"))
+}
+
+pub fn desktop_executable_search_paths_for(
+    home: &Path,
+    env_map: &HashMap<String, String>,
+    is_windows: bool,
+) -> Vec<String> {
     let mut paths = Vec::new();
+    if is_windows {
+        if let Some(prefix) = read_env_ci(env_map, "npm_config_prefix") {
+            let trimmed = prefix.trim();
+            if !trimmed.is_empty() {
+                paths.push(trimmed.to_string());
+            }
+        }
+        if let Some(pnpm) = read_env_ci(env_map, "PNPM_HOME") {
+            let trimmed = pnpm.trim();
+            if !trimmed.is_empty() {
+                paths.push(trimmed.to_string());
+            }
+        }
+        if let Some(app_data) = read_env_ci(env_map, "APPDATA") {
+            let trimmed = app_data.trim().trim_end_matches(['\\', '/']);
+            if !trimmed.is_empty() {
+                paths.push(format!("{trimmed}\\npm"));
+            }
+        }
+        return paths;
+    }
     if let Some(prefix) = read_env_ci(env_map, "npm_config_prefix") {
         if !prefix.trim().is_empty() {
             paths.push(Path::new(prefix).join("bin").display().to_string());
@@ -229,6 +330,9 @@ fn desktop_executable_search_paths(home: &Path, env_map: &HashMap<String, String
     paths
 }
 
+/// Reads the hydrated PATH for packaged launches:
+/// - macOS: interactive login shell PATH (`$SHELL -ilc 'printf "%s" "$PATH"'`, 1s timeout)
+/// - Windows: Registry Machine + User PATH (`HKLM\...\Environment\Path` + `HKCU\Environment\Path`)
 pub async fn read_interactive_login_shell_path(
     packaged: bool,
     source_env: &HashMap<String, String>,
@@ -236,32 +340,45 @@ pub async fn read_interactive_login_shell_path(
     if !packaged {
         return None;
     }
-    let sanitized = sanitize_environment(source_env);
-    let shell_path = read_env_ci(&sanitized, "SHELL")?;
-    if !Path::new(shell_path).is_absolute() {
-        return None;
+    #[cfg(target_os = "macos")]
+    {
+        let sanitized = sanitize_environment(source_env);
+        let shell_path = read_env_ci(&sanitized, "SHELL")?;
+        if !Path::new(shell_path).is_absolute() {
+            return None;
+        }
+        let fut = tokio::process::Command::new(shell_path)
+            .args(["-ilc", "printf '%s' \"$PATH\""])
+            .env_clear()
+            .envs(&sanitized)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let output = tokio::time::timeout(Duration::from_millis(LOGIN_SHELL_PATH_TIMEOUT_MS), fut)
+            .await
+            .ok()?
+            .ok()?;
+        if !output.status.success() || output.stdout.len() > LOGIN_SHELL_PATH_MAX_BYTES {
+            return None;
+        }
+        let text = String::from_utf8(output.stdout).ok()?;
+        if text.trim().is_empty() || text.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return None;
+        }
+        Some(text)
     }
-    let fut = tokio::process::Command::new(shell_path)
-        .args(["-ilc", "printf '%s' \"$PATH\""])
-        .env_clear()
-        .envs(&sanitized)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let output = tokio::time::timeout(Duration::from_millis(LOGIN_SHELL_PATH_TIMEOUT_MS), fut)
-        .await
-        .ok()?
-        .ok()?;
-    if !output.status.success() || output.stdout.len() > LOGIN_SHELL_PATH_MAX_BYTES {
-        return None;
+    #[cfg(target_os = "windows")]
+    {
+        let _ = source_env;
+        super::environment_windows::read_windows_registry_path()
     }
-    let text = String::from_utf8(output.stdout).ok()?;
-    if text.trim().is_empty() || text.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return None;
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = source_env;
+        None
     }
-    Some(text)
 }
 
 /// Builds the full sanitized child environment for the managed Console.
@@ -271,24 +388,36 @@ pub fn build_service_env(
     service_root: &Path,
     owner_id: &str,
     agent_env: &[(String, String)],
-    login_shell_path: Option<&str>,
+    hydrated_path: Option<&str>,
 ) -> HashMap<String, String> {
     let raw_env: HashMap<String, String> = env::vars().collect();
     let sanitized = sanitize_environment(&raw_env);
+    let is_windows = cfg!(target_os = "windows");
+    let sep = if is_windows { ';' } else { ':' };
+    let sep_str = if is_windows { ";" } else { ":" };
     let service_base = if desktop_env.packaged {
         let fallbacks = desktop_executable_search_paths(&desktop_env.home, &sanitized);
-        if let Some(shell_path) = login_shell_path {
-            let mut inherited = Vec::new();
-            if let Some(p) = sanitized.get("PATH") {
-                inherited.push(p.clone());
+        if let Some(extra_path) = hydrated_path {
+            let mut entries: Vec<String> = Vec::new();
+            if is_windows {
+                // Windows: deterministic search fallbacks first (npm_config_prefix, PNPM_HOME, %APPDATA%\npm),
+                // then fresh Registry PATH (Machine;User), then inherited process PATH.
+                entries.extend(fallbacks);
+                entries.extend(extra_path.split(sep).map(ToOwned::to_owned));
+                prepend_path_entries_for(sanitized, &entries, true)
+            } else {
+                let mut inherited = Vec::new();
+                if let Some(p) = sanitized.get("PATH") {
+                    inherited.push(p.clone());
+                }
+                inherited.extend(fallbacks);
+                let mut with_inherited = sanitized.clone();
+                with_inherited.insert("PATH".into(), inherited.join(sep_str));
+                let login_entries: Vec<String> = extra_path.split(sep).map(ToOwned::to_owned).collect();
+                prepend_path_entries_for(with_inherited, &login_entries, false)
             }
-            inherited.extend(fallbacks);
-            let mut with_inherited = sanitized.clone();
-            with_inherited.insert("PATH".into(), inherited.join(":"));
-            let login_entries: Vec<String> = shell_path.split(':').map(ToOwned::to_owned).collect();
-            prepend_path_entries(with_inherited, &login_entries)
         } else {
-            prepend_path_entries(sanitized, &fallbacks)
+            prepend_path_entries_for(sanitized, &fallbacks, is_windows)
         }
     } else {
         sanitized
@@ -409,6 +538,29 @@ mod tests {
         assert_eq!(
             with_node_system_ca(explicit).get("NODE_USE_SYSTEM_CA").map(String::as_str),
             Some("0")
+        );
+    }
+
+    #[test]
+    fn windows_path_merging_preserves_key_and_deduplicates_case_insensitively() {
+        let mut env = HashMap::new();
+        env.insert("Path".into(), r"C:\Windows\System32;c:\users\dev\AppData\Roaming\npm".into());
+        env.insert("APPDATA".into(), r"C:\Users\dev\AppData\Roaming".into());
+        env.insert("PNPM_HOME".into(), r"C:\Users\dev\AppData\Local\pnpm".into());
+
+        let fallbacks = desktop_executable_search_paths_for(Path::new(r"C:\Users\dev"), &env, true);
+        assert_eq!(
+            fallbacks,
+            vec![
+                r"C:\Users\dev\AppData\Local\pnpm",
+                r"C:\Users\dev\AppData\Roaming\npm",
+            ]
+        );
+        let merged = prepend_path_entries_for(env, &fallbacks, true);
+        assert!(!merged.contains_key("PATH"));
+        assert_eq!(
+            merged.get("Path").map(String::as_str),
+            Some(r"C:\Users\dev\AppData\Local\pnpm;C:\Users\dev\AppData\Roaming\npm;C:\Windows\System32")
         );
     }
 }

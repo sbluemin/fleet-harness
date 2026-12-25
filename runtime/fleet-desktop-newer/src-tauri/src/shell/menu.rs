@@ -171,7 +171,7 @@ pub fn resolve_labels(locale: &str) -> NativeMenuLabels {
     }
 }
 
-/// Builds and installs the macOS application menu bar.
+/// Builds and installs the macOS application menu bar (no visible menu bar on Windows).
 pub fn install_app_menu(
     ctx: &Ctx,
     locale: &str,
@@ -179,6 +179,13 @@ pub fn install_app_menu(
     companion_state: &Value,
     update_state: Option<&Value>,
 ) -> Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (ctx, locale, console_ready, companion_state, update_state);
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
     let app = &ctx.app;
     let labels = resolve_labels(locale);
     let app_title = if ctx.env.packaged {
@@ -274,6 +281,7 @@ pub fn install_app_menu(
 
     configure_macos_menu_items(app, labels.view, labels.zoom_in);
     Ok(())
+    }
 }
 
 /// Builds the right-click context menu for the macOS menu bar icon (tray.ts).
@@ -1039,8 +1047,7 @@ pub fn handle_menu_event(base: &Arc<Base>, event: &MenuEvent) {
         "menu.show" | "tray.show" => base.window_ctrl.show_main_window(),
         "menu.diagnostics" | "tray.diagnostics" => {
             let logs = base.ctx.env.user_data.join("logs");
-            let _ = std::fs::create_dir_all(&logs);
-            let _ = std::process::Command::new("/usr/bin/open").arg(&logs).spawn();
+            super::window::open_folder_in_os(&logs);
         }
         "menu.quit" | "tray.quit" => {
             super::begin_graceful_quit(base.clone(), base.ctx.app.clone());

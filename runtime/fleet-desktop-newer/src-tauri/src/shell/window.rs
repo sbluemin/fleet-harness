@@ -4,7 +4,6 @@
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
@@ -12,6 +11,8 @@ use std::{
     },
     time::Duration,
 };
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -234,7 +235,7 @@ impl WindowController {
         let initial = resolve_initial_window(saved, &work_areas, primary);
         *self.normal_bounds.lock() = Some(initial.bounds);
 
-        let window = self
+        let builder = self
             .ctx
             .host
             .window_blank("main", Role::Main, self.ctx.hub.clone(), shim)
@@ -242,11 +243,15 @@ impl WindowController {
             .position(initial.bounds.x, initial.bounds.y)
             .inner_size(initial.bounds.width, initial.bounds.height)
             .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
-            .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true)
             .visible(false)
-            .focused(!self.ctx.env.start_inactive)
-            .build()?;
+            .focused(!self.ctx.env.start_inactive);
+        #[cfg(target_os = "macos")]
+        let builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+        #[cfg(target_os = "windows")]
+        let builder = builder.decorations(false);
+        let window = builder.build()?;
 
         if initial.maximized {
             let _ = window.maximize();
@@ -787,14 +792,69 @@ pub fn open_external_url(raw: &str) -> std::result::Result<(), String> {
     if !is_allowed_external_url(raw) {
         return Err("invalid_url".into());
     }
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg(raw)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("open_external_failed".into())
+    open_with_os_default(raw).map_err(|_| "open_external_failed".into())
+}
+
+pub fn open_folder_in_os(dir: &Path) {
+    let _ = fs::create_dir_all(dir);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("/usr/bin/open").arg(dir).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
+}
+
+fn open_with_os_default(target: &str) -> std::result::Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg(target)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if status.success() { Ok(()) } else { Err("open_failed".into()) }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                operation: *const u16,
+                file: *const u16,
+                parameters: *const u16,
+                directory: *const u16,
+                show_cmd: i32,
+            ) -> isize;
+        }
+        let op: Vec<u16> = std::ffi::OsStr::new("open").encode_wide().chain(Some(0)).collect();
+        let file: Vec<u16> = std::ffi::OsStr::new(target).encode_wide().chain(Some(0)).collect();
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1, // SW_SHOWNORMAL
+            )
+        };
+        if rc > 32 { Ok(()) } else { Err(format!("shell_execute_failed:{rc}")) }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let status = std::process::Command::new("xdg-open")
+            .arg(target)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if status.success() { Ok(()) } else { Err("open_failed".into()) }
     }
 }
 
@@ -804,7 +864,16 @@ pub fn is_chat_document(raw_path: &str) -> bool {
     if normalized.starts_with("//") {
         return false;
     }
-    if normalized
+    let without_drive = if normalized.len() >= 3
+        && normalized.as_bytes()[0].is_ascii_alphabetic()
+        && normalized.as_bytes()[1] == b':'
+        && normalized.as_bytes()[2] == b'/'
+    {
+        &normalized[3..]
+    } else {
+        normalized.as_str()
+    };
+    if without_drive
         .chars()
         .any(|c| (c as u32) <= 0x1f || (c as u32) == 0x7f || c == ':')
     {
@@ -839,23 +908,26 @@ pub fn open_local_chat_path(raw_path: &str) -> std::result::Result<(), &'static 
         return Err("unsupported");
     }
     let meta = fs::symlink_metadata(path).map_err(|_| "unsupported")?;
-    if !meta.file_type().is_file() || (meta.permissions().mode() & 0o111 != 0) {
+    if !meta.file_type().is_file() {
+        return Err("unsupported");
+    }
+    #[cfg(unix)]
+    if meta.permissions().mode() & 0o111 != 0 {
         return Err("unsupported");
     }
     let real = fs::canonicalize(path).map_err(|_| "unsupported")?;
     let real_str = real.to_str().ok_or("unsupported")?;
-    if real_str != raw_path || !is_chat_document(real_str) {
+    // Strip Windows verbatim prefix `\\?\` when comparing against the user's path.
+    let cmp_real = real_str.strip_prefix(r"\\?\").unwrap_or(real_str);
+    let same_path = if cfg!(target_os = "windows") {
+        cmp_real.eq_ignore_ascii_case(raw_path)
+    } else {
+        cmp_real == raw_path
+    };
+    if !same_path || !is_chat_document(cmp_real) {
         return Err("unsupported");
     }
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg(real_str)
-        .status()
-        .map_err(|_| "failed")?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("failed")
-    }
+    open_with_os_default(cmp_real).map_err(|_| "failed")
 }
 
 #[cfg(test)]

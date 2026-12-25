@@ -3,13 +3,19 @@
 pub mod bridge;
 pub mod dialogs;
 pub mod environment;
+#[cfg(target_os = "windows")]
+pub mod environment_windows;
 pub mod lifecycle;
+#[cfg(target_os = "windows")]
+pub mod lifecycle_windows;
 pub mod lock_recover;
 pub mod managed;
 pub mod managed_ops;
 pub mod menu;
 pub mod runtime;
 pub mod single_instance;
+#[cfg(target_os = "windows")]
+pub mod single_instance_windows;
 pub mod state;
 pub mod supervisor;
 pub mod terminate;
@@ -774,8 +780,10 @@ pub fn begin_graceful_quit(base: Arc<Base>, app: tauri::AppHandle) {
         single_instance::cleanup_socket();
         base.quit_finished.store(true, Ordering::SeqCst);
         base.ctx.log.info("graceful quit complete");
-        app.exit(0);
-        // During logout AppKit waits in a modal run loop that may never return to tao's exit.
+        if !terminate::answer() {
+            app.exit(0);
+        }
+        // While AppKit waits for the answer it runs a modal loop; make sure the process ends either way.
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_secs(2));
             std::process::exit(0);
