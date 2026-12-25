@@ -467,6 +467,7 @@ async function boot(): Promise<void> {
     canAuthenticate(): boolean;
     authenticate(reason: string): Promise<void>;
     isPointerPressed?(): boolean;
+    frontmostAppPid?(): number;
   }
   /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 주고, 초점도 아래 앱에 넘긴다. */
   type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean; passFocusBelow?(handle: Buffer): boolean };
@@ -1988,7 +1989,14 @@ async function boot(): Promise<void> {
     // 직전 전면 외부 앱 PID·번들 정보를 확정한다. 캐시가 신선하면 동기 반환하고,
     // 만료/미스 시에만 짧은 타임아웃 가드된 비동기 조회를 완료한다.
     let cachedDarwinFrontmostPid: number | null = null;
+    /** 이 앱 말고 마지막으로 앞에 있던 앱. 제독을 거치지 않고 옮겨 간 앱도 놓치지 않게 바뀔 때마다 적는다. */
     let lastDarwinFrontmostPid: number | null = null;
+    if (process.platform === "darwin") {
+      systemPreferences.subscribeWorkspaceNotification("NSWorkspaceDidActivateApplicationNotification", () => {
+        const pid = macLocalAuth?.frontmostAppPid?.() ?? 0;
+        if (pid > 0 && pid !== process.pid) lastDarwinFrontmostPid = pid;
+      });
+    }
     let cachedDarwinFrontmostAtMs = 0;
     let darwinFrontmostInFlight: Promise<number | null> | null = null;
     const darwinAppMetaByPid = new Map<number, { readonly bundlePath?: string; readonly bundleId?: string }>();

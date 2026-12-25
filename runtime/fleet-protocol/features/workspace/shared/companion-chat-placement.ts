@@ -149,7 +149,7 @@ const standsLow = (workArea: CompanionPlacementArea, anchor: CompanionPlacementA
 /** 말은 제독의 가운데에서 이만큼까지만 내려온다. 그 아래는 팝오버의 자리다. */
 const ADMIRAL_WORDS_FOOT = 14;
 
-/** 제독 곁의 말과 퀵 입력이 설 자리. 높이가 자라도 제독 쪽 변은 움직이지 않는다. */
+/** 제독 곁의 말과 퀵 입력이 설 자리. 높이가 자라도 제독 쪽 변은 움직이지 않는다. 그쪽 화면이 모자라면 자르지 않고 통째로 밀어 넣는다. */
 export function computeAdmiralQuickBounds(
   workArea: CompanionPlacementArea,
   anchor: CompanionPlacementAnchor | null,
@@ -176,11 +176,11 @@ export function computeAdmiralQuickBounds(
   const edge = low
     ? beside ? anchor.y + ADMIRAL_WORDS_FOOT : anchor.y - radius - 36
     : anchor.y + (beside ? 34 : radius + 40);
-  const room = low ? edge - margin : workArea.height - margin - edge;
-  const height = Math.max(1, Math.min(Math.round(size.height), Math.floor(room)));
+  const height = Math.max(1, Math.min(Math.round(size.height), workArea.height - margin * 2));
+  const y = Math.max(margin, Math.min(workArea.height - margin - height, low ? edge - height : edge));
   return {
     x: Math.round(workArea.x + x),
-    y: Math.round(workArea.y + (low ? edge - height : edge)),
+    y: Math.round(workArea.y + y),
     width,
     height,
   };
