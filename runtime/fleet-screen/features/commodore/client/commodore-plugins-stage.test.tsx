@@ -364,6 +364,9 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     expect(mountNode!.querySelector(".commodore-stage-detail")).not.toBeNull();
 
     // Opening remove confirmation again and confirming actually sends installed=false.
+    // Reach changes still being saved must land before the removal, or the server reads them as a new install.
+    act(() => { admiralBtn.click(); });
+    act(() => { detailReachBtn.click(); });
     act(() => { removeBtn.click(); });
     const confirmRemoveBtn = [...mountNode!.querySelectorAll<HTMLButtonElement>(".commodore-plugin-detail-notice-actions button")].find((el) => el.textContent === "Press again to remove")!;
     await act(async () => {
@@ -371,7 +374,10 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(requests.some((req) => req.path.endsWith("/commodore/plugins/global/set") && (req.body as { pluginId?: string; installed?: boolean }).pluginId === "brief-skill@official" && (req.body as { installed?: boolean }).installed === false)).toBe(true);
+    await flush();
+    await flush();
+    const saves = requests.filter((req) => req.path.endsWith("/commodore/plugins/global/set")).map((req) => req.body as { installed: boolean });
+    expect(saves.slice(-3).map((body) => body.installed)).toEqual([true, true, false]);
   });
 
   it("blocks late inspect and trust_required follow-ups across server switch and unmount", async () => {

@@ -63,6 +63,9 @@ export function useGlobalPlugins(): GlobalPluginsState {
 }
 export async function setGlobalPlugin(pluginId: string, installed: boolean, trusted = false): Promise<void> {
   const gen = switchGeneration;
+  // 앞서 누른 켜고 끄기가 제거보다 늦게 닿으면 서버는 새 설치로 받는다. 먼저 끝나기를 기다린다.
+  await reachQueue;
+  if (gen !== switchGeneration) return;
   const view = await postCommodorePlugins<GlobalPluginsView>("/commodore/plugins/global/set", { pluginId, installed, ...(trusted ? { trusted: true } : {}) });
   if (gen !== switchGeneration) return;
   revision += 1;
