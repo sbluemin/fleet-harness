@@ -140,6 +140,8 @@ export interface CommodoreWorldState {
   districtStyle?: Record<string, WorldDistrictStyleVariant> | undefined;
   /** 소속 Theater 구역별 제독 메모(`theaterId -> note`). */
   districtNote?: Record<string, string> | undefined;
+  /** 마을 자리 번호. 호스트가 한 번 정하면 다른 사령관이 늘거나 줄어도 바뀌지 않는다. */
+  villageSeat?: number | undefined;
 }
 
 export interface CommodoreState {

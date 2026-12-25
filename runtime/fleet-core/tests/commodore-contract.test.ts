@@ -191,6 +191,8 @@ it("persists UUID section order through the public route without rewriting entit
     expect(await ids()).toEqual([c, a, b]);
     expect(settings.load().commodoreOrder).toEqual([c, a]);
     expect(events.at(-1)).toMatchObject({ op: "state", change: "order" });
+    // 더 월드의 마을 자리는 목록 순서를 바꿔도 사령관을 따라간다.
+    expect((await route("list")).value.commodores.map((row: { world?: { villageSeat?: number } }) => row.world?.villageSeat)).toEqual([2, 0, 1]);
     const bytes = fs.readFileSync(paths.settingsFile, "utf8");
     const eventCount = events.length;
     await route("order", { commodoreIds: [c, a] });
