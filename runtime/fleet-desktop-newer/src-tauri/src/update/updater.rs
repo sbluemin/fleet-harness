@@ -299,9 +299,8 @@ fn inspect_codesign(app_path: &Path) -> Result<CodesignInfo, String> {
     Ok(parse_codesign_dvv(&stderr))
 }
 
-#[cfg(not(target_os = "windows"))]
-fn current_app_bundle() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+#[cfg(any(not(target_os = "windows"), test))]
+fn app_bundle_for_exe(exe: &Path) -> Option<PathBuf> {
     let contents = exe.parent()?.parent()?;
     if contents.file_name()?.to_str()? != "Contents" {
         return None;
@@ -311,6 +310,38 @@ fn current_app_bundle() -> Option<PathBuf> {
         Some(app.to_path_buf())
     } else {
         None
+    }
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn verify_macos_bundle_signature_with<F>(
+    packaged: bool,
+    current_exe: Result<PathBuf, String>,
+    staged_app: &Path,
+    mut inspect: F,
+) -> Result<(), String>
+where
+    F: FnMut(&Path) -> Result<CodesignInfo, String>,
+{
+    let staged_sig = inspect(staged_app)?;
+    if staged_sig.identifier.as_deref() != Some(BUNDLE_ID) {
+        return Err("bundle_identifier_mismatch".into());
+    }
+    let current_exe = current_exe.map_err(|e| format!("current_exe_failed: {e}"))?;
+    match app_bundle_for_exe(&current_exe) {
+        Some(current_app) => {
+            let current_sig = inspect(&current_app).map_err(|e| format!("current_app_{e}"))?;
+            if let Some(expected_team) = current_sig.team_id {
+                if staged_sig.adhoc || staged_sig.team_id.as_deref() != Some(expected_team.as_str()) {
+                    return Err("signing_team_mismatch".into());
+                }
+            } else if !current_sig.adhoc {
+                return Err("current_app_signing_team_missing".into());
+            }
+            Ok(())
+        }
+        None if packaged => Err("current_app_bundle_unavailable".into()),
+        None => Ok(()),
     }
 }
 
@@ -673,46 +704,44 @@ impl ShellUpdater {
 
         #[cfg(not(target_os = "windows"))]
         {
-            // 3. Extract zip with ditto and locate Fleet Console Newer.app.
-            fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
-            let ditto = Command::new("/usr/bin/ditto")
-                .args(["-x", "-k"])
-                .arg(&archive_path)
-                .arg(&extract_dir)
-                .output()
-                .map_err(|e| e.to_string())?;
-            let _ = fs::remove_file(&archive_path);
-            if !ditto.status.success() {
-                return cleanup_on_err("ditto_extract_failed".into());
-            }
-
-            let staged_app = extract_dir.join(format!("{PRODUCT_NAME}.app"));
-            if !staged_app.is_dir() {
-                return cleanup_on_err("staged_app_missing".into());
-            }
-
-            // 4. Verify codesign integrity, bundle ID, and signing TeamIdentifier.
-            let staged_sig = match inspect_codesign(&staged_app) {
-                Ok(info) => info,
-                Err(err) => return cleanup_on_err(err),
-            };
-            if staged_sig.identifier.as_deref() != Some(BUNDLE_ID) {
-                return cleanup_on_err("bundle_identifier_mismatch".into());
-            }
-            if let Some(current_app) = current_app_bundle() {
-                if let Ok(current_sig) = inspect_codesign(&current_app) {
-                    if let Some(expected_team) = current_sig.team_id {
-                        if staged_sig.team_id.as_deref() != Some(expected_team.as_str()) {
-                            return cleanup_on_err("signing_team_mismatch".into());
-                        }
-                    }
+            let packaged = self.ctx.env.packaged;
+            let archive = archive_path.clone();
+            let extract = extract_dir.clone();
+            let stage_res = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+                // 3. Extract zip with ditto and locate Fleet Console Newer.app.
+                fs::create_dir_all(&extract).map_err(|e| e.to_string())?;
+                let ditto = Command::new("/usr/bin/ditto")
+                    .args(["-x", "-k"])
+                    .arg(&archive)
+                    .arg(&extract)
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                let _ = fs::remove_file(&archive);
+                if !ditto.status.success() {
+                    return Err("ditto_extract_failed".into());
                 }
+
+                let staged_app = extract.join(format!("{PRODUCT_NAME}.app"));
+                if !staged_app.is_dir() {
+                    return Err("staged_app_missing".into());
+                }
+
+                // 4. Verify codesign integrity, bundle ID, and signing TeamIdentifier (fail-closed).
+                let current_exe = std::env::current_exe().map_err(|e| e.to_string());
+                verify_macos_bundle_signature_with(packaged, current_exe, &staged_app, inspect_codesign)?;
+
+                // Keep LaunchServices clean of staged update bundles.
+                unregister_launch_services(&staged_app);
+
+                Ok(staged_app)
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("macos_stage_join: {e}")));
+
+            match stage_res {
+                Ok(staged_app) => Ok(staged_app),
+                Err(err) => cleanup_on_err(err),
             }
-
-            // Keep LaunchServices clean of staged update bundles.
-            unregister_launch_services(&staged_app);
-
-            Ok(staged_app)
         }
     }
 
@@ -749,16 +778,19 @@ impl ShellUpdater {
 
         #[cfg(not(target_os = "windows"))]
         {
-            let target_app = current_app_bundle().or_else(|| {
-                if !self.ctx.env.packaged {
-                    std::env::var("FLEET_DESKTOP_DEV_UPDATE_TARGET_APP")
-                        .ok()
-                        .map(PathBuf::from)
-                        .filter(|p| p.is_absolute() && p.extension().is_some_and(|e| e == "app"))
-                } else {
-                    None
-                }
-            });
+            let target_app = std::env::current_exe()
+                .ok()
+                .and_then(|exe| app_bundle_for_exe(&exe))
+                .or_else(|| {
+                    if !self.ctx.env.packaged {
+                        std::env::var("FLEET_DESKTOP_DEV_UPDATE_TARGET_APP")
+                            .ok()
+                            .map(PathBuf::from)
+                            .filter(|p| p.is_absolute() && p.extension().is_some_and(|e| e == "app"))
+                    } else {
+                        None
+                    }
+                });
 
             if let Some(target) = target_app {
                 if let Err(err) = spawn_atomic_app_swap(&staged_app, &target, self.ctx.env.packaged) {
@@ -788,39 +820,95 @@ impl ShellUpdater {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthenticodeStatus {
+    NotSigned,
+    Valid { thumbprint: String },
+    Other(String),
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub fn parse_authenticode_output(stdout: &str) -> Result<AuthenticodeStatus, String> {
+    let mut status: Option<&str> = None;
+    let mut thumb: Option<&str> = None;
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("STATUS=") {
+            status = Some(rest.trim());
+        } else if let Some(rest) = trimmed.strip_prefix("THUMB=") {
+            let v = rest.trim();
+            if !v.is_empty() {
+                thumb = Some(v);
+            }
+        }
+    }
+    let Some(status) = status.filter(|s| !s.is_empty()) else {
+        return Err("authenticode_status_missing".into());
+    };
+    match status {
+        "NotSigned" => Ok(AuthenticodeStatus::NotSigned),
+        "Valid" => match thumb {
+            Some(t) => Ok(AuthenticodeStatus::Valid { thumbprint: t.to_owned() }),
+            None => Err("authenticode_thumbprint_missing".into()),
+        },
+        other => Ok(AuthenticodeStatus::Other(other.to_owned())),
+    }
+}
+
 #[cfg(target_os = "windows")]
-fn authenticode_thumbprint(path: &Path) -> Option<String> {
+fn inspect_authenticode(path: &Path) -> Result<AuthenticodeStatus, String> {
     use std::os::windows::process::CommandExt;
+    let escaped = path.to_string_lossy().replace('\'', "''");
     let script = format!(
-        "$s = Get-AuthenticodeSignature -LiteralPath '{}'; if ($s.Status -eq 'Valid' -and $s.SignerCertificate) {{ $s.SignerCertificate.Thumbprint }}",
-        path.to_string_lossy().replace('\'', "''"),
+        "$ErrorActionPreference = 'Stop'; $s = Get-AuthenticodeSignature -LiteralPath '{escaped}'; Write-Output ('STATUS=' + $s.Status); if ($s.SignerCertificate) {{ Write-Output ('THUMB=' + $s.SignerCertificate.Thumbprint) }}"
     );
     let out = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .stdin(std::process::Stdio::null())
         .creation_flags(0x0800_0000)
         .output()
-        .ok()?;
+        .map_err(|e| format!("authenticode_exec_failed: {e}"))?;
     if !out.status.success() {
-        return None;
+        return Err(format!("authenticode_exit_{}", out.status.code().unwrap_or(-1)));
     }
-    let thumb = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if thumb.is_empty() { None } else { Some(thumb) }
+    parse_authenticode_output(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn verify_windows_installer_signature_with<F>(
+    current_exe: Result<PathBuf, String>,
+    installer_path: &Path,
+    mut inspect: F,
+) -> Result<(), String>
+where
+    F: FnMut(&Path) -> Result<AuthenticodeStatus, String>,
+{
+    let current_exe = current_exe.map_err(|e| format!("current_exe_failed: {e}"))?;
+    let current_sig = inspect(&current_exe).map_err(|e| format!("current_app_{e}"))?;
+    match current_sig {
+        AuthenticodeStatus::NotSigned => {
+            // Current executable is confirmed unsigned (dev/local build); SHA-512/SHA-256 verification already succeeded.
+            Ok(())
+        }
+        AuthenticodeStatus::Valid { thumbprint: expected_thumb } => match inspect(installer_path)? {
+            AuthenticodeStatus::Valid { thumbprint: actual }
+                if actual.eq_ignore_ascii_case(&expected_thumb) =>
+            {
+                Ok(())
+            }
+            AuthenticodeStatus::Valid { .. } => Err("authenticode_signer_mismatch".into()),
+            AuthenticodeStatus::NotSigned => Err("installer_not_signed".into()),
+            AuthenticodeStatus::Other(status) => Err(format!("installer_authenticode_{status}")),
+        },
+        AuthenticodeStatus::Other(status) => Err(format!("current_app_authenticode_{status}")),
+    }
 }
 
 #[cfg(target_os = "windows")]
 fn verify_windows_installer_signature(installer_path: &Path) -> Result<(), String> {
-    let Some(current_exe) = std::env::current_exe().ok() else {
-        return Ok(());
-    };
-    let Some(expected_thumb) = authenticode_thumbprint(&current_exe) else {
-        // Current executable is unsigned (dev/local build); SHA-512/SHA-256 verification already succeeded.
-        return Ok(());
-    };
-    match authenticode_thumbprint(installer_path) {
-        Some(actual) if actual.eq_ignore_ascii_case(&expected_thumb) => Ok(()),
-        _ => Err("authenticode_signer_mismatch".into()),
-    }
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string());
+    verify_windows_installer_signature_with(current_exe, installer_path, inspect_authenticode)
 }
 
 #[cfg(target_os = "windows")]
@@ -931,5 +1019,130 @@ mod tests {
         assert_eq!(sig.identifier.as_deref(), Some(BUNDLE_ID));
         assert_eq!(sig.team_id.as_deref(), Some("8TJ9GTYF8J"));
         assert!(!sig.adhoc);
+    }
+
+    #[test]
+    fn windows_signature_verification_fails_closed_unless_confirmed_not_signed() {
+        assert_eq!(parse_authenticode_output("STATUS=NotSigned\n"), Ok(AuthenticodeStatus::NotSigned));
+        assert_eq!(
+            parse_authenticode_output("STATUS=Valid\nTHUMB=AABBCC\n"),
+            Ok(AuthenticodeStatus::Valid { thumbprint: "AABBCC".into() }),
+        );
+        assert_eq!(
+            parse_authenticode_output("STATUS=HashMismatch\n"),
+            Ok(AuthenticodeStatus::Other("HashMismatch".into())),
+        );
+        assert!(parse_authenticode_output("").is_err());
+        assert!(parse_authenticode_output("STATUS=Valid\n").is_err());
+
+        let cur = PathBuf::from("C:\\app\\Fleet Console Newer.exe");
+        let inst = PathBuf::from("C:\\tmp\\staging.exe");
+
+        // Confirmed NotSigned proceeds on hash verification alone.
+        assert!(verify_windows_installer_signature_with(Ok(cur.clone()), &inst, |_| {
+            Ok(AuthenticodeStatus::NotSigned)
+        })
+        .is_ok());
+
+        // Valid requires installer to be Valid with matching thumbprint.
+        assert!(verify_windows_installer_signature_with(Ok(cur.clone()), &inst, |_| {
+            Ok(AuthenticodeStatus::Valid { thumbprint: "aabb".into() })
+        })
+        .is_ok());
+        assert!(verify_windows_installer_signature_with(Ok(cur.clone()), &inst, |p| {
+            if p == cur.as_path() {
+                Ok(AuthenticodeStatus::Valid { thumbprint: "AABB".into() })
+            } else {
+                Ok(AuthenticodeStatus::Valid { thumbprint: "CCDD".into() })
+            }
+        })
+        .is_err());
+        assert!(verify_windows_installer_signature_with(Ok(cur.clone()), &inst, |p| {
+            if p == cur.as_path() {
+                Ok(AuthenticodeStatus::Valid { thumbprint: "AABB".into() })
+            } else {
+                Ok(AuthenticodeStatus::NotSigned)
+            }
+        })
+        .is_err());
+
+        // Broken status, query failure, or missing current_exe all fail closed.
+        assert!(verify_windows_installer_signature_with(Ok(cur.clone()), &inst, |_| {
+            Ok(AuthenticodeStatus::Other("HashMismatch".into()))
+        })
+        .is_err());
+        assert!(verify_windows_installer_signature_with(Ok(cur.clone()), &inst, |_| {
+            Err("authenticode_exec_failed".into())
+        })
+        .is_err());
+        assert!(verify_windows_installer_signature_with(Err("no_exe".into()), &inst, |_| {
+            Ok(AuthenticodeStatus::NotSigned)
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn macos_signature_verification_fails_closed_on_inspection_failure() {
+        let cur_exe = PathBuf::from("/Applications/Fleet Console Newer.app/Contents/MacOS/fleet-desktop-newer");
+        let staged = PathBuf::from("/tmp/staged/Fleet Console Newer.app");
+        let team_sig = |team: &str| CodesignInfo {
+            identifier: Some(BUNDLE_ID.into()),
+            team_id: Some(team.into()),
+            adhoc: false,
+        };
+        let adhoc_sig = CodesignInfo {
+            identifier: Some(BUNDLE_ID.into()),
+            team_id: None,
+            adhoc: true,
+        };
+
+        // Matching team passes; mismatched team or adhoc replacement fails.
+        assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |_| {
+            Ok(team_sig("8TJ9GTYF8J"))
+        })
+        .is_ok());
+        assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
+            Ok(if p == staged.as_path() { team_sig("OTHERTEAM1") } else { team_sig("8TJ9GTYF8J") })
+        })
+        .is_err());
+        assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
+            Ok(if p == staged.as_path() { adhoc_sig.clone() } else { team_sig("8TJ9GTYF8J") })
+        })
+        .is_err());
+
+        // Inspecting current app failing or returning non-adhoc missing team fails closed.
+        assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
+            if p == staged.as_path() { Ok(team_sig("8TJ9GTYF8J")) } else { Err("codesign_verify_failed".into()) }
+        })
+        .is_err());
+        assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
+            if p == staged.as_path() {
+                Ok(team_sig("8TJ9GTYF8J"))
+            } else {
+                Ok(CodesignInfo { identifier: Some(BUNDLE_ID.into()), team_id: None, adhoc: false })
+            }
+        })
+        .is_err());
+
+        // Confirmed adhoc current app allows valid BUNDLE_ID staged bundle.
+        assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |_| {
+            Ok(adhoc_sig.clone())
+        })
+        .is_ok());
+
+        // Packaged app outside a .app bundle or missing current_exe fails closed; unpackaged dev binary allowed.
+        let dev_exe = PathBuf::from("/work/target/debug/fleet-desktop-newer");
+        assert!(verify_macos_bundle_signature_with(true, Ok(dev_exe.clone()), &staged, |_| {
+            Ok(team_sig("8TJ9GTYF8J"))
+        })
+        .is_err());
+        assert!(verify_macos_bundle_signature_with(false, Ok(dev_exe), &staged, |_| {
+            Ok(team_sig("8TJ9GTYF8J"))
+        })
+        .is_ok());
+        assert!(verify_macos_bundle_signature_with(false, Err("no_exe".into()), &staged, |_| {
+            Ok(team_sig("8TJ9GTYF8J"))
+        })
+        .is_err());
     }
 }
