@@ -1,6 +1,7 @@
 import type { WorldRegionDefinition } from "../region-contract.js";
 import { FOREST_COLLIDERS, FOREST_LAMPS, FOREST_OCCLUDERS, forestBlocked, forestHeight, forestSurface, forestTint } from "./forest-ground.js";
 import { FOREST_LANDMARKS, FOREST_PATHS } from "./forest-layout.js";
+import { createForestFar, createForestNear } from "./forest-scene.js";
 
 export const forestRegion: WorldRegionDefinition = {
   id: "forest",
@@ -10,4 +11,6 @@ export const forestRegion: WorldRegionDefinition = {
   lamps: FOREST_LAMPS,
   paths: FOREST_PATHS,
   landmarks: FOREST_LANDMARKS,
+  createFar: createForestFar,
+  createNear: createForestNear,
 };

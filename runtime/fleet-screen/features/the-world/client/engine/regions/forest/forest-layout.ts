@@ -8,7 +8,7 @@
 import type { RegionCollider, RegionLandmark, RegionPath, RegionPoint } from "../region-contract.js";
 
 export type GiantKind = "broad" | "conifer";
-export type UnderstoryKind = "tree-oak" | "tree-pine" | "tree-birch" | "tree-cypress";
+export type UnderstoryKind = "oak" | "pine" | "birch" | "cypress";
 
 export interface GiantTree extends RegionPoint {
   readonly kind: GiantKind;
@@ -163,7 +163,7 @@ function buildUnderstory(): readonly UnderstoryTree[] {
     if (segmentDistance(x, z, REVEAL.ax, REVEAL.az, REVEAL.bx, REVEAL.bz) < 7) return;
     const pick = hash2(z * 0.7, x * 1.3);
     const kind: UnderstoryKind =
-      pick < 0.36 ? "tree-oak" : pick < 0.64 ? "tree-pine" : pick < 0.86 ? "tree-birch" : "tree-cypress";
+      pick < 0.36 ? "oak" : pick < 0.64 ? "pine" : pick < 0.86 ? "birch" : "cypress";
     out.push({ x, z, kind, yaw: pick * Math.PI * 2, scale: 1.05 + hash2(x, z) * 0.6 });
   });
   return out;
@@ -173,7 +173,7 @@ export const UNDERSTORY_TREES: readonly UnderstoryTree[] = buildUnderstory();
 
 function buildBoulders(): readonly ForestProp[] {
   const out: ForestProp[] = [];
-  scatter(19, 116, 53, (x, z, roll) => {
+  scatter(23, 116, 53, (x, z, roll) => {
     if (pathEdgeDistance(x, z) < 2.4 || clearingDistance(x, z) < 1.8 || nearestGiantGap(x, z) < 1.6) return;
     if (UNDERSTORY_TREES.some((t) => Math.hypot(t.x - x, t.z - z) < 2.8)) return;
     out.push({ x, z, yaw: roll * Math.PI * 2, scale: 0.95 + roll * 1.15 });
