@@ -188,7 +188,7 @@ export function createPaintMaterial(uniforms: RegionSharedUniforms): MeshStandar
         "#include <emissivemap_fragment>",
         /* glsl */ `
         #include <emissivemap_fragment>
-        totalEmissiveRadiance += vec3(1.0, 0.66, 0.26) * vPaintGlow * (0.10 + 1.55 * smoothstep(0.12, 0.62, uNight));
+        totalEmissiveRadiance += vec3(1.0, 0.58, 0.16) * vPaintGlow * (0.08 + 0.95 * smoothstep(0.12, 0.62, uNight));
         `,
       );
   };
