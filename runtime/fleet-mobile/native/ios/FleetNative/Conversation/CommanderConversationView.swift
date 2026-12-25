@@ -348,8 +348,8 @@ struct CommanderConversationView: View {
       }
       if let ask = openAsk {
         CommanderAskCard(
-          pending: ask, speaker: store.name(of: ask.participantId), strings: strings, isBusy: store.isAnswering,
-          maxBodyHeight: max(72, totalHeight - (ask.ask.isPlan ? 240 : 190)),
+          pending: ask, speaker: ask.participantId == store.objective.id ? nil : store.name(of: ask.participantId), strings: strings, isBusy: store.isAnswering,
+          maxHeight: totalHeight - 110,
           ports: OpenUIPorts(imageLoader: store.session.markdownImageLoader),
           draft: Binding(get: { askDrafts[ask.id] ?? CommanderAskDraft() }, set: { askDrafts[ask.id] = $0 })
         ) { choice in
@@ -397,7 +397,7 @@ struct CommanderConversationView: View {
     let text = pending.ask.isPlan ? pending.ask.plan : pending.ask.questions.first?.question ?? ""
     let line = text.split(separator: "\n").lazy.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "# *-").union(.whitespaces)) }
       .first { !$0.isEmpty } ?? ""
-    return "\(store.name(of: pending.participantId)) · \(line)"
+    return pending.participantId == store.objective.id ? line : "\(store.name(of: pending.participantId)) · \(line)"
   }
 
   private func toggle(_ ask: CommanderPendingAsk) {
@@ -478,7 +478,7 @@ private struct CommanderTimelineRowView: View, Equatable {
       ? [ConversationAskQuestion(text: strings.planReview, options: [], multiSelect: false)]
       : ask.questions.map { ConversationAskQuestion(text: $0.question, options: $0.options.map(\.label), multiSelect: $0.multiSelect) }
     let card = ConversationQuestionCard(
-      record: ConversationQuestionRecord(reason: nil, objectiveId: nil, objectiveTitle: speaker, questions: questions, answers: answers,
+      record: ConversationQuestionRecord(reason: nil, objectiveId: nil, objectiveTitle: row.entry.owner == store.objective.id ? nil : speaker, questions: questions, answers: answers,
                                          state: isWaiting ? "open" : ask.outcome == "answered" ? "answered" : nil),
       strings: shared, onOpenObjective: nil)
     if isWaiting { Button(action: openAsk) { card }.buttonStyle(.plain).accessibilityHint(strings.answerInChat) } else { card }

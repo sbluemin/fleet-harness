@@ -26,19 +26,21 @@ struct CommanderAskDraft: Equatable {
 }
 
 /// Answers a question or reviews a plan in place of the composer. The full original scrolls, and the
-/// deciding buttons stay below it, above the keyboard.
+/// deciding buttons stay below it, above the keyboard. The line over the card already says what kind it is.
 struct CommanderAskCard: View {
   let pending: CommanderPendingAsk
-  let speaker: String
+  /// Only when it is not the person the top bar already names.
+  let speaker: String?
   let strings: CommanderChatStrings
   let isBusy: Bool
-  /// Height the scrolling part may take.
-  let maxBodyHeight: CGFloat
+  /// Height the whole card may take; the words scroll in what the buttons leave.
+  let maxHeight: CGFloat
   let ports: OpenUIPorts
   @Binding var draft: CommanderAskDraft
   let submit: (AgentChatReply.Choice) async -> String?
 
   @State private var bodyHeight: CGFloat = 0
+  @State private var actionsHeight: CGFloat = 0
   @State private var error: String?
   @State private var confirmsSkip = false
   @FocusState private var focus: Int?
@@ -46,7 +48,7 @@ struct CommanderAskCard: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   private var ask: AgentChatAsk { pending.ask }
-  private var fontSize: CGFloat { fontScale.preferredFont(for: .subheadline, dynamicTypeSize: dynamicTypeSize).pointSize }
+  private var fontSize: CGFloat { fontScale.preferredFont(for: .callout, dynamicTypeSize: dynamicTypeSize).pointSize }
 
   private func send(_ choice: AgentChatReply.Choice) {
     guard !isBusy else { return }
@@ -56,28 +58,24 @@ struct CommanderAskCard: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
+    VStack(spacing: FleetSpace.m) {
       ScrollViewReader { proxy in
         ScrollView {
           Group { if ask.isPlan { plan } else { questions } }
-            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
-        .frame(height: min(max(bodyHeight, 1), max(72, maxBodyHeight)))
+        .frame(height: min(max(bodyHeight, 1), max(72, maxHeight - actionsHeight - FleetSpace.l * 2 - FleetSpace.m)))
         .onChange(of: focus) { _, index in
           guard let index, index >= 0 else { return }
           withAnimation { proxy.scrollTo("own:\(index)", anchor: .bottom) }
         }
       }
-      Rectangle().fill(FleetPalette.hairline).frame(height: 1)
-      actions.padding(12)
+      actions.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionsHeight = $0 }
     }
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(FleetPalette.hairline, lineWidth: 1))
+    .fleetCard()
     .tint(FleetPalette.text)
     .alert(strings.skipTitle, isPresented: $confirmsSkip) {
       Button(strings.cancel, role: .cancel) {}
@@ -93,14 +91,17 @@ struct CommanderAskCard: View {
     VStack(alignment: .leading, spacing: 18) {
       ForEach(Array(ask.questions.enumerated()), id: \.offset) { index, question in
         VStack(alignment: .leading, spacing: 8) {
-          HStack(spacing: 8) {
-            badge(strings.question)
-            Text(speaker).foregroundStyle(FleetPalette.secondary).lineLimit(1)
-            Spacer(minLength: 4)
-            Text(strings.counter(index + 1, of: ask.questions.count))
-              .monospacedDigit().foregroundStyle(FleetPalette.secondary).fixedSize()
+          if speaker != nil || ask.questions.count > 1 {
+            HStack(spacing: 8) {
+              if let speaker { Text(speaker).lineLimit(1) }
+              Spacer(minLength: 4)
+              if ask.questions.count > 1 {
+                Text(strings.counter(index + 1, of: ask.questions.count)).monospacedDigit().fixedSize()
+              }
+            }
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.secondary)
           }
-          .fleetText(.aux, weight: .medium)
           VStack(alignment: .leading, spacing: 4) {
             if !question.header.isEmpty {
               Text(verbatim: question.header).fleetText(.aux, weight: .medium).foregroundStyle(FleetPalette.secondary)
@@ -125,7 +126,6 @@ struct CommanderAskCard: View {
           .accessibilityIdentifier("commanderAskOwn:\(index)")
         }
       }
-      if ask.questions.isEmpty { badge(strings.question) }
     }
   }
 
@@ -136,7 +136,7 @@ struct CommanderAskCard: View {
     return Button { draft.toggle(option.label, at: question, multiple: multiple) } label: {
       HStack(alignment: .firstTextBaseline, spacing: 10) {
         Image(systemName: isOn ? (multiple ? "checkmark.square.fill" : "largecircle.fill.circle") : (multiple ? "square" : "circle"))
-          .foregroundStyle(isOn && !isOverruled ? FleetPalette.text : FleetPalette.tertiary)
+          .foregroundStyle(isOn && !isOverruled ? FleetPalette.text : FleetPalette.secondary)
           .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
           Text(verbatim: option.label).fleetText(.body, weight: .medium).foregroundStyle(FleetPalette.text)
@@ -148,13 +148,8 @@ struct CommanderAskCard: View {
         .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 10)
-      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-      .background(isOn && !isOverruled ? FleetPalette.text.opacity(0.08) : FleetPalette.raised,
-                  in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .strokeBorder(isOn && !isOverruled ? FleetPalette.text : .clear, lineWidth: 1))
+      .padding(.vertical, FleetSpace.s)
+      .frame(maxWidth: .infinity, minHeight: FleetSpace.touch, alignment: .leading)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -167,11 +162,7 @@ struct CommanderAskCard: View {
 
   private var plan: some View {
     VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 8) {
-        badge(strings.planReview)
-        Text(speaker).foregroundStyle(FleetPalette.secondary).lineLimit(1)
-      }
-      .fleetText(.aux, weight: .medium)
+      if let speaker { Text(speaker).fleetText(.aux).foregroundStyle(FleetPalette.secondary).lineLimit(1) }
       FleetMessageBodyView(raw: ask.plan, isStreaming: false, openui: false, isKorean: strings.isKorean,
                            fontSize: fontSize, foreground: FleetPalette.text, ports: ports)
         .accessibilityIdentifier("commanderPlanText")
@@ -192,14 +183,14 @@ struct CommanderAskCard: View {
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("commanderAskError")
       }
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 8) { buttons }
-        VStack(spacing: 8) { buttons }
-      }
       Text(ask.isPlan ? (ask.canApprove ? strings.approveHint : strings.planTruncated) : strings.waits)
         .fleetText(.aux)
         .foregroundStyle(ask.isPlan && !ask.canApprove ? FleetPalette.warn : FleetPalette.secondary)
         .fixedSize(horizontal: false, vertical: true)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) { buttons }
+        VStack(spacing: 8) { buttons }
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -223,10 +214,11 @@ struct CommanderAskCard: View {
       Text(title)
         .fleetText(.body, weight: .medium)
         .lineLimit(1)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .padding(.horizontal, 10)
+        .fixedSize()
+        .padding(.horizontal, FleetSpace.m)
+        .frame(maxWidth: primary ? .infinity : nil, minHeight: FleetSpace.touch)
         .foregroundStyle(primary ? FleetPalette.inverse : FleetPalette.text)
-        .background(primary ? FleetPalette.text : FleetPalette.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(primary ? FleetPalette.text : .clear, in: Capsule())
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -248,16 +240,7 @@ struct CommanderAskCard: View {
       .padding(.horizontal, 12)
       .padding(.vertical, 10)
       .background(FleetPalette.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .strokeBorder(focus == tag ? FleetPalette.text : FleetPalette.hairline, lineWidth: 1))
       .disabled(isBusy)
       .accessibilityLabel(prompt)
-  }
-
-  private func badge(_ text: String) -> some View {
-    Text(text)
-      .fleetText(.aux, weight: .medium)
-      .foregroundStyle(FleetPalette.warn)
-      .fixedSize()
   }
 }
