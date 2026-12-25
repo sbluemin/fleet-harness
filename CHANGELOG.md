@@ -45,7 +45,7 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 ### fleet-desktop
 
 #### Added
-- Try Fleet, a lighter desktop app for Mac and Windows, by downloading `Fleet-Desktop` from the release. It uses the same Console, chats, and objectives as Fleet Console, but one of the two apps can be open at a time, and it does not include Fleet Browser. The Windows installer is unsigned, so Windows may warn you before it runs.
+- Try Fleet, a smaller desktop app for Mac and Windows, by downloading `Fleet-Desktop` from the release. It uses the same Console, chats, and objectives as Fleet Console, but one of the two apps can be open at a time, and it does not include Fleet Browser. The Windows installer is unsigned, so Windows may warn you before it runs.
 - Get a notice when a new Fleet Chrome extension version is available and update it in one click.
 
 #### Changed
