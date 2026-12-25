@@ -12,6 +12,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { ChevronGlyph } from "@fleet-console/ui/react";
 import "./floating-share-card.css";
 
 export type ShareStackLanguage = "en" | "ko";
@@ -142,10 +143,14 @@ interface ShareStackActionsContextValue {
 interface ShareStackStateContextValue {
   readonly order: readonly string[];
   readonly maximizedCardId: string | null;
+  /** 확대 보기에서 넘겨 볼 수 있는 카드(등록 순서). 확대 중이 아니면 비어 있다. */
+  readonly lightboxIds: readonly string[];
 }
 
 const ShareStackActionsContext = createContext<ShareStackActionsContextValue | null>(null);
 const ShareStackStateContext = createContext<ShareStackStateContextValue | null>(null);
+
+const NO_LIGHTBOX_IDS: readonly string[] = [];
 
 const THRESHOLD_DIST = 64;
 const FLICK_VELOCITY = 0.5;
@@ -159,6 +164,9 @@ const STACK_COPY = {
     dragArmed: "Release to switch",
     lightboxAria: "Expanded shared screen",
     closeLightbox: "Close (Esc)",
+    lightboxPrev: "Previous shared screen",
+    lightboxNext: "Next shared screen",
+    lightboxPosition: (index: number, count: number) => `${index} of ${count}`,
   },
   ko: {
     stackAria: (count: number, frontLabel: string) => `공유화면 스택 (${count}장, 현재 앞장: ${frontLabel})`,
@@ -167,6 +175,9 @@ const STACK_COPY = {
     dragArmed: "놓으면 다음 화면으로 전환",
     lightboxAria: "공유화면 확대 보기",
     closeLightbox: "닫기 (Esc)",
+    lightboxPrev: "이전 공유화면",
+    lightboxNext: "다음 공유화면",
+    lightboxPosition: (index: number, count: number) => `${count}개 중 ${index}번째`,
   },
 } as const;
 
@@ -175,6 +186,16 @@ function damp(value: number, limit: number): number {
   const abs = Math.abs(value);
   if (abs <= limit) return value;
   return sign * (limit + (abs - limit) * 0.32);
+}
+
+function canMaximize(card: RegisteredShareCard | undefined): boolean {
+  return card !== undefined && card.showMaximize && card.hasMedia;
+}
+
+/** 상대 순서를 지킨 채 `id`를 앞장으로 돌린다. */
+function rotateToFront(order: readonly string[], id: string): readonly string[] {
+  const idx = order.indexOf(id);
+  return idx <= 0 ? order : [...order.slice(idx), ...order.slice(0, idx)];
 }
 
 function MaximizeGlyph() {
@@ -203,6 +224,7 @@ export function useHasShareStack(): boolean {
  *
  * - 평소 앞장(`depth=0`) 1장과 뒤쪽 가장자리(`depth=1, 2`)만 절제되게 노출하고 뒤쪽에만 페더 백드롭 블러를 깐다.
  * - 호버·포커스 시 공유화면을 1px도 가리지 않는 스택 아래쪽 한 줄 캡슐에 상태·제어·순환·확대를 표시한다.
+ * - 확대 보기에서 넘길 수 있는 공유가 둘 이상이면 파일 오버레이와 같은 이전/다음 버튼·←/→ 키·위치 표시를 붙인다.
  * - 각 feature 카드는 호스트의 덱(`.fc-share-stack-deck`) 내부에 직접 마운트되므로 순서 전환·확대 복귀 시 라이브 `<video>`/`<canvas>`/`<img>`가 끊기지 않는다.
  */
 export function ShareStackHost({
@@ -217,10 +239,13 @@ export function ShareStackHost({
   const [hovered, setHovered] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [maximizedCardId, setMaximizedCardId] = useState<string | null>(null);
+  /** 열린 확대 보기 안에서 다른 공유로 넘어온 상태 — 열기 모션과 넘기기 모션을 구분한다. */
+  const [paged, setPaged] = useState(false);
 
   const cardsRef = useRef<Map<string, RegisteredShareCard>>(new Map());
   const prevUrgentRef = useRef<Map<string, boolean>>(new Map());
   const cardNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const overlayRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const dragCueRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -298,6 +323,17 @@ export function ShareStackHost({
     ) {
       clearActiveDrag();
     }
+    // 확대해 보던 공유가 끝나면 다음(없으면 이전) 공유로 이어 보고, 남은 공유가 없을 때만 닫는다.
+    let successor: string | null = null;
+    if (maximizedRef.current === id) {
+      const ids = [...cardsRef.current.keys()];
+      const idx = ids.indexOf(id);
+      successor = [...ids.slice(idx + 1), ...ids.slice(0, idx).reverse()]
+        .find((item) => canMaximize(cardsRef.current.get(item))) ?? null;
+      maximizedRef.current = successor;
+      setMaximizedCardId(successor);
+      setPaged(successor !== null);
+    }
     const existed = cardsRef.current.delete(id);
     prevUrgentRef.current.delete(id);
     cardNodesRef.current.delete(id);
@@ -311,13 +347,7 @@ export function ShareStackHost({
     setOrder((prev) => {
       const next = prev.filter((item) => item !== id);
       if (next.length === 0) setHovered(false);
-      return next;
-    });
-    setMaximizedCardId((current) => {
-      if (current === id) {
-        return null;
-      }
-      return current;
+      return successor ? rotateToFront(next, successor) : next;
     });
     setMetaVersion((v) => v + 1);
   }, [clearActiveDrag]);
@@ -328,24 +358,29 @@ export function ShareStackHost({
   }, []);
 
   const openMaximize = useCallback((id: string) => {
-    const card = cardsRef.current.get(id);
-    if (!card || !card.showMaximize || !card.hasMedia) return;
+    if (!canMaximize(cardsRef.current.get(id))) return;
     if (maximizedRef.current === id) return;
     clearActiveDrag();
+    setPaged(maximizedRef.current !== null);
     setMaximizedCardId(id);
-    card.onMaximizeChange?.(true);
+    // 닫았을 때 마지막으로 보던 화면이 앞장으로 돌아오게 한다.
+    setOrder((prev) => rotateToFront(prev, id));
   }, [clearActiveDrag]);
 
   const closeMaximize = useCallback(() => {
-    const currentId = maximizedRef.current;
-    if (!currentId) return;
-    const card = cardsRef.current.get(currentId);
     setMaximizedCardId(null);
-    card?.onMaximizeChange?.(false);
   }, []);
 
+  // 열기·넘기기·닫기·확대 중 종료가 모두 이 한 곳에서 카드에 확대 여부를 알린다.
   useEffect(() => {
     if (!maximizedCardId) return undefined;
+    cardsRef.current.get(maximizedCardId)?.onMaximizeChange?.(true);
+    return () => cardsRef.current.get(maximizedCardId)?.onMaximizeChange?.(false);
+  }, [maximizedCardId]);
+
+  const lightboxOpen = maximizedCardId !== null;
+  useEffect(() => {
+    if (!lightboxOpen) return undefined;
     closeBtnRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -355,7 +390,7 @@ export function ShareStackHost({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [maximizedCardId, closeMaximize]);
+  }, [lightboxOpen, closeMaximize]);
 
   const animateSendBack = useCallback((cardId: string, releaseOffset: ReleaseOffset) => {
     const sentEl = cardNodesRef.current.get(cardId);
@@ -571,10 +606,46 @@ export function ShareStackHost({
     endDrag,
   ]);
 
+  // 카드의 영상 유무는 등록 메타(ref)에서 바뀌므로 매 렌더 계산하고, 내용이 같으면 이전 배열을 재사용한다.
+  const lightboxIdsRef = useRef<readonly string[]>(NO_LIGHTBOX_IDS);
+  const nextLightboxIds = maximizedCardId
+    ? registeredIds.filter((id) => id === maximizedCardId || canMaximize(cardsRef.current.get(id)))
+    : NO_LIGHTBOX_IDS;
+  if (nextLightboxIds.join("\0") !== lightboxIdsRef.current.join("\0")) lightboxIdsRef.current = nextLightboxIds;
+  const lightboxIds = lightboxIdsRef.current;
+  const lightboxIndex = maximizedCardId ? lightboxIds.indexOf(maximizedCardId) : -1;
+  const canPage = lightboxIds.length > 1 && lightboxIndex >= 0;
+
+  const stepLightbox = (delta: -1 | 1) => {
+    const target = canPage ? lightboxIds[lightboxIndex + delta] : undefined;
+    if (target) openMaximize(target);
+  };
+
+  const handleOverlayKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!canPage || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    stepLightbox(event.key === "ArrowLeft" ? -1 : 1);
+  };
+
+  // 양 끝에서 비활성화되거나 공유 종료로 사라진 버튼에 있던 포커스를 확대 보기 안에 붙잡아 ←/→ 키가 이어지게 한다.
+  useLayoutEffect(() => {
+    const overlay = overlayRef.current;
+    if (!lightboxOpen || !overlay) return;
+    const active = overlay.ownerDocument.activeElement;
+    if (!active || active === overlay.ownerDocument.body || (overlay.contains(active) && active.matches(":disabled"))) {
+      overlay.focus({ preventScroll: true });
+    }
+  }, [lightboxOpen, maximizedCardId, lightboxIndex, lightboxIds]);
+
   const stateValue = useMemo<ShareStackStateContextValue>(() => ({
     order,
     maximizedCardId,
-  }), [order, maximizedCardId]);
+    lightboxIds,
+  }), [order, maximizedCardId, lightboxIds]);
 
   const total = order.length;
   const frontId = order[0] ?? null;
@@ -650,13 +721,23 @@ export function ShareStackHost({
     <ShareStackActionsContext.Provider value={actionsValue}>
       <ShareStackStateContext.Provider value={stateValue}>
         <div
+          ref={overlayRef}
           className={[
             "fc-share-stack-overlay",
             total === 0 ? "is-empty" : "",
             maximizedCard ? "has-maximized" : "",
+            maximizedCard && canPage ? "is-pageable" : "",
+            maximizedCard && paged ? "is-paged" : "",
             className ?? "",
           ].filter(Boolean).join(" ")}
           data-share-stack-count={total}
+          {...(maximizedCard ? {
+            role: "dialog",
+            "aria-modal": true,
+            "aria-label": copy.lightboxAria,
+            tabIndex: -1,
+            onKeyDown: handleOverlayKeyDown,
+          } : {})}
         >
           {total > 0 && maximizedCard ? (
             <>
@@ -665,12 +746,7 @@ export function ShareStackHost({
                 data-share-stack-lightbox-backdrop="true"
                 onClick={closeMaximize}
               />
-              <div
-                className="fc-share-stack-lightbox-bar"
-                role="dialog"
-                aria-modal="true"
-                aria-label={copy.lightboxAria}
-              >
+              <div className="fc-share-stack-lightbox-bar">
                 <div className="fc-share-stack-lightbox-title">
                   <span
                     className={[
@@ -720,6 +796,33 @@ export function ShareStackHost({
                   </button>
                 </div>
               </div>
+              {canPage ? (
+                <>
+                  <button
+                    type="button"
+                    className="fc-share-stack-lightbox-step is-prev"
+                    aria-label={copy.lightboxPrev}
+                    title={`${copy.lightboxPrev} (←)`}
+                    disabled={lightboxIndex === 0}
+                    onClick={() => stepLightbox(-1)}
+                  >
+                    <ChevronGlyph direction="left" />
+                  </button>
+                  <button
+                    type="button"
+                    className="fc-share-stack-lightbox-step is-next"
+                    aria-label={copy.lightboxNext}
+                    title={`${copy.lightboxNext} (→)`}
+                    disabled={lightboxIndex === lightboxIds.length - 1}
+                    onClick={() => stepLightbox(1)}
+                  >
+                    <ChevronGlyph direction="right" />
+                  </button>
+                  <span className="fc-share-stack-lightbox-position" role="status">
+                    {copy.lightboxPosition(lightboxIndex + 1, lightboxIds.length)}
+                  </span>
+                </>
+              ) : null}
             </>
           ) : null}
 
@@ -903,6 +1006,11 @@ function FloatingShareCardInner({
   const depthAttr = depthIndex < 0 ? "hidden" : depthIndex <= 2 ? String(depthIndex) : "hidden";
   const isFront = depthIndex === 0;
   const isMaximized = stackState.maximizedCardId === id;
+  // 확대 중 넘겨 볼 수 있는 이웃은 같은 확대 자리의 앞뒤에서 대기한다. 언마운트·크기 변경 없이 자리만 미끄러져 전환된다.
+  const lightboxPosition = stackState.lightboxIds.indexOf(id);
+  const lightboxSide = isMaximized || lightboxPosition < 0
+    ? undefined
+    : lightboxPosition < stackState.lightboxIds.indexOf(stackState.maximizedCardId ?? "") ? "before" : "after";
 
   const toneClass = status?.tone === "danger"
     ? "is-danger"
@@ -924,6 +1032,8 @@ function FloatingShareCardInner({
       className={cardClasses}
       data-card-id={id}
       data-depth={depthAttr}
+      data-lightbox-side={lightboxSide}
+      inert={stackState.maximizedCardId !== null && !isMaximized}
       aria-label={ariaLabel}
       {...(dataAttributes ?? {})}
       onPointerDown={isFront && !isMaximized ? (event) => stackActions.startDrag(id, event) : undefined}
