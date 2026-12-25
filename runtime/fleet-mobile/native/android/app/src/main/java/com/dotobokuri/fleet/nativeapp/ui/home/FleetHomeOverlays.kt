@@ -13,7 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -615,7 +614,6 @@ internal fun HomeCreateSheet(
   var commodoreAlias by remember { mutableStateOf("") }
   var selectedBase by remember { mutableStateOf((1..spec.plainCount).random()) }
   var selectedTone by remember { mutableStateOf<String?>(null) }
-  var previewState by remember { mutableStateOf("idle") }
   var createdCommodoreId by remember { mutableStateOf<String?>(null) }
   var taskForceName by remember { mutableStateOf("") }
   var taskForceTopic by remember { mutableStateOf("") }
@@ -781,7 +779,6 @@ internal fun HomeCreateSheet(
 
       when (selectedKind) {
         HomeCreateKind.COMMODORE -> {
-          val previewStates = listOf("running", "awaiting", "unseen", "idle", "ended")
           val promotedIds = spec.presets.map { it.id }.filter { it > spec.plainCount }
           val shownTone = if (promotedBase) spec.preset(selectedBase).tone else selectedTone ?: spec.preset(selectedBase).tone
 
@@ -790,7 +787,7 @@ internal fun HomeCreateSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
-            // A1: Live Monggle preview + 5 preview state toggles
+            // The commodore as it will look.
             Box(
               modifier = Modifier
                 .size(84.dp)
@@ -804,36 +801,8 @@ internal fun HomeCreateSheet(
                 runStep = null,
                 fallbackInitial = commodoreAlias.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F",
                 size = 84.dp,
-                previewState = previewState,
+                previewState = "idle",
               )
-            }
-
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .selectableGroup(),
-              horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              previewStates.forEach { stateKey ->
-                val isSelected = stateKey == previewState
-                Box(
-                  modifier = Modifier
-                    .heightIn(min = 32.dp)
-                    .background(if (isSelected) palette.selectedRowBg else Color.Transparent, CircleShape)
-                    .selectable(selected = isSelected, role = Role.RadioButton) { previewState = stateKey }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Text(
-                    text = lookLabels.state(stateKey),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isSelected) palette.primaryText else palette.mutedText,
-                    maxLines = 1,
-                  )
-                }
-              }
             }
 
             OutlinedTextField(
