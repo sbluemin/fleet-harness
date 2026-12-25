@@ -591,6 +591,11 @@
 /* 펼친 질문은 대화 높이의 몫으로 자라는데 퀵에는 대화가 없다. 소식과 같은 키까지 자란다. */
 .companion-chat-card .companion-admiral-stage[data-form="quick"] .commodore-decision-shell .commodore-decision-card { max-height: min(320px, 100vh - 180px); }
 
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .objectives-commodore-failure {
+  margin: 0;
+  padding: 10px 16px 4px;
+}
+
 /* 말과 한 면이므로 입력창의 면과 테두리만 걷는다. 테두리의 색은 테마, 초점, 모드가 저마다 정하므로 굵기를 없앤다. */
 .companion-chat-card .companion-admiral-stage[data-form="quick"] .fc-composer-capsule.admiral-composer-with-modes {
   padding: 1px;

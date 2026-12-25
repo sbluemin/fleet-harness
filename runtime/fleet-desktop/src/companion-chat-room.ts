@@ -32,6 +32,17 @@ export function containsBounds(outer: CompanionBounds, inner: CompanionBounds): 
     && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
 }
 
+export function clipBounds(bounds: CompanionBounds, area: CompanionPlacementArea): CompanionBounds {
+  const x = Math.max(area.x, bounds.x);
+  const y = Math.max(area.y, bounds.y);
+  return {
+    x,
+    y,
+    width: Math.min(area.x + area.width, bounds.x + bounds.width) - x,
+    height: Math.min(area.y + area.height, bounds.y + bounds.height) - y,
+  };
+}
+
 export function unionBounds(a: CompanionBounds, b: CompanionBounds): CompanionBounds {
   const x = Math.min(a.x, b.x);
   const y = Math.min(a.y, b.y);

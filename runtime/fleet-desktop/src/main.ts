@@ -233,6 +233,11 @@ const isPackaged = app.isPackaged;
 const startInactive = !isPackaged && process.platform === "darwin" && process.env.FLEET_E2E_DESKTOP_BACKGROUND === "1";
 const desktopResources = resolveDesktopResourcePaths(isPackaged);
 
+if (process.platform === "win32") {
+  // Chromium은 창을 숨길 때 투명도를 0으로 남기고, 띄울 때 애니메이션으로 되돌린다. 그사이 Windows에서 애니메이션을 끄면
+  // 되돌리지 않아 투명 창이 앱을 다시 켤 때까지 비어 있다. 이 애니메이션을 아예 쓰지 않는다.
+  app.commandLine.appendSwitch("wm-window-animations-disabled");
+}
 // 특권 앱 스킴 등록은 반드시 app.whenReady() 전에 호출해야 한다.
 registerDesktopAppScheme(protocol);
 

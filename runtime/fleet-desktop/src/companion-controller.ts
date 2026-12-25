@@ -55,7 +55,7 @@ import {
 import { isValidConnectionId } from "../bridge/connections.js";
 import { DESKTOP_COMPANION_CHAT_URL, DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
 import type { CompanionStateStore } from "./desktop-state.js";
-import { chatHitBounds, containsBounds, NO_CHAT_OVERFLOW, quickRoom, roomAround, unionBounds, type CompanionChatOverflow } from "./companion-chat-room.js";
+import { chatHitBounds, clipBounds, containsBounds, NO_CHAT_OVERFLOW, quickRoom, roomAround, unionBounds, type CompanionChatOverflow } from "./companion-chat-room.js";
 import { isKoreanMenuLocale } from "./menu.js";
 import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
 
@@ -731,12 +731,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 카드를 세운다. 방에 들어가면 창은 건드리지 않는다. `fresh`이면 보이기 전이라 방부터 새로 잡는다. */
   const placeCard = (card: CompanionBounds, fresh = false): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
+    // 화면 밖으로 나간 창은 macOS가 안으로 밀어 카드가 어긋나고, 안쪽 화면은 잘리는 줄 모른 채 목록을 편다.
+    const area = workAreaAround(card);
+    const around = clipBounds(roomAround(card), area);
     const needed = talk.form === "quick"
-      ? unionBounds(roomAround(card), quickRoom(workArea, chatAnchor, ADMIRAL_QUICK_WIDTH, preferredSize))
-      : roomAround(card);
+      ? unionBounds(around, clipBounds(quickRoom(workArea, chatAnchor, ADMIRAL_QUICK_WIDTH, preferredSize), area))
+      : around;
     // 배율이 정수가 아니면 창이 알려 주는 크기는 반올림된다. 되먹이면 부를 때마다 창이 자라므로 정한 크기를 쓴다.
     const current = { ...chatWindow.getBounds(), ...roomSize };
-    const room = fresh ? needed : containsBounds(current, roomAround(card)) ? current : unionBounds(current, needed);
+    const room = fresh ? needed : containsBounds(current, around) ? current : unionBounds(current, needed);
     if (room !== current) chatWindow.setBounds(room);
     roomSize = { width: room.width, height: room.height };
     cardInRoom = { ...card, x: card.x - room.x, y: card.y - room.y };
