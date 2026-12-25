@@ -63,7 +63,7 @@ struct AdmiralLookSheetView: View {
 
           if let errorText {
             Label(errorText, systemImage: "exclamationmark.triangle.fill")
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.coral)
               .accessibilityIdentifier("admiralLookError")
           }
@@ -155,7 +155,7 @@ struct AdmiralLookSheetView: View {
       .accessibilityIdentifier("admiralLookPreview")
 
       Text("\(strings.hatName(draft.hat)) · \(strings.capeName(draft.cape)) · \(strings.toneName(draft.tone))")
-        .fleetFont(.footnote, weight: .medium)
+        .fleetText(.aux, weight: .medium)
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
     }
@@ -226,10 +226,9 @@ struct AdmiralLookSheetView: View {
                 staticPreview: true
               )
               Text(strings.hatName(hat))
-                .fleetFont(.caption1, weight: selected ? .bold : .medium)
+                .fleetText(.aux, weight: selected ? .medium : .regular)
                 .foregroundStyle(selected ? FleetPalette.text : FleetPalette.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .lineLimit(2)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
@@ -266,10 +265,9 @@ struct AdmiralLookSheetView: View {
             HStack(spacing: 8) {
               capeSwatch(cape)
               Text(strings.capeName(cape))
-                .fleetFont(.caption1, weight: selected ? .bold : .medium)
+                .fleetText(.aux, weight: selected ? .medium : .regular)
                 .foregroundStyle(selected ? FleetPalette.text : FleetPalette.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .lineLimit(2)
               Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
@@ -308,7 +306,7 @@ struct AdmiralLookSheetView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(selected ? accent : FleetPalette.secondary)
               Text(strings.trailName(trail))
-                .fleetFont(.caption1, weight: selected ? .bold : .medium)
+                .fleetText(.aux, weight: selected ? .medium : .regular)
                 .foregroundStyle(selected ? FleetPalette.text : FleetPalette.secondary)
                 .lineLimit(1)
             }
@@ -332,7 +330,7 @@ struct AdmiralLookSheetView: View {
         }
       }
       Text(strings.lookTrailNote)
-        .fleetFont(.caption2)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.tertiary)
     }
   }
@@ -343,7 +341,7 @@ struct AdmiralLookSheetView: View {
         draft.resetToDefault()
         MobileHomeHaptics.selection()
       }
-      .fleetFont(.subheadline, weight: .medium)
+      .fleetText(.body, weight: .medium)
       .foregroundStyle(FleetPalette.secondary)
       .disabled(isSaving || draft.isDefault)
       .accessibilityIdentifier("admiralLookReset")
@@ -356,7 +354,7 @@ struct AdmiralLookSheetView: View {
 
   private func sectionTitle(_ title: String) -> some View {
     Text(title)
-      .fleetFont(.footnote, weight: .bold)
+      .fleetText(.aux, weight: .medium)
       .foregroundStyle(.secondary)
   }
 

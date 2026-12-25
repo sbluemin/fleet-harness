@@ -62,11 +62,11 @@ struct AdmiralPlanShipDetailSheet: View {
             )
             VStack(alignment: .leading, spacing: 3) {
               Text(ship.goal)
-                .fleetFont(.headline, weight: .bold)
+                .fleetText(.body, weight: .medium)
                 .foregroundStyle(FleetPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
               Text(strings.planShipCardSub(name: crewName, wave: ship.wave))
-                .fleetFont(.caption1, weight: .medium)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,7 +99,7 @@ struct AdmiralPlanShipDetailSheet: View {
               if !ship.why.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                   Text(strings.planCardWhy(name: crewName))
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(accent)
                   let lines = ship.why
                     .components(separatedBy: .newlines)
@@ -107,7 +107,7 @@ struct AdmiralPlanShipDetailSheet: View {
                     .filter { !$0.isEmpty }
                   ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     Text(line)
-                      .fleetFont(.subheadline)
+                      .fleetText(.body)
                       .foregroundStyle(FleetPalette.text)
                       .fixedSize(horizontal: false, vertical: true)
                   }
@@ -118,7 +118,7 @@ struct AdmiralPlanShipDetailSheet: View {
               if !ship.items.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                   Text(strings.planCardItems)
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.secondary)
                   VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(ship.items.enumerated()), id: \.offset) { _, item in
@@ -128,7 +128,7 @@ struct AdmiralPlanShipDetailSheet: View {
                           .frame(width: 5, height: 5)
                           .padding(.top, 7)
                         Text(item)
-                          .fleetFont(.subheadline)
+                          .fleetText(.body)
                           .foregroundStyle(FleetPalette.text)
                           .fixedSize(horizontal: false, vertical: true)
                           .frame(maxWidth: .infinity, alignment: .leading)
@@ -143,10 +143,10 @@ struct AdmiralPlanShipDetailSheet: View {
                  !personWords.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                   Text(strings.delegationFieldTitle(.personWords))
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.secondary)
                   Text(verbatim: personWords)
-                    .fleetFont(.subheadline)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -158,10 +158,10 @@ struct AdmiralPlanShipDetailSheet: View {
                  !constraints.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                   Text(strings.delegationFieldTitle(.constraints))
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.secondary)
                   Text(verbatim: constraints)
-                    .fleetFont(.subheadline)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -173,10 +173,10 @@ struct AdmiralPlanShipDetailSheet: View {
                  !fallback.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                   Text(strings.planCardFallback)
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.warn)
                   Text(fallback)
-                    .fleetFont(.subheadline)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(12)
@@ -189,7 +189,7 @@ struct AdmiralPlanShipDetailSheet: View {
               if !candidates.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                   Text(strings.planCardSwap)
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.secondary)
                   LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 120), spacing: 8, alignment: .leading)],
@@ -216,7 +216,7 @@ struct AdmiralPlanShipDetailSheet: View {
                             size: 26
                           )
                           Text(candidate.name)
-                            .fleetFont(.caption1, weight: .semibold)
+                            .fleetText(.aux, weight: .medium)
                             .foregroundStyle(FleetPalette.text)
                             .lineLimit(1)
                         }
@@ -314,9 +314,8 @@ struct AdmiralPlanShipDetailSheet: View {
         Image(systemName: icon)
           .font(.system(size: 12, weight: .semibold))
         Text(title)
-          .fleetFont(.caption1, weight: .semibold)
-          .lineLimit(1)
-          .minimumScaleFactor(0.85)
+          .fleetText(.aux, weight: .medium)
+          .lineLimit(2)
       }
       .foregroundStyle(
         !enabled
@@ -396,7 +395,7 @@ struct AdmiralPlanProposalPreviewSheet: View {
           // Header
           HStack(spacing: 10) {
             Text(strings.planPreviewTitle)
-              .fleetFont(.headline, weight: .bold)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
             Spacer(minLength: 0)
             Button(action: onDismiss) {
@@ -425,20 +424,20 @@ struct AdmiralPlanProposalPreviewSheet: View {
               VStack(alignment: .leading, spacing: 6) {
                 if isRecommended {
                   Text(strings.planRecommendedPrefix.trimmingCharacters(in: .whitespaces))
-                    .fleetFont(.caption2, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(accent.opacity(0.16), in: Capsule())
                 }
                 Text(option.label)
-                  .fleetFont(.headline, weight: .bold)
+                  .fleetText(.body, weight: .medium)
                   .foregroundStyle(FleetPalette.text)
                   .fixedSize(horizontal: false, vertical: true)
                 if let detail = option.detail?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !detail.isEmpty {
                   Text(detail)
-                    .fleetFont(.subheadline)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -454,7 +453,7 @@ struct AdmiralPlanProposalPreviewSheet: View {
               if !diffs.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                   Text(strings.planPreviewChangesHeading)
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.secondary)
 
                   ForEach(diffs) { item in
@@ -476,7 +475,7 @@ struct AdmiralPlanProposalPreviewSheet: View {
                       VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .center, spacing: 6) {
                           Text(badge.text)
-                            .fleetFont(.caption2, weight: .bold)
+                            .fleetText(.aux, weight: .medium)
                             .foregroundStyle(badge.color)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
@@ -484,12 +483,12 @@ struct AdmiralPlanProposalPreviewSheet: View {
                           Spacer(minLength: 0)
                         }
                         Text(item.ship.goal)
-                          .fleetFont(.subheadline, weight: .semibold)
+                          .fleetText(.body, weight: .medium)
                           .foregroundStyle(item.kind == .dropped ? FleetPalette.secondary : FleetPalette.text)
                           .strikethrough(item.kind == .dropped)
                           .fixedSize(horizontal: false, vertical: true)
                         Text(strings.planShipCardSub(name: crewName, wave: item.ship.wave))
-                          .fleetFont(.caption2)
+                          .fleetText(.aux)
                           .foregroundStyle(FleetPalette.secondary)
                       }
                     }
@@ -516,7 +515,7 @@ struct AdmiralPlanProposalPreviewSheet: View {
           HStack(spacing: 10) {
             Button(action: onDismiss) {
               Text(strings.cancel)
-                .fleetFont(.subheadline, weight: .semibold)
+                .fleetText(.body, weight: .medium)
                 .foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
@@ -549,7 +548,7 @@ struct AdmiralPlanProposalPreviewSheet: View {
                   ProgressView().tint(FleetPalette.inverse).controlSize(.small)
                 }
                 Text(strings.planApplyOption)
-                  .fleetFont(.subheadline, weight: .bold)
+                  .fleetText(.body, weight: .medium)
               }
               .foregroundStyle(FleetPalette.inverse)
               .frame(maxWidth: .infinity)
@@ -620,7 +619,7 @@ struct AdmiralPlanJournalSheet: View {
           // Header
           HStack(spacing: 10) {
             Text(strings.planJournalTitle)
-              .fleetFont(.headline, weight: .bold)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
             Spacer(minLength: 0)
             Button(action: onDismiss) {
@@ -649,7 +648,7 @@ struct AdmiralPlanJournalSheet: View {
               if !plan.aside.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                   Text(strings.planJournalAsideHeading)
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.secondary)
 
                   ForEach(plan.aside) { ship in
@@ -668,11 +667,11 @@ struct AdmiralPlanJournalSheet: View {
                       )
                       VStack(alignment: .leading, spacing: 2) {
                         Text(ship.goal)
-                          .fleetFont(.subheadline, weight: .semibold)
+                          .fleetText(.body, weight: .medium)
                           .foregroundStyle(FleetPalette.text)
                           .fixedSize(horizontal: false, vertical: true)
                         Text(crewName)
-                          .fleetFont(.caption2)
+                          .fleetText(.aux)
                           .foregroundStyle(FleetPalette.secondary)
                       }
                       .frame(maxWidth: .infinity, alignment: .leading)
@@ -694,7 +693,7 @@ struct AdmiralPlanJournalSheet: View {
                         }
                       } label: {
                         Text(strings.planJournalRecall)
-                          .fleetFont(.caption1, weight: .semibold)
+                          .fleetText(.aux, weight: .medium)
                           .foregroundStyle(accent)
                           .padding(.horizontal, 10)
                           .padding(.vertical, 6)
@@ -717,12 +716,12 @@ struct AdmiralPlanJournalSheet: View {
               // Reversed moves list
               VStack(alignment: .leading, spacing: 8) {
                 Text(strings.planJournalMovesHeading)
-                  .fleetFont(.caption1, weight: .bold)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.secondary)
 
                 if plan.moves.isEmpty {
                   Text(strings.planJournalEmpty)
-                    .fleetFont(.subheadline)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
@@ -738,17 +737,17 @@ struct AdmiralPlanJournalSheet: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                       Text(displayText)
-                        .fleetFont(.subheadline, weight: .semibold)
+                        .fleetText(.body, weight: .medium)
                         .foregroundStyle(FleetPalette.text)
                         .fixedSize(horizontal: false, vertical: true)
 
                       HStack(spacing: 8) {
                         Text(actorLabel)
-                          .fleetFont(.caption2, weight: .semibold)
+                          .fleetText(.aux, weight: .medium)
                           .foregroundStyle(move.by == .person ? accent : FleetPalette.secondary)
                         if move.at > 0 {
                           Text("· \(strings.relativeTime(ms: move.at))")
-                            .fleetFont(.caption2)
+                            .fleetText(.aux)
                             .foregroundStyle(FleetPalette.secondary)
                         }
                         Spacer(minLength: 4)
@@ -765,7 +764,7 @@ struct AdmiralPlanJournalSheet: View {
                           }
                         } label: {
                           Text(strings.planJournalUndo)
-                            .fleetFont(.caption2, weight: .semibold)
+                            .fleetText(.aux, weight: .medium)
                             .foregroundStyle(FleetPalette.secondary)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
@@ -812,7 +811,7 @@ struct AdmiralPlanJournalSheet: View {
                   ProgressView().controlSize(.small)
                 }
                 Text(strings.planCloseAction)
-                  .fleetFont(.subheadline, weight: .medium)
+                  .fleetText(.body, weight: .medium)
               }
               .foregroundStyle(FleetPalette.coral)
               .frame(maxWidth: .infinity)
@@ -901,7 +900,7 @@ struct AdmiralPlanLaunchConfirmSheet: View {
           // Header
           HStack(spacing: 10) {
             Text(strings.planLaunchConfirmTitle)
-              .fleetFont(.headline, weight: .bold)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
             Spacer(minLength: 0)
             Button(action: onDismiss) {
@@ -931,18 +930,18 @@ struct AdmiralPlanLaunchConfirmSheet: View {
               // Operation name + aim summary
               VStack(alignment: .leading, spacing: 5) {
                 Text(titleDisplay)
-                  .fleetFont(.headline, weight: .bold)
+                  .fleetText(.body, weight: .medium)
                   .foregroundStyle(FleetPalette.text)
                   .fixedSize(horizontal: false, vertical: true)
                 let aimTrimmed = plan.aim.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !aimTrimmed.isEmpty && aimTrimmed != titleDisplay {
                   Text(aimTrimmed)
-                    .fleetFont(.subheadline)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(strings.planLaunchConfirmDetail)
-                  .fleetFont(.caption1, weight: .medium)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.warn)
                   .fixedSize(horizontal: false, vertical: true)
                   .padding(.top, 2)
@@ -961,13 +960,13 @@ struct AdmiralPlanLaunchConfirmSheet: View {
               } else {
                 VStack(alignment: .leading, spacing: 10) {
                   Text("\(strings.planLaunchDepartingHeading) · \(plan.ships.count)")
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.secondary)
 
                   ForEach(waveGroups, id: \.wave) { group in
                     VStack(alignment: .leading, spacing: 6) {
                       Text(strings.planWaveSectionHeader(wave: group.wave, totalWaves: waveGroups.count))
-                        .fleetFont(.caption2, weight: .bold)
+                        .fleetText(.aux, weight: .medium)
                         .foregroundStyle(accent)
                       ForEach(group.ships) { ship in
                         planConfirmShipRow(
@@ -992,7 +991,7 @@ struct AdmiralPlanLaunchConfirmSheet: View {
           HStack(spacing: 10) {
             Button(action: onDismiss) {
               Text(strings.cancel)
-                .fleetFont(.subheadline, weight: .semibold)
+                .fleetText(.body, weight: .medium)
                 .foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
@@ -1030,7 +1029,7 @@ struct AdmiralPlanLaunchConfirmSheet: View {
                   ProgressView().tint(FleetPalette.inverse).controlSize(.small)
                 }
                 Text(strings.planLaunchButton)
-                  .fleetFont(.subheadline, weight: .bold)
+                  .fleetText(.body, weight: .medium)
               }
               .foregroundStyle(canLaunch ? FleetPalette.inverse : FleetPalette.secondary)
               .frame(maxWidth: .infinity)
@@ -1095,7 +1094,7 @@ struct AdmiralPlanCloseConfirmSheet: View {
         VStack(spacing: 0) {
           HStack(spacing: 10) {
             Text(strings.planCloseConfirmTitle)
-              .fleetFont(.headline, weight: .bold)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
               .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -1123,13 +1122,13 @@ struct AdmiralPlanCloseConfirmSheet: View {
 
               VStack(alignment: .leading, spacing: 4) {
                 Text(titleDisplay)
-                  .fleetFont(.headline, weight: .bold)
+                  .fleetText(.body, weight: .medium)
                   .foregroundStyle(FleetPalette.text)
                   .fixedSize(horizontal: false, vertical: true)
                 let aimTrimmed = plan.aim.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !aimTrimmed.isEmpty && aimTrimmed != titleDisplay {
                   Text(aimTrimmed)
-                    .fleetFont(.subheadline)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1145,13 +1144,13 @@ struct AdmiralPlanCloseConfirmSheet: View {
               if !plan.ships.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                   Text("\(strings.planLaunchDepartingHeading) · \(plan.ships.count)")
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.secondary)
 
                   ForEach(waveGroups, id: \.wave) { group in
                     VStack(alignment: .leading, spacing: 6) {
                       Text(strings.planWaveSectionHeader(wave: group.wave, totalWaves: waveGroups.count))
-                        .fleetFont(.caption2, weight: .bold)
+                        .fleetText(.aux, weight: .medium)
                         .foregroundStyle(FleetPalette.secondary)
                       ForEach(group.ships) { ship in
                         planConfirmShipRow(
@@ -1175,7 +1174,7 @@ struct AdmiralPlanCloseConfirmSheet: View {
           HStack(spacing: 10) {
             Button(action: onDismiss) {
               Text(strings.planCloseKeepAction)
-                .fleetFont(.subheadline, weight: .semibold)
+                .fleetText(.body, weight: .medium)
                 .foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
@@ -1199,7 +1198,7 @@ struct AdmiralPlanCloseConfirmSheet: View {
                   ProgressView().tint(FleetPalette.inverse).controlSize(.small)
                 }
                 Text(strings.planCloseConfirmAction)
-                  .fleetFont(.subheadline, weight: .bold)
+                  .fleetText(.body, weight: .medium)
               }
               .foregroundStyle(FleetPalette.inverse)
               .frame(maxWidth: .infinity)
@@ -1244,7 +1243,7 @@ private func planInlineErrorBanner(_ text: String) -> some View {
       .foregroundStyle(FleetPalette.coral)
       .padding(.top, 1)
     Text(text)
-      .fleetFont(.caption1, weight: .medium)
+      .fleetText(.aux, weight: .medium)
       .foregroundStyle(FleetPalette.coral)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -1279,11 +1278,11 @@ private func planConfirmShipRow(
     )
     VStack(alignment: .leading, spacing: 3) {
       Text(ship.goal)
-        .fleetFont(.subheadline, weight: .semibold)
+        .fleetText(.body, weight: .medium)
         .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
       Text(strings.planShipSub(name: crewName, itemCount: ship.items.count))
-        .fleetFont(.caption2)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
     }
     .frame(maxWidth: .infinity, alignment: .leading)

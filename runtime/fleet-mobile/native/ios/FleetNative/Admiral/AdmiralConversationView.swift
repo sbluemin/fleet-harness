@@ -431,7 +431,7 @@ struct AdmiralConversationView: View {
           .font(.system(size: 12, weight: .semibold))
           .foregroundStyle(accent)
         Text(bannerTitle)
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
           .truncationMode(.tail)
@@ -459,13 +459,13 @@ struct AdmiralConversationView: View {
 
         VStack(alignment: .leading, spacing: 3) {
           Text(strings.recallSummary(cancelled: result.cancelled, stopped: result.stopped))
-            .fleetFont(.caption1, weight: .bold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
 
           if !result.posted.isEmpty {
             Text(strings.recallPostedLine(names: result.posted))
-              .fleetFont(.caption2)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -487,10 +487,10 @@ struct AdmiralConversationView: View {
                         obj.title,
                         mode: obj.executionMode,
                         referenceId: obj.objectiveId,
-                        textStyle: .caption2
+                        textStyle: .subheadline
                       )
                     }
-                      .fleetFont(.caption2, weight: .semibold)
+                      .fleetText(.aux, weight: .medium)
                       .foregroundStyle(FleetPalette.text)
                       .lineLimit(1)
                       .padding(.horizontal, 9)
@@ -580,7 +580,7 @@ struct AdmiralConversationView: View {
               HStack(spacing: 6) {
                 if store.loadingOlder { ProgressView().controlSize(.small) }
                 Text(store.loadingOlder ? strings.loadingOlder : strings.loadOlder)
-                  .fleetFont(.caption1, weight: .semibold)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.secondary)
               }
               .frame(minHeight: FleetSpace.touch)
@@ -786,7 +786,7 @@ struct AdmiralConversationView: View {
     return VStack(alignment: .leading, spacing: 6) {
       if let err = store.error, !err.isEmpty {
         Text(err)
-          .fleetFont(.caption1, weight: .medium)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.coral)
           .padding(.horizontal, 16)
       }

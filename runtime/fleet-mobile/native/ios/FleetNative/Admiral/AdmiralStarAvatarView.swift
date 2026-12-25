@@ -240,7 +240,7 @@ struct AdmiralReturnPill: View {
       HStack(spacing: 7) {
         AdmiralStarAvatarView(style: style, starState: starState, size: 20)
         Text(strings.returnChip)
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
       }

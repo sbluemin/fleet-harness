@@ -196,10 +196,10 @@ struct AdmiralDecisionDockView: View {
     } label: {
       HStack(spacing: 5) {
         Text(title)
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .lineLimit(1)
         Text("\(count)")
-          .fleetFont(.caption2, weight: .bold)
+          .fleetText(.aux, weight: .medium)
           .monospacedDigit()
       }
       .foregroundStyle(selected ? FleetPalette.inverse : FleetPalette.text)
@@ -235,21 +235,19 @@ struct AdmiralDecisionDockView: View {
             .accessibilityHidden(true)
         }
         VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
-            Text(approval.title.isEmpty ? strings.approvalBadge : approval.title)
-              .fleetFont(.subheadline, weight: .bold)
+          Text(strings.approvalBadge)
+            .fleetText(.aux, weight: .medium)
+            .foregroundStyle(FleetPalette.warn)
+          if !approval.title.isEmpty {
+            Text(approval.title)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
               .lineLimit(2)
               .fixedSize(horizontal: false, vertical: true)
-            Text(strings.approvalBadge)
-              .fleetFont(.caption2, weight: .bold)
-              .foregroundStyle(FleetPalette.warn)
-              .lineLimit(1)
-              .fixedSize(horizontal: true, vertical: false)
           }
           if !approval.description.isEmpty {
             Text(approval.description)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -273,7 +271,7 @@ struct AdmiralDecisionDockView: View {
             .accessibilityIdentifier("admiralApprovalPrevButton")
 
             Text("\(index + 1)/\(total)")
-              .fleetFont(.caption2, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
               .monospacedDigit()
 
@@ -300,7 +298,7 @@ struct AdmiralDecisionDockView: View {
       if requiresApprovalReviewSheet {
         if let errText = approvalErrorById[approval.id], !errText.isEmpty {
           Text(errText)
-            .fleetFont(.caption1, weight: .medium)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.coral)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("admiralApprovalError")
@@ -314,7 +312,7 @@ struct AdmiralDecisionDockView: View {
             Image(systemName: "doc.text.magnifyingglass")
               .font(.system(size: 13, weight: .semibold))
             Text(strings.approvalReviewAndApprove)
-              .fleetFont(.footnote, weight: .bold)
+              .fleetText(.aux, weight: .medium)
               .lineLimit(1)
           }
           .foregroundStyle(FleetPalette.inverse)
@@ -340,7 +338,7 @@ struct AdmiralDecisionDockView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                   Text(item.alias)
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.text)
                     .lineLimit(1)
                   AdmiralApprovalItemBodyView(item: item, strings: strings)
@@ -373,7 +371,7 @@ struct AdmiralDecisionDockView: View {
 
         if let errText = approvalErrorById[approval.id], !errText.isEmpty {
           Text(errText)
-            .fleetFont(.caption1, weight: .medium)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.coral)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("admiralApprovalError")
@@ -385,7 +383,7 @@ struct AdmiralDecisionDockView: View {
             handleApproval(approval: approval, approve: false)
           } label: {
             Text(strings.approvalReject)
-              .fleetFont(.footnote, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.text)
               .frame(minHeight: 40)
               .padding(.horizontal, 16)
@@ -410,7 +408,7 @@ struct AdmiralDecisionDockView: View {
                   .tint(FleetPalette.inverse)
               }
               Text(isBusy ? strings.approvalBusy : strings.approvalApprove)
-                .fleetFont(.footnote, weight: .bold)
+                .fleetText(.aux, weight: .medium)
                 .lineLimit(1)
             }
             .foregroundStyle(FleetPalette.inverse)
@@ -475,26 +473,12 @@ struct AdmiralDecisionDockView: View {
         )
 
         VStack(alignment: .leading, spacing: 1) {
-          HStack(spacing: 6) {
-            Text(item.speakerLabel)
-              .fleetFont(.caption1, weight: .bold)
-              .foregroundStyle(FleetPalette.text)
-              .lineLimit(1)
-            if let title = item.objectiveTitle, !title.isEmpty {
-              SwarmTitleView(
-                title,
-                mode: item.objectiveExecutionMode,
-                referenceId: item.objectiveId,
-                textStyle: .caption2,
-                prefix: "· "
-              )
-                .fleetFont(.caption2)
-                .foregroundStyle(FleetPalette.secondary)
-                .lineLimit(1)
-            }
-          }
+          Text(item.speakerLabel)
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.secondary)
+            .lineLimit(1)
           Text(item.ask.questions.first?.text ?? item.ask.reason)
-            .fleetFont(.footnote, weight: .medium)
+            .fleetText(.body)
             .foregroundStyle(FleetPalette.text)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
@@ -517,7 +501,7 @@ struct AdmiralDecisionDockView: View {
             .accessibilityLabel(strings.isKorean ? "이전 질문" : "Previous question")
 
             Text("\(index + 1)/\(total)")
-              .fleetFont(.caption2, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
               .monospacedDigit()
 
@@ -541,7 +525,7 @@ struct AdmiralDecisionDockView: View {
           isDecisionSheetPresented = true
         } label: {
           Text(strings.decisionExpand)
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(accent)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -559,7 +543,7 @@ struct AdmiralDecisionDockView: View {
                 submitQuickAnswer(item: item, question: quick, option: option)
               } label: {
                 Text(option.label)
-                  .fleetFont(.footnote, weight: .semibold)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.text)
                   .padding(.horizontal, 12)
                   .padding(.vertical, 8)
@@ -579,7 +563,7 @@ struct AdmiralDecisionDockView: View {
 
       if let askFeedbackMessage {
         Text(askFeedbackMessage)
-          .fleetFont(.caption1, weight: .medium)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(askFeedbackIsError ? FleetPalette.coral : FleetPalette.secondary)
       }
     }
@@ -707,7 +691,7 @@ private struct AdmiralDecisionDetailSheet: View {
                   .accessibilityIdentifier("admiralDecisionSheetPrevButton")
 
                   Text("\(safeIndex + 1) / \(items.count)")
-                    .fleetFont(.caption1, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.secondary)
                     .monospacedDigit()
                     .accessibilityIdentifier("admiralDecisionSheetStepperLabel")
@@ -745,12 +729,12 @@ private struct AdmiralDecisionDetailSheet: View {
 
                   VStack(alignment: .leading, spacing: 2) {
                     Text(item.speakerLabel)
-                      .fleetFont(.headline, weight: .bold)
+                      .fleetText(.body, weight: .medium)
                       .foregroundStyle(FleetPalette.text)
                       .lineLimit(1)
                     if !item.ask.reason.isEmpty {
                       Text(item.ask.reason)
-                        .fleetFont(.caption1)
+                        .fleetText(.aux)
                         .foregroundStyle(FleetPalette.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -771,10 +755,10 @@ private struct AdmiralDecisionDetailSheet: View {
                           item.objectiveTitle ?? strings.openObjective,
                           mode: item.objectiveExecutionMode,
                           referenceId: oid,
-                          textStyle: .caption1
+                          textStyle: .subheadline
                         )
                       }
-                        .fleetFont(.caption1, weight: .semibold)
+                        .fleetText(.aux, weight: .medium)
                         .foregroundStyle(FleetPalette.text)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -788,7 +772,7 @@ private struct AdmiralDecisionDetailSheet: View {
                       onOpenTaskForce(tfId)
                     } label: {
                       Text(strings.openTaskforce)
-                        .fleetFont(.caption1, weight: .semibold)
+                        .fleetText(.aux, weight: .medium)
                         .foregroundStyle(FleetPalette.text)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -802,7 +786,7 @@ private struct AdmiralDecisionDetailSheet: View {
                         onOpenCommodore(cid)
                       } label: {
                         Label(strings.openCommodore, systemImage: "bubble.left")
-                          .fleetFont(.caption1, weight: .semibold)
+                          .fleetText(.aux, weight: .medium)
                           .foregroundStyle(FleetPalette.text)
                           .padding(.horizontal, 10)
                           .padding(.vertical, 5)
@@ -826,7 +810,7 @@ private struct AdmiralDecisionDetailSheet: View {
 
               if let errorMessage {
                 Text(errorMessage)
-                  .fleetFont(.footnote, weight: .medium)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.coral)
               }
             }
@@ -852,7 +836,7 @@ private struct AdmiralDecisionDetailSheet: View {
             HStack(spacing: 8) {
               if submitting { ProgressView().tint(FleetPalette.inverse) }
               Text(submitting ? strings.decisionSubmitting : strings.decisionSubmit)
-                .fleetFont(.body, weight: .semibold)
+                .fleetText(.body, weight: .medium)
             }
             .foregroundStyle(canSubmit ? FleetPalette.inverse : FleetPalette.secondary)
             .frame(maxWidth: .infinity)
@@ -887,7 +871,7 @@ private struct AdmiralDecisionDetailSheet: View {
       HStack(spacing: 6) {
         if let header = question.header, !header.isEmpty {
           Text(header)
-            .fleetFont(.caption2, weight: .bold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(accent)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
@@ -895,18 +879,18 @@ private struct AdmiralDecisionDetailSheet: View {
         }
         if total > 1 {
           Text("\(index + 1)/\(total)")
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
         }
         if question.multiSelect {
           Text(strings.multiSelectHint)
-            .fleetFont(.caption2)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
       }
 
       Text(question.text)
-        .fleetFont(.subheadline, weight: .semibold)
+        .fleetText(.body, weight: .medium)
         .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
 
@@ -929,12 +913,12 @@ private struct AdmiralDecisionDetailSheet: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                   Text(opt.label)
-                    .fleetFont(.footnote, weight: .semibold)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.text)
                     .multilineTextAlignment(.leading)
                   if let desc = opt.description, !desc.isEmpty {
                     Text(desc)
-                      .fleetFont(.caption2)
+                      .fleetText(.aux)
                       .foregroundStyle(FleetPalette.secondary)
                       .multilineTextAlignment(.leading)
                   }
@@ -966,7 +950,7 @@ private struct AdmiralDecisionDetailSheet: View {
         axis: .vertical
       )
       .lineLimit(1...4)
-      .fleetFont(.subheadline)
+      .fleetText(.body)
       .foregroundStyle(FleetPalette.text)
       .tint(accent)
       .padding(.horizontal, 12)
@@ -1059,10 +1043,10 @@ private struct AdmiralApprovalItemBodyView: View {
         ForEach(sections, id: \.key) { section in
           VStack(alignment: .leading, spacing: 2) {
             Text(strings.delegationFieldTitle(section.key))
-              .fleetFont(.caption2, weight: .bold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
             Text(verbatim: section.value)
-              .fleetFont(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.text)
               .fixedSize(horizontal: false, vertical: true)
               .textSelection(.enabled)
@@ -1072,7 +1056,7 @@ private struct AdmiralApprovalItemBodyView: View {
       .padding(.top, 2)
     } else {
       Text(verbatim: item.request)
-        .fleetFont(.footnote)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
@@ -1112,11 +1096,11 @@ private struct AdmiralApprovalDetailSheet: View {
               VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                   Text(approval.title.isEmpty ? strings.approvalBadge : approval.title)
-                    .fleetFont(.headline, weight: .bold)
+                    .fleetText(.body, weight: .medium)
                     .foregroundStyle(FleetPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
                   Text(strings.approvalBadge)
-                    .fleetFont(.caption2, weight: .bold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(accent)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -1126,7 +1110,7 @@ private struct AdmiralApprovalDetailSheet: View {
                 }
                 if !approval.description.isEmpty {
                   Text(approval.description)
-                    .fleetFont(.subheadline)
+                    .fleetText(.body)
                     .foregroundStyle(FleetPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1146,7 +1130,7 @@ private struct AdmiralApprovalDetailSheet: View {
                   )
                   VStack(alignment: .leading, spacing: 4) {
                     Text(item.alias)
-                      .fleetFont(.subheadline, weight: .bold)
+                      .fleetText(.body, weight: .medium)
                       .foregroundStyle(FleetPalette.text)
                     AdmiralApprovalItemBodyView(item: item, strings: strings)
                   }
@@ -1159,7 +1143,7 @@ private struct AdmiralApprovalDetailSheet: View {
 
             if let errorText, !errorText.isEmpty {
               Text(errorText)
-                .fleetFont(.caption1, weight: .medium)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.coral)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("admiralApprovalSheetError")
@@ -1175,7 +1159,7 @@ private struct AdmiralApprovalDetailSheet: View {
             onSettle(false)
           } label: {
             Text(strings.approvalReject)
-              .fleetFont(.footnote, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.text)
               .frame(minHeight: 44)
               .padding(.horizontal, 18)
@@ -1200,7 +1184,7 @@ private struct AdmiralApprovalDetailSheet: View {
                   .tint(FleetPalette.inverse)
               }
               Text(isBusy ? strings.approvalBusy : strings.approvalApprove)
-                .fleetFont(.footnote, weight: .bold)
+                .fleetText(.aux, weight: .medium)
                 .lineLimit(1)
             }
             .foregroundStyle(FleetPalette.inverse)

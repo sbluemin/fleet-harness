@@ -185,7 +185,7 @@ struct AdmiralActivitySheetView: View {
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(FleetPalette.secondary)
           TextField(strings.searchPlaceholder, text: $searchQuery)
-            .fleetFont(.subheadline)
+            .fleetText(.body)
             .foregroundStyle(FleetPalette.text)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -229,11 +229,11 @@ struct AdmiralActivitySheetView: View {
                   .frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 1) {
                   Text(strings.pendingApprovalsBanner(count: store.approvals.count))
-                    .fleetFont(.subheadline, weight: .bold)
+                    .fleetText(.body, weight: .medium)
                     .foregroundStyle(FleetPalette.text)
                     .lineLimit(1)
                   Text(strings.pendingApprovalsBannerHint)
-                    .fleetFont(.caption2)
+                    .fleetText(.aux)
                     .foregroundStyle(FleetPalette.secondary)
                     .lineLimit(1)
                 }
@@ -283,14 +283,14 @@ struct AdmiralActivitySheetView: View {
               HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(strings.searchingHistory)
-                  .fleetFont(.caption1)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
               }
               .padding(.vertical, 8)
             } else if !filteredHistoryTasks.isEmpty {
               VStack(alignment: .leading, spacing: 10) {
                 Text(strings.sectionHistory)
-                  .fleetFont(.footnote, weight: .bold)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.secondary)
                 ForEach(filteredHistoryTasks) { task in
                   operationSummaryRow(task: task, isArchivedOrHistory: true, accent: accent)
@@ -302,7 +302,7 @@ struct AdmiralActivitySheetView: View {
                     HStack(spacing: 6) {
                       if store.historyLoadingMore { ProgressView().controlSize(.small) }
                       Text(strings.loadMore)
-                        .fleetFont(.caption1, weight: .semibold)
+                        .fleetText(.aux, weight: .medium)
                         .foregroundStyle(accent)
                     }
                     .frame(maxWidth: .infinity)
@@ -317,7 +317,7 @@ struct AdmiralActivitySheetView: View {
             }
           } else if historyCount > 0 {
             Text(strings.olderHint(count: historyCount))
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .frame(maxWidth: .infinity, alignment: .center)
               .padding(.vertical, 8)
@@ -349,10 +349,10 @@ struct AdmiralActivitySheetView: View {
     } label: {
       HStack(spacing: 5) {
         Text(label)
-          .fleetFont(.caption1, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
         if count > 0 {
           Text("\(count)")
-            .fleetFont(.caption2, weight: .bold)
+            .fleetText(.aux, weight: .medium)
             .monospacedDigit()
         }
       }
@@ -380,10 +380,10 @@ struct AdmiralActivitySheetView: View {
       } label: {
         HStack(spacing: 6) {
           Text(title)
-            .fleetFont(.footnote, weight: .bold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
           Text("\(tasks.count)")
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
           Spacer(minLength: 4)
           Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
@@ -472,28 +472,19 @@ private struct AdmiralOperationDetailView: View {
               .font(.system(size: 22))
             VStack(alignment: .leading, spacing: 3) {
               Text(task.title.isEmpty ? strings.admiralName : task.title)
-                .fleetFont(.headline, weight: .bold)
+                .fleetText(.title, weight: .medium)
                 .foregroundStyle(FleetPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
-              Text(strings.relativeTime(ms: task.updatedAt))
-                .fleetFont(.caption2)
+              Text(([strings.relativeTime(ms: task.updatedAt)]
+                + (task.upcoming.isEmpty ? [] : [strings.upcomingBadge(count: task.upcoming.count)])).joined(separator: " · "))
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
-            }
-            Spacer(minLength: 4)
-            if !task.upcoming.isEmpty {
-              Text(strings.upcomingBadge(count: task.upcoming.count))
-                .fleetFont(.caption2, weight: .bold)
-                .foregroundStyle(accent)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(accent.opacity(0.14), in: Capsule())
             }
           }
 
           if !task.description.isEmpty {
             Text(task.description)
-              .fleetFont(.subheadline)
+              .fleetText(.body)
               .foregroundStyle(FleetPalette.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -511,10 +502,10 @@ private struct AdmiralOperationDetailView: View {
                 .padding(.top, 1)
               VStack(alignment: .leading, spacing: 3) {
                 Text(strings.holdTitle)
-                  .fleetFont(.subheadline, weight: .bold)
+                  .fleetText(.body, weight: .medium)
                   .foregroundStyle(FleetPalette.text)
                 Text(strings.holdReasonText(hold.reason))
-                  .fleetFont(.caption1)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
                   .fixedSize(horizontal: false, vertical: true)
               }
@@ -523,7 +514,7 @@ private struct AdmiralOperationDetailView: View {
 
             if let advanceError, !advanceError.isEmpty {
               Text(advanceError)
-                .fleetFont(.caption1, weight: .medium)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.coral)
             }
 
@@ -540,7 +531,7 @@ private struct AdmiralOperationDetailView: View {
                   ProgressView().controlSize(.small).tint(FleetPalette.inverse)
                 }
                 Text(isAdvancing ? strings.holdAdvancing : strings.holdAdvance)
-                  .fleetFont(.footnote, weight: .bold)
+                  .fleetText(.aux, weight: .medium)
               }
               .foregroundStyle(FleetPalette.inverse)
               .frame(maxWidth: .infinity)
@@ -561,7 +552,7 @@ private struct AdmiralOperationDetailView: View {
         if !delegations.isEmpty {
           VStack(alignment: .leading, spacing: 10) {
             Text(strings.operationDelegationsTitle)
-              .fleetFont(.footnote, weight: .bold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
               .padding(.horizontal, 4)
 
@@ -575,14 +566,14 @@ private struct AdmiralOperationDetailView: View {
         if !upcomingWaves.isEmpty {
           VStack(alignment: .leading, spacing: 10) {
             Text(strings.operationUpcomingTitle)
-              .fleetFont(.footnote, weight: .bold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
               .padding(.horizontal, 4)
 
             ForEach(upcomingWaves, id: \.wave) { group in
               VStack(alignment: .leading, spacing: 8) {
                 Text(strings.waveHeader(group.wave))
-                  .fleetFont(.caption1, weight: .bold)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(accent)
                   .padding(.horizontal, 8)
                   .padding(.vertical, 3)
@@ -601,7 +592,7 @@ private struct AdmiralOperationDetailView: View {
         // C-A01 / C-A03 Linked Auto Reports section
         VStack(alignment: .leading, spacing: 10) {
           Text(strings.operationReportsTitle)
-            .fleetFont(.footnote, weight: .bold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 4)
 
@@ -609,13 +600,13 @@ private struct AdmiralOperationDetailView: View {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
               Text(strings.operationReportsLoading)
-                .fleetFont(.caption1)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
             }
             .padding(12)
           } else if reports.isEmpty {
             Text(strings.operationReportsEmpty)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .padding(.horizontal, 4)
           } else {
@@ -627,12 +618,12 @@ private struct AdmiralOperationDetailView: View {
                       .font(.system(size: 11, weight: .semibold))
                       .foregroundStyle(accent)
                     Text(strings.reportBadge)
-                      .fleetFont(.caption2, weight: .bold)
+                      .fleetText(.aux, weight: .medium)
                       .foregroundStyle(accent)
                     Spacer()
                     if entry.at > 0 {
                       Text(strings.relativeTime(ms: entry.at))
-                        .fleetFont(.caption2)
+                        .fleetText(.aux)
                         .foregroundStyle(FleetPalette.secondary)
                     }
                   }
@@ -660,7 +651,7 @@ private struct AdmiralOperationDetailView: View {
           VStack(alignment: .leading, spacing: 6) {
             if let recallError, !recallError.isEmpty {
               Text(recallError)
-                .fleetFont(.caption1, weight: .medium)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.coral)
             }
 
@@ -672,7 +663,7 @@ private struct AdmiralOperationDetailView: View {
                 if isRecalling { ProgressView().controlSize(.small).tint(FleetPalette.coral) }
                 Image(systemName: "arrow.uturn.backward")
                 Text(strings.recallButton)
-                  .fleetFont(.subheadline, weight: .semibold)
+                  .fleetText(.body, weight: .medium)
               }
               .foregroundStyle(FleetPalette.coral)
               .frame(maxWidth: .infinity)
@@ -731,14 +722,14 @@ private struct AdmiralOperationDetailView: View {
         )
 
         Text(del.displayTargetName)
-          .fleetFont(.footnote, weight: .semibold)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
 
         Spacer(minLength: 6)
 
         Text(strings.delegationDisplayStatusLabel(displayState))
-          .fleetFont(.caption2, weight: .semibold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(color)
           .lineLimit(1)
           .fixedSize(horizontal: true, vertical: false)
@@ -749,19 +740,19 @@ private struct AdmiralOperationDetailView: View {
 
       if let summary = del.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
         Text(strings.holdReasonText(summary))
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)
       } else if let reason = del.attentionReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
         Text(strings.holdReasonText(reason))
-          .fleetFont(.caption1)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .fixedSize(horizontal: false, vertical: true)
       } else {
         let headline = AdmiralProjections.delegationHeadline(request: del.request, fields: del.fields)
         if !headline.isEmpty {
           Text(verbatim: headline)
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(2)
         }
@@ -773,7 +764,7 @@ private struct AdmiralOperationDetailView: View {
             onDecideAsk(del.id, firstAsk.id)
           } label: {
             Text(strings.decideShort)
-              .fleetFont(.caption2, weight: .bold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.inverse)
               .lineLimit(1)
               .fixedSize(horizontal: true, vertical: false)
@@ -792,7 +783,7 @@ private struct AdmiralOperationDetailView: View {
           }
         } label: {
           Text(del.isTaskForce ? strings.openTaskforce : strings.openCommodore)
-            .fleetFont(.caption2, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.text)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
@@ -820,15 +811,15 @@ private struct AdmiralOperationDetailView: View {
                 obj.title,
                 mode: obj.executionMode,
                 referenceId: obj.objectiveId,
-                textStyle: .caption1
+                textStyle: .subheadline
               )
-                .fleetFont(.caption1, weight: .semibold)
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.text)
                 .lineLimit(1)
               Spacer(minLength: 4)
               if obj.missionsTotal > 0 {
                 Text(strings.missionProgress(done: obj.missionsDone, total: obj.missionsTotal))
-                  .fleetFont(.caption2, weight: .medium)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.secondary)
                   .monospacedDigit()
               }
@@ -885,26 +876,26 @@ private struct AdmiralOperationDetailView: View {
 
       VStack(alignment: .leading, spacing: 4) {
         Text(targetName)
-          .fleetFont(.footnote, weight: .bold)
+          .fleetText(.aux, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
         if !ship.goal.isEmpty {
           Text(ship.goal)
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.text)
             .fixedSize(horizontal: false, vertical: true)
         }
         if !ship.items.isEmpty {
           ForEach(Array(ship.items.enumerated()), id: \.offset) { _, line in
             Text("· \(line)")
-              .fleetFont(.caption2)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
         }
         if !ship.why.isEmpty {
           Text(ship.why)
-            .fleetFont(.caption2)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -1040,7 +1031,7 @@ struct AdmiralToolsSheetView: View {
         if let subtitle {
           Spacer(minLength: 4)
           Text(subtitle)
-            .fleetFont(.caption2)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
       }
@@ -1064,10 +1055,10 @@ struct AdmiralToolsSheetView: View {
         HStack(spacing: 12) {
           VStack(alignment: .leading, spacing: 2) {
             Text(isFull ? strings.commandModeFull : strings.commandModeAsk)
-              .fleetFont(.subheadline, weight: .bold)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
             Text(isFull ? strings.commandModeFullDetail : strings.commandModeAskDetail)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -1088,7 +1079,7 @@ struct AdmiralToolsSheetView: View {
             }
           } label: {
             Text(isFull ? strings.fullCommandSwitchToAsk : strings.fullCommandConfirmAction)
-              .fleetFont(.caption1, weight: .bold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(isFull ? FleetPalette.text : FleetPalette.inverse)
               .lineLimit(1)
               .fixedSize(horizontal: true, vertical: false)
@@ -1106,7 +1097,7 @@ struct AdmiralToolsSheetView: View {
 
         if let commandError, !commandError.isEmpty {
           Text(commandError)
-            .fleetFont(.caption1, weight: .medium)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.coral)
         }
       }
@@ -1128,10 +1119,10 @@ struct AdmiralToolsSheetView: View {
           )
           VStack(alignment: .leading, spacing: 2) {
             Text(strings.lookTitle)
-              .fleetFont(.subheadline, weight: .bold)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
             Text("\(strings.hatName(store.style.hatKind)) · \(strings.capeName(store.style.capeKind)) · \(strings.toneName(store.style.tone))")
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .lineLimit(1)
           }
@@ -1153,12 +1144,12 @@ struct AdmiralToolsSheetView: View {
         VStack(alignment: .leading, spacing: 10) {
           HStack {
             Text("\(ctx.usedPercent)%")
-              .fleetFont(.title3, weight: .bold)
+              .fleetText(.title, weight: .medium)
               .foregroundStyle(FleetPalette.text)
               .monospacedDigit()
             Spacer()
             Text("\(formatTokens(ctx.inputTokens)) / \(formatTokens(ctx.window))")
-              .fleetFont(.caption1, weight: .medium)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
               .monospacedDigit()
           }
@@ -1175,7 +1166,7 @@ struct AdmiralToolsSheetView: View {
 
           if let compactPct = ctx.compactPercent {
             Text(strings.contextFootnote(percent: compactPct))
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -1183,7 +1174,7 @@ struct AdmiralToolsSheetView: View {
       } else {
         // C-A08: Do not show "No conversation history" when conversation already exists
         Text(store.hasAnyConversationHistory ? strings.contextPending : strings.contextEmpty)
-          .fleetFont(.subheadline)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.secondary)
       }
     }
@@ -1208,10 +1199,10 @@ struct AdmiralToolsSheetView: View {
                 .padding(.top, 1)
               VStack(alignment: .leading, spacing: 2) {
                 Text(strings.reportLevelName(level))
-                  .fleetFont(.subheadline, weight: .semibold)
+                  .fleetText(.body, weight: .medium)
                   .foregroundStyle(FleetPalette.text)
                 Text(strings.reportLevelDetail(level))
-                  .fleetFont(.caption1)
+                  .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)
                   .multilineTextAlignment(.leading)
               }
@@ -1230,7 +1221,7 @@ struct AdmiralToolsSheetView: View {
         }
         if reportLevelError {
           Text(strings.reportLevelFailed)
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.coral)
         }
       }
@@ -1251,22 +1242,22 @@ struct AdmiralToolsSheetView: View {
         HStack {
           VStack(alignment: .leading, spacing: 2) {
             Text(matchedRow?.label ?? coords.model)
-              .fleetFont(.subheadline, weight: .bold)
+              .fleetText(.body, weight: .medium)
               .foregroundStyle(FleetPalette.text)
             Text("\(coords.effort) · \(speedDisplay(coords.speed ?? .standard))")
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
           Spacer()
           if store.isUsingDefaultCoordinates {
             Text(strings.modelDefaultBadge)
-              .fleetFont(.caption2, weight: .semibold)
+              .fleetText(.aux, weight: .medium)
               .foregroundStyle(FleetPalette.secondary)
           } else {
             Button(strings.modelReset) {
               Task { _ = await store.setCoordinates(nil) }
             }
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(accent)
             .disabled(store.savingCoordinates)
             .accessibilityIdentifier("admiralModelResetButton")
@@ -1277,7 +1268,7 @@ struct AdmiralToolsSheetView: View {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)
             Text(strings.modelLoading)
-              .fleetFont(.caption1)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
         } else if !allModels.isEmpty {
@@ -1297,7 +1288,7 @@ struct AdmiralToolsSheetView: View {
                   }
                 } label: {
                   Text(row.label)
-                    .fleetFont(.caption1, weight: .semibold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(selected ? FleetPalette.inverse : FleetPalette.text)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 7)
@@ -1312,7 +1303,7 @@ struct AdmiralToolsSheetView: View {
 
         VStack(alignment: .leading, spacing: 6) {
           Text(strings.effortLabel)
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
           HStack(spacing: 8) {
             ForEach(availableEfforts, id: \.self) { level in
@@ -1325,7 +1316,7 @@ struct AdmiralToolsSheetView: View {
                 }
               } label: {
                 Text(level)
-                  .fleetFont(.caption1, weight: .semibold)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(active ? FleetPalette.inverse : FleetPalette.text)
                   .padding(.horizontal, 11)
                   .padding(.vertical, 6)
@@ -1339,7 +1330,7 @@ struct AdmiralToolsSheetView: View {
 
         VStack(alignment: .leading, spacing: 6) {
           Text(strings.speedLabel)
-            .fleetFont(.caption1, weight: .semibold)
+            .fleetText(.aux, weight: .medium)
             .foregroundStyle(FleetPalette.secondary)
           HStack(spacing: 8) {
             ForEach(AdmiralSpeedChoice.allCases, id: \.self) { choice in
@@ -1356,7 +1347,7 @@ struct AdmiralToolsSheetView: View {
                 }
               } label: {
                 Text(speedDisplay(choice))
-                  .fleetFont(.caption1, weight: .semibold)
+                  .fleetText(.aux, weight: .medium)
                   .foregroundStyle(active ? FleetPalette.inverse : FleetPalette.text)
                   .padding(.horizontal, 11)
                   .padding(.vertical, 6)
@@ -1379,10 +1370,10 @@ struct AdmiralToolsSheetView: View {
       if routines.isEmpty {
         VStack(alignment: .leading, spacing: 6) {
           Text(strings.routinesEmpty)
-            .fleetFont(.subheadline)
+            .fleetText(.body)
             .foregroundStyle(FleetPalette.secondary)
           Text(strings.routinesExample)
-            .fleetFont(.caption1)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
       } else {
@@ -1394,18 +1385,18 @@ struct AdmiralToolsSheetView: View {
               HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(routine.name)
-                    .fleetFont(.subheadline, weight: .semibold)
+                    .fleetText(.body, weight: .medium)
                     .foregroundStyle(FleetPalette.text)
                   Text(RoutinesFormatter.scheduleWord(routine, strings: routinesStrings, timeZoneIdentifier: tz))
-                    .fleetFont(.caption1)
+                    .fleetText(.aux)
                     .foregroundStyle(FleetPalette.secondary)
                   if routine.enabled, let nextRunMs {
                     Text("\(strings.routineNextRunLabel): \(RoutinesFormatter.timeWord(nextRunMs, strings: routinesStrings, timeZoneIdentifier: tz))")
-                      .fleetFont(.caption2)
+                      .fleetText(.aux)
                       .foregroundStyle(FleetPalette.secondary)
                   } else if !routine.enabled {
                     Text(strings.routinePausedLabel)
-                      .fleetFont(.caption2)
+                      .fleetText(.aux)
                       .foregroundStyle(FleetPalette.secondary)
                   }
                 }
@@ -1426,7 +1417,7 @@ struct AdmiralToolsSheetView: View {
               }
 
               Text(routine.task)
-                .fleetFont(.caption1)
+                .fleetText(.aux)
                 .foregroundStyle(FleetPalette.secondary)
                 .lineLimit(2)
 
@@ -1439,7 +1430,7 @@ struct AdmiralToolsSheetView: View {
                   }
                 } label: {
                   Label(strings.routineRunNow, systemImage: "play.fill")
-                    .fleetFont(.caption1, weight: .semibold)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(routine.enabled ? accent : FleetPalette.secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -1458,7 +1449,7 @@ struct AdmiralToolsSheetView: View {
                   routinePendingDelete = routine
                 } label: {
                   Label(strings.routineRemove, systemImage: "trash")
-                    .fleetFont(.caption1, weight: .medium)
+                    .fleetText(.aux, weight: .medium)
                     .foregroundStyle(FleetPalette.coral)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -1483,7 +1474,7 @@ struct AdmiralToolsSheetView: View {
       HStack(spacing: 8) {
         Image(systemName: "trash")
         Text(strings.clear)
-          .fleetFont(.subheadline, weight: .semibold)
+          .fleetText(.body, weight: .medium)
       }
       .foregroundStyle(FleetPalette.coral)
       .frame(maxWidth: .infinity)
