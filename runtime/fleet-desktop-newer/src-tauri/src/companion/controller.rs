@@ -22,7 +22,7 @@ use crate::core::{
 };
 
 use super::{
-    macos::{self, DisplayInfo},
+    platform::{self, DisplayInfo},
     types::*,
 };
 
@@ -115,7 +115,7 @@ impl CompanionController {
         };
         let home_id = connections_port.home_id();
         let conns = map_connections(&connections_port.list(), home_id.as_deref());
-        let displays = macos::all_displays();
+        let displays = platform::all_displays();
         let (active_id, work_area) = pick_work_area(&displays, prefs.display_id, None, None);
 
         let controller = Arc::new(Self {
@@ -399,14 +399,14 @@ impl CompanionController {
                 if !active {
                     break;
                 }
-                if let Some((cx, cy)) = macos::cursor_screen_point() {
+                if let Some((cx, cy)) = platform::cursor_screen_point() {
                     let rx = cx.round() as i32;
                     let ry = cy.round() as i32;
                     if last_screen_pt != Some((rx, ry)) {
                         last_screen_pt = Some((rx, ry));
                         last_moved = Instant::now();
                     }
-                    let ob = macos::get_window_bounds(&overlay_win).unwrap_or(CompanionBounds {
+                    let ob = platform::get_window_bounds(&overlay_win).unwrap_or(CompanionBounds {
                         x: work_area.x,
                         y: work_area.y,
                         width: work_area.width,
@@ -416,7 +416,7 @@ impl CompanionController {
                         && !chat_behind
                         && this.chat_window().is_some_and(|cw| {
                             cw.is_visible().unwrap_or(false)
-                                && macos::get_window_bounds(&cw).is_some_and(|cb| point_in_bounds(rx, ry, cb))
+                                && platform::get_window_bounds(&cw).is_some_and(|cb| point_in_bounds(rx, ry, cb))
                         });
                     let next = if !covered_by_chat && point_in_bounds(rx, ry, ob) {
                         PointerState::Inside { x: rx - ob.x, y: ry - ob.y }
@@ -468,7 +468,7 @@ impl CompanionController {
         };
         if changed {
             if let Some(win) = self.overlay_window() {
-                macos::set_overlay_passthrough(&win, passthrough);
+                platform::set_overlay_passthrough(&win, passthrough);
             }
         }
     }
@@ -497,7 +497,7 @@ impl CompanionController {
             move || {
                 let this3 = this.clone();
                 tauri::async_runtime::spawn(async move {
-                    let result = tokio::task::spawn_blocking(move || macos::detect_fullscreen_space(work_area))
+                    let result = tokio::task::spawn_blocking(move || platform::detect_fullscreen_space(work_area))
                         .await
                         .ok()
                         .flatten();
@@ -526,10 +526,24 @@ impl CompanionController {
         run_probe();
         let this_settle = self.clone();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(FULLSCREEN_SETTLE_MS)).await;
-            let still_gen = this_settle.inner.lock().fullscreen_gen == gen;
-            if still_gen {
-                run_probe();
+            #[cfg(target_os = "windows")]
+            {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(1800)).await;
+                    let still_gen = this_settle.inner.lock().fullscreen_gen == gen;
+                    if !still_gen {
+                        break;
+                    }
+                    run_probe();
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                tokio::time::sleep(Duration::from_millis(FULLSCREEN_SETTLE_MS)).await;
+                let still_gen = this_settle.inner.lock().fullscreen_gen == gen;
+                if still_gen {
+                    run_probe();
+                }
             }
         });
     }
@@ -551,8 +565,8 @@ impl CompanionController {
         }
         self.stop_pointer_poll();
         if let Some(win) = self.overlay_window() {
-            macos::set_overlay_passthrough(&win, true);
-            macos::hide_window(&win);
+            platform::set_overlay_passthrough(&win, true);
+            platform::hide_window(&win);
         }
         self.clear_overlay_hover();
         self.emit_state_changed();
@@ -570,7 +584,7 @@ impl CompanionController {
         if should_show {
             if let Some(win) = self.overlay_window() {
                 self.apply_overlay_passthrough(true, true);
-                macos::show_window_inactive(&win);
+                platform::show_window_inactive(&win);
                 self.inner.lock().overlay_visible = true;
                 self.start_pointer_poll();
                 self.emit_state_changed();
@@ -583,7 +597,7 @@ impl CompanionController {
     }
 
     fn ensure_overlay_window(self: &Arc<Self>) -> Result<(), String> {
-        let displays = macos::all_displays();
+        let displays = platform::all_displays();
         let main_bounds = self.main_window_port.bounds().map(|(x, y, w, h)| CompanionBounds {
             x: x.round() as i32,
             y: y.round() as i32,
@@ -610,10 +624,10 @@ impl CompanionController {
         };
 
         if let Some(existing) = self.overlay_window() {
-            macos::set_window_bounds(&existing, bounds);
+            platform::set_window_bounds(&existing, bounds);
             if !already_visible && !hidden_fs {
                 self.apply_overlay_passthrough(true, true);
-                macos::show_window_inactive(&existing);
+                platform::show_window_inactive(&existing);
                 self.inner.lock().overlay_visible = true;
                 self.start_pointer_poll();
             }
@@ -630,7 +644,7 @@ impl CompanionController {
 
         // Windows must ONLY be created through ctx.host.window, on the main thread.
         let ctx_for_build = self.ctx.clone();
-        let win = macos::on_main_sync(move |_| {
+        let win = platform::on_main_sync(move || {
             let builder = ctx_for_build
                 .host
                 .window(OVERLAY_LABEL, Role::CompanionOverlay, ctx_for_build.hub.clone(), &shim)
@@ -648,8 +662,8 @@ impl CompanionController {
                 .position(bounds.x as f64, bounds.y as f64)
                 .inner_size(bounds.width as f64, bounds.height as f64);
             let win = builder.build().map_err(|e| format!("build: {e}"))?;
-            macos::configure_overlay_window(&win, bounds)?;
-            macos::show_window_inactive(&win);
+            platform::configure_overlay_window(&win, bounds)?;
+            platform::show_window_inactive(&win);
             Ok::<tauri::WebviewWindow, String>(win)
         })?;
 
@@ -687,8 +701,8 @@ impl CompanionController {
             }
         }
         if let Some(win) = self.overlay_window() {
-            macos::set_overlay_passthrough(&win, true);
-            macos::destroy_panel_window(&win);
+            platform::set_overlay_passthrough(&win, true);
+            platform::destroy_panel_window(&win);
             self.ctx.host.closed(OVERLAY_LABEL);
         }
     }
@@ -702,7 +716,7 @@ impl CompanionController {
             }
             s.chat_veiled = true;
         }
-        macos::set_chat_opacity(win, 0.0);
+        platform::set_chat_opacity(win, 0.0);
         let this = self.clone();
         tauri::async_runtime::spawn(async move {
             tokio::select! {
@@ -724,7 +738,7 @@ impl CompanionController {
         };
         if was_veiled {
             if let Some(win) = self.chat_window() {
-                macos::set_chat_opacity(&win, 1.0);
+                platform::set_chat_opacity(&win, 1.0);
             }
         }
     }
@@ -737,7 +751,7 @@ impl CompanionController {
             reset_chat_selection(&mut s);
         }
         if let Some(win) = self.chat_window() {
-            macos::destroy_panel_window(&win);
+            platform::destroy_panel_window(&win);
             self.ctx.host.closed(CHAT_LABEL);
         }
     }
@@ -760,14 +774,14 @@ impl CompanionController {
         let bounds = keep_bounds.unwrap_or_else(|| compute_companion_chat_bounds(work_area, anchor, preferred_size));
 
         if let Some(existing) = self.chat_window() {
-            macos::set_chat_background(&existing, &theme);
-            macos::set_window_bounds(&existing, bounds);
-            macos::set_chat_layer(&existing, planning, 0);
+            platform::set_chat_background(&existing, &theme);
+            platform::set_window_bounds(&existing, bounds);
+            platform::set_chat_layer(&existing, planning, 0);
             self.clear_overlay_hover();
             if start_inactive {
-                macos::show_window_inactive(&existing);
+                platform::show_window_inactive(&existing);
             } else {
-                macos::show_and_focus_chat(&existing);
+                platform::show_and_focus_chat(&existing);
             }
             self.emit_chat_target_changed();
             self.emit_state_changed();
@@ -777,7 +791,7 @@ impl CompanionController {
         let Some(shim) = self.load_shim() else { return };
         let ctx_for_build = self.ctx.clone();
         let theme_for_build = theme.clone();
-        let win = match macos::on_main_sync(move |_| {
+        let win = match platform::on_main_sync(move || {
             let builder = ctx_for_build
                 .host
                 .window(CHAT_LABEL, Role::CompanionChat, ctx_for_build.hub.clone(), &shim)
@@ -797,7 +811,7 @@ impl CompanionController {
                 .inner_size(bounds.width as f64, bounds.height as f64)
                 .min_inner_size(CHAT_MIN_WIDTH as f64, CHAT_MIN_HEIGHT as f64);
             let win = builder.build().map_err(|e| e.to_string())?;
-            macos::configure_chat_window(&win, bounds, &theme_for_build, planning, !start_inactive)?;
+            platform::configure_chat_window(&win, bounds, &theme_for_build, planning, !start_inactive)?;
             Ok::<tauri::WebviewWindow, String>(win)
         }) {
             Ok(w) => w,
@@ -846,7 +860,7 @@ impl CompanionController {
                         }
                         if space_recent {
                             if let Some(cw) = this.chat_window() {
-                                macos::hide_window(&cw);
+                                platform::hide_window(&cw);
                             }
                         }
                         this.emit_state_changed();
@@ -877,7 +891,7 @@ impl CompanionController {
                 };
                 if should_save {
                     if let Some(cw) = this.chat_window() {
-                        if let Some(b) = macos::get_window_bounds(&cw) {
+                        if let Some(b) = platform::get_window_bounds(&cw) {
                             let mut s = this.inner.lock();
                             if b.width >= CHAT_MIN_WIDTH
                                 && b.height >= CHAT_MIN_HEIGHT
@@ -909,9 +923,9 @@ impl CompanionController {
 
         self.clear_overlay_hover();
         if start_inactive {
-            macos::show_window_inactive(&win);
+            platform::show_window_inactive(&win);
         } else {
-            macos::show_and_focus_chat(&win);
+            platform::show_and_focus_chat(&win);
         }
         self.emit_chat_target_changed();
         self.emit_state_changed();
@@ -939,13 +953,13 @@ impl CompanionController {
         };
 
         if let Some(win) = self.chat_window() {
-            macos::hide_window(&win);
+            platform::hide_window(&win);
             if was_planning {
-                macos::set_chat_layer(&win, false, 0);
+                platform::set_chat_layer(&win, false, 0);
             }
         }
         if let Some(pid) = prev_pid {
-            macos::restore_frontmost_app(pid);
+            platform::restore_frontmost_app(pid);
         }
         self.apply_overlay_passthrough(true, true);
         self.clear_overlay_hover();
@@ -998,7 +1012,7 @@ impl CompanionController {
             return;
         }
         self.unregister_global_shortcut();
-        let Some(parsed) = macos::parse_shortcut_accelerator(&accel) else {
+        let Some(parsed) = platform::parse_shortcut_accelerator(&accel) else {
             self.inner.lock().shortcut_status = CompanionShortcutStatus::Conflict;
             return;
         };
@@ -1134,8 +1148,8 @@ impl CompanionController {
                 self.close_chat_internal(false, true);
                 self.stop_pointer_poll();
                 if let Some(win) = self.overlay_window() {
-                    macos::set_overlay_passthrough(&win, true);
-                    macos::hide_window(&win);
+                    platform::set_overlay_passthrough(&win, true);
+                    platform::hide_window(&win);
                 }
                 self.emit_chat_target_changed();
                 self.emit_state_changed();
@@ -1163,7 +1177,7 @@ impl CompanionController {
             return;
         }
         if becoming_interactive && !chat_open && !self.ctx.env.start_inactive {
-            if let Some(pid) = macos::frontmost_external_app_pid() {
+            if let Some(pid) = platform::frontmost_external_app_pid() {
                 self.inner.lock().previous_front_pid = Some(pid);
             }
         }
@@ -1172,7 +1186,7 @@ impl CompanionController {
 
     pub fn open_chat(self: &Arc<Self>, input: CompanionOpenChatInput) {
         let captured_front = if !self.ctx.env.start_inactive {
-            macos::frontmost_external_app_pid()
+            platform::frontmost_external_app_pid()
         } else {
             None
         };
@@ -1217,7 +1231,7 @@ impl CompanionController {
             let kb = if had_open && input.anchor.is_none() {
                 s.conversation_bounds
                     .map(|b| fit_companion_bounds(s.work_area, b))
-                    .or_else(|| self.chat_window().and_then(|cw| macos::get_window_bounds(&cw)))
+                    .or_else(|| self.chat_window().and_then(|cw| platform::get_window_bounds(&cw)))
             } else {
                 None
             };
@@ -1240,16 +1254,16 @@ impl CompanionController {
         self.clear_overlay_hover();
         if let Some(win) = self.chat_window() {
             if self.ctx.env.start_inactive {
-                macos::show_window_inactive(&win);
+                platform::show_window_inactive(&win);
             } else {
-                macos::show_and_focus_chat(&win);
+                platform::show_and_focus_chat(&win);
             }
         }
     }
 
     pub fn set_chat_planning(&self, planning: bool) {
         let Some(cw) = self.chat_window() else { return };
-        let current_bounds = macos::get_window_bounds(&cw);
+        let current_bounds = platform::get_window_bounds(&cw);
         let action = {
             let mut s = self.inner.lock();
             if planning == s.chat_planning || !s.chat_open || s.quitting || s.disposed {
@@ -1267,7 +1281,7 @@ impl CompanionController {
                 s.chat_open_ask = false;
                 s.chat_open_mode = None;
                 s.chat_notice = None;
-                let wa = macos::display_matching(&s.displays_cache, cur)
+                let wa = platform::display_matching(&s.displays_cache, cur)
                     .map(|d| d.work_area)
                     .unwrap_or(s.work_area);
                 let next = compute_companion_planning_bounds(wa, cur, s.chat_anchor);
@@ -1277,7 +1291,7 @@ impl CompanionController {
             } else {
                 s.chat_planning = false;
                 let restored = s.conversation_bounds.take().map(|b| {
-                    let wa = macos::display_matching(&s.displays_cache, b)
+                    let wa = platform::display_matching(&s.displays_cache, b)
                         .map(|d| d.work_area)
                         .unwrap_or(s.work_area);
                     fit_companion_bounds(wa, b)
@@ -1287,17 +1301,17 @@ impl CompanionController {
         };
         match action.0 {
             1 => {
-                macos::set_chat_layer(&cw, true, 0);
+                platform::set_chat_layer(&cw, true, 0);
                 if let Some(b) = action.1 {
-                    macos::set_window_bounds(&cw, b);
+                    platform::set_window_bounds(&cw, b);
                 }
                 self.emit_state_changed();
             }
             2 => self.close_chat_internal(true, false),
             3 => {
-                macos::set_chat_layer(&cw, false, 0);
+                platform::set_chat_layer(&cw, false, 0);
                 if let Some(b) = action.1 {
-                    macos::set_window_bounds(&cw, b);
+                    platform::set_window_bounds(&cw, b);
                 }
                 self.emit_state_changed();
             }
@@ -1398,7 +1412,7 @@ impl CompanionController {
 
     pub fn summon_chat_internal(self: &Arc<Self>, open_mode: Option<&'static str>) {
         let captured_front = if !self.ctx.env.start_inactive {
-            macos::frontmost_external_app_pid()
+            platform::frontmost_external_app_pid()
         } else {
             None
         };
@@ -1546,7 +1560,7 @@ impl CompanionController {
     }
 
     pub fn select_display(self: &Arc<Self>, display_id: i64) {
-        let displays = macos::all_displays();
+        let displays = platform::all_displays();
         if !displays.iter().any(|d| d.id == display_id) {
             return;
         }
@@ -1561,7 +1575,7 @@ impl CompanionController {
     }
 
     pub fn handle_display_metrics_changed(self: &Arc<Self>) {
-        let displays = macos::all_displays();
+        let displays = platform::all_displays();
         let (changed, work_area, chat_open, chat_planning, chat_anchor, pref_size) = {
             let mut s = self.inner.lock();
             let (active_id, next_wa) = pick_work_area(&displays, s.pinned_display_id, s.active_display_id, None);
@@ -1573,7 +1587,7 @@ impl CompanionController {
         };
         if changed {
             if let Some(ow) = self.overlay_window() {
-                macos::set_window_bounds(
+                platform::set_window_bounds(
                     &ow,
                     CompanionBounds {
                         x: work_area.x,
@@ -1585,20 +1599,20 @@ impl CompanionController {
             }
             if chat_open && !chat_planning {
                 if let Some(cw) = self.chat_window() {
-                    macos::set_window_bounds(&cw, compute_companion_chat_bounds(work_area, chat_anchor, pref_size));
+                    platform::set_window_bounds(&cw, compute_companion_chat_bounds(work_area, chat_anchor, pref_size));
                 }
             }
         }
         if chat_planning {
             if let Some(cw) = self.chat_window() {
-                if let Some(cur) = macos::get_window_bounds(&cw) {
+                if let Some(cur) = platform::get_window_bounds(&cw) {
                     let wa = {
                         let s = self.inner.lock();
-                        macos::display_matching(&s.displays_cache, cur)
+                        platform::display_matching(&s.displays_cache, cur)
                             .map(|d| d.work_area)
                             .unwrap_or(work_area)
                     };
-                    macos::set_window_bounds(&cw, fit_companion_bounds(wa, cur));
+                    platform::set_window_bounds(&cw, fit_companion_bounds(wa, cur));
                 }
             }
         }
@@ -1615,7 +1629,7 @@ impl CompanionController {
         };
         if should_tuck {
             if let Some(cw) = self.chat_window() {
-                macos::hide_window(&cw);
+                platform::hide_window(&cw);
             }
         }
         self.check_mac_fullscreen();
@@ -1694,7 +1708,7 @@ impl CompanionController {
         };
         if changed {
             if let Some(cw) = self.chat_window() {
-                macos::set_chat_background(&cw, next);
+                platform::set_chat_background(&cw, next);
             }
             self.ctx.bridge.emit("companion.themeChanged", json!({ "theme": next }), To::Audience);
         }
@@ -1720,7 +1734,7 @@ impl CompanionController {
             if let Some(ow) = self.overlay_window() {
                 if !self.inner.lock().overlay_visible {
                     self.apply_overlay_passthrough(true, true);
-                    macos::show_window_inactive(&ow);
+                    platform::show_window_inactive(&ow);
                     self.inner.lock().overlay_visible = true;
                 }
                 self.start_pointer_poll();
@@ -1899,7 +1913,7 @@ fn pick_work_area(
         }
     }
     if let Some(mb) = main_bounds {
-        if let Some(d) = macos::display_matching(displays, mb) {
+        if let Some(d) = platform::display_matching(displays, mb) {
             return (Some(d.id), d.work_area);
         }
     }

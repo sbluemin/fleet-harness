@@ -1,10 +1,14 @@
 //! Animated WebP recorder codec. Ports runtime/fleet-desktop/src/record-webp.ts using CoreGraphics
 //! for PNG decode/crop/scale and libwebp-sys for lossy VP8 frame encoding.
 
-use std::ffi::c_void;
-use std::ptr::{self, NonNull};
+use std::ptr;
 
+#[cfg(target_os = "macos")]
+use std::{ffi::c_void, ptr::NonNull};
+
+#[cfg(target_os = "macos")]
 use objc2_core_foundation::{CFData, CGPoint, CGRect, CGSize, CFRetained};
+#[cfg(target_os = "macos")]
 use objc2_core_graphics::{
     CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider, CGImage, CGInterpolationQuality,
 };
@@ -274,6 +278,7 @@ fn encode_webp_rgb(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, &'sta
     Ok(bytes)
 }
 
+#[cfg(target_os = "macos")]
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGBitmapContextCreate(
@@ -287,6 +292,7 @@ extern "C" {
     ) -> Option<NonNull<CGContext>>;
 }
 
+#[cfg(target_os = "macos")]
 fn decode_and_scale_png(
     png_bytes: &[u8],
     region: Option<RecordRegion>,
@@ -357,6 +363,111 @@ fn decode_and_scale_png(
     drop(ctx);
 
     Ok((orig_w, orig_h, out_w, out_h, buffer))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn decode_and_scale_png(
+    png_bytes: &[u8],
+    region: Option<RecordRegion>,
+    max_edge: u32,
+    expected_original: Option<(u32, u32)>,
+) -> Result<(u32, u32, u32, u32, Vec<u32>), &'static str> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|_| "record_encode_failed")?;
+    let mut raw = vec![0u8; reader.output_buffer_size().ok_or("record_encode_failed")?];
+    let info = reader.next_frame(&mut raw).map_err(|_| "record_encode_failed")?;
+    let orig_w = info.width;
+    let orig_h = info.height;
+    if orig_w == 0 || orig_h == 0 {
+        return Err("record_encode_failed");
+    }
+    if let Some((ew, eh)) = expected_original {
+        if orig_w != ew || orig_h != eh {
+            return Err("record_target_resized");
+        }
+    }
+
+    let bytes = &raw[..info.buffer_size()];
+    let mut rgbx = vec![0u32; (orig_w as usize) * (orig_h as usize)];
+    match info.color_type {
+        png::ColorType::Rgb => {
+            for (dst, px) in rgbx.iter_mut().zip(bytes.chunks_exact(3)) {
+                *dst = u32::from_ne_bytes([px[0], px[1], px[2], 0xff]);
+            }
+        }
+        png::ColorType::Rgba => {
+            for (dst, px) in rgbx.iter_mut().zip(bytes.chunks_exact(4)) {
+                *dst = u32::from_ne_bytes([px[0], px[1], px[2], 0xff]);
+            }
+        }
+        png::ColorType::Grayscale => {
+            for (dst, &g) in rgbx.iter_mut().zip(bytes.iter()) {
+                *dst = u32::from_ne_bytes([g, g, g, 0xff]);
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for (dst, px) in rgbx.iter_mut().zip(bytes.chunks_exact(2)) {
+                *dst = u32::from_ne_bytes([px[0], px[0], px[0], 0xff]);
+            }
+        }
+        png::ColorType::Indexed => return Err("record_encode_failed"),
+    }
+
+    let (crop_x, crop_y, src_w, src_h) = if let Some(r) = region {
+        if r.x.saturating_add(r.width) > orig_w || r.y.saturating_add(r.height) > orig_h {
+            return Err("record_invalid_region");
+        }
+        (r.x as usize, r.y as usize, r.width, r.height)
+    } else {
+        (0, 0, orig_w, orig_h)
+    };
+
+    let scale = 1.0_f64.min(max_edge as f64 / src_w.max(src_h) as f64);
+    let out_w = ((src_w as f64 * scale).round().max(1.0)) as u32;
+    let out_h = ((src_h as f64 * scale).round().max(1.0)) as u32;
+
+    if out_w == src_w && out_h == src_h && crop_x == 0 && crop_y == 0 && src_w == orig_w && src_h == orig_h {
+        return Ok((orig_w, orig_h, out_w, out_h, rgbx));
+    }
+
+    let mut out = vec![0u32; (out_w as usize) * (out_h as usize)];
+    let ow = orig_w as usize;
+    let sw = src_w as f64;
+    let sh = src_h as f64;
+    let dw = out_w as f64;
+    let dh = out_h as f64;
+
+    for dy in 0..(out_h as usize) {
+        let sy_f = ((dy as f64 + 0.5) * sh / dh - 0.5).clamp(0.0, (src_h - 1) as f64);
+        let y0 = sy_f.floor() as usize;
+        let y1 = (y0 + 1).min(src_h as usize - 1);
+        let wy = sy_f - y0 as f64;
+        let row0 = (crop_y + y0) * ow;
+        let row1 = (crop_y + y1) * ow;
+        for dx in 0..(out_w as usize) {
+            let sx_f = ((dx as f64 + 0.5) * sw / dw - 0.5).clamp(0.0, (src_w - 1) as f64);
+            let x0 = sx_f.floor() as usize;
+            let x1 = (x0 + 1).min(src_w as usize - 1);
+            let wx = sx_f - x0 as f64;
+
+            let p00 = rgbx[row0 + crop_x + x0].to_ne_bytes();
+            let p10 = rgbx[row0 + crop_x + x1].to_ne_bytes();
+            let p01 = rgbx[row1 + crop_x + x0].to_ne_bytes();
+            let p11 = rgbx[row1 + crop_x + x1].to_ne_bytes();
+
+            let mut px = [0u8; 4];
+            px[3] = 0xff;
+            for c in 0..3 {
+                let top = p00[c] as f64 * (1.0 - wx) + p10[c] as f64 * wx;
+                let bot = p01[c] as f64 * (1.0 - wx) + p11[c] as f64 * wx;
+                px[c] = (top * (1.0 - wy) + bot * wy).round().clamp(0.0, 255.0) as u8;
+            }
+            out[dy * (out_w as usize) + dx] = u32::from_ne_bytes(px);
+        }
+    }
+
+    Ok((orig_w, orig_h, out_w, out_h, out))
 }
 
 #[cfg(test)]

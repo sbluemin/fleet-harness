@@ -125,7 +125,7 @@ unsafe fn convert_window_to_panel<'a>(ns: &'a NSWindow, target_cls: &AnyClass) -
 /// Restores the saved pre-conversion class (including any KVO subclass) and safely destroys the window on the main thread.
 pub fn destroy_panel_window(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync(move |_mtm| {
+    on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             let obj_ptr = (ns as *const NSWindow).cast::<AnyObject>() as *mut AnyObject;
             ns.orderOut(None);
@@ -161,7 +161,13 @@ pub struct DisplayInfo {
     pub work_area: CompanionWorkArea,
 }
 
-pub fn on_main_sync<T: Send + 'static>(work: impl FnOnce(MainThreadMarker) -> T + Send + 'static) -> T {
+pub fn init(_app: &tauri::AppHandle) {}
+
+pub fn on_main_sync<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    on_main_sync_mtm(move |_| work())
+}
+
+fn on_main_sync_mtm<T: Send + 'static>(work: impl FnOnce(MainThreadMarker) -> T + Send + 'static) -> T {
     if let Some(mtm) = MainThreadMarker::new() {
         return work(mtm);
     }
@@ -181,7 +187,7 @@ fn primary_screen_height(mtm: MainThreadMarker) -> f64 {
 }
 
 pub fn all_displays() -> Vec<DisplayInfo> {
-    on_main_sync(|mtm| {
+    on_main_sync_mtm(|mtm| {
         let screens = NSScreen::screens(mtm);
         let primary_h = primary_screen_height(mtm);
         let mut out = Vec::new();
@@ -243,7 +249,7 @@ pub fn display_matching(displays: &[DisplayInfo], bounds: CompanionBounds) -> Op
 
 /// Cursor location in top-left DIP coordinates (same space as CompanionWorkArea).
 pub fn cursor_screen_point() -> Option<(f64, f64)> {
-    on_main_sync(|mtm| {
+    on_main_sync_mtm(|mtm| {
         let primary_h = primary_screen_height(mtm);
         let pt = NSEvent::mouseLocation();
         if pt.x.is_finite() && pt.y.is_finite() {
@@ -256,7 +262,7 @@ pub fn cursor_screen_point() -> Option<(f64, f64)> {
 
 pub fn frontmost_external_app_pid() -> Option<i32> {
     let self_pid = std::process::id() as i32;
-    on_main_sync(move |_mtm| {
+    on_main_sync_mtm(move |_mtm| {
         let ws = NSWorkspace::sharedWorkspace();
         let app = ws.frontmostApplication()?;
         let pid = app.processIdentifier();
@@ -294,7 +300,7 @@ fn dip_bounds_to_cocoa_rect(bounds: CompanionBounds, primary_h: f64) -> NSRect {
 
 pub fn configure_overlay_window(window: &tauri::WebviewWindow, bounds: CompanionBounds) -> Result<(), String> {
     let win = window.clone();
-    on_main_sync(move |mtm| {
+    on_main_sync_mtm(move |mtm| {
         let Some(ns) = ns_window_ref(&win) else {
             return Err("overlay ns_window unavailable".into());
         };
@@ -324,7 +330,7 @@ pub fn configure_overlay_window(window: &tauri::WebviewWindow, bounds: Companion
 
 pub fn set_window_bounds(window: &tauri::WebviewWindow, bounds: CompanionBounds) {
     let win = window.clone();
-    on_main_sync(move |mtm| {
+    on_main_sync_mtm(move |mtm| {
         let Some(ns) = ns_window_ref(&win) else { return };
         let primary_h = primary_screen_height(mtm);
         ns.setFrame_display(dip_bounds_to_cocoa_rect(bounds, primary_h), true);
@@ -333,7 +339,7 @@ pub fn set_window_bounds(window: &tauri::WebviewWindow, bounds: CompanionBounds)
 
 pub fn get_window_bounds(window: &tauri::WebviewWindow) -> Option<CompanionBounds> {
     let win = window.clone();
-    on_main_sync(move |mtm| {
+    on_main_sync_mtm(move |mtm| {
         let ns = ns_window_ref(&win)?;
         let primary_h = primary_screen_height(mtm);
         let frame = ns.frame();
@@ -348,7 +354,7 @@ pub fn get_window_bounds(window: &tauri::WebviewWindow) -> Option<CompanionBound
 
 pub fn set_overlay_passthrough(window: &tauri::WebviewWindow, passthrough: bool) {
     let win = window.clone();
-    on_main_sync(move |_mtm| {
+    on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             ns.setIgnoresMouseEvents(passthrough);
         }
@@ -357,7 +363,7 @@ pub fn set_overlay_passthrough(window: &tauri::WebviewWindow, passthrough: bool)
 
 pub fn show_window_inactive(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync(move |_mtm| {
+    on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             ns.orderFrontRegardless();
         }
@@ -366,7 +372,7 @@ pub fn show_window_inactive(window: &tauri::WebviewWindow) {
 
 pub fn hide_window(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync(move |_mtm| {
+    on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             ns.orderOut(None);
         }
@@ -382,7 +388,7 @@ pub fn configure_chat_window(
 ) -> Result<(), String> {
     let win = window.clone();
     let is_light = theme == "light";
-    on_main_sync(move |mtm| {
+    on_main_sync_mtm(move |mtm| {
         let Some(ns) = ns_window_ref(&win) else {
             return Err("chat ns_window unavailable".into());
         };
@@ -451,7 +457,7 @@ fn apply_chat_layer_inner(ns: &NSWindow, planning: bool, dialog_guard_depth: usi
 
 pub fn set_chat_layer(window: &tauri::WebviewWindow, planning: bool, dialog_guard_depth: usize) {
     let win = window.clone();
-    on_main_sync(move |_mtm| {
+    on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             apply_chat_layer_inner(ns, planning, dialog_guard_depth);
         }
@@ -460,7 +466,7 @@ pub fn set_chat_layer(window: &tauri::WebviewWindow, planning: bool, dialog_guar
 
 pub fn set_chat_opacity(window: &tauri::WebviewWindow, opacity: f64) {
     let win = window.clone();
-    on_main_sync(move |_mtm| {
+    on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             ns.setAlphaValue(opacity);
         }
@@ -470,7 +476,7 @@ pub fn set_chat_opacity(window: &tauri::WebviewWindow, opacity: f64) {
 pub fn set_chat_background(window: &tauri::WebviewWindow, theme: &str) {
     let win = window.clone();
     let is_light = theme == "light";
-    on_main_sync(move |_mtm| {
+    on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             apply_chat_background_inner(ns, is_light);
         }
@@ -479,7 +485,7 @@ pub fn set_chat_background(window: &tauri::WebviewWindow, theme: &str) {
 
 pub fn show_and_focus_chat(window: &tauri::WebviewWindow) {
     let win = window.clone();
-    on_main_sync(move |_mtm| {
+    on_main_sync_mtm(move |_mtm| {
         if let Some(ns) = ns_window_ref(&win) {
             ns.makeKeyAndOrderFront(None);
         }
@@ -561,6 +567,14 @@ fn cf_dict_bounds(dict: &CFDictionary) -> Option<(f64, f64, f64, f64)> {
         cf_dict_f64(b, "Width")?,
         cf_dict_f64(b, "Height")?,
     ))
+}
+
+pub fn install_observers(
+    on_display: Arc<dyn Fn() + Send + Sync>,
+    on_space: Arc<dyn Fn() + Send + Sync>,
+    on_power_pause: Arc<dyn Fn(bool) + Send + Sync>,
+) {
+    install_macos_observers(on_display, on_space, on_power_pause);
 }
 
 /// Registers NSNotificationCenter observers for screen geometry, active Space, and sleep/wake.
