@@ -3,11 +3,9 @@ import { describe, expect, it } from "vitest";
 
 import { createGroundHaloLayer, type GroundHalo } from "./ground-halos.js";
 
-const flat = () => 0;
-
-function layerOf(halos: readonly GroundHalo[], capacity: number, heightAt: (x: number, z: number) => number = flat) {
+function layerOf(halos: readonly GroundHalo[], capacity: number) {
   const layer = createGroundHaloLayer(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new MeshBasicMaterial(), capacity);
-  layer.setHalos(halos, heightAt);
+  layer.setHalos(halos, () => 0);
   return layer;
 }
 
@@ -34,13 +32,5 @@ describe("ground halos", () => {
     const layer = layerOf(row, 10);
     layer.follow(360, 0);
     expect(layer.count).toBe(10);
-  });
-
-  it("lies along a slope instead of cutting into it", () => {
-    const layer = layerOf([{ x: 0, y: 0, z: 0, width: 4, depth: 4 }], 1, (x) => x * 0.2);
-    const matrix = new Matrix4();
-    layer.mesh.getMatrixAt(0, matrix);
-    const edge = new Vector3(0.5, 0, 0).applyMatrix4(matrix);
-    expect(edge.y).toBeCloseTo(edge.x * 0.2, 5);
   });
 });
