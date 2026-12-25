@@ -1968,6 +1968,8 @@ export class BrowserService {
     const label = (spaceId: string) => this.deps.spaceLabel?.(objectiveId, spaceId) ?? "";
     const own = this.space(op, caller.spaceId);
     const ownControl = this.activeUserControl(own);
+    const currentTab = current ? op.tabs.get(current) ?? null : null;
+    const reportedViewport = this.reportedSpaceViewport(op, own, currentTab);
     const isTabWriteBlocked = (control: AgentUserControlState | null, tabId: string) =>
       Boolean(control && (control.scope === "space" || control.tabId === tabId));
     const row = (tab: Tab) => {
@@ -2016,7 +2018,7 @@ export class BrowserService {
       currentTabId: current,
       ...(ownControl ? { userControl: ownControl } : {}),
       tabs: this.spaceTabs(op, caller.spaceId).filter((tab) => this.writable(tab, caller)).map(row),
-      viewport: { width: own.viewport.width, height: own.viewport.height, preset: own.viewport.preset },
+      viewport: reportedViewport,
     };
     if (!all) return result;
     const ids = [...new Set([caller.spaceId, ...[...op.tabs.values()].map((tab) => tab.spaceId)])];
@@ -3877,6 +3879,9 @@ export class BrowserService {
       client.send("Page.addScriptToEvaluateOnNewDocument", { source: SELECT_OBSERVER, worldName: SELECT_WORLD }, tab.sessionId).catch(() => undefined),
     ]);
     this.deps.desktop.bindView(tab.targetId, op.objectiveId, actor === "agent");
+    // 표시 탭이 아직 없을 때(에이전트가 배경 탭을 처음 열었을 때) 셸이 이미 올려 준 실제 뷰 크기를 pane/스페이스 뷰포트에 반영한다.
+    const initialPane = this.paneOfTab(tab);
+    if (initialPane && op.activeTabId === null) this.applyNativePane(op, initialPane);
     await this.applyViewport(client, tab, op);
   }
 
@@ -4675,7 +4680,8 @@ export class BrowserService {
         const sizeChanged = prevSize !== undefined && (prevSize.width !== width || prevSize.height !== height || prevSize.scale !== scale);
         tab.lastPresenceViewSize = { width, height, scale };
         // 요청 탭의 실측을 먼저 갱신해야 뒤이은 에뮬레이션 재적용이 새 pane 크기에 맞춘 비례 축소 배율(V1)을 쓴다.
-        if (tab.id === op.activeTabId) {
+        // 표시 탭이 없을 때는 배경 탭이 받은 실측도 논리 pane 에 반영해 1280x800 기본값이 남지 않게 한다.
+        if (tab.id === op.activeTabId || op.activeTabId === null) {
           this.applyNativePane(op, { width, height, scale });
         }
         if (sizeChanged) {
@@ -4964,6 +4970,32 @@ export class BrowserService {
       if (size) { op.pane = size; return size; }
     }
     return op.pane && op.pane.width >= 1 && op.pane.height >= 1 ? op.pane : null;
+  }
+
+  /**
+   * `tabs_context`·`navigate` 가 알리는 스페이스 뷰포트.
+   * pane 을 따르는 스페이스에서 띄우지 않은 탭만 열려 `own.viewport` 가 1280x800 기본값에 머물러 있더라도,
+   * 셸이 알려 준 실제 뷰 크기가 있으면 그 크기를 돌려준다.
+   */
+  private reportedSpaceViewport(op: ObjectiveBrowser, space: Space, currentTab: Tab | null): { width: number; height: number; preset: ViewportPreset } {
+    if (space.viewportFollowsPane && space.remoteFit === null) {
+      let pane = currentTab && currentTab.spaceId === space.id ? this.paneOfTab(currentTab) : null;
+      if (!pane) {
+        for (const tab of this.spaceTabs(op, space.id)) {
+          pane = this.paneOfTab(tab);
+          if (pane) break;
+        }
+      }
+      if (!pane) pane = this.paneOf(op);
+      if (!pane) {
+        for (const tab of op.tabs.values()) {
+          pane = this.paneOfTab(tab);
+          if (pane) break;
+        }
+      }
+      if (pane) return { width: pane.width, height: pane.height, preset: space.viewport.preset };
+    }
+    return { width: space.viewport.width, height: space.viewport.height, preset: space.viewport.preset };
   }
 
   /** 활성 탭의 실측만 논리 pane/뷰포트에 반영한다. */
@@ -5539,6 +5571,7 @@ export class BrowserService {
     await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
     try {
       // 고칠 것 #5 + A1: isConnected·뷰포트 가시성 확인·필요 시에만 scrollIntoView(동일 출처 iframe 포함)를 단일 CDP 왕복으로 통합한다.
+      // 요소 일부가 화면 가장자리에 걸쳤더라도 실제로 누를 지점이 이미 뷰포트 안에 보이고 히트 테스트에 닿으면 스크롤하지 않는다.
       const prep = await client.send<{ result: { value?: { connected: boolean; scrolled: boolean; hasBox: boolean } } }>("Runtime.callFunctionOn", {
         objectId,
         returnByValue: true,
@@ -5557,16 +5590,112 @@ export class BrowserService {
             }
             return r.top >= 0 && r.left >= 0 && r.bottom <= w.innerHeight && r.right <= w.innerWidth;
           };
+          const pointInView = (px, py, w) => {
+            if (!w || !Number.isFinite(px) || !Number.isFinite(py)) return false;
+            const vv = w === window.top ? w.visualViewport : null;
+            if (vv && Number.isFinite(vv.width) && Number.isFinite(vv.height) && vv.width > 0 && vv.height > 0) {
+              return px >= vv.offsetLeft && px < vv.offsetLeft + vv.width && py >= vv.offsetTop && py < vv.offsetTop + vv.height;
+            }
+            return px >= 0 && px < w.innerWidth && py >= 0 && py < w.innerHeight;
+          };
+          const hasClickablePointInView = () => {
+            if (!doc || typeof doc.elementFromPoint !== 'function') return false;
+            const tag = el.tagName ? el.tagName.toLowerCase() : '';
+            const associatedLabels = [];
+            if (tag === 'input') {
+              if (el.labels && el.labels.length) {
+                for (const lbl of el.labels) {
+                  if (lbl && lbl.isConnected && !associatedLabels.includes(lbl)) associatedLabels.push(lbl);
+                }
+              }
+              const enclosing = el.closest ? el.closest('label') : null;
+              if (enclosing && enclosing.isConnected && !associatedLabels.includes(enclosing) && (!enclosing.control || enclosing.control === el)) {
+                associatedLabels.push(enclosing);
+              }
+            }
+            const isAssociatedLabelHit = (node) => {
+              if (!node || !associatedLabels.length) return false;
+              for (const lbl of associatedLabels) {
+                if (lbl === node || lbl.contains(node)) {
+                  let cur = node;
+                  while (cur && cur !== lbl) {
+                    const t = cur.tagName ? cur.tagName.toLowerCase() : '';
+                    if (cur !== el && (t === 'a' || t === 'button' || t === 'select' || t === 'textarea' || t === 'input')) return false;
+                    cur = cur.parentElement;
+                  }
+                  return true;
+                }
+              }
+              return false;
+            };
+            const candidates = [];
+            const seen = new Set();
+            const pushRect = (rect) => {
+              if (!rect || rect.width < 1 || rect.height < 1) return;
+              const cx = rect.left + rect.width / 2;
+              const cy = rect.top + rect.height / 2;
+              const key = Math.round(cx * 2) + ',' + Math.round(cy * 2);
+              if (seen.has(key)) return;
+              seen.add(key);
+              candidates.push({ x: cx, y: cy });
+            };
+            const collect = (node) => {
+              if (node.getClientRects) {
+                for (const cr of node.getClientRects()) pushRect(cr);
+              }
+              if (node.getBoundingClientRect) pushRect(node.getBoundingClientRect());
+            };
+            collect(el);
+            for (const lbl of associatedLabels) collect(lbl);
+            if (!candidates.length) return false;
+            const roots = [];
+            for (let root = el.getRootNode ? el.getRootNode() : null; root && root.host; root = root.host.getRootNode ? root.host.getRootNode() : null) roots.unshift(root);
+            for (const cand of candidates) {
+              if (!pointInView(cand.x, cand.y, win)) continue;
+              let top = doc.elementFromPoint(cand.x, cand.y);
+              for (const root of roots) {
+                if (top !== root.host) break;
+                top = root.elementFromPoint(cand.x, cand.y);
+              }
+              if (!top || !(el === top || (el.contains && el.contains(top)) || isAssociatedLabelHit(top))) continue;
+              let x = cand.x, y = cand.y;
+              let curWin = win;
+              let frameBlocked = false;
+              while (curWin && curWin !== window.top) {
+                let frameEl = null;
+                try { frameEl = curWin.frameElement; } catch { frameBlocked = true; break; }
+                if (!frameEl) break;
+                const fr = frameEl.getBoundingClientRect();
+                x += fr.left + (frameEl.clientLeft || 0);
+                y += fr.top + (frameEl.clientTop || 0);
+                const parentWin = curWin.parent;
+                if (!pointInView(x, y, parentWin)) { frameBlocked = true; break; }
+                const pDoc = frameEl.ownerDocument;
+                if (pDoc && typeof pDoc.elementFromPoint === 'function') {
+                  let pTop = pDoc.elementFromPoint(x, y);
+                  const pRoots = [];
+                  for (let root = frameEl.getRootNode ? frameEl.getRootNode() : null; root && root.host; root = root.host.getRootNode ? root.host.getRootNode() : null) pRoots.unshift(root);
+                  for (const root of pRoots) { if (pTop !== root.host) break; pTop = root.elementFromPoint(x, y); }
+                  if (!pTop || (pTop !== frameEl && !(frameEl.contains && frameEl.contains(pTop)))) { frameBlocked = true; break; }
+                }
+                curWin = parentWin;
+              }
+              if (!frameBlocked) return true;
+            }
+            return false;
+          };
           let scrolled = false;
-          const frames = [];
-          let curWin = win;
-          while (curWin && curWin !== window.top) {
-            try { if (curWin.frameElement) frames.unshift({ el: curWin.frameElement, win: curWin.parent }); curWin = curWin.parent; } catch { break; }
+          if (!hasClickablePointInView()) {
+            const frames = [];
+            let curWin = win;
+            while (curWin && curWin !== window.top) {
+              try { if (curWin.frameElement) frames.unshift({ el: curWin.frameElement, win: curWin.parent }); curWin = curWin.parent; } catch { break; }
+            }
+            for (const frame of frames) {
+              if (!inView(frame.el, frame.win)) { frame.el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
+            }
+            if (!inView(el, win)) { el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
           }
-          for (const frame of frames) {
-            if (!inView(frame.el, frame.win)) { frame.el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
-          }
-          if (!inView(el, win)) { el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
           const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
           return { connected: true, scrolled, hasBox: r.width >= 1 && r.height >= 1 };
         }`,
@@ -5638,16 +5767,59 @@ export class BrowserService {
             }
             return r.top >= 0 && r.left >= 0 && r.bottom <= w.innerHeight && r.right <= w.innerWidth;
           };
+          const pointInView = (px, py, w) => {
+            if (!w || !Number.isFinite(px) || !Number.isFinite(py)) return false;
+            const vv = w === window.top ? w.visualViewport : null;
+            if (vv && Number.isFinite(vv.width) && Number.isFinite(vv.height) && vv.width > 0 && vv.height > 0) {
+              return px >= vv.offsetLeft && px < vv.offsetLeft + vv.width && py >= vv.offsetTop && py < vv.offsetTop + vv.height;
+            }
+            return px >= 0 && px < w.innerWidth && py >= 0 && py < w.innerHeight;
+          };
+          const hasHoverPointInView = () => {
+            if (!el.getBoundingClientRect || !doc || typeof doc.elementFromPoint !== 'function') return false;
+            const r = el.getBoundingClientRect();
+            if (r.width < 1 || r.height < 1) return false;
+            const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+            if (!pointInView(cx, cy, win)) return false;
+            let top = doc.elementFromPoint(cx, cy);
+            const roots = [];
+            for (let root = el.getRootNode ? el.getRootNode() : null; root && root.host; root = root.host.getRootNode ? root.host.getRootNode() : null) roots.unshift(root);
+            for (const root of roots) { if (top !== root.host) break; top = root.elementFromPoint(cx, cy); }
+            if (!top || !(el === top || (el.contains && el.contains(top)))) return false;
+            let x = cx, y = cy, curWin = win;
+            while (curWin && curWin !== window.top) {
+              let frameEl = null;
+              try { frameEl = curWin.frameElement; } catch { return false; }
+              if (!frameEl) break;
+              const fr = frameEl.getBoundingClientRect();
+              x += fr.left + (frameEl.clientLeft || 0);
+              y += fr.top + (frameEl.clientTop || 0);
+              const parentWin = curWin.parent;
+              if (!pointInView(x, y, parentWin)) return false;
+              const pDoc = frameEl.ownerDocument;
+              if (pDoc && typeof pDoc.elementFromPoint === 'function') {
+                let pTop = pDoc.elementFromPoint(x, y);
+                const pRoots = [];
+                for (let root = frameEl.getRootNode ? frameEl.getRootNode() : null; root && root.host; root = root.host.getRootNode ? root.host.getRootNode() : null) pRoots.unshift(root);
+                for (const root of pRoots) { if (pTop !== root.host) break; pTop = root.elementFromPoint(x, y); }
+                if (!pTop || (pTop !== frameEl && !(frameEl.contains && frameEl.contains(pTop)))) return false;
+              }
+              curWin = parentWin;
+            }
+            return true;
+          };
           let scrolled = false;
-          const frames = [];
-          let curWin = win;
-          while (curWin && curWin !== window.top) {
-            try { if (curWin.frameElement) frames.unshift({ el: curWin.frameElement, win: curWin.parent }); curWin = curWin.parent; } catch { break; }
+          if (!hasHoverPointInView()) {
+            const frames = [];
+            let curWin = win;
+            while (curWin && curWin !== window.top) {
+              try { if (curWin.frameElement) frames.unshift({ el: curWin.frameElement, win: curWin.parent }); curWin = curWin.parent; } catch { break; }
+            }
+            for (const frame of frames) {
+              if (!inView(frame.el, frame.win)) { frame.el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
+            }
+            if (!inView(el, win)) { el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
           }
-          for (const frame of frames) {
-            if (!inView(frame.el, frame.win)) { frame.el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
-          }
-          if (!inView(el, win)) { el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
           const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
           if (r.width < 1 || r.height < 1) return { connected: true, visible: false, scrolled, x: 0, y: 0, scale: 1 };
           let vx = r.left + r.width / 2, vy = r.top + r.height / 2;
