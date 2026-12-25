@@ -13,6 +13,7 @@
     "build:screen": "vite build --config vite.screen.config.ts",
     "dev": "node scripts/dev-run.mjs",
     "pack:mac": "node scripts/pack-mac.mjs",
+    "pack:win": "node scripts/pack-win.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.screen.json",
     "check:rust": "cargo check --manifest-path src-tauri/Cargo.toml"
   },

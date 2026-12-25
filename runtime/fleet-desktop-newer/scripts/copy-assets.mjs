@@ -40,7 +40,7 @@ await cp(join(codingRoot, "LICENSE"), join(fontDest, "nanum-gothic-coding-LICENS
 
 const buildDest = join(distDir, "build");
 await mkdir(buildDest, { recursive: true });
-for (const file of ["node-runtime.json", "icon.png", "icon.icns", "tray.png", "tray@2x.png"]) {
+for (const file of ["node-runtime.json", "icon.png", "icon.icns", "icon.ico", "tray.png", "tray@2x.png"]) {
   await cp(join(desktopDir, "build", file), join(buildDest, file));
 }
 
