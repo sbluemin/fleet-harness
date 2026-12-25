@@ -1211,12 +1211,12 @@ describe("console static and terminal ticket boundary", () => {
           ts: { createdAt: 1_002, updatedAt: 1_002 },
         }], [{ id: workspaceHash(registered), path: registered, realpath: registered, label: "B", registeredAt: "2026-09-25T00:00:00.000Z", lastOpenedAt: "2026-09-25T00:00:01.000Z" }]);
         const ownerId = storage.board.owners()[0]!.commodoreId;
-        // 기존 허용 값이 남아 있어도 두 도구는 차단한다.
+        // 퇴역한 설정 값이 남아 있어도 읽지 않는다.
         fs.writeFileSync(path.join(fleetDataDir, "console", "settings.json"), JSON.stringify({ version: 1, agent: {
           claudeCodeCommodoreSubagents: { [ownerId]: true },
           claudeCodeCommodoreSystemPrompts: { [ownerId]: { mode: "off", body: "archived instructions" } },
         } }));
-        // 구성원 유무가 다른 두 지휘관 모두 서브에이전트를 쓸 수 있다.
+        // 구성원 유무가 다른 두 지휘관과 구성원 모두 서브에이전트를 쓸 수 있다.
         storage.board.save(ownerId, { ...storage.board.list(ownerId).find(({ id }) => id === "solo-1")!, rank: 1, note: "", executionMode: "solo", missions: [] });
         storage.board.save(ownerId, {
           ...storage.board.list(ownerId).find(({ id }) => id === "commander-1")!,
@@ -1246,10 +1246,10 @@ describe("console static and terminal ticket boundary", () => {
     expect(memory).toEqual([false, false]);
     expect(requests[0]!.systemPrompt).toEqual({ mode: "append", text: OPENUI_GUIDE });
     expect(requests[1]!.systemPrompt).toEqual({ mode: "preset" });
-    expect(requests[0]!.disallowedTools).toContain("Workflow");
-    for (const tool of ["Agent", "Task"]) expect(requests[0]!.disallowedTools).not.toContain(tool);
-    expect(requests[1]!.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
+    expect(requests[1]!.servedMcpServers?.find(({ name }) => name === "fleet-member")).toMatchObject({ mainThreadOnly: true });
     for (const request of requests) {
+      expect(request.disallowedTools).toContain("Workflow");
+      for (const tool of ["Agent", "Task"]) expect(request.disallowedTools).not.toContain(tool);
       expect(request.servedMcpServers?.some(({ name }) => name === "fleet-models")).toBe(false);
       expect(request.disallowedTools).toContain("AskUserQuestion");
     }
