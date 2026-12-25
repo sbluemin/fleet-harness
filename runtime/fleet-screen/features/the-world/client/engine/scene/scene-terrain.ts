@@ -165,7 +165,7 @@ export function setupTerrainMesh(ctx: SceneContext): void {
     roughness: 0.90,
     metalness: 0.02,
   }));
-  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v11";
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v13";
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms["uPlazaStone"] = { value: textures.villageFlagstoneMap };
     shader.uniforms["uNight"] = meadowNightUniform;
