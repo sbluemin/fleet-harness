@@ -143,8 +143,44 @@ impl ManagedManager {
         *self.on_sync.lock() = Some(cb);
     }
 
+    /// Registered managed target IDs (mirrors `connection-registry.ts::managedTargetIds`).
+    /// Does not drop `"home"` when the Console process stops; stopped state is reported via
+    /// `shell.managedDetailsChanged`, while proven running connections stay in `settled`.
     pub fn current_targets(&self) -> Vec<String> {
-        self.settled.lock().iter().map(|c| c.key.clone()).collect()
+        let mut ids = Vec::new();
+        if let Some(port) = self.connections_port.get() {
+            if port.home_id().as_deref() == Some(HOME_CONNECTION_KEY) {
+                ids.push(HOME_CONNECTION_KEY.to_string());
+            }
+            for info in port.list() {
+                if info.id != HOME_CONNECTION_KEY && info.managed_key.is_some() {
+                    ids.push(info.id);
+                }
+            }
+        } else if self.home_origin.lock().is_some() {
+            ids.push(HOME_CONNECTION_KEY.to_string());
+        }
+        ids
+    }
+
+    pub fn emit_targets_if_changed(&self) {
+        let next_targets = self.current_targets();
+        let changed = {
+            let mut last = self.last_emitted_targets.lock();
+            if *last == next_targets {
+                false
+            } else {
+                *last = next_targets.clone();
+                true
+            }
+        };
+        if changed {
+            self.bridge.emit(
+                "shell.managedTargetsChanged",
+                json!({ "targets": next_targets }),
+                To::Label("main"),
+            );
+        }
     }
 
     pub fn supervisor(&self) -> &Arc<SidecarSupervisor> {
@@ -153,6 +189,7 @@ impl ManagedManager {
 
     pub fn attach_connections(&self, port: Arc<dyn ports::Connections>) {
         let _ = self.connections_port.set(port);
+        *self.last_emitted_targets.lock() = self.current_targets();
     }
 
     pub fn mark_quitting(&self) {
@@ -174,6 +211,7 @@ impl ManagedManager {
                 port.home_ready(origin, reason);
             }
         }
+        self.emit_targets_if_changed();
     }
 
     /// Installs unexpected-exit watcher and starts the 15-second periodic observation loop.
@@ -250,27 +288,10 @@ impl ManagedManager {
             }
         }
 
-        let next_targets: Vec<String> = settlement.connections.iter().map(|c| c.key.clone()).collect();
-        let targets_changed = {
-            let mut last = self.last_emitted_targets.lock();
-            if *last == next_targets {
-                false
-            } else {
-                *last = next_targets.clone();
-                true
-            }
-        };
-
         *self.settled.lock() = settlement.connections.clone();
         self.hub.announce(Fact::ManagedSynced(settlement.connections));
 
-        if targets_changed {
-            self.bridge.emit(
-                "shell.managedTargetsChanged",
-                json!({ "targets": next_targets }),
-                To::Label("main"),
-            );
-        }
+        self.emit_targets_if_changed();
         if let Some(cb) = self.on_sync.lock().clone() {
             cb();
         }
