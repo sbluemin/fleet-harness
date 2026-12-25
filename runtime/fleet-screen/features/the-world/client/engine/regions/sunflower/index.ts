@@ -1,10 +1,15 @@
 import type { WorldRegionDefinition } from "../region-contract.js";
+import { colliders, ground, landmarks, occluders, paths, point, posts } from "./farm-layout.js";
+import { createFar, createNear } from "./farm-stage.js";
 
-/** 남동 모서리 — 해바라기 들판과 풍차 농장 (구현 예정 스텁). */
 export const sunflowerRegion: WorldRegionDefinition = {
   id: "sunflower",
-  ground: {
-    height: (_lx, _lz, baseY) => baseY,
-    meadow: () => 1,
-  },
+  ground,
+  colliders,
+  occluders,
+  lamps: posts.map(([u, v]) => point(u, v)),
+  paths,
+  landmarks,
+  createFar,
+  createNear,
 };
