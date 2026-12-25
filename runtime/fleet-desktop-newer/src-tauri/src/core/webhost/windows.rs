@@ -290,13 +290,14 @@ unsafe fn attach(web: &ICoreWebView2, environment: ICoreWebView2Environment, sha
         Ok(())
     })), &mut token)?;
 
-    // Everything Electron denies is denied; the screen needs clipboard writes and the device font list only.
+    // Everything Electron denies is denied; the screen needs clipboard writes and the device font list only. A second download
+    // without a click asks here too: refusing it blocks every later one, and each already passes connect's allowlist and save dialog.
     let host = shared.clone();
     web.add_PermissionRequested(&PermissionRequestedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
         let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
         args.PermissionKind(&mut kind)?;
-        let allowed = kind == COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS && text(|out| args.Uri(out)).starts_with(APP_ORIGIN);
+        let allowed = matches!(kind, COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS | COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS) && text(|out| args.Uri(out)).strip_prefix(APP_ORIGIN).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
         if !allowed { host.log.info(format!("webview permission denied kind={}", kind.0)); }
         args.SetState(if allowed { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })
     })), &mut token)?;
