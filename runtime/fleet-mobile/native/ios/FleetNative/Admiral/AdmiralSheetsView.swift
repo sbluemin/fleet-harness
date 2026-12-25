@@ -201,11 +201,7 @@ struct AdmiralActivitySheetView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-        )
+        .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
 
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 8) {
@@ -246,11 +242,7 @@ struct AdmiralActivitySheetView: View {
               }
               .padding(.horizontal, 14)
               .padding(.vertical, 11)
-              .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-              .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                  .strokeBorder(accent.opacity(0.35), lineWidth: 1)
-              )
+              .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("admiralActivityApprovalsBanner")
@@ -373,14 +365,10 @@ struct AdmiralActivitySheetView: View {
             .monospacedDigit()
         }
       }
-      .foregroundStyle(active ? FleetPalette.inverse : FleetPalette.text)
+      .foregroundStyle(active ? FleetPalette.text : FleetPalette.secondary)
       .padding(.horizontal, 12)
       .padding(.vertical, 7)
-      .background(active ? accent : FleetPalette.panel, in: Capsule())
-      .overlay(
-        Capsule()
-          .strokeBorder(active ? Color.clear : MobileHomePalette.hairline, lineWidth: 1)
-      )
+      .background(active ? FleetPalette.raised : .clear, in: Capsule())
     }
     .buttonStyle(.plain)
     .accessibilityIdentifier("admiralActivityFilter_\(value.rawValue)")
@@ -520,11 +508,7 @@ private struct AdmiralOperationDetailView: View {
           }
         }
         .padding(14)
-        .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-        )
+        .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
 
         // #3737 Hold banner with "Send next wave" button
         if let hold = task.hold {
@@ -577,11 +561,7 @@ private struct AdmiralOperationDetailView: View {
             .accessibilityIdentifier("admiralOperationAdvanceButton")
           }
           .padding(14)
-          .background(FleetPalette.warn.opacity(0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-          .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-              .strokeBorder(FleetPalette.warn.opacity(0.38), lineWidth: 1)
-          )
+          .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
           .accessibilityElement(children: .contain)
           .accessibilityIdentifier("admiralOperationHoldBanner")
         }
@@ -676,11 +656,7 @@ private struct AdmiralOperationDetailView: View {
                   )
                 }
                 .padding(12)
-                .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                  RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-                )
+                .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
               }
             }
           }
@@ -831,7 +807,7 @@ private struct AdmiralOperationDetailView: View {
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(FleetPalette.raised, in: Capsule())
+            .background(FleetPalette.text.opacity(0.08), in: Capsule())
         }
         .buttonStyle(.plain)
         Spacer(minLength: 0)
@@ -873,7 +849,7 @@ private struct AdmiralOperationDetailView: View {
               GeometryReader { geo in
                 let ratio = min(1.0, max(0.0, CGFloat(obj.missionsDone) / CGFloat(obj.missionsTotal)))
                 ZStack(alignment: .leading) {
-                  Capsule().fill(FleetPalette.raised)
+                  Capsule().fill(FleetPalette.text.opacity(0.08))
                   Capsule()
                     .fill(obj.status == "done" ? FleetPalette.secondary : FleetPalette.secondary)
                     .frame(width: geo.size.width * ratio)
@@ -884,17 +860,13 @@ private struct AdmiralOperationDetailView: View {
           }
           .padding(.horizontal, 10)
           .padding(.vertical, 8)
-          .background(FleetPalette.raised.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+          .background(FleetPalette.text.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
       }
     }
     .padding(12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-    )
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     .opacity(del.isExcluded ? 0.65 : 1)
   }
 
@@ -949,11 +921,7 @@ private struct AdmiralOperationDetailView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .padding(12)
-    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-    )
+    .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
   }
 
   private func displayStatusColor(_ state: AdmiralDelegationDisplayState) -> Color {
@@ -1076,7 +1044,7 @@ struct AdmiralToolsSheetView: View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
         Text(title)
-          .fleetFont(.footnote, weight: .bold)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
         if let subtitle {
           Spacer(minLength: 4)
@@ -1090,12 +1058,9 @@ struct AdmiralToolsSheetView: View {
       VStack(alignment: .leading, spacing: 0) {
         content()
       }
-      .padding(14)
-      .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-          .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
-      )
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(FleetSpace.l)
+      .background(FleetPalette.card, in: RoundedRectangle(cornerRadius: FleetRadius.card, style: .continuous))
     }
   }
 
@@ -1139,7 +1104,7 @@ struct AdmiralToolsSheetView: View {
               .padding(.horizontal, 12)
               .padding(.vertical, 8)
               .background(
-                isFull ? FleetPalette.raised : accent,
+                isFull ? FleetPalette.text.opacity(0.08) : accent,
                 in: Capsule()
               )
           }
@@ -1209,7 +1174,7 @@ struct AdmiralToolsSheetView: View {
 
           GeometryReader { geo in
             ZStack(alignment: .leading) {
-              Capsule().fill(FleetPalette.raised)
+              Capsule().fill(FleetPalette.text.opacity(0.08))
               Capsule()
                 .fill(ctx.usedFraction >= 0.85 ? FleetPalette.warn : accent)
                 .frame(width: geo.size.width * CGFloat(ctx.usedFraction))
@@ -1264,7 +1229,7 @@ struct AdmiralToolsSheetView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
             .background(
-              active ? accent.opacity(0.12) : FleetPalette.raised.opacity(0.55),
+              active ? FleetPalette.text.opacity(0.08) : .clear,
               in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
           }
@@ -1306,9 +1271,6 @@ struct AdmiralToolsSheetView: View {
             Text(strings.modelDefaultBadge)
               .fleetFont(.caption2, weight: .semibold)
               .foregroundStyle(FleetPalette.secondary)
-              .padding(.horizontal, 8)
-              .padding(.vertical, 4)
-              .background(FleetPalette.raised, in: Capsule())
           } else {
             Button(strings.modelReset) {
               Task { _ = await store.setCoordinates(nil) }
@@ -1348,7 +1310,7 @@ struct AdmiralToolsSheetView: View {
                     .foregroundStyle(selected ? FleetPalette.inverse : FleetPalette.text)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 7)
-                    .background(selected ? accent : FleetPalette.raised, in: Capsule())
+                    .background(selected ? accent : FleetPalette.text.opacity(0.08), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(store.savingCoordinates)
@@ -1376,7 +1338,7 @@ struct AdmiralToolsSheetView: View {
                   .foregroundStyle(active ? FleetPalette.inverse : FleetPalette.text)
                   .padding(.horizontal, 11)
                   .padding(.vertical, 6)
-                  .background(active ? accent : FleetPalette.raised, in: Capsule())
+                  .background(active ? accent : FleetPalette.text.opacity(0.08), in: Capsule())
               }
               .buttonStyle(.plain)
               .disabled(store.savingCoordinates)
@@ -1407,7 +1369,7 @@ struct AdmiralToolsSheetView: View {
                   .foregroundStyle(active ? FleetPalette.inverse : FleetPalette.text)
                   .padding(.horizontal, 11)
                   .padding(.vertical, 6)
-                  .background(active ? accent : FleetPalette.raised, in: Capsule())
+                  .background(active ? accent : FleetPalette.text.opacity(0.08), in: Capsule())
               }
               .buttonStyle(.plain)
               .disabled(store.savingCoordinates)
@@ -1491,7 +1453,7 @@ struct AdmiralToolsSheetView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(
-                      (routine.enabled ? accent.opacity(0.14) : FleetPalette.raised),
+                      FleetPalette.text.opacity(0.08),
                       in: Capsule()
                     )
                 }
@@ -1516,7 +1478,7 @@ struct AdmiralToolsSheetView: View {
               }
             }
             .padding(12)
-            .background(FleetPalette.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(FleetPalette.text.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           }
         }
       }
