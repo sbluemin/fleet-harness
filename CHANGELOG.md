@@ -5,6 +5,29 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.372.0] - 2026-12-25
+
+### fleet-console
+
+#### Added
+- Cancel an operation you are planning with Admiral from the planning stage, or just ask Admiral to cancel it. Operations already launched keep going.
+- Commodores now note their own unfinished work, such as a pull request waiting for checks, under your goals and pick it up again after Console restarts.
+- An objective's details now show which subagents its Commander and members called, listed under each of them. Progress appears only when the agent's CLI reports it.
+
+#### Changed
+- Mention an operation with `@` in Admiral's message box to ask about it or add instructions, including finished operations you search for. Commodores and commanders no longer appear in that list.
+- Model recommendations now start at intelligence 57 for Admiral, 55 for Commodores and 50 for commanders. Automatic commander routing picks from the wider range too.
+
+#### Fixed
+- Removing a held ship while planning an operation now takes it off the held list.
+- Work you give through Admiral no longer stays in progress when a Commodore finishes it later on its own, such as merging a pull request once checks pass.
+- Completing a Swarm no longer turns it into a planned objective; reopening it returns to the same Swarm. Promoting one now carries its report and result files along.
+
+### fleet-mobile
+
+#### Changed
+- Mention an operation with `@` in Admiral's message box to ask about it or add instructions, including finished operations you search for. Commodores and commanders no longer appear in that list. On a Console that has not been updated yet, the operation is sent by its title.
+
 ## [1.371.0] - 2026-12-24
 
 Release v1.371.0
