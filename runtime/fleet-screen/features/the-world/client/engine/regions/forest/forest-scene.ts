@@ -14,6 +14,7 @@ import {
 import type { WorldModelSlot } from "../../world-asset-registry.js";
 import type { RegionStage, RegionStageContext } from "../region-contract.js";
 import {
+  buildBush,
   buildFallenGiantGrowth,
   buildFallenGiantTrunk,
   buildFarTower,
@@ -28,6 +29,7 @@ import {
 } from "./forest-geometry.js";
 import {
   BOULDERS,
+  BUSHES,
   FALLEN_LOGS,
   FERNS,
   GIANT_TREES,
@@ -36,6 +38,7 @@ import {
   TOWER,
   UNDERSTORY_TREES,
   hash2,
+  pathEdgeDistance,
   type ForestProp,
   type GiantKind,
   type GiantTree,
@@ -51,13 +54,33 @@ const DETAIL_DISTANCE = 18;
  */
 const nearDrawnAt = new WeakMap<RegionStageContext, number>();
 
-/** 공유 재질과 셰이더는 같고 정점 색만 켠 재질. 틀이 `root`와 함께 해제하도록 공유 표시는 뗀다. */
-function withVertexColors(source: MeshStandardMaterial): MeshStandardMaterial {
+/**
+ * 공유 돌 재질의 적설 셰이더에 정점 색을 켠 재질. 블록은 지오메트리로 쌓으므로 벽돌 무늬 대신 회벽 결을 입힌다.
+ * 틀이 `root`와 함께 해제하도록 공유 표시는 뗀다.
+ */
+function ruinStone(ctx: RegionStageContext): MeshStandardMaterial {
+  const source = ctx.materials.stone;
   const material = source.clone();
+  material.color.setHex(0xffffff);
+  material.map = ctx.materials.plaster.map;
+  material.bumpMap = ctx.materials.plaster.bumpMap;
   material.userData = {};
   material.vertexColors = true;
-  material.customProgramCacheKey = source.customProgramCacheKey;
-  material.onBeforeCompile = source.onBeforeCompile;
+  material.customProgramCacheKey = () => "the-world-forest-ruin-stone-v1";
+  material.onBeforeCompile = (shader, renderer) => {
+    source.onBeforeCompile(shader, renderer);
+    // 밝은 유적 돌에서는 공유 서리만으로 눈이 읽히지 않아 윗면에 쌓인 눈을 더한다.
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <emissivemap_fragment>",
+      /* glsl */ `
+      #include <emissivemap_fragment>
+      {
+        float ruinCap = smoothstep(0.42, 0.72, vStoneSnowNormalY) * uSnow * 0.88;
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.93, 0.96, 1.0), vec3(0.70, 0.80, 0.94), uNight), ruinCap);
+      }
+      `,
+    );
+  };
   return material;
 }
 
@@ -83,7 +106,7 @@ function instanced(
 ): InstancedMesh {
   const mesh = new InstancedMesh(geometry, material, trees.length);
   trees.forEach((tree, i) => {
-    dummy.position.set(tree.x, ground(tree.x, tree.z) - 0.06 * tree.width, tree.z);
+    dummy.position.set(tree.x, ground(tree.x, tree.z) - 0.004 * tree.width, tree.z);
     dummy.rotation.set((tree.tone - 0.5) * 0.05, tree.yaw, (hash2(tree.z, tree.x) - 0.5) * 0.05);
     dummy.scale.set(tree.width, tree.height, tree.width);
     dummy.updateMatrix();
@@ -121,8 +144,7 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
   const ground = ctx.groundHeight;
   const bark = ctx.materials.treeBark;
   const leaves = ctx.materials.crown;
-  const stone = withVertexColors(ctx.materials.stone);
-  stone.color.setHex(0xffffff);
+  const stone = ruinStone(ctx);
 
   for (const kind of ["broad", "conifer"] as const satisfies readonly GiantKind[]) {
     const giant = buildForestTree(kind, true);
@@ -136,8 +158,12 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
       .filter((t) => (t.kind === "pine" || t.kind === "cypress") === isConifer)
       .map(youngPlacement);
     root.add(instanced(young.trunk, bark, trees, ground, false, false));
-    root.add(instanced(young.crown, leaves, trees, ground, true, true));
+    root.add(instanced(young.crown, leaves, trees, ground, false, true));
   }
+
+  detail.add(instanced(buildBush(), leaves, BUSHES.map((b) => ({
+    x: b.x, z: b.z, yaw: b.yaw, width: b.scale, height: b.scale, tone: hash2(b.x, b.z),
+  })), ground, false, true));
 
   const solid = (geometry: BufferGeometry, material: Material, shadow = true): Mesh => {
     const mesh = new Mesh(geometry, material);
@@ -175,7 +201,9 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
   for (let i = 0; i < 26; i += 1) {
     const angle = i * 2.4;
     const r = GLADE.r * Math.sqrt((i + 1.5) / 28);
-    flowers.push({ x: GLADE.x + Math.cos(angle) * r, z: GLADE.z + Math.sin(angle) * r, yaw: angle, scale: 1 + hash2(i, 5) * 0.5 });
+    const x = GLADE.x + Math.cos(angle) * r;
+    const z = GLADE.z + Math.sin(angle) * r;
+    if (pathEdgeDistance(x, z) > 0.5) flowers.push({ x, z, yaw: angle, scale: 1 + hash2(i, 5) * 0.5 });
   }
   mountProps("wildflower-cluster", flowers, 0.82, detail, false);
 
@@ -196,7 +224,7 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
       detail.visible = frame.edgeDistance <= DETAIL_DISTANCE;
       const breath = ctx.isReducedMotion() ? 1 : 0.88 + 0.12 * Math.sin(frame.elapsed * 0.5);
       const strength = (1 - frame.night * 0.72) * (1 - frame.rain * 0.8) * (1 - frame.snow * 0.45) * breath;
-      shaftMaterial.color.setRGB(1 - frame.night * 0.5, 1 - frame.night * 0.2, 1 + frame.night * 0.6).multiplyScalar(0.2 * strength);
+      shaftMaterial.color.setRGB(1 - frame.night * 0.5, 1 - frame.night * 0.2, 1 + frame.night * 0.6).multiplyScalar(0.05 * strength);
       shafts.visible = detail.visible && strength > 0.02;
     },
   };
@@ -209,8 +237,7 @@ export function createForestFar(ctx: RegionStageContext): RegionStage {
     const trees = GIANT_TREES.filter((t) => t.kind === kind).map(giantPlacement);
     root.add(instanced(buildFarTree(kind), leaves, trees, ctx.groundHeight, false, true));
   }
-  const stone = withVertexColors(ctx.materials.stone);
-  stone.color.setHex(0xffffff);
+  const stone = ruinStone(ctx);
   const towerY = ctx.groundHeight(TOWER.x, TOWER.z);
   for (const mesh of [new Mesh(buildFarTower(), stone), new Mesh(buildTowerTreeCrown(), leaves)]) {
     mesh.position.set(TOWER.x, towerY, TOWER.z);

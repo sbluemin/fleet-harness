@@ -34,7 +34,7 @@ export const GATE: ForestProp = { x: 6, z: 58, yaw: 0.1, scale: 1 };
 export const GATE_PILLAR_OFFSET = 4.6;
 export const GATE_PILLAR_R = 1.35;
 
-export const TOWER = { x: 0, z: -66, radius: 6.4, height: 32 } as const;
+export const TOWER = { x: 0, z: -66, radius: 6.4, height: 42 } as const;
 /** 탑 언덕: 안쪽 반경까지 평평하고 바깥 반경까지 완만하게 내려간다(최대 경사 약 0.33). */
 export const TOWER_HILL = { innerR: 21, outerR: 46, lift: 5.5 } as const;
 
@@ -130,7 +130,7 @@ function makeGiant(x: number, z: number, kind: GiantKind, height: number): Giant
 
 function buildGiants(): readonly GiantTree[] {
   // 입구의 쌍둥이 거목은 숲의 문 역할이라 자리를 고정한다.
-  const out: GiantTree[] = [makeGiant(-11.5, 108, "broad", 21), makeGiant(6.5, 105, "broad", 22.5)];
+  const out: GiantTree[] = [makeGiant(-15, 107, "broad", 21), makeGiant(12, 104, "broad", 22.5)];
   scatter(14.5, 112, 11, (x, z, roll) => {
     const kind: GiantKind = hash2(x * 0.07, z * 0.05) + roll * 0.4 > 0.72 ? "conifer" : "broad";
     // 가장자리로 갈수록 낮아져 초원에서 볼 때 숲의 어깨가 둥글게 보인다.
@@ -139,6 +139,8 @@ function buildGiants(): readonly GiantTree[] {
     if (pathEdgeDistance(x, z) < tree.trunkR * 1.7 + 0.9) return;
     if (clearingDistance(x, z) < tree.trunkR + 1.4) return;
     if (segmentDistance(x, z, REVEAL.ax, REVEAL.az, REVEAL.bx, REVEAL.bz) < REVEAL.halfWidth) return;
+    // 입구 앞에서는 쌍둥이 사이로 탑 꼭대기가 보여야 하므로 다른 거목을 두지 않는다.
+    if (z > 84 && x > -14 && x < 12) return;
     if (out.some((t) => Math.hypot(t.x - x, t.z - z) < 8.5)) return;
     out.push(tree);
   });
@@ -186,7 +188,7 @@ export const BOULDERS: readonly ForestProp[] = buildBoulders();
 function buildFerns(): readonly ForestProp[] {
   const out: ForestProp[] = [];
   scatter(7.2, 118, 83, (x, z, roll) => {
-    if (roll > 0.42) return;
+    if (roll > 0.2) return;
     if (pathEdgeDistance(x, z) < 0.7 || clearingDistance(x, z) < -2 || nearestGiantGap(x, z) < 0.5) return;
     if (BOULDERS.some((b) => Math.hypot(b.x - x, b.z - z) < 1.7 * b.scale)) return;
     out.push({ x, z, yaw: roll * 21, scale: 1.05 + hash2(z, x) * 0.95 });
@@ -195,6 +197,20 @@ function buildFerns(): readonly ForestProp[] {
 }
 
 export const FERNS: readonly ForestProp[] = buildFerns();
+
+function buildBushes(): readonly ForestProp[] {
+  const out: ForestProp[] = [];
+  scatter(7.8, 122, 131, (x, z, roll) => {
+    if (roll > 0.5) return;
+    if (pathEdgeDistance(x, z) < 1.1 || clearingDistance(x, z) < 0.8 || nearestGiantGap(x, z) < 0.3) return;
+    if (BOULDERS.some((b) => Math.hypot(b.x - x, b.z - z) < 1.8 * b.scale)) return;
+    out.push({ x, z, yaw: roll * 25, scale: 1.1 + hash2(z, x) * 1.3 });
+  });
+  return out;
+}
+
+/** 거목 밑을 채우는 낮은 덤불. 지나다닐 수 있다. */
+export const BUSHES: readonly ForestProp[] = buildBushes();
 
 /** 돌문 뒤 옛길 양옆의 부러진 기둥. 높이는 scale, 길에서 6 떨어진다. */
 export const AVENUE_COLUMNS: readonly ForestProp[] = [

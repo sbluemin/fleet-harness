@@ -51,7 +51,8 @@ function linearRgb(hex: number): readonly [number, number, number] {
   };
   return [channel(16), channel(8), channel(0)];
 }
-const MOSS_DEEP = linearRgb(0x3f8a45);
+const MOSS_SHADE = linearRgb(0x24613a);
+const MOSS_DEEP = linearRgb(0x3a8443);
 const MOSS_SUN = linearRgb(0x7fbf4e);
 const LEAF_LITTER = linearRgb(0xa8783f);
 
@@ -62,12 +63,23 @@ export function forestTint(lx: number, lz: number, _y: number, out: Color): numb
   const sun = Math.min(1, patch * 0.42 + glade);
   const litter = smoothstep(0.62, 0.95, Math.sin(lz * 0.19 - lx * 0.11 + Math.sin(lx * 0.31)) * 0.5 + 0.5)
     * 0.42 * (1 - glade);
+  // 거목 밑은 그늘진 이끼색으로 가라앉혀 숲 안이 초원보다 깊어 보이게 한다.
+  let shade = 0;
+  for (const t of GIANT_TREES) {
+    const dx = lx - t.x;
+    const dz = lz - t.z;
+    const reach = t.height * 0.5;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < reach * reach) shade += 1 - smoothstep(0.25, 1, Math.sqrt(d2) / reach);
+  }
+  shade = Math.min(1, shade) * 0.85 * (1 - glade);
   const mix = (i: 0 | 1 | 2): number => {
-    const moss = MOSS_DEEP[i] + (MOSS_SUN[i] - MOSS_DEEP[i]) * sun;
-    return moss + (LEAF_LITTER[i] - moss) * litter;
+    let c = MOSS_DEEP[i] + (MOSS_SUN[i] - MOSS_DEEP[i]) * sun;
+    c += (LEAF_LITTER[i] - c) * litter;
+    return c + (MOSS_SHADE[i] - c) * shade;
   };
   out.setRGB(mix(0), mix(1), mix(2));
-  return 0.78;
+  return 0.86;
 }
 
 /** 초원의 풀과 들꽃은 빈터와 숲 가장자리에 남기고, 거목 그늘에서는 드물게 둔다. */
