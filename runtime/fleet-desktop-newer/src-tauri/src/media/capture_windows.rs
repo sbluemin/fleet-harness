@@ -691,3 +691,457 @@ pub(super) fn open(target: WindowTarget, options: CaptureOptions) -> Result<Capt
         state.close_all();
     }))
 }
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc;
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Foundation::{COLORREF, HINSTANCE, LPARAM, LRESULT, RECT, WPARAM},
+            Graphics::Gdi::{
+                BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect,
+                UpdateWindow, PAINTSTRUCT,
+            },
+            System::LibraryLoader::GetModuleHandleW,
+            UI::WindowsAndMessaging::{
+                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+                GetMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SetWindowPos,
+                ShowWindow, TranslateMessage, MSG, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOZORDER, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND,
+                WM_PAINT, WM_USER, WNDCLASSW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP,
+                WS_VISIBLE,
+            },
+        },
+    };
+
+    const WM_APP_STOP: u32 = WM_USER + 10;
+
+    static PAINT_COLOR: AtomicU32 = AtomicU32::new(0x0028_28E6); // COLORREF = 0x00BBGGRR
+    static OCCLUDE_COLOR: AtomicU32 = AtomicU32::new(0x00FF_00FF); // Bright Magenta
+
+    unsafe extern "system" fn target_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_ERASEBKGND => LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                let mut rc = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rc);
+                let brush = CreateSolidBrush(COLORREF(PAINT_COLOR.load(Ordering::SeqCst)));
+                FillRect(hdc, &rc, brush);
+                let _ = DeleteObject(brush.into());
+                let _ = EndPaint(hwnd, &ps);
+                LRESULT(0)
+            }
+            WM_APP_STOP => {
+                let _ = DestroyWindow(hwnd);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    unsafe extern "system" fn occlude_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_ERASEBKGND => LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                let mut rc = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rc);
+                let brush = CreateSolidBrush(COLORREF(OCCLUDE_COLOR.load(Ordering::SeqCst)));
+                FillRect(hdc, &rc, brush);
+                let _ = DeleteObject(brush.into());
+                let _ = EndPaint(hwnd, &ps);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    fn spawn_test_window(
+        class_name: &str,
+        title: &str,
+        ex_style: windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE,
+        style: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        proc_fn: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+    ) -> (u32, std::thread::JoinHandle<()>) {
+        let cls_w: Vec<u16> = class_name.encode_utf16().chain(Some(0)).collect();
+        let title_w: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+        let (tx, rx) = mpsc::channel::<u32>();
+        let handle = std::thread::spawn(move || unsafe {
+            let hinst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(proc_fn),
+                hInstance: hinst,
+                lpszClassName: PCWSTR(cls_w.as_ptr()),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                ex_style,
+                PCWSTR(cls_w.as_ptr()),
+                PCWSTR(title_w.as_ptr()),
+                style,
+                x,
+                y,
+                w,
+                h,
+                None,
+                None,
+                Some(hinst),
+                None,
+            )
+            .expect("CreateWindowExW failed");
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = UpdateWindow(hwnd);
+            let _ = tx.send(hwnd.0 as usize as u32);
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
+        let hwnd_u32 = rx.recv_timeout(Duration::from_secs(5)).expect("window spawn timed out");
+        (hwnd_u32, handle)
+    }
+
+    /// Samples a 32x32 center patch and returns average (r, g, b, a) plus max channel delta from expected.
+    fn sample_center_color(frame: &Frame, exp_r: u8, exp_g: u8, exp_b: u8) -> (u8, u8, u8, u8, u8) {
+        let cx = frame.width / 2;
+        let cy = frame.height / 2;
+        let half = 16u32.min(frame.width / 4).min(frame.height / 4).max(1);
+        let (mut sr, mut sg, mut sb, mut sa, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        let mut max_delta = 0u8;
+        for y in (cy - half)..(cy + half) {
+            for x in (cx - half)..(cx + half) {
+                let off = (y * frame.stride + x * 4) as usize;
+                let b = frame.bgra[off];
+                let g = frame.bgra[off + 1];
+                let r = frame.bgra[off + 2];
+                let a = frame.bgra[off + 3];
+                sr += r as u64;
+                sg += g as u64;
+                sb += b as u64;
+                sa += a as u64;
+                n += 1;
+                max_delta = max_delta
+                    .max(r.abs_diff(exp_r))
+                    .max(g.abs_diff(exp_g))
+                    .max(b.abs_diff(exp_b))
+                    .max(a.abs_diff(255));
+            }
+        }
+        (
+            (sr / n) as u8,
+            (sg / n) as u8,
+            (sb / n) as u8,
+            (sa / n) as u8,
+            max_delta,
+        )
+    }
+
+    async fn wait_for_color(
+        session: &mut CaptureSession,
+        hwnd: HWND,
+        r: u8,
+        g: u8,
+        b: u8,
+        timeout: Duration,
+    ) -> Frame {
+        let colorref = (r as u32) | ((g as u32) << 8) | ((b as u32) << 16);
+        PAINT_COLOR.store(colorref, Ordering::SeqCst);
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        let deadline = Instant::now() + timeout;
+        let mut last_sample = None;
+        while Instant::now() < deadline {
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            let wait = tokio::time::timeout(Duration::from_millis(250), session.frames.changed()).await;
+            if let Ok(Ok(())) = wait {
+                if let Some(frame) = session.frames.borrow_and_update().clone() {
+                    let s = sample_center_color(&frame, r, g, b);
+                    last_sample = Some((frame.width, frame.height, s));
+                    if s.4 <= 3 {
+                        return (*frame).clone();
+                    }
+                }
+            } else if let Ok(Err(_)) = wait {
+                panic!("capture session closed unexpectedly while waiting for color ({r},{g},{b})");
+            }
+        }
+        panic!("timed out waiting for color ({r},{g},{b}); last={last_sample:?}");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live interactive Windows desktop session (Windows.Graphics.Capture)"]
+    async fn windows_wgc_live_verification() {
+        let pid = std::process::id() as i32;
+        let started = process_launch_secs(pid).expect("process_launch_secs");
+        let cls = format!("FleetWgcTest_{}", std::process::id());
+        let (hwnd_id, wnd_thread) = spawn_test_window(
+            &cls,
+            "Fleet WGC Target",
+            Default::default(),
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            100,
+            100,
+            400,
+            300,
+            target_wnd_proc,
+        );
+        let hwnd = hwnd_of(hwnd_id);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let target = WindowTarget {
+            window_id: hwnd_id,
+            pid,
+            process_start: Some(started.round() as u64),
+        };
+        let opts = CaptureOptions {
+            max_width: 1920,
+            max_height: 1080,
+            fps: 30,
+        };
+
+        let mut session = open(target, opts).expect("WGC open failed");
+
+        // 1. Color accuracy: Red, Green, Blue, Gray (tolerance <= 3 per channel)
+        let colors = [
+            ("red", 230u8, 40u8, 40u8),
+            ("green", 40, 220, 60),
+            ("blue", 40, 80, 240),
+            ("gray", 128, 128, 128),
+        ];
+        for (name, r, g, b) in colors {
+            let f = wait_for_color(&mut session, hwnd, r, g, b, Duration::from_secs(5)).await;
+            let (mr, mg, mb, ma, delta) = sample_center_color(&f, r, g, b);
+            println!(
+                "[WGC color] {name}: expected=({r},{g},{b},255) got=({mr},{mg},{mb},{ma}) max_delta={delta} size={}x{}",
+                f.width, f.height
+            );
+            assert!(delta <= 3, "color {name} delta {delta} > 3");
+        }
+
+        // 2. FPS measurement over 1.5s while continuously invalidating target window
+        let repainter_stop = Arc::new(AtomicBool::new(false));
+        let stop_clone = Arc::clone(&repainter_stop);
+        let repainter = std::thread::spawn(move || {
+            let mut tick = 0u32;
+            let rep_hwnd = hwnd_of(hwnd_id);
+            while !stop_clone.load(Ordering::Relaxed) {
+                // Alternate slightly in channel 0 so DWM actually composes new frames every tick.
+                let r = 120 + (tick % 16);
+                PAINT_COLOR.store(r | (128 << 8) | (128 << 16), Ordering::Relaxed);
+                unsafe {
+                    let _ = InvalidateRect(Some(rep_hwnd), None, false);
+                }
+                tick = tick.wrapping_add(1);
+                std::thread::sleep(Duration::from_millis(12));
+            }
+        });
+        let measure_start = Instant::now();
+        let mut frame_count = 0u32;
+        while measure_start.elapsed() < Duration::from_millis(1500) {
+            if let Ok(Ok(())) =
+                tokio::time::timeout(Duration::from_millis(200), session.frames.changed()).await
+            {
+                let _ = session.frames.borrow_and_update();
+                frame_count += 1;
+            }
+        }
+        repainter_stop.store(true, Ordering::Relaxed);
+        let _ = repainter.join();
+        let elapsed_s = measure_start.elapsed().as_secs_f64();
+        let measured_fps = frame_count as f64 / elapsed_s;
+        println!("[WGC fps] frames={frame_count} elapsed={elapsed_s:.2}s fps={measured_fps:.1}");
+        assert!(measured_fps >= 10.0 && measured_fps <= 36.0, "unexpected fps={measured_fps:.1}");
+
+        // 3. Occlusion test: place a TOPMOST Magenta window completely covering target window
+        let occ_cls = format!("FleetWgcOcclude_{}", std::process::id());
+        let (occ_id, occ_thread) = spawn_test_window(
+            &occ_cls,
+            "Fleet WGC Occluder",
+            WS_EX_TOPMOST,
+            WS_POPUP | WS_VISIBLE,
+            60,
+            60,
+            520,
+            420,
+            occlude_wnd_proc,
+        );
+        let occ_hwnd = hwnd_of(occ_id);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Switch target to Green while covered by Magenta TOPMOST window.
+        let occ_frame = wait_for_color(&mut session, hwnd, 40, 220, 60, Duration::from_secs(5)).await;
+        let (mr, mg, mb, ma, delta) = sample_center_color(&occ_frame, 40, 220, 60);
+        // Verify ZERO magenta pixels across the entire frame!
+        let mut magenta_pixels = 0usize;
+        for y in 0..occ_frame.height {
+            for x in 0..occ_frame.width {
+                let off = (y * occ_frame.stride + x * 4) as usize;
+                let b = occ_frame.bgra[off];
+                let g = occ_frame.bgra[off + 1];
+                let r = occ_frame.bgra[off + 2];
+                if r > 230 && g < 30 && b > 230 {
+                    magenta_pixels += 1;
+                }
+            }
+        }
+        println!(
+            "[WGC occlude] center=({mr},{mg},{mb},{ma}) delta={delta} magenta_pixels={magenta_pixels}"
+        );
+        assert!(delta <= 3 && magenta_pixels == 0, "occluding window bled into capture!");
+        unsafe {
+            let _ = PostMessageW(Some(occ_hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        let _ = occ_thread.join();
+
+        // 4. Resize test: grow to 600x420, then shrink to 280x200
+        let initial_w = occ_frame.width;
+        let initial_h = occ_frame.height;
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, 0, 0, 600, 420, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        let mut grown = None;
+        let grow_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < grow_deadline {
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            if let Ok(Ok(())) =
+                tokio::time::timeout(Duration::from_millis(250), session.frames.changed()).await
+            {
+                if let Some(f) = session.frames.borrow_and_update().clone() {
+                    if f.width > initial_w + 100 && f.height > initial_h + 60 {
+                        grown = Some((f.width, f.height));
+                        break;
+                    }
+                }
+            }
+        }
+        let grown = grown.expect("did not observe resized larger frame");
+        println!("[WGC resize grow] {initial_w}x{initial_h} -> {}x{}", grown.0, grown.1);
+
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, 0, 0, 280, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        let mut shrunk = None;
+        let shrink_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < shrink_deadline {
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            if let Ok(Ok(())) =
+                tokio::time::timeout(Duration::from_millis(250), session.frames.changed()).await
+            {
+                if let Some(f) = session.frames.borrow_and_update().clone() {
+                    if f.width < initial_w - 50 && f.height < initial_h - 40 {
+                        let s = sample_center_color(&f, 40, 220, 60);
+                        if s.4 <= 3 {
+                            shrunk = Some((f.width, f.height, s.4));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let shrunk = shrunk.expect("did not observe resized smaller frame with valid color");
+        println!("[WGC resize shrink] {}x{} -> {}x{} (delta={})", grown.0, grown.1, shrunk.0, shrunk.1, shrunk.2);
+
+        // 5. Minimize test: live session ends promptly AND open() rejects minimized window
+        let min_start = Instant::now();
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+        }
+        let mut ended_on_minimize = false;
+        while min_start.elapsed() < Duration::from_secs(3) {
+            match tokio::time::timeout(Duration::from_millis(400), session.frames.changed()).await {
+                Ok(Err(_)) => {
+                    ended_on_minimize = true;
+                    break;
+                }
+                Ok(Ok(())) => {
+                    let _ = session.frames.borrow_and_update();
+                }
+                Err(_) => {}
+            }
+        }
+        println!(
+            "[WGC minimize] ended={} elapsed_ms={}",
+            ended_on_minimize,
+            min_start.elapsed().as_millis()
+        );
+        assert!(ended_on_minimize, "capture session did not end on minimize");
+        let open_min = open(target, opts);
+        assert!(open_min.is_err(), "open() must reject minimized window");
+        println!("[WGC open-while-minimized] rejected ok");
+
+        // 6. Restore -> reopen -> Close test: live session ends promptly AND open() rejects closed window
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let mut session2 = open(target, opts).expect("reopen after restore failed");
+        let _ = wait_for_color(&mut session2, hwnd, 40, 80, 240, Duration::from_secs(5)).await;
+        println!("[WGC reopen-after-restore] ok");
+
+        let close_start = Instant::now();
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_APP_STOP, WPARAM(0), LPARAM(0));
+        }
+        let mut ended_on_close = false;
+        while close_start.elapsed() < Duration::from_secs(3) {
+            match tokio::time::timeout(Duration::from_millis(400), session2.frames.changed()).await {
+                Ok(Err(_)) => {
+                    ended_on_close = true;
+                    break;
+                }
+                Ok(Ok(())) => {
+                    let _ = session2.frames.borrow_and_update();
+                }
+                Err(_) => {}
+            }
+        }
+        println!(
+            "[WGC close] ended={} elapsed_ms={}",
+            ended_on_close,
+            close_start.elapsed().as_millis()
+        );
+        assert!(ended_on_close, "capture session did not end on close");
+        let _ = wnd_thread.join();
+        assert!(open(target, opts).is_err(), "open() must reject closed window");
+        println!("[WGC open-after-close] rejected ok");
+    }
+}
