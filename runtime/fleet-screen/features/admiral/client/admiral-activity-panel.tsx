@@ -54,6 +54,7 @@ import {
   ObjectivePanelShell,
   SearchGlyph,
 } from "../../commodore/client/commodore-objective-panel.js";
+import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../../../core/client/src/runtime/screen-storage.js";
 import { useAdmiralDrawerMode } from "./admiral-panel-layout.js";
 import { ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
 import { admiralAccent } from "./admiral-accent.js";
@@ -1578,6 +1579,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
         tabsAriaLabel: t("admiral.rail.tabsAria"),
       }}
       returnFocusSelector='[data-edge-chip="activity"]'
+      widthKey={ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY}
       testId="admiral-activity-panel"
       renderBody={() => (
         <div ref={embeddedSurfaceRef} className="commodore-objective-panel-stage admiral-activity-stage">

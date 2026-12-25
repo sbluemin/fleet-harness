@@ -18,6 +18,7 @@ import { openAdmiralPlanningInConsole } from "../integration/admiral-planning.js
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import { useOptionalSlotValue, useScreenSlots, useScreenStorage } from "../runtime/screen-context.js";
+import { CONSOLE_ADMIRAL_KEY } from "../runtime/screen-storage.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import type { CompanionChatSelection, CompanionChatTarget, CompanionChatTargetStore } from "./companion-chat-target.js";
 import { canDrawAdmiral3d, StillAdmiral } from "./console-admiral-still.js";
@@ -95,9 +96,13 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
   const scaleFactor = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
   const workArea = useMemo<CompanionWorkArea>(() => ({ x: 0, y: 0, width, height, scaleFactor }), [height, scaleFactor, width]);
 
-  const [memory] = useState(() => readConsoleAdmiralMemory(storage));
-  const [local, setLocal] = useState(memory.preferences);
-  const preferences = shared?.preferences ?? local;
+  // 대화창과 제독은 이 층이 떠 있는 동안에도 다시 세워진다. 처음 읽은 값을 붙들지 않고 저장소를 따라간다.
+  const saved = useSyncExternalStore(
+    useCallback((listener: () => void) => storage.device.subscribe(CONSOLE_ADMIRAL_KEY, listener), [storage]),
+    () => storage.device.get(CONSOLE_ADMIRAL_KEY),
+  );
+  const memory = useMemo(() => readConsoleAdmiralMemory(saved), [saved]);
+  const preferences = shared?.preferences ?? memory.preferences;
 
   const layerRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
@@ -158,7 +163,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
     },
     onPositionChange: (position) => rememberConsoleAdmiral(storage, { position }),
     onResetPosition() {
-      rememberConsoleAdmiral(storage, { position: undefined });
+      rememberConsoleAdmiral(storage, { position: undefined, chatPosition: undefined });
       runtimeRef.current?.resetPosition();
     },
     onPreferencesChange(patch) {
@@ -166,11 +171,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
         companion.setPreferences(patch);
         return;
       }
-      setLocal((current) => {
-        const next = { ...current, ...patch };
-        rememberConsoleAdmiral(storage, { preferences: next });
-        return next;
-      });
+      const current = readConsoleAdmiralMemory(storage.device.get(CONSOLE_ADMIRAL_KEY)).preferences;
+      rememberConsoleAdmiral(storage, { preferences: { ...current, ...patch } });
     },
     onSnooze() {
       close();
@@ -253,8 +255,9 @@ export default function ConsoleAdmiralLayer({ server, store, ui, open }: {
           area={workArea}
           anchor={anchor}
           initialSize={memory.chatSize}
+          initialPosition={memory.chatPosition}
           onPlanning={setPlanning}
-          onResized={(chatSize) => rememberConsoleAdmiral(storage, { chatSize })}
+          onPlaced={(placed) => rememberConsoleAdmiral(storage, placed)}
           onClose={close}
         />
       ) : null}

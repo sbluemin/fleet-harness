@@ -674,7 +674,9 @@ export function BrowserColumn({
         //(예: 408px ↔ 348px) 같은 스프링 p로 부드럽게 보간해 정착 시 한 번에 튀는 현상을 막는다.
         setConsoleAreaMotionTargetWidth(null);
         rt.expectObjectivePanelReveal = false;
-        if (!rt.objectivePanelSync || rt.objectivePanelSync.fade) {
+        // 대화창 안의 제독 패널은 폭을 따로 기억하고 가운데 화면의 폭도 따르지 않으므로 사령관 패널의 폭으로 끌고 가지 않는다.
+        const isAdmiralPanel = existingObjSplit.closest(".console-admiral-layer") !== null;
+        if (!isAdmiralPanel && (!rt.objectivePanelSync || rt.objectivePanelSync.fade)) {
           if (rt.objectivePanelSync?.fade) releaseObjectivePanelSync(rt, false);
           const trackEl = existingObjSplit.querySelector<HTMLElement>(".commodore-objective-panel-split-track");
           const columnEl = existingObjSplit.querySelector<HTMLElement>(".commodore-objective-panel-column");

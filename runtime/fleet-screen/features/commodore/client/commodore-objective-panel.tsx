@@ -191,6 +191,7 @@ export function ObjectivePanelShell({
   renderBody,
   tab,
   returnFocusSelector = '[data-edge-chip="goals"]',
+  widthKey = OBJECTIVE_PANEL_WIDTH_SPEC.storageKey,
   testId,
 }: {
   readonly contextKey: string;
@@ -207,6 +208,8 @@ export function ObjectivePanelShell({
   readonly renderBody: () => ReactNode;
   readonly tab?: ObjectivePanelShellTab;
   readonly returnFocusSelector?: string;
+  /** 사람이 조절한 폭을 기억할 기기 키. 생략하면 사령관 목표 패널과 같은 폭을 쓴다. */
+  readonly widthKey?: string;
   readonly testId?: string;
 }) {
   const t = getT(language);
@@ -224,10 +227,8 @@ export function ObjectivePanelShell({
 
   const responsiveDefaultWidth = responsiveObjectivePanelDefaultWidth(dockStageWidth);
   const widthSpec = useMemo(
-    () => (responsiveDefaultWidth === OBJECTIVE_PANEL_WIDTH_SPEC.defaultWidthPx
-      ? OBJECTIVE_PANEL_WIDTH_SPEC
-      : { ...OBJECTIVE_PANEL_WIDTH_SPEC, defaultWidthPx: responsiveDefaultWidth }),
-    [responsiveDefaultWidth],
+    () => ({ ...OBJECTIVE_PANEL_WIDTH_SPEC, storageKey: widthKey, defaultWidthPx: responsiveDefaultWidth }),
+    [responsiveDefaultWidth, widthKey],
   );
   const widthSplit = useColumnSplitWidth({
     spec: widthSpec,
