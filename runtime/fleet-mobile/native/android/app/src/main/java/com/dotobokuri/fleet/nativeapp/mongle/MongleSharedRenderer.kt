@@ -256,7 +256,7 @@ class MongleSharedRenderer private constructor(
       texture.setDefaultBufferSize(res, res)
       slot.surfaceWidth = res
       slot.surfaceHeight = res
-      slot.frames.resetSurface()
+      slot.frames.surfaceResized()
       slot.needsRedraw = true
       if (foreground) {
         if (slot.group?.covered == true) scheduleChoreographerOnMain() else queueRenderPass()
@@ -351,6 +351,8 @@ class MongleSharedRenderer private constructor(
           val compileFailed = if (preset.isQuaker) quakerCompileFailed else mongleCompileFailed
           if (compileFailed) return@drawMongleFrames
           if (!covered && slot.frames.canPrewarm(slot.input)) needsNextFrame = true
+        } else if (!covered && slot.frames.needsLook(slot.input)) {
+          needsNextFrame = true
         }
       }
       if (!covered && !frozen) needsNextFrame = true

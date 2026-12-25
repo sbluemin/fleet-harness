@@ -245,6 +245,7 @@ internal class AdmiralSharedRenderer private constructor(
       slot.surfaceWidth = res
       slot.surfaceHeight = res
       slot.needsRedraw = true
+      slot.resized = true
       if (foreground && slot.group?.covered != true) {
         queueRenderPass()
       }
@@ -315,7 +316,10 @@ internal class AdmiralSharedRenderer private constructor(
         val ok = drawSlotOnGlThread(slot, prog, elapsedSec, frozen)
         if (ok) {
           slot.lastSwapMs = nowMs
-          slot.needsRedraw = false
+          // The first swap after a resize still fills a buffer of the old size.
+          slot.needsRedraw = slot.resized
+          slot.resized = false
+          if (slot.needsRedraw) needsNextFrame = true
         } else {
           slot.needsRedraw = true
           needsNextFrame = true
@@ -666,6 +670,7 @@ internal class AdmiralSharedRenderer private constructor(
     var surfaceHeight: Int = 0,
     var lastSwapMs: Long = 0L,
     var needsRedraw: Boolean = true,
+    var resized: Boolean = false,
   )
 
   private class ProgramHandle(val programId: Int) {
