@@ -94,6 +94,22 @@ struct SettingsRowLine: View {
   }
 }
 
+extension View {
+  /// Behind a field docked at the bottom: rows end above it, and only a short fade shows that the list goes on.
+  func fleetDockBackdrop() -> some View {
+    background {
+      FleetPalette.canvas
+        .overlay(alignment: .top) {
+          LinearGradient(colors: [FleetPalette.canvas.opacity(0), FleetPalette.canvas], startPoint: .top, endPoint: .bottom)
+            .frame(height: FleetSpace.l)
+            .offset(y: -FleetSpace.l)
+        }
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
+    }
+  }
+}
+
 struct SettingsNote: View {
   let text: String
 
@@ -722,6 +738,7 @@ struct SettingsRootView: View {
     .overlay(Capsule().strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
     .padding(.horizontal, FleetSpace.screen)
     .padding(.vertical, FleetSpace.s)
+    .fleetDockBackdrop()
   }
 
   // MARK: - Search matching

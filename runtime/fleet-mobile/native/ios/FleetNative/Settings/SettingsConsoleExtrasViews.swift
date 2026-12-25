@@ -1187,6 +1187,7 @@ struct SettingsModelsDetailView: View {
       }
       .disabled(isBusy || !extrasStore.canWrite)
     }
+    .padding(.leading, FleetSpace.xs)
   }
 
   private var readOnlyBanner: some View {

@@ -262,7 +262,7 @@ struct ConnectView: View {
             isRepairMode = false
             showAddSheet = true
           } label: {
-            Label { Text(strings.addConsole).fleetText(.body) } icon: { Image(systemName: "plus").font(.system(size: 18)) }
+            Label { Text(strings.addConsole).fleetText(.body) } icon: { ConsoleSheetIcon(symbol: "plus") }
               .foregroundStyle(FleetPalette.text)
               .frame(minHeight: 40)
           }

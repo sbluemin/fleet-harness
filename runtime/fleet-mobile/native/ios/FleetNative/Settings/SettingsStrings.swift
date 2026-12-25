@@ -555,7 +555,7 @@ struct SettingsStrings: Equatable, Sendable {
     case "missing":
       return isKorean ? "설치 안 됨" : "Not installed"
     default:
-      return isKorean ? "확인 필요" : "Needs attention"
+      return isKorean ? "상태 알 수 없음" : "Unknown status"
     }
   }
 

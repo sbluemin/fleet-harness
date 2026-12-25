@@ -384,6 +384,19 @@ struct AddConsoleSheet: View {
   }
 }
 
+/// Symbols differ in width, so the rows of the console sheet share one box.
+struct ConsoleSheetIcon: View {
+  let symbol: String
+
+  var body: some View {
+    Image(systemName: symbol)
+      .resizable()
+      .scaledToFit()
+      .fontWeight(.medium)
+      .frame(width: 20, height: 16)
+  }
+}
+
 /// Devices signed in to the current console. The row appears only when the console reports them.
 struct ConsoleDevicesRow: View {
   @ObservedObject var tracker: PresenceDeviceListTracker
@@ -395,7 +408,7 @@ struct ConsoleDevicesRow: View {
         ConsoleDevicesView(tracker: tracker, strings: strings)
       } label: {
         Label { Text(strings.devicesCount(list.devices.count)).fleetText(.body) } icon: {
-          Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 18))
+          ConsoleSheetIcon(symbol: "laptopcomputer.and.iphone")
         }
         .foregroundStyle(FleetPalette.text)
         .frame(minHeight: 40)
