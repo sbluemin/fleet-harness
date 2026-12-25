@@ -96,9 +96,17 @@ html[data-fleet-webview="webkit"][data-fleet-document-hidden] *::after {
   transition-duration: 0s !important;
 }
 
-html[data-fleet-webview="webkit"][data-fleet-document-hidden] #app,
-html[data-fleet-webview="webkit"][data-fleet-document-hidden] #app * {
+html[data-fleet-webview="webkit"][data-fleet-document-hidden] :is(#app, #fleet-desktop-popup-layer),
+html[data-fleet-webview="webkit"][data-fleet-document-hidden] :is(#app, #fleet-desktop-popup-layer) * {
   visibility: hidden !important;
+}
+
+/* Keep the active focused element (and inner text nodes of a focused contenteditable) visible
+   while the window is hidden so WebKit preserves `document.activeElement` and caret selection
+   across close/reopen and minimize/restore. */
+html[data-fleet-webview="webkit"][data-fleet-document-hidden] :is(#app, #fleet-desktop-popup-layer) [data-fleet-hidden-focus],
+html[data-fleet-webview="webkit"][data-fleet-document-hidden] :is(#app, #fleet-desktop-popup-layer) [contenteditable][data-fleet-hidden-focus] * {
+  visibility: visible !important;
 }
 
 /* Hidden offscreen probe used by `installWkDocumentHelpers` to detect macOS classic ("Always")
@@ -137,4 +145,23 @@ html[data-fleet-webview="webkit"][data-fleet-classic-scrollbars] :is(
 )::-webkit-scrollbar {
   width: 11px;
   height: 11px;
+}
+
+html[data-fleet-webview="webkit"][data-fleet-classic-scrollbars] :is(
+  .settings-modal-scroll,
+  .settings-modal-results
+)::-webkit-scrollbar-thumb {
+  background: color-mix(in oklch, var(--text-primary) 18%, transparent);
+  border: 2px solid transparent;
+  border-left-width: 3px;
+  border-radius: var(--radius-pill);
+  background-clip: padding-box;
+}
+
+html[data-fleet-webview="webkit"][data-fleet-classic-scrollbars] :is(
+  .settings-modal-scroll,
+  .settings-modal-results
+)::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklch, var(--text-primary) 34%, transparent);
+  background-clip: padding-box;
 }
