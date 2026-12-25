@@ -188,14 +188,24 @@ export function ConsoleAdmiralPopover({ server, store, ui, language, theWorld, a
     if (onHandle) startGesture("move", event);
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
-    // 월드는 창 전체의 키를 듣고, 월드 밖 입력창의 초점을 거둔다. 대화창에서 친 키는 월드로 보내지 않는다.
-    if (theWorld) event.stopPropagation();
-    if (!admiralChatShouldClose(event.nativeEvent, shellRef.current, getConsoleAreaPopupRoot(), store.planning())) return;
-    event.preventDefault();
-    event.stopPropagation();
-    onClose();
-  };
+  // 뒤에 열린 월드 지휘실이나 콘솔 패널도 문서에서 Esc를 듣는다. 대화창에서 누른 Esc는 그보다 먼저 받아 대화창만 닫는다.
+  useEffect(() => {
+    const onEscape = (event: globalThis.KeyboardEvent): void => {
+      const shell = shellRef.current;
+      if (!(event.target instanceof Element) || !shell?.contains(event.target)) return;
+      // 대화 안에서 펼친 창은 스스로 닫는다.
+      if (shell.contains(event.target.closest("[role='dialog']"))) return;
+      if (!admiralChatShouldClose(event, shell, getConsoleAreaPopupRoot(), store.planning())) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  }, [onClose, store]);
+
+  // 월드는 창 전체의 키를 듣고, 월드 밖 입력창의 초점을 거둔다. 대화창에서 친 키는 월드로 보내지 않는다.
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => { if (theWorld) event.stopPropagation(); };
 
   const t = getAdmiralT(language);
   return (

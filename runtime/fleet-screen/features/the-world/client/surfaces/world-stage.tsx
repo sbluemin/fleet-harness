@@ -3849,14 +3849,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (getWorldStoreSnapshot().cinemaMode) setCinemaMode(false);
     if (getWorldStoreSnapshot().sittingAtCampfire) setSittingAtCampfire(false);
 
-    if (req.kind === "admiral") {
-      if (admiralLive.enabled) {
-        playDistrictSelect();
-        openAdmiralCommandRoom();
-      }
-      return;
-    }
-
     if (req.kind === "taskforce" && req.taskforceId) {
       approachRoundtableAndArrive(req.taskforceId);
       return;
@@ -3970,7 +3962,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       triggerArrivalReaction();
       openArrivalDrawer();
     }
-  }, [admiralLive.enabled, approachRoundtableAndArrive, clearPendingDiveArrival, deps, pushToast, showLandedFlightNav, showTravelingFlightNav, snapshot.actors.length, store.lifecycle, store.sidebarFocusRequest, syncStandupCommodoreTarget]);
+  }, [approachRoundtableAndArrive, clearPendingDiveArrival, deps, pushToast, showLandedFlightNav, showTravelingFlightNav, snapshot.actors.length, store.lifecycle, store.sidebarFocusRequest, syncStandupCommodoreTarget]);
 
   // 캔버스 클릭 & 구역/제독 호버 피킹 (드래그 회전과 구분)
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
@@ -5946,11 +5938,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   useEffect(() => {
     if (store.lifecycle !== "open" || panelMode === null) return;
     if (store.sidebarFocusRequest !== null) return;
-    if (isAdmiralSelected) {
-      if (deps.isAdmiralSelectedInConsole?.()) return;
-      deps.syncSelectedAdmiralInConsole?.();
-      return;
-    }
+    // 제독은 콘솔 가운데 화면이 없어 맞출 대화가 없다.
+    if (isAdmiralSelected) return;
     if (store.inspectedObjectiveId !== null) {
       const objectiveCommodoreId = selectedActor?.commodoreId
         ?? deps.resolveObjectiveCommodoreId?.(store.inspectedObjectiveId)
