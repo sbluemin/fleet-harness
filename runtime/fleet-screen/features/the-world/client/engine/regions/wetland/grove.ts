@@ -1,0 +1,207 @@
+import {
+  BufferAttribute, CircleGeometry, Color, DodecahedronGeometry, InstancedMesh, Object3D, OctahedronGeometry,
+  type Group,
+} from "three";
+import type { RegionStageContext } from "../region-contract.js";
+import { createPaintKit, type PaintKit } from "../harbor/harbor-paint.js";
+import { PIER, WATER, centerV, local, noise, onDeck, shoreDistance, shoreRadius, waterWillows, willows } from "./marsh-layout.js";
+
+const TAU = Math.PI * 2;
+
+interface Plant {
+  u: number;
+  v: number;
+  y: number;
+  yaw: number;
+  scale: number;
+  color: number;
+}
+
+// The harbor kit bakes the palette into vertex colors. Restore a continuous
+// texture coordinate for the shared crown's brushwork, frost and wind.
+function plants(ctx: RegionStageContext, kit: PaintKit, locations: Plant[], shadow = false): InstancedMesh {
+  const geometry = kit.build();
+  geometry.deleteAttribute("aFx");
+  const p = geometry.getAttribute("position");
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    uv[i * 2] = p.getX(i) * 0.24 + p.getZ(i) * 0.16;
+    uv[i * 2 + 1] = p.getY(i) * 0.25 - p.getZ(i) * 0.2;
+  }
+  geometry.setAttribute("uv", new BufferAttribute(uv, 2));
+  const mesh = new InstancedMesh(geometry, ctx.materials.crown, locations.length);
+  const transform = new Object3D();
+  const tint = new Color();
+  locations.forEach(({ u, v, y, scale, yaw, color }, i) => {
+    transform.position.set(u, y, v);
+    transform.scale.setScalar(scale);
+    transform.rotation.y = yaw;
+    transform.updateMatrix();
+    mesh.setMatrixAt(i, transform.matrix);
+    mesh.setColorAt(i, tint.setHex(color));
+  });
+  mesh.receiveShadow = true;
+  mesh.castShadow = shadow;
+  return mesh;
+}
+
+function willowCrown(): PaintKit {
+  const kit = createPaintKit();
+  kit.ball(0x81cc50, [0, 10.25, 0], [10.4, 5.2, 9.9], 10);
+  for (let i = 0; i < 10; i++) {
+    const angle = TAU * i / 10;
+    const y = 8 + noise(i, 7) * 1.8;
+    kit.frame(0, y, 0, angle, () => {
+      const r = 3.8 + noise(i, 9);
+      kit.ball(i % 3 === 0 ? 0x81c74b : 0x59b957, [r, 0, 0], [4.6, 4.9, 5.3], 8, [0, 0, -0.48]);
+      // Uneven cascades of slender sprays, brightest at the leaf tips.
+      for (let j = 0; j < 4; j++) {
+        const length = 2.7 + noise(4 * i + j, 11) * 4.15;
+        const z = (j - 1.5) * 0.93;
+        const x = r + 1.4 + noise(i, j) * 0.6;
+        kit.cylinder(j % 2 ? 0x60b942 : 0x43a456, [x, -length / 2, z], 0.62, 0.075, length, 5, [0, 0, 0.05]);
+        for (let k = 0; k < 6; k++) {
+          const t = (k + 0.75) / 6;
+          kit.geometry(new OctahedronGeometry(1), k > 4 ? 0xadcf48 : 0x8ad042,
+            [x + 0.42, -t * length, z + (k % 2 ? 0.16 : -0.16)],
+            [k % 2 ? 0.52 : -0.52, 0, 0.22], [0.17, 0.68, 0.27]);
+        }
+      }
+    });
+  }
+  return kit;
+}
+
+function reeds(): PaintKit {
+  const kit = createPaintKit();
+  for (let i = 0; i < 10; i++) {
+    kit.frame(0, 0, 0, i * 2.4, () => {
+      const h = 0.75 + 1.24 * noise(i, 12);
+      kit.geometry(new OctahedronGeometry(1), i % 2 ? 0xabcb3f : 0x5faa3a,
+        [0.35, h / 2 - 0.12, 0], [0, 0, 0.26 + 0.4 * noise(i, 13)], [0.065, h * 0.66, 0.13]);
+    });
+  }
+  for (const x of [-0.18, 0.22]) {
+    const h = 2 + x;
+    kit.cylinder(0xbcc03d, [x, h / 2, x], 0.036, 0.046, h + 0.65, 4);
+    kit.ball(0x983d19, [x, h, x], [0.22, 0.76, 0.22], 6);
+    kit.cylinder(0xffda83, [x, h + 0.42, x], 0.012, 0.032, 0.23, 4);
+  }
+  return kit;
+}
+
+function pad(): PaintKit {
+  const kit = createPaintKit();
+  kit.geometry(new CircleGeometry(0.85, 14, 0.18, TAU - 0.36), 0x64bb40, [0, 0, 0], [-Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 6; i++) {
+    const a = (i + 0.5) * TAU / 6;
+    kit.geometry(new OctahedronGeometry(1), 0xa8d844,
+      [0.32 * Math.cos(a), 0.008, -0.32 * Math.sin(a)], [0, a, 0], [0.36, 0.014, 0.025]);
+  }
+  return kit;
+}
+
+function lily(): PaintKit {
+  const kit = createPaintKit();
+  for (let i = 0; i < 16; i++) {
+    const outer = i < 8;
+    kit.frame(0, 0, 0, i * Math.PI / 4 + (outer ? 0 : 0.39), () => {
+      kit.geometry(new OctahedronGeometry(1), outer ? 0xff5595 : 0xffd4dd,
+        [outer ? 0.3 : 0.18, outer ? 0.14 : 0.23, 0], [0, 0, outer ? 0.35 : 0.98], [0.34, 0.09, 0.18]);
+    });
+  }
+  kit.ball(0xffbe15, [0, 0.3, 0], [0.39, 0.4, 0.39], 7);
+  return kit;
+}
+
+function rock(kit: PaintKit, u: number, y: number, v: number, size: number): void {
+  kit.geometry(new DodecahedronGeometry(1), 0x687487, [u, y, v], [0.11, u, -0.13], [size, size * 0.76, size * 0.8]);
+  kit.geometry(new DodecahedronGeometry(1), 0x88b844, [u, y + size * 0.48, v], [0, u, -0.13], [size * 0.85, size * 0.42, size * 0.71]);
+}
+
+export function distantWillows(ctx: RegionStageContext, kit: PaintKit): void {
+  for (const tree of willows) {
+    const y = Math.max(WATER, ctx.groundHeight(tree.x, tree.z));
+    kit.frame(tree.u, y, tree.v, tree.yaw, () => {
+      kit.cylinder(0x72452a, [0, 4, 0], 0.57, 0.98, 9, 5);
+      kit.ball(0x6bbc44, [0, 9.3, 0], [12, 6.4, 12], 6);
+      for (let j = 0; j < 7; j++) {
+        const a = j * TAU / 7;
+        kit.cylinder(j % 2 ? 0x5eae39 : 0x3f9949, [4.9 * Math.cos(a), 6.1, 4.9 * Math.sin(a)], 1.85, 0.53, 6.5, 4);
+      }
+    }, tree.scale);
+  }
+}
+
+export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): InstancedMesh[] {
+  const trees = willows.map((tree, i) => {
+    const y = Math.max(WATER, ctx.groundHeight(tree.x, tree.z));
+    kit.frame(tree.u, y, tree.v, tree.yaw, () => {
+      kit.cylinder(0x774229, [0, 2, 0], 0.79, 1.03, 5.8, 9);
+      for (let j = 0; j < 6; j++) {
+        kit.frame(0, 0, 0, j * TAU / 6, () => {
+          kit.rod(0x794631, [0, 3.5, 0], [1.85, 7, 0], 0.42, 7);
+          kit.rod(0x8b5232, [1.85, 7, 0], [4.8, 8.58, 0], 0.26, 6);
+          kit.rod(0x693920, [0.44, 1.55, 0], [2.12, -0.26, 0], 0.36, 6);
+        });
+      }
+      rock(kit, 1.54, 0, 0.24, 1.12);
+      rock(kit, 1.32, 0, 1.2, 0.68);
+    }, tree.scale);
+    return { ...tree, y, color: [0xe9ffcf, 0xbbfffe, 0xffef98][i % 3]! };
+  });
+  root.add(plants(ctx, willowCrown(), trees, true));
+
+  const rushes: Plant[] = [];
+  const pads: Plant[] = [];
+  const flowers: Plant[] = [];
+  for (let i = 0; i < 114; i++) {
+    const angle = TAU * i / 114;
+    const radius = shoreRadius(angle);
+    for (let j = 0; j < 6; j++) {
+      const k = i * 6 + j;
+      const a = angle + noise(k, 20) * 0.08;
+      const r = radius + (noise(k, 21) - 0.5) * 5;
+      const u = Math.cos(a) * r;
+      const v = Math.sin(a) * r;
+      if (Math.abs(v) < 5 || onDeck(u, v, 2)) continue;
+      const p = local(u, v);
+      const y = ctx.groundHeight(p.x, p.z);
+      if (j === 0 && y < WATER) rock(kit, u, y, v, 0.55 + noise(i, 4) * 1.45);
+      if (j > 1 && noise(i, 33) < 0.36) continue;
+      rushes.push({ u, v, y: Math.max(WATER - 0.22, y), yaw: k, scale: 0.5 + noise(k, 23) * 0.92,
+        color: j % 2 ? 0xffe488 : 0xcaffee });
+    }
+  }
+  for (const [x, z, size] of waterWillows) {
+    for (let j = 0; j < 13; j++) {
+      const a = j * 2.4;
+      const r = size * (1.4 + 2.4 * noise(j, 32));
+      const u = x + Math.cos(a) * r;
+      const v = z + Math.sin(a) * r;
+      if (j % 3 === 0) rock(kit, u, WATER - 0.25, v, 0.96);
+      rushes.push({ u, v, y: WATER - 0.18, yaw: a, scale: 0.72 + noise(j, 31) * 0.52, color: 0xfff69d });
+    }
+  }
+  for (let i = 0; i < 76; i++) {
+    // Some rafts hug the banks and others are close enough to see from the deck.
+    const a = TAU * noise(i, 24);
+    const r = shoreRadius(a) - 5 - noise(i, 25) * 7;
+    const along = noise(i, 26) * 88 - 44;
+    const u0 = i % 2 ? Math.cos(a) * r : along;
+    const v0 = i % 2 ? Math.sin(a) * r : centerV(along) + (i % 4 ? -8 : 8);
+    for (let j = 0; j < 6; j++) {
+      const k = i * 6 + j;
+      const u = u0 + Math.cos(j * 2.4) * Math.sqrt(j) * 1.42;
+      const v = v0 + Math.sin(j * 2.4) * Math.sqrt(j) * 1.42;
+      if (onDeck(u, v, 1.6) || shoreDistance(u, v) > -1 || (Math.abs(u - PIER.u) < 5 && Math.abs(v - 25) < 3)) continue;
+      const plant = { u, v, y: WATER + 0.045 + noise(k, 27) * 0.04, yaw: k, scale: 0.53 + noise(k, 28) * 0.73,
+        color: [0xafffcc, 0xfff690, 0x97fffa][j % 3]! };
+      pads.push(plant);
+      if (j % 3 === 0) flowers.push({ ...plant, color: 0xffffff });
+    }
+  }
+  const floating = [plants(ctx, pad(), pads), plants(ctx, lily(), flowers)];
+  root.add(plants(ctx, reeds(), rushes), ...floating);
+  return floating;
+}
