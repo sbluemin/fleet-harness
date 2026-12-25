@@ -236,7 +236,17 @@ export const harborGround: RegionGround = {
   height: groundHeight,
   deckHeight,
   waterLevel: () => WORLD_WATER_Y,
+  outer: {
+    height: harborSeaFloor,
+    waterLevel: (x) => (x < -90 ? null : WORLD_WATER_Y),
+  },
   blocked,
+  meadow(x, z) {
+    if (x < -90) return 1;
+    const inland = smooth(13, 24, -shoreDistance(x, z));
+    const cape = z < -56 ? smooth(9, 12, -headlandDistance(x, z)) : 0;
+    return Math.max(inland, cape) * smooth(2, 7, quayDistance(x, z));
+  },
   surface(x, z) {
     if (quayDistance(x, z) <= 0) return "stone";
     return deckHeight(x, z) !== null ? "wood" : "grass";
@@ -327,9 +337,46 @@ function buildRocks(): RockSpec[] {
   return rocks;
 }
 
+export interface TreeSpec extends RegionPoint {
+  readonly kind: "tree-pine" | "tree-oak" | "bush";
+}
+
+/** 바닷바람을 막는 소나무 숲과 길가 덤불. 바다가 보이는 길목은 비운다. */
+export const TREES: readonly TreeSpec[] = buildTrees();
+
+function distanceToPaths(x: number, z: number): number {
+  let best = 1e9;
+  for (const path of harborPaths) {
+    for (let i = 1; i < path.points.length; i += 1) {
+      const a = path.points[i - 1]!;
+      const b = path.points[i]!;
+      best = Math.min(best, capsule(x, z, a.x, a.z, b.x, b.z, path.width * 0.5));
+    }
+  }
+  return best;
+}
+
+function buildTrees(): TreeSpec[] {
+  const trees: TreeSpec[] = [];
+  for (let i = 0; trees.length < 74 && i < 900; i += 1) {
+    const x = -122 + hash(i, 81) * 150;
+    const z = -122 + hash(i, 83) * 244;
+    if (Math.hypot(x, z) > 122 || quayDistance(x, z) < 5 || distanceToPaths(x, z) < 3.2) continue;
+    if (-shoreDistance(x, z) < 17) continue;
+    if (Math.abs(z - brookProfile(PLACE.x + x).centerZ) < 5) continue;
+    // 무리를 짓게 하고, 입구에서 바다 쪽으로 트인 시야는 남긴다.
+    if (Math.sin(x * 0.075 + 1.3) + Math.sin(z * 0.062 + x * 0.02) < 0.15 || (Math.abs(z + 29) < 13 && x > -100)) continue;
+    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 3.4)) continue;
+    const pick = hash(i, 87);
+    trees.push({ x, z, kind: pick < 0.5 ? "tree-pine" : pick < 0.72 ? "tree-oak" : "bush" });
+  }
+  return trees;
+}
+
 export const harborColliders: readonly RegionCollider[] = [
   { x: LIGHTHOUSE.x, z: LIGHTHOUSE.z, r: 4.4 },
   ...LAMP_POSTS.map((p) => ({ x: p.x, z: p.z, r: 0.16 })),
+  ...TREES.map((t) => ({ x: t.x, z: t.z, r: t.kind === "bush" ? 0.55 : 0.5 })),
   ...ROCKS.filter((r) => shoreDistance(r.x, r.z) < 2).map((r) => ({ x: r.x, z: r.z, r: r.size * 0.55 })),
 ];
 
