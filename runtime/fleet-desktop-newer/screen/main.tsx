@@ -23,6 +23,7 @@ import type { ScreenHandle } from "./slots/contract.js";
 import { setDesktopExternalOpener } from "./slots/external-open.js";
 import { createDesktopScreenSlots } from "./slots/index.js";
 import { installWindowDragRegion } from "./slots/window-drag.js";
+import { installWkClipboardFallback } from "./slots/wk-clipboard.js";
 
 function bootDesktopScreen(): void {
   installAppOriginFetch();
@@ -32,6 +33,7 @@ function bootDesktopScreen(): void {
   }
 
   const resolved = resolveDesktopBridge();
+  installWkClipboardFallback((input) => resolved.bridge.shell.clipboardWrite(input));
   const slotsHandle = createDesktopScreenSlots(resolved.bridge);
   slotsHandle.retireLegacyStorageKeys();
   setDesktopExternalOpener((url) => slotsHandle.slots.shell.openExternal(url));

@@ -241,6 +241,14 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "windowStartDrag", args: {} });
           return { ok: true };
         },
+        async listDeviceFonts() {
+          realCalls.push({ method: "listDeviceFonts", args: {} });
+          return { families: [] };
+        },
+        async clipboardWrite(args) {
+          realCalls.push({ method: "clipboardWrite", args });
+          return { ok: true };
+        },
       },
       updates: {
         async check() {

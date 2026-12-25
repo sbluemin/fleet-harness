@@ -651,11 +651,12 @@ describe("PopupLayerSlot, FontSlot, and UpdateSlot", () => {
       delete (window as unknown as { queryLocalFonts?: unknown }).queryLocalFonts;
     }
 
-    // Without queryLocalFonts, reports unavailable and returns null (no fake bridge fallback).
+    // Without queryLocalFonts, falls back to native shell.listDeviceFonts bridge (CoreText).
     const fontSlot2 = createFontSlot(fake.bridge);
     try {
-      expect(fontSlot2.deviceFonts.get()).toBe("unavailable");
+      expect(fontSlot2.deviceFonts.get()).toBe("granted");
       expect(await fontSlot2.slot.listDeviceFonts()).toBeNull();
+      expect(fake.calls.some((c) => c.action === "shell.listDeviceFonts")).toBe(true);
     } finally {
       fontSlot2.dispose();
     }

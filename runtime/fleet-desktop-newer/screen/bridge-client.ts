@@ -29,6 +29,7 @@ import {
   type BridgeAppearanceSurfaces,
   type BridgeAppUpdateState,
   type BridgeBrowserOpenHandoffEvent,
+  type BridgeClipboardWriteInput,
   type BridgeComputerStreamTargetMeta,
   type BridgeConnectionRecord,
   type BridgeConnectionStatus,
@@ -100,6 +101,7 @@ export {
   type BridgeAppearanceSurfaces,
   type BridgeAppUpdateState,
   type BridgeBrowserOpenHandoffEvent,
+  type BridgeClipboardWriteInput,
   type BridgeConnectionRecord,
   type BridgeConnectionStatus,
   type BridgeConnectionsWakeEvent,
@@ -195,6 +197,8 @@ export interface DesktopBridgeClient {
     windowToggleMaximize(): Promise<{ readonly ok: true }>;
     windowClose(): Promise<{ readonly ok: true }>;
     windowStartDrag(): Promise<{ readonly ok: true }>;
+    listDeviceFonts(): Promise<{ readonly families: readonly string[] }>;
+    clipboardWrite(input: BridgeClipboardWriteInput): Promise<{ readonly ok: boolean }>;
     titleBarSetBand(input: { readonly height: number }): Promise<{ readonly ok: true }>;
     titleBarSetBackdropTransparent(input: { readonly transparent: boolean }): Promise<{ readonly ok: true }>;
     managedRun(input: { readonly target: string; readonly action: "start" | "restart" | "stop" }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
@@ -356,6 +360,8 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "windowToggleMaximize",
     "windowClose",
     "windowStartDrag",
+    "listDeviceFonts",
+    "clipboardWrite",
     "titleBarSetBand",
     "titleBarSetBackdropTransparent",
     "managedRun",
@@ -1199,6 +1205,14 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async windowStartDrag() {
         record("shell.windowStartDrag", {});
+        return { ok: true };
+      },
+      async listDeviceFonts() {
+        record("shell.listDeviceFonts", {});
+        return { families: [] };
+      },
+      async clipboardWrite(input) {
+        record("shell.clipboardWrite", input);
         return { ok: true };
       },
       async titleBarSetBand(input) {

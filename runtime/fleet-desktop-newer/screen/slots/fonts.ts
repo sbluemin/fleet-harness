@@ -3,9 +3,9 @@ import type { FontSlot, SlotValue } from "./contract.js";
 import { createSlotValue } from "./slot-value.js";
 
 /**
- * Contract §6.5 `fonts.deviceFonts` status (Commodore Option A decision):
- * window-level `"granted"` when device font enumeration is available (`window.queryLocalFonts`
- * or an injected provider), `"unavailable"` otherwise.
+ * Contract §6.5 `fonts.deviceFonts` status:
+ * window-level `"granted"` when device font enumeration is available (`window.queryLocalFonts`,
+ * native CoreText `shell.listDeviceFonts`, or an injected provider), `"unavailable"` otherwise.
  */
 export type DeviceFontsPermissionState = "granted" | "prompt" | "denied" | "unavailable";
 
@@ -36,7 +36,8 @@ const MONO_NARROW = "iiiiiiiiii";
 const MONO_WIDE = "MMMMMMMMMM";
 const MONO_THRESHOLD_PX = 0.5;
 
-function probeMonospace(doc: Document, family: string): boolean {
+function probeMonospace(doc: Document | undefined, family: string): boolean {
+  if (!doc) return false;
   try {
     const canvas = doc.createElement("canvas");
     const ctx = canvas.getContext("2d");
@@ -51,14 +52,29 @@ function probeMonospace(doc: Document, family: string): boolean {
   }
 }
 
+function normalizeFamilyList(rawNames: readonly string[], doc: Document | undefined): readonly BridgeDeviceFont[] {
+  const seen = new Set<string>();
+  const families: string[] = [];
+  for (const raw of rawNames) {
+    const name = raw.trim();
+    if (!name || name.startsWith(".") || seen.has(name)) continue;
+    seen.add(name);
+    families.push(name);
+  }
+  families.sort((a, b) => a.localeCompare(b));
+  return families.map((family) => ({
+    family,
+    monospace: probeMonospace(doc, family),
+  }));
+}
+
 /**
- * Document-level device font provider (`lane-design.md` §4.1 decision #2):
- * enumerates local fonts directly via `window.queryLocalFonts()` (permitted for
- * `fleet-desktop://app` main frame by `window-policy.ts`).
+ * Enumerates local fonts via `window.queryLocalFonts()` when present, or via the native macOS
+ * CoreText bridge action `shell.listDeviceFonts()` in WKWebView (W2).
  * Never persists or logs the enumerated font list.
  */
 export function createDefaultDeviceFontsProvider(
-  _bridge: DesktopBridgeClient,
+  bridge: DesktopBridgeClient,
   targetWindow: LocalFontsWindow | undefined = typeof window !== "undefined" ? (window as LocalFontsWindow) : undefined,
 ): DeviceFontsProvider {
   return {
@@ -67,22 +83,20 @@ export function createDefaultDeviceFontsProvider(
         try {
           const faces = await targetWindow.queryLocalFonts();
           if (faces.length > 0) {
-            const seen = new Set<string>();
-            const families: string[] = [];
-            for (const face of faces) {
-              const name = face.family.trim();
-              if (!name || name.startsWith(".") || seen.has(name)) continue;
-              seen.add(name);
-              families.push(name);
-            }
-            families.sort((a, b) => a.localeCompare(b));
-            return families.map((family) => ({
-              family,
-              monospace: probeMonospace(targetWindow.document, family),
-            }));
+            return normalizeFamilyList(faces.map((f) => f.family), targetWindow.document);
           }
         } catch {
-          // Return null on denial/unsupported scheme.
+          // Fall through to native CoreText provider.
+        }
+      }
+      if (typeof bridge.shell?.listDeviceFonts === "function") {
+        try {
+          const result = await bridge.shell.listDeviceFonts();
+          if (result && Array.isArray(result.families) && result.families.length > 0) {
+            return normalizeFamilyList(result.families, targetWindow?.document);
+          }
+        } catch {
+          // Return null when native enumeration is unavailable or rejected.
         }
       }
       return null;
@@ -96,7 +110,7 @@ export interface FontSlotOptions {
 }
 
 export function resolveDesktopDeviceFontsPermission(
-  _bridge: DesktopBridgeClient,
+  bridge: DesktopBridgeClient,
   options: FontSlotOptions = {},
 ): DeviceFontsPermissionState {
   if (options.deviceFontsProvider) return "granted";
@@ -104,6 +118,7 @@ export function resolveDesktopDeviceFontsPermission(
     ? options.targetWindow
     : typeof window !== "undefined" ? (window as LocalFontsWindow) : undefined;
   if (win && typeof win.queryLocalFonts === "function") return "granted";
+  if (typeof bridge.shell?.listDeviceFonts === "function") return "granted";
   return "unavailable";
 }
 

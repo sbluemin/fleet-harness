@@ -228,6 +228,14 @@ export interface BridgeBrowserOpenHandoffEvent {
   readonly objectiveId?: string;
 }
 
+export type BridgeClipboardWriteInput =
+  | { readonly text: string }
+  | { readonly pngBytes: Uint8Array };
+
+export const MAX_CLIPBOARD_TEXT_BYTES = 4 * 1024 * 1024;
+export const MAX_CLIPBOARD_PNG_BYTES = 10 * 1024 * 1024;
+const PNG_MAGIC_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+
 export const MAX_WSL_DISTRO_NAME_LENGTH = 128;
 
 export const DEFAULT_DEVICE_STORAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -400,6 +408,25 @@ function validateManagedWslDistroArgs(raw: unknown): { readonly distro: string }
   return { distro };
 }
 
+function validateClipboardWriteArgs(raw: unknown): BridgeClipboardWriteInput | null {
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length !== 1) return null;
+  if (keys[0] === "text") {
+    if (typeof raw.text !== "string" || utf8ByteLength(raw.text) > MAX_CLIPBOARD_TEXT_BYTES) return null;
+    return { text: raw.text };
+  }
+  if (keys[0] === "pngBytes") {
+    if (!(raw.pngBytes instanceof Uint8Array)) return null;
+    if (raw.pngBytes.byteLength < PNG_MAGIC_BYTES.length || raw.pngBytes.byteLength > MAX_CLIPBOARD_PNG_BYTES) return null;
+    for (let i = 0; i < PNG_MAGIC_BYTES.length; i += 1) {
+      if (raw.pngBytes[i] !== PNG_MAGIC_BYTES[i]) return null;
+    }
+    return { pngBytes: raw.pngBytes };
+  }
+  return null;
+}
+
 function validateManagedOpenLogsFolderArgs(raw: unknown): { readonly target?: string } | null {
   if (raw === undefined) return {};
   if (!isPlainRecord(raw)) return null;
@@ -504,6 +531,28 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: true,
     allowedRoles: ["main", "companion-chat"],
     validate: validateEmptyObject,
+  }),
+  listDeviceFonts: defineShellAction<
+    "shell.listDeviceFonts",
+    Record<string, never>,
+    { readonly families: readonly string[] }
+  >({
+    name: "shell.listDeviceFonts",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateEmptyObject,
+  }),
+  clipboardWrite: defineShellAction<
+    "shell.clipboardWrite",
+    BridgeClipboardWriteInput,
+    { readonly ok: boolean }
+  >({
+    name: "shell.clipboardWrite",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["main", "companion-chat"],
+    validate: validateClipboardWriteArgs,
   }),
   titleBarSetBand: defineShellAction<"shell.titleBarSetBand", { readonly height: number }, { readonly ok: true }>({
     name: "shell.titleBarSetBand",
