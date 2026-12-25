@@ -150,8 +150,12 @@ export function createWindowVisibility(base: BaseWindow, release?: WindowHideRel
         // 줄여 둔 동안의 OS 알림은 이미 알린 숨김을 되풀이하거나 거스른다.
         base.on("show", () => {
           if (resting) return;
-          // OS가 직접 띄운 창도 비어 있지 않게 한다.
-          if (released) uncover();
+          if (released) {
+            // 최대화를 되돌리느라 잠깐 띄운 창의 늦은 알림이다.
+            if (!base.isVisible()) return;
+            // OS가 직접 띄운 창도 비어 있지 않게 한다.
+            uncover();
+          }
           notify(true);
         });
         base.on("hide", () => { if (!resting) notify(false); });
