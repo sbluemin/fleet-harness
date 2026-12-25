@@ -109,6 +109,8 @@ const MAX_GRASS_PER_CHUNK = WORLD_MAX_GRASS_PER_CHUNK;
 export const FLOWER_CHUNK_GRID = WORLD_FLOWER_CHUNK_GRID;
 const FLOWER_CHUNK_COUNT = FLOWER_CHUNK_GRID * FLOWER_CHUNK_GRID;
 const MAX_FLOWERS = WORLD_MAX_FLOWERS;
+/** 들꽃 모델을 두 다발씩 놓는 군락 수. */
+const MAX_WILDFLOWER_MODEL_SPOTS = 68;
 const MAX_FLOWERS_PER_CHUNK = WORLD_MAX_FLOWERS_PER_CHUNK;
 const HORIZON_FRONT_COUNT = WORLD_HORIZON_FRONT_COUNT;
 const HORIZON_BACK_COUNT = WORLD_HORIZON_BACK_COUNT;
@@ -1229,9 +1231,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
           placedMicroProps.push({ x: bx, z: bz, r: 0.9 });
         }
       }
-      if (gi < 64) {
-        gladeFlowerAnchors.push({ x: g.x, z: g.z, count: 14, minR: 2.0, spread: g.radius * 0.88 });
-      }
+      gladeFlowerAnchors.push({ x: g.x, z: g.z, count: 14, minR: 2.0, spread: g.radius * 0.88 });
       // 4a-7b. 숲속 바닥 이끼 고목(fallen-log.glb) · 이끼 바위(mossy-boulder.glb) · 고사리(fern-cluster.glb)
       if (assetRegistry.hasCustomModel("fallen-log") && gi % 3 === 0) {
         const lang = hash2(g.x, g.z) * Math.PI * 2;
@@ -1291,7 +1291,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
             fy >= 0.16
             && !isInBrookChannel(fx, fz, 1.5)
             && isMeadowGround(ctx, fx, fz)
-          && Math.hypot(fx, fz) < WORLD_PLAY_RADIUS - 2.5
+            && Math.hypot(fx, fz) < WORLD_PLAY_RADIUS - 2.5
             && !zones.some((z) => z.kind !== "plaza" && Math.hypot(fx - z.x, fz - z.z) < z.radius + 1.8)
             && !villages.some((v) => Math.hypot(fx - v.x, fz - v.z) < v.radius + 2.0)
             && minRoadDistance(ctx, fx, fz).dist > 2.1
@@ -1326,8 +1326,13 @@ export function placeWildflowerClusters(ctx: SceneContext, pass: WorldRebuildPas
         queueInstancedSlot(ctx, "wildflower-cluster", { x: wx, y: wy - 0.02, z: wz, rotationY: hash2(wx, wz) * Math.PI * 2, scale: wsc });
       }
     }
-    for (let gi = 0; gi < gladeFlowerAnchors.length && gi < 68; gi += 1) {
-      const gl = gladeFlowerAnchors[gi]!;
+    // 광장 둘레는 모두, 그 밖은 온 들판에 고르게 건너뛰며 고른다. 목록이 북쪽부터 쌓이므로 앞에서 자르면 북쪽에만 핀다.
+    const bare = gladeFlowerAnchors.filter((anchor) => !anchor.hasModel);
+    const picked = bare.filter((anchor) => Math.hypot(anchor.x, anchor.z) < WORLD_GROVE_MIN_RADIUS);
+    const outer = bare.filter((anchor) => Math.hypot(anchor.x, anchor.z) >= WORLD_GROVE_MIN_RADIUS);
+    const outerCount = Math.min(outer.length, Math.max(0, MAX_WILDFLOWER_MODEL_SPOTS - picked.length));
+    for (let i = 0; i < outerCount; i += 1) picked.push(outer[Math.floor(((i + 0.5) * outer.length) / outerCount)]!);
+    for (const gl of picked) {
       for (let k = 0; k < 2; k += 1) {
         const ang = hash2(gl.x + k * 7.1, gl.z) * Math.PI * 2;
         const rad = gl.minR + hash2(gl.z + k * 3.3, gl.x) * gl.spread;

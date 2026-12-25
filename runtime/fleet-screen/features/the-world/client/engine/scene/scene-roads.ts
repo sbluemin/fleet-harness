@@ -494,7 +494,7 @@ export function dressRoadsides(ctx: SceneContext, pass: WorldRebuildPass): void 
             const fz = pz + Math.sin(angle) * 1.1;
             queueInstancedSlot(ctx, "wildflower-cluster", { x: fx, y: getTerrainBaseHeight(ctx, fx, fz) - 0.02, z: fz, rotationY: angle, scale: 0.95 + hash2(fx, fz) * 0.4 });
           }
-          gladeFlowerAnchors.push({ x: px, z: pz, count: 12, minR: 0.8, spread: 3.2 });
+          gladeFlowerAnchors.push({ x: px, z: pz, count: 12, minR: 0.8, spread: 3.2, hasModel: true });
         } else if (assetRegistry.hasCustomModel("mossy-boulder")) {
           const scale = 0.8 + hash2(px, pz) * 0.5;
           queueInstancedSlot(ctx, "mossy-boulder", { x: px, y: y - 0.03, z: pz, rotationY, scale });

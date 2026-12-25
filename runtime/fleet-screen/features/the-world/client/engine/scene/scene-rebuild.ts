@@ -77,7 +77,8 @@ export interface WorldRebuildPass {
   tmpCol: Color;
   bucketBuilder: InstancedBucketBuilder;
   placedTrees: { readonly x: number; readonly z: number }[];
-  gladeFlowerAnchors: { readonly x: number; readonly z: number; readonly count: number; readonly minR: number; readonly spread: number }[];
+  /** 들꽃을 둥글게 심는 자리. `hasModel`은 들꽃 모델까지 이미 놓은 자리다. */
+  gladeFlowerAnchors: { readonly x: number; readonly z: number; readonly count: number; readonly minR: number; readonly spread: number; readonly hasModel?: boolean }[];
   placedMicroProps: { readonly x: number; readonly z: number; readonly r: number }[];
   dummy: Object3D;
 }
