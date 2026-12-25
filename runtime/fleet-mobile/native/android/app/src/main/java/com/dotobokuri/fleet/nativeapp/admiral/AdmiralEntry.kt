@@ -17,6 +17,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.ui.FleetMark
+import com.dotobokuri.fleet.nativeapp.ui.FleetRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetRowMark
+import com.dotobokuri.fleet.nativeapp.ui.label
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import kotlinx.coroutines.delay
 import androidx.compose.animation.Crossfade
@@ -26,7 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
+import com.dotobokuri.fleet.nativeapp.conversation.toneAccent
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
@@ -53,8 +57,8 @@ internal fun Boolean.word(ko: String, en: String) = if (this) ko else en
 
 @Composable
 internal fun Starlight(tone: String, sizeDp: Dp) {
-  val tint = conversationAccent(tone, true).button
-  val shade = conversationAccent(tone, false).bubble
+  val tint = toneAccent(tone, true).button
+  val shade = toneAccent(tone, false).bubble
   Canvas(Modifier.size(sizeDp)) {
     val unit = size.minDimension / 100f
     fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
@@ -116,26 +120,25 @@ internal fun LazyListScope.admiralEntry(nav: AdmiralNavigation?) {
     }
     val ko = isAppKorean()
     val state = nav.store.state
-    val tint = conversationAccent(state.tone, LocalFleetDarkTheme.current).button
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
-      .background(Brush.horizontalGradient(listOf(tint.copy(.18f), tint.copy(.05f))), RoundedCornerShape(22.dp))
-      .clickable(onClick = nav.open).padding(12.dp),
-      verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      AdmiralAvatarView(
-        style = state.style,
-        state = state.status,
-        activity = state.activityStep,
-        attentionTone = state.attentionTone,
-        sizeDp = 46.dp,
-      )
-      Column(Modifier.weight(1f)) {
-        Text(ko.word("제독", "Admiral"), style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-        Text(state.subtitle(ko), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
-      StatusDot(state)
-      Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    val mark = when {
+      state.status == "attention" && (state.star.str("reason") == "admiral_turn_error" || state.phase == "error") -> FleetMark.FAILED
+      state.status == "attention" -> FleetMark.NEEDS_YOU
+      state.status == "complete" && state.unread -> FleetMark.UNREAD
+      else -> null
     }
+    FleetRow(
+      title = ko.word("제독", "Admiral"),
+      onClick = nav.open,
+      leading = {
+        // Still unless it is at work. Covering it would also skip its first frame.
+        AdmiralAvatarView(
+          style = state.style, state = state.status, activity = state.activityStep,
+          attentionTone = state.attentionTone, sizeDp = 36.dp,
+          reducedMotion = LocalAdmiralReducedMotion.current || state.status != "working",
+        )
+      },
+      trailing = mark?.let { { FleetRowMark(it, it.label(ko)) } },
+    )
   }
 }
 
@@ -148,36 +151,8 @@ internal fun AdmiralWelcome(
 ) {
   val ko = isAppKorean()
   val state = store.state
-  val prompts = remember(ko) {
-    if (ko) listOf(
-      "알맞은 사령관을 찾아 일을 나눠 맡겨 드려요" to "알맞은 사령관에게 이 작업을 위임하고 진행 상황을 알려 줘. ",
-      "여럿이 필요한 일은 태스크포스로 조율해요" to "여러 사령관이 함께 다뤄야 하는 일이라 태스크포스로 조율해 줘. ",
-      "결정할 질문을 한곳에 모아 드려요" to "지금 확인이나 결정이 필요한 사령관 요청을 정리해 줘",
-      "진행 중인 일과 완료 보고를 챙겨 드려요" to "진행 중인 위임과 목표 상태를 한눈에 요약해 줘",
-      "반복할 일은 루틴으로 챙겨 드려요" to "평일 오전 9시마다 함대 진행 상황을 점검하는 루틴을 만들어 줘",
-    ) else listOf(
-      "I can find the right Commodore for the job" to "Delegate this to the right Commodore and keep me updated. ",
-      "I can bring a TaskForce together" to "Coordinate a TaskForce across Commodores for this. ",
-      "I gather decisions in one place" to "Summarize any questions or decisions waiting on me",
-      "I track work and summarize progress" to "Give me a quick overview of everything in progress",
-      "I can schedule recurring checks" to "Set up a weekday 9am routine to check fleet progress",
-    )
-  }
-  var index by remember(reducedMotion) { mutableIntStateOf(0) }
-  LaunchedEffect(reducedMotion) {
-    if (!reducedMotion) while (true) {
-      delay(4200)
-      index = (index + 1) % prompts.size
-    }
-  }
   Column(modifier.verticalScroll(rememberScrollState()).padding(20.dp),
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-    Crossfade(index, label = "thought") { i ->
-      Surface(onClick = { store.fill(prompts[i].second) }, shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 5.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
-        Text(prompts[i].first, Modifier.padding(16.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-      }
-    }
     val lookLabel = ko.word("제독 외형 꾸미기", "Customize Admiral look")
     Box(
       modifier = Modifier
@@ -207,5 +182,8 @@ internal fun AdmiralWelcome(
       fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
     Text(ko.word("요청을 맡기고 진행 상황과 결정을\n한곳에서 확인하세요.", "Delegate work and follow progress and decisions in one place."),
       Modifier.padding(12.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    TextButton(onClick = {
+      store.fill(ko.word("지금 확인이나 결정이 필요한 사령관 요청을 정리해 줘", "Summarize any questions or decisions waiting on me"))
+    }) { Text(ko.word("결정할 일 모아 보기", "Gather my decisions")) }
   }
 }

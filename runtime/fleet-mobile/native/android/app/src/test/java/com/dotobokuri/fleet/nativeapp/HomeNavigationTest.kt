@@ -17,9 +17,7 @@ import com.dotobokuri.fleet.nativeapp.ui.home.HomeSidebarLayoutLogic
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeSidebarMutationResult
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeSidebarMutationSnapshot
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeTab
-import com.dotobokuri.fleet.nativeapp.ui.home.partitionSplitOverviewHighlights
 import com.dotobokuri.fleet.nativeapp.ui.home.resolveHomeSplitListWidthDp
-import com.dotobokuri.fleet.nativeapp.ui.home.selectRecentActivityCommodores
 import java.text.Normalizer
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -48,22 +46,6 @@ class HomeNavigationTest {
     assertEquals(240.dp, resolveHomeSplitListWidthDp(640f, 480f))
     assertEquals(380.dp, resolveHomeSplitListWidthDp(1400f, 900f))
     assertNull(resolveHomeSplitListWidthDp(Float.NaN, 600f))
-  }
-
-  @Test
-  fun splitOverviewHighlightsPrioritizeNeedsAttentionBeforeWorkingWithoutDuplicates() {
-    val err = CommodoreItem("err", "Err", CommodoreStatus.ERROR, runPhase = "error")
-    val retry = CommodoreItem("retry", "Retry", CommodoreStatus.RETRYING, runPhase = "retrying")
-    val attnWorking = CommodoreItem("aw", "AttnWorking", CommodoreStatus.WORKING, runPhase = "turn")
-    val working = CommodoreItem("work", "Working", CommodoreStatus.WORKING, runPhase = "turn")
-    val idle = CommodoreItem("idle", "Idle", CommodoreStatus.IDLE, runPhase = "idle")
-
-    val highlights = partitionSplitOverviewHighlights(
-      commodores = listOf(idle, working, attnWorking, retry, err),
-      attentionCountsByOwner = mapOf("aw" to 2),
-    )
-    assertEquals(listOf("err", "retry", "aw"), highlights.needsAttention.map { it.id })
-    assertEquals(listOf("work"), highlights.working.map { it.id })
   }
 
   @Test
@@ -193,16 +175,13 @@ class HomeNavigationTest {
   }
 
   @Test
-  fun recentActivityParsesLastAtPreservesRosterOrderSortsTiesAndCapsAtEight() {
+  fun rosterParsesLastAtAndPreservesOrder() {
     val rows = JSONArray()
       .put(JSONObject("""{"commodoreId":"no-last","label":"무시","last":null}"""))
       .put(JSONObject("""{"commodoreId":"zero-at","label":"영시각","last":{"text":"preview only","at":0}}"""))
       .put(JSONObject("""{"commodoreId":"tie-a","label":"동률A","last":{"text":"a","at":500}}"""))
       .put(JSONObject("""{"commodoreId":"tie-b","label":"동률B","last":{"text":"b","at":500}}"""))
       .put(JSONObject("""{"commodoreId":"newest","label":"최신","last":{"text":"n","at":900}}"""))
-    for (i in 1..7) {
-      rows.put(JSONObject("""{"commodoreId":"old-$i","label":"구$i","last":{"text":"o$i","at":${100 + i}}}"""))
-    }
     val payload = JSONObject()
       .put("commodores", rows)
       .put("order", JSONArray(listOf("no-last", "zero-at", "tie-a", "tie-b", "newest")))
@@ -215,20 +194,5 @@ class HomeNavigationTest {
     assertNull(roster[1].lastAt)
     assertEquals(500L, roster[2].lastAt)
     assertEquals(900L, roster[4].lastAt)
-
-    // Preview-only item without lastAt is excluded; ties keep roster order; max 8 items.
-    val withPreviewOnly = roster + CommodoreItem(
-      id = "preview-only",
-      name = "텍스트만",
-      status = CommodoreStatus.IDLE,
-      preview = "has text without lastAt",
-      lastAt = null,
-    )
-    val recent = selectRecentActivityCommodores(withPreviewOnly)
-    assertEquals(8, recent.size)
-    assertEquals(
-      listOf("newest", "tie-a", "tie-b", "old-7", "old-6", "old-5", "old-4", "old-3"),
-      recent.map { it.id },
-    )
   }
 }

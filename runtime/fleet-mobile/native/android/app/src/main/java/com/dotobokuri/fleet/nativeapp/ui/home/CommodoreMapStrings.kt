@@ -28,7 +28,6 @@ internal class CommodoreMapStrings(val korean: Boolean) {
   val empty get() = t("아직 그릴 내용이 없어요.", "Nothing to draw yet.")
   val objectiveMemories get() = t("이 목표를 함께 가리키는 기억", "Memories sharing this objective")
   val topicEntries get() = t("이 주제의 항목", "Entries in this topic")
-  val chips get() = t("보이는 것 고르기", "Choose what to show")
   val chipLink get() = t("명시 링크", "Explicit links")
   val goals get() = t("목표", "Goals")
   val legendTitle get() = t("읽는 법", "How to read")
@@ -45,22 +44,18 @@ internal class CommodoreMapStrings(val korean: Boolean) {
   val statLinks get() = t("명시 링크", "Explicit links")
   val statStale get() = t("확인할 때", "To verify")
   val statFresh get() = t("최근 7일", "Last 7 days")
-  val statRev get() = t("설명 개정", "Description revs")
   val statTopics get() = t("주제", "Topics")
+  val filterTitle get() = t("보이는 것 고르기", "Choose what to show")
+  val menu get() = t("지도 메뉴", "Map actions")
+  fun totals(memory: Int, goals: Int, links: Int) =
+    t("기억 $memory · 목표 $goals · 링크 $links", "$memory memories · $goals goals · $links links")
   val filterClear get() = t("필터 해제", "Clear filter")
   val filterEmpty get() = t("이 상태에 맞는 기억이 없어요.", "No memories match this status filter.")
   val searchResults get() = t("검색 결과", "Search results")
   fun searchBack(n: Int) = t("검색 ($n)", "Search ($n)")
   val byBranch get() = t("갈래별 기억", "Memories by branch")
-  val tour get() = t("둘러보기", "Take the tour")
-  val tourHover get() = t("점을 누르면 이어진 것만 밝아집니다.", "Tap a dot to light up only its connections.")
-  val tourSelect get() = t("누르면 여기에 기억 내용이 열립니다.", "Tap one to open its memory here.")
-  val tourChips get() = t(
-    "칩을 고르면 그 갈래·목표·링크만 보입니다. 아무것도 고르지 않으면 전부 보입니다.",
-    "Pick chips to show only those branches, objectives, or links. Pick none to show all.",
-  )
   val detailFresh get() = t("최근 갱신", "Recently updated")
-  val addDescription get() = t("+ 설명 추가", "+ Add description")
+  val addDescription get() = t("설명 추가", "Add description")
   val edit get() = t("편집", "Edit")
   val loadLatest get() = t("최신 값 불러오기", "Load latest")
   val saveMine get() = t("내 내용으로 저장", "Save my version")
@@ -74,7 +69,5 @@ internal class CommodoreMapStrings(val korean: Boolean) {
   val descriptionLabel get() = t("설명", "Description")
   val descriptionPlaceholder get() = t("이 사령관이 맡은 일과 먼저 할 일을 적어 주세요", "What this Commodore is responsible for, and what comes first")
   fun descriptionRev(rev: Int, time: String) = t("개정 $rev · $time", "revision $rev · $time")
-  fun session(n: Int) = t("세션 $n", "session $n")
-  fun handled(n: Int) = t("처리 $n", "handled $n")
   fun status(filter: MemoryStatusFilter) = if (filter == MemoryStatusFilter.STALE) statStale else statFresh
 }

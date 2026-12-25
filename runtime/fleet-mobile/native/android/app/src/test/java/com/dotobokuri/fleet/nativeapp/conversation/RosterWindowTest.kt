@@ -14,7 +14,6 @@ import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.GAP
 import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.VERIFIED
 import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.VERIFYING
 import com.dotobokuri.fleet.nativeapp.ui.home.filterHomeCommodores
-import com.dotobokuri.fleet.nativeapp.ui.home.selectRecentActivityCommodores
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
@@ -145,8 +144,6 @@ class RosterWindowTest {
     assertEquals(listOf(listOf("a"), emptyList(), emptyList()), hits("73058241"))
     assertEquals(listOf(emptyList(), emptyList(), listOf("a")), hits("95812746"))
     assertEquals(List(3) { listOf("b") }, hits("16487305"))
-    assertEquals(listOf(listOf("a", "b"), listOf("b"), listOf("a", "b")),
-      rosters.map { rows -> selectRecentActivityCommodores(rows).map { it.id } })
   }
 
   @Test fun sameEpochRapidResumeCannotReuseFirstFrameOfPausedWindowOrInterruptAnotherWindow() = runBlocking {

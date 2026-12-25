@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDropdownMenu
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -545,7 +545,7 @@ private fun SessionSearch(
           } else Icon(Icons.Rounded.FilterList, null, Modifier.size(20.dp), tint = palette.primaryText)
         }
       }
-      DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+      FleetDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
         SessionFilter.entries.forEach { option ->
           DropdownMenuItem(
             text = { Text(labels.option(option), fontWeight = if (option == filter) FontWeight.Bold else null) },

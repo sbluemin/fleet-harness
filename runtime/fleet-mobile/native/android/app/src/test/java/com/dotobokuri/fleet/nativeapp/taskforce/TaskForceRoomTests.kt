@@ -368,27 +368,6 @@ class TaskForceRoomTests {
   }
 
   @Test
-  fun homeRowTimestampPreviewFallbackAndMixedRanking() {
-    val withPreview = summary(id = roomId, topic = "T1", createdAt = 100L, preview = TaskForcePreview(500L, "**Bold** `x`"))
-    val topicOnly = summary(id = "bbbb2222-2222-4222-8222-bbbbbbbb2222", topic = "T2", createdAt = 300L, preview = null)
-    val emptyRoom = summary(id = "cccc3333-3333-4333-8333-cccccccc3333", topic = " ", createdAt = 200L, preview = null)
-
-    assertEquals(500L, taskForceRowTimestamp(withPreview))
-    assertEquals("Bold x", taskForceRowPreview(withPreview, "empty"))
-    assertEquals(300L, taskForceRowTimestamp(topicOnly))
-    assertEquals("T2", taskForceRowPreview(topicOnly, "empty"))
-    assertEquals("empty", taskForceRowPreview(emptyRoom, "empty"))
-
-    val mixed = listOf<TaskForceHomeMixedItem<String>>(
-      TaskForceHomeMixedItem.TaskForce(withPreview),
-      TaskForceHomeMixedItem.Commodore(cmAlpha, 400L, cmAlpha),
-      TaskForceHomeMixedItem.TaskForce(topicOnly),
-    )
-    assertEquals(listOf(cmAlpha, topicOnly.id, withPreview.id), sortMixedByRosterOrder(mixed, listOf(cmAlpha, topicOnly.id)).map { it.rosterId })
-    assertEquals(listOf(withPreview.id, cmAlpha, topicOnly.id), selectRecentMixedActivity(mixed, 8).map { it.rosterId })
-  }
-
-  @Test
   fun inlineImageAttachmentPostsWithImagesAndClearsOnRoomHide() = runBlocking {
     val room = summary(members = listOf(cmAlpha, cmBeta))
     val receivedImages = mutableListOf<List<TaskForcePostImage>>()

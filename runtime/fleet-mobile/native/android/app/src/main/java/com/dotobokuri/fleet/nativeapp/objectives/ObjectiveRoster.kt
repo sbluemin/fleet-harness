@@ -83,6 +83,25 @@ internal fun JSONObject.memberFailure(): MemberFailure? {
   )
 }
 
+/** What is wrong with a member, in words that never read as a request for the person. */
+internal fun ObjectiveMemberItem.trouble(korean: Boolean): String? = when {
+  failed || failure != null -> if (korean) "실패" else "Failed"
+  next?.failed != null -> switchFailed(korean)
+  noReportTool -> if (korean) "보고 불가" else "Can't report"
+  else -> null
+}
+
+private fun switchFailed(korean: Boolean) = if (korean) "전환 실패" else "Switch failed"
+
+internal fun ObjectiveItem.commanderTrouble(korean: Boolean): String? = when {
+  commanderFailed -> if (korean) "실패" else "Failed"
+  commanderNext?.failed != null -> switchFailed(korean)
+  else -> null
+}
+
+internal fun ObjectiveItem.rosterTrouble(korean: Boolean): String? =
+  commanderTrouble(korean) ?: members.firstNotNullOfOrNull { it.trouble(korean) }
+
 internal val ObjectiveItem.hasRosterWarning: Boolean get() =
   commanderFailed || commanderNext?.failed != null || members.any { it.failed || it.noReportTool || it.next?.failed != null }
 

@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.KeepTextSize
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -56,9 +58,10 @@ internal fun DueDateField(date: String?, strings: ObjectivesStrings, enabled: Bo
     // Material dates are midnight UTC, independent of the phone's local offset.
     val initial = date?.let { runCatching { LocalDate.parse(it).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull() }
     val state = rememberDatePickerState(initialSelectedDateMillis = initial)
+    val density = LocalDensity.current
     DatePickerDialog(
       onDismissRequest = { open = false },
-      confirmButton = {
+      confirmButton = { KeepTextSize(density) {
         TextButton(
           enabled = state.selectedDateMillis != null,
           onClick = {
@@ -66,9 +69,9 @@ internal fun DueDateField(date: String?, strings: ObjectivesStrings, enabled: Bo
             open = false
           },
         ) { Text(if (ko) "선택" else "Select") }
-      },
-      dismissButton = { TextButton(onClick = { open = false }) { Text(strings.cancelButton) } },
-    ) { DatePicker(state = state, showModeToggle = false) }
+      } },
+      dismissButton = { KeepTextSize(density) { TextButton(onClick = { open = false }) { Text(strings.cancelButton) } } },
+    ) { KeepTextSize(density) { DatePicker(state = state, showModeToggle = false) } }
   }
 }
 

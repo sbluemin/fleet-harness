@@ -92,8 +92,7 @@ object MoreProjection {
         key = MoreKeys.CORE_ATTENTION,
         kind = MoreItemKind.ATTENTION,
         targetId = MoreKeys.CORE_ATTENTION,
-        icon = MoreIconKey.SPARK,
-        tone = if (safeAttentionCount > 0) MoreTone.AWAITING else MoreTone.AMBER,
+        icon = MoreIconKey.BELL,
         title = strings.attentionTitle,
         badge = badgeText?.let { MoreBadge(text = it, tone = MoreBadgeTone.AWAITING) },
         badgeCount = safeAttentionCount,
@@ -113,7 +112,6 @@ object MoreProjection {
         kind = MoreItemKind.ARCHIVE,
         targetId = MoreKeys.CORE_ARCHIVE,
         icon = MoreIconKey.ARCHIVE,
-        tone = MoreTone.CERULEAN,
         title = strings.archiveTitle,
         badge = if (safeArchiveTotal > 0) {
           MoreBadge(text = safeArchiveTotal.toString(), tone = MoreBadgeTone.NEUTRAL)
@@ -137,7 +135,6 @@ object MoreProjection {
         kind = MoreItemKind.COMMAND_BOARD,
         targetId = MoreKeys.CORE_COMMAND_BOARD,
         icon = MoreIconKey.COMMAND_BOARD,
-        tone = MoreTone.INDIGO,
         title = strings.commandBoardTitle,
         badge = if (safeReviewCount > 0) {
           MoreBadge(text = safeReviewCount.toString(), tone = MoreBadgeTone.AWAITING)
@@ -162,7 +159,6 @@ object MoreProjection {
         kind = MoreItemKind.SETTINGS_ROW,
         targetId = section.sectionId,
         icon = section.icon ?: MoreIconKey.CHART,
-        tone = MoreTone.TEAL,
         title = section.title,
         subtitle = section.subtitle,
       )
@@ -177,7 +173,6 @@ object MoreProjection {
           kind = MoreItemKind.MODELS_SECTION,
           targetId = modelsSection.sectionId,
           icon = modelsSection.icon ?: MoreIconKey.GATE,
-          tone = MoreTone.NEUTRAL,
           title = modelsSection.title,
           subtitle = null,
         )
@@ -195,7 +190,6 @@ object MoreProjection {
         kind = MoreItemKind.DESTINATION,
         targetId = dest.entryId,
         icon = dest.icon,
-        tone = MoreTone.INDIGO,
         title = dest.title,
         subtitle = dest.subtitle,
         badge = resolveDestinationBadge(dest, counts),
@@ -213,7 +207,6 @@ object MoreProjection {
         kind = MoreItemKind.SEARCH,
         targetId = MoreKeys.CORE_SEARCH,
         icon = MoreIconKey.SEARCH,
-        tone = MoreTone.NEUTRAL,
         title = strings.searchTitle,
       )
     }
@@ -250,7 +243,6 @@ object MoreProjection {
         kind = MoreItemKind.RAIL_TOOL,
         targetId = tool.entryId,
         icon = tool.icon,
-        tone = MoreTone.NEUTRAL,
         title = tool.title,
         subtitle = tool.subtitle,
         desktopOnly = desktopOnly,

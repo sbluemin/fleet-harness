@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.ui.card
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
 import androidx.compose.ui.unit.sp
 
 internal val LocalOpenUiLabels = staticCompositionLocalOf { OpenUiLabels.EN }
@@ -243,10 +245,10 @@ internal fun OpenUiSurface(content: @Composable () -> Unit) {
   Surface(
     modifier = Modifier.fillMaxWidth(),
     shape = RoundedCornerShape(12.dp),
-    color = MaterialTheme.colorScheme.surface,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    color = LocalFleetTokens.current.card,
+    contentColor = MaterialTheme.colorScheme.onSurface,
   ) {
-    Box(Modifier.padding(12.dp)) { content() }
+    Box(Modifier.padding(16.dp)) { content() }
   }
 }
 

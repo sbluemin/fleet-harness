@@ -1,5 +1,17 @@
 package com.dotobokuri.fleet.nativeapp.archivesearch
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material3.MaterialTheme
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetMotion
+import com.dotobokuri.fleet.nativeapp.ui.FleetRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
+import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -7,7 +19,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,21 +26,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -40,7 +46,6 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,9 +59,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -138,7 +140,7 @@ internal fun ArchiveScreen(
 
   if (!embedded) {
     BackHandler {
-      callbacks.onClose(returnTarget)
+      if (selecting) selecting = false else callbacks.onClose(returnTarget)
     }
   }
 
@@ -149,82 +151,30 @@ internal fun ArchiveScreen(
       .then(if (embedded) Modifier else Modifier.statusBarsPadding()),
   ) {
     Column(modifier = Modifier.fillMaxSize()) {
-      // Top navigation bar
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Surface(
-          modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .clickable(role = Role.Button) {
-              if (embedded) onOpenDrawerMenu?.invoke() else callbacks.onClose(returnTarget)
+      FleetTopBar(
+        leading = {
+          if (embedded) FleetIconButton(Icons.Rounded.Menu, strings.menuAria, { onOpenDrawerMenu?.invoke() })
+          else FleetIconButton(Icons.AutoMirrored.Rounded.ArrowBack, strings.backAria, { callbacks.onClose(returnTarget) })
+        },
+        trailing = {
+          if (selecting) {
+            TextButton(onClick = { selecting = false }, enabled = !sharedState.isRestoreBusy) { Text(if (ko) "취소" else "Cancel") }
+          } else {
+            FleetIconButton(Icons.Rounded.Search, strings.archiveSearchAria, callbacks::onOpenArchiveSearch, enabled = canShowArchived)
+            if (canMutate && selectable.isNotEmpty()) {
+              FleetMenuButton(if (ko) "보관함 메뉴" else "Archive actions") { dismiss ->
+                FleetMenuItem(Icons.Rounded.Checklist, if (ko) "여러 개 선택" else "Select several", enabled = !sharedState.isRestoreBusy) {
+                  dismiss()
+                  selecting = true
+                }
+              }
             }
-            .semantics {
-              contentDescription = if (embedded) strings.menuAria else strings.backAria
-            },
-          shape = CircleShape,
-          color = palette.surface,
-          border = BorderStroke(1.dp, palette.hairlineStrong),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = if (embedded) Icons.Rounded.Menu else Icons.AutoMirrored.Rounded.ArrowBack,
-              contentDescription = null,
-              tint = palette.primaryText,
-              modifier = Modifier.size(20.dp),
-            )
           }
-        }
-
-        Text(
-          text = if (ready != null && canShowArchived) "${strings.archiveTitle} · ${sharedState.archiveBadgeCount}" else strings.archiveTitle,
-          color = palette.primaryText,
-          fontSize = 17.sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier
-            .weight(1f)
-            .padding(horizontal = 12.dp)
-            .semantics { heading() },
-        )
-
-        if (canMutate && (selecting || selectable.isNotEmpty())) {
-          TextButton(onClick = { selecting = !selecting }, enabled = !sharedState.isRestoreBusy) {
-            Text(if (selecting) (if (ko) "취소" else "Cancel") else (if (ko) "선택" else "Select"))
-          }
-        }
-
-        Surface(
-          modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, enabled = canShowArchived) {
-              callbacks.onOpenArchiveSearch()
-            }
-            .alpha(if (canShowArchived) 1f else 0.45f)
-            .semantics { contentDescription = strings.archiveSearchAria },
-          shape = CircleShape,
-          color = palette.surface,
-          border = BorderStroke(1.dp, palette.hairlineStrong),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = Icons.Rounded.Search,
-              contentDescription = null,
-              tint = palette.primaryText,
-              modifier = Modifier.size(20.dp),
-            )
-          }
-        }
-      }
+        },
+      ) { FleetTitle(strings.archiveTitle, Modifier.semantics { heading() }) }
 
       if (selecting && canMutate && ready != null) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
           val allSelected = selected.size == selectable.size
           TextButton(onClick = {
             selection = if (allSelected) emptySet() else selectable.mapTo(mutableSetOf()) { it.targetId }
@@ -301,8 +251,7 @@ internal fun ArchiveScreen(
         }
         grouped.forEach { (id, rows) ->
           item(key = "archive-owner:$id") {
-            val count = rows.count { it !in sharedState.restoredRows }
-            SearchSectionHeading(title = "${owners[id]} · $count", palette = palette)
+            SearchSectionHeading(title = owners[id].orEmpty(), palette = palette)
           }
           items(items = rows, key = { "archive-row:${it.targetId}" }) { entry ->
             ArchiveRecordRow(
@@ -324,15 +273,8 @@ internal fun ArchiveScreen(
           }
         }
 
-        // Desktop-only permanent deletion footer note
         item(key = "archive-note") {
-          Text(
-            text = strings.archiveNote,
-            color = palette.mutedText,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-          )
+          FleetGroupNote(archiveNote(policy, strings), Modifier.padding(horizontal = 4.dp, vertical = 16.dp))
         }
       }
     }
@@ -341,8 +283,8 @@ internal fun ArchiveScreen(
     val receipt = sharedState.activeUndoReceipt
     AnimatedVisibility(
       visible = receipt != null && sharedState.authority?.canMutate == true,
-      enter = fadeIn(tween(if (reducedMotion) 0 else 160)),
-      exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
+      enter = fadeIn(tween(if (reducedMotion) 0 else FleetMotion.APPEAR_MS)),
+      exit = fadeOut(tween(if (reducedMotion) 0 else FleetMotion.APPEAR_MS)),
       modifier = Modifier
         .align(Alignment.BottomCenter)
         .navigationBarsPadding()
@@ -383,86 +325,50 @@ internal fun ArchiveRecordRow(
   onToggle: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  val isAnyBusy = restoringTargetId != null
   val isThisRestoring = restoringTargetId == entry.targetId
-  val enabled = canRestore && !isAnyBusy
-  val borderColor = if (palette.isDark) palette.hairline else palette.hairlineStrong
-
-  val archivedTime = remember(entry.archivedAt, strings.languageCode) {
-    if (entry.archivedAt > 0L) strings.archiveWhen(
-      DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT).withZone(ZoneId.systemDefault())
-        .format(Instant.ofEpochMilli(entry.archivedAt)),
-    ) else ""
+  val enabled = canRestore && restoringTargetId == null
+  // The archive already groups by owner, so its rows say when. Search results say whose.
+  val fact = remember(entry, strings.languageCode, matcher != null) {
+    when {
+      matcher != null -> entry.ownerDisplayName?.takeIf(String::isNotBlank) ?: entry.commodoreId
+      entry.archivedAt > 0L -> strings.archiveWhen(
+        DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT).withZone(ZoneId.systemDefault())
+          .format(Instant.ofEpochMilli(entry.archivedAt)),
+      )
+      else -> ""
+    }
   }
+  val isPicking = onOpenRestored == null && selected != null && canRestore
 
-  Surface(
+  Row(
     modifier = modifier
       .fillMaxWidth()
-      .padding(horizontal = 16.dp, vertical = 4.dp),
-    shape = RoundedCornerShape(18.dp),
-    color = palette.surface,
-    border = BorderStroke(1.dp, borderColor),
+      .then(if (isPicking) Modifier.toggleable(selected == true, enabled, Role.Checkbox) { onToggle() } else Modifier)
+      .heightIn(min = 56.dp)
+      .padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-      val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-        objectiveId = entry.rootObjectiveId,
-        explicitMode = entry.executionMode,
+    avatarSlots.ArchivedAvatar(targetId = entry.targetId, size = 36.dp)
+    Column(Modifier.weight(1f)) {
+      Text(
+        matcher?.highlight(entry.title, palette) ?: AnnotatedString(entry.title),
+        style = MaterialTheme.typography.bodyLarge, color = palette.primaryText, maxLines = 2, overflow = TextOverflow.Ellipsis,
       )
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        avatarSlots.ArchivedAvatar(targetId = entry.targetId, size = 32.dp)
-        com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-          title = matcher?.highlight(entry.title, palette) ?: AnnotatedString(entry.title),
-          isSwarm = isSwarm,
-          modifier = Modifier.weight(1f),
-          color = palette.primaryText,
-          style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-          maxLines = 3,
-          overflow = TextOverflow.Ellipsis,
-          korean = strings.isKorean,
-        )
-        if (onOpenRestored == null && selected != null && canRestore) {
-          Checkbox(checked = selected, onCheckedChange = { onToggle() }, enabled = enabled,
-            modifier = Modifier.semantics { contentDescription = entry.title })
-        }
-      }
-      Spacer(Modifier.height(6.dp))
-      val owner = entry.ownerDisplayName?.takeIf(String::isNotBlank) ?: entry.commodoreId
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        avatarSlots.CommodoreAvatar(entry.commodoreId, owner, 16.dp)
+      if (fact.isNotEmpty()) {
         Text(
-          text = matcher?.highlight(owner, palette) ?: AnnotatedString(owner),
-          color = palette.mutedText, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+          matcher?.highlight(fact, palette) ?: AnnotatedString(fact),
+          style = MaterialTheme.typography.bodySmall, color = palette.mutedText, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
       }
-      if (archivedTime.isNotEmpty()) {
-        Text(text = archivedTime, color = palette.mutedText, fontSize = 12.sp, lineHeight = 17.sp)
-      }
-      if (onOpenRestored != null) {
-        TextButton(onClick = onOpenRestored, modifier = Modifier.align(Alignment.End)) {
-          Text(if (strings.isKorean) "복원됨 · 열기" else "Restored · Open", color = palette.primaryText)
-        }
-      } else if (canRestore && selected == null) {
-        Surface(
-          modifier = Modifier.align(Alignment.End).heightIn(min = 40.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onRestore)
-            .alpha(if (enabled || isThisRestoring) 1f else 0.45f),
-          shape = CircleShape,
-          color = palette.chipBg,
-          border = BorderStroke(1.dp, palette.hairlineStrong),
-        ) {
-          Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (isThisRestoring) {
-              CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = palette.primaryText)
-            } else {
-              Icon(Icons.Rounded.Restore, contentDescription = null, tint = palette.primaryText, modifier = Modifier.size(16.dp))
-            }
-            Text(if (isThisRestoring) strings.archiveRestoring else strings.archiveRestore,
-              color = palette.primaryText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-          }
-        }
-      }
+    }
+    when {
+      onOpenRestored != null -> TextButton(onOpenRestored) { Text(if (strings.isKorean) "열기" else "Open") }
+      isPicking -> Checkbox(checked = selected == true, onCheckedChange = null, Modifier.padding(end = 12.dp), enabled = enabled)
+      isThisRestoring -> CircularProgressIndicator(
+        Modifier.padding(end = 12.dp).size(18.dp).semantics { contentDescription = strings.archiveRestoring }, strokeWidth = 2.dp,
+      )
+      canRestore -> TextButton(onRestore, enabled = enabled) { Text(strings.archiveRestore) }
     }
   }
 }
@@ -499,42 +405,18 @@ internal fun ArchiveUndoToastBar(
   onOpenArchive: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Surface(
-    modifier = modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(18.dp),
-    color = if (palette.isDark) Color(0xFF23232C) else Color(0xFF1C1C1E),
-    shadowElevation = 6.dp,
-  ) {
+  val ink = MaterialTheme.colorScheme.inverseOnSurface
+  Surface(modifier.fillMaxWidth(), shape = FleetShape.Card, color = MaterialTheme.colorScheme.inverseSurface) {
     Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+      Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = strings.toastArchived(receipt.title),
-        color = Color(0xFFF4F4F6),
-        fontSize = 13.sp,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
+        strings.toastArchived(receipt.title), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+        color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
       )
-      TextButton(onClick = onUndo) {
-        Text(
-          text = strings.toastUndo,
-          color = Color(0xFF93C5FD),
-          fontSize = 13.sp,
-          fontWeight = FontWeight.SemiBold,
-        )
-      }
-      TextButton(onClick = onOpenArchive) {
-        Text(
-          text = strings.toastOpenArchive,
-          color = Color(0xFFD4D4DF),
-          fontSize = 13.sp,
-          fontWeight = FontWeight.Medium,
-        )
-      }
+      TextButton(onUndo) { Text(strings.toastUndo, color = ink, fontWeight = FontWeight.SemiBold) }
+      TextButton(onOpenArchive) { Text(strings.toastOpenArchive, color = ink) }
     }
   }
 }
@@ -562,143 +444,41 @@ fun ArchivedFinishedSection(
   val palette = rememberArchiveSearchPalette()
   val reducedMotion = rememberArchiveReducedMotion(reducedMotionOverride)
   var expanded by rememberSaveable(commodoreId) { mutableStateOf(false) }
-  val borderColor = if (palette.isDark) palette.hairline else palette.hairlineStrong
-  val animDuration = if (reducedMotion) 0 else ArchiveSearchMotion.TRANSITION_MS
+  val animDuration = if (reducedMotion) 0 else FleetMotion.APPEAR_MS
 
-  Surface(
-    modifier = modifier
-      .fillMaxWidth()
-      .padding(horizontal = 14.dp, vertical = 6.dp),
-    shape = RoundedCornerShape(20.dp),
-    color = palette.surface,
-    border = BorderStroke(1.dp, borderColor),
-  ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 46.dp)
-          .clickable(role = Role.Button) { expanded = !expanded }
-          .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = strings.archivedFinishedToggle(ready.items.size),
-          color = palette.mutedText,
-          fontSize = 13.sp,
-          fontWeight = FontWeight.Medium,
-        )
-        Icon(
-          imageVector = if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.ChevronRight,
-          contentDescription = null,
-          tint = palette.mutedText,
-          modifier = Modifier.size(18.dp),
-        )
-      }
-
-      AnimatedVisibility(
-        visible = expanded,
-        enter = expandVertically(tween(animDuration)) + fadeIn(tween(animDuration)),
-        exit = shrinkVertically(tween(animDuration)) + fadeOut(tween(animDuration)),
-      ) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 180.dp)
-            .verticalScroll(rememberScrollState()),
-        ) {
-          HorizontalDivider(color = palette.hairline, thickness = 1.dp)
-          ready.items.forEachIndexed { index, item ->
-            if (index > 0) {
-              HorizontalDivider(color = palette.hairline, thickness = 1.dp)
-            }
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 62.dp)
-                .clickable(role = Role.Button) {
-                  onOpenReadOnly(item.commodoreId, item.objectiveId)
-                }
-                .padding(horizontal = 14.dp, vertical = 9.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              avatarSlots.ArchivedAvatar(
-                targetId = item.avatarObjectiveId ?: item.objectiveId,
-                size = 40.dp,
-              )
-              val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-                objectiveId = item.objectiveId,
-                explicitMode = item.executionMode,
-              )
-              Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-              ) {
-                com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-                  title = item.title,
-                  isSwarm = isSwarm,
-                  color = palette.primaryText,
-                  style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  korean = strings.isKorean,
-                )
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Text(
-                    text = strings.stateDone,
-                    color = palette.statusDone,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                  )
-                  if (!item.detail.isNullOrBlank()) {
-                    Text(
-                      text = "· ${item.detail}",
-                      color = palette.mutedText,
-                      fontSize = 12.sp,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                  }
-                }
-              }
-            }
-          }
+  Column(modifier = modifier.fillMaxWidth()) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clickable(role = Role.Button) { expanded = !expanded }
+        .heightIn(min = 48.dp)
+        .padding(horizontal = 20.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Text(
+        strings.archivedFinishedToggle(ready.items.size), style = MaterialTheme.typography.bodySmall, color = palette.mutedText,
+      )
+      Icon(
+        if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.ChevronRight, null,
+        Modifier.size(20.dp), tint = palette.mutedText,
+      )
+    }
+    AnimatedVisibility(
+      visible = expanded,
+      enter = expandVertically(tween(animDuration)) + fadeIn(tween(animDuration)),
+      exit = shrinkVertically(tween(animDuration)) + fadeOut(tween(animDuration)),
+    ) {
+      Column(Modifier.fillMaxWidth().heightIn(max = 208.dp).verticalScroll(rememberScrollState())) {
+        ready.items.forEach { item ->
+          FleetRow(
+            title = item.title,
+            subtitle = item.detail,
+            onClick = { onOpenReadOnly(item.commodoreId, item.objectiveId) },
+            leading = { avatarSlots.ArchivedAvatar(item.avatarObjectiveId ?: item.objectiveId, 36.dp) },
+          )
         }
       }
     }
-  }
-}
-
-/**
- * Badge pill for the More tab's Archive card (`mobile-tool-card-badge`).
- * Hidden when count <= 0.
- */
-@Composable
-fun ArchiveBadgePill(
-  count: Int,
-  modifier: Modifier = Modifier,
-) {
-  if (count <= 0) return
-  val palette = rememberArchiveSearchPalette()
-  Box(
-    modifier = modifier
-      .height(22.dp)
-      .clip(RoundedCornerShape(999.dp))
-      .background(palette.chipBg)
-      .padding(horizontal = 7.dp),
-    contentAlignment = Alignment.Center,
-  ) {
-    Text(
-      text = count.toString(),
-      color = palette.mutedText,
-      fontSize = 11.sp,
-      fontWeight = FontWeight.Bold,
-      maxLines = 1,
-    )
   }
 }

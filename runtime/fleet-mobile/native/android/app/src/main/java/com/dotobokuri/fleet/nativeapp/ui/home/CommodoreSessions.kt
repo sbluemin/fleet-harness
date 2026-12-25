@@ -178,27 +178,35 @@ internal class SessionReadStore(
   private val read: (String) -> Long?,
   private val persist: (Map<String, Long>) -> Unit,
 ) {
-  fun unreadIds(objectives: List<ObjectiveItem>, viewingId: String?): Set<String> {
+  fun unreadIds(objectives: List<ObjectiveItem>, viewingId: String?): Set<String> =
+    unread(objectives.associate { it.id to it.latestSessionActivity() }, viewingId) -
+      objectives.mapNotNullTo(HashSet()) { objective -> objective.id.takeIf { objective.isDone } }
+
+  /** [latest] holds the console's own times. An id seen for the first time counts as read. */
+  fun unread(latest: Map<String, Long>, viewingId: String?): Set<String> {
     val changes = mutableMapOf<String, Long>()
     val unread = mutableSetOf<String>()
-    for (objective in objectives) {
-      val at = objective.latestSessionActivity()
-      val old = read(objective.id)
+    for ((id, at) in latest) {
+      val old = read(id)
       when {
-        old == null -> changes[objective.id] = at
+        old == null -> changes[id] = at
         at <= old -> continue
-        objective.id == viewingId -> changes[objective.id] = at
-        !objective.isDone -> unread.add(objective.id)
+        id == viewingId -> changes[id] = at
+        else -> unread.add(id)
       }
     }
-    // A first visit seeds every listed objective, including folded and filtered rows, in one write.
+    // A first visit seeds every listed id, including folded and filtered rows, in one write.
     if (changes.isNotEmpty()) persist(changes)
     return unread
   }
 
   companion object {
-    fun forConsole(context: Context, consoleId: String): SessionReadStore {
-      val prefs = context.getSharedPreferences("commodore.sessions.read.v1.$consoleId", Context.MODE_PRIVATE)
+    fun forConsole(context: Context, consoleId: String): SessionReadStore = open(context, "commodore.sessions.read.v1.$consoleId")
+
+    fun forConversations(context: Context, consoleId: String): SessionReadStore = open(context, "commodore.conversations.read.v1.$consoleId")
+
+    private fun open(context: Context, name: String): SessionReadStore {
+      val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
       return SessionReadStore(
         read = { id -> prefs.getLong(id, -1L).takeIf { it >= 0 } },
         persist = { changes ->

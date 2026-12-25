@@ -1,9 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -56,7 +56,7 @@ internal fun ProposalNoteDialog(
 ) {
   val ko = strings.isKorean
   var draft by rememberSaveable(proposal.id) { mutableStateOf(proposal.annotation.orEmpty()) }
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = { if (!sending) onDismiss() },
     title = { Text(if (ko) "기준 제안 메모" else "Proposal note") },
     text = {

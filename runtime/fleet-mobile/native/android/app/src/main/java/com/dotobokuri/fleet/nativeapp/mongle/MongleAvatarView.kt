@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dotobokuri.fleet.nativeapp.admiral.AdmiralVisibilityGroup
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
+import kotlinx.coroutines.delay
 
 @Composable
 fun BindMongleRendererLifecycle() {
@@ -83,6 +84,20 @@ private class SurfaceSlotBridge {
 }
 
 private val LocalMongleGroup = compositionLocalOf<MongleRenderGroup?> { null }
+private val LocalMongleCovered = compositionLocalOf { false }
+private const val SETTLE_MS = 900L
+
+/** In a list only the ones at work move. Others keep the picture they settled into. */
+@Composable
+internal fun ListAvatar(working: Boolean, content: @Composable () -> Unit) {
+  var settled by remember { mutableStateOf(!working) }
+  LaunchedEffect(working) {
+    // Let the pose return to rest before the frame is kept.
+    if (!working) delay(SETTLE_MS)
+    settled = !working
+  }
+  MongleVisibilityGroup(covered = LocalMongleCovered.current || (settled && !working), content = content)
+}
 
 /** A visibility transition is one GL command, not a new effect for every avatar. */
 @Composable
@@ -91,7 +106,7 @@ internal fun MongleVisibilityGroup(covered: Boolean, content: @Composable () -> 
   val renderer = remember(context) { MongleSharedRenderer.getInstance(context) }
   val group = remember(renderer) { MongleRenderGroup(covered) }
   LaunchedEffect(group, covered) { renderer.setCovered(group, covered) }
-  CompositionLocalProvider(LocalMongleGroup provides group) {
+  CompositionLocalProvider(LocalMongleGroup provides group, LocalMongleCovered provides covered) {
     AdmiralVisibilityGroup(covered = covered, content = content)
   }
 }

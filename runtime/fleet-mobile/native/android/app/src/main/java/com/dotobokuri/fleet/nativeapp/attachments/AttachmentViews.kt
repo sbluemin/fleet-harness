@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.attachments
 
-import androidx.compose.material3.DropdownMenu
+import com.dotobokuri.fleet.nativeapp.ui.FleetDropdownMenu
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -70,7 +71,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import kotlinx.coroutines.CancellationException
@@ -123,7 +123,7 @@ fun AttachmentPickerButton(
     ) {
       Icon(Icons.Rounded.AddPhotoAlternate, strings.addImageLabel)
     }
-    DropdownMenu(expanded, { expanded = false }, properties = PopupProperties(focusable = false)) {
+    FleetDropdownMenu(expanded, { expanded = false }, properties = PopupProperties(focusable = false)) {
       ImageMenuItems(state, strings, launch) { expanded = false }
     }
   }
@@ -473,7 +473,7 @@ private fun AttachmentGallery(
   source: @Composable (Int) -> GallerySource,
 ) {
   val pager = rememberPagerState(initialPage = initialPage, pageCount = { count })
-  Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+  FleetDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     Column(Modifier.fillMaxSize().background(Color.Black)) {
       Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("${pager.currentPage + 1}/$count", color = Color.White, modifier = Modifier.weight(1f))

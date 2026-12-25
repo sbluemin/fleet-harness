@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Handler
@@ -26,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,7 +37,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -96,6 +97,8 @@ internal fun RosterPrivacy(
   }
   val background = MaterialTheme.colorScheme.background
   val cover = remember(window) { InactiveCover(view, background.toArgb()) }
+  // The theme can change while this window lives.
+  SideEffect { cover.color = background.toArgb() }
   val activity = view.context.findHostActivity()
   // Only the Recents thumbnail, not the live surface or normal screenshots.
   // The single activity root owns this setting; leave the QR window flags alone.
@@ -202,6 +205,7 @@ internal fun RosterPrivacy(
 
 private class InactiveCover(private val view: View, color: Int) {
   private val drawable = ColorDrawable(color)
+  var color by drawable::color
   private var previousAccessibility: Int? = null
   private val resize = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
   private fun fit() = drawable.setBounds(0, 0, view.width, view.height)
@@ -232,7 +236,7 @@ private fun RosterRecovery(
   quiet: Boolean,
   current: () -> Boolean,
 ) {
-  val locale = LocalConfiguration.current.locales[0]
+  val locale = rememberAppLocale()
   val strings = ConnectionsStrings.forLocale(locale)
   val updating = vm.settingsCoordinator.extrasController?.state?.collectAsState()?.value?.updateProgress?.busy == true
   val offline = phase == GAP && hub?.canRetryConnection?.collectAsState()?.value == true

@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -90,7 +91,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentWire
@@ -123,7 +123,6 @@ internal fun DetailSharedFolderSection(
   onRetry: () -> Unit,
   onOpenEntry: (SharedFolderEntry) -> Unit,
   showHeader: Boolean = true,
-  emptyText: String = strings.sharedFolderEmpty,
 ) {
   Column(
     modifier = Modifier.fillMaxWidth(),
@@ -133,7 +132,8 @@ internal fun DetailSharedFolderSection(
       HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
       Spacer(modifier = Modifier.height(6.dp))
       val trailing = when (state) {
-        is SharedFolderUiState.Loaded -> state.list.entries.size.toString()
+        is SharedFolderUiState.Loaded ->
+          if (state.list.entries.isEmpty()) (if (strings.isKorean) "없음" else "None") else state.list.entries.size.toString()
         else -> null
       }
       Row(
@@ -209,7 +209,7 @@ internal fun DetailSharedFolderSection(
       }
       is SharedFolderUiState.Loaded -> {
         if (state.list.entries.isEmpty()) {
-          Row(
+          if (!showHeader) Row(
             modifier = Modifier
               .fillMaxWidth()
               .padding(vertical = 10.dp),
@@ -223,7 +223,7 @@ internal fun DetailSharedFolderSection(
               modifier = Modifier.size(18.dp),
             )
             Text(
-              text = emptyText,
+              text = strings.sharedFolderEmpty,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -357,7 +357,7 @@ internal fun ObjectiveFileViewerDialog(
   // Freeze the displayed order for this visit. Changing pages disposes the previous fetch and zoom state.
   val pages = remember(objectiveId, target) { targets.takeIf { target in it } ?: listOf(target) }
   var index by remember(objectiveId, target) { mutableIntStateOf(pages.indexOf(target)) }
-  Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+  FleetDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
       if (pages.size > 1) {
         Row(

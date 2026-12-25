@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.openui
 
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -143,7 +144,7 @@ internal fun toneColor(tone: OpenUiTone?): Color {
     OpenUiTone.GOOD -> if (dark) Color(0xFF6FCF97) else Color(0xFF1E8E4E)
     OpenUiTone.WARN -> if (dark) Color(0xFFF2C94C) else Color(0xFFB7791F)
     OpenUiTone.BAD -> MaterialTheme.colorScheme.error
-    OpenUiTone.WAIT -> if (dark) Color(0xFF7FB3FF) else Color(0xFF2B6CB0)
+    OpenUiTone.WAIT -> MaterialTheme.colorScheme.onSurfaceVariant
     null -> MaterialTheme.colorScheme.onSurface
   }
 }
@@ -214,11 +215,7 @@ private fun StatsView(node: OpenUiNode.Stats) {
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
     node.items.forEach { stat ->
       Column(
-        modifier = Modifier
-          .weight(1f)
-          .clip(RoundedCornerShape(8.dp))
-          .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-          .padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier = Modifier.weight(1f),
         verticalArrangement = Arrangement.spacedBy(2.dp),
       ) {
         MutedText(stat.label, small = true)
@@ -504,11 +501,7 @@ private fun FactsView(node: OpenUiNode.Facts) {
 private fun CalloutView(node: OpenUiNode.Callout) {
   val accent = if (node.tone == null) MaterialTheme.colorScheme.outline else toneColor(node.tone)
   Row(
-    Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(8.dp))
-      .background(accent.copy(alpha = 0.10f))
-      .padding(10.dp),
+    Modifier.fillMaxWidth(),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Box(Modifier.width(3.dp).height(18.dp).clip(RoundedCornerShape(2.dp)).background(accent))
@@ -536,7 +529,7 @@ private fun TimelineView(node: OpenUiNode.Timeline) {
   Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     node.items.forEach { moment ->
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-        Text(OpenUiText.withoutUuid(moment.time), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(56.dp).padding(top = 2.dp))
+        Text(OpenUiText.withoutUuid(moment.time), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(with(LocalDensity.current) { 60.sp.toDp() }).padding(top = 2.dp))
         Box(Modifier.padding(top = 6.dp)) { Dot(toneColor(stateTone(moment.state)).let { if (moment.state == null) MaterialTheme.colorScheme.outline else it }) }
         Column(Modifier.weight(1f)) {
           BodyText(moment.label)

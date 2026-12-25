@@ -12,10 +12,7 @@ import kotlinx.coroutines.flow.update
 internal data class CommodoreProfileUiState(
   val view: ProfileCommodoreView? = null,
   val summary: ProfileCommodoreListItem? = null,
-  val agentRoster: List<ProfileModelGroup> = emptyList(),
-  val launchRoster: List<ProfileModelGroup> = emptyList(),
-  val routingPoolSummary: ProfileRoutingPoolSummary? = null,
-  val descriptionDraft: String = "",
+  val language: String,
   val isLoading: Boolean = false,
   val isSaving: Boolean = false,
   val isDeleted: Boolean = false,
@@ -28,10 +25,9 @@ internal data class CommodoreProfileUiState(
   val isLoadingDeletePreview: Boolean = false,
   val deleteErrorMessage: String? = null,
 ) {
-  val strings: ProfileStrings get() = ProfileStrings(view?.state?.language)
+  /** The app's language. The Commodore's own language does not decide what this screen speaks. */
+  val strings: ProfileStrings get() = ProfileStrings(language)
   val theaters: List<ProfileTheaterSummary> get() = summary?.theaters ?: emptyList()
-  val isDescriptionDirty: Boolean
-    get() = view != null && descriptionDraft != view.state.descriptionText
 
   fun displayName(commodoreId: String): String =
     view?.state?.alias?.takeIf { it.isNotBlank() }
@@ -42,9 +38,10 @@ internal data class CommodoreProfileUiState(
 internal class CommodoreProfileStateHolder(
   session: ConsoleSessionHandle,
   val commodoreId: String,
+  language: String,
 ) {
   private val api = ProfileApi(session)
-  private val _uiState = MutableStateFlow(CommodoreProfileUiState())
+  private val _uiState = MutableStateFlow(CommodoreProfileUiState(language = language))
   val uiState: StateFlow<CommodoreProfileUiState> = _uiState.asStateFlow()
 
   private var loadedOnce = false
@@ -62,30 +59,14 @@ internal class CommodoreProfileStateHolder(
       coroutineScope {
         val stateDeferred = async { api.loadState(commodoreId, strings.languageParam) }
         val listDeferred = async { runCatching { api.loadCommodoreList() }.getOrNull() }
-        val agentRosterDeferred = async { runCatching { api.loadModelRoster("agent") }.getOrNull() }
-        val launchRosterDeferred = async { runCatching { api.loadModelRoster("launch") }.getOrNull() }
-        val routingPoolDeferred = async { runCatching { api.loadRoutingPoolSummary() }.getOrNull() }
 
         val loadedState = stateDeferred.await()
         val list = listDeferred.await()
-        val loadedAgentRoster = agentRosterDeferred.await()
-        val loadedLaunchRoster = launchRosterDeferred.await()
-        val loadedRoutingPool = routingPoolDeferred.await()
 
         _uiState.update { current ->
-          val prevServerDesc = current.view?.state?.descriptionText
-          val nextDraft = if (prevServerDesc == null || current.descriptionDraft == prevServerDesc) {
-            loadedState.state.descriptionText
-          } else {
-            current.descriptionDraft
-          }
           current.copy(
             view = loadedState,
             summary = list?.firstOrNull { it.commodoreId == commodoreId } ?: current.summary,
-            agentRoster = loadedAgentRoster ?: current.agentRoster,
-            launchRoster = loadedLaunchRoster ?: current.launchRoster,
-            routingPoolSummary = loadedRoutingPool ?: current.routingPoolSummary,
-            descriptionDraft = nextDraft,
             isLoading = false,
             errorMessage = null,
           )
@@ -96,15 +77,6 @@ internal class CommodoreProfileStateHolder(
     } catch (e: Throwable) {
       _uiState.update { it.copy(isLoading = false, errorMessage = strings.errorMessage(e)) }
     }
-  }
-
-  fun updateDescriptionDraft(next: String) {
-    val bounded = if (next.length > ProfileConstants.MAX_DESCRIPTION_LENGTH) {
-      next.substring(0, ProfileConstants.MAX_DESCRIPTION_LENGTH)
-    } else {
-      next
-    }
-    _uiState.update { it.copy(descriptionDraft = bounded) }
   }
 
   suspend fun saveAlias(alias: String?): Boolean {
@@ -120,61 +92,6 @@ internal class CommodoreProfileStateHolder(
           isSaving = false,
           statusNotice = strings.savedNotice,
         )
-      }
-      true
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Throwable) {
-      _uiState.update { it.copy(isSaving = false, errorMessage = strings.errorMessage(e)) }
-      false
-    }
-  }
-
-  suspend fun saveDescription() {
-    val strings = _uiState.value.strings
-    val text = _uiState.value.descriptionDraft.take(ProfileConstants.MAX_DESCRIPTION_LENGTH)
-    _uiState.update { it.copy(isSaving = true, errorMessage = null, statusNotice = null) }
-    try {
-      val updated = api.updateDescription(commodoreId, text, strings.languageParam)
-      _uiState.update {
-        it.copy(
-          view = updated,
-          descriptionDraft = updated.state.descriptionText,
-          isSaving = false,
-          statusNotice = strings.savedNotice,
-        )
-      }
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Throwable) {
-      _uiState.update { it.copy(isSaving = false, errorMessage = strings.errorMessage(e)) }
-    }
-  }
-
-  suspend fun saveCommodoreCoordinates(model: String?, effort: String?, speed: String?): Boolean {
-    val strings = _uiState.value.strings
-    _uiState.update { it.copy(isSaving = true, errorMessage = null, statusNotice = null) }
-    return try {
-      val updated = api.updateCoordinates(commodoreId, model, effort, speed, strings.languageParam)
-      _uiState.update {
-        it.copy(view = updated, isSaving = false, statusNotice = strings.savedNotice)
-      }
-      true
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Throwable) {
-      _uiState.update { it.copy(isSaving = false, errorMessage = strings.errorMessage(e)) }
-      false
-    }
-  }
-
-  suspend fun saveCommanderCoordinates(model: String?, effort: String?, speed: String?): Boolean {
-    val strings = _uiState.value.strings
-    _uiState.update { it.copy(isSaving = true, errorMessage = null, statusNotice = null) }
-    return try {
-      val updated = api.updateCommander(commodoreId, model, effort, speed, strings.languageParam)
-      _uiState.update {
-        it.copy(view = updated, isSaving = false, statusNotice = strings.savedNotice)
       }
       true
     } catch (e: CancellationException) {

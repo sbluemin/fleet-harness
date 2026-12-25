@@ -1,24 +1,18 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -42,8 +35,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -51,8 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.dotobokuri.fleet.nativeapp.more.MoreTone
-import com.dotobokuri.fleet.nativeapp.more.moreToneColors
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
 import kotlinx.coroutines.delay
 
@@ -86,6 +75,7 @@ internal fun severityColor(severity: QuotaSeverity): Color = when (severity) {
 
 internal enum class NoticeTone { NEUTRAL, WARNING, ERROR }
 
+/** A short line. Only a failure or something the person must act on gets color, and never a filled box. */
 @Composable
 internal fun ExtrasNotice(
   text: String,
@@ -95,24 +85,20 @@ internal fun ExtrasNotice(
   onAction: () -> Unit = {},
 ) {
   val tokens = LocalFleetTokens.current
-  val (container, content) = when (tone) {
-    NoticeTone.NEUTRAL -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-    NoticeTone.WARNING -> tokens.warnGlow to tokens.warnInk
-    NoticeTone.ERROR -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+  val color = when (tone) {
+    NoticeTone.NEUTRAL -> tokens.textSecondary
+    NoticeTone.WARNING -> tokens.warnInk
+    NoticeTone.ERROR -> tokens.coralInk
   }
-  Surface(
+  Row(
     modifier = modifier
       .fillMaxWidth()
-      .then(if (tone == NoticeTone.ERROR) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier),
-    shape = RoundedCornerShape(14.dp),
-    color = container,
+      .then(if (tone == NoticeTone.ERROR) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
+      .padding(start = 16.dp, end = if (actionLabel == null) 16.dp else 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
   ) {
-    Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = if (actionLabel == null) 10.dp else 0.dp)) {
-      Text(text = text, style = MaterialTheme.typography.bodySmall, color = content)
-      if (actionLabel != null) {
-        TextButton(onClick = onAction, modifier = Modifier.align(Alignment.End)) { Text(actionLabel) }
-      }
-    }
+    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = color)
+    if (actionLabel != null) TextButton(onClick = onAction) { Text(actionLabel) }
   }
 }
 
@@ -123,9 +109,8 @@ internal fun UndoBar(text: String, actionLabel: String, onUndo: () -> Unit, modi
     modifier = modifier
       .fillMaxWidth()
       .semantics { liveRegion = LiveRegionMode.Polite },
-    shape = RoundedCornerShape(14.dp),
+    shape = FleetShape.Card,
     color = MaterialTheme.colorScheme.inverseSurface,
-    shadowElevation = 6.dp,
   ) {
     Row(
       modifier = Modifier.padding(start = 16.dp, end = 4.dp),
@@ -148,37 +133,36 @@ internal fun UndoBar(text: String, actionLabel: String, onUndo: () -> Unit, modi
   }
 }
 
+/** The refresh item every Console-backed page keeps in its bar menu. */
 @Composable
-internal fun RefreshIconButton(label: String, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
-  IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.semantics { contentDescription = label }) {
-    if (busy) {
-      CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-    } else {
-      Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+internal fun SectionMenu(
+  strings: SettingsStrings,
+  busy: Boolean,
+  onRefresh: () -> Unit,
+  extra: @Composable (dismiss: () -> Unit) -> Unit = {},
+) {
+  FleetMenuButton(strings.detail.menuLabel) { dismiss ->
+    FleetMenuItem(Icons.Rounded.Refresh, strings.usageRefresh, enabled = !busy) {
+      dismiss()
+      onRefresh()
     }
+    extra(dismiss)
   }
 }
 
 @Composable
-internal fun InfoPill(text: String, container: Color? = null, content: Color? = null) {
-  Surface(shape = CircleShape, color = container ?: MaterialTheme.colorScheme.surfaceVariant) {
-    Text(
-      text = text,
-      style = MaterialTheme.typography.labelSmall,
-      color = content ?: MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-    )
-  }
+internal fun StateText(text: String, color: Color = LocalFleetTokens.current.textSecondary) {
+  Text(text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1)
 }
 
+/** Says something only when a limit is close. The usage page has the rest. */
 @Composable
-internal fun QuotaBadgePill(badge: ProviderQuotaBadge, strings: SettingsStrings) {
+internal fun QuotaBadgeText(badge: ProviderQuotaBadge, strings: SettingsStrings) {
   val tokens = LocalFleetTokens.current
-  val text = strings.usageUsedPercent(badge.usedPercent)
   when (badge.severity) {
-    QuotaSeverity.CRITICAL -> InfoPill(text, tokens.coralGlow, tokens.coralInk)
-    QuotaSeverity.WARNING -> InfoPill(text, tokens.warnGlow, tokens.warnInk)
-    QuotaSeverity.NORMAL -> InfoPill(text)
+    QuotaSeverity.CRITICAL -> StateText(strings.usageUsedPercent(badge.usedPercent), tokens.coralInk)
+    QuotaSeverity.WARNING -> StateText(strings.usageUsedPercent(badge.usedPercent), tokens.warnInk)
+    QuotaSeverity.NORMAL -> Unit
   }
 }
 
@@ -192,37 +176,12 @@ internal fun AccountChoice(
   onSelect: () -> Unit,
 ) {
   if (selected) {
-    Text(
-      text = strings.usageUsingBadge,
-      style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-      color = MaterialTheme.colorScheme.primary,
-    )
+    StateText(strings.usageUsingBadge)
     return
   }
-  val accent = moreToneColors(MoreTone.CERULEAN)
-  val dim = if (enabled || selecting) 1f else 0.5f
-  val content = accent.content.copy(alpha = dim)
-  Box(
-    modifier = Modifier
-      .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-      .clip(RoundedCornerShape(12.dp))
-      .clickable(enabled = enabled, role = Role.Button, onClick = onSelect),
-    contentAlignment = Alignment.CenterEnd,
-  ) {
-    Surface(shape = CircleShape, color = accent.container.copy(alpha = accent.container.alpha * dim)) {
-      Row(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        if (selecting) CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp, color = content)
-        Text(
-          text = strings.usageSelectAccount,
-          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-          color = content,
-        )
-      }
-    }
+  TextButton(onClick = onSelect, enabled = enabled) {
+    if (selecting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+    else Text(strings.usageSelectAccount)
   }
 }
 
@@ -248,7 +207,7 @@ internal fun ConfirmDialog(
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(title) },
     text = { Text(body) },

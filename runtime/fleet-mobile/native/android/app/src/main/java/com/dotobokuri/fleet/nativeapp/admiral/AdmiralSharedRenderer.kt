@@ -245,6 +245,7 @@ internal class AdmiralSharedRenderer private constructor(
       slot.surfaceWidth = res
       slot.surfaceHeight = res
       slot.needsRedraw = true
+      slot.resized = true
       if (foreground && slot.group?.covered != true) {
         queueRenderPass()
       }
@@ -315,7 +316,10 @@ internal class AdmiralSharedRenderer private constructor(
         val ok = drawSlotOnGlThread(slot, prog, elapsedSec, frozen)
         if (ok) {
           slot.lastSwapMs = nowMs
-          slot.needsRedraw = false
+          // The first swap after a resize still fills a buffer of the old size.
+          slot.needsRedraw = slot.resized
+          slot.resized = false
+          if (slot.needsRedraw) needsNextFrame = true
         } else {
           slot.needsRedraw = true
           needsNextFrame = true
@@ -346,13 +350,14 @@ internal class AdmiralSharedRenderer private constructor(
     timeSec: Float,
     frozen: Boolean,
   ): Boolean {
+    val width = slot.surfaceWidth.coerceAtLeast(1)
+    val height = slot.surfaceHeight.coerceAtLeast(1)
+    // TextureView puts its own view size back when the app returns, without telling its listener.
+    slot.surfaceTexture?.setDefaultBufferSize(width, height)
     if (!EGL14.eglMakeCurrent(eglDisplay, slot.eglSurface, slot.eglSurface, eglContext)) {
       Log.e(TAG, "eglMakeCurrent(window) failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
       return false
     }
-
-    val width = slot.surfaceWidth.coerceAtLeast(1)
-    val height = slot.surfaceHeight.coerceAtLeast(1)
 
     GLES30.glViewport(0, 0, width, height)
     GLES30.glDisable(GLES30.GL_DEPTH_TEST)
@@ -666,6 +671,7 @@ internal class AdmiralSharedRenderer private constructor(
     var surfaceHeight: Int = 0,
     var lastSwapMs: Long = 0L,
     var needsRedraw: Boolean = true,
+    var resized: Boolean = false,
   )
 
   private class ProgramHandle(val programId: Int) {

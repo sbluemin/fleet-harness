@@ -26,6 +26,8 @@ data class MoreStrings(
   val back: String,
   val closeTool: String,
   val noTheaterReason: String,
+  val moreActions: String,
+  val refresh: String,
 ) {
   companion object {
     val KO = MoreStrings(
@@ -46,6 +48,8 @@ data class MoreStrings(
       back = "뒤로",
       closeTool = "도구 닫기",
       noTheaterReason = "작전 구역을 추가해 주세요",
+      moreActions = "더보기 메뉴",
+      refresh = "새로고침",
     )
 
     val EN = MoreStrings(
@@ -66,6 +70,8 @@ data class MoreStrings(
       back = "Back",
       closeTool = "Close tool",
       noTheaterReason = "Add a Theater",
+      moreActions = "More actions",
+      refresh = "Refresh",
     )
 
     fun forLocale(locale: Locale = Locale.getDefault()): MoreStrings =

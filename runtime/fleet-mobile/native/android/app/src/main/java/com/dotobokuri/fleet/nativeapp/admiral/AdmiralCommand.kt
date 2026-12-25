@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,7 +30,7 @@ internal fun ConversationAccent.buttonColors() = ButtonDefaults.buttonColors(con
 
 @Composable
 internal fun Confirm(title: String, body: String, action: String, danger: Boolean, dismiss: () -> Unit, run: () -> Unit) {
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = dismiss,
     title = { Text(title) },
     text = { Text(body, Modifier.verticalScroll(rememberScrollState())) },
@@ -218,7 +220,7 @@ internal fun JudgmentDock(nav: AdmiralNavigation, accent: ConversationAccent, co
     } else DecisionDock(nav, compact, open)
   }
   if (approvalSheet && approvals.isNotEmpty()) {
-    ModalBottomSheet(onDismissRequest = { approvalSheet = false }) {
+    FleetModalSheet(onDismissRequest = { approvalSheet = false }) {
       Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
         ApprovalCard(nav, accent, folded = false, Modifier.fillMaxWidth()) { approvalSheet = false }
       }

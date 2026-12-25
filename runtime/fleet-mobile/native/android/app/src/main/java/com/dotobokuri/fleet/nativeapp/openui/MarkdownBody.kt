@@ -1,5 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.openui
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -88,7 +92,8 @@ fun MarkdownBody(
     refs = mergedRefs,
     ports = ctx.ports,
   )
-  Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  // Full-size replies breathe; compact uses keep their tighter rhythm.
+  Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (style.isReplySize) 16.dp else 8.dp)) {
     MdBlocks(document.blocks, style, palette, depth = 0)
   }
 }
@@ -189,10 +194,18 @@ private fun MdBlockView(block: MdBlock, style: TextStyle, palette: MarkdownPalet
       }
     }
     is MdBlock.Heading -> {
-      val scale = when (block.level) { 1 -> 1.22f; 2 -> 1.12f; 3 -> 1.05f; else -> 1f }
+      val sized = if (style.isReplySize) {
+        when (block.level) {
+          1 -> style.copy(fontSize = 24.sp, lineHeight = 32.sp)
+          2 -> style.copy(fontSize = 22.sp, lineHeight = 30.sp)
+          else -> style
+        }
+      } else {
+        style.copy(fontSize = style.fontSize * when (block.level) { 1 -> 1.22f; 2 -> 1.12f; 3 -> 1.05f; else -> 1f })
+      }
       InlineText(
         block.text,
-        style.copy(fontSize = style.fontSize * scale, fontWeight = if (block.level <= 4) FontWeight.SemiBold else FontWeight.Medium),
+        sized.copy(fontWeight = if (block.level <= 4) FontWeight.SemiBold else FontWeight.Medium),
         if (block.level == 6) palette.copy(ink = palette.ink.copy(alpha = 0.75f)) else palette,
         Modifier.semantics { heading() },
       )
@@ -238,6 +251,8 @@ private fun MdBlockView(block: MdBlock, style: TextStyle, palette: MarkdownPalet
   }
 }
 
+private val TextStyle.isReplySize: Boolean get() = fontSize.value >= 16f
+
 @Composable
 private fun CodeBlock(block: MdBlock.Code, style: TextStyle, palette: MarkdownPalette) {
   val clipboard = LocalClipboardManager.current
@@ -246,29 +261,29 @@ private fun CodeBlock(block: MdBlock.Code, style: TextStyle, palette: MarkdownPa
   val highlighted = remember(block.language, block.content, palette.dark, palette.ink) {
     highlightCode(block.content, block.language, palette.dark)
   }
-  Surface(color = palette.codeBlock, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Row(modifier = Modifier.fillMaxWidth()) {
+  Surface(color = palette.codeBlock, shape = FleetShape.Card, modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
           text = block.language?.takeIf { it.isNotBlank() } ?: "code",
-          style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+          style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.weight(1f),
         )
         Text(
           text = if (copied) (if (ko) "복사됨" else "Copied") else (if (ko) "복사" else "Copy"),
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+          style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.clickable(role = Role.Button) {
             clipboard.setText(AnnotatedString(block.content))
             copied = true
-          },
+          }.heightIn(min = 48.dp).wrapContentHeight(),
         )
       }
       Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
         Text(
           text = highlighted,
-          style = style.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp),
+          style = style.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp),
           color = palette.ink,
           softWrap = false,
         )

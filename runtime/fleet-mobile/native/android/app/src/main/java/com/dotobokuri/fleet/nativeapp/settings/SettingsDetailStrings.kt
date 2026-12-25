@@ -8,6 +8,15 @@ internal class SettingsDetailStrings private constructor(language: ResolvedLangu
   private val isKo = language == ResolvedLanguage.KO
   private fun pick(ko: String, en: String) = if (isKo) ko else en
 
+  // ── Screen menus ──
+  val menuLabel = pick("화면 메뉴", "Screen actions")
+  val preferTitle = pick("먼저 쓸 공급자", "Preferred providers")
+  val preferNone = pick("없음", "None")
+  val preferNote = pick("고른 차례대로 먼저 써요.", "Used first, in the order you pick them.")
+  val addState = pick("담지 않음", "Not in the pool")
+  val addedState = pick("담김", "In the pool")
+  val orderLabel = pick("순서", "Order")
+
   // ── Usage ──
   val legendAction = pick("막대 읽는 법", "How to read these bars")
   val legendFill = pick("채움은 지금까지 쓴 양이에요.", "Filled — spent so far.")
@@ -248,7 +257,7 @@ internal class SettingsDetailStrings private constructor(language: ResolvedLangu
       "update_available" -> pick("업데이트 가능", "Update available")
       "unsupported" -> pick("최소 버전 미달", "Below minimum version")
       "missing" -> pick("설치 안 됨", "Not installed")
-      else -> pick("확인 필요", "Needs attention")
+      else -> pick("상태 알 수 없음", "Unknown status")
     }
   }
 

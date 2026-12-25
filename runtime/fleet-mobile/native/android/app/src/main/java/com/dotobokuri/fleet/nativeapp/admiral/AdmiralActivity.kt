@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetFilterChip
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -55,15 +58,9 @@ private fun Modifier.ignoreTouches(leaving: Boolean) = if (!leaving) this else p
 
 @Composable
 internal fun AdmiralSheet(title: String, store: AdmiralStore, close: () -> Unit, content: LazyListScope.() -> Unit) {
-  AdmiralSheetFrame(store, close, header = { SheetTitle(title, Modifier.weight(1f)) }) {
+  AdmiralSheetFrame(store, close, header = { closing -> FleetSheetBar(title, trailing = closing) }) {
     SheetList(rememberLazyListState(), Modifier.fillMaxWidth().weight(1f, fill = false), content)
   }
-}
-
-@Composable
-private fun SheetTitle(title: String, modifier: Modifier) {
-  Text(title, modifier, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-    maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -80,13 +77,13 @@ private fun AdmiralSheetFrame(
   /** Set while the sheet shows a page inside itself; the system back gesture then returns instead of closing. */
   back: (() -> Unit)? = null,
   ownsBack: Boolean = false,
-  header: @Composable RowScope.() -> Unit,
+  header: @Composable (closing: @Composable () -> Unit) -> Unit,
   body: @Composable ColumnScope.() -> Unit,
 ) {
   val ko = isAppKorean()
   val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val scope = rememberCoroutineScope()
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = close,
     sheetState = sheet,
     sheetMaxWidth = 720.dp,
@@ -104,9 +101,8 @@ private fun AdmiralSheetFrame(
         .navigationBarsPadding()
         .padding(horizontal = 16.dp),
     ) {
-      Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        header()
-        IconButton(onClick = close) { Icon(Icons.Rounded.Close, ko.word("닫기", "Close")) }
+      Box(Modifier.padding(top = 6.dp)) {
+        header { IconButton(onClick = close) { Icon(Icons.Rounded.Close, ko.word("닫기", "Close")) } }
       }
       if (store.pending != null) LinearProgressIndicator(Modifier.fillMaxWidth())
       ErrorNotice(store)
@@ -116,14 +112,16 @@ private fun AdmiralSheetFrame(
 }
 
 @Composable
-internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (AskKey) -> Unit, close: () -> Unit) {
+internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (AskKey) -> Unit, close: () -> Unit, openDelegation: String? = null) {
   val store = nav.store
   val state = store.state
   val ko = isAppKorean()
   var query by remember { mutableStateOf("") }
   val text = query.trim()
   var filter by remember { mutableStateOf<Section?>(null) }
-  var openId by remember { mutableStateOf<String?>(null) }
+  var openId by remember {
+    mutableStateOf(openDelegation?.let { id -> operations(state.tasks, state.delegations).firstOrNull { row -> row.links.any { it.str("id") == id } }?.id })
+  }
   val prefs = LocalContext.current.let { context -> remember(context) { context.getSharedPreferences("admiral-activity", Context.MODE_PRIVATE) } }
   val folded = remember(prefs) {
     mutableStateMapOf<Section, Boolean>().apply { Section.entries.forEach { put(it, prefs.getBoolean(it.name, false)) } }
@@ -183,7 +181,7 @@ internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (As
   val activityList: LazyListScope.() -> Unit = {
     // The header badge counts these too, so say where the number comes from.
     if (state.approvals.isNotEmpty()) item(key = "approvals") {
-      val accent = conversationAccent(state.tone, LocalFleetDarkTheme.current)
+      val accent = conversationAccent(LocalFleetDarkTheme.current)
       Row(Modifier.fillMaxWidth().background(accent.button.copy(alpha = .16f), RoundedCornerShape(16.dp))
         .clickable(role = Role.Button) { close(); store.focusApproval() }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -195,15 +193,15 @@ internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (As
     item(key = "search") {
       Column {
         OutlinedTextField(query, { if (it.length <= 200) query = it }, Modifier.fillMaxWidth(),
-          placeholder = { Text(ko.word("과거·정리한 작전까지 검색", "Search current and past operations"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+          placeholder = { Text(ko.word("과거·정리한 작전까지 검색", "Search all operations"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
           singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) },
           trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
             Icon(Icons.Rounded.Close, ko.word("검색어 지우기", "Clear search"))
           } }, shape = RoundedCornerShape(18.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          FilterChip(filter == null, { filter = null }, { Text(ko.word("전체", "All")) })
+          FleetFilterChip(ko.word("전체", "All"), filter == null) { filter = null }
           Section.entries.forEach { section ->
-            FilterChip(filter == section, { filter = section }, { Text(ko.word(section.ko, section.en)) })
+            FleetFilterChip(ko.word(section.ko, section.en), filter == section) { filter = section }
           }
         }
       }
@@ -264,21 +262,22 @@ internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (As
   // Both pages share one sheet, so opening an operation does not slide a new sheet up. The pages fill it:
   // a sheet sized to its content would jump whenever the list and the operation differ in height.
   val back = { openId = null }
-  AdmiralSheetFrame(store, close, back = back.takeIf { page.targetState != null }, ownsBack = true, header = {
-    page.AnimatedContent(Modifier.weight(1f), transitionSpec = { paneFade(reduced) }) { id ->
-      Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).ignoreTouches(id != page.targetState),
-        verticalAlignment = Alignment.CenterVertically) {
-        if (id == null) {
-          SheetTitle(ko.word("제독 작전", "Operations"), Modifier.weight(1f))
-          TextButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) }, enabled = store.pending == null && state.unread) {
-            Text(ko.word("모두 확인", "Mark all read"), maxLines = 1)
-          }
-        } else Row(Modifier.weight(1f).clickable(role = Role.Button, onClick = back).heightIn(min = 48.dp),
+  AdmiralSheetFrame(store, close, back = back.takeIf { page.targetState != null }, ownsBack = true, header = { closing ->
+    page.AnimatedContent(Modifier.fillMaxWidth(), transitionSpec = { paneFade(reduced) }) { id ->
+      val live = Modifier.ignoreTouches(id != page.targetState)
+      if (id == null) FleetSheetBar(ko.word("제독 작전", "Operations"), live, leading = {
+        TextButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) }, enabled = store.pending == null && state.unread) {
+          Text(ko.word("모두 확인", "Mark all read"), maxLines = 1)
+        }
+      }, trailing = closing)
+      else Row(live.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable(role = Role.Button, onClick = back).heightIn(min = 48.dp),
           verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(20.dp))
           Text(ko.word("전체 작전", "All operations"), style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
+        closing()
       }
     }
   }) {
@@ -342,7 +341,7 @@ private fun operationDetail(row: Operation, nav: AdmiralNavigation, decide: (Ask
   val state = store.state
   val task = row.task
   val ko = isAppKorean()
-  val accent = conversationAccent(state.tone, LocalFleetDarkTheme.current)
+  val accent = conversationAccent(LocalFleetDarkTheme.current)
   val idle = store.pending == null
   var confirmRecall by remember { mutableStateOf(false) }
 

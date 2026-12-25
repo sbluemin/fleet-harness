@@ -66,6 +66,8 @@ data class CommodoreItem(
   val active: Boolean = false,
   val preview: String? = null,
   val lastAt: Long? = null,
+  /** When the Commodore last answered, or 0. Only this makes a row unread; the person's own message never does. */
+  val lastReplyAt: Long = 0L,
   val theaterCount: Int? = null,
   val runPhase: String? = null,
   val runStep: String? = null,

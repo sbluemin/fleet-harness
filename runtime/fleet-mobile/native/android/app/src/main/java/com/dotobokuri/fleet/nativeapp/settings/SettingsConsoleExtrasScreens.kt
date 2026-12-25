@@ -1,6 +1,16 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
-import androidx.compose.foundation.background
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetPopover
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import com.dotobokuri.fleet.nativeapp.ui.card
+import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesSheet
+import com.dotobokuri.fleet.nativeapp.presence.PresenceStrings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,30 +26,21 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,20 +52,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
  * 구역 콘텐츠의 세로 스크롤 컨테이너. 호스트(SettingsScreen의 폰·분할 Box)는 스크롤을 주지 않으므로
  * 화면보다 긴 구역(모델 목록·사용량·새 기능 등)이 잘리지 않게 각 구역이 직접 스크롤한다.
  * 호스트가 아니라 구역에서 감싸 Lazy 목록을 쓰는 구역이 와도 중첩 스크롤이 생기지 않게 한다.
- * 여백은 설정 목록(SettingsListContent의 contentPadding 16dp·8dp)과 맞춰 카드가 화면 가장자리에 붙지 않게 한다.
+ * 여백은 설정 목록(SettingsListContent의 contentPadding 20dp·12dp)과 맞춰 카드가 화면 가장자리에 붙지 않게 한다.
  */
 @Composable
 internal fun ScrollableSectionBody(content: @Composable () -> Unit) {
@@ -73,7 +71,7 @@ internal fun ScrollableSectionBody(content: @Composable () -> Unit) {
       .fillMaxSize()
       .imePadding()
       .verticalScroll(rememberScrollState())
-      .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+      .padding(start = FleetSpace.Page, end = FleetSpace.Page, top = 12.dp, bottom = 24.dp),
   ) {
     content()
   }
@@ -182,7 +180,6 @@ internal fun buildBuiltInConsoleSections(
       order = -10,
       icon = SettingsRowIcon.MODELS,
       title = { lang -> SettingsStrings.forLanguage(lang).modelsTitle },
-      summary = { lang -> SettingsStrings.forLanguage(lang).modelsSubtitle },
       keywords = listOf(
         "models", "model", "roster", "provider", "routing", "pool", "claude", "codex", "antigravity",
         "anthropic", "cli", "runtime", "compact", "api key",
@@ -192,6 +189,7 @@ internal fun buildBuiltInConsoleSections(
       isAccessible = fullAccessOnly,
       phoneContent = modelsContent,
       splitContent = modelsContent,
+      barMenu = { lang -> ModelsMenu(extrasController, SettingsStrings.forLanguage(lang)) },
     ),
     SettingsSectionDestination(
       id = SettingsMoreProvider.SECTION_USAGE_ID,
@@ -199,10 +197,7 @@ internal fun buildBuiltInConsoleSections(
       order = -1,
       icon = SettingsRowIcon.CHART,
       title = { lang -> SettingsStrings.forLanguage(lang).usageTitle },
-      summary = { lang ->
-        val strings = SettingsStrings.forLanguage(lang)
-        extrasController.quotaSummaryLine(strings) ?: strings.usageSubtitle
-      },
+      summary = { lang -> extrasController.quotaSummaryLine(SettingsStrings.forLanguage(lang)) },
       keywords = listOf(
         "usage", "quota", "limit", "claude", "codex", "antigravity", "anthropic", "credit",
         "사용량", "한도", "구독", "크레딧", "지출",
@@ -210,6 +205,7 @@ internal fun buildBuiltInConsoleSections(
       isAccessible = fullAccessOnly,
       phoneContent = usageContent,
       splitContent = usageContent,
+      barMenu = { lang -> UsageMenu(extrasController, SettingsStrings.forLanguage(lang)) },
     ),
     SettingsSectionDestination(
       id = "connectivity",
@@ -217,8 +213,6 @@ internal fun buildBuiltInConsoleSections(
       order = 10,
       icon = SettingsRowIcon.REMOTE,
       title = { lang -> SettingsStrings.forLanguage(lang).connectivityTitle },
-      summary = { _ -> extrasController.state.value.consoleStatus?.let { ":${it.effectivePort}" } },
-      valueInline = true,
       keywords = listOf(
         "connectivity", "console", "port", "remote", "status", "server",
         "연결", "콘솔", "포트", "원격", "상태", "서버",
@@ -233,8 +227,6 @@ internal fun buildBuiltInConsoleSections(
       order = 0,
       icon = SettingsRowIcon.SPARK,
       title = { lang -> SettingsStrings.forLanguage(lang).whatsNewTitle },
-      summary = { _ -> extrasController.state.value.consoleStatus?.version },
-      valueInline = true,
       keywords = listOf(
         "whatsnew", "release", "notes", "changelog", "update",
         "새 기능", "새로운 기능", "릴리스", "업데이트",
@@ -260,19 +252,14 @@ internal fun buildBuiltInConsoleSections(
       order = 2,
       icon = SettingsRowIcon.INFO,
       title = { lang -> SettingsStrings.forLanguage(lang).versionTitle },
-      summary = { lang ->
-        val strings = SettingsStrings.forLanguage(lang)
-        val consolePart = extrasController.state.value.consoleStatus?.let { "Console v${it.version}" }
-        val appPart = mobileAppVersion?.takeIf { it.isNotBlank() }?.let { "${strings.appVersionLabel} $it" }
-        listOfNotNull(consolePart, appPart).takeIf { it.isNotEmpty() }?.joinToString(" · ")
-      },
+      summary = { _ -> extrasController.state.value.consoleStatus?.let { "v${it.version}" } },
       trailingText = { lang ->
         val extras = extrasController.state.value
         val latest = extras.effectiveLatestVersion
-        if (extras.effectiveUpdateAvailable && !latest.isNullOrBlank()) {
-          "v$latest ↑"
-        } else {
-          SettingsStrings.forLanguage(lang).checkNow
+        when {
+          extras.effectiveUpdateAvailable && !latest.isNullOrBlank() -> "v$latest ↑"
+          extras.updateCheckError != null -> SettingsStrings.forLanguage(lang).checkNow
+          else -> null
         }
       },
       trailingFailed = { extrasController.state.value.updateCheckError != null },
@@ -292,8 +279,8 @@ internal fun ExtrasCard(
 ) {
   Surface(
     modifier = modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(20.dp),
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    shape = FleetShape.Card,
+    color = LocalFleetTokens.current.card,
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
       content()
@@ -310,7 +297,7 @@ internal fun ExtrasErrorBanner(
 ) {
   Surface(
     modifier = Modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(14.dp),
+    shape = FleetShape.Card,
     color = MaterialTheme.colorScheme.errorContainer,
   ) {
     Row(
@@ -345,7 +332,7 @@ internal fun SettingsConnectivityDetailContent(
 
   Column(
     modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+    verticalArrangement = Arrangement.spacedBy(24.dp),
   ) {
     state.statusError?.let { error ->
       ExtrasErrorBanner(
@@ -355,20 +342,22 @@ internal fun SettingsConnectivityDetailContent(
       )
     }
 
+    ConnectedDevicesGroup(controller, state)
+
     val status = state.consoleStatus
     if (status != null) {
       ExtrasCard {
         KeyValueRow(label = strings.consoleNameLabel, value = status.name)
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        FleetGroupDivider()
         KeyValueRow(label = strings.consoleChannelLabel, value = status.channel)
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        FleetGroupDivider()
         KeyValueRow(label = strings.consoleWorkspacesLabel, value = status.workspaces.toString())
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        FleetGroupDivider()
         KeyValueRow(
           label = strings.consolePortModeLabel,
           value = if (status.portMode == "static") strings.consolePortStatic else strings.consolePortDynamic,
         )
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        FleetGroupDivider()
         KeyValueRow(label = strings.consoleEffectivePortLabel, value = status.effectivePort.toString())
       }
       if (!status.portHonored) {
@@ -392,6 +381,32 @@ internal fun SettingsConnectivityDetailContent(
   }
 }
 
+/** Who else is looking at this Console. The drawer used to hold this. */
+@Composable
+private fun ConnectedDevicesGroup(controller: SettingsConsoleExtrasController, state: SettingsConsoleExtrasState) {
+  val flow = remember(controller, state.sessionEpoch) { controller.connectedDevices() } ?: return
+  val payload = flow.collectAsState().value ?: return
+  val locale = rememberAppLocale()
+  val presence = remember(locale) { PresenceStrings.forLocale(locale) }
+  var open by remember { mutableStateOf(false) }
+  ExtrasCard {
+    FleetGroupRow(
+      title = presence.sheetTitle,
+      value = payload.devices.size.toString(),
+      onClick = { open = true },
+      modifier = Modifier.semantics { contentDescription = presence.drawerAccessibilityLabel(payload.devices.size) },
+    )
+  }
+  if (open) {
+    PresenceDevicesSheet(
+      consoleLabel = state.consoleStatus?.name.orEmpty(),
+      payload = payload,
+      reducedMotion = LocalFleetDisplayEnvironment.current.effectiveReducedMotion,
+      onDismiss = { open = false },
+    )
+  }
+}
+
 @Composable
 internal fun SettingsWhatsNewDetailContent(
   controller: SettingsConsoleExtrasController,
@@ -410,7 +425,7 @@ internal fun SettingsWhatsNewDetailContent(
 
   LaunchedEffect(state.sessionEpoch, locale) { controller.loadReleaseNotes(locale) }
 
-  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       for (option in listOf(ResolvedLanguage.EN, ResolvedLanguage.KO)) {
         FilterChip(
@@ -465,8 +480,6 @@ internal fun SettingsWhatsNewDetailContent(
               Row(verticalAlignment = Alignment.CenterVertically) {
                 val label = if (group.id != "all-updates") group.label else if (ko) "제품 분류 이전 업데이트" else "Pre-product-grouping updates"
                 Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                Text(if (ko) "${items.size}건" else "${items.size} " + if (items.size == 1) "update" else "updates",
-                  style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 Icon(Icons.Rounded.ChevronRight, null)
               }
               Text(items.first().text, style = MaterialTheme.typography.bodyMedium)
@@ -482,7 +495,7 @@ internal fun SettingsWhatsNewDetailContent(
             section.items.forEach { item ->
               Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("•")
-                Text(item.text, style = MaterialTheme.typography.bodyMedium)
+                Text(item.text, style = MaterialTheme.typography.bodyLarge)
               }
             }
           }
@@ -510,11 +523,7 @@ private fun SettingsReleaseNote.productGroups(ko: Boolean): List<ReleaseGroup> =
 }
 
 @Composable
-private fun ReleaseNotice(message: String) {
-  Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(12.dp)) {
-    Text(message, Modifier.fillMaxWidth().padding(12.dp), style = MaterialTheme.typography.bodySmall)
-  }
-}
+private fun ReleaseNotice(message: String) = FleetGroupNote(message)
 
 @Composable
 private fun ReleaseSelector(notes: List<SettingsReleaseNote>, index: Int, ko: Boolean, select: (SettingsReleaseNote) -> Unit) {
@@ -530,7 +539,7 @@ private fun ReleaseSelector(notes: List<SettingsReleaseNote>, index: Int, ko: Bo
       Text(title(notes[index]), Modifier.weight(1f))
       Icon(Icons.Rounded.ExpandMore, null)
     }
-    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+    FleetPopover(open, { open = false }) {
       notes.drop(page * 10).take(10).forEach { note ->
         DropdownMenuItem(text = { Text(title(note)) }, onClick = { open = false; select(note) })
       }
@@ -559,26 +568,11 @@ internal fun SettingsHelpDetailContent(
   ) {
     ExtrasCard {
       strings.helpTopics.forEachIndexed { index, topic ->
-        if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-          )
-          Text(
-            text = topic,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-        }
+        if (index > 0) FleetGroupDivider()
+        Text(
+          topic, Modifier.fillMaxWidth().padding(16.dp),
+          style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface,
+        )
       }
     }
     val uri = LocalUriHandler.current
@@ -586,22 +580,16 @@ internal fun SettingsHelpDetailContent(
     val repo = "https://github.com/sbluemin/fleet-harness"
     var linkFailed by remember { mutableStateOf(false) }
     ExtrasCard {
-      for ((label, url) in listOf(
+      listOf(
         (if (ko) "GitHub 저장소" else "GitHub repository") to repo,
         (if (ko) "최신 릴리스" else "Latest release") to "$repo/releases/latest",
-      )) {
-        TextButton(onClick = { linkFailed = runCatching { uri.openUri(url) }.isFailure }, modifier = Modifier.fillMaxWidth()) {
-          Text(label)
-        }
+      ).forEachIndexed { index, (label, url) ->
+        if (index > 0) FleetGroupDivider()
+        FleetGroupRow(label, onClick = { linkFailed = runCatching { uri.openUri(url) }.isFailure })
       }
     }
     if (linkFailed) Text(if (ko) "링크를 열 수 없어요." else "Could not open the link.", color = MaterialTheme.colorScheme.error)
-    Text(
-      text = strings.helpNote,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 6.dp),
-    )
+    FleetGroupNote(strings.helpNote)
   }
 }
 
@@ -625,7 +613,7 @@ internal fun SettingsVersionDetailContent(
 
   Column(
     modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+    verticalArrangement = Arrangement.spacedBy(24.dp),
   ) {
     ExtrasCard {
       KeyValueRow(
@@ -633,11 +621,11 @@ internal fun SettingsVersionDetailContent(
         value = state.consoleStatus?.let { "v${it.version}" } ?: "–",
       )
       state.consoleStatus?.channel?.let { channel ->
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        FleetGroupDivider()
         KeyValueRow(label = strings.consoleChannelLabel, value = channel)
       }
       appVersion?.let { ver ->
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        FleetGroupDivider()
         KeyValueRow(label = strings.mobileAppVersionLabel, value = "v$ver")
       }
     }
@@ -656,29 +644,7 @@ internal fun SettingsVersionDetailContent(
 }
 
 @Composable
-private fun KeyValueRow(
-  label: String,
-  value: String,
-) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(horizontal = 16.dp, vertical = 13.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-      color = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.weight(1f),
-    )
-    Text(
-      text = value,
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-  }
-}
+private fun KeyValueRow(label: String, value: String) = FleetGroupRow(title = label, value = value)
 
 @Composable
 private fun ConsoleUpdateActions(
@@ -730,7 +696,7 @@ private fun ConsoleUpdateActions(
     OutlinedButton(onClick = controller::checkForUpdates, modifier = Modifier.fillMaxWidth()) { Text(strings.checkNow) }
   }
   if (confirming && offer != null) {
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { confirming = false },
       title = { Text("Console v${offer.version} → v${offer.target}") },
       text = {

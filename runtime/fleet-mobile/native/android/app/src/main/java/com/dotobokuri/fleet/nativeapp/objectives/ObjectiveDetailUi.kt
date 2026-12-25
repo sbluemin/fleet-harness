@@ -1,5 +1,22 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Outbox
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.foundation.layout.statusBarsPadding
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
+import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,7 +51,6 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
@@ -170,7 +186,6 @@ internal fun ObjectiveDetailScreen(
     (onArchiveStandalone != null || canMutate)
   val launchRoster = rememberLaunchRoster(fileTransport?.takeIf { foundObjective != null }, strings)
   var rosterEditor by remember(sessionKey, foundObjective?.id) { mutableStateOf<RosterEditor?>(null) }
-  var overflowMenuOpen by remember(sessionKey, foundObjective?.id) { mutableStateOf(false) }
   var actionError by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
   var followupError by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
   var actionNotice by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
@@ -202,7 +217,7 @@ internal fun ObjectiveDetailScreen(
 
   val evidenceFold = foundObjective?.let { rememberDetailFold(sessionKey, it, DetailSection.EVIDENCE) }
   val shouldLoadSharedFolder = evidenceFold?.value == true ||
-    (foundObjective?.isSwarm == true && foundObjective.results.isEmpty())
+    foundObjective?.results?.isEmpty() == true
   LaunchedEffect(foundObjective?.id, foundObjective?.boardUpdatedAt, sessionKey, fileTransport, sharedReloadTick, shouldLoadSharedFolder) {
     if (!shouldLoadSharedFolder) return@LaunchedEffect
     val obj = foundObjective ?: return@LaunchedEffect
@@ -326,203 +341,99 @@ internal fun ObjectiveDetailScreen(
     return
   }
 
-  val drawerOverlayHost = remember(session?.sessionKey, foundObjective?.id) { ObjectiveDrawerOverlayHost() }
+  var goalChatOpen by remember(session?.sessionKey, foundObjective?.id) { mutableStateOf(false) }
 
   Box(modifier = Modifier.fillMaxSize()) {
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     topBar = reviewHeader ?: {
-      CenterAlignedTopAppBar(
-        expandedHeight = 56.dp * LocalDensity.current.fontScale.coerceAtLeast(1f),
-        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-          containerColor = MaterialTheme.colorScheme.background,
-          titleContentColor = MaterialTheme.colorScheme.onBackground,
-        ),
-        navigationIcon = {
-          IconButton(onClick = onBack) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-              contentDescription = strings.backAria,
-            )
-          }
-        },
-        title = {
-          Text(
-            text = foundObjective?.let { strings.detailPanelStatus(it) } ?: strings.title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        },
-        actions = {
-          if (resolution is ObjectiveDetailResolution.Found) {
-            if (fileTransport != null && !resolution.objective.archived) {
-              IconButton(
-                onClick = { openCommanderChat(null) },
-              ) {
-                Icon(
-                  imageVector = Icons.Outlined.ChatBubbleOutline,
-                  contentDescription = if (strings.isKorean) "지휘관 대화" else "Commander chat",
-                )
+      FleetTopBar(
+        modifier = Modifier.statusBarsPadding(),
+        leading = { FleetIconButton(Icons.AutoMirrored.Outlined.ArrowBack, strings.backAria, onBack) },
+        trailing = {
+          if (foundObjective != null) {
+            FleetMenuButton(if (strings.isKorean) "작업 메뉴" else "Objective menu", enabled = !isMutating) { dismiss ->
+              if (session != null && !foundObjective.archived) {
+                FleetMenuItem(Icons.Outlined.Forum, if (strings.isKorean) "목표 대화" else "Goal chat") { dismiss(); goalChatOpen = true }
               }
-            }
-            IconButton(
-              onClick = {
+              if (canMutate) {
+                val allowedActions = foundObjective.allowedDetailActions()
+                if (allowedActions.showCommenceOrResume) {
+                  FleetMenuItem(
+                    Icons.Outlined.PlayArrow,
+                    if (foundObjective.commanderStarted && !foundObjective.planning) strings.resumeAction else strings.commenceAction,
+                    enabled = !busy && foundObjective.criteriaProposals.isEmpty() && boardController.isLaunchAvailable(foundObjective.commodoreId),
+                  ) {
+                    dismiss()
+                    pendingConfirm = DetailConfirmKind.COMMENCE
+                  }
+                }
+                if (allowedActions.showEdit) {
+                  FleetMenuItem(Icons.Outlined.Edit, strings.editObjectiveAction) {
+                    dismiss()
+                    activeInputDialog = DetailInputKind.EDIT
+                  }
+                }
+                if (allowedActions.showPlan) {
+                  FleetMenuItem(Icons.Outlined.Route, if (foundObjective.commanderStarted) strings.replanAction else strings.planAction, enabled = !busy) {
+                    dismiss()
+                    activeInputDialog = DetailInputKind.PLAN
+                  }
+                }
+                if (allowedActions.showSteer) {
+                  FleetMenuItem(Icons.Outlined.SwapHoriz, strings.steerAction) {
+                    dismiss()
+                    activeInputDialog = DetailInputKind.STEER
+                  }
+                }
+                if (allowedActions.showHandOff) {
+                  FleetMenuItem(Icons.Outlined.Outbox, strings.handOffAction, enabled = !busy) {
+                    dismiss()
+                    pendingConfirm = DetailConfirmKind.HAND_OFF
+                  }
+                }
+                if (allowedActions.showComplete && foundObjective.criteriaProposals.isEmpty() && !foundObjective.hasPendingEdits) {
+                  FleetMenuItem(Icons.Outlined.Check, strings.completeAction, enabled = !busy) {
+                    dismiss()
+                    pendingConfirm = DetailConfirmKind.COMPLETE
+                  }
+                }
+                if (allowedActions.showExtend) {
+                  FleetMenuItem(Icons.Outlined.Add, strings.extendAction, enabled = !busy) {
+                    dismiss()
+                    activeInputDialog = DetailInputKind.EXTEND
+                  }
+                }
+                if (allowedActions.showReopen) {
+                  FleetMenuItem(Icons.Outlined.Replay, strings.reopenAction, enabled = !busy) {
+                    dismiss()
+                    pendingConfirm = DetailConfirmKind.REOPEN
+                  }
+                }
+                val compactable = foundObjective.compactableSessionCount()
+                FleetMenuItem(
+                  Icons.Outlined.Compress, if (strings.isKorean) "컨텍스트 압축" else "Compact context",
+                  enabled = compactable > 0 && !isCompacting && !isMutating,
+                ) {
+                  dismiss()
+                  pendingConfirm = DetailConfirmKind.COMPACT
+                }
+              }
+              if (canArchive) {
+                FleetMenuItem(Icons.Outlined.Archive, strings.archiveAction) {
+                  dismiss()
+                  pendingConfirm = DetailConfirmKind.ARCHIVE
+                }
+              }
+              FleetMenuItem(Icons.Outlined.Refresh, strings.refreshAria, enabled = !isRefreshing) {
+                dismiss()
                 sharedReloadTick += 1
                 onRefresh()
-              },
-              enabled = !isRefreshing,
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.Refresh,
-                contentDescription = strings.refreshAria,
-              )
-            }
-            if (canMutate || canArchive) {
-              Box {
-                IconButton(
-                  onClick = { overflowMenuOpen = true },
-                  enabled = !isMutating,
-                ) {
-                  Icon(
-                    imageVector = Icons.Outlined.MoreVert,
-                    contentDescription = if (strings.isKorean) "작업 메뉴" else "Objective menu",
-                  )
-                }
-                DropdownMenu(
-                  expanded = overflowMenuOpen,
-                  onDismissRequest = { overflowMenuOpen = false },
-                ) {
-                  if (canMutate) {
-                    val allowedActions = foundObjective.allowedDetailActions()
-                    if (allowedActions.showEdit) {
-                      DropdownMenuItem(
-                        text = { Text(strings.editObjectiveAction) },
-                        onClick = {
-                          overflowMenuOpen = false
-                          activeInputDialog = DetailInputKind.EDIT
-                        },
-                      )
-                    }
-                    if (allowedActions.showPlan) {
-                      DropdownMenuItem(
-                        text = { Text(if (foundObjective.commanderStarted) strings.replanAction else strings.planAction) },
-                        enabled = !busy,
-                        onClick = {
-                          overflowMenuOpen = false
-                          activeInputDialog = DetailInputKind.PLAN
-                        },
-                      )
-                    }
-                    if (allowedActions.showSteer) {
-                      DropdownMenuItem(
-                        text = { Text(strings.steerAction) },
-                        onClick = {
-                          overflowMenuOpen = false
-                          activeInputDialog = DetailInputKind.STEER
-                        },
-                      )
-                    }
-                    if (allowedActions.showHandOff) {
-                      DropdownMenuItem(
-                        text = { Text(strings.handOffAction) },
-                        enabled = !busy,
-                        onClick = {
-                          overflowMenuOpen = false
-                          pendingConfirm = DetailConfirmKind.HAND_OFF
-                        },
-                      )
-                    }
-                    if (allowedActions.showComplete && foundObjective.criteriaProposals.isEmpty() && !foundObjective.hasPendingEdits) {
-                      DropdownMenuItem(
-                        text = { Text(strings.completeAction) },
-                        enabled = !busy,
-                        onClick = {
-                          overflowMenuOpen = false
-                          pendingConfirm = DetailConfirmKind.COMPLETE
-                        },
-                      )
-                    }
-                    if (allowedActions.showExtend) {
-                      DropdownMenuItem(
-                        text = { Text(strings.extendAction) },
-                        enabled = !busy,
-                        onClick = {
-                          overflowMenuOpen = false
-                          activeInputDialog = DetailInputKind.EXTEND
-                        },
-                      )
-                    }
-                    if (allowedActions.showReopen) {
-                      DropdownMenuItem(
-                        text = { Text(strings.reopenAction) },
-                        enabled = !busy,
-                        onClick = {
-                          overflowMenuOpen = false
-                          pendingConfirm = DetailConfirmKind.REOPEN
-                        },
-                      )
-                    }
-                    if (allowedActions.showStop) {
-                      DropdownMenuItem(
-                        text = { Text(strings.stopAction, color = MaterialTheme.colorScheme.error) },
-                        onClick = {
-                          overflowMenuOpen = false
-                          pendingConfirm = DetailConfirmKind.STOP
-                        },
-                      )
-                    }
-                    val compactable = foundObjective.compactableSessionCount()
-                    DropdownMenuItem(
-                      text = {
-                        Column {
-                          Text(if (strings.isKorean) "컨텍스트 압축" else "Compact context")
-                          if (compactable == 0) {
-                            Text(
-                              text = if (strings.isKorean) "압축할 세션이 없어요" else "No sessions to compact",
-                              style = MaterialTheme.typography.labelSmall,
-                              color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                          }
-                        }
-                      },
-                      enabled = compactable > 0 && !isCompacting && !isMutating,
-                      onClick = {
-                        overflowMenuOpen = false
-                        pendingConfirm = DetailConfirmKind.COMPACT
-                      },
-                    )
-                  }
-                  if (canArchive) {
-                    DropdownMenuItem(
-                      text = { Text(strings.archiveAction) },
-                      onClick = {
-                        overflowMenuOpen = false
-                        pendingConfirm = DetailConfirmKind.ARCHIVE
-                      },
-                    )
-                  }
-                }
               }
             }
           }
         },
-      )
-    },
-    // B-16 bottom follow-up composer & collapsible goal chat drawer (never auto-opened on entry).
-    bottomBar = {
-      if (foundObjective != null && session != null && !foundObjective.archived && reviewHeader == null) {
-        ObjectiveDetailBottomConversationDock(
-          session = session,
-          objective = foundObjective,
-          commodoreName = commodoreName,
-          commodores = commodores,
-          activeObjectives = activeObjectives,
-          avatarLooks = avatarLooks,
-          korean = strings.isKorean,
-          overlayHost = drawerOverlayHost,
-        )
-      }
+      ) { FleetTitle(strings.title) }
     },
   ) { innerPadding ->
     when (resolution) {
@@ -721,11 +632,8 @@ internal fun ObjectiveDetailScreen(
                   onCommanderChat = if (fileTransport != null && !objective.archived) ({ openCommanderChat(null) }) else null,
                   onCommence = { pendingConfirm = DetailConfirmKind.COMMENCE },
                   onSteer = { activeInputDialog = DetailInputKind.STEER },
-                  onPlan = { activeInputDialog = DetailInputKind.PLAN },
-                  onHandOff = { pendingConfirm = DetailConfirmKind.HAND_OFF },
                   onComplete = { pendingConfirm = DetailConfirmKind.COMPLETE },
                   onStop = { pendingConfirm = DetailConfirmKind.STOP },
-                  onExtend = { activeInputDialog = DetailInputKind.EXTEND },
                 )
               }
             }
@@ -757,8 +665,8 @@ internal fun ObjectiveDetailScreen(
               val label = if (objective.isSolo) strings.commanderRole else if (strings.isKorean) "구성원" else "Members"
               DetailFoldHeader(
                 label, strings, membersOpen,
-                if (objective.hasRosterWarning) (if (strings.isKorean) "확인 필요" else "Needs attention")
-                else if (objective.isSolo) null else (objective.members.size + 1).toString(),
+                objective.rosterTrouble(strings.isKorean).takeUnless { membersOpen }
+                  ?: if (objective.isSolo) null else (objective.members.size + 1).toString(),
               ) { membersOpen = !membersOpen }
               if (membersOpen) {
                 ObjectiveRosterSection(
@@ -804,7 +712,6 @@ internal fun ObjectiveDetailScreen(
                   numbered = numbered,
                   assigneeRole = objective.memberRole(mission.memberId) ?: strings.commanderRole,
                   strings = strings,
-                  showDivider = index < objective.missions.lastIndex,
                 )
               }
             }
@@ -818,10 +725,11 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            val swarmSharedOnly = objective.isSwarm && objective.results.isEmpty()
+            // Without evidence this group is just the shared folder, so it is not named twice.
+            val sharedOnly = objective.results.isEmpty()
             if (objective.results.isNotEmpty() || fileTransport != null) {
               item(key = "evidence_header") {
-                val sharedCountMeta = if (swarmSharedOnly) {
+                val sharedCountMeta = if (sharedOnly) {
                   val loaded = sharedFolderState as? SharedFolderUiState.Loaded
                   when {
                     loaded == null -> null
@@ -831,7 +739,7 @@ internal fun ObjectiveDetailScreen(
                   }
                 } else null
                 DetailFoldHeader(
-                  if (swarmSharedOnly) strings.sectionSharedFolder
+                  if (sharedOnly) strings.sectionSharedFolder
                   else if (strings.isKorean) "증거 · 공유 폴더" else "Evidence and shared folder",
                   strings,
                   evidenceOpen,
@@ -861,12 +769,7 @@ internal fun ObjectiveDetailScreen(
                   onOpenEntry = { entry ->
                     activeViewerTarget = ObjectiveViewerTarget.SharedFile(entry)
                   },
-                  showHeader = !swarmSharedOnly,
-                  emptyText = if (swarmSharedOnly) {
-                    if (strings.isKorean) "없음" else "None"
-                  } else {
-                    strings.sharedFolderEmpty
-                  },
+                  showHeader = !sharedOnly,
                 )
               }
             }
@@ -930,7 +833,18 @@ internal fun ObjectiveDetailScreen(
       }
     }
   }
-  drawerOverlayHost.active?.invoke()
+  if (goalChatOpen && foundObjective != null && session != null && !foundObjective.archived) {
+    ObjectiveGoalChat(
+      session = session,
+      objective = foundObjective,
+      commodoreName = commodoreName,
+      commodores = commodores,
+      activeObjectives = activeObjectives,
+      avatarLooks = avatarLooks,
+      korean = strings.isKorean,
+      onClose = { goalChatOpen = false },
+    )
+  }
   }
 
   val editor = rosterEditor
@@ -1108,7 +1022,7 @@ internal fun ObjectiveDetailScreen(
         onSubmission?.invoke(ReviewSubmission.IDLE)
       }
     }
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = dismiss,
       title = { Text(dialogTitle) },
       text = {
@@ -1339,24 +1253,13 @@ private fun DetailHeroHeader(
     theaterName?.takeIf(String::isNotBlank),
   ).joinToString(strings.affiliationSeparator)
 
-  val metaParts = buildList {
-    if (affiliation.isNotEmpty()) add(affiliation)
-    // Headcount always includes the Commander (`members.size + 1`), accurate even when `members` is empty.
-    if (!objective.isSolo) add(strings.membersCount(objective.members.size + 1))
-    if (objective.hasLivePersonHold) add(strings.personTurnBadge)
-    if (objective.today) add(strings.todayBadge)
-    if (objective.dueDate != null) add(strings.dueDateLabel(objective.dueDate))
-    if (showReadOnlyBadge) add(strings.readOnlyBadge)
-  }
-
-  val progressParts = buildList {
-    if (objective.missionsTotalCount > 0) {
-      add(strings.missionsSummary(objective.missionsDoneCount, objective.missionsTotalCount))
-    }
-    if (objective.criteriaTotalCount > 0) {
-      add(strings.criteriaProgress(objective.criteriaMetCount, objective.criteriaTotalCount))
-    }
-  }
+  // One line: where it stands, whose it is, and what the person cannot miss.
+  val status = listOfNotNull(
+    strings.statusLabel(objective),
+    affiliation.takeIf(String::isNotBlank),
+    objective.dueDate?.let { strings.dueDateLabel(it) },
+    strings.readOnlyBadge.takeIf { showReadOnlyBadge },
+  ).joinToString(strings.affiliationSeparator)
 
   Column(
     modifier = Modifier.fillMaxWidth(),
@@ -1366,25 +1269,13 @@ private fun DetailHeroHeader(
     SwarmTitleText(
       title = objective.title,
       isSwarm = objective.isSwarm,
-      style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+      style = MaterialTheme.typography.titleLarge,
       color = MaterialTheme.colorScheme.onBackground,
       korean = strings.isKorean,
       modifier = Modifier.semantics { heading() },
     )
 
-    Text(
-      text = metaParts.joinToString(strings.affiliationSeparator),
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    if (progressParts.isNotEmpty()) {
-      Text(
-        text = progressParts.joinToString(strings.affiliationSeparator),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
+    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }
 
@@ -1398,14 +1289,7 @@ private fun DetailCriteriaSection(
     modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
-    LinearProgressIndicator(
-      progress = { metCount.toFloat() / criteria.size },
-      modifier = Modifier.fillMaxWidth().semantics { stateDescription = strings.criteriaProgress(metCount, criteria.size) },
-    )
     criteria.forEachIndexed { index, criterion ->
-      if (index > 0) {
-        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-      }
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -1483,9 +1367,6 @@ private fun DetailProposalsSection(
     )
     DetailHoldAction(objective, "criteria", canMutate, isMutating, strings, onReturn)
     objective.criteriaProposals.forEachIndexed { index, proposal ->
-      if (index > 0) {
-        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-      }
       val targetText = proposal.targetId?.let { targetId ->
         objective.criteria.firstOrNull { it.id == targetId }?.text
       }
@@ -1539,13 +1420,14 @@ private fun DetailProposalsSection(
             modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            val noteLabel = when {
-              proposal.annotation == null -> if (strings.isKorean) "메모" else "Add note"
-              else -> if (strings.isKorean) "메모 수정" else "Edit note"
-            }
-            DetailActionButton(noteLabel, !isMutating) { onNote(proposal) }
             DetailActionButton(strings.rejectProposal, !isMutating) { onReject(proposal.id) }
-            DetailActionButton(strings.approveProposal, !isMutating, primary = true) { onApprove(proposal.id) }
+            DetailActionButton(strings.approveProposal, !isMutating, primary = objective.criteriaProposals.size == 1) { onApprove(proposal.id) }
+            FleetMenuButton(if (strings.isKorean) "제안 메뉴" else "Proposal menu", enabled = !isMutating) { dismiss ->
+              FleetMenuItem(
+                Icons.Outlined.Edit,
+                if (proposal.annotation == null) (if (strings.isKorean) "메모" else "Add note") else if (strings.isKorean) "메모 수정" else "Edit note",
+              ) { dismiss(); onNote(proposal) }
+            }
           }
         }
       }
@@ -1580,9 +1462,6 @@ private fun DetailDecisionsSection(
       trailing = decisions.size.toString(),
     )
     decisions.forEachIndexed { index, decision ->
-      if (index > 0) {
-        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-      }
       val answer = decision.formattedAnswer(strings.decisionDeclined)
       Column(
         modifier = Modifier
@@ -1633,9 +1512,6 @@ private fun DetailResultsSection(
       trailing = results.size.toString(),
     )
     results.forEachIndexed { index, entry ->
-      if (index > 0) {
-        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-      }
       val title = when (entry) {
         is ObjectiveResultItem.PullRequest ->
           entry.label ?: entry.observationTitle ?: "${entry.owner}/${entry.repo} #${entry.number}"
@@ -1761,7 +1637,7 @@ private fun SectionHeader(
 
 @Composable
 private fun successAccentColor(): Color =
-  com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current.positive
+  com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current.textPrimary
 
 // ── Objective Action Bar, Banners & Dialogs ────────────────────────────────
 
@@ -1811,54 +1687,34 @@ private fun DetailActionBar(
   onCommanderChat: (() -> Unit)? = null,
   onCommence: () -> Unit,
   onSteer: () -> Unit,
-  onPlan: () -> Unit,
-  onHandOff: () -> Unit,
   onComplete: () -> Unit,
   onStop: () -> Unit,
-  onExtend: () -> Unit,
 ) {
   val hasProposals = objective.criteriaProposals.isNotEmpty()
-  val isResume = objective.commanderStarted && !objective.planning
   val ready = !isMutating && !busy
   val canLaunch = ready && launchAvailable
   val allowedActions = objective.allowedDetailActions()
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // One main action. The rest live in the menu, except stop: it has to be in sight while work runs.
+    val steers = !objective.isDone && objective.hasPendingEdits
+    val completes = allowedActions.showComplete && !steers && !hasProposals
+    val commences = allowedActions.showCommenceOrResume && !objective.commanderStarted && !hasProposals && !steers
+    val chatIsMain = !steers && !completes && !commences && !hasProposals
     Row(
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      when {
+        steers -> DetailActionButton(strings.steerAction, !isMutating && !hasProposals && launchAvailable, primary = true, onClick = onSteer)
+        completes -> DetailActionButton(strings.completeAction, ready, primary = true, onClick = onComplete)
+        commences -> DetailActionButton(strings.commenceAction, canLaunch, primary = true, onClick = onCommence)
+      }
       if (onCommanderChat != null) {
         DetailActionButton(
-          label = if (strings.isKorean) "지휘관 대화" else "Commander chat",
-          enabled = !isMutating,
-          onClick = onCommanderChat,
-        )
-      }
-      if (allowedActions.showCommenceOrResume) {
-        DetailActionButton(
-          if (isResume) strings.resumeAction else strings.commenceAction,
-          canLaunch && !hasProposals, primary = !objective.hasPendingEdits, onClick = onCommence,
-        )
-      }
-      if (!objective.isDone && objective.hasPendingEdits) {
-        DetailActionButton(
-          strings.steerAction, !isMutating && !hasProposals && launchAvailable, primary = true, onClick = onSteer,
-        )
-      }
-      if (allowedActions.showPlan) {
-        DetailActionButton(if (objective.commanderStarted) strings.replanAction else strings.planAction, canLaunch, onClick = onPlan)
-      }
-      if (allowedActions.showHandOff) DetailActionButton(strings.handOffAction, ready, onClick = onHandOff)
-      if (allowedActions.showComplete) {
-        DetailActionButton(
-          strings.completeAction, ready && !hasProposals && !objective.hasPendingEdits,
-          primary = !objective.hasPendingEdits, onClick = onComplete,
+          if (strings.isKorean) "지휘관 대화" else "Commander chat", !isMutating, primary = chatIsMain, onClick = onCommanderChat,
         )
       }
       if (allowedActions.showStop) DetailActionButton(strings.stopAction, !isMutating, danger = true, onClick = onStop)
-      if (allowedActions.showExtend) {
-        DetailActionButton(strings.extendAction, canLaunch, onClick = onExtend)
-      }
     }
     val reason = when {
       objective.isDone || hasProposals -> null
@@ -1932,7 +1788,7 @@ private fun ObjectiveEditDialog(
   val scope = rememberCoroutineScope()
   val canSave = !submitting && title.trim().isNotEmpty() && (!busy || (today == initialToday && dueDate == initialDueDate))
 
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = { if (!submitting) onDismiss() },
     title = { Text(strings.editObjectiveTitle) },
     text = {
@@ -2034,7 +1890,7 @@ private fun ObjectiveContextDialog(
   val scope = rememberCoroutineScope()
   val canSubmit = !submitting && !busy && (!required || text.trim().isNotEmpty())
 
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = { if (!submitting) onDismiss() },
     title = { Text(title) },
     text = {

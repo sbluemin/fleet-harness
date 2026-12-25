@@ -1,5 +1,19 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AlternateEmail
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import com.dotobokuri.fleet.nativeapp.attachments.ImageMenuItems
+import com.dotobokuri.fleet.nativeapp.attachments.rememberComposerPicker
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetPopover
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -132,8 +146,24 @@ internal fun AdmiralComposer(
     else -> ko.word("제독에게 요청을 입력하세요…", "Ask Admiral anything…")
   }
 
+  var menu by remember { mutableStateOf(false) }
+  var mentionNonce by remember { mutableLongStateOf(0L) }
+  val imageStrings = remember(locale) { AttachmentStrings(locale) }
+  val launchImages = rememberComposerPicker(store.attachments, imageStrings)
+  val choose: (String) -> Unit = { nextMode ->
+    when (nextMode) {
+      "plan" -> store.enterPlanning()
+      "full" -> confirmFull = true
+      else -> {
+        store.exitPlanCompose()
+        if (state.fullCommand) store.command("ask")
+      }
+    }
+  }
+
   ReferenceComposer(
-    document = document, candidates = candidates, accent = accent, canSend = canSend, enabled = !sending,
+    showAtButton = false, triggerAtNonce = mentionNonce,
+    document = document, candidates = candidates, canSend = canSend, enabled = !sending,
     onEdit = {
       if (it.value.text.length <= MAX_MESSAGE) {
         store.draft = it
@@ -185,113 +215,74 @@ internal fun AdmiralComposer(
         clear = { store.draft = store.draft.clearToken(); clear() })
     },
     tray = {
-      if (!inPlanStage && !compact) {
-        CommandModes(
-          selectedMode = uiMode,
-          accent = accent,
-          enabled = store.pending == null,
-          choose = { nextMode ->
-            when (nextMode) {
-              "plan" -> store.enterPlanning()
-              "full" -> confirmFull = true
-              else -> {
-                store.exitPlanCompose()
-                if (state.fullCommand) store.command("ask")
+      // Full command acts without asking, so any mode but the default stays named here.
+      if (!inPlanStage && uiMode != "ask") ActiveMode(uiMode, enabled = store.pending == null) { choose("ask") }
+    },
+    leading = {
+      Box {
+        IconButton(onClick = { menu = true }, enabled = !sending, modifier = Modifier.size(48.dp)) {
+          Icon(Icons.Outlined.Add, strings.composerMoreAria, Modifier.size(24.dp))
+        }
+        FleetPopover(menu, { menu = false }) {
+          if (!inPlanStage) {
+            for ((key, label) in commandModes(ko)) {
+              FleetMenuItem(modeIcon(key, uiMode == key), label, enabled = store.pending == null && (uiMode != key || key == "plan")) {
+                menu = false
+                choose(key)
               }
             }
-          },
-        )
-      }
-    },
-    leading = { AttachmentPickerButton(store.attachments, enabled = !sending, strings = remember(locale) { AttachmentStrings(locale) }) },
-    trailing = {
-      val label = when {
-        stop -> strings.stopTurn
-        sending -> strings.sendingAria
-        else -> strings.sendAria
-      }
-      IconButton(onClick = { if (stop) store.change(ConsoleRoute.ADMIRAL_STOP) else store.send(plan = sendAsPlan) },
-        enabled = if (stop) store.pending == null else canSend,
-        modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
-        Box(Modifier.size(34.dp).clip(CircleShape)
-          .background(if (stop) MaterialTheme.colorScheme.errorContainer else accent.button.copy(alpha = if (canSend || sending) 1f else .5f)),
-          contentAlignment = Alignment.Center) {
-          when {
-            sending || store.pending == ConsoleRoute.ADMIRAL_STOP ->
-              CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = if (stop) MaterialTheme.colorScheme.onErrorContainer else accent.icon)
-            stop -> Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
-            else -> Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(18.dp), tint = accent.icon.copy(alpha = if (canSend) 1f else .5f))
           }
+          FleetMenuItem(Icons.Outlined.AlternateEmail, ko.word("작전·태스크포스 멘션", "Mention an operation or TaskForce")) {
+            menu = false
+            mentionNonce += 1L
+          }
+          ImageMenuItems(store.attachments, imageStrings, launchImages) { menu = false }
         }
       }
+    },
+    trailing = {
+      com.dotobokuri.fleet.nativeapp.ui.ComposerAction(
+        canSend = canSend,
+        isSending = sending,
+        sendLabel = strings.sendAria,
+        sendingLabel = strings.sendingAria,
+        onSend = { store.send(plan = sendAsPlan) },
+        stopLabel = strings.stopTurn,
+        isStopping = store.pending != null,
+        onStop = if (stop) ({ store.change(ConsoleRoute.ADMIRAL_STOP) }) else null,
+      )
     },
   )
   if (confirmFull) ConfirmFullCommand(store) { confirmFull = false }
 }
 
-/** Chat, full command, or operation planning. Choosing full command always opens its confirmation first. */
+private fun commandModes(ko: Boolean) = listOf(
+  "ask" to ko.word("대화", "Chat"),
+  "full" to ko.word("전권 위임", "Full command"),
+  "plan" to ko.word("작전 입안", "Plan operation"),
+)
+
+private fun modeIcon(key: String, selected: Boolean) = when {
+  selected -> Icons.Rounded.Check
+  key == "full" -> Icons.Rounded.Bolt
+  key == "plan" -> Icons.Rounded.Map
+  else -> Icons.Rounded.ChatBubbleOutline
+}
+
 @Composable
-private fun CommandModes(
-  selectedMode: String,
-  accent: ConversationAccent,
-  enabled: Boolean,
-  choose: (String) -> Unit,
-) {
+private fun ActiveMode(mode: String, enabled: Boolean, onLeave: () -> Unit) {
   val ko = isAppKorean()
-  val modes = remember(ko) {
-    listOf(
-      "ask" to ko.word("대화", "Chat"),
-      "full" to ko.word("전권 위임", "Full command"),
-      "plan" to ko.word("작전 입안", "Plan operation"),
-    )
-  }
-  val note = when (selectedMode) {
-    "full" -> ko.word("작전을 세우고 맡기는 일을 묻지 않고 처리해요", "Plans and delegates without asking first")
-    "plan" -> ko.word("한 줄만 적으면 제독이 첫 계획을 그려 와요", "One line and Admiral drafts the fleet first")
-    else -> ko.word("맡기기 전에는 늘 허락을 구해요", "Always asks before delegating")
-  }
-  Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 10.dp, top = 4.dp)) {
-    Row(
-      Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-      for ((modeKey, label) in modes) {
-        val selected = selectedMode == modeKey
-        Box(
-          Modifier
-            .heightIn(min = 38.dp)
-            .selectable(
-              selected = selected,
-              enabled = enabled && (!selected || modeKey == "plan"),
-              role = Role.RadioButton,
-            ) { choose(modeKey) }
-            .padding(horizontal = 2.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = label,
-            modifier = Modifier
-              .background(
-                if (selected) accent.button.copy(alpha = .22f) else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
-                RoundedCornerShape(50),
-              )
-              .padding(horizontal = 10.dp, vertical = 5.dp),
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-      }
-    }
-    Text(
-      text = note,
-      modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
+  val tokens = LocalFleetTokens.current
+  val label = commandModes(ko).first { it.first == mode }.second
+  Row(
+    Modifier.padding(start = 16.dp, top = 8.dp).clip(CircleShape).background(tokens.surfaceRaised)
+      .clickable(enabled = enabled, onClickLabel = ko.word("대화로 돌아가기", "Back to chat"), role = Role.Button, onClick = onLeave)
+      .heightIn(min = 36.dp).padding(horizontal = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Text(label, style = MaterialTheme.typography.bodySmall, color = if (mode == "full") tokens.warnInk else tokens.textPrimary, maxLines = 1)
+    Icon(Icons.Rounded.Close, null, Modifier.size(16.dp), tint = tokens.textSecondary)
   }
 }
 

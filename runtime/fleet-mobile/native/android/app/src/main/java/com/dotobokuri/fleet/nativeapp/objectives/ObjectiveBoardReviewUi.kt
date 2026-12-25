@@ -1,5 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import com.dotobokuri.fleet.nativeapp.ui.FleetRow
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -79,6 +84,11 @@ internal fun ReviewInbox(
           Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
+      if (loaded && reviews.size > 1) item(key = "__walk__") {
+        TextButton(onClick = { select(0) }, Modifier.padding(horizontal = 8.dp)) {
+          Text(if (ko) "차례로 답하기" else "Go through them one by one")
+        }
+      }
       itemsIndexed(reviews, key = { _, entry -> entry.key }) { index, entry ->
         val owner = names[entry.owner].orEmpty()
         val label = when (entry) {
@@ -99,40 +109,16 @@ internal fun ReviewInbox(
           is BoardReview.Question -> entry.ask.objectiveTitle
           is BoardReview.Objective -> entry.item.primaryReviewReason
         }
-        val titleIsSwarm = entry is BoardReview.Objective && entry.item.isSwarm
-        val contextIsSwarm = if (entry is BoardReview.Question) {
-          rememberObjectiveIsSwarm(entry.ask.objectiveId, explicitMode = entry.ask.executionMode)
-        } else {
-          false
-        }
-        Row(
-          Modifier.fillMaxWidth().clickable(enabled = loaded) { select(index) }.padding(horizontal = 20.dp, vertical = 14.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(highlightBoardText("$label · $owner", search), style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.primary)
-            SwarmTitleText(
-              title = highlightBoardText(title, search),
-              isSwarm = titleIsSwarm,
-              style = MaterialTheme.typography.titleMedium,
-              maxLines = if (entry is BoardReview.Question) 1 else 2,
-              overflow = TextOverflow.Ellipsis,
-              korean = ko,
-            )
-            if (!context.isNullOrBlank()) SwarmTitleText(
-              title = highlightBoardText(context, search),
-              isSwarm = contextIsSwarm,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              korean = ko,
-            )
-          }
-          Icon(Icons.Outlined.ChevronRight, contentDescription = null)
-        }
-        HorizontalDivider(Modifier.padding(horizontal = 20.dp))
+        FleetRow(
+          title = title,
+          titleContent = {
+            Text(highlightBoardText(title, search), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+          },
+          subtitle = owner,
+          onClick = { if (loaded) select(index) },
+          modifier = Modifier.semantics { if (!context.isNullOrBlank()) stateDescription = context },
+          trailing = { Text(label, style = MaterialTheme.typography.bodySmall, color = LocalFleetTokens.current.warnInk, maxLines = 1) },
+        )
       }
     }
   }
@@ -202,6 +188,7 @@ internal fun BoardReviewScreen(
           Icon(Icons.Outlined.ChevronRight, if (ko) "다음" else "Next")
         }
       },
+      colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
     )
   }
   key(cursor.key) {

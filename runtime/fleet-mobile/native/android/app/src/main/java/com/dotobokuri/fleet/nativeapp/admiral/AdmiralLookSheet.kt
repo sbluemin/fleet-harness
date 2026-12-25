@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,7 +37,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import com.dotobokuri.fleet.nativeapp.ui.home.rememberHomePalette
 import kotlinx.coroutines.CancellationException
@@ -203,7 +204,7 @@ internal fun AdmiralLookSheet(
     }
   }
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = { if (!saving) onClose() },
     sheetState = sheetState,
     sheetMaxWidth = 640.dp,
@@ -220,17 +221,7 @@ internal fun AdmiralLookSheet(
         .navigationBarsPadding(),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Row(
-        Modifier.fillMaxWidth().padding(top = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = labels.title,
-          modifier = Modifier.weight(1f),
-          style = MaterialTheme.typography.titleLarge,
-          fontWeight = FontWeight.Bold,
-          color = palette.primaryText,
-        )
+      FleetSheetBar(labels.title, Modifier.padding(top = 6.dp), leading = {
         TextButton(
           onClick = {
             picked = true
@@ -241,10 +232,11 @@ internal fun AdmiralLookSheet(
           },
           enabled = !saving && !isDefault,
         ) { Text(labels.reset) }
+      }, trailing = {
         IconButton(onClick = { if (!saving) onClose() }) {
           Icon(Icons.Rounded.Close, labels.close, tint = palette.primaryText)
         }
-      }
+      })
 
       Spacer(Modifier.height(10.dp))
 

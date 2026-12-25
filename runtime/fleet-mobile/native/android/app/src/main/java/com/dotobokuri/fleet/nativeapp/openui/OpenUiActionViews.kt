@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -167,7 +168,6 @@ private fun TagText(tag: String) {
     maxLines = 1,
     softWrap = false,
     overflow = TextOverflow.Ellipsis,
-    modifier = Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp, vertical = 2.dp),
   )
 }
 
@@ -216,9 +216,7 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
     Row(
       Modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(8.dp))
-        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-        .padding(horizontal = 10.dp, vertical = 8.dp)
+        .padding(vertical = 8.dp)
         .semantics(mergeDescendants = true) { disabled() },
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -253,9 +251,9 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
     Modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(8.dp))
-      .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
       .clickable(enabled = enabled, role = Role.Button) { block.open(raw) }
-      .padding(horizontal = 10.dp, vertical = 8.dp),
+      .heightIn(min = 48.dp)
+      .padding(vertical = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
@@ -294,7 +292,6 @@ private fun EntitySurface(raw: String, target: OpenUiTarget?, title: String?, su
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 2.dp),
           )
         }
       }

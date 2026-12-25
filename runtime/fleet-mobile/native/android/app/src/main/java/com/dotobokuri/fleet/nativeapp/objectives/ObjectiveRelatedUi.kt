@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.objectives
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -10,7 +11,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 
@@ -28,7 +28,7 @@ internal fun RelatedObjectiveDialog(
   onOpen: (String) -> Unit,
   onBack: () -> Unit,
 ) {
-  Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+  FleetDialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     key(transport.sessionKey, target) {
       val state = controller?.state?.collectAsState()?.value
       val resolution = when {

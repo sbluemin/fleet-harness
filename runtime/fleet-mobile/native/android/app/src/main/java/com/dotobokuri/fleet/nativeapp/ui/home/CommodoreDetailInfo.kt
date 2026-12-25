@@ -1,16 +1,15 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
-import androidx.compose.foundation.BorderStroke
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,11 +21,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
-import com.dotobokuri.fleet.nativeapp.memory.MemoryProjection
 import com.dotobokuri.fleet.nativeapp.profile.ProfileApi
 import com.dotobokuri.fleet.nativeapp.profile.ProfileApiException
 import com.dotobokuri.fleet.nativeapp.profile.ProfileCommodoreView
@@ -130,7 +127,6 @@ internal class DescriptionEditor(
 @Composable
 internal fun CommodoreDetailDescription(
   editor: DescriptionEditor,
-  updatedAt: Long?,
   korean: Boolean,
   canEdit: Boolean,
   onSave: () -> Unit,
@@ -140,18 +136,13 @@ internal fun CommodoreDetailDescription(
   val actions = remember(korean) { ProfileStrings(if (korean) "ko" else "en") }
   val editing = canEdit && editor.editing
   val edit = { editor.editing = true }
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = if (palette.isDark) palette.floatingSurface else palette.subtleSurface,
-    border = BorderStroke(1.dp, palette.hairline),
-    modifier = Modifier.fillMaxWidth().testTag("commodore-detail-description"),
-  ) {
+  FleetGroup(Modifier.testTag("commodore-detail-description")) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
           strings.descriptionLabel,
-          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-          color = palette.primaryText,
+          style = MaterialTheme.typography.bodySmall,
+          color = palette.secondaryText,
           modifier = Modifier.weight(1f),
         )
         if (canEdit && !editing) {
@@ -163,14 +154,10 @@ internal fun CommodoreDetailDescription(
       if (!editing) {
         Text(
           text = editor.stored.ifBlank { strings.descriptionPlaceholder },
-          style = MaterialTheme.typography.bodyMedium,
-          color = if (editor.stored.isBlank()) palette.mutedText else palette.secondaryText,
+          style = MaterialTheme.typography.bodyLarge,
+          color = if (editor.stored.isBlank()) palette.secondaryText else palette.primaryText,
           modifier = Modifier.fillMaxWidth().then(if (canEdit) Modifier.clickable(onClick = edit) else Modifier),
         )
-        if (editor.stored.isNotBlank()) {
-          Text(strings.descriptionRev(editor.revision, MemoryProjection.formatDay(updatedAt ?: 0L)),
-            style = MaterialTheme.typography.labelSmall, color = palette.mutedText)
-        }
       } else {
         OutlinedTextField(
           value = editor.draft,
@@ -182,12 +169,12 @@ internal fun CommodoreDetailDescription(
           modifier = Modifier.fillMaxWidth().testTag("commodore-detail-description-field"),
         )
         Text(strings.descriptionRev(editor.revision, "${editor.draft.length}/8,000"),
-          style = MaterialTheme.typography.labelSmall, color = palette.mutedText)
+          style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
         if (editor.conflict) {
-          Surface(shape = RoundedCornerShape(12.dp), color = palette.selectedRowBg) {
-            Column(Modifier.padding(12.dp)) {
+          Column {
+            Column {
               Text(strings.conflict(editor.revision), color = palette.primaryText, style = MaterialTheme.typography.bodySmall)
-              TextButton(onClick = editor::reset, enabled = !editor.saving) { Text(strings.loadLatest) }
+              TextButton(editor::reset, Modifier.offset(x = (-12).dp), enabled = !editor.saving) { Text(strings.loadLatest) }
             }
           }
         }

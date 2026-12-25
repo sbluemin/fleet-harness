@@ -1137,6 +1137,7 @@ internal class FleetRemoteClient(
           active = active,
           preview = preview,
           lastAt = lastAt,
+          lastReplyAt = (obj.optJSONObject("lastResponse")?.opt("at") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
           theaterCount = theaters?.length(),
           theaters = buildList {
             if (theaters != null) for (j in 0 until theaters.length()) {

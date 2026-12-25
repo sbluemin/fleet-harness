@@ -1,5 +1,18 @@
 package com.dotobokuri.fleet.nativeapp.taskforce
 
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.material.icons.outlined.Forum
+import com.dotobokuri.fleet.nativeapp.conversation.ChatTopBar
+import com.dotobokuri.fleet.nativeapp.conversation.MessageMenu
+import com.dotobokuri.fleet.nativeapp.mongle.ListAvatar
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetMenuItem
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import com.dotobokuri.fleet.nativeapp.ui.quietLink
 import com.dotobokuri.fleet.nativeapp.conversation.ComposerEditors
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuote
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationQuoteCodec
@@ -118,11 +131,10 @@ import com.dotobokuri.fleet.nativeapp.admiral.AdmiralStyle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.conversation.CHAT_MAX_BUBBLE_DP
-import com.dotobokuri.fleet.nativeapp.conversation.chatBubbleShape
+import com.dotobokuri.fleet.nativeapp.conversation.ChatBubbleShape
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreOpenUiNavigator
 import com.dotobokuri.fleet.nativeapp.conversation.ReferenceCandidate
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationAccent
-import com.dotobokuri.fleet.nativeapp.conversation.chatAgentBubbleColors
 import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
@@ -314,8 +326,8 @@ internal fun TaskForceRoomScreen(
 
   val isDarkTheme = LocalFleetDarkTheme.current
   val pageColor = chatPageColor(isDarkTheme)
-  val accent = remember(isDarkTheme) { conversationAccent(null, isDarkTheme) }
-  val (agentFill, agentInk) = remember(isDarkTheme) { chatAgentBubbleColors(isDarkTheme) }
+  val accent = remember(isDarkTheme) { conversationAccent(isDarkTheme) }
+  val agentInk = MaterialTheme.colorScheme.onBackground
 
   Surface(
     modifier = modifier.fillMaxSize().then(motionModifier),
@@ -473,9 +485,9 @@ internal fun TaskForceRoomScreen(
     val bubbleBodyStyle = remember(baseBodyStyle) { baseBodyStyle.copy(fontSize = 16.sp, lineHeight = 24.sp) }
     Box(modifier = Modifier.fillMaxSize().then(underSheet).imePadding()) {
       BoxWithConstraints(Modifier.fillMaxSize().semantics { contentDescription = strings.logAria }) {
-        val available = maxWidth - 32.dp
-        val humanWidth = minOf(CHAT_MAX_BUBBLE_DP, available * 0.82f, available - 48.dp).coerceAtLeast(0.dp)
-        val agentWidth = minOf(CHAT_MAX_BUBBLE_DP, available - 36.dp).coerceAtLeast(0.dp)
+        val available = maxWidth - 40.dp
+        val humanWidth = minOf(CHAT_MAX_BUBBLE_DP, available * com.dotobokuri.fleet.nativeapp.conversation.PERSON_BUBBLE_FRACTION).coerceAtLeast(0.dp)
+        val agentWidth = minOf(CHAT_MAX_BUBBLE_DP, available).coerceAtLeast(0.dp)
         when {
           state.isLoadingInitial && state.entries.isEmpty() -> {
             Box(Modifier.fillMaxSize().padding(top = topChrome, bottom = bottomChrome), contentAlignment = Alignment.Center) {
@@ -486,7 +498,7 @@ internal fun TaskForceRoomScreen(
               }
             }
           }
-          state.entries.isEmpty() -> {
+          state.entries.none { it.isChatRow } -> {
             Box(
               Modifier.fillMaxSize().padding(top = topChrome, bottom = bottomChrome).padding(horizontal = 24.dp),
               contentAlignment = Alignment.Center,
@@ -509,8 +521,7 @@ internal fun TaskForceRoomScreen(
             LazyColumn(
               state = listState,
               modifier = Modifier.fillMaxSize(),
-              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topChrome + 12.dp, bottom = bottomChrome + 8.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+              contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topChrome + 12.dp, bottom = bottomChrome + 8.dp),
             ) {
               if (state.hasMore) {
                 item(key = "__load_earlier__") {
@@ -535,7 +546,7 @@ internal fun TaskForceRoomScreen(
               val activePreviewTransport = attachmentTransport?.takeIf {
                 !state.hidden && !state.unavailable && store.roomId == state.roomId
               }
-              items(rows, key = { it.key }) { row ->
+              itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
                 when (row) {
                   TaskForceRow.Boundary -> NewReplyBoundary(strings.newReplies)
                   is TaskForceRow.Toggle -> {
@@ -552,6 +563,9 @@ internal fun TaskForceRoomScreen(
                     Box(Modifier.fillMaxWidth().background(tint, RoundedCornerShape(16.dp))) {
                       TaskForceLedgerItem(
                         entry = entry,
+                        continues = (rows.getOrNull(index - 1) as? TaskForceRow.Entry)?.item?.let {
+                          it.kind == entry.kind && it.commodoreId == entry.commodoreId
+                        } == true,
                         admiralState = admiralState, reducedMotion = reducedMotion,
                         bySeq = bySeq, onReveal = ::reveal,
                         memberName = { id -> membersById[id]?.name ?: memberLabel(id) },
@@ -562,10 +576,8 @@ internal fun TaskForceRoomScreen(
                         roomMembers = state.members,
                         avatarLooks = avatarLooks,
                         memberLabel = memberLabel,
-                        formatTime = formatTime,
                         strings = strings,
                         accent = accent,
-                        agentFill = agentFill,
                         agentInk = agentInk,
                         humanMaxWidth = humanWidth,
                         agentMaxWidth = agentWidth,
@@ -598,16 +610,13 @@ internal fun TaskForceRoomScreen(
               scope.launch { listState.scrollToItem(lastIdx, Int.MAX_VALUE / 2) }
             }
           },
-          shape = RoundedCornerShape(999.dp),
-          color = MaterialTheme.colorScheme.surface,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          shadowElevation = 3.dp,
-          modifier = Modifier.defaultMinSize(minHeight = 40.dp).semantics { contentDescription = strings.jumpLatestAria },
+          shape = CircleShape,
+          color = LocalFleetTokens.current.surfaceCapsule,
+          border = BorderStroke(1.dp, LocalFleetTokens.current.surfaceCapsuleRim),
+          modifier = Modifier.size(48.dp).semantics { contentDescription = strings.jumpLatestAria },
         ) {
-          Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
-            Spacer(Modifier.width(4.dp))
-            Text(strings.jumpLatest, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.onSurface)
+          Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface)
           }
         }
       }
@@ -626,11 +635,9 @@ internal fun TaskForceRoomScreen(
           judgingIds = if (room?.chainPaused == true) emptySet() else state.judging.toSet(),
           avatarLooks = avatarLooks,
           memberLabel = memberLabel,
-          isSplitLayout = isSplitLayout,
           strings = strings,
           onBack = handleBack,
           onOpenMenu = onOpenMenu,
-          onOpenMembers = { store.openSheet(TaskForceSheetTab.MEMBERS) },
           onOpenOverview = { store.openSheet(TaskForceSheetTab.OVERVIEW) },
         )
       }
@@ -754,100 +761,25 @@ private fun TaskForceTopBar(
   judgingIds: Set<String>,
   avatarLooks: Map<String, AvatarLook>,
   memberLabel: (String) -> String,
-  isSplitLayout: Boolean,
   strings: TaskForceStrings,
   onBack: () -> Unit,
   onOpenMenu: () -> Unit,
-  onOpenMembers: () -> Unit,
   onOpenOverview: () -> Unit,
 ) {
-  val palette = rememberHomePalette()
-  val countText = memberIds.takeIf { it.isNotEmpty() }?.let { strings.memberCount(it.size) }
-  val portraitAria = listOfNotNull(roomName, countText, strings.members).joinToString(", ")
-
-  Box(
-    modifier = Modifier
-      .fillMaxWidth()
-      .windowInsetsPadding(
-        WindowInsets.navigationBars
-          .union(WindowInsets.displayCutout)
-          .only(WindowInsetsSides.Horizontal),
-      )
-      .padding(horizontal = 16.dp, vertical = 10.dp),
-    contentAlignment = Alignment.TopCenter,
+  ChatTopBar(
+    name = roomName,
+    backLabel = strings.backAria,
+    onBack = onBack,
+    modifier = Modifier.windowInsetsPadding(
+      WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+    ),
+    openLabel = strings.detailsAria,
+    onOpen = onOpenOverview,
+    avatar = { TaskForceAvatarCluster(memberIds, avatarLooks, memberLabel, judgingIds, size = 32.dp) },
   ) {
-    if (isSplitLayout) {
-      HomeFloatingMenuButton(
-        onClick = onOpenMenu,
-        contentDescriptionText = strings.menuAria,
-        modifier = Modifier.align(Alignment.TopStart),
-      )
-    } else {
-      HomeFloatingBackButton(
-        onClick = onBack,
-        contentDescriptionText = strings.backAria,
-        modifier = Modifier.align(Alignment.TopStart),
-      )
-    }
-
-    HomeCircularIconButton(
-      onClick = onOpenOverview,
-      contentDescriptionText = strings.detailsAria,
-      modifier = Modifier.align(Alignment.TopEnd),
-    ) {
-      Icon(
-        imageVector = Icons.Outlined.Info,
-        contentDescription = null,
-        tint = palette.primaryText,
-        modifier = Modifier.size(20.dp),
-      )
-    }
-
-    Column(
-      modifier = Modifier
-        .padding(horizontal = 54.dp)
-        .clip(RoundedCornerShape(16.dp))
-        .semantics { contentDescription = portraitAria }
-        .clickable(role = Role.Button, onClick = onOpenMembers),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      TaskForceAvatarCluster(memberIds, avatarLooks, memberLabel, judgingIds, size = 44.dp)
-      Spacer(Modifier.height(4.dp))
-      Surface(
-        shape = CircleShape,
-        color = palette.floatingSurface,
-        border = BorderStroke(1.dp, palette.hairline),
-        shadowElevation = if (palette.isDark) 0.dp else 1.dp,
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-          Text(
-            text = roomName,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.primaryText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-          )
-          if (countText != null) {
-            Text(
-              text = "· $countText",
-              style = MaterialTheme.typography.labelMedium,
-              color = palette.mutedText,
-              maxLines = 1,
-            )
-          }
-          Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            tint = palette.mutedText,
-            modifier = Modifier.size(16.dp),
-          )
-        }
-      }
+    FleetMenuButton(strings.menuAria) { dismiss ->
+      FleetMenuItem(Icons.Outlined.Forum, if (strings.isKorean) "대화 목록" else "All conversations") { dismiss(); onOpenMenu() }
+      FleetMenuItem(Icons.Outlined.Info, if (strings.isKorean) "주제와 사령관" else "Topic and members") { dismiss(); onOpenOverview() }
     }
   }
 }
@@ -856,6 +788,7 @@ private fun TaskForceTopBar(
 @Composable
 private fun TaskForceLedgerItem(
   entry: TaskForceEntry,
+  continues: Boolean,
   admiralState: AdmiralState?,
   reducedMotion: Boolean,
   bySeq: Map<Long, TaskForceEntry>,
@@ -868,10 +801,8 @@ private fun TaskForceLedgerItem(
   roomMembers: List<String>,
   avatarLooks: Map<String, AvatarLook>,
   memberLabel: (String) -> String,
-  formatTime: (Long) -> String,
   strings: TaskForceStrings,
   accent: ConversationAccent,
-  agentFill: Color,
   agentInk: Color,
   humanMaxWidth: Dp,
   agentMaxWidth: Dp,
@@ -883,7 +814,7 @@ private fun TaskForceLedgerItem(
   onOpenObjectiveDetail: (String, String) -> Unit,
 ) {
   val palette = rememberHomePalette()
-  val clipboard = LocalClipboardManager.current
+  val gap = if (continues) FleetSpace.Paragraph else FleetSpace.Turn
   val previewTargets = remember(roomId, previewSessionKey, entry.seq, entry.images) {
     entry.images.map { img ->
       com.dotobokuri.fleet.nativeapp.attachments.AttachmentPreviewTarget.TaskForce(
@@ -895,28 +826,19 @@ private fun TaskForceLedgerItem(
     }
   }
   when (entry.kind) {
-    "system" -> {
-      if (entry.code == "topic-changed") {
-        TopicChange(entry, strings)
-        return
-      }
-      val isWarn = entry.code == "chain-paused"
-      Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-        Text(
-          text = formatSystemEntryText(entry, memberLabel, strings),
-          style = MaterialTheme.typography.labelSmall,
-          color = if (isWarn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-          textAlign = TextAlign.Center,
-        )
-      }
-    }
+    "system" -> Text(
+      text = formatSystemEntryText(entry, memberLabel, strings),
+      modifier = Modifier.fillMaxWidth().padding(top = gap),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.error,
+    )
     "person" -> {
       val (body, quotes) = remember(entry.text) { ConversationQuoteCodec.split(entry.text) }
       val hasCopy = body.isNotBlank()
-      Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.End) {
+      Column(Modifier.fillMaxWidth().padding(top = gap), horizontalAlignment = Alignment.End) {
         Box {
           Surface(
-            shape = chatBubbleShape(LocalFleetDarkTheme.current),
+            shape = ChatBubbleShape,
             color = accent.bubble,
             modifier = Modifier
               .widthIn(max = humanMaxWidth)
@@ -938,74 +860,49 @@ private fun TaskForceLedgerItem(
             }
           }
           if (hasCopy) {
-            // Keep focus on the protected roster window so opening the menu never revokes the room lease.
-            DropdownMenu(
-              expanded = menuExpanded,
-              onDismissRequest = onDismissMenu,
-              properties = PopupProperties(focusable = false),
-            ) {
-              DropdownMenuItem(
-                text = { Text(if (strings.isKorean) "인용하기" else "Quote") },
-                onClick = {
-                  onDismissMenu()
-                  onQuote(ConversationQuote(excerpt = body, sourceLabel = if (strings.isKorean) "나" else "You"))
-                },
-              )
-              DropdownMenuItem(
-                text = { Text(strings.copyAction) },
-                leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)) },
-                onClick = {
-                  onDismissMenu()
-                  clipboard.setText(AnnotatedString(body))
-                },
-              )
-            }
+            MessageMenu(menuExpanded, entry.at, body, if (strings.isKorean) "나" else "You", onQuote, onDismissMenu)
           }
-        }
-        formatTime(entry.at).takeIf { it.isNotBlank() }?.let { ts ->
-          Spacer(Modifier.height(3.dp))
-          Text(ts, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 6.dp))
         }
       }
     }
     else -> {
       val speakerId = entry.commodoreId
       val admiral = entry.kind == "admiral"
-      val amber = if (LocalFleetDarkTheme.current) Color(0xFFFFCD72) else Color(0xFF925500)
       val speakerName = if (admiral) strings.admiral else speakerId?.let(memberLabel) ?: strings.commodoreFallback
       val initial = speakerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
       val showRecipients = if (admiral) entry.mentions.isNotEmpty() &&
         (roomMembers.isEmpty() || entry.mentions.size < roomMembers.size)
       else speakerId != null && shouldShowCommodoreRecipients(speakerId, entry.mentions, roomMembers)
-      val maxCommodoreBubbleWidth = if (speakerId != null) (agentMaxWidth - 36.dp).coerceAtLeast(160.dp) else agentMaxWidth
+      val maxCommodoreBubbleWidth = agentMaxWidth
 
-      Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
-        if (admiral) {
-          AdmiralAvatarView(
-            style = admiralState?.style ?: AdmiralStyle.DEFAULT,
-            state = admiralState?.status ?: "idle",
-            activity = admiralState?.activityStep,
-            attentionTone = admiralState?.attentionTone ?: "warn",
-            sizeDp = 28.dp, reducedMotion = reducedMotion,
-          )
-          Spacer(Modifier.width(8.dp))
-        } else if (speakerId != null) {
-          MongleAvatarView(speakerId, avatarLooks, null, null, initial, size = 28.dp)
-          Spacer(Modifier.width(8.dp))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      Column(Modifier.fillMaxWidth().padding(top = gap)) {
+        if (!continues) {
+          Row(
+            Modifier.padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            if (admiral) {
+              AdmiralAvatarView(
+                style = admiralState?.style ?: AdmiralStyle.DEFAULT,
+                state = admiralState?.status ?: "idle",
+                activity = admiralState?.activityStep,
+                attentionTone = admiralState?.attentionTone ?: "warn",
+                sizeDp = 24.dp, reducedMotion = reducedMotion,
+              )
+            } else if (speakerId != null) {
+              MongleAvatarView(speakerId, avatarLooks, null, null, initial, size = 24.dp)
+            }
             Text(
               speakerName,
-              style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-              color = if (admiral) amber else palette.primaryText,
+              style = MaterialTheme.typography.bodySmall,
+              color = palette.secondaryText,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
-            formatTime(entry.at).takeIf { it.isNotBlank() }?.let { ts ->
-              Text(ts, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
           }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           val sessionEntries = LocalCommodoreSessionEntries.current
           if (entry.text.isNotBlank() || showRecipients || replySourceSeq(entry) != null) {
             val imageLoader = attachmentTransport as? MarkdownImageLoader
@@ -1043,14 +940,14 @@ private fun TaskForceLedgerItem(
             }
             Box {
               Surface(
-                shape = chatBubbleShape(LocalFleetDarkTheme.current),
-                color = agentFill,
+                shape = androidx.compose.ui.graphics.RectangleShape,
+                color = Color.Transparent,
                 modifier = Modifier
                   .widthIn(max = maxCommodoreBubbleWidth)
                   .combinedClickable(onClick = {}, onLongClick = onOpenMenu),
               ) {
                 CompositionLocalProvider(LocalContentColor provides agentInk) {
-                  Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                  Column {
                     replySourceSeq(entry)?.let { LedgerReference(it, bySeq, false, strings, agentInk, onReveal) }
                     if (entry.text.isNotBlank()) OpenUiMessageBody(
                       raw = entry.text,
@@ -1059,7 +956,7 @@ private fun TaskForceLedgerItem(
                     ) { segment ->
                       MarkdownBody(
                         text = segment,
-                        style = bubbleBodyStyle,
+                        style = bubbleBodyStyle.copy(lineHeight = 26.sp),
                         color = agentInk,
                       )
                     }
@@ -1067,27 +964,7 @@ private fun TaskForceLedgerItem(
                   }
                 }
               }
-              DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = onDismissMenu,
-                properties = PopupProperties(focusable = false),
-              ) {
-                if (entry.text.isNotBlank()) DropdownMenuItem(
-                  text = { Text(if (strings.isKorean) "인용하기" else "Quote") },
-                  onClick = {
-                    onDismissMenu()
-                    onQuote(ConversationQuote(excerpt = entry.text, sourceLabel = speakerName))
-                  },
-                )
-                DropdownMenuItem(
-                  text = { Text(strings.copyAction) },
-                  leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)) },
-                  onClick = {
-                    onDismissMenu()
-                    clipboard.setText(AnnotatedString(entry.text))
-                  },
-                )
-              }
+              MessageMenu(menuExpanded, entry.at, entry.text, speakerName, onQuote, onDismissMenu)
             }
           }
           if (previewTargets.isNotEmpty()) {
@@ -1100,30 +977,14 @@ private fun TaskForceLedgerItem(
           if (entry.actions.isNotEmpty() && speakerId != null) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
               entry.actions.forEach { action ->
-                val resolvedMode = sessionEntries?.resolveObjective?.invoke(speakerId, action.objectiveId)?.executionMode
-                val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-                  objectiveId = action.objectiveId,
-                  knownMode = resolvedMode,
+                Text(
+                  text = action.title.ifBlank { strings.openObjective },
+                  modifier = Modifier.quietLink(strings.openObjective) { onOpenObjectiveDetail(speakerId, action.objectiveId) }.wrapContentHeight(),
+                  style = MaterialTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline),
+                  color = palette.primaryText,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
-                Surface(
-                  shape = RoundedCornerShape(12.dp),
-                  color = palette.floatingSurface,
-                  border = BorderStroke(1.dp, palette.hairline),
-                  modifier = Modifier.clickable(role = Role.Button) { onOpenObjectiveDetail(speakerId, action.objectiveId) },
-                ) {
-                  Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
-                      title = action.title.ifBlank { action.objectiveId },
-                      isSwarm = isSwarm,
-                      style = MaterialTheme.typography.labelMedium,
-                      color = palette.primaryText,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Text(strings.openObjective, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.primary)
-                  }
-                }
               }
             }
           }
@@ -1164,62 +1025,30 @@ private fun TaskForceDetailsSheetContent(
 ) {
   Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
     .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(room.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+    FleetSheetBar(room.name, trailing = {
       IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = strings.dismiss) }
+    })
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Text(strings.topic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(room.topic.ifBlank { strings.noTopic }, style = MaterialTheme.typography.bodyLarge)
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      SheetTabChip(strings.overview, activeTab == TaskForceSheetTab.OVERVIEW, { onSelectTab(TaskForceSheetTab.OVERVIEW) }, Modifier.weight(1f))
-      SheetTabChip("${strings.members} (${room.members.size})", activeTab == TaskForceSheetTab.MEMBERS, { onSelectTab(TaskForceSheetTab.MEMBERS) }, Modifier.weight(1f))
-    }
-    when (activeTab) {
-      TaskForceSheetTab.OVERVIEW -> {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text(strings.topic, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-            Text(room.topic.ifBlank { strings.noTopic }, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Text(strings.members, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      room.members.forEach { memberId ->
+        val label = memberLabel(memberId)
+        val working = memberId in judgingIds
+        Row(
+          Modifier.fillMaxWidth().quietLink { onOpenCommodore(memberId) },
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          ListAvatar(working) {
+            MongleAvatarView(memberId, avatarLooks, if (working) "turn" else null, null, label.take(1), size = 32.dp)
           }
-          if (hasMore) {
-            TextButton(enabled = !isLoadingEarlier, onClick = onLoadEarlier) {
-              Text(if (isLoadingEarlier) strings.loadingEarlier else strings.earlierUtterances)
-            }
-          }
-        }
-      }
-      TaskForceSheetTab.MEMBERS -> {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          room.members.forEach { memberId ->
-            val label = memberLabel(memberId)
-            val initial = label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
-            Row(
-              modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { onOpenCommodore(memberId) }.padding(8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              MongleAvatarView(memberId, avatarLooks, if (memberId in judgingIds) "turn" else null, null, initial, size = 30.dp)
-              Spacer(Modifier.width(10.dp))
-              Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-          }
+          Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
     }
     Spacer(Modifier.height(12.dp))
-  }
-}
-
-@Composable
-private fun SheetTabChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-  Surface(
-    shape = RoundedCornerShape(10.dp),
-    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-    modifier = modifier.clickable(role = Role.Tab, onClick = onClick),
-  ) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
-      color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-      textAlign = TextAlign.Center,
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-    )
   }
 }

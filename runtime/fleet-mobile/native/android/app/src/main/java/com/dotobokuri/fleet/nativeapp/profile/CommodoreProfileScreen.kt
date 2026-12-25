@@ -1,6 +1,29 @@
 package com.dotobokuri.fleet.nativeapp.profile
 
-import androidx.compose.foundation.BorderStroke
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
+import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.dotobokuri.fleet.nativeapp.ui.FleetChoiceRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroup
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupDivider
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupGap
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupNote
+import com.dotobokuri.fleet.nativeapp.ui.FleetGroupRow
+import com.dotobokuri.fleet.nativeapp.ui.FleetIconButton
+import com.dotobokuri.fleet.nativeapp.ui.FleetSectionLabel
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheet
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
+import com.dotobokuri.fleet.nativeapp.ui.FleetTopBar
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import com.dotobokuri.fleet.nativeapp.ui.card
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,7 +36,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
@@ -25,8 +47,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -34,20 +54,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,22 +83,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -91,21 +101,22 @@ fun CommodoreProfileScreen(
   session: ConsoleSessionHandle,
   commodoreId: String,
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
-  showsDescription: Boolean = false,
+  @Suppress("UNUSED_PARAMETER") showsDescription: Boolean = false,
   focusTheaters: Boolean = false,
   openFolderBrowserOnStart: Boolean = false,
+  /** Raised by the host's refresh menu. */
+  reloadKey: Int = 0,
   onDeleted: (() -> Unit)? = null,
 ) {
-  val holder = remember(session, commodoreId) {
-    CommodoreProfileStateHolder(session = session, commodoreId = commodoreId)
+  val language = if (isAppKorean()) "ko" else "en"
+  val holder = remember(session, commodoreId, language) {
+    CommodoreProfileStateHolder(session = session, commodoreId = commodoreId, language = language)
   }
   val uiState by holder.uiState.collectAsState()
   val scope = rememberCoroutineScope()
   val strings = uiState.strings
   val canEdit = session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL
 
-  var showCommodoreModelDialog by remember { mutableStateOf(false) }
-  var showCommanderModelDialog by remember { mutableStateOf(false) }
   var showFolderBrowserDialog by remember(openFolderBrowserOnStart) { mutableStateOf(openFolderBrowserOnStart && canEdit) }
   var showDeleteDialog by remember { mutableStateOf(false) }
   var pendingRemovalTheater by remember { mutableStateOf<ProfileTheaterSummary?>(null) }
@@ -113,6 +124,7 @@ fun CommodoreProfileScreen(
   LaunchedEffect(holder) {
     holder.loadIfNeeded()
   }
+  LaunchedEffect(holder, reloadKey) { if (reloadKey > 0) holder.reload() }
 
   when {
     uiState.isDeleted -> {
@@ -185,70 +197,14 @@ fun CommodoreProfileScreen(
 
     else -> {
       ProfileContentBody(
-        commodoreId = commodoreId,
-        avatarLooks = avatarLooks,
         uiState = uiState,
         canEdit = canEdit,
-        showsDescription = showsDescription,
-        focusTheaters = focusTheaters,
-        onRefresh = { scope.launch { holder.reload() } },
-        onDescriptionChanged = holder::updateDescriptionDraft,
-        onSaveDescription = { scope.launch { holder.saveDescription() } },
+        onlyTheaters = focusTheaters,
         onAddTheater = { if (canEdit) showFolderBrowserDialog = true },
         onRequestRemoveTheater = { if (canEdit) pendingRemovalTheater = it },
-        onPickCommodoreModel = { if (canEdit) showCommodoreModelDialog = true },
-        onPickCommanderModel = { if (canEdit) showCommanderModelDialog = true },
         onRequestDelete = { if (canEdit) showDeleteDialog = true },
       )
     }
-  }
-
-  val currentView = uiState.view
-  if (showCommodoreModelDialog && currentView != null && canEdit) {
-    val defaultName = ProfileConstants.resolveModelDisplayName(currentView.defaults.model, uiState.agentRoster)
-    val defaultEffort = ProfileConstants.effortWord(currentView.defaults.effort)
-    ProfileModelPickerDialog(
-      title = strings.commodoreModelLabel,
-      groups = uiState.agentRoster,
-      currentModel = currentView.state.model,
-      currentEffort = currentView.state.effort,
-      currentSpeed = currentView.state.speed,
-      fallbackLabel = "$defaultName · $defaultEffort",
-      resetTitle = strings.useDefaultModel,
-      strings = strings,
-      isSaving = uiState.isSaving,
-      roleThreshold = uiState.routingPoolSummary?.thresholds?.overseer,
-      onDismiss = { showCommodoreModelDialog = false },
-      onApply = { model, effort, speed ->
-        scope.launch {
-          val ok = holder.saveCommodoreCoordinates(model, effort, speed)
-          if (ok) showCommodoreModelDialog = false
-        }
-      },
-    )
-  }
-
-  if (showCommanderModelDialog && currentView != null && canEdit) {
-    ProfileModelPickerDialog(
-      title = strings.commanderModelLabel,
-      groups = uiState.launchRoster,
-      currentModel = currentView.state.commanderModel,
-      currentEffort = currentView.state.commanderEffort,
-      currentSpeed = currentView.state.commanderSpeed,
-      fallbackLabel = strings.routingHint,
-      resetTitle = strings.useAutoRouting,
-      strings = strings,
-      isSaving = uiState.isSaving,
-      roleThreshold = uiState.routingPoolSummary?.thresholds?.lead,
-      routingPoolSummary = uiState.routingPoolSummary,
-      onDismiss = { showCommanderModelDialog = false },
-      onApply = { model, effort, speed ->
-        scope.launch {
-          val ok = holder.saveCommanderCoordinates(model, effort, speed)
-          if (ok) showCommanderModelDialog = false
-        }
-      },
-    )
   }
 
   if (showFolderBrowserDialog && canEdit) {
@@ -262,7 +218,7 @@ fun CommodoreProfileScreen(
 
   val theaterToRemove = pendingRemovalTheater
   if (theaterToRemove != null && canEdit) {
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { pendingRemovalTheater = null },
       title = { Text(strings.removeTheaterTitle) },
       text = { Text(strings.removeTheaterMessage(theaterToRemove.label)) },
@@ -302,426 +258,75 @@ fun CommodoreProfileScreen(
   }
 }
 
+/** Theaters, usage and deletion. Name, look, state and models live one level up in the detail. */
 @Composable
 private fun ProfileContentBody(
-  commodoreId: String,
-  avatarLooks: Map<String, AvatarLook>,
   uiState: CommodoreProfileUiState,
   canEdit: Boolean,
-  showsDescription: Boolean,
-  focusTheaters: Boolean,
-  onRefresh: () -> Unit,
-  onDescriptionChanged: (String) -> Unit,
-  onSaveDescription: () -> Unit,
+  onlyTheaters: Boolean,
   onAddTheater: () -> Unit,
   onRequestRemoveTheater: (ProfileTheaterSummary) -> Unit,
-  onPickCommodoreModel: () -> Unit,
-  onPickCommanderModel: () -> Unit,
   onRequestDelete: () -> Unit,
 ) {
   val strings = uiState.strings
-  val view = uiState.view
-  val displayName = uiState.displayName(commodoreId)
-  val scrollState = rememberScrollState()
-  var theatersOffsetPx by remember { mutableIntStateOf(0) }
-  var scrolledToTheaters by remember(commodoreId, focusTheaters) { mutableStateOf(false) }
-
-  LaunchedEffect(focusTheaters, theatersOffsetPx, uiState.view != null) {
-    if (focusTheaters && !scrolledToTheaters && theatersOffsetPx > 0) {
-      scrolledToTheaters = true
-      scrollState.animateScrollTo(theatersOffsetPx)
-    }
-  }
-
+  val tokens = LocalFleetTokens.current
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .verticalScroll(scrollState)
-      .padding(horizontal = 16.dp, vertical = 12.dp),
-    verticalArrangement = Arrangement.spacedBy(16.dp),
+      .verticalScroll(rememberScrollState())
+      .padding(horizontal = FleetSpace.Page, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(FleetGroupGap),
   ) {
-    if (uiState.errorMessage != null) {
-      Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.errorContainer,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier.padding(12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Warning,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onErrorContainer,
-          )
-          Text(
-            text = uiState.errorMessage,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onErrorContainer,
-          )
-        }
-      }
-    } else if (uiState.statusNotice != null) {
-      Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier.padding(12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.CheckCircle,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-          )
-          Text(
-            text = uiState.statusNotice,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-          )
-        }
-      }
+    val notice = uiState.errorMessage ?: uiState.statusNotice
+    if (notice != null) {
+      Text(
+        notice, Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodySmall,
+        color = if (uiState.errorMessage != null) tokens.coralInk else tokens.textSecondary,
+      )
     }
 
-    // Profile Header Card (uses actual avatarLooks; no duplicate "이름 편집" button)
-    ProfileCard {
-      Box(modifier = Modifier.fillMaxWidth()) {
-        IconButton(
-          onClick = onRefresh,
-          enabled = !uiState.isLoading && !uiState.isSaving,
-          modifier = Modifier
-            .align(Alignment.TopEnd)
-            .padding(4.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Refresh,
-            contentDescription = strings.refresh,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 20.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          MongleAvatarView(
-            commodoreId = commodoreId,
-            avatarLooks = avatarLooks,
-            runPhase = view?.run?.phase,
-            runStep = view?.run?.step,
-            fallbackInitial = displayName.take(1).uppercase(),
-            size = 84.dp,
-          )
-
-          Text(
-            text = displayName,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-          )
-
-          if (view != null) {
-            Text(
-              text = statusLabel(view, strings),
-              style = MaterialTheme.typography.bodySmall,
-              color = if (view.run.phase == "error") {
-                MaterialTheme.colorScheme.error
-              } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-              },
-            )
-            Text(
-              text = strings.usageLine(view.run.sessionCount, view.run.costUsd, view.run.actions),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-      }
-    }
-
-    // Optional Description Section (off by default — unified in CommodoreDetailInfo)
-    if (showsDescription) {
-      SectionCard(
-        title = strings.descriptionSection,
-        footer = strings.descriptionFooter(
-          rev = view?.state?.descriptionRev ?: 0,
-          count = uiState.descriptionDraft.length,
-          max = ProfileConstants.MAX_DESCRIPTION_LENGTH,
-        ),
-      ) {
-        BasicTextField(
-          value = uiState.descriptionDraft,
-          onValueChange = onDescriptionChanged,
-          enabled = canEdit && !uiState.isSaving,
-          textStyle = MaterialTheme.typography.bodyLarge.copy(
-            color = MaterialTheme.colorScheme.onSurface,
-          ),
-          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 110.dp),
-          decorationBox = { innerTextField ->
-            Box(modifier = Modifier.fillMaxWidth()) {
-              if (uiState.descriptionDraft.isEmpty()) {
-                Text(
-                  text = strings.descriptionPlaceholder,
-                  style = MaterialTheme.typography.bodyLarge,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              innerTextField()
-            }
-          },
-        )
-        if (canEdit && uiState.isDescriptionDirty) {
-          HorizontalDivider(
-            modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant,
-          )
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-          ) {
-            Button(
-              onClick = onSaveDescription,
-              enabled = !uiState.isSaving,
-            ) {
-              Text(strings.save)
-            }
-          }
-        }
-      }
-    }
-
-    // Theaters Section (positioned right below header, directly scrolled to when focusTheaters=true)
-    Box(
-      modifier = Modifier
-        .fillMaxWidth()
-        .onGloballyPositioned { coords ->
-          theatersOffsetPx = coords.positionInParent().y.roundToInt().coerceAtLeast(0)
-        },
-    ) {
-      SectionCard(title = strings.theatersSection, footer = strings.theatersHint) {
-        if (uiState.theaters.isEmpty()) {
-          Text(
-            text = strings.theatersEmpty,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        } else {
-          uiState.theaters.forEachIndexed { idx, theater ->
-            if (idx > 0) {
-              HorizontalDivider(
-                modifier = Modifier.padding(vertical = 8.dp),
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-              )
-            }
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = theater.label,
-                  style = MaterialTheme.typography.bodyMedium,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                if (theater.isMissing) {
-                  Text(
-                    text = strings.theaterMissing,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                  )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (!onlyTheaters) FleetSectionLabel(strings.theatersSection, Modifier.padding(horizontal = 16.dp))
+      FleetGroup {
+        uiState.theaters.forEachIndexed { index, theater ->
+          if (index > 0) FleetGroupDivider()
+          FleetGroupRow(
+            theater.label,
+            value = strings.theaterMissing.takeIf { theater.isMissing },
+            valueColor = tokens.coralInk,
+            trailing = if (canEdit) {
+              {
+                TextButton({ onRequestRemoveTheater(theater) }, enabled = !uiState.isSaving) {
+                  Text(strings.removeTheater, color = tokens.textSecondary)
                 }
               }
-              if (canEdit) {
-                TextButton(
-                  onClick = { onRequestRemoveTheater(theater) },
-                  enabled = !uiState.isSaving,
-                  colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) {
-                  Text(strings.removeTheater)
-                }
-              }
-            }
-          }
+            } else {
+              null
+            },
+          )
         }
+        if (uiState.theaters.isEmpty()) FleetGroupRow(strings.theatersEmpty, titleColor = tokens.textSecondary)
         if (canEdit) {
-          Spacer(modifier = Modifier.height(8.dp))
-          OutlinedButton(
-            onClick = onAddTheater,
-            enabled = !uiState.isSaving,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(strings.addTheater)
-          }
+          FleetGroupDivider()
+          FleetGroupRow(
+            strings.addTheater, icon = Icons.Filled.Add, chevron = false, enabled = !uiState.isSaving, onClick = onAddTheater,
+          )
         }
       }
+      FleetGroupNote(strings.theatersHint)
     }
+    if (onlyTheaters) return@Column
 
-    // Model Settings Section
-    if (view != null) {
-      SectionCard(title = strings.modelSection) {
-        ProfileSettingRow(
-          title = strings.commodoreModelLabel,
-          subtitle = strings.commodoreModelHint,
-          value = commodoreModelSummary(view, uiState.agentRoster, strings),
-          badge = if (view.state.model == null) strings.defaultTag else null,
-          enabled = canEdit && !uiState.isSaving,
-          onClick = onPickCommodoreModel,
-        )
-        HorizontalDivider(
-          modifier = Modifier.padding(vertical = 8.dp),
-          thickness = 0.5.dp,
-          color = MaterialTheme.colorScheme.outlineVariant,
-        )
-        ProfileSettingRow(
-          title = strings.commanderModelLabel,
-          subtitle = strings.commanderModelHint,
-          value = commanderModelSummary(view, uiState.launchRoster, strings),
-          badge = null,
-          enabled = canEdit && !uiState.isSaving,
-          onClick = onPickCommanderModel,
-        )
-      }
-    }
-
-    // Danger Zone Section (writable only)
+    val view = uiState.view
     if (canEdit) {
-      SectionCard(title = strings.dangerSection) {
-        OutlinedButton(
+      FleetGroup {
+        FleetGroupRow(
+          strings.deleteCommodore, titleColor = tokens.coralInk, chevron = false, enabled = !uiState.isSaving,
           onClick = onRequestDelete,
-          enabled = !uiState.isSaving,
-          modifier = Modifier.fillMaxWidth(),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
-          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-        ) {
-          Icon(imageVector = Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(strings.deleteCommodore)
-        }
-      }
-    }
-
-    Spacer(modifier = Modifier.height(16.dp))
-  }
-}
-
-@Composable
-private fun ProfileCard(
-  modifier: Modifier = Modifier,
-  content: @Composable () -> Unit,
-) {
-  Surface(
-    modifier = modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(16.dp),
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-  ) {
-    content()
-  }
-}
-
-@Composable
-private fun SectionCard(
-  title: String,
-  footer: String? = null,
-  content: @Composable () -> Unit,
-) {
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Text(
-      text = title,
-      style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 4.dp),
-    )
-    ProfileCard {
-      Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-        content()
-      }
-    }
-    if (footer != null) {
-      Text(
-        text = footer,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 4.dp),
-      )
-    }
-  }
-}
-
-@Composable
-private fun ProfileSettingRow(
-  title: String,
-  subtitle: String,
-  value: String,
-  badge: String?,
-  enabled: Boolean,
-  onClick: () -> Unit,
-) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clickable(enabled = enabled, onClick = onClick)
-      .padding(vertical = 4.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-      Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-      Text(
-        text = subtitle,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
-    Column(horizontalAlignment = Alignment.End) {
-      Text(
-        text = value,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      if (badge != null) {
-        Text(
-          text = badge,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
     }
-    Spacer(modifier = Modifier.width(4.dp))
-    Icon(
-      imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-      contentDescription = null,
-      tint = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-  }
-}
-
-private fun statusLabel(view: ProfileCommodoreView, strings: ProfileStrings): String {
-  if (!view.boardReady) return strings.boardUnavailable
-  val mode = if (view.active) strings.statusAutonomous else strings.statusInactive
-  return when (view.run.phase) {
-    "turn" -> "$mode · ${strings.statusTurn}"
-    "retrying" -> "$mode · ${strings.statusRetrying}"
-    "error" -> "$mode · ${strings.statusError}"
-    else -> mode
   }
 }
 
@@ -770,6 +375,7 @@ internal fun ProfileModelPickerDialog(
   isSaving: Boolean,
   roleThreshold: Int? = null,
   routingPoolSummary: ProfileRoutingPoolSummary? = null,
+  note: String? = null,
   onDismiss: () -> Unit,
   onApply: (String?, String?, String?) -> Unit,
 ) {
@@ -787,285 +393,118 @@ internal fun ProfileModelPickerDialog(
     if (chips.isNotEmpty()) chips.map { it.effort } else ProfileConstants.DEFAULT_EFFORTS
   }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(title) },
-    text = {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(max = 460.dp)
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        // Default / Routing reset row
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clickable { selectedModel = null }
-            .padding(vertical = 6.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(text = resetTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-              Text(
-                text = fallbackLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            if (selectedModel == null) {
-              Icon(imageVector = Icons.Filled.Check, contentDescription = null)
-            }
-          }
-          if (routingPoolSummary != null && !routingPoolSummary.unavailable) {
-            RoutingPoolSummaryNote(
-              summary = routingPoolSummary,
-              leadThreshold = roleThreshold ?: routingPoolSummary.thresholds?.lead,
-              strings = strings,
-            )
-          }
-        }
+  val apply = {
+    val model = selectedModel
+    if (model != null) {
+      val hasSpeed = selectedRow != null && (selectedRow.fastSupported || selectedRow.ultrafastSupported)
+      onApply(model, selectedEffort, selectedSpeed.takeIf { hasSpeed })
+    } else {
+      onApply(null, null, null)
+    }
+  }
+  val label = Modifier.padding(start = FleetSpace.Page, end = FleetSpace.Page, top = 16.dp, bottom = 4.dp)
 
-        if (selectedModel != null) {
-          HorizontalDivider()
-          Text(
-            text = strings.effortLabel,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            availableEfforts.forEach { effort ->
-              FilterChip(
-                selected = selectedEffort == effort,
-                onClick = { selectedEffort = effort },
-                label = { Text(ProfileConstants.effortWord(effort)) },
-              )
-            }
-          }
-          if (selectedRow != null && roleThreshold != null) {
-            val scores = selectedRow.intelligenceScores
-            val score = scores[selectedEffort]
-            val pick = ProfileConstants.lowestQualifyingEffort(scores, selectedRow.effortLadder, roleThreshold)
-            if (score != null) {
-              val readout = when {
-                score >= roleThreshold -> strings.intelScoreOk(score)
-                pick != null -> strings.intelScoreBelow(score, ProfileConstants.effortWord(pick.first))
-                else -> strings.intelScorePlain(score)
-              }
-              Text(
-                text = readout,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-
-          if (selectedRow != null && (selectedRow.fastSupported || selectedRow.ultrafastSupported)) {
-            Text(
-              text = strings.speedLabel,
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              FilterChip(
-                selected = selectedSpeed == "standard",
-                onClick = { selectedSpeed = "standard" },
-                label = { Text(strings.speedStandard) },
-              )
-              if (selectedRow.fastSupported) {
-                FilterChip(
-                  selected = selectedSpeed == "fast",
-                  onClick = { selectedSpeed = "fast" },
-                  label = { Text(strings.speedFast) },
-                )
-              }
-              if (selectedRow.ultrafastSupported) {
-                FilterChip(
-                  selected = selectedSpeed == "ultrafast",
-                  onClick = { selectedSpeed = "ultrafast" },
-                  label = { Text(strings.speedUltrafast) },
-                )
-              }
-            }
-          }
-        }
-
-        HorizontalDivider()
-
-        if (groups.isEmpty()) {
-          Text(
-            text = strings.rosterEmpty,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        } else {
-          groups.forEach { group ->
-            Text(
-              text = group.label,
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            group.rows.forEach { row ->
-              val isSelected = selectedModel == row.modelId || selectedModel == row.id
-              val displayName = row.label.takeIf { it.isNotBlank() } ?: ProfileConstants.prettyModelId(row.modelId)
-              val ladder = row.effortLadder
-              val scores = row.intelligenceScores
-              val pick = if (roleThreshold != null && scores.isNotEmpty()) {
-                ProfileConstants.lowestQualifyingEffort(scores, ladder, roleThreshold)
-              } else null
-              val onlyTop = pick != null && ladder.indexOf(pick.first) == ladder.lastIndex
-              val badgeText = when {
-                pick != null -> {
-                  val word = ProfileConstants.effortWord(pick.first)
-                  if (onlyTop) strings.intelRecOnly(word) else strings.intelRecFrom(word)
-                }
-                ladder.isNotEmpty() -> strings.intelSupportLevels(ladder.size)
-                else -> strings.intelNoEffort
-              }
-
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .clickable {
-                    selectedModel = row.modelId
-                    val nextEffort = row.chips.firstOrNull { it.effort == selectedEffort }?.effort
-                      ?: row.defaultEffort
-                      ?: row.chips.firstOrNull()?.effort
-                    if (nextEffort != null) selectedEffort = nextEffort
-                    if (!row.fastSupported && !row.ultrafastSupported) {
-                      selectedSpeed = "standard"
-                    } else if (selectedSpeed == "ultrafast" && !row.ultrafastSupported) {
-                      selectedSpeed = "standard"
-                    } else if (selectedSpeed == "fast" && !row.fastSupported) {
-                      selectedSpeed = "standard"
-                    }
-                  }
-                  .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                  Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  ) {
-                    Text(
-                      text = if (pick != null) "◆ $badgeText" else badgeText,
-                      style = MaterialTheme.typography.labelSmall,
-                      color = if (pick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                    if (roleThreshold != null && ladder.isNotEmpty()) {
-                      IntelligenceMiniBars(
-                        ladder = ladder,
-                        scores = scores,
-                        threshold = roleThreshold,
-                      )
-                    }
-                  }
-                }
-                if (isSelected) {
-                  Icon(imageVector = Icons.Filled.Check, contentDescription = null)
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    confirmButton = {
+  FleetSheet(
+    title = title,
+    onDismiss = { if (!isSaving) onDismiss() },
+    footer = {
       Button(
-        onClick = {
-          val model = selectedModel
-          if (model != null) {
-            val speedToSend = if (selectedRow != null && (selectedRow.fastSupported || selectedRow.ultrafastSupported)) {
-              selectedSpeed
-            } else {
-              null
-            }
-            onApply(model, selectedEffort, speedToSend)
-          } else {
-            onApply(null, null, null)
-          }
-        },
+        onClick = apply,
         enabled = !isSaving,
-      ) {
-        Text(strings.save)
-      }
+        shape = CircleShape,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = FleetSpace.Page, vertical = 8.dp).heightIn(min = 52.dp),
+      ) { Text(strings.save, style = MaterialTheme.typography.bodyLarge) }
     },
-    dismissButton = {
-      TextButton(onClick = onDismiss, enabled = !isSaving) {
-        Text(strings.cancel)
-      }
-    },
-  )
-}
-
-@Composable
-private fun IntelligenceMiniBars(
-  ladder: List<String>,
-  scores: Map<String, Int>,
-  threshold: Int,
-) {
-  val metColor = MaterialTheme.colorScheme.primary
-  val subColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-  val emptyColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-  Row(
-    verticalAlignment = Alignment.Bottom,
-    horizontalArrangement = Arrangement.spacedBy(2.dp),
-    modifier = Modifier.height(14.dp),
   ) {
-    ProfileConstants.EFFORT_BAR_AXIS.forEach { effort ->
-      if (effort !in ladder) {
-        Box(
-          modifier = Modifier
-            .width(3.dp)
-            .height(2.dp)
-            .clip(RoundedCornerShape(1.dp))
-            .background(emptyColor),
+    if (note != null) FleetGroupNote(note, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp))
+    FleetChoiceRow(resetTitle, isSelected = selectedModel == null, subtitle = fallbackLabel, onClick = { selectedModel = null })
+    if (routingPoolSummary != null && !routingPoolSummary.unavailable) {
+      RoutingPoolSummaryNote(
+        summary = routingPoolSummary,
+        leadThreshold = roleThreshold ?: routingPoolSummary.thresholds?.lead,
+        strings = strings,
+      )
+    }
+    if (groups.isEmpty()) FleetGroupNote(strings.rosterEmpty, Modifier.padding(horizontal = 4.dp, vertical = 8.dp))
+    groups.forEach { group ->
+      FleetSectionLabel(group.label, label)
+      group.rows.forEach { row ->
+        val isSelected = selectedModel == row.modelId || selectedModel == row.id
+        FleetChoiceRow(
+          title = row.label.takeIf { it.isNotBlank() } ?: ProfileConstants.prettyModelId(row.modelId),
+          subtitle = modelFact(row, roleThreshold, strings),
+          isSelected = isSelected,
+          onClick = {
+            selectedModel = row.modelId
+            val nextEffort = row.chips.firstOrNull { it.effort == selectedEffort }?.effort
+              ?: row.defaultEffort
+              ?: row.chips.firstOrNull()?.effort
+            if (nextEffort != null) selectedEffort = nextEffort
+            if ((selectedSpeed == "ultrafast" && !row.ultrafastSupported) || (selectedSpeed == "fast" && !row.fastSupported)) {
+              selectedSpeed = "standard"
+            }
+          },
         )
-      } else {
-        val score = scores[effort]
-        if (score == null) {
-          Box(
-            modifier = Modifier
-              .width(3.dp)
-              .height(4.dp)
-              .clip(RoundedCornerShape(1.dp))
-              .background(emptyColor),
-          )
-        } else {
-          val ratio = ((score.coerceIn(10, 70) - 10) / 60f)
-          val h = (2f + ratio * 12f).dp
-          Box(
-            modifier = Modifier
-              .width(3.dp)
-              .height(h)
-              .clip(RoundedCornerShape(1.dp))
-              .background(if (score >= threshold) metColor else subColor),
-          )
+        // The choices of a model open under it, so they are never far from what they belong to.
+        if (isSelected) {
+          PickerChips(strings.effortLabel, availableEfforts.map { it to ProfileConstants.effortWord(it) }, selectedEffort) {
+            selectedEffort = it
+          }
+          scoreReadout(row, selectedEffort, roleThreshold, strings)?.let {
+            FleetGroupNote(it, Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+          }
+          if (row.fastSupported || row.ultrafastSupported) {
+            val speeds = buildList {
+              add("standard" to strings.speedStandard)
+              if (row.fastSupported) add("fast" to strings.speedFast)
+              if (row.ultrafastSupported) add("ultrafast" to strings.speedUltrafast)
+            }
+            PickerChips(strings.speedLabel, speeds, selectedSpeed) { selectedSpeed = it }
+          }
         }
       }
     }
+  }
+}
+
+@Composable
+private fun PickerChips(label: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .horizontalScroll(rememberScrollState())
+      .padding(horizontal = FleetSpace.Page)
+      .semantics { contentDescription = label },
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    options.forEach { (value, text) ->
+      FilterChip(selected = selected == value, onClick = { onSelect(value) }, label = { Text(text) })
+    }
+  }
+}
+
+/** The weakest effort that fits the role, or how many efforts there are. */
+private fun modelFact(row: ProfileModelRow, threshold: Int?, strings: ProfileStrings): String {
+  val ladder = row.effortLadder
+  val pick = threshold?.let { ProfileConstants.lowestQualifyingEffort(row.intelligenceScores, ladder, it) }
+  return when {
+    pick != null -> {
+      val word = ProfileConstants.effortWord(pick.first)
+      if (ladder.indexOf(pick.first) == ladder.lastIndex) strings.intelRecOnly(word) else strings.intelRecFrom(word)
+    }
+    ladder.isNotEmpty() -> strings.intelSupportLevels(ladder.size)
+    else -> strings.intelNoEffort
+  }
+}
+
+private fun scoreReadout(row: ProfileModelRow, effort: String, threshold: Int?, strings: ProfileStrings): String? {
+  if (threshold == null) return null
+  val score = row.intelligenceScores[effort] ?: return null
+  val pick = ProfileConstants.lowestQualifyingEffort(row.intelligenceScores, row.effortLadder, threshold)
+  return when {
+    score >= threshold -> strings.intelScoreOk(score)
+    pick != null -> strings.intelScoreBelow(score, ProfileConstants.effortWord(pick.first))
+    else -> strings.intelScorePlain(score)
   }
 }
 
@@ -1086,7 +525,6 @@ private fun RoutingPoolSummaryNote(
       }
     }
     else -> buildString {
-      append("◆ ")
       append(strings.intelJudgeSome(summary.recommendedModels.size, summary.totalModels))
       summary.recommendedModels.take(3).forEach { rec ->
         append(" · ")
@@ -1100,18 +538,7 @@ private fun RoutingPoolSummaryNote(
       }
     }
   }
-  Surface(
-    shape = RoundedCornerShape(10.dp),
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Text(
-      text = text,
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-    )
-  }
+  FleetGroupNote(text, Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
 }
 
 // MARK: - Full-Screen Folder Browser Sheet with Clickable Breadcrumbs & Path Jump (C-P03)
@@ -1150,7 +577,7 @@ private fun ProfileFolderBrowserSheet(
     if (needle.isEmpty()) entries else entries.filter { it.name.lowercase().contains(needle) }
   }
 
-  Dialog(
+  FleetDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {
@@ -1164,55 +591,29 @@ private fun ProfileFolderBrowserSheet(
           .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
           .imePadding(),
       ) {
-        // Top header bar
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          IconButton(onClick = onDismiss) {
-            Icon(imageVector = Icons.Filled.Close, contentDescription = strings.close)
-          }
-          Text(
-            text = strings.folderBrowserTitle,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-          if (listing != null) {
-            Button(
-              onClick = { pendingTrustPath = listing.path },
-              enabled = !uiState.isSaving && !uiState.isLoadingFolders,
-            ) {
-              Text(strings.folderUseCurrent)
+        FleetTopBar(
+          leading = { FleetIconButton(Icons.Filled.Close, strings.close, onDismiss) },
+          trailing = {
+            if (listing != null) {
+              TextButton(
+                onClick = { pendingTrustPath = listing.path },
+                enabled = !uiState.isSaving && !uiState.isLoadingFolders,
+              ) { Text(strings.folderUseCurrent) }
+            } else {
+              Spacer(Modifier.width(48.dp))
             }
-          }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+          },
+        ) { FleetTitle(strings.folderBrowserTitle, Modifier.semantics { heading() }) }
 
         Column(
           modifier = Modifier
             .weight(1f)
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = FleetSpace.Page, vertical = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           if (uiState.folderErrorMessage != null) {
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = MaterialTheme.colorScheme.errorContainer,
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Text(
-                text = uiState.folderErrorMessage,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.padding(10.dp),
-              )
-            }
+            Text(uiState.folderErrorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
           }
 
           if (uiState.isLoadingFolders && listing == null) {
@@ -1270,9 +671,8 @@ private fun ProfileFolderBrowserSheet(
               }
             } else {
               Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = FleetShape.Card,
+                color = LocalFleetTokens.current.card,
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Row(
@@ -1408,7 +808,7 @@ private fun ProfileFolderBrowserSheet(
                         filterText = ""
                         scope.launch { holder.loadFolders(entry.path) }
                       }
-                      .padding(vertical = 10.dp),
+                      .heightIn(min = 52.dp),
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
                     Icon(
@@ -1446,7 +846,6 @@ private fun ProfileFolderBrowserSheet(
                       }
                     }
                   }
-                  HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 }
               }
             }
@@ -1466,7 +865,7 @@ private fun ProfileFolderBrowserSheet(
 
   val trustPath = pendingTrustPath
   if (trustPath != null) {
-    AlertDialog(
+    FleetAlertDialog(
       onDismissRequest = { pendingTrustPath = null },
       title = { Text(strings.trustConfirmTitle) },
       text = { Text(strings.trustConfirmMessage(trustPath)) },
@@ -1584,7 +983,7 @@ internal fun CommodoreDeleteDialog(
     }
   }
 
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = { if (!busy) onDismiss() },
     title = { Text(strings.deleteTitle) },
     text = {
@@ -1671,13 +1070,9 @@ internal fun CommodoreDeleteDialog(
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
+              Box(Modifier.fillMaxWidth()) {
                 Column(
-                  modifier = Modifier.padding(10.dp),
+                  modifier = Modifier.fillMaxWidth(),
                   verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                   Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1709,13 +1104,9 @@ internal fun CommodoreDeleteDialog(
                   }
                 }
               }
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
+              Box(Modifier.fillMaxWidth()) {
                 Column(
-                  modifier = Modifier.padding(10.dp),
+                  modifier = Modifier.fillMaxWidth(),
                   verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                   Text(

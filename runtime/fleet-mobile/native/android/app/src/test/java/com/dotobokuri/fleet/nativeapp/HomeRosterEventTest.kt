@@ -25,8 +25,6 @@ import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.GAP
 import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.VERIFIED
 import com.dotobokuri.fleet.nativeapp.ui.RosterValidationPhase.VERIFYING
 import com.dotobokuri.fleet.nativeapp.ui.home.filterHomeCommodores
-import com.dotobokuri.fleet.nativeapp.ui.home.homePreviewText
-import com.dotobokuri.fleet.nativeapp.ui.home.selectRecentActivityCommodores
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.concurrent.thread
@@ -110,18 +108,15 @@ class HomeRosterEventTest {
     state.session.reportRosterEvent(HomeRosterEvent.CLEARED, "a")
     val redacted = first.copy(preview = null, lastAt = null)
     assertEquals(listOf(redacted, other), state.commodores)
-    assertEquals("아직 대화가 없습니다", homePreviewText(state.commodores.first()))
     assertTrue(filterHomeCommodores(state.commodores, "삭제할").isEmpty())
-    assertEquals(listOf(other), selectRecentActivityCommodores(state.commodores))
     assertEquals(1, pending.size)
     pending.remove().run() // old success
     assertEquals(redacted, state.commodores.first())
     response = listOf(fresh, other)
     drain()
     assertEquals(3, listCalls)
-    assertEquals("새 문장", homePreviewText(state.commodores.first()))
+    assertEquals("새 문장", state.commodores.first().preview)
     assertEquals(listOf(fresh), filterHomeCommodores(state.commodores, "새 문장"))
-    assertEquals(response, selectRecentActivityCommodores(state.commodores))
   }
 
   @Test fun scopedDenialsKeepOtherOwnersAndRemovalDoesNotResurrect() {
@@ -226,7 +221,6 @@ class HomeRosterEventTest {
       coordinator.refresh()
       session.reportRosterEvent(HomeRosterEvent.GAP)
       assertTrue(state.commodores.all { it.preview == null && it.lastAt == null })
-      assertTrue(selectRecentActivityCommodores(state.commodores).isEmpty())
       session.reportRosterEvent(HomeRosterEvent.CHANGED, "a")
       session.reportRosterEvent(HomeRosterEvent.READY)
       val verifying = state.rosterValidation

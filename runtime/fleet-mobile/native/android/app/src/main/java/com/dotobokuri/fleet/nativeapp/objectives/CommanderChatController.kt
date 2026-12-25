@@ -69,8 +69,6 @@ internal sealed interface CommanderChatTimelineItem {
     override val isCommander: Boolean,
     val text: String,
     val targetLabel: String,
-    val byLabel: String? = null,
-    val originObjectiveId: String? = null,
     val attachmentCount: Int = 0,
   ) : CommanderChatTimelineItem
 
@@ -82,28 +80,6 @@ internal sealed interface CommanderChatTimelineItem {
     override val isCommander: Boolean,
     val text: String,
     val isStreaming: Boolean = false,
-  ) : CommanderChatTimelineItem
-
-  data class ToolActivity(
-    override val id: String,
-    override val at: Long,
-    override val sessionId: String,
-    override val speakerName: String,
-    override val isCommander: Boolean,
-    val name: String,
-    val detail: String,
-    val ok: Boolean? = null,
-    val summary: String? = null,
-  ) : CommanderChatTimelineItem
-
-  data class PeerMessage(
-    override val id: String,
-    override val at: Long,
-    override val sessionId: String,
-    override val speakerName: String,
-    override val isCommander: Boolean,
-    val from: String,
-    val text: String,
   ) : CommanderChatTimelineItem
 
   data class StatusNote(
@@ -130,12 +106,20 @@ internal data class CommanderChatProjection(
   val timeline: List<CommanderChatTimelineItem>,
   val openAsks: List<AgentChatAsk>,
   val liveWorkingSessionIds: Set<String>,
+  /** What the Commodore told this objective's sessions. Kept out of the chat, readable from its menu. */
+  val commodoreOrders: List<CommodoreOrder> = emptyList(),
 )
+
+internal data class CommodoreOrder(val id: String, val at: Long, val targetLabel: String, val text: String)
 
 /**
  * Pure chronological projector for multi-participant commander + member chat journals.
  * Merges history + realtime socket events, coalesces live `text-delta`, tracks open/settled
  * `AgentChatAsk` cards, and resets per-session history on `cleared`.
+ *
+ * The journal is a full ledger; the chat is not. Tool calls, relays between sessions, notices the
+ * host wrote and command steps never become rows. They still end a streamed reply where they occur.
+ * A member speaks here only in a turn the person opened or joined; its other turns answer the Commander.
  */
 internal object CommanderChatProjector {
   fun project(
@@ -149,6 +133,7 @@ internal object CommanderChatProjector {
     val items = ArrayList<CommanderChatTimelineItem>()
     val openAsks = ArrayList<AgentChatAsk>()
     val liveWorking = LinkedHashSet<String>()
+    val orders = ArrayList<CommodoreOrder>()
 
     for ((sessionId, rawEntries) in journalsBySession) {
       val isCommander = sessionId == objective.id
@@ -161,14 +146,19 @@ internal object CommanderChatProjector {
       val deltaBuf = StringBuilder()
       var deltaAt = 0L
       var deltaSeq = 0L
-      val toolItemsById = HashMap<String, Int>()
+      // The final answer repeats the reply that was already streamed in the same turn.
+      var turnReply: String? = null
+      // `by` on the dispatch names the author. A turn that starts without one was opened by a relay.
+      var answersPerson = false
+      var justDispatched = false
       val asksById = LinkedHashMap<String, Pair<AgentChatAsk, Long>>()
       var sessionWorking = false
 
       fun flushDelta(streaming: Boolean) {
         val text = deltaBuf.toString()
         if (text.isNotBlank()) {
-          items.add(
+          turnReply = text
+          if (isCommander || answersPerson) items.add(
             CommanderChatTimelineItem.AgentBubble(
               id = "delta:$sessionId:$deltaSeq",
               at = deltaAt,
@@ -185,6 +175,21 @@ internal object CommanderChatProjector {
 
       for ((idx, entry) in entries.withIndex()) {
         val ev = entry.event
+        if (ev is AgentChatEvent.TurnStart && !justDispatched) answersPerson = false
+        if (ev !is AgentChatEvent.Ignored) justDispatched = ev is AgentChatEvent.Dispatch
+        val order = when (ev) {
+          is AgentChatEvent.Dispatch -> (ev.origin as? AgentChatOrigin.Commodore)?.to(ev.text)
+          is AgentChatEvent.TurnInject -> (ev.origin as? AgentChatOrigin.Commodore)?.to(ev.text)
+          else -> null
+        }
+        // The Commander also receives a copy of what went to a member; keep the member's own record.
+        if (order != null && order.second.isNotBlank()) {
+          val target = order.first.targetObjectiveId ?: sessionId
+          if (target == sessionId || journalsBySession[target].isNullOrEmpty()) {
+            val label = if (target == objective.id) commanderLabel else memberRoles[target] ?: speakerName
+            orders.add(CommodoreOrder("order:$sessionId:${entry.seq}:$idx", entry.at, label, order.second))
+          }
+        }
         when (ev) {
           is AgentChatEvent.TextDelta -> {
             if (deltaBuf.isEmpty()) {
@@ -197,7 +202,8 @@ internal object CommanderChatProjector {
           is AgentChatEvent.Text -> {
             deltaBuf.setLength(0)
             if (ev.text.isNotBlank()) {
-              items.add(
+              turnReply = ev.text
+              if (isCommander || answersPerson) items.add(
                 CommanderChatTimelineItem.AgentBubble(
                   id = "text:$sessionId:${entry.seq}:$idx",
                   at = entry.at,
@@ -212,6 +218,8 @@ internal object CommanderChatProjector {
           }
           is AgentChatEvent.Dispatch -> {
             flushDelta(streaming = false)
+            turnReply = null
+            answersPerson = ev.origin.isAddressedByPerson
             if (ev.text.isNotBlank() || ev.attachmentCount > 0) {
               buildDispatchBubble(
                 id = "dispatch:$sessionId:${entry.seq}:$idx",
@@ -232,6 +240,7 @@ internal object CommanderChatProjector {
           }
           is AgentChatEvent.TurnInject -> {
             flushDelta(streaming = false)
+            if (ev.origin.isAddressedByPerson) answersPerson = true
             if (ev.text.isNotBlank() || ev.attachmentCount > 0) {
               buildDispatchBubble(
                 id = "inject:$sessionId:${entry.seq}:$idx",
@@ -250,62 +259,9 @@ internal object CommanderChatProjector {
               )?.let(items::add)
             }
           }
-          is AgentChatEvent.Tool -> {
-            flushDelta(streaming = false)
-            val row = CommanderChatTimelineItem.ToolActivity(
-              id = "tool:$sessionId:${ev.id ?: "${entry.seq}:$idx"}",
-              at = entry.at,
-              sessionId = sessionId,
-              speakerName = speakerName,
-              isCommander = isCommander,
-              name = ev.name,
-              detail = ev.detail,
-            )
-            items.add(row)
-            if (!ev.id.isNullOrBlank()) toolItemsById[ev.id] = items.lastIndex
-          }
-          is AgentChatEvent.ToolResult -> {
-            val pos = toolItemsById[ev.id]
-            if (pos != null && pos in items.indices) {
-              val prev = items[pos] as? CommanderChatTimelineItem.ToolActivity
-              if (prev != null) {
-                items[pos] = prev.copy(ok = ev.ok, summary = ev.summary.takeIf(String::isNotBlank))
-              }
-            }
-          }
-          is AgentChatEvent.ReadMedia -> {
-            val label = if (ev.recording) {
-              if (korean) "녹화를 확인했어요" else "Viewed recording"
-            } else {
-              if (korean) "미디어를 확인했어요" else "Viewed media"
-            }
-            items.add(
-              CommanderChatTimelineItem.StatusNote(
-                id = "media:$sessionId:${ev.id}:$idx",
-                at = entry.at,
-                sessionId = sessionId,
-                speakerName = speakerName,
-                isCommander = isCommander,
-                text = "$speakerName · $label",
-              ),
-            )
-          }
-          is AgentChatEvent.Received -> {
-            flushDelta(streaming = false)
-            if (ev.text.isNotBlank()) {
-              items.add(
-                CommanderChatTimelineItem.PeerMessage(
-                  id = "recv:$sessionId:${ev.id.ifBlank { "${entry.seq}:$idx" }}",
-                  at = ev.at ?: entry.at,
-                  sessionId = sessionId,
-                  speakerName = speakerName,
-                  isCommander = isCommander,
-                  from = ev.from.ifBlank { speakerName },
-                  text = ev.text,
-                ),
-              )
-            }
-          }
+          is AgentChatEvent.Tool,
+          is AgentChatEvent.Received,
+          -> flushDelta(streaming = false)
           is AgentChatEvent.Ask -> {
             flushDelta(streaming = false)
             sessionWorking = false
@@ -339,14 +295,14 @@ internal object CommanderChatProjector {
           }
           is AgentChatEvent.TurnStart -> {
             sessionWorking = true
+            turnReply = null
           }
           is AgentChatEvent.TurnEnd -> {
             val hadDelta = deltaBuf.isNotBlank()
             flushDelta(streaming = false)
             sessionWorking = false
             if (!hadDelta && !ev.answer.isNullOrBlank()) {
-              val lastAgent = items.lastOrNull { it.sessionId == sessionId } as? CommanderChatTimelineItem.AgentBubble
-              if (lastAgent == null || lastAgent.text.trim() != ev.answer.trim()) {
+              if ((isCommander || answersPerson) && turnReply?.trim() != ev.answer.trim()) {
                 items.add(
                   CommanderChatTimelineItem.AgentBubble(
                     id = "turn-answer:$sessionId:${entry.seq}:$idx",
@@ -360,6 +316,8 @@ internal object CommanderChatProjector {
                 )
               }
             }
+            turnReply = null
+            answersPerson = false
             if (ev.stopped) {
               items.add(
                 CommanderChatTimelineItem.StatusNote(
@@ -373,51 +331,21 @@ internal object CommanderChatProjector {
               )
             }
           }
-          is AgentChatEvent.Command -> {
-            items.add(
-              CommanderChatTimelineItem.StatusNote(
-                id = "cmd:$sessionId:${entry.seq}:$idx",
-                at = ev.at ?: entry.at,
-                sessionId = sessionId,
-                speakerName = speakerName,
-                isCommander = isCommander,
-                text = "$speakerName · /${ev.name.removePrefix("/")}",
-              ),
-            )
-          }
-          is AgentChatEvent.CommandProgress -> {
-            val phaseLabel = if (ev.phase == "compacting") {
-              if (korean) "컨텍스트를 압축하는 중…" else "Compacting context…"
-            } else ev.phase
-            items.add(
-              CommanderChatTimelineItem.StatusNote(
-                id = "cmd-prog:$sessionId:${entry.seq}:$idx",
-                at = entry.at,
-                sessionId = sessionId,
-                speakerName = speakerName,
-                isCommander = isCommander,
-                text = "$speakerName · $phaseLabel",
-              ),
-            )
-          }
           is AgentChatEvent.CommandEnd -> {
-            val summary = ev.summary?.takeIf(String::isNotBlank)
-              ?: if (ev.ok) {
-                if (korean) "명령 완료" else "Command finished"
-              } else {
-                if (korean) "명령 실패" else "Command failed"
-              }
-            items.add(
-              CommanderChatTimelineItem.StatusNote(
-                id = "cmd-end:$sessionId:${entry.seq}:$idx",
-                at = entry.at,
-                sessionId = sessionId,
-                speakerName = speakerName,
-                isCommander = isCommander,
-                text = "$speakerName · $summary",
-                isError = !ev.ok,
-              ),
-            )
+            if (!ev.ok) {
+              val summary = ev.summary?.takeIf(String::isNotBlank) ?: if (korean) "명령 실패" else "Command failed"
+              items.add(
+                CommanderChatTimelineItem.StatusNote(
+                  id = "cmd-end:$sessionId:${entry.seq}:$idx",
+                  at = entry.at,
+                  sessionId = sessionId,
+                  speakerName = speakerName,
+                  isCommander = isCommander,
+                  text = "$speakerName · $summary",
+                  isError = true,
+                ),
+              )
+            }
           }
           is AgentChatEvent.Error -> {
             sessionWorking = false
@@ -433,6 +361,10 @@ internal object CommanderChatProjector {
               ),
             )
           }
+          is AgentChatEvent.ToolResult,
+          is AgentChatEvent.ReadMedia,
+          is AgentChatEvent.Command,
+          is AgentChatEvent.CommandProgress,
           AgentChatEvent.Cleared,
           AgentChatEvent.SnapshotEnd,
           AgentChatEvent.Ignored,
@@ -456,8 +388,13 @@ internal object CommanderChatProjector {
       timeline = items,
       openAsks = openAsks,
       liveWorkingSessionIds = liveWorking,
+      commodoreOrders = orders.sortedBy { it.at },
     )
   }
+
+  /** A copy that names a target tells this session what the person said to someone else. Words to everyone are copies without one. */
+  private val AgentChatOrigin.isAddressedByPerson: Boolean
+    get() = this is AgentChatOrigin.Human && (!isCopy || targetObjectiveId == null)
 
   private fun buildDispatchBubble(
     id: String,
@@ -474,22 +411,11 @@ internal object CommanderChatProjector {
     journalsBySession: Map<String, List<AgentChatJournalEntry>>,
     korean: Boolean,
   ): CommanderChatTimelineItem.HumanBubble? {
-    when (origin) {
-      is AgentChatOrigin.ObjectiveRecord -> {
-        if (origin.roster && origin.objectiveId != sessionId) return null
-      }
-      is AgentChatOrigin.Human -> {
-        val targetId = origin.targetObjectiveId
-        if (origin.isCopy && targetId != null && targetId != sessionId && journalsBySession[targetId]?.isNotEmpty() == true) {
-          return null
-        }
-      }
-      else -> Unit
-    }
-    val explicitTargetId = when (origin) {
-      is AgentChatOrigin.Human -> origin.targetObjectiveId
-      is AgentChatOrigin.Commodore -> origin.targetObjectiveId
-      else -> null
+    // Only what the person said. Steers, objective records and host notices are relays.
+    if (origin !is AgentChatOrigin.Human) return null
+    val explicitTargetId = origin.targetObjectiveId
+    if (origin.isCopy && explicitTargetId != null && explicitTargetId != sessionId && journalsBySession[explicitTargetId]?.isNotEmpty() == true) {
+      return null
     }
     val resolvedIsCommander = if (explicitTargetId != null) explicitTargetId == objective.id else isCommander
     val resolvedTargetLabel = when {
@@ -497,17 +423,6 @@ internal object CommanderChatProjector {
       explicitTargetId == objective.id -> commanderLabel
       else -> memberRoles[explicitTargetId] ?: speakerName
     }
-    val byLabel = when (origin) {
-      is AgentChatOrigin.Human -> null
-      is AgentChatOrigin.Commodore -> if (korean) "사령관" else "Commodore"
-      is AgentChatOrigin.ObjectiveRecord -> origin.title ?: if (korean) "목표" else "Objective"
-      is AgentChatOrigin.Plugin -> when {
-        !origin.label.isNullOrBlank() -> origin.label
-        origin.pluginId == "objectives" -> if (korean) "목표" else "Objectives"
-        else -> if (korean) "플러그인" else "Plugin"
-      }
-    }
-    val originObjectiveId = (origin as? AgentChatOrigin.ObjectiveRecord)?.objectiveId?.takeIf(String::isNotBlank)
     return CommanderChatTimelineItem.HumanBubble(
       id = id,
       at = at,
@@ -516,8 +431,6 @@ internal object CommanderChatProjector {
       isCommander = resolvedIsCommander,
       text = text,
       targetLabel = resolvedTargetLabel,
-      byLabel = byLabel,
-      originObjectiveId = originObjectiveId,
       attachmentCount = attachmentCount,
     )
   }
@@ -528,6 +441,7 @@ internal data class CommanderChatUiState(
   val target: CommanderChatTarget = CommanderChatTarget.Commander,
   val timeline: List<CommanderChatTimelineItem> = emptyList(),
   val openAsks: List<AgentChatAsk> = emptyList(),
+  val commodoreOrders: List<CommodoreOrder> = emptyList(),
   val sessionsById: Map<String, AgentSessionSnapshot> = emptyMap(),
   val activeSocketSessionIds: Set<String> = emptySet(),
   val dormantSessionIds: Set<String> = emptySet(),
@@ -784,6 +698,7 @@ internal class CommanderChatController(
       current.copy(
         timeline = projection.timeline,
         openAsks = projection.openAsks,
+        commodoreOrders = projection.commodoreOrders,
         workingSessionIds = busyFromSessions,
       )
     }

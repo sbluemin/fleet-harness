@@ -1,5 +1,8 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetAlertDialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -42,7 +45,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,7 +52,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -79,7 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
 import androidx.compose.ui.window.DialogProperties
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
@@ -435,7 +436,6 @@ internal class HomeSidebarLabels(val isKorean: Boolean) {
 @Composable
 internal fun SidebarSectionHeaderRow(
   section: CommodoreSidebarSection?,
-  itemCount: Int,
   collapsed: Boolean,
   compact: Boolean,
   canManage: Boolean,
@@ -451,7 +451,7 @@ internal fun SidebarSectionHeaderRow(
   Row(
     modifier = modifier
       .fillMaxWidth()
-      .heightIn(min = 38.dp)
+      .heightIn(min = 48.dp)
       .combinedClickable(
         role = Role.Button,
         onClick = onToggleCollapse,
@@ -477,16 +477,11 @@ internal fun SidebarSectionHeaderRow(
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.weight(1f).semantics { heading() },
     )
-    Text(
-      text = itemCount.toString(),
-      style = MaterialTheme.typography.labelSmall,
-      color = palette.mutedText,
-    )
     if (canManage && section != null && onManageSection != null) {
       IconButton(
         onClick = { onManageSection(section) },
         modifier = Modifier
-          .size(34.dp)
+          .size(48.dp)
           .semantics { contentDescription = labels.sectionActionsAria(section.name) },
       ) {
         Icon(
@@ -520,7 +515,7 @@ internal fun CommodoreContextMenuSheet(
   val palette = rememberHomePalette()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
     containerColor = palette.canvas,
@@ -612,7 +607,7 @@ internal fun MoveToSectionSheet(
   val palette = rememberHomePalette()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
     containerColor = palette.canvas,
@@ -624,12 +619,8 @@ internal fun MoveToSectionSheet(
         .navigationBarsPadding()
         .padding(bottom = 16.dp),
     ) {
-      Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-        Text(
-          text = labels.moveToSection,
-          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-          color = palette.primaryText,
-        )
+      Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        FleetSheetBar(labels.moveToSection)
         Text(
           text = commodoreName,
           style = MaterialTheme.typography.bodySmall,
@@ -678,7 +669,7 @@ internal fun SectionActionsSheet(
   val palette = rememberHomePalette()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
     containerColor = palette.canvas,
@@ -689,14 +680,7 @@ internal fun SectionActionsSheet(
         .navigationBarsPadding()
         .padding(bottom = 16.dp),
     ) {
-      Text(
-        text = section.name,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = palette.primaryText,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-      )
+      FleetSheetBar(section.name, Modifier.padding(horizontal = 20.dp), maxLines = 1)
       HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
       ContextMenuRow(
         icon = Icons.Outlined.Edit,
@@ -740,7 +724,7 @@ internal fun SectionNameDialog(
   var name by remember(initialName) { mutableStateOf(initialName) }
   val trimmed = name.trim()
 
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(title) },
     text = {
@@ -779,7 +763,7 @@ internal fun DeleteSectionConfirmDialog(
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  AlertDialog(
+  FleetAlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(labels.deleteSection) },
     text = { Text(labels.deleteSectionQuestion(section.name)) },
@@ -809,7 +793,7 @@ internal fun StandaloneCommodoreProfileDialog(
   onDismiss: () -> Unit,
 ) {
   val palette = rememberHomePalette()
-  Dialog(
+  FleetDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {

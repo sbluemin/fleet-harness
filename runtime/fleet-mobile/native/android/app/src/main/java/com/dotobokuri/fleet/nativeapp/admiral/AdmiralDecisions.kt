@@ -110,9 +110,10 @@ internal fun DecisionDock(nav: AdmiralNavigation, compact: Boolean, open: (AskKe
 @Composable
 private fun QuickAnswers(store: AdmiralStore, ask: AdmiralAsk) {
   val question = ask.quick ?: return
-  Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+  // The first choice starts where the question text does.
+  Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 36.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     question.options.forEach { option ->
-      FilledTonalButton(enabled = store.pending == null, onClick = {
+      OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = LocalContentColor.current), enabled = store.pending == null, onClick = {
         store.answer(ask, AttentionDecision.Answers(listOf(AttentionAnswer(question.id, listOf(option.id), ""))))
       }) { Text(option.label) }
     }

@@ -256,7 +256,7 @@ class MongleSharedRenderer private constructor(
       texture.setDefaultBufferSize(res, res)
       slot.surfaceWidth = res
       slot.surfaceHeight = res
-      slot.frames.resetSurface()
+      slot.frames.surfaceResized()
       slot.needsRedraw = true
       if (foreground) {
         if (slot.group?.covered == true) scheduleChoreographerOnMain() else queueRenderPass()
@@ -351,6 +351,8 @@ class MongleSharedRenderer private constructor(
           val compileFailed = if (preset.isQuaker) quakerCompileFailed else mongleCompileFailed
           if (compileFailed) return@drawMongleFrames
           if (!covered && slot.frames.canPrewarm(slot.input)) needsNextFrame = true
+        } else if (!covered && slot.frames.needsLook(slot.input)) {
+          needsNextFrame = true
         }
       }
       if (!covered && !frozen) needsNextFrame = true
@@ -383,13 +385,14 @@ class MongleSharedRenderer private constructor(
     timeSec: Float,
     frozen: Boolean,
   ): Boolean {
+    val width = slot.surfaceWidth.coerceAtLeast(1)
+    val height = slot.surfaceHeight.coerceAtLeast(1)
+    // TextureView puts its own view size back when the app returns, without telling its listener.
+    slot.surfaceTexture?.setDefaultBufferSize(width, height)
     if (!EGL14.eglMakeCurrent(eglDisplay, slot.eglSurface, slot.eglSurface, eglContext)) {
       Log.e(TAG, "eglMakeCurrent(window) failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
       return false
     }
-
-    val width = slot.surfaceWidth.coerceAtLeast(1)
-    val height = slot.surfaceHeight.coerceAtLeast(1)
 
     GLES30.glViewport(0, 0, width, height)
     GLES30.glDisable(GLES30.GL_DEPTH_TEST)

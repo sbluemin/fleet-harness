@@ -1,7 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -23,6 +22,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.ui.FleetMotion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -31,16 +31,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal object HomeMotionSpecs {
-  const val DRAWER_MS = 240
-  const val PUSH_MS = 260
-  const val POP_MS = 230
-  const val TAB_MS = 250
+  const val DRAWER_MS = FleetMotion.PANEL_MS
+  const val PUSH_MS = FleetMotion.PANEL_MS
+  const val POP_MS = FleetMotion.APPEAR_MS
+  const val TAB_MS = FleetMotion.APPEAR_MS
   const val REDUCED_FADE_MS = 60
   const val FALLBACK_EDGE_GUARD_DP = 32f
   const val FLING_VELOCITY_THRESHOLD_DP_PER_SEC = 480f
   const val OPEN_PROGRESS_THRESHOLD = 0.42f
 
-  val EaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+  val EaseOut = FleetMotion.Ease
 }
 
 internal fun resolveOsBackGuardPx(

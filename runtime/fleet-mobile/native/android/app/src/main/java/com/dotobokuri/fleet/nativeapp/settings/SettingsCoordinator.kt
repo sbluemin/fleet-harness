@@ -34,7 +34,6 @@ sealed interface ProjectedSettingsRow {
     override val id: String,
     override val title: String,
     override val icon: SettingsRowIcon,
-    val hint: String,
     val checked: Boolean,
     val enabled: Boolean,
     val busy: Boolean,
@@ -75,7 +74,8 @@ data class ProjectedSettingsGroup(
 
 data class ProjectedConsoleCard(
   val summary: SettingsConsoleCardSummary,
-  val statusText: String,
+  /** Null while connected: only a broken connection is worth a word. */
+  val statusText: String?,
   val canOpenManager: Boolean,
 )
 
@@ -1017,7 +1017,7 @@ class SettingsCoordinator(
       if (matches) {
         ProjectedConsoleCard(
           summary = card,
-          statusText = statusText,
+          statusText = statusText.takeIf { !card.isConnected || card.statusOverride != null },
           canOpenManager = uiState.registry.onOpenConsoleManager != null,
         )
       } else {
@@ -1212,7 +1212,6 @@ class SettingsCoordinator(
           id = ROW_ID_LIGHT_MOTION,
           title = strings.lightMotionTitle,
           icon = SettingsRowIcon.SPARK,
-          hint = motionHint,
           checked = display?.lightMotion == true,
           enabled = motionEnabled,
           busy = DisplaySettingsField.LIGHT_MOTION in uiState.savingFields,
@@ -1230,7 +1229,11 @@ class SettingsCoordinator(
         ProjectedSettingsGroup(
           key = "display",
           rows = displayRows,
-          note = if (isReadOnlyDisplay) strings.readOnlyHint else null,
+          note = when {
+            isReadOnlyDisplay -> strings.readOnlyHint
+            displayRows.any { it.id == ROW_ID_LIGHT_MOTION } -> motionHint
+            else -> null
+          },
         ),
       )
     }

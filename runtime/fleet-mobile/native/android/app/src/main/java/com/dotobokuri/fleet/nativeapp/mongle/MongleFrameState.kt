@@ -4,6 +4,7 @@ package com.dotobokuri.fleet.nativeapp.mongle
 internal class MongleFrameState {
   private var submitted: MongleAvatarInput? = null
   private var failures = 0
+  private var resized = false
   var lastSwapMs = 0L
     private set
   var idleSinceMs = 0L
@@ -12,8 +13,15 @@ internal class MongleFrameState {
   fun resetSurface() {
     submitted = null
     failures = 0
+    resized = false
     lastSwapMs = 0L
     idleSinceMs = 0L
+  }
+
+  /** The next swap still fills a buffer of the old size, so it does not settle the look. */
+  fun surfaceResized() {
+    resetSurface()
+    resized = true
   }
 
   fun inputChanged(previous: MongleAvatarInput, next: MongleAvatarInput) {
@@ -39,7 +47,7 @@ internal class MongleFrameState {
       failures++
       return
     }
-    submitted = input
+    if (resized) resized = false else submitted = input
     lastSwapMs = nowMs
     idleSinceMs = nowMs
     failures = 0

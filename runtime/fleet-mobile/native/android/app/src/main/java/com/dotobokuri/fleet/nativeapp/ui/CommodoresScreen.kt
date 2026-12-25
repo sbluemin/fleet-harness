@@ -288,8 +288,9 @@ private fun ConnectedHome(
   var queue by remember(login, currentStore) { mutableStateOf<AttentionQueue?>(null) }
   val visit = queue
   var isApprovalPanelOpen by remember(session.sessionKey) { mutableStateOf(false) }
-  var isAttentionFullListOpen by remember(session.sessionKey) { mutableStateOf(false) }
-  var attentionReturnOrigin by remember(session.sessionKey) { mutableStateOf<AttentionReturnOrigin?>(null) }
+  // Folding recreates the activity. The list itself is read again, so only the fact that it was open is kept.
+  var isAttentionFullListOpen by rememberSaveable(session.sessionKey) { mutableStateOf(false) }
+  var attentionReturnOrigin by rememberSaveable(session.sessionKey) { mutableStateOf<AttentionReturnOrigin?>(null) }
   var pendingOpenCommodoreId by remember(session.sessionKey) { mutableStateOf<String?>(null) }
   var pendingSessionEntry by remember(session.sessionKey) { mutableStateOf<PendingSessionEntry?>(null) }
   var focusedAskId by remember(session.sessionKey) { mutableStateOf<String?>(null) }
@@ -326,8 +327,11 @@ private fun ConnectedHome(
     if (attentionStoreState == null) {
       queue = null
       isApprovalPanelOpen = false
-      isAttentionFullListOpen = false
-      attentionReturnOrigin = null
+      // The roster is checked again after folding. The list has no rows and stays covered until then.
+      if (!session.isValid || state.isReadOnly) {
+        isAttentionFullListOpen = false
+        attentionReturnOrigin = null
+      }
       pendingOpenCommodoreId = null
       focusedAskId = null
       bannerModel = null
@@ -1099,7 +1103,7 @@ private fun ConnectedHome(
               previewState = commodore.homeAvatarState(attentionBridge.counts.byOwnerId[commodore.id] ?: 0),
               runStep = commodore.runStep,
               fallbackInitial = commodore.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F",
-              size = 44.dp,
+              size = 36.dp,
             )
           }
         },
@@ -1148,21 +1152,6 @@ private fun ConnectedHome(
                     openObjectiveLink(ObjectiveSelectionKey(ownerId, objectiveId))
                   }
                 }),
-                consultations = ownerBoardObjectives.flatMap { obj ->
-                  obj.consultations.map { c ->
-                    com.dotobokuri.fleet.nativeapp.conversation.ConversationConsultation(
-                      id = c.id,
-                      objectiveId = obj.id,
-                      objectiveTitle = obj.title,
-                      question = c.question,
-                      askedAt = c.at,
-                      replyText = c.reply?.text,
-                      repliedAt = c.reply?.at,
-                      noAdvice = c.reply != null && c.reply.text == null,
-                      executionMode = obj.executionMode,
-                    )
-                  }
-                },
                 objectivesById = ownerObjectivesById,
                 isBoardMutating = boardBusy,
                 onApproveCriterionProposal = if (state.isReadOnly || sharedBoardController == null) null else ({ objectiveId, proposalId ->
@@ -1548,6 +1537,7 @@ private fun ConnectedHome(
         if (text != null) {
           androidx.compose.material3.Snackbar(
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
+            shape = com.dotobokuri.fleet.nativeapp.ui.FleetShape.Card,
           ) { androidx.compose.material3.Text(text) }
         }
       }

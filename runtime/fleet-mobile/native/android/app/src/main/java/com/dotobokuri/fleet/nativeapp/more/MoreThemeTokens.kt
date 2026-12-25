@@ -9,7 +9,7 @@ import android.provider.Settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dashboard
@@ -22,10 +22,8 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,50 +33,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-
-@Immutable
-internal data class MoreToneColors(
-  val container: Color,
-  val content: Color,
-)
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
 
 @Composable
-internal fun moreToneColors(
-  tone: MoreTone,
-  darkTheme: Boolean = com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme.current,
-): MoreToneColors {
-  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(darkTheme)
-  // Keep 2x2 hub tiles calm achromatic neutral like Console; reserve semantic color for live badges.
-  return MoreToneColors(
-    container = tokens.surfaceRaised,
-    content = tokens.textPrimary,
-  )
-}
-
-@Composable
-internal fun moreBadgeColors(
-  tone: MoreBadgeTone,
-  darkTheme: Boolean = com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme.current,
-): MoreToneColors {
-  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(darkTheme)
+internal fun moreBadgeColor(tone: MoreBadgeTone): Color {
+  val tokens = LocalFleetTokens.current
   return when (tone) {
-    MoreBadgeTone.AWAITING -> MoreToneColors(
-      container = tokens.warnGlow,
-      content = tokens.warnInk,
-    )
-    MoreBadgeTone.DANGER -> MoreToneColors(
-      container = tokens.coralGlow,
-      content = tokens.coralInk,
-    )
-    MoreBadgeTone.NEUTRAL -> MoreToneColors(
-      container = tokens.surfaceRaised,
-      content = tokens.textSecondary,
-    )
+    MoreBadgeTone.AWAITING -> tokens.warnInk
+    MoreBadgeTone.DANGER -> tokens.coralInk
+    MoreBadgeTone.NEUTRAL -> tokens.textSecondary
   }
 }
 
 internal fun MoreIconKey.toImageVector(): ImageVector = when (this) {
-  MoreIconKey.SPARK -> Icons.Outlined.AutoAwesome
+  MoreIconKey.BELL -> Icons.Outlined.Notifications
   MoreIconKey.ARCHIVE -> Icons.Outlined.Archive
   MoreIconKey.COMMAND_BOARD -> Icons.Outlined.Dashboard
   MoreIconKey.CHART -> Icons.Outlined.BarChart

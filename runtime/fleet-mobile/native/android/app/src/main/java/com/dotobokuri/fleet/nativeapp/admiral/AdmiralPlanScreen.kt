@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.admiral
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetModalSheet
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -47,7 +48,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,7 +72,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.ui.FleetSheetBar
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentDraftStrip
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
@@ -1027,7 +1029,7 @@ private fun PlanShipDetailSheet(
     crewList.filter { it.id != ship.crewId || it.isTaskforce != ship.isTaskforce }
   }
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onClose,
     sheetState = sheetState,
     sheetMaxWidth = 720.dp,
@@ -1247,7 +1249,7 @@ private fun PlanProposalPreviewSheet(
     target.option.ships?.let { computeOptionDiff(plan.ships, it) }
   }
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onClose,
     sheetState = sheetState,
     sheetMaxWidth = 720.dp,
@@ -1261,28 +1263,16 @@ private fun PlanProposalPreviewSheet(
         .navigationBarsPadding()
         .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          if (target.recommended) {
-            Text(
-              text = ko.word("제독 추천", "Admiral suggests"),
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Text(
-            text = target.option.label,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-          )
-        }
-        IconButton(onClick = onClose) {
-          Icon(Icons.Rounded.Close, ko.word("닫기", "Close"))
-        }
+      FleetSheetBar(target.option.label, maxLines = Int.MAX_VALUE, trailing = {
+        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, ko.word("닫기", "Close")) }
+      })
+      if (target.recommended) {
+        Text(
+          text = ko.word("제독 추천", "Admiral suggests"),
+          modifier = Modifier.align(Alignment.CenterHorizontally),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
 
       HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
@@ -1395,7 +1385,7 @@ private fun PlanJournalSheet(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val now = remember(plan.rev, plan.moves.size) { System.currentTimeMillis() }
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = onClose,
     sheetState = sheetState,
     sheetMaxWidth = 720.dp,
@@ -1409,20 +1399,9 @@ private fun PlanJournalSheet(
         .navigationBarsPadding()
         .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = ko.word("입안 일지", "Planning Log"),
-          style = MaterialTheme.typography.titleLarge,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.weight(1f),
-        )
-        IconButton(onClick = onClose) {
-          Icon(Icons.Rounded.Close, ko.word("닫기", "Close"))
-        }
-      }
+      FleetSheetBar(ko.word("입안 일지", "Planning Log"), trailing = {
+        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, ko.word("닫기", "Close")) }
+      })
 
       HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
 
@@ -1579,7 +1558,7 @@ private fun PlanLaunchConfirmSheet(
     nowMs = clockMs,
   )
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = { if (!launching) onClose() },
     sheetState = sheetState,
     sheetMaxWidth = 720.dp,
@@ -1593,17 +1572,14 @@ private fun PlanLaunchConfirmSheet(
         .navigationBarsPadding()
         .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-      Text(
-        text = ko.word("작전을 개시할까요?", "Launch this operation?"),
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Bold,
-      )
-      Spacer(Modifier.height(4.dp))
+      FleetSheetBar(ko.word("작전을 개시할까요?", "Launch this operation?"), maxLines = Int.MAX_VALUE)
       Text(
         text = ko.word(
           "개시하면 1진이 바로 떠나며 되돌릴 수 없어요.",
           "Wave 1 departs immediately and this cannot be undone.",
         ),
+        modifier = Modifier.fillMaxWidth(),
+        textAlign = TextAlign.Center,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -1729,7 +1705,7 @@ internal fun PlanCloseConfirmSheet(
   val waves = remember(plan.ships) { plan.waves }
   val opTitle = plan.name.ifBlank { plan.aim.ifBlank { ko.word("작전 입안", "Operation plan") } }
 
-  ModalBottomSheet(
+  FleetModalSheet(
     onDismissRequest = { if (!busy) onClose() },
     sheetState = sheetState,
     sheetMaxWidth = 720.dp,
@@ -1743,10 +1719,9 @@ internal fun PlanCloseConfirmSheet(
         .navigationBarsPadding()
         .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-      Text(
-        text = ko.word("이 입안을 취소할까요? 되돌릴 수 없어요.", "Cancel this plan? This cannot be undone."),
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
+      FleetSheetBar(
+        ko.word("이 입안을 취소할까요? 되돌릴 수 없어요.", "Cancel this plan? This cannot be undone."),
+        maxLines = Int.MAX_VALUE,
       )
       Spacer(Modifier.height(10.dp))
 

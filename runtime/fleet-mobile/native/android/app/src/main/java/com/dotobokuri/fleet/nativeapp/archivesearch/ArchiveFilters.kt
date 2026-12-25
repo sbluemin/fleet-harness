@@ -1,13 +1,10 @@
 package com.dotobokuri.fleet.nativeapp.archivesearch
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetFilterChip
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,7 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +63,7 @@ internal fun rememberArchiveRetention(session: ConsoleSessionHandle, visit: Arch
   return policy
 }
 
+/** One row of filters. Nothing chosen means everything; tapping the chosen one again clears it. */
 @Composable
 internal fun ArchiveFilters(
   owners: Map<String, String>,
@@ -78,35 +75,37 @@ internal fun ArchiveFilters(
   onOwner: (String?) -> Unit,
   onAge: (ArchiveAge) -> Unit,
 ) {
+  if (owners.isEmpty()) return
   val ko = strings.isKorean
-  val retention = when {
-    policy == null -> if (ko) "자동 정리 설정을 확인할 수 없어요" else "Cleanup settings unavailable"
-    policy.days == null -> if (ko) "자동 정리 꺼짐" else "Automatic cleanup off"
-    ko -> "보관 후 ${policy.days}일 뒤 자동 정리"
-    else -> "Automatic cleanup ${policy.days} days after archiving"
-  }
-  Column(Modifier.padding(horizontal = 16.dp)) {
-    Text(retention + if (ko) " · 데스크톱에서 변경" else " · Change on desktop",
-      color = palette.mutedText, fontSize = 13.sp, lineHeight = 18.sp)
-    if (owners.isNotEmpty()) {
-      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = owner == null, onClick = { onOwner(null) },
-          label = { Text(if (ko) "모든 사령관" else "All commodores") })
-        owners.forEach { (id, name) ->
-          FilterChip(selected = owner == id, onClick = { onOwner(id) }, label = { Text(name) })
-        }
+  Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+    FleetFilterChip(strings.kindAll, owner == null && age == ArchiveAge.ALL) {
+      onOwner(null)
+      onAge(ArchiveAge.ALL)
+    }
+    ArchiveAge.entries.forEach { option ->
+      val label = when (option) {
+        ArchiveAge.ALL -> return@forEach
+        ArchiveAge.OLD -> if (ko) "30일 이상" else "30+ days"
+        ArchiveAge.EXPIRING -> if (policy?.days == null) return@forEach else if (ko) "곧 만료" else "Expiring soon"
       }
-      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ArchiveAge.entries.forEach { option ->
-          if (option == ArchiveAge.EXPIRING && policy?.days == null) return@forEach
-          val label = when (option) {
-            ArchiveAge.ALL -> strings.kindAll
-            ArchiveAge.OLD -> if (ko) "30일 이상" else "30+ days"
-            ArchiveAge.EXPIRING -> if (ko) "곧 만료" else "Expiring soon"
-          }
-          FilterChip(selected = option == age, onClick = { onAge(option) }, label = { Text(label) })
-        }
+      FleetFilterChip(label, option == age) { onAge(if (option == age) ArchiveAge.ALL else option) }
+    }
+    if (owners.size > 1) {
+      owners.forEach { (id, name) ->
+        FleetFilterChip(name, owner == id) { onOwner(if (owner == id) null else id) }
       }
     }
   }
+}
+
+/** The one note of the archive: when things go away, and where deletion lives. */
+internal fun archiveNote(policy: ArchiveRetention?, strings: ArchiveSearchStrings): String {
+  val ko = strings.isKorean
+  val retention = when {
+    policy == null -> null
+    policy.days == null -> if (ko) "자동 정리는 꺼져 있어요." else "Automatic cleanup is off."
+    ko -> "보관하고 ${policy.days}일이 지나면 자동으로 정리돼요."
+    else -> "Cleaned up automatically ${policy.days} days after archiving."
+  }
+  return listOfNotNull(retention, strings.archiveNote).joinToString(" ")
 }

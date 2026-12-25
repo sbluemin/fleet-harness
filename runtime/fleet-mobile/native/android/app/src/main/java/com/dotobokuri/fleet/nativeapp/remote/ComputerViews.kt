@@ -1,5 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.remote
 
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
+import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
+import com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens
+import com.dotobokuri.fleet.nativeapp.ui.card
 import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -101,7 +104,7 @@ internal fun ComputerStopButton(
     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
     modifier = modifier
-      .defaultMinSize(minWidth = 48.dp, minHeight = 32.dp)
+      .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
       .semantics { contentDescription = a11y },
   ) {
     if (stopping) {
@@ -128,7 +131,7 @@ internal fun ComputerStatus(
   val remoteActions = LocalRemoteActions.current
   val stopStates = remoteActions?.stopStates?.collectAsState()?.value.orEmpty()
   Column(
-    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+    Modifier.fillMaxWidth().padding(horizontal = FleetSpace.Page, vertical = 4.dp),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     users.forEach { user ->
@@ -136,21 +139,14 @@ internal fun ComputerStatus(
         stopStates[user.operatorId] == ComputerStopStatus.FAILED
       Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-          val isSwarm = user.objectiveTitle != null && com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-            objectiveId = user.objectiveId,
-            explicitMode = user.executionMode,
-          )
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
-            fullText = using(user.name, ko),
-            needle = user.objectiveTitle,
-            isSwarm = isSwarm,
+          Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+          Text(
+            text = using(user.name, ko),
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            korean = ko,
           )
           if (remoteActions != null && user.operatorId != null) {
             ComputerStopButton(
@@ -167,7 +163,7 @@ internal fun ComputerStatus(
             text = computerStopFailureMessage(ko),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(start = 26.dp),
+            modifier = Modifier.padding(start = 28.dp),
           )
         }
       }
@@ -320,20 +316,10 @@ private fun ConversationPreviewCardSlot(
   }
 }
 
+/** Which of several previews this is. Swiping shows the others. */
 @Composable
-private fun CarouselIndexPill(text: String) {
-  Surface(
-    shape = RoundedCornerShape(999.dp),
-    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-  ) {
-    Text(
-      text = text,
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      fontWeight = FontWeight.Medium,
-      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-    )
-  }
+private fun CarouselIndex(text: String) {
+  Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
 }
 
 @Composable
@@ -346,37 +332,29 @@ private fun ComputerIndicatorCard(
   val stopStates = remoteActions?.stopStates?.collectAsState()?.value.orEmpty()
   val stopFailed = remoteActions != null && user.operatorId != null &&
     stopStates[user.operatorId] == ComputerStopStatus.FAILED
-  val shape = RoundedCornerShape(14.dp)
+  val shape = FleetShape.Card
   Row(
     Modifier
       .fillMaxWidth()
-      .heightIn(min = 76.dp)
+      .heightIn(min = 52.dp)
       .clip(shape)
-      .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+      .background(LocalFleetTokens.current.card)
       .padding(horizontal = 12.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+    Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val isSwarm = user.objectiveTitle != null && com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-          objectiveId = user.objectiveId,
-          explicitMode = user.executionMode,
-        )
-        com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
-          fullText = using(user.name, ko),
-          needle = user.objectiveTitle,
-          isSwarm = isSwarm,
+        Text(
+          text = using(user.name, ko),
           modifier = Modifier.weight(1f, fill = false),
-          fontWeight = FontWeight.SemiBold,
-          style = MaterialTheme.typography.labelLarge,
+          style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
-          korean = ko,
         )
-        if (indexBadge != null) CarouselIndexPill(indexBadge)
+        if (indexBadge != null) CarouselIndex(indexBadge)
       }
       if (stopFailed) {
         Text(
@@ -497,56 +475,51 @@ private fun ComputerPreviewCard(
     frame == null -> if (ko) "화면을 기다리는 중이에요." else "Waiting for the screen."
     else -> if (ko) "실시간 화면" else "Live screen"
   }
-  val shape = RoundedCornerShape(14.dp)
+  val shape = FleetShape.Card
   Row(
     Modifier
       .fillMaxWidth()
       .onGloballyPositioned { placed = !it.boundsInWindow().isEmpty }
       .clip(shape)
-      .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+      .background(LocalFleetTokens.current.card)
       .padding(end = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Row(
-      Modifier.weight(1f).heightIn(min = 76.dp).clickable { expanded = true }.padding(8.dp),
+      Modifier.weight(1f).heightIn(min = 52.dp).clickable { expanded = true }.padding(8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Box(
-        Modifier.size(84.dp, 58.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black),
+        Modifier.size(48.dp, 32.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black),
         contentAlignment = Alignment.Center,
       ) {
         val image = frame
         if (image != null) Image(image, previewLabel, Modifier.fillMaxSize())
-        else Icon(Icons.Rounded.Computer, null, tint = Color.White)
+        else Icon(Icons.Rounded.Computer, null, Modifier.size(18.dp), tint = Color.White)
       }
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        val isSwarm = user.objectiveTitle != null && com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-          objectiveId = user.objectiveId,
-          explicitMode = user.executionMode,
-        )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
-            fullText = title,
-            needle = user.objectiveTitle,
-            isSwarm = isSwarm,
+          Text(
+            text = title,
             modifier = Modifier.weight(1f, fill = false),
-            fontWeight = FontWeight.SemiBold,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            korean = ko,
           )
-          if (indexBadge != null) CarouselIndexPill(indexBadge)
+          if (indexBadge != null) CarouselIndex(indexBadge)
         }
-        Text(
-          status,
-          style = MaterialTheme.typography.bodySmall,
-          color = if (stopFailed || (stale && enabled)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
+        // The picture speaks for itself. Words appear only when it cannot, or when Stop failed.
+        if (stopFailed || !target.sending || target.minimized || stale) {
+          Text(
+            status,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (stopFailed || (stale && enabled)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
       if (remoteActions == null || operator == null) {
         Icon(Icons.Rounded.Fullscreen, if (ko) "크게 보기" else "Enlarge", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -566,19 +539,12 @@ private fun ComputerPreviewCard(
   MarkdownLightboxPortal(expanded, { expanded = false }) { dismiss ->
     Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
       Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        val lightboxSwarm = user.objectiveTitle != null && com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-          objectiveId = user.objectiveId,
-          explicitMode = user.executionMode,
-        )
-        com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
-          fullText = title,
-          needle = user.objectiveTitle,
-          isSwarm = lightboxSwarm,
+        Text(
+          text = title,
           modifier = Modifier.weight(1f),
           color = Color.White,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
-          korean = ko,
         )
         if (remoteActions != null && operator != null) {
           ComputerStopButton(
@@ -715,52 +681,50 @@ private fun BrowserPreviewCard(
     else -> actionText
   }
   val previewLabel = if (ko) "에이전트 브라우저 탭 미리보기" else "Preview of the agent browser tab"
-  val shape = RoundedCornerShape(14.dp)
+  val shape = FleetShape.Card
 
   Row(
     Modifier
       .fillMaxWidth()
       .onGloballyPositioned { placed = !it.boundsInWindow().isEmpty }
       .clip(shape)
-      .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+      .background(LocalFleetTokens.current.card)
       .clickable { expanded = true }
-      .heightIn(min = 76.dp)
+      .heightIn(min = 52.dp)
       .padding(8.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Box(
-      Modifier.size(84.dp, 58.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black),
+      Modifier.size(48.dp, 32.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black),
       contentAlignment = Alignment.Center,
     ) {
       val image = frame
       if (image != null) Image(image, previewLabel, Modifier.fillMaxSize())
-      else Icon(Icons.Rounded.Language, null, tint = Color.White)
+      else Icon(Icons.Rounded.Language, null, Modifier.size(18.dp), tint = Color.White)
     }
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
           text = headerTitle,
           modifier = Modifier.weight(1f, fill = false),
-          fontWeight = FontWeight.SemiBold,
-          style = MaterialTheme.typography.labelLarge,
+          style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-        if (indexBadge != null) CarouselIndexPill(indexBadge)
+        if (indexBadge != null) CarouselIndex(indexBadge)
       }
-      Text(
-        text = subtitle,
-        style = MaterialTheme.typography.bodySmall,
-        color = if (preview.action == "handoff" || (frame == null && unavailable)) {
-          MaterialTheme.colorScheme.error
-        } else {
-          MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
+      // A handoff always keeps its reason and the time left.
+      if (preview.action == "handoff" || (frame == null && unavailable)) {
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = if (preview.action == "handoff") LocalFleetTokens.current.warnInk else MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
     }
     Icon(
       Icons.Rounded.Fullscreen,

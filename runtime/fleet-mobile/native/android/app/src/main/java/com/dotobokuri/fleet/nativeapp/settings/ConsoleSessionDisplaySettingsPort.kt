@@ -3,7 +3,9 @@ package com.dotobokuri.fleet.nativeapp.settings
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesPayload
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 
 /**
@@ -99,6 +101,9 @@ internal class ConsoleSessionDisplaySettingsPort(
     body: ByteArray,
   ): DisplaySettingsHttpResponse =
     performWrite(session) { it.writeModelPoolSettings(body) }
+
+  override fun connectedDevices(session: SettingsSessionBinding): StateFlow<PresenceDevicesPayload?>? =
+    runCatching { requireMatchingHandle(session) }.getOrNull()?.conversationEvents?.presenceDevices
 
   private suspend fun performRead(
     session: SettingsSessionBinding,
