@@ -65,6 +65,43 @@ export function resolveEffectiveVillageTheme(
   return "meadow";
 }
 
+interface VillageMasonry {
+  /** 석조 정문에 곱하는 색. */
+  readonly gate: number;
+  /** 담 몸체·기둥·갓돌에 곱하는 색. */
+  readonly wall: number;
+  readonly post: number;
+  readonly coping: number;
+  /** 저등급 울타리의 기둥·가로대에 곱하는 색. */
+  readonly fence: number;
+  /** 회벽 집에 차례로 돌려 쓰는 색. */
+  readonly plaster: readonly number[];
+}
+
+/** 테마가 담·정문·집벽에서 바로 읽히게 하는 석재·회벽 팔레트. 지붕과 깃발의 사령관 색은 건드리지 않는다. */
+export const VILLAGE_MASONRY: Readonly<Record<EffectiveVillageTheme, VillageMasonry>> = {
+  meadow: {
+    gate: 0xffeed0, wall: 0xf3d9ae, post: 0xffe9c6, coping: 0xfff3dc, fence: 0xffffff,
+    plaster: [0xffffff, 0xffcfae, 0xbfeccb, 0xbcdcff, 0xffeaa0],
+  },
+  sakura: {
+    gate: 0xfff0ea, wall: 0xfffaf4, post: 0xffe2da, coping: 0xfff4f0, fence: 0xffe3dc,
+    plaster: [0xffffff, 0xffc2d4, 0xffe2d0, 0xe6c8f4],
+  },
+  autumn: {
+    gate: 0xf9cf9c, wall: 0xdf9f6d, post: 0xf0c08c, coping: 0xffe4c0, fence: 0xe9a87a,
+    plaster: [0xffe2b4, 0xffc09a, 0xfff0d4, 0xffc6b6],
+  },
+  citadel: {
+    gate: 0xf6eedd, wall: 0xb9caee, post: 0xf0ead9, coping: 0xfaf5e8, fence: 0xdfe4f0,
+    plaster: [0xf4f2ff, 0xcfd8fa, 0xfff0d4],
+  },
+  snow: {
+    gate: 0xe2f0ff, wall: 0xc4def7, post: 0xe0efff, coping: 0xf6fbff, fence: 0xe4eef8,
+    plaster: [0xffffff, 0xb8dcff, 0xd0f0ee, 0xd2ccfa],
+  },
+};
+
 /** 정문 기둥과 진입로 끝점이 같은 문턱을 사용한다. */
 export function villageGateRadius(v: WorldVillageSpec): number {
   return v.radius - 0.25;

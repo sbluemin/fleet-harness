@@ -58,6 +58,7 @@ import {
   resolveEffectiveVillageTheme,
   TONE_CRYSTAL_HEX,
   TONE_ROOF_HEX,
+  VILLAGE_MASONRY,
   villageGateRadius,
 } from "./scene-village-theme.js";
 
@@ -151,6 +152,7 @@ function buildDistrict(
           : baseToneHex;
   const districtRoofHex = resolveDistrictRoofTintHex(toneHex, districtIndex, d, villageOverallTier);
   const crystalHex = TONE_CRYSTAL_HEX[d.tone];
+  const housePlaster = VILLAGE_MASONRY[villageTheme].plaster;
   const fitScale = Math.min(1.06, Math.max(0.76, d.radius / 2.65));
   const DISTRICT_VARIANT_SLOTS: Readonly<Record<1 | 2 | 3 | 4 | 5, readonly [WorldModelSlot, WorldModelSlot, WorldModelSlot]>> = {
     1: ["district-tier1", "district-tier1-b", "district-tier1-c"],
@@ -220,6 +222,9 @@ function buildDistrict(
       rotationY: d.rotationY,
       scale: fitScale,
       roofTintHex: districtRoofHex,
+      wallTintHex: d.tier <= 3
+        ? housePlaster[(districtIndex + Math.floor(hash2(d.x, d.z) * housePlaster.length)) % housePlaster.length]
+        : VILLAGE_MASONRY[villageTheme].coping,
       userData: districtMeta,
     });
   } else b.withFrame(d.x, gy, d.z, d.rotationY, fitScale, () => {
@@ -811,7 +816,7 @@ function buildDistrict(
 export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group, v: WorldVillageSpec): void {
   const { assetRegistry } = ctx.core;
   const {
-    matAccentBase, matBark, matBrass, matFoliageBase, matIron, matLanternGlass, matMarble, matPlasterWarm,
+    matAccentBase, matBark, matBrass, matFoliageBase, matIron, matLanternGlass, matMarble, matPlaster, matPlasterWarm,
     matRoofBase, matSnowCap, matStone, matStoneDark, matTimber, matVillageFlagstone, matVillageGravel, matWaterTile,
     matWood, matWoodLight,
   } = ctx.materials;
@@ -1031,7 +1036,14 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
   const segCount = Math.max(10, Math.round((boundaryR * arcSpan) / 2.2));
   const isStoneWall = isCitadelBiome || v.overallTier >= 3;
   const isGrandWall = isCitadelBiome || v.overallTier >= 4;
-  const wallShade = isSnowTheme || isCitadelBiome ? 0xaac6ee : 0xcddbf4;
+  const masonry = VILLAGE_MASONRY[theme];
+  const wallShade = masonry.wall;
+  // 테마는 담의 재료와 갓, 등급은 장식의 단수로 읽힌다. 3: 맨 담, 4: 갓돌과 황동, 5: 사령관 색 고깔 기둥.
+  const wallTier = Math.max(3, v.overallTier);
+  const wallH = isCitadelBiome ? 0.86 : isSakuraBiome ? 0.74 : isAutumnBiome ? 0.52 : 0.62;
+  const wallW = isCitadelBiome ? 0.34 : 0.28;
+  const postH = wallH + 0.40;
+  const isCrownPost = (i: number): boolean => wallTier >= 5 && (i % 4 === 0 || i === segCount);
 
   for (let i = 0; i <= segCount; i += 1) {
     const a0 = v.gateAngle + gapHalf + (i / segCount) * arcSpan;
@@ -1043,15 +1055,24 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
     const tangYaw = Math.atan2(-Math.sin(a0), Math.cos(a0));
     if (isStoneWall) {
       if (i % 2 === 0 || i === segCount) {
-        b.addBox(isGrandWall ? matMarble : matStone, [px, py + 0.50, pz], [0.42, 1.0, 0.42], [0, tangYaw, 0]);
-        if (isGrandWall) {
-          b.addSphere(matBrass, [px, py + 1.06, pz], [0.21, 0.24, 0.21]);
-        }
-        addCameraOccluder(ctx, px, pz, 0.46, 1.45, 0, "wall");
+        const crown = isCrownPost(i);
+        b.withFrame(px, py, pz, tangYaw, 1, () => {
+          b.addBox(isGrandWall ? matMarble : matStone, [0, postH / 2, 0], [0.42, postH, 0.42], undefined, { color: masonry.post });
+          b.addBox(isGrandWall ? matMarble : matStone, [0, 0.07, 0], [0.54, 0.22, 0.54], undefined, { color: masonry.wall });
+          b.addBox(isGrandWall ? matMarble : matStone, [0, postH, 0], [0.54, 0.10, 0.54], undefined, { color: masonry.coping });
+          if (crown) {
+            b.addCone(matRoofBase, [0, postH + 0.27, 0], [0.74, 0.46, 0.74], undefined, { color: toneHex, castShadow: true });
+            b.addSphere(matBrass, [0, postH + 0.53, 0], [0.13, 0.17, 0.13]);
+          } else if (wallTier >= 4) {
+            b.addSphere(matBrass, [0, postH + 0.13, 0], [0.21, 0.24, 0.21]);
+          }
+        });
+        addCameraOccluder(ctx, px, pz, 0.46, postH + (crown ? 0.75 : 0.45), 0, "wall");
         ctx.spatial.colliders.push({ x: px, z: pz, r: 0.28 });
       }
     } else {
-      addPicket(ctx, b, px, py, pz, tangYaw);
+      // 1등급까지는 맨 울타리, 2등급부터 기둥 머리를 사령관 색으로 칠한다.
+      addPicket(ctx, b, px, py, pz, tangYaw, v.overallTier >= 2 && i % 2 === 0 ? toneHex : undefined, masonry.fence);
     }
 
     if (i < segCount) {
@@ -1065,14 +1086,42 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
       const segYaw = Math.atan2(nx - px, nz - pz);
 
       if (isStoneWall) {
-        b.addBox(isGrandWall ? matStone : matStoneDark, [mx, my + 0.30, mz], [0.27, 0.60, segLen + 0.08], [0, segYaw, 0], { color: wallShade, receiveShadow: true });
-        if (isGrandWall) {
-          b.addBox(matMarble, [mx, my + 0.63, mz], [0.36, 0.11, segLen + 0.10], [0, segYaw, 0]);
-        }
-        addCameraOccluder(ctx, mx, mz, 0.42, 1.15, 0, "wall");
+        const span = segLen + 0.08;
+        b.withFrame(mx, my, mz, segYaw, 1, () => {
+          // 벚꽃 담만 흰 회벽이고 나머지는 돌담이다.
+          b.addBox(isSakuraBiome ? matPlaster : matStone, [0, wallH / 2, 0], [wallW, wallH, span], undefined, { color: wallShade, receiveShadow: true });
+          b.addBox(matStone, [0, 0.06, 0], [wallW + 0.10, 0.20, span], undefined, { color: isSakuraBiome ? 0xd9c3bd : masonry.post, receiveShadow: true });
+          if (isSakuraBiome) {
+            // 기와 맞배 갓: 두 면이 가운데서 만나고 용마루가 이음새를 덮는다.
+            for (const side of [-1, 1]) {
+              b.addBox(matRoofBase, [side * 0.13, wallH + 0.06, 0], [0.32, 0.07, span], [0, 0, -side * 0.52], { color: toneHex, castShadow: true, receiveShadow: true });
+            }
+            b.addBox(matTimber, [0, wallH + 0.15, 0], [0.09, 0.08, span]);
+          } else if (isCitadelBiome) {
+            b.addBox(matMarble, [0, wallH, 0], [wallW + 0.10, 0.10, span], undefined, { color: masonry.coping });
+            for (const side of [-1, 1]) {
+              b.addBox(matMarble, [0, wallH + 0.19, side * segLen * 0.25], [wallW, 0.30, segLen * 0.27], undefined, { color: masonry.post });
+            }
+          } else if (isAutumnBiome) {
+            // 낮은 적갈색 돌담 위에 통나무 가로대를 얹는다.
+            b.addBox(matWood, [0, wallH + 0.17, 0], [0.12, 0.12, span], undefined, { color: masonry.fence });
+            b.addBox(matMarble, [0, wallH, 0], [wallW + 0.08, 0.08, span], undefined, { color: masonry.coping });
+          } else if (isSnowTheme) {
+            b.addDodeca(matSnowCap, [0, wallH + 0.02, 0], [wallW + 0.24, 0.30, segLen * 1.12], undefined, { flat: true, receiveShadow: true });
+          } else {
+            if (wallTier >= 4) b.addBox(matMarble, [0, wallH + 0.03, 0], [wallW + 0.10, 0.10, span], undefined, { color: masonry.coping });
+            // 초원 담은 두 칸마다 덩굴이 갓을 넘는다.
+            if (i % 2 === 1) {
+              const lean = (hash2(mx, mz) - 0.5) * segLen * 0.4;
+              b.addDodeca(matFoliageBase, [0, wallH - 0.02, lean], [0.52, 0.42, 0.98], undefined, { color: 0x6cc653, receiveShadow: true });
+              b.addDodeca(matFoliageBase, [0.10, wallH - 0.26, lean + 0.32], [0.34, 0.46, 0.50], undefined, { color: 0x58b648, receiveShadow: true });
+            }
+          }
+        });
+        addCameraOccluder(ctx, mx, mz, 0.42, Math.max(1.15, wallH + (isCitadelBiome ? 0.60 : 0.50)), 0, "wall");
         ctx.spatial.colliders.push({ x: mx, z: mz, r: 0.24 });
       } else {
-        addFenceRails(ctx, b, px, py, pz, nx, nz);
+        addFenceRails(ctx, b, px, py, pz, nx, nz, masonry.fence);
       }
     }
   }
@@ -1104,6 +1153,7 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
         rotationY: gateFaceYaw,
         scale: 1.0,
         roofTintHex: toneHex,
+        wallTintHex: isStoneWall ? masonry.gate : toneHex,
       });
       addContactShadow(ctx, b, gx, gz, isStoneWall ? 2.55 : 2.15, 0.95, gateFaceYaw);
       // 석문/목문 좌우 기둥을 카메라 차폐체로 등록해 꾸미기·대화 시 기둥 뒤 가림 자동 회피
@@ -1161,7 +1211,8 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
 
     if (hasCustomGate && isStoneWall) {
       // village-gate-stone.glb 상인방 정면(z=+0.27) & 뒷면(z=-0.53) 정방향 양면 현판 + 좌우 기둥 배너(x=±2.22, y=1.82)
-      const plaquePos = toGateWorld(gx, gpy, gz, 0, 2.74, 0.27);
+      // 이맛돌 문장이 이름을 가리지 않도록 그 아래에 건다.
+      const plaquePos = toGateWorld(gx, gpy, gz, 0, 2.50, 0.27);
       mountTexturedPlaque(
         ctx,
           parent,
@@ -1181,7 +1232,10 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
       }
     } else if (hasCustomGate && !isStoneWall) {
       // village-gate-wood.glb CenterPlaque 정면(z=+0.205) & 뒷면(z=+0.086) 정방향 양면 현판 + 좌우 목재 문주 양면 배너
-      const plaquePos = toGateWorld(gx, gpy, gz, 0, 2.52, 0.205);
+      // 원본 판자 자리는 지붕 처마에 가리므로 들보 아래에 받침 판을 달아 이름을 건다.
+      const plaquePos = toGateWorld(gx, gpy, gz, 0, 2.20, 0.205);
+      const boardPos = toGateWorld(gx, gpy, gz, 0, 2.20, 0.1455);
+      b.addBox(matWood, [boardPos.x, boardPos.y, boardPos.z], [1.10, 0.42, 0.10], [0, gateFaceYaw, 0], { color: masonry.fence });
       mountTexturedPlaque(
         ctx,
           parent,
@@ -1189,8 +1243,8 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
         plaquePos.x,
         plaquePos.y,
         plaquePos.z,
-        0.72,
-        0.28,
+        1.02,
+        0.36,
         gateFaceYaw,
         0,
         woodGatePlaqueGeo,
