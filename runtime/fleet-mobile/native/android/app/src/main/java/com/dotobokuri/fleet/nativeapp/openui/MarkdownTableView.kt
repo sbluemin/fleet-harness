@@ -46,9 +46,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode
+import com.dotobokuri.fleet.nativeapp.objectives.objectiveGlyph
 import com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveModesSnapshot
-import com.dotobokuri.fleet.nativeapp.objectives.swarmInlineContent
+import com.dotobokuri.fleet.nativeapp.objectives.objectiveGlyphInlineContent
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 
 /**
@@ -112,20 +112,18 @@ internal fun MarkdownTableView(
     }.toMap()
   }
   val fetchedModes = rememberObjectiveModesSnapshot(tableObjectiveIds.filter { it !in directModes })
-  val swarmObjectiveIds = remember(tableObjectiveIds, directModes, fetchedModes) {
-    tableObjectiveIds.filterTo(HashSet()) { id ->
-      isSwarmExecutionMode(directModes[id] ?: fetchedModes[id])
-    }
+  val objectiveGlyphs = remember(tableObjectiveIds, directModes, fetchedModes) {
+    tableObjectiveIds.mapNotNull { id -> objectiveGlyph(directModes[id] ?: fetchedModes[id])?.let { id to it } }.toMap()
   }
-  val cells = remember(parsedCells, codeBackground, linkColor, ports, swarmObjectiveIds, ko) {
+  val cells = remember(parsedCells, codeBackground, linkColor, ports, objectiveGlyphs, ko) {
     parsedCells.map { row ->
       row.map { parsed ->
-        parsed.toAnnotated(codeBackground, linkColor, ports, swarmObjectiveIds = swarmObjectiveIds, korean = ko)
+        parsed.toAnnotated(codeBackground, linkColor, ports, objectiveGlyphs = objectiveGlyphs, korean = ko)
       }
     }
   }
-  val tableInlineContent = remember(swarmObjectiveIds, linkColor) {
-    if (swarmObjectiveIds.isEmpty()) emptyMap() else swarmInlineContent(linkColor)
+  val tableInlineContent = remember(objectiveGlyphs, linkColor) {
+    if (objectiveGlyphs.isEmpty()) emptyMap() else objectiveGlyphInlineContent(linkColor)
   }
   val aligns = remember(table.align) {
     table.align.map {

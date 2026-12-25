@@ -173,7 +173,7 @@ struct ConversationComposerDeck: View {
           taken: taken,
           executionMode: objective.executionMode
         )
-        item.value = item.value ?? objective.missionProgressText
+        item.value = item.value ?? objective.progressText
         item.indented = true
         return item
       }
@@ -198,7 +198,7 @@ struct ConversationComposerDeck: View {
     return ComposerDeckItem(
       id: "referenceCandidate:" + reference.key, label: title, detail: detail,
       value: isTaken ? strings.deckTaken : nil, enabled: document.canInsert(reference),
-      isSwarm: ObjectiveExecutionMode.isSwarm(executionMode),
+      executionMode: executionMode,
       icon: AnyView(ConversationReferenceMark(reference: reference, avatarBook: avatarBook, size: 28))
     ) { editor.select(ComposerCandidate(reference, title: title, executionMode: executionMode)) }
   }

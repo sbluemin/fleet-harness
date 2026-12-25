@@ -139,7 +139,7 @@ private struct PhoneObjectiveHandoffBanner: View {
             .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
-          SwarmTitleView(
+          ObjectiveTitleView(
             banner.handoff.objectiveTitle,
             mode: executionMode,
             referenceId: banner.handoff.target.objectiveId,

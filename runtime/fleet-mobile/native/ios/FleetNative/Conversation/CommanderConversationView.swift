@@ -160,7 +160,7 @@ struct CommanderConversationView: View {
     HStack(spacing: FleetSpace.s) {
       CommanderSpeakerMark(speaker: .participant(store.objective.id), objective: store.objective, avatarBook: avatarBook, size: 28)
         .accessibilityHidden(true)
-      SwarmTitleView(
+      ObjectiveTitleView(
         store.objective.title,
         mode: store.objective.executionMode,
         textStyle: .subheadline,
@@ -175,7 +175,7 @@ struct CommanderConversationView: View {
     .contentShape(Rectangle())
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(
-      (store.objective.isSwarm ? "\(SwarmGlyphStrings.accessibilityLabel(isKorean: strings.isKorean)), " : "")
+      (ObjectiveGlyph(mode: store.objective.executionMode).map { "\($0.accessibilityLabel(isKorean: strings.isKorean)), " } ?? "")
         + "\(strings.title), \(store.objective.title)"
     )
     .accessibilityAddTraits(.isHeader)

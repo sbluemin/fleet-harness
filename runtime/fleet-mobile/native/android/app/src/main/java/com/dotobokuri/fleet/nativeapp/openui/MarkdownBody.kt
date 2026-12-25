@@ -50,10 +50,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import com.dotobokuri.fleet.nativeapp.chatfile.ChatFileStrings
-import com.dotobokuri.fleet.nativeapp.objectives.appendSwarmGlyph
-import com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveGlyph
+import com.dotobokuri.fleet.nativeapp.objectives.appendObjectiveGlyph
+import com.dotobokuri.fleet.nativeapp.objectives.objectiveGlyph
 import com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveModesSnapshot
-import com.dotobokuri.fleet.nativeapp.objectives.swarmInlineContent
+import com.dotobokuri.fleet.nativeapp.objectives.objectiveGlyphInlineContent
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 
 /**
@@ -137,24 +138,22 @@ private fun InlineText(source: String, style: TextStyle, palette: MarkdownPalett
     objectiveLinkIds.filter { it !in directResolvedModes }
   }
   val fetchedModes = rememberObjectiveModesSnapshot(unresolvedIds)
-  val swarmObjectiveIds = remember(objectiveLinkIds, directResolvedModes, fetchedModes) {
-    objectiveLinkIds.filterTo(HashSet()) { id ->
-      isSwarmExecutionMode(directResolvedModes[id] ?: fetchedModes[id])
-    }
+  val objectiveGlyphs = remember(objectiveLinkIds, directResolvedModes, fetchedModes) {
+    objectiveLinkIds.mapNotNull { id -> objectiveGlyph(directResolvedModes[id] ?: fetchedModes[id])?.let { id to it } }.toMap()
   }
-  val annotated = remember(parsed, palette.codeInline, palette.link, palette.ports, swarmObjectiveIds, ko) {
-    parsed.toAnnotated(palette.codeInline, palette.link, palette.ports, swarmObjectiveIds = swarmObjectiveIds, korean = ko)
+  val annotated = remember(parsed, palette.codeInline, palette.link, palette.ports, objectiveGlyphs, ko) {
+    parsed.toAnnotated(palette.codeInline, palette.link, palette.ports, objectiveGlyphs = objectiveGlyphs, korean = ko)
   }
-  val inlineContent = remember(swarmObjectiveIds, palette.link, palette.ink, parsed, palette.ports) {
-    if (swarmObjectiveIds.isEmpty()) {
+  val inlineContent = remember(objectiveGlyphs, palette.link, palette.ink, parsed, palette.ports) {
+    if (objectiveGlyphs.isEmpty()) {
       emptyMap()
     } else {
-      val hasOpenableSwarm = parsed.spans.any { span ->
+      val hasOpenableGlyph = parsed.spans.any { span ->
         span.style == InlineStyle.OBJECTIVE_LINK &&
-          span.url?.let(::parseObjectiveLinkId) in swarmObjectiveIds &&
+          span.url?.let(::parseObjectiveLinkId) in objectiveGlyphs &&
           runCatching { palette.ports.canOpen(span.url.orEmpty()) }.getOrDefault(false)
       }
-      swarmInlineContent(if (hasOpenableSwarm) palette.link else palette.ink)
+      objectiveGlyphInlineContent(if (hasOpenableGlyph) palette.link else palette.ink)
     }
   }
   // Clickable file links also get a named accessibility action carrying the path, line and column.
@@ -343,18 +342,17 @@ internal fun InlineText.toAnnotated(
   codeBackground: Color,
   linkColor: Color,
   ports: OpenUiPorts = OpenUiPorts(),
-  swarmObjectiveIds: Set<String> = emptySet(),
+  objectiveGlyphs: Map<String, ObjectiveGlyph> = emptyMap(),
   korean: Boolean = false,
 ): AnnotatedString = buildAnnotatedString {
-  val insertionStarts = if (swarmObjectiveIds.isEmpty()) {
-    emptyList()
+  val insertionStarts = if (objectiveGlyphs.isEmpty()) {
+    emptyMap()
   } else {
     spans
       .filter { it.style == InlineStyle.OBJECTIVE_LINK && it.start < it.end && it.end <= text.length }
-      .filter { span -> span.url?.let(::parseObjectiveLinkId)?.let { it in swarmObjectiveIds } == true }
-      .map { it.start }
-      .distinct()
-      .sorted()
+      .mapNotNull { span -> objectiveGlyphs[span.url?.let(::parseObjectiveLinkId)]?.let { span.start to it } }
+      .toMap()
+      .toSortedMap()
   }
   val startMap: IntArray?
   val endMap: IntArray?
@@ -366,7 +364,7 @@ internal fun InlineText.toAnnotated(
     val sMap = IntArray(text.length + 1)
     val eMap = IntArray(text.length + 1)
     var cursor = 0
-    for (pos in insertionStarts) {
+    for ((pos, glyph) in insertionStarts) {
       while (cursor < pos) {
         eMap[cursor] = length
         sMap[cursor] = length
@@ -374,7 +372,7 @@ internal fun InlineText.toAnnotated(
         cursor += 1
       }
       eMap[pos] = length
-      appendSwarmGlyph(korean)
+      appendObjectiveGlyph(glyph, korean)
       sMap[pos] = length
       if (cursor < text.length) {
         append(text[cursor])

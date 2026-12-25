@@ -395,19 +395,15 @@ internal fun CommodoreDecisionDock(
             is AttentionDestination.Commander -> objectivesById[d.objectiveId]
             else -> null
           }
-          val collapsedIsSwarm = !effectiveExpanded &&
-            activeRow.destination !is AttentionDestination.Question &&
-            (collapsedObjective?.isSwarm == true || (
-              (activeRow.objectiveId != null || activeRow.executionMode != null) &&
-                com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
-                  objectiveId = activeRow.objectiveId,
-                  explicitMode = activeRow.executionMode,
-                )
-              ))
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+          val collapsedGlyph = if (effectiveExpanded || activeRow.destination is AttentionDestination.Question) null
+          else com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
+            objectiveId = activeRow.objectiveId,
+            explicitMode = collapsedObjective?.executionMode ?: activeRow.executionMode,
+          )
+          com.dotobokuri.fleet.nativeapp.objectives.ObjectiveInlineSegmentText(
             fullText = if (effectiveExpanded) (if (isKorean) "접기" else "Collapse") else summaryText,
             needle = activeRow.objectiveTitle ?: activeRow.title,
-            isSwarm = collapsedIsSwarm,
+            glyph = collapsedGlyph,
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
             color = palette.primaryText,
             maxLines = 1,
@@ -577,13 +573,13 @@ private fun ExpandedDecisionCard(
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                   )
                 }
-                val expandedIsSwarm = objective?.isSwarm ?: com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+                val expandedGlyph = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
                   objectiveId = goalId,
-                  explicitMode = row.executionMode,
+                  explicitMode = objective?.executionMode ?: row.executionMode,
                 )
-                com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+                com.dotobokuri.fleet.nativeapp.objectives.ObjectiveTitleText(
                   title = row.title,
-                  isSwarm = expandedIsSwarm,
+                  glyph = expandedGlyph,
                   style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                   color = palette.primaryText,
                   maxLines = 2,

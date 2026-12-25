@@ -1253,7 +1253,6 @@ class ObjectivesBoardController(
     }
     when (draft.mode) {
       ObjectiveStartMode.REGISTER -> Unit
-      ObjectiveStartMode.PLAN -> requestPlan(session, target)
       ObjectiveStartMode.START -> return commenceObjective(session, target)
     }
     return emptyList()

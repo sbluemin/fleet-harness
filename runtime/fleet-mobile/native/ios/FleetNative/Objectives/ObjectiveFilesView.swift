@@ -11,12 +11,14 @@ enum ObjectiveViewerTarget: Identifiable, Equatable {
   case result(ObjectiveResultItem)
   case sharedFile(SharedFolderEntry)
   case attachment(ObjectiveAttachment)
+  case video(ObjectiveSealVideo)
 
   var id: String {
     switch self {
     case .result(let item): return "result:\(item.id)"
     case .sharedFile(let entry): return "shared:\(entry.path)"
     case .attachment(let attachment): return "attachment:\(attachment.id)"
+    case .video(let video): return "video:\(video.id)"
     }
   }
 
@@ -24,7 +26,52 @@ enum ObjectiveViewerTarget: Identifiable, Equatable {
     switch self {
     case .result(let item): return item.kind == .evidence && item.isImageEvidence
     case .sharedFile(let entry): return ObjectiveFilesContract.isPreviewable(entry) && entry.kind == .image
-    case .attachment: return true
+    case .attachment, .video: return true
+    }
+  }
+}
+
+// MARK: - Result Labels
+
+extension ObjectiveResultItem {
+  var symbolName: String {
+    switch kind {
+    case .pr: return "arrow.triangle.pull"
+    case .evidence: return isImageEvidence ? "photo" : "doc.text"
+    case .artifact, .unknown: return "link"
+    }
+  }
+}
+
+extension ObjectiveStrings {
+  func resultTitle(for entry: ObjectiveResultItem) -> String {
+    if let label = entry.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+      return label
+    }
+    switch entry.kind {
+    case .pr:
+      return entry.observation?.title ?? entry.prReference ?? entry.url ?? untitledArtifact
+    case .evidence:
+      return entry.name ?? untitledArtifact
+    case .artifact, .unknown:
+      return entry.url ?? untitledArtifact
+    }
+  }
+
+  func resultSubtitle(for entry: ObjectiveResultItem) -> String? {
+    switch entry.kind {
+    case .pr:
+      var parts: [String] = []
+      if let ref = entry.prReference { parts.append(ref) }
+      if let state = entry.observation?.state { parts.append(prStateLabel(state)) }
+      return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    case .evidence:
+      var parts: [String] = []
+      if entry.label != nil, let name = entry.name { parts.append(name) }
+      if let bytes = entry.bytes { parts.append(formatBytes(bytes)) }
+      return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    case .artifact, .unknown:
+      return entry.label != nil ? entry.url : nil
     }
   }
 }
@@ -412,6 +459,9 @@ struct ObjectiveFileViewerSheet: View {
           onDismiss: onDismiss
         )
       }
+
+    case .video(let video):
+      ObjectiveVideoViewerView(objectiveId: objectiveId, video: video, transport: transport, strings: strings, onDismiss: onDismiss)
 
     case .attachment(let attachment):
       RemoteImageResultViewerView(
@@ -1331,13 +1381,19 @@ private struct NonPreviewableSharedFileView: View {
 
 // MARK: - Share Sheet Helper
 
-private struct ShareableFileURL: Identifiable {
+struct ShareableFileURL: Identifiable {
   let id = UUID()
   let url: URL
 }
 
-private enum ObjectiveFileExportHelper {
+enum ObjectiveFileExportHelper {
   static func writeTempExportFile(fileName: String, data: Data) -> URL? {
+    guard let target = prepareExportURL(fileName: fileName) else { return nil }
+    return (try? data.write(to: target, options: .atomic)) != nil ? target : nil
+  }
+
+  /// Where an export goes. Exports older than half an hour are cleared on the way.
+  static func prepareExportURL(fileName: String) -> URL? {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fleet-exports", isDirectory: true)
     do {
       try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1354,16 +1410,14 @@ private enum ObjectiveFileExportHelper {
         }
       }
       let safeName = ObjectiveFilesContract.sanitizeExportFileName(fileName)
-      let target = dir.appendingPathComponent(safeName)
-      try data.write(to: target, options: .atomic)
-      return target
+      return dir.appendingPathComponent(safeName)
     } catch {
       return nil
     }
   }
 }
 
-private struct ObjectiveShareActivitySheet: UIViewControllerRepresentable {
+struct ObjectiveShareActivitySheet: UIViewControllerRepresentable {
   let url: URL
 
   func makeUIViewController(context: Context) -> UIActivityViewController {

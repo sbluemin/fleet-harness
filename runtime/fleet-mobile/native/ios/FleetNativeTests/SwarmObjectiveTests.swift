@@ -290,6 +290,54 @@ final class SwarmObjectiveTests: XCTestCase {
     XCTAssertTrue(promotedDone.allowsExtendAction)
   }
 
+  // MARK: - Voyage
+
+  /// `met` and `seal` both survive on a returned criterion, so only `seal` without `returned` counts as sealed.
+  /// Kinds and fields a later console adds must not hide the objective.
+  func testVoyageCountsOnlyStandingSealsAndKeepsReadableParts() throws {
+    let json = Data(#"""
+    {
+      "id": "o-voyage", "commodoreId": "c1", "title": "Voyage", "executionMode": "voyage", "later": { "a": 1 },
+      "commander": { "started": true }, "commenced": true, "createdAt": 1,
+      "missions": [], "awaitingHandoff": false, "awaitingReview": true,
+      "results": [{ "id": "r1", "kind": "hologram" }],
+      "criteria": [
+        { "id": "k1", "text": "Sealed", "by": "human", "met": "Seen",
+          "evidence": { "type": "video", "what": "The flow" },
+          "seal": { "at": 5, "summary": "Seen", "resultIds": ["r1", 7],
+            "videos": [{ "id": "v1", "name": "flow.webm", "mediaType": "video/webm", "bytes": 9, "capturedAt": 4 }, { "id": "broken" }] } },
+        { "id": "k2", "text": "Returned", "by": "human", "met": "Old",
+          "evidence": { "type": "hologram", "what": "Something new" },
+          "seal": { "at": 5, "summary": "Old", "resultIds": [] },
+          "returned": { "at": 6, "by": { "kind": "commodore", "commodoreId": "c1" }, "reason": "Too small" },
+          "revised": { "at": 3, "by": "human", "text": "Before", "reason": "Out of reach" } },
+        { "id": "k3", "text": "Waiting", "by": "human", "seal": null, "evidence": 3 }
+      ]
+    }
+    """#.utf8)
+    let voyage = try JSONDecoder().decode(ObjectiveItem.self, from: json)
+    XCTAssertEqual(voyage.criteria.map(\.voyageState), [.sealed, .returned, .waiting])
+    XCTAssertEqual(voyage.progressText, "1/3")
+    XCTAssertEqual(voyage.criteria[0].seal?.resultIds, ["r1"])
+    XCTAssertEqual(voyage.criteria[0].seal?.videos.map(\.id), ["v1"])
+    XCTAssertEqual(voyage.criteria[1].evidence?.what, "Something new")
+    XCTAssertEqual(voyage.criteria[1].returned?.reason, "Too small")
+    XCTAssertEqual(voyage.criteria[1].revised?.text, "Before")
+    XCTAssertFalse(voyage.allowsPlanAction || voyage.allowsHandOffAction || voyage.allowsExtendAction)
+
+    XCTAssertEqual(ObjectiveGlyph(mode: "voyage"), .voyage)
+    XCTAssertEqual(ObjectiveGlyph(mode: "swarm"), .swarm)
+    for mode in ["solo", "members", "later", nil] { XCTAssertNil(ObjectiveGlyph(mode: mode)) }
+  }
+
+  /// A video is fetched over the pinned client: same result route, one range at a time.
+  func testVideoRangeUsesResultRouteAndRangeHeader() throws {
+    let route = ObjectiveFileRoute.videoRange(objectiveId: "o1", videoId: "v1", offset: 1024, length: 512)
+    XCTAssertEqual(route.validatedPathAndQuery, "/api/v1/objectives/result/file?objectiveId=o1&resultId=v1")
+    XCTAssertEqual(route.rangeHeader, "bytes=1024-1535")
+    XCTAssertNil(ObjectiveFileRoute.videoRange(objectiveId: "o1", videoId: "../v1", offset: 0, length: 1).validatedPathAndQuery)
+  }
+
   // MARK: - Wire Decoding Across Models & WS Events
 
   func testExecutionModeDecodingAcrossModelsAndWebSocketEnvelope() throws {

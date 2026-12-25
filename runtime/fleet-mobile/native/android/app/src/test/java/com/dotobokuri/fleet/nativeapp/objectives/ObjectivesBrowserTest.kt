@@ -1140,7 +1140,7 @@ class ObjectivesBrowserTest {
     try {
       board.bindForTest(FakeSessionBinding(), listOf("c1"), "ko", ObjectivesBoardFetcher { _, _ -> stateResponse() })
       var progress: CreationProgress? = null
-      val draft = ObjectiveCreation("c1", "t1", "New", "Brief", "2027-01-03", ObjectiveStartMode.PLAN)
+      val draft = ObjectiveCreation("c1", "t1", "New", "Brief", "2027-01-03", ObjectiveStartMode.START)
       suspend fun attempt() = board.createObjective(session, draft, progress) { progress = it }
       assertTrue(runCatching { attempt() }.exceptionOrNull() is ObjectiveActionException)
       assertEquals("created", progress?.id)
@@ -1149,7 +1149,7 @@ class ObjectivesBrowserTest {
       attempt()
       assertEquals(listOf(
         ConsoleRoute.OBJECTIVE_CREATE, ConsoleRoute.OBJECTIVE_PATCH, ConsoleRoute.OBJECTIVE_PATCH,
-        ConsoleRoute.OBJECTIVE_PLAN_REQUEST, ConsoleRoute.OBJECTIVE_PLAN_REQUEST,
+        ConsoleRoute.COMMANDER_START, ConsoleRoute.COMMANDER_START,
       ), calls)
       val cleared = JSONObject(ObjectivesResponseParser.buildPatchBody(
         "created", "ko", today = false, dueDate = DueDateChange(null),

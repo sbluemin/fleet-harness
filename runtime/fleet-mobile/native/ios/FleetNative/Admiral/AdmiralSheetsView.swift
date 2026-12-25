@@ -809,7 +809,7 @@ private struct AdmiralOperationDetailView: View {
               Image(systemName: "flag.fill")
                 .font(.system(size: 11))
                 .foregroundStyle(FleetPalette.secondary)
-              SwarmTitleView(
+              ObjectiveTitleView(
                 obj.title,
                 mode: obj.executionMode,
                 referenceId: obj.objectiveId,
@@ -820,7 +820,7 @@ private struct AdmiralOperationDetailView: View {
                 .lineLimit(1)
               Spacer(minLength: 4)
               if obj.missionsTotal > 0 {
-                Text(strings.missionProgress(done: obj.missionsDone, total: obj.missionsTotal))
+                Text(strings.objectiveProgress(done: obj.missionsDone, total: obj.missionsTotal, mode: obj.executionMode))
                   .fleetText(.aux, weight: .medium)
                   .foregroundStyle(FleetPalette.secondary)
                   .monospacedDigit()

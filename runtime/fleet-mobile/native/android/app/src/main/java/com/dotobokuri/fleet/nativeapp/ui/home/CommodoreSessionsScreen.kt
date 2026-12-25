@@ -298,12 +298,12 @@ internal fun CommodoreSessionsScreen(
                 openLabel = labels.open,
                 tag = "commodore-sessions-attention-${row.id}",
                 onClick = { onOpenAttention(row) },
-                isSwarm = if (row.objectiveId != null || row.executionMode != null) {
-                  com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+                glyph = if (row.objectiveId != null || row.executionMode != null) {
+                  com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
                     objectiveId = row.objectiveId,
                     explicitMode = row.executionMode,
                   )
-                } else false,
+                } else null,
               )
             }
           }
@@ -381,7 +381,7 @@ private fun SessionRowsCard(palette: HomePalette, labels: CommodoreSessionsLabel
         openLabel = labels.open,
         tag = "commodore-sessions-row-${row.objectiveId}",
         onClick = { onOpen(row) },
-        isSwarm = com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(row.executionMode),
+        glyph = com.dotobokuri.fleet.nativeapp.objectives.objectiveGlyph(row.executionMode),
       )
     }
   }
@@ -426,7 +426,7 @@ private fun SessionLine(
   onClick: () -> Unit,
   unreadLabel: String? = null,
   badge: String? = null,
-  isSwarm: Boolean = false,
+  glyph: com.dotobokuri.fleet.nativeapp.objectives.ObjectiveGlyph? = null,
 ) {
   Row(
     Modifier
@@ -439,9 +439,9 @@ private fun SessionLine(
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Column(Modifier.weight(1f)) {
-      com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+      com.dotobokuri.fleet.nativeapp.objectives.ObjectiveTitleText(
         title = title,
-        isSwarm = isSwarm,
+        glyph = glyph,
         fontWeight = if (unreadLabel != null) FontWeight.Bold else null,
         style = MaterialTheme.typography.bodyLarge,
         color = palette.primaryText,

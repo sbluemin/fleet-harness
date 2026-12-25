@@ -82,14 +82,14 @@ internal fun FollowupOriginBanner(origin: ObjectiveFollowupOrigin, strings: Obje
 private fun RelatedLink(
   title: String,
   objectiveId: String? = null,
-  korean: Boolean = isSwarmLocaleKorean(),
+  korean: Boolean = isGlyphLocaleKorean(),
   open: () -> Unit,
 ) {
-  val isSwarm = rememberObjectiveIsSwarm(objectiveId)
+  val glyph = rememberObjectiveGlyph(objectiveId)
   Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-    SwarmTitleText(
+    ObjectiveTitleText(
       title = title,
-      isSwarm = isSwarm,
+      glyph = glyph,
       modifier = Modifier.weight(1f),
       color = MaterialTheme.colorScheme.primary,
       fontWeight = FontWeight.Medium,

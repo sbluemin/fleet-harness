@@ -1618,16 +1618,6 @@ final class ObjectiveBrowserStore: ObservableObject {
       if !shouldPatch {
         startOwnerFetch(commodoreId: cleanCommodoreId, reason: .manual)
       }
-    case .plan:
-      do {
-        try await requestPlan(target: targetKey, context: nil)
-      } catch let actionError as ObjectiveActionError {
-        startOwnerFetch(commodoreId: cleanCommodoreId, reason: .manual)
-        throw ObjectiveActionError.partialCreate(
-          objectiveId: objectiveId,
-          message: strings.describeActionError(actionError)
-        )
-      }
     case .commence:
       do {
         _ = try await commenceObjective(target: targetKey, context: nil)

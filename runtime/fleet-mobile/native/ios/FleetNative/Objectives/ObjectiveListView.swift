@@ -1255,8 +1255,8 @@ private struct ObjectiveRowView: View {
 
   private var accessibilityLabelText: String {
     var parts: [String] = []
-    if objective.isSwarm {
-      parts.append(SwarmGlyphStrings.accessibilityLabel(isKorean: strings.isKorean))
+    if let glyph = ObjectiveGlyph(mode: objective.executionMode) {
+      parts.append(glyph.accessibilityLabel(isKorean: strings.isKorean))
     }
     parts.append(objective.title)
     parts.append(commodoreName)
@@ -1267,8 +1267,11 @@ private struct ObjectiveRowView: View {
     if let review = objective.pendingReview {
       parts += [review.title(ko: strings.isKorean), review.summary(ko: strings.isKorean)]
     }
-    if objective.totalMissionCount > 0 {
-      parts.append(strings.missionProgress(done: objective.completedMissionCount, total: objective.totalMissionCount))
+    let progress = objective.progress
+    if progress.total > 0 {
+      parts.append(objective.isVoyage
+        ? strings.criteriaProgress(met: progress.done, total: progress.total)
+        : strings.missionProgress(done: progress.done, total: progress.total))
     }
     return parts.joined(separator: ", ")
   }
