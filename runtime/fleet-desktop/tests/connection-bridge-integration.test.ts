@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { encodeAccessLink } from "@fleet-console/protocol/remote";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -738,22 +739,21 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.setViewportPan",
       "chrome.suggest",
       "companion.chatReady",
-      "companion.closeChat",
       "companion.enter",
       "companion.getState",
-      "companion.openChat",
       "companion.openExternal",
       "companion.openMainWindow",
       "companion.resetPosition",
       "companion.savePosition",
       "companion.selectDisplay",
-      "companion.setChatPlanning",
       "companion.setEnabled",
       "companion.setPointerPassthrough",
       "companion.setPreferences",
+      "companion.setQuickHeight",
       "companion.setShortcut",
       "companion.setSnoozed",
       "companion.summonChat",
+      "companion.talk",
       "connections.add",
       "connections.cancelRelay",
       "connections.forget",
@@ -1546,23 +1546,22 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       {},
     );
     documentBoundSamples.push({ label: "action:companion.chatReady", value: chatReadyResult });
-    exercisedActions.add("companion.setChatPlanning");
-    const setChatPlanningResult = await ipc.invokeCall(
+    exercisedActions.add("companion.setQuickHeight");
+    const setQuickHeightResult = await ipc.invokeCall(
       companionChatDoc.contents,
       companionChatDoc.mainFrame,
-      "companion.setChatPlanning",
-      { planning: true },
+      "companion.setQuickHeight",
+      { height: 120 },
     );
-    documentBoundSamples.push({ label: "action:companion.setChatPlanning", value: setChatPlanningResult });
-    exercisedActions.add("companion.openChat");
-    const openChatResult = await ipc.invokeCall(
+    documentBoundSamples.push({ label: "action:companion.setQuickHeight", value: setQuickHeightResult });
+    exercisedActions.add("companion.talk");
+    const talkResult = await ipc.invokeCall(
       companionOverlayDoc.contents,
       companionOverlayDoc.mainFrame,
-      "companion.openChat",
-      { anchor: { x: 240, y: 180 }, openAsk: false },
+      "companion.talk",
+      { event: { type: "press" }, anchor: { x: 240, y: 180 } },
     );
-    documentBoundSamples.push({ label: "action:companion.openChat", value: openChatResult });
-    await callAction("companion.closeChat", {});
+    documentBoundSamples.push({ label: "action:companion.talk", value: talkResult });
     await callAction("companion.openMainWindow", { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
     bridge.emit("companion.stateChanged", {
       enabled: true,
@@ -1576,7 +1575,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 2 },
     });
     bridge.emit("companion.chatTargetChanged", {
-      open: false,
+      talk: ADMIRAL_TALK_AWAY,
       connectionId: "home",
     });
     bridge.emit("companion.themeChanged", { theme: "dark" });

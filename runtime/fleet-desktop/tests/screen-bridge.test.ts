@@ -222,10 +222,9 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.setPointerPassthrough": () => ({ ok: true }),
-    "companion.openChat": () => ({ ok: true }),
-    "companion.setChatPlanning": () => ({ ok: true }),
+    "companion.talk": () => ({ ok: true }),
+    "companion.setQuickHeight": () => ({ ok: true }),
     "companion.chatReady": () => ({ ok: true }),
-    "companion.closeChat": () => ({ ok: true }),
     "companion.openMainWindow": () => ({ ok: true }),
     "companion.openExternal": () => ({ ok: true }),
     "companion.savePosition": () => ({ ok: true }),
@@ -551,7 +550,7 @@ describe("sandboxed preload API surface", () => {
     expect(Object.keys(api.popups).sort()).toEqual(Object.keys(POPUPS_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
-    expect(Object.keys(api.companion).sort()).toEqual(["closeChat", "enter", "getState", "openMainWindow", "setEnabled", "setPreferences", "setShortcut", "summonChat"]);
+    expect(Object.keys(api.companion).sort()).toEqual(["enter", "getState", "openMainWindow", "setEnabled", "setPreferences", "setShortcut", "summonChat"]);
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
 
