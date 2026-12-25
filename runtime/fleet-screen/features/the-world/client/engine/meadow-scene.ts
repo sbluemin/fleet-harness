@@ -12024,6 +12024,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const tempGrassPosXZ: number[][] = Array.from({ length: GRASS_CHUNK_COUNT }, () => []);
     grassMaskedChunks.clear();
     let gCount = 0;
+    const isThinnedByRegion = (px: number, pz: number): boolean => {
+      const density = regionField.meadowDensity(px, pz);
+      return density < 1 && hash2(px, pz) >= density;
+    };
     const isInsideAnyVillage = (px: number, pz: number, extraPad: number): boolean => {
       for (let vi = 0; vi < villages.length; vi += 1) {
         const v = villages[vi]!;
@@ -12082,6 +12086,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const gzPlaza = gz + 1.6;
       if (gx * gx + gzPlaza * gzPlaza < 4.4 * 4.4) continue;
       if (isInsideAnyVillage(gx, gz, 0.90)) continue;
+      if (isThinnedByRegion(gx, gz)) continue;
       const gy = getTerrainBaseHeight(gx, gz);
       if (gy < 0.14) continue;
       const rd = minRoadDistance(gx, gz);
@@ -12170,6 +12175,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const fzPlaza = fz + 1.6;
         if (fx * fx + fzPlaza * fzPlaza < 4.4 * 4.4) continue;
         if (isInsideAnyVillage(fx, fz, 0.95)) continue;
+        if (isThinnedByRegion(fx, fz)) continue;
         const fy = getTerrainBaseHeight(fx, fz);
         if (fy < 0.18 || isInBrookChannel(fx, fz, 0.8)) continue;
         const rd = minRoadDistance(fx, fz);
@@ -12194,6 +12200,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const fzPlaza = fz + 1.6;
       if (fx * fx + fzPlaza * fzPlaza < 4.4 * 4.4) continue;
       if (isInsideAnyVillage(fx, fz, 0.95)) continue;
+      if (isThinnedByRegion(fx, fz)) continue;
       const fy = getTerrainBaseHeight(fx, fz);
       if (fy < 0.18) continue;
       const rd = minRoadDistance(fx, fz);

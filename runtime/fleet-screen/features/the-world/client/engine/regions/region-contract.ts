@@ -46,6 +46,8 @@ export interface RegionGround {
   blocked?(lx: number, lz: number): boolean;
   /** 발소리 재질. 상판은 따로 정하지 않으면 `wood`, 땅은 `grass`. */
   surface?(lx: number, lz: number): RegionSurface;
+  /** 초원의 풀·들꽃을 남길 비율(0..1). 없으면 지역 안에는 나지 않는다. 초원 나무와 울타리는 지역에 들어오지 않는다. */
+  meadow?(lx: number, lz: number): number;
   /** 땅 색을 `out`에 쓰고 초원 색과 섞을 비율(0..1)을 돌려준다. */
   tint?(lx: number, lz: number, y: number, out: Color): number;
 }

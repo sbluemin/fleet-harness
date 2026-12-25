@@ -28,6 +28,8 @@ export interface RegionField {
   deckHeight(x: number, z: number): number | null;
   isBlocked(x: number, z: number, groundY: GroundSampler): boolean;
   surface(x: number, z: number): RegionSurface | null;
+  /** 초원의 풀·들꽃을 남길 비율. 지역 밖은 1. */
+  meadowDensity(x: number, z: number): number;
   /** 지역 땅 색을 `scratch`로 계산해 `color`에 섞는다. */
   tint(x: number, z: number, y: number, color: Color, scratch: Color): void;
 }
@@ -92,6 +94,13 @@ export function createRegionField(definitions: readonly WorldRegionDefinition[],
       const lx = x - region.placement.x;
       const lz = z - region.placement.z;
       return ground.surface?.(lx, lz) ?? ((ground.deckHeight?.(lx, lz) ?? null) !== null ? "wood" : "grass");
+    },
+    meadowDensity(x, z) {
+      const region = find(x, z);
+      if (!region) return 1;
+      const p = region.placement;
+      const inside = region.definition.ground.meadow?.(x - p.x, z - p.z) ?? 0;
+      return 1 - weight(p, x, z) * (1 - inside);
     },
     tint(x, z, y, color, scratch) {
       const region = find(x, z);
