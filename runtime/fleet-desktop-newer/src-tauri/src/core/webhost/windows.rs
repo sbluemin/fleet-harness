@@ -18,6 +18,8 @@ use super::{super::bridge::Caller, AppRequest, Role, Shared, APP_ORIGIN, SCHEME}
 const FIRST: &str = "about:blank";
 /// Chunks waiting for WebView2. A full queue paces the upstream.
 const QUEUE: usize = 8;
+/// Largest piece of an event stream in one message, so encoding it never holds the UI thread for long.
+const MAX_EVENT_BYTES: usize = 64 * 1024;
 
 /// COM objects of the UI thread, carried through closures that run on it again.
 struct Ui<T>(T);
@@ -77,8 +79,16 @@ impl AppReply {
     pub async fn chunk(&self, bytes: Bytes) -> bool {
         if bytes.is_empty() { return !self.cancelled.is_cancelled() }
         if let Some(id) = self.live.get() {
-            if self.cancelled.is_cancelled() { return false }
-            post(&self.app, &self.label, serde_json::json!({ "stream": id, "bytes": super::super::bridge::binary(&bytes) }).to_string());
+            // One message at a time. tao empties its whole queue before it looks at window messages again, so a fast
+            // stream that did not wait froze the window until it ended (measured: 27 s for 200 MiB).
+            for start in (0..bytes.len()).step_by(MAX_EVENT_BYTES) {
+                if self.cancelled.is_cancelled() { return false }
+                let part = &bytes[start..bytes.len().min(start + MAX_EVENT_BYTES)];
+                let (sender, posted) = tokio::sync::oneshot::channel();
+                post_then(&self.app, &self.label, serde_json::json!({ "stream": id, "bytes": super::super::bridge::binary(part) }).to_string(), move || { let _ = sender.send(()); });
+                let posted = tokio::select! { _ = self.cancelled.cancelled() => false, posted = posted => posted.is_ok() };
+                if !posted { return false }
+            }
             return true;
         }
         tokio::select! { _ = self.cancelled.cancelled() => false, sent = self.body.send(Ok(bytes)) => sent.is_ok() }
@@ -172,10 +182,13 @@ fn text(read: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
 
 pub fn deliver(app: &AppHandle, label: &str, envelope: String) { post(app, label, format!("{{\"deliver\":{envelope}}}")) }
 
-fn post(app: &AppHandle, label: &str, message: String) {
+fn post(app: &AppHandle, label: &str, message: String) { post_then(app, label, message, || {}) }
+
+/// `done` runs on the UI thread after WebView2 took the message, and is dropped when there is no document to take it.
+fn post_then(app: &AppHandle, label: &str, message: String, done: impl FnOnce() + Send + 'static) {
     let Some(window) = app.get_webview_window(label) else { return };
     let _ = window.with_webview(move |view| unsafe {
-        if let Ok(web) = view.controller().CoreWebView2() { let _ = web.PostWebMessageAsJson(&HSTRING::from(message)); }
+        if let Ok(web) = view.controller().CoreWebView2() { let _ = web.PostWebMessageAsJson(&HSTRING::from(message)); done(); }
     });
 }
 
