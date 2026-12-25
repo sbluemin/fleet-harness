@@ -61,7 +61,7 @@ export interface CompanionKeepOutRect {
   readonly top: number;
   readonly right: number;
   readonly bottom: number;
-  /** 사람이 그 위에 놓았어도 비켜선다. 놓은 뒤에 나타나 읽어야 하는 말풍선에 쓴다. */
+  /** 사람이 그 위에 놓았어도 바로 비켜서고, 걷히면 돌아온다. 놓은 뒤에 나타나 읽거나 눌러야 하는 말풍선과 메뉴에 쓴다. */
   readonly firm?: boolean | undefined;
 }
 
@@ -322,7 +322,7 @@ export interface CompanionRoamSimulation {
   /** 놓은 자리에 그대로 머문다. */
   endDrag(): CompanionSavedPosition | null;
   resetPosition(): boolean;
-  /** 비켜야 할 자리(`keepOut`)에 서 있으면 물러난다. 사람이 놓은 자리에서는 `firm`인 것만 비킨다. */
+  /** 비켜야 할 자리(`keepOut`)에 서 있으면 물러난다. 사람이 놓은 자리에서는 `firm`인 것만 비키고, 걷히면 돌아온다. */
   leaveKeepOut(): boolean;
   /** 현재 위치에서 즉시 정지한다(측정·숨김용). */
   stopAllMovement(): boolean;
@@ -864,17 +864,26 @@ export function createCompanionRoamSimulation(
 
     leaveKeepOut() {
       const a = admiral;
-      if (!a || a.dragging || a.moving || hovered) return false;
-      const zones = keepOutZones().filter((zone) => zone.firm || !a.placedByPerson);
-      const covered = zones.find((zone) => isInZone(zone, a));
-      if (!covered) return false;
-      if (!a.placedByPerson && canAct(a) && walk(a)) return true;
-      const at = a.placedByPerson ? nearestFree(a, covered, zones) : defaultPosition();
-      if (Math.hypot(at.x - a.x, at.y - a.y) < 1) return false;
-      halt(a);
-      place(a, at);
-      sync(a);
-      return true;
+      if (!a || a.dragging) return false;
+      const all = keepOutZones();
+      const zones = all.filter((zone) => zone.firm || !a.placedByPerson);
+      const firm = all.find((zone) => zone.firm && isInZone(zone, a));
+      const hop = (at: Point): boolean => {
+        if (Math.hypot(at.x - a.x, at.y - a.y) < 1) return false;
+        halt(a);
+        place(a, at);
+        sync(a);
+        return true;
+      };
+      // 방금 열린 것 위에서는 걸어 나갈 틈이 없다. 누르려는 곳을 가리지 않게 바로 비킨다.
+      if (firm) return hop(nearestFree(a, firm, all));
+      // 비켰던 것이 걷히면 사람이 놓은 자리로 돌아온다.
+      if (a.placedByPerson && savedPosition) {
+        const home = restPosition();
+        if (!zones.some((zone) => isInZone(zone, home)) && hop(home)) return true;
+      }
+      if (a.moving || hovered || !zones.some((zone) => isInZone(zone, a))) return false;
+      return (canAct(a) && walk(a)) || hop(defaultPosition());
     },
 
     stopAllMovement() {

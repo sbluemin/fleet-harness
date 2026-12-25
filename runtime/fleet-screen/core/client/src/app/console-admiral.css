@@ -116,3 +116,189 @@ html[data-window-drag="true"] .console-shell.is-objective-records-view .console-
   .console-admiral-popover { border: 1px solid CanvasText; }
   .console-admiral-close:focus-visible { outline: 2px solid Highlight; }
 }
+
+/* ── 월드 위의 대화창 ──
+   색은 월드의 사이드바·지휘실과 같이 콘솔 테마가 아니라 하늘 시간대를 따른다(낮은 밝은 유리, 노을·밤은 어두운 유리).
+   바탕 토큰은 the-world.css의 월드 밖 창 목록이 준다. 여기서는 그 목록에 없거나 루트에서 이미 계산되어
+   콘솔 테마를 따라가던 것만 그 색에 다시 잇는다. */
+:root[data-the-world-open="true"][data-the-world-sky-phase] .companion-chat-shell.console-admiral-popover {
+  --companion-chat-rim: inset 0 0 0 1px var(--popover-rim), inset 0 1px 0 var(--surface-rim);
+  --companion-chat-drop: var(--popover-shadow);
+  --conversation-surface: transparent;
+  --surface-capsule: color-mix(in oklab, var(--ink-deep) 88%, transparent);
+  --surface-capsule-rim: var(--surface-rim-strong);
+  --surface-round-control: var(--surface-capsule);
+  --hairline-column: var(--hairline);
+  --glass-tint-panel: var(--surface-panel);
+  --glass-tint-panel-face: transparent;
+  --shadow-soft: 0 1px 2px oklch(0% 0 0 / 8%);
+  --identity-admiral-star-ink: var(--identity-admiral-star);
+  --link-ink: var(--id-cerulean);
+  --live-sweep-trough: var(--text-tertiary);
+  --live-sweep-crest: var(--text-primary);
+  --quiet-decor-ink: var(--text-tertiary);
+  --syntax-key: var(--id-amber);
+  --syntax-string: var(--id-moss);
+  --syntax-number: var(--id-plum);
+  --syntax-function: var(--id-cerulean);
+  --syntax-tag: var(--id-crimson);
+  --syntax-attr: var(--id-teal);
+  --syntax-comment: var(--text-tertiary);
+  --syntax-punct: var(--text-tertiary);
+  --composer-ref-blue: var(--id-cerulean);
+  --composer-ref-red: var(--id-crimson);
+  --composer-ref-emerald: var(--id-moss);
+  --composer-ref-violet: var(--id-plum);
+  --composer-ref-amber: var(--id-amber);
+  --composer-ref-teal: var(--id-teal);
+  --composer-ref-rose: var(--id-rose);
+  --composer-ref-indigo: var(--id-indigo);
+  /* 전권 위임·작전 입안을 고른 입력창. 면과 글자만 잇고 둘레를 도는 테두리 연출은 입력창이 그린다. */
+  --admiral-stage-strong: var(--text-primary);
+  --admiral-stage-mid: var(--text-secondary);
+  --admiral-stage-deck-bg: var(--surface-capsule);
+  --admiral-stage-deck-auto-bg: color-mix(in oklab, var(--warn) 8%, var(--surface-capsule));
+  --admiral-stage-deck-rim: var(--surface-capsule-rim);
+  --admiral-stage-deck-inner-rim: var(--hairline);
+  --admiral-stage-deck-auto-rim: color-mix(in oklab, var(--warn) 34%, var(--hairline));
+  --admiral-stage-deck-shadow: var(--shadow-soft);
+  --admiral-stage-deck-wash: color-mix(in oklab, var(--text-primary) 8%, transparent);
+  --admiral-stage-plan-chip-bg: var(--text-primary);
+  --admiral-stage-plan-chip-ink: var(--text-on-brass);
+  isolation: isolate;
+  background: none;
+}
+
+/* 유리는 뒤에 한 겹 깐다. 대화창에 바로 걸면 안에서 펼치는 고정 자리 메뉴의 기준이 바뀐다. */
+:root[data-the-world-open="true"] .console-admiral-popover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  /* 긴 글을 읽는 자리라 월드의 메뉴 유리보다 한 겹 짙게 깐다. */
+  background: linear-gradient(var(--popover-face), var(--popover-face)), color-mix(in oklab, var(--canvas-abyss) 30%, transparent);
+  backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
+  pointer-events: none;
+}
+
+/* 대화 위에 다시 뜨는 메뉴와 패널은 유리가 겹치면 뒤 글자가 비친다. 같은 색의 짙은 면을 쓴다. */
+:root[data-the-world-open="true"] .console-admiral-popover > * {
+  --popover-face: var(--ink-deep);
+}
+
+:root[data-the-world-open="true"] .console-admiral-popover .commodore-objective-panel-column.is-drawer {
+  background: var(--popover-face);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .commodore-objective-panel-scrim {
+  background: var(--dialog-scrim);
+}
+
+/* 채운 단추 위의 덧붙인 글은 단추 글자색에서 옅게 뽑는다. */
+:root[data-the-world-open="true"] .console-admiral-popover .openui-button.is-primary {
+  --openui-muted: color-mix(in oklab, var(--text-on-brass) 74%, transparent);
+}
+
+/* 유리에는 덮을 바탕색이 없어, 머리 밑으로 지나가는 글은 월드 바탕색으로 흐린다. */
+:root[data-the-world-open="true"] .console-admiral-popover .conversation-column::before {
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--canvas-abyss) 70%, transparent), transparent);
+}
+
+:root[data-the-world-open="true"] .console-admiral-close {
+  background: var(--surface-capsule);
+}
+
+/* 낮에는 밝은 몸색을 글자에 쓰지 않는다. 콘솔 라이트가 쓰는 글자 잉크를 그대로 쓴다. */
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .companion-chat-shell.console-admiral-popover {
+  --identity-admiral-star-ink: var(--id-amber);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover :is(.context-rail-overlay, .context-rail-chip) {
+  --rail-accent: var(--conversation-accent, var(--text-secondary));
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .avatar-context-trigger:not(.is-warn, .is-critical) {
+  --context-rail-ink: color-mix(in oklab, var(--conversation-accent, var(--text-secondary)) 70%, var(--text-primary));
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .workspace-avatar-panel {
+  --conversation-add-ink: var(--conversation-accent);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .dispatch-flow {
+  --flow-accent: var(--conversation-accent, var(--aurora));
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .chat-inline-header-item {
+  --chat-inline-header-ink: color-mix(in oklch, var(--chat-inline-header-tone, var(--text-secondary)) 82%, var(--text-primary));
+  --chat-inline-header-highlight: color-mix(in oklch, var(--chat-inline-header-tone, var(--text-secondary)) 13%, transparent);
+}
+
+/* 밝은 테마의 콘솔만 더하기 단추에 깔던 옅은 잉크를 걷어, 어느 테마에서나 같은 유리로 둔다. */
+:root[data-the-world-open="true"] .console-admiral-popover .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]) {
+  background: var(--surface-round-control);
+}
+
+/* 첫 화면의 말풍선. 어두운 테마는 면에 글자색을 섞어 띄우는데, 밝은 유리에서는 탁한 회색이 된다. */
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-thought-wrap {
+  --admiral-thought-face: var(--surface-panel-raised);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-thought-wrap:has(.admiral-thought-bubble:hover) {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 92%, var(--text-primary) 8%);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-thought-wrap:has(.admiral-thought-bubble:focus-visible) {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
+}
+
+/* 밝은 테마의 콘솔에서 노을·밤 월드를 열면 반대로 면이 바탕에 묻힌다. */
+:root[data-theme="light"][data-the-world-open="true"]:not([data-the-world-sky-phase="day"]) .console-admiral-popover .admiral-thought-wrap {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
+}
+
+:root[data-theme="light"][data-the-world-open="true"]:not([data-the-world-sky-phase="day"]) .console-admiral-popover .admiral-thought-wrap:has(.admiral-thought-bubble:is(:hover, :focus-visible)) {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 80%, var(--text-primary) 20%);
+}
+
+/* 흰 유리 위에서는 흰 채움이 보이지 않는다. 지휘실의 모드 탭과 같은 잉크 채움을 쓴다. */
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-composer-with-modes:not(.is-admiral-mode-full, .is-admiral-mode-plan) .admiral-composer-mode-btn:hover {
+  background: color-mix(in oklab, var(--text-primary) 6%, transparent);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-admiral-popover .admiral-composer-with-modes:not(.is-admiral-mode-full, .is-admiral-mode-plan) .admiral-composer-mode-btn[aria-checked="true"] {
+  background: color-mix(in oklab, var(--text-primary) 12%, transparent);
+}
+
+/* 아바타의 우클릭 메뉴와 소식 배지도 같은 시간대를 따른다. 밝고 어두운 모양은 컴패니언이 이미 갖고 있고, 여기서는 신호색만 맞춘다. */
+:root[data-the-world-open="true"] .console-admiral-layer .companion-overlay-stage {
+  color-scheme: dark;
+  --aurora: var(--world-night-aurora);
+  --aurora-deep: var(--world-night-aurora-deep);
+  --coral: var(--world-night-coral);
+  --warn: var(--world-night-warn);
+  --warn-ink: var(--world-night-warn-ink);
+}
+
+:root[data-the-world-open="true"] .console-admiral-layer .companion-overlay-stage[data-companion-theme="light"] {
+  color-scheme: light;
+  --aurora: var(--world-day-aurora);
+  --aurora-deep: var(--world-day-aurora-deep);
+  --coral: var(--world-day-coral);
+  --warn: var(--world-day-warn);
+  --warn-ink: var(--world-day-warn-ink);
+}
+
+:root[data-the-world-open="true"][data-the-world-contrast="high"] .console-admiral-popover::before {
+  background: var(--ink-deep);
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root[data-the-world-open="true"] .console-admiral-popover::before {
+    background: var(--ink-deep);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
