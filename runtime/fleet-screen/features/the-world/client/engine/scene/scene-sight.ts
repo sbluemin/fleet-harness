@@ -12,9 +12,12 @@ import {
   type WebGLRenderer,
 } from "three";
 
-/** 지름이 이 화소 수보다 작아지면 그리지 않는다. 경계에서 깜빡이지 않도록 다시 켤 때는 조금 더 커야 한다. */
-const HIDE_BELOW_PIXELS = 2.5;
-const SHOW_FROM_PIXELS = 3;
+/**
+ * 감싸는 구의 지름이 이 화소 수보다 작아지면 그리지 않는다. 경계에서 깜빡이지 않도록 다시 켤 때는 조금 더 커야 한다.
+ * 3화소만 되어도 창가의 꽃과 문고리가 사라지는 것이 보이므로, 한 점보다 작아지는 크기로 둔다.
+ */
+const HIDE_BELOW_PIXELS = 1.25;
+const SHOW_FROM_PIXELS = 1.5;
 
 export interface Sight {
   readonly view: Frustum;
