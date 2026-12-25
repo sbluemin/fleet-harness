@@ -20,6 +20,17 @@ const MERGE_SLACK = 1.1;
 /** 이보다 많이 쌓이면 오래 안 쓴 구획의 버퍼를 돌려받는다. */
 const MAX_LIVE_NODES = 160;
 
+/** 구획의 높이 표본. 구획보다 한 칸씩 바깥까지 담는다. */
+export interface TerrainGrid {
+  /** 첫 표본의 자리와 표본 간격(m). */
+  readonly x: number;
+  readonly z: number;
+  readonly step: number;
+  /** 한 변의 표본 수. */
+  readonly side: number;
+  readonly heights: Float32Array;
+}
+
 export interface TerrainTilesOptions {
   readonly parent: Group;
   readonly material: Material;
@@ -30,6 +41,8 @@ export interface TerrainTilesOptions {
   paint(x: number, z: number, y: number, out: Color): void;
   /** 이 네모 안에서 필요한 격자 간격(m). */
   requiredStep(minX: number, minZ: number, maxX: number, maxZ: number): number;
+  /** 표본마다 실제보다 낮춰 그릴 깊이(m)를 0으로 채워진 `drop`에 쓴다. */
+  sink(grid: TerrainGrid, drop: Float32Array): void;
 }
 
 export interface TerrainTiles {
@@ -90,6 +103,7 @@ export function createTerrainTiles(options: TerrainTilesOptions): TerrainTiles {
   const pool: Mesh<BufferGeometry, Material>[] = [];
   const live = new Set<TerrainNode>();
   const heights = new Float32Array(SAMPLE_SIDE * SAMPLE_SIDE);
+  const drop = new Float32Array(SAMPLE_SIDE * SAMPLE_SIDE);
   const color = new Color();
   const camera = { x: 0, y: 0, z: 0 };
   let waiting: { node: TerrainNode; distance: number }[] = [];
@@ -167,6 +181,10 @@ export function createTerrainTiles(options: TerrainTilesOptions): TerrainTiles {
       }
     }
 
+    // 바깥 한 칸까지 함께 보므로 이웃 구획과 맞닿은 꼭짓점도 같은 깊이로 내려간다.
+    drop.fill(0);
+    options.sink({ x: node.x - step, z: node.z - step, step, side: SAMPLE_SIDE, heights }, drop);
+
     let minY = Number.POSITIVE_INFINITY;
     let maxY = Number.NEGATIVE_INFINITY;
     for (let iz = 0; iz < SIDE; iz += 1) {
@@ -175,14 +193,15 @@ export function createTerrainTiles(options: TerrainTilesOptions): TerrainTiles {
         const x = node.x + ix * step;
         const sample = (iz + 1) * SAMPLE_SIDE + ix + 1;
         const y = heights[sample]!;
+        const drawnY = y - drop[sample]!;
         const vertex = iz * SIDE + ix;
-        if (y < minY) minY = y;
+        if (drawnY < minY) minY = drawnY;
         if (y > maxY) maxY = y;
         const nx = heights[sample - 1]! - heights[sample + 1]!;
         const nz = heights[sample - SAMPLE_SIDE]! - heights[sample + SAMPLE_SIDE]!;
         const ny = step * 2;
         const inverse = 1 / Math.hypot(nx, ny, nz);
-        position.setXYZ(vertex, x, y, z);
+        position.setXYZ(vertex, x, drawnY, z);
         normal.setXYZ(vertex, nx * inverse, ny * inverse, nz * inverse);
         // 지형 텍스처의 반복 횟수는 지형 한 변을 기준으로 정해져 있다.
         uv.setXY(vertex, 0.5 + x / size, 0.5 - z / size);
