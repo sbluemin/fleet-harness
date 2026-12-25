@@ -128,13 +128,21 @@ struct ConversationDecisionBar: View {
   // MARK: Card
 
   private func card(_ queue: AttentionQueue) -> some View {
-    // An overlay is offered only the line's own height, so the card brings its measured one.
-    ScrollView {
-      cardContent(queue).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
+    let space = max(160, cardSpace - 6)
+    return Group {
+      if queue.selection?.request.kind == .ask {
+        // It scrolls its own questions, so the field being typed in and the send button stay above the keyboard.
+        cardContent(queue).environment(\.questionCardSpace, space).fixedSize(horizontal: false, vertical: true)
+      } else {
+        // An overlay is offered only the line's own height, so the card brings its measured one.
+        ScrollView {
+          cardContent(queue).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .frame(height: min(max(cardHeight, 1), space))
+      }
     }
-    .scrollBounceBehavior(.basedOnSize)
-    .scrollDismissesKeyboard(.interactively)
-    .frame(height: min(max(cardHeight, 1), max(160, cardSpace - 6)))
     .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     .shadow(color: .black.opacity(0.12), radius: 10, y: 2)
@@ -410,4 +418,9 @@ private struct ConversationObjectiveDecisionCard: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
   }
+}
+
+extension EnvironmentValues {
+  /// Height a question card may take above the composer. Nil where the screen itself scrolls the card.
+  @Entry var questionCardSpace: CGFloat? = nil
 }

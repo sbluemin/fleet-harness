@@ -694,6 +694,11 @@ private struct AttentionQuestionCardBody: View {
   @Environment(\.queuedQuestionDraft) private var queuedDraft
   @State private var localDraft = AttentionQuestionDraft()
   @FocusState private var editingQuestion: String?
+  /// Set above a composer: the questions scroll in what the send button leaves of this height.
+  @Environment(\.questionCardSpace) private var space
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @State private var questionsHeight: CGFloat = 0
+  @State private var footerHeight: CGFloat = 0
   private var draft: AttentionQuestionDraft { queuedDraft ?? localDraft }
 
   private static let maxOptionsPerQuestion = 4
@@ -712,7 +717,7 @@ private struct AttentionQuestionCardBody: View {
         && !cardState.isReadOnly
         && selection.request.accepts(.answers(answers), now: currentNowMs)
 
-      VStack(alignment: .leading, spacing: FleetSpace.l) {
+      let content = Group {
         AttentionCardHead(
           title: strings.questionCardTitle,
           detail: [cardState.objectiveTitle, reason.trimmingCharacters(in: .whitespacesAndNewlines)]
@@ -751,7 +756,8 @@ private struct AttentionQuestionCardBody: View {
         ForEach(Array(questions.enumerated()), id: \.element.id) { index, question in
           questionBlock(question: question, index: index, total: questions.count)
         }
-
+      }
+      let footer = Group {
         if let status = cardState.statusMessage, !status.isEmpty {
           Text(status)
             .fleetText(.aux)
@@ -765,7 +771,7 @@ private struct AttentionQuestionCardBody: View {
         }
 
         VStack(alignment: .leading, spacing: FleetSpace.s) {
-          if !canSubmit && !cardState.isSubmitting && !cardState.isReadOnly {
+          if !canSubmit && !cardState.isSubmitting && !cardState.isReadOnly && !(space != nil && editingQuestion != nil) {
             Text(questions.count > 1
               ? strings.questionProgress(answered: answeredCount, total: questions.count)
               : strings.questionIncompleteHint)
@@ -788,9 +794,43 @@ private struct AttentionQuestionCardBody: View {
           .accessibilityIdentifier("attentionQuestionSubmitButton_\(selection.request.id)")
         }
       }
+
+      Group {
+        if let space {
+          VStack(alignment: .leading, spacing: FleetSpace.m) {
+            questionScroll(content, height: space - footerHeight - FleetSpace.l * 2 - FleetSpace.m)
+            VStack(alignment: .leading, spacing: FleetSpace.l) { footer }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
+          }
+        } else {
+          VStack(alignment: .leading, spacing: FleetSpace.l) {
+            content
+            footer
+          }
+        }
+      }
       .fleetCard()
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("attentionQuestionCard_\(selection.request.id)")
+    }
+  }
+
+  private func questionScroll(_ content: some View, height: CGFloat) -> some View {
+    let shown = min(max(questionsHeight, 1), max(FleetSpace.touch, height))
+    return ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: FleetSpace.l) { content }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionsHeight = $0 }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .scrollDismissesKeyboard(.interactively)
+      .frame(height: shown)
+      // The keyboard, another line of words and another field each move what is being typed.
+      .onChange(of: [editingQuestion ?? "", "\(shown)", "\(questionsHeight)"]) { _, _ in
+        if let editingQuestion { proxy.scrollTo("input:" + editingQuestion, anchor: .bottom) }
+      }
     }
   }
 
@@ -881,7 +921,7 @@ private struct AttentionQuestionCardBody: View {
         TextField(strings.questionCustomPlaceholder, text: textBinding, axis: .vertical)
           .focused($editingQuestion, equals: question.id)
           .fleetText(.body)
-          .lineLimit(1...3)
+          .lineLimit(1...(space != nil && dynamicTypeSize.isAccessibilitySize ? 2 : 3))
           .padding(.horizontal, FleetSpace.l)
           .padding(.vertical, FleetSpace.m)
           .fleetComposerSurface()
@@ -895,6 +935,7 @@ private struct AttentionQuestionCardBody: View {
             .foregroundStyle(utf16Count >= Self.maxAnswerUTF16Length ? AttentionPalette.urgentForeground : .secondary)
         }
       }
+      .id("input:" + question.id)
     }
   }
 
