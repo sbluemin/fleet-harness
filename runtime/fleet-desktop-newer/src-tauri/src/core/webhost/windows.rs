@@ -1,5 +1,9 @@
-//! WebView2: a custom scheme registered in our own environment, `WebResourceRequested` with a live `IStream` body, and
-//! object messages for the bridge (wry only reads string messages, so Tauri's IPC never sees them).
+//! WebView2: a custom scheme registered in our own environment, `WebResourceRequested` with an `IStream` body, and object
+//! messages for the bridge (wry only reads string messages, so Tauri's IPC never sees them).
+//!
+//! WebView2 hands a response to the page only when its body has ended (measured: the head of a 6 s event stream arrived
+//! after 6 s). An event stream therefore answers at once with an empty body and `X-Fleet-Stream: <id>`, its bytes follow as
+//! messages, and shim/entry.ts puts them back together as the `Response` the page asked for.
 
 use std::{cell::RefCell, collections::HashMap, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex}};
 
@@ -25,9 +29,19 @@ type Piece = std::result::Result<Bytes, ()>;
 
 struct Pending { environment: ICoreWebView2Environment, args: ICoreWebView2WebResourceRequestedEventArgs, deferral: ICoreWebView2Deferral, body: tokio::sync::mpsc::Receiver<Piece> }
 
+/// Event streams in flight, so the page can end one. Removed when the reply is dropped.
+static LIVE: Mutex<Option<HashMap<u64, (String, CancellationToken)>>> = Mutex::new(None);
+
+fn cancel_live(label: &str, id: u64) {
+    if let Some((_, token)) = LIVE.lock().unwrap().get_or_insert_default().get(&id).filter(|(owner, _)| owner == label) { token.cancel(); }
+}
+
 /// Streams the answer. Any thread. Everything after `cancelled` fires is ignored.
 pub struct AppReply {
     app: AppHandle,
+    label: String,
+    /// Set once the head announced an event stream.
+    live: std::sync::OnceLock<u64>,
     pending: Mutex<Option<Ui<Pending>>>,
     body: tokio::sync::mpsc::Sender<Piece>,
     pub cancelled: CancellationToken,
@@ -37,12 +51,21 @@ impl AppReply {
     pub fn head(&self, status: u16, headers: Vec<(String, String)>) {
         let Some(pending) = self.pending.lock().unwrap().take() else { return };
         let cancelled = self.cancelled.clone();
+        let mut headers = headers;
+        let events = headers.iter().any(|(name, value)| name.eq_ignore_ascii_case("content-type") && value.trim_start().to_ascii_lowercase().starts_with("text/event-stream"));
+        if events {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            LIVE.lock().unwrap().get_or_insert_default().insert(id, (self.label.clone(), cancelled.clone()));
+            let _ = self.live.set(id);
+            headers.push(("X-Fleet-Stream".into(), id.to_string()));
+        }
         let _ = self.app.run_on_main_thread(move || unsafe {
             let Pending { environment, args, deferral, body } = pending.take();
             let reason = http::StatusCode::from_u16(status).ok().and_then(|status| status.canonical_reason()).unwrap_or("Status");
             let lines = headers.iter().filter(|(name, value)| !name.contains(['\r', '\n']) && !value.contains(['\r', '\n']))
                 .map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\r\n");
-            let stream: Option<IStream> = if matches!(status, 204 | 205 | 304) { cancelled.cancel(); None } else {
+            let stream: Option<IStream> = if events { None } else if matches!(status, 204 | 205 | 304) { cancelled.cancel(); None } else {
                 Some(Live { state: Mutex::new((body, Bytes::new())), cancelled: cancelled.clone() }.into())
             };
             let response = environment.CreateWebResourceResponse(stream.as_ref(), status.into(), &HSTRING::from(reason), &HSTRING::from(lines));
@@ -53,13 +76,25 @@ impl AppReply {
     /// Resolves once there is room for the bytes, so a fast upstream is paced. False: the document is gone, stop.
     pub async fn chunk(&self, bytes: Bytes) -> bool {
         if bytes.is_empty() { return !self.cancelled.is_cancelled() }
+        if let Some(id) = self.live.get() {
+            if self.cancelled.is_cancelled() { return false }
+            post(&self.app, &self.label, serde_json::json!({ "stream": id, "bytes": super::super::bridge::binary(&bytes) }).to_string());
+            return true;
+        }
         tokio::select! { _ = self.cancelled.cancelled() => false, sent = self.body.send(Ok(bytes)) => sent.is_ok() }
     }
-    pub fn finish(self) {}
-    pub fn fail(self) { let _ = self.body.try_send(Err(())); }
+    pub fn finish(self) { self.end_live("end"); }
+    pub fn fail(self) {
+        self.end_live("error");
+        let _ = self.body.try_send(Err(()));
+    }
+    fn end_live(&self, how: &str) {
+        if let Some(id) = self.live.get() { post(&self.app, &self.label, serde_json::json!({ "stream": id, how: true }).to_string()); }
+    }
 }
 impl Drop for AppReply {
     fn drop(&mut self) {
+        if let Some(id) = self.live.get() { LIVE.lock().unwrap().get_or_insert_default().remove(id); }
         // No head was sent: let WebView2 end the request instead of leaving it open.
         if let Some(pending) = self.pending.lock().unwrap().take() { let _ = self.app.run_on_main_thread(move || unsafe { let _ = pending.take().deferral.Complete(); }); }
     }
@@ -212,6 +247,8 @@ unsafe fn attach(web: &ICoreWebView2, environment: ICoreWebView2Environment, sha
         let (sender, receiver) = tokio::sync::mpsc::channel(QUEUE);
         let reply = AppReply {
             app: host.app.clone(),
+            label: owner.label.clone(),
+            live: std::sync::OnceLock::new(),
             pending: Mutex::new(Some(Ui(Pending { environment: environment.clone(), deferral: args.GetDeferral()?, args: args.clone(), body: receiver }))),
             body: sender,
             cancelled: CancellationToken::new(),
@@ -226,6 +263,7 @@ unsafe fn attach(web: &ICoreWebView2, environment: ICoreWebView2Environment, sha
         // Only the top-level document raises this event; its address is checked all the same.
         let trusted = text(|out| args.Source(out)).starts_with(&format!("{APP_ORIGIN}/"));
         let Ok(serde_json::Value::Object(message)) = serde_json::from_str(&text(|out| args.WebMessageAsJson(out))) else { return Ok(()) };
+        if let (true, Some(id)) = (trusted, message.get("cancelStream").and_then(|id| id.as_u64())) { cancel_live(&owner.label, id); return Ok(()) }
         let (Some(id), Some(call)) = (message.get("fleet").and_then(|id| id.as_u64()), message.get("call").and_then(|call| call.as_str())) else { return Ok(()) };
         let (app, label) = (host.app.clone(), owner.label.clone());
         if !trusted {

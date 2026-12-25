@@ -3,7 +3,57 @@ import { createScreenPreloadApi } from "./api.js";
 
 type Handler = { postMessage(message: string): Promise<string> };
 type WebView2 = { postMessage(message: unknown): void; addEventListener(type: "message", listener: (event: { data: unknown }) => void): void };
-type Incoming = { readonly deliver?: unknown; readonly reply?: number; readonly value?: unknown; readonly error?: string };
+type Incoming = {
+  readonly deliver?: unknown;
+  readonly reply?: number; readonly value?: unknown; readonly error?: string | boolean;
+  readonly stream?: number; readonly bytes?: unknown; readonly end?: boolean;
+};
+
+/**
+ * WebView2 withholds a response until its body has ended, so an event stream answers with `X-Fleet-Stream: <id>` and an empty
+ * body and its bytes come as messages. `fetch` gives the page the same streaming `Response` it gets everywhere else.
+ */
+function restoreEventStreams(cancel: (id: number) => void): (id: number, message: Incoming) => void {
+  type Stream = { early: Incoming[]; controller: ReadableStreamDefaultController<Uint8Array> | null };
+  const open = new Map<number, Stream>();
+  const over = new Set<number>();
+  const feed = (id: number, stream: Stream, message: Incoming): void => {
+    if (!stream.controller) { stream.early.push(message); return; }
+    if (message.bytes !== undefined) { stream.controller.enqueue(decode(message.bytes) as Uint8Array); return; }
+    open.delete(id);
+    if (message.error) stream.controller.error(new TypeError("network error")); else stream.controller.close();
+  };
+  const entry = (id: number): Stream => {
+    let stream = open.get(id);
+    if (!stream) { stream = { early: [], controller: null }; open.set(id, stream); }
+    return stream;
+  };
+  const fetchNative = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await fetchNative(input, init);
+    const id = Number(response.headers.get("X-Fleet-Stream"));
+    if (!id) return response;
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : null);
+    const stream = entry(id);
+    const stop = (): void => { open.delete(id); over.add(id); cancel(id); };
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        stream.controller = controller;
+        for (const message of stream.early.splice(0)) feed(id, stream, message);
+        const abort = (): void => { if (open.has(id)) { stop(); controller.error(signal?.reason ?? new DOMException("The user aborted a request.", "AbortError")); } };
+        if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
+      },
+      cancel: stop,
+    });
+    const headers = new Headers(response.headers);
+    headers.delete("X-Fleet-Stream");
+    const restored = new Response(body, { status: response.status, statusText: response.statusText, headers });
+    Object.defineProperty(restored, "url", { value: response.url });
+    return restored;
+  };
+  // Bytes already on their way when the page stopped reading are dropped.
+  return (id, message) => { if (over.has(id)) { if (message.bytes === undefined) over.delete(id); return; } feed(id, entry(id), message); };
+}
 
 /** macOS answers each message itself. WebView2 only has one-way messages, so calls carry a number and replies name it. */
 function connectNative(deliver: (envelope: unknown) => void): ((call: string) => Promise<unknown>) | null {
@@ -15,15 +65,17 @@ function connectNative(deliver: (envelope: unknown) => void): ((call: string) =>
   }
   const webview = host.chrome?.webview;
   if (!webview) return null;
+  const streams = restoreEventStreams((id) => webview.postMessage({ cancelStream: id }));
   const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   let next = 0;
   webview.addEventListener("message", ({ data }) => {
     const message = data as Incoming;
     if (message.deliver !== undefined) return deliver(message.deliver);
+    if (message.stream !== undefined) return streams(message.stream, message);
     const call = typeof message.reply === "number" ? waiting.get(message.reply) : undefined;
     if (!call) return;
     waiting.delete(message.reply as number);
-    if (message.error !== undefined) call.reject(new Error(message.error)); else call.resolve(message.value);
+    if (message.error !== undefined) call.reject(new Error(String(message.error))); else call.resolve(message.value);
   });
   return (call) => new Promise((resolve, reject) => { next += 1; waiting.set(next, { resolve, reject }); webview.postMessage({ fleet: next, call }); });
 }
