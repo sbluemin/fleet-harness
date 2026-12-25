@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -389,18 +390,29 @@ internal fun HomeAttentionRow(attention: AttentionUiBridge) {
   val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
   val total = attention.counts.total
   val now = rememberAttentionClockMillis(active = attention.counts.hasUrgent, clock = attention.clock)
-  val left = first.expiresAt?.let { attentionSecondsLeft(it, now) }
+  val left = attention.rows.mapNotNull { it.expiresAt }.minOrNull()?.let { attentionSecondsLeft(it, now) }
+  val needsYou = if (korean) "확인 필요" else "Needs you"
+  val kind = first.badgeLabel?.takeIf(String::isNotBlank) ?: needsYou
+  val what = first.detail.takeUnless { it.isBlank() || it == kind } ?: first.title
   FleetRow(
-    title = if (korean) "확인 필요 ${total}건" else "$total need you",
-    subtitle = first.detail.ifBlank { first.title },
+    title = when {
+      total == 1 -> "$kind · $what"
+      korean -> "확인 필요 ${total}건"
+      else -> "$total need you"
+    },
     onClick = { if (total == 1) attention.openRow(first) else attention.openFullList(AttentionReturnOrigin.HOME) },
-    trailing = {
-      if (left != null) {
+    leading = {
+      Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+        Icon(Icons.Outlined.Notifications, needsYou.takeIf { total == 1 && kind != needsYou }, Modifier.size(22.dp), tint = tokens.warnInk)
+      }
+    },
+    trailing = left?.let {
+      {
         Text(
-          if (korean) "${left}초" else "${left}s", maxLines = 1, style = MaterialTheme.typography.bodySmall,
-          color = if (left <= AttentionMotionSpecs.LOW_SECONDS) tokens.coralInk else tokens.warnInk,
+          if (korean) "${it}초" else "${it}s", maxLines = 1, style = MaterialTheme.typography.bodySmall,
+          color = if (it <= AttentionMotionSpecs.LOW_SECONDS) tokens.coralInk else tokens.warnInk,
         )
-      } else FleetRowMark(FleetMark.NEEDS_YOU, FleetMark.NEEDS_YOU.label(korean))
+      }
     },
   )
 }

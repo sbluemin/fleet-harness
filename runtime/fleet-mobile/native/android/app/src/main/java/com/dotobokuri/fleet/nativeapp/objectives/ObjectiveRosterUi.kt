@@ -101,6 +101,7 @@ internal fun ObjectiveRosterSection(
       member = null,
       activity = sessions[objective.id].rosterActivity(objective.archived),
       failed = objective.commanderFailed,
+      trouble = objective.commanderTrouble(ko),
       count = null,
       model = objective.commanderModel?.let { ObjectiveLaunch(it, objective.commanderEffort) },
       next = objective.commanderNext,
@@ -124,6 +125,7 @@ internal fun ObjectiveRosterSection(
           member = member,
           activity = activity,
           failed = member.failed,
+          trouble = member.trouble(ko),
           count = counts[member.id] ?: 0,
           model = current,
           next = member.next,
@@ -154,6 +156,7 @@ private fun RosterRow(
   member: ObjectiveMemberItem?,
   activity: RosterActivity,
   failed: Boolean,
+  trouble: String?,
   count: Int?,
   model: ObjectiveLaunch?,
   next: ObjectiveNextLaunch?,
@@ -169,7 +172,6 @@ private fun RosterRow(
   val ko = strings.isKorean
   val colors = MaterialTheme.colorScheme
   val working = activity == RosterActivity.WORKING
-  val broken = failed || member?.failure != null || member?.noReportTool == true || next?.failed != null
   var open by rememberSaveable(avatarObjectiveId) { mutableStateOf(false) }
   val face: @Composable () -> Unit = {
     ListAvatar(working) {
@@ -191,7 +193,7 @@ private fun RosterRow(
     leading = face,
     trailing = {
       if (activity == RosterActivity.AWAITING) FleetRowMark(FleetMark.NEEDS_YOU, FleetMark.NEEDS_YOU.label(ko))
-      else if (broken) FleetRowMark(FleetMark.FAILED, if (failed) FleetMark.FAILED.label(ko) else if (ko) "확인 필요" else "Check")
+      else if (trouble != null) FleetRowMark(FleetMark.FAILED, trouble)
       else Text(activity.label(ko, failed, count), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1)
     },
   )

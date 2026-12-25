@@ -9,11 +9,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -29,58 +30,28 @@ internal val LocalChatChromeTop = compositionLocalOf { 0.dp }
 internal fun chatPageColor(dark: Boolean): Color =
   com.dotobokuri.fleet.nativeapp.ui.fleetTokens(dark).canvas
 
-/**
- * Header veil: softens continuously from the top of the status bar through the
- * floating header and a short tail below it so scrolled transcript rows stay
- * full-bleed while keeping the clock, buttons, avatar, and title pill clearly legible
- * without text colliding behind the pill.
- */
-internal fun Modifier.chatTopFade(color: Color, tail: Dp = 36.dp): Modifier = drawWithCache {
-  val fadeHeight = size.height + tail.toPx()
-  val brush = Brush.verticalGradient(
-    0.00f to color.copy(alpha = 0.98f),
-    0.45f to color.copy(alpha = 0.96f),
-    0.72f to color.copy(alpha = 0.88f),
-    0.84f to color.copy(alpha = 0.62f),
-    0.93f to color.copy(alpha = 0.22f),
-    1.00f to color.copy(alpha = 0f),
-    startY = 0f,
-    endY = fadeHeight,
-  )
-  onDrawBehind {
-    drawRect(
-      brush = brush,
-      topLeft = Offset.Zero,
-      size = Size(size.width, fadeHeight),
-    )
-  }
+/** How far rows soften below a chat bar. */
+private val CHAT_TOP_FADE = 16.dp
+
+/** Behind a floating chat bar: solid through the status bar and the bar itself, softening only below it. */
+internal fun Modifier.chatTopFade(color: Color): Modifier = drawBehind {
+  drawRect(color)
+  drawTopFade(color, size.height)
 }
 
-/**
- * Commodore chat header veil, matched to the Home list's [HomeFloatingTopBar] fade: the
- * same canvas → 94% → clear ramp ending at [depth] from the top of the screen, which the
- * caller sets to the list bar's own bottom. The chat header is taller than the list bar
- * (avatar above the name pill), so stretching the list ramp over this header would clear
- * transcript rows lower than list rows. Ending at the list depth sharpens them at the same
- * height; the opaque name pill and buttons stay legible on their own surfaces.
- * Task force rooms keep [chatTopFade].
- */
-internal fun Modifier.listMatchedTopFade(color: Color, depth: Dp): Modifier = drawWithCache {
-  val fadeHeight = depth.toPx()
-  val brush = Brush.verticalGradient(
-    0.0f to color,
-    0.5f to color.copy(alpha = 0.94f),
-    1.0f to color.copy(alpha = 0f),
-    startY = 0f,
-    endY = fadeHeight,
+/** The same softening for a transcript that starts under a bar instead of scrolling behind it. */
+internal fun Modifier.chatEdgeFade(color: Color): Modifier = drawWithContent {
+  drawContent()
+  drawTopFade(color, 0f)
+}
+
+private fun DrawScope.drawTopFade(color: Color, top: Float) {
+  val depth = CHAT_TOP_FADE.toPx()
+  drawRect(
+    brush = Brush.verticalGradient(listOf(color, color.copy(alpha = 0f)), startY = top, endY = top + depth),
+    topLeft = Offset(0f, top),
+    size = Size(size.width, depth),
   )
-  onDrawBehind {
-    drawRect(
-      brush = brush,
-      topLeft = Offset.Zero,
-      size = Size(size.width, fadeHeight),
-    )
-  }
 }
 
 /**

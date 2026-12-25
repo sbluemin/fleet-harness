@@ -50,7 +50,7 @@ internal class ConversationStrings(locale: Locale?) {
     else "Nothing yet. Send a message to see the Commodore’s turns here."
   val loadOlder get() = if (isKo) "이전 기록 더 보기" else "Load earlier messages"
   val loadingOlder get() = if (isKo) "이전 기록을 불러오는 중…" else "Loading earlier messages…"
-  val placeholder get() = if (isKo) "사령관에게 말하기" else "Say something to the Commodore"
+  val placeholder get() = if (isKo) "사령관에게 말하기" else "Message the Commodore"
   val readOnlyPlaceholder get() = if (isKo) "이 세션에서는 메시지를 보낼 수 없습니다." else "This session can't send messages."
   val composerAria get() = if (isKo) "사령관에게 보낼 메시지" else "Message to Commodore"
   val sendAria get() = if (isKo) "메시지 보내기" else "Send message"

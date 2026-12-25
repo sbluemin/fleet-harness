@@ -85,7 +85,7 @@ internal fun ReviewInbox(
         )
       }
       if (loaded && reviews.size > 1) item(key = "__walk__") {
-        TextButton(onClick = { select(0) }, Modifier.padding(horizontal = 12.dp)) {
+        TextButton(onClick = { select(0) }, Modifier.padding(horizontal = 8.dp)) {
           Text(if (ko) "차례로 답하기" else "Go through them one by one")
         }
       }

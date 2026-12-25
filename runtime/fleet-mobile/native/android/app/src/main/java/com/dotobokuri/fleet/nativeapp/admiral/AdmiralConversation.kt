@@ -43,6 +43,7 @@ import com.dotobokuri.fleet.nativeapp.attachments.*
 import com.dotobokuri.fleet.nativeapp.conversation.*
 import com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
+import com.dotobokuri.fleet.nativeapp.ui.home.chatEdgeFade
 import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
 
 private enum class Panel { ACTIVITY, TOOLS, LOOK }
@@ -128,7 +129,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
       else -> 200.dp
     } + (if (state.plan != null) 48.dp else 0.dp)
     val extrasHeight = (maxHeight - reservedHeight).coerceIn(0.dp, maxHeight * .6f)
-    Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 12.dp).navigationBarsPadding()) {
+    Column(Modifier.widthIn(max = 760.dp).fillMaxSize().navigationBarsPadding()) {
       if (showHeader) ChatTopBar(
         name = ko.word("제독", "Admiral"),
         backLabel = ko.word("뒤로", "Back"),
@@ -148,30 +149,32 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
           FleetMenuItem(Icons.Rounded.Forum, ko.word("대화 목록", "All conversations")) { dismiss(); drawer() }
         }
       }
-      val content = Modifier.weight(1f).fillMaxWidth()
-      when {
-        loadingFirst -> Box(content, contentAlignment = Alignment.Center) {
-          if (store.loading) CircularProgressIndicator()
+      Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
+        val content = Modifier.weight(1f).fillMaxWidth()
+        when {
+          loadingFirst -> Box(content, contentAlignment = Alignment.Center) {
+            if (store.loading) CircularProgressIndicator()
+          }
+          welcome -> AdmiralWelcome(store, reduced, content) { focus.clearFocus(); panel = Panel.LOOK }
+          else -> Transcript(nav, visible, content.chatEdgeFade(chatPageColor(dark))) { id -> focus.clearFocus(); operationOf = id; panel = Panel.ACTIVITY }
         }
-        welcome -> AdmiralWelcome(store, reduced, content) { focus.clearFocus(); panel = Panel.LOOK }
-        else -> Transcript(nav, visible, content) { id -> focus.clearFocus(); operationOf = id; panel = Panel.ACTIVITY }
-      }
-      // The @ and / decks need this room while they are open.
-      if (!deck) Column(Modifier.heightIn(max = extrasHeight)) {
-        val judging = state.approvals.isNotEmpty() || store.asks.isNotEmpty()
-        Column(Modifier.heightIn(max = if (judging) extrasHeight * .4f else extrasHeight).verticalScroll(rememberScrollState())) {
-          if (panel == null && decision == null) ErrorNotice(store)
-          RecallResult(nav)
+        // The @ and / decks need this room while they are open.
+        if (!deck) Column(Modifier.heightIn(max = extrasHeight)) {
+          val judging = state.approvals.isNotEmpty() || store.asks.isNotEmpty()
+          Column(Modifier.heightIn(max = if (judging) extrasHeight * .4f else extrasHeight).verticalScroll(rememberScrollState())) {
+            if (panel == null && decision == null) ErrorNotice(store)
+            RecallResult(nav)
+          }
+          // With the keyboard up and other bars pinned, a whole card would lose its buttons; show one line instead.
+          val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+          JudgmentDock(nav, accent, compact || extrasHeight < 230.dp, imeVisible, Modifier.weight(1f, fill = false), openDecision) { focus.clearFocus() }
         }
-        // With the keyboard up and other bars pinned, a whole card would lose its buttons; show one line instead.
-        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-        JudgmentDock(nav, accent, compact || extrasHeight < 230.dp, imeVisible, Modifier.weight(1f, fill = false), openDecision) { focus.clearFocus() }
-      }
-      state.plan?.let { PlanningResumeBanner(nav, it, accent) }
-      AttachmentDraftStrip(store.attachments, imageStrings)
-      Column(Modifier.padding(vertical = 6.dp)) {
-        AdmiralComposer(nav, accent, compact, onDeck = { deck = it },
-          openActivity = { focus.clearFocus(); operationOf = null; panel = Panel.ACTIVITY }, clear = { focus.clearFocus(); clear = true })
+        state.plan?.let { PlanningResumeBanner(nav, it, accent) }
+        AttachmentDraftStrip(store.attachments, imageStrings)
+        Column(Modifier.padding(vertical = 6.dp)) {
+          AdmiralComposer(nav, accent, compact, onDeck = { deck = it },
+            openActivity = { focus.clearFocus(); operationOf = null; panel = Panel.ACTIVITY }, clear = { focus.clearFocus(); clear = true })
+        }
       }
     }
   }

@@ -138,6 +138,7 @@ import com.dotobokuri.fleet.nativeapp.mongle.MongleObjectiveAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
+import com.dotobokuri.fleet.nativeapp.ui.home.chatEdgeFade
 import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
 import com.dotobokuri.fleet.nativeapp.ui.home.rememberHomePalette
 import java.text.SimpleDateFormat
@@ -417,7 +418,7 @@ internal fun CommanderChatScreen(
   ) { viewportHeight ->
     val activeAsk = uiState.openAsks.firstOrNull().takeIf { !readOnly }
     ChatTopBar(
-      name = objective.title,
+      name = "$commanderRoleLabel · ${objective.title}",
       backLabel = if (korean) "뒤로" else "Back",
       onBack = onBack,
       modifier = Modifier.statusBarsPadding(),
@@ -441,7 +442,7 @@ internal fun CommanderChatScreen(
     }
 
     // Scrollable timeline
-    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().chatEdgeFade(pageColor)) {
       val available = maxWidth - 40.dp
       val maxBubbleWidth = minOf(CHAT_MAX_BUBBLE_DP, available * PERSON_BUBBLE_FRACTION)
       when {
@@ -469,7 +470,7 @@ internal fun CommanderChatScreen(
           LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
           ) {
             itemsIndexed(uiState.timeline, key = { _, item -> item.id }) { index, item ->
               // Only a change of speaker is worth naming; a lone Commander never is.

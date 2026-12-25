@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.ui.input.pointer.pointerInput
+import com.dotobokuri.fleet.nativeapp.ui.home.chatEdgeFade
 import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
 import com.dotobokuri.fleet.nativeapp.conversation.ChatTopBar
 import com.dotobokuri.fleet.nativeapp.conversation.HoldForMessageMenu
@@ -309,7 +310,7 @@ internal fun ObjectiveGoalChat(
           ) { dismiss(); decisionsOnly = !decisionsOnly }
         }
       }
-      Box(Modifier.weight(1f).fillMaxWidth()) {
+      Box(Modifier.weight(1f).fillMaxWidth().chatEdgeFade(chatPageColor(isDark))) {
         when {
           isLoading && displayedItems.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
           displayedItems.isEmpty() -> Text(
@@ -325,7 +326,7 @@ internal fun ObjectiveGoalChat(
           )
           else -> BoxWithConstraints(Modifier.fillMaxSize()) {
             val personWidth = (maxWidth - 40.dp) * PERSON_BUBBLE_FRACTION
-            LazyColumn(Modifier.fillMaxSize(), listState, PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), listState, PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp)) {
               itemsIndexed(displayedItems, key = { _, item -> item.id }) { index, item ->
                 val before = displayedItems.subList(0, index).lastOrNull { it !is ObjectiveChatItem.DateDivider }
                 ObjectiveChatRow(

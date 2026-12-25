@@ -217,7 +217,7 @@ internal fun ObjectiveDetailScreen(
 
   val evidenceFold = foundObjective?.let { rememberDetailFold(sessionKey, it, DetailSection.EVIDENCE) }
   val shouldLoadSharedFolder = evidenceFold?.value == true ||
-    (foundObjective?.isSwarm == true && foundObjective.results.isEmpty())
+    foundObjective?.results?.isEmpty() == true
   LaunchedEffect(foundObjective?.id, foundObjective?.boardUpdatedAt, sessionKey, fileTransport, sharedReloadTick, shouldLoadSharedFolder) {
     if (!shouldLoadSharedFolder) return@LaunchedEffect
     val obj = foundObjective ?: return@LaunchedEffect
@@ -665,8 +665,8 @@ internal fun ObjectiveDetailScreen(
               val label = if (objective.isSolo) strings.commanderRole else if (strings.isKorean) "구성원" else "Members"
               DetailFoldHeader(
                 label, strings, membersOpen,
-                if (objective.hasRosterWarning) (if (strings.isKorean) "확인 필요" else "Needs attention")
-                else if (objective.isSolo) null else (objective.members.size + 1).toString(),
+                objective.rosterTrouble(strings.isKorean).takeUnless { membersOpen }
+                  ?: if (objective.isSolo) null else (objective.members.size + 1).toString(),
               ) { membersOpen = !membersOpen }
               if (membersOpen) {
                 ObjectiveRosterSection(
@@ -725,10 +725,11 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            val swarmSharedOnly = objective.isSwarm && objective.results.isEmpty()
+            // Without evidence this group is just the shared folder, so it is not named twice.
+            val sharedOnly = objective.results.isEmpty()
             if (objective.results.isNotEmpty() || fileTransport != null) {
               item(key = "evidence_header") {
-                val sharedCountMeta = if (swarmSharedOnly) {
+                val sharedCountMeta = if (sharedOnly) {
                   val loaded = sharedFolderState as? SharedFolderUiState.Loaded
                   when {
                     loaded == null -> null
@@ -738,7 +739,7 @@ internal fun ObjectiveDetailScreen(
                   }
                 } else null
                 DetailFoldHeader(
-                  if (swarmSharedOnly) strings.sectionSharedFolder
+                  if (sharedOnly) strings.sectionSharedFolder
                   else if (strings.isKorean) "증거 · 공유 폴더" else "Evidence and shared folder",
                   strings,
                   evidenceOpen,
@@ -768,12 +769,7 @@ internal fun ObjectiveDetailScreen(
                   onOpenEntry = { entry ->
                     activeViewerTarget = ObjectiveViewerTarget.SharedFile(entry)
                   },
-                  showHeader = !swarmSharedOnly,
-                  emptyText = if (swarmSharedOnly) {
-                    if (strings.isKorean) "없음" else "None"
-                  } else {
-                    strings.sharedFolderEmpty
-                  },
+                  showHeader = !sharedOnly,
                 )
               }
             }

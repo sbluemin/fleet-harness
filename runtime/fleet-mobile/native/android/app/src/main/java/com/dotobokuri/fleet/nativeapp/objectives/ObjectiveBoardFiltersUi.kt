@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.ui.FleetTitle
 
 internal val BoardFilterSaver = listSaver<BoardFilters, String>(
   save = { listOf(it.query, it.onlyAttention.toString(), it.onlyDue.toString(), it.onlyOverdue.toString()) + it.owners },
@@ -154,10 +156,10 @@ internal fun BoardFilterBar(
       onDismissRequest = { onSheetOpen(false) },
       sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-      Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(filterLabel, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-        TextButton(onClick = { onChange(BoardFilters()); nameQuery = "" }) { Text(reset) }
-        TextButton(onClick = { onSheetOpen(false) }) { Text(if (ko) "완료" else "Done") }
+      Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+        TextButton(onClick = { onChange(BoardFilters()); nameQuery = "" }, Modifier.align(Alignment.CenterStart)) { Text(reset) }
+        FleetTitle(filterLabel, Modifier.semantics { heading() })
+        TextButton(onClick = { onSheetOpen(false) }, Modifier.align(Alignment.CenterEnd)) { Text(if (ko) "완료" else "Done") }
       }
       LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         conditions.forEach { (label, checked, next) ->
