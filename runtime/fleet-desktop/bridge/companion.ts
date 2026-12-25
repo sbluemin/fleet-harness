@@ -159,6 +159,10 @@ export interface CompanionQuickSizeInput {
   readonly bottom: number;
 }
 
+export interface CompanionPickedImages {
+  readonly files: readonly { readonly name: string; readonly type: string; readonly data: Uint8Array }[];
+}
+
 export interface CompanionResizeChatInput {
   readonly edge: CompanionChatEdge;
   readonly dx: number;
@@ -615,6 +619,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-chat"],
     validate: validateResizeChatArgs,
+  }),
+  /** 채팅에 붙일 이미지를 고른다. 고른 파일의 내용만 돌려주고 경로는 싣지 않는다. */
+  pickImages: defineCompanionAction<"companion.pickImages", Record<string, never>, CompanionPickedImages>({
+    name: "companion.pickImages",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateEmptyObject,
   }),
   /** 채팅을 처음 불러온 뒤 글을 받을 준비가 됐다. 메인 프로세스는 그때까지 창을 투명하게 둔다. */
   chatReady: defineCompanionAction<"companion.chatReady", Record<string, never>, { readonly ok: true }>({

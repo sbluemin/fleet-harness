@@ -1,3 +1,4 @@
+import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { createHash } from "node:crypto";
 import { CONSOLE_UPDATE_CAPABILITY } from "@fleet-console/protocol/api/contract";
 import { execFile } from "node:child_process";
@@ -16,10 +17,9 @@ import { readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
 
 import { autoUpdater } from "electron-updater";
 
+import type { CompanionPickedImages } from "../bridge/companion.js";
 import { DEFAULT_COMPANION_BEHAVIOR_PREFERENCES, type BridgeAppUpdateState, type BridgeOsPermissionStatus, type CompanionFocusTarget } from "../bridge/index.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
-import {
-} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import {
   createCompanionController,
   createElectronCompanionDisplaySource,
@@ -164,6 +164,11 @@ type RuntimeProgress = (state: RuntimeEntryState, detail?: string, progress?: nu
 const PACKAGE_NAME = "@dotobokuri/fleet-console";
 /** 막 열린 화면이 첫 내용을 채우는 동안에는 내려받기와 npm 설치가 끼어들지 않게 한다. */
 const CONSOLE_PREPARATION_DELAY_MS = 10_000;
+/** 컴패니언 채팅에 붙일 수 있는 이미지. 화면이 다시 확인하고 줄이므로 여기서는 읽을 만한 것만 거른다. */
+const COMPANION_IMAGE_TYPES: Readonly<Record<string, string>> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
+};
+const COMPANION_IMAGE_READ_LIMIT = 64 * 1024 * 1024;
 const DESKTOP_BROWSER_CHROME_PROFILES = "Fleet.chromeProfiles";
 const DESKTOP_BROWSER_IMPORT_COOKIES = "Fleet.importChromeCookies";
 /** 세션 파티션 이름은 콘솔이 짓는다 — 뷰와 같은 모양만 받아 임의 세션에 쿠키가 들어가지 않게 한다. */
@@ -535,6 +540,22 @@ async function boot(): Promise<void> {
     log: (message) => logger.info(message),
   });
   const desktopState = createDesktopState(path.join(app.getPath("userData"), "desktop-state.json"));
+  const pickCompanionImages = async (): Promise<CompanionPickedImages> => {
+    // 패널은 앱을 앞으로 데려오지 않는다. 앞에 있지 않은 앱의 고르기 창은 쓰던 앱 뒤에 뜬다.
+    app.focus({ steal: true });
+    const chosen = await dialog.showOpenDialog({
+      properties: ["openFile", "multiSelections"],
+      filters: [{ name: "Images", extensions: Object.keys(COMPANION_IMAGE_TYPES) }],
+    });
+    const files: CompanionPickedImages["files"][number][] = [];
+    for (const filePath of chosen.filePaths.slice(0, MAX_COMMODORE_MESSAGE_IMAGES)) {
+      const type = COMPANION_IMAGE_TYPES[path.extname(filePath).slice(1).toLowerCase()];
+      const stat = await fs.promises.stat(filePath);
+      if (!type || !stat.isFile() || stat.size > COMPANION_IMAGE_READ_LIMIT) continue;
+      files.push({ name: path.basename(filePath), type, data: await fs.promises.readFile(filePath) });
+    }
+    return { files };
+  };
   const pickRemoteUploadFiles = async ({ multiple }: { readonly multiple: boolean }): Promise<{
     readonly cancelled: boolean;
     readonly files?: readonly RemoteBrowserUploadFile[];
@@ -2152,6 +2173,7 @@ async function boot(): Promise<void> {
             detectMacFullScreenSpace: (area: Electron.Rectangle) => detectMacFullScreenSpace(screen.getDisplayMatching(area).bounds),
           }
         : {}),
+      ...(process.platform === "darwin" ? { pickImages: pickCompanionImages } : {}),
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
       detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),

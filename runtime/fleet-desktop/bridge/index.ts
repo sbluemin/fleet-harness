@@ -282,6 +282,7 @@ type NonMainActionName =
   | "companion.openExternal"
   | "companion.talk"
   | "companion.setQuickSize"
+  | "companion.pickImages"
   | "companion.resizeChat"
   | "companion.savePosition"
   | "companion.chatReady"

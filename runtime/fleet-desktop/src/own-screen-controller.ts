@@ -242,6 +242,7 @@ export type OwnScreenCompanionPort = Pick<
   | "setPointerPassthrough"
   | "talk"
   | "setQuickSize"
+  | "pickImages"
   | "resizeChat"
   | "chatReady"
   | "savePosition"
@@ -813,6 +814,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       if (deps.companion) return deps.companion.setQuickSize(size);
       return { ok: true as const };
     },
+
+    "companion.pickImages": () => deps.companion?.pickImages() ?? { files: [] },
 
     "companion.resizeChat": (input) => {
       if (deps.companion) return deps.companion.resizeChat(input);

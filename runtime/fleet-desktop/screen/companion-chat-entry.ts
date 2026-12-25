@@ -49,7 +49,7 @@ import {
   type AdmiralTalkEvent,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
-import type { CompanionConnectionDescriptor, CompanionConnectionKind, CompanionQuickSizeInput, CompanionResizeChatInput } from "../bridge/companion.js";
+import type { CompanionConnectionDescriptor, CompanionConnectionKind, CompanionPickedImages, CompanionQuickSizeInput, CompanionResizeChatInput } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
   createBridgeSocketByteTransport,
@@ -93,6 +93,7 @@ export interface CompanionChatBridgeClient {
     talk(args: { readonly event: AdmiralTalkEvent; readonly connectionId?: string }): Promise<unknown>;
     readonly setQuickSize?: (args: CompanionQuickSizeInput) => Promise<unknown>;
     readonly resizeChat?: (args: CompanionResizeChatInput) => Promise<unknown>;
+    readonly pickImages?: () => Promise<CompanionPickedImages>;
     readonly chatReady?: () => Promise<unknown>;
     readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
@@ -257,6 +258,27 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   };
 }
 
+/**
+ * macOS는 창에 붙은 고르기 창을 띄우면 투명한 창 전체를 회색으로 덮는다. 입력칸이 부르는 고르기 창을 창에 붙지 않은 것으로 바꾼다.
+ * 고른 뒤의 일은 입력칸이 원래 하던 그대로다.
+ */
+function replaceImagePicker(pick: () => Promise<CompanionPickedImages>): () => void {
+  const onClick = (event: MouseEvent): void => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== "file") return;
+    event.preventDefault();
+    void pick().then(({ files }) => {
+      if (files.length === 0) return;
+      const chosen = new DataTransfer();
+      for (const { name, type, data } of files) chosen.items.add(new File([data as Uint8Array<ArrayBuffer>], name, { type }));
+      input.files = chosen.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }).catch(() => undefined);
+  };
+  document.addEventListener("click", onClick, true);
+  return () => document.removeEventListener("click", onClick, true);
+}
+
 export interface MemoryCompanionChatBridge {
   readonly bridge: CompanionChatBridgeClient;
   readonly talkEvents: readonly AdmiralTalkEvent[];
@@ -416,6 +438,9 @@ export function resolveCompanionChatBridge(
     ? rawCompanion.resizeChat as CompanionChatBridgeClient["companion"]["resizeChat"]
     : undefined;
 
+  const pickImagesFn = typeof rawCompanion.pickImages === "function"
+    ? rawCompanion.pickImages as () => Promise<CompanionPickedImages>
+    : undefined;
   const chatReadyFn = typeof rawCompanion.chatReady === "function"
     ? rawCompanion.chatReady as () => Promise<unknown>
     : undefined;
@@ -474,6 +499,7 @@ export function resolveCompanionChatBridge(
         : () => Promise.reject(bridgeRejectionError("unknown_action")),
       ...(setQuickSizeFn ? { setQuickSize: (args) => setQuickSizeFn(args) } : {}),
       ...(resizeChatFn ? { resizeChat: (args) => resizeChatFn(args) } : {}),
+      ...(pickImagesFn ? { pickImages: () => pickImagesFn() } : {}),
       ...(chatReadyFn ? { chatReady: () => chatReadyFn() } : {}),
       ...(openMainWindowFn ? { openMainWindow: (args) => openMainWindowFn(args) } : {}),
       ...(openExternalFn ? { openExternal: (args) => openExternalFn(args) } : {}),
@@ -929,6 +955,8 @@ export function mountDesktopCompanionChat(
       void bridge.companion.openExternal?.({ url })?.catch(() => undefined);
     },
   });
+  const { pickImages } = bridge.companion;
+  const releasePicker = pickImages && bootstrap.platform === "darwin" ? replaceImagePicker(pickImages) : undefined;
   const mountFn = options.mountCompanionChat ?? defaultMountCompanionChat;
   const { setQuickSize, resizeChat } = bridge.companion;
 
@@ -1016,6 +1044,7 @@ export function mountDesktopCompanionChat(
       unsubState?.();
       unsubTheme();
       unsubLocale();
+      releasePicker?.();
       handle.unmount();
       slotsHandle.dispose();
     },
