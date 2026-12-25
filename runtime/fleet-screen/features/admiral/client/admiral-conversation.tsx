@@ -1246,6 +1246,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded, di
         )}
         onPlanPick={handlePlanPick}
         onPlanSend={canOpenInlineStage ? handlePlanSend : undefined}
+        ringHost={composerOnly ? stageHost : null}
       />
     </footer>
   );

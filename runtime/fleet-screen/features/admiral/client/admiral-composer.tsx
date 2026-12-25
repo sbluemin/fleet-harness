@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { Suspense, useCallback, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -62,6 +63,8 @@ interface AdmiralComposerProps extends AdmiralComposerSharedProps {
   readonly onPlanPick: () => void;
   /** 입안의 말을 보내기 시작했다. 넘기지 않으면 입안을 이 자리에서 쓰지 않으며, 늘 보통 말로 보내고 테두리 눈금과 금줄도 그리지 않는다. */
   readonly onPlanSend?: (() => void) | undefined;
+  /** 금줄과 눈금을 두를 틀. 입력창이 더 큰 한 몸의 일부일 때만 준다. */
+  readonly ringHost?: HTMLElement | null | undefined;
 }
 
 interface AdmiralComposerRowProps extends AdmiralComposerSharedProps {
@@ -163,13 +166,14 @@ export function AdmiralComposerNotices({ language }: { readonly language: Admira
 }
 
 /** 모드 캡슐까지 갖춘 입력창. */
-export function AdmiralComposer({ composer, language, actions, slashCommands, onSent, onPlanPick, onPlanSend }: AdmiralComposerProps) {
+export function AdmiralComposer({ composer, language, actions, slashCommands, onSent, onPlanPick, onPlanSend, ringHost = null }: AdmiralComposerProps) {
   const t = getAdmiralT(language);
   const snap = useAdmiralSnapshot();
   const { draft, value } = useAdmiralDraft();
   const attachments = useComposerAttachmentSnapshot(draft.attachments);
   const { inputRef } = composer;
   const capsuleRef = useRef<HTMLDivElement | null>(null);
+  const ringHostRef = useMemo(() => ringHost ? { current: ringHost } : capsuleRef, [ringHost]);
   const modeBarRef = useRef<HTMLDivElement | null>(null);
   const ringRef = useRef<AdmiralComposerRingHandle | null>(null);
   const command = snap.state?.command;
@@ -230,6 +234,18 @@ export function AdmiralComposer({ composer, language, actions, slashCommands, on
       ? t("admiral.composer.modeNotePlan")
       : t("admiral.composer.modeNoteAsk");
 
+  const ring = onPlanSend && mode !== "ask" ? (
+    <Suspense fallback={null}>
+      <LazyAdmiralComposerRing
+        key={ringHost ? "host" : "capsule"}
+        hostRef={ringHostRef}
+        mode={mode === "full" ? "auto" : "plan"}
+        working={snap.state?.run.phase === "turn" || snap.sending || value.sending}
+        ringRef={ringRef}
+      />
+    </Suspense>
+  ) : null;
+
   return (
     <div
       ref={capsuleRef}
@@ -239,16 +255,7 @@ export function AdmiralComposer({ composer, language, actions, slashCommands, on
         if (event.target === event.currentTarget) inputRef.current?.focus();
       }}
     >
-      {onPlanSend && mode !== "ask" ? (
-        <Suspense fallback={null}>
-          <LazyAdmiralComposerRing
-            hostRef={capsuleRef}
-            mode={mode === "full" ? "auto" : "plan"}
-            working={snap.state?.run.phase === "turn" || snap.sending || value.sending}
-            ringRef={ringRef}
-          />
-        </Suspense>
-      ) : null}
+      {ringHost && ring ? createPortal(ring, ringHost) : ring}
       <div className="admiral-composer-modebar">
         <div
           ref={modeBarRef}

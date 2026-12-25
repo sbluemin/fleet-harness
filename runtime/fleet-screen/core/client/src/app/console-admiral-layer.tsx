@@ -146,6 +146,14 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     }
   }
 
+  // 화면 크기가 바뀌면 제독도 옮겨 선다. 제독 곁에 붙은 퀵 입력만 따라간다. 채팅은 사람이 둔 자리를 지킨다.
+  const isQuick = ui.form === "quick";
+  useEffect(() => {
+    if (!isQuick) return undefined;
+    const frame = requestAnimationFrame(() => requestAnimationFrame(() => setAnchor(findAnchor())));
+    return () => cancelAnimationFrame(frame);
+  }, [findAnchor, isQuick]);
+
   /** 일어난 일을 규칙에 넘기고, 접혔으면 초점을 쓰던 곳으로 돌려준다. */
   const send = useCallback((event: AdmiralTalkEvent) => {
     const active = document.activeElement;
