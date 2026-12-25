@@ -145,7 +145,7 @@ export function createTreeSilhouetteMaterial(snowUniform: { value: number }): Me
       "#include <color_fragment>",
       /* glsl */ `
       #include <color_fragment>
-float frost = vLeaf * uSnow;
+      float frost = vLeaf * uSnow;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114))) * vec3(0.94, 1.0, 1.0), frost * 0.35);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.94, 0.98), smoothstep(0.38, 0.80, vSnow) * frost * 0.90);
       `,
