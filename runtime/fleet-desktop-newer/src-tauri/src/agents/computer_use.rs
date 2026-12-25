@@ -77,12 +77,7 @@ impl HelperConfig {
 
         #[cfg(target_os = "windows")]
         let (executable, platform_version) = {
-            let is_arm64_host = std::env::var("PROCESSOR_ARCHITECTURE")
-                .map(|v| v.eq_ignore_ascii_case("ARM64"))
-                .unwrap_or(false)
-                || std::env::var("PROCESSOR_ARCHITEW6432")
-                    .map(|v| v.eq_ignore_ascii_case("ARM64"))
-                    .unwrap_or(false);
+            let is_arm64_host = is_windows_arm64_host();
             let candidates: &[&str] = if is_arm64_host {
                 &["fleet-computer-use-arm64", "fleet-computer-use"]
             } else {
@@ -142,6 +137,28 @@ impl HelperConfig {
         }
         vars
     }
+}
+
+#[cfg(target_os = "windows")]
+fn is_windows_arm64_host() -> bool {
+    use windows::Win32::System::{
+        SystemInformation::{IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64},
+        Threading::{GetCurrentProcess, IsWow64Process2},
+    };
+    let mut process_machine = IMAGE_FILE_MACHINE(0);
+    let mut native_machine = IMAGE_FILE_MACHINE(0);
+    if unsafe { IsWow64Process2(GetCurrentProcess(), &mut process_machine, Some(&mut native_machine)) }.is_ok() {
+        return native_machine == IMAGE_FILE_MACHINE_ARM64;
+    }
+    if cfg!(target_arch = "aarch64") {
+        return true;
+    }
+    std::env::var("PROCESSOR_ARCHITEW6432")
+        .map(|v| v.eq_ignore_ascii_case("ARM64"))
+        .unwrap_or(false)
+        || std::env::var("PROCESSOR_ARCHITECTURE")
+            .map(|v| v.eq_ignore_ascii_case("ARM64"))
+            .unwrap_or(false)
 }
 
 fn sanitize_helper_environment() -> Vec<(String, String)> {
