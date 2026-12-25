@@ -30,6 +30,7 @@ import { createDesktopScreenSlots } from "./slots/index.js";
 import { installUserFonts } from "./slots/user-fonts.js";
 import { installWindowDragRegion } from "./slots/window-drag.js";
 import { installWkClipboardFallback } from "./slots/wk-clipboard.js";
+import { installWkDocumentHelpers } from "./slots/wk-document.js";
 
 function bootDesktopScreen(): void {
   const wk = isWkWebView();
@@ -49,6 +50,7 @@ function bootDesktopScreen(): void {
   const slotsHandle = createDesktopScreenSlots(resolved.bridge);
   slotsHandle.retireLegacyStorageKeys();
   setDesktopExternalOpener((url) => slotsHandle.slots.shell.openExternal(url));
+  const disposeWkDocument = wk ? installWkDocumentHelpers() : () => {};
   const disposeWindowDrag = wk
     ? installWindowDragRegion({
       startDrag: () => { void resolved.bridge.shell.windowStartDrag().catch(() => {}); },
@@ -87,6 +89,7 @@ function bootDesktopScreen(): void {
   const teardown = (): void => {
     if (tornDown) return;
     tornDown = true;
+    disposeWkDocument();
     disposeWindowDrag();
     setDesktopExternalOpener(null);
     screenHandle?.unmount();
