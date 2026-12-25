@@ -146,6 +146,8 @@ function buildOccluders(): readonly RegionOccluder[] {
     { x: GUARDIAN.x, z: GUARDIAN.z, radius: 2.5, height: 5.2, kind: "prop" },
   ];
   for (const g of gatePillars) out.push({ x: g.x, z: g.z, radius: g.r, height: 8, kind: "wall" });
+  for (const c of AVENUE_COLUMNS) out.push({ x: c.x, z: c.z, radius: AVENUE_COLUMN_R * 1.2, height: c.scale + 0.8, kind: "prop" });
+  for (const c of STELE_STONES) out.push({ x: c.x, z: c.z, radius: c.scale * 0.3, height: c.scale, kind: "prop" });
   // 거목의 수관은 카메라(거리 10 안팎)보다 훨씬 위라 줄기만 등록한다.
   for (const t of GIANT_TREES) {
     out.push({ x: t.x, z: t.z, radius: t.trunkR * 1.05, height: t.height * 0.6, kind: "tree" });
