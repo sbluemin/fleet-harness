@@ -701,6 +701,10 @@ struct ObjectiveStrings: Sendable {
       return isKorean ? "이미 완료된 목표입니다." : "This objective is already completed."
     case "criteria_pending":
       return criteriaPendingReason
+    case "voyage_no_plan":
+      return isKorean ? "항해는 구상 단계 없이 진행합니다." : "A Voyage runs without a planning step."
+    case "voyage_no_extend":
+      return isKorean ? "항해는 사령관이 기준을 더해 이어 갑니다. 사령관에게 말해 주세요." : "The Commodore extends a Voyage by adding criteria. Ask the Commodore."
     case "criteria_not_planning":
       return isKorean ? "계획 단계가 아니어서 기준 제안을 처리할 수 없습니다." : "Cannot resolve criteria proposals outside planning."
     case "followup_changed":
@@ -854,7 +858,6 @@ struct ObjectiveStrings: Sendable {
   func createLaunchModeLabel(_ mode: ObjectiveCreateLaunchMode) -> String {
     switch mode {
     case .registerOnly: return isKorean ? "등록만" : "Register only"
-    case .plan: return isKorean ? "바로 구상" : "Plan right away"
     case .commence: return isKorean ? "바로 개시" : "Start right away"
     }
   }

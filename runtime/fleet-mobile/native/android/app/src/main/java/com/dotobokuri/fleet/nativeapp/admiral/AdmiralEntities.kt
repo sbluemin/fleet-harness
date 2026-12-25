@@ -101,7 +101,7 @@ internal fun admiralPorts(nav: AdmiralNavigation, ko: Boolean, actions: Boolean)
           ObjectiveLinkPreview(
             title = found.row.str("title"),
             subtitle = listOf(nav.crewName(found.owner),
-              if (total > 0) ko.word("임무 ", "") + "${found.row.optInt("missionsDone")}/$total" + ko.word("", " missions") else "",
+              if (total > 0) progressWords(found.row, ko) else "",
             ).filter(String::isNotBlank).joinToString(" · ").ifEmpty { null },
             badge = objectiveStatusLabel(if (found.row.optBoolean("archived")) "archived" else found.row.str("status"), ko),
             executionMode = found.row.str("executionMode").ifEmpty { null },
@@ -111,5 +111,15 @@ internal fun admiralPorts(nav: AdmiralNavigation, ko: Boolean, actions: Boolean)
       resolveCommodore = { nav.crewPreview(it, ko) },
       commodoreAvatar = { target, _, size -> CrewAvatar(nav, target, nav.crewName(target), size) },
     )
+  }
+}
+
+/** For a Voyage the console counts sealed criteria in the same two numbers. */
+private fun progressWords(row: org.json.JSONObject, ko: Boolean): String {
+  val count = "${row.optInt("missionsDone")}/${row.optInt("missionsTotal")}"
+  return if (row.str("executionMode") == com.dotobokuri.fleet.nativeapp.objectives.VOYAGE_EXECUTION_MODE) {
+    ko.word("기준 $count", "$count criteria")
+  } else {
+    ko.word("임무 $count", "$count missions")
   }
 }

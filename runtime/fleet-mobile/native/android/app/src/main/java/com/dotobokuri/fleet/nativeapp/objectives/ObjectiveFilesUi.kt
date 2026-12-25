@@ -53,6 +53,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -62,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -98,6 +100,7 @@ import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -114,6 +117,7 @@ internal sealed interface ObjectiveViewerTarget {
   data class BriefImage(val image: ObjectiveAttachment) : ObjectiveViewerTarget
   data class Result(val item: ObjectiveResultItem) : ObjectiveViewerTarget
   data class SharedFile(val entry: SharedFolderEntry) : ObjectiveViewerTarget
+  data class Video(val video: ObjectiveSealVideo) : ObjectiveViewerTarget
 }
 
 @Composable
@@ -359,7 +363,8 @@ internal fun ObjectiveFileViewerDialog(
   var index by remember(objectiveId, target) { mutableIntStateOf(pages.indexOf(target)) }
   FleetDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-      if (pages.size > 1) {
+      // The dialog has no Surface, so the strip would be black on the dark background.
+      if (pages.size > 1) CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
         Row(
           Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.Center,
@@ -386,10 +391,15 @@ private fun ObjectiveViewerPage(
   strings: ObjectivesStrings,
   onDismiss: () -> Unit,
 ) {
+  if (target is ObjectiveViewerTarget.Video) {
+    ObjectiveVideoViewer(objectiveId, target.video, transport, strings, onDismiss)
+    return
+  }
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
 
   val title = when (target) {
+    is ObjectiveViewerTarget.Video -> return
     is ObjectiveViewerTarget.Result -> when (val item = target.item) {
       is ObjectiveResultItem.Evidence -> item.label ?: item.name
       is ObjectiveResultItem.PullRequest -> item.label ?: item.observationTitle ?: "${item.owner}/${item.repo} #${item.number}"
@@ -399,6 +409,7 @@ private fun ObjectiveViewerPage(
     is ObjectiveViewerTarget.SharedFile -> target.entry.fileName
   }
   val subtitle = when (target) {
+    is ObjectiveViewerTarget.Video -> return
     is ObjectiveViewerTarget.Result -> when (val item = target.item) {
       is ObjectiveResultItem.Evidence -> listOfNotNull(
         item.name.takeIf { item.label != null },
@@ -416,6 +427,7 @@ private fun ObjectiveViewerPage(
   }
 
   val isImageViewer = when (target) {
+    is ObjectiveViewerTarget.Video -> return
     is ObjectiveViewerTarget.Result -> target.item is ObjectiveResultItem.Evidence && target.item.isImage
     is ObjectiveViewerTarget.BriefImage -> true
     is ObjectiveViewerTarget.SharedFile ->
@@ -427,6 +439,7 @@ private fun ObjectiveViewerPage(
   var isSharing by remember(objectiveId, target) { mutableStateOf(false) }
 
   when (target) {
+    is ObjectiveViewerTarget.Video -> Unit
     is ObjectiveViewerTarget.BriefImage -> {
       val image = target.image
       RemoteImageViewerScaffold(
@@ -1424,7 +1437,19 @@ private suspend fun shareExportFile(
   fileName: String,
   mimeType: String,
   bytes: ByteArray,
-): Boolean = runCatching {
+): Boolean = try {
+  shareExportFile(context, fileName, mimeType) { it.writeBytes(bytes) }
+} catch (_: IOException) {
+  false
+}
+
+/** [write] fills the export file; what it throws reaches the caller. False when no app could take the file. */
+internal suspend fun shareExportFile(
+  context: Context,
+  fileName: String,
+  mimeType: String,
+  write: suspend (File) -> Unit,
+): Boolean {
   val uri = withContext(Dispatchers.IO) {
     val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
     // Keep export cache bounded by removing files older than 30 minutes.
@@ -1434,7 +1459,7 @@ private suspend fun shareExportFile(
     }
     val safeName = ObjectiveFilesContract.sanitizeExportFileName(fileName)
     val file = File(exportDir, safeName)
-    file.writeBytes(bytes)
+    write(file)
     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
   }
   val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -1447,6 +1472,5 @@ private suspend fun shareExportFile(
   val chooser = Intent.createChooser(shareIntent, fileName).apply {
     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
   }
-  context.startActivity(chooser)
-  true
-}.getOrDefault(false)
+  return runCatching { context.startActivity(chooser) }.isSuccess
+}

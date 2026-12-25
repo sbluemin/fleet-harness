@@ -86,7 +86,6 @@ internal fun ObjectiveStartOptions(
     ObjectiveStartMode.entries.forEach { mode ->
       val label = when (mode) {
         ObjectiveStartMode.REGISTER -> if (ko) "등록만" else "Register only"
-        ObjectiveStartMode.PLAN -> if (ko) "바로 구상" else "Plan now"
         ObjectiveStartMode.START -> if (ko) "바로 개시" else "Start now"
       }
       Row(

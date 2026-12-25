@@ -100,8 +100,7 @@ struct ComposerDeckItem: Identifiable {
   var enabled = true
   var checked = false
   var opensMore = false
-  var isSwarm = false
-  var swarmReferenceId: String? = nil
+  var executionMode: String? = nil
   let icon: AnyView
   let action: () -> Void
 }
@@ -157,10 +156,9 @@ struct ComposerDeckView: View {
     Button(action: item.action) {
       HStack(spacing: 10) {
         item.icon
-        SwarmTitleView(
+        ObjectiveTitleView(
           item.label,
-          mode: item.isSwarm ? ObjectiveExecutionMode.swarm : nil,
-          referenceId: item.swarmReferenceId,
+          mode: item.executionMode,
           textStyle: .subheadline
         )
         .font(.subheadline.weight(.medium)).lineLimit(1).layoutPriority(1)
@@ -316,21 +314,21 @@ struct ReferenceTextView: UIViewRepresentable {
       let chipMode = current?.executionMode
         ?? chip.executionMode
         ?? chip.reference?.objectiveId.flatMap { referenceModes?.knownMode(for: $0) }
-      let isSwarm = ObjectiveExecutionMode.isSwarm(chipMode)
+      let glyph = ObjectiveGlyph(mode: chipMode)
       let attachment = ReferenceAttachment(data: nil, ofType: nil)
       attachment.candidate = chip
       let size = min(17, max(13, fontSize - 2))
-      let glyphSize: CGFloat = isSwarm ? size * SwarmGlyphDrawing.emSizeRatio : 0
-      let glyphExtra: CGFloat = isSwarm ? glyphSize + 3 : 0
+      let glyphSize: CGFloat = glyph != nil ? size * ObjectiveGlyphDrawing.emSizeRatio : 0
+      let glyphExtra: CGFloat = glyph != nil ? glyphSize + 3 : 0
       let width = ceil((name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]).width)
       attachment.bounds = CGRect(x: 0, y: -5, width: min(width + 36 + glyphExtra, 184), height: size + 9)
       let badge = HStack(spacing: 3) {
         Color.clear.frame(width: 16, height: 16)
-        if isSwarm {
-          SwarmGlyphShape()
+        if let glyph {
+          ObjectiveGlyphShape(glyph: glyph)
             .stroke(
               style: StrokeStyle(
-                lineWidth: SwarmGlyphDrawing.strokeWidth(for: glyphSize),
+                lineWidth: ObjectiveGlyphDrawing.strokeWidth(glyph, for: glyphSize),
                 lineCap: .round,
                 lineJoin: .round
               )
@@ -368,7 +366,7 @@ struct ReferenceTextView: UIViewRepresentable {
     var needsStyle = false
     weak var attachedView: UITextView?
     private var updating = false
-    private var modeSubscriptions: [String: SwarmSubscriptionHolder] = [:]
+    private var modeSubscriptions: [String: ObjectiveModeSubscriptionHolder] = [:]
     private weak var subscribedStore: ObjectiveReferenceModesStore?
 
     init(_ parent: ReferenceTextView) { self.parent = parent }
@@ -403,7 +401,7 @@ struct ReferenceTextView: UIViewRepresentable {
         modeSubscriptions.removeValue(forKey: id)
       }
       for id in needed where modeSubscriptions[id] == nil {
-        let holder = SwarmSubscriptionHolder()
+        let holder = ObjectiveModeSubscriptionHolder()
         holder.replace(
           store.subscribe(id) { [weak self] _ in
             guard let self, let view = self.attachedView, view.markedTextRange == nil else { return }

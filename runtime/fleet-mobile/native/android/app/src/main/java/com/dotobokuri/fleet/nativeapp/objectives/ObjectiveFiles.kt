@@ -30,6 +30,18 @@ sealed interface ObjectiveFileRoute {
   val pathAndQuery: String
   val accept: String
   val maxResponseBytes: Int
+  val range: String? get() = null
+
+  /** A piece of a sealed video. Its id shares the result route but never appears in `results`. */
+  data class VideoRange(val objectiveId: String, val videoId: String, val offset: Long, val length: Int) : ObjectiveFileRoute {
+    init {
+      require(offset >= 0L && length > 0) { "Invalid video range" }
+    }
+    override val pathAndQuery = ResultFile(objectiveId, videoId).pathAndQuery
+    override val accept = "video/mp4, video/webm, video/quicktime, application/json"
+    override val maxResponseBytes = ObjectiveFilesContract.MAX_VIDEO_BYTES
+    override val range = "bytes=$offset-${offset + length - 1}"
+  }
 
   data class BriefImage(val objectiveId: String, val attachmentId: String) : ObjectiveFileRoute {
     init {
@@ -259,6 +271,7 @@ object ObjectiveFilesContract {
 
   const val SHARED_CHUNK_THRESHOLD_BYTES: Long = 768L * 1024L
   const val MAX_FILE_BYTES: Int = 10 * 1024 * 1024
+  const val MAX_VIDEO_BYTES: Int = 50 * 1024 * 1024
   const val MAX_JSON_BYTES: Int = 2 * 1024 * 1024
   private const val MAX_SHARED_ENTRIES = 500
   private const val MAX_SHARED_PATH_LENGTH = 1024

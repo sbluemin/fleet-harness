@@ -121,7 +121,7 @@ struct AdmiralConversationView: View {
       resolveObjective: { id in
         guard let summary = AdmiralProjections.resolveObjectiveSummary(id, state: state) else { return nil }
         let badge: String? = summary.missionsTotal > 0
-          ? strings.missionProgress(done: summary.missionsDone, total: summary.missionsTotal)
+          ? strings.objectiveProgress(done: summary.missionsDone, total: summary.missionsTotal, mode: summary.executionMode)
           : nil
         return ObjectiveLinkPreview(
           title: summary.title,
@@ -483,7 +483,7 @@ struct AdmiralConversationView: View {
                   } label: {
                     HStack(spacing: 4) {
                       Image(systemName: "flag")
-                      SwarmTitleView(
+                      ObjectiveTitleView(
                         obj.title,
                         mode: obj.executionMode,
                         referenceId: obj.objectiveId,

@@ -52,7 +52,7 @@ struct ObjectiveFollowupOriginBanner: View {
           HStack(spacing: 5) {
             Image(systemName: "arrow.turn.up.left")
               .font(.system(size: 11, weight: .semibold))
-            SwarmTitleView(
+            ObjectiveTitleView(
               displayTitle,
               mode: resolvedLiveMode,
               referenceId: origin.objectiveId,

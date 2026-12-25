@@ -208,6 +208,8 @@ internal fun ObjectiveDetailScreen(
   var pendingDiscardFollowup by remember(sessionKey, foundObjective?.id) { mutableStateOf<ObjectiveFollowupCandidate?>(null) }
   var activeInputDialog by remember(sessionKey, foundObjective?.id) { mutableStateOf<DetailInputKind?>(null) }
   var activeViewerTarget by remember(sessionKey, foundObjective?.id) { mutableStateOf<ObjectiveViewerTarget?>(null) }
+  // The pieces of one seal, when the viewer was opened from a criterion.
+  var sealEvidence by remember(sessionKey, foundObjective?.id) { mutableStateOf(emptyList<ObjectiveViewerTarget>()) }
   var commanderChatOpen by rememberSaveable(sessionKey, foundObjective?.id) { mutableStateOf(false) }
   var commanderChatTargetMemberId by rememberSaveable(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
   var isCompacting by remember(sessionKey, foundObjective?.id) { mutableStateOf(false) }
@@ -269,7 +271,7 @@ internal fun ObjectiveDetailScreen(
   }
 
   LaunchedEffect(foundObjective?.executionMode) {
-    if (foundObjective?.isSwarm == true) {
+    if (foundObjective?.runsWithoutMissions == true) {
       if (activeInputDialog == DetailInputKind.PLAN || activeInputDialog == DetailInputKind.EXTEND) {
         activeInputDialog = null
       }
@@ -500,7 +502,7 @@ internal fun ObjectiveDetailScreen(
             onClearError = { onSubmission?.invoke(ReviewSubmission.IDLE) },
           )
         } else null
-        val hasFollowups = objective.followups.isNotEmpty() || objective.followupBatchItems.isNotEmpty()
+        val hasFollowups = !objective.isVoyage && (objective.followups.isNotEmpty() || objective.followupBatchItems.isNotEmpty())
         val editableRoster = canMutate && !objective.isDone
         val missionStates = remember(objective, sessions) { objective.missionStates(sessions) }
         val numbered = remember(objective.missions) { objective.missions.withIndex().associateBy { it.value.id } }
@@ -687,13 +689,20 @@ internal fun ObjectiveDetailScreen(
               item(key = "criteria_section") {
                 DetailFoldHeader(
                   strings.sectionCriteria, strings, criteriaOpen,
-                  strings.criteriaCountMeta(objective.criteriaMetCount, objective.criteriaTotalCount),
+                  if (objective.isVoyage) strings.voyageSealedSummary(objective.criteriaMetCount, objective.criteriaTotalCount)
+                  else strings.criteriaCountMeta(objective.criteriaMetCount, objective.criteriaTotalCount),
                 ) { criteriaOpen = !criteriaOpen }
-                if (criteriaOpen) DetailCriteriaSection(objective.criteria, objective.criteriaMetCount, strings)
+                if (criteriaOpen) {
+                  if (objective.isVoyage) VoyageCriteriaSection(objective, strings) { target, siblings ->
+                    sealEvidence = siblings
+                    activeViewerTarget = target
+                  }
+                  else DetailCriteriaSection(objective.criteria, objective.criteriaMetCount, strings)
+                }
               }
             }
 
-            if (objective.missions.isNotEmpty()) {
+            if (!objective.isVoyage && objective.missions.isNotEmpty()) {
               item(key = "missions_header") {
                 DetailFoldHeader(
                   strings.sectionMissions, strings, missionsOpen,
@@ -909,7 +918,8 @@ internal fun ObjectiveDetailScreen(
     ObjectiveFileViewerDialog(
       objectiveId = foundObjective.id,
       target = viewer,
-      targets = when (viewer) {
+      targets = if (viewer in sealEvidence) sealEvidence else when (viewer) {
+        is ObjectiveViewerTarget.Video -> listOf(viewer)
         is ObjectiveViewerTarget.BriefImage -> foundObjective.attachments.map { ObjectiveViewerTarget.BriefImage(it) }
         is ObjectiveViewerTarget.Result -> foundObjective.results.map { ObjectiveViewerTarget.Result(it) }
         is ObjectiveViewerTarget.SharedFile -> ObjectiveFilesContract.groupSharedFolderEntries(
@@ -918,7 +928,10 @@ internal fun ObjectiveDetailScreen(
       },
       transport = fileTransport,
       strings = strings,
-      onDismiss = { activeViewerTarget = null },
+      onDismiss = {
+        activeViewerTarget = null
+        sealEvidence = emptyList()
+      },
     )
   }
 
@@ -1266,9 +1279,9 @@ private fun DetailHeroHeader(
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     // Full non-truncated title (never duplicated in TopAppBar) so long titles remain completely accessible.
-    SwarmTitleText(
+    ObjectiveTitleText(
       title = objective.title,
-      isSwarm = objective.isSwarm,
+      glyph = objectiveGlyph(objective.executionMode),
       style = MaterialTheme.typography.titleLarge,
       color = MaterialTheme.colorScheme.onBackground,
       korean = strings.isKorean,
@@ -1512,31 +1525,8 @@ private fun DetailResultsSection(
       trailing = results.size.toString(),
     )
     results.forEachIndexed { index, entry ->
-      val title = when (entry) {
-        is ObjectiveResultItem.PullRequest ->
-          entry.label ?: entry.observationTitle ?: "${entry.owner}/${entry.repo} #${entry.number}"
-        is ObjectiveResultItem.Evidence ->
-          entry.label ?: entry.name
-        is ObjectiveResultItem.Artifact ->
-          entry.label ?: strings.resultUntitledArtifact
-      }
-      val subtitle = when (entry) {
-        is ObjectiveResultItem.PullRequest ->
-          "${entry.owner}/${entry.repo} #${entry.number}${strings.affiliationSeparator}${strings.prStateLabel(entry.observationState)}"
-        is ObjectiveResultItem.Evidence -> listOfNotNull(
-          entry.name.takeIf { entry.label != null },
-          strings.formatBytes(entry.bytes),
-        ).joinToString(strings.affiliationSeparator)
-        is ObjectiveResultItem.Artifact ->
-          entry.note ?: entry.url
-      }
-      val icon = when (entry) {
-        is ObjectiveResultItem.PullRequest,
-        is ObjectiveResultItem.Artifact,
-        -> Icons.Outlined.Link
-        is ObjectiveResultItem.Evidence ->
-          if (entry.isImage) Icons.Outlined.Image else Icons.Outlined.Description
-      }
+      val title = strings.resultTitle(entry)
+      val subtitle = strings.resultSubtitle(entry)
 
       Row(
         modifier = Modifier
@@ -1559,7 +1549,7 @@ private fun DetailResultsSection(
           contentAlignment = Alignment.Center,
         ) {
           Icon(
-            imageVector = icon,
+            imageVector = entry.icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),

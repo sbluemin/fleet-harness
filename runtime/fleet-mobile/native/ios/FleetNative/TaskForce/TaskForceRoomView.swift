@@ -616,7 +616,7 @@ struct TaskForceRoomView: View {
             if !speakerId.isEmpty { onOpenObjective?(speakerId, action.objectiveId) }
           } label: {
             HStack(spacing: FleetSpace.xs) {
-              SwarmTitleView(
+              ObjectiveTitleView(
                 action.title.isEmpty ? action.objectiveId : action.title,
                 mode: actionResolved?.executionMode,
                 referenceId: action.objectiveId,

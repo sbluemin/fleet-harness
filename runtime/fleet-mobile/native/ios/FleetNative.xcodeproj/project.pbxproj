@@ -104,9 +104,11 @@
 		A7000000000000000000000C /* ObjectiveTriageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000000C /* ObjectiveTriageViews.swift */; };
 		A7000000000000000000000D /* ObjectiveFollowupsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000000D /* ObjectiveFollowupsView.swift */; };
 		A7000000000000000000000E /* ObjectiveMissionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000000E /* ObjectiveMissionsView.swift */; };
+		A700000000000000000000E2 /* ObjectiveVideoViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B700000000000000000000E2 /* ObjectiveVideoViewer.swift */; };
+		A700000000000000000000E1 /* VoyageCriteriaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B700000000000000000000E1 /* VoyageCriteriaView.swift */; };
 		A7000000000000000000000F /* ObjectiveMembersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7000000000000000000000F /* ObjectiveMembersView.swift */; };
 		A70000000000000000000010 /* ObjectiveBriefAndRetroViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000010 /* ObjectiveBriefAndRetroViews.swift */; };
-		A70000000000000000000011 /* SwarmGlyph.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000011 /* SwarmGlyph.swift */; };
+		A70000000000000000000011 /* ObjectiveGlyph.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000011 /* ObjectiveGlyph.swift */; };
 		A70000000000000000000012 /* ObjectiveReferenceModesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000012 /* ObjectiveReferenceModesStore.swift */; };
 		A70000000000000000000013 /* SwarmObjectiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000013 /* SwarmObjectiveTests.swift */; };
 		A70000000000000000000009 /* ObjectiveFilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000009 /* ObjectiveFilesTests.swift */; };
@@ -337,9 +339,11 @@
 		B7000000000000000000000C /* ObjectiveTriageViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveTriageViews.swift; sourceTree = "<group>"; };
 		B7000000000000000000000D /* ObjectiveFollowupsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFollowupsView.swift; sourceTree = "<group>"; };
 		B7000000000000000000000E /* ObjectiveMissionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveMissionsView.swift; sourceTree = "<group>"; };
+		B700000000000000000000E2 /* ObjectiveVideoViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveVideoViewer.swift; sourceTree = "<group>"; };
+		B700000000000000000000E1 /* VoyageCriteriaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoyageCriteriaView.swift; sourceTree = "<group>"; };
 		B7000000000000000000000F /* ObjectiveMembersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveMembersView.swift; sourceTree = "<group>"; };
 		B70000000000000000000010 /* ObjectiveBriefAndRetroViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveBriefAndRetroViews.swift; sourceTree = "<group>"; };
-		B70000000000000000000011 /* SwarmGlyph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwarmGlyph.swift; sourceTree = "<group>"; };
+		B70000000000000000000011 /* ObjectiveGlyph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveGlyph.swift; sourceTree = "<group>"; };
 		B70000000000000000000012 /* ObjectiveReferenceModesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveReferenceModesStore.swift; sourceTree = "<group>"; };
 		B70000000000000000000013 /* SwarmObjectiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwarmObjectiveTests.swift; sourceTree = "<group>"; };
 		B70000000000000000000009 /* ObjectiveFilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFilesTests.swift; sourceTree = "<group>"; };
@@ -619,9 +623,11 @@
 				B7000000000000000000000C /* ObjectiveTriageViews.swift */,
 				B7000000000000000000000D /* ObjectiveFollowupsView.swift */,
 				B7000000000000000000000E /* ObjectiveMissionsView.swift */,
+				B700000000000000000000E2 /* ObjectiveVideoViewer.swift */,
+				B700000000000000000000E1 /* VoyageCriteriaView.swift */,
 				B7000000000000000000000F /* ObjectiveMembersView.swift */,
 				B70000000000000000000010 /* ObjectiveBriefAndRetroViews.swift */,
-				B70000000000000000000011 /* SwarmGlyph.swift */,
+				B70000000000000000000011 /* ObjectiveGlyph.swift */,
 				B70000000000000000000012 /* ObjectiveReferenceModesStore.swift */,
 			);
 			path = Objectives;
@@ -1168,9 +1174,11 @@
 				A7000000000000000000000C /* ObjectiveTriageViews.swift in Sources */,
 				A7000000000000000000000D /* ObjectiveFollowupsView.swift in Sources */,
 				A7000000000000000000000E /* ObjectiveMissionsView.swift in Sources */,
+				A700000000000000000000E2 /* ObjectiveVideoViewer.swift in Sources */,
+				A700000000000000000000E1 /* VoyageCriteriaView.swift in Sources */,
 				A7000000000000000000000F /* ObjectiveMembersView.swift in Sources */,
 				A70000000000000000000010 /* ObjectiveBriefAndRetroViews.swift in Sources */,
-				A70000000000000000000011 /* SwarmGlyph.swift in Sources */,
+				A70000000000000000000011 /* ObjectiveGlyph.swift in Sources */,
 				A70000000000000000000012 /* ObjectiveReferenceModesStore.swift in Sources */,
 				AD0000000000000000000001 /* AdmiralModels.swift in Sources */,
 				AD0000000000000000000002 /* AdmiralStrings.swift in Sources */,

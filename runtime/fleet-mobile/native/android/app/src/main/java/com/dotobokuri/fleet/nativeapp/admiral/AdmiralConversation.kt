@@ -425,7 +425,7 @@ internal fun DelegationStrip(
         val goalId = goal.str("objectiveId")
         val owner = goalOwner(goalId, goal.str("commodoreId"))
         val total = goal.optInt("missionsTotal")
-        val goalIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+        val goalGlyph = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
           objectiveId = goalId,
           explicitMode = goal.str("executionMode").ifEmpty { null },
           knownMode = store.state.objective(goalId)?.row?.str("executionMode")?.ifEmpty { null },
@@ -444,9 +444,9 @@ internal fun DelegationStrip(
             if (total > 0) add("${goal.optInt("missionsDone")}/$total")
             if (goalStatus != null) add(goalStatus)
           }
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+          com.dotobokuri.fleet.nativeapp.objectives.ObjectiveTitleText(
             title = parts.joinToString(" · "),
-            isSwarm = goalIsSwarm,
+            glyph = goalGlyph,
             korean = ko,
           )
         }
@@ -454,15 +454,15 @@ internal fun DelegationStrip(
       if (goals.isEmpty() && row.str("objectiveId").isNotEmpty()) {
         val objId = row.str("objectiveId")
         val owner = goalOwner(objId, "")
-        val singleIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+        val singleGlyph = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
           objectiveId = objId,
           explicitMode = row.str("objectiveExecutionMode").ifEmpty { null },
           knownMode = store.state.objective(objId)?.row?.str("executionMode")?.ifEmpty { null },
         )
         TextButton(enabled = owner.isNotBlank(), onClick = { nav.objective(owner, objId) }) {
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+          com.dotobokuri.fleet.nativeapp.objectives.ObjectiveTitleText(
             title = row.str("objectiveTitle").ifEmpty { ko.word("목표 보기", "Open objective") },
-            isSwarm = singleIsSwarm,
+            glyph = singleGlyph,
             korean = ko,
           )
         }

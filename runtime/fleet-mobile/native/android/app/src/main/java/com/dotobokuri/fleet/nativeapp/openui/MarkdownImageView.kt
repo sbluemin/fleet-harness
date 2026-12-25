@@ -454,13 +454,13 @@ internal fun LinkDestinationPreviewStrip(
                 modifier = Modifier.size(16.dp),
               )
               Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                val isSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+                val glyph = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
                   objectiveId = item.objectiveId,
                   explicitMode = item.preview?.executionMode,
                 )
-                com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+                com.dotobokuri.fleet.nativeapp.objectives.ObjectiveTitleText(
                   title = title,
-                  isSwarm = isSwarm,
+                  glyph = glyph,
                   style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                   color = MaterialTheme.colorScheme.onSurface,
                   maxLines = 1,

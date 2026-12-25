@@ -10,7 +10,7 @@ import com.dotobokuri.fleet.nativeapp.ui.FleetPopover
 import com.dotobokuri.fleet.nativeapp.ui.FleetSpace
 import com.dotobokuri.fleet.nativeapp.ui.WorkingLine
 import com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale
-import com.dotobokuri.fleet.nativeapp.objectives.appendSwarmGlyph
+import com.dotobokuri.fleet.nativeapp.objectives.appendObjectiveGlyph
 
 import android.content.Context
 import android.provider.Settings
@@ -1555,11 +1555,11 @@ internal fun MessageBubbleRow(
           ) {
             for (goal in item.reportObjectives) {
               val goalId = if (openable) goal.openableObjectiveId else null
-              val goalIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+              val goalGlyph = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
                 objectiveId = goal.id,
                 explicitMode = goal.executionMode,
               )
-              val line = remember(goal, goalId, goalIsSwarm, strings, isDarkTheme) {
+              val line = remember(goal, goalId, goalGlyph, strings, isDarkTheme) {
                 buildAnnotatedString {
                   val titleStart = length
                   append(goal.title)
@@ -1568,8 +1568,8 @@ internal fun MessageBubbleRow(
                   }
                 }
               }
-              val goalInlineContent = remember(goalIsSwarm, inkColor) {
-                if (goalIsSwarm) com.dotobokuri.fleet.nativeapp.objectives.swarmInlineContent(inkColor) else emptyMap()
+              val goalInlineContent = remember(goalGlyph, inkColor) {
+                if (goalGlyph != null) com.dotobokuri.fleet.nativeapp.objectives.objectiveGlyphInlineContent(inkColor) else emptyMap()
               }
               val goalModifier = if (goalId != null) {
                 Modifier.clickable(role = Role.Button) { onOpenObjective?.invoke(goalId) }
@@ -1589,7 +1589,7 @@ internal fun MessageBubbleRow(
 
         if (item.isHuman && openable && item.leadingObjective != null) {
           val leadingId = item.leadingObjective.openableObjectiveId
-          val leadingIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+          val leadingGlyph = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
             objectiveId = item.leadingObjective.id,
             explicitMode = item.leadingObjective.executionMode,
           )
@@ -1602,10 +1602,10 @@ internal fun MessageBubbleRow(
           } else {
             Modifier
           }
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmInlineSegmentText(
+          com.dotobokuri.fleet.nativeapp.objectives.ObjectiveInlineSegmentText(
             fullText = "[${item.leadingObjective.title}]",
             needle = item.leadingObjective.title,
-            isSwarm = leadingIsSwarm,
+            glyph = leadingGlyph,
             style = leadingStyle,
             color = inkColor,
             korean = strings.isKo,
@@ -1632,7 +1632,7 @@ internal fun MessageBubbleRow(
             }
           }
           val refModes = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveModesSnapshot(objectiveRefIds)
-          var hasSwarmRef = false
+          var hasGlyphRef = false
           val annotated = remember(item.segments, refModes, onOpenObjective, onOpenCommodore, onOpenPeerObjective, openable, linkStyles, chipStyle, strings.isKo) {
             buildAnnotatedString {
               for (seg in item.segments) {
@@ -1644,15 +1644,15 @@ internal fun MessageBubbleRow(
                     val refCommodoreId = seg.id
                     val isObjectiveRef = seg.kind == ConversationReferenceKind.OBJECTIVE ||
                       seg.kind == ConversationReferenceKind.PEER_OBJECTIVE
-                    val segIsSwarm = isObjectiveRef && com.dotobokuri.fleet.nativeapp.objectives.isSwarmExecutionMode(
+                    val segGlyph = com.dotobokuri.fleet.nativeapp.objectives.objectiveGlyph(
                       seg.executionMode ?: seg.id?.let { refModes[it] },
-                    )
-                    if (segIsSwarm) hasSwarmRef = true
+                    ).takeIf { isObjectiveRef }
+                    if (segGlyph != null) hasGlyphRef = true
                     fun androidx.compose.ui.text.AnnotatedString.Builder.appendRefChip() {
                       pushStyle(chipStyle)
                       append(" @")
-                      if (segIsSwarm) {
-                        appendSwarmGlyph(strings.isKo)
+                      if (segGlyph != null) {
+                        appendObjectiveGlyph(segGlyph, strings.isKo)
                       }
                       append("${seg.title} ")
                       pop()
@@ -1680,8 +1680,8 @@ internal fun MessageBubbleRow(
               }
             }
           }
-          val refInlineContent = remember(hasSwarmRef, inkColor) {
-            if (hasSwarmRef) com.dotobokuri.fleet.nativeapp.objectives.swarmInlineContent(inkColor) else emptyMap()
+          val refInlineContent = remember(hasGlyphRef, inkColor) {
+            if (hasGlyphRef) com.dotobokuri.fleet.nativeapp.objectives.objectiveGlyphInlineContent(inkColor) else emptyMap()
           }
           Text(
             text = annotated,
@@ -1865,13 +1865,13 @@ private fun AskRecordRow(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         item.objective?.let { goal ->
-          val askGoalIsSwarm = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveIsSwarm(
+          val askGoalGlyph = com.dotobokuri.fleet.nativeapp.objectives.rememberObjectiveGlyph(
             objectiveId = goal.id,
             explicitMode = goal.executionMode,
           )
-          com.dotobokuri.fleet.nativeapp.objectives.SwarmTitleText(
+          com.dotobokuri.fleet.nativeapp.objectives.ObjectiveTitleText(
             title = goal.title,
-            isSwarm = askGoalIsSwarm,
+            glyph = askGoalGlyph,
             style = MaterialTheme.typography.labelMedium.copy(
               textDecoration = if (onOpenObjective != null) TextDecoration.Underline else TextDecoration.None,
             ),

@@ -188,8 +188,8 @@ struct CommodoreSessionsSnapshot {
 
   private func precedes(_ a: ObjectiveItem, _ b: ObjectiveItem) -> Bool {
     if waiting.contains(a.id) != waiting.contains(b.id) { return waiting.contains(a.id) }
-    let left = a.missions.isEmpty ? -1 : a.missionProgressFraction
-    let right = b.missions.isEmpty ? -1 : b.missionProgressFraction
+    let left = a.progressFraction ?? -1
+    let right = b.progressFraction ?? -1
     if left != right { return left > right }
     let aTime = max(a.effectiveUpdatedAt, a.latestActivityAt)
     let bTime = max(b.effectiveUpdatedAt, b.latestActivityAt)

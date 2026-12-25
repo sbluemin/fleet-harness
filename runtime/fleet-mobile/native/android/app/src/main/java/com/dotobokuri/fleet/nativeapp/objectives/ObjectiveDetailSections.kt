@@ -31,7 +31,7 @@ internal enum class DetailSection {
   fun defaultOpen(objective: ObjectiveItem): Boolean = when (this) {
     BRIEF -> objective.boardColumn == ObjectiveBoardColumn.FRESH
     MEMBERS, FOLLOWUP -> true
-    CRITERIA -> objective.boardColumn != ObjectiveBoardColumn.ACTIVE ||
+    CRITERIA -> objective.isVoyage || objective.boardColumn != ObjectiveBoardColumn.ACTIVE ||
       objective.criteriaProposals.isNotEmpty() || "criteria" in objective.livePersonHoldTargets
     MISSIONS -> objective.boardColumn == ObjectiveBoardColumn.ACTIVE || objective.boardColumn == ObjectiveBoardColumn.FRESH
     EVIDENCE -> objective.boardColumn == ObjectiveBoardColumn.REVIEW || objective.boardColumn == ObjectiveBoardColumn.DONE

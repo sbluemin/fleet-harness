@@ -325,21 +325,110 @@ enum ObjectiveActor: Decodable, Equatable, Sendable {
   }
 }
 
+/// The proof a Voyage criterion asks for. `type` stays a string: later consoles may ask for kinds this app has no name for.
+struct ObjectiveEvidenceNeed: Decodable, Equatable, Sendable {
+  let type: String
+  let what: String
+}
+
+/// A sealed video. It lives in the seal, not in `results`, so older apps never meet an unknown result.
+struct ObjectiveSealVideo: Decodable, Equatable, Sendable, Identifiable {
+  let id: String
+  let name: String
+  let label: String?
+  let mediaType: String
+  let bytes: Int
+  let capturedAt: Double?
+}
+
+struct ObjectiveCriterionSeal: Decodable, Equatable, Sendable {
+  let at: Double?
+  let summary: String
+  let resultIds: [String]
+  let videos: [ObjectiveSealVideo]
+
+  private enum CodingKeys: String, CodingKey { case at, summary, resultIds, videos }
+
+  init(at: Double? = nil, summary: String, resultIds: [String] = [], videos: [ObjectiveSealVideo] = []) {
+    self.at = at
+    self.summary = summary
+    self.resultIds = resultIds
+    self.videos = videos
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    at = try? container.decodeIfPresent(Double.self, forKey: .at)
+    summary = (try? container.decodeIfPresent(String.self, forKey: .summary)) ?? ""
+    resultIds = (try? container.decodeIfPresent([Lossy<String>].self, forKey: .resultIds))?.compactMap(\.value) ?? []
+    videos = (try? container.decodeIfPresent([Lossy<ObjectiveSealVideo>].self, forKey: .videos))?.compactMap(\.value) ?? []
+  }
+
+  /// One unreadable entry must not hide the rest.
+  private struct Lossy<Value: Decodable>: Decodable {
+    let value: Value?
+    init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
+  }
+}
+
+struct ObjectiveCriterionReturn: Decodable, Equatable, Sendable {
+  let reason: String
+
+  private enum CodingKeys: String, CodingKey { case reason }
+  init(reason: String) { self.reason = reason }
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    reason = (try? container.decodeIfPresent(String.self, forKey: .reason)) ?? ""
+  }
+}
+
+/// The wording a criterion had before the Commodore last changed it, and why it changed.
+struct ObjectiveCriterionRevision: Decodable, Equatable, Sendable {
+  let text: String
+  let evidence: ObjectiveEvidenceNeed?
+  let reason: String
+
+  private enum CodingKeys: String, CodingKey { case text, evidence, reason }
+  init(text: String, evidence: ObjectiveEvidenceNeed? = nil, reason: String) {
+    self.text = text
+    self.evidence = evidence
+    self.reason = reason
+  }
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    text = (try? container.decodeIfPresent(String.self, forKey: .text)) ?? ""
+    evidence = try? container.decodeIfPresent(ObjectiveEvidenceNeed.self, forKey: .evidence)
+    reason = (try? container.decodeIfPresent(String.self, forKey: .reason)) ?? ""
+  }
+}
+
+enum ObjectiveCriterionState: Equatable, Sendable { case waiting, sealed, returned }
+
 struct ObjectiveCriterion: Decodable, Equatable, Sendable, Identifiable {
   let id: String
   let text: String
   let by: ObjectiveActor?
   let met: String?
+  let evidence: ObjectiveEvidenceNeed?
+  let seal: ObjectiveCriterionSeal?
+  let returned: ObjectiveCriterionReturn?
+  let revised: ObjectiveCriterionRevision?
 
   private enum CodingKeys: String, CodingKey {
-    case id, text, by, met
+    case id, text, by, met, evidence, seal, returned, revised
   }
 
-  init(id: String, text: String, by: ObjectiveActor? = nil, met: String? = nil) {
+  init(id: String, text: String, by: ObjectiveActor? = nil, met: String? = nil,
+       evidence: ObjectiveEvidenceNeed? = nil, seal: ObjectiveCriterionSeal? = nil,
+       returned: ObjectiveCriterionReturn? = nil, revised: ObjectiveCriterionRevision? = nil) {
     self.id = id
     self.text = text
     self.by = by
     self.met = met
+    self.evidence = evidence
+    self.seal = seal
+    self.returned = returned
+    self.revised = revised
   }
 
   init(from decoder: Decoder) throws {
@@ -348,6 +437,17 @@ struct ObjectiveCriterion: Decodable, Equatable, Sendable, Identifiable {
     text = try container.decode(String.self, forKey: .text)
     by = try container.decodeIfPresent(ObjectiveActor.self, forKey: .by)
     met = try container.decodeIfPresent(String.self, forKey: .met)
+    // Voyage fields are optional extras: an unreadable one must not take the whole board down.
+    evidence = try? container.decodeIfPresent(ObjectiveEvidenceNeed.self, forKey: .evidence)
+    seal = try? container.decodeIfPresent(ObjectiveCriterionSeal.self, forKey: .seal)
+    returned = try? container.decodeIfPresent(ObjectiveCriterionReturn.self, forKey: .returned)
+    revised = try? container.decodeIfPresent(ObjectiveCriterionRevision.self, forKey: .revised)
+  }
+
+  /// A returned seal is open again, though its evidence stays until the next seal.
+  var voyageState: ObjectiveCriterionState {
+    if returned != nil { return .returned }
+    return seal != nil ? .sealed : .waiting
   }
 
   var isMet: Bool { met != nil }
@@ -1167,16 +1267,18 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
   let removed: ObjectiveRemoved?
   let edited: ObjectiveEditedInfo?
   let planRequest: String?
-  /// `solo` objectives have no members; `swarm` objectives run natively in Swarm mode.
+  /// `solo` objectives have no members, `swarm` explores without criteria, `voyage` seals evidence to criteria.
   let executionMode: String?
 
   var isSolo: Bool { executionMode == "solo" }
   var isSwarm: Bool { ObjectiveExecutionMode.isSwarm(executionMode) }
+  var isVoyage: Bool { ObjectiveExecutionMode.isVoyage(executionMode) }
+  var runsWithoutMissions: Bool { ObjectiveExecutionMode.runsWithoutMissions(executionMode) }
   var isStopped: Bool { !isDone && !awaitingReview && stoppedAt != nil }
 
-  var allowsPlanAction: Bool { !isDone && !isSwarm }
-  var allowsHandOffAction: Bool { !isDone && !isSwarm && awaitingHandoff }
-  var allowsExtendAction: Bool { !isSwarm && (awaitingReview || isDone) }
+  var allowsPlanAction: Bool { !isDone && !runsWithoutMissions }
+  var allowsHandOffAction: Bool { !isDone && !runsWithoutMissions && awaitingHandoff }
+  var allowsExtendAction: Bool { !runsWithoutMissions && (awaitingReview || isDone) }
 
   private enum CodingKeys: String, CodingKey {
     case id, commodoreId, theaterId, title, createdAt, archived, hasSession, recorded
@@ -1472,16 +1574,20 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
 
   var completedMissionCount: Int { missions.filter(\.done).count }
   var totalMissionCount: Int { missions.count }
-  var missionProgressText: String? {
-    guard !missions.isEmpty else { return nil }
-    return "\(completedMissionCount)/\(totalMissionCount)"
+  /// Mirrors `objectiveProgress` in `types.ts`: a Voyage counts sealed criteria, everything else finished missions.
+  var progress: (done: Int, total: Int) {
+    isVoyage ? (metCriteriaCount, criteria.count) : (completedMissionCount, missions.count)
   }
-  var missionProgressFraction: Double {
-    guard !missions.isEmpty else { return 0.0 }
-    return Double(completedMissionCount) / Double(missions.count)
+  var progressText: String? {
+    let (done, total) = progress
+    return total > 0 ? "\(done)/\(total)" : nil
+  }
+  var progressFraction: Double? {
+    let (done, total) = progress
+    return total > 0 ? Double(done) / Double(total) : nil
   }
 
-  var metCriteriaCount: Int { criteria.filter(\.isMet).count }
+  var metCriteriaCount: Int { criteria.filter { isVoyage ? $0.voyageState == .sealed : $0.isMet }.count }
   var totalCriteriaCount: Int { criteria.count }
   var criteriaProgressFraction: Double {
     guard !criteria.isEmpty else { return 0.0 }
@@ -1681,7 +1787,6 @@ struct ObjectiveRecordCreateResponse: Decodable, Sendable {
 
 enum ObjectiveCreateLaunchMode: String, CaseIterable, Identifiable, Sendable {
   case registerOnly
-  case plan
   case commence
 
   var id: String { rawValue }
@@ -2298,7 +2403,7 @@ struct ObjectiveDetailFoldState: Equatable, Sendable {
       }
       return true
     case .criteria:
-      if !objective.criteriaProposals.isEmpty || objective.livePersonHoldTargets.contains("criteria") {
+      if objective.isVoyage || !objective.criteriaProposals.isEmpty || objective.livePersonHoldTargets.contains("criteria") {
         return true
       }
       return column != .active

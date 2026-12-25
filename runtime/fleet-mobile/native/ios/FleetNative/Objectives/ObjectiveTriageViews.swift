@@ -335,7 +335,7 @@ struct ObjectiveDecisionPacketView: View {
           HStack(spacing: 6) {
             Image(systemName: "target")
               .font(.system(size: 12, weight: .medium))
-            SwarmTitleView(linkedObjective.title, mode: linkedObjective.executionMode, textStyle: .subheadline)
+            ObjectiveTitleView(linkedObjective.title, mode: linkedObjective.executionMode, textStyle: .subheadline)
               .lineLimit(1)
             Image(systemName: "chevron.right")
               .font(.system(size: 11, weight: .semibold))
@@ -405,7 +405,7 @@ struct ObjectiveDecisionPacketView: View {
           }
         }
 
-        SwarmTitleView(objective.title, mode: objective.executionMode, textStyle: .title3)
+        ObjectiveTitleView(objective.title, mode: objective.executionMode, textStyle: .title3)
           .fleetText(.title, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .fixedSize(horizontal: false, vertical: true)
@@ -477,8 +477,10 @@ struct ObjectiveDecisionPacketView: View {
       // 2. Context section (missions, criteria, sealed results)
       packetSection(title: strings.triageContextSection) {
         VStack(alignment: .leading, spacing: 12) {
-          missionsSummaryBlock(objective)
-          Divider()
+          if !objective.isVoyage {
+            missionsSummaryBlock(objective)
+            Divider()
+          }
           criteriaSummaryBlock(objective)
           Divider()
           resultsSummaryBlock(objective)
@@ -579,7 +581,9 @@ struct ObjectiveDecisionPacketView: View {
           .foregroundStyle(FleetPalette.text)
         Spacer()
         if !objective.criteria.isEmpty {
-          Text(strings.criteriaMetSummary(met: objective.metCriteriaCount, total: objective.totalCriteriaCount))
+          Text(objective.isVoyage
+            ? strings.voyageSealedSummary(sealed: objective.metCriteriaCount, total: objective.totalCriteriaCount)
+            : strings.criteriaMetSummary(met: objective.metCriteriaCount, total: objective.totalCriteriaCount))
             .fleetText(.aux)
             .monospacedDigit()
             .foregroundStyle(FleetPalette.secondary)
@@ -601,7 +605,13 @@ struct ObjectiveDecisionPacketView: View {
               Text(criterion.text)
                 .fleetText(.aux)
                 .foregroundStyle(FleetPalette.text)
-              if let evidence = criterion.trimmedEvidence {
+              if objective.isVoyage {
+                Text([strings.voyageCriterionState(criterion.voyageState), criterion.returned?.reason ?? criterion.seal?.summary]
+                  .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                  .fleetText(.aux)
+                  .foregroundStyle(criterion.voyageState == .returned ? FleetPalette.warn : FleetPalette.secondary)
+                  .lineLimit(2)
+              } else if let evidence = criterion.trimmedEvidence {
                 Text(strings.criterionEvidence(evidence))
                   .fleetText(.aux)
                   .foregroundStyle(FleetPalette.secondary)

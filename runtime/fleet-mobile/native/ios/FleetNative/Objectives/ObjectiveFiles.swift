@@ -14,6 +14,8 @@ protocol ObjectiveFileTransport: AnyObject, Sendable {
 /// All IDs and relative paths are validated before building a URL path.
 enum ObjectiveFileRoute: Equatable, Hashable, Sendable {
   case resultFile(objectiveId: String, resultId: String, evidenceId: String?)
+  /// A piece of a sealed video. Its id shares the result route but never appears in `results`.
+  case videoRange(objectiveId: String, videoId: String, offset: Int, length: Int)
   case attachmentFile(objectiveId: String, attachmentId: String)
   case sharedList(objectiveId: String)
   case sharedFile(objectiveId: String, relativePath: String, download: Bool)
@@ -43,6 +45,10 @@ enum ObjectiveFileRoute: Equatable, Hashable, Sendable {
         query += "&v=\(ObjectiveFilesContract.encodeQueryValue(evidenceId))"
       }
       return "/api/v1/objectives/result/file?\(query)"
+
+    case .videoRange(let objectiveId, let videoId, let offset, let length):
+      guard offset >= 0, length > 0 else { return nil }
+      return Self.resultFile(objectiveId: objectiveId, resultId: videoId, evidenceId: nil).validatedPathAndQuery
 
     case .attachmentFile(let objectiveId, let attachmentId):
       guard ObjectiveFilesContract.isValidIdentifier(objectiveId),
@@ -78,8 +84,15 @@ enum ObjectiveFileRoute: Equatable, Hashable, Sendable {
     }
   }
 
+  var rangeHeader: String? {
+    guard case .videoRange(_, _, let offset, let length) = self else { return nil }
+    return "bytes=\(offset)-\(offset + length - 1)"
+  }
+
   var acceptHeader: String {
     switch self {
+    case .videoRange:
+      return "video/mp4, video/webm, video/quicktime, application/json"
     case .resultFile:
       return "image/png, image/jpeg, image/webp, image/gif, text/plain, application/json"
     case .attachmentFile:
@@ -95,6 +108,8 @@ enum ObjectiveFileRoute: Equatable, Hashable, Sendable {
 
   var maxBodyBytes: Int {
     switch self {
+    case .videoRange:
+      return ObjectiveFilesContract.maxVideoBytes
     case .resultFile, .attachmentFile, .sharedFile:
       return ObjectiveFilesContract.maxFileBytes
     case .sharedList, .sharedChunk:
@@ -179,6 +194,7 @@ struct SharedFileChunk: Equatable, Sendable {
 enum ObjectiveFilesContract {
   static let sharedChunkThresholdBytes = 768 * 1024
   static let maxFileBytes = 10 * 1024 * 1024
+  static let maxVideoBytes = 50 * 1024 * 1024
   static let maxJSONBytes = 2 * 1024 * 1024
   static let maxSharedEntries = 500
   private static let maxSharedPathLength = 1024

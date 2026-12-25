@@ -27,8 +27,8 @@ struct CommodoreMapView: View {
   @State private var selectedId: String?
   @State private var command = CommodoreMapStageCommand()
   @State private var legendOpen = false
-  @State private var swarmObjectiveIds: Set<String> = []
-  @State private var modeSubscriptions: [String: SwarmSubscriptionHolder] = [:]
+  @State private var objectiveGlyphs: [String: ObjectiveGlyph] = [:]
+  @State private var modeSubscriptions: [String: ObjectiveModeSubscriptionHolder] = [:]
   @FocusState private var searchFocused: Bool
 
   init(
@@ -150,21 +150,15 @@ struct CommodoreMapView: View {
     for (id, holder) in modeSubscriptions where !ids.contains(id) {
       holder.cancel()
       modeSubscriptions.removeValue(forKey: id)
-      swarmObjectiveIds.remove(id)
+      objectiveGlyphs.removeValue(forKey: id)
     }
     guard let store = referenceModes else { return }
     for id in ids where modeSubscriptions[id] == nil {
-      if ObjectiveExecutionMode.isSwarm(store.knownMode(for: id)) {
-        swarmObjectiveIds.insert(id)
-      }
-      let holder = SwarmSubscriptionHolder()
+      objectiveGlyphs[id] = ObjectiveGlyph(mode: store.knownMode(for: id))
+      let holder = ObjectiveModeSubscriptionHolder()
       holder.replace(
         store.subscribe(id) { nextMode in
-          if ObjectiveExecutionMode.isSwarm(nextMode) {
-            swarmObjectiveIds.insert(id)
-          } else {
-            swarmObjectiveIds.remove(id)
-          }
+          objectiveGlyphs[id] = ObjectiveGlyph(mode: nextMode)
         }
       )
       modeSubscriptions[id] = holder
@@ -194,7 +188,7 @@ struct CommodoreMapView: View {
           layout: derived.layout,
           visible: derived.visible,
           selection: canvasSelection(derived),
-          swarmObjectiveIds: swarmObjectiveIds,
+          objectiveGlyphs: objectiveGlyphs,
           command: command,
           topInset: 58,
           strings: strings,

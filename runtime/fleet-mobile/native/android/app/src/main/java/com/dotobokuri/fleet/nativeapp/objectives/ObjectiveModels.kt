@@ -27,7 +27,7 @@ data class ObjectiveSelectionKey(
 
 internal const val MAX_BRIEF_IMAGES = 20
 
-enum class ObjectiveStartMode { REGISTER, PLAN, START }
+enum class ObjectiveStartMode { REGISTER, START }
 
 data class ObjectiveCreation(
   val commodoreId: String,
@@ -82,14 +82,52 @@ data class ObjectiveMissionItem(
     get() = records.lastOrNull()?.lines?.firstOrNull()?.trim()?.takeIf(String::isNotEmpty)
 }
 
+/** The proof a Voyage criterion asks for. [type] stays a string: later consoles may ask for kinds this app has no name for. */
+data class ObjectiveEvidenceNeed(val type: String, val what: String)
+
+/** A sealed video. It lives in the seal, not in `results`, so older apps never meet an unknown result. */
+data class ObjectiveSealVideo(
+  val id: String,
+  val name: String,
+  val label: String?,
+  val mediaType: String,
+  val bytes: Long,
+) {
+  val displayTitle: String get() = label ?: name
+}
+
+data class ObjectiveCriterionSeal(
+  val summary: String,
+  val resultIds: List<String>,
+  val videos: List<ObjectiveSealVideo>,
+)
+
+/** The wording a criterion had before the Commodore last changed it, and why it changed. */
+data class ObjectiveCriterionRevision(val text: String, val evidence: ObjectiveEvidenceNeed?, val reason: String)
+
+enum class VoyageCriterionState { WAITING, SEALED, RETURNED }
+
 data class ObjectiveCriterionItem(
   val id: String,
   val text: String,
   val metEvidence: String?,
   val by: ObjectiveActor = ObjectiveActor("human"),
   val approvedBy: ObjectiveActor? = null,
+  val evidence: ObjectiveEvidenceNeed? = null,
+  val seal: ObjectiveCriterionSeal? = null,
+  /** Null unless the Commodore returned the seal; blank when it did so without a readable reason. */
+  val returnedReason: String? = null,
+  val revised: ObjectiveCriterionRevision? = null,
 ) {
   val isMet: Boolean get() = metEvidence != null
+
+  /** A returned seal is open again, though its evidence stays until the next seal. */
+  val voyageState: VoyageCriterionState
+    get() = when {
+      returnedReason != null -> VoyageCriterionState.RETURNED
+      seal != null -> VoyageCriterionState.SEALED
+      else -> VoyageCriterionState.WAITING
+    }
 }
 
 data class ObjectiveProposalItem(
@@ -303,22 +341,23 @@ data class ObjectiveItem(
   val followupBatchItems: List<ObjectiveFollowupBatchItem> = emptyList(),
   val followupOrigin: ObjectiveFollowupOrigin? = null,
   val attachments: List<ObjectiveAttachment> = emptyList(),
-  /** `solo` objectives have no members. Null on objectives created before the mode was stored. */
+  /** `solo` objectives have no members, `voyage` seals evidence to criteria. Null on objectives created before the mode was stored. */
   val executionMode: String? = null,
 ) {
   val isSolo: Boolean get() = executionMode == "solo"
-  val isSwarm: Boolean get() = isSwarmExecutionMode(executionMode)
+  val isVoyage: Boolean get() = executionMode == VOYAGE_EXECUTION_MODE
+  val runsWithoutMissions: Boolean get() = runsWithoutMissions(executionMode)
   val isDone: Boolean get() = doneAt != null
   val isStopped: Boolean get() = !isDone && !awaitingReview && stoppedAt != null
 
   /**
    * Board action visibility matching web `board-actions.tsx`:
-   * Swarm objectives omit Plan/Replan, Hand Off, and Extend while preserving all other actions.
+   * Swarm and Voyage objectives omit Plan/Replan, Hand Off, and Extend while preserving all other actions.
    */
   fun allowedDetailActions(): ObjectiveDetailActions = ObjectiveDetailActions(
-    showPlan = !isDone && !isSwarm,
-    showHandOff = !isDone && awaitingHandoff && !isSwarm,
-    showExtend = (awaitingReview || isDone) && !isSwarm,
+    showPlan = !isDone && !runsWithoutMissions,
+    showHandOff = !isDone && awaitingHandoff && !runsWithoutMissions,
+    showExtend = (awaitingReview || isDone) && !runsWithoutMissions,
     showCommenceOrResume = !isDone && !awaitingReview,
     showSteer = !isDone && commanderStarted,
     showComplete = !isDone && awaitingReview,
@@ -372,18 +411,19 @@ data class ObjectiveItem(
   val missionsDoneCount: Int get() = missions.count { it.done }
   val missionsTotalCount: Int get() = missions.size
 
-  val criteriaMetCount: Int get() = criteria.count { it.isMet }
+  val criteriaMetCount: Int
+    get() = criteria.count { if (isVoyage) it.voyageState == VoyageCriterionState.SEALED else it.isMet }
   val criteriaTotalCount: Int get() = criteria.size
 
+  /** Mirrors `objectiveProgress` in `types.ts`: a Voyage counts sealed criteria, everything else finished missions. */
+  private val progress: Pair<Int, Int>
+    get() = if (isVoyage) criteriaMetCount to criteriaTotalCount else missionsDoneCount to missionsTotalCount
+
   val progressFraction: Float?
-    get() = if (missionsTotalCount > 0) {
-      missionsDoneCount.toFloat() / missionsTotalCount.toFloat()
-    } else {
-      null
-    }
+    get() = progress.let { (done, total) -> if (total > 0) done.toFloat() / total else null }
 
   val progressLabel: String?
-    get() = if (missionsTotalCount > 0) "$missionsDoneCount/$missionsTotalCount" else null
+    get() = progress.let { (done, total) -> if (total > 0) "$done/$total" else null }
 
   val lastActivityAt: Long
     get() = maxOf(boardUpdatedAt ?: 0L, doneAt ?: 0L, createdAt)
@@ -774,10 +814,41 @@ object ObjectivesResponseParser {
           else -> action.proposalTarget == id
         }
       }
-      result.add(ObjectiveCriterionItem(id, text, metEvidence, c.actor("by"), approval?.actor))
+      result.add(
+        ObjectiveCriterionItem(
+          id, text, metEvidence, c.actor("by"), approval?.actor,
+          evidence = parseEvidenceNeed(c.optJSONObject("evidence")),
+          seal = c.optJSONObject("seal")?.let(::parseSeal),
+          returnedReason = c.optJSONObject("returned")?.let { it.optStringNonBlank("reason").orEmpty() },
+          revised = c.optJSONObject("revised")?.let {
+            ObjectiveCriterionRevision(
+              it.optStringNonBlank("text").orEmpty(), parseEvidenceNeed(it.optJSONObject("evidence")), it.optStringNonBlank("reason").orEmpty(),
+            )
+          },
+        ),
+      )
     }
     return result
   }
+
+  private fun parseEvidenceNeed(need: JSONObject?): ObjectiveEvidenceNeed? =
+    need?.let { ObjectiveEvidenceNeed(it.optStringNonBlank("type").orEmpty(), it.optStringNonBlank("what").orEmpty()) }
+      ?.takeIf { it.what.isNotEmpty() }
+
+  private fun parseSeal(seal: JSONObject) = ObjectiveCriterionSeal(
+    summary = seal.optStringNonBlank("summary").orEmpty(),
+    resultIds = parseStringList(seal.optJSONArray("resultIds")),
+    videos = seal.optJSONArray("videos")?.let { rows ->
+      (0 until rows.length()).mapNotNull { index ->
+        val row = rows.optJSONObject(index) ?: return@mapNotNull null
+        val id = row.optStringNonBlank("id")?.takeIf(ObjectiveFilesContract::isValidIdentifier) ?: return@mapNotNull null
+        ObjectiveSealVideo(
+          id, row.optStringNonBlank("name") ?: id, row.optStringNonBlank("label"),
+          row.optStringNonBlank("mediaType") ?: "video/*", row.optLong("bytes", 0L),
+        )
+      }
+    }.orEmpty(),
+  )
 
   private fun parseProposals(array: JSONArray?): List<ObjectiveProposalItem> {
     if (array == null) return emptyList()
