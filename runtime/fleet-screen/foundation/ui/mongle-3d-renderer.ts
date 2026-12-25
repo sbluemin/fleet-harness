@@ -28,6 +28,24 @@ import {
   VERT_SRC,
 } from "./mongle-3d-glsl.js";
 import { buildHatFragSrc, resolveMongleHatCode } from "./mongle-3d-hat-glsl.js";
+import {
+  buildSheet,
+  canPlaySheet,
+  changesOnlyPacing,
+  clearIdleSheets,
+  keepsOwnMotion,
+  playSheet,
+  prefersLightMotion,
+  releaseSheet,
+  removePlacement,
+  takeIdleSheet,
+  type DrawnFrames,
+  type FrameSheet,
+  type SheetBuilder,
+  type SheetCrop,
+  type SheetPlacement,
+} from "./frame-sheet.js";
+import { mongleLoopSec, withLoopedRhythm } from "./mongle-loop-glsl.js";
 
 /**
  * 3D 플러시 아바타 공용 WebGL2 렌더러.
@@ -39,6 +57,9 @@ import { buildHatFragSrc, resolveMongleHatCode } from "./mongle-3d-hat-glsl.js";
  * 뷰포트 밖(IntersectionObserver)·숨은 탭·OS 감속 모션을 존중하고, 가벼운 모션(`data-state-motion="stepped"`, 비포커스
  * 감속 포함)에서는 그리기 예산을 나눈다 — 작업 중·사람 호출 아바타는 활동별 모션을 초당 30번, 살아 있는 자리의 나머지는
  * 숨쉬기를 초당 10번 안팎으로 그리고, 대화 기록 표식은 세운다. 목록에 아바타가 수십 개 서 있어도 GPU 비용을 낮게 유지한다.
+ *
+ * 같은 모습이 잠시 이어지면 한 바퀴를 프레임 시트(`frame-sheet.ts`)로 만들어 캔버스 위에 올리고 그리기를 멈춘다. 상태가 바뀌면
+ * 바뀌는 동안만 다시 직접 그린다. 직접 그릴 때도 시트와 같은 바퀴로 움직여 바꿔 끼우는 순간이 이어진다.
  */
 
 /**
@@ -57,12 +78,18 @@ interface FramePacing {
 const EVERY_FRAME: FramePacing = { gate: 0, period: 0, anchored: false };
 const STEPPED_ACTIVE_PACING: FramePacing = { gate: 1000 / 30 - 4, period: 1000 / 30, anchored: true };
 const STEPPED_IDLE_PACING: FramePacing = { gate: 100 - 4, period: 100, anchored: true };
-const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 34, anchored: false };
+const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 1000 / 30, anchored: false };
 
 const CALLING_STATES: ReadonlySet<MongleState> = new Set(["awaiting", "decision", "review", "error"]);
 
-const FRAG_SRC_MONGLE = buildHatFragSrc(false);
-const FRAG_SRC_QUAKER = buildHatFragSrc(true);
+const VERT_SRC_LOOPED = withLoopedRhythm(VERT_SRC);
+const FRAG_SRC_MONGLE = withLoopedRhythm(buildHatFragSrc(false));
+const FRAG_SRC_QUAKER = withLoopedRhythm(buildHatFragSrc(true));
+
+/** 이만큼 같은 모습이면 시트를 만든다. 도구가 잇따라 바뀌는 동안 시트를 헛되이 만들지 않게 한다. */
+const SHEET_SETTLE_MS = 1500;
+/** 매 프레임 그리는 모습의 시트가 초당 넘기는 장수. */
+const SHEET_FULL_FPS = 60;
 
 export interface Mongle3DSpec {
   readonly baseId: number;
@@ -113,6 +140,9 @@ interface Uniforms {
   readonly uBaseCol: WebGLUniformLocation | null;
   readonly uFragOffset: WebGLUniformLocation | null;
   readonly uLoopZero: WebGLUniformLocation | null;
+  readonly uLoop: WebGLUniformLocation | null;
+  readonly uPrevLoop: WebGLUniformLocation | null;
+  readonly uLoopMix: WebGLUniformLocation | null;
 }
 
 interface ParallelShaderCompileExt {
@@ -138,6 +168,16 @@ interface MountedAvatar {
   prevActivity: MongleActivity | null;
   transProgress: number;
   transStartedAt: number;
+  /** 바퀴에 맞추지 않고 원래 박자로 그리는 자리. */
+  readonly ownMotion: boolean;
+  /** 지금 모습이 이어지기 시작한 때. 여기서 `SHEET_SETTLE_MS`가 지나면 시트를 만든다. */
+  settledSince: number;
+  placement: SheetPlacement | null;
+  /** 지금 모습에 맞는 시트의 열쇠. 모습이 바뀌면 만들던 시트를 버린다. */
+  wantedSheet: string | null;
+  sheetRetired: boolean;
+  /** 이 모습의 시트는 상한을 넘어 만들지 않기로 했다. */
+  rejectedSheet: string | null;
 }
 
 type GlSurface = HTMLCanvasElement | OffscreenCanvas;
@@ -181,6 +221,8 @@ interface DrawParams {
   readonly frozen: number;
   readonly lightBg: number;
   readonly color: Rgb;
+  readonly loop: number;
+  readonly prevLoop: number;
 }
 
 export interface AtlasSlot {
@@ -217,6 +259,9 @@ export interface MongleRenderStats {
   copiesIdle: number;
   /** copies 중 정지 자세를 (상태·테마가 바뀌어) 다시 그린 몫. */
   copiesFrozen: number;
+  /** 다 만든 시트 수와 시트에 그린 프레임 수. */
+  sheets: number;
+  sheetFrames: number;
 }
 
 const ATLAS_MAX_SIZE = 1024;
@@ -362,7 +407,7 @@ function putFrozenSprite(key: string, source: CanvasImageSource, x: number, y: n
 function getScrollerEntries(scroller: Element): readonly MountedAvatar[] {
   const cached = scrollerEntriesCache.get(scroller);
   if (cached && cached.version === mountedVersion) return cached.entries;
-  if (typeof scroller.querySelector === "function" && !scroller.querySelector("canvas.mongle-avatar")) {
+  if (typeof scroller.querySelector === "function" && !scroller.querySelector(".mongle-avatar > canvas")) {
     scrollerEntriesCache.set(scroller, { version: mountedVersion, entries: EMPTY_MOUNTED_ENTRIES });
     return EMPTY_MOUNTED_ENTRIES;
   }
@@ -393,6 +438,8 @@ const renderStats: MongleRenderStats = {
   copiesActive: 0,
   copiesIdle: 0,
   copiesFrozen: 0,
+  sheets: 0,
+  sheetFrames: 0,
 };
 if (typeof globalThis !== "undefined") {
   (globalThis as { __fleetMongleRenderStats?: MongleRenderStats }).__fleetMongleRenderStats = renderStats;
@@ -427,9 +474,18 @@ export function setAvatarFuzzPreview(value: number | null): void {
   invalidateAllStatic();
 }
 
-function invalidateAllStatic(): void {
+function invalidateAllStatic(keepSheets = false): void {
   clearFrozenSprites();
-  for (const entry of mounted.values()) entry.frozenSpec = null;
+  if (!keepSheets) {
+    clearIdleSheets();
+    dropSheetWork();
+  }
+  for (const entry of mounted.values()) {
+    entry.frozenSpec = null;
+    if (keepSheets) continue;
+    entry.rejectedSheet = null;
+    retireSheet(entry);
+  }
   scheduleLoop();
 }
 
@@ -479,12 +535,12 @@ function ensureDocumentObservers(): void {
   });
 
   if (typeof MutationObserver !== "undefined") {
-    const observer = new MutationObserver(() => {
-      invalidateAllStatic();
+    const observer = new MutationObserver((records) => {
+      invalidateAllStatic(changesOnlyPacing(records));
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-state-motion", "data-avatar-pacing"],
+      attributeFilter: ["data-theme", "data-state-motion", "data-avatar-pacing", "data-light-motion"],
     });
 
     // 교차 영역이 그대로인 채 앞 패널이 열리고 닫힐 때도 복귀 첫 화면에 최신 사양을 반영한다.
@@ -601,6 +657,9 @@ function readUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Unifor
     uBaseCol: gl.getUniformLocation(program, "uBaseCol"),
     uFragOffset: gl.getUniformLocation(program, "uFragOffset"),
     uLoopZero: gl.getUniformLocation(program, "uLoopZero"),
+    uLoop: gl.getUniformLocation(program, "uLoop"),
+    uPrevLoop: gl.getUniformLocation(program, "uPrevLoop"),
+    uLoopMix: gl.getUniformLocation(program, "uLoopMix"),
   };
 }
 
@@ -659,7 +718,7 @@ function ensureProgram(activeEngine: SharedEngine, variant: ShaderVariant): Prog
     return failed;
   }
 
-  gl.shaderSource(vs, VERT_SRC);
+  gl.shaderSource(vs, VERT_SRC_LOOPED);
   gl.compileShader(vs);
   gl.shaderSource(fs, variant === "quaker" ? FRAG_SRC_QUAKER : FRAG_SRC_MONGLE);
   gl.compileShader(fs);
@@ -784,6 +843,8 @@ function resolveDrawParams(
     mini: spec.mini ? 1 : 0,
     frozen: frozen ? 1 : 0,
     lightBg: lightBg ? 1 : 0,
+    loop: entry.ownMotion ? 0 : mongleLoopSec(spec.state, spec.activity),
+    prevLoop: entry.ownMotion ? 0 : transBlend >= 1 ? mongleLoopSec(spec.state, spec.activity) : mongleLoopSec(entry.prevState, entry.prevActivity),
     color: spec.quaker
       ? QUAKER_PASTEL_TONES[spec.quaker]
       : spec.role === "commodore"
@@ -880,6 +941,9 @@ function applyUniforms(gl: WebGL2RenderingContext, uniforms: Uniforms, p: DrawPa
   gl.uniform1i(uniforms.uLightBg, p.lightBg);
   gl.uniform3f(uniforms.uBaseCol, p.color[0], p.color[1], p.color[2]);
   gl.uniform1i(uniforms.uLoopZero, 0);
+  gl.uniform1f(uniforms.uLoop, p.loop);
+  gl.uniform1f(uniforms.uPrevLoop, p.prevLoop);
+  gl.uniform1f(uniforms.uLoopMix, p.transBlend * p.transBlend * (3 - 2 * p.transBlend));
 }
 
 function copyToTarget(entry: MountedAvatar, source: CanvasImageSource, x: number, y: number, res: number): void {
@@ -893,6 +957,8 @@ function copyToTarget(entry: MountedAvatar, source: CanvasImageSource, x: number
   if (!ctx) return;
   ctx.clearRect(0, 0, res, res);
   ctx.drawImage(source, x, y, res, res, 0, 0, res, res);
+  // 새 모습을 그린 뒤에 시트를 걷어야 빈 순간이 없다.
+  leaveSheet(entry, true);
   renderStats.copies += 1;
   if (entry.tier === "active") renderStats.copiesActive += 1;
   else if (entry.tier === "idle") renderStats.copiesIdle += 1;
@@ -947,6 +1013,152 @@ function copyBatch(batch: AtlasBatch, jobs: readonly DrawJob[], source: CanvasIm
     if (job.params.frozen === 1) putFrozenSprite(job.key, source, slot.x, slot.y, job.res);
     for (const target of job.targets) copyToTarget(target, source, slot.x, slot.y, job.res);
   }
+}
+
+/** 셰이더 값 가운데 시각과 전이만 뺀 열쇠. 같으면 한 바퀴의 모든 프레임이 같다. */
+function sheetKeyFor(res: number, fps: number, p: DrawParams): string {
+  return `${fps}|${drawKey(res, { ...p, time: 0, prevState: p.state, prevActivity: p.activity, prevLoop: p.loop, transBlend: 1 })}`;
+}
+
+/** 시트가 초당 넘기는 장수. 직접 그릴 때와 같다. 창이 뒤로 가서 느려진 동안에도 앞에 있을 때의 장수로 만든다. */
+function sheetFpsFor(spec: Mongle3DSpec): number {
+  const { period } = framePacingFor(spec, prefersLightMotion());
+  return period > 0 ? 1000 / period : SHEET_FULL_FPS;
+}
+
+function enterSheet(entry: MountedAvatar, sheet: FrameSheet): void {
+  const host = entry.canvas.parentElement;
+  if (!host) {
+    releaseSheet(sheet, true);
+    return;
+  }
+  leaveSheet(entry, true);
+  entry.placement = playSheet(host, sheet, startTime);
+  entry.canvas.style.visibility = "hidden";
+}
+
+/** 지금 시트가 더는 맞지 않는다. 다음 그리기에서 새 모습을 캔버스에 그린 뒤 걷힌다. */
+function retireSheet(entry: MountedAvatar): void {
+  entry.wantedSheet = null;
+  entry.sheetRetired = entry.placement !== null;
+}
+
+function leaveSheet(entry: MountedAvatar, keep: boolean): void {
+  if (!entry.placement) return;
+  removePlacement(entry.placement, keep);
+  entry.placement = null;
+  entry.sheetRetired = false;
+  entry.lastDrawKey = null;
+  entry.canvas.style.visibility = "";
+}
+
+/** 만들고 있는 시트 한 장. 여러 프레임에 나눠 그리고, 그동안 아바타는 지금처럼 직접 그린다. */
+let sheetWork: { readonly entry: MountedAvatar; readonly builder: SheetBuilder } | null = null;
+
+function dropSheetWork(): void {
+  sheetWork?.builder.cancel();
+  sheetWork = null;
+}
+
+/** 한 바퀴 가운데 몇 프레임을 WebGL 표면에 그린다. */
+function drawSheetFrames(
+  variant: ShaderVariant,
+  params: DrawParams,
+  frameSec: number,
+  frames: readonly number[],
+  res: number,
+  crop: SheetCrop,
+  columns: number,
+): DrawnFrames | null {
+  const activeEngine = engine;
+  const slot = activeEngine?.programs[variant];
+  if (!activeEngine || slot?.status !== "ready") return null;
+  const { gl } = activeEngine;
+  fitSurface(activeEngine, columns * crop.width, Math.ceil(frames.length / columns) * crop.height, performance.now());
+  if (activeEngine.activeProgram !== slot.program) {
+    gl.useProgram(slot.program);
+    activeEngine.activeProgram = slot.program;
+  }
+  const surfaceHeight = activeEngine.surface.height;
+  frames.forEach((frame, index) => {
+    const x = (index % columns) * crop.width;
+    const y = Math.floor(index / columns) * crop.height;
+    const viewportX = x - crop.x;
+    const viewportY = surfaceHeight - (y - crop.y) - res;
+    gl.viewport(viewportX, viewportY, res, res);
+    gl.scissor(x, surfaceHeight - y - crop.height, crop.width, crop.height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    applyUniforms(gl, slot.uniforms, { ...params, time: frame * frameSec });
+    // 직접 그릴 때와 같은 gl_FragCoord 로 털 지터를 계산해 픽셀을 그대로 둔다.
+    gl.uniform2f(slot.uniforms.uFragOffset, -viewportX, MAX_GL_SIZE - res - viewportY);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  });
+  return {
+    source: () => activeEngine.bitmapSnapshot
+      ? (activeEngine.surface as OffscreenCanvas).transferToImageBitmap()
+      : (activeEngine.surface as HTMLCanvasElement),
+    read: (width, height) => {
+      const pixels = new Uint8Array(width * height * 4);
+      gl.readPixels(0, surfaceHeight - height, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    },
+  };
+}
+
+/** 시트를 조금 더 그린다. 다 그리면 아바타에 올린다. */
+function advanceSheetWork(activeEngine: SharedEngine): void {
+  if (!sheetWork) return;
+  const { entry, builder } = sheetWork;
+  if (!visible.has(entry) || entry.wantedSheet !== builder.key) {
+    dropSheetWork();
+    return;
+  }
+  const result = builder.step();
+  if (!result) return;
+  sheetWork = null;
+  // 모두 시트로 돌면 루프가 잠들어 `fitSurface`가 줄일 기회가 없다. 다음에 필요하면 다시 커진다.
+  activeEngine.surface.width = ATLAS_GRANULE;
+  activeEngine.surface.height = ATLAS_GRANULE;
+  if (result === "failed") {
+    entry.rejectedSheet = builder.key;
+    return;
+  }
+  renderStats.sheets += 1;
+  renderStats.sheetFrames += result.frames;
+  enterSheet(entry, result);
+}
+
+/** 같은 모습이 이어지는 아바타의 시트를 찾거나 만들기 시작한다. */
+function considerSheet(entry: MountedAvatar, params: DrawParams, res: number, variant: ShaderVariant, now: number): number {
+  const fps = sheetFpsFor(entry.spec);
+  const key = sheetKeyFor(res, fps, params);
+  if (entry.wantedSheet !== key) {
+    entry.wantedSheet = key;
+    entry.settledSince = now;
+  }
+  const ready = takeIdleSheet(key);
+  if (ready) {
+    enterSheet(entry, ready);
+    return Number.POSITIVE_INFINITY;
+  }
+  if (entry.rejectedSheet === key) return Number.POSITIVE_INFINITY;
+  const wait = entry.settledSince + SHEET_SETTLE_MS - now;
+  if (wait > 0) return wait;
+  if (sheetWork) return 0;
+  const periodSec = params.loop * params.tempo;
+  const frames = Math.ceil(periodSec * fps);
+  sheetWork = {
+    entry,
+    builder: buildSheet({
+      key,
+      res,
+      frames,
+      durationMs: periodSec * 1000,
+      surfaceMax: ATLAS_MAX_SIZE,
+      draw: (indices, size, crop, columns) => drawSheetFrames(variant, params, periodSec / frames, indices, size, crop, columns),
+    }),
+  };
+  return 0;
 }
 
 function clearWakeTimer(): void {
@@ -1194,6 +1406,7 @@ function renderEntries(entries: Iterable<MountedAvatar>, now: number, woken: num
   for (const entry of entries) {
     const { spec, canvas } = entry;
     const frozen = isMotionFrozenFor(spec, stepped);
+    if (entry.placement && !entry.sheetRetired && !frozen && entry.placement.sheet.res === resolveCanvasResolution(spec.size)) continue;
     if (frozen && entry.frozenSpec === spec) {
       const res = resolveCanvasResolution(spec.size);
       if (canvas.width === res && canvas.height === res) continue;
@@ -1241,6 +1454,11 @@ function renderEntries(entries: Iterable<MountedAvatar>, now: number, woken: num
     // 같은 프레임의 스크롤 선행 그리기·교차 알림·rAF가 겹쳐도 같은 캔버스에는 한 번만 복사한다.
     const res = resolveCanvasResolution(spec.size);
     const params = resolveDrawParams(entry, frozen, frozen ? 0 : elapsedSec, lightBg, fuzz);
+    if (!frozen && !immediate && entry.transProgress >= 1 && params.loop > 0 && entry.observed && canPlaySheet(canvas)) {
+      const due = considerSheet(entry, params, res, variant, now);
+      if (entry.placement) continue;
+      plain.target = Math.min(plain.target, Math.max(0, due));
+    }
     const key = drawKey(res, params);
     if (entry.lastDrawKey === key && canvas.width === res && canvas.height === res) continue;
     entry.lastDrawKey = key;
@@ -1260,6 +1478,11 @@ function renderEntries(entries: Iterable<MountedAvatar>, now: number, woken: num
     plain.target = Math.min(plain.target, LINK_POLL_MS);
   }
   if (jobs.size > 0) renderJobs(activeEngine, [...jobs.values()], now);
+  if (!immediate && sheetWork) {
+    advanceSheetWork(activeEngine);
+    plain.gate = 0;
+    plain.target = 0;
+  }
   if (!immediate) sleepFor(plain, anchored, now);
   else if (Number.isFinite(plain.gate) || Number.isFinite(anchored.gate)) scheduleLoop();
 }
@@ -1272,6 +1495,8 @@ function scheduleLoop(): void {
 }
 
 function releaseCanvasBacking(entry: MountedAvatar): void {
+  leaveSheet(entry, true);
+  entry.wantedSheet = null;
   entry.ctx = undefined;
   entry.frozenSpec = null;
   entry.lastDrawKey = null;
@@ -1304,6 +1529,12 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
     prevActivity: spec.activity,
     transProgress: 1,
     transStartedAt: 0,
+    ownMotion: keepsOwnMotion(canvas),
+    settledSince: 0,
+    placement: null,
+    wantedSheet: null,
+    sheetRetired: false,
+    rejectedSheet: null,
   };
   mounted.set(canvas, entry);
   mountedVersion += 1;
@@ -1351,5 +1582,7 @@ export function updateMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSp
     }
   }
   entry.spec = spec;
+  // 시트를 걸어 둔 채로 다시 그리기 시작한다. 새 모습이 캔버스에 그려지면 그때 걷는다.
+  retireSheet(entry);
   if (visible.has(entry)) scheduleLoop();
 }

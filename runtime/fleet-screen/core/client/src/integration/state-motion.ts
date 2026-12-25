@@ -116,6 +116,8 @@ export function observeStateMotion(preferences: MotionPreferences): () => void {
       if (animation instanceof CSSAnimation && animation.animationName === event.animationName) resync(animation);
     }
   };
+  // `stepped`는 가벼운 모션과 창이 뒤로 간 동안을 함께 뜻한다. 설정으로 고른 가벼운 모션만 따로 알린다.
+  root.toggleAttribute("data-light-motion", preferences.reduceMotion);
   update();
   window.addEventListener("focus", update);
   window.addEventListener("blur", blurred);
@@ -131,6 +133,7 @@ export function observeStateMotion(preferences: MotionPreferences): () => void {
     document.removeEventListener("animationiteration", iterated);
     if (root.dataset.stateMotion === "stepped") restore();
     delete root.dataset.stateMotion;
+    root.removeAttribute("data-light-motion");
     if (typeof document.getAnimations === "function") {
       for (const animation of document.getAnimations()) apply(animation);
     }

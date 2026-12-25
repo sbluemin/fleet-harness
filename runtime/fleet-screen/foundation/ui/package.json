@@ -42,6 +42,10 @@
       "default": "./mongle-avatar.tsx"
     },
     "./mongle-avatar.css": "./mongle-avatar.css",
+    "./frame-sheet": {
+      "types": "./frame-sheet.ts",
+      "default": "./frame-sheet.ts"
+    },
     "./mongle-3d-renderer": {
       "types": "./mongle-3d-renderer.ts",
       "default": "./mongle-3d-renderer.ts"

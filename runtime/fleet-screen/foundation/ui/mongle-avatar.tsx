@@ -181,11 +181,8 @@ export function MongleAvatar({
   const a11y = decorative ? { "aria-hidden": true as const } : { role: "img", "aria-label": label };
 
   return (
-    <canvas
-      ref={canvasRef}
-      className={classes}
-      style={{ "--mongle-size": `${size}px` } as CSSProperties}
-      {...a11y}
-    />
+    <span className={classes} style={{ "--mongle-size": `${size}px` } as CSSProperties} {...a11y}>
+      <canvas ref={canvasRef} />
+    </span>
   );
 }

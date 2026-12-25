@@ -93,6 +93,8 @@ function verifySingleReactCopy(): Plugin {
         "foundation/ui/mongle-3d-renderer.ts",
         "foundation/ui/mongle-3d-glsl.ts",
         "foundation/ui/mongle-3d-hat-glsl.ts",
+        "foundation/ui/mongle-loop-glsl.ts",
+        "foundation/ui/frame-sheet.ts",
       ]);
       const bwHtmlOutput = bundle["browser-window.html"];
       if (!bwHtmlOutput || bwHtmlOutput.type !== "asset") {
