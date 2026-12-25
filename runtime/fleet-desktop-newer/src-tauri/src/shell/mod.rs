@@ -23,6 +23,8 @@ pub mod tray;
 pub mod update_sync;
 pub mod veil;
 pub mod window;
+#[cfg(target_os = "windows")]
+pub mod window_windows;
 
 use std::{
     collections::HashMap,
@@ -91,6 +93,8 @@ pub fn acquire_single_instance(env: &DesktopEnv, log: &Logger) -> bool {
 }
 
 pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
+    #[cfg(target_os = "windows")]
+    window_windows::apply_app_user_model_id(ctx.env.packaged);
     let state = Arc::new(DesktopStateStore::new(&ctx.env.user_data));
     let window_ctrl = WindowController::new(ctx.clone(), state.clone());
     let veil = VeilController::new(ctx.clone(), state.clone(), window_ctrl.clone());
@@ -193,6 +197,8 @@ pub fn base(ctx: &Ctx) -> Result<Arc<Base>> {
         quit_finished: AtomicBool::new(false),
     });
     let _ = ACTIVE_BASE.set(base.clone());
+    #[cfg(target_os = "windows")]
+    window_windows::register_quit_base(base.clone());
     Ok(base)
 }
 

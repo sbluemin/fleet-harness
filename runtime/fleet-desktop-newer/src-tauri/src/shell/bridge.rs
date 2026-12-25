@@ -109,8 +109,8 @@ pub fn register_window_and_shell_handlers(
             let window_ctrl = window_ctrl.clone();
             let hub = hub.clone();
             async move {
-                let (scheme, background) = validate_appearance_args(&args)?;
-                window_ctrl.set_background_hex(&background);
+                let (scheme, background, foreground) = validate_appearance_args(&args)?;
+                window_ctrl.set_appearance(&scheme, &background, &foreground);
                 let appearance = Appearance {
                     scheme,
                     raw: args,
@@ -260,7 +260,9 @@ pub fn validate_empty_object(args: &Value) -> std::result::Result<(), BridgeErro
     }
 }
 
-fn validate_appearance_args(args: &Value) -> std::result::Result<(String, String), BridgeError> {
+fn validate_appearance_args(
+    args: &Value,
+) -> std::result::Result<(String, String, String), BridgeError> {
     let obj = args.as_object().ok_or(BridgeError::InvalidArgs)?;
     let scheme = obj
         .get("scheme")
@@ -272,7 +274,7 @@ fn validate_appearance_args(args: &Value) -> std::result::Result<(String, String
         .and_then(Value::as_str)
         .filter(|s| is_srgb_hex_color(s))
         .ok_or(BridgeError::InvalidArgs)?;
-    let _fg = obj
+    let fg = obj
         .get("foreground")
         .and_then(Value::as_str)
         .filter(|s| is_srgb_hex_color(s))
@@ -286,7 +288,7 @@ fn validate_appearance_args(args: &Value) -> std::result::Result<(String, String
                 .ok_or(BridgeError::InvalidArgs)?;
         }
     }
-    Ok((scheme.to_string(), bg.to_string()))
+    Ok((scheme.to_string(), bg.to_string(), fg.to_string()))
 }
 
 #[allow(dead_code)]

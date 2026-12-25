@@ -318,6 +318,45 @@ impl DesktopStateStore {
         CANVAS_FAR_BACKGROUND_COLOR.into()
     }
 
+    pub fn remembered_symbol_color(&self) -> String {
+        if let Some(app) = self.appearance.lock().as_ref() {
+            if let Some(fg) = app.raw.get("foreground").and_then(Value::as_str) {
+                if is_srgb_hex_color(fg) {
+                    return fg.to_string();
+                }
+            }
+        }
+        let guard = self.remembered_theme.lock();
+        if let Some(theme) = guard.as_ref() {
+            if let Some(sym) = theme
+                .get("titleBarOverlay")
+                .and_then(|o| o.get("symbolColor"))
+                .and_then(Value::as_str)
+                .filter(|c| is_srgb_hex_color(c))
+            {
+                return sym.to_string();
+            }
+        }
+        INITIAL_SYMBOL_COLOR.into()
+    }
+
+    pub fn remembered_scheme(&self) -> String {
+        if let Some(app) = self.appearance.lock().as_ref() {
+            if app.scheme == "light" || app.scheme == "dark" {
+                return app.scheme.clone();
+            }
+        }
+        let guard = self.remembered_theme.lock();
+        if let Some(theme) = guard.as_ref() {
+            if let Some(s) = theme.get("theme").and_then(Value::as_str) {
+                if s == "light" || s == "dark" {
+                    return s.to_string();
+                }
+            }
+        }
+        "dark".into()
+    }
+
     pub fn remembered_chrome_band(&self) -> i64 {
         self.remembered_theme
             .lock()
