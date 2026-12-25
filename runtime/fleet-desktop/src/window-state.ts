@@ -81,8 +81,16 @@ export interface WindowStateTracker {
   stop(): void;
 }
 
-/** 이동·크기·최대화 변경을 잠시 모아 저장하고, 닫을 때 마지막으로 한 번 더 저장한다. 최대화 중에는 최대화 전 크기를 저장한다. */
-export function trackWindowState(window: TrackedWindow, store: WindowStateStore, debounceMs: number = SAVE_DEBOUNCE_MS): WindowStateTracker {
+/**
+ * 이동·크기·최대화 변경을 잠시 모아 저장하고, 닫을 때 마지막으로 한 번 더 저장한다. 최대화 중에는 최대화 전 크기를 저장한다.
+ * 저장할 값은 `source`에서 읽는다. 숨기느라 잠깐 줄인 창의 크기가 저장되지 않게 한다.
+ */
+export function trackWindowState(
+  window: TrackedWindow,
+  store: WindowStateStore,
+  source: Pick<TrackedWindow, "getNormalBounds" | "isMaximized"> = window,
+  debounceMs: number = SAVE_DEBOUNCE_MS,
+): WindowStateTracker {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
   const clear = (): void => {
@@ -93,8 +101,8 @@ export function trackWindowState(window: TrackedWindow, store: WindowStateStore,
     clear();
     if (stopped || window.isDestroyed()) return;
     try {
-      const { x, y, width, height } = window.getNormalBounds();
-      store.save({ x, y, width, height, maximized: window.isMaximized() });
+      const { x, y, width, height } = source.getNormalBounds();
+      store.save({ x, y, width, height, maximized: source.isMaximized() });
     } catch {
       // 창 상태 기억은 최선 노력이다.
     }

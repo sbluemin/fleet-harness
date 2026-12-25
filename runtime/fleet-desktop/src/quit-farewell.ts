@@ -131,7 +131,7 @@ export function createQuitFarewell(deps: QuitFarewellDependencies): QuitFarewell
   return {
     async run(stop) {
       const shell = deps.shell();
-      if (!shell || shell.isDestroyed() || !shell.base.isVisible() || shell.base.isMinimized()) {
+      if (!shell || shell.isDestroyed() || !shell.isVisible() || shell.base.isMinimized()) {
         await stop();
         return;
       }

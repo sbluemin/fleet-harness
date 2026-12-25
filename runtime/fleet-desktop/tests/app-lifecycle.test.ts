@@ -90,7 +90,8 @@ describe("desktop lifecycle", () => {
   it("never lets the quit farewell hold up quit or outlive a failed quit", async () => {
     const shell = {
       isDestroyed: () => false,
-      base: { on: vi.fn(), off: vi.fn(), isVisible: () => true, isMinimized: () => false, setOpacity: vi.fn() },
+      isVisible: () => true,
+      base: { on: vi.fn(), off: vi.fn(), isMinimized: () => false, setOpacity: vi.fn() },
       stack: { layoutConsole: () => ({ x: 0, y: 0, width: 900, height: 600 }), presentVeil: vi.fn(), removeVeil: vi.fn() },
       consoleContents: { getZoomFactor: () => 1 },
       show: vi.fn(), focus: vi.fn(),

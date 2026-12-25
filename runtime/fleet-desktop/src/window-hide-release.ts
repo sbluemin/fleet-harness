@@ -1,0 +1,177 @@
+import type { BaseWindow, Rectangle } from "electron";
+
+/** 투명한 작은 창이 새 크기로 한 번 그려져 큰 창 버퍼가 놓이기까지 기다리는 시간. */
+export const HIDE_RELEASE_MS = 250;
+/** 다시 열 때 첫 프레임을 기다리는 상한. 렌더러가 답하지 않아도 창은 이 안에 보인다. */
+export const REVEAL_TIMEOUT_MS = 300;
+const RELEASE_SIZE = 200;
+
+export interface WindowVisibility {
+  show(inactive?: boolean): void;
+  hide(): void;
+  /** 사람에게 보이는 창인가. 버퍼를 놓느라 투명하게 떠 있는 동안은 숨은 창으로 답한다. */
+  isVisible(): boolean;
+  /** 버퍼를 놓느라 창을 잠시 줄여 둔 동안 참이다. 이때의 resize·move는 사람이 바꾼 크기가 아니다. */
+  isReleasing(): boolean;
+  /** 아래 값들은 줄여 둔 동안에도 줄이기 전 값을 돌려준다. */
+  getBounds(): Rectangle;
+  getContentBounds(): Rectangle;
+  getNormalBounds(): Rectangle;
+  isMaximized(): boolean;
+  onVisibilityChange(listener: (visible: boolean) => void): void;
+}
+
+export interface WindowHideReleaseOptions {
+  /** 창을 채우는 Console 뷰. 줄이는 동안 가려 두지 않으면 작은 창에 맞춘 화면 타일이 한 벌 더 생긴다. */
+  readonly view: { setVisible(visible: boolean): void };
+  /** 줄인 창을 같은 모니터 안에 둔다. 배율이 바뀌면 화면을 다시 배치하게 된다. */
+  readonly displayBounds: (bounds: Rectangle) => Rectangle;
+  /** 다시 보인 창이 첫 프레임을 그리면 끝난다. */
+  readonly painted: () => Promise<unknown>;
+}
+
+interface Resting {
+  readonly bounds: Rectangle;
+  readonly contentBounds: Rectangle;
+  readonly normalBounds: Rectangle;
+  readonly maximized: boolean;
+  readonly minimumSize: readonly number[];
+}
+
+/**
+ * 숨은 창은 그리기를 멈추면서도 마지막 크기의 창 버퍼를 계속 잡는다(6400×2606이면 약 186MB). 숨긴 뒤에 줄이면
+ * 새로 그리지 않아 놓이지 않으므로, 숨기기 직전에 투명하게 하고 작게 한 번 그린 다음 숨기고 원래 크기로 되돌린다.
+ * Console 뷰는 가리기만 하고 크기는 건드리지 않아 화면 배치·초안·스크롤이 그대로 남는다.
+ *
+ * `release`가 없거나 전체 화면·최소화·이미 숨은 창이면 곧바로 숨긴다.
+ */
+export function createWindowVisibility(base: BaseWindow, release?: WindowHideReleaseOptions): WindowVisibility {
+  const listeners = new Set<(visible: boolean) => void>();
+  let resting: Resting | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let released = false;
+  let revealing = 0;
+
+  const notify = (visible: boolean): void => { for (const listener of listeners) listener(visible); };
+
+  const restore = (): void => {
+    const previous = resting;
+    if (!previous) return;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (previous.maximized) {
+      // 최대화를 풀 때 돌아갈 크기는 OS가 최대화 직전 창에서 읽는다. 숨긴 채 원래 크기로 되돌린 뒤 다시 최대화한다.
+      // maximize()는 숨은 창을 띄우므로 부르는 쪽이 이어서 숨기거나 띄운다.
+      base.hide();
+      base.setBounds(previous.normalBounds);
+      base.maximize();
+    } else {
+      base.setBounds(previous.bounds);
+    }
+    base.setMinimumSize(previous.minimumSize[0] ?? 0, previous.minimumSize[1] ?? 0);
+    base.setIgnoreMouseEvents(false);
+    resting = null;
+  };
+
+  const settle = (): void => {
+    timer = null;
+    if (!resting || base.isDestroyed()) return;
+    base.hide();
+    const maximized = resting.maximized;
+    restore();
+    if (maximized) base.hide();
+    base.setOpacity(1);
+    released = true;
+  };
+
+  // 숨은 창에서 뷰를 다시 보이게 하면 화면이 보이는 줄 알고 계속 그릴 수 있다. 창을 띄울 때 함께 보이게 한다.
+  const uncover = (): void => {
+    released = false;
+    release?.view.setVisible(true);
+  };
+
+  const reveal = async (painted: () => Promise<unknown>): Promise<void> => {
+    const turn = ++revealing;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([painted(), new Promise((resolve) => { limit = setTimeout(resolve, REVEAL_TIMEOUT_MS); })]);
+    } catch { /* 렌더러가 답하지 못해도 창은 보인다. */ }
+    if (limit) clearTimeout(limit);
+    if (turn === revealing && !base.isDestroyed()) base.setOpacity(1);
+  };
+
+  return {
+    show(inactive) {
+      const covered = release && (resting !== null || released) ? release : null;
+      restore();
+      if (covered) {
+        // 버퍼를 놓은 창은 첫 프레임까지 빈 바탕이다. 그동안 투명하게 두어 빈 창이 번쩍이지 않게 한다.
+        base.setOpacity(0);
+        uncover();
+      }
+      if (inactive) base.showInactive(); else base.show();
+      if (!covered) return;
+      void reveal(covered.painted);
+      // 숨기다 말았거나 투명한 채로 숨겼다가 곧바로 띄우면 macOS가 보임 알림을 내지 않을 때가 있다.
+      notify(true);
+    },
+    hide() {
+      if (resting) return;
+      if (!release || !base.isVisible() || base.isMinimized() || base.isFullScreen()) {
+        base.hide();
+        return;
+      }
+      const bounds = base.getBounds();
+      resting = {
+        bounds,
+        contentBounds: base.getContentBounds(),
+        normalBounds: base.getNormalBounds(),
+        maximized: base.isMaximized(),
+        minimumSize: base.getMinimumSize(),
+      };
+      revealing += 1;
+      base.setOpacity(0);
+      base.setIgnoreMouseEvents(true);
+      // 브라우저 뷰를 보조 창으로 옮긴 뒤에 줄인다.
+      notify(false);
+      release.view.setVisible(false);
+      base.setMinimumSize(1, 1);
+      base.setBounds(releaseBounds(bounds, release.displayBounds(bounds)));
+      timer = setTimeout(settle, HIDE_RELEASE_MS);
+    },
+    isVisible: () => resting === null && base.isVisible(),
+    isReleasing: () => resting !== null,
+    getBounds: () => resting?.bounds ?? base.getBounds(),
+    getContentBounds: () => resting?.contentBounds ?? base.getContentBounds(),
+    getNormalBounds: () => resting?.normalBounds ?? base.getNormalBounds(),
+    isMaximized: () => resting?.maximized ?? base.isMaximized(),
+    onVisibilityChange(listener) {
+      if (listeners.size === 0) {
+        // 줄여 둔 동안의 OS 알림은 이미 알린 숨김을 되풀이하거나 거스른다.
+        base.on("show", () => {
+          if (resting) return;
+          // OS가 직접 띄운 창도 비어 있지 않게 한다.
+          if (released) uncover();
+          notify(true);
+        });
+        base.on("hide", () => { if (!resting) notify(false); });
+      }
+      listeners.add(listener);
+    },
+  };
+}
+
+/** 창과 그 모니터가 겹친 자리의 가운데. */
+function releaseBounds(window: Rectangle, display: Rectangle): Rectangle {
+  const middle = (start: number, size: number, displayStart: number, displaySize: number): number => {
+    const from = Math.max(start, displayStart);
+    const to = Math.min(start + size, displayStart + displaySize);
+    return Math.round((from + to - RELEASE_SIZE) / 2);
+  };
+  return {
+    x: middle(window.x, window.width, display.x, display.width),
+    y: middle(window.y, window.height, display.y, display.height),
+    width: RELEASE_SIZE,
+    height: RELEASE_SIZE,
+  };
+}
