@@ -255,6 +255,7 @@ fun FleetTheme(
   ) {
     MaterialTheme(
       colorScheme = if (darkTheme) DarkColors else LightColors,
+      typography = FleetTypography,
       content = content,
     )
   }

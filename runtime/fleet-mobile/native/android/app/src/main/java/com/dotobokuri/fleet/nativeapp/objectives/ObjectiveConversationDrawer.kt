@@ -93,8 +93,7 @@ import com.dotobokuri.fleet.nativeapp.conversation.ReferenceDocument
 import com.dotobokuri.fleet.nativeapp.conversation.TranscriptEntry
 import com.dotobokuri.fleet.nativeapp.conversation.buildCommodoreAtDeckSections
 import com.dotobokuri.fleet.nativeapp.conversation.buildCommodoreReferenceCandidates
-import com.dotobokuri.fleet.nativeapp.conversation.chatAgentBubbleColors
-import com.dotobokuri.fleet.nativeapp.conversation.chatBubbleShape
+import com.dotobokuri.fleet.nativeapp.conversation.ChatBubbleShape
 import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
 import com.dotobokuri.fleet.nativeapp.conversation.sendMessage
 import com.dotobokuri.fleet.nativeapp.conversation.transcript
@@ -145,7 +144,7 @@ internal fun ObjectiveDetailBottomConversationDock(
 ) {
   val palette = rememberHomePalette()
   val isDark = LocalFleetDarkTheme.current
-  val accent = remember(isDark) { conversationAccent(null, isDark) }
+  val accent = remember(isDark) { conversationAccent(isDark) }
   val scope = rememberCoroutineScope()
   val clipboard = LocalClipboardManager.current
   val locale = remember(korean) { if (korean) Locale.KOREAN else Locale.ENGLISH }
@@ -531,7 +530,6 @@ internal fun ObjectiveDetailBottomConversationDock(
           document = document,
           candidates = referenceCandidates,
           onEdit = { document = it },
-          accent = accent,
           placeholder = if (readOnly) {
             if (korean) "보기 전용 연결에서는 보낼 수 없어요." else "Read-only connections cannot send messages."
           } else {
@@ -620,33 +618,13 @@ internal fun ObjectiveDetailBottomConversationDock(
             }
           },
           trailing = {
-            Spacer(Modifier.width(4.dp))
-            IconButton(
-              onClick = doSend,
-              enabled = canSend,
-              modifier = Modifier.size(40.dp).semantics {
-                contentDescription = if (korean) "보내기" else "Send"
-              },
-            ) {
-              Box(
-                modifier = Modifier
-                  .size(32.dp)
-                  .clip(CircleShape)
-                  .background(accent.button.copy(alpha = if (canSend || isSending) 1f else 0.5f)),
-                contentAlignment = Alignment.Center,
-              ) {
-                if (isSending) {
-                  CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = accent.icon)
-                } else {
-                  Icon(
-                    Icons.Rounded.ArrowUpward,
-                    null,
-                    Modifier.size(17.dp),
-                    tint = accent.icon.copy(alpha = if (canSend) 1f else 0.5f),
-                  )
-                }
-              }
-            }
+            com.dotobokuri.fleet.nativeapp.ui.ComposerAction(
+              canSend = canSend,
+              isSending = isSending,
+              sendLabel = if (korean) "보내기" else "Send",
+              sendingLabel = if (korean) "보내는 중" else "Sending",
+              onSend = doSend,
+            )
           },
         )
       }
@@ -665,8 +643,7 @@ private fun ObjectiveChatRow(
   korean: Boolean,
 ) {
   val palette = rememberHomePalette()
-  val (agentBg, agentFg) = remember(isDark) { chatAgentBubbleColors(isDark) }
-  val shape = remember(isDark) { chatBubbleShape(isDark) }
+  val shape = remember(isDark) { ChatBubbleShape }
 
   when (item) {
     is ObjectiveChatItem.DateDivider -> {
@@ -799,15 +776,11 @@ private fun ObjectiveChatRow(
                 )
               }
             }
-            Surface(color = agentBg, shape = shape) {
-              Box(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                MarkdownBody(
-                  text = item.text,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = agentFg,
-                )
-              }
-            }
+            MarkdownBody(
+              text = item.text,
+              style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+              color = palette.primaryText,
+            )
           }
         }
       }

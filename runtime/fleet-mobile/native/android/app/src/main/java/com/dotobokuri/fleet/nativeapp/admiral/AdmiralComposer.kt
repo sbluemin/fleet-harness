@@ -133,7 +133,7 @@ internal fun AdmiralComposer(
   }
 
   ReferenceComposer(
-    document = document, candidates = candidates, accent = accent, canSend = canSend, enabled = !sending,
+    document = document, candidates = candidates, canSend = canSend, enabled = !sending,
     onEdit = {
       if (it.value.text.length <= MAX_MESSAGE) {
         store.draft = it
@@ -205,25 +205,16 @@ internal fun AdmiralComposer(
     },
     leading = { AttachmentPickerButton(store.attachments, enabled = !sending, strings = remember(locale) { AttachmentStrings(locale) }) },
     trailing = {
-      val label = when {
-        stop -> strings.stopTurn
-        sending -> strings.sendingAria
-        else -> strings.sendAria
-      }
-      IconButton(onClick = { if (stop) store.change(ConsoleRoute.ADMIRAL_STOP) else store.send(plan = sendAsPlan) },
-        enabled = if (stop) store.pending == null else canSend,
-        modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
-        Box(Modifier.size(34.dp).clip(CircleShape)
-          .background(if (stop) MaterialTheme.colorScheme.errorContainer else accent.button.copy(alpha = if (canSend || sending) 1f else .5f)),
-          contentAlignment = Alignment.Center) {
-          when {
-            sending || store.pending == ConsoleRoute.ADMIRAL_STOP ->
-              CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = if (stop) MaterialTheme.colorScheme.onErrorContainer else accent.icon)
-            stop -> Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
-            else -> Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(18.dp), tint = accent.icon.copy(alpha = if (canSend) 1f else .5f))
-          }
-        }
-      }
+      com.dotobokuri.fleet.nativeapp.ui.ComposerAction(
+        canSend = canSend,
+        isSending = sending,
+        sendLabel = strings.sendAria,
+        sendingLabel = strings.sendingAria,
+        onSend = { store.send(plan = sendAsPlan) },
+        stopLabel = strings.stopTurn,
+        isStopping = store.pending != null,
+        onStop = if (stop) ({ store.change(ConsoleRoute.ADMIRAL_STOP) }) else null,
+      )
     },
   )
   if (confirmFull) ConfirmFullCommand(store) { confirmFull = false }

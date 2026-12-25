@@ -69,7 +69,7 @@ internal fun TaskForceComposer(
     val replacing = state.supersedesSeq != null
     ReferenceComposer(
       imageInput = attachmentComposer,
-      document = state.document, candidates = candidates, onEdit = store::edit, accent = accent,
+      document = state.document, candidates = candidates, onEdit = store::edit,
       placeholder = taskForceComposerPlaceholder(state.members, memberLabel),
       composerLabel = strings.composerAria, pickLabel = strings.pickRecipientAria, canSend = state.canSend,
       onSend = onSend,
@@ -100,14 +100,9 @@ internal fun TaskForceComposer(
               tint = if (replacing) accent.icon else MaterialTheme.colorScheme.onSurfaceVariant)
           }
         }
-        IconButton(onClick = onSend, enabled = state.canSend, modifier = Modifier.size(44.dp)) {
-          Box(Modifier.size(34.dp).clip(CircleShape).background(
-            accent.button.copy(alpha = if (state.canSend || state.isSending) 1f else 0.45f)),
-            contentAlignment = Alignment.Center) {
-            if (state.isSending) CircularProgressIndicator(Modifier.size(16.dp), color = accent.icon, strokeWidth = 2.dp)
-            else Icon(Icons.Rounded.ArrowUpward, strings.sendAria, Modifier.size(18.dp), tint = accent.icon)
-          }
-        }
+        com.dotobokuri.fleet.nativeapp.ui.ComposerAction(
+          canSend = state.canSend, isSending = state.isSending, sendLabel = strings.sendAria, sendingLabel = strings.sendAria, onSend = onSend,
+        )
       },
     )
   }

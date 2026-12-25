@@ -195,7 +195,8 @@ internal data class ConversationAccent(
   val icon: Color = Color(0xFFF8F8F8),
 )
 
-internal fun conversationAccent(tone: String?, dark: Boolean): ConversationAccent = when (tone) {
+/** The chosen tone belongs to the avatar. Chat surfaces use [conversationAccent]. */
+internal fun toneAccent(tone: String?, dark: Boolean): ConversationAccent = when (tone) {
   "crimson" -> if (dark) {
     ConversationAccent(Color(0xFFA57878), Color(0xFFE9A29C), Color(0xFFF8F8F8), Color(0xFF0B0B0B))
   } else {
@@ -236,27 +237,23 @@ internal fun conversationAccent(tone: String?, dark: Boolean): ConversationAccen
   } else {
     ConversationAccent(Color(0xFF8D5972), Color(0xFF8D5972), Color(0xFFF8F8F8), Color(0xFFF8F8F8))
   }
-  else -> {
-    val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(dark)
-    ConversationAccent(tokens.brass, tokens.brass, tokens.onBrass, tokens.onBrass)
-  }
+  else -> conversationAccent(dark)
+}
+
+/** The person's bubble is a neutral raised surface; the one main action is the monochrome brass. */
+internal fun conversationAccent(dark: Boolean): ConversationAccent {
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(dark)
+  return ConversationAccent(tokens.surfaceRaised, tokens.brass, tokens.textPrimary, tokens.onBrass)
 }
 
 private const val SENT_BUBBLE_MS = 470
 private const val REDUCED_FADE_MS = 60
-internal val ChatBubbleShape = RoundedCornerShape(22.dp)
-internal fun chatBubbleShape(dark: Boolean) = RoundedCornerShape(if (dark) 22.dp else 18.dp)
+internal val ChatBubbleShape = com.dotobokuri.fleet.nativeapp.ui.FleetShape.Large
+
+/** The person's bubble never spans the page, so their words stay apart from the reply. */
+internal const val PERSON_BUBBLE_FRACTION = 0.78f
 private val BOTTOM_PIN_DP = 32.dp
 internal val CHAT_MAX_BUBBLE_DP = 680.dp
-
-internal fun chatAgentBubbleColors(dark: Boolean): Pair<Color, Color> {
-  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(dark)
-  return if (dark) {
-    tokens.surfacePanel to tokens.textPrimary
-  } else {
-    Color(0xFFF2F2F2) to tokens.textPrimary
-  }
-}
 
 private val SentBubbleEasing = Easing { t ->
   val u = 9.0 * t.coerceIn(0f, 1f).toDouble()
@@ -360,7 +357,7 @@ private fun CommodoreConversationBody(
   val configuration = LocalConfiguration.current
   val density = LocalDensity.current
   val isDarkTheme = LocalFleetDarkTheme.current
-  val accent = remember(tone, isDarkTheme) { conversationAccent(tone, isDarkTheme) }
+  val accent = remember(isDarkTheme) { conversationAccent(isDarkTheme) }
   val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
 
   val locale = com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale()
@@ -713,9 +710,9 @@ private fun CommodoreConversationBody(
     val baseBodyStyle = MaterialTheme.typography.bodyMedium
     val bubbleBodyStyle = remember(baseBodyStyle) { baseBodyStyle.copy(fontSize = 16.sp, lineHeight = 24.sp) }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-      val available = maxWidth - 32.dp
-      val humanWidth = minOf(CHAT_MAX_BUBBLE_DP, available * 0.82f, available - 48.dp).coerceAtLeast(0.dp)
-      val agentWidth = minOf(CHAT_MAX_BUBBLE_DP, available - 36.dp).coerceAtLeast(0.dp)
+      val available = maxWidth - 40.dp
+      val humanWidth = minOf(CHAT_MAX_BUBBLE_DP, available * PERSON_BUBBLE_FRACTION).coerceAtLeast(0.dp)
+      val agentWidth = minOf(CHAT_MAX_BUBBLE_DP, available).coerceAtLeast(0.dp)
       when {
         uiState.isInitialLoading && totalTimelineItems == 0 -> {
           Box(Modifier.fillMaxSize().padding(top = chromeTop, bottom = dockHeight), contentAlignment = Alignment.Center) {
@@ -747,7 +744,7 @@ private fun CommodoreConversationBody(
           LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = chromeTop + 12.dp, bottom = dockHeight + 8.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = chromeTop + 12.dp, bottom = dockHeight + 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             if (uiState.hasMore) {
@@ -1217,7 +1214,6 @@ private fun CommodoreConversationBody(
         document = uiState.draftDocument,
         candidates = referenceCandidates,
         onEdit = controller::onDraftDocumentChanged,
-        accent = accent,
         placeholder = when {
           uiState.readOnly -> strings.readOnlyPlaceholder
           uiState.quotes.isNotEmpty() -> strings.quotePlaceholder
@@ -1333,7 +1329,7 @@ private fun CommodoreConversationBody(
               IconButton(
                 onClick = { moreMenuOpen = true },
                 enabled = !uiState.isSending,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(48.dp),
               ) {
                 Icon(Icons.Outlined.Add, strings.composerMoreAria, Modifier.size(22.dp))
               }
@@ -1365,67 +1361,16 @@ private fun CommodoreConversationBody(
           }
         },
         trailing = {
-          Spacer(Modifier.width(4.dp))
-          val showStopInComposer = uiState.isWorking && !uiState.hasSendableInput && !uiState.isSending && uiState.canCompose
-          if (showStopInComposer) {
-            IconButton(
-              onClick = controller::stopTurn,
-              enabled = !uiState.isStoppingTurn,
-              modifier = Modifier.size(44.dp).semantics {
-                contentDescription = if (uiState.isStoppingTurn) strings.stoppingTurn else strings.stopTurn
-              },
-            ) {
-              Box(
-                modifier = Modifier
-                  .size(34.dp)
-                  .clip(CircleShape)
-                  .background(MaterialTheme.colorScheme.errorContainer),
-                contentAlignment = Alignment.Center,
-              ) {
-                if (uiState.isStoppingTurn) {
-                  CircularProgressIndicator(
-                    Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                  )
-                } else {
-                  Icon(
-                    Icons.Rounded.Stop,
-                    null,
-                    Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                  )
-                }
-              }
-            }
-          } else {
-            IconButton(
-              onClick = { if (canSendEffective) controller.sendDraft() },
-              enabled = canSendEffective,
-              modifier = Modifier.size(44.dp).semantics {
-                contentDescription = if (uiState.isSending) strings.sendingAria else strings.sendAria
-              },
-            ) {
-              Box(
-                modifier = Modifier
-                  .size(34.dp)
-                  .clip(CircleShape)
-                  .background(accent.button.copy(alpha = if (canSendEffective || uiState.isSending) 1f else 0.5f)),
-                contentAlignment = Alignment.Center,
-              ) {
-                if (uiState.isSending) {
-                  CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.icon)
-                } else {
-                  Icon(
-                    Icons.Rounded.ArrowUpward,
-                    null,
-                    Modifier.size(18.dp),
-                    tint = accent.icon.copy(alpha = if (canSendEffective) 1f else 0.5f),
-                  )
-                }
-              }
-            }
-          }
+          com.dotobokuri.fleet.nativeapp.ui.ComposerAction(
+            canSend = canSendEffective,
+            isSending = uiState.isSending,
+            sendLabel = strings.sendAria,
+            sendingLabel = strings.sendingAria,
+            onSend = controller::sendDraft,
+            stopLabel = if (uiState.isStoppingTurn) strings.stoppingTurn else strings.stopTurn,
+            isStopping = uiState.isStoppingTurn,
+            onStop = if (uiState.isWorking && !uiState.hasSendableInput && uiState.canCompose) controller::stopTurn else null,
+          )
         },
       )
     }
@@ -1522,7 +1467,6 @@ internal fun MessageBubbleRow(
   val clipboard = LocalClipboardManager.current
   var menuExpanded by remember { mutableStateOf(false) }
   val pending = item.deliveryState == MessageDeliveryState.PENDING
-  val (agentFill, agentInk) = chatAgentBubbleColors(isDarkTheme)
   val speaker = if (item.isHuman) strings.humanLabel else commodoreName
   val openable = onOpenObjective != null && !item.isStreaming
   val hasInteractiveRefs = (openable || onOpenCommodore != null || onOpenPeerObjective != null) && !item.isStreaming && (
@@ -1581,15 +1525,16 @@ internal fun MessageBubbleRow(
       }
       // An OpenUI reply keeps its buttons and fields as separate nodes and never reads the fence source aloud.
       .let { if (hasInteractiveRefs || hasOpenUi) it else it.semantics(mergeDescendants = true) { contentDescription = a11y } }
-    val inkColor = if (item.isHuman) accent.ink else agentInk
+    val inkColor = if (item.isHuman) accent.ink else MaterialTheme.colorScheme.onBackground
     Box {
       Surface(
-        color = if (item.isHuman) accent.bubble else agentFill,
-        shape = chatBubbleShape(isDarkTheme),
+        // Only the person's words sit on a surface; the reply reads as the page itself.
+        color = if (item.isHuman) accent.bubble else Color.Transparent,
+        shape = if (item.isHuman) ChatBubbleShape else androidx.compose.ui.graphics.RectangleShape,
         modifier = surfaceModifier,
       ) {
         Column(
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = if (item.isHuman) 11.dp else 12.dp),
+          modifier = if (item.isHuman) Modifier.padding(horizontal = 16.dp, vertical = 12.dp) else Modifier,
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           if (item.isHuman && previewTargets.isNotEmpty()) {
@@ -1787,7 +1732,7 @@ internal fun MessageBubbleRow(
             )
           } else {
             OpenUiMessageBody(raw = item.text, streaming = item.isStreaming, ports = openUiPorts) { segment ->
-              MarkdownBody(text = segment, style = bubbleBodyStyle, color = inkColor)
+              MarkdownBody(text = segment, style = bubbleBodyStyle.copy(lineHeight = 26.sp), color = inkColor)
             }
           }
         }
@@ -2470,102 +2415,6 @@ private fun InlineNoticeBanner(
       if (dismissLabel != null && onDismiss != null) {
         IconButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) {
           Icon(Icons.Outlined.Close, dismissLabel, Modifier.size(18.dp), tint = fg)
-        }
-      }
-    }
-  }
-}
-
-@Composable
-internal fun ComposerCapsule(
-  accent: ConversationAccent,
-  value: TextFieldValue,
-  onValueChange: (TextFieldValue) -> Unit,
-  enabled: Boolean,
-  isSending: Boolean,
-  canSend: Boolean,
-  placeholder: String,
-  composerAria: String,
-  sendAria: String,
-  sendingAria: String,
-  attachmentState: AttachmentComposerState? = null,
-  attachmentStrings: AttachmentStrings = AttachmentStrings(),
-  onLaunchPicker: ((remainingSlots: Int) -> Unit)? = null,
-  maxLines: Int = 6,
-  onSend: () -> Unit,
-) {
-  val dark = LocalFleetDarkTheme.current
-  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(dark)
-  var focused by remember { mutableStateOf(false) }
-  Surface(
-    modifier = Modifier.fillMaxWidth(),
-    color = tokens.surfaceCapsule,
-    shape = RoundedCornerShape(25.dp),
-    border = BorderStroke(1.dp, if (focused) accent.bubble else tokens.surfaceCapsuleRim),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(start = if (attachmentState != null) 4.dp else 16.dp, end = 1.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      if (attachmentState != null) {
-        AttachmentPickerButton(
-          state = attachmentState,
-          enabled = enabled && !isSending,
-          strings = attachmentStrings,
-          onLaunchPicker = onLaunchPicker,
-        )
-      }
-      Box(Modifier.weight(1f).padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
-        if (value.text.isEmpty()) {
-          Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        BasicTextField(
-          value = value,
-          onValueChange = onValueChange,
-          enabled = enabled,
-          maxLines = maxLines,
-          textStyle = MaterialTheme.typography.bodyMedium.copy(
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            lineHeight = 22.sp,
-          ),
-          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-          keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-          modifier = Modifier
-            .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
-            .onPreviewKeyEvent { ev ->
-              if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Enter || ev.key == Key.NumPadEnter) &&
-                !ev.isShiftPressed && value.composition == null && canSend
-              ) {
-                onSend(); true
-              } else false
-            }
-            .semantics { contentDescription = composerAria },
-        )
-      }
-      Spacer(Modifier.width(6.dp))
-      IconButton(
-        onClick = { if (canSend) onSend() },
-        enabled = canSend,
-        modifier = Modifier.size(48.dp).semantics { contentDescription = if (isSending) sendingAria else sendAria },
-      ) {
-        Box(
-          modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(accent.button.copy(alpha = if (canSend || isSending) 1f else 0.5f)),
-          contentAlignment = Alignment.Center,
-        ) {
-          if (isSending) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.icon)
-          } else {
-            Icon(
-              Icons.Rounded.ArrowUpward,
-              null,
-              Modifier.size(18.dp),
-              tint = accent.icon.copy(alpha = if (canSend) 1f else 0.5f),
-            )
-          }
         }
       }
     }

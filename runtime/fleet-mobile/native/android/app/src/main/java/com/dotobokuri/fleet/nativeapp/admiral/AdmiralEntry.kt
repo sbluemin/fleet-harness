@@ -26,7 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
+import com.dotobokuri.fleet.nativeapp.conversation.toneAccent
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
@@ -53,8 +53,8 @@ internal fun Boolean.word(ko: String, en: String) = if (this) ko else en
 
 @Composable
 internal fun Starlight(tone: String, sizeDp: Dp) {
-  val tint = conversationAccent(tone, true).button
-  val shade = conversationAccent(tone, false).bubble
+  val tint = toneAccent(tone, true).button
+  val shade = toneAccent(tone, false).bubble
   Canvas(Modifier.size(sizeDp)) {
     val unit = size.minDimension / 100f
     fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
@@ -116,7 +116,7 @@ internal fun LazyListScope.admiralEntry(nav: AdmiralNavigation?) {
     }
     val ko = isAppKorean()
     val state = nav.store.state
-    val tint = conversationAccent(state.tone, LocalFleetDarkTheme.current).button
+    val tint = toneAccent(state.tone, LocalFleetDarkTheme.current).button
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
       .background(Brush.horizontalGradient(listOf(tint.copy(.18f), tint.copy(.05f))), RoundedCornerShape(22.dp))
       .clickable(onClick = nav.open).padding(12.dp),

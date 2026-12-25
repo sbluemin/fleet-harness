@@ -118,11 +118,10 @@ import com.dotobokuri.fleet.nativeapp.admiral.AdmiralStyle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.conversation.CHAT_MAX_BUBBLE_DP
-import com.dotobokuri.fleet.nativeapp.conversation.chatBubbleShape
+import com.dotobokuri.fleet.nativeapp.conversation.ChatBubbleShape
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreOpenUiNavigator
 import com.dotobokuri.fleet.nativeapp.conversation.ReferenceCandidate
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationAccent
-import com.dotobokuri.fleet.nativeapp.conversation.chatAgentBubbleColors
 import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
@@ -314,8 +313,8 @@ internal fun TaskForceRoomScreen(
 
   val isDarkTheme = LocalFleetDarkTheme.current
   val pageColor = chatPageColor(isDarkTheme)
-  val accent = remember(isDarkTheme) { conversationAccent(null, isDarkTheme) }
-  val (agentFill, agentInk) = remember(isDarkTheme) { chatAgentBubbleColors(isDarkTheme) }
+  val accent = remember(isDarkTheme) { conversationAccent(isDarkTheme) }
+  val agentInk = MaterialTheme.colorScheme.onBackground
 
   Surface(
     modifier = modifier.fillMaxSize().then(motionModifier),
@@ -473,9 +472,9 @@ internal fun TaskForceRoomScreen(
     val bubbleBodyStyle = remember(baseBodyStyle) { baseBodyStyle.copy(fontSize = 16.sp, lineHeight = 24.sp) }
     Box(modifier = Modifier.fillMaxSize().then(underSheet).imePadding()) {
       BoxWithConstraints(Modifier.fillMaxSize().semantics { contentDescription = strings.logAria }) {
-        val available = maxWidth - 32.dp
-        val humanWidth = minOf(CHAT_MAX_BUBBLE_DP, available * 0.82f, available - 48.dp).coerceAtLeast(0.dp)
-        val agentWidth = minOf(CHAT_MAX_BUBBLE_DP, available - 36.dp).coerceAtLeast(0.dp)
+        val available = maxWidth - 40.dp
+        val humanWidth = minOf(CHAT_MAX_BUBBLE_DP, available * com.dotobokuri.fleet.nativeapp.conversation.PERSON_BUBBLE_FRACTION).coerceAtLeast(0.dp)
+        val agentWidth = minOf(CHAT_MAX_BUBBLE_DP, available).coerceAtLeast(0.dp)
         when {
           state.isLoadingInitial && state.entries.isEmpty() -> {
             Box(Modifier.fillMaxSize().padding(top = topChrome, bottom = bottomChrome), contentAlignment = Alignment.Center) {
@@ -509,7 +508,7 @@ internal fun TaskForceRoomScreen(
             LazyColumn(
               state = listState,
               modifier = Modifier.fillMaxSize(),
-              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topChrome + 12.dp, bottom = bottomChrome + 8.dp),
+              contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topChrome + 12.dp, bottom = bottomChrome + 8.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               if (state.hasMore) {
@@ -565,7 +564,6 @@ internal fun TaskForceRoomScreen(
                         formatTime = formatTime,
                         strings = strings,
                         accent = accent,
-                        agentFill = agentFill,
                         agentInk = agentInk,
                         humanMaxWidth = humanWidth,
                         agentMaxWidth = agentWidth,
@@ -871,7 +869,6 @@ private fun TaskForceLedgerItem(
   formatTime: (Long) -> String,
   strings: TaskForceStrings,
   accent: ConversationAccent,
-  agentFill: Color,
   agentInk: Color,
   humanMaxWidth: Dp,
   agentMaxWidth: Dp,
@@ -916,7 +913,7 @@ private fun TaskForceLedgerItem(
       Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.End) {
         Box {
           Surface(
-            shape = chatBubbleShape(LocalFleetDarkTheme.current),
+            shape = ChatBubbleShape,
             color = accent.bubble,
             modifier = Modifier
               .widthIn(max = humanMaxWidth)
@@ -1043,14 +1040,14 @@ private fun TaskForceLedgerItem(
             }
             Box {
               Surface(
-                shape = chatBubbleShape(LocalFleetDarkTheme.current),
-                color = agentFill,
+                shape = androidx.compose.ui.graphics.RectangleShape,
+                color = Color.Transparent,
                 modifier = Modifier
                   .widthIn(max = maxCommodoreBubbleWidth)
                   .combinedClickable(onClick = {}, onLongClick = onOpenMenu),
               ) {
                 CompositionLocalProvider(LocalContentColor provides agentInk) {
-                  Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                  Column {
                     replySourceSeq(entry)?.let { LedgerReference(it, bySeq, false, strings, agentInk, onReveal) }
                     if (entry.text.isNotBlank()) OpenUiMessageBody(
                       raw = entry.text,

@@ -183,7 +183,7 @@ internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (As
   val activityList: LazyListScope.() -> Unit = {
     // The header badge counts these too, so say where the number comes from.
     if (state.approvals.isNotEmpty()) item(key = "approvals") {
-      val accent = conversationAccent(state.tone, LocalFleetDarkTheme.current)
+      val accent = conversationAccent(LocalFleetDarkTheme.current)
       Row(Modifier.fillMaxWidth().background(accent.button.copy(alpha = .16f), RoundedCornerShape(16.dp))
         .clickable(role = Role.Button) { close(); store.focusApproval() }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -342,7 +342,7 @@ private fun operationDetail(row: Operation, nav: AdmiralNavigation, decide: (Ask
   val state = store.state
   val task = row.task
   val ko = isAppKorean()
-  val accent = conversationAccent(state.tone, LocalFleetDarkTheme.current)
+  val accent = conversationAccent(LocalFleetDarkTheme.current)
   val idle = store.pending == null
   var confirmRecall by remember { mutableStateOf(false) }
 

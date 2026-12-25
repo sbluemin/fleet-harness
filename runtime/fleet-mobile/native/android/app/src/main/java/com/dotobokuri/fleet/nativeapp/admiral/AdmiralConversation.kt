@@ -44,7 +44,7 @@ internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back:
   // The chat canvas is a background, so it does not supply a Material foreground like Surface does.
   CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
     val dark = LocalFleetDarkTheme.current
-    val accent = conversationAccent(nav.store.state.tone, dark)
+    val accent = conversationAccent(dark)
     val inPlanning = nav.store.activePlan != null
     if (reduced) {
       val plan = nav.store.activePlan
@@ -80,7 +80,7 @@ private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean,
   val state = store.state
   val ko = isAppKorean()
   val dark = LocalFleetDarkTheme.current
-  val accent = conversationAccent(state.tone, dark)
+  val accent = conversationAccent(dark)
   val focus = LocalFocusManager.current
   var clear by remember { mutableStateOf(false) }
   var panel by remember { mutableStateOf<Panel?>(null) }
@@ -323,7 +323,7 @@ internal fun AdmiralBubble(nav: AdmiralNavigation, text: String, entry: JSONObje
       strings = ConversationStrings(locale), attachmentTransport = store.session, attachmentStrings = AttachmentStrings(locale),
       isDarkTheme = dark, maxBubbleWidth = if (human) maxWidth * .88f else maxWidth,
       bubbleBodyStyle = MaterialTheme.typography.bodyLarge,
-      accent = conversationAccent(store.state.tone, dark), admiralSessionKey = store.session.sessionKey,
+      accent = conversationAccent(dark), admiralSessionKey = store.session.sessionKey,
       onOpenCommodore = nav.commodore, onOpenPeerObjective = nav.objective,
       openUiPorts = admiralPorts(nav, ko, actions && !human && entry != null && store.pending == null),
     )

@@ -115,8 +115,7 @@ import com.dotobokuri.fleet.nativeapp.conversation.ReferenceCandidate
 import com.dotobokuri.fleet.nativeapp.conversation.ReferenceCandidateKind
 import com.dotobokuri.fleet.nativeapp.conversation.ReferenceComposer
 import com.dotobokuri.fleet.nativeapp.conversation.ReferenceDocument
-import com.dotobokuri.fleet.nativeapp.conversation.chatAgentBubbleColors
-import com.dotobokuri.fleet.nativeapp.conversation.chatBubbleShape
+import com.dotobokuri.fleet.nativeapp.conversation.ChatBubbleShape
 import com.dotobokuri.fleet.nativeapp.conversation.conversationAccent
 import com.dotobokuri.fleet.nativeapp.conversation.listGlobalInstalledPlugins
 import com.dotobokuri.fleet.nativeapp.conversation.pluginDisplayName
@@ -173,7 +172,7 @@ internal fun CommanderChatScreen(
   val palette = rememberHomePalette()
   val isDark = LocalFleetDarkTheme.current
   val pageColor = chatPageColor(isDark)
-  val accent = remember(isDark) { conversationAccent(null, isDark) }
+  val accent = remember(isDark) { conversationAccent(isDark) }
   val scope = rememberCoroutineScope()
   val locale = remember(korean) { if (korean) Locale.KOREAN else Locale.ENGLISH }
   val attachmentStrings = remember(locale) { AttachmentStrings(locale) }
@@ -416,35 +415,6 @@ internal fun CommanderChatScreen(
           korean = korean,
           modifier = Modifier.weight(1f),
         )
-        if (uiState.activeWorkingCount > 0 && !readOnly) {
-          Surface(
-            onClick = {
-              if (uiState.activeWorkingCount >= 2) confirmingStopAll = true
-              else controller.stopActiveTurns(uiState.workingSessionIds.firstOrNull())
-            },
-            enabled = !uiState.isStopping,
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.errorContainer,
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Icon(Icons.Rounded.Stop, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
-              Text(
-                text = if (uiState.activeWorkingCount >= 2) {
-                  if (korean) "모두 정지" else "Stop all"
-                } else {
-                  if (korean) "정지" else "Stop"
-                },
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                maxLines = 1,
-              )
-            }
-          }
-        }
         IconButton(onClick = controller::refresh, modifier = Modifier.size(38.dp)) {
           Icon(
             imageVector = Icons.Outlined.Refresh,
@@ -621,7 +591,6 @@ internal fun CommanderChatScreen(
           document = document,
           candidates = emptyList(),
           onEdit = { document = it },
-          accent = accent,
           placeholder = if (readOnly) {
             if (korean) "보기 전용 연결에서는 보낼 수 없어요." else "Read-only connections cannot send messages."
           } else placeholder,
@@ -740,33 +709,19 @@ internal fun CommanderChatScreen(
             }
           },
           trailing = {
-            Spacer(Modifier.width(4.dp))
-            IconButton(
-              onClick = doSend,
-              enabled = canSend,
-              modifier = Modifier.size(44.dp).semantics {
-                contentDescription = if (korean) "보내기" else "Send"
-              },
-            ) {
-              Box(
-                modifier = Modifier
-                  .size(34.dp)
-                  .clip(CircleShape)
-                  .background(accent.button.copy(alpha = if (canSend || uiState.isSending) 1f else 0.5f)),
-                contentAlignment = Alignment.Center,
-              ) {
-                if (uiState.isSending || preparing) {
-                  CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = accent.icon)
-                } else {
-                  Icon(
-                    Icons.Rounded.ArrowUpward,
-                    null,
-                    Modifier.size(18.dp),
-                    tint = accent.icon.copy(alpha = if (canSend) 1f else 0.5f),
-                  )
-                }
-              }
-            }
+            com.dotobokuri.fleet.nativeapp.ui.ComposerAction(
+              canSend = canSend,
+              isSending = uiState.isSending || preparing,
+              sendLabel = if (korean) "보내기" else "Send",
+              sendingLabel = if (korean) "보내는 중" else "Sending",
+              onSend = doSend,
+              stopLabel = if (uiState.activeWorkingCount >= 2) (if (korean) "모두 정지" else "Stop all") else if (korean) "정지" else "Stop",
+              isStopping = uiState.isStopping,
+              onStop = if (uiState.activeWorkingCount > 0 && !readOnly && !hasSendable) ({
+                if (uiState.activeWorkingCount >= 2) confirmingStopAll = true
+                else controller.stopActiveTurns(uiState.workingSessionIds.firstOrNull())
+              }) else null,
+            )
           },
         )
       }
@@ -1085,8 +1040,7 @@ private fun CommanderChatTimelineRow(
   korean: Boolean,
 ) {
   val palette = rememberHomePalette()
-  val (agentBg, agentFg) = remember(isDark) { chatAgentBubbleColors(isDark) }
-  val shape = remember(isDark) { chatBubbleShape(isDark) }
+  val shape = remember(isDark) { ChatBubbleShape }
   val clockText = remember(item.at) { formatCommanderClock(item.at) }
 
   when (item) {
@@ -1126,8 +1080,8 @@ private fun CommanderChatTimelineRow(
           }
           Surface(color = accentBubble, shape = shape, modifier = Modifier.quoteOnHold(
             body, if (korean) "사람" else "You", onQuote)) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              if (body.isNotBlank()) Text(body, style = MaterialTheme.typography.bodyMedium, color = accentInk)
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              if (body.isNotBlank()) Text(body, style = MaterialTheme.typography.bodyLarge, color = accentInk)
               SentQuotes(quotes, korean)
               if (item.attachmentCount > 0) {
                 Text(
@@ -1182,16 +1136,12 @@ private fun CommanderChatTimelineRow(
               )
             }
           }
-          Surface(color = agentBg, shape = shape, modifier = Modifier.quoteOnHold(
-            item.text, item.speakerName, onQuote.takeUnless { item.isStreaming })) {
-            Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-              MarkdownBody(
-                text = item.text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = agentFg,
-              )
-            }
-          }
+          MarkdownBody(
+            text = item.text,
+            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+            color = palette.primaryText,
+            modifier = Modifier.quoteOnHold(item.text, item.speakerName, onQuote.takeUnless { item.isStreaming }),
+          )
         }
       }
     }

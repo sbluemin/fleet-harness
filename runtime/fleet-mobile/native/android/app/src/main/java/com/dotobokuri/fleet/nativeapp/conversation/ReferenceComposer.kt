@@ -46,7 +46,10 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.ui.FleetShape
 import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import com.dotobokuri.fleet.nativeapp.ui.fleetTokens
@@ -346,7 +349,6 @@ internal fun ReferenceComposer(
   document: ReferenceDocument,
   candidates: List<ReferenceCandidate>,
   onEdit: (ReferenceDocument) -> Unit,
-  accent: ConversationAccent,
   placeholder: String,
   composerLabel: String,
   pickLabel: String,
@@ -441,7 +443,6 @@ internal fun ReferenceComposer(
   }
   var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
   val scroll = rememberScrollState()
-  val maxHeight = with(LocalDensity.current) { 132.sp.toDp() }
   SideEffect {
     onPickerVisibility(deckVisible)
     onDeckModeChanged?.invoke(deckMode)
@@ -494,28 +495,33 @@ internal fun ReferenceComposer(
   }
 
   Surface(
-    modifier = Modifier.fillMaxWidth(), color = tokens.surfaceCapsule, shape = RoundedCornerShape(25.dp),
-    border = BorderStroke(1.dp, if (focused) accent.bubble else tokens.surfaceCapsuleRim),
+    modifier = Modifier.fillMaxWidth(), color = tokens.surfaceCapsule, shape = FleetShape.Large,
+    border = BorderStroke(1.dp, tokens.surfaceCapsuleRim),
   ) {
     Column {
       tray()
-      Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        leading()
-        if (showAtButton && enabled) {
-          IconButton(
-            onClick = { apply(document.startReference()) },
-            modifier = Modifier.size(40.dp),
-          ) { Icon(Icons.Outlined.AlternateEmail, pickLabel, Modifier.size(20.dp)) }
-        }
-        Box(
-          Modifier.weight(1f).padding(start = if (!showAtButton) 4.dp else 0.dp, top = 8.dp, bottom = 8.dp),
-          contentAlignment = Alignment.CenterStart,
-        ) {
-          if (document.value.text.isEmpty()) {
-            Text(placeholder, style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      ComposerFrame(
+        // The words get their own line as soon as someone is writing.
+        expanded = focused || document.value.text.isNotEmpty(),
+        leading = {
+          Row {
+            leading()
+            if (showAtButton && enabled) {
+              IconButton(
+                onClick = { apply(document.startReference()) },
+                modifier = Modifier.size(48.dp),
+              ) { Icon(Icons.Outlined.AlternateEmail, pickLabel, Modifier.size(20.dp)) }
+            }
           }
-          Box(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(scroll)) {
+        },
+        trailing = trailing,
+      ) {
+        Box(contentAlignment = Alignment.CenterStart) {
+          if (document.value.text.isEmpty()) {
+            Text(placeholder, style = MaterialTheme.typography.bodyLarge,
+              color = tokens.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          Box(Modifier.fillMaxWidth().heightIn(max = 184.dp).verticalScroll(scroll)) {
             if (document.chips.isNotEmpty()) layout?.let { result ->
               ReferenceDecorations(result, members, document.chips, tint, error, avatar)
             }
@@ -525,9 +531,8 @@ internal fun ReferenceComposer(
               enabled = enabled,
               visualTransformation = transformation,
               onTextLayout = { layout = it },
-              textStyle = MaterialTheme.typography.bodyMedium.copy(
+              textStyle = MaterialTheme.typography.bodyLarge.copy(
                 color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 22.sp,
               ),
               cursorBrush = SolidColor(tint),
               keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -542,7 +547,51 @@ internal fun ReferenceComposer(
             )
           }
         }
-        trailing()
+      }
+    }
+  }
+}
+
+/**
+ * One line at rest, two while writing: the words above, the controls below. A single layout keeps
+ * the text field in place, so it holds focus and the keyboard while the shape changes.
+ */
+@Composable
+private fun ComposerFrame(
+  expanded: Boolean,
+  leading: @Composable () -> Unit,
+  trailing: @Composable () -> Unit,
+  text: @Composable () -> Unit,
+) {
+  Layout(content = {
+    Box { leading() }
+    Box { trailing() }
+    Box { text() }
+  }) { (leadingNode, trailingNode, textNode), constraints ->
+    val width = constraints.maxWidth
+    val loose = Constraints(maxWidth = width)
+    val start = leadingNode.measure(loose)
+    val end = trailingNode.measure(loose)
+    val inset = 16.dp.roundToPx()
+    val gap = 4.dp.roundToPx()
+    val bar = maxOf(start.height, end.height, 48.dp.roundToPx())
+    if (expanded) {
+      val body = textNode.measure(Constraints.fixedWidth((width - inset * 2).coerceAtLeast(0)))
+      val top = 12.dp.roundToPx()
+      layout(width, top + body.height + bar) {
+        body.placeRelative(inset, top)
+        start.placeRelative(0, top + body.height + (bar - start.height) / 2)
+        end.placeRelative(width - end.width, top + body.height + (bar - end.height) / 2)
+      }
+    } else {
+      val left = if (start.width == 0) inset else start.width + gap
+      val right = if (end.width == 0) inset else end.width + gap
+      val body = textNode.measure(Constraints.fixedWidth((width - left - right).coerceAtLeast(0)))
+      val height = maxOf(52.dp.roundToPx(), bar, body.height + gap * 2)
+      layout(width, height) {
+        start.placeRelative(0, (height - start.height) / 2)
+        body.placeRelative(left, (height - body.height) / 2)
+        end.placeRelative(width - end.width, (height - end.height) / 2)
       }
     }
   }
