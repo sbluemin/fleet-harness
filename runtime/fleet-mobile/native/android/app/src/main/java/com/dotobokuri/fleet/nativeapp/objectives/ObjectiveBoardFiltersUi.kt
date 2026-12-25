@@ -110,7 +110,7 @@ internal fun BoardFilterBar(
 ) {
   val ko = strings.isKorean
   val reset = if (ko) "초기화" else "Reset"
-  val filterLabel = if (ko) "필터" else "Filters"
+  val filterLabel = if (ko) "거르기" else "Filter"
   val conditions = listOf(
     Triple(if (ko) "확인 필요" else "Needs attention", filters.onlyAttention, filters.copy(onlyAttention = !filters.onlyAttention)),
     Triple(if (ko) "기한 있음" else "Has due date", filters.onlyDue, filters.copy(onlyDue = !filters.onlyDue)),

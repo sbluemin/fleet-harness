@@ -336,7 +336,7 @@ private fun DelegationRow(nav: AdmiralNavigation, entry: JSONObject, open: (Stri
   FleetRow(
     title = name,
     onClick = { open(id) },
-    modifier = Modifier.padding(top = FleetSpace.Paragraph),
+    modifier = Modifier.padding(horizontal = 8.dp).padding(top = FleetSpace.Paragraph),
     inPage = true,
     leading = { CrewAvatar(nav, target, name, 32.dp) },
     trailing = mark?.let { { FleetRowMark(it, it.label(ko)) } },

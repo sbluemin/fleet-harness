@@ -1425,7 +1425,7 @@ private fun DetailProposalsSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             DetailActionButton(strings.rejectProposal, !isMutating) { onReject(proposal.id) }
-            DetailActionButton(strings.approveProposal, !isMutating, primary = true) { onApprove(proposal.id) }
+            DetailActionButton(strings.approveProposal, !isMutating, primary = objective.criteriaProposals.size == 1) { onApprove(proposal.id) }
             FleetMenuButton(if (strings.isKorean) "제안 메뉴" else "Proposal menu", enabled = !isMutating) { dismiss ->
               FleetMenuItem(
                 Icons.Outlined.Edit,
@@ -1703,7 +1703,7 @@ private fun DetailActionBar(
     val steers = !objective.isDone && objective.hasPendingEdits
     val completes = allowedActions.showComplete && !steers && !hasProposals
     val commences = allowedActions.showCommenceOrResume && !objective.commanderStarted && !hasProposals && !steers
-    val chatIsMain = !steers && !completes && !commences
+    val chatIsMain = !steers && !completes && !commences && !hasProposals
     Row(
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
