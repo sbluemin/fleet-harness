@@ -28,7 +28,6 @@ export interface RoadSegment {
   readonly curvePhase: number;
   readonly curveAmp2?: number | undefined;
   readonly curvePhase2?: number | undefined;
-  readonly isMainRoad?: boolean | undefined;
   readonly isBridgeDeck?: boolean | undefined;
 }
 

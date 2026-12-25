@@ -11,6 +11,7 @@ import { bindWellWater } from "./scene-materials.js";
 import { hash2, isInBrookChannel, smoothstep } from "./scene-math.js";
 import { addContactShadow, addFenceRun, addHangingStreetlamp, addHouseRoof, addWoodenBench } from "./scene-props.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
+import { isMeadowGround } from "./scene-regions.js";
 import { minRoadDistance } from "./scene-road-query.js";
 import { queueInstancedSlot } from "./scene-slot-queue.js";
 import { addCameraOccluder, addGrassClearZone, hasPropOverlap, isClearPropSpot } from "./scene-spatial.js";
@@ -374,7 +375,7 @@ export function placeFoothillCrags(ctx: SceneContext, pass: WorldRebuildPass): v
       if (isInBrookChannel(cx, cz, 4.5)) continue;
       if (villages.some((v) => Math.hypot(cx - v.x, cz - v.z) < v.radius + 4.5)) continue;
       const cy = getTerrainBaseHeight(ctx, cx, cz);
-      if (cy < 0.18) continue;
+      if (cy < 0.18 || !isMeadowGround(ctx, cx, cz)) continue;
       const csc = 0.88 + hash2(cx, cz) * 0.58;
       queueInstancedSlot(ctx, "foothill-crag", {
         x: cx,

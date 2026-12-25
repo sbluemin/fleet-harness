@@ -4,6 +4,8 @@ import { type Color, Group, type Object3D } from "three";
 
 import type { WorldVillageSpec, WorldZoneSpec } from "../../../shared/world-types.js";
 import { createInstancedBucketBuilder, disposeObjectTree, type InstancedBucketBuilder } from "../instanced-buckets.js";
+import { WORLD_MAIN_ROADS, WORLD_ROAD_LINKS } from "../world-layout.js";
+import type { NavRoad } from "../world-road-graph.js";
 import { WORLD_PLAY_RADIUS } from "../world-scale.js";
 import { syncVillageBiomeParticlesInternal, triggerDistrictCelebration } from "./scene-ambient.js";
 import { buildVillage, buildZoneStructures, placeGateWelcomeStones } from "./scene-architecture.js";
@@ -153,7 +155,7 @@ function resetWorldEpoch(ctx: SceneContext, pass: WorldRebuildPass): void {
   ctx.core.currentVillages = villages;
   syncTerrainTerraceCaches(ctx, zones, villages);
 
-  // 1. 광장 ↔ 사령관 마을 정문 자연 S자 시골 오솔길 + 외곽 순환 산책로(전 목교 연동) 생성
+  // 1. 광장 → 큰 길(`world-layout.ts`) → 마을 정문
   ctx.roads.roadSegments = [];
 }
 
@@ -248,6 +250,17 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
   ctx.lod.lastLodCamX = Number.NaN;
 }
 
+/** 먼 길찾기가 따라갈 큰 길·다리·지역 안 길. */
+function navRoads(ctx: SceneContext): NavRoad[] {
+  const roads: NavRoad[] = [...WORLD_MAIN_ROADS.map((road) => road.points), ...WORLD_ROAD_LINKS];
+  for (const { definition, placement } of ctx.regions.regionField.active) {
+    for (const path of definition.paths ?? []) {
+      roads.push(path.points.map((point) => ({ x: placement.x + point.x, z: placement.z + point.z })));
+    }
+  }
+  return roads;
+}
+
 export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], villages: readonly WorldVillageSpec[] = []): boolean {
   const { navGrid } = ctx.core;
   const { prevDistrictVisuals } = ctx.architecture;
@@ -298,7 +311,7 @@ export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], vi
 
     ctx.core.currentSignature = sig;
     rebuildWorld(ctx, staticZones, villages);
-    navGrid.bake(ctx.spatial.staticColliders, (x, z) => isWaterBlocked(ctx, x, z), (x, z) => isOnDeck(ctx, x, z), WORLD_PLAY_RADIUS);
+    navGrid.bake(ctx.spatial.staticColliders, (x, z) => isWaterBlocked(ctx, x, z), (x, z) => isOnDeck(ctx, x, z), WORLD_PLAY_RADIUS, navRoads(ctx));
 
     for (let ci = 0; ci < celebrationTargets.length; ci += 1) {
       const ct = celebrationTargets[ci]!;

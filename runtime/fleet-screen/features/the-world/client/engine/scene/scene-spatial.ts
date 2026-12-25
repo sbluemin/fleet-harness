@@ -6,6 +6,7 @@ import { WORLD_PLAY_RADIUS, WORLD_SPATIAL_GRID_HALF_EXTENT } from "../world-scal
 import type { SceneContext } from "./scene-context.js";
 import { isInBrookChannel } from "./scene-math.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
+import { isMeadowGround } from "./scene-regions.js";
 import { minRoadDistance } from "./scene-road-query.js";
 import { SpatialGrid2D } from "./scene-spatial-grid.js";
 import { getGroundHeight, getTerrainBaseHeight } from "./scene-terrain.js";
@@ -191,7 +192,7 @@ export function isClearPropSpot(ctx: SceneContext, pass: WorldRebuildPass, px: n
   const { villages, zones } = pass;
   const r = Math.hypot(px, pz);
   if (!allowNearPlaza && r < 18.0) return false;
-  if (r > WORLD_PLAY_RADIUS - 2.0) return false;
+  if (r > WORLD_PLAY_RADIUS - 2.0 || !isMeadowGround(ctx, px, pz)) return false;
   if (isInBrookChannel(px, pz, clearance)) return false;
   if (getTerrainBaseHeight(ctx, px, pz) < 0.16) return false;
   if (zones.some((z) => z.kind !== "plaza" && Math.hypot(px - z.x, pz - z.z) < z.radius + clearance)) return false;

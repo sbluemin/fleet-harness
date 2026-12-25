@@ -408,68 +408,6 @@ export function buildBrookBridgesAndFlora(ctx: SceneContext, b: InstancedBucketB
       addCameraOccluder(ctx, rx, rz, 0.48, 1.18, 0, "foliage");
     }
   }
-
-  // 시냇물 양끝(±BROOK_SPAN_HALF_X) 이끼 바위 샘물 클러스터 + 바위 외곽 갈대 마감 (샘물 바위 안쪽까지 물길 연속 연결)
-  const hasCustomRock = assetRegistry.hasCustomModel("river-rock");
-  for (const endSign of [-1, 1] as const) {
-    const endX = endSign * (BROOK_SPAN_HALF_X - 0.8);
-    const bpEnd = brookProfile(endX);
-    const springRocks: { readonly x: number; readonly z: number }[] = [];
-    const rockOffsets: readonly [number, number, number][] = [
-      [0.45 * endSign, 0, 1.95],
-      [-0.45 * endSign, -1.35, 1.42],
-      [-0.40 * endSign, 1.38, 1.48],
-      [1.15 * endSign, -0.78, 1.62],
-      [1.08 * endSign, 0.84, 1.54],
-      [-1.85 * endSign, -1.78, 1.08],
-      [-1.75 * endSign, 1.78, 1.12],
-    ];
-    for (let ri = 0; ri < rockOffsets.length; ri += 1) {
-      const [ox, oz, sc] = rockOffsets[ri]!;
-      const rx = endX + ox;
-      const rz = bpEnd.centerZ + oz;
-      const ry = Math.max(-0.22, getTerrainBaseHeight(ctx, rx, rz));
-      springRocks.push({ x: rx, z: rz });
-      if (hasCustomRock) {
-        queueInstancedSlot(ctx, "river-rock", {
-          x: rx,
-          y: ry - 0.07,
-          z: rz,
-          rotationY: hash2(rx, rz) * Math.PI * 2,
-          scale: sc * 1.12,
-        });
-      } else {
-        b.addDodeca(
-          ri % 2 === 0 ? matStone : matStoneDark,
-          [rx, ry + 0.35 * sc, rz],
-          [0.95 * sc, 0.68 * sc, 0.88 * sc],
-          [0.18 * ri, hash2(rx, rz) * Math.PI, 0.12],
-          { flat: true, castShadow: true, receiveShadow: true },
-        );
-      }
-    }
-    // 샘물 바위 외곽 갈대 다발 4기 (바위 중심 관통 회피)
-    for (const reedOff of [[-3.1, -1.9], [-2.9, 1.9], [-0.2, -2.65], [-0.3, 2.65]] as const) {
-      const rx = endX + reedOff[0] * endSign;
-      const rz = bpEnd.centerZ + reedOff[1];
-      if (springRocks.some((sr) => Math.hypot(rx - sr.x, rz - sr.z) < 1.35)) continue;
-      const ry = Math.max(-0.08, getTerrainBaseHeight(ctx, rx, rz));
-      const endReedScale = 1.05 + hash2(rz, rx) * 0.35;
-      if (hasCustomReeds) {
-        queueInstancedSlot(ctx, "reeds", {
-          x: rx,
-          y: ry - 0.04,
-          z: rz,
-          rotationY: hash2(rx, rz) * Math.PI * 2,
-          scale: endReedScale,
-        });
-        addCameraOccluder(ctx, rx, rz, 0.58 * endReedScale, 1.42 * endReedScale, 0, "foliage");
-      } else {
-        b.addCylinder(matFoliageBase, [rx, ry + 0.35, rz], [0.06, 0.92, 0.06], undefined, { color: 0x3e9e4c });
-        addCameraOccluder(ctx, rx, rz, 0.48, 1.22, 0, "foliage");
-      }
-    }
-  }
 }
 
 /** 시냇가 상시 3D 낚시 포인트 표식 (나무 말뚝 + 작은 낚시 팻말 + 물결 랜턴 찌, 멀리서도 인지 가능) */

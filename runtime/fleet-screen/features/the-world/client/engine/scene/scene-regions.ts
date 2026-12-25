@@ -134,3 +134,8 @@ export function updateRegionStages(ctx: SceneContext, frame: SceneFrame): void {
     });
   }
 }
+
+/** 초원 물체를 놓을 수 있는 땅인지 — 지역 안은 지역이 스스로 꾸민다. */
+export function isMeadowGround(ctx: SceneContext, x: number, z: number): boolean {
+  return ctx.regions.regionField.regionAt(x, z) === null;
+}

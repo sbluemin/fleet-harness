@@ -512,7 +512,7 @@ export const WorldMinimap = memo(
     const roads = useMemo(
       () => WORLD_MAIN_ROADS.map((road) => ({
         id: road.id,
-        d: mapPath(road.points.filter((_, index) => index % 3 === 0 || index === road.points.length - 1), metrics),
+        d: mapPath(road.points, metrics),
       })),
       [metrics],
     );

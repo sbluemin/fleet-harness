@@ -2,8 +2,6 @@ import { Vector4 } from "three";
 import {
   WORLD_BROOK_DISCARD_X,
   WORLD_BROOK_FADE_START_X,
-  WORLD_BROOK_TAPER_END_X,
-  WORLD_BROOK_TAPER_START_X,
   WORLD_ROAD_BROOK_FADE_HALF_X,
   worldGlslFloat,
 } from "./world-scale.js";
@@ -211,9 +209,7 @@ void main() {
   float bankOrganic = (vnoise(vWorldPos.xz * 0.42) - 0.5) * 0.14
     + (vnoise(vWorldPos.xz * 1.15) - 0.5) * 0.065
     + (vnoise(vWorldPos.xz * 3.10) - 0.5) * 0.030;
-  // 시냇물 양끝(±164.5..171.6m) 수로 폭 자연 테이퍼링 — 샘물 바위(±170.8m) 안쪽까지 자연 유입
-  float endNarrow = smoothstep(${worldGlslFloat(WORLD_BROOK_TAPER_START_X)}, ${worldGlslFloat(WORLD_BROOK_TAPER_END_X)}, abs(wx)) * 0.56;
-  float effShore = rawShore + endNarrow + bankOrganic;
+  float effShore = rawShore + bankOrganic;
 
   // 목교 6기 교각·교대 부근 부드러운 물결 근접도 및 교량 하부 은은한 수면 음영
   float dMin = min(

@@ -32,11 +32,11 @@ export const WORLD_REGION_SITES: readonly WorldRegionSite[] = Object.values(REGI
 export interface WorldMainRoad {
   readonly id: string;
   readonly width: number;
-  /** 약 6m 간격으로 표본한 중심선. */
+  /** 약 12m 간격으로 표본한 중심선. */
   readonly points: readonly WorldPoint[];
 }
 
-const ROAD_SAMPLE_STEP = 6;
+const ROAD_SAMPLE_STEP = 12;
 
 /** 제어점을 모두 지나는 Catmull-Rom 곡선의 표본. */
 function sampleRoad(controls: readonly WorldPoint[]): readonly WorldPoint[] {

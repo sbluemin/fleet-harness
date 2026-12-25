@@ -20,6 +20,9 @@ import {
   WORLD_FOOTHILL_GROVE_COUNT,
   WORLD_FOOTHILL_GROVE_MIN_RADIUS,
   WORLD_GRASS_CHUNK_GRID,
+  WORLD_GROVE_BIOME_CELL,
+  WORLD_GROVE_CELL,
+  WORLD_GROVE_MIN_RADIUS,
   WORLD_HORIZON_ATMO_END_RADIUS,
   WORLD_HORIZON_ATMO_START_RADIUS,
   WORLD_HORIZON_BACK_COUNT,
@@ -32,8 +35,6 @@ import {
   WORLD_MAX_FLOWERS_PER_CHUNK,
   WORLD_MAX_GRASS,
   WORLD_MAX_GRASS_PER_CHUNK,
-  WORLD_MID_GROVE_MIN_RADIUS,
-  WORLD_MID_GROVE_SPAN,
   WORLD_PLAY_RADIUS,
   worldGlslFloat,
 } from "../world-scale.js";
@@ -44,7 +45,7 @@ import { ownMat } from "./scene-materials.js";
 import { hash2, isInBrookChannel, meadowSunPatch } from "./scene-math.js";
 import { addContactShadow, addFenceRun } from "./scene-props.js";
 import type { WorldRebuildPass } from "./scene-rebuild.js";
-import { isThinnedByRegion } from "./scene-regions.js";
+import { isMeadowGround, isThinnedByRegion } from "./scene-regions.js";
 import { minRoadDistance } from "./scene-road-query.js";
 import { queueInstancedSlot } from "./scene-slot-queue.js";
 import {
@@ -1016,7 +1017,7 @@ export function tryAddMeadowTree(
 ): boolean {
   const { bucketBuilder, placedTrees, villages, worldEpochGroup, zones } = pass;
   const rCenter = Math.hypot(tx, tz);
-  if (rCenter < 16.5 || rCenter > WORLD_PLAY_RADIUS - 1.5) return false;
+  if (rCenter < 16.5 || rCenter > WORLD_PLAY_RADIUS - 1.5 || !isMeadowGround(ctx, tx, tz)) return false;
   if (isInBrookChannel(tx, tz, 1.85)) return false;
   const gy = getTerrainBaseHeight(ctx, tx, tz);
   if (gy < 0.16) return false;
@@ -1145,7 +1146,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
     { x: 0.0, z: -66.0, radius: 8.5, count: 6, primary: "birch", secondary: "pine" },
     { x: 0.0, z: 46.0, radius: 7.5, count: 5, primary: "blossom", secondary: "oak" },
   ];
-  // 중·외곽 마을 사이 숲 군락(r = 88..134m) + 최외곽 산기슭 울창한 숲 띠(r = 144..168m) — 황금각 위상 분산으로 반복 패턴 차단
+  // 넓은 들판의 숲 군락(격자마다 흩뿌림) + 산기슭을 두르는 울창한 숲 띠
   const groveSpecies: readonly [GroveTreeKind, GroveTreeKind][] = [
     ["pine", "birch"],
     ["oak", "cypress"],
@@ -1154,38 +1155,25 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
     ["blossom", "oak"],
     ["pine", "oak"],
   ];
-  const midOuterCount = 34;
-  for (let mi = 0; mi < midOuterCount; mi += 1) {
-    const baseAng = (mi / midOuterCount) * Math.PI * 2 + 0.14;
-    const ang = baseAng + (hash2(mi * 3.7, 11.1) - 0.5) * 0.18;
-    const rad = WORLD_MID_GROVE_MIN_RADIUS + hash2(mi * 5.3, 7.9) * WORLD_MID_GROVE_SPAN;
-    const [primary, secondary] = groveSpecies[mi % groveSpecies.length]!;
-    forestGroves.push({
-      x: Math.cos(ang) * rad,
-      z: Math.sin(ang) * rad,
-      radius: 8.5 + hash2(mi * 2.1, 4.7) * 3.8,
-      count: 5 + (mi % 3),
-      primary,
-      secondary,
-    });
-  }
-  // 북·서·남·동 최외곽 중경 빈 초원(r = 128..156m) 전용 보강 소군락 12개
-  const outerFillGroves: readonly [number, number, GroveTreeKind, GroveTreeKind][] = [
-    [-14.0, -142.0, "birch", "pine"],
-    [18.0, -144.0, "cypress", "oak"],
-    [-42.0, -138.0, "pine", "birch"],
-    [44.0, -136.0, "oak", "blossom"],
-    [-142.0, -18.0, "birch", "cypress"],
-    [-144.0, 22.0, "oak", "pine"],
-    [-132.0, -44.0, "pine", "oak"],
-    [-136.0, 48.0, "blossom", "birch"],
-    [142.0, -20.0, "cypress", "oak"],
-    [140.0, 26.0, "birch", "blossom"],
-    [-24.0, 142.0, "oak", "birch"],
-    [28.0, 144.0, "cypress", "blossom"],
-  ];
-  for (const [fx, fz, pKind, sKind] of outerFillGroves) {
-    forestGroves.push({ x: fx, z: fz, radius: 9.2, count: 6, primary: pKind, secondary: sKind });
+  const groveCells = Math.floor(WORLD_PLAY_RADIUS / WORLD_GROVE_CELL);
+  for (let cz = -groveCells; cz < groveCells; cz += 1) {
+    for (let cx = -groveCells; cx < groveCells; cx += 1) {
+      if (hash2(cx * 3.7, cz * 5.3) > 0.72) continue;
+      const x = (cx + 0.18 + hash2(cx * 2.1, cz * 7.9) * 0.64) * WORLD_GROVE_CELL;
+      const z = (cz + 0.18 + hash2(cz * 2.3, cx * 6.7) * 0.64) * WORLD_GROVE_CELL;
+      const rad = Math.hypot(x, z);
+      if (rad < WORLD_GROVE_MIN_RADIUS || rad > WORLD_FOOTHILL_GROVE_MIN_RADIUS || !isMeadowGround(ctx, x, z)) continue;
+      const species = hash2(Math.floor(x / WORLD_GROVE_BIOME_CELL) * 4.1, Math.floor(z / WORLD_GROVE_BIOME_CELL) * 9.7);
+      const [primary, secondary] = groveSpecies[Math.floor(species * groveSpecies.length)]!;
+      forestGroves.push({
+        x,
+        z,
+        radius: 9 + hash2(cx * 1.9, cz * 4.7) * 6,
+        count: 6 + Math.floor(hash2(cz * 8.3, cx * 1.3) * 5),
+        primary,
+        secondary,
+      });
+    }
   }
   const foothillCount = WORLD_FOOTHILL_GROVE_COUNT;
   for (let fi = 0; fi < foothillCount; fi += 1) {
@@ -1229,6 +1217,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
         const bz = g.z + Math.sin(bang) * brad;
         if (
           !isInBrookChannel(bx, bz, 1.5)
+          && isMeadowGround(ctx, bx, bz)
           && Math.hypot(bx, bz) < WORLD_PLAY_RADIUS - 2.0
           && !zones.some((z) => z.kind !== "plaza" && Math.hypot(bx - z.x, bz - z.z) < z.radius + 1.8)
           && !villages.some((v) => Math.hypot(bx - v.x, bz - v.z) < v.radius + 2.0)
@@ -1252,6 +1241,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
         if (
           ly >= 0.16
           && !isInBrookChannel(lx, lz, 2.0)
+          && isMeadowGround(ctx, lx, lz)
           && Math.hypot(lx, lz) < WORLD_PLAY_RADIUS - 3.0
           && !zones.some((z) => z.kind !== "plaza" && Math.hypot(lx - z.x, lz - z.z) < z.radius + 2.2)
           && !villages.some((v) => Math.hypot(lx - v.x, lz - v.z) < v.radius + 2.5)
@@ -1274,6 +1264,7 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
         if (
           my >= 0.16
           && !isInBrookChannel(mx, mz, 2.0)
+          && isMeadowGround(ctx, mx, mz)
           && Math.hypot(mx, mz) < WORLD_PLAY_RADIUS - 2.5
           && !zones.some((z) => z.kind !== "plaza" && Math.hypot(mx - z.x, mz - z.z) < z.radius + 2.2)
           && !villages.some((v) => Math.hypot(mx - v.x, mz - v.z) < v.radius + 2.4)
@@ -1298,7 +1289,8 @@ export function plantForestGroves(ctx: SceneContext, pass: WorldRebuildPass): vo
           if (
             fy >= 0.16
             && !isInBrookChannel(fx, fz, 1.5)
-            && Math.hypot(fx, fz) < WORLD_PLAY_RADIUS - 2.5
+            && isMeadowGround(ctx, fx, fz)
+          && Math.hypot(fx, fz) < WORLD_PLAY_RADIUS - 2.5
             && !zones.some((z) => z.kind !== "plaza" && Math.hypot(fx - z.x, fz - z.z) < z.radius + 1.8)
             && !villages.some((v) => Math.hypot(fx - v.x, fz - v.z) < v.radius + 2.0)
             && minRoadDistance(ctx, fx, fz).dist > 2.1
