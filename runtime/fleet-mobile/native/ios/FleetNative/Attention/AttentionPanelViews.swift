@@ -121,13 +121,8 @@ struct AttentionApprovalPanelView: View {
       .frame(maxWidth: 560, maxHeight: 680)
       .background(
         AttentionPalette.canvas,
-        in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        in: RoundedRectangle(cornerRadius: FleetRadius.large, style: .continuous)
       )
-      .overlay(
-        RoundedRectangle(cornerRadius: 24, style: .continuous)
-          .strokeBorder(AttentionPalette.strongHairline, lineWidth: 1)
-      )
-      .shadow(color: AttentionPalette.floatingShadow, radius: 22, x: 0, y: 10)
       .padding(.horizontal, 14)
       .padding(.vertical, 24)
       .transition(
@@ -155,100 +150,69 @@ struct AttentionApprovalPanelView: View {
   }
 
   private var panelHeader: some View {
-    HStack(spacing: 10) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(strings.approvalTitle)
-          .font(.headline)
-          .foregroundStyle(FleetPalette.text)
-          .accessibilityAddTraits(.isHeader)
+    HStack(spacing: FleetSpace.s) {
+      Text(strings.approvalTitle)
+        .fleetText(.title, weight: .medium)
+        .foregroundStyle(FleetPalette.text)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(totalApprovalCount > 0 ? strings.approvalHeadCount(totalApprovalCount) : "")
 
-        Text(totalApprovalCount > 0 ? strings.approvalHeadCount(totalApprovalCount) : strings.approvalEmpty)
-          .font(.caption)
-          .foregroundStyle(FleetPalette.secondary)
-      }
-
-      Spacer(minLength: 8)
+      Spacer(minLength: FleetSpace.s)
 
       Button(action: { dismiss(.closeButton) }) {
-        HStack(spacing: 6) {
-          if returnsToList { Text(strings.returnToList).font(.subheadline.weight(.semibold)) }
-          Image(systemName: "xmark")
-            .font(.system(size: 13, weight: .bold))
-            .frame(width: 32, height: 32)
-            .background(AttentionPalette.subtleFill, in: Circle())
+        HStack(spacing: 0) {
+          if returnsToList { Text(strings.returnToList).fleetText(.aux, weight: .medium) }
+          FleetBarIcon(symbol: "xmark")
         }
         .foregroundStyle(FleetPalette.text)
-        .frame(minHeight: 44)
         .contentShape(Rectangle())
       }
       .buttonStyle(AttentionPressScaleStyle())
       .accessibilityLabel(returnsToList ? strings.returnToList : strings.approvalClose)
       .accessibilityIdentifier("attentionApprovalPanelCloseButton")
     }
-    .padding(.horizontal, 18)
-    .padding(.vertical, 14)
-    .overlay(alignment: .bottom) {
-      Divider().overlay(AttentionPalette.hairline)
-    }
+    .padding(.leading, FleetSpace.screen)
+    .padding(.trailing, FleetSpace.s)
+    .padding(.top, FleetSpace.s)
   }
 
   private var readOnlyBanner: some View {
-    HStack(spacing: 8) {
-      Image(systemName: "eye")
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(AttentionPalette.awaitingForeground)
-        .accessibilityHidden(true)
-
-      Text(strings.readOnlyNotice)
-        .font(.caption)
-        .foregroundStyle(FleetPalette.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 10)
-    .background(AttentionPalette.awaitingBackground.opacity(0.6))
-    .accessibilityIdentifier("attentionApprovalReadOnlyNotice")
+    Text(strings.readOnlyNotice)
+      .fleetText(.aux)
+      .foregroundStyle(FleetPalette.secondary)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, FleetSpace.screen)
+      .padding(.vertical, FleetSpace.s)
+      .accessibilityIdentifier("attentionApprovalReadOnlyNotice")
   }
 
   private var toastStrip: some View {
-    VStack(spacing: 6) {
+    VStack(spacing: FleetSpace.xs) {
       ForEach(toasts) { toast in
         Text(toast.text)
-          .font(.caption.weight(.medium))
-          .foregroundStyle(toast.isWarning ? AttentionPalette.urgentForeground : .primary)
+          .fleetText(.aux)
+          .foregroundStyle(toast.isWarning ? FleetPalette.coral : FleetPalette.text)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 8)
-          .background(
-            toast.isWarning ? AttentionPalette.urgentBackground : AttentionPalette.subtleFill,
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-          )
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.top, 10)
+    .padding(.horizontal, FleetSpace.screen)
+    .padding(.top, FleetSpace.xs)
   }
 
   private var emptyState: some View {
-    VStack(spacing: 10) {
-      Image(systemName: "checkmark.shield")
-        .font(.system(size: 32, weight: .light))
-        .foregroundStyle(FleetPalette.secondary)
-        .accessibilityHidden(true)
-
+    VStack(spacing: FleetSpace.s) {
       Text(strings.approvalEmpty)
-        .font(.subheadline.weight(.semibold))
+        .fleetText(.body)
         .foregroundStyle(FleetPalette.text)
-        .multilineTextAlignment(.center)
 
       Text(strings.approvalEmptyMore)
-        .font(.footnote)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
-        .multilineTextAlignment(.center)
         .frame(maxWidth: 300)
     }
+    .multilineTextAlignment(.center)
     .frame(maxWidth: .infinity)
-    .padding(.horizontal, 24)
+    .padding(.horizontal, FleetSpace.xl)
     .padding(.vertical, 52)
     .accessibilityIdentifier("attentionApprovalPanelEmpty")
   }
@@ -256,15 +220,15 @@ struct AttentionApprovalPanelView: View {
   private func sectionHeader(title: String, note: String) -> some View {
     VStack(alignment: .leading, spacing: 2) {
       Text(title)
-        .font(.footnote.weight(.bold))
+        .fleetText(.body, weight: .medium)
         .foregroundStyle(FleetPalette.text)
         .accessibilityAddTraits(.isHeader)
 
       Text(note)
-        .font(.caption)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
     }
-    .padding(.horizontal, 2)
+    .padding(.horizontal, FleetSpace.xs)
   }
 }
 
@@ -295,50 +259,22 @@ struct AttentionComputerCardView: View {
       let canDecline = isTargetVerified && !cardState.isSubmitting && !cardState.isReadOnly
         && selection.request.accepts(.declined, now: nowMs)
 
-      VStack(alignment: .leading, spacing: 12) {
-        HStack(alignment: .top, spacing: 10) {
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(isExpired || isLow ? AttentionPalette.urgentBackground : AttentionPalette.awaitingBackground)
-            .frame(width: 34, height: 34)
-            .overlay {
-              Image(systemName: "desktopcomputer")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(
-                  isExpired || isLow ? AttentionPalette.urgentForeground : AttentionPalette.awaitingForeground
-                )
-            }
-            .accessibilityHidden(true)
-
-          VStack(alignment: .leading, spacing: 2) {
-            Text(strings.computerTitle)
-              .font(.subheadline.weight(.bold))
-              .foregroundStyle(FleetPalette.text)
-              .fixedSize(horizontal: false, vertical: true)
-
-            if let verifiedObjective {
-              SwarmTitleView(
-                strings.computerFrom(verifiedObjective),
-                mode: cardState.objectiveExecutionMode,
-                referenceId: cardState.objectiveId,
-                textStyle: .caption1
-              )
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-            } else {
-              Text(cardState.isLoadingDisplay ? strings.targetLoadingLabel : strings.targetUnverifiedLabel)
-                .font(.caption)
-                .foregroundStyle(AttentionPalette.awaitingForeground)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-
-          countdownBadge(secondsLeft: secondsLeft, isExpired: isExpired, isLow: isLow)
+      VStack(alignment: .leading, spacing: FleetSpace.m) {
+        AttentionCardHead(
+          title: strings.computerTitle,
+          detail: verifiedObjective.map(strings.computerFrom)
+            ?? (cardState.isLoadingDisplay ? strings.targetLoadingLabel : strings.targetUnverifiedLabel),
+          warns: verifiedObjective == nil
+        ) {
+          Text(isExpired ? strings.expiredLabel : strings.remainingCompact(secondsLeft))
+            .fleetText(.aux, weight: .medium)
+            .monospacedDigit()
+            .foregroundStyle(isExpired || isLow ? FleetPalette.coral : FleetPalette.warn)
+            .fixedSize()
         }
 
         Text(strings.computerLead)
-          .font(.footnote)
+          .fleetText(.body)
           .foregroundStyle(FleetPalette.text)
           .fixedSize(horizontal: false, vertical: true)
 
@@ -364,18 +300,18 @@ struct AttentionComputerCardView: View {
 
         if let status = cardState.statusMessage, !status.isEmpty {
           Text(status)
-            .font(.caption)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
 
         if let error = cardState.errorMessage, !error.isEmpty {
           Text(error)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(AttentionPalette.urgentForeground)
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.coral)
         }
 
         Text(strings.computerEffect)
-          .font(.caption)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
 
         actionButtons(
@@ -389,73 +325,56 @@ struct AttentionComputerCardView: View {
           primaryId: "attentionComputerAlways_\(selection.request.id)"
         )
       }
-      .padding(14)
-      .background(
-        AttentionPalette.elevatedSurface,
-        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-          .strokeBorder(
-            isExpired || isLow ? AttentionPalette.urgentForeground.opacity(0.45) : AttentionPalette.hairline,
-            lineWidth: 1
-          )
-      )
+      .fleetCard()
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("attentionComputerCard_\(selection.request.id)")
       .id(selection)
     }
   }
 
-  private func countdownBadge(secondsLeft: Int, isExpired: Bool, isLow: Bool) -> some View {
-    let progress = isExpired ? 0.0 : min(1.0, max(0.0, Double(secondsLeft) / Self.holdSeconds))
-
-    return HStack(spacing: 5) {
-      ZStack {
-        Circle()
-          .stroke(AttentionPalette.hairline, lineWidth: 2)
-        Circle()
-          .trim(from: 0, to: progress)
-          .stroke(
-            isExpired || isLow ? AttentionPalette.urgentForeground : AttentionPalette.awaitingForeground,
-            style: StrokeStyle(lineWidth: 2, lineCap: .round)
-          )
-          .rotationEffect(.degrees(-90))
-      }
-      .frame(width: 14, height: 14)
-      .accessibilityHidden(true)
-
-      Text(isExpired ? strings.expiredLabel : strings.remainingCompact(secondsLeft))
-        .font(.caption.monospacedDigit().weight(.semibold))
-        .foregroundStyle(
-          isExpired || isLow ? AttentionPalette.urgentForeground : AttentionPalette.awaitingForeground
-        )
-    }
-    .padding(.horizontal, 8)
-    .padding(.vertical, 5)
-    .background(
-      isExpired || isLow ? AttentionPalette.urgentBackground : AttentionPalette.awaitingBackground,
-      in: Capsule()
-    )
-  }
-
   private func metadataRow(label: String, values: [String]) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: 2) {
       Text(label)
-        .font(.caption2.weight(.semibold))
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.secondary)
 
       Text(values.joined(separator: ", "))
-        .font(.caption)
+        .fleetText(.aux)
         .foregroundStyle(FleetPalette.text)
-        .lineLimit(nil)
-        .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 10)
-    .padding(.vertical, 8)
-    .background(AttentionPalette.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+  }
+}
+
+/// What is asked and by whom. The time left keeps its own line at accessibility text sizes.
+struct AttentionCardHead<Trailing: View>: View {
+  let title: String
+  let detail: String
+  var warns = false
+  @ViewBuilder let trailing: Trailing
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  var body: some View {
+    let layout = dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: FleetSpace.xs))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: FleetSpace.m))
+    layout {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+          .fleetText(.body, weight: .medium)
+          .foregroundStyle(FleetPalette.text)
+          .accessibilityAddTraits(.isHeader)
+        if !detail.isEmpty {
+          Text(detail)
+            .fleetText(.aux)
+            .foregroundStyle(warns ? FleetPalette.warn : FleetPalette.secondary)
+        }
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      trailing
+    }
   }
 }
 
@@ -547,38 +466,13 @@ struct AttentionDescriptionCardView: View {
       let canReject = isTargetVerified && !cardState.isSubmitting && !cardState.isReadOnly
         && selection.request.accepts(.reject, now: nowMs)
 
-      VStack(alignment: .leading, spacing: 12) {
-        HStack(alignment: .top, spacing: 10) {
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(AttentionPalette.subtleFill)
-            .frame(width: 34, height: 34)
-            .overlay {
-              Image(systemName: "doc.text.magnifyingglass")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(FleetPalette.text)
-            }
-            .accessibilityHidden(true)
-
-          VStack(alignment: .leading, spacing: 2) {
-            Text(strings.descriptionTitle)
-              .font(.subheadline.weight(.bold))
-              .foregroundStyle(FleetPalette.text)
-              .fixedSize(horizontal: false, vertical: true)
-
-            if let verifiedProposer, let verifiedTarget {
-              Text(strings.proposerTo(from: verifiedProposer, to: verifiedTarget))
-                .font(.caption)
-                .foregroundStyle(FleetPalette.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            } else {
-              Text(cardState.isLoadingDisplay ? strings.targetLoadingLabel : strings.targetUnverifiedLabel)
-                .font(.caption)
-                .foregroundStyle(AttentionPalette.awaitingForeground)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-        }
+      VStack(alignment: .leading, spacing: FleetSpace.m) {
+        AttentionCardHead(
+          title: strings.descriptionTitle,
+          detail: verifiedProposer.flatMap { from in verifiedTarget.map { strings.proposerTo(from: from, to: $0) } }
+            ?? (cardState.isLoadingDisplay ? strings.targetLoadingLabel : strings.targetUnverifiedLabel),
+          warns: !isTargetVerified
+        ) { EmptyView() }
 
         if !isTargetVerified {
           unverifiedTargetBanner(
@@ -590,11 +484,8 @@ struct AttentionDescriptionCardView: View {
 
         if replaced {
           Text(strings.descriptionReplaced)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(AttentionPalette.awaitingForeground)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(AttentionPalette.awaitingBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.warn)
         }
 
         if isLoadingBefore {
@@ -602,16 +493,14 @@ struct AttentionDescriptionCardView: View {
             ProgressView()
               .controlSize(.small)
             Text(strings.descriptionLoading)
-              .font(.footnote)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(12)
-          .background(AttentionPalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           .accessibilityIdentifier("attentionDescriptionLoading_\(selection.request.id)")
         } else if let before {
           let diff = ApprovalDiff(before: before, after: after)
-          VStack(alignment: .leading, spacing: 8) {
+          VStack(alignment: .leading, spacing: FleetSpace.m) {
             descriptionBlock(
               label: strings.descriptionNowLabel,
               pieces: diff.before,
@@ -627,14 +516,14 @@ struct AttentionDescriptionCardView: View {
 
         if let status = cardState.statusMessage, !status.isEmpty {
           Text(status)
-            .font(.caption)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
 
         if let error = cardState.errorMessage, !error.isEmpty {
           Text(error)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(AttentionPalette.urgentForeground)
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.coral)
         }
 
         actionButtons(
@@ -648,15 +537,7 @@ struct AttentionDescriptionCardView: View {
           primaryId: "attentionDescriptionApprove_\(selection.request.id)"
         )
       }
-      .padding(14)
-      .background(
-        AttentionPalette.elevatedSurface,
-        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-          .strokeBorder(AttentionPalette.hairline, lineWidth: 1)
-      )
+      .fleetCard()
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("attentionDescriptionCard_\(selection.request.id)")
       .id(selection)
@@ -674,22 +555,17 @@ struct AttentionDescriptionCardView: View {
       text.append(span)
     }
     if text.characters.allSatisfy(\.isWhitespace) { text = AttributedString(strings.descriptionNone) }
-    return VStack(alignment: .leading, spacing: 4) {
+    return VStack(alignment: .leading, spacing: 2) {
       Text(label)
-        .font(.caption2.weight(.bold))
-        .foregroundStyle(isAfter ? AttentionPalette.positiveForeground : .secondary)
+        .fleetText(.aux)
+        .foregroundStyle(FleetPalette.secondary)
 
       Text(text)
-        .font(.footnote)
+        .fleetText(.body)
         .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(10)
-    .background(
-      isAfter ? AttentionPalette.positiveBackground.opacity(0.55) : AttentionPalette.subtleFill,
-      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-    )
   }
 }
 
@@ -707,45 +583,29 @@ struct AttentionQueuedQuestionView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 10) {
-        Button(action: onBack) {
-          Image(systemName: "chevron.left")
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(FleetPalette.text)
-            .frame(width: 44, height: 44)
-            .background(AttentionPalette.elevatedSurface, in: Circle())
-            .overlay(Circle().strokeBorder(AttentionPalette.hairline, lineWidth: 1))
-            .shadow(color: AttentionPalette.floatingShadow, radius: 6, x: 0, y: 2)
-        }
-        .buttonStyle(AttentionPressScaleStyle())
-        .accessibilityLabel(AttentionStrings.current.returnToList)
-        .accessibilityIdentifier("attentionQuestionBackButton")
-
-        Spacer(minLength: 4)
-
+      FleetTopBar {
+        Button(action: onBack) { FleetBarIcon(symbol: "chevron.left") }
+          .buttonStyle(.plain)
+          .accessibilityLabel(AttentionStrings.current.returnToList)
+          .accessibilityIdentifier("attentionQuestionBackButton")
+      } center: {
         Text(cardState.targetName ?? "")
-          .font(.headline)
+          .fleetText(.body, weight: .medium)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(2)
           .multilineTextAlignment(.center)
           .accessibilityAddTraits(.isHeader)
-
-        Spacer(minLength: 4)
-
-        Color.clear
-          .frame(width: 44, height: 44)
-          .accessibilityHidden(true)
+      } trailing: {
+        Color.clear.frame(width: FleetSpace.touch, height: FleetSpace.touch).accessibilityHidden(true)
       }
-      .padding(.horizontal, 16)
-      .padding(.top, 8)
-      .padding(.bottom, 8)
 
       ScrollView {
         AttentionQuestionCardView(selection: selection, cardState: cardState,
           onDecision: onDecision, onOpenObjective: onOpenObjective)
           .disabled(guarded)
           .frame(maxWidth: 680)
-          .padding()
+          .padding(.horizontal, FleetSpace.screen)
+          .padding(.vertical, FleetSpace.s)
       }
       .scrollDismissesKeyboard(.interactively)
       .id(selection.request.id)
@@ -824,54 +684,20 @@ private struct AttentionQuestionCardBody: View {
         && !cardState.isReadOnly
         && selection.request.accepts(.answers(answers), now: currentNowMs)
 
-      VStack(alignment: .leading, spacing: 9) {
-        HStack(alignment: .top, spacing: 10) {
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(AttentionPalette.awaitingBackground)
-            .frame(width: 34, height: 34)
-            .overlay {
-              Image(systemName: "questionmark.bubble")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(AttentionPalette.awaitingForeground)
-            }
-            .accessibilityHidden(true)
-
-          VStack(alignment: .leading, spacing: 2) {
-            if let objTitle = cardState.objectiveTitle, !objTitle.isEmpty {
-              SwarmTitleView(
-                objTitle,
-                mode: cardState.objectiveExecutionMode,
-                referenceId: cardState.objectiveId,
-                textStyle: .subheadline,
-                prefix: "\(strings.questionCardTitle) · "
-              )
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(FleetPalette.warn)
-                .accessibilityAddTraits(.isHeader)
-            } else {
-              Text(strings.questionCardTitle)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(FleetPalette.warn)
-                .accessibilityAddTraits(.isHeader)
-            }
-
-            if !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-              Text("\(strings.questionReasonLabel): \(reason)")
-                .font(.caption)
-                .foregroundStyle(FleetPalette.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-
+      VStack(alignment: .leading, spacing: FleetSpace.l) {
+        AttentionCardHead(
+          title: strings.questionCardTitle,
+          detail: [cardState.objectiveTitle, reason.trimmingCharacters(in: .whitespacesAndNewlines)]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        ) {
           if let onOpenObjective {
             Button(action: onOpenObjective) {
               Text(strings.questionOpenObjective)
-                .font(.caption.weight(.semibold))
+                .fleetText(.aux, weight: .medium)
                 .foregroundStyle(FleetPalette.text)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(AttentionPalette.subtleFill, in: Capsule())
+                .fixedSize()
+                .frame(minHeight: FleetSpace.touch)
+                .contentShape(Rectangle())
             }
             .buttonStyle(AttentionPressScaleStyle())
             .accessibilityIdentifier("attentionQuestionOpenObjectiveButton")
@@ -880,17 +706,16 @@ private struct AttentionQuestionCardBody: View {
 
         if cardState.isReadOnly {
           Text(strings.readOnlyNotice)
-            .font(.caption)
-            .foregroundStyle(AttentionPalette.awaitingForeground)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.warn)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AttentionPalette.awaitingBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
 
         if questions.contains(where: draft.canFill) {
           Button(strings.fillPrevious) { draft.fill(questions) }
-            .font(.subheadline.weight(.semibold))
+            .fleetText(.aux, weight: .medium)
+            .tint(FleetPalette.text)
+            .frame(minHeight: FleetSpace.touch)
             .disabled(cardState.isSubmitting || cardState.isReadOnly)
             .accessibilityIdentifier("attentionFillPrevious")
         }
@@ -901,59 +726,41 @@ private struct AttentionQuestionCardBody: View {
 
         if let status = cardState.statusMessage, !status.isEmpty {
           Text(status)
-            .font(.caption)
+            .fleetText(.aux)
             .foregroundStyle(FleetPalette.secondary)
         }
 
         if let error = cardState.errorMessage, !error.isEmpty {
           Text(error)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(AttentionPalette.urgentForeground)
+            .fleetText(.aux)
+            .foregroundStyle(FleetPalette.coral)
         }
 
-        VStack(alignment: .leading, spacing: 8) {
-          HStack {
-            Text(strings.questionProgress(answered: answeredCount, total: questions.count))
-              .font(.caption.monospacedDigit())
-              .foregroundStyle(FleetPalette.secondary)
-
-            Spacer()
-          }
-
+        VStack(alignment: .leading, spacing: FleetSpace.s) {
           if !canSubmit && !cardState.isSubmitting && !cardState.isReadOnly {
-            Text(strings.questionIncompleteHint)
-              .font(.caption)
+            Text(questions.count > 1
+              ? strings.questionProgress(answered: answeredCount, total: questions.count)
+              : strings.questionIncompleteHint)
+              .fleetText(.aux)
               .foregroundStyle(FleetPalette.secondary)
+              .fixedSize(horizontal: false, vertical: true)
           }
 
           Button {
             editingQuestion = nil
             onDecision(selection, .answers(answers))
           } label: {
-            Text(cardState.isSubmitting ? strings.submittingLabel : strings.questionSubmitAll)
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(canSubmit ? AttentionPalette.primaryActionText : .secondary)
-              .frame(maxWidth: .infinity)
-              .frame(minHeight: 44)
-              .background(
-                canSubmit ? AttentionPalette.primaryActionFill : AttentionPalette.subtleFill,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-              )
+            SettingsPrimaryLabel(
+              title: cardState.isSubmitting ? strings.submittingLabel : strings.questionSubmitAll,
+              isBusy: cardState.isSubmitting, fills: true
+            )
           }
           .buttonStyle(AttentionPressScaleStyle())
           .disabled(!canSubmit)
           .accessibilityIdentifier("attentionQuestionSubmitButton_\(selection.request.id)")
         }
       }
-      .padding(12)
-      .background(
-        AttentionPalette.elevatedSurface,
-        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-          .strokeBorder(AttentionPalette.strongHairline, lineWidth: 1)
-      )
+      .fleetCard()
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("attentionQuestionCard_\(selection.request.id)")
     }
@@ -973,90 +780,66 @@ private struct AttentionQuestionCardBody: View {
     let utf16Count = (draft.texts[question.id] ?? "").utf16.count
     let isDisabled = cardState.isSubmitting || cardState.isReadOnly
 
-    return VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 6) {
-        if let header = question.header, !header.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          Text(header)
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(AttentionPalette.awaitingForeground)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(AttentionPalette.awaitingBackground, in: Capsule())
-        }
+    let hint = question.options.isEmpty ? nil : (question.multiSelect ? strings.questionMultiHint : strings.questionSingleHint)
+    let lead = [total > 1 ? "\(index + 1)/\(total)" : nil,
+                question.header?.trimmingCharacters(in: .whitespacesAndNewlines), hint]
+      .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
 
-        Text("\(index + 1)/\(total)")
-          .font(.caption2.monospacedDigit().weight(.semibold))
+    return VStack(alignment: .leading, spacing: FleetSpace.s) {
+      if !lead.isEmpty {
+        Text(lead)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
-
-        Spacer()
-
-        if !question.options.isEmpty {
-          Text(question.multiSelect ? strings.questionMultiHint : strings.questionSingleHint)
-            .font(.caption2)
-            .foregroundStyle(FleetPalette.secondary)
-        }
       }
 
       Text(question.text)
-        .font(.subheadline.weight(.semibold))
+        .fleetText(.body, weight: .medium)
         .foregroundStyle(FleetPalette.text)
         .fixedSize(horizontal: false, vertical: true)
 
       if let evidence = question.evidence {
         let labels = question.options.filter { evidence.selected.contains($0.id) }.map(\.label).joined(separator: ", ")
         Text([strings.previousAnswer, labels, evidence.reason].filter { !$0.isEmpty }.joined(separator: " · "))
-          .font(.caption)
+          .fleetText(.aux)
           .foregroundStyle(FleetPalette.secondary)
           .lineLimit(1)
       }
 
       if !question.options.isEmpty {
-        VStack(spacing: 6) {
+        VStack(spacing: 0) {
           ForEach(question.options, id: \.id) { option in
             let isSelected = picked.contains(option.id)
             Button {
               toggleOption(optionId: option.id, for: question)
             } label: {
-              HStack(alignment: .top, spacing: 10) {
+              HStack(alignment: .firstTextBaseline, spacing: FleetSpace.m) {
                 Image(
                   systemName: question.multiSelect
                     ? (isSelected ? "checkmark.square.fill" : "square")
                     : (isSelected ? "largecircle.fill.circle" : "circle")
                 )
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(isSelected ? AttentionPalette.primaryActionFill : .secondary)
-                .padding(.top, 1)
+                .font(.system(size: 18))
+                .foregroundStyle(isSelected ? FleetPalette.text : FleetPalette.secondary)
                 .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                   Text(option.label)
-                    .font(.footnote.weight(.semibold))
+                    .fleetText(.body, weight: isSelected ? .medium : .regular)
                     .foregroundStyle(FleetPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
 
                   if let desc = option.description, !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(desc)
-                      .font(.caption)
+                      .fleetText(.aux)
                       .foregroundStyle(FleetPalette.secondary)
-                      .fixedSize(horizontal: false, vertical: true)
                   }
                 }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
               }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 10)
-              .frame(minHeight: 44)
-              .background(
-                isSelected ? AttentionPalette.awaitingBackground.opacity(0.65) : AttentionPalette.subtleFill,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-              )
-              .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                  .strokeBorder(
-                    isSelected ? AttentionPalette.awaitingForeground.opacity(0.55) : Color.clear,
-                    lineWidth: 1
-                  )
-              )
+              .padding(.vertical, FleetSpace.s)
+              .frame(minHeight: FleetSpace.touch)
+              .contentShape(Rectangle())
             }
             .buttonStyle(AttentionPressScaleStyle())
             .disabled(isDisabled)
@@ -1069,31 +852,22 @@ private struct AttentionQuestionCardBody: View {
       VStack(alignment: .trailing, spacing: 4) {
         TextField(strings.questionCustomPlaceholder, text: textBinding, axis: .vertical)
           .focused($editingQuestion, equals: question.id)
-          .font(.footnote)
+          .fleetText(.body)
           .lineLimit(1...3)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 10)
-          .background(AttentionPalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-          .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-              .strokeBorder(AttentionPalette.hairline, lineWidth: 1)
-          )
+          .padding(.horizontal, FleetSpace.l)
+          .padding(.vertical, FleetSpace.m)
+          .fleetComposerSurface()
           .disabled(isDisabled)
           .accessibilityIdentifier("attentionQuestionInput_\(question.id)")
 
         if utf16Count >= Self.maxAnswerUTF16Length - 30 {
           Text(strings.characterCount(utf16Count, limit: Self.maxAnswerUTF16Length))
-            .font(.caption2.monospacedDigit())
+            .fleetText(.aux)
+            .monospacedDigit()
             .foregroundStyle(utf16Count >= Self.maxAnswerUTF16Length ? AttentionPalette.urgentForeground : .secondary)
         }
       }
     }
-    .padding(12)
-    .background(AttentionPalette.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .strokeBorder(AttentionPalette.hairline, lineWidth: 1)
-    )
   }
 
   private func toggleOption(optionId: String, for question: AttentionQuestion) {
@@ -1152,29 +926,15 @@ private func unverifiedTargetBanner(
   strings: AttentionStrings,
   identifier: String
 ) -> some View {
-  HStack(alignment: .top, spacing: 8) {
-    if isLoading {
-      ProgressView()
-        .controlSize(.small)
-    } else {
-      Image(systemName: "exclamationmark.triangle")
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(AttentionPalette.awaitingForeground)
-        .accessibilityHidden(true)
-    }
+  HStack(alignment: .top, spacing: FleetSpace.s) {
+    if isLoading { ProgressView().controlSize(.small) }
 
     Text(isLoading ? strings.targetLoadingNotice : strings.targetUnverifiedNotice)
-      .font(.caption)
-      .foregroundStyle(isLoading ? .secondary : AttentionPalette.awaitingForeground)
+      .fleetText(.aux)
+      .foregroundStyle(isLoading ? FleetPalette.secondary : FleetPalette.warn)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
   }
-  .padding(.horizontal, 10)
-  .padding(.vertical, 8)
-  .background(
-    isLoading ? AttentionPalette.subtleFill : AttentionPalette.awaitingBackground,
-    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-  )
   .accessibilityIdentifier(identifier)
 }
 
@@ -1189,33 +949,21 @@ private func actionButtons(
   secondaryId: String,
   primaryId: String
 ) -> some View {
-  HStack(spacing: 10) {
+  HStack(spacing: FleetSpace.s) {
     Button(action: onSecondary) {
       Text(secondaryTitle)
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(secondaryEnabled ? .primary : .secondary)
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: 44)
-        .background(AttentionPalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(AttentionPalette.hairline, lineWidth: 1)
-        )
+        .fleetText(.body, weight: .medium)
+        .foregroundStyle(secondaryEnabled ? FleetPalette.text : FleetPalette.secondary)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background(FleetPalette.capsule, in: Capsule())
+        .overlay(Capsule().strokeBorder(FleetPalette.capsuleRim, lineWidth: 1))
     }
     .buttonStyle(AttentionPressScaleStyle())
     .disabled(!secondaryEnabled)
     .accessibilityIdentifier(secondaryId)
 
     Button(action: onPrimary) {
-      Text(primaryTitle)
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(primaryEnabled ? AttentionPalette.primaryActionText : .secondary)
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: 44)
-        .background(
-          primaryEnabled ? AttentionPalette.primaryActionFill : AttentionPalette.subtleFill,
-          in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
+      SettingsPrimaryLabel(title: primaryTitle, fills: true)
     }
     .buttonStyle(AttentionPressScaleStyle())
     .disabled(!primaryEnabled)
