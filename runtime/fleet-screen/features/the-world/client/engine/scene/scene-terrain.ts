@@ -298,7 +298,7 @@ export function getTerrainBaseHeight(ctx: SceneContext, x: number, z: number): n
     + Math.cos((x - z * 1.2) * 0.045) * 0.22;
   if (h < 0.24) h = 0.24;
 
-  // 원경 목초지 언덕 & 산맥 실루엣 (r > 176m 부터 부드럽게 솟아오름)
+  // 원경 목초지 언덕 & 산맥 실루엣 (이동 반경 밖에서 부드럽게 솟아오름)
   if (rCenter2 > WORLD_PLAY_RADIUS * WORLD_PLAY_RADIUS) {
     const rCenter = Math.sqrt(rCenter2);
     const rimT = smoothstep(WORLD_PLAY_RADIUS, WORLD_RIM_RISE_END_RADIUS, rCenter);
@@ -662,7 +662,7 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
       }
     }
 
-    // 176m 외곽 언덕: 기슭 그늘·중턱 초원 사면·상부 햇살 능선으로 전체 고도(0..72m)를 3단 변주
+    // 외곽 언덕: 기슭 그늘·중턱 초원 사면·상부 햇살 능선으로 전체 고도(0..72m)를 3단 변주
     const rDist = Math.hypot(vx, vz);
     if (rDist > WORLD_PLAY_RADIUS - 4) {
       const hillT = smoothstep(WORLD_PLAY_RADIUS - 4, WORLD_RIM_COLOR_END_RADIUS, rDist);

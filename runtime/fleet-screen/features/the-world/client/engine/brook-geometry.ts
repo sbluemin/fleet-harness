@@ -45,7 +45,7 @@ export interface BrookBridgeSpec {
 /**
  * 자연스러운 지브리풍 S자 곡류 시냇물 중심선 및 가변 강폭.
  *
- * - 176m 확장 초원(±172m) 전 구간에서 부드러운 S자 곡류(z≈4.1..24.3m)와 완만한 연못 폭을 유지하며
+ * - 강이 흐르는 전 구간에서 부드러운 S자 곡류(z≈4.1..24.3m)와 완만한 연못 폭을 유지하며
  *   중앙 광장 및 다중 링 사령관 마을 앵커와 여유 간격을 유지한다.
  */
 export function brookProfileInto(x: number, out: MutableBrookSample): MutableBrookSample {

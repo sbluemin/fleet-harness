@@ -70,7 +70,7 @@ export function setupBrookWater(ctx: SceneContext): void {
   const { meadowSnowUniform, root } = ctx.core;
   const { brookWarmLightUniforms } = ctx.water;
 
-  // 2. 시냇물 & 연못 수면 메쉬 (|x| <= 172, S자 곡류 전체 커버 · 픽셀 단위 해석 수변 블렌딩)
+  // 2. 시냇물 & 연못 수면 메쉬 (S자 곡류 전체 커버 · 픽셀 단위 해석 수변 블렌딩)
   const brookGeo = (ctx.water.brookGeo = new PlaneGeometry(WORLD_BROOK_PLANE_WIDTH, 56, WORLD_BROOK_PLANE_SEGMENTS_X, 28));
   brookGeo.rotateX(-Math.PI * 0.5);
   const brookMat = (ctx.water.brookMat = new ShaderMaterial({

@@ -231,7 +231,7 @@ export interface PlayerAndCameraController {
     },
   ): void;
   clearDistrictFocus(): void;
-  /** 별빛 상공 자유 비행 모드 (`F` 키) — 항상 에이스 추격 시점으로 176m 초원 상공을 비행하며 해제/클릭 시 유성 급강하한다. */
+  /** 별빛 상공 자유 비행 모드 (`F` 키) — 항상 에이스 추격 시점으로 초원 상공을 비행하며 해제/클릭 시 유성 급강하한다. */
   setOverviewMode(enabled: boolean, options?: { readonly reducedMotion?: boolean | undefined }): void;
   isOverviewMode(): boolean;
   /** 별빛 링 통과 시 단기 비행 가속 부스트(+14m/s, FOV 펀치)를 발동한다. */

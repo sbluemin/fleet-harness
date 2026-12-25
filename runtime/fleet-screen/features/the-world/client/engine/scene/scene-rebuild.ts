@@ -271,7 +271,7 @@ export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], vi
     .map((z) => `${z.id}:${z.kind}:${z.x}:${z.z}:${z.roofTone}`)
     .join("|");
   // outpost 및 completedObjectiveCount(업적 기념비)는 증분 레이어로 분리해
-  // 목표 생성·완료 시 전체 176m 월드 리빌드를 건너뛴다.
+  // 목표 생성·완료 시 전체 월드 리빌드를 건너뛴다.
   // 사령관 추가/삭제, 구역 변경, 티어 변화, 바이옴·랜드마크·루틴 변화는 그대로 정적 시그니처에 남아 즉시 리빌드한다.
   const villageSig = villages
     .map(

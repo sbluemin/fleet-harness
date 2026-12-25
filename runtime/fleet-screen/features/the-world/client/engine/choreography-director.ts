@@ -244,6 +244,10 @@ function brookCenterZAt(x: number): number {
   return brookProfile(x).centerZ;
 }
 
+/** 쉬는 사령관이 놀러 가는 최대 직선거리(m). 넓은 세계를 끝까지 걷느라 마을을 오래 비우지 않게 한다. */
+const EXCURSION_REACH = 210;
+const COMMUTE_MAX_SPEED = 8.5;
+
 const BRIDGE_CROSSINGS = BROOK_BRIDGES.map((bridge) => {
   const halfSpan = bridge.halfSpan + 1.05;
   const sinY = Math.sin(bridge.yaw);
@@ -4700,7 +4704,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
                 ps.workFxCooldown = 5.4 + Math.random() * 2.2;
               }
             }
-            moveSpeed = 3.75;
+            // 멀리 나가 있다가 일이 생기면 뛰어서 돌아온다.
+            moveSpeed = Math.min(COMMUTE_MAX_SPEED, Math.max(3.75, Math.hypot(wt.x - m.x, wt.z - m.z) / 18));
           } else if (!m.carrying) {
             // 대기 중인 사령관: 자기 마을 구역 순회 + 중앙 길드 광장·퀘스트 게시판·별빛 연못·모닥불·시냇물 낚시터·이웃 마을까지 자유 산책!
             if (ps.workingCommute) {
@@ -4809,6 +4814,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
                       const snapped = navGrid ? navGrid.snapToOpen(spot.x, spot.z, true) : spot;
                       if (!allowPlaza && isCentralPlazaCoord(snapped.x, snapped.z)) continue;
                       if (minMoveDist > 0 && Math.hypot(snapped.x - m.x, snapped.z - m.z) <= minMoveDist) continue;
+                      if (Math.hypot(snapped.x - patrolPlan.centerX, snapped.z - patrolPlan.centerZ) > EXCURSION_REACH) continue;
                       if (!isWalkable(snapped.x, snapped.z)) continue;
                       if (!isExcursionSpotFree(snapped.x, snapped.z)) continue;
                       return { ...spot, x: snapped.x, z: snapped.z };
@@ -4835,6 +4841,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
                     // 이웃 사령관 마을로 마실 가기 — 사령관이 많아도 한 마을에 방문객이 몰리지 않도록 마을당 방문객 최대 1명으로 제한!
                     const others = [...villagePatrolPlans.values()].filter((vp) => {
                       if (vp.commodoreId === patrolPlan.commodoreId) return false;
+                      if (Math.hypot(vp.centerX - m.x, vp.centerZ - m.z) > EXCURSION_REACH) return false;
                       let guestCount = 0;
                       for (let vi = 0; vi < motionList.length; vi += 1) {
                         const om = motionList[vi]!;

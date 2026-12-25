@@ -272,9 +272,12 @@ export function placePergolas(ctx: SceneContext, pass: WorldRebuildPass): void {
     const pergolaSpots: readonly [number, number, number, boolean][] = [
       [-13.0, -1.6, 0.30, true],  // 광장 서쪽 쉼터 아치 (우물·원탁·소집종·가로등·자작나무 완전 이격)
       [14.6, -4.6, -0.45, true],  // 광장 동북쪽 산책 아치 (풍차·게시판·연못·울타리 완전 이격)
-      [-66.0, -32.0, 0.82, false],
-      [72.0, -30.0, -0.78, false],
-      [4.0, 74.0, 3.05, false],
+      [-66.0, -26.0, 0.82, false],
+      [68.0, -26.0, -0.78, false],
+      [15.0, 74.0, 3.05, false],
+      [-12.0, -178.0, 0.20, false],
+      [186.0, -18.0, -1.40, false],
+      [-186.0, -18.0, 1.40, false],
     ];
     for (const [px, pz, pyaw, inPlaza] of pergolaSpots) {
       if (!inPlaza && !isClearPropSpot(ctx, pass, px, pz, 2.8)) continue;
@@ -319,25 +322,29 @@ export function placeOuterHayBales(ctx: SceneContext, pass: WorldRebuildPass): v
   const { assetRegistry } = ctx.core;
   const { bucketBuilder, placedMicroProps } = pass;
 
-  // (g) 외곽 목초지·풍차 언덕 전원 건초 더미 (hay-bale.glb, r = 92..156m 빈 초원 포인트)
+  // (g) 외곽 목초지·풍차 언덕 전원 건초 더미 (hay-bale.glb)
   if (assetRegistry.hasCustomModel("hay-bale")) {
     const hayCandidates: readonly [number, number, number][] = [
-      [-8.0, -134.0, 0.4],
+      [-14.0, -134.0, 0.4],
       [32.0, -132.0, -0.6],
       [-136.0, -8.0, 1.2],
-      [-134.0, 34.0, 2.1],
-      [-82.0, -100.0, 0.7],
-      [96.0, 60.0, -1.8],
-      [-92.0, 66.0, 2.4],
-      [92.0, -98.0, -0.4],
-      [136.0, -12.0, -1.1],
-      [132.0, 42.0, -2.2],
+      [-62.0, -112.0, 0.7],
+      [110.0, 138.0, -1.8],
+      [136.0, -8.0, -1.1],
       [-36.0, 134.0, 2.8],
       [38.0, 132.0, -2.7],
-      [-116.0, -84.0, 0.9],
-      [114.0, -78.0, -0.9],
-      [-112.0, 92.0, 1.9],
-      [108.0, 88.0, -2.1],
+      [108.0, -214.0, 0.5],
+      [336.0, -256.0, -0.9],
+      [337.0, -238.0, 1.6],
+      [-224.0, -346.0, 0.3],
+      [-244.0, -345.0, 2.1],
+      [-242.0, 346.0, -0.4],
+      [-262.0, 345.0, 1.1],
+      [222.0, 346.0, 2.4],
+      [340.0, 186.0, -1.3],
+      [-152.0, -320.0, 0.9],
+      [174.0, -126.0, 0.2],
+      [-174.0, 126.0, 2.9],
     ];
     for (const [hx, hz, hyaw] of hayCandidates) {
       if (!isClearPropSpot(ctx, pass, hx, hz, 2.4) || hasPropOverlap(ctx, pass, hx, hz, 2.0)) continue;
