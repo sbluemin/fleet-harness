@@ -149,31 +149,59 @@ struct AttentionApprovalPanelView: View {
     return state
   }
 
+  /// Title in the middle like other sheets. Where both sides leave it no room, it moves below them.
   private var panelHeader: some View {
-    HStack(spacing: FleetSpace.s) {
-      Text(strings.approvalTitle)
-        .fleetText(.title, weight: .medium)
-        .foregroundStyle(FleetPalette.text)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityValue(totalApprovalCount > 0 ? strings.approvalHeadCount(totalApprovalCount) : "")
-
-      Spacer(minLength: FleetSpace.s)
-
-      Button(action: { dismiss(.closeButton) }) {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: FleetSpace.s) {
+        returnButton.frame(maxWidth: .infinity, alignment: .leading)
+        panelTitle.fixedSize()
+        closeButton.frame(maxWidth: .infinity, alignment: .trailing)
+      }
+      VStack(spacing: 0) {
         HStack(spacing: 0) {
-          if returnsToList { Text(strings.returnToList).fleetText(.aux, weight: .medium) }
-          FleetBarIcon(symbol: "xmark")
+          returnButton
+          Spacer(minLength: FleetSpace.s)
+          closeButton
         }
-        .foregroundStyle(FleetPalette.text)
-        .contentShape(Rectangle())
+        panelTitle
+      }
+    }
+    .padding(.horizontal, FleetSpace.s)
+    .padding(.top, FleetSpace.s)
+  }
+
+  private var panelTitle: some View {
+    Text(strings.approvalTitle)
+      .fleetText(.title, weight: .medium)
+      .foregroundStyle(FleetPalette.text)
+      .accessibilityAddTraits(.isHeader)
+      .accessibilityValue(totalApprovalCount > 0 ? strings.approvalHeadCount(totalApprovalCount) : "")
+  }
+
+  @ViewBuilder
+  private var returnButton: some View {
+    if returnsToList {
+      Button(action: { dismiss(.closeButton) }) {
+        Text(strings.returnToList)
+          .fleetText(.aux, weight: .medium)
+          .foregroundStyle(FleetPalette.text)
+          .fixedSize()
+          .padding(.horizontal, FleetSpace.m)
+          .frame(minHeight: FleetSpace.touch)
+          .contentShape(Rectangle())
       }
       .buttonStyle(AttentionPressScaleStyle())
-      .accessibilityLabel(returnsToList ? strings.returnToList : strings.approvalClose)
-      .accessibilityIdentifier("attentionApprovalPanelCloseButton")
+      .accessibilityIdentifier("attentionApprovalPanelReturnButton")
+    } else {
+      Color.clear.frame(width: FleetSpace.touch, height: FleetSpace.touch).accessibilityHidden(true)
     }
-    .padding(.leading, FleetSpace.screen)
-    .padding(.trailing, FleetSpace.s)
-    .padding(.top, FleetSpace.s)
+  }
+
+  private var closeButton: some View {
+    Button(action: { dismiss(.closeButton) }) { FleetBarIcon(symbol: "xmark") }
+      .buttonStyle(AttentionPressScaleStyle())
+      .accessibilityLabel(strings.approvalClose)
+      .accessibilityIdentifier("attentionApprovalPanelCloseButton")
   }
 
   private var readOnlyBanner: some View {
