@@ -1,7 +1,8 @@
-; Fleet Console Newer per-user NSIS installer (x64).
+; Fleet per-user NSIS installer (x64).
 ; Non-collision invariants:
-; - Installs to $LOCALAPPDATA\Programs\Fleet Console Newer (separate from Fleet Console).
-; - Uses HKCU\Software\Fleet Console Newer and Uninstall\com.dotobokuri.fleet-console-newer.
+; - Installs to $LOCALAPPDATA\Programs\Fleet Desktop (avoids JetBrains Fleet's Programs\Fleet and Electron's Programs\Fleet Console).
+; - Uses HKCU\Software\com.dotobokuri.fleet-desktop and Uninstall\com.dotobokuri.fleet-desktop.
+; - Places a single Start Menu shortcut ($SMPROGRAMS\Fleet.lnk) with no subfolder.
 ; - Never touches HKCU\Software\Classes\fleet or Chrome NativeMessagingHosts.
 ; - Supports interactive directory selection and silent updates (/S --force-run).
 
@@ -12,7 +13,7 @@ SetCompressor /SOLID lzma
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.93.3"
+  !error "APP_VERSION must be defined via /DAPP_VERSION=..."
 !endif
 !ifndef STAGE_DIR
   !error "STAGE_DIR must be defined via /DSTAGE_DIR=..."
@@ -24,16 +25,17 @@ SetCompressor /SOLID lzma
   !error "ICON_FILE must be defined via /DICON_FILE=..."
 !endif
 
-!define APP_NAME "Fleet Console Newer"
-!define APP_EXE "Fleet Console Newer.exe"
-!define APP_ID "com.dotobokuri.fleet-console-newer"
+!define APP_NAME "Fleet"
+!define APP_EXE "Fleet.exe"
+!define APP_ID "com.dotobokuri.fleet-desktop"
+!define INSTALL_DIR_NAME "Fleet Desktop"
 !define PUBLISHER "Fleet Console"
-!define REG_APP_KEY "Software\${APP_NAME}"
+!define REG_APP_KEY "Software\${APP_ID}"
 !define REG_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "${OUT_FILE}"
-InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
+InstallDir "$LOCALAPPDATA\Programs\${INSTALL_DIR_NAME}"
 InstallDirRegKey HKCU "${REG_APP_KEY}" "InstallDir"
 RequestExecutionLevel user
 ShowInstDetails show
@@ -43,7 +45,7 @@ ShowUnInstDetails show
 !define MUI_ICON "${ICON_FILE}"
 !define MUI_UNICON "${ICON_FILE}"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
+!define MUI_FINISHPAGE_RUN_TEXT "$(LAUNCH_APP_TEXT)"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -56,8 +58,13 @@ ShowUnInstDetails show
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Korean"
 
+LangString LAUNCH_APP_TEXT ${LANG_ENGLISH} "Launch ${APP_NAME}"
+LangString LAUNCH_APP_TEXT ${LANG_KOREAN} "${APP_NAME} 실행"
+LangString EXE_WRITE_FAILED ${LANG_ENGLISH} "Failed to write ${APP_EXE}. Close ${APP_NAME} and try again."
+LangString EXE_WRITE_FAILED ${LANG_KOREAN} "${APP_EXE} 파일을 쓸 수 없습니다. ${APP_NAME} 앱을 종료한 뒤 다시 시도해 주세요."
+
 Function .onInit
-  ; If upgrading an existing Fleet Console Newer install, preserve its install directory.
+  ; If upgrading an existing Fleet install, preserve its install directory.
   ReadRegStr $0 HKCU "${REG_APP_KEY}" "InstallDir"
   StrCmp $0 "" +2
     StrCpy $INSTDIR $0
@@ -67,7 +74,7 @@ Section "Install"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
 
-  ; Wait briefly if an existing Fleet Console Newer.exe is finishing shutdown during silent self-update.
+  ; Wait briefly if an existing Fleet.exe is finishing shutdown during silent self-update.
   StrCpy $R0 0
   retry_exe:
     ClearErrors
@@ -78,7 +85,7 @@ Section "Install"
     Sleep 250
     Goto retry_exe
   exe_fail:
-    Abort "Failed to write ${APP_EXE}. Close ${APP_NAME} and try again."
+    Abort "$(EXE_WRITE_FAILED)"
   exe_done:
 
   ; Replace resources and helpers cleanly so stale assets from older versions are removed.
@@ -96,12 +103,11 @@ Section "Install"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall ${APP_NAME}.exe"
 
-  ; Shortcuts (separate name from shipped Fleet Console).
-  CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+  ; Single Start Menu shortcut with no subfolder + Desktop shortcut.
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
 
-  ; Registry entries strictly scoped to Fleet Console Newer / com.dotobokuri.fleet-console-newer.
+  ; Registry entries strictly scoped to com.dotobokuri.fleet-desktop.
   WriteRegStr HKCU "${REG_APP_KEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${REG_APP_KEY}" "Version" "${APP_VERSION}"
 
@@ -133,8 +139,7 @@ Section "Uninstall"
   SetShellVarContext current
 
   Delete "$DESKTOP\${APP_NAME}.lnk"
-  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
-  RMDir "$SMPROGRAMS\${APP_NAME}"
+  Delete "$SMPROGRAMS\${APP_NAME}.lnk"
 
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\Uninstall ${APP_NAME}.exe"

@@ -179,3 +179,176 @@ jobs:
           node runtime/fleet-desktop/scripts/upload-release-assets.mjs --platform win
           --version "$(node -p "require('./runtime/fleet-desktop/package.json').version")"
           --tag "$RELEASE_TAG" --dir runtime/fleet-desktop/release
+
+  # 새 Rust/Tauri 데스크톱(Fleet Desktop) — 실패해도 기존 Electron 셸과 Console 릴리스를 막지 않는다.
+  macos-fleet-desktop:
+    if: ${{ !inputs.macos_only }}
+    name: Fleet Desktop macOS arm64
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      # Swift Computer Use 헬퍼가 ScreenCaptureKit macOS 26 SDK API를 쓴다.
+      - name: Select Xcode 26.3 for the macOS 26 SDK
+        shell: bash
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          echo "macOS SDK: $sdk ($DEVELOPER_DIR)"
+          [[ "${sdk%%.*}" -ge 26 ]]
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+      - name: Check Rust toolchain
+        shell: bash
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc --version
+          cargo --version
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Set desktop shell version
+        if: ${{ inputs.desktop_version != '' }}
+        env:
+          DESKTOP_VERSION: ${{ inputs.desktop_version }}
+        shell: bash
+        run: node scripts/set-desktop-version.mjs "$DESKTOP_VERSION"
+      - uses: actions/cache@v4
+        with:
+          path: .native-cache
+          key: fleet-desktop-native-macos-arm64-xcode26.3-${{ hashFiles('runtime/fleet-desktop/native/computer-use/**', 'runtime/fleet-desktop-newer/scripts/build-computer-use-helper.mjs') }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: fleet-desktop-rust-macos-arm64-${{ hashFiles('runtime/fleet-desktop-newer/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            fleet-desktop-rust-macos-arm64-
+      - name: Install and build Fleet Desktop assets
+        env:
+          FLEET_DESKTOP_NATIVE_CACHE: ${{ github.workspace }}/.native-cache
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts --filter @dotobokuri/fleet-desktop-newer...
+          node runtime/fleet-desktop-newer/scripts/build.mjs
+      - name: Package Fleet Desktop (mac arm64)
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        shell: bash
+        run: node runtime/fleet-desktop-newer/scripts/pack-mac.mjs --release
+      - name: Upload Fleet Desktop installers to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: >-
+          node runtime/fleet-desktop-newer/scripts/upload-release-assets.mjs --platform mac
+          --version "$(node -p "require('./runtime/fleet-desktop-newer/package.json').version")"
+          --tag "$RELEASE_TAG" --dir runtime/fleet-desktop-newer/release
+      - name: Warn in workflow summary on failure
+        if: failure()
+        shell: bash
+        run: |
+          echo "::warning::Fleet Desktop (macOS arm64) build/publish failed; existing Fleet Console Desktop and Console release were not blocked."
+          {
+            echo "### ⚠️ Fleet Desktop (macOS arm64) build/publish failed"
+            echo ""
+            echo "Non-blocking (\`continue-on-error: true\`): existing Fleet Console Desktop and Console release assets were not affected."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # 새 Rust/Tauri 데스크톱 Windows x64 — macos_only 복구 시 건너뛰고, 실패해도 기존 릴리스를 막지 않는다.
+  windows-fleet-desktop:
+    if: ${{ !inputs.macos_only }}
+    name: Fleet Desktop Windows x64
+    runs-on: windows-2022
+    continue-on-error: true
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check Rust toolchain and NSIS
+        shell: bash
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$(cygpath -w "$HOME/.cargo/bin")" >> "$GITHUB_PATH"
+          rustc --version
+          cargo --version
+          rustup target list --installed | grep -qx 'x86_64-pc-windows-msvc'
+          makensis_bin=$(command -v makensis || echo "/c/Program Files (x86)/NSIS/makensis.exe")
+          test -x "$makensis_bin"
+          echo "NSIS: $("$makensis_bin" -VERSION) ($makensis_bin)"
+          echo "MAKENSIS=$(cygpath -w "$makensis_bin")" >> "$GITHUB_ENV"
+      - name: Set desktop shell version
+        if: ${{ inputs.desktop_version != '' }}
+        env:
+          DESKTOP_VERSION: ${{ inputs.desktop_version }}
+        shell: bash
+        run: node scripts/set-desktop-version.mjs "$DESKTOP_VERSION"
+      - name: Resolve native toolchain
+        id: toolchain
+        shell: bash
+        run: echo "id=$ImageVersion-dotnet$(dotnet --version)-node$(node -v)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: .native-cache
+          key: fleet-desktop-native-windows-x64-${{ steps.toolchain.outputs.id }}-${{ hashFiles('runtime/fleet-desktop/native/computer-use-windows/**', 'runtime/fleet-desktop-newer/scripts/build-computer-use-helper.mjs') }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: fleet-desktop-rust-windows-x64-${{ hashFiles('runtime/fleet-desktop-newer/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            fleet-desktop-rust-windows-x64-
+      - name: Install and build Fleet Desktop assets
+        env:
+          FLEET_DESKTOP_NATIVE_CACHE: ${{ github.workspace }}\.native-cache
+          FLEET_REQUIRE_COMPUTER_USE_HELPER: '1'
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts --filter @dotobokuri/fleet-desktop-newer...
+          node runtime/fleet-desktop-newer/scripts/build.mjs
+      - name: Package Fleet Desktop installer (nsis, x64)
+        shell: bash
+        run: node runtime/fleet-desktop-newer/scripts/pack-win.mjs
+      - name: Upload Fleet Desktop installer to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: >-
+          node runtime/fleet-desktop-newer/scripts/upload-release-assets.mjs --platform win
+          --version "$(node -p "require('./runtime/fleet-desktop-newer/package.json').version")"
+          --tag "$RELEASE_TAG" --dir runtime/fleet-desktop-newer/release
+      - name: Warn in workflow summary on failure
+        if: failure()
+        shell: bash
+        run: |
+          echo "::warning::Fleet Desktop (Windows x64) build/publish failed; existing Fleet Console Desktop and Console release were not blocked."
+          {
+            echo "### ⚠️ Fleet Desktop (Windows x64) build/publish failed"
+            echo ""
+            echo "Non-blocking (\`continue-on-error: true\`): existing Fleet Console Desktop and Console release assets were not affected."
+          } >> "$GITHUB_STEP_SUMMARY"

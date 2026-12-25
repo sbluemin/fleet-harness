@@ -51,7 +51,7 @@ const MAX_RELAY_ID_LENGTH: usize = 128;
 /// Stock `fleet-core` identifies Desktop clients via `/\bElectron\//u` in User-Agent
 /// (`runtime/fleet-core/core/host/bootstrap/server.ts:293`), and `fleet-core` is read-only.
 pub fn desktop_user_agent() -> String {
-    format!("FleetDesktop Electron/{}", env!("CARGO_PKG_VERSION"))
+    format!("FleetDesktop Electron/{}", env!("FLEET_DESKTOP_VERSION"))
 }
 
 const ALLOWED_RELAY_REQUEST_HEADERS: &[&str] = &[

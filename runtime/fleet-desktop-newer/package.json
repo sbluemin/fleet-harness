@@ -1,7 +1,7 @@
 {
   "name": "@dotobokuri/fleet-desktop-newer",
-  "version": "0.93.3",
-  "description": "Fleet Console Desktop on Rust and Tauri.",
+  "version": "0.94.0",
+  "description": "Fleet Desktop on Rust and Tauri.",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,6 +14,7 @@
     "dev": "node scripts/dev-run.mjs",
     "pack:mac": "node scripts/pack-mac.mjs",
     "pack:win": "node scripts/pack-win.mjs",
+    "test": "node --test scripts/*.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.screen.json",
     "check:rust": "cargo check --manifest-path src-tauri/Cargo.toml"
   },

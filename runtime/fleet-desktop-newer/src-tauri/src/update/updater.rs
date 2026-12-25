@@ -1,6 +1,6 @@
 //! Shell self-updater. Ports runtime/fleet-desktop/src/shell-update.ts with
-//! `latest-newer-mac.yml` feed, SHA-512/SHA-256 verification, codesign + TeamIdentifier
-//! verification, and safe atomic `.app` swap on macOS.
+//! `latest-fleet-desktop-mac.yml` / `latest-fleet-desktop.yml` feeds, SHA-512/SHA-256
+//! verification, codesign + TeamIdentifier verification, and safe atomic `.app` swap on macOS.
 
 use std::{
     fs,
@@ -27,15 +27,13 @@ use crate::core::{
     hub::Fact,
     ports,
 };
-#[cfg(not(target_os = "windows"))]
-use crate::core::env::PRODUCT_NAME;
 #[cfg(any(not(target_os = "windows"), test))]
-use crate::core::env::BUNDLE_ID;
+use crate::core::env::{BUNDLE_ID, ELECTRON_BUNDLE_ID};
 
 #[cfg(target_os = "windows")]
-pub const FEED_FILENAME: &str = "latest-newer.yml";
+pub const FEED_FILENAME: &str = "latest-fleet-desktop.yml";
 #[cfg(not(target_os = "windows"))]
-pub const FEED_FILENAME: &str = "latest-newer-mac.yml";
+pub const FEED_FILENAME: &str = "latest-fleet-desktop-mac.yml";
 const PROD_FEED_BASE: &str = "https://github.com/sbluemin/fleet-harness/releases/latest/download";
 const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const FEED_TIMEOUT: Duration = Duration::from_secs(15);
@@ -314,6 +312,76 @@ fn app_bundle_for_exe(exe: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(any(not(target_os = "windows"), test))]
+pub fn is_allowed_bundle_id(id: Option<&str>) -> bool {
+    matches!(id, Some(id) if id == BUNDLE_ID || id == ELECTRON_BUNDLE_ID)
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+pub fn find_single_staged_app(extract_dir: &Path) -> Result<PathBuf, String> {
+    let mut apps = Vec::new();
+    let entries = fs::read_dir(extract_dir).map_err(|e| e.to_string())?;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let file_type = entry.file_type().map_err(|e| e.to_string())?;
+        if !file_type.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("app") {
+            apps.push(path);
+        }
+    }
+    match apps.len() {
+        0 => Err("staged_app_missing".into()),
+        1 => Ok(apps.pop().unwrap()),
+        _ => Err("multiple_staged_apps".into()),
+    }
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn validate_executable_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
+        return Err("invalid_bundle_executable".into());
+    }
+    Ok(name.to_owned())
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn read_bundle_executable(app_path: &Path) -> Result<String, String> {
+    let plist = app_path.join("Contents/Info.plist");
+    if !plist.is_file() {
+        return Err("info_plist_missing".into());
+    }
+    let out = Command::new("/usr/bin/plutil")
+        .args(["-convert", "json", "-o", "-"])
+        .arg(&plist)
+        .output()
+        .map_err(|e| format!("plutil_exec_failed: {e}"))?;
+    if !out.status.success() {
+        return Err("info_plist_parse_failed".into());
+    }
+    let parsed: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("info_plist_json_failed: {e}"))?;
+    let raw = parsed
+        .get("CFBundleExecutable")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "bundle_executable_missing".to_owned())?;
+    let exec_name = validate_executable_name(raw)?;
+    let exec_path = app_path.join("Contents/MacOS").join(&exec_name);
+    if !exec_path.is_file() {
+        return Err("bundle_executable_not_found".into());
+    }
+    Ok(exec_name)
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
 fn verify_macos_bundle_signature_with<F>(
     packaged: bool,
     current_exe: Result<PathBuf, String>,
@@ -324,7 +392,7 @@ where
     F: FnMut(&Path) -> Result<CodesignInfo, String>,
 {
     let staged_sig = inspect(staged_app)?;
-    if staged_sig.identifier.as_deref() != Some(BUNDLE_ID) {
+    if !is_allowed_bundle_id(staged_sig.identifier.as_deref()) {
         return Err("bundle_identifier_mismatch".into());
     }
     let current_exe = current_exe.map_err(|e| format!("current_exe_failed: {e}"))?;
@@ -382,7 +450,7 @@ impl ShellUpdater {
             ctx,
             lifecycle,
             feed,
-            current_version: env!("CARGO_PKG_VERSION").to_owned(),
+            current_version: env!("FLEET_DESKTOP_VERSION").to_owned(),
             client,
             inner: Mutex::new(Inner {
                 state: UpdateStage::Idle,
@@ -454,7 +522,7 @@ impl ShellUpdater {
                     .await
                     .map_err(|e| e.to_string())?;
                 if resp.status().as_u16() == 404 {
-                    // Missing latest-newer-mac.yml means no new version is published yet.
+                    // Missing feed file means no new version is published yet.
                     return Ok(None);
                 }
                 if !resp.status().is_success() {
@@ -708,7 +776,7 @@ impl ShellUpdater {
             let archive = archive_path.clone();
             let extract = extract_dir.clone();
             let stage_res = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
-                // 3. Extract zip with ditto and locate Fleet Console Newer.app.
+                // 3. Extract zip with ditto and require exactly one `.app` bundle.
                 fs::create_dir_all(&extract).map_err(|e| e.to_string())?;
                 let ditto = Command::new("/usr/bin/ditto")
                     .args(["-x", "-k"])
@@ -721,12 +789,10 @@ impl ShellUpdater {
                     return Err("ditto_extract_failed".into());
                 }
 
-                let staged_app = extract.join(format!("{PRODUCT_NAME}.app"));
-                if !staged_app.is_dir() {
-                    return Err("staged_app_missing".into());
-                }
+                let staged_app = find_single_staged_app(&extract)?;
+                let _ = read_bundle_executable(&staged_app)?;
 
-                // 4. Verify codesign integrity, bundle ID, and signing TeamIdentifier (fail-closed).
+                // 4. Verify codesign integrity, allowed bundle ID, and signing TeamIdentifier (fail-closed).
                 let current_exe = std::env::current_exe().map_err(|e| e.to_string());
                 verify_macos_bundle_signature_with(packaged, current_exe, &staged_app, inspect_codesign)?;
 
@@ -793,7 +859,15 @@ impl ShellUpdater {
                 });
 
             if let Some(target) = target_app {
-                if let Err(err) = spawn_atomic_app_swap(&staged_app, &target, self.ctx.env.packaged) {
+                let exec_name = match read_bundle_executable(&staged_app) {
+                    Ok(name) => name,
+                    Err(err) => {
+                        self.ctx.log.error(format!("shell update executable lookup failed: {err}"));
+                        self.inner.lock().restarting = false;
+                        return;
+                    }
+                };
+                if let Err(err) = spawn_atomic_app_swap(&staged_app, &target, &exec_name, self.ctx.env.packaged) {
                     self.ctx.log.error(format!("shell update swap spawn failed: {err}"));
                     self.inner.lock().restarting = false;
                     return;
@@ -929,16 +1003,20 @@ fn spawn_windows_silent_installer(installer_path: &Path) -> Result<(), String> {
 }
 
 /// Spawns a detached shell helper that waits for this PID to exit, atomically swaps
-/// `staged_app` into `target_app` (rolling back on failure), and relaunches the app.
+/// `staged_app` into `target_app` (rolling back on failure), and relaunches the app's
+/// `CFBundleExecutable`.
 #[cfg(not(target_os = "windows"))]
-fn spawn_atomic_app_swap(staged_app: &Path, target_app: &Path, relaunch_open: bool) -> Result<(), String> {
+fn spawn_atomic_app_swap(
+    staged_app: &Path,
+    target_app: &Path,
+    executable_name: &str,
+    relaunch_open: bool,
+) -> Result<(), String> {
     let pid = std::process::id();
     let backup = target_app.with_extension("app.updating-old");
     let relaunch_cmd = if relaunch_open {
-        // Relaunch binary directly to avoid altering LaunchServices registrations unexpectedly.
-        format!(
-            "\"$2/Contents/MacOS/fleet-desktop-newer\" >/dev/null 2>&1 &"
-        )
+        // Relaunch binary directly (using CFBundleExecutable from Info.plist) to avoid altering LaunchServices registrations unexpectedly.
+        "\"$TARGET/Contents/MacOS/$EXEC_NAME\" >/dev/null 2>&1 &".to_owned()
     } else {
         ":".to_owned()
     };
@@ -948,6 +1026,7 @@ PID="$1"
 TARGET="$2"
 STAGED="$3"
 BACKUP="$4"
+EXEC_NAME="$5"
 i=0
 while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 150 ]; do
   sleep 0.1
@@ -969,6 +1048,7 @@ fi
         .arg(target_app)
         .arg(staged_app)
         .arg(backup)
+        .arg(executable_name)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -999,22 +1079,22 @@ mod tests {
         let payload = b"test-archive-bytes";
         let sha512_b64 = base64::engine::general_purpose::STANDARD.encode(Sha512::digest(payload));
         let artifact = if cfg!(target_os = "windows") {
-            "Fleet-Console-Newer-0.94.0-win-x64.exe"
+            "Fleet-Desktop-0.95.0-win-x64.exe"
         } else {
-            "Fleet-Console-Newer-0.94.0-mac-arm64.zip"
+            "Fleet-Desktop-0.95.0-mac-arm64.zip"
         };
         let yaml = format!(
-            "version: 0.94.0\nfiles:\n  - url: {artifact}\n    sha512: {sha512_b64}\n    size: 18\n"
+            "version: 0.95.0\nfiles:\n  - url: {artifact}\n    sha512: {sha512_b64}\n    size: 18\n"
         );
-        let rel = parse_feed_yaml(&yaml, &feed, "0.93.3", "aarch64").unwrap();
-        assert_eq!(rel.version, "0.94.0");
+        let rel = parse_feed_yaml(&yaml, &feed, "0.94.0", "aarch64").unwrap();
+        assert_eq!(rel.version, "0.95.0");
         assert_eq!(rel.artifact_url, format!("https://example.com/releases/{artifact}"));
         assert!(verify_digest(payload, rel.sha512.as_deref(), rel.sha256.as_deref()));
         assert!(!verify_digest(b"tampered", rel.sha512.as_deref(), rel.sha256.as_deref()));
-        assert!(parse_feed_yaml(&yaml, &feed, "0.94.0", "aarch64").is_none());
+        assert!(parse_feed_yaml(&yaml, &feed, "0.95.0", "aarch64").is_none());
 
         let sig = parse_codesign_dvv(
-            "Identifier=com.dotobokuri.fleet-console-newer\nAuthority=Apple Development: Test\nTeamIdentifier=8TJ9GTYF8J\n",
+            "Identifier=com.dotobokuri.fleet-desktop\nAuthority=Apple Development: Test\nTeamIdentifier=8TJ9GTYF8J\n",
         );
         assert_eq!(sig.identifier.as_deref(), Some(BUNDLE_ID));
         assert_eq!(sig.team_id.as_deref(), Some("8TJ9GTYF8J"));
@@ -1035,7 +1115,7 @@ mod tests {
         assert!(parse_authenticode_output("").is_err());
         assert!(parse_authenticode_output("STATUS=Valid\n").is_err());
 
-        let cur = PathBuf::from("C:\\app\\Fleet Console Newer.exe");
+        let cur = PathBuf::from("C:\\app\\Fleet.exe");
         let inst = PathBuf::from("C:\\tmp\\staging.exe");
 
         // Confirmed NotSigned proceeds on hash verification alone.
@@ -1082,67 +1162,170 @@ mod tests {
     }
 
     #[test]
-    fn macos_signature_verification_fails_closed_on_inspection_failure() {
-        let cur_exe = PathBuf::from("/Applications/Fleet Console Newer.app/Contents/MacOS/fleet-desktop-newer");
-        let staged = PathBuf::from("/tmp/staged/Fleet Console Newer.app");
-        let team_sig = |team: &str| CodesignInfo {
-            identifier: Some(BUNDLE_ID.into()),
+    fn macos_signature_verification_allows_both_ids_rejects_others_and_enforces_team() {
+        let cur_exe = PathBuf::from("/Applications/Fleet.app/Contents/MacOS/Fleet");
+        let staged = PathBuf::from("/tmp/staged/Fleet.app");
+        let team_sig = |id: &str, team: &str| CodesignInfo {
+            identifier: Some(id.into()),
             team_id: Some(team.into()),
             adhoc: false,
         };
-        let adhoc_sig = CodesignInfo {
-            identifier: Some(BUNDLE_ID.into()),
+        let adhoc_sig = |id: &str| CodesignInfo {
+            identifier: Some(id.into()),
             team_id: None,
             adhoc: true,
         };
 
-        // Matching team passes; mismatched team or adhoc replacement fails.
+        // Both BUNDLE_ID and ELECTRON_BUNDLE_ID pass when TeamIdentifier matches.
         assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |_| {
-            Ok(team_sig("8TJ9GTYF8J"))
+            Ok(team_sig(BUNDLE_ID, "8TJ9GTYF8J"))
         })
         .is_ok());
         assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
-            Ok(if p == staged.as_path() { team_sig("OTHERTEAM1") } else { team_sig("8TJ9GTYF8J") })
+            Ok(if p == staged.as_path() {
+                team_sig(ELECTRON_BUNDLE_ID, "8TJ9GTYF8J")
+            } else {
+                team_sig(BUNDLE_ID, "8TJ9GTYF8J")
+            })
         })
-        .is_err());
-        assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
-            Ok(if p == staged.as_path() { adhoc_sig.clone() } else { team_sig("8TJ9GTYF8J") })
-        })
-        .is_err());
+        .is_ok());
+
+        // Unrecognized bundle ID is rejected even with matching TeamIdentifier.
+        assert_eq!(
+            verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
+                Ok(if p == staged.as_path() {
+                    team_sig("com.example.untrusted", "8TJ9GTYF8J")
+                } else {
+                    team_sig(BUNDLE_ID, "8TJ9GTYF8J")
+                })
+            }),
+            Err("bundle_identifier_mismatch".into()),
+        );
+
+        // Different TeamIdentifier is rejected for both allowed IDs.
+        assert_eq!(
+            verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
+                Ok(if p == staged.as_path() {
+                    team_sig(BUNDLE_ID, "OTHERTEAM1")
+                } else {
+                    team_sig(BUNDLE_ID, "8TJ9GTYF8J")
+                })
+            }),
+            Err("signing_team_mismatch".into()),
+        );
+        assert_eq!(
+            verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
+                Ok(if p == staged.as_path() {
+                    team_sig(ELECTRON_BUNDLE_ID, "OTHERTEAM1")
+                } else {
+                    team_sig(BUNDLE_ID, "8TJ9GTYF8J")
+                })
+            }),
+            Err("signing_team_mismatch".into()),
+        );
+        assert_eq!(
+            verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
+                Ok(if p == staged.as_path() {
+                    adhoc_sig(BUNDLE_ID)
+                } else {
+                    team_sig(BUNDLE_ID, "8TJ9GTYF8J")
+                })
+            }),
+            Err("signing_team_mismatch".into()),
+        );
 
         // Inspecting current app failing or returning non-adhoc missing team fails closed.
         assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
-            if p == staged.as_path() { Ok(team_sig("8TJ9GTYF8J")) } else { Err("codesign_verify_failed".into()) }
+            if p == staged.as_path() {
+                Ok(team_sig(BUNDLE_ID, "8TJ9GTYF8J"))
+            } else {
+                Err("codesign_verify_failed".into())
+            }
         })
         .is_err());
         assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |p| {
             if p == staged.as_path() {
-                Ok(team_sig("8TJ9GTYF8J"))
+                Ok(team_sig(BUNDLE_ID, "8TJ9GTYF8J"))
             } else {
                 Ok(CodesignInfo { identifier: Some(BUNDLE_ID.into()), team_id: None, adhoc: false })
             }
         })
         .is_err());
 
-        // Confirmed adhoc current app allows valid BUNDLE_ID staged bundle.
+        // Confirmed adhoc current app allows valid allowed-ID staged bundle.
         assert!(verify_macos_bundle_signature_with(true, Ok(cur_exe.clone()), &staged, |_| {
-            Ok(adhoc_sig.clone())
+            Ok(adhoc_sig(ELECTRON_BUNDLE_ID))
         })
         .is_ok());
 
         // Packaged app outside a .app bundle or missing current_exe fails closed; unpackaged dev binary allowed.
         let dev_exe = PathBuf::from("/work/target/debug/fleet-desktop-newer");
         assert!(verify_macos_bundle_signature_with(true, Ok(dev_exe.clone()), &staged, |_| {
-            Ok(team_sig("8TJ9GTYF8J"))
+            Ok(team_sig(BUNDLE_ID, "8TJ9GTYF8J"))
         })
         .is_err());
         assert!(verify_macos_bundle_signature_with(false, Ok(dev_exe), &staged, |_| {
-            Ok(team_sig("8TJ9GTYF8J"))
+            Ok(team_sig(BUNDLE_ID, "8TJ9GTYF8J"))
         })
         .is_ok());
         assert!(verify_macos_bundle_signature_with(false, Err("no_exe".into()), &staged, |_| {
-            Ok(team_sig("8TJ9GTYF8J"))
+            Ok(team_sig(BUNDLE_ID, "8TJ9GTYF8J"))
         })
         .is_err());
+    }
+
+    #[test]
+    fn staged_app_lookup_requires_exactly_one_app_bundle() {
+        let root = std::env::temp_dir().join(format!("fleet-updater-apps-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+
+        // Zero .app directories -> error.
+        fs::create_dir_all(root.join("__MACOSX")).unwrap();
+        assert_eq!(find_single_staged_app(&root), Err("staged_app_missing".into()));
+
+        // Exactly one .app directory (even with a renamed bundle name) -> Ok.
+        let console_app = root.join("Fleet Console.app");
+        fs::create_dir_all(&console_app).unwrap();
+        assert_eq!(find_single_staged_app(&root), Ok(console_app.clone()));
+
+        // Two .app directories -> rejected.
+        let fleet_app = root.join("Fleet.app");
+        fs::create_dir_all(&fleet_app).unwrap();
+        assert_eq!(find_single_staged_app(&root), Err("multiple_staged_apps".into()));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn reads_bundle_executable_from_info_plist() {
+        let root = std::env::temp_dir().join(format!("fleet-updater-plist-{}", Uuid::new_v4()));
+        let app = root.join("Fleet Console.app");
+        fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        fs::write(app.join("Contents/MacOS/Fleet Console"), b"bin").unwrap();
+        fs::write(
+            app.join("Contents/Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>Fleet Console</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+        assert_eq!(read_bundle_executable(&app), Ok("Fleet Console".into()));
+
+        // Rejects path traversal in CFBundleExecutable.
+        fs::write(
+            app.join("Contents/Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>../evil</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+        assert_eq!(read_bundle_executable(&app), Err("invalid_bundle_executable".into()));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

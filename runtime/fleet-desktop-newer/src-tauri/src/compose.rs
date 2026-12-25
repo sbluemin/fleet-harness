@@ -55,6 +55,9 @@ pub fn run() {
 }
 
 fn wire(app: &tauri::AppHandle, env: Arc<DesktopEnv>, log: Logger) -> crate::core::Result<()> {
+    // Modules open sockets and start tasks while they are built, and the main thread has no runtime of its own.
+    let runtime = tauri::async_runtime::handle();
+    let _entered = runtime.inner().enter();
     let bridge = Arc::new(Bridge::new(log.clone()));
     let hub = Arc::new(Hub::new());
     let host = WebHost::new(app.clone(), bridge.clone(), log.clone(), &env);

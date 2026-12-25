@@ -42,7 +42,7 @@ for (let i = 0; i < argv.length; i++) {
 const isDevBundle = flags.has("--dev");
 const pkg = JSON.parse(readFileSync(join(desktopDir, "package.json"), "utf8"));
 const version = pkg.version;
-const productName = "Fleet Console Newer";
+const productName = "Fleet";
 const cargoBinName = "fleet-desktop-newer.exe";
 const packagedExeName = `${productName}.exe`;
 const targetTriple = "x86_64-pc-windows-msvc";
@@ -174,13 +174,15 @@ if (!makensis) {
   );
 }
 
-const installerName = `Fleet-Console-Newer-${version}-win-x64.exe`;
+const installerName = `Fleet-Desktop-${version}-win-x64.exe`;
 const installerPath = join(outputBase, installerName);
-const nsiScript = join(desktopDir, "build", "installer-newer.nsi");
+const nsiScript = join(desktopDir, "build", "installer.nsi");
 const iconFile = join(desktopDir, "build", "icon.ico");
 rmSync(installerPath, { force: true });
 
 const nsisArgs = [
+  // makensis otherwise reads the Korean strings in the system code page.
+  ...(process.platform === "win32" ? ["/INPUTCHARSET", "UTF8"] : ["-INPUTCHARSET", "UTF8"]),
   `/DAPP_VERSION=${version}`,
   `/DSTAGE_DIR=${stageDir}`,
   `/DOUT_FILE=${installerPath}`,
@@ -211,7 +213,7 @@ const feedYaml = [
   `releaseDate: '${releaseDate}'`,
   "",
 ].join("\n");
-const feedPath = join(outputBase, "latest-newer.yml");
+const feedPath = join(outputBase, "latest-fleet-desktop.yml");
 writeFileSync(feedPath, feedYaml, "utf8");
 
 process.stdout.write(`[pack-win] installer: ${installerPath} (${(size / (1024 * 1024)).toFixed(2)} MiB)\n`);

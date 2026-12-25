@@ -21,7 +21,7 @@ const helperSourceDir = resolve(desktopNewerDir, "..", "fleet-desktop", "native"
 const scratchPath = join(desktopNewerDir, ".stage", "computer-use-build");
 const appBundle = join(desktopNewerDir, "dist", "helpers", "Fleet Computer Use.app");
 const executableName = "fleet-computer-use";
-const helperBundleId = "com.dotobokuri.fleet-console-newer.computer-use";
+const helperBundleId = "com.dotobokuri.fleet-desktop.computer-use";
 
 if (!existsSync(join(helperSourceDir, "Package.swift"))) {
   throw new Error(`Swift Computer Use helper source not found: ${helperSourceDir}`);

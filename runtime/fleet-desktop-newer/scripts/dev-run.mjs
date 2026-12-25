@@ -40,7 +40,7 @@ if (flags.has("--bundle") && process.platform === "darwin") {
   if (flags.has("--allow-missing-screen")) packArgs.push("--allow-missing-screen");
   const pack = spawnSync(process.execPath, packArgs, { cwd: desktopDir, env, stdio: "inherit" });
   if (pack.status !== 0) process.exit(pack.status ?? 1);
-  binary = join(desktopDir, ".stage", "dev-app", "Fleet Console Newer.app", "Contents", "MacOS", "fleet-desktop-newer");
+  binary = join(desktopDir, ".stage", "dev-app", "Fleet.app", "Contents", "MacOS", "Fleet");
 } else {
   const profile = flags.has("--release") ? "release" : "debug";
   if (!flags.has("--no-build")) {

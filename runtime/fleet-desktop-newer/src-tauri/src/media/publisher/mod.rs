@@ -350,7 +350,7 @@ impl RemoteStreamPublisher {
             .build()?;
         // Stock `fleet-core` identifies Desktop clients via `/\bElectron\//u` in User-Agent
         // (`runtime/fleet-core/core/host/bootstrap/server.ts`), required by `/api/v1/desktop/computer-preview/still`.
-        let user_agent = format!("FleetDesktop Electron/{}", env!("CARGO_PKG_VERSION"));
+        let user_agent = format!("FleetDesktop Electron/{}", env!("FLEET_DESKTOP_VERSION"));
         Ok(Arc::new(Self {
             bridge,
             emit_main,
