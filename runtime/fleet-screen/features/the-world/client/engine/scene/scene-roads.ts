@@ -106,7 +106,7 @@ export function setupRoadMaterials(ctx: SceneContext): void {
 }
 
 /**
- * 모든 비-교량 오솔길 세그먼트를 지형 표면에 밀착하는 단일 병합 BufferGeometry 리본(깊이 선패스 + 색 패스)으로 생성한다.
+ * 모든 비-교량 오솔길 세그먼트를 지형 표면에 밀착하는 구획별 BufferGeometry 리본(깊이 선패스 + 색 패스)으로 생성한다.
  * - 5점 횡단면(0..1)과 전체 도로 합집합 정규 거리(`aRoadEdge`)로 교차로 내부 어두운 경계 띠를 없애고,
  *   정적 가로등/모닥불 온기(`aLampWarm`)를 정점에 베이킹해 야간 가로등 아래만 은은한 호박빛이 스미게 한다.
  */
@@ -115,7 +115,6 @@ export function buildRoadRibbonMesh(
   segments: readonly RoadSegment[],
   villages: readonly WorldVillageSpec[],
 ): Group | null {
-  const { roadDepthPrepassMat, roadRibbonMat } = ctx.roads;
   const { campfireGroundAnchors, lampGroundAnchors } = ctx.architecture;
   const highTierPlazas = villages.filter((v) => isStonePavedVillage(v));
   interface RoadPolylineCache {
@@ -223,22 +222,25 @@ export function buildRoadRibbonMesh(
     return Math.min(1.0, warm);
   };
 
-  const positions: number[] = [];
-  const roadEdges: number[] = [];
-  const lampWarms: number[] = [];
-  const tints: number[] = [];
-  const indices: number[] = [];
+  const chunks = new Map<string, RoadRibbonChunk>();
   const COLS = 5;
-  let vertOffset = 0;
 
   for (let si = 0; si < caches.length; si += 1) {
     const cache = caches[si]!;
     const seg = cache.seg;
     const segLen = cache.segLen;
     const halfW = cache.halfW;
+    const chunkKey = `${Math.floor(cache.xs[0]! / ROAD_CHUNK_SIZE)}:${Math.floor(cache.zs[0]! / ROAD_CHUNK_SIZE)}`;
+    let chunk = chunks.get(chunkKey);
+    if (!chunk) {
+      chunk = { positions: [], roadEdges: [], lampWarms: [], tints: [], indices: [] };
+      chunks.set(chunkKey, chunk);
+    }
+    const { positions, roadEdges, lampWarms, tints, indices } = chunk;
+    const vertOffset = positions.length / 3;
     // 교차점/정문 접합부 틈새를 막고 단독 끝단은 합집합 거리(>= 1.28)로 알파 0까지 둥글게 페이드되도록 연장
     const extT = Math.min(0.35, (halfW * 1.28) / segLen);
-    const steps = Math.max(6, Math.ceil((segLen * (1 + extT * 2)) / 0.72));
+    const steps = Math.max(6, Math.ceil((segLen * (1 + extT * 2)) / ROAD_RIBBON_STEP));
     // 세그먼트별 미세 고도 오프셋(0..0.0085m)으로 평지 교차점에서도 깊이 선패스 단일 승자 확정
     // (최대 yLift 0.0285m < 캐릭터 AO 블롭 0.032m < 가로등 헤일로 0.068m)
     const yLift = 0.020 + (si % 48) * 0.00018;
@@ -303,10 +305,29 @@ export function buildRoadRibbonMesh(
         }
       }
     }
-    vertOffset += (steps + 1) * COLS;
   }
 
-  if (positions.length === 0) return null;
+  const group = new Group();
+  group.name = "meadow-road-ribbon-group";
+  for (const chunk of chunks.values()) mountRoadRibbonChunk(ctx, group, chunk);
+  return group;
+}
+
+/** 보이는 구획의 길만 그리도록 리본을 나누는 한 변(m)과 진행 방향 표본 간격(m). */
+const ROAD_CHUNK_SIZE = 132;
+const ROAD_RIBBON_STEP = 1.4;
+
+interface RoadRibbonChunk {
+  readonly positions: number[];
+  readonly roadEdges: number[];
+  readonly lampWarms: number[];
+  readonly tints: number[];
+  readonly indices: number[];
+}
+
+function mountRoadRibbonChunk(ctx: SceneContext, group: Group, chunk: RoadRibbonChunk): void {
+  const { roadDepthPrepassMat, roadRibbonMat } = ctx.roads;
+  const { positions, roadEdges, lampWarms, tints, indices } = chunk;
   const geo = new BufferGeometry();
   geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
   geo.setAttribute("aRoadEdge", new BufferAttribute(new Float32Array(roadEdges), 1));
@@ -315,20 +336,13 @@ export function buildRoadRibbonMesh(
   geo.setIndex(indices);
   geo.computeBoundingSphere();
 
-  const group = new Group();
-  group.name = "meadow-road-ribbon-group";
-
   const depthMesh = new Mesh(geo, roadDepthPrepassMat);
   depthMesh.renderOrder = 0.5;
-  depthMesh.frustumCulled = false;
   group.add(depthMesh);
 
   const colorMesh = new Mesh(geo, roadRibbonMat);
   colorMesh.renderOrder = 1;
-  colorMesh.frustumCulled = false;
   group.add(colorMesh);
-
-  return group;
 }
 
 /** 광장·목교·마을 정문을 잇는 길 구간 목록을 만든다. */

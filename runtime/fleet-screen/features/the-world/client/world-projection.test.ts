@@ -345,14 +345,16 @@ describe("world village 2-ring district clearance and shared-theater projection"
 });
 
 describe("village seats across the wide meadow", () => {
-  it("keeps every other village in place when a Commodore leaves and the list is reordered", () => {
+  it("keeps every other village in place when a Commodore leaves, the list is reordered or a village grows", () => {
     const place = (rows: readonly ConsoleCommodoreSummary[]) => new Map(
       buildWorldSnapshot(createWorldDepsFixture({ locale: "ko", commodores: rows, asksByCommodoreId: new Map() }), null)
         .villages.map((v) => [v.commodoreId, `${v.x},${v.z},${v.gateAngle}`]),
     );
     const rows = Array.from({ length: 6 }, (_, seat) => ({ ...makeSummary({ commodoreId: `cmd-${seat}`, alias: `${seat}` }), world: { villageSeat: seat } }));
     const before = place(rows);
-    const after = place([rows[5]!, rows[3]!, rows[0]!, rows[4]!, rows[1]!]);
+    // 구역이 늘어 마을이 커져도 자리는 번호만 따른다.
+    const theaters = Array.from({ length: 9 }, (_, i) => ({ theaterId: `th-${i}`, label: `${i}`, status: "available" as const }));
+    const after = place([rows[5]!, { ...rows[3]!, theaters }, rows[0]!, rows[4]!, rows[1]!]);
     for (const [id, position] of after) expect(position).toBe(before.get(id));
     // 자리 번호를 싣지 않는 옛 호스트에서는 목록 순서가 곧 첫 배정이다.
     expect(place(rows.map(({ world: _world, ...row }) => row))).toEqual(before);
