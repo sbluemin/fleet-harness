@@ -49,12 +49,11 @@ Origins, ports, fingerprints, lock tokens and cookies stay in Rust. Documents kn
 
 ## Identity and data
 
-`Fleet Console Newer`, `com.dotobokuri.fleet-console-newer`. In-app texts keep today's wording ("Fleet Console"). Data root `~/.fleet-newer`, user data `~/Library/Application Support/Fleet Console Newer`, both relocatable with the same variables as today. All paths come from `core/env.rs`. Keychain items use the service name `Fleet Console Newer`. The `fleet` scheme is declared but never made the default handler. An existing Chrome native-messaging registration that belongs to another app is never overwritten. The updater never reads the Electron app's `latest-mac.yml`.
+`Fleet Console Newer`, `com.dotobokuri.fleet-console-newer`. In-app texts keep today's wording ("Fleet Console"). Data root `~/.fleet-newer`, user data `~/Library/Application Support/Fleet Console Newer`, both relocatable with the same variables as today, except into the shipped Desktop's own data: `core/env.rs` ignores such values, because the two apps keep their Console lock in different places and would not notice each other. All paths come from `core/env.rs`. Keychain items use the service name `Fleet Console Newer`. The `fleet` scheme is declared but never made the default handler. An existing Chrome native-messaging registration that belongs to another app is never overwritten. The updater never reads the Electron app's `latest-mac.yml`.
 
 ## Working
 
 - One worktree and branch per owner; commit small, compiling slices (`cargo check` clean, no new warnings in your files) and tell the Commander the commit and what QA can try. The Commander merges into `feat/desktop-newer-tauri`; merge that branch back often.
-- Stand-ins (`core/noop.rs`, the static scheme handler, the bare window) let the app boot from the first commit. Replace yours, leave the others.
 - Run isolated only: absolute `FLEET_DATA_DIR`, `FLEET_CONSOLE_DATA_DIR`, `FLEET_DESKTOP_DATA_DIR`, empty `INIT_CWD`, `FLEET_E2E_DESKTOP_BACKGROUND=1`. Kill only PIDs you started.
 - Test control (unpackaged builds only): `FLEET_E2E_DESKTOP_CONTROL=<short absolute socket path, at most 103 bytes>` and `node scripts/e2e-control.mjs <socket> '{"cmd":"eval","label":"main","js":"return document.title"}'`; also `snapshot` (works on a locked screen) and `list` (windows, actions without a handler).
 - Rust: `export PATH=$HOME/.cargo/bin:$PATH`.

@@ -7,7 +7,6 @@ pub mod e2e;
 pub mod env;
 pub mod hub;
 pub mod log;
-pub mod noop;
 pub mod ports;
 pub mod types;
 pub mod webhost;
