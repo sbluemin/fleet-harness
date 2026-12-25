@@ -28,13 +28,32 @@ use windows::{
     core::{Interface, HSTRING, PWSTR},
     Win32::{
         Foundation::{HWND, RECT},
-        UI::WindowsAndMessaging::GetClientRect,
+        UI::WindowsAndMessaging::{
+            GetClientRect, GetWindow, SetWindowPos, GW_CHILD, GW_HWNDNEXT, HWND_TOP,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        },
     },
 };
 
 struct ActiveVeil {
     controller: ICoreWebView2Controller,
     webview: ICoreWebView2,
+    veil_hwnd: Option<HWND>,
+}
+
+unsafe fn direct_children(parent: HWND) -> Vec<usize> {
+    let mut out = Vec::new();
+    let Ok(mut cur) = GetWindow(parent, GW_CHILD) else {
+        return out;
+    };
+    while !cur.is_invalid() {
+        out.push(cur.0 as usize);
+        match GetWindow(cur, GW_HWNDNEXT) {
+            Ok(next) if !next.is_invalid() => cur = next,
+            _ => break,
+        }
+    }
+    out
 }
 
 thread_local! {
@@ -97,6 +116,7 @@ pub async fn mount_veil_view(window: &WebviewWindow, entry_html: &Path, transpar
 
     let sent = window.with_webview(move |view| unsafe {
         let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        let existing_children = direct_children(hwnd);
         let env = view.environment();
         let tx_done = tx_slot.clone();
         let url_clone = file_url.clone();
@@ -145,6 +165,25 @@ pub async fn mount_veil_view(window: &WebviewWindow, entry_html: &Path, transpar
                 let _ = controller.SetBounds(rect);
                 let _ = controller.SetIsVisible(true);
 
+                // Win32 inserts newly created WS_CHILD windows at the bottom of the sibling Z-order
+                // (behind Tauri's main WebView2). Promote the veil's child HWND to HWND_TOP so it
+                // covers the main document cleanly (while the owned WS_POPUP caption overlay stays above).
+                let veil_hwnd = direct_children(hwnd)
+                    .into_iter()
+                    .find(|c| !existing_children.contains(c))
+                    .map(|raw| HWND(raw as *mut core::ffi::c_void));
+                if let Some(vh) = veil_hwnd {
+                    let _ = SetWindowPos(
+                        vh,
+                        Some(HWND_TOP),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+
                 // Private reply channel for `wait_for_retry_action` and `choose_startup_console`.
                 let mut token = 0i64;
                 let _ = webview.add_WebMessageReceived(
@@ -170,7 +209,11 @@ pub async fn mount_veil_view(window: &WebviewWindow, entry_html: &Path, transpar
                 let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
 
                 VEIL.with(|slot| {
-                    if let Some(old) = slot.borrow_mut().replace(ActiveVeil { controller, webview }) {
+                    if let Some(old) = slot.borrow_mut().replace(ActiveVeil {
+                        controller,
+                        webview,
+                        veil_hwnd,
+                    }) {
                         let _ = old.controller.Close();
                     }
                 });
@@ -209,7 +252,8 @@ pub async fn mount_veil_view(window: &WebviewWindow, entry_html: &Path, transpar
     ok
 }
 
-/// Resizes the active veil controller to match the main window's client rect (`WM_SIZE`).
+/// Resizes the active veil controller to match the main window's client rect (`WM_SIZE`)
+/// and keeps its child HWND above the main WebView2.
 pub fn resize_if_active(width: i32, height: i32) {
     VEIL.with(|slot| {
         if let Some(ref active) = *slot.borrow() {
@@ -220,6 +264,17 @@ pub fn resize_if_active(width: i32, height: i32) {
                     right: width.max(1),
                     bottom: height.max(1),
                 });
+                if let Some(vh) = active.veil_hwnd {
+                    let _ = SetWindowPos(
+                        vh,
+                        Some(HWND_TOP),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
             }
         }
     });
