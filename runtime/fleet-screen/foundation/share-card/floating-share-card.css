@@ -56,8 +56,20 @@
 }
 
 .fc-share-stack-overlay.has-maximized {
+  --lightbox-width: min(820px, calc(100% - 48px));
+  --lightbox-height: min(512px, calc(100% - 116px));
+  --lightbox-center: calc(50% + 20px);
   z-index: 40;
   pointer-events: auto;
+  outline: none;
+}
+
+/* 넘겨 볼 공유가 둘 이상: 좌우 버튼과 아래 위치 표시가 화면을 가리지 않을 만큼만 자리를 비운다. */
+.fc-share-stack-overlay.has-maximized.is-pageable {
+  --lightbox-width: min(820px, calc(100% - 156px));
+  --lightbox-height: min(512px, calc(100% - 128px));
+  --lightbox-center: calc(50% + 14px);
+  container: fc-share-lightbox / inline-size;
 }
 
 .fc-share-stack-overlay.has-maximized .fc-share-stack-anchor {
@@ -638,9 +650,9 @@ button.fc-share-stack-caption-main:focus-visible {
   left: 50%;
   top: max(
     12px,
-    calc(50% + 20px - min(512px, calc(100% - 116px)) / 2 - 38px)
+    calc(var(--lightbox-center) - var(--lightbox-height) / 2 - 38px)
   );
-  width: min(820px, calc(100% - 48px));
+  width: var(--lightbox-width);
   transform: translateX(-50%);
   z-index: 4;
   display: flex;
@@ -700,12 +712,12 @@ button.fc-share-stack-caption-main:focus-visible {
 
 .fc-share-stack-card.is-maximized {
   position: absolute;
-  top: calc(50% + 20px);
+  top: var(--lightbox-center);
   left: 50%;
   right: auto;
   bottom: auto;
-  width: min(820px, calc(100% - 48px));
-  height: min(512px, calc(100% - 116px));
+  width: var(--lightbox-width);
+  height: var(--lightbox-height);
   transform: translate3d(-50%, -50%, 0) scale(1);
   border-radius: var(--radius-lg);
   z-index: 3;
@@ -714,6 +726,121 @@ button.fc-share-stack-caption-main:focus-visible {
   opacity: 1;
   box-shadow: var(--stack-card-shadow-drag);
   pointer-events: auto;
+}
+
+/* 넘겨 볼 이웃 카드는 같은 확대 자리의 좌우에서 투명하게 대기한다. 전환은 transform·opacity 트랜지션만 쓰므로 연속으로 넘겨도 끊기지 않는다. */
+.fc-share-stack-overlay.is-pageable .fc-share-stack-card[data-lightbox-side] {
+  top: var(--lightbox-center);
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  width: var(--lightbox-width);
+  height: var(--lightbox-height);
+  border-radius: var(--radius-lg);
+  z-index: 2;
+  filter: none;
+}
+
+.fc-share-stack-overlay.is-pageable .fc-share-stack-card[data-lightbox-side="before"] {
+  transform: translate3d(calc(-50% - 88px), -50%, 0) scale(0.97);
+}
+
+.fc-share-stack-overlay.is-pageable .fc-share-stack-card[data-lightbox-side="after"] {
+  transform: translate3d(calc(-50% + 88px), -50%, 0) scale(0.97);
+}
+
+/* 들어오는 화면이 먼저 또렷해져 나가는 화면을 덮으며 미끄러진다 — 두 화면이 겹쳐 비치는 구간을 줄인다. */
+.fc-share-stack-overlay.is-paged .fc-share-stack-card {
+  transition:
+    transform 340ms var(--ease-glide),
+    opacity 260ms var(--ease-glide);
+}
+
+.fc-share-stack-overlay.is-paged .fc-share-stack-card.is-maximized {
+  transition:
+    transform 340ms var(--ease-glide),
+    opacity 150ms var(--ease-glide);
+}
+
+/* 좌우 버튼·위치 표시는 파일 오버레이(.media-viewer-step·footer)와 같은 크기·모양·상태를 쓰고 색만 이 배경에 맞춘다. */
+.fc-share-stack-lightbox-step,
+.fc-share-stack-lightbox-position {
+  position: absolute;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in oklch, var(--text-primary) 14%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--text-primary) 13%, var(--canvas-abyss));
+  color: var(--text-primary);
+  font-family: inherit;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+.fc-share-stack-lightbox-step {
+  top: var(--lightbox-center);
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  margin-top: -23px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.fc-share-stack-lightbox-step.is-prev {
+  left: 18px;
+}
+
+.fc-share-stack-lightbox-step.is-next {
+  right: 18px;
+}
+
+.fc-share-stack-lightbox-step:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.fc-share-stack-lightbox-step:enabled:is(:hover, :focus-visible) {
+  background: color-mix(in oklch, var(--text-primary) 22%, var(--canvas-abyss));
+}
+
+.fc-share-stack-lightbox-step:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.fc-share-stack-lightbox-position {
+  left: 50%;
+  top: calc(var(--lightbox-center) + var(--lightbox-height) / 2 + 12px);
+  height: 26px;
+  padding: 0 10px;
+  transform: translateX(-50%);
+  font-size: var(--t-sm);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* 좁은 대화 칸에서는 파일 오버레이처럼 버튼을 아래 위치 표시 줄로 내려 화면 폭을 지킨다. */
+@container fc-share-lightbox (max-width: 660px) {
+  .fc-share-stack-card:is(.is-maximized, [data-lightbox-side]),
+  .fc-share-stack-lightbox-bar,
+  .fc-share-stack-lightbox-step,
+  .fc-share-stack-lightbox-position {
+    --lightbox-width: calc(100% - 48px);
+    --lightbox-height: min(512px, calc(100% - 156px));
+    --lightbox-center: 50%;
+  }
+
+  .fc-share-stack-lightbox-step {
+    top: calc(var(--lightbox-center) + var(--lightbox-height) / 2 + 12px);
+    margin-top: 0;
+  }
+
+  .fc-share-stack-lightbox-position {
+    top: calc(var(--lightbox-center) + var(--lightbox-height) / 2 + 22px);
+  }
 }
 
 @keyframes fc-share-stack-dot-pulse {
@@ -752,6 +879,24 @@ button.fc-share-stack-caption-main:focus-visible {
     animation: none;
     transition-duration: 1ms;
   }
+
+  .fc-share-stack-overlay.is-paged .fc-share-stack-card:is(.is-maximized, [data-depth]) {
+    transition-duration: 1ms;
+  }
+}
+
+/* 앱 설정의 동작 줄이기도 시스템 설정과 똑같이 따른다. */
+:root[data-reduce-motion="on"] :is(
+  .fc-share-stack-card,
+  .fc-share-stack-overlay.is-paged .fc-share-stack-card.is-maximized,
+  .fc-share-stack-caption,
+  .fc-share-stack-aura,
+  .fc-share-stack-drag-cue,
+  .fc-share-stack-caption-dot,
+  .fc-share-stack-lightbox-backdrop
+) {
+  animation: none;
+  transition-duration: 1ms;
 }
 
 @media (max-width: 820px) {
@@ -772,12 +917,15 @@ button.fc-share-stack-caption-main:focus-visible {
 @media (forced-colors: active) {
   .fc-share-stack-card,
   .fc-share-stack-caption,
-  .fc-share-stack-lightbox-close {
+  .fc-share-stack-lightbox-close,
+  .fc-share-stack-lightbox-step,
+  .fc-share-stack-lightbox-position {
     border: 1px solid CanvasText;
   }
   .fc-share-stack-icon-btn:hover,
   .fc-share-stack-count-btn:hover,
-  .fc-share-stack-lightbox-close:hover {
+  .fc-share-stack-lightbox-close:hover,
+  .fc-share-stack-lightbox-step:enabled:hover {
     border-color: Highlight;
   }
 }

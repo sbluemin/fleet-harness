@@ -231,7 +231,7 @@ const CMD_1 = "11111111-1111-4111-8111-111111111111";
 const CMD_2 = "22222222-2222-4222-8222-222222222222";
 
 describe("BrowserTabPreviewCard", () => {
-  it("isolates a participant's Chrome frames and closes the maximized session even with a pending frame", async () => {
+  it("isolates a participant's Chrome frames and drops an ended maximized session even with a pending frame", async () => {
     vi.useFakeTimers();
     const builtIn: BrowserChatPreview = {
       ownerId: "objective", participantId: "member", actorLabel: "Reviewer", spaceId: `commodore:${CMD_1}`,
@@ -300,9 +300,10 @@ describe("BrowserTabPreviewCard", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(frames).toHaveBeenCalledTimes(4);
     act(() => emitChannel("objective-use:state", { browserPreviews: [builtIn] }));
-    expect(node.querySelector(".fc-share-stack-lightbox-backdrop")).toBeNull();
     expect(card.isConnected).toBe(false);
+    // The expanded view moves on to the remaining share instead of showing the ended one
     expect(node.querySelector('[data-browser-preview-tab="internal"]')).toBe(internalCard);
+    expect(internalCard!.classList.contains("is-maximized")).toBe(true);
     resolveLate(jpeg());
     await flushMicrotasks();
     expect(createImageBitmap).toHaveBeenCalledTimes(3);
@@ -310,6 +311,7 @@ describe("BrowserTabPreviewCard", () => {
     await flushMicrotasks();
     expect(createImageBitmap).toHaveBeenCalledTimes(4);
     act(() => emitChannel("objective-use:state", { browserPreviews: [{ ...chrome, tabId: "next" }] }));
+    expect(node.querySelector(".fc-share-stack-lightbox-backdrop")).toBeNull();
     show();
     await flushMicrotasks();
     expect(socket.readyState).toBe(3);
@@ -576,6 +578,17 @@ describe("BrowserTabPreviewCard", () => {
     expect(mem1Card.classList.contains("is-maximized")).toBe(true);
     expect(node.querySelector(".fc-share-stack-lightbox-backdrop")).not.toBeNull();
     expect(mem1Card.querySelector("canvas.browser-tab-preview-canvas")).toBe(mem1Canvas);
+
+    // Paging the expanded view keeps every live stream mounted and subscribed
+    const pressInLightbox = (key: string) => act(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    });
+    pressInLightbox("ArrowRight");
+    expect(node.querySelector<HTMLElement>(".fc-share-stack-card.is-maximized")?.dataset.browserPreviewTab).toBe("tab-mem-2");
+    expect(mem1Card.querySelector("canvas.browser-tab-preview-canvas")).toBe(mem1Canvas);
+    pressInLightbox("ArrowLeft");
+    expect(mem1Card.classList.contains("is-maximized")).toBe(true);
+    expect(unsubscribedTabs()).toEqual([]);
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
