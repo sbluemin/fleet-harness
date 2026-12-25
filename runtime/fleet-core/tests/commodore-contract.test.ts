@@ -5933,6 +5933,44 @@ describe("commodore supervisor", () => {
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
   });
 
+  it("wakes for a Commander turn that fails right after the Commodore's own write, without waking for its own writes or short successful turns", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const executionMode of ["voyage", "members"] as const) {
+        const objective = { id: "o1", commodoreId: "t1", title: "Voyage", executionMode, createdAt: Date.now(), done: null, removed: null, commenced: true, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, stoppedAt: null, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [], criteria: [{ id: "k1", text: "Runs", by: { kind: "commodore", commodoreId: "t1" }, evidence: { type: "text", what: "log" } }] } as unknown as Objective;
+        let revision = 1; let outcome: "succeeded" | "failed" = "succeeded";
+        const observe = restClock(() => ({ activity: "idle" as const, lifecycle: "live" as const, generation: "g1", output: { revision, outcome, ...(outcome === "failed" ? { failure: { error: "chat_cli_unavailable" } } : {}) } }));
+        const wakes: string[] = [];
+        const watch = createCommodoreBoardWatch({ objectives: () => [objective], subscribeObjectives: () => () => undefined, observe }, "t1",
+          { wake: (code) => { wakes.push(code); }, automatic: () => true, forget: () => undefined, stalledChanged: () => undefined });
+        const write = watch.attribute({ name: "objective_review", description: "", inputSchema: {}, execute: async () => { Object.assign(objective, { boardUpdatedAt: Date.now() }); return { content: [] }; } } as unknown as Parameters<typeof watch.attribute>[0], { stopping: () => false } as Parameters<typeof watch.attribute>[1]);
+        const review = () => write.execute({ action: "return", objectiveId: "o1" }, {} as Parameters<typeof write.execute>[1]);
+        const wait = SETTLE_MS + 2 * SETTLE_CHECK_MS;
+        await vi.advanceTimersByTimeAsync(wait);
+        await review(); revision++;
+        await vi.advanceTimersByTimeAsync(wait * 2);
+        expect(wakes).toEqual([]);
+        // 점검 사이에 뜨지 못하고 실패했다. 그사이 사령관이 같은 목표를 또 써도 실패는 전한다.
+        await review(); revision++; outcome = "failed";
+        await vi.advanceTimersByTimeAsync(SETTLE_MS - 1_000);
+        expect(wakes).toEqual([]);
+        await review();
+        await vi.advanceTimersByTimeAsync(wait * 2);
+        expect(wakes).toEqual(executionMode === "voyage" ? ["settled"] : []);
+        if (executionMode === "voyage") {
+          expect(watch.brief(["o1"])?.text).toContain("Voyage Commander's last turn failed (chat_cli_unavailable). Check unsealed criteria 1 for blockers.");
+          // 이미 전한 실패는 되풀이하지 않고, 다시 실패하면 다시 전한다.
+          await review(); await vi.advanceTimersByTimeAsync(wait * 2);
+          expect(wakes).toHaveLength(1);
+          await review(); revision++;
+          await vi.advanceTimersByTimeAsync(wait * 2);
+          expect(wakes).toHaveLength(2);
+        }
+        watch.dispose();
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
   it("records turnId, source and threadObjectiveId across wake, objective-panel, mixed and steered turns and live events", async () => {
     vi.useFakeTimers();
     const h = harness();

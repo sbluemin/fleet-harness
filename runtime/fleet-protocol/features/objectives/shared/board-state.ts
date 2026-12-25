@@ -19,6 +19,8 @@ export const COMMANDER_REST_MS = 15 * 60_000;
 export type BoardObservation = Pick<ConsoleObjectiveObservation, "activity" | "lifecycle"> & {
   /** 쉬기 시작한 시각(ms) — `restClock` 이 얹는다. 없으면 오래 쉬었다고 추측하지 않는다. */
   readonly restingSince?: number;
+  /** 마지막 턴의 결과 — 실패로 끝난 턴은 점검 사이에 지나가도 새 사건이다. */
+  readonly output?: Partial<Pick<ConsoleObjectiveObservation["output"], "revision" | "outcome" | "failure">>;
 };
 export type BoardObserver = (objectiveId: string) => BoardObservation | null | undefined;
 const resting = (observation: BoardObservation): boolean => observation.lifecycle === "dormant" || observation.activity === "idle";
