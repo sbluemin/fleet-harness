@@ -280,7 +280,7 @@ struct AddConsoleSheet: View {
               }
             }
             .buttonBorderShape(.capsule)
-            .tint(FleetPalette.tertiary)
+            .tint(ConsoleSheetIcon.pasteFill)
             .disabled(viewModel.isConnecting)
 
             Button {
@@ -386,6 +386,9 @@ struct AddConsoleSheet: View {
 
 /// Symbols differ in width, so the rows of the console sheet share one box.
 struct ConsoleSheetIcon: View {
+  /// The system paste button always writes in white, so its fill stays dark enough in both modes.
+  static let pasteFill = Color(white: 0.4)
+
   let symbol: String
 
   var body: some View {

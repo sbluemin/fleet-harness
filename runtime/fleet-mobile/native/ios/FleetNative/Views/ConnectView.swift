@@ -147,7 +147,7 @@ struct ConnectView: View {
               isInputFocused = false
             }
             .buttonBorderShape(.capsule)
-            .tint(FleetPalette.tertiary)
+            .tint(ConsoleSheetIcon.pasteFill)
             .disabled(viewModel.isConnecting)
             .padding(.top, FleetSpace.m)
 
@@ -233,6 +233,8 @@ struct ConnectView: View {
             .padding(.vertical, 2)
             .accessibilityIdentifier("connectErrorBanner")
           }
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
         }
 
         Section {
@@ -250,11 +252,13 @@ struct ConnectView: View {
               }
             )
           }
-          .listRowBackground(Color.clear)
-          .listRowSeparator(.hidden)
-        } footer: {
-          if !viewModel.isConnected { Text(strings.pasteFooter).fleetText(.aux).foregroundStyle(FleetPalette.secondary) }
+          // A row, not a footer: a plain list paints its footers in the system background.
+          if !viewModel.isConnected {
+            Text(strings.pasteFooter).fleetText(.aux).foregroundStyle(FleetPalette.secondary)
+          }
         }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
 
         Section {
           Button {
