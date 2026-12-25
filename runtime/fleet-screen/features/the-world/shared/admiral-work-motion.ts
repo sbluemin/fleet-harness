@@ -7,11 +7,12 @@
  * - 일의 종류는 어떤 동작을 고를지만 바꾼다. 칸이 바뀔 때만 새 종류를 따라 하던 동작이 끊기지 않는다.
  * - 바탕화면에서는 키가 35px 안팎이다. 눈이나 팔만이 아니라 몸 전체의 기울기와 자리로 동작을 구별한다.
  * - 팔을 더 들면 별의 어깨가 메워져 네모로 보인다. `wingFlap`은 1.3 안쪽에서 쓴다.
+ * - 곁눈으로 오래 봐도 산만하지 않아야 한다. 몸이 오르내리는 것은 초당 한 번을 넘기지 않는다.
+ * - 세기는 하나뿐이다. 컴패니언의 움직임 메뉴는 산책과 혼자 하는 동작만 정하고 여기에는 닿지 않는다.
  * - 집중한 눈과 작업 후광은 그대로 둔다. 만세(완료)와 놀란 눈(확인 필요)은 쓰지 않는다.
  */
 
 export type AdmiralWorkKind = "think" | "read" | "edit" | "delegate";
-export type AdmiralWorkLevel = "calm" | "lively";
 
 type WorkBeat = "survey" | "command" | "ponder" | "march" | "jot" | "read" | "stretch";
 
@@ -47,10 +48,9 @@ const BEATS: Readonly<Record<AdmiralWorkKind | "default", readonly WorkBeat[]>> 
   delegate: ["command", "survey", "march"],
 };
 
-const PACE: Readonly<Record<AdmiralWorkLevel, { readonly beatSec: number; readonly restSec: number; readonly amount: number }>> = {
-  calm: { beatSec: 3.2, restSec: 0.8, amount: 0.9 },
-  lively: { beatSec: 2.7, restSec: 0.3, amount: 1.1 },
-};
+const BEAT_SEC = 4.2;
+const REST_SEC = 1.0;
+const AMOUNT = 0.85;
 
 const TAU = Math.PI * 2;
 
@@ -114,18 +114,18 @@ export function admiralWorkTime(): number {
 }
 
 /** 이 시각의 칸 번호. 일의 종류는 이 값이 바뀔 때만 새로 고른다. */
-export function admiralWorkSlot(timeSec: number, level: AdmiralWorkLevel): number {
-  const { beatSec, restSec } = PACE[level];
-  return Math.floor(timeSec / (beatSec + restSec));
+export function admiralWorkSlot(timeSec: number): number {
+  return Math.floor(timeSec / (BEAT_SEC + REST_SEC));
 }
 
+/** `gesture`가 0이면 몸짓 없이 숨만 쉰다. */
 export function sampleAdmiralWorkPose(
   out: AdmiralWorkPose,
   kind: AdmiralWorkKind | null,
   timeSec: number,
-  level: AdmiralWorkLevel,
+  gesture = 1,
 ): AdmiralWorkPose {
-  const { beatSec, restSec, amount } = PACE[level];
+  const amount = AMOUNT * gesture;
   const breath = Math.sin(timeSec * 2.1);
   out.offX = 0;
   out.offY = 0.012 + 0.012 * breath;
@@ -145,12 +145,12 @@ export function sampleAdmiralWorkPose(
   out.auraBoost = ADMIRAL_WORK_AURA;
   out.exprMode = 4;
 
-  const slot = admiralWorkSlot(timeSec, level);
-  const u = (timeSec - slot * (beatSec + restSec)) / beatSec;
+  const slot = admiralWorkSlot(timeSec);
+  const u = (timeSec - slot * (BEAT_SEC + REST_SEC)) / BEAT_SEC;
   const side = noise(slot + 7) < 0.5 ? 1 : -1;
   if (u >= 1) {
     // 다음 동작에 앞서 곁눈으로 한 번 살핀다.
-    const glance = bump(0, 1, ((u - 1) * beatSec) / restSec) * amount;
+    const glance = bump(0, 1, ((u - 1) * BEAT_SEC) / REST_SEC) * amount;
     out.yawAdd += side * glance * 0.14;
     out.eyeX += side * glance * 0.050;
     out.hatBounce += glance * 0.022;
@@ -173,15 +173,15 @@ export function sampleAdmiralWorkPose(
       break;
     }
     case "command": {
-      // 좌우를 번갈아 가리키며 세 번 지시한다. 가리킬 때마다 그쪽으로 통통 뛴다.
-      const call = [bump(0.08, 0.36, u), bump(0.36, 0.64, u), bump(0.64, 0.92, u)] as const;
-      const point = (call[0] - call[1] + call[2]) * side * amount;
-      const pop = (call[0] + call[1] + call[2]) * amount;
+      // 좌우를 한 번씩 가리키며 지시한다. 가리킬 때마다 그쪽으로 몸을 싣는다.
+      const call = [bump(0.06, 0.50, u), bump(0.50, 0.94, u)] as const;
+      const point = (call[0] - call[1]) * side * amount;
+      const pop = (call[0] + call[1]) * amount;
       out.yawAdd += point * 0.40;
       out.eyeX += point * 0.045;
       out.offX += point * 0.11;
       out.roll += point * 0.13;
-      out.offY += pop * 0.13;
+      out.offY += pop * 0.10;
       out.scaleY += pop * 0.05;
       out.scaleX -= pop * 0.035;
       out.wingFlapL += point < 0 ? -point * 1.1 : -point * 1.2;
@@ -190,44 +190,44 @@ export function sampleAdmiralWorkPose(
       break;
     }
     case "ponder": {
-      // 고개를 크게 갸웃하고 위를 보며 생각하다가 떠올랐다는 듯 폴짝 뛴다.
-      const muse = ramp(0, 0.14, u) * (1 - ramp(0.64, 0.74, u)) * amount;
-      const idea = bump(0.68, 0.95, u) * amount;
+      // 고개를 크게 갸웃하고 위를 보며 생각하다가 떠올랐다는 듯 몸을 쭉 편다.
+      const muse = ramp(0, 0.18, u) * (1 - ramp(0.56, 0.74, u)) * amount;
+      const idea = bump(0.62, 0.98, u) * amount;
       out.roll -= side * muse * (0.25 + Math.sin(u * TAU * 1.6) * 0.045);
       out.yawAdd += side * muse * 0.12;
       out.pitchAdd -= muse * 0.09;
       out.eyeX += side * muse * 0.040;
       out.eyeY += muse * 0.060;
       out.fightPose -= muse * 0.26;
-      out.offY += idea * 0.17;
+      out.offY += idea * 0.11;
       out.scaleY += idea * 0.08;
       out.scaleX -= idea * 0.050;
       out.scaleZ -= idea * 0.040;
       out.wingFlapL += idea * 0.9;
       out.wingFlapR += idea * 0.9;
-      out.hatBounce += bump(0.72, 1, u) * 0.095 * amount;
+      out.hatBounce += bump(0.66, 1, u) * 0.070 * amount;
       break;
     }
     case "march": {
-      // 뒤뚱뒤뚱 발을 구르며 한쪽으로 갔다가 돌아온다.
-      const step = Math.sin(u * TAU * 4);
+      // 뒤뚱뒤뚱 걸음을 옮기며 한쪽으로 갔다가 돌아온다.
+      const step = Math.sin(u * TAU * 2);
       const stride = Math.sin(u * TAU) * side * amount;
       const heading = Math.cos(u * TAU) * side * hold;
       out.legStride = step * hold;
       out.offX += stride * 0.19;
       out.yawAdd += heading * 0.46;
-      out.offY += Math.abs(step) * hold * 0.085;
-      out.roll += step * hold * 0.17;
+      out.offY += step * step * hold * 0.060;
+      out.roll += step * hold * 0.14;
       out.wingFlapL += step * hold * 1.1;
       out.wingFlapR -= step * hold * 1.1;
-      out.hatBounce += Math.abs(Math.sin(u * TAU * 4 - 0.5)) * hold * 0.040;
+      out.hatBounce += step * step * hold * 0.026;
       break;
     }
     case "jot": {
-      // 옆으로 몸을 숙여 한 줄씩 적는다. 적는 동안 몸이 줄을 따라가고, 줄이 끝나면 휙 돌아와 모자가 들썩인다.
-      const line = (u * 3) % 1;
-      const across = (ramp(0, 0.74, line) - ramp(0.78, 1, line)) * 2 - 1;
-      const tap = Math.sin(u * beatSec * TAU * 2.6) * bump(0, 0.76, line) * hold;
+      // 옆으로 몸을 숙여 한 줄씩 적는다. 적는 동안 몸이 줄을 따라가고, 줄이 끝나면 돌아와 모자가 들썩인다.
+      const line = (u * 2) % 1;
+      const across = (ramp(0, 0.66, line) - ramp(0.66, 1, line)) * 2 - 1;
+      const tap = Math.sin(u * BEAT_SEC * TAU * 1.4) * bump(0, 0.66, line) * hold;
       out.roll -= side * hold * 0.20;
       out.yawAdd += side * hold * 0.30;
       out.pitchAdd += hold * 0.16;
@@ -237,9 +237,9 @@ export function sampleAdmiralWorkPose(
       out.scaleX += hold * 0.050;
       out.eyeX += across * side * hold * 0.045;
       out.eyeY -= hold * 0.045;
-      out.wingFlapL += side < 0 ? hold * 0.2 + tap * 1.0 : -hold * 0.8;
-      out.wingFlapR += side > 0 ? hold * 0.2 + tap * 1.0 : -hold * 0.8;
-      out.hatBounce += bump(0.76, 1, line) * hold * 0.050;
+      out.wingFlapL += side < 0 ? hold * 0.2 + tap * 0.8 : -hold * 0.8;
+      out.wingFlapR += side > 0 ? hold * 0.2 + tap * 0.8 : -hold * 0.8;
+      out.hatBounce += bump(0.66, 1, line) * hold * 0.040;
       break;
     }
     case "read": {
@@ -257,10 +257,10 @@ export function sampleAdmiralWorkPose(
       break;
     }
     case "stretch": {
-      // 웅크렸다가 쭉 기지개를 켜고, 들썩인 모자를 털어 제자리에 앉힌다.
-      const crouch = bump(0.02, 0.24, u) * amount;
-      const reach = ramp(0.16, 0.34, u) * (1 - ramp(0.54, 0.66, u)) * amount;
-      const shake = Math.sin((u - 0.66) * TAU * 6) * bump(0.66, 0.94, u) * amount;
+      // 웅크렸다가 쭉 기지개를 켜고, 들썩인 모자를 갸웃갸웃 제자리에 앉힌다.
+      const crouch = bump(0.00, 0.30, u) * amount;
+      const reach = ramp(0.16, 0.40, u) * (1 - ramp(0.50, 0.72, u)) * amount;
+      const shake = Math.sin((u - 0.66) * TAU * 3) * bump(0.62, 1, u) * amount;
       out.offY += reach * 0.070 - crouch * 0.050;
       out.scaleY += reach * 0.140 - crouch * 0.120;
       out.scaleX += crouch * 0.090 - reach * 0.070;
@@ -270,7 +270,7 @@ export function sampleAdmiralWorkPose(
       out.fightPose += reach * 0.30;
       out.pitchAdd -= reach * 0.10;
       out.roll += shake * 0.12;
-      out.hatBounce += bump(0.56, 0.78, u) * 0.110 * amount;
+      out.hatBounce += bump(0.54, 0.86, u) * 0.080 * amount;
       if (reach > 0.4) out.exprMode = 2;
       break;
     }
