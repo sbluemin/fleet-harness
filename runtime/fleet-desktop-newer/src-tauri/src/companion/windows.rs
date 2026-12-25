@@ -43,11 +43,11 @@ use windows::{
                 LWA_ALPHA, MA_NOACTIVATE, MSG, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
                 PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
                 SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
-                SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DISPLAYCHANGE,
-                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY,
-                WM_POWERBROADCAST, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WNDCLASSW,
-                WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_EX_TRANSPARENT,
+                SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WA_INACTIVE, WM_ACTIVATE,
+                WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+                WM_MOUSEACTIVATE, WM_NCDESTROY, WM_POWERBROADCAST, WM_RBUTTONDBLCLK,
+                WM_RBUTTONDOWN, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED,
+                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
             },
         },
     },
@@ -56,7 +56,38 @@ use windows::{
 use super::types::{CompanionBounds, CompanionWorkArea};
 
 const OVERLAY_SUBCLASS_ID: usize = 1;
+const CHAT_SUBCLASS_ID: usize = 2;
 const MONITORINFOF_PRIMARY_FLAG: u32 = 1;
+
+static CHAT_ACTIVATE_CB: OnceLock<Mutex<Option<Arc<dyn Fn(bool) + Send + Sync>>>> = OnceLock::new();
+
+pub fn set_chat_activate_handler(cb: Arc<dyn Fn(bool) + Send + Sync>) {
+    let slot = CHAT_ACTIVATE_CB.get_or_init(|| Mutex::new(None));
+    *slot.lock() = Some(cb);
+}
+
+unsafe extern "system" fn chat_subclass_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    _ref_data: usize,
+) -> LRESULT {
+    if message == WM_ACTIVATE {
+        let state = (wparam.0 & 0xffff) as u32;
+        let active = state != WA_INACTIVE;
+        if let Some(slot) = CHAT_ACTIVATE_CB.get() {
+            if let Some(cb) = slot.lock().clone() {
+                cb(active);
+            }
+        }
+    }
+    if message == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(hwnd, Some(chat_subclass_proc), id);
+    }
+    DefSubclassProc(hwnd, message, wparam, lparam)
+}
 
 static MAIN_THREAD_CTX: OnceLock<(ThreadId, tauri::AppHandle)> = OnceLock::new();
 
@@ -443,12 +474,18 @@ pub fn show_window_inactive(window: &tauri::WebviewWindow) {
                 );
             }
         }
+        let _ = win.with_webview(|view| unsafe {
+            let _ = view.controller().SetIsVisible(true);
+        });
     });
 }
 
 pub fn hide_window(window: &tauri::WebviewWindow) {
     let win = window.clone();
     on_main_sync(move || {
+        let _ = win.with_webview(|view| unsafe {
+            let _ = view.controller().SetIsVisible(false);
+        });
         if let Some(hwnd) = hwnd_of(&win) {
             unsafe {
                 let _ = ShowWindow(hwnd, SW_HIDE);
@@ -463,6 +500,7 @@ pub fn destroy_panel_window(window: &tauri::WebviewWindow) {
         if let Some(hwnd) = hwnd_of(&win) {
             unsafe {
                 let _ = RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID);
+                let _ = RemoveWindowSubclass(hwnd, Some(chat_subclass_proc), CHAT_SUBCLASS_ID);
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
         }
@@ -540,6 +578,7 @@ pub fn configure_chat_window(
                 GWL_EXSTYLE,
                 (ex & !(WS_EX_APPWINDOW.0 as isize)) | (WS_EX_TOOLWINDOW.0 as isize),
             );
+            let _ = SetWindowSubclass(hwnd, Some(chat_subclass_proc), CHAT_SUBCLASS_ID, 0);
             let pref: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -594,9 +633,23 @@ pub fn set_chat_background(window: &tauri::WebviewWindow, theme: &str) {
     });
 }
 
+pub fn focus_chat_webview(window: &tauri::WebviewWindow) {
+    let win = window.clone();
+    on_main_sync(move || {
+        let _ = win.with_webview(|view| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+            let _ = view.controller().SetIsVisible(true);
+            let _ = view.controller().MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        });
+    });
+}
+
 pub fn show_and_focus_chat(window: &tauri::WebviewWindow) {
     let win = window.clone();
     on_main_sync(move || {
+        let _ = win.with_webview(|view| unsafe {
+            let _ = view.controller().SetIsVisible(true);
+        });
         if let Some(hwnd) = hwnd_of(&win) {
             unsafe {
                 let _ = ShowWindow(hwnd, SW_SHOW);
@@ -604,6 +657,10 @@ pub fn show_and_focus_chat(window: &tauri::WebviewWindow) {
             }
         }
         let _ = win.set_focus();
+        let _ = win.with_webview(|view| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+            let _ = view.controller().MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        });
     });
 }
 
