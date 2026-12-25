@@ -13,7 +13,8 @@ const SPANS: readonly (readonly [number, number])[] = [
 ];
 const ROW = 0.7;
 const COLS = 20;
-const FLOOR = 0.035;
+/** 다져진 골은 걷는 높이에 붙인다. 더 뜨면 발이 잠기고 발밑 그림자가 묻힌다. */
+const FLOOR = 0.012;
 
 const cPacked = new Color(0xd9c4a6);
 const cPackedDark = new Color(0xb79f86);
@@ -42,8 +43,8 @@ function snowLift(s: number, v: number, halfWidth: number, ends: number): number
   const wave = alpineNoise(s * 0.42 + v * 0.3, v * 0.5 + 19);
   const lip = (0.12 + wave * 0.24) * Math.exp(-((beside - 0.42) ** 2) / 0.1);
   const field = 0.02 + wave * 0.1;
-  const worn = (alpineNoise(s * 1.1 + 5, v * 1.3 + 61) - 0.5) * 0.03;
-  const lift = FLOOR + worn + (field + lip) * smoothstep(-0.12, 0.3, beside);
+  const worn = (alpineNoise(s * 1.1 + 5, v * 1.3 + 61) - 0.5) * 0.012;
+  const lift = FLOOR + worn + (field + lip) * smoothstep(0, 0.4, beside);
   // 길섶과 양 끝은 땅속으로 내려 이음매를 감춘다.
   const ragged = (alpineNoise(s * 0.55 + (v > 0 ? 40 : 0), 12.5) - 0.2) * 1.1 * (1 - smoothstep(84, 110, s));
   const edge = smoothstep(halfWidth, halfWidth - 0.7, Math.abs(v) + ragged) * ends;
@@ -56,12 +57,44 @@ function endFade(s: number, v: number, from: number, to: number): number {
   return Math.max(0, Math.min(1, start, (to - s) / 1.6 + 0.62));
 }
 
+type BaseHeight = (x: number, z: number) => number;
+
+/** 가까운 지형 메쉬의 격자 간격(m). `ground.meshStep` 1.6을 만족하는 구획이 이 간격으로 그려진다. */
+const TERRAIN_CELL = 1;
+
+/**
+ * 산길 바닥이 놓일 높이. 땅은 격자 사이를 평평한 세모로 이어 그리므로 계산한 높이보다 조금 솟는 곳이 있다.
+ * 둘 중 높은 쪽에 붙여, 바닥을 띄우지 않고도 땅이 뚫고 나오지 않게 한다.
+ */
+function createBaseHeight(ctx: RegionStageContext): BaseHeight {
+  const corners = new Map<number, number>();
+  const corner = (ix: number, iz: number): number => {
+    const key = (ix + 512) * 1024 + iz + 512;
+    let y = corners.get(key);
+    if (y === undefined) corners.set(key, (y = ctx.groundHeight(ix * TERRAIN_CELL, iz * TERRAIN_CELL)));
+    return y;
+  };
+  return (x, z) => {
+    const ix = Math.floor(x / TERRAIN_CELL);
+    const iz = Math.floor(z / TERRAIN_CELL);
+    const u = x / TERRAIN_CELL - ix;
+    const v = z / TERRAIN_CELL - iz;
+    const right = corner(ix + 1, iz);
+    const down = corner(ix, iz + 1);
+    const drawn = u + v < 1
+      ? corner(ix, iz) * (1 - u - v) + right * u + down * v
+      : corner(ix + 1, iz + 1) * (u + v - 1) + right * (1 - v) + down * (1 - u);
+    return Math.max(drawn, ctx.groundHeight(x, z));
+  };
+}
+
 function pointAt(s: number, v: number): { x: number; z: number } {
   const p = sampleAlpineTrail(s);
   return { x: p.x + p.dirZ * v, z: p.z - p.dirX * v };
 }
 
 export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeometry {
+  const base = createBaseHeight(ctx);
   const positions: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
@@ -75,7 +108,7 @@ export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeomet
         const v = ((c / COLS) * 2 - 1) * halfWidth;
         const { x, z } = pointAt(s, v);
         const lift = snowLift(s, v, halfWidth, endFade(s, v, from, to));
-        positions.push(x, ctx.groundHeight(x, z) + lift, z);
+        positions.push(x, base(x, z) + lift, z);
         const beside = Math.abs(v - tread.center) - tread.half;
         const drift = alpineNoise(x * 0.35 + 8, z * 0.35 + 2);
         const grit = alpineNoise(x * 1.6 + 3, z * 1.6 + 44);
@@ -105,18 +138,18 @@ export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeomet
   surface.setIndex(indices);
   surface.computeVertexNormals();
   const b = new PaintedMeshBuilder().add(surface, null, null, true);
-  addFootprints(b, ctx);
-  addSetStones(b, ctx);
-  addIcePlates(b, ctx);
+  addFootprints(b, base);
+  addSetStones(b, base);
+  addIcePlates(b, base);
   return b.build();
 }
 
 /** 산길 바닥 위에 물체를 눕히는 자리. 오르막 기울기를 따라 앞뒤로 기운다. */
-function laidOnTrail(ctx: RegionStageContext, s: number, v: number, up: number, turn: number): Matrix4 {
+function laidOnTrail(base: BaseHeight, s: number, v: number, up: number, turn: number): Matrix4 {
   const { x, z } = pointAt(s, v);
   const p = sampleAlpineTrail(s);
   const rise = (sampleAlpineTrail(s + 1).y - sampleAlpineTrail(s - 1).y) / 2;
-  const y = ctx.groundHeight(x, z) + snowLift(s, v, snowHalfWidth(s, p.halfWidth), 1) + up;
+  const y = base(x, z) + snowLift(s, v, snowHalfWidth(s, p.halfWidth), 1) + up;
   return transformOf(x, y, z, Math.atan2(p.dirX, p.dirZ), 1, 1, 1, -Math.atan(rise)).multiply(transformOf(0, 0, 0, turn));
 }
 
@@ -126,7 +159,7 @@ function oval(width: number, length: number): BufferGeometry {
 }
 
 /** 오르내린 몽글들의 발자국. 두 줄이 만났다 갈라지고, 가끔 눈밭으로 샌다. */
-function addFootprints(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
+function addFootprints(b: PaintedMeshBuilder, base: BaseHeight): void {
   const walkers = [
     { stride: 0.62, phase: 0, sway: 0.42, size: 1 },
     { stride: 0.8, phase: 37, sway: 0.62, size: 1.22 },
@@ -146,13 +179,13 @@ function addFootprints(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
       const v = Math.max(-halfWidth + 0.7, Math.min(halfWidth - 0.7, path + side * 0.19 * walker.size));
       const onSnow = Math.abs(v - tread.center) > tread.half;
       const color = scratch.copy(onSnow ? cPrintSnow : cPrint).getHex();
-      b.add(oval(0.125 * walker.size, 0.2 * walker.size), laidOnTrail(ctx, s, v, 0.022, side * 0.16), color);
+      b.add(oval(0.125 * walker.size, 0.2 * walker.size), laidOnTrail(base, s, v, 0.012, side * 0.16), color);
     }
   }
 }
 
 /** 눈길에 반쯤 박힌 납작돌. 가파른 곳에서는 디딤돌 줄이 된다. */
-function addSetStones(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
+function addSetStones(b: PaintedMeshBuilder, base: BaseHeight): void {
   for (let k = 0; ; k += 1) {
     const s = SPANS[0]![0] + 6 + k * 1.15;
     if (s > ALPINE_TRAIL_LENGTH - 8) break;
@@ -164,7 +197,7 @@ function addSetStones(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
     for (let i = 0; i < count; i += 1) {
       const r = 0.16 + alpineHash(k, i, 52) ** 2 * 0.4;
       const v = tread.center + (alpineHash(k, i, 53) * 2 - 1) * (tread.half + 0.35);
-      const m = laidOnTrail(ctx, s + alpineHash(k, i, 54) * 0.8, v, -0.02, alpineHash(k, i, 55) * 6.28);
+      const m = laidOnTrail(base, s + alpineHash(k, i, 54) * 0.8, v, -0.042, alpineHash(k, i, 55) * 6.28);
       b.add(new CylinderGeometry(r * 0.72, r, 0.12, 6, 1, false).scale(1, 1, 0.7 + alpineHash(k, i, 56) * 0.5), m, paintSetStone);
     }
   }
@@ -178,7 +211,7 @@ function paintSetStone(x: number, _y: number, z: number, _nx: number, ny: number
 }
 
 /** 바닥에 얇게 언 자리. */
-function addIcePlates(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
+function addIcePlates(b: PaintedMeshBuilder, base: BaseHeight): void {
   const deep = new Color(0x7fc9f0);
   const pale = new Color(0xd2efff);
   for (let k = 0; ; k += 1) {
@@ -188,7 +221,7 @@ function addIcePlates(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
     const tread = alpineTread(s);
     const r = 0.35 + alpineHash(k, 1, 61) * 0.5;
     const plate = new CylinderGeometry(r * 0.94, r, 0.03, 7).scale(1, 1, 1.5);
-    b.add(plate, laidOnTrail(ctx, s, tread.center + (alpineHash(k, 2, 61) - 0.5) * tread.half * 1.6, 0.012, alpineHash(k, 3, 61) - 0.5), (x, _y, z, _nx, _ny, _nz, out) => {
+    b.add(plate, laidOnTrail(base, s, tread.center + (alpineHash(k, 2, 61) - 0.5) * tread.half * 1.6, 0, alpineHash(k, 3, 61) - 0.5), (x, _y, z, _nx, _ny, _nz, out) => {
       out.copy(deep).lerp(pale, alpineNoise(x * 2.2, z * 2.2));
     });
   }
@@ -196,6 +229,7 @@ function addIcePlates(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
 
 /** 산 쪽 길섶에 떨어진 얼음 조각. 얼음 재질 메쉬에 넣는다. */
 export function addTrailIce(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
+  const base = createBaseHeight(ctx);
   const deep = new Color(0x55bff0);
   const pale = new Color(0xe2f8ff);
   for (let k = 0; ; k += 1) {
@@ -208,7 +242,7 @@ export function addTrailIce(b: PaintedMeshBuilder, ctx: RegionStageContext): voi
     for (let i = 0; i < 3; i += 1) {
       const h = 0.16 + alpineHash(k, i, 62) * 0.34;
       const v = inward * (halfWidth - 0.1 - alpineHash(k, i, 63) * 0.7);
-      const m = laidOnTrail(ctx, s + (alpineHash(k, i, 64) - 0.5) * 1.6, v, 0.02, alpineHash(k, i, 65) * 6.28);
+      const m = laidOnTrail(base, s + (alpineHash(k, i, 64) - 0.5) * 1.6, v, 0.02, alpineHash(k, i, 65) * 6.28);
       m.multiply(transformOf(0, h * 0.3, 0, 0, 1, 1, 1, 0.5 + alpineHash(k, i, 66), 0));
       b.add(new ConeGeometry(h * 0.42, h * 1.5, 5), m, (_x, _y, _z, _nx, ny, _nz, out) => {
         out.copy(deep).lerp(pale, 0.35 + Math.max(0, ny) * 0.6);

@@ -109,7 +109,7 @@ export function sampleAlpineTrail(s: number): { x: number; z: number; y: number;
 /** 발길이 다져 놓은 골: 산길 중심선에서 벗어난 거리(가로)와 반폭. 좁은 외길이 되었다가 넓게 퍼진다. */
 export function alpineTread(s: number): { center: number; half: number } {
   const room = sampleAlpineTrail(s).halfWidth;
-  const half = Math.min(room - 0.9, 0.55 + alpineNoise(s * 0.06 + 70, 1.5) ** 1.6 * 2.1);
+  const half = Math.min(room - 0.9, 0.75 + alpineNoise(s * 0.06 + 70, 1.5) ** 1.6 * 1.95);
   const center = (alpineNoise(s * 0.05 + 33, 9.5) - 0.5) * 2 * Math.min(1.5, Math.max(0, room - half - 0.7));
   return { center, half };
 }
