@@ -7,6 +7,334 @@ import { defineConfig, type Plugin } from "vite";
 
 const desktopDir = path.dirname(fileURLToPath(import.meta.url));
 const screenDir = path.resolve(desktopDir, "screen");
+const fleetScreenDir = fs.realpathSync(path.resolve(desktopDir, "../fleet-screen"));
+
+function normalizePath(p: string): string {
+  return p.split("?")[0]!.replaceAll("\\", "/");
+}
+
+function canonicalPath(p: string): string {
+  const clean = normalizePath(p);
+  try {
+    return fs.realpathSync(clean).replaceAll("\\", "/");
+  } catch {
+    return clean;
+  }
+}
+
+interface TextPatch {
+  readonly label: string;
+  readonly target: string;
+  readonly replacement: string;
+}
+
+/**
+ * Drops Fleet Browser UI from `@fleet-console/screen` without modifying `runtime/fleet-screen`:
+ * - Replaces Fleet Browser modules with local stubs under `screen/no-browser/`
+ * - Applies fail-loud transforms where Fleet Chrome / Computer Use / Settings share a file
+ * - Routes all external links directly to `slots.shell.openExternal` (OS default browser)
+ * - Fails the build if any targeted upstream path or snippet moves or disappears so Fleet Browser
+ *   cannot silently reappear after an upstream refactor.
+ */
+function noFleetBrowserPlugin(): Plugin {
+  const replacements = new Map<string, string>([
+    [
+      path.resolve(fleetScreenDir, "features/workspace/client/conversation/context-rail/browser-chip.tsx"),
+      path.resolve(screenDir, "no-browser/browser-chip.tsx"),
+    ],
+    [
+      path.resolve(fleetScreenDir, "features/browser/client/browser-activity.tsx"),
+      path.resolve(screenDir, "no-browser/browser-activity.tsx"),
+    ],
+    [
+      path.resolve(fleetScreenDir, "features/browser/client/browser-column.tsx"),
+      path.resolve(screenDir, "no-browser/browser-column.tsx"),
+    ],
+    [
+      path.resolve(fleetScreenDir, "features/browser/client/browser-session-host.tsx"),
+      path.resolve(screenDir, "no-browser/browser-session-host.tsx"),
+    ],
+    [
+      path.resolve(fleetScreenDir, "features/browser/client/global-link.ts"),
+      path.resolve(screenDir, "no-browser/global-link.ts"),
+    ],
+    [
+      path.resolve(fleetScreenDir, "features/execution/client/agent/link-open.tsx"),
+      path.resolve(screenDir, "no-browser/link-open.tsx"),
+    ],
+  ]);
+
+  const canonicalReplacements = new Map<string, string>();
+  for (const [src, dst] of replacements) {
+    canonicalReplacements.set(canonicalPath(src), canonicalPath(dst));
+  }
+
+  const transforms = new Map<string, readonly TextPatch[]>([
+    [
+      canonicalPath(path.resolve(fleetScreenDir, "features/settings/client/sections.tsx")),
+      [
+        {
+          label: "settings.browserSettingsSectionVisible",
+          target: `export function browserSettingsSectionVisible(input: {
+  readonly hasNativePages: boolean;
+  readonly managedTarget?: boolean;
+  readonly state: GlobalSettingsState | null;
+  readonly engine: BrowserEngineState;
+}): boolean {
+  if (!input.hasNativePages || input.managedTarget === false) return false;
+  if (input.engine === null) return input.state?.remoteAccess !== undefined;
+  if (input.state !== null && input.state.remoteAccess === undefined) return false;
+  return input.engine.surfaceMode === "native" && input.engine.executionHost.status !== "unmanaged";
+}`,
+          replacement: `export function browserSettingsSectionVisible(input: {
+  readonly hasNativePages: boolean;
+  readonly managedTarget?: boolean;
+  readonly state: GlobalSettingsState | null;
+  readonly engine: BrowserEngineState;
+}): boolean {
+  if (input.managedTarget === false) return false;
+  return input.state === null ? true : input.state.remoteAccess !== undefined;
+}`,
+        },
+        {
+          label: "settings.browserSectionKeywords",
+          target: `entries: [t("settings.core.browser.keywords"), "비밀번호", "자동완성", "검색어 제안", "Google", "Fleet Browser", "Fleet Chrome", "플릿 크롬", "Chrome", "크롬", "확장", "재연결", "extension", "reconnect", "password", "autofill"],`,
+          replacement: `entries: ["Fleet Chrome", "플릿 크롬", "Chrome", "크롬", "확장", "재연결", "extension", "reconnect"],`,
+        },
+        {
+          label: "settings.browserSectionBody",
+          target: `case "browser":
+      return <><BrowserSuggestionsCard /><FleetChromeCard /><PasswordManagerCard /></>;`,
+          replacement: `case "browser":
+      return <FleetChromeCard />;`,
+        },
+      ],
+    ],
+    [
+      canonicalPath(path.resolve(fleetScreenDir, "features/settings/client/settings-search-index.ts")),
+      [
+        {
+          label: "settingsSearch.browserItems",
+          target: `  if (available.has("browser")) {
+    const browserLabel = coreLabel("browser", t("settings.core.browser.label"));
+    const browserT = getBrowserT(locale);
+    const passwordsTitle = browserT("terminal.browser.passwords.title");
+    items.push(
+      makeItem({
+        id: "browser-suggestions",
+        sectionId: "browser",
+        label: browserT("terminal.browser.suggestions.title"),
+        path: \`\${browserLabel} › \${browserT("terminal.browser.title")}\`,
+        directAliases: ["검색어 제안", "주소 제안", "search suggestions", "autocomplete"],
+        keywords: ["browser google address 플릿 브라우저 주소 자동완성"],
+      }),
+      makeItem({
+        id: "browser-fleet-chrome",
+        sectionId: "browser",
+        label: browserT("terminal.browser.chrome.title"),
+        path: \`\${browserLabel} › \${browserT("terminal.browser.chrome.title")}\`,
+        directAliases: ["플릿 크롬", "Fleet Chrome", "크롬", "chrome"],
+        keywords: ["확장 extension 연결 connect 재연결 reconnect 다시 연결 끊김 disconnected chrome://extensions 로그인된 signed-in"],
+      }),
+      makeItem({
+        id: "browser-password-offer",
+        sectionId: "browser",
+        label: browserT("terminal.browser.passwords.offer"),
+        path: \`\${browserLabel} › \${passwordsTitle}\`,
+        directAliases: ["비밀번호 저장 제안", "비밀번호", "offer to save passwords", "password"],
+        keywords: ["password autofill 자동완성"],
+      }),
+      makeItem({
+        id: "browser-password-list",
+        sectionId: "browser",
+        label: passwordsTitle,
+        path: \`\${browserLabel} › \${passwordsTitle}\`,
+        directAliases: ["저장된 비밀번호", "비밀번호 금고", "saved passwords", "password vault"],
+        keywords: ["account site 계정 사이트"],
+      }),
+      makeItem({
+        id: "browser-password-never",
+        sectionId: "browser",
+        label: browserT("terminal.browser.passwords.neverTitle"),
+        path: \`\${browserLabel} › \${passwordsTitle}\`,
+        directAliases: ["저장 안 함", "never save passwords"],
+        keywords: ["password exception 비밀번호 예외"],
+      }),
+    );
+  }`,
+          replacement: `  if (available.has("browser")) {
+    const browserLabel = coreLabel("browser", t("settings.core.browser.label"));
+    const browserT = getBrowserT(locale);
+    items.push(
+      makeItem({
+        id: "browser-fleet-chrome",
+        sectionId: "browser",
+        label: browserT("terminal.browser.chrome.title"),
+        path: \`\${browserLabel} › \${browserT("terminal.browser.chrome.title")}\`,
+        directAliases: ["플릿 크롬", "Fleet Chrome", "크롬", "chrome"],
+        keywords: ["확장 extension 연결 connect 재연결 reconnect 다시 연결 끊김 disconnected chrome://extensions 로그인된 signed-in"],
+      }),
+    );
+  }`,
+        },
+      ],
+    ],
+    [
+      canonicalPath(path.resolve(fleetScreenDir, "features/browser/client/browser-tab-preview.tsx")),
+      [
+        {
+          label: "browserTabPreview.chromeOnlyEnabled",
+          target: `  const enabled = managedDesktop && hasNativePages && surfaceAllowed;`,
+          replacement: `  const enabled = managedDesktop;`,
+        },
+        {
+          label: "browserTabPreview.filterChromeOnly",
+          target: `  const previews = useMemo(() => rawPreviews.filter((item) => item.source !== "chrome"
+    || (activeServerStatus === "open" && !endedChrome.includes(item.tabId))), [rawPreviews, activeServerStatus, endedChrome]);`,
+          replacement: `  const previews = useMemo(() => rawPreviews.filter((item) => item.source === "chrome"
+    && activeServerStatus === "open" && !endedChrome.includes(item.tabId)), [rawPreviews, activeServerStatus, endedChrome]);`,
+        },
+        {
+          label: "browserTabPreview.disableHandoffReturnCue",
+          target: `  const effectiveReturnCue = enabled && rawReturnCue !== null && rawReturnCue.helpedSpaceId !== commodoreSpaceId
+    ? rawReturnCue
+    : null;`,
+          replacement: `  const effectiveReturnCue = null;`,
+        },
+      ],
+    ],
+    [
+      canonicalPath(path.resolve(fleetScreenDir, "features/execution/client/agent/index.tsx")),
+      [
+        {
+          label: "agent.dropBrowserCompanionShortcut",
+          target: `  companions: [
+    // 플릿 브라우저 — 표면(칸·독립 창)과 그 안의 화면은 Desktop 셸이 그린다. 이 선언은 캡션의 지구본 문과 Alt+B 만 맡고 Console 에는 그릴 것이 없다.
+    { id: BROWSER_COMPANION_ID, title: (locale) => getT(locale)("terminal.companion.browser"), defaultHidden: true, shortcut: { code: "KeyB", label: "B" }, render: () => null },
+  ],`,
+          replacement: `  companions: [],`,
+        },
+        {
+          label: "agent.dropBrowserObjectiveMark",
+          target: `      <ObjectiveUseBadge active={using.browser} kind="browser" label={t("terminal.browser.agentUsing")} />`,
+          replacement: ``,
+        },
+      ],
+    ],
+    [
+      canonicalPath(path.resolve(fleetScreenDir, "features/browser/client/browser-surface.ts")),
+      [
+        {
+          label: "browserSurface.noHandoffBadge",
+          target: `export function useCommodoreBrowserHandoff(commodoreId: string | null): BrowserHandoffItem | null {
+  const handoffs = useBrowserHandoffs();
+  if (!commodoreId) return null;
+  return handoffs.find((item) => item.commodoreId === commodoreId) ?? null;
+}`,
+          replacement: `export function useCommodoreBrowserHandoff(_commodoreId: string | null): BrowserHandoffItem | null {
+  return null;
+}`,
+        },
+      ],
+    ],
+    [
+      canonicalPath(path.resolve(fleetScreenDir, "features/execution/client/agent/openui-boundary.tsx")),
+      [
+        {
+          label: "openuiBoundary.openExternalDirect",
+          target: `import { openInDefaultOsBrowser } from "@fleet-console/link/core";`,
+          replacement: `import { getScreenSlots } from "../../../../core/client/src/runtime/screen-runtime.js";
+const openInDefaultOsBrowser = (url: string) => { getScreenSlots()?.shell.openExternal(url); };`,
+        },
+        {
+          label: "openuiBoundary.pluginBoundaryNoLinkCard",
+          target: `  const choose = React.useCallback((url: string, at: LinkOpenAt) => {
+    if (engine !== null && !engine.available) { openInDefaultOsBrowser(url); return true; }
+    setPending({ url, at });
+    return true;
+  }, [engine]);`,
+          replacement: `  const choose = React.useCallback((url: string, _at: LinkOpenAt) => {
+    openInDefaultOsBrowser(url);
+    return true;
+  }, []);`,
+        },
+      ],
+    ],
+  ]);
+
+  let isBuild = false;
+  const hitReplacements = new Set<string>();
+  const hitTransforms = new Set<string>();
+
+  return {
+    name: "no-fleet-browser",
+    enforce: "pre",
+    configResolved(config) {
+      isBuild = config.command === "build";
+    },
+    buildStart() {
+      for (const [src, dst] of replacements) {
+        if (!fs.existsSync(src)) {
+          this.error(`[no-fleet-browser] Original Fleet Browser module is missing: ${src}`);
+        }
+        if (!fs.existsSync(dst)) {
+          this.error(`[no-fleet-browser] Local replacement module is missing: ${dst}`);
+        }
+      }
+      for (const targetFile of transforms.keys()) {
+        if (!fs.existsSync(targetFile)) {
+          this.error(`[no-fleet-browser] Transform target module is missing: ${targetFile}`);
+        }
+      }
+    },
+    async resolveId(source, importer, options) {
+      if (!importer || source.startsWith("\0")) return null;
+      const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+      if (!resolved || resolved.external) return null;
+      const key = canonicalPath(resolved.id);
+      const replacement = canonicalReplacements.get(key);
+      if (!replacement) return null;
+      hitReplacements.add(key);
+      return replacement;
+    },
+    transform(code, id) {
+      const key = canonicalPath(id);
+      const patches = transforms.get(key);
+      if (!patches) return null;
+      let next = code;
+      for (const patch of patches) {
+        if (!next.includes(patch.target)) {
+          this.error(
+            `[no-fleet-browser] Expected snippet "${patch.label}" not found in ${id}. `
+              + "Upstream fleet-screen changed; update noFleetBrowserPlugin in vite.screen.config.ts.",
+          );
+        }
+        next = next.replace(patch.target, patch.replacement);
+      }
+      hitTransforms.add(key);
+      return { code: next, map: null };
+    },
+    buildEnd(err) {
+      if (err || !isBuild) return;
+      for (const key of canonicalReplacements.keys()) {
+        if (!hitReplacements.has(key)) {
+          this.error(
+            `[no-fleet-browser] Replacement for ${key} was never triggered during build. `
+              + "Check whether upstream moved or renamed the module.",
+          );
+        }
+      }
+      for (const key of transforms.keys()) {
+        if (!hitTransforms.has(key)) {
+          this.error(
+            `[no-fleet-browser] Transform for ${key} was never triggered during build. `
+              + "Check whether upstream moved or renamed the module.",
+          );
+        }
+      }
+    },
+  };
+}
 
 function resolvePackageRoot(moduleId: string, pkgName: "react" | "react-dom"): string | null {
   const cleanId = moduleId.split("?")[0]?.replaceAll("\\", "/") ?? "";
@@ -79,7 +407,7 @@ export default defineConfig({
   root: screenDir,
   publicDir: path.resolve(screenDir, "public"),
   base: "/",
-  plugins: [react(), verifySingleReactCopy()],
+  plugins: [noFleetBrowserPlugin(), react(), verifySingleReactCopy()],
   resolve: {
     dedupe: ["react", "react-dom"],
   },

@@ -19,6 +19,7 @@ import { createRoot } from "react-dom/client";
 import { resolveDesktopBridge } from "./bridge-client.js";
 import { RuntimeUiHost } from "./runtime-ui/index.js";
 import type { ScreenHandle } from "./slots/contract.js";
+import { setDesktopExternalOpener } from "./slots/external-open.js";
 import { createDesktopScreenSlots } from "./slots/index.js";
 
 function bootDesktopScreen(): void {
@@ -30,6 +31,7 @@ function bootDesktopScreen(): void {
   const resolved = resolveDesktopBridge();
   const slotsHandle = createDesktopScreenSlots(resolved.bridge);
   slotsHandle.retireLegacyStorageKeys();
+  setDesktopExternalOpener((url) => slotsHandle.slots.shell.openExternal(url));
 
   // Mount Desktop's runtime-owned management dialogs (`openAddManaged`, `openDetails`)
   // in their own sibling React root rendering into `slots.popups` (`hold()`).
@@ -62,6 +64,7 @@ function bootDesktopScreen(): void {
   const teardown = (): void => {
     if (tornDown) return;
     tornDown = true;
+    setDesktopExternalOpener(null);
     screenHandle?.unmount();
     screenHandle = null;
     runtimeUiRoot.unmount();
