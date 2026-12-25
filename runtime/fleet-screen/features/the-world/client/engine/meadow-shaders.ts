@@ -972,6 +972,8 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           vec2 rowB = terrainConifer(vec2(woodTurn * TERRAIN_WOOD_COLUMNS_B + 4096.0, outerDistColor * 0.153 + 0.6), woodMass, turnPixel * TERRAIN_WOOD_COLUMNS_B);
           woodTree = rowB.x > rowA.x ? rowB : rowA;
           woods = hillMask * (1.0 - smoothstep(30.0, 54.0, vTerrainWorldPos.y));
+          // 가까이서는 땅에 누운 그림으로 보이므로 나무 모양은 지우고 숲 그늘만 남긴다.
+          woodTree.x *= smoothstep(130.0, 205.0, distance(vTerrainWorldPos, cameraPosition));
           // 나무 사이 바닥도 숲이 짙을수록 그늘진다.
           woodFloor = smoothstep(0.46, 0.66, woodMass) * woods;
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.70, 0.84, 0.72), woodFloor * 0.70);

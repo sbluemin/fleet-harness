@@ -444,7 +444,8 @@ function createWildflowerGeometry(): BufferGeometry {
 // 외곽 지평선 원경 수목 띠 (r = 182..248m, 앞층 132·뒤층 104 = 최대 236그루, 충돌체 0, 공유 InstancedMesh 3 draw calls, 0-GC)
 /** 원경 침엽수: 아래로 벌어진 세 단의 치마. 둥근 수관과 같은 크기 틀(높이 약 2.5, 반경 약 1.1)을 쓴다. */
 function createHorizonConiferGeometry(): BufferGeometry {
-  const segs = 9;
+  // 톱니가 한 칸씩 번갈아 나오므로 짝수여야 둘레의 처음과 끝이 맞는다.
+  const segs = 8;
   const positions: number[] = [];
   const normals: number[] = [];
   const indices: number[] = [];
