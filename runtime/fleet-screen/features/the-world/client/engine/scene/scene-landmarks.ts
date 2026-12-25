@@ -220,7 +220,7 @@ export function placeHillWindmills(ctx: SceneContext, pass: WorldRebuildPass): v
   const hasCustomWindmillModel = assetRegistry.hasCustomModel("windmill");
   for (const [wx, wz, wyaw] of hillWindmillCandidates) {
     if (placedHillWindmills >= 6) break;
-    if (isInBrookChannel(wx, wz, 5.0)) continue;
+    if (isInBrookChannel(wx, wz, 5.0) || !isMeadowGround(ctx, wx, wz)) continue;
     if (zones.some((z) => z.kind !== "plaza" && Math.hypot(wx - z.x, wz - z.z) < z.radius + 5.2)) continue;
     if (villages.some((v) => Math.hypot(wx - v.x, wz - v.z) < v.radius + 5.8)) continue;
     const rd = minRoadDistance(ctx, wx, wz);
@@ -310,7 +310,7 @@ export function placeMeadowGlades(ctx: SceneContext, pass: WorldRebuildPass): vo
   for (const [gx, gz, treeKind, faceYaw, withWell] of meadowGlades) {
     if (placedGlades >= 24) break;
     const gy = getTerrainBaseHeight(ctx, gx, gz);
-    if (gy < 0.20 || isInBrookChannel(gx, gz, 3.6)) continue;
+    if (gy < 0.20 || isInBrookChannel(gx, gz, 3.6) || !isMeadowGround(ctx, gx, gz)) continue;
     if (zones.some((z) => z.kind !== "plaza" && Math.hypot(gx - z.x, gz - z.z) < z.radius + 3.8)) continue;
     if (villages.some((v) => Math.hypot(gx - v.x, gz - v.z) < v.radius + 4.2)) continue;
     const rd = minRoadDistance(ctx, gx, gz);

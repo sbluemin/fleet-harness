@@ -109,7 +109,9 @@ internal fun RoutingPoolContent(
     val model = found?.second
     val waitingForLogin = !settings.isProviderVisible(providerId)
     val scopes = SettingsQuotaRules.quotaScopesForModel(entry.id, modelGroups)
-    val resting = !waitingForLogin && SettingsQuotaRules.isModelResting(quotaSummary?.provider(providerId), scopes)
+    val resting = !waitingForLogin && SettingsQuotaRules.isModelResting(
+      quotaSummary?.provider(providerId), scopes, useFirst = providerId in settings.modelPool.providerPriority,
+    )
     PoolEntryDisplay(
       entry = entry,
       providerId = providerId,

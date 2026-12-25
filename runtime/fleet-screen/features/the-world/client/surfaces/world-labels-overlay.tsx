@@ -556,12 +556,25 @@ export const WorldLabelsOverlay = memo(
     plazaLabelRef.current = t("theWorld.projection.plazaLabel");
     const meadowLabelRef = useRef("");
     meadowLabelRef.current = t("theWorld.hud.zoneMeadow");
-    const regionLabelsRef = useRef<Record<WorldRegionId, string>>({ forest: "", harbor: "", canyon: "", alpine: "" });
+    const regionLabelsRef = useRef<Record<WorldRegionId, string>>({
+      forest: "",
+      harbor: "",
+      canyon: "",
+      alpine: "",
+      maple: "",
+      sunflower: "",
+      wetland: "",
+      springs: "",
+    });
     regionLabelsRef.current = {
       forest: t("theWorld.region.forest"),
       harbor: t("theWorld.region.harbor"),
       canyon: t("theWorld.region.canyon"),
       alpine: t("theWorld.region.alpine"),
+      maple: t("theWorld.region.maple"),
+      sunflower: t("theWorld.region.sunflower"),
+      wetland: t("theWorld.region.wetland"),
+      springs: t("theWorld.region.springs"),
     };
     const lastZoneIdRef = useRef<string>("");
 

@@ -1,10 +1,10 @@
 import { attachProviderQuotaRisk } from "./pressure.js";
-import type { CodexAccountsDto, CodexAccountView } from "@fleet-console/protocol/features/models/shared/quota";
+import { QUOTA_CACHE_TTL_MS, type CodexAccountsDto, type CodexAccountView } from "@fleet-console/protocol/features/models/shared/quota";
 import { accountQuotaKey, isLastGoodKey, QUOTA_LAST_GOOD_PROVIDERS, type AccountQuotaKey, type QuotaLastGoodProviderId, type QuotaLastGoodStore } from "./last-good.js";
 import type { ProviderDto, ProviderResult, ProviderSuccess, QuotaSummaryDto } from "./types.js";
 import { sanitizeProviderError } from "./windows.js";
 
-export const QUOTA_CACHE_TTL_MS = 5 * 60_000;
+export { QUOTA_CACHE_TTL_MS };
 /**
  * 배정 경로(`peekSummary`)가 믿는 값의 최대 나이. 패널의 stale 표시는 이 기한과 무관하게
  * 마지막 성공값을 잇는다 — 사람은 "N분 전 데이터" 표시로 나이를 판단하지만, 배정은 그러지 못한다.

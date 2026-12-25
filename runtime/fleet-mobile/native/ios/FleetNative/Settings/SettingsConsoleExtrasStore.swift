@@ -252,13 +252,19 @@ enum SettingsQuotaRules {
   }
 
   /// Mirrors Console `commodore-routing-pool.tsx` (`modelQuotaStatus`):
-  /// a model rests when any binding non-aggregate measured window has `critical` severity.
+  /// First-use providers rest only on a current, exhausted limit.
   static func isModelResting(
     provider: SettingsQuotaProvider?,
-    quotaScopes: [String]?
+    quotaScopes: [String]?,
+    useFirst: Bool = false
   ) -> Bool {
     guard let provider, provider.status == "ok" || provider.status == "stale" else {
       return false
+    }
+    let now = Date().timeIntervalSince1970 * 1000
+    if useFirst {
+      let maxAge = (provider.id == "antigravity" ? 16.0 : 6.0) * 60_000
+      guard provider.status == "ok", let at = provider.fetchedAt, (0...maxAge).contains(now - at) else { return false }
     }
     return provider.windows.contains { window in
       guard !window.isAggregate,
@@ -269,6 +275,7 @@ enum SettingsQuotaRules {
       if let scope = window.scope {
         guard quotaScopes?.contains(scope) == true else { return false }
       }
+      if useFirst { return used == 100 && (window.resetsAt.map { $0 > now } ?? true) }
       return severity(for: window) == .critical
     }
   }
