@@ -696,6 +696,7 @@ class AgentChatSession {
    * 그 사이에 들어온 디스패치는 그 한 건이 지나갈 때까지 기다린다.
    */
   private settlingStoppedTurn = false;
+  private interruptingForConsole = false;
   /**
    * 지금 열린 턴의 프롬프트가 자식에 실제로 닿았는가.
    *
@@ -1475,6 +1476,7 @@ class AgentChatSession {
     const session = this.session;
     if (!session || this.disposed || !this.turnOpen) return false;
     // UI의 낙관적 stop과 달리 MCP는 자식의 확인 전 완료를 보고하지 않는다.
+    this.interruptingForConsole = true;
     let wake!: () => void;
     const closed = new Promise<boolean>((resolve) => { wake = () => resolve(true); this.turnCloseWaiters.add(wake); });
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1483,7 +1485,11 @@ class AgentChatSession {
         session.interrupt().then(() => closed),
         new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), 25_000); }),
       ]);
-    } finally { if (timer) clearTimeout(timer); this.turnCloseWaiters.delete(wake); }
+    } finally {
+      if (timer) clearTimeout(timer);
+      this.turnCloseWaiters.delete(wake);
+      this.interruptingForConsole = false;
+    }
   }
 
   stopTurn(): boolean {
@@ -3222,16 +3228,23 @@ class AgentChatSession {
       // 없으면 이미 닫은 턴의 것이므로 그리지 않고 줄 서 있던 디스패치만 깨운다.
       const settling = this.settlingStoppedTurn;
       this.settlingStoppedTurn = false;
+      const stopped = event.stopped === true || this.interruptingForConsole || this.disposed;
       if (this.turnOpen) {
-        this.closeTurn({ ok: event.ok, ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }), ...(event.answer === undefined ? {} : { answer: event.answer }), ...(event.failure ? { failure: event.failure } : {}) });
-      } else if (settling) {
+        this.closeTurn({
+          ok: stopped ? false : event.ok,
+          ...(stopped ? { stopped: true } : {}),
+          ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
+          ...(event.answer === undefined || stopped ? {} : { answer: event.answer }),
+          ...(event.failure && !stopped ? { failure: event.failure } : {}),
+        });
+      } else if (settling || stopped) {
         this.releaseTurnCloseWaiters();
         this.refreshIdleTimer();
       } else if (event.ok === false) {
         this.openTurn("child");
         this.closeTurn({ ok: false, ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }), ...(event.failure ? { failure: event.failure } : {}) });
       }
-      if (event.ok === false && event.failure?.error === "authentication_failed") {
+      if (!stopped && event.ok === false && event.failure?.error === "authentication_failed") {
         this.push({ kind: "error", code: "chat_cli_signed_out" });
       }
       return;
@@ -3508,7 +3521,11 @@ class AgentChatSession {
     }
     this.settlingStoppedTurn = false;
     this.endCommandLane({ ok: false });
-    this.closeTurn({ ok: false });
+    if (this.disposed || this.interruptingForConsole) {
+      this.closeTurn({ stopped: true });
+    } else {
+      this.closeTurn({ ok: false, failure: { error: "session_disconnected" } });
+    }
     this.releaseTurnCloseWaiters();
   }
 
@@ -3527,7 +3544,7 @@ class AgentChatSession {
     // 이 턴이 자기 세대를 기억한다. 도중에 중지가 눌리면 세대가 어긋나고, 그 어긋남이 곧
     // "실패가 아니라 중지"라는 판정이다.
     const epoch = this.stopEpoch;
-    const stopped = (): boolean => epoch !== this.stopEpoch;
+    const stopped = (): boolean => epoch !== this.stopEpoch || this.disposed;
     // 자식이 스스로 깨어나 연 턴이 아직 돌고 있으면 그것이 닫힌 뒤에 선다. 그 턴에 올라타면
     // 남의 결말이 이 디스패치를 풀어, 아직 답하지도 않은 프롬프트가 끝난 것으로 그려진다.
     await this.awaitTurnClose();
