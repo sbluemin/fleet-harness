@@ -247,6 +247,7 @@ pub fn verify_digest(bytes: &[u8], expected_sha512: Option<&str>, expected_sha25
     checked
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodesignInfo {
     pub identifier: Option<String>,
@@ -254,6 +255,7 @@ pub struct CodesignInfo {
     pub adhoc: bool,
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 pub fn parse_codesign_dvv(stderr: &str) -> CodesignInfo {
     let mut identifier = None;
     let mut team_id = None;
