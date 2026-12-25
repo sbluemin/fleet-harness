@@ -93,6 +93,7 @@ import {
   type MutableActorLiftResult,
   type MutableActorPoseSurface,
 } from "./actor-presentation-policy.js";
+import { createShaderPace } from "./boot-shader-pace.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
@@ -5248,12 +5249,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
       // 기존 900ms 조기 타임아웃은 ANGLE/D3D11 병렬 셰이더 컴파일 도중 renderer.render()를 강제해
       // GetProgramiv(ACTIVE_UNIFORMS) 3~8초 메인스레드 프리징을 유발했다.
-      // 가시 셰이더만 청크 compileAsync 완료를 대기하되 비정상 드라이버 보호 상한(10s)만 둔다.
+      // 그래서 가시 셰이더가 모두 끝난 뒤에만 그리고, 비정상 드라이버 보호 상한(10s)만 둔다. 넘기는 속도를 올려도 이 순서는 바뀌지 않는다.
+      // 넘기는 것 자체가 멈추는 환경은 `createShaderPace`가 걸린 시간을 재서 프레임당 1~2개로 되돌린다.
       prewarmTimeoutId = window.setTimeout(() => finish(false), 10_000);
 
       let submitIdx = 0;
-      const TIER1_BATCH_BUDGET_MS = 3.5;
-      const TIER1_MAX_OBJECTS_PER_FRAME = 2;
+      let inFlight = 0;
+      const pace = createShaderPace();
       // 동일 Material 인스턴스를 공유하는 서로 다른 변형(Mesh vs InstancedMesh 등)을 같은 프레임에 연달아
       // compileAsync 하면 Three.js properties.currentProgram이 덮어씌워져 앞선 변형 완료 폴링을 놓친다.
       // 동일 material.id가 이미 대기 중이면 직렬 대기하도록 체인한다.
@@ -5301,15 +5303,20 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           disposeDepthPrewarmTemp();
           return;
         }
-        const batchStart = performance.now();
-        let submitted = 0;
-        while (submitIdx < tier1.length && submitted < TIER1_MAX_OBJECTS_PER_FRAME) {
+        let now = performance.now();
+        pace.beginFrame(now);
+        while (submitIdx < tier1.length && pace.canSubmit(now, inFlight)) {
           const obj = tier1[submitIdx]!;
           submitIdx += 1;
-          tasks.push(submitSingleObject(obj));
-          submitted += 1;
-          if (performance.now() - batchStart >= TIER1_BATCH_BUDGET_MS) break;
+          inFlight += 1;
+          tasks.push(submitSingleObject(obj).finally(() => {
+            inFlight -= 1;
+          }));
+          const after = performance.now();
+          pace.submitted(after - now);
+          now = after;
         }
+        pace.endFrame();
 
         if (submitIdx < tier1.length) {
           config.onBootProgress?.({
