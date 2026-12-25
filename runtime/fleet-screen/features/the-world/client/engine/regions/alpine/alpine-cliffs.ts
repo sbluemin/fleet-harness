@@ -81,15 +81,16 @@ function addCliffSkin(b: PaintedMeshBuilder, ctx: RegionStageContext, cell: numb
       c *= Math.max(band, outer);
       const off = hit.distance - hit.halfWidth;
       c *= smoothstep(0.9, 2.8, off);
-      if (c <= 0.02 || nearFixture(x, z, 0) || inWaterfallFace(x, z, 1) || !clearOfWater(x, z, 2)) continue;
+      if (c <= 0.02 || nearFixture(x, z, 0) || inWaterfallFace(x, z, -0.4) || !clearOfWater(x, z, 2)) continue;
       if (Math.abs(hit.s - ALPINE_BRIDGE_S) < 5 && hit.distance < 14) continue;
       cover[k] = c;
       // 산길 곁에서는 얇게 붙어 카메라와 걷는 이를 가리지 않는다.
       const bulk = 0.22 + 0.78 * smoothstep(1.5, 10, off);
       const step = 3.4 + alpineNoise(x * 0.03 + 9, z * 0.03 + 71) * 5.5;
-      const u = (g + alpineNoise(x * 0.07 + 31, z * 0.07 + 3) * 7) / step;
+      // 턱은 바위 덩어리마다 높이가 어긋나고 군데군데 끊긴다. 같은 간격으로 이어지면 기와처럼 보인다.
+      const u = (g + alpineNoise(x * 0.07 + 31, z * 0.07 + 3) * 7) / step + blockLift(x - 70, z + 20, 15);
       const f = u - Math.floor(u);
-      const terrace = (smoothstep(0.5, 0.95, f) - f) * step * 0.85;
+      const terrace = (smoothstep(0.5, 0.95, f) - f) * step * 0.95 * smoothstep(0.3, 0.62, alpineNoise(x * 0.085 + 60, z * 0.085 + 15));
       const blocks = blockLift(x, z, 10) * 2.6 + blockLift(x + 40, z, 4.6) * 1.1;
       const lift = 0.5 + raise + (blocks + ridge * 1.6 + terrace) * bulk;
       height[k] = g - 1.6 + c * (1.6 + Math.max(0.3 + raise, lift));
@@ -120,7 +121,7 @@ export function buildCliffGeometry(ctx: RegionStageContext): BufferGeometry {
   for (const r of ALPINE_ROCKS) {
     // 모양 넷을 크기·눌림·방향으로 섞고, 아랫부분은 땅에 묻는다.
     const squash = 0.75 + alpineHash(Math.round(r.x * 8), Math.round(r.z * 8), 47) * 0.6;
-    b.add(buildRockGeometry(r.variant), transformOf(r.x, ctx.groundHeight(r.x, r.z) + r.scale * (r.scale > 2 ? -0.42 : 0.08), r.z, r.yaw, r.scale, r.scale * squash, r.scale), paintCliff);
+    b.add(buildRockGeometry(r.variant), transformOf(r.x, ctx.groundHeight(r.x, r.z) + r.scale * 0.08, r.z, r.yaw, r.scale, r.scale * squash, r.scale), paintCliff);
   }
   return b.build();
 }
