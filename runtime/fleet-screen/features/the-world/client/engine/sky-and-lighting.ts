@@ -210,12 +210,18 @@ void main() {
   if (dir.y > -0.06 && dir.y < 0.17) {
     float az = atan(dir.z, dir.x);
 
+    // 동쪽(+x)은 바다다. ±35°는 산을 수평선 아래로 내려 열고, 고산이 있는 서쪽은 가장 높게 세운다.
+    float seaOpen = 1.0 - smoothstep(0.61, 1.05, abs(az));
+    float westRise = smoothstep(2.1, 2.8, abs(az));
+
     // 1겹 (최원경 알프스 설산 능선)
     float hFar = 0.052 + 0.020 * sin(az * 3.0 + 0.6) + 0.086 * ridgeline(az, vec4(5.0, 11.0, 23.0, 47.0), vec4(0.3, 1.9, 0.8, 2.4));
+    hFar = mix(hFar * (1.0 + 0.26 * westRise), -0.09, seaOpen);
     float mFar = 1.0 - smoothstep(hFar - 0.0016, hFar + 0.0016, dir.y);
 
     // 2겹 (중원경 산줄기)
     float hMid = 0.034 + 0.016 * sin(az * 4.0 + 2.2) + 0.050 * ridgeline(az, vec4(7.0, 16.0, 31.0, 61.0), vec4(1.4, 0.2, 2.7, 1.1));
+    hMid = mix(hMid, -0.09, seaOpen);
     float mMid = 1.0 - smoothstep(hMid - 0.0016, hMid + 0.0016, dir.y);
 
     // 3겹 (근원경 숲 언덕 능선: 둥근 언덕 위에 나무 끝이 잘게 돋는다)
@@ -225,6 +231,7 @@ void main() {
       + 0.008 * cos(az * 11.0 + 1.8)
       + 0.004 * sin(az * 21.0 + 0.7)
       + 0.0028 * treeTips;
+    hNear = mix(hNear, -0.09, seaOpen);
     float mNear = 1.0 - smoothstep(hNear - 0.0014, hNear + 0.0014, dir.y);
 
     // 능선에서 비스듬히 흘러내리는 산줄기의 해 받는 면과 그늘진 면
@@ -264,6 +271,16 @@ void main() {
     col = mix(col, mix(cFar, uSkyHorizon, baseMistFar), mFar * ridgeFoot);
     col = mix(col, mix(cMid, uSkyHorizon, baseMistMid), mMid * ridgeFoot);
     col = mix(col, mix(cNear, uSkyHorizon, baseMistNear), mNear * ridgeFoot);
+
+    // 열린 수평선 위의 옅은 바다 안개와 낮은 뭉게구름
+    if (seaOpen > 0.001) {
+      vec3 seaCloud = mix(mix(vec3(1.00, 0.99, 0.97), vec3(1.05, 0.80, 0.60), sunset), vec3(0.20, 0.28, 0.46), smoothstep(0.42, 0.92, uNight));
+      seaCloud = mix(seaCloud, uSkyHorizon, 0.30 + uOvercast * 0.40);
+      float bank = fbmCloud(vec2(az * 13.0 + uTime * 0.006, dir.y * 34.0));
+      float bankBand = smoothstep(0.010, 0.034, dir.y) * (1.0 - smoothstep(0.050, 0.125, dir.y));
+      col = mix(col, uSkyHorizon, seaOpen * exp(-abs(dir.y) * 30.0) * 0.55);
+      col = mix(col, seaCloud, seaOpen * bankBand * smoothstep(0.40, 0.66, bank) * 0.62);
+    }
   }
 
   fragColor = vec4(col, 1.0);
