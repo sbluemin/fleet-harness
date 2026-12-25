@@ -922,7 +922,8 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         // 풀밭에서만 노란 볕풀과 푸른 그늘풀이 갈리고, 드문드문 맨흙이 드러난다.
         float tGrass = 0.0;
         #ifdef USE_COLOR
-          tGrass = smoothstep(0.03, 0.14, vColor.g - max(vColor.r, vColor.b));
+          // 초원의 풀빛은 채도가 0.75를 넘는다. 눈이나 모래가 섞인 옅은 초록에는 마른 풀빛과 맨흙을 얹지 않는다.
+          tGrass = smoothstep(0.50, 0.75, (vColor.g - max(vColor.r, vColor.b)) / max(vColor.g, 0.001));
         #endif
         diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.84, 0.99, 1.06), vec3(1.20, 1.04, 0.70), smoothstep(0.24, 0.76, tBroad * 0.65 + tMid * 0.35)), tGrass * 0.85);
         float tFine = terrainNoise(tXZ * 0.41 + 5.9);
