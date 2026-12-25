@@ -11,6 +11,7 @@ import {
   GATE_PILLAR_R,
   GIANT_TREES,
   GLADE,
+  GLOW_MUSHROOMS,
   GUARDIAN,
   SMALL_ARCHES,
   SMALL_ARCH_PILLAR_OFFSET,
@@ -18,6 +19,7 @@ import {
   STELE_STONES,
   TOWER,
   TOWER_HILL,
+  TOWER_RUBBLE,
   UNDERSTORY_TREES,
   pathEdgeDistance,
   smoothstep,
@@ -51,18 +53,20 @@ function linearRgb(hex: number): readonly [number, number, number] {
   };
   return [channel(16), channel(8), channel(0)];
 }
-const MOSS_SHADE = linearRgb(0x24613a);
-const MOSS_DEEP = linearRgb(0x3a8443);
+const MOSS_SHADE = linearRgb(0x3a5a26);
+const MOSS_DEEP = linearRgb(0x3f7f35);
 const MOSS_SUN = linearRgb(0x7fbf4e);
-const LEAF_LITTER = linearRgb(0xa8783f);
+const LEAF_LITTER = linearRgb(0x9c6530);
 
 /** 이끼 바닥색을 out에 쓰고 초원 색과 섞는 비율을 돌려준다. 가장자리는 틀이 초원과 섞는다. */
 export function forestTint(lx: number, lz: number, _y: number, out: Color): number {
   const glade = 1 - smoothstep(GLADE.r * 0.55, GLADE.r * 1.3, Math.hypot(lx - GLADE.x, lz - GLADE.z));
   const patch = Math.sin(lx * 0.21 + Math.cos(lz * 0.17) * 1.8) * 0.5 + 0.5;
   const sun = Math.min(1, patch * 0.42 + glade);
-  const litter = smoothstep(0.62, 0.95, Math.sin(lz * 0.19 - lx * 0.11 + Math.sin(lx * 0.31)) * 0.5 + 0.5)
-    * 0.42 * (1 - glade);
+  // 낙엽은 크기가 다른 두 얼룩이 겹치는 곳에 짙게 쌓인다.
+  const drift = Math.sin(lz * 0.19 - lx * 0.11 + Math.sin(lx * 0.31)) * 0.5 + 0.5;
+  const fleck = Math.sin(lx * 0.47 + Math.sin(lz * 0.39) * 1.4) * Math.cos(lz * 0.43 - lx * 0.16) * 0.5 + 0.5;
+  const litter = smoothstep(0.38, 0.9, drift * 0.62 + fleck * 0.38) * 0.78 * (1 - glade);
   // 거목 밑은 그늘진 이끼색으로 가라앉혀 숲 안이 초원보다 깊어 보이게 한다.
   let shade = 0;
   for (const t of GIANT_TREES) {
@@ -72,7 +76,7 @@ export function forestTint(lx: number, lz: number, _y: number, out: Color): numb
     const d2 = dx * dx + dz * dz;
     if (d2 < reach * reach) shade += 1 - smoothstep(0.25, 1, Math.sqrt(d2) / reach);
   }
-  shade = Math.min(1, shade) * 0.85 * (1 - glade);
+  shade = Math.min(1, shade) * 0.7 * (1 - glade);
   const mix = (i: 0 | 1 | 2): number => {
     let c = MOSS_DEEP[i] + (MOSS_SUN[i] - MOSS_DEEP[i]) * sun;
     c += (LEAF_LITTER[i] - c) * litter;
@@ -128,6 +132,7 @@ function buildColliders(): readonly RegionCollider[] {
       out.push({ x: l.x + Math.cos(l.yaw) * k * l.scale, z: l.z - Math.sin(l.yaw) * k * l.scale, r: 0.5 * l.scale });
     }
   }
+  for (const t of TOWER_RUBBLE) if (t.scale > 0.6) out.push({ x: t.x, z: t.z, r: t.scale });
   alongFallenGiant((x, z, radius) => out.push({ x, z, r: radius }));
   out.push({ x: GUARDIAN.x, z: GUARDIAN.z, r: 2.6 });
   return out;
@@ -154,12 +159,10 @@ function buildOccluders(): readonly RegionOccluder[] {
 
 export const FOREST_OCCLUDERS: readonly RegionOccluder[] = buildOccluders();
 
-/** 밤 등불: 돌문 양쪽, 비석터, 빈터, 탑 앞 두 곳. */
+/** 밤 등불: 돌문 양쪽과 탑 문 앞, 길가의 빛버섯. */
 export const FOREST_LAMPS: readonly RegionPoint[] = [
-  { x: gatePillars[0]!.x, z: gatePillars[0]!.z + 2.1 },
-  { x: gatePillars[1]!.x, z: gatePillars[1]!.z + 2.1 },
-  { x: 43.8, z: 11.4 },
-  { x: -52.5, z: -12.5 },
-  { x: -5.2, z: -53.6 },
-  { x: 5.2, z: -53.6 },
+  ...gatePillars.map((g) => ({ x: g.x, z: g.z + 2.1 })),
+  { x: -4.6, z: TOWER.z + 9 },
+  { x: 4.6, z: TOWER.z + 9 },
+  ...GLOW_MUSHROOMS.map(({ x, z }) => ({ x, z })),
 ];

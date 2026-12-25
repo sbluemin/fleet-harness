@@ -34,7 +34,7 @@ export const GATE: ForestProp = { x: 6, z: 58, yaw: 0.1, scale: 1 };
 export const GATE_PILLAR_OFFSET = 4.6;
 export const GATE_PILLAR_R = 1.35;
 
-export const TOWER = { x: 0, z: -66, radius: 6.4, height: 42 } as const;
+export const TOWER = { x: 0, z: -66, radius: 6.4, height: 49 } as const;
 /** 탑 언덕: 안쪽 반경까지 평평하고 바깥 반경까지 완만하게 내려간다(최대 경사 약 0.33). */
 export const TOWER_HILL = { innerR: 21, outerR: 46, lift: 5.5 } as const;
 
@@ -185,6 +185,30 @@ function buildBoulders(): readonly ForestProp[] {
 
 export const BOULDERS: readonly ForestProp[] = buildBoulders();
 
+/** 탑에서 떨어진 돌과 앞마당을 두르던 낮은 담. scale은 돌의 반 너비다. */
+function buildTowerRubble(): readonly ForestProp[] {
+  const out: ForestProp[] = [];
+  const put = (angle: number, r: number, scale: number, yaw: number): void => {
+    const x = TOWER.x + Math.cos(angle) * r;
+    const z = TOWER.z + Math.sin(angle) * r;
+    // 문 앞은 넓게 비운다.
+    if (pathEdgeDistance(x, z) < scale + 0.9 || (Math.abs(x) < 7.5 && z > TOWER.z)) return;
+    out.push({ x, z, yaw, scale });
+  };
+  // 군데군데 끊긴 원형 담
+  for (let i = 0; i < 46; i += 1) {
+    const angle = (i / 46) * Math.PI * 2;
+    if (Math.sin(angle * 3 + 0.8) + hash2(i, 7.7) * 0.7 < 0.15) continue;
+    put(angle, 18.2, 0.95 + hash2(i, 3.1) * 0.25, -angle);
+  }
+  for (let i = 0; i < 30; i += 1) {
+    put(i * 2.4, 8.6 + 7.4 * hash2(i, 1.9), 0.4 + 0.75 * hash2(i, 5.3) ** 2, i * 1.7);
+  }
+  return out;
+}
+
+export const TOWER_RUBBLE: readonly ForestProp[] = buildTowerRubble();
+
 function buildFerns(): readonly ForestProp[] {
   const out: ForestProp[] = [];
   scatter(7.2, 118, 83, (x, z, roll) => {
@@ -193,6 +217,13 @@ function buildFerns(): readonly ForestProp[] {
     if (BOULDERS.some((b) => Math.hypot(b.x - x, b.z - z) < 1.7 * b.scale)) return;
     out.push({ x, z, yaw: roll * 21, scale: 1.05 + hash2(z, x) * 0.95 });
   });
+  // 탑 앞마당은 무너진 돌 틈마다 고사리가 자란다.
+  for (const stone of TOWER_RUBBLE) {
+    const angle = stone.yaw * 3;
+    const x = stone.x + Math.cos(angle) * (stone.scale + 0.5);
+    const z = stone.z + Math.sin(angle) * (stone.scale + 0.5);
+    if (hash2(x, z) < 0.62 && pathEdgeDistance(x, z) > 0.6) out.push({ x, z, yaw: angle, scale: 1 + hash2(z, x) * 0.6 });
+  }
   return out;
 }
 
@@ -201,7 +232,7 @@ export const FERNS: readonly ForestProp[] = buildFerns();
 function buildBushes(): readonly ForestProp[] {
   const out: ForestProp[] = [];
   scatter(7.8, 122, 131, (x, z, roll) => {
-    if (roll > 0.5) return;
+    if (roll > 0.44) return;
     if (pathEdgeDistance(x, z) < 1.1 || clearingDistance(x, z) < 0.8 || nearestGiantGap(x, z) < 0.3) return;
     if (BOULDERS.some((b) => Math.hypot(b.x - x, b.z - z) < 1.8 * b.scale)) return;
     out.push({ x, z, yaw: roll * 25, scale: 1.1 + hash2(z, x) * 1.3 });
@@ -247,6 +278,41 @@ export const FALLEN_LOGS: readonly ForestProp[] = [
   { x: 27, z: -8, yaw: 1.1, scale: 1.6 },
   { x: -30, z: 88, yaw: 0.2, scale: 1.8 },
 ];
+
+/** 길가 빛버섯. 밤 등불 자리이기도 하다. 길 양옆을 번갈아 약 14마다 둔다. */
+function buildGlowMushrooms(): readonly ForestProp[] {
+  const out: ForestProp[] = [
+    { x: 43.8, z: 11.4, yaw: 0.4, scale: 1 },
+    { x: -52.5, z: -12.5, yaw: 1.9, scale: 1.2 },
+    { x: 45.5, z: -34.2, yaw: 2.6, scale: 1 },
+  ];
+  for (const path of FOREST_PATHS) {
+    let travelled = 0;
+    let next = 5;
+    let side = 1;
+    for (let i = 1; i < path.points.length; i += 1) {
+      const a = path.points[i - 1]!;
+      const b = path.points[i]!;
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      for (; next < travelled + length; next += 14) {
+        const t = (next - travelled) / length;
+        const offset = side * (path.width * 0.5 + 1.1);
+        const x = a.x + (b.x - a.x) * t - ((b.z - a.z) / length) * offset;
+        const z = a.z + (b.z - a.z) * t + ((b.x - a.x) / length) * offset;
+        side = -side;
+        if (pathEdgeDistance(x, z) < 0.6 || nearestGiantGap(x, z) < 0.2) continue;
+        if (Math.hypot(x - GATE.x, z - GATE.z) < 8 && Math.abs(z - GATE.z) < 3) continue;
+        if (out.some((m) => Math.hypot(m.x - x, m.z - z) < 7)) continue;
+        if (TOWER_RUBBLE.some((t) => Math.hypot(t.x - x, t.z - z) < t.scale + 0.8)) continue;
+        out.push({ x, z, yaw: next, scale: 0.9 + 0.5 * hash2(x, z) });
+      }
+      travelled += length;
+    }
+  }
+  return out;
+}
+
+export const GLOW_MUSHROOMS: readonly ForestProp[] = buildGlowMushrooms();
 
 /** 모두 걸어서 설 수 있는 자리다. */
 export const FOREST_LANDMARKS: readonly RegionLandmark[] = [

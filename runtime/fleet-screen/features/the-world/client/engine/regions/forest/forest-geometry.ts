@@ -21,6 +21,7 @@ import {
   GUARDIAN,
   STELE_STONES,
   TOWER,
+  TOWER_RUBBLE,
   hash2,
   smoothstep,
 } from "./forest-layout.js";
@@ -317,6 +318,20 @@ export function buildForestTree(kind: "broad" | "conifer", giant: boolean): Tree
   return kind === "broad" ? buildBroadTree(giant) : buildConiferTree(giant);
 }
 
+/** 길가 빛버섯 한 무더기. 갓과 대가 함께 은은히 빛난다. */
+export function buildGlowMushroom(): BufferGeometry {
+  const parts = new PartMerger();
+  const stem = new CylinderGeometry(0.5, 0.7, 1, 6, 1, true);
+  const cap = new SphereGeometry(0.5, 9, 4, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  for (const [x, z, height, width] of [[0, 0, 0.95, 0.72], [0.42, 0.18, 0.62, 0.5], [-0.22, 0.4, 0.42, 0.38]] as const) {
+    parts.add(stem, [x, height * 0.45, z], [width * 0.24, height * 0.9, width * 0.24], { color: 0xffffff });
+    parts.add(cap, [x, height * 0.82, z], [width, width * 0.8, width], { color: 0xffffff });
+  }
+  stem.dispose();
+  cap.dispose();
+  return parts.build();
+}
+
 /** 낮은 덤불. 잎 덩어리 둘로 충분하다. */
 export function buildBush(): BufferGeometry {
   const unit = getUnitGeometries();
@@ -331,15 +346,13 @@ export function buildBush(): BufferGeometry {
 /** 원경 거목. 근경 수관과 같은 자리·폭·색의 덩어리 하나와 가는 줄기만 남긴다. */
 export function buildFarTree(kind: "broad" | "conifer"): BufferGeometry {
   const parts = new PartMerger();
-  const crown = new SphereGeometry(0.5, 6, 3);
   const spire = new ConeGeometry(0.5, 1, 6, 1, true);
   if (kind === "broad") {
-    parts.add(crown, [0, 0.76, 0], [0.62, 0.48, 0.6], { color: 0x4f9653, uvScale: [2, 2] });
+    parts.add(getUnitGeometries().leafCrown, [0, 0.77, 0], [0.74, 0.46, 0.72], { color: 0x559e58, keepColors: true, uvScale: [2, 2] });
   } else {
     parts.add(spire, [0, 0.5, 0], [0.44, 0.44, 0.44], { color: 0x33694a, uvScale: [2, 2] });
     parts.add(spire, [0, 0.79, 0], [0.31, 0.44, 0.31], { color: 0x468759, uvScale: [2, 2] });
   }
-  crown.dispose();
   spire.dispose();
   return parts.build();
 }
@@ -350,14 +363,14 @@ const STONE_TONES = [0xcbc3a4, 0xb3b59f, 0xd9cda8, 0xa2ab98] as const;
 const COURSE = 1.35;
 const BLOCKS = 15;
 /** 무너진 꼭대기에 나무가 뿌리내린 높이. */
-const TREE_BASE = 27;
+const TREE_BASE = 33;
 
 /** 각도별로 남은 벽 높이. 남서쪽이 크게 무너져 멀리서도 비스듬한 윤곽이 남는다. */
 function wallTop(angle: number): number {
-  return 32 + 3.8 * Math.cos(angle - 0.9) + 0.9 * Math.sin(angle * 3);
+  return 38 + 3.8 * Math.cos(angle - 0.9) + 0.9 * Math.sin(angle * 3);
 }
 function towerRadius(y: number): number {
-  return 5.9 - 0.04 * y;
+  return 5.9 - 0.034 * y;
 }
 
 export function buildTowerGeometry(): BufferGeometry {
@@ -366,10 +379,10 @@ export function buildTowerGeometry(): BufferGeometry {
     parts.add(drum, [0, 0.1, 0], [13.6, 1.6, 13.6], { color: 0xb9bdb2, moss: 0.75 });
     parts.add(drum, [0, 1.15, 0], [12.7, 0.7, 12.7], { color: 0xd0cfc0, moss: 0.6 });
     // 블록 사이로 하늘이 비치지 않게 막는 안쪽 심
-    parts.add(drum, [0, 14.2, 0], [8.1, 26.4, 8.1], { color: 0x77827c });
-    for (let row = 0; row * COURSE + 1.5 < 37; row += 1) {
+    parts.add(drum, [0, 17.2, 0], [8.1, 32.4, 8.1], { color: 0x77827c });
+    for (let row = 0; row * COURSE + 1.5 < 43; row += 1) {
       const y = 1.5 + (row + 0.5) * COURSE;
-      const band = row === 5 || row === 11 || row === 17;
+      const band = row === 5 || row === 11 || row === 17 || row === 23;
       const radius = towerRadius(y) + (band ? 0.32 : 0);
       for (let i = 0; i < BLOCKS; i += 1) {
         const angle = ((i + (row % 2) * 0.5) / BLOCKS) * Math.PI * 2;
@@ -409,7 +422,7 @@ export function buildGlowGeometry(ground: GroundHeight): BufferGeometry {
     const parts = new PartMerger();
     const towerY = ground(TOWER.x, TOWER.z);
     for (const x of [-0.75, 0.75]) parts.add(box, [TOWER.x + x, towerY + 3.7, TOWER.z + 5.31], [0.34, 0.9, 0.06], { color: 0xffffff });
-    const windows: readonly (readonly [number, number])[] = [[1.15, 10.6], [1.95, 14.4], [2.9, 10.9], [0.35, 17.6], [4.4, 12.2], [5.5, 15.2], [1.35, 20.8], [2.5, 23.4], [0.5, 25.6], [3.6, 20.1], [5.1, 24.2]];
+    const windows: readonly (readonly [number, number])[] = [[1.15, 10.6], [1.95, 14.4], [2.9, 10.9], [0.35, 17.6], [4.4, 12.2], [5.5, 15.2], [1.35, 20.8], [2.5, 23.4], [0.5, 25.6], [3.6, 20.1], [5.1, 24.2], [1.7, 29.6], [0.6, 32.4], [3.0, 30.2], [4.4, 31.6]];
     for (const [angle, y] of windows) {
       const r = towerRadius(y) + 0.13;
       parts.add(box, [TOWER.x + Math.cos(angle) * r, towerY + y, TOWER.z + Math.sin(angle) * r], [0.1, 1.9, 0.72], {
@@ -435,13 +448,13 @@ export function buildTowerTreeCrown(): BufferGeometry {
   const leaf = (x: number, y: number, z: number, w: number, h: number, color: number): void => {
     parts.add(unit.leafCrown, [x, y, z], [w, h, w], { color, rotation: [z * 0.03, x + y, -x * 0.03], keepColors: true, uvScale: [2, 2] });
   };
-  leaf(0.5, 39.6, 0.2, 9.6, 6.0, 0x8fce74);
-  leaf(4.0, 37.0, 1.6, 8.2, 5.0, 0x6db663);
-  leaf(-3.6, 37.4, -1.8, 8.4, 5.2, 0x62aa5c);
-  leaf(-0.8, 36.2, 4.0, 7.6, 4.6, 0x559e58);
-  leaf(1.2, 36.6, -4.0, 7.4, 4.6, 0x4c9152);
+  leaf(0.6, 46.4, 0.2, 13.0, 7.6, 0x8fce74);
+  leaf(5.2, 43.2, 2.0, 10.8, 6.2, 0x6db663);
+  leaf(-4.8, 43.6, -2.4, 11.0, 6.4, 0x62aa5c);
+  leaf(-1.0, 42.4, 5.2, 10.0, 5.8, 0x559e58);
+  leaf(1.6, 42.8, -5.2, 9.8, 5.8, 0x4c9152);
   // 덩굴 세 줄기
-  for (const [angle, top, bottom] of [[2.35, 29, 15], [0.62, 33, 21], [4.9, 29, 12]] as const) {
+  for (const [angle, top, bottom] of [[2.35, 35, 17], [0.62, 39, 25], [4.9, 35, 13]] as const) {
     for (let y = top; y > bottom; y -= 1.7) {
       const a = angle + Math.sin(y * 0.6) * 0.14;
       const r = towerRadius(y) + 0.1;
@@ -454,8 +467,16 @@ export function buildTowerTreeCrown(): BufferGeometry {
 
 export function buildTowerTreeTrunk(): BufferGeometry {
   const parts = new PartMerger();
-  parts.tube(9, 6, (t, out) => out.set(Math.sin(t * 3) * 0.7, TREE_BASE - 1 + t * 11, Math.cos(t * 2) * 0.4 - 0.4),
+  parts.tube(9, 6, (t, out) => out.set(Math.sin(t * 3) * 0.7, TREE_BASE - 1 + t * 12, Math.cos(t * 2) * 0.4 - 0.4),
     (t) => 1.35 * (1 - t * 0.55), barkColor(0.3), [2, 4]);
+  // 탑 밑에서 마당으로 뻗은 뿌리. 길이 닿는 남쪽은 비운다.
+  for (const [angle, reach] of [[3.35, 9], [3.9, 6.5], [4.6, 10], [5.3, 7.5], [6.0, 8.5], [2.75, 5.5]] as const) {
+    parts.tube(5, 6, (t, out) => {
+      const a = angle + Math.sin(t * 4) * 0.12;
+      const r = 5.6 + t * reach;
+      out.set(Math.cos(a) * r, 0.9 * (1 - t) ** 2 + 0.08, Math.sin(a) * r);
+    }, (t) => 0.62 * (1 - t * 0.7), barkColor(0.9), [1, 4]);
+  }
   // 무너진 벽을 넘어 내려오는 뿌리
   for (const [angle, length] of [[3.7, 19], [4.3, 13], [3.2, 10], [1.5, 8]] as const) {
     parts.tube(5, 8, (t, out) => {
@@ -473,11 +494,11 @@ export function buildTowerTreeTrunk(): BufferGeometry {
 export function buildFarTower(): BufferGeometry {
   return withPrimitives(({ box, drum }) => {
     const parts = new PartMerger();
-    parts.add(drum, [0, 13.5, 0], [11, 27, 11], { color: 0xd3d1c0, moss: 0.4 });
+    parts.add(drum, [0, 16.5, 0], [11, 33, 11], { color: 0xd3d1c0, moss: 0.4 });
     for (let i = 0; i < 8; i += 1) {
       const angle = (i / 8) * Math.PI * 2;
       const top = wallTop(angle);
-      parts.add(box, [Math.cos(angle) * 4, (26.5 + top) * 0.5, Math.sin(angle) * 4], [1.4, top - 26.5, 3.4], {
+      parts.add(box, [Math.cos(angle) * 4, (32.5 + top) * 0.5, Math.sin(angle) * 4], [1.4, top - 32.5, 3.4], {
         color: STONE_TONES[i % STONE_TONES.length]!, rotation: [0, -angle, 0], moss: 0.4,
       });
     }
@@ -531,6 +552,18 @@ export function buildRuinsGeometry(ground: GroundHeight): BufferGeometry {
         parts.add(drum, [column.x + (hash2(k, column.x) - 0.5) * 0.1, y + 0.38 + (k + 0.5) * 0.95, column.z], [d * (1 - k * 0.02), 0.93, d * (1 - k * 0.02)], {
           color: tone(k + column.x), rotation: [last ? 0.1 : 0, column.yaw + k, last ? -0.09 : 0], moss: last ? 0.95 : 0.4,
         });
+      }
+    }
+
+    for (const stone of TOWER_RUBBLE) {
+      const s = stone.scale;
+      const y = ground(stone.x, stone.z);
+      const wall = s > 0.94;
+      parts.add(box, [stone.x, y + (wall ? 0.5 : s * 0.42), stone.z], wall ? [1.1, 1.3, s * 2.1] : [s * 1.7, s * 1.25, s * 1.4], {
+        color: tone(stone.x + stone.z), rotation: wall ? [0, stone.yaw, 0] : [0.22, stone.yaw, 0.16], moss: 0.95,
+      });
+      if (wall && hash2(stone.z, stone.x) > 0.45) {
+        parts.add(box, [stone.x, y + 1.6, stone.z], [1.0, 0.95, s * 1.6], { color: tone(stone.x), rotation: [0, stone.yaw + 0.06, 0], moss: 0.9 });
       }
     }
 

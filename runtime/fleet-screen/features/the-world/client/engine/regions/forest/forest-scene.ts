@@ -21,6 +21,7 @@ import {
   buildFarTree,
   buildForestTree,
   buildGlowGeometry,
+  buildGlowMushroom,
   buildLightShafts,
   buildRuinsGeometry,
   buildTowerGeometry,
@@ -34,6 +35,7 @@ import {
   FERNS,
   GIANT_TREES,
   GLADE,
+  GLOW_MUSHROOMS,
   SMALL_ARCHES,
   TOWER,
   UNDERSTORY_TREES,
@@ -164,6 +166,10 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
   detail.add(instanced(buildBush(), leaves, BUSHES.map((b) => ({
     x: b.x, z: b.z, yaw: b.yaw, width: b.scale, height: b.scale, tone: hash2(b.x, b.z),
   })), ground, false, true));
+
+  root.add(instanced(buildGlowMushroom(), ctx.materials.lanternGlass, GLOW_MUSHROOMS.map((m) => ({
+    x: m.x, z: m.z, yaw: m.yaw, width: m.scale, height: m.scale, tone: 0.5,
+  })), ground, false, false));
 
   const solid = (geometry: BufferGeometry, material: Material, shadow = true): Mesh => {
     const mesh = new Mesh(geometry, material);
