@@ -97,13 +97,12 @@ class CommanderChatContractTest {
 
     // Pre-cleared entry must be dropped.
     assertTrue(projection.timeline.none { it is CommanderChatTimelineItem.HumanBubble && it.text == "old message" })
-    val humanMsg = projection.timeline.filterIsInstance<CommanderChatTimelineItem.HumanBubble>().first { it.text == "Implement plan" }
-    assertNull(humanMsg.byLabel)
-    val pluginMsg = projection.timeline.filterIsInstance<CommanderChatTimelineItem.HumanBubble>().first { it.text == "System update" }
-    assertEquals("목표", pluginMsg.byLabel)
-    val commodoreMsg = projection.timeline.filterIsInstance<CommanderChatTimelineItem.HumanBubble>().first { it.text == "Commodore steer" }
-    assertEquals("사령관", commodoreMsg.byLabel)
-    assertTrue(projection.timeline.any { it is CommanderChatTimelineItem.ToolActivity && it.name == "read_file" && it.ok == true })
+    // Only the person's words and the reply are chat; notices, steers and tool calls stay in the journal.
+    assertEquals(
+      listOf("Implement plan"),
+      projection.timeline.filterIsInstance<CommanderChatTimelineItem.HumanBubble>().map { it.text },
+    )
+    assertEquals(2, projection.timeline.size)
     assertTrue(projection.timeline.any { it is CommanderChatTimelineItem.AgentBubble && it.text == "Working on it" })
 
     assertEquals(1, projection.openAsks.size)
@@ -121,6 +120,91 @@ class CommanderChatContractTest {
     val afterSettle = CommanderChatProjector.project(obj, mapOf(obj.id to (parsed + settledEntry!!)), korean = true)
     assertTrue(afterSettle.openAsks.isEmpty())
     assertTrue(afterSettle.timeline.any { it is CommanderChatTimelineItem.SettledAskRow && it.ask.outcome == "revised" })
+  }
+
+  @Test
+  fun hiddenLedgerRowsNeverSwallowOrRepeatAReply() {
+    val obj = sampleObjective()
+    val rawHistory = """
+      {
+        "entries": [
+          {"seq":1,"at":100,"event":{"kind":"dispatch","text":"Check it"}},
+          {"seq":2,"at":110,"event":{"kind":"text-delta","text":"Looking"}},
+          {"seq":3,"at":120,"event":{"kind":"tool","id":"t1","name":"Bash","detail":"ls"}},
+          {"seq":4,"at":130,"event":{"kind":"tool-result","id":"t1","ok":false,"summary":"boom"}},
+          {"seq":5,"at":140,"event":{"kind":"text","text":"Done"}},
+          {"seq":6,"at":150,"event":{"kind":"turn-end","ok":true,"answer":"Done"}},
+          {"seq":7,"at":200,"event":{"kind":"received","id":"r1","from":"Builder","text":"Report"}},
+          {"seq":8,"at":210,"event":{"kind":"turn-start"}},
+          {"seq":9,"at":220,"event":{"kind":"tool","id":"t2","name":"Read","detail":"App.kt"}},
+          {"seq":10,"at":230,"event":{"kind":"turn-end","ok":true,"answer":"Done"}},
+          {"seq":11,"at":300,"event":{"kind":"command","name":"compact"}},
+          {"seq":12,"at":310,"event":{"kind":"command-end","ok":false}},
+          {"seq":13,"at":400,"event":{"kind":"turn-start"}},
+          {"seq":14,"at":410,"event":{"kind":"turn-end","ok":false,"stopped":true}}
+        ]
+      }
+    """.trimIndent()
+    val timeline = CommanderChatProjector
+      .project(obj, mapOf(obj.id to CommanderChatProtocol.parseHistory(rawHistory, obj.id)), korean = false).timeline
+
+    // The tool still splits the reply around it, and a later turn may say the same words again.
+    assertEquals(
+      listOf("Looking", "Done", "Done"),
+      timeline.filterIsInstance<CommanderChatTimelineItem.AgentBubble>().map { it.text },
+    )
+    // A failed command and a stopped turn are what the person still needs to know.
+    assertEquals(
+      listOf("Commander · Command failed" to true, "Commander · Turn stopped" to false),
+      timeline.filterIsInstance<CommanderChatTimelineItem.StatusNote>().map { it.text to it.isError },
+    )
+    assertEquals(6, timeline.size)
+  }
+
+  @Test
+  fun memberSpeaksOnlyInTurnsThePersonOpenedOrJoined() {
+    val member = ObjectiveMemberItem("44444444-4444-4444-8444-444444444444", "Builder", null, "session-1", null, null, failed = false)
+    val obj = sampleObjective(members = listOf(member))
+    val relay = """"by":{"kind":"plugin","pluginId":"objectives"}"""
+    val person = """"by":{"kind":"plugin","pluginId":"objectives","humanInput":{"id":"22222222-2222-4222-8222-222222222222"}}"""
+    val rawHistory = """
+      {
+        "entries": [
+          {"seq":1,"at":10,"event":{"kind":"received","id":"r1","from":"Commander","text":"Start"}},
+          {"seq":2,"at":20,"event":{"kind":"turn-start"}},
+          {"seq":3,"at":30,"event":{"kind":"text","text":"relay reply"}},
+          {"seq":4,"at":40,"event":{"kind":"ask","id":"ask-1","form":"question","questions":[{"question":"Which?","options":[]}]}},
+          {"seq":5,"at":50,"event":{"kind":"error","code":"turn_failed"}},
+          {"seq":6,"at":60,"event":{"kind":"turn-end","ok":false}},
+          {"seq":7,"at":70,"event":{"kind":"dispatch","text":"How far?",$person}},
+          {"seq":8,"at":80,"event":{"kind":"turn-start"}},
+          {"seq":9,"at":90,"event":{"kind":"text","text":"answer to person"}},
+          {"seq":10,"at":100,"event":{"kind":"turn-start"}},
+          {"seq":11,"at":110,"event":{"kind":"text","text":"carrier reply"}},
+          {"seq":12,"at":120,"event":{"kind":"turn-end","ok":true,"answer":"carrier reply"}},
+          {"seq":13,"at":130,"event":{"kind":"dispatch","text":"Host notice",$relay}},
+          {"seq":14,"at":140,"event":{"kind":"turn-start"}},
+          {"seq":15,"at":150,"event":{"kind":"text","text":"notice reply"}},
+          {"seq":16,"at":160,"event":{"kind":"turn-inject","text":"Also this",$person}},
+          {"seq":17,"at":170,"event":{"kind":"text","text":"joined reply"}},
+          {"seq":18,"at":180,"event":{"kind":"turn-end","ok":true,"answer":"joined reply"}}
+        ]
+      }
+    """.trimIndent()
+    val projection = CommanderChatProjector
+      .project(obj, mapOf(member.id to CommanderChatProtocol.parseHistory(rawHistory, member.id)), korean = false)
+
+    assertEquals(
+      listOf("answer to person", "joined reply"),
+      projection.timeline.filterIsInstance<CommanderChatTimelineItem.AgentBubble>().map { it.text },
+    )
+    assertEquals(
+      listOf("How far?", "Also this"),
+      projection.timeline.filterIsInstance<CommanderChatTimelineItem.HumanBubble>().map { it.text },
+    )
+    // Questions and failures reach the person whoever opened the turn.
+    assertEquals(listOf("ask-1"), projection.openAsks.map { it.id })
+    assertEquals(1, projection.timeline.count { it is CommanderChatTimelineItem.StatusNote && it.isError })
   }
 
   @Test

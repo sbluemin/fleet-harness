@@ -47,10 +47,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AlternateEmail
-import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Compress
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Image
@@ -1100,26 +1098,19 @@ private fun CommanderChatTimelineRow(
           modifier = Modifier.widthIn(max = maxBubbleWidth),
           verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          val caption = when {
-            !item.byLabel.isNullOrBlank() -> "${item.byLabel} → ${item.targetLabel}"
-            !item.isCommander -> if (korean) "받는 이 ${item.targetLabel}" else "To ${item.targetLabel}"
-            else -> null
-          }
+          val caption = if (item.isCommander) null else if (korean) "받는 이 ${item.targetLabel}" else "To ${item.targetLabel}"
           if (caption != null || clockText.isNotEmpty()) {
             Row(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               if (caption != null) {
-                val originIsSwarm = rememberObjectiveIsSwarm(item.originObjectiveId)
-                SwarmTitleText(
-                  title = caption,
-                  isSwarm = originIsSwarm && !item.byLabel.isNullOrBlank(),
+                Text(
+                  text = caption,
                   style = MaterialTheme.typography.labelSmall,
                   color = palette.mutedText,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
-                  korean = korean,
                   modifier = Modifier.weight(1f, fill = false),
                 )
               }
@@ -1134,7 +1125,7 @@ private fun CommanderChatTimelineRow(
             }
           }
           Surface(color = accentBubble, shape = shape, modifier = Modifier.quoteOnHold(
-            body, item.byLabel ?: if (korean) "사람" else "You", onQuote)) {
+            body, if (korean) "사람" else "You", onQuote)) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
               if (body.isNotBlank()) Text(body, style = MaterialTheme.typography.bodyMedium, color = accentInk)
               SentQuotes(quotes, korean)
@@ -1201,66 +1192,6 @@ private fun CommanderChatTimelineRow(
               )
             }
           }
-        }
-      }
-    }
-    is CommanderChatTimelineItem.ToolActivity -> {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 34.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Icon(
-          imageVector = if (item.ok == false) Icons.Outlined.ErrorOutline else Icons.Outlined.Build,
-          contentDescription = null,
-          modifier = Modifier.size(14.dp),
-          tint = if (item.ok == false) palette.statusError else palette.mutedText,
-        )
-        val line = listOfNotNull(
-          item.speakerName,
-          item.name.takeIf(String::isNotBlank),
-          item.detail.takeIf(String::isNotBlank),
-          item.summary?.takeIf(String::isNotBlank),
-        ).joinToString(" · ")
-        Text(
-          text = line,
-          style = MaterialTheme.typography.labelSmall,
-          color = if (item.ok == false) palette.statusError else palette.mutedText,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-    }
-    is CommanderChatTimelineItem.PeerMessage -> {
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = palette.subtleSurface,
-        border = BorderStroke(0.5.dp, palette.hairline),
-        modifier = Modifier.fillMaxWidth().padding(start = 34.dp),
-      ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = "${item.from} → ${item.speakerName}",
-              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-              color = palette.secondaryText,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f),
-            )
-            if (clockText.isNotEmpty()) {
-              Text(clockText, style = MaterialTheme.typography.labelSmall, color = palette.mutedText, maxLines = 1)
-            }
-          }
-          Text(
-            text = item.text,
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.primaryText,
-          )
         }
       }
     }
