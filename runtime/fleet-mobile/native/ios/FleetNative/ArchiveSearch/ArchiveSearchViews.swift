@@ -618,7 +618,7 @@ struct ArchiveListView: View {
     let ko = strings.isKorean
     let visit = store.visitID
     let revision = store.data.archiveSnapshot?.revision
-    return VStack(alignment: .leading, spacing: 0) {
+    return HStack(spacing: 0) {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
           Picker(ko ? "사령관" : "Commodore", selection: $ownerID) {
@@ -639,7 +639,7 @@ struct ArchiveListView: View {
         .tint(FleetPalette.text)
       }
       if store.accessContext.canReadAndAct && (store.archiveBadgeCount > 0 || selecting) {
-        HStack {
+        HStack(spacing: 0) {
           Button(selecting ? (ko ? "취소" : "Cancel") : (ko ? "선택" : "Select")) {
             selecting.toggle()
             selected.removeAll()
