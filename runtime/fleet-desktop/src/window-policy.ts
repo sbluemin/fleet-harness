@@ -165,7 +165,8 @@ export function createSecureShellWindow(
   });
   consoleView.setBackgroundColor(options.backgroundColor ?? CANVAS_FAR_BACKGROUND_COLOR);
   const stack = createDesktopViewStack(base, consoleView);
-  const run = (code: string): Promise<unknown> => consoleView.webContents.executeJavaScriptInIsolatedWorld(8, [{ code }]);
+  // 창을 닫는 중이면 webContents가 이미 없을 수 있다. 그 자리에서 던지지 않고 거절로 돌려준다.
+  const run = async (code: string): Promise<unknown> => consoleView.webContents.executeJavaScriptInIsolatedWorld(8, [{ code }]);
   const painted = "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))";
   return createDesktopShellWindow(base, consoleView, stack, options.hideRelease && {
     ...options.hideRelease,
