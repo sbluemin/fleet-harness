@@ -9,15 +9,19 @@ import {
   BRIDGE_DECK_HALF,
   BRIDGE_END_Z,
   BRIDGE_POST_Z,
+  GORGE_MOUTH_X,
   GORGE_TIP_S,
   PLATEAU_Y,
   RAMP_END_Z,
+  TIERS,
   TRAIL_OUTER,
   TRAIL_START_S,
   TRAIL_STOP_S,
   WALL_RUN,
   canyonHeight,
+  gorgeCoordInto,
   gorgePoint,
+  mesaCollapse,
   mesaRadius,
   rampCenterX,
   rampPoint,
@@ -44,9 +48,44 @@ export const BUTTES: readonly CanyonButte[] = [
   { x: -31, z: 80, r: 12, top: 34, taper: 0.24, seed: 5 },
 ];
 
+/** 초원으로 흩어진 바위 섬. 지역 원(130) 안에 머문다. */
+export const ISLANDS: readonly CanyonButte[] = [
+  { x: 42, z: -103, r: 5.5, top: 14, taper: 0.4, seed: 11 },
+  { x: -46, z: -103, r: 6, top: 17, taper: 0.42, seed: 12 },
+  { x: -103, z: -52, r: 5, top: 12, taper: 0.4, seed: 13 },
+  { x: 106, z: -44, r: 5.5, top: 15, taper: 0.4, seed: 14 },
+  { x: 99, z: 66, r: 5, top: 13, taper: 0.45, seed: 15 },
+  { x: 31, z: 112, r: 5.5, top: 13, taper: 0.4, seed: 16 },
+  { x: -91, z: 74, r: 6, top: 16, taper: 0.42, seed: 17 },
+];
+/** 가까이에서만 그리는 작은 바위 섬. */
+export const SMALL_ISLANDS: readonly CanyonButte[] = [
+  // 입구 벽 앞에 층층이 선 바위.
+  { x: -5, z: -97, r: 2.7, top: 8.5, taper: 0.34, seed: 51 },
+  { x: -9, z: -99.5, r: 1.9, top: 4.6, taper: 0.3, seed: 52 },
+  { x: -15, z: -98.5, r: 2.8, top: 10, taper: 0.38, seed: 53 },
+  { x: -20.5, z: -101.5, r: 1.8, top: 4, taper: 0.3, seed: 54 },
+  { x: 18.5, z: -96.5, r: 2.8, top: 9.5, taper: 0.36, seed: 55 },
+  { x: 22.5, z: -99.5, r: 1.9, top: 5, taper: 0.3, seed: 56 },
+  { x: 29, z: -101, r: 2.4, top: 6.5, taper: 0.34, seed: 57 },
+  { x: 55, z: -101, r: 3, top: 6.5, taper: 0.4, seed: 21 },
+  { x: -59, z: -98, r: 3.2, top: 8, taper: 0.4, seed: 22 },
+  { x: -112, z: -40, r: 2.8, top: 6, taper: 0.4, seed: 23 },
+  { x: 114, z: -30, r: 3, top: 6.5, taper: 0.4, seed: 24 },
+  { x: 78, z: 90, r: 3.4, top: 8.5, taper: 0.4, seed: 25 },
+  { x: 18, z: 115, r: 2.8, top: 6, taper: 0.4, seed: 26 },
+  { x: -50, z: 105, r: 3.6, top: 9, taper: 0.4, seed: 27 },
+  { x: -82, z: 87, r: 3, top: 6.5, taper: 0.4, seed: 28 },
+];
+/** 골짜기가 초원으로 열리는 어귀의 양쪽 기둥. */
+export const MOUTH_PILLARS: readonly CanyonButte[] = [
+  { ...gorgePoint(84, false, 1.6), r: 5, top: 25, taper: 0.36, seed: 31 },
+  { ...gorgePoint(86, true, 1.8), r: 5.6, top: 21, taper: 0.34, seed: 32 },
+];
+
 /** 선반길 끝과 폭포 벽이 만나는 모서리를 덮는 바위기둥. */
 export const FALLS_PILLAR: CanyonButte = {
-  ...gorgePoint(TRAIL_STOP_S - 3.5, true, 1.5), r: 5, top: PLATEAU_Y + 3.5, taper: 0.3, seed: 6,
+  ...gorgePoint(TRAIL_STOP_S - 5, true, 2), r: 5, top: PLATEAU_Y + 2, taper: 0.3, seed: 6,
 };
 
 /** 남쪽 고원의 돌문. 두 다리 사이로 길이 지난다. */
@@ -69,7 +108,9 @@ for (let z = -126; z <= -26; z += 5) rampPath.push({ x: rampCenterX(z), z });
 rampPath.push({ x: 0, z: -BRIDGE_END_Z + 0.4 });
 
 const trailPath: RegionPoint[] = [{ x: 0, z: BRIDGE_END_Z - 0.4 }, { x: -3, z: 20.5 }];
-for (let s = TRAIL_START_S + 4; s >= -78; s -= 5) trailPath.push(gorgePoint(s, true, 5.4));
+for (let s = TRAIL_START_S + 4; s >= -66; s -= 5) trailPath.push(gorgePoint(s, true, 5.4));
+// 마지막 몇 걸음은 물가로 꺾어 폭포를 마주 보고 멈춘다.
+trailPath.push(gorgePoint(-68, true, 3.4), gorgePoint(-70, true, 1.4));
 
 export const PATHS: readonly RegionPath[] = [
   { points: rampPath, width: 1.5 },
@@ -152,10 +193,67 @@ export const BOULDERS: readonly CanyonProp[] = [
 export const BUSHES = plateauSpots(7, 0.36, 37)
   .filter((b) => [...CACTI, ...BOULDERS].every((c) => Math.hypot(b.x - c.x, b.z - c.z) > 2.4));
 
+/** 바깥 절벽과 입구 벽에서 반쯤 튀어나온 바위기둥. 벽 앞 막힌 띠 안에 머문다. */
+export const BUTTRESSES: readonly CanyonButte[] = (() => {
+  const out: CanyonButte[] = [];
+  const push = (p: RegionPoint, k: number, r: number): void => {
+    out.push({ x: p.x, z: p.z, r: r + coordRandom(k, 3, 71) * 0.9, top: 5 + coordRandom(k, 4, 72) * 10, taper: 0.3, seed: 40 + k });
+  };
+  let k = 0;
+  for (let a = -Math.PI; a < Math.PI; k += 1) {
+    const near = Math.abs(a + Math.PI / 2) < 0.75;
+    a += (near ? 0.055 : 0.1) + coordRandom(k, 5, 73) * (near ? 0.05 : 0.12);
+    const r = mesaRadius(a) + 1.6;
+    const p = { x: Math.cos(a) * r, z: Math.sin(a) * r };
+    if (mesaCollapse(a) > 0.05 || (p.z < 0 && Math.abs(p.x - rampCenterX(p.z)) < 10.5)) continue;
+    if (gorgeCoordInto(p.x, p.z, { t: 0, s: 0, south: false }).t < 5) continue;
+    push(p, k, 3.7);
+  }
+  for (const side of [1, -1] as const) {
+    for (let z = -86; z < -52; k += 1) {
+      push(rampPoint(z, side, 2.2), k, 3);
+      z += 4.5 + coordRandom(k, 6, 74) * 5;
+    }
+  }
+  return out;
+})();
+
+/** 절벽 발치에 떨어져 쌓인 바위. */
+export const TALUS_ROCKS: readonly CanyonProp[] = (() => {
+  const out: CanyonProp[] = [];
+  for (let a = -Math.PI, k = 0; a < Math.PI; k += 1) {
+    a += Math.abs(a + Math.PI / 2) < 0.6 ? 0.045 : 0.11;
+    if (coordRandom(k, 1, 91) > 0.68 || mesaCollapse(a) > 0.2) continue;
+    const r = mesaRadius(a) + WALL_RUN + 0.7 + coordRandom(k, 2, 92) * 1.2;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    if (z < 0 && Math.abs(x - rampCenterX(z)) < 11) continue;
+    if (gorgeCoordInto(x, z, { t: 0, s: 0, south: false }).t < 5) continue;
+    if (TIERS.some((t) => Math.hypot(x - t.x, z - t.z) < t.r * 1.2 + WALL_RUN)) continue;
+    out.push({ x, z, size: 0.55 + coordRandom(k, 3, 93) ** 2 * 1.35, turn: coordRandom(k, 4, 94) * 6.28 });
+  }
+  return out;
+})();
+
+/** 무너진 비탈에 널린 바위. 비탈 전체가 막혀 있어 충돌체가 없다. */
+export const DEBRIS: readonly CanyonProp[] = (() => {
+  const out: CanyonProp[] = [];
+  for (let a = -Math.PI, k = 0; a < Math.PI; a += 0.022, k += 1) {
+    if (mesaCollapse(a) < 0.35) continue;
+    for (let j = 0; j < 3; j += 1) {
+      if (coordRandom(k, j, 81) > 0.6) continue;
+      const down = coordRandom(k, j, 82) ** 0.6;
+      const r = mesaRadius(a) - 10 + down * 12.5;
+      out.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, size: 0.45 + coordRandom(k, j, 83) ** 2 * 1.9 * (0.5 + down), turn: coordRandom(k, j, 84) * 6.28 });
+    }
+  }
+  return out;
+})();
+
 /** 물속과 절벽 밑에 깔리는 바위. 걷는 곳 밖이라 충돌체가 없다. */
 export const WATER_ROCKS: readonly CanyonProp[] = (() => {
   const out: CanyonProp[] = [];
-  for (let s = -96; s <= 96; s += 6.5) {
+  for (let s = -96; s <= GORGE_MOUTH_X - 12; s += 6.5) {
     for (const south of [false, true]) {
       if (south && s < -52) continue;
       if (coordRandom(s, south ? 1 : 0, 5) > 0.62) continue;
@@ -184,7 +282,7 @@ export const LAMP_POSTS: readonly CanyonLamp[] = [
   lampAt(11.5, 31.5),
   lampAt(34.5, 77),
   ...[-26, -44, -62].map((s) => {
-    const p = gorgePoint(s, true, s < -60 ? 7.6 : 7.7);
+    const p = gorgePoint(s, true, s < -60 ? 6.8 : 7.1);
     return lampAt(p.x, p.z);
   }),
 ];
@@ -197,11 +295,11 @@ export const BRIDGE_POSTS: readonly RegionPoint[] = [
 ];
 
 export const COLLIDERS: readonly RegionCollider[] = [
-  ...BUTTES.map((b) => ({ x: b.x, z: b.z, r: b.r + 0.9 })),
+  ...[...BUTTES, ...ISLANDS, ...SMALL_ISLANDS, ...MOUTH_PILLARS].map((b) => ({ x: b.x, z: b.z, r: b.r + 0.9 })),
   { x: ARCH.ax, z: ARCH.az, r: ARCH.foot + 0.3 },
   { x: ARCH.bx, z: ARCH.bz, r: ARCH.foot + 0.3 },
   ...CACTI.map((c) => ({ x: c.x, z: c.z, r: 0.42 * c.size })),
-  ...BOULDERS.map((b) => ({ x: b.x, z: b.z, r: 1.15 * b.size })),
+  ...[...BOULDERS, ...TALUS_ROCKS].map((b) => ({ x: b.x, z: b.z, r: 1.15 * b.size })),
   ...LAMP_POSTS.map((l) => ({ x: l.x, z: l.z, r: 0.16 })),
   ...MARKERS.map((m) => ({ x: m.x, z: m.z, r: 0.6 * m.size })),
   ...PILLARS.map((p) => ({ x: p.x, z: p.z, r: 0.72 })),
@@ -229,16 +327,21 @@ export const OCCLUDERS: readonly RegionOccluder[] = (() => {
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
     if (z < 0 && Math.abs(x - rampCenterX(z)) < 14) continue;
+    if (mesaCollapse(a) > 0.3 || gorgeCoordInto(x, z, { t: 0, s: 0, south: false }).t < 5) continue;
     out.push(wallOccluder({ x, z }, 1));
   }
   // 자리가 벽 한가운데라 땅 높이를 위아래로 넉넉히 덮는다.
   out.push({ x: FALLS_PILLAR.x, z: FALLS_PILLAR.z, radius: FALLS_PILLAR.r, height: 24, minY: -20, kind: "wall" });
-  for (const b of BUTTES) out.push({ x: b.x, z: b.z, radius: b.r * 0.9, height: b.top - 1, kind: "wall" });
+  for (const t of TIERS) out.push({ x: t.x, z: t.z, radius: t.r * 0.95, height: 0.2, minY: -t.top, kind: "wall" });
+  for (const b of [...BUTTES, ...ISLANDS, ...SMALL_ISLANDS, ...MOUTH_PILLARS]) {
+    out.push({ x: b.x, z: b.z, radius: b.r * 0.9, height: b.top - 1, kind: "wall" });
+  }
   return out;
 })();
 
 export const LANDMARKS: readonly RegionLandmark[] = [
   { id: "bridge", x: 0, z: -19 },
-  { id: "falls", ...gorgePoint(-76, true, 3) },
+  // 기본 카메라에서 폭포 머리부터 물보라까지 한눈에 들어오는 선반길 중턱.
+  { id: "falls", ...gorgePoint(-21, true, 5) },
   { id: "arch", x: 28, z: 61 },
 ];
